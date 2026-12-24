@@ -1,4 +1,4 @@
-import { api, byId, node, tell, showList, dateLabel, button } from './portal-shared.js';
+import { api, byId, node, tell, showList, dateLabel, button, refocus } from './portal-shared.js';
 import { whenStaffReady } from '/staff-crm-kit.js';
 
 // Services for the selected candidate, and the funnel. The Customers dashboard is staff-customers.js.
@@ -67,15 +67,21 @@ async function loadFunnel() {
   showList(byId('funnel-followups'), data.followUps.map((row) => node('li', row.reason + ': ' + row.name + ' (' + row.email + ') · ' + dateLabel(row.since))), 'Nobody to follow up today.');
   showList(byId('funnel-calls'), data.callsAwaitingOutcome.map((call) => {
     const item = node('li', (call.kind === 'session' ? 'Session' : 'Intro call') + ' with ' + call.name + ' (' + call.email + ') · ' + dateLabel(call.startsAt) + ' ');
-    for (const [status, label] of [['done', 'Showed up'], ['no_show', 'No-show']]) {
-      item.append(button(label, async () => {
-        try {
-          await api('/api/staff/intro-calls/' + encodeURIComponent(call.id), { method: 'PATCH', data: { status } });
-          await loadFunnel();
-          tell(funnelFeedback, label + ' recorded for ' + call.name + '.');
-        } catch (error) { tell(funnelFeedback, error.message, true); }
-      }));
-    }
+    // One answer a call: a second press, or the other button, does nothing while the first is saved (QA 23 Dec 2026).
+    const answers = [['done', 'Showed up'], ['no_show', 'No-show']].map(([status, label]) => button(label, async (event) => {
+      const pressed = event.currentTarget;
+      for (const answer of answers) answer.disabled = true;
+      try {
+        await api('/api/staff/intro-calls/' + encodeURIComponent(call.id), { method: 'PATCH', data: { status } });
+        await loadFunnel();
+        tell(funnelFeedback, label + ' recorded for ' + call.name + '.');
+      } catch (error) {
+        tell(funnelFeedback, error.message, true);
+        for (const answer of answers) answer.disabled = false;
+      }
+      refocus(pressed, funnelFeedback, true); // the row goes with its answer: the message has the keyboard
+    }));
+    item.append(...answers);
     return item;
   }), 'No calls waiting.');
 }

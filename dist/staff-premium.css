@@ -836,7 +836,7 @@ body.staff-page .cv-view-name { min-width: 0; overflow-wrap: anywhere; font-weig
 body.staff-page .cv-view-actions { display: inline-flex; flex-wrap: wrap; gap: 6px; }
 body.staff-page .cv-view-btn { display: inline-flex; align-items: center; min-height: 32px; padding: 0 12px; border: 1px solid var(--d-line); border-radius: 999px; background: var(--surface); color: var(--ink); font: 600 13px/1 var(--font); text-decoration: none; cursor: pointer; }
 body.staff-page .cv-view-btn:hover { border-color: currentColor; }
-body.staff-page .cv-view-btn:focus-visible { outline: 2px solid var(--accent, currentColor); outline-offset: 2px; }
+body.staff-page .cv-view-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 body.staff-page .cv-view-pages { display: grid; gap: 10px; max-height: 70vh; overflow: auto; padding: 10px; border: 1px solid var(--d-line); border-radius: 12px; background: color-mix(in srgb, var(--ink) 5%, transparent); }
 body.staff-page .cv-view-pages[hidden] { display: none; }
 body.staff-page .cv-view-page { display: block; width: 100%; height: auto; border-radius: 4px; background: #fff; box-shadow: 0 1px 4px rgb(0 0 0 / 18%); }

@@ -28,11 +28,10 @@ const point = (value) => (value && typeof value === 'object'
   && Number.isFinite(value.x) && Number.isFinite(value.y)
   && Math.abs(value.x) <= LIMIT && Math.abs(value.y) <= LIMIT);
 
+const spot = (lane, column) => ({ x: 40 + column * 250, y: 60 + lane * 150 });
 export function canvasDefaults() {
   const positions = {};
-  CANVAS_LANES.forEach(([, , steps], lane) => steps.forEach((id, column) => {
-    positions[id] = { x: 40 + column * 250, y: 60 + lane * 150 };
-  }));
+  CANVAS_LANES.forEach(([, , steps], lane) => steps.forEach((id, column) => { positions[id] = spot(lane, column); }));
   return positions;
 }
 
@@ -80,6 +79,75 @@ export function canvasPath(a, b) {
   const dx = Math.max(40, (x2 - x1) / 2);
   return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
 }
+
+// ---------- Automation cards ----------
+// A card nobody placed by hand stands on free ground: beside a short lane, then in rows under the last lane, as near to its step as
+// it can. Under the step, where cards stood before, it covered the next lane's name and the lines in the gap (QA 23 Dec 2026).
+const COLUMNS = Math.max(...CANVAS_LANES.map(([, , steps]) => steps.length));
+const covers = (a, b) => Math.abs(a.x - b.x) < CANVAS_NODE.w + 12 && Math.abs(a.y - b.y) < CANVAS_NODE.h + 12;
+// Nearer rows first, a row above a little later than one below, then nearer columns.
+const reach = (at, from) => Math.abs(at.y - from.y) / 150 + (at.y < from.y ? 0.5 : 0) + Math.abs(at.x - from.x) / 1250;
+// The old place: under the step, each further card 26 lower and to the right. "Save layout" saved those places with the rest, so a
+// card at one of them was not placed by hand.
+function oldPlace(at, step = spot(0, 0)) {
+  const nth = (at.x - step.x - 30) / 26;
+  return Number.isInteger(nth) && nth >= 0 && at.y === step.y + 84 + nth * 26;
+}
+// steps: { id: { x, y } } as drawn now. extras: [{ id, anchor }], the anchor is the step's id; an automation for any step has none and
+// stands at the end of the first lane. saved: the places the team saved.
+export function canvasExtraSpots(steps, extras, saved = {}) {
+  const spots = {};
+  const taken = Object.values(steps);
+  const put = (id, at) => { spots[id] = { x: at.x, y: at.y }; taken.push(spots[id]); };
+  for (const { id, anchor } of extras) if (point(saved[id]) && !oldPlace(saved[id], steps[anchor])) put(id, saved[id]);
+  const free = [];
+  for (let lane = 0; lane < CANVAS_LANES.length + extras.length + taken.length; lane += 1) {
+    for (let column = CANVAS_LANES[lane]?.[2].length ?? 0; column < COLUMNS; column += 1) {
+      const under = lane - CANVAS_LANES.length;
+      free.push(under < 0 ? spot(lane, column) : { x: spot(0, column).x, y: spot(CANVAS_LANES.length, 0).y + under * 100 });
+    }
+  }
+  for (const { id, anchor } of extras) {
+    if (spots[id]) continue;
+    const from = steps[anchor] || spot(0, COLUMNS - 1);
+    put(id, free.filter((at) => !taken.some((other) => covers(at, other))).reduce((best, at) => (reach(at, from) < reach(best, from) - 1e-9 ? at : best)));
+  }
+  return spots;
+}
+
+// From a step to its automation: out at the bottom of the step, through the gap between the lanes (a little above the lines that run
+// there), and into the card from the side it is reached from. A card further away is entered at its left, past what stands between.
+export function canvasExtraPath(a, b) {
+  const { w, h } = CANVAS_NODE;
+  const [out, middle, side] = [a.x + w / 2, b.x + w / 2, { x: b.x, y: b.y + h / 2 }];
+  const below = b.y - (a.y + h);
+  const above = a.y - (b.y + h);
+  const line = (start, gap, near, edge) => rounded(near
+    ? [{ x: out, y: start }, { x: out, y: gap }, { x: middle, y: gap }, { x: middle, y: edge }]
+    : [{ x: out, y: start }, { x: out, y: gap }, { x: side.x - 16, y: gap }, { x: side.x - 16, y: side.y }, side]);
+  if (above >= 0) return line(a.y, a.y - Math.min(57, above * 2 / 3), above <= 120, b.y + h);
+  if (below >= 0) return line(a.y + h, a.y + h + Math.min(29, below / 2), below <= 120, b.y);
+  return line(a.y + h, Math.max(a.y, b.y) + h + 29, true, b.y + h);
+}
+
+// A name wider than its card is cut with a sign that it goes on. width: what the browser measured for the whole text.
+export function canvasCut(text, width, room) {
+  if (!(width > room)) return text;
+  return text.slice(0, Math.max(1, Math.floor(text.length * room / width) - 1)).trimEnd() + '…';
+}
+
+// ---------- Waiting, in words ----------
+// How long something waits. A dash when nobody has a time for it.
+export function canvasAge(value, now = Date.now()) {
+  const ms = now - Date.parse(value || '');
+  if (!Number.isFinite(ms)) return '–';
+  const hours = Math.max(0, Math.floor(ms / 3600000));
+  if (hours < 1) return 'Under an hour';
+  if (hours < 48) return hours + (hours === 1 ? ' hour' : ' hours');
+  return Math.floor(hours / 24) + ' days';
+}
+// The same as the end of a sentence: ", for 8 hours", or nothing (QA 23 Dec 2026).
+export const canvasWaited = (value, now) => { const age = canvasAge(value, now); return age === '–' ? '' : ', for ' + age.toLowerCase(); };
 
 export function canvasClamp(scale) {
   if (!Number.isFinite(scale)) return 1;

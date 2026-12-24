@@ -709,30 +709,85 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
   DB.prepare=prepare;
   assert.deepEqual(await jsonCall('/api/staff/application-service/deletion',{...post,headers:owner,data:{retryFiles:true}}),{pendingFiles:0});
 }
-// The Engine tab's "Needs attention" list, run from the page's own script with a small stand-in for the page (G4 and I14).
+// The Engine tab's "Needs attention" list, run from the page's own script with a small stand-in for the page (G4 and I14). It is read when the
+// tab opens; an owner sees the health issues in the card above it, not a second time here; each question names what it is about (QA 23 Dec 2026).
 {
   const element=tag=>({tag,children:[],listeners:{},hidden:false,textContent:'',append(...rows) {this.children.push(...rows);},replaceChildren(...rows) {this.children=rows;},
     addEventListener(name,action) {this.listeners[name]=action;}});
-  const parts={}, sent=[];
+  const parts={}, sent=[], asked=[], opened=[], keyboard=[];
   const byId=id=>parts[id]||=element('div');
   const words=item=>[item.textContent,...item.children.map(words)].join(' ').trim();
-  const model=(pendingFiles,canToggle)=>({pendingFiles,canToggle,sourceCapabilities:[],interviews:[],integrations:{},work:[],sources:[],email:{},applicationTiming:{},
-    health:{issues:['A health issue']},issues:[],mailboxes:[],deletions:canToggle?[{id:'c1',email:'someone@example.com',requestedAt:'2026-12-01'}]:[]});
-  let answer=model(3,true), left=1;
-  const context={byId,window:{confirm:()=>true},Intl,Date,JSON,String,Object,
+  const model=(pendingFiles,canToggle)=>({pendingFiles,canToggle,sourceCapabilities:[],interviews:[],integrations:{discovery:true,replies:false},work:[],sources:[],email:{},applicationTiming:{},
+    health:{issues:['A health issue']},issues:[],mailboxes:[],deletions:canToggle?[{id:'c1',email:'someone@example.com',requestedAt:'2026-12-01T09:00:00.000Z'}]:[]});
+  let answer=model(3,true), left=1, yes=true, reads=0, broken=false, open=null, ready=null;
+  const context={byId,window:{confirm:question=>{ asked.push(question); return yes; }},Intl,Date,JSON,String,Object,
+    whenStaffReady:start=>{ ready=start; },whenViewOpens:(part,load)=>{ open=load; },firstLoad:path=>context.api(path),
+    // Where the keyboard goes after a press (QA 23 Dec 2026): the rows are drawn again, so it goes to the message.
+    refocus:(control,message,failed)=>keyboard.push([control.textContent,message===byId('service-operations-feedback') && !message.hidden && failed]),
+    openCustomer:detail=>opened.push(detail),chip:text=>Object.assign(element('span'),{textContent:text}),
+    when:value=>value,dateLabel:value=>new Date(value).toISOString().slice(0,10),
     node:(tag,text,className)=>Object.assign(element(tag),{textContent:text??'',className}),
     tell:(target,text,error=false)=>Object.assign(target,{textContent:text,hidden:false,error}),
     showList:(target,rows,empty)=>target.replaceChildren(...(rows.length?rows:[Object.assign(element('li'),{textContent:empty})])),
-    api:async (path,options)=>{ if (!options) return answer; sent.push([path,options.data]); if (left instanceof Error) throw left; answer=model(left,true); return {pendingFiles:left}; }};
-  const script=(await readFile(new URL('../dist/application-operations.js',import.meta.url),'utf8')).replace(/^import .*$/m,'');
+    api:async (path,options)=>{ if (!options) { if (broken) throw new Error('No answer.'); reads++; return answer; } sent.push([path,options.data]); if (left instanceof Error) throw left; answer=model(left,true); return {pendingFiles:left}; }};
+  const script=(await readFile(new URL('../dist/application-operations.js',import.meta.url),'utf8')).replace(/^import .*$/gm,'');
   runInNewContext(script,context);
   const settle=()=>new Promise(resolve=>setTimeout(resolve,5));
   const rows=()=>byId('service-operations-issues').children;
+  const parts2=item=>[item,...item.children.flatMap(parts2)];
+  const press=(label,list=rows())=>list.flatMap(parts2).find(child=>child.textContent===label && child.listeners.click);
   const retry=()=>rows().flatMap(row=>row.children).find(child=>child.textContent==='Retry file removal');
   await settle();
+  assert.equal(reads,0,'nothing is asked before the Engine tab opens');
+  ready({can:new Set(['ops','settings'])});
+  // Nothing could be read yet: the headings say so, they do not stand over nothing (QA 23 Dec 2026).
+  const summaries=()=>['service-figures-summary','service-sources-summary'].map(id=>byId(id).textContent);
+  byId('service-operations').hidden=true;broken=true;
+  open();await settle();
+  assert.deepEqual([byId('service-operations').hidden,...rows().map(words),...summaries()],[false,'Not loaded.','Not loaded.','Not loaded.']);
+  broken=false;
+  open();await settle();
+  assert.equal(reads,1);
+  assert(!summaries().includes('Not loaded.'));
+  // A later read that fails leaves what was read before.
+  broken=true;const listed=rows().map(words);
+  open();await settle();
+  assert.deepEqual([rows().map(words),byId('service-operations-feedback').textContent],[listed,'No answer.']);
+  broken=false;
+  assert.deepEqual(rows().map(words).map(text=>text.split(' ')[0]),['3','Data'],'the Engine health card on the same tab already lists the health issues');
+  // The Bookings role has no Engine health card, so the list keeps them for it.
+  ready({can:new Set(['bookings'])});
+  open();await settle();
   // Deletion work comes first: the list folds after five rows, and this work has a legal deadline.
   assert.deepEqual(rows().map(words).map(text=>text.split(' ')[0]),['3','Data','A']);
   assert.match(words(rows()[0]),/^3 CV files of deleted customers are still in storage\./);
+  // A deletion request says when it was asked for and the last day the law allows, and its customer can be opened first.
+  const request=()=>words(rows()[1]).replace(/\s+/g,' ');
+  assert.match(request(),/^Data deletion requested · someone@example\.com · 2026-12-01, due by 2027-01-01/);
+  // Their window is asked for as the rest of Operations asks: the customer's id where the server gives it, else the email alone, never
+  // the email in the place of the id. A job, or an interview, opens on Jobs applied.
+  const asks=email=>{ opened.length=0; press(email,[...rows(),...byId('service-interviews').children]).listeners.click(); return JSON.parse(JSON.stringify(opened)); };
+  assert.deepEqual(asks('someone@example.com'),[{id:'c1',email:'someone@example.com'}]);
+  answer.issues=[{id:'w1',email:'work@example.com',company:'Openco',role:'Analyst',state:'checking',reason:'No receipt yet.',recovery:'Check it.'}];
+  answer.mailboxes=[{address:'box@example.com',email:'mail@example.com'}];
+  answer.interviews=[{id:'w2',email:'meet@example.com',vacancy_json:'{"company":"Openco","role":"Analyst"}',meeting_json:null,deadline:null}];
+  open();await settle();
+  assert.deepEqual(['work@example.com','mail@example.com','meet@example.com'].flatMap(asks),
+    [{email:'work@example.com',tab:'jobs'},{email:'mail@example.com'},{email:'meet@example.com',tab:'jobs'}]);
+  Object.assign(answer,{issues:[],mailboxes:[],interviews:[]});
+  answer.deletions[0].requestedAt='2027-01-31T10:00:00.000Z';
+  open();await settle();
+  assert.match(request(),/due by 2027-02-28/,'a month after 31 January is the end of February');
+  // Deleting and pausing ask first, in words that name the person or the switch. No changes nothing.
+  yes=false;
+  await press('Delete GradHarbour records').listeners.click();
+  assert.match(asked.at(-1),/someone@example\.com.*cannot be undone/);
+  const switches=()=>byId('service-integration-controls').children;
+  assert.deepEqual(switches().map(words).map(text=>text.replace(/\s+/g,' ')),['Discovery finds new roles On Pause discovery','Replies reads employer replies Paused Resume replies']);
+  await press('Pause discovery',switches()).listeners.click();
+  assert.match(asked.at(-1),/^Pause discovery\?/);
+  assert.equal(sent.length,0);
+  yes=true;
   await retry().listeners.click();await settle();
   assert.deepEqual(JSON.parse(JSON.stringify(sent)),[['/api/staff/application-service/deletion',{retryFiles:true}]]);
   assert.match(words(rows()[0]),/^1 CV file of a deleted customer is still in storage\./);
@@ -747,10 +802,15 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
   await button.listeners.click();await settle();
   assert.equal(byId('service-operations-feedback').textContent,'All waiting files are removed.');
   assert.equal(retry(),undefined);
-  // Only an owner can remove files, so nobody else is offered the button.
+  await press('Resume replies',switches()).listeners.click();
+  assert.deepEqual(JSON.parse(JSON.stringify(sent.at(-1))),['/api/staff/application-service/integrations',{integration:'replies',enabled:true}]);
+  await press('Delete GradHarbour records').listeners.click();
+  assert.deepEqual(keyboard,[['Retry file removal',true],['Retry file removal',true],['Retry file removal',true],['Resume replies',true],['Delete GradHarbour records',true]]);
+  // Only an owner can remove files or use the switches, so nobody else is offered the buttons.
   answer=model(3,false);
   await byId('service-operations-refresh').listeners.click();
   assert.equal(retry(),undefined);
+  assert.equal(byId('service-switches').hidden,true);
 }
 env.GRADHARBOUR_BOOKING_MAIL_KEY='b'.repeat(32);
 env.GRADHARBOUR_PUBLIC_EMAIL='gradharbour@example.com';

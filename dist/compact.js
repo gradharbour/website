@@ -1,6 +1,7 @@
 // Long lists stay short. A list marked data-compact="N" shows its first N rows and a "Show all" button under it.
 // The page's own code still renders every row; this only hides the extra rows until the button is pressed.
 // data-compact-pager="id" names the list's "Load older" button, which waits until the list is opened.
+// data-compact-lists="N" on a board does the same for each list in it: the leads board draws its columns anew after every change.
 function apply(list, toggle) {
   const limit = Math.max(1, Number(list.dataset.compact) || 5);
   const rows = [...list.children].filter((row) => !row.hidden);
@@ -44,3 +45,21 @@ function setup(list) {
 }
 
 for (const list of document.querySelectorAll('[data-compact]')) setup(list);
+
+for (const board of document.querySelectorAll('[data-compact-lists]')) {
+  // A column somebody opened stays open when the board is drawn again. It is known by its name.
+  const opened = new Set();
+  const shorten = () => {
+    for (const list of board.querySelectorAll('ul:not([data-compact])')) {
+      list.dataset.compact = board.dataset.compactLists;
+      list.classList.toggle('is-open', opened.has(list.getAttribute('aria-label')));
+      setup(list);
+    }
+  };
+  board.addEventListener('click', (event) => {
+    const list = event.target.closest('.gh-more')?.previousElementSibling;
+    if (list) opened[list.classList.contains('is-open') ? 'add' : 'delete'](list.getAttribute('aria-label'));
+  });
+  shorten();
+  new MutationObserver(shorten).observe(board, { childList: true });
+}

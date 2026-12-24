@@ -12,7 +12,8 @@ import '/staff-canvas.js';
 import '/staff-workflow.js';
 import '/staff-automations.js';
 import { api, node, button, addLink, byId, tell, run, showList, dateLabel, applicationLabels } from './portal-shared.js';
-import { answerList, staffReady } from '/staff-crm-kit.js';
+import { answerList, staffReady, whenViewOpens } from '/staff-crm-kit.js';
+import { addedText } from '/staff-apply-queue-rules.js';
 
 const candidateSelect = byId('candidate-select');
 const matchForm = byId('match-form');
@@ -295,9 +296,12 @@ const activitySearch = byId('activity-search');
 const moreActivity = byId('more-activity');
 let activityBefore = null;
 let activityTicket = 0;
+// The search whose rows are on screen. "Show earlier" goes on with it, not with words typed since (QA 23 Dec 2026, G10).
+let activityQuery = { q: '', kind: '' };
 async function loadAudit(append = false) {
   const ticket = ++activityTicket;
-  const query = new URLSearchParams({ q: activitySearch.elements.q.value.trim(), kind: activitySearch.elements.kind.value });
+  if (!append) activityQuery = { q: activitySearch.elements.q.value.trim(), kind: activitySearch.elements.kind.value };
+  const query = new URLSearchParams(activityQuery);
   if (append && activityBefore) query.set('before', activityBefore);
   const { activity, nextBefore } = await api('/api/staff/activity?' + query);
   // A newer search started while this one loaded (say, Who changed twice): only the newest one shows.
@@ -309,7 +313,7 @@ async function loadAudit(append = false) {
     const about = event.candidateEmail || subject;
     const line = node('p');
     const who = [ACTIVITY_KIND[event.kind] || event.kind, event.details?.role ? ROLE_LABEL[event.details.role] || event.details.role : ''];
-    line.append(node('code', event.trackingId), ' · ' + [...who, event.actorEmail, activityTime.format(new Date(event.occurredAt))].filter(Boolean).join(' · '));
+    line.append(node('code', event.trackingId), ' · ' + [...who, event.actorEmail].filter(Boolean).join(' · ') + ' · ', node('span', activityTime.format(new Date(event.occurredAt))));
     row.append(node('h3', event.action + (about && about !== event.actorEmail ? ' · ' + about : '')), line);
     return row;
   });
@@ -319,20 +323,38 @@ async function loadAudit(append = false) {
   moreActivity.hidden = !nextBefore;
 }
 
+// The log is read when the Team tab is first opened. A change made on another tab before that has nothing to refresh.
+let activityOpened = false;
 function refreshAudit(append = false) {
+  if (!activityOpened) return Promise.resolve();
   const feedback = byId('activity-feedback');
   feedback.hidden = true;
-  return loadAudit(append === true).catch((error) => tell(feedback, error.message, true));
+  const load = loadAudit(append === true);
+  const ticket = activityTicket;
+  return load.catch((error) => {
+    if (ticket !== activityTicket) return; // a newer search is on its way
+    tell(feedback, error.message, true);
+    if (append === true) return;
+    // The rows of an earlier search are no answer to this one, and they stood between the search and this message (QA 23 Dec 2026).
+    byId('staff-activity').replaceChildren();
+    moreActivity.hidden = true;
+  });
 }
 
-byId('refresh-staff-activity').addEventListener('click', () => refreshAudit());
-moreActivity.addEventListener('click', () => refreshAudit(true));
+// A press here that fails: the reason stands under the list and comes into view (QA 23 Dec 2026).
+async function readAudit(append = false) {
+  await refreshAudit(append);
+  const feedback = byId('activity-feedback');
+  if (!feedback.hidden) feedback.scrollIntoView({ block: 'nearest' });
+}
+byId('refresh-staff-activity').addEventListener('click', () => readAudit());
+moreActivity.addEventListener('click', () => readAudit(true));
 activitySearch.addEventListener('submit', (event) => {
   event.preventDefault();
-  refreshAudit();
+  readAudit();
 });
 // Picking whose activity to see shows it at once, as the filters on the other tabs do.
-activitySearch.elements.kind.addEventListener('change', () => refreshAudit());
+activitySearch.elements.kind.addEventListener('change', () => readAudit());
 
 const inboxFeedback = byId('inbox-feedback');
 const moreSupport = byId('more-support');
@@ -454,10 +476,12 @@ matchForm.addEventListener('submit', (event) => {
   event.preventDefault();
   run(matchForm, byId('match-save'), async () => {
     const data = { ...Object.fromEntries(new FormData(matchForm)), candidateId: candidateSelect.value };
-    await api('/api/staff/matches', { method: 'POST', data });
+    const { match, queue } = await api('/api/staff/matches', { method: 'POST', data });
     if (candidateSelect.value !== data.candidateId) return;
     matchForm.reset();
-    await showCandidateChange(data.candidateId, 'Job match added.');
+    await showCandidateChange(data.candidateId, addedText(queue));
+    recordFeedback.append(' ');
+    addLink(recordFeedback, 'Open it in the Apply queue', '#apply-queue?match=' + encodeURIComponent(match.id));
   });
 });
 
@@ -469,7 +493,8 @@ let accessUpdating = false;
 // Team access (owner only; the server checks it too). One row per teammate: role, change role, remove or give back.
 async function renderStaffAccess() {
   const { members } = await api('/api/staff/access');
-  showList(membersList, members.map(({ email, role, enabled, source }) => {
+  // People who left stand last.
+  showList(membersList, [...members].sort((a, b) => b.enabled - a.enabled).map(({ email, role, enabled, source }) => {
     const row = node('li', '', 's-member');
     const label = ROLE_LABEL[role] || role;
     row.append(node('h3', email), node('p', enabled ? label + (source === 'settings' ? ' · from site settings' : '') : 'No access · was ' + label));
@@ -487,6 +512,20 @@ async function renderStaffAccess() {
     row.append(actions);
     return row;
   }), 'No teammates yet.');
+}
+
+// This panel has no Refresh, so a first read that fails can be tried again in its message (QA 23 Dec 2026).
+async function openStaffAccess(again = false) {
+  try {
+    await renderStaffAccess();
+    if (!again) return;
+    accessFeedback.hidden = true;
+    membersList.querySelector('button')?.focus();
+  } catch (error) {
+    tell(accessFeedback, error.message, true);
+    accessFeedback.append(' ', button('Try again', () => openStaffAccess(true)));
+    if (again) accessFeedback.focus();
+  }
 }
 
 async function saveStaffAccess(email, role, enabled) {
@@ -548,8 +587,11 @@ async function init() {
   byId('staff-loading').hidden = true;
   staffReady({ role: user.role, email: user.email, can: user.can });
   document.dispatchEvent(new CustomEvent('gh:staff-ready', { detail: { role: user.role } }));
-  if (can.has('team')) renderStaffAccess().catch((error) => tell(accessFeedback, error.message, true));
-  if (can.has('audit')) refreshAudit();
+  // Who has access and the activity log are only on the Team tab, so they are read when it opens.
+  whenViewOpens(byId('access'), () => {
+    if (can.has('team')) openStaffAccess();
+    if (can.has('audit')) { activityOpened = true; refreshAudit(); }
+  });
   if (!can.has('ops')) return;
   loadInbox();
   await loadCandidates();

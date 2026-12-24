@@ -66,7 +66,9 @@ document.addEventListener('pointerleave', () => { lit?.classList.remove('is-lit'
 // ---------- Header firms up after scrolling ----------
 const top = document.querySelector('.c-top');
 if (top) {
-  const paint = () => top.classList.toggle('is-scrolled', scrollY > 6);
+  // A scrolled header is up to 16px lower, and the page moves up by as much. With one limit for both ways a small
+  // scroll went to and fro for ever and the whole page trembled (QA 23 Dec 2026).
+  const paint = () => top.classList.toggle('is-scrolled', scrollY > (top.classList.contains('is-scrolled') ? 6 : 24));
   addEventListener('scroll', paint, { passive: true });
   paint();
 }

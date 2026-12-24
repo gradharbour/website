@@ -2,7 +2,7 @@
 // teammate, a small DOM builder, status chips, Irish dates, the remembered date filter, form answers, reply templates
 // and the links that open Gmail, WhatsApp or LinkedIn. Pages are built with DOM calls only (no HTML strings), so they
 // work under the site's Content-Security-Policy and Trusted Types.
-import { api, node } from '/portal-shared.js';
+import { api, node, refocus } from '/portal-shared.js';
 
 // ---------- The signed-in teammate ----------
 // staff.js calls staffReady once it knows the role. Each CRM screen starts from whenStaffReady, whatever order the
@@ -77,6 +77,12 @@ export function say(element, text, error = false) {
   element.textContent = text;
   element.hidden = !text;
   element.toggleAttribute('data-error', error);
+}
+// After a press: the button has the keyboard again, or its message has when the press failed (refocus). The message stands under the button
+// and was out of sight at the lower edge of a screen or a sheet: it comes into view, unless the person went on elsewhere (QA 23 Dec 2026).
+export function showAnswer(button, message, failed = false) {
+  refocus(button, message, failed);
+  if (message.parentElement?.contains(document.activeElement)) message.scrollIntoView({ block: 'nearest' });
 }
 
 // Turns a page's own select options into a lookup: { value: label }.

@@ -188,6 +188,77 @@ try {
       await staff.close();
       views++;
     }
+    // Settings on a phone and on a wide window, each row open once: a reply template with a long name stays in its card and its fields stand
+    // apart, a support day has its two times beside it, and the names of the sheets fit their list (QA 23 Dec 2026). Sizes only, so once.
+    if (theme === 'light') for (const width of [390, 1280]) {
+      const staff = await open('owner', '/staff#settings', { theme, width }, `Boolean(document.querySelector('#setting-support') && document.querySelector('#setting-export'))`);
+      const fits = await staff.run(`(() => {
+        const bad = [], box = (node) => node.getBoundingClientRect(), only = (id) => { for (const row of document.querySelectorAll('.set-list details.set-row')) row.open = row.id === id; };
+        only('setting-templates');
+        const card = document.querySelector('.crm-template'), name = card.querySelector('input');
+        card.open = true; name.value = 'Donaudampfschifffahrtselektrizitaetenhauptbetriebswerkbaute'; name.dispatchEvent(new Event('input'));
+        for (const node of card.querySelectorAll('*')) if (box(node).width && box(node).right > box(card).right) bad.push('template: ' + node.tagName + ' stands ' + Math.round(box(node).right - box(card).right) + 'px outside its card');
+        const parts = [...card.children].filter((node) => box(node).height).map(box);
+        for (let i = 1; i < parts.length; i++) if (parts[i].top - parts[i - 1].bottom < 8) bad.push('template: field ' + i + ' sticks to the one above it');
+        only('setting-support');
+        for (const day of document.querySelectorAll('.set-day')) { const middles = [...day.children].map((node) => (box(node).top + box(node).bottom) / 2); if (Math.max(...middles) - Math.min(...middles) > 3) bad.push('support: ' + day.textContent.trim() + ' takes two lines'); }
+        only('setting-export');
+        const pick = document.getElementById('export-sheet'), style = getComputedStyle(pick), pen = document.createElement('canvas').getContext('2d');
+        pen.font = style.fontWeight + ' ' + style.fontSize + ' ' + style.fontFamily;
+        const room = pick.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - 16; // 16: the arrow
+        for (const one of pick.options) if (pen.measureText(one.text).width > room) bad.push('export: "' + one.text + '" is cut off');
+        if (document.documentElement.scrollWidth > innerWidth) bad.push('the page scrolls sideways');
+        return { days: document.querySelectorAll('.set-day').length, bad };
+      })()`);
+      assert.deepEqual(fits, { days: 7, bad: [] }, `Settings at ${width}px`);
+      await staff.close();
+      views++;
+    }
+    // On a wide window two panels stand beside each other: no row in them is cut off, a call keeps room for its words beside its two buttons,
+    // lines are as long as the words over them, and the map is as wide as its frame (QA 23 Dec 2026).
+    if (theme === 'light') for (const width of [1440, 1920]) {
+      const staff = await open('owner', '/staff#growth', { theme, width }, `Boolean(document.querySelector('#growth.is-active #funnel .growth-pair')?.getClientRects().length)`);
+      const bad = await staff.run(`(async () => {
+        const bad = [], wide = (selector) => document.querySelector(selector).getBoundingClientRect().width;
+        for (const tab of ['growth', 'engine', 'workflow']) {
+          location.hash = tab;
+          for (let i = 0; i < 40 && !(document.querySelector('#' + tab + '.is-active') && (tab !== 'engine' || document.querySelector('#engine .d-hit') && document.getElementById('service-sources-summary').textContent)); i++) await new Promise((done) => setTimeout(done, 100));
+          for (const line of document.querySelectorAll('#' + tab + ' .set-row > summary > .crm-summary')) if (line.scrollWidth > line.clientWidth + 1 && getComputedStyle(line).overflowX !== 'visible') bad.push(tab + ': "' + line.textContent + '" is cut off');
+        }
+        if (wide('#wf-stage') < document.getElementById('workflow-canvas').clientWidth - 1) bad.push('the map is ' + Math.round(wide('#wf-stage')) + 'px wide in a frame of ' + document.getElementById('workflow-canvas').clientWidth);
+        location.hash = 'engine'; await new Promise((done) => setTimeout(done, 300));
+        for (const row of document.querySelectorAll('#engine .d-hit')) if (parseFloat(getComputedStyle(row).marginLeft) < 0 && getComputedStyle(row).clipPath === 'none') bad.push('engine: the line of "' + row.textContent.trim().slice(0, 30) + '" is longer than the others');
+        location.hash = 'growth'; await new Promise((done) => setTimeout(done, 300));
+        if (wide('#funnel .growth-pair > div') < 420) bad.push('growth: the calls have ' + Math.round(wide('#funnel .growth-pair > div')) + 'px');
+        if (document.documentElement.scrollWidth > innerWidth) bad.push('the page scrolls sideways');
+        return bad;
+      })()`);
+      assert.deepEqual(bad, [], `Growth, Engine and Workflow at ${width}px`);
+      await staff.close();
+      views++;
+    }
+    // The header gets lower once the page is scrolled and the page moves up by as much: after a small scroll the two went to and fro
+    // for ever, about 30 times a second (QA 23 Dec 2026). The staff console and the dashboard share the header.
+    if (theme === 'light') for (const [who, path, wanted] of [['owner', '/staff#settings', `Boolean(document.querySelector('#setting-export'))`],
+      ['cara', '/dashboard', `Boolean(document.querySelector('.c-range [aria-pressed="true"]'))`]]) {
+      const page = await open(who, path, { theme, width: 1280 }, wanted);
+      const still = await page.run(`(async () => {
+        const wait = (ms) => new Promise((done) => setTimeout(done, ms)), header = document.querySelector('.c-top'), trembles = [];
+        let turns = 0;
+        new MutationObserver((list) => { turns += list.length; }).observe(header, { attributeFilter: ['class'] });
+        for (const to of [9, 12, 20, 40]) {
+          scrollTo(0, 0); await wait(500); scrollTo(0, to); await wait(600);
+          turns = 0; await wait(700);
+          if (turns) trembles.push('scrolled by ' + to + 'px: ' + turns + ' changes in 0.7 s');
+        }
+        const lower = header.classList.contains('is-scrolled'); // also says that the page was long enough to scroll
+        scrollTo(0, 0); await wait(500);
+        return { lower, back: !header.classList.contains('is-scrolled'), trembles };
+      })()`);
+      assert.deepEqual(still, { lower: true, back: true, trembles: [] }, `${who} ${path}: the page stands still after a small scroll`);
+      await page.close();
+      views++;
+    }
   }
   // 4. A role that the team has to decide is one line of Today. It is pressed on its mark, just after its words and at its end.
   // With motion, because only then a pressed button moves.

@@ -2002,11 +2002,36 @@ delete env.GRADHARBOUR_RESEND_KEY;
   // Behaviour, not source text: the page's rules module is plain JS, so run it. A regression of #62 (owner Close on blocked rows) fails here.
   const rules = await import('../dist/staff-apply-queue-rules.js');
   assert.match(page, /from '\/staff-apply-queue-rules\.js'/, 'the page uses the rules module');
-  for (const state of ['ready-to-apply', 'needs-person', 'waiting-customer', 'applied', 'reply']) {
-    assert.equal(rules.canCloseBlocked({ state, blocked: 'Service paused' }, true), true, 'owner can Close a blocked ' + state + ' row');
-    assert.equal(rules.canCloseBlocked({ state, blocked: 'Service paused' }, false), false, 'staff cannot Close a blocked ' + state + ' row');
+  // Ready to decide too (second round, 23 Dec 2026): nobody can approve such a role, so without Close it stayed there for ever.
+  for (const state of ['ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer', 'applied', 'reply']) {
+    assert.equal(rules.canCloseBlocked({ state, blocked: 'Service paused' }, true), true, 'its holder or an owner can Close a blocked ' + state + ' row');
+    assert.equal(rules.canCloseBlocked({ state, blocked: 'Service paused' }, false), false, 'other staff cannot Close a blocked ' + state + ' row');
   }
-  for (const state of ['ready-to-decide', 'closed']) assert.equal(rules.canCloseBlocked({ state, blocked: 'Service paused' }, true), false, 'no Close for blocked ' + state);
+  assert.equal(rules.canCloseBlocked({ state: 'closed', blocked: 'Service paused' }, true), false, 'no Close for a closed row');
+  // The server lets the person who holds the role record an application that was sent just before the block (applydeskMove).
+  for (const state of ['ready-to-apply', 'needs-person']) assert.equal(rules.recordsBlocked({ state, blocked: 'Service paused' }, true), true, state);
+  assert.deepEqual([rules.recordsBlocked({ state: 'needs-person', blocked: 'Service paused' }, false), rules.recordsBlocked({ state: 'ready-to-decide', blocked: 'Service paused' }, true),
+    rules.recordsBlocked({ state: 'needs-person', blocked: null }, true)], [false, false, false]);
+  // A role that is over takes no application any more: the server refuses it (recordApplication), so the page offers Close alone.
+  const over = [...(await readFile(new URL('./applydesk-autopilot.mjs', import.meta.url), 'utf8')).match(/^const APPLYDESK_STOPPED = \{(.*)\};$/m)[1].matchAll(/: '([^']+)'/g)].map(([, text]) => text);
+  assert.ok(over.length >= 2, over.join(' | '));
+  for (const blocked of over) assert.deepEqual([rules.recordsBlocked({ state: 'needs-person', blocked }, true), rules.canCloseBlocked({ state: 'needs-person', blocked }, true)], [false, true], blocked);
+  // What the team reads after adding a role by hand (Customers): where it waits, and what the queue already knows about it.
+  assert.equal(rules.addedText({ state: 'ready-to-decide', note: null }), 'Job match added. It waits in the Apply queue, under Ready to decide.');
+  assert.equal(rules.addedText({ state: 'ready-to-decide', note: 'Looks like a duplicate: the same role at Openco is already in the queue.' }),
+    'Job match added. It waits in the Apply queue, under Ready to decide. Looks like a duplicate: the same role at Openco is already in the queue.');
+  assert.equal(rules.addedText({ state: 'closed', note: 'Dropped: duplicate.' }), 'Job match added. Dropped: duplicate.');
+  assert.match(await readFile(new URL('../dist/staff.js', import.meta.url), 'utf8'), /addedText\(queue\)/, 'Customers uses it');
+  // The apply pack holds the saved ids; the page says them in the words of the customer's own form (dashboard.html).
+  const own = await readFile(new URL('../dist/dashboard.html', import.meta.url), 'utf8');
+  for (const [key, name] of [['visa-type', 'visaType'], ['notice-period', 'noticePeriod'], ['education-level', 'educationLevel'], ['relocate', 'relocate'], ['driving-licence', 'drivingLicence']]) {
+    const lists = [...own.matchAll(new RegExp('<select name="' + name + '"[^>]*>(.*?)</select>', 'gs'))].map(([, options]) => [...options.matchAll(/<option value="([^"]+)">([^<]*)/g)]);
+    const options = lists.sort((a, b) => b.length - a.length)[0];
+    assert.ok(options?.length >= 2, name + ' is on the form');
+    for (const [, value, label] of options) assert.equal(rules.answerText({ key, value }), label, key + ' ' + value);
+  }
+  assert.deepEqual([rules.answerText({ key: 'sponsorship', value: 'needs' }), rules.answerText({ key: 'sponsorship', value: 'no' })], ['Needs sponsorship', 'Does not need sponsorship']);
+  assert.equal(rules.answerText({ key: 'city', value: 'no' }), 'no', 'words the customer typed stay as they are');
   const waiting = { state: 'needs-person', blocked: null, takenBy: null };
   assert.equal(rules.needsHands(waiting), true, 'a free role needing a person counts');
   assert.equal(rules.needsHands({ ...waiting, blocked: 'Service paused' }), false, 'a blocked role does not count');

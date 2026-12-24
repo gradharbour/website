@@ -1,6 +1,6 @@
 // Operations > Team > Apply Desk agents. The owner creates one key per agent (shown once) and revokes keys; admins see
 // the list. Presentation only: the server checks the role on every request (server/agents.mjs).
-import { api, node, button, byId, tell, showList } from '/portal-shared.js';
+import { api, node, button, byId, tell, showList, refocus } from '/portal-shared.js';
 import { whenViewOpens } from '/staff-crm-kit.js';
 
 const panel = byId('agents');
@@ -38,6 +38,7 @@ async function loadAgents() {
           tell(feedback, error.message, true);
           control.disabled = false;
         }
+        refocus(control, feedback, true); // the button is gone with the key, or off: the message has the keyboard
       }));
       row.append(actions);
     }
@@ -70,6 +71,7 @@ form.addEventListener('submit', async (event) => {
     tell(feedback, error.message, true);
   } finally {
     submit.disabled = false;
+    refocus(submit, feedback, true);
   }
 });
 
@@ -81,10 +83,12 @@ byId('agent-key-copy').addEventListener('click', async () => {
     keyField.select();
     tell(feedback, 'Select the key and copy it.', true);
   }
+  feedback.scrollIntoView({ block: 'nearest' }); // it stands under the button (QA 23 Dec 2026)
 });
 byId('agent-key-done').addEventListener('click', () => {
   keyField.value = '';
   reveal.hidden = true;
+  form.closest('details').querySelector('summary').focus();
 });
 byId('refresh-agents').addEventListener('click', refreshAgents);
 
