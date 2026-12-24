@@ -26,7 +26,7 @@ async function open(browser, role, email, hash = '') {
     const request = route.request();
     const url = new URL(request.url());
     if (url.origin !== 'https://queue.invalid') return route.abort();
-    if (url.pathname === '/') return route.fulfill({ contentType: 'text/html', body: '<div id="aq-root"></div>' });
+    if (url.pathname === '/') return route.fulfill({ contentType: 'text/html', body: '<div class="s-view is-active"><div id="aq-root"></div></div>' });
     if (/^\/[a-z0-9-]+\.js$/.test(url.pathname)) return route.fulfill({ contentType: 'text/javascript', body: await readFile('dist' + url.pathname) });
     if (url.pathname === '/api/staff/apply-queue' && request.method() === 'GET') return route.fulfill({ json: { items, counts: {} } });
     const cloud = url.pathname.match(/^\/api\/staff\/apply-queue\/([^/]+)\/cloud(?:\/([a-z]+))?$/);
@@ -87,7 +87,7 @@ try {
 
   // A closed session on a ready role offers Start again; the server's refusal shows in the status line.
   await page.locator('.aq-chips button[data-state="ready-to-apply"]').click();
-  assert.deepEqual(await cloudButtons(page, 'm-start'), ['Start in the cloud']);
+  assert.equal(await row(page, 'm-start').locator('.aq-cloud').count(), 0, 'no session, no panel: Start is one of the role\'s own choices');
   assert.equal(await row(page, 'm-start').getByRole('link', { name: 'Open live view' }).count(), 0, 'no live view for a closed session');
   await row(page, 'm-start').getByRole('button', { name: 'Start in the cloud' }).click();
   await page.getByText('Cloud applying is switched off.', { exact: true }).waitFor();

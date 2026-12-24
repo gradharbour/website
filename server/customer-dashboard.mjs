@@ -163,20 +163,24 @@ async function customerDetails(env, user) {
     visaMax: permissionEndMax() };
 }
 
-async function detailsSave(request, env, user) {
-  const { values } = await readJson(request, 60000);
+// by: the teammate who fills it in for the customer ({ user, channel, note }): the same record and the same checks, except that a part may
+// stay unfinished, because a call seldom brings every answer.
+async function detailsSave(request, env, user, by = null) {
+  const { values, ...told } = await readJson(request, 60000);
+  if (by) Object.assign(by, { channel: setupChannel(told.channel), note: field(told.note, 'Note', 300) });
   const sent = {};
-  if (values && typeof values === 'object' && !Array.isArray(values)) for (const [key] of DETAILS_FORM) if (values[key] !== undefined) sent[key] = values[key];
+  const keys = [...DETAILS_FORM.map(([key]) => key), ...(by ? DETAILS_TEAM : [])];
+  if (values && typeof values === 'object' && !Array.isArray(values)) for (const key of keys) if (values[key] !== undefined) sent[key] = values[key];
   if (!Object.keys(sent).length) fail(422, 'Send the details to save.');
   // Somebody else can save another part at the same moment (a second tab, the team): then this part goes on top of what they saved.
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    if (await detailsSaveOnce(env, user, new URL(request.url).origin, { ...sent }, values.linkedinWas)) return json(await customerDetails(env, user));
+    if (await detailsSaveOnce(env, user, new URL(request.url).origin, { ...sent }, values.linkedinWas, by)) return json(await customerDetails(env, user));
   }
-  fail(409, 'Your details changed in another tab. Reload this page and try again.');
+  fail(409, by ? 'The customer or a teammate is changing these details now. Try again.' : 'Your details changed in another tab. Reload this page and try again.');
 }
 
 // Saves the answers that were sent. False when the saved details changed since they were read here, and nothing was written then.
-async function detailsSaveOnce(env, user, origin, sent, linkedinWas) {
+async function detailsSaveOnce(env, user, origin, sent, linkedinWas, by = null) {
   const db = env.DB;
   const record = await detailsRecord(db, user.id);
   const { permission, draft, cv, known } = record;
@@ -195,16 +199,19 @@ async function detailsSaveOnce(env, user, origin, sent, linkedinWas) {
   if (has('visaType')) { sent.visaExpiry ??= clean.visaExpiry; next.visaExpiry = clean.visaExpiry; sent.workRight ??= next.workRight || ''; }
   const profile = detailsWhole(next);
   const missing = detailsMissing(profile).filter(([key]) => has(key));
-  if (missing.length) fail(422, 'Fill in: ' + missing.map(([, label]) => label).join(', ') + '.');
+  if (missing.length && !by) fail(422, 'Fill in: ' + missing.map(([, label]) => label).join(', ') + '.');
   const at = now();
   if (has('roles', 'locations')) profile.jobWantedAt = at;
-  if (!permission && cv && detailsReady(profile)) return detailsSwitchOn(env, user, origin, record, profile, Object.keys(sent), at);
+  // How the team got the answers stays on record, as for its other work on the set-up (customer-setup.mjs).
+  const setup = by ? [stmt(db, `INSERT INTO customer_setups (id, candidate_id, revision, action, channel, note, staff_email, created_at) VALUES (?, ?, NULL, 'profile', ?, ?, ?, ?)`,
+    crypto.randomUUID(), user.id, by.channel, by.note, by.user.email, at)] : [];
+  if (!permission && cv && detailsReady(profile)) return detailsSwitchOn(env, user, origin, record, profile, Object.keys(sent), at, by?.user || null, setup);
 
   const table = permission ? 'application_permissions' : 'onboarding_drafts';
   const text = JSON.stringify(profile);
   const saved = [`EXISTS (SELECT 1 FROM ${table} WHERE candidate_id = ? AND updated_at = ? AND profile_json = ?)`, user.id, at, text];
   const [, written] = await batch(db, [
-    ensureCandidate(db, user),
+    by ? stmt(db, 'SELECT 1') : ensureCandidate(db, user),
     permission
       // The setting stays as it is: a pause stays a pause, and only "Start applications again" ends it.
       ? stmt(db, `UPDATE application_permissions SET profile_json = ?, revision = revision + 1, updated_at = ? WHERE candidate_id = ? AND revision = ? RETURNING updated_at`,
@@ -213,7 +220,8 @@ async function detailsSaveOnce(env, user, origin, sent, linkedinWas) {
           ON CONFLICT(candidate_id) DO UPDATE SET cv_id = excluded.cv_id, profile_json = excluded.profile_json, updated_at = excluded.updated_at
           WHERE onboarding_drafts.updated_at = ? AND onboarding_drafts.profile_json = ? RETURNING updated_at`,
         user.id, cv?.id || '', text, at, draft?.updated_at || '', draft?.profile_json || ''),
-    trackActivity(db, 'customer', user, 'Details saved', user.id, at, { candidateId: user.id, afterWrite: true, details: { answers: Object.keys(sent) } }),
+    trackActivity(db, by ? 'staff' : 'customer', by?.user || user, 'Details saved', user.id, at, { candidateId: user.id, afterWrite: true, details: { answers: Object.keys(sent) } }),
+    ...setup,
     ...(permission ? [stmt(db, `INSERT OR IGNORE INTO application_permission_events SELECT candidate_id, revision, mode, updated_at FROM application_permissions
         WHERE candidate_id = ? AND updated_at = ?`, user.id, at)] : []),
     // The team's form opens with its own saved progress when there is any, so the same answers go there too.
@@ -221,23 +229,26 @@ async function detailsSaveOnce(env, user, origin, sent, linkedinWas) {
       JSON.stringify({ ...jsonOr(draft.profile_json, {}), ...Object.fromEntries(Object.keys(sent).map((key) => [key, profile[key]])) }), at, user.id, draft.profile_json, ...saved.slice(1))] : []),
     ...detailsCopies(db, user.id, profile, Object.keys(sent), at, saved),
     // Last: it writes the link into the form again, and the copies above look for the form as it was saved.
-    ...linkedinFromForm(db, user, user.id, 'customer', profile, linkBefore, table, at),
+    ...linkedinFromForm(db, by?.user || user, user.id, by ? by.user.email : 'customer', profile, linkBefore, table, at),
   ]);
   return written.results.length > 0;
 }
 
 // The first time everything is there: applications go on, and the customer gets the email that says so. by: the teammate, when it was not the
 // customer who brought the last piece.
-async function detailsSwitchOn(env, user, origin, { cv, draft, known }, profile, keys, at, by = null) {
+async function detailsSwitchOn(env, user, origin, { cv, draft, known }, profile, keys, at, by = null, more = []) {
   const db = env.DB;
   profile.jobWantedAt = at;
   const text = JSON.stringify(profile);
   const saved = ['EXISTS (SELECT 1 FROM application_permissions WHERE candidate_id = ? AND updated_at = ? AND profile_json = ?)', user.id, at, text];
+  // Who wrote the LinkedIn link: the teammate only when it was among the answers they typed.
+  const linkBy = by && keys.includes('linkedin') ? by : null;
   const revision = await serviceSettingSave(env, user, origin, { previous: null, mode: 'active', cvId: cv.id, profile, at, more: [
     trackActivity(db, !by ? 'customer' : by.isAgent ? 'agent' : 'staff', by || user, 'Application service turned on', user.id, at, { candidateId: user.id, afterWrite: true, details: { mode: 'active', revision: 1 } }),
     ...(draft ? [stmt(db, `DELETE FROM onboarding_drafts WHERE candidate_id = ? AND profile_json = ? AND ${saved[0]}`, user.id, draft.profile_json, ...saved.slice(1))] : []),
     ...detailsCopies(db, user.id, profile, keys, at, saved),
-    ...linkedinFromForm(db, user, user.id, 'customer', profile, known.linkedin || '', 'application_permissions', at),
+    ...linkedinFromForm(db, linkBy || user, user.id, linkBy ? linkBy.email : 'customer', profile, known.linkedin || '', 'application_permissions', at),
+    ...more,
   ] });
   return revision !== null;
 }
@@ -323,6 +334,17 @@ async function customerDashboardRoute(request, env, url, user) {
   }
   if (CUSTOMER_OLD_PAGE.test(method + ' ' + pathname)) fail(410, 'Your dashboard was updated. Reload this page.');
   return null;
+}
+
+// PUT /api/staff/candidates/:id/details { values, channel, note }: the team fills in the customer's own details (staff-customer-setup.js).
+async function staffDetails(request, env, url, user) {
+  const match = url.pathname.match(/^\/api\/staff\/candidates\/([^/]+)\/details$/);
+  if (!match) return null;
+  if (request.method !== 'PUT') fail(405, 'Use PUT to save the details.');
+  const customer = await stmt(env.DB, 'SELECT id, email FROM candidates WHERE id = ?', decodePath(match[1])).first();
+  if (!customer) fail(404, 'This customer was not found.');
+  user.tracked = true;
+  return detailsSave(request, env, customer, { user });
 }
 
 async function staffWeeklyGoal(request, env, url, user) {

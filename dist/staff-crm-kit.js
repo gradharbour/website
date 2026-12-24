@@ -2,7 +2,7 @@
 // teammate, a small DOM builder, status chips, Irish dates, the remembered date filter, form answers, reply templates
 // and the links that open Gmail, WhatsApp or LinkedIn. Pages are built with DOM calls only (no HTML strings), so they
 // work under the site's Content-Security-Policy and Trusted Types.
-import { api, node } from '/portal-shared.js';
+import { api, node, refocus } from '/portal-shared.js';
 
 // ---------- The signed-in teammate ----------
 // staff.js calls staffReady once it knows the role. Each CRM screen starts from whenStaffReady, whatever order the
@@ -47,8 +47,10 @@ export function whenViewOpens(element, load) {
 
 // ---------- One customer ----------
 // Opens the customer's window over whatever tab is open (staff-customer-window.js). An id or an email is enough.
-// tab: overview, jobs, services, resume, account, emails or timeline. job: the application or match to open in Jobs applied.
+// tab: overview, jobs, details, services, resume, emails, account or timeline. job: the application or match to open in Jobs applied.
 export const openCustomer = (detail) => window.dispatchEvent(new CustomEvent('gh:open-customer', { detail }));
+// Something about a customer was saved: their window and the lists they stand in (Customers, Service access) ask for it again.
+export const customerChanged = (id) => window.dispatchEvent(new CustomEvent('gh:customer-changed', { detail: { id } }));
 // The customer's own dashboard as they see it, read only (server/customer-view.mjs; owners and admins).
 export const customerDashboard = (id, part = '') => '/dashboard?customer=' + encodeURIComponent(id) + (part ? '#' + part : '');
 
@@ -77,6 +79,12 @@ export function say(element, text, error = false) {
   element.textContent = text;
   element.hidden = !text;
   element.toggleAttribute('data-error', error);
+}
+// After a press: the button has the keyboard again, or its message has when the press failed (refocus). The message stands under the button
+// and was out of sight at the lower edge of a screen or a sheet: it comes into view, unless the person went on elsewhere (QA 23 Dec 2026).
+export function showAnswer(button, message, failed = false) {
+  refocus(button, message, failed);
+  if (message.parentElement?.contains(document.activeElement)) message.scrollIntoView({ block: 'nearest' });
 }
 
 // Turns a page's own select options into a lookup: { value: label }.
@@ -225,6 +233,14 @@ export function gmailCompose(mailbox, to, subject = '', body = '') {
 export const gmailThread = (mailbox, thread) =>
   'https://mail.google.com/mail/u/?' + part('authuser', mailbox || '') + '#all/' + encodeURIComponent(thread);
 export const whatsappText = (chat, text = '') => chat + (text ? '?text=' + encodeURIComponent(text) : '');
+// A phone number as it was typed, as a WhatsApp chat link, or null when it leads nowhere: an Irish number may be written
+// 08x xxx xxxx, others need their country code. The same rule as crmWhatsApp in server/crm.mjs.
+export function whatsappLink(phone) {
+  let number = String(phone || '').trim();
+  if (/^(\+|00)/.test(number)) number = number.replace(/\(\s*0\s*\)/, '');
+  number = number.replace(/[\s().-]/g, '').replace(/^00/, '+').replace(/^0(?=\d{8,9}$)/, '+353');
+  return /^\+[1-9]\d{7,14}$/.test(number) ? 'https://wa.me/' + number.slice(1) : null;
+}
 export const linkedinSearch = (name) => 'https://www.linkedin.com/search/results/people/?' + part('keywords', name);
 
 export async function copy(text) {

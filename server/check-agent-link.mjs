@@ -808,8 +808,8 @@ console.log('Passed past applications: on or before the join day, checked dates 
   assert.deepEqual([selfMade[0].id, erinMade[0].id].map((id) => progressOf(own, id).appliedBy), ['customer', undefined]);
   const teamList = (await call('/api/staff/applications?candidateId=erin', { headers: mate })).applications;
   assert.deepEqual([mine.id, erinPast.id].map((id) => teamList.find((row) => row.id === id).appliedBy), ['customer', 'team']);
-  const { file } = await call('/api/staff/candidates/erin/file', { headers: owner });
-  assert.equal(JSON.stringify(file).split('"appliedBy":"customer"').length - 1, 2, 'the customer file shows the two applications the customer sent');
+  const shown = await call('/api/staff/candidates/erin/progress', { headers: owner });
+  assert.equal(JSON.stringify(shown).split('"appliedBy":"customer"').length - 1, 2, "the customer's window shows the two applications the customer sent");
   assert.equal((await call('/api/staff/apply-queue?state=applied', { headers: owner })).items.find((item) => item.matchId === selfMade[0].id).appliedBy, 'customer');
   // The weekly email marks a role the person sent on their own, so it is not read as the team's work.
   const weeklyProbe = new URL('../dist/server/_weekly-probe.mjs', import.meta.url);

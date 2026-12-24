@@ -1,0 +1,212 @@
+// One customer's window in Operations (owners and admins): what the team knows of this customer and does for them, in seven tabs over whatever
+// screen is open. Every name in Operations opens it (openCustomer in staff-crm-kit.js), and so does an address, which the window keeps while it
+// is open: /staff#customers?customer=<id or email>&tab=jobs&job=<match or application>. Each tab is a module of its own and gets a `pane`:
+//   id, row, can, options   the customer, their line of the list (GET /api/staff/progress), what the teammate may do, how the tab was opened
+//   ask(part), again(part)  one answer about the customer, asked for once, or anew: 'progress', 'file', 'services', 'autopilot', …
+//   go(tab, options)        another tab
+//   say(text, error)        the line under the tabs
+//   changed()               something was saved: the top of the window, the list behind it and the other screens show it
+// Presentation only: the server checks every request.
+import { api } from '/portal-shared.js';
+import { customerDashboard, whenStaffReady } from '/staff-crm-kit.js';
+import { act, applyStatus, chip, copyButton, customerChanged, el, initials, nameOf, note, person, servicesDrop, when } from '/staff-customer-kit.js';
+import { overviewTab } from '/staff-customer-overview.js';
+import { jobsTab } from '/staff-customer-jobs.js';
+import { detailsTab } from '/staff-customer-setup.js';
+import { servicesTab } from '/staff-customer-services.js';
+import { cvsTab } from '/staff-customer-cvs.js';
+import { mailTab } from '/staff-customer-mail.js';
+import { accountTab } from '/staff-customer-account.js';
+
+// Each tab: its name in an address, its label, its module, and the answers it needs first.
+const TABS = [['overview', 'Overview', overviewTab, ['progress', 'file']], ['jobs', 'Jobs applied', jobsTab, ['progress']], ['details', 'Details', detailsTab, ['details-checklist', 'application-service']],
+  ['services', 'Services', servicesTab, ['services', 'progress']], ['resume', 'CVs', cvsTab, ['file', 'progress']], ['emails', 'Emails & reports', mailTab, ['file']],
+  ['account', 'Account', accountTab, ['connections', 'file']]];
+const PLACE = '#customers?';
+// These answers have the record inside a key of the same name.
+const INSIDE = new Set(['file', 'autopilot']);
+
+const win = { box: null, pane: null, tab: 'overview', opener: null, address: null, can: new Set() };
+
+function makePane(id, row) {
+  const answers = new Map();
+  const pane = {
+    id, row, can: win.can, options: {},
+    ask(part) {
+      if (!answers.has(part)) {
+        const asked = api(person(pane.id, part)).then((answer) => (INSIDE.has(part) ? answer[part] : answer));
+        asked.catch(() => { if (answers.get(part) === asked) answers.delete(part); });
+        answers.set(part, asked);
+      }
+      return answers.get(part);
+    },
+    again(part) { answers.delete(part); return pane.ask(part); },
+    forget: () => answers.clear(),
+    go: (tab, options) => { if (win.pane === pane) go(tab, options, true); },
+    say: (text, error = false) => { if (win.pane === pane) say(text, error); },
+    changed: () => customerChanged(pane.id),
+  };
+  return pane;
+}
+
+// ---------- The window ----------
+const at = (name) => win.box.querySelector('.cd-ws-' + name);
+function frame() {
+  if (win.box) return win.box;
+  const box = el('dialog', { class: 'cd-ws dash', 'aria-labelledby': 'cd-ws-title' },
+    el('div', { class: 'cd-ws-top' }, el('div', { class: 'cd-ws-head' }), el('div', { class: 'cd-ws-tabs', role: 'tablist', 'aria-label': 'Customer' }),
+      el('p', { class: 'cd-ws-status', role: 'status', 'aria-live': 'polite' })),
+    el('div', { class: 'cd-ws-body', id: 'cd-ws-body', role: 'tabpanel', tabindex: '-1' }));
+  // A press on the dimmed page around the window closes it, as Escape does.
+  box.addEventListener('click', (event) => { if (event.target === box) box.close(); });
+  // The browser tells about a close a moment later: by then the window can be open again, on somebody else.
+  box.addEventListener('close', () => { if (!box.open) closed(); });
+  document.body.append(box);
+  win.box = box;
+  return box;
+}
+function say(text, error = false) {
+  const status = at('status');
+  status.textContent = text;
+  status.toggleAttribute('data-error', error);
+}
+
+function closed() {
+  const { pane } = win;
+  if (!pane) return;
+  win.pane = null;
+  at('body').replaceChildren();
+  // The address of the screen under the window comes back, unless the page has gone to another one by now.
+  const { address } = win;
+  win.address = null;
+  if (address === null) return;
+  if (location.hash.startsWith(PLACE)) history.replaceState(history.state, '', location.pathname + location.search + address);
+  const back = win.opener?.isConnected ? win.opener : document.querySelector('[data-customer="' + CSS.escape(pane?.id || '') + '"] .cd-name');
+  back?.focus();
+}
+function keepAddress() {
+  const { pane } = win;
+  const query = new URLSearchParams({ customer: pane.id, tab: win.tab });
+  if (pane.options.job) query.set('job', pane.options.job);
+  history.replaceState(history.state, '', location.pathname + location.search + PLACE + query);
+}
+
+function paintHead() {
+  const { pane } = win;
+  const { row } = pane;
+  const flags = el('span', { class: 'cd-ws-flags' });
+  at('head').replaceChildren(
+    el('span', { class: 'cd-avatar is-large', 'aria-hidden': 'true', text: initials(row) }),
+    el('div', { class: 'cd-ws-who' },
+      el('div', { class: 'cd-ws-name' }, el('h2', { id: 'cd-ws-title', text: nameOf(row) }), chip(...applyStatus(row)), flags),
+      row.name ? el('p', {}, el('span', { text: row.email }), copyButton('Copy', row.email)) : el('p', {}, el('span', { text: 'No name yet' }), copyButton('Copy email', row.email))),
+    el('div', { class: 'cd-ws-side' }, servicesDrop(row, () => pane.go('services')),
+      el('a', { class: 'button primary compact', href: customerDashboard(row.id), target: '_blank', rel: 'noopener', text: 'Dashboard ↗', 'aria-label': 'Open the dashboard of ' + nameOf(row) + ' as they see it' })),
+    act('Close', () => win.box.close(), { class: 'button secondary compact cd-ws-close' }));
+  return flags;
+}
+// Two things that stop work and are easy to miss: said at the top, on every tab.
+function paintFlags(pane, flags) {
+  pane.ask('file').then(({ account, service }) => flags.replaceChildren(...[
+    service.deletionRequestedAt && !pane.row.deleting ? chip('Asked to delete their data', 'bad') : null,
+    account.wrongPasswords?.pausedUntil ? chip('Log-in paused until ' + when(account.wrongPasswords.pausedUntil), 'bad') : null].filter(Boolean)), () => {});
+}
+
+function paintTabs() {
+  at('tabs').replaceChildren(...TABS.map(([id, label]) => el('button', { type: 'button', role: 'tab', id: 'cd-ws-tab-' + id, 'aria-controls': 'cd-ws-body', 'aria-selected': String(win.tab === id),
+    tabindex: win.tab === id ? '0' : '-1', text: label, onclick: () => go(id, {}, true) })));
+  at('tabs').onkeydown = (event) => {
+    const now = TABS.findIndex(([id]) => id === win.tab);
+    const next = { ArrowRight: now + 1, ArrowLeft: now - 1, Home: 0, End: TABS.length - 1 }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    go(TABS[(next + TABS.length) % TABS.length][0], {}, true);
+  };
+  at('body').setAttribute('aria-labelledby', 'cd-ws-tab-' + win.tab);
+  const tab = at('tabs').querySelector('[aria-selected="true"]');
+  at('tabs').scrollLeft = tab.offsetLeft - (at('tabs').clientWidth - tab.offsetWidth) / 2; // on a phone the row of tabs is wider than the screen
+  return tab;
+}
+
+function go(tab, options = {}, focus = false) {
+  const { pane } = win;
+  win.tab = TABS.some(([id]) => id === tab) ? tab : 'overview';
+  pane.options = options;
+  const selected = paintTabs();
+  say('');
+  keepAddress();
+  if (focus) selected.focus({ preventScroll: true });
+  at('body').replaceChildren(...TABS.find(([id]) => id === win.tab)[2](pane).flat().filter(Boolean));
+  at('body').scrollTop = 0;
+}
+
+// ---------- Opening ----------
+// Old names of tabs, in links that were sent before 24 December 2026.
+const tabOf = (tab) => ({ plan: 'services', workflow: 'jobs', timeline: 'account' }[tab] || tab || 'overview');
+async function open({ id = '', email = '', row = null, tab = 'overview', job = '', filter = '', part = '' } = {}) {
+  const who = row?.id || id || email;
+  if (!who) return;
+  const options = { job, filter, part: tab === 'timeline' ? 'timeline' : part };
+  const box = frame();
+  if (!box.open) closed(); // closed this moment: what that leaves behind is done before the next one opens
+  const now = box.open && win.pane?.row;
+  if (now && [now.id, now.email.toLowerCase()].includes(who.toLowerCase())) { go(tabOf(tab), options); return; }
+  const pane = makePane(row?.id || id, row);
+  win.pane = pane;
+  win.tab = tabOf(tab);
+  if (!box.open) {
+    win.opener = document.activeElement;
+    // An address that opened the window is no place to come back to.
+    win.address = location.hash.startsWith(PLACE) ? '#customers' : location.hash;
+    box.showModal();
+  }
+  // The answers of the first tab are asked for at the same time as the customer.
+  if (pane.id) for (const need of TABS.find(([name]) => name === win.tab)?.[3] || []) pane.ask(need).catch(() => {});
+  if (!row) {
+    at('head').replaceChildren(el('h2', { id: 'cd-ws-title', text: 'Loading…' }), act('Close', () => box.close(), { class: 'button secondary compact cd-ws-close' }));
+    at('tabs').replaceChildren();
+    at('body').replaceChildren(note('Loading this customer…'));
+    say('');
+    try { pane.row = (await api('/api/staff/progress?customer=' + encodeURIComponent(who))).customers[0]; }
+    catch (error) {
+      if (win.pane !== pane) return;
+      box.querySelector('#cd-ws-title').textContent = 'Customer';
+      at('body').replaceChildren(el('p', { class: 'cd-said', role: 'alert', 'data-error': true, text: 'This customer did not load: ' + error.message }),
+        act('Try again', () => { win.pane = null; open({ id, email, tab, job, filter, part }); }));
+      return;
+    }
+    if (win.pane !== pane) return;
+    pane.id = pane.row.id;
+  }
+  paintFlags(pane, paintHead());
+  go(win.tab, options);
+  at('tabs').querySelector('[aria-selected="true"]').focus({ preventScroll: true });
+}
+
+// A change here or on another screen: this customer's line is asked for again. The open tab stays as it is, with what was typed in it: the
+// tab that saved something shows it itself.
+window.addEventListener('gh:customer-changed', async (event) => {
+  const { pane } = win;
+  if (!pane?.row || event.detail?.id !== pane.id) return;
+  pane.forget();
+  try { pane.row = (await api('/api/staff/progress?customer=' + encodeURIComponent(pane.id))).customers[0]; } catch { return; }
+  if (win.pane !== pane) return;
+  paintFlags(pane, paintHead());
+});
+
+function fromAddress() {
+  if (location.hash.startsWith(PLACE)) {
+    const query = new URLSearchParams(location.hash.slice(PLACE.length));
+    if (query.get('customer')) { open({ id: query.get('customer'), tab: query.get('tab') || '', job: query.get('job') || '' }); return; }
+  }
+  // A link in the window went to another screen, or the person went back: the window closes and leaves the address alone.
+  if (win.box?.open) { win.address = null; win.box.close(); }
+}
+
+whenStaffReady((staff) => {
+  if (!staff.can.has('ops')) return;
+  win.can = staff.can;
+  window.addEventListener('gh:open-customer', (event) => open(event.detail || {}));
+  window.addEventListener('hashchange', fromAddress);
+  if (location.hash.startsWith(PLACE)) fromAddress();
+});

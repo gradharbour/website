@@ -2,6 +2,15 @@
 // The hash names a view (#today) or any element inside one (#enquiries, #cc-pipeline). With no usable hash the
 // first tab the signed-in role can see opens. Views and tabs a role cannot use stay hidden: staff.js shows each
 // [data-need] element the role allows and then fires gh:staff-ready. Presentation only; the server checks every request.
+
+// A link such as /staff#tasks keeps its place through the log-in: login.js keeps it in this browser tab (QA 23 Dec 2026, I7).
+// It is put back before any screen reads the address.
+try {
+  const place = sessionStorage.getItem('gh-place-staff');
+  sessionStorage.removeItem('gh-place-staff');
+  if (place && !location.hash) history.replaceState(null, '', location.pathname + location.search + place);
+} catch { /* this browser keeps nothing: the first tab opens */ }
+
 const tabs = document.getElementById('staff-tabs');
 const views = () => [...document.querySelectorAll('.s-view')];
 const usable = (view) => !view.hidden;
@@ -30,7 +39,8 @@ export function showViewFor(element) {
 
 function route() {
   if (!ready) return;
-  const id = decodeURIComponent(location.hash.slice(1)).split('?')[0];
+  let id = '';
+  try { id = decodeURIComponent(location.hash.slice(1).split('?')[0]); } catch { /* not a place on this page: the first tab opens (A10) */ }
   const target = id ? document.getElementById(id) : null;
   const view = target?.classList.contains('s-view') ? target : target?.closest('.s-view');
   if (view && showView(view)) {
@@ -43,6 +53,8 @@ function route() {
 }
 
 window.addEventListener('hashchange', route);
+// Back and Forward between addresses with other filters as well (?status=…): Chrome sends no hashchange for those.
+window.addEventListener('popstate', route);
 document.addEventListener('gh:staff-ready', () => {
   ready = true;
   if (tabs) tabs.hidden = false;

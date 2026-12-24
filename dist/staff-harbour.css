@@ -1,0 +1,378 @@
+/* The part of the visual system that only /staff uses: Apply queue, Workflow, Growth, Team, Settings and Engine, the boards, the inbox,
+   the calendar and the reports. harbour.css is on the customer dashboard too, so anybody can read it; this file is for the team alone
+   (QA 23 Dec 2026). It is loaded straight after harbour.css and before glass.css. */
+/* The numbers in the menu are white on the blue of a filled button. In dark they were dark on a bright blue, 4.3 to 1 (QA 23 Dec 2026). */
+body.staff-page .s-count { background: var(--g-accent); color: var(--g-on-accent); }
+.harbour-board {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(min(84vw, 234px), 1fr);
+  gap: 12px;
+  max-width: 100%;
+  overflow-x: auto;
+  padding: 4px 4px 16px;
+  scroll-snap-type: x proximity;
+}
+.harbour-board[hidden] { display: none; }
+.harbour-lane {
+  min-width: 0;
+  align-self: start;
+  padding: 10px;
+  border: 1px solid var(--gh-line);
+  border-radius: 16px;
+  background: var(--gh-canvas);
+  scroll-snap-align: start;
+}
+body.staff-page .customer-content .harbour-lane > h3 { display: flex; justify-content: space-between; gap: 8px; align-items: center; margin: 2px 2px 10px; font-size: .9rem; }
+.harbour-lane > ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.harbour-job { overflow-wrap: anywhere; padding: 12px; border: 1px solid var(--gh-line); border-radius: 12px; background: var(--gh-paper); }
+.harbour-job :is(summary, select) { cursor: pointer; }
+.harbour-job summary { font-weight: 700; }
+.harbour-job p { margin: 5px 0; color: var(--gh-muted); font-size: .84rem; }
+.harbour-job details[open] { display: grid; }
+.harbour-job details :is(select, .d-rowacts) { margin-top: 8px; max-width: 100%; }
+.harbour-job .d-rowacts { flex-wrap: wrap; }
+.harbour-board-toggle { margin-block: 4px 12px; }
+@media (prefers-reduced-motion: no-preference) {
+  .harbour-job:hover, .harbour-job:focus-within { border-color: var(--gh-focus); box-shadow: var(--gh-shadow); }
+}
+
+/* Settings: a row per setting with what is set now, one row open at a time (QA 23 Dec 2026). A closed row is one line, an open one says it in full.
+   Growth, Engine and Today fold what is rarely read into the same rows. */
+body.staff-page .set-list { margin-top: 6px; border-top: 1px solid var(--line); }
+body.staff-page .set-list > #settings-root { display: block; }
+body.staff-page .gh-table-scroll + .set-list { margin-top: 0; border-top: 0; } /* the last line of the table is its first line */
+body.staff-page .set-row { border-bottom: 1px solid var(--line); }
+body.staff-page .set-row > summary { display: flex; align-items: center; gap: 4px 16px; min-height: 52px; padding: 8px 6px; border-radius: 10px; cursor: pointer; list-style: none; }
+body.staff-page .set-row > summary::-webkit-details-marker { display: none; }
+body.staff-page .set-row > summary:hover { background: var(--g-fill); }
+body.staff-page .set-row > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+body.staff-page .customer-content .set-row > summary > h3 { flex: 0 0 220px; margin: 0; font-size: 15px; }
+body.staff-page .set-row > summary > h2 { flex: none; margin: 0; }
+body.staff-page .set-row > summary > .crm-summary { flex: 1 1 0; min-width: 0; margin: 0; overflow: hidden; color: var(--muted); font-size: 14px; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+body.staff-page .set-row[open] > summary > .crm-summary { overflow: visible; overflow-wrap: anywhere; white-space: normal; }
+body.staff-page .set-row > summary > .set-edited:not([hidden]) { order: 1; flex: none; }
+body.staff-page .set-row > summary::after { content: ""; order: 2; flex: none; width: 7px; height: 7px; margin-inline: 4px; border: solid var(--muted); border-width: 0 1.6px 1.6px 0; transform: translateY(-2px) rotate(45deg); transition: transform .18s ease; }
+body.staff-page .set-row[open] > summary::after { transform: translateY(1px) rotate(-135deg); }
+body.staff-page .set-body { max-width: 760px; padding: 2px 6px 20px; }
+body.staff-page .set-body.is-wide { max-width: none; }
+/* A whole panel that is one row (Alerts, Founder report): the row fills the panel. */
+body.staff-page .portal-panel > .set-row { margin: -8px -6px; border: 0; }
+body.staff-page .portal-panel > .set-row > .set-body { padding-bottom: 8px; }
+body.staff-page .set-body > p:first-child { margin-top: 0; color: var(--muted); font-size: 14px; }
+body.staff-page .set-body > p + .portal-list { margin-top: 10px; }
+body.staff-page .set-body label > .crm-meta { font-weight: 400; } /* a hint is not as heavy as the label it stands in */
+/* What a press answers comes into view with some air under it. */
+body.staff-page :is(.portal-feedback, .kb-history) { scroll-margin-block-end: 16px; }
+/* Reply templates: a long name wraps in its own line. It made the whole form wider than a phone. An open one is no grid: that column was as
+   wide as the name, and its gap did not reach the fields. */
+body.staff-page .crm-template-list { grid-template-columns: minmax(0, 1fr); }
+body.staff-page .crm-template > summary { overflow-wrap: anywhere; }
+body.staff-page .crm-template[open] { display: block; }
+body.staff-page .crm-template[open] > :not(summary) { margin-top: 12px; }
+@media (max-width: 720px) { body.staff-page .crm-toolbar > label:has(> #export-sheet) { grid-column: 1 / -1; } } /* "Service deliverables" was cut off */
+/* Support hours: a day and its two times on one line, also on a phone. */
+body.staff-page .set-day { display: grid; grid-template-columns: 76px minmax(0, 132px) auto minmax(0, 132px); justify-content: start; align-items: center; gap: 8px; color: var(--muted); font-size: 14px; }
+body.staff-page .set-day > .crm-check { color: var(--ink); font-size: 15px; }
+@media (max-width: 699px) {
+  body.staff-page .set-row > summary { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 2px 8px; min-height: 60px; }
+  body.staff-page .customer-content .set-row > summary > :is(h2, h3) { grid-area: 1 / 1; }
+  body.staff-page .set-row > summary > .d-chip:not([hidden]) { grid-area: 1 / 2; }
+  body.staff-page .set-row > summary::after { grid-area: 1 / 3 / span 2; align-self: center; }
+  body.staff-page .set-row > summary > .crm-summary { grid-area: 2 / 1 / auto / span 2; }
+  body.staff-page .set-day { grid-template-columns: 62px minmax(0, 1fr) auto minmax(0, 1fr); gap: 6px; justify-content: stretch; }
+  body.staff-page .set-day > input { padding-inline: 8px; }
+}
+/* Growth: two lists or tables beside each other where there is room; the five lead stages fit in one view and say "Show all" in the column. */
+.growth-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); align-items: start; gap: 8px 28px; } /* 420: a call has two buttons beside its words */
+.growth-pair h3 { margin-top: 4px; }
+body.staff-page #lead-summary { margin: 0 0 9px; }
+/* The names of the columns and of the leads do not take the space a panel gives its headings. */
+body.staff-page .portal-panel #lead-board h3 { margin: 2px 4px 8px; }
+body.staff-page .portal-panel #lead-board h4 { margin: 0 0 2px; font-size: 14.5px; }
+body.staff-page #lead-board .gh-more { width: 100%; }
+body.staff-page .crm-inline > label:not(.crm-check) { display: grid; gap: 6px; font-weight: 650; }
+@media (min-width: 721px) { body.staff-page #lead-board { grid-auto-columns: minmax(168px, 1fr); } }
+@media (max-width: 720px) { body.staff-page #lead-summary { grid-column: 1 / -1; margin: 0; } }
+/* Rows with something to press: the words at the left, the state and the button at the end. */
+body.staff-page :is(#service-operations-issues, #service-integration-controls, #funnel-calls) > li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+body.staff-page :is(#service-operations-issues, #service-integration-controls, #service-capabilities, #service-interviews, #funnel-calls, #funnel-followups) > li { font-size: 14.5px; }
+body.staff-page :is(#service-operations-issues, #service-integration-controls) > li > span:first-child { flex: 1 1 280px; min-width: 0; }
+@media (min-width: 700px) { body.staff-page #funnel-calls > li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; } }
+/* A row that opens something is round and wider than its words while the pointer or the keyboard is on it. At rest its line is straight and
+   as long as the other lines: the round corners bent it, and it stood 8 px out at both ends. */
+body.staff-page :is(.d-health, .d-rows) > .d-hit:not(:hover, :focus-within) { border-radius: 0; clip-path: inset(0 8px); }
+/* Two panels beside each other are narrow: what a row says takes a second line there, it is not cut off. */
+body.staff-page :is(#growth, #engine) .set-row > summary > .crm-summary { overflow: visible; white-space: normal; }
+/* A wide screen puts two panels beside each other. The leads board takes the whole width, so the channels stand beside the calls above it. */
+body.staff-page #growth.is-active { grid-auto-flow: row dense; }
+body.staff-page .portal-panel table { background: none; } /* no box of its own: the panel is the box */
+/* What a panel answers has the same blue everywhere, also when it stands straight under the title of the panel. */
+body.staff-page .portal-panel > .portal-feedback:not([data-error]) { color: var(--blue-dark); }
+/* What cannot be undone is red. The look of all buttons (glass.css) had painted these blue as well (QA 23 Dec 2026). */
+html body.customer-page.dash .button.secondary.wf-danger { color: var(--d-bad); }
+html body.customer-page.dash .button.secondary.wf-danger:hover { background: var(--d-bad-soft); }
+/* Team access and keys: a person or a key on one line, the buttons at the end. The log is a short list with "Show all", not a box that
+   scrolls: "Show earlier" added its rows out of sight there (QA 23 Dec 2026). */
+body.staff-page #activity { grid-column: 1 / -1; }
+body.staff-page .portal-panel :is(.s-member, .s-log) h3 { margin: 0; }
+body.staff-page .s-access-form { display: flex; flex-wrap: wrap; align-items: end; }
+body.staff-page .s-access-form > label { flex: 0 1 auto; }
+body.staff-page .s-access-form > label:first-child { flex: 1 1 300px; }
+body.staff-page .s-agent-key { margin-bottom: 10px; }
+body.staff-page .s-agent-key input { min-height: 40px; padding: 0 12px; }
+/* Search and Who above the log look like the filters of every other list. */
+body.staff-page .s-activity-form > label { gap: 4px; color: var(--d-ink-2); font-size: 13px; }
+body.staff-page .s-activity-form :is(input, select) { color: var(--ink); font-size: 14px; font-weight: 500; }
+body.staff-page #staff-activity { max-height: none; margin-top: 8px; overflow: visible; border-block: 0; }
+body.staff-page .s-log p > span { white-space: nowrap; }
+body.staff-page #more-activity { justify-self: start; }
+body.staff-page .portal-panel > .s-fold > summary { font-size: 14.5px; }
+body.staff-page .portal-panel > .s-fold > p { margin: 0 0 6px; color: var(--muted); font-size: 14px; }
+@media (max-width: 699px) {
+  body.staff-page .s-agent-key input { min-height: 44px; }
+  body.staff-page .s-access-form > label { flex-basis: 100%; }
+  body.staff-page .s-activity-form { grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
+  body.staff-page .s-activity-form > label:first-child { grid-column: 1 / -1; }
+}
+@media (min-width: 700px) {
+  body.staff-page .s-member { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 16px; }
+  body.staff-page .portal-list > .s-member > * { grid-column: 1; margin-block: 0; }
+  body.staff-page .portal-list > .s-member > .portal-actions { grid-area: 1 / 2 / span 2; }
+}
+
+/* Workflow (staff-workflow.js, staff-canvas.js; the map's other styles are in staff-crm.css). The stage has the shape of the map, so there is
+   no empty band above and below it, and the texts are as large as a card allows (QA 23 Dec 2026). */
+body.staff-page #workflow.is-active { grid-template-columns: minmax(0, 1fr); } /* in half a screen the words on the map were 7 px high */
+body.staff-page .wf-stage { width: 100%; height: auto; min-height: 440px; max-height: 620px; aspect-ratio: 2.05; } /* 100%: the ratio kept a wide map at 1271 px */
+body.staff-page .wf-canvas.is-full { background: var(--g-card); }
+body.staff-page .wf-canvas.is-full .wf-stage { max-height: none; aspect-ratio: auto; }
+body.staff-page .wf-tools:has(#wf-save-layout:not([hidden])) #wf-starters { display: none; }
+body.staff-page .wf-name { font-size: 14.5px; }
+body.staff-page .wf-name.is-long { font-size: 13px; }
+body.staff-page .wf-line { font-size: 12.5px; }
+body.staff-page .wf-lane text { font-size: 14px; }
+body.staff-page .wf-node.wf-extra[data-tone="off"] { opacity: .75; }
+body.staff-page .wf-arrow.is-extra path { fill: var(--d-accent); }
+body.staff-page .wf-now-flag text { font: 650 12px/1 var(--font); letter-spacing: 0; }
+body.staff-page .wf-note .wf-tool { margin-inline-start: 6px; }
+body.staff-page .wf-note:focus-visible { outline-offset: -3px; } /* inside: the map cuts off what stands over its edge */
+body.staff-page .wf-journey-detail { margin-bottom: 0; }
+body.staff-page .wf-journey-held { margin: 10px 0 0; font-size: 14.5px; }
+body.staff-page .wf-check input { flex: none; min-width: 16px; }
+.wf-filter { display: grid; gap: 12px; } /* under each other: "the portal needs a one-time code" was cut off in half a row */
+body.staff-page .wf-starter { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+body.staff-page .wf-starter .button { flex: none; }
+body.staff-page :is(.wf-steps, .kb-table) tbody th { color: var(--ink); font-size: 14px; }
+.kb-more { margin-top: 8px; }
+.kb-more > p:first-of-type { margin: 0 0 10px; color: var(--muted); font-size: 14px; }
+.wf-steps .row-state > * + * { margin-inline-start: 6px; }
+/* A panel with a button beside its title is a grid: its "Show all" stays a small button there too. */
+body.staff-page .portal-panel > .gh-more { justify-self: start; }
+@media (max-width: 767px) {
+  body.staff-page .wf-stage { height: 420px; min-height: 0; aspect-ratio: auto; }
+  body.staff-page .wf-tool { min-width: 44px; min-height: 44px; }
+  /* The second row of tools has room for two: Reset and Save while the map is arranged. */
+  body.staff-page .wf-tools:has(#wf-save-layout:not([hidden])) .wf-test-badge { display: none; }
+}
+@media (max-width: 699px) {
+  body.staff-page .wf-head > .wf-customer { flex: 1 0 100%; }
+  body.staff-page .wf-customer select { flex: 1; min-width: 0; min-height: 44px; max-width: none; }
+  /* A step or an entry: its name and state, then the rest in one line with short names. The whole row opens it. */
+  body.staff-page :is(.wf-steps, .kb-table) thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  body.staff-page :is(.wf-steps, .kb-table), body.staff-page :is(.wf-steps, .kb-table) tbody { display: block; }
+  body.staff-page :is(.wf-steps, .kb-table) tr { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; min-height: 44px; padding: 10px 4px; border-bottom: 1px solid var(--line); }
+  body.staff-page :is(.wf-steps, .kb-table) :is(th, td) { display: block; padding: 0; border: 0; }
+  body.staff-page :is(.wf-steps, .kb-table) tbody th { flex: 1 1 55%; min-width: 0; font-size: 15px; }
+  body.staff-page :is(.wf-steps, .kb-table) tbody tr::before { content: ""; order: 1; flex: 1 0 100%; } /* the line ends after the state */
+  body.staff-page :is(.wf-steps, .kb-table) td:not(.row-state) { order: 2; }
+  /* The mark of a stuck step and of where a customer is stands at the edge of the whole row, clear of the name. */
+  body.staff-page .wf-steps tbody tr { padding-inline-start: 10px; }
+  body.staff-page .wf-steps tr[data-light] > th { box-shadow: none; }
+  body.staff-page .wf-steps tr[data-light="red"] { box-shadow: inset 3px 0 var(--d-bad); }
+  body.staff-page .wf-steps tr:has(> .wf-at-now) { box-shadow: inset 3px 0 var(--d-accent); }
+  body.staff-page .wf-steps td[data-label="Oldest"] { text-transform: lowercase; }
+  body.staff-page .wf-steps td[data-label="Oldest"]::before { text-transform: none; }
+  body.staff-page :is(.wf-steps, .kb-table) td[colspan] { flex: 1 0 100%; }
+  body.staff-page :is(.wf-steps, .kb-table) .row-state { margin-inline-start: auto; }
+  body.staff-page :is(.wf-steps, .kb-table) td:not(.row-state) { color: var(--muted); font-size: 13px; }
+  body.staff-page :is(.wf-steps, .kb-table) td[data-label]::before { content: attr(data-label) " "; }
+  body.staff-page :is(.wf-steps, .kb-table) .row-none { display: none; }
+  body.staff-page .wf-steps .row-go { margin-inline-start: auto; }
+  body.staff-page .wf-steps .row-go a::after { content: ""; position: absolute; inset: 0; }
+}
+
+/* Search and conversation tools keep their layout when content or filters change. */
+.aq-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-block: 12px; }
+.aq-toolbar .harbour-board-toggle { margin: 0; }
+.aq-toolbar > label { display: flex; flex: 1 1 230px; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--d-ink-2); font-size: 13px; font-weight: 650; }
+.aq-toolbar input { flex: 1 1 230px; min-width: 0; min-height: 38px; padding: 6px 12px; color: var(--ink); font-size: 14px; font-weight: 500; }
+/* Apply queue (QA 23 Dec 2026): the states stand in one sideways row; the message line stays in sight while the list scrolls. */
+body.staff-page .aq-chips { position: relative; flex-wrap: nowrap; width: max-content; max-width: 100%; margin: 0 0 12px; overflow-x: auto; scrollbar-width: none; }
+body.staff-page .aq-chips button { flex: none; padding-inline: 13px; font-size: 14px; white-space: nowrap; }
+body.staff-page .aq-chips[hidden] { display: none; }
+body.staff-page .aq-status:not([hidden]) { position: sticky; top: calc(var(--s-top-h, 64px) + 12px); z-index: 3; margin: 0 0 12px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--g-solid); box-shadow: var(--g-shadow); }
+/* A role: who and what at the left, its CV and what to do at the right, everything that opens on lines of its own. */
+.aq-row { min-width: 0; overflow-wrap: anywhere; }
+.aq-who { display: grid; gap: 3px; min-width: 0; }
+/* The dot before a fact hangs to its left. At the start of a line it falls outside the box, so a wrapped line never starts or ends with a dot. */
+body.staff-page .aq-role { display: flex; flex-wrap: wrap; align-items: end; align-items: last baseline; column-gap: 16px; overflow: hidden; }
+.aq-fact { position: relative; color: var(--muted); font-size: 14px; }
+.aq-fact::before { content: "·" / ""; position: absolute; left: -10px; }
+/* Under the role: why the team may not work on it now, and the note the team or an agent left on it. */
+body.staff-page :is(.aq-blocked, .aq-note) { font-size: 14px; }
+body.staff-page .aq-blocked { font-weight: 600; }
+body.staff-page .aq-note { color: var(--muted); }
+body.staff-page .aq-list-wrap > .aq-list ~ .cd-ws-sub { margin-top: 10px; }
+body.staff-page .aq-name { font-weight: 650; text-align: start; text-decoration: none; }
+body.staff-page .aq-dash { color: var(--g-accent-text); font-size: 13.5px; font-weight: 600; text-decoration: none; }
+body.staff-page .aq-post { color: inherit; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
+body.staff-page .aq-post:hover { text-decoration-color: currentColor; }
+body.staff-page :is(.aq-name, .aq-dash):hover { text-decoration: underline; }
+.aq-side { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; min-width: 0; }
+body.staff-page .aq-more[hidden] { display: none; }
+/* Every box to type in or choose from has room around its words, and our font. :where() weighs nothing, so the rule of a page wins. */
+:where(body.staff-page) :where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="hidden"]), select, textarea) { padding: 8px 12px; font: 500 15px/1.4 var(--font); }
+body.staff-page .aq-form { display: flex; flex-wrap: wrap; width: min(100%, 480px); max-width: none; padding-top: 4px; }
+body.staff-page .aq-form > :is(label, p) { flex: 1 0 100%; min-width: 0; }
+body.staff-page .aq-form input[type="text"] { min-height: 40px; padding: 6px 12px; }
+.aq-code { padding: 8px 12px; border-radius: 10px; background: var(--g-card-2); }
+.aq-code strong { margin-inline: 4px; font: 650 20px/1.3 ui-monospace, SFMono-Regular, Consolas, monospace; letter-spacing: .06em; user-select: all; }
+.aq-pack dd { user-select: all; }
+.aq-pack label { display: grid; gap: 4px; }
+.aq-row[aria-busy="true"] :is(.aq-actions, .aq-more, .aq-form, .aq-cloud) { opacity: .5; }
+.aq-board .aq-row { padding: 10px; background: var(--gh-paper); border: 1px solid var(--gh-line); border-radius: 12px; }
+/* The preview under a row needs room: in a lane and on a phone only Open and Download stand beside the CV. */
+.aq-board .cv-view-btn[aria-expanded] { display: none; }
+.aq-board { grid-auto-columns: min(84vw, 252px); }
+@media (max-width: 720px), (max-height: 560px) { body.staff-page .aq-status:not([hidden]) { top: calc(var(--s-top-h, 60px) + 70px); } }
+@media (max-width: 699px) {
+  .aq-row .cv-view-btn[aria-expanded] { display: none; }
+  .aq-board { grid-auto-columns: 76vw; }
+  body.staff-page .cv-view-bar .cv-view-name { flex-basis: 90px; }
+  /* Results by source: a source on its own, its six numbers under it with their names. */
+  .aq-results-table :is(tbody, th, td, caption) { display: block; }
+  .aq-results-table thead { display: none; }
+  .aq-results-table tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  body.staff-page .aq-results-table :is(th, td) { padding: 0; border: 0; text-align: start; }
+  .aq-results-table :is(th, td[colspan]) { grid-column: 1 / -1; }
+  .aq-results-table td[data-label]::before { content: attr(data-label); display: block; color: var(--muted); font-size: 12px; }
+}
+@media (min-width: 700px) {
+  body.staff-page .aq-list-wrap .aq-row { grid-template-columns: minmax(280px, 1fr) auto; align-items: center; column-gap: 20px; }
+  .aq-list-wrap .aq-row > * { grid-column: 1 / -1; }
+  .aq-list-wrap .aq-row > .aq-who { grid-area: 1 / 1; }
+  .aq-list-wrap .aq-row > .aq-side { grid-area: 1 / 2; }
+  .aq-list-wrap :is(.aq-side, .aq-actions, .aq-more, .cv-view-row) { justify-content: flex-end; }
+  /* With more than three buttons the CV stands above them, and the name and the role get the room that was left between them. */
+  .aq-list-wrap .aq-side:has(.aq-actions > :nth-child(4)) { flex-direction: column; align-items: flex-end; }
+  .aq-list-wrap .aq-form { justify-self: end; }
+}
+@media (pointer: fine) { body.staff-page .aq-cloud .button { min-height: 36px; } }
+@media (pointer: coarse) {
+  body.staff-page :is(.aq-name, .aq-dash, .aq-post) { display: inline-flex; align-items: center; min-height: 44px; padding-block: 10px; margin-block: -10px; } /* the padding keeps a name of two lines inside its card */
+  .aq-row .cv-view-btn { min-height: 44px; padding-inline: 16px; }
+  body.staff-page .aq-chips button { min-height: 40px; }
+  body.staff-page .aq-form :is(input[type="text"], select) { min-height: 44px; }
+}
+.harbour-inbox { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); gap: 16px; }
+.harbour-inbox > * { min-width: 0; }
+.harbour-inbox-list > label { display: block; font-size: .85rem; margin-block: 6px; font-weight: 650; }
+#wa-search { width: 100%; margin-bottom: 12px; }
+.harbour-inbox-thread { padding: clamp(12px, 2vw, 22px); border: 1px solid var(--gh-line); border-radius: 16px; background: var(--gh-canvas); overflow-wrap: anywhere; }
+.harbour-inbox-thread > h3 { margin: 14px 0 0; font-size: 1.35rem; }
+.harbour-inbox-thread .wa-thread { max-height: 46vh; overflow-y: auto; }
+.harbour-inbox-list .wa-chat[aria-current="true"] { border-color: var(--gh-focus); background: color-mix(in srgb, var(--gh-action) 9%, var(--gh-paper)); }
+@media (max-width: 760px) {
+  .harbour-inbox { grid-template-columns: minmax(0, 1fr); }
+  .harbour-inbox:not(.has-conversation) .harbour-inbox-thread,
+  .harbour-inbox.has-conversation .harbour-inbox-list { display: none; }
+}
+
+.harbour-calendar-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 135px), 1fr)); gap: 8px; padding: 0; margin: 12px 0; list-style: none; }
+.harbour-calendar-day { min-width: 0; padding: 10px; border: 1px solid var(--gh-line); border-radius: 12px; background: var(--gh-canvas); overflow-wrap: anywhere; }
+.harbour-calendar-day[data-today] { border-color: var(--gh-focus); }
+.harbour-calendar-day h3 { margin: 0 0 6px; font-size: .9rem; }
+.harbour-calendar-day ul { display: grid; gap: 8px; padding: 0; list-style: none; }
+.harbour-calendar-day .crm-meta { display: block; }
+.harbour-job.is-dragging { opacity: .65; }
+.harbour-lane.is-over { outline: 2px dashed var(--gh-focus); outline-offset: -2px; }
+
+.harbour-inbox-tools label, .harbour-report-tools label { display: grid; gap: 5px; }
+.harbour-inbox-tools .d-check { display: flex; align-items: center; }
+.harbour-inbox-tools :is(input[type="search"], select), .harbour-report-tools :is(input, select), .harbour-report-chart-tools select,
+.harbour-inbox-thread :is(textarea, select), #wa-search {
+  min-height: 40px;
+  max-width: 100%;
+  border: 1px solid var(--gh-line);
+  border-radius: 9px;
+  padding: 6px 9px;
+  background: var(--gh-paper);
+  color: var(--gh-ink);
+  font: inherit;
+}
+.harbour-inbox-thread textarea { resize: vertical; }
+.harbour-inbox-tools { gap: 8px; align-items: end; }
+.harbour-channel-links { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 16px; }
+.harbour-channel-links a { color: var(--gh-link); font-size: .85rem; }
+.harbour-inbox-list .wa-chats { max-height: 65vh; overflow-y: auto; }
+.harbour-inbox-thread .wa-reply { margin-top: 14px; }
+.harbour-calendar-entry { display: grid; gap: 4px; padding: 7px; background: var(--gh-paper); border-radius: 8px; }
+.harbour-calendar-entry .d-linkish { white-space: normal; text-align: start; }
+.harbour-calendar-entry > .d-chip { justify-self: start; }
+.harbour-report-cards { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,160px),1fr)); gap: 10px; }
+.harbour-report-cards > div { background: var(--gh-canvas); padding: 10px 12px; border: 1px solid var(--gh-line); border-radius: 12px; }
+.harbour-report-cards dt { color: var(--gh-muted); font-weight: 650; }
+.harbour-report-cards dd { margin: 3px 0; font-size: 1.65rem; font-weight: 750; color: var(--gh-ink); font-variant-numeric: tabular-nums; }
+.harbour-report-chart { max-height: 300px; overflow: auto; }
+.harbour-report-chart ol { display: grid; gap: 6px; list-style: none; padding: 6px; margin: 0; }
+.harbour-report-chart li { display: grid; grid-template-columns: minmax(30px, 2fr) minmax(100px, 1fr); align-items: center; gap: 8px; }
+/* The bars take the blue of the console, not the browser's own green. A selector one browser does not know drops its whole rule. */
+.harbour-report-chart meter { appearance: none; width: 100%; height: 10px; border: 0; border-radius: 99px; background: var(--g-fill); }
+.harbour-report-chart meter::-webkit-meter-bar { height: 10px; border: 0; border-radius: 99px; background: var(--g-fill); }
+.harbour-report-chart meter::-webkit-meter-optimum-value { border-radius: 99px; background: var(--g-accent); }
+.harbour-report-chart meter::-moz-meter-bar { border-radius: 99px; background: var(--g-accent); }
+.harbour-report-chart-tools { justify-content: space-between; }
+.harbour-report-tools [hidden] { display: none; }
+.harbour-report-trend .s-fold { margin-top: 4px; }
+/* All eight columns fit beside each other; on a phone the days stay in view while the rest scrolls. */
+body.staff-page .harbour-report-trend .d-table thead th { min-width: 66px; white-space: normal; vertical-align: bottom; }
+body.staff-page .harbour-report-trend .d-table th:first-child { position: sticky; left: 0; z-index: 1; background: var(--gh-canvas); white-space: nowrap; }
+body.staff-page .harbour-report-trend .d-table tbody tr:last-child > th { border-bottom: 0; }
+.harbour-report-cards .harbour-report-note { font-size: .82rem; font-weight: 400; color: var(--gh-muted); }
+
+#unified-inbox { grid-column: 1 / -1; }
+#unified-inbox .harbour-inbox-tools label.d-check { display: flex; flex-direction: row; align-items: center; gap: 6px; min-height: 40px; }
+#unified-inbox .wa-chat-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+#unified-inbox .wa-chat .wa-chat-last { overflow-wrap: anywhere; }
+.harbour-report-trend { margin-block: 18px; padding: clamp(12px,2vw,22px); border: 1px solid var(--gh-line); border-radius: 16px; background: var(--gh-canvas); }
+.harbour-report-trend h3 { margin: 0; }
+.harbour-report-cards > div { background: color-mix(in srgb, var(--gh-paper) 72%, var(--gh-canvas)); }
+.harbour-report-cards > div > dt { font-size: .87rem; }
+.harbour-report-tools { align-items: end; }
+body.staff-page .harbour-report-tools .crm-row { align-items: end; margin: 0; }
+.harbour-report-tools .crm-row label, .harbour-report-chart-tools label { color: var(--gh-muted); font-size: 13px; font-weight: 650; }
+.harbour-report-chart-tools label { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.harbour-report-chart ol { margin-block: 8px; }
+.harbour-report-chart li { font-size: .88rem; font-variant-numeric: tabular-nums; }
+@media (max-width: 540px) {
+  .harbour-report-tools { display: grid; grid-template-columns: minmax(0, 1fr) max-content; }
+  body.staff-page .harbour-report-tools .crm-row { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); order: 1; }
+  .harbour-report-cards { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 7px; }
+  .harbour-report-cards > div { padding: 9px 10px; }
+  .harbour-report-cards dd { font-size: 1.45rem; }
+  .harbour-report-cards .harbour-report-note { font-size: .76rem; }
+}
+body.staff-page .f-cc > .f-cc-head { margin-block: 10px 4px; }
+body.staff-page .f-cc-head h2 { font-size: clamp(1.6rem, 3vw, 2.4rem); letter-spacing: -.045em; }
+body.staff-page .f-cc-head h2 .d-sub { color: var(--gh-muted); }
+body.staff-page .s-ops .d-kpi { min-width: 0; border-radius: 12px; padding-inline: 10px; }
+body.staff-page .s-ops .d-kpi .d-num { font-variant-numeric: tabular-nums; white-space: normal; text-align: end; overflow-wrap: anywhere; }
+@media (max-width: 450px) {
+  body.staff-page .f-cc-head .d-actions { flex-wrap: wrap; }
+  body.staff-page .f-cc-head .d-actions .d-pill { flex-basis: 100%; width: max-content; }
+  body.staff-page .s-hero .d-kpi .d-split { gap: 8px; }
+  body.staff-page .s-ops .d-kpi dt { overflow-wrap: anywhere; }
+}
+body.staff-page .s-hero .d-kpi .d-split { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 5px; }
+body.staff-page .s-hero .d-kpi .d-split b { font-size: clamp(.95rem, 2.2vw, 1.35rem); font-variant-numeric: tabular-nums; }

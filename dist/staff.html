@@ -6,14 +6,12 @@
 <meta name="robots" content="noindex"><meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <title>GradHarbour operations</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png"><script src="theme.js"></script><script src="/staff-side.js"></script>
 <link rel="stylesheet" href="hirebridge.css"><link rel="stylesheet" href="portal.css"><link rel="stylesheet" href="/funnel.css"><link rel="stylesheet" href="/dash.css"><link rel="stylesheet" href="/customer-v2.css"><link rel="stylesheet" href="/dash-premium.css"><link rel="stylesheet" href="/dash-polish.css"><link rel="stylesheet" href="/staff-premium.css"><link rel="stylesheet" href="/staff-crm.css">
-<link rel="stylesheet" href="/staff-file.css"><link rel="stylesheet" href="/staff-jobs-found.css">
+<link rel="stylesheet" href="/staff-customers.css"><link rel="stylesheet" href="/staff-jobs-found.css">
 <script defer src="/account-menu.js"></script>
 <script type="module" src="staff.js"></script>
 <script type="module" src="application-operations.js"></script>
-<script type="module" src="staff-services.js"></script>
-<script type="module" src="/staff-file.js"></script>
+<script type="module" src="/staff-funnel.js"></script>
 <script type="module" src="staff-customers.js"></script>
-<script type="module" src="staff-setup.js"></script>
 <script type="module" src="staff-whatsapp.js"></script>
 <script type="module" src="/staff-inbox.js"></script>
 <script type="module" src="/staff-mail-drafts.js"></script>
@@ -27,6 +25,7 @@
 <script type="module" src="/dash-premium.js"></script>
 <script type="module" src="/compact.js"></script>
   <link rel="stylesheet" href="/harbour.css">
+  <link rel="stylesheet" href="/staff-harbour.css">
   <link rel="stylesheet" href="/glass.css">
 <script type="module" src="/workspace-nav.js"></script>
 </head>
@@ -99,142 +98,38 @@
 </div>
 <div class="s-view" id="customers" data-need="ops" hidden>
 <section class="portal-panel cd" id="customer-progress" data-need="ops" hidden aria-labelledby="customer-progress-title">
-  <div class="cd-head"><div><h2 id="customer-progress-title">Customers</h2><p>Every customer's progress, plan, CVs and applications. Press a customer to manage them.</p></div>
-    <button class="button secondary" id="refresh-progress" type="button">Refresh</button></div>
+  <div class="cd-head"><div><h2 id="customer-progress-title">Customers</h2><p>Press a name to see their jobs, CVs, details, services and emails, and to work for them.</p></div>
+    <div class="cd-head-side"><button class="button primary compact" id="cd-new-open" type="button">New customer</button><button class="button secondary compact" id="refresh-progress" type="button">Refresh</button></div></div>
+  <div id="cd-new"></div>
   <p id="progress-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <div class="cd-kpis" id="cd-kpis" role="group" aria-label="Customer totals"></div>
-  <details class="cd-today" open><summary><h3>Today</h3><span class="cd-today-count" id="cd-today-count"></span></summary>
+  <details class="cd-today"><summary><h3>Today</h3><span class="cd-today-count" id="cd-today-count"></span></summary>
     <ul id="founder-actions" class="cd-today-list"></ul></details>
   <form class="cd-tools" id="cd-tools" role="search" aria-label="Find and sort customers">
     <label class="cd-search">Search<input type="search" id="cd-search" maxlength="120" autocomplete="off"></label>
-    <div class="cd-seg" id="cd-show" role="group" aria-label="Show"></div>
-    <label>Service<select id="cd-service"><option value="">Any service</option></select></label>
-    <label>Auto-apply<select id="cd-mode"><option value="">Any</option><option value="active">On</option><option value="paused">Paused</option><option value="withdrawn">Stopped</option><option value="off">Off</option></select></label>
+    <label>Show<select id="cd-show"></select></label>
+    <span class="cd-drop-box"><button type="button" class="button secondary cd-drop" id="cd-filters-open" popovertarget="cd-filters">Filters <span class="cd-badge" id="cd-filters-count"></span></button>
+      <span class="cd-pop is-form" id="cd-filters" popover><label>Service<select id="cd-service"><option value="">Any service</option></select></label>
+        <label>Applications<select id="cd-mode"><option value="">Any</option><option value="active">On</option><option value="paused">Paused</option><option value="withdrawn">Stopped</option><option value="off">Not started</option></select></label></span></span>
     <label>Sort<select id="cd-sort"></select></label>
     <div class="cd-seg cd-view" role="group" aria-label="View"><button type="button" id="cd-view-cards" aria-pressed="true">Cards</button><button type="button" id="cd-view-table" aria-pressed="false">Table</button></div>
   </form>
-  <p class="cd-count"><span id="cd-count" aria-live="polite"></span> <button class="gh-link-button" id="cd-clear" type="button" hidden>Clear filters</button></p>
+  <p class="cd-count"><span id="cd-count" aria-live="polite"></span> <button class="gh-link-button" id="cd-clear" type="button" hidden>Show all customers</button></p>
   <div id="cd-cards-box"><div class="cd-groups" id="cd-cards"></div></div>
-  <div id="cd-table-box" hidden><div class="gh-table-scroll"><table class="gh-founder-table gh-customer-table">
-    <thead><tr><th scope="col">Customer</th><th scope="col">LinkedIn</th><th scope="col">Services</th><th scope="col">This week</th><th scope="col">All time</th>
-      <th scope="col">CV score</th><th scope="col">Last update</th><th scope="col">Needs</th></tr></thead>
-    <tbody id="founder-customers" data-compact="8"></tbody></table></div></div>
+  <div id="cd-table-box" hidden><div class="gh-table-scroll"><table class="gh-founder-table cd-table">
+    <thead><tr><th scope="col">Customer</th><th scope="col">Status</th><th scope="col">Services</th><th scope="col">This week</th><th scope="col">To decide</th>
+      <th scope="col">Applied</th><th scope="col">Interviews · offers</th><th scope="col">CV score</th><th scope="col" aria-label="Open"></th></tr></thead>
+    <tbody id="founder-customers" data-compact="12"></tbody></table></div></div>
+  <div id="cd-others"></div>
 </section>
-<section class="portal-panel s-paid-panel" id="service-access" data-need="ops" hidden aria-labelledby="service-access-title">
-  <h2 id="service-access-title">Service access</h2><p>Every paid service with its purchase and expiry dates, the soonest to end first. Open a name to give, change or remove access.</p>
-  <button class="button secondary" id="refresh-service-access" type="button">Refresh service access</button>
-  <div class="s-paid-views" id="service-access-views" role="group" aria-label="Which services to show"></div>
+<details class="portal-panel cd-fold" id="service-access" data-need="ops" hidden>
+  <summary><h2>Paid services of every customer</h2></summary>
+  <div class="cd-tools"><label>Show<select id="service-access-view"><option value="active">Active</option></select></label></div>
   <p id="service-access-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
-  <div class="gh-table-scroll"><table class="gh-founder-table s-paid-table">
-    <thead><tr><th scope="col">Customer</th><th scope="col">Service</th><th scope="col">Purchased</th><th scope="col">Expires</th><th scope="col">Status</th></tr></thead>
+  <div class="gh-table-scroll"><table class="gh-founder-table cd-table">
+    <thead><tr><th scope="col">Customer</th><th scope="col">Service</th><th scope="col">Bought</th><th scope="col">Ends</th><th scope="col">Status</th></tr></thead>
     <tbody id="service-access-rows" data-compact="8"></tbody></table></div>
-</section>
-<section class="portal-panel" id="candidates" data-need="ops" hidden>
-  <h2>Candidates</h2><p>Choose a customer to open their whole file: account and sign-ins, services, job work, emails, support and every recorded step.</p>
-  <details class="portal-item s-fold" id="setup-new"><summary><h3>Set up a new customer</h3></summary>
-    <p>For a lead who gave us their details on a call or in a message. They get an email saying we set up their account, and they see the same record when they log in with this email.</p>
-    <form class="portal-form" id="setup-new-form">
-      <div class="fields-2"><label>Customer email<input name="email" type="email" maxlength="254" autocomplete="off" required></label>
-        <label>Full name<input name="name" maxlength="120" autocomplete="off" required></label></div>
-      <div class="fields-2"><label>From a<select name="channel" required><option value="whatsapp-call">WhatsApp call</option><option value="whatsapp">WhatsApp message</option><option value="phone">Phone call</option><option value="email">Email</option><option value="in-person">In person</option></select></label>
-        <label>Note for the team<input name="note" maxlength="300" autocomplete="off"></label></div>
-      <button class="button primary" type="submit">Set up customer</button><p class="portal-feedback" id="setup-new-feedback" role="status" tabindex="-1" hidden></p>
-    </form>
-  </details>
-  <form class="portal-form" id="candidate-search" role="search" aria-label="Find customer accounts">
-    <label>Find a customer<input type="search" name="q" maxlength="160"></label>
-    <button class="button secondary" type="submit">Search accounts</button>
-  </form>
-  <form class="portal-form"><label>Candidate<select id="candidate-select"><option value="">Select a candidate</option></select></label></form>
-  <button class="button secondary" id="more-candidates" type="button" hidden>Load more accounts</button>
-  <button class="button secondary" id="refresh-candidate" type="button" disabled>Refresh candidate</button>
-  <p id="candidate-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
-  <div id="candidate-work" hidden>
-    <div class="portal-item s-file" id="customer-file" aria-label="Customer file" hidden></div>
-    <div class="portal-item" id="candidate-profile"></div>
-    <details class="portal-item s-fold" id="setup-service"><summary><h3>Applications on their behalf</h3></summary>
-      <p>Fill the customer’s application form and turn the service on, pause it or stop it. It is the same record the customer sees under Details: their edits show here and yours show there. Nothing needs the customer’s approval. They get an email each time the service goes on, is paused or is stopped.</p>
-      <p id="setup-state" role="status"></p>
-      <form class="portal-form" id="setup-form" novalidate>
-        <fieldset><legend>How we got these details</legend>
-          <div class="fields-2"><label>From a<select name="channel" required><option value="whatsapp-call">WhatsApp call</option><option value="whatsapp">WhatsApp message</option><option value="phone">Phone call</option><option value="email">Email</option><option value="in-person">In person</option></select></label>
-            <label>Note for the team<input name="note" maxlength="300" autocomplete="off"></label></div>
-        </fieldset>
-        <fieldset><legend>CV</legend>
-          <p id="setup-cv"></p>
-          <label>Upload their CV (PDF)<input type="file" name="cvFile" accept="application/pdf,.pdf"></label>
-          <button class="button secondary" type="button" id="setup-cv-upload">Upload CV</button>
-        </fieldset>
-        <fieldset><legend>CV and experience</legend>
-          <label>Full name<input name="name" maxlength="120"></label>
-          <label>Experience summary<textarea name="experience" maxlength="500" rows="2"></textarea></label>
-          <label>Verified skills<textarea name="skills" maxlength="1500" rows="2"></textarea></label>
-          <label>Verified experience, education and achievements<textarea name="facts" maxlength="12000" rows="6"></textarea></label>
-          <label>LinkedIn profile URL<input name="linkedin" type="url" maxlength="2048"></label>
-        </fieldset>
-        <fieldset><legend>Job preferences</legend>
-          <div class="fields-2"><label>Target roles, separated by commas<input name="roles" maxlength="400"></label>
-            <label>Preferred locations<input name="locations" maxlength="400"></label></div>
-          <div class="fields-2"><label>Industries<input name="industries" maxlength="400"></label>
-            <label>Acceptable commute<input name="commute" maxlength="300"></label></div>
-          <div class="fields-2"><label>Work arrangements<input name="workModes" maxlength="100"></label>
-            <label>Experience level<input name="seniority" maxlength="80"></label></div>
-          <div class="fields-2"><label>Employment types<input name="employmentTypes" maxlength="120"></label>
-            <label>Programme types<input name="programmeTypes" maxlength="120"></label></div>
-          <label>Availability they are happy to share<input name="availability" maxlength="500"></label>
-          <label><input type="checkbox" name="availabilityReplies"> Reply with this availability when an employer asks</label>
-          <div class="fields-2"><label>Daily application limit<input name="dailyLimit" type="number" min="1" max="20" value="5"></label>
-            <label>Minimum annual salary in euro, if any<input name="minimumPay" type="number" min="1" max="10000000"></label></div>
-          <div class="fields-2"><label>Authorised to work where you are applying<select name="authorised"><option value="">Choose one</option><option value="yes">Yes</option><option value="no">No</option></select></label>
-            <label>Sponsorship<select name="sponsorship"><option value="">Choose one</option><option value="needs">Needs sponsorship</option><option value="no">Does not need sponsorship</option></select></label></div>
-          <label>Work authorisation details<textarea name="workRight" maxlength="600" rows="2"></textarea></label>
-          <label>Excluded employers, separated by commas<textarea name="exclusions" maxlength="1500" rows="2"></textarea></label>
-          <label>Reusable application answers<textarea name="answers" maxlength="4000" rows="3"></textarea></label>
-          <label>Application emails<select name="mail"><option value="each">Each submitted application</option><option value="digest">Daily digest</option><option value="none">Reports only</option></select></label>
-        </fieldset>
-        <div class="portal-actions">
-          <button class="button secondary" type="button" id="setup-save-draft">Save form</button>
-          <button class="button primary" type="button" id="setup-turn-on">Save and turn on</button>
-          <button class="button secondary" type="button" id="setup-pause">Pause applications</button>
-          <button class="button secondary" type="button" id="setup-withdraw">Stop applications</button>
-        </div>
-        <p class="portal-feedback" id="setup-feedback" role="status" tabindex="-1" hidden></p>
-      </form>
-      <h4>Set-up history</h4>
-      <ul id="setup-history" class="portal-list" data-compact="5"></ul>
-    </details>
-    <details class="portal-item s-fold"><summary><h3>Add a job match</h3></summary>
-      <form class="portal-form" id="match-form">
-        <div class="fields-2"><label>Employer<input name="company" maxlength="160" required></label><label>Role title<input name="role" maxlength="160" required></label></div>
-        <label>Location<input name="location" maxlength="160" required></label>
-        <label>Job advert URL<input name="url" type="url" maxlength="2048" required></label>
-        <label>Why this role fits (visible to candidate)<textarea name="notes" rows="3" maxlength="1000"></textarea></label>
-        <button class="button primary" type="submit">Add to shortlist</button><p class="portal-feedback" id="match-save" role="status" hidden></p>
-      </form>
-    </details>
-    <div class="portal-item"><h3>Shortlist</h3><p>The team decides each role, and a named person checks each application. Record the submission once it’s confirmed.</p>
-    <p id="record-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p><ul id="staff-matches" class="portal-list" data-compact="6"></ul></div>
-    <div class="portal-item" id="candidate-services"><h3>Services and progress</h3>
-      <p id="candidate-services-summary"></p>
-      <p><a id="candidate-weekly" hidden target="_blank" rel="noopener">Open weekly summary</a></p>
-      <h4>CV and LinkedIn work</h4>
-      <ul id="candidate-deliverables" class="portal-list"></ul>
-      <details class="s-fold"><summary>Update a service</summary>
-      <form class="portal-form" id="deliverable-form">
-        <div class="fields-2">
-          <label>Service<select name="service"><option value="cv">CV Rewrite</option><option value="linkedin">LinkedIn Profile Optimisation</option><option value="cover-letter">Cover letter</option><option value="interview">Mock interview</option></select></label>
-          <label>Status<select name="status"><option value="not_started">Not started</option><option value="in_progress">In progress</option><option value="delivered">Delivered</option></select></label>
-        </div>
-        <label>Note (visible to the customer)<textarea name="note" rows="2" maxlength="1000"></textarea></label>
-        <label>File link (https, optional)<input name="fileUrl" type="url" maxlength="500"></label>
-        <button class="button primary" type="submit">Save service status</button><p class="portal-feedback" id="deliverable-feedback" role="status" hidden></p>
-      </form>
-      </details>
-      <h4>Applications with keyword match</h4><ul id="candidate-progress" class="portal-list" data-compact="5"></ul>
-    </div>
-    <div class="portal-item"><h3>Applications</h3><ul id="staff-applications" class="portal-list" data-compact="5" data-compact-pager="more-staff-applications"></ul><button class="button secondary" id="more-staff-applications" type="button" hidden>Load older applications</button></div>
-  </div>
-</section>
+</details>
 </div>
 <div class="s-view" id="contacts" data-need="ops" hidden>
 <section class="portal-panel" id="contacts-root" aria-labelledby="contacts-title"></section>
@@ -249,11 +144,18 @@
 <section class="portal-panel" id="hc-root" aria-label="Hiring contacts"></section>
 </div>
 <div class="s-view" id="messages">
-<section class="portal-panel" id="unified-inbox" aria-label="Unified inbox" data-need="bookings" hidden></section>
-<section class="portal-panel crm-messages" id="enquiries">
-  <h2>Website messages</h2><p>Every website form in one place, newest first, with where the person came from. Reply in Gmail or on WhatsApp, then mark it replied. Spam is checked as it arrives.</p>
-  <button class="button secondary" id="refresh-enquiries" type="button">Refresh messages</button>
+<div class="crm-seg crm-switch" id="message-switch" role="group" aria-label="Messages to show">
+  <button type="button" data-panel="unified-inbox" aria-pressed="true"><span class="crm-long">All in one</span><span class="crm-short">All</span></button>
+  <button type="button" data-panel="enquiries" aria-pressed="false"><span>Website</span><span class="crm-col-count" hidden></span></button>
+  <button type="button" data-panel="inbox" aria-pressed="false" data-need="ops" hidden><span>Support</span><span class="crm-col-count" hidden></span></button>
+  <button type="button" data-panel="mail-drafts" aria-pressed="false" data-need="ops" hidden><span class="crm-long">Emails to approve</span><span class="crm-short">Approve</span><span class="crm-col-count" hidden></span></button>
+</div>
+<section class="portal-panel" id="unified-inbox" aria-label="All in one" data-need="bookings" hidden></section>
+<section class="portal-panel is-off" id="enquiries" aria-labelledby="enquiries-title">
+  <h2 id="enquiries-title">Website</h2><p>Every form on the website. Answer in Gmail or on WhatsApp, then press Mark replied.</p>
+  <button class="button secondary" id="refresh-enquiries" type="button">Refresh</button>
   <form class="crm-toolbar" id="enquiry-filters" role="search" aria-label="Filter website messages">
+    <label class="crm-grow">Search<input type="search" id="enquiry-search" maxlength="100" autocomplete="off"></label>
     <span id="enquiry-dates"></span>
     <label>Status<select id="enquiry-status">
       <option value="all">All</option><option value="new">New</option><option value="replied">Replied</option><option value="closed">Closed</option>
@@ -264,47 +166,56 @@
       <option value="session">1-on-1 sessions</option>
     </select></label>
     <label>Spam<select id="enquiry-spam"><option value="hide">Hide spam</option><option value="only">Only spam</option><option value="all">Show everything</option></select></label>
-    <label class="crm-grow">Search<input type="search" id="enquiry-search" maxlength="100" autocomplete="off"></label>
   </form>
   <p id="enquiry-counts" class="crm-counts"></p>
   <p id="enquiry-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <ul id="staff-enquiries" class="portal-list crm-list" data-compact="8" data-compact-pager="more-enquiries"></ul>
   <button class="button secondary" id="more-enquiries" type="button" hidden>Load older messages</button>
 </section>
-<section class="portal-panel" id="mail-drafts" data-need="ops" hidden aria-label="Emails to approve"></section>
-<section class="portal-panel" id="inbox" data-need="ops" hidden>
-  <h2>Support inbox</h2><p>Replies appear in the candidate’s GradHarbour account.</p>
-  <button class="button secondary" id="refresh-support" type="button">Refresh inbox</button>
+<section class="portal-panel is-off" id="mail-drafts" data-need="ops" hidden aria-labelledby="drafts-title">
+  <h2 id="drafts-title">Emails to approve</h2><p>Emails to customers wait here. Read each one, change it if needed, then send or discard it.</p>
+  <button class="button secondary" id="refresh-drafts" type="button">Refresh</button>
+  <p id="draft-sender" class="portal-feedback" role="status" hidden></p>
+  <p id="draft-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
+  <ul id="mail-drafts-list" class="portal-list" data-compact="6"></ul>
+  <details class="s-fold crm-done" id="drafts-decided" hidden><summary>Sent or discarded lately</summary><ul id="drafts-done" class="portal-list" data-compact="6"></ul></details>
+  <details class="s-fold crm-done" data-need="settings" hidden><summary>Which emails are written for you</summary>
+    <label class="crm-check"><input type="checkbox" id="drafts-funnel">After a fit check or an intro call</label>
+    <label class="crm-check"><input type="checkbox" id="drafts-support-ai">Answers to support@ mail, written by AI from the published library</label>
+    <p id="drafts-ai-note" class="crm-meta" hidden></p>
+  </details>
+</section>
+<section class="portal-panel is-off" id="inbox" data-need="ops" hidden aria-labelledby="support-title">
+  <h2 id="support-title">Support</h2><p>Customers wrote these in their dashboard or by email to support@gradharbour.com.</p>
+  <button class="button secondary" id="refresh-support" type="button">Refresh</button>
+  <p id="inbox-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <ul id="staff-support" class="portal-list" data-compact="6" data-compact-pager="more-support"></ul>
+  <details class="s-fold crm-done" id="support-done" hidden><summary>Answered <span class="crm-col-count"></span></summary><ul id="staff-support-done" class="portal-list" data-compact="6"></ul></details>
   <button class="button secondary" id="more-support" type="button" hidden>Load older support messages</button>
-  <p id="inbox-feedback" class="portal-feedback" role="status" hidden></p>
 </section>
 </div>
 <div class="s-view" id="tasks" data-need="tasks" hidden>
 <section class="portal-panel" id="task-work">
-  <h2>Tasks</h2><p>Who is doing what, and by when. Drag a card to change its status, or open it for notes, a checklist and comments.</p>
+  <h2>Tasks</h2><p>Open a task to change it<span class="crm-drag" id="task-drag">, or drag it to another column</span>.</p>
   <button class="button primary" id="new-task" type="button">New task</button>
   <form class="crm-toolbar" id="task-filters" role="search" aria-label="Filter tasks">
+    <div class="crm-seg crm-stay" id="task-views" role="group" aria-label="Show tasks as"><button type="button" data-view="board" aria-pressed="true">Board</button><button type="button" data-view="list" aria-pressed="false">List</button><button type="button" data-view="calendar" aria-pressed="false">Calendar</button></div>
+    <label class="crm-grow">Search<input type="search" id="task-search" maxlength="100" autocomplete="off"></label>
     <label data-need="tasks-all" hidden>Assigned to<select id="task-who"></select></label>
     <div class="crm-dates"><label for="task-due">Due</label><select id="task-due"><option value="">Any time</option><option value="overdue">Overdue</option><option value="today">Due today</option><option value="week">Due in the next 7 days</option><option value="month">Due this month</option><option value="none">No due date</option><option value="custom">Custom dates</option></select>
       <span class="crm-custom" id="task-due-custom" hidden><label>From<input type="date" id="task-due-from" min="2020-01-01" max="2100-12-31"></label><label>To<input type="date" id="task-due-to" min="2020-01-01" max="2100-12-31"></label></span></div>
     <label>Project<select id="task-project"></select></label>
-    <label class="crm-grow">Search<input type="search" id="task-search" maxlength="100" autocomplete="off"></label>
   </form>
-  <div class="crm-row">
-    <div class="crm-seg" id="task-views" role="group" aria-label="Show tasks as"><button type="button" data-view="board" aria-pressed="true">Board</button><button type="button" data-view="list" aria-pressed="false">List</button><button type="button" data-view="calendar" aria-pressed="false">Calendar</button></div>
-    <button class="button secondary" id="refresh-tasks" type="button">Refresh tasks</button>
-  </div>
-  <p id="task-counts" class="crm-counts"></p>
+  <div class="crm-row"><p id="task-counts" class="crm-counts"></p><button class="button secondary compact" id="refresh-tasks" type="button">Refresh</button></div>
   <p id="task-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
-  <div id="task-board" class="crm-board" aria-label="Tasks by status"></div>
-    <div id="task-calendar" class="harbour-calendar" aria-label="Task calendar" hidden></div>
-<div class="gh-table-scroll" id="task-table" hidden><table class="gh-founder-table">
+  <div id="task-board" class="crm-board" role="group" aria-label="Tasks by status"></div>
+  <div id="task-calendar" role="group" aria-label="Task calendar" hidden></div>
+  <div class="gh-table-scroll" id="task-table" hidden><table class="gh-founder-table">
     <thead><tr><th scope="col">Task</th><th scope="col">Project</th><th scope="col">Assigned to</th><th scope="col">Due</th><th scope="col">Priority</th><th scope="col">Status</th></tr></thead>
     <tbody id="task-rows" data-compact="15"></tbody></table></div>
 </section>
 <section class="portal-panel" id="projects">
-  <h2>Projects</h2><p>Tasks grouped into projects, with how far each one has got.</p>
+  <h2>Projects</h2><p>Tasks that belong together.</p>
   <button class="button secondary" id="new-project" type="button" data-need="tasks-all" hidden>New project</button>
   <p id="project-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <ul id="task-projects" class="crm-projects"></ul>
@@ -312,8 +223,9 @@
 </div>
 <div class="s-view" id="workflow" data-need="workflow" hidden>
 <section class="portal-panel" id="workflow-steps">
-  <h2>Workflow</h2><p>Every major step from first enquiry to interview, and how long the oldest item has waited. Grey means there is nothing to measure yet.</p>
-  <div class="crm-row wf-head"><button class="button secondary" id="refresh-workflow" type="button">Refresh steps</button>
+  <h2>Workflow</h2><p>Each step from first enquiry to interview, for the whole team or one customer.</p>
+  <button class="button secondary" id="refresh-workflow" type="button">Refresh steps</button>
+  <div class="crm-row wf-head">
     <label class="wf-customer" for="wf-customer">Workflow for <select id="wf-customer"><option value="">Whole team</option></select></label>
     <div class="wf-switch" role="group" aria-label="Show the steps as"><button type="button" id="wf-view-canvas" aria-pressed="true">Canvas</button><button type="button" id="wf-view-table" aria-pressed="false">Table</button></div></div>
   <p id="workflow-counts" class="crm-counts" aria-live="polite"></p>
@@ -322,10 +234,10 @@
   <div class="wf-canvas" id="workflow-canvas">
     <div class="wf-tools" role="toolbar" aria-label="Map tools">
       <button class="wf-tool" id="wf-zoom-out" type="button" aria-label="Zoom out">−</button><button class="wf-tool" id="wf-zoom-in" type="button" aria-label="Zoom in">+</button><button class="wf-tool" id="wf-fit" type="button">Fit</button><button class="wf-tool" id="wf-arrange" type="button" aria-pressed="false">Arrange</button><button class="wf-tool" id="wf-full" type="button" aria-pressed="false" aria-keyshortcuts="Escape">Expand</button>
-      <span class="wf-full-title" id="wf-full-title" hidden></span><span class="wf-test-badge" id="wf-test-badge" tabindex="0" hidden>Test mode</span><span class="wf-gap"></span><button class="wf-tool" id="wf-reset-layout" type="button">Reset layout</button><button class="wf-tool is-primary" id="wf-save-layout" type="button" disabled>Save layout</button>
+      <span class="wf-full-title" id="wf-full-title" hidden></span><span class="wf-test-badge" id="wf-test-badge" tabindex="0" hidden>Test mode</span><span class="wf-gap"></span><button class="wf-tool" id="wf-starters" type="button" hidden>Starter automations</button><button class="wf-tool" id="wf-reset-layout" type="button" hidden>Reset layout</button><button class="wf-tool is-primary" id="wf-save-layout" type="button" hidden disabled>Save layout</button>
     </div>
     <div class="wf-stage" id="wf-stage">
-      <svg id="wf-svg" role="group" aria-label="Workflow map. Each step is a button; press Enter for details."><defs><marker id="wf-arrow" class="wf-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 1L9 5L0 9z"/></marker><marker id="wf-arrow-bad" class="wf-arrow is-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 1L9 5L0 9z"/></marker></defs><g id="wf-world"></g></svg>
+      <svg id="wf-svg" role="group" aria-label="Workflow map. Each step is a button; press Enter for details."><defs><marker id="wf-arrow" class="wf-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 1L9 5L0 9z"/></marker><marker id="wf-arrow-bad" class="wf-arrow is-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 1L9 5L0 9z"/></marker><marker id="wf-arrow-extra" class="wf-arrow is-extra" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 1L9 5L0 9z"/></marker></defs><g id="wf-world"></g></svg>
       <div class="wf-tip" id="wf-tip" role="tooltip" hidden></div>
     </div>
     <p class="wf-note" id="wf-canvas-note" role="status" hidden></p>
@@ -335,16 +247,10 @@
     <tbody id="workflow-rows"></tbody></table></div></div>
 </section>
 <section class="portal-panel" id="workflow-library" data-need="knowledge" hidden>
-  <h2>Knowledge library</h2><p>One place for what we tell customers: FAQ answers, facts, policies, services and reply templates. Anyone here can edit a draft; an owner checks and publishes it. A published entry is used by the WhatsApp assistant, the reply templates or Apply Desk, as chosen in the entry. The public pages do not read it yet.</p>
+  <h2>Knowledge library</h2><p>What we tell customers. Anyone here can edit a draft; an owner checks and publishes it.</p>
+  <button class="button primary" id="kb-new" type="button">New entry</button>
   <div class="crm-row" id="kb-facts" role="status" hidden><p id="kb-facts-text"></p><button class="button secondary" id="kb-facts-ack" type="button">I reviewed them</button></div>
   <p class="crm-meta" id="kb-services" hidden></p>
-  <div class="crm-row">
-    <button class="button primary" id="kb-new" type="button">New entry</button>
-    <button class="button secondary" id="kb-seed" type="button" hidden>Load starter library</button>
-    <button class="button secondary" id="kb-import" type="button" hidden>Copy current templates into the library</button>
-    <a class="button secondary" id="kb-export" href="/api/staff/knowledge/export" download="gradharbour-knowledge.json">Export published</a>
-    <button class="button secondary" id="kb-refresh" type="button">Refresh library</button>
-  </div>
   <form class="crm-toolbar" id="kb-filters" role="search" aria-label="Filter the library">
     <label>Kind<select id="kb-kind"><option value="">All kinds</option><option value="faq">FAQ answers</option><option value="fact">Facts</option><option value="policy">Policies</option><option value="service">Services</option><option value="template">Reply templates</option></select></label>
     <label>State<select id="kb-state"><option value="">Any state</option><option value="draft">Draft</option><option value="changes">Changes waiting</option><option value="published">Published</option><option value="archived">Archived</option><option value="problems">Needs fixing</option></select></label>
@@ -352,68 +258,95 @@
   </form>
   <p id="kb-counts" class="crm-counts" aria-live="polite"></p>
   <p id="kb-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
-  <div class="gh-table-scroll"><table class="gh-founder-table">
-    <thead><tr><th scope="col">Entry</th><th scope="col">Kind</th><th scope="col">State</th><th scope="col">To fix</th><th scope="col">Updated</th></tr></thead>
+  <button class="button secondary" id="kb-seed" type="button" hidden>Load starter library</button>
+  <div class="gh-table-scroll"><table class="gh-founder-table kb-table">
+    <thead><tr><th scope="col">Entry</th><th scope="col">State</th><th scope="col">Kind</th><th scope="col">To fix</th><th scope="col">Updated</th></tr></thead>
     <tbody id="kb-rows" data-compact="8"></tbody></table></div>
+  <details class="s-fold kb-more"><summary>Refresh, export and copy</summary>
+    <p>A published entry is used by the WhatsApp assistant, the reply templates or Apply Desk, as chosen in the entry. The public pages do not read it yet.</p>
+    <div class="portal-actions"><button class="button secondary" id="kb-refresh" type="button">Refresh library</button>
+      <a class="button secondary" id="kb-export" href="/api/staff/knowledge/export" download="gradharbour-knowledge.json">Export published</a>
+      <button class="button secondary" id="kb-import" type="button" hidden>Copy current templates into the library</button></div>
+    <p id="kb-more-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p></details>
 </section>
 </div>
 <div class="s-view" id="whatsapp" data-need="bookings" hidden>
 <section class="portal-panel" id="wa-inbox">
-  <h2>WhatsApp</h2><p>Chats with the company number. The assistant answers from the knowledge library and hands a chat to the team when a person is needed.</p>
-  <div class="crm-row"><button class="button secondary" id="wa-refresh" type="button">Refresh</button>
-    <div class="crm-seg" id="wa-filter" role="group" aria-label="Show chats"><button type="button" data-filter="open" aria-pressed="true">Need the team</button><button type="button" data-filter="mine" aria-pressed="false">Mine</button><button type="button" data-filter="all" aria-pressed="false">All</button></div></div>
-  <p id="wa-counts" class="crm-counts" aria-live="polite"></p>
+  <h2>WhatsApp</h2><p id="wa-counts" class="crm-counts" aria-live="polite"></p>
+  <button class="button secondary" id="wa-refresh" type="button">Refresh</button>
+  <div class="crm-toolbar harbour-inbox-tools" role="search" aria-label="Filter chats">
+    <label class="crm-grow">Search<input id="wa-search" type="search" maxlength="120" autocomplete="off"></label>
+    <div class="crm-seg" id="wa-filter" role="group" aria-label="Show chats"><button type="button" data-filter="open" aria-pressed="true">Need the team</button><button type="button" data-filter="mine" aria-pressed="false">Mine</button><button type="button" data-filter="all" aria-pressed="false">All</button></div>
+  </div>
   <p id="wa-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <div class="harbour-inbox" id="wa-workspace">
     <div class="harbour-inbox-list">
-      <label for="wa-search">Search conversations</label>
-      <input id="wa-search" type="search" maxlength="120">
-      <ul id="wa-chats" class="portal-list wa-chats" data-compact="8"></ul>
+      <ul id="wa-chats" class="wa-chats crm-chats" data-compact="8"></ul>
       <p id="wa-empty" class="crm-counts" hidden></p>
     </div>
-    <section class="harbour-inbox-thread" id="wa-conversation" aria-label="Selected conversation">
-      <p class="crm-counts">Choose a conversation to see its messages.</p>
+    <section class="harbour-inbox-thread" id="wa-conversation" aria-label="The chosen conversation">
+      <p class="crm-counts">Choose a conversation to read and answer it.</p>
     </section>
   </div>
 </section>
-<section class="portal-panel" id="wa-number-panel">
+<section class="portal-panel" id="wa-setup">
   <h2>Number and assistant</h2>
   <p class="wa-number-line"><strong id="wa-number"></strong> <a id="wa-number-link" class="button secondary compact" target="_blank" rel="noopener noreferrer" hidden>Open chat</a></p>
-  <p id="wa-number-source" class="crm-counts"></p>
   <p id="wa-status" class="wa-status"></p>
   <p id="wa-handoff-list" class="crm-counts"></p>
   <p id="wa-settings-locked" class="crm-counts" hidden>Only owners can change the number and the assistant.</p>
-  <details class="wa-settings" id="wa-settings" hidden><summary>Change the number or the assistant</summary>
-    <form id="wa-settings-form" novalidate>
+  <details class="s-fold wa-settings" id="wa-settings" hidden><summary>Change the number or the assistant</summary>
+    <form class="portal-form" id="wa-settings-form" novalidate>
       <label>WhatsApp number<input name="number" type="tel" autocomplete="off" inputmode="tel"></label>
+      <p id="wa-number-source" class="crm-counts"></p>
       <p class="crm-counts">With the country code. Leave it empty to use the hosting number. The website footer, Contact page and booking page change at once.</p>
       <label class="wa-tick"><input type="checkbox" name="bot"> Automatic assistant answers from the knowledge library</label>
       <label class="wa-tick"><input type="checkbox" name="ai"> AI answers when no words match (still only from the library)</label>
-      <p id="wa-ai-note" class="crm-counts" hidden>AI answers need an Anthropic key on the host (docs/WHATSAPP.md).</p>
+      <p id="wa-ai-note" class="crm-counts" hidden>AI answers need an Anthropic key in the hosting settings.</p>
       <fieldset class="wa-people"><legend>Handoff alerts go to</legend><div id="wa-handoff-people"></div></fieldset>
-      <button class="button" type="submit">Save</button>
+      <button class="button primary" type="submit">Save</button>
       <p id="wa-settings-feedback" class="portal-feedback" role="status" hidden></p>
     </form>
   </details>
-</section>
-<section class="portal-panel" id="wa-replies-panel">
-  <h2>Replies and questions</h2><p>What the assistant can answer. Edit them in Workflow, Knowledge library: tick "WhatsApp replies", add the words people use, then publish. "Hand to a person" sends that question to the team.</p>
-  <p><a class="button secondary compact" href="#workflow">Open the knowledge library</a></p>
-  <ul id="wa-replies" class="portal-list wa-chats" data-compact="6"></ul>
-  <p id="wa-replies-empty" class="crm-counts" hidden>No library entries are on WhatsApp replies yet, so every chat goes to the team.</p>
-  <h3>WhatsApp reply templates</h3>
-  <ul id="wa-templates" class="portal-list wa-chats" data-compact="4"></ul>
-  <p id="wa-templates-empty" class="crm-counts" hidden>No WhatsApp templates. Add them in Settings, Reply templates.</p>
+  <details class="s-fold" id="wa-answers"><summary>What the assistant answers <span class="crm-col-count"></span></summary>
+    <p class="crm-counts">These come from the knowledge library. Tick "WhatsApp replies" on an entry there, add the words people use, then publish it.</p>
+    <a class="button secondary compact" href="#workflow">Open the knowledge library</a>
+    <ul id="wa-replies" class="portal-list" data-compact="6"></ul>
+    <p id="wa-replies-empty" class="crm-counts" hidden>No library entries are on WhatsApp replies yet, so every chat goes to the team.</p>
+  </details>
+  <details class="s-fold" id="wa-reply-templates"><summary>Reply templates <span class="crm-col-count"></span></summary>
+    <ul id="wa-templates" class="portal-list" data-compact="6"></ul>
+    <p id="wa-templates-empty" class="crm-counts" hidden>No WhatsApp templates. Add them in Settings, Reply templates.</p>
+  </details>
 </section>
 </div>
 <div class="s-view" id="growth" data-need="ops" hidden>
+<section class="portal-panel" id="funnel" data-need="ops" hidden>
+  <h2>Calls and follow-ups</h2><p>Say how each call went, and get back to the people listed under Follow up today.</p>
+  <button class="button secondary" id="refresh-funnel" type="button">Refresh calls</button>
+  <p id="funnel-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
+  <div class="growth-pair">
+    <div><h3>Calls waiting for an outcome</h3><ul id="funnel-calls" class="portal-list" data-compact="5"></ul></div>
+    <div><h3>Follow up today</h3><ul id="funnel-followups" class="portal-list" data-compact="5"></ul></div>
+  </div>
+  <div class="set-list">
+  <details class="set-row">
+    <summary><h3>Funnel, last 30 days</h3><span class="crm-summary">Fit check to customer, leads by source</span></summary>
+    <div class="set-body is-wide"><p>Step counts are anonymous totals from the site.</p>
+      <div class="growth-pair">
+        <div class="gh-table-scroll"><table class="gh-founder-table"><thead><tr><th scope="col">Step</th><th scope="col">Count</th><th scope="col">From previous step</th></tr></thead><tbody id="funnel-steps"></tbody></table></div>
+        <div class="gh-table-scroll"><table class="gh-founder-table"><thead><tr><th scope="col">Source</th><th scope="col">Leads</th><th scope="col">Customers</th></tr></thead><tbody id="funnel-sources"></tbody></table></div>
+      </div>
+    </div>
+  </details>
+  </div>
+</section>
 <section class="portal-panel" id="leads" data-need="ops" hidden>
-  <h2>Leads pipeline</h2><p>Fit check and CV check leads by stage. Drag a card to move it, or open it for the details. Every open lead needs a next step. Permission details are as the person told us.</p>
+  <h2>Leads pipeline</h2><p>Drag a card to its next stage, or open it. Every open lead needs a next step.</p>
   <button class="button secondary" id="refresh-leads" type="button">Refresh leads</button>
-  <div class="crm-toolbar"><span id="lead-dates"></span></div>
-  <p id="lead-summary" class="crm-counts"></p>
+  <div class="crm-toolbar"><span id="lead-dates"></span><p id="lead-summary" class="crm-counts"></p></div>
   <p id="lead-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
-  <div id="lead-board" class="crm-board" aria-label="Leads by stage"></div>
+  <div id="lead-board" class="crm-board" data-compact-lists="4" aria-label="Leads by stage"></div>
   <button class="button secondary" id="more-leads" type="button" hidden>Load older leads</button>
 </section>
 <section class="portal-panel" id="channels" data-need="ops" hidden>
@@ -422,9 +355,10 @@
   <div class="crm-toolbar"><span id="channel-dates"></span></div>
   <p id="channel-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <div class="gh-table-scroll"><table class="gh-founder-table"><thead><tr><th scope="col">Channel</th><th scope="col">Forms</th><th scope="col">Calls booked</th><th scope="col">Fit checks</th></tr></thead><tbody id="channel-rows"></tbody></table></div>
-</section>
-<section class="portal-panel" id="tracked-links" data-need="ops" hidden>
-  <h2>Tracked links</h2><p>Put one in a post, a bio or a message. Anyone who sends a form after clicking it shows under that channel.</p>
+  <div class="set-list">
+  <details class="set-row" id="tracked-links">
+    <summary><h3>Make a tracked link</h3><span class="crm-summary">For a post, a bio or a message</span></summary>
+    <div class="set-body"><p>A form sent after a click on the link counts for its channel.</p>
   <form class="portal-form" id="utm-form">
     <div class="fields-2">
       <label>Channel<select name="channel">
@@ -437,49 +371,50 @@
       </select></label>
     </div>
     <label>Campaign name (optional)<input name="campaign" maxlength="60" autocomplete="off"></label>
-    <div class="crm-inline"><input id="utm-link" readonly aria-label="Tracked link"><button class="button primary" type="submit">Copy link</button></div>
+    <div class="crm-inline"><label>Your link<input id="utm-link" readonly></label><button class="button primary" type="submit">Copy link</button></div>
     <p id="utm-feedback" class="portal-feedback" role="status" hidden></p>
   </form>
   <p class="crm-pages" id="utm-pages" hidden></p>
-</section>
-<section class="portal-panel" id="funnel" data-need="ops" hidden>
-  <h2>Funnel, last 30 days</h2><p>Step counts are anonymous totals from the site. No personal data or third-party analytics.</p>
-  <button class="button secondary" id="refresh-funnel" type="button">Refresh funnel</button>
-  <p id="funnel-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
-  <div class="gh-table-scroll"><table class="gh-founder-table"><thead><tr><th scope="col">Step</th><th scope="col">Count</th><th scope="col">From previous step</th></tr></thead><tbody id="funnel-steps"></tbody></table></div>
-  <h3>Leads by source</h3>
-  <div class="gh-table-scroll"><table class="gh-founder-table"><thead><tr><th scope="col">Source</th><th scope="col">Leads</th><th scope="col">Customers</th></tr></thead><tbody id="funnel-sources"></tbody></table></div>
-  <h3>Follow up today</h3><ul id="funnel-followups" class="portal-list" data-compact="5"></ul>
-  <h3>Calls waiting for an outcome</h3><ul id="funnel-calls" class="portal-list" data-compact="5"></ul>
+    </div>
+  </details>
+  </div>
 </section>
 </div>
 <div class="s-view" id="team" data-need="audit" hidden>
 <section class="portal-panel" id="access" data-need="team" hidden>
   <h2>Team access</h2>
-  <p>Only you can give or remove access. It applies on their next click. Admin: everything except team access, deleting, engine switches, CRM settings and exports. Bookings: website messages, their own tasks and the Engine status (view only).</p>
+  <p>Only you can give or remove access. It applies on their next click.</p>
+  <ul id="booking-members" class="portal-list" data-compact="6"></ul>
+  <p class="portal-feedback" id="access-feedback" role="status" tabindex="-1" hidden></p>
+  <details class="s-fold"><summary>Give someone access</summary>
   <form class="portal-form s-access-form" id="booking-access-form">
     <label>Teammate’s log-in email<input name="email" type="email" autocomplete="off" maxlength="254" required></label>
     <label>Role<select name="role"><option value="bookings" selected>Bookings (least access)</option><option value="admin">Admin (sees every customer’s CV)</option></select></label>
     <button class="button primary" type="submit">Give access</button>
   </form>
-  <p class="portal-feedback" id="access-feedback" role="status" tabindex="-1" hidden></p>
-  <ul id="booking-members" class="portal-list" data-compact="6"></ul>
+  </details>
+  <details class="s-fold"><summary>What each role can do</summary>
+    <p>Admin: everything except team access, deleting, engine switches, CRM settings and exports.</p>
+    <p>Bookings: website messages, their own tasks and the Engine status (view only).</p>
+  </details>
 </section>
 <section class="portal-panel" id="agents" data-need="audit" hidden>
   <h2>Apply Desk agents</h2>
   <p>Each agent has its own key and works for one named person at a time. A key is shown once.</p>
   <button class="button secondary" id="refresh-agents" type="button">Refresh agents</button>
-  <form class="portal-form s-agent-form" id="agent-form" data-need="team" hidden>
-    <label>Agent name<input name="name" autocomplete="off" maxlength="40" pattern="[a-z][a-z0-9\-]{1,39}" required></label>
-    <label>What it opens<select name="scope"><option value="all" selected>Customers’ job work</option><option value="scraper">Scrape Studio only: jobs and HR emails, no customers</option></select></label>
-    <button class="button primary" type="submit">Create key</button>
-  </form>
   <div class="s-agent-key" id="agent-key" hidden>
     <p>Key for <b id="agent-key-name"></b>. Copy it now. It is not shown again. <span id="agent-key-where"></span></p>
     <div class="portal-actions"><input id="agent-key-value" readonly aria-label="New agent key"><button class="button primary" id="agent-key-copy" type="button">Copy</button><button class="button secondary" id="agent-key-done" type="button">Done</button></div>
   </div>
   <p class="portal-feedback" id="agent-feedback" role="status" tabindex="-1" hidden></p>
   <ul id="agent-list" class="portal-list" data-compact="5"></ul>
+  <details class="s-fold" data-need="team" hidden><summary>Make a key for a new agent</summary>
+  <form class="portal-form s-agent-form" id="agent-form">
+    <label>Agent name<input name="name" autocomplete="off" maxlength="40" pattern="[a-z][a-z0-9\-]{1,39}" required></label>
+    <label>What it opens<select name="scope"><option value="all" selected>Customers’ job work</option><option value="scraper">Scrape Studio only: jobs and HR emails, no customers</option></select></label>
+    <button class="button primary" type="submit">Create key</button>
+  </form>
+  </details>
 </section>
 <section class="portal-panel" id="activity" data-need="audit" hidden>
   <h2>Activity log</h2><p>Every change and log-in by customers, the team, agents and the website, each with a tracking ID.</p>
@@ -489,54 +424,80 @@
     <label>Who<select name="kind"><option value="">Everyone</option><option value="customer">Customers</option><option value="staff">Team</option><option value="agent">Agents</option><option value="system">System</option><option value="visitor">Website</option></select></label>
     <button class="button secondary" type="submit">Search</button>
   </form>
-  <ul id="staff-activity" class="portal-list"></ul>
+  <ul id="staff-activity" class="portal-list" data-compact="8" data-compact-pager="more-activity"></ul>
   <button class="button secondary" id="more-activity" type="button" hidden>Show earlier</button>
   <p id="activity-feedback" class="portal-feedback" role="status" hidden></p>
 </section>
 </div>
 <div class="s-view" id="settings" data-need="settings" hidden>
-<section class="portal-panel" id="launch-checklist" data-need="settings" hidden aria-labelledby="launch-title"></section>
-<section class="portal-panel" id="company-details" data-need="settings" hidden></section>
-<section class="portal-panel" id="bridge">
-  <h2>Company Gmail bridge</h2><p>Sends alerts and call emails from the company Gmail, adds Google Meet links, reads busy times and fills the Google Sheet. Set it up once with docs/CRM.md.</p>
+<section class="portal-panel set-panel" aria-labelledby="settings-title">
+  <h2 id="settings-title">Settings</h2><p>Each row says what is set now. Open a row to change it.</p>
   <button class="button secondary" id="refresh-settings" type="button">Refresh settings</button>
   <p id="settings-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
-  <div id="bridge-status"></div>
-</section>
-<div id="settings-root"></div>
-<section class="portal-panel" id="automation-keys" data-need="automations" hidden aria-labelledby="automation-keys-title">
-  <h2 id="automation-keys-title">Automation keys</h2>
-  <p>Keys for outside tools such as Zapier or Make. A key may read the workflow step counts, add staff tasks, or both. It cannot delete anything, look up contacts or send mail. A key is shown once.</p>
-  <form class="portal-form s-agent-form" id="automation-key-form">
-    <label>Key name<input name="name" autocomplete="off" maxlength="60" required></label>
-    <fieldset class="crm-fieldset wf-perms"><legend>It may</legend>
-      <label class="wf-check"><input type="checkbox" name="perm" value="steps:read" checked>Read the step counts</label>
-      <label class="wf-check"><input type="checkbox" name="perm" value="tasks:write">Add staff tasks</label>
-    </fieldset>
-    <button class="button primary" type="submit">Create key</button>
-  </form>
-  <div class="s-agent-key" id="automation-key" hidden>
-    <p>Key for <b id="automation-key-name"></b>. Copy it now. It is not shown again.</p>
-    <div class="portal-actions"><input id="automation-key-value" readonly aria-label="New automation key"><button class="button primary" id="automation-key-copy" type="button">Copy</button><button class="button secondary" id="automation-key-done" type="button">Done</button></div>
+  <div class="set-list">
+  <details class="set-row" name="settings" id="launch-checklist" data-need="settings" hidden>
+    <summary><h3>Launch checklist</h3><span class="crm-summary" id="launch-summary">Opening…</span></summary>
+    <div class="set-body" id="launch-body"></div>
+  </details>
+  <details class="set-row" name="settings" id="company-details" data-need="settings" hidden>
+    <summary><h3>Company details</h3><span class="d-chip set-edited" data-tone="warn" hidden>Not saved</span><span class="crm-summary" id="company-summary">Opening…</span></summary>
+    <div class="set-body" id="company-body"></div>
+  </details>
+  <details class="set-row" name="settings" id="bridge">
+    <summary><h3>Company Gmail bridge</h3><span class="crm-summary" id="bridge-summary">Opening…</span></summary>
+    <div class="set-body"><p>Sends alerts and call emails from the company Gmail, adds Google Meet links, reads busy times and fills the Google Sheet. Set it up once with docs/CRM.md.</p><div id="bridge-status"></div></div>
+  </details>
+  <details class="set-row" name="settings" id="automation-keys" data-need="automations" hidden>
+    <summary><h3>Automation keys</h3><span class="crm-summary" id="automation-key-summary">Opening…</span></summary>
+    <div class="set-body">
+      <p>Keys for outside tools such as Zapier or Make. A key may read the workflow step counts, add staff tasks, or both. It cannot delete anything, look up contacts or send mail.</p>
+      <ul id="automation-key-list" class="portal-list" data-compact="5"></ul>
+      <details class="s-fold"><summary>Make a new key</summary>
+        <form class="portal-form s-agent-form" id="automation-key-form">
+          <label>Key name<input name="name" autocomplete="off" maxlength="60" required></label>
+          <fieldset class="crm-fieldset wf-perms"><legend>It may</legend>
+            <label class="wf-check"><input type="checkbox" name="perm" value="steps:read" checked>Read the step counts</label>
+            <label class="wf-check"><input type="checkbox" name="perm" value="tasks:write">Add staff tasks</label>
+          </fieldset>
+          <button class="button primary" type="submit">Create key</button>
+        </form>
+      </details>
+      <div class="s-agent-key" id="automation-key" hidden>
+        <p>Key for <b id="automation-key-name"></b>. Copy it now. It is not shown again.</p>
+        <div class="portal-actions"><input id="automation-key-value" readonly aria-label="New automation key"><button class="button primary" id="automation-key-copy" type="button">Copy</button><button class="button secondary" id="automation-key-done" type="button">Done</button></div>
+      </div>
+      <p class="portal-feedback" id="automation-key-feedback" role="status" tabindex="-1" hidden></p>
+    </div>
+  </details>
+  <div id="settings-root"></div>
   </div>
-  <p class="portal-feedback" id="automation-key-feedback" role="status" tabindex="-1" hidden></p>
-  <ul id="automation-key-list" class="portal-list" data-compact="5"></ul>
 </section>
 </div>
 <div class="s-view" id="engine">
+<section id="service-operations" class="portal-panel set-panel" hidden aria-labelledby="service-operations-title">
+  <h2 id="service-operations-title">Application service</h2>
+  <p id="service-operations-state"></p>
+  <button type="button" class="button secondary" id="service-operations-refresh">Refresh service</button>
+  <p id="service-operations-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
+  <h3>Needs attention</h3>
+  <ul id="service-operations-issues" class="portal-list" data-compact="5"></ul>
+  <div id="service-interviews-part" hidden><h3>Interviews by response deadline</h3><ul id="service-interviews" class="portal-list" data-compact="5"></ul></div>
+  <div class="set-list">
+  <details class="set-row" name="engine" id="service-switches" hidden>
+    <summary><h3>Switches</h3><span class="crm-summary" id="service-switches-summary"></span></summary>
+    <div class="set-body"><p>For the older engine only. The Apply queue does not use them.</p><ul id="service-integration-controls" class="portal-list"></ul></div>
+  </details>
+  <details class="set-row" name="engine">
+    <summary><h3>Figures</h3><span class="crm-summary" id="service-figures-summary"></span></summary>
+    <div class="set-body is-wide"><ul id="service-operations-metrics" class="portal-list s-figures"></ul></div>
+  </details>
+  <details class="set-row" name="engine">
+    <summary><h3>Job sources</h3><span class="crm-summary" id="service-sources-summary"></span></summary>
+    <div class="set-body"><ul id="service-capabilities" class="portal-list" data-compact="5"></ul></div>
+  </details>
+  </div>
+</section>
 <section class="f-cc s-engine" id="engine-root" aria-label="Engine health" data-need="ops" hidden></section>
-<section id="service-operations" class="portal-panel" hidden aria-labelledby="service-operations-title">
-    <h2 id="service-operations-title">Application service</h2>
-    <p id="service-operations-state"></p>
-    <button type="button" class="button secondary" id="service-operations-refresh">Refresh service</button>
-    <p id="service-operations-feedback" role="status" hidden></p>
-    <div id="service-integration-controls" class="portal-actions"></div>
-    <ul id="service-operations-metrics" class="portal-list s-figures"></ul>
-    <h3>Needs attention</h3>
-    <ul id="service-operations-issues" class="portal-list" data-compact="5"></ul>
-    <h3>Interviews by response deadline</h3><ul id="service-interviews" class="portal-list" data-compact="5"></ul>
-    <h3>Source capabilities</h3><ul id="service-capabilities" class="portal-list" data-compact="5"></ul>
-  </section>
 </div>
 </div>
 </main>

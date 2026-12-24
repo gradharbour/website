@@ -3,10 +3,13 @@
 //    word as well as a colour: Moving, Slow, Stuck or Not measured.
 // 2. Knowledge library: what we tell customers (GET /api/staff/knowledge). Owners and admins edit drafts; only owners
 //    publish, archive, roll back, load the starter library, copy the reply templates in and acknowledge changed code facts.
+// Both are read when the Workflow tab opens, not before (QA 23 Dec 2026). On a phone a table row is a name with its state and,
+// under it, the other cells with their data-label.
 // Built with DOM calls only (no HTML strings), so entry text always shows as text. The server checks every request.
-import { api, byId } from '/portal-shared.js';
+import { api, byId, dateLabel, refocus } from '/portal-shared.js';
 import { openSheet, clickable } from '/dash-detail.js';
-import { whenStaffReady, el, chip, say, when } from '/staff-crm-kit.js';
+import { whenStaffReady, whenViewOpens, openCustomer, customerDashboard, el, chip, say, when } from '/staff-crm-kit.js';
+import { canvasAge, canvasWaited } from '/staff-canvas-model.js';
 
 const LIGHTS = { green: ['Moving', 'good'], amber: ['Slow', 'warn'], red: ['Stuck', 'bad'], grey: ['Not measured', 'muted'] };
 const KINDS = { faq: 'FAQ answer', fact: 'Fact', policy: 'Policy', service: 'Service', template: 'Reply template' };
@@ -19,7 +22,7 @@ const SURFACES = [['bot', 'WhatsApp replies'], ['bot-system', 'Bot system messag
 const USES = { question: ['faq', 'policy'], legal_anchor: ['policy'], service_id: ['service'], channel: ['template'], subject: ['template'],
   bot_mode: ['faq', 'fact', 'policy', 'service'], match: ['faq', 'fact', 'policy', 'service'] };
 
-const wf = { me: null, steps: null, loadedAt: 0, entries: [], library: 0, facts: null, services: null, loaded: false, customer: '', load: 0 };
+const wf = { me: null, steps: null, loadedAt: 0, entries: [], library: 0, facts: null, services: null, loaded: false, customer: '', load: 0, listError: '' };
 // The customer switcher (Workflow for): whole team, or one paying customer's own workflow. Kept for this browser tab.
 const CUSTOMER_KEY = 'gh-wf-customer';
 const TEAM_WIDE = ['Team-wide', 'muted'];
@@ -36,26 +39,21 @@ const HELD_UP = {
 const PROGRESS = { now: ['Now here', 'info'], waiting: ['Waiting', 'warn'], done: ['Done', 'good'], 'not-yet': ['Not yet', 'muted'] };
 
 // ---------- Steps ----------
-function age(value) {
-  const ms = Date.now() - Date.parse(value || '');
-  if (!Number.isFinite(ms)) return '–';
-  const hours = Math.max(0, Math.floor(ms / 3600000));
-  if (hours < 1) return 'Under an hour';
-  if (hours < 48) return hours + (hours === 1 ? ' hour' : ' hours');
-  return Math.floor(hours / 24) + ' days';
-}
-
 function stepRow(step) {
-  const [word, tone] = step.team ? TEAM_WIDE : LIGHTS[step.light] || LIGHTS.grey;
+  // A cell without a value is left out on a phone.
+  const cell = (name, text) => el('td', { 'data-label': name, class: text === '–' ? 'row-none' : null, text });
+  // One customer's step says where they are: Done, Waiting, Now here. The light stands beside it only when it is slow or stuck.
+  const place = PROGRESS[step.progress];
+  const light = step.team ? TEAM_WIDE : LIGHTS[step.light] || LIGHTS.grey;
+  const states = [place, !place || ['amber', 'red'].includes(step.light) ? light : null].filter(Boolean);
   const failed = step.errors ? el('span', { class: 'crm-meta wf-failed', text: step.errors + ' failed' }) : null;
   return el('tr', { 'data-light': step.light },
-    el('th', { scope: 'row', class: step.progress ? 'wf-at-' + step.progress : null }, step.name,
-      step.progress ? chip(...PROGRESS[step.progress]) : null),
-    el('td', {}, chip(word, tone), failed),
-    el('td', { text: String(step.week ?? 0) }),
-    el('td', { text: step.waiting === null ? '–' : String(step.waiting ?? 0) }),
-    el('td', { text: step.waiting ? age(step.oldestAt) : '–' }),
-    el('td', {}, el('a', { href: step.opens, text: 'Open', 'aria-label': 'Open ' + step.name })));
+    el('th', { scope: 'row', class: step.progress ? 'wf-at-' + step.progress : null, text: step.name }),
+    el('td', { class: 'row-state' }, states.map((state) => chip(...state)), failed),
+    cell('7 days', String(step.week ?? 0)),
+    cell('Waiting', step.waiting === null ? '–' : String(step.waiting ?? 0)),
+    cell('Oldest', step.waiting ? canvasAge(step.oldestAt) : '–'),
+    el('td', { class: 'row-go' }, el('a', { href: step.opens, text: 'Open', 'aria-label': 'Open ' + step.name })));
 }
 
 function paintSteps() {
@@ -72,7 +70,8 @@ function paintSteps() {
     ? (label ? label + '’s workflow: ' : '') + parts.join(', ') + '. Checked ' + when(wf.steps.at) + '.' : '';
 }
 
-// The banner says plainly where the customer is now, then shows the whole journey as one row of marked steps.
+// The banner says plainly where the customer is now and what else is held up. The map and the table under it mark every step, so it does
+// not list them again. The name opens the customer's window; Dashboard is their own page, read only (QA 23 Dec 2026).
 function paintJourney(label) {
   const box = byId('wf-journey');
   const stage = wf.steps?.stage;
@@ -80,22 +79,22 @@ function paintJourney(label) {
   const now = stage && steps.find((step) => step.id === stage.now);
   box.hidden = !now;
   if (!now) { box.replaceChildren(); return; }
+  const id = wf.steps.customer;
   const byStep = Object.fromEntries(steps.map((step) => [step.id, step]));
   const why = (step) => (step.errors ? step.errors + ' failed' + (step.waiting ? '; ' : '') : '')
-    + (step.waiting ? (HELD_UP[step.id] ? HELD_UP[step.id](step.waiting) : step.waiting + ' waiting') + ', for ' + age(step.oldestAt).toLowerCase() : '');
+    + (step.waiting ? (HELD_UP[step.id] ? HELD_UP[step.id](step.waiting) : step.waiting + ' waiting') + canvasWaited(step.oldestAt) : '');
   const next = byStep[stage.next];
   const detail = (stage.waiting ? why(now) + '.' : 'Nothing is waiting here.') + (next ? ' Next: ' + next.name + '.' : '');
   const heldUp = stage.heldUp.map((id) => byStep[id]).filter(Boolean);
   // DOM replaceChildren() prints a null as the word "null": the held-up list goes in only when there is one.
   box.replaceChildren(...[
-    el('p', { class: 'wf-journey-head' }, el('span', { text: label + ' is at' }), el('strong', { text: now.name }),
-      chip(...(stage.waiting ? [now.light === 'red' ? 'Stuck' : 'Waiting', now.light === 'red' ? 'bad' : 'warn'] : ['Up to date', 'good']))),
+    el('p', { class: 'wf-journey-head' },
+      el('span', {}, el('button', { type: 'button', class: 'crm-link aq-name', title: 'Open this customer', text: label, onclick: () => openCustomer({ id }) }), ' is at ', el('strong', { text: now.name })),
+      chip(...(stage.waiting ? [now.light === 'red' ? 'Stuck' : 'Waiting', now.light === 'red' ? 'bad' : 'warn'] : ['Up to date', 'good'])),
+      el('a', { class: 'aq-dash', href: customerDashboard(id), target: '_blank', rel: 'noopener', 'aria-label': 'Dashboard of ' + label + ', opens in a new tab', text: 'Dashboard' })),
     el('p', { class: 'wf-journey-detail', text: detail }),
     heldUp.length ? el('ul', { class: 'wf-journey-held', 'aria-label': 'Also held up' }, heldUp.map((step) => el('li', {},
-      el('strong', { text: step.name + ': ' }), why(step) + '.'))) : null,
-    el('ol', { class: 'wf-journey-steps' }, steps.filter((step) => step.progress).map((step) => el('li', {
-      class: 'is-' + step.progress, 'aria-current': step.progress === 'now' ? 'step' : null,
-    }, el('span', { text: step.name }), el('span', { class: 'wf-journey-word', text: PROGRESS[step.progress][0] }))))].filter((kid) => kid != null));
+      el('strong', { text: step.name + ': ' }), why(step) + '.'))) : null].filter((kid) => kid != null));
 }
 
 function customerLabel(id) {
@@ -109,21 +108,34 @@ async function loadSteps() {
   refresh.disabled = true;
   try {
     const steps = await api('/api/staff/workflow' + (wf.customer ? '?customer=' + encodeURIComponent(wf.customer) : ''));
-    if (load !== wf.load) return;
+    if (load !== wf.load) return true;
     wf.steps = steps;
     wf.loadedAt = Date.now();
-    say(feedback, '');
+    say(feedback, wf.listError, Boolean(wf.listError));
     paintSteps();
+    return true;
   } catch (error) {
-    if (load === wf.load) say(feedback, error.message, true);
+    if (load !== wf.load) return true;
+    // The map and the table still show the last answer, so the choice goes back to whose steps those are (QA 23 Dec 2026).
+    if (wf.steps) keepCustomer(wf.steps.customer || '');
+    say(feedback, error.message, true);
+    return false;
   } finally {
     if (load === wf.load) refresh.disabled = false;
   }
 }
 
-function chooseCustomer(id) {
+// Whose workflow is chosen. The list names them, also when the names could not be read.
+function keepCustomer(id) {
+  const select = byId('wf-customer');
   wf.customer = id;
+  if (id && ![...select.options].some((option) => option.value === id)) select.append(el('option', { value: id, text: 'This customer' }));
+  select.value = id;
   try { if (id) sessionStorage.setItem(CUSTOMER_KEY, id); else sessionStorage.removeItem(CUSTOMER_KEY); } catch { /* storage off: still switches */ }
+}
+
+function chooseCustomer(id) {
+  keepCustomer(id);
   loadSteps();
 }
 
@@ -133,15 +145,18 @@ async function loadCustomers() {
   const select = byId('wf-customer');
   try {
     const { customers } = await api('/api/staff/workflow/customers');
+    wf.listError = '';
     select.replaceChildren(el('option', { value: '', text: 'Whole team' }),
       ...customers.map((customer) => el('option', { value: customer.id, text: customer.label })));
     const listed = customers.some((customer) => customer.id === wf.customer);
     select.value = listed ? wf.customer : '';
     if (wf.customer && !listed) chooseCustomer('');
     else if (wf.steps) paintSteps(); // the counts line can now name the customer
-  } catch (error) {
-    select.value = wf.customer = '';
-    say(byId('workflow-feedback'), error.message, true);
+  } catch {
+    // The choice stays, because the steps on screen may be this customer's. Refresh steps reads the list again.
+    keepCustomer(wf.customer);
+    wf.listError = 'We couldn’t load the list of customers. Press Refresh steps.';
+    say(byId('workflow-feedback'), wf.listError, true);
   }
 }
 
@@ -171,10 +186,10 @@ function paintLibrary() {
   const shown = wf.entries.filter(matches);
   rows.replaceChildren(...(shown.length ? shown.map((entry) => clickable(el('tr', { 'data-id': entry.id },
     el('th', { scope: 'row', text: entry.title }),
+    el('td', { class: 'row-state' }, stateChip(entry)),
     el('td', { text: KINDS[entry.kind] || entry.kind }),
-    el('td', {}, stateChip(entry)),
-    el('td', {}, entry.problems.length ? chip(entry.problems.length + ' to fix', 'bad', entry.problems.join(' · ')) : '–'),
-    el('td', { text: when(entry.updated_at) })), () => openEntry(entry.id), 'Open ' + entry.title))
+    el('td', { class: entry.problems.length ? null : 'row-none' }, entry.problems.length ? chip(entry.problems.length + ' to fix', 'bad', entry.problems.join(' · ')) : '–'),
+    el('td', { 'data-label': 'Updated', text: dateLabel(entry.updated_at) })), () => openEntry(entry.id), 'Open ' + entry.title))
     : [el('tr', {}, el('td', { colspan: '5', class: 'empty', text: wf.entries.length ? 'No entries match these filters.' : 'The library is empty.' }))]));
   const live = wf.entries.filter((entry) => entry.state === 'published').length;
   byId('kb-counts').textContent = wf.entries.length
@@ -204,8 +219,8 @@ function paintNotices() {
   gaps.hidden = !(wf.entries.length && lines.length);
 }
 
-async function loadLibrary() {
-  const feedback = byId('kb-feedback');
+// feedback: the message line next to the button that asked.
+async function loadLibrary(feedback = byId('kb-feedback')) {
   try {
     const data = await api('/api/staff/knowledge');
     wf.entries = data.entries;
@@ -214,8 +229,10 @@ async function loadLibrary() {
     wf.services = data.services;
     wf.loaded = true;
     paintLibrary();
+    return true;
   } catch (error) {
     say(feedback, error.message, true);
+    return false;
   }
 }
 
@@ -371,6 +388,7 @@ function editor(start) {
       busy(false);
       const sheet = form.closest('.d-sheet');
       if (sheet && !sheet.contains(document.activeElement)) (from?.isConnected && sheet.contains(from) && from.offsetParent !== null ? from : feedback.hidden ? save : feedback).focus();
+      feedback.scrollIntoView({ block: 'nearest' }); // it stands under the buttons, below the edge of the sheet (QA 23 Dec 2026)
     }
   };
 
@@ -449,7 +467,7 @@ function editor(start) {
       : [el('li', { class: 'empty', text: 'Not published yet.' })]));
     history.hidden = false;
   };
-  historyButton.addEventListener('click', () => act(showHistory));
+  historyButton.addEventListener('click', () => act(showHistory).then(() => history.scrollIntoView({ block: 'nearest' })));
 
   // After a roll back the form shows the restored text.
   const sheetValues = (item) => {
@@ -468,7 +486,8 @@ function editor(start) {
     const row = entry && [...byId('kb-rows').children].find((item) => item.dataset.id === entry.id);
     (row || byId('kb-new')).focus();
   });
-  openSheet({ kicker: entry ? KINDS[entry.kind] : 'Knowledge library', title: entry ? entry.title : 'New entry', body: [meta, problemList, live, form, history], closed });
+  openSheet({ kicker: entry ? KINDS[entry.kind] : 'Knowledge library', title: entry ? entry.title : 'New entry', body: [meta, problemList, live, form, history], closed,
+    leave: () => !dirty || window.confirm('Close without saving? What you typed is lost.') });
   showFields();
   showEntry();
   (entry ? title : id).focus();
@@ -478,7 +497,17 @@ function startLibrary() {
   for (const input of ['kb-kind', 'kb-state']) byId(input).addEventListener('change', paintLibrary);
   byId('kb-search').addEventListener('input', paintLibrary);
   byId('kb-filters').addEventListener('submit', (event) => event.preventDefault());
-  byId('kb-refresh').addEventListener('click', () => { say(byId('kb-feedback'), ''); loadLibrary(); });
+  // The buttons under the list have a message line of their own: the one above the list may be out of sight.
+  const near = byId('kb-more-feedback');
+  const refresh = byId('kb-refresh');
+  refresh.addEventListener('click', async () => {
+    refresh.disabled = true;
+    say(byId('kb-feedback'), '');
+    const read = await loadLibrary(near);
+    if (read) say(near, 'Library refreshed.');
+    refresh.disabled = false;
+    refocus(refresh, near, !read);
+  });
   byId('kb-new').addEventListener('click', () => editor(null));
   const seed = byId('kb-seed');
   seed.addEventListener('click', async () => {
@@ -502,12 +531,12 @@ function startLibrary() {
       const text = [added ? 'Copied ' + added + (added === 1 ? ' template as a draft.' : ' templates as drafts.') : 'No new templates to copy.',
         differs.length ? 'Already in the library with different text, left as they are: ' + differs.join(', ') + '.' : '',
         problems.length ? 'To fix before publishing: ' + problems.map((item) => item.title + ' (' + item.problems.join('; ') + ')').join(', ') + '.' : ''];
-      await loadLibrary();
-      say(byId('kb-feedback'), text.filter(Boolean).join(' '));
+      if (await loadLibrary(near)) say(near, text.filter(Boolean).join(' '));
     } catch (error) {
-      say(byId('kb-feedback'), error.message, true);
+      say(near, error.message, true);
     } finally {
       copy.disabled = false;
+      refocus(copy, near, near.hasAttribute('data-error'));
     }
   });
   const ack = byId('kb-facts-ack');
@@ -524,21 +553,29 @@ function startLibrary() {
       ack.disabled = false;
     }
   });
-  loadLibrary();
+  whenViewOpens(byId('workflow-library'), () => loadLibrary());
 }
 
 whenStaffReady((session) => {
   wf.me = session;
   if (!session.can.has('workflow')) return;
   const view = byId('workflow');
-  byId('refresh-workflow').addEventListener('click', loadSteps);
+  const refresh = byId('refresh-workflow');
+  refresh.addEventListener('click', async () => {
+    refresh.disabled = true;
+    if (wf.listError) await loadCustomers();
+    const read = await loadSteps();
+    refocus(refresh, byId('workflow-feedback'), !read);
+  });
   try { wf.customer = sessionStorage.getItem(CUSTOMER_KEY) || ''; } catch { wf.customer = ''; }
   byId('wf-customer').addEventListener('change', (event) => chooseCustomer(event.target.value));
-  loadSteps();
-  loadCustomers();
-  // Opening the tab again refreshes the lights when they are more than a minute old.
-  new MutationObserver(() => {
-    if (view.classList.contains('is-active') && Date.now() - wf.loadedAt > 60000) loadSteps();
-  }).observe(view, { attributes: true, attributeFilter: ['class'] });
+  whenViewOpens(view, () => {
+    loadSteps();
+    loadCustomers();
+    // Opening the tab again refreshes the lights when they are more than a minute old.
+    new MutationObserver(() => {
+      if (view.classList.contains('is-active') && wf.loadedAt && Date.now() - wf.loadedAt > 60000) loadSteps();
+    }).observe(view, { attributes: true, attributeFilter: ['class'] });
+  });
   if (session.can.has('knowledge')) startLibrary();
 });

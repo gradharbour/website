@@ -233,6 +233,36 @@ assert.match(script, /requestSubmit/);
 assert.match(script, /Welcome back/);
 console.log('Passed the log-in page parts for customers and the team log-in.');
 
+// A link in an email keeps its place through the log-in (QA 23 Dec 2026, I7). The browser brings the part after the # to the
+// log-in page, which has steps of its own there, so login.js keeps it in this browser tab, for the team and for customers
+// apart. staff-views.js (check-command-centre.mjs) and portal.js open it once.
+{
+  const tab = new Map();
+  const sessionStorage = { getItem: (key) => tab.get(key) ?? null, setItem: (key, value) => { tab.set(key, value); }, removeItem: (key) => { tab.delete(key); } };
+  const visit = (search, hash) => { tab.clear(); new Function('document', 'location', 'sessionStorage', script)({ querySelector: () => null }, { search, hash }, sessionStorage); return Object.fromEntries(tab); };
+  assert.deepEqual(visit('?area=staff', '#apply-queue?match=role-1'), { 'gh-place-staff': '#apply-queue?match=role-1' });
+  assert.deepEqual(visit('', '#services'), { 'gh-place': '#services' });
+  assert.deepEqual(visit('', '#applications?company=Synthetic+Co&status=interview'), { 'gh-place': '#applications?company=Synthetic+Co&status=interview' });
+  // The steps of the log-in page itself, and anything that is no place, are not kept.
+  for (const hash of ['', '#', '#sign-in', '#create', '#forgot', '#code', '#main', '#<b>x</b>', '#/other', '#services?x="y"']) assert.deepEqual(visit('', hash), {}, hash);
+  const portal = (await page('/portal.js')).replace(/\r/g, '');
+  const [open] = portal.match(/try \{\n  const place = sessionStorage[\s\S]+?\n\}[^\n]*/);
+  const arrive = (hash, kept, search = '') => {
+    tab.clear();
+    if (kept) tab.set('gh-place', kept);
+    let address = '/dashboard' + search + hash;
+    new Function('location', 'history', 'sessionStorage', open)({ pathname: '/dashboard', search, hash }, { replaceState: (state, title, url) => { address = url; } }, sessionStorage);
+    assert.equal(tab.size, 0, 'it is used once');
+    return address;
+  };
+  assert.equal(arrive('#profile', '#services'), '/dashboard#services', 'the log-in itself opens Profile; the place that was asked for wins');
+  assert.equal(arrive('', '#cv'), '/dashboard#cv');
+  assert.equal(arrive('#matches', '#services'), '/dashboard#matches', 'an address with a place of its own stays');
+  assert.equal(arrive('#profile', null), '/dashboard#profile');
+  assert.ok(portal.indexOf(open) < portal.indexOf('function navigate('), 'before the page reads its address');
+}
+console.log('Passed keeping the place of a link through the log-in.');
+
 // Create account and Forgot password refuse GET, other sites, other formats, bad emails, missing names, weak or long
 // passwords and team members. The trap field sends nothing.
 const aoife = { name: 'Aoife Byrne', email: 'aoife.test@example.com', password: 'harbour2026' };

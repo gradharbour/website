@@ -132,7 +132,7 @@ function refundNotes(period) {
   return ['Application Support period ' + period.startOn + ' to ' + period.endOn + ' ended with zero interview invitations counted from the jobs we applied to.', '',
     'Our Interview Guarantee (/terms and /refunds): "' + REFUND_GUARANTEE + '"', '',
     'The customer asks within ' + REFUND_ASK_DAYS + ' days after the period ends (by ' + lastAsk + '). We reply within 5 working days with our decision.', '',
-    'Before you decide: check the jobs we applied to and the employer replies in the customer file, and any invitation the customer told us about. '
+    'Before you decide: check the jobs we applied to and the employer replies in the window of the customer, and any invitation the customer told us about. '
       + 'An online test on its own, an automatic reply or a request for more information does not count. Jobs the customer applied to themselves are not counted.', '',
     'Approve or decline as an owner and write the decision in a comment. This task does not move money and does not email the customer. '
       + 'If they qualify, an owner refunds the full Application Support fee by hand to the card or account they paid with, within 14 days of our reply.'].join('\n');

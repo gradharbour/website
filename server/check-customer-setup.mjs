@@ -238,8 +238,8 @@ assert.equal(take().length, 0);
   await call(`/api/staff/candidates/${olga}/application-service`, { method: 'PUT', headers: admin, data: { mode: 'draft', channel: 'phone', ...typed, previous: '', linkedin: '', linkedinWas: '' } });
   assert.equal((await call(`/api/staff/candidates/${olga}/application-service`, { headers: admin })).draft.profile.linkedin, 'https://www.linkedin.com/in/olga-own');
   assert.deepEqual([(await link(olga)).url, (await link(olga)).by], ['https://www.linkedin.com/in/olga-own', 'owner@example.com']);
-  const setupJs = await readFile(new URL('../dist/staff-setup.js', import.meta.url), 'utf8');
-  assert.match(setupJs, /data\.linkedinWas = shownLinkedin/, 'the page sends the link its form was filled with');
+  const setupJs = await readFile(new URL('../dist/staff-customer-setup.js', import.meta.url), 'utf8');
+  assert.match(setupJs, /values\.linkedinWas = answers\.linkedin \|\| ''/, 'the page sends the link its form was filled with');
 
   // Turned on by the team: the permission answer reaches the customer's page, the lists and the card, as when the customer saves it.
   const { cv: niaCv } = await call(`/api/staff/candidates/${id}/cv?channel=phone`, { method: 'POST', headers: { ...admin, 'X-Filename': 'Nia.pdf' }, body: tinyPdf, type: 'application/pdf' }, 201);

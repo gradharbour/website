@@ -21,7 +21,7 @@ import { join } from 'node:path';
 const PLACES = [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable',
   '/usr/bin/chromium', '/usr/bin/chromium-browser', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'];
 const KEYS = { Backspace: 8, Tab: 9, Enter: 13, Escape: 27, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 };
-const PATIENCE = 10000; // a slow computer gets this long for each step
+const PATIENCE = 10000; // a slow computer gets this long for each step, by performance.now(): some checks stop Date.now()
 const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 const quote = (...values) => values.filter((value) => value !== undefined).map((value) => JSON.stringify(value)).join(', ');
 
@@ -78,7 +78,7 @@ export async function openBrowser(check, { worker, env, people }) {
 
   try {
     let address = null;
-    for (const end = Date.now() + 30000; !address && Date.now() < end; await sleep(100)) {
+    for (const end = performance.now() + 30000; !address && performance.now() < end; await sleep(100)) {
       try { const [port, path] = (await readFile(join(folder, 'DevToolsActivePort'), 'utf8')).trim().split('\n'); address = 'ws://127.0.0.1:' + port + path; } catch { /* it is starting */ }
     }
     if (!address) throw new Error('Chrome did not start for the ' + check + ' check.');
@@ -95,9 +95,11 @@ export async function openBrowser(check, { worker, env, people }) {
     const message = JSON.parse(data);
     if (message.id) { asked.get(message.id)?.(message); asked.delete(message.id); } else listeners.get(message.sessionId)?.(message.method, message.params);
   });
+  // A command that gets no answer (a page that hangs) stops the check with its name, in place of a check that never ends.
   const send = (method, params = {}, sessionId = undefined) => new Promise((resolve, reject) => {
     const id = count += 1;
-    asked.set(id, (message) => (message.error ? reject(new Error(method + ': ' + message.error.message)) : resolve(message.result)));
+    const wait = setTimeout(() => { asked.delete(id); reject(new Error('no answer to ' + method + ' ' + JSON.stringify(params).slice(0, 300))); }, 3 * PATIENCE);
+    asked.set(id, (message) => { clearTimeout(wait); if (message.error) reject(new Error(method + ': ' + message.error.message)); else resolve(message.result); });
     socket.send(JSON.stringify({ id, method, params, sessionId }));
   });
 
@@ -131,15 +133,15 @@ export async function openBrowser(check, { worker, env, people }) {
     }
     async function until(expression, label = expression) {
       let last;
-      for (const end = Date.now() + PATIENCE; ; await sleep(30)) {
+      for (const end = performance.now() + PATIENCE; ; await sleep(30)) {
         try { last = await run(expression); if (last) return last; } catch (error) { last = error.message; } // a page that is loading has nothing to ask yet
-        if (Date.now() > end) throw new Error(who + ': waited in vain for ' + label + ' (' + JSON.stringify(last) + '). The page says: ' + (await run('document.body.innerText').catch(() => '')).replace(/\s+/g, ' ').slice(0, 1200));
+        if (performance.now() > end) throw new Error(who + ': waited in vain for ' + label + ' (' + JSON.stringify(last) + '). The page says: ' + (await run("(document.querySelector('dialog[open]') ?? document.body).innerText").catch(() => '')).replace(/\s+/g, ' ').slice(0, 1200));
       }
     }
     async function click(css, text) {
       let before = '';
       let spot;
-      for (const end = Date.now() + PATIENCE; ; await sleep(40)) {
+      for (const end = performance.now() + PATIENCE; ; await sleep(40)) {
         spot = await run(`(() => {
           const node = sight(${quote(css, text)});
           if (!node) return { why: 'is not in sight' };
@@ -150,7 +152,7 @@ export async function openBrowser(check, { worker, env, people }) {
         const now = spot.why ? '' : spot.x + ' ' + spot.y;
         if (now && now === before) break; // twice at the same place: it does not move any more
         before = now;
-        if (Date.now() > end) throw new Error(who + ': ' + css + (text ? ' "' + text + '"' : '') + ' ' + (spot.why || 'does not stand still'));
+        if (performance.now() > end) throw new Error(who + ': ' + css + (text ? ' "' + text + '"' : '') + ' ' + (spot.why || 'does not stand still'));
       }
       const at = { x: spot.x, y: spot.y, button: 'left', clickCount: 1 };
       await ask('Input.dispatchMouseEvent', { type: 'mouseMoved', x: spot.x, y: spot.y });
@@ -174,16 +176,17 @@ export async function openBrowser(check, { worker, env, people }) {
         if (value) await ask('Input.insertText', { text: value }); else await press('Backspace');
       },
       // A list or a date box.
-      pick: (css, value) => run(`(() => {
+      pick: (css, value) => page.sees(css).then(() => run(`(() => {
         const field = sight(${quote(css)});
         field.focus();
         field.value = ${quote(value)};
         if (field.value !== ${quote(value)}) throw new Error('no such choice: ' + ${quote(value)});
         field.dispatchEvent(new Event('input', { bubbles: true }));
         field.dispatchEvent(new Event('change', { bubbles: true }));
-      })()`),
+      })()`)),
       async upload(css, name, bytes) {
         await writeFile(join(folder, name), bytes);
+        await until(`Boolean(document.querySelector(${quote(css)}))`, 'the file box ' + css);
         const { objectId } = await run(`document.querySelector(${quote(css)})`, {});
         await ask('DOM.setFileInputFiles', { objectId, files: [join(folder, name)] });
       },

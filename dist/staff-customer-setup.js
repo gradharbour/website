@@ -1,0 +1,162 @@
+// The Details tab of a customer's window (staff-customer-window.js): the customer's own form, filled in by the team when the answers came by
+// phone, WhatsApp or email, their CV, and applications on, paused or stopped. It is one record: what the customer changes on their dashboard
+// shows here, and what is saved here shows there. What the team saves counts at once. Labels and choices are those of the customer's page
+// (dashboard.html; check-customer-window.mjs compares them), and the server checks the answers the same way
+// (PUT /api/staff/candidates/:id/details in customer-dashboard.mjs; the switch and the CV in customer-setup.mjs).
+import { api, dateLabel } from '/portal-shared.js';
+import { cvView } from '/staff-cv-view.js';
+import { act, chip, el, fold, labelled, later, line, miniForm, note, part, person, plural, shortList, when } from '/staff-customer-kit.js';
+
+const CHOOSE = ['', 'Choose one'];
+const YES_NO = [CHOOSE, ['yes', 'Yes'], ['no', 'No']];
+const PAY = { kind: 'number', min: '1', max: '10000000', step: '1', inputmode: 'numeric' };
+const LEVELS = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2', 'native'];
+const DATELESS = ['', 'citizen', 'eu-eea-uk', 'stamp-4']; // a status without an end date
+// [the answer's name, its label, its box]. The groups are those of the customer's form.
+const FORM = [
+  ['Contact', [['name', 'Full name', { maxlength: '120' }], ['phone', 'Phone', { kind: 'tel', maxlength: '40' }], ['city', 'City or county', { maxlength: '80' }],
+    ['linkedin', 'LinkedIn profile', { inputmode: 'url', maxlength: '2048', spellcheck: 'false' }], ['portfolio', 'Portfolio or website', { kind: 'url', maxlength: '2048', spellcheck: 'false' }]]],
+  ['Right to work', [['visaType', 'Visa or residence status', { options: [CHOOSE, ['citizen', 'Citizen or permanent resident where I want to work'], ['eu-eea-uk', 'EU, EEA or UK citizen'], ['stamp-4', 'Stamp 4'], ['stamp-1g', 'Stamp 1G'], ['stamp-2', 'Stamp 2'],
+    ['critical-skills', 'Critical Skills Employment Permit'], ['general-employment', 'General Employment Permit'], ['other', 'Other']] }], ['visaExpiry', 'Permission valid until', { kind: 'date' }],
+  ['authorised', 'Authorised to work where you apply', { options: YES_NO }], ['sponsorship', 'Sponsorship', { options: [CHOOSE, ['needs', 'I need sponsorship'], ['no', 'I do not need sponsorship']] }],
+  ['workRight', 'Note on your right to work', { kind: 'textarea', maxlength: '600', rows: '2', wide: true }]]],
+  ['Job wanted', [['roles', 'Target roles', { maxlength: '400' }], ['locations', 'Locations', { maxlength: '400' }], ['expectedPay', 'Expected salary (EUR per year)', PAY],
+    ['noticePeriod', 'Notice period', { options: [CHOOSE, ['immediate', 'Immediate'], ['1-week', '1 week'], ['2-weeks', '2 weeks'], ['1-month', '1 month'], ['2-months', '2 months'], ['3-months', '3 months']] }],
+    ['minimumPay', 'Minimum salary (EUR per year)', PAY], ['startDate', 'Earliest start date', { kind: 'date' }],
+    ['workModes', 'Work arrangements', { options: [['', 'Any'], ['Remote', 'Remote'], ['Remote, Hybrid', 'Remote or hybrid'], ['Hybrid', 'Hybrid'], ['Hybrid, On-site', 'Hybrid or on-site'], ['On-site', 'On-site']] }],
+    ['seniority', 'Experience level', { options: [CHOOSE, ['entry', 'Entry or graduate'], ['mid', 'Mid-level'], ['senior', 'Senior'], ['lead', 'Lead or manager']] }], ['relocate', 'Willing to relocate', { options: YES_NO }],
+    ['exclusions', 'Employers to leave out', { maxlength: '1500', wide: true }]]],
+  ['Experience and education', [['experience', 'Experience summary', { kind: 'textarea', maxlength: '500', rows: '2', wide: true }], ['facts', 'CV text', { kind: 'textarea', maxlength: '12000', rows: '6', wide: true }],
+    ['skills', 'Skills', { kind: 'textarea', maxlength: '1500', rows: '2', wide: true }], ['currentTitle', 'Current job title', { maxlength: '120' }], ['currentEmployer', 'Current employer', { maxlength: '120' }],
+    ['educationLevel', 'Highest education', { options: [CHOOSE, ['secondary', 'Secondary school'], ['certificate', 'Certificate or diploma'], ['bachelor', "Bachelor's degree"], ['master', "Master's degree"], ['phd', 'PhD'], ['other', 'Other']] }],
+    ['educationSubject', 'Subject', { maxlength: '120' }], ['educationSchool', 'College or university', { maxlength: '160' }], ['educationYear', 'Year finished', { kind: 'number', min: '1960', max: '2035', step: '1', inputmode: 'numeric' }],
+    ['languages', 'Languages and level']]],
+  ['More answers', [['drivingLicence', 'Full driving licence', { options: YES_NO }], ['diversity', 'Diversity questions', { options: [['prefer-not', 'Prefer not to say'], ['answer-own', 'I answer them myself each time']] }],
+    ['mail', 'Application emails', { options: [['each', 'Each submitted application'], ['digest', 'Daily digest'], ['none', 'Reports only']] }]]],
+];
+// Written down by the team only, for the questions of application forms. The customer's page does not show them.
+const TEAM = [['industries', 'Industries', { maxlength: '400' }], ['commute', 'Longest commute', { maxlength: '300' }], ['employmentTypes', 'Employment types', { maxlength: '120' }], ['programmeTypes', 'Programme types', { maxlength: '120' }],
+  ['availability', 'Times they can talk to employers', { maxlength: '500', wide: true }], ['answers', 'Answers to use again', { kind: 'textarea', maxlength: '4000', rows: '3', wide: true }]];
+const DONE = { account: 'Account set up', profile: 'Details saved', cv: 'CV uploaded', active: 'Applications started', paused: 'Applications paused', withdrawn: 'Applications stopped' };
+const MODE = { active: ['Applications on', 'good'], paused: ['Paused', 'warn'], withdrawn: ['Stopped', 'bad'] };
+
+export function detailsTab(pane) {
+  return [later(() => Promise.all([pane.ask('details-checklist'), pane.ask('application-service')]), ([list, service]) => details(pane, list, service), 'the details')];
+}
+
+function details(pane, list, service) {
+  const { answers, items } = list;
+  // How the answers came in goes on record with everything that is saved in this tab.
+  const channel = el('select', {}, service.channels.map(({ value, label }) => el('option', { value, text: label })));
+  const remark = el('input', { maxlength: '300', autocomplete: 'off' });
+  const told = () => ({ channel: channel.value, note: remark.value.trim() });
+  const again = async (text, group = '') => { await Promise.all([pane.again('details-checklist'), pane.again('application-service')]); pane.go('details', { part: group }); pane.say(text); pane.changed(); };
+  if (service.deletion) return part('Details', note('This customer asked for their account to be deleted. Nothing can be changed any more.'));
+
+  const needed = (name) => items.filter((item) => item.group === name && item.required && item.status !== 'done');
+  const groups = [...FORM, ['Only for our team', TEAM]].map(([name, fields]) => {
+    const open = needed(name);
+    const old = items.filter((item) => item.group === name && item.status === 'out-of-date');
+    const given = fields.filter(([key]) => (Array.isArray(answers[key]) ? answers[key].length : answers[key])).length;
+    return fold(name, open.length ? chip(open.length + ' needed', 'warn') : old.length ? chip('Out of date', 'warn') : given ? given + ' of ' + fields.length : 'Empty', () => groupForm(name, fields, old), { open: pane.options.part === name });
+  });
+
+  function groupForm(name, fields, old) {
+    const talk = fields.some(([key]) => key === 'languages') ? languageRows(answers.languages) : null;
+    const boxes = fields.filter(([key]) => key !== 'languages').map(([key, label, box]) => labelled(label, key, { ...box, value: answers[key] ?? '', hint: old.find((item) => item.key.replace(/-./g, (at) => at[1].toUpperCase()) === key)?.why || '' }));
+    const form = miniForm(name, [el('div', { class: 'cd-fields' }, boxes), talk?.box], 'Save', async (sent) => {
+      const values = Object.fromEntries(fields.filter(([key]) => key !== 'languages').map(([key]) => [key, sent.elements[key].value.trim()]));
+      if (talk) values.languages = talk.read();
+      // The link the form was filled with: a newer one that was saved meanwhile is not lost.
+      if ('linkedin' in values) values.linkedinWas = answers.linkedin || '';
+      const saved = await api(person(pane.id, 'details'), { method: 'PUT', data: { values, ...told() } });
+      await again(!service.permission && saved.service.mode === 'active' ? 'Saved. Everything is there now, so applications are on. The customer got an email.' : name + ' saved. The customer sees it on their dashboard' + (saved.open ? '. ' + plural(saved.open, 'answer') + ' still needed.' : '.'), name);
+    });
+    if (form.elements.visaType) visaFields(form.elements);
+    return form;
+  }
+
+  const { permission, cv } = service;
+  const [word, tone] = MODE[permission?.mode] || ['Not started', 'muted'];
+  const press = (text, mode, done, more) => { const button = act(text, async () => {
+    if (mode === 'withdrawn' && !window.confirm('Stop applications for ' + (pane.row.name || pane.row.email) + '? The customer gets an email.')) return;
+    button.disabled = true;
+    try {
+      await api(person(pane.id, 'application-service'), { method: 'PUT', data: { mode, revision: permission?.revision || 0, ...told(), ...(mode === 'active' ? { ...answers, linkedinWas: answers.linkedin || '' } : {}) } });
+      await again(done + ' The customer got an email.');
+    } catch (error) { button.disabled = false; pane.say(error.message, true); }
+  }, more); return button; };
+  const missing = items.filter((item) => item.required && item.status === 'missing').length;
+  const ready = cv && !missing;
+  const ask = act('Ask the customer by email', async () => {
+    ask.disabled = true;
+    try {
+      const answer = await api(person(pane.id, 'details-checklist/ask'), { method: 'POST', data: {} });
+      pane.say(answer.sent ? 'Email sent. It names what is missing or out of date.' : 'They were asked today already. One email a day is enough.');
+    } catch (error) { ask.disabled = false; pane.say(error.message, true); }
+  });
+  return [
+    part('', el('div', { class: 'cd-ws-row' }, el('h3', { text: 'Applications' }), chip(word, tone)),
+      note(permission ? 'Since ' + when(permission.updatedAt) + '.' : ready ? 'Everything is there.' : 'They start by themselves as soon as the CV and every needed answer is there.'),
+      el('div', { class: 'cd-ws-actions' },
+        permission?.mode !== 'active' && ready ? press(permission ? 'Start again' : 'Start applications', 'active', 'Applications are on.', { class: 'button primary compact' }) : null,
+        permission?.mode === 'active' ? press('Pause', 'paused', 'Applications are paused.') : null,
+        permission && permission.mode !== 'withdrawn' ? press('Stop', 'withdrawn', 'Applications are stopped.') : null,
+        list.items.some((item) => item.status === 'out-of-date' || (item.required && item.status === 'missing')) ? ask : null)),
+    part('', el('div', { class: 'cd-ws-row' }, el('h3', { text: 'Their details' }), missing ? chip(missing + ' needed', 'warn') : list.open ? chip('Out of date', 'warn') : chip('Complete', 'good')),
+      el('div', { class: 'cd-ws-tools' }, el('label', {}, 'Details came by', channel), el('label', { class: 'cd-ws-find' }, 'Note for the team', remark)),
+      cvFold(pane, cv, needed('CV'), channel, again), groups,
+      fold('Job mailbox and log-ins', items.find((item) => item.key === 'job-email')?.status === 'done' ? 'Connected' : 'Not connected', () => el('ul', { class: 'cd-cv-list' }, items.filter((item) => item.group === 'Job email').map((item) => mailboxLine(pane, item)))),
+      fold('Set-up history', plural(service.setups.length, 'step'), () => shortList(service.setups.map((item) => line(DONE[item.action] || item.action, [when(item.at) + ' · ' + item.staffEmail + ' · ' + (service.channels.find((one) => one.value === item.channel)?.label || item.channel), item.note])), 'The team did nothing here yet.'))),
+  ];
+}
+
+// The end date is asked only for a status that has one, the note only for "Other", as on the customer's page.
+function visaFields(fields) {
+  const show = () => {
+    const type = fields.visaType.value;
+    fields.visaExpiry.parentElement.hidden = DATELESS.includes(type);
+    if (DATELESS.includes(type)) fields.visaExpiry.value = '';
+    fields.workRight.parentElement.hidden = type !== 'other' && !fields.workRight.value;
+  };
+  fields.visaType.addEventListener('change', show);
+  show();
+}
+
+function languageRows(saved = []) {
+  const rows = el('div', { class: 'cd-languages' });
+  const add = ({ language = '', level = 'B2' } = {}) => {
+    const name = el('input', { maxlength: '60', autocomplete: 'off', 'aria-label': 'Language', value: language });
+    const choice = el('select', { 'aria-label': 'Level' }, LEVELS.map((value) => el('option', { value, text: value === 'native' ? 'Native' : value })));
+    choice.value = level;
+    const row = el('div', {}, name, choice, act('Remove', () => { row.remove(); more.focus(); }, { 'aria-label': 'Remove this language' }));
+    rows.append(row);
+    return name;
+  };
+  const more = act('Add a language', () => { if (rows.children.length < 10) add().focus(); });
+  for (const entry of saved || []) add(entry);
+  return { box: el('fieldset', { class: 'cd-language-box' }, el('legend', { text: 'Languages and level' }), rows, more),
+    read: () => [...rows.children].map((row) => ({ language: row.querySelector('input').value.trim(), level: row.querySelector('select').value })).filter((entry) => entry.language) };
+}
+
+function cvFold(pane, cv, open, channel, again) {
+  return fold('CV', open.length ? chip(open[0].status === 'missing' ? 'Needed' : 'Out of date', 'warn') : dateLabel(cv.createdAt), () => [
+    cv ? cvView(person(pane.id, 'cv/' + encodeURIComponent(cv.id)), cv.filename) : null,
+    miniForm('Upload their CV', labelled(cv ? 'A newer CV as a PDF, up to 5 MB' : 'Their CV as a PDF, up to 5 MB', 'cv', { kind: 'file', accept: 'application/pdf,.pdf', required: true }), 'Upload', async (form) => {
+      const file = form.elements.cv.files[0];
+      if (!/\.pdf$/i.test(file.name) || file.size > 5 * 1024 * 1024) throw new Error('Choose a PDF up to 5 MB.');
+      await api(person(pane.id, 'cv?channel=' + encodeURIComponent(channel.value)), { method: 'POST', body: file, headers: { 'content-type': 'application/pdf', 'X-Filename': encodeURIComponent(file.name) } });
+      await again('CV uploaded. The customer sees it on their dashboard.', 'CV');
+    }, { tone: cv ? 'secondary' : 'primary' })], { open: pane.options.part === 'CV' });
+}
+
+// The mailbox is connected by the customer (Google asks its owner). The team ticks the one thing it tests itself.
+function mailboxLine(pane, item) {
+  const done = item.status === 'done';
+  const tick = item.key === 'job-email-linkedin' ? act(done ? 'Not any more' : 'Done', async () => {
+    tick.disabled = true;
+    try { await api(person(pane.id, 'details-checklist/tick'), { method: 'POST', data: { item: item.key, done: !done } }); await pane.again('details-checklist'); pane.go('details'); pane.say('Saved.'); }
+    catch (error) { tick.disabled = false; pane.say(error.message, true); }
+  }, { 'aria-label': (done ? 'Clear: ' : 'Done: ') + item.label }) : null;
+  return line(item.label, done ? null : item.key === 'job-email' ? 'The customer connects it on their dashboard, under Details.' : item.why, chip(done ? 'Done' : 'Open', done ? 'good' : 'muted'), tick);
+}

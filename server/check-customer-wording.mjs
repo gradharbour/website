@@ -56,7 +56,7 @@ for (const [name, text] of Object.entries(html)) {
   const words = visible(text).replace(/Sign in with Google/g, '');
   assert.doesNotMatch(words, /\bsign(ed)? (in|out)\b|\bsign-in\b/i, name);
 }
-for (const name of ['portal-shared.js', 'site-v3.js', 'staff-file.js', 'staff-customers.js', 'staff-apply-queue.js', 'portal.js', 'login.js', ...scripts.filter((file) => file.startsWith('customer-'))]) {
+for (const name of ['portal-shared.js', 'site-v3.js', 'staff-customers.js', 'staff-access.js', 'staff-apply-queue.js', 'portal.js', 'login.js', ...scripts.filter((file) => /^(staff-)?customer-/.test(file))]) {
   // Activity names from the server ('Sign-in paused after wrong passwords') are matched as data, not shown as labels.
   const labels = shown(js[name]).filter((text) => !ACTIVITY_NAMES.has(text));
   assert.ok(!labels.some((text) => /\bsign(ed)? (in|out)\b|\bsign-in\b/i.test(text)), name + ': ' + labels.filter((text) => /\bsign(ed)? (in|out)\b|\bsign-in\b/i.test(text)).join(' | '));
@@ -109,8 +109,7 @@ for (const [name, code] of Object.entries(js).filter(([file]) => /^(staff|custom
   }
 }
 assert.doesNotMatch(js['staff-apply-queue.js'], /const label = item\.postingOpen \? null|bar\.append\(label/, 'staff-apply-queue.js: no null before Take');
-assert.doesNotMatch(js['staff.js'], /'Download ' \+ match\.reviewCvFilename,/, 'staff.js: a CV without a file name');
-assert.match(js['staff.js'], /'Download ' \+ \(match\.reviewCvFilename \|\| 'tailored CV'\)/);
+assert.match(js['staff-customer-jobs.js'], /item\.cvFilename \|\| 'CV\.pdf'/, 'a CV without a file name');
 // (b) The team decides the roles, and a named person checks each application: no screen, script or email says the customer approves.
 const OLD_APPROVAL = /waiting for the customer to approve|Awaiting candidate approval|candidate approves the role|for the customer to approve|customers approve their own roles|They approve or skip their own roles|Declined by the customer|candidate can review and approve|candidate must approve|person has not approved|for the person to approve|the person approved for this job|'Waiting for customers?'/i;
 const teamFiles = [...Object.entries(html).filter(([name]) => /^(staff|dashboard)/.test(name)), ...Object.entries(js).filter(([name]) => /^(staff|dash|customer-)/.test(name))];
@@ -118,6 +117,7 @@ for (const name of (await readdir(new URL('server/', root))).filter((file) => fi
 for (const [name, text] of teamFiles) assert.doesNotMatch(text, OLD_APPROVAL, name);
 // (c) An application the customer sent on their own says who sent it (QA G14): "Applied by you" to them, "by the customer" to the team.
 assert.match(js['customer-job.js'], /appliedBy === 'customer' \? 'Applied by you'/);
-for (const name of ['staff-file.js', 'staff-apply-queue.js']) assert.match(js[name], /appliedBy === 'customer' \? [^\n]*'(?: )?Applied by the customer'/, name);
+assert.match(js['staff-apply-queue.js'], /appliedBy === 'customer' \? [^\n]*'(?: )?Applied by the customer'/);
+assert.match(js['staff-customer-jobs.js'], /\['Applied by', item\.appliedBy === 'customer' \? 'The customer' : ''\]/);
 
 console.log('Passed customer wording checks: terms, guarantee links, fit check dates, names, Log in, labels only, sign-off, no null on staff buttons, the team decides, applied by you.');

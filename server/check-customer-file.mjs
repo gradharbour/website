@@ -194,7 +194,10 @@ assert.equal(file.resumes.tailored[0].atsDetail.technical.pct, 90);
   const steps = sql.prepare('EXPLAIN QUERY PLAN ' + query.query).all(...query.args).map((step) => step.detail);
   assert.ok(steps.some((step) => /SEARCH v USING INDEX application_cv_match/.test(step)) && !steps.some((step) => /^SCAN (v|a|m)\b/.test(step)), steps.join('\n'));
 }
-assert.deepEqual(file.jobs.map((job) => [job.company, job.stage, job.cvFilename, job.atsScore, job.coverLetter]).sort(),
+// The roles are an answer of their own (…/progress): the file does not read them a second time.
+const roles = async (id) => (await staff(path(id, 'progress'), ownerCookie)).applications;
+assert.equal('jobs' in file, false);
+assert.deepEqual((await roles(alice)).map((job) => [job.company, job.stage, job.cvFilename, job.atsScore, job.coverLetter]).sort(),
   [['Alice Bank', 'submitted', 'Alice-bank-cv.pdf', 88, 1], ['Alice Telecom', 'shortlisted', null, null, null]]);
 assert.equal(file.work.matches.total, 2);
 assert.equal(file.work.applications.total, 1);
@@ -215,7 +218,7 @@ assert.ok(stored.length >= 4, 'secrets were stored to compare against');
 for (const value of stored) assert.ok(!text.includes(value) && !text.includes(value.slice(0, 16)), 'a stored secret is in the file');
 const bobFile = (await staff(path(bob, 'file'), ownerCookie)).file;
 assert.equal(bobFile.customer.email, 'bob@example.com');
-assert.deepEqual(bobFile.jobs.map((job) => job.company).sort(), ['Bob Bank', 'Bob Telecom']);
+assert.deepEqual((await roles(bob)).map((job) => job.company).sort(), ['Bob Bank', 'Bob Telecom']);
 assert.ok(!JSON.stringify(bobFile).includes('Alice') && !JSON.stringify(bobFile).includes('alice@'));
 assert.deepEqual({ ...bobFile.account.lastSignIn, at: 'at' }, { at: 'at', method: 'email', country: 'GB', device: 'Safari on iPhone' });
 console.log('Passed the file: profile, CVs with scores and missing keywords, jobs with the CV sent, sign-ins, services, support, leads; nothing of another customer and no secret.');

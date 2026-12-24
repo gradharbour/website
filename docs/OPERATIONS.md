@@ -111,7 +111,7 @@ function fromGradHarbour(rawBody, signatureHeader, secret) {
 
 The Apply Desk finds roles for a customer, builds a tailored CV for each and hands the roles to the team through the Apply queue. Software never approves a role, submits an application, solves a CAPTCHA or types a code. It was built on the branch `apply-desk-autopilot-design`, which was merged into `main` on 15 December 2026 (pull request 72). `docs/superpowers/HANDOFF-apply-desk-autopilot.md` is the record from before that, with the design in the spec next to it. The agent routes are in `docs/AGENT-LINK.md`, the hosted browser in `docs/APPLYDESK-CLOUD.md`, the routine prompt in `apply-desk/AUTOPILOT.md`.
 
-**The Apply Desk button.** Operations > Customers > a customer > Apply Desk: Start Apply Desk or Pause Apply Desk, and the daily cap (1 to 20, default 12 tailored CVs a day). Owners and admins can use it. Start works only when the customer has a CV, Application Support turned on, a live paid service that covers applying, and target roles and locations; if not, the card lists what is missing. Two people changing one customer at once: the second save is refused with "Someone else changed Apply Desk for this customer. Reload to see it."
+**The switch.** Operations > Customers > a customer > Overview, **Applying for them**: start or pause, and the daily limit (1 to 20, default 12 tailored CVs a day). The same switch is under **More** on the customer's card. Owners and admins can use it. Start works only when the customer has a CV, Application Support turned on, a live paid service that covers applying, and target roles and locations; if not, the card lists what is missing. Two people changing one customer at once: the second save is refused with "Someone else changed Apply Desk for this customer. Reload to see it."
 
 **Who decides a role.** The team always does: staff with Operations access approve or decline each role in Ready to decide. Decline asks why (wrong level, wrong kind of role, wrong place, not this employer, pay too low, right-to-work wording, needs another language, other); the next runs rank similar roles lower. **Results by source** at the foot of the Apply queue counts the last 90 days of roles by where they were found and by job-site system: found, approved, declined, applied, interviews and offers. The customer never decides a role (their dashboard says our team is reviewing it), and no consent, customer confirmation or owner switch is needed for the team to decide. The customer's service, permission and right-to-work checks still apply, and the final submit still needs a named team member.
 
@@ -130,18 +130,21 @@ Operations > Apply queue (owners and admins). The red count on the tab is the ro
 | Ready to decide | A role found for the customer; the team approves or declines | Approve or Decline. Closed only when the role was stopped or its customer cannot be applied for now | Owner reminder at 24 h |
 | Ready to apply | Approved, CV built; a person applies | Needs a person, Applied, Closed | Owner reminder at 24 h |
 | Needs a person | A CAPTCHA, a sign-in, a new account, a log-in code or an unreadable page (the reason shows on the row) | Waiting on customer, Applied, Closed | Owner reminder at 4 h if nobody holds it, again at 24 h |
-| Waiting on customer | The customer was asked for one detail on their dashboard, never for a log-in code | Needs a person, Closed | Customer reminder at 24 h; back to Needs a person at 72 h |
+| Waiting on customer | The customer was asked for one detail on their dashboard, never for a log-in code or a CAPTCHA | Needs a person, Closed | Customer reminder at 24 h; back to Needs a person at 72 h |
 | Applied | Proof recorded | Reply, Closed | Follow-up and reply tasks (see the spec) |
 | Reply | The employer answered | Closed | |
 | Closed | Left the queue | | |
 
 On a row:
 
-- **Take** (2 hours, one person at a time; an owner may act without taking). A take needs the posting checked as still open in the last 24 hours: tick "I saw the posting is still open" first. A role in Applied or Reply needs no check, because its posting is often gone by then. **Release** gives it back.
-- **Open portal** (the role's link, for the holder), **Mark needs a person** (choose the reason), **Ask the customer** (a note of up to 500 characters; never type a password or a code), **Mark applied** (the confirmation number, or tick that you saw the confirmation screen) and **Close** (asks first). Closing a role nobody applied for also declines it, so the customer's list says so.
+- **Take** (2 hours, one person at a time; an owner may act without taking). A take needs the posting checked as still open in the last 24 hours, so **Take** first asks "Is it still open?", with a link to the posting. A role in Applied or Reply needs no check, because its posting is often gone by then. **Release** gives it back.
+- **The job is closed.** Answer "No, the job is closed" to Take, choose "The job is closed" under Decline, or press **Mark job closed** on a role you hold. The role closes as the employer's doing: the customer reads that the employer closed the job, and similar roles are not ranked lower for it. A role still to do says **Advert closed** when Scrape Studio saw its advert closed after the last time somebody saw it open; then **Mark job closed** stands first. Nothing closes by itself: look at the posting.
+- The role on a row opens its posting while the role is still to do.
+- **Open portal** (the role's link, for the holder), **Mark needs a person** (choose the reason), **Ask the customer** (a note of up to 500 characters; never type a password or a code; not offered for a log-in code or a CAPTCHA, which stay with the team), **Mark applied** (the confirmation number, or tick that you saw the confirmation screen) and **Close** (asks first). Closing a role nobody applied for also declines it, so the customer's list says so.
 - Ready to decide shows **Approve** and **Decline** on every card. A role a team member adds by hand always comes here, because a person chose it; when it looks like a duplicate, its note says "Looks like a duplicate: ...". Only roles Apply Desk found are closed as duplicates by the site itself.
 - A row shows the reason instead of its buttons when its customer cannot be applied for now (Apply Desk or their applications are paused, their service is off or has ended, their permission to work has expired) or when the role was stopped. Approve, Take and every step forward are refused. Saying no sends nothing, so an owner, or the person who holds the role, can still close it, or decline it in Ready to decide; the activity log says it was done after the block. A take lasts 2 hours and cannot be renewed on such a row, so after that an owner clears it. The person who holds it can also still record Applied, for an application that was already sent.
 - The roles of a customer who asked for deletion leave the list, and nobody can move them.
+- A role whose application is recorded moves to Applied (or Reply) by itself within five minutes, whatever its row said, so the numbers count only work that is still to do.
 - A role that is over (the customer stopped it, the team declined it or its job closed) but still has an open row gets no reminder, no task, no return after 72 hours and no line in the hourly email. Such rows are from before 23 December 2026; an owner, or the person who holds the role, closes them.
 - Every move is checked again on the server and written to the activity log. The page only shows what you may do.
 
@@ -155,7 +158,7 @@ On a row:
 
 ### Connections (customer job accounts)
 
-Open a customer file and go to **Connections**. Add or update a site's login (the password box is always empty; it is never shown back), Reveal it when you apply (logged), Mark needs attention with a reason when a sign-in fails, and Remove it when the customer closes the account. To get a login from the customer, press **Collect link**, copy the link at once (it is shown once) and send it to the customer yourself. It works once, for 48 hours. When they use it, the row shows "Received from the customer". Glassdoor roles, like LinkedIn and Indeed, are applied by hand only. Details: `docs/APPLYDESK-CLOUD.md`.
+Open a customer and go to **Account**. **Add** a site's login (the password box is always empty; it is never shown back) and press **Show password** when you apply (logged). Under **More**: **Change**, **Something is wrong** with a reason when a log-in fails, and **Remove** when the customer closes the account. To get a login from the customer, press **Link for the customer**, copy the link at once (it is shown once) and send it to the customer yourself. It works once, for 48 hours. When they use it, the row shows "Received from the customer". Glassdoor roles, like LinkedIn and Indeed, are applied by hand only. Details: `docs/APPLYDESK-CLOUD.md`.
 
 ### Notifications
 
@@ -167,7 +170,7 @@ Open a customer file and go to **Connections**. Add or update a site's login (th
 
 ### Cloud run
 
-A Claude Code cloud routine starts every 2 hours (`0 */2 * * *`) and follows `apply-desk/AUTOPILOT.md`: one worker per customer, each in its own temp folder, each ending with `cleanup`. It finishes with counts and short reasons only. Run summaries show on the customer file and in Operations.
+A Claude Code cloud routine starts every 2 hours (`0 */2 * * *`) and follows `apply-desk/AUTOPILOT.md`: one worker per customer, each in its own temp folder, each ending with `cleanup`. It finishes with counts and short reasons only. Run summaries show in the customer's window.
 
 ### Open for the founder
 

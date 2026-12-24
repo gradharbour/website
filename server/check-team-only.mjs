@@ -118,7 +118,7 @@ for (const [index, state] of states.entries()) {
   sql.prepare("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, decided_at, created_at) VALUES (?, 'cara', 'Globex', 'Data Analyst', 'Dublin', ?, '', ?, ?, ?)")
     .run('m' + index, 'https://jobs.example/' + index, state === 'ready-to-decide' ? 'pending' : state === 'closed' ? 'declined' : 'approved', state === 'ready-to-decide' ? null : at, at);
   sql.prepare('INSERT INTO applydesk_queue (match_id, candidate_id, state, reason, note, state_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .run('m' + index, 'cara', state, state === 'needs-person' ? 'captcha' : null, '', at, at);
+    .run('m' + index, 'cara', state, state === 'needs-person' ? 'unreadable' : null, '', at, at);
   if (sent) {
     sql.prepare("INSERT INTO applications (id, match_id, status, submitted_on, evidence_url, notes, created_at, updated_at) VALUES (?, ?, 'submitted', ?, 'https://jobs.example/proof', '', ?, ?)")
       .run('a' + index, 'm' + index, day(-1), at, at);

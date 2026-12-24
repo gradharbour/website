@@ -433,7 +433,8 @@ for (const reason of ['captcha', 'sign-in', 'account', 'code', 'unreadable']) {
   assert.equal((await move(id, 'needs-person', { reason })).item.reason, reason);
 }
 
-// Queue list: Needs a person first, then oldest first; waitedHours; counts per state; takenBy only while live; deleting customers hidden.
+// Queue list: Needs a person first, then the longest waiting, then what is finished, newest first; waitedHours; counts per state; takenBy
+// only while live; deleting customers hidden.
 sql.exec("DELETE FROM applydesk_queue");
 const qa = inState('ready-to-apply', { ageHours: 30 });
 const qb = inState('needs-person', { ageHours: 2, reason: 'captcha' });
@@ -442,13 +443,13 @@ const qd = inState('ready-to-apply', { ageHours: 50 });
 const qe = inState('closed', { ageHours: 100 });
 await take(qb);
 const listing = await call(QUEUE, { headers: admin });
-assert.deepEqual(listing.items.map((i) => i.matchId), [qc, qb, qe, qd, qa]);
+assert.deepEqual(listing.items.map((i) => i.matchId), [qc, qb, qd, qa, qe]);
 assert.deepEqual(listing.counts, { 'ready-to-decide': 0, 'ready-to-apply': 2, 'needs-person': 2, 'waiting-customer': 0, applied: 0, reply: 0, closed: 1 });
 const first = listing.items[0];
 assert.deepEqual([first.customer, first.company, first.role, first.state, first.reason, first.route, first.cvId, first.candidateId, first.takenBy],
   ['Quinn Queue', 'Acme', 'Analyst', 'needs-person', 'sign-in', null, 'v-' + qc, 'c-queue', null]);
 assert.ok(Math.abs(first.waitedHours - 6) < 0.1, 'waitedHours ' + first.waitedHours);
-assert.ok(Math.abs(listing.items[3].waitedHours - 50) < 0.1);
+assert.ok(Math.abs(listing.items[2].waitedHours - 50) < 0.1);
 assert.equal(listing.items[1].takenBy, 'akshay@example.com');
 const only = await call(QUEUE + '?state=ready-to-apply', { headers: admin });
 assert.deepEqual(only.items.map((i) => i.matchId), [qd, qa]);
@@ -520,12 +521,12 @@ sql.prepare("UPDATE applydesk_queue SET taken_by = NULL, taken_at = NULL WHERE m
 // needs-person makes one task and one email: assigned to the owner, due today, never the customer's email or CV text.
 const np = inState('ready-to-apply', { candidateId: 'c-note' });
 await take(np);
-await move(np, 'needs-person', { reason: 'captcha' });
+await move(np, 'needs-person', { reason: 'sign-in' });
 const [task1, ...extraTasks] = tasksOf(np);
 assert.equal(extraTasks.length, 0);
-assert.equal(task1.title, 'Apply Desk: Acme needs a person (captcha)');
+assert.equal(task1.title, 'Apply Desk: Acme needs a person (sign-in)');
 assert.deepEqual([task1.assignee_email, task1.status, task1.due_on], ['owner@example.com', 'todo', dublinToday]);
-for (const part of ['Nora Notify', 'Acme', 'Analyst', 'CAPTCHA', origin + '/staff#apply-queue?match=' + np]) assert.ok(task1.notes.includes(part), 'task notes name ' + part);
+for (const part of ['Nora Notify', 'Acme', 'Analyst', 'the portal needs a sign-in', origin + '/staff#apply-queue?match=' + np]) assert.ok(task1.notes.includes(part), 'task notes name ' + part);
 assert.ok(!/@|c-note/.test(task1.notes), 'no customer email in the task');
 assert.equal(queueRow(np).task_id, task1.id);
 assert.equal(taskJobs(task1.id).length, 0, 'no email per item: the team gets one digest an hour (Task 19)');
@@ -701,6 +702,7 @@ await remind();
 assert.equal(runTasks().length, 1);
 assert.equal(runTasks()[0].assignee_email, 'owner@example.com');
 assert.ok(!/SECRET-ERR/.test(runTasks()[0].notes), 'error text stays out of the task');
+assert.ok(runTasks()[0].notes.includes(origin + '/staff#customers?customer=c-run'), 'which opens the window that has it');
 assert.equal(taskJobs(runTasks()[0].id).length, 1);
 runAt(20, '["SECRET-ERR again"]');
 await remind();
@@ -1827,8 +1829,8 @@ const waitCaptcha = t19Wait('captcha', 80);
 mails.length = 0;
 await t19.reminders(env, t19Min(0));
 assert.equal(queueRow(waitCode).state, 'needs-person', 'a code item goes back to the team after 72 hours');
-assert.equal(mails.filter((letter) => /Reminder: quick step/.test(letter.subject)).length, 0, 'and the customer is not reminded about a code');
 assert.equal(queueRow(waitCaptcha).state, 'needs-person', 'as every other reason');
+assert.equal(mails.filter((letter) => /Reminder: quick step/.test(letter.subject)).length, 0, 'and the customer is not reminded about a code or a CAPTCHA');
 
 // A code in a customer's message is never saved into support messages.
 const supportCount = () => sql.prepare("SELECT COUNT(*) AS n FROM support_messages WHERE candidate_id = 'c-dg19'").get().n;
@@ -1938,10 +1940,14 @@ delete env.GRADHARBOUR_RESEND_KEY;
   }
   assert.equal(list.find((item) => item.id === 'c-nocv').autopilotState.state, 'missing-cv');
   assert.equal(list.find((item) => item.id === 'c-facts').autopilotState.state, 'no-facts');
-  // The customer file panel shows the latest run: when, roles found, CVs built, average ATS.
+  // The customer's window shows the latest run: when, roles found, CVs built, average ATS and what went wrong in it.
   assert.equal((await call('/api/staff/candidates/c-facts/autopilot', { headers: owner })).autopilot.lastRun, null);
   sql.prepare("INSERT INTO applydesk_runs (id, candidate_id, agent, started_at, finished_at, found, built, avg_ats) VALUES ('run-old', 'c-facts', 'a', ?, '2026-01-01T00:00:00.000Z', 9, 9, 50), ('run-new', 'c-facts', 'a', ?, ?, 7, 5, 88)").run(at, at, at);
-  assert.deepEqual((await call('/api/staff/candidates/c-facts/autopilot', { headers: owner })).autopilot.lastRun, { finishedAt: at, found: 7, built: 5, avgAts: 88 });
+  assert.deepEqual((await call('/api/staff/candidates/c-facts/autopilot', { headers: owner })).autopilot.lastRun, { finishedAt: at, found: 7, built: 5, avgAts: 88, problems: [] });
+  for (const [saved, problems] of [['["The job page did not load.","No tailored CV for Acme."]', ['The job page did not load.', 'No tailored CV for Acme.']], ['[]', []], ['broken', []]]) {
+    sql.prepare("UPDATE applydesk_runs SET errors_json = ? WHERE id = 'run-new'").run(saved);
+    assert.deepEqual((await call('/api/staff/candidates/c-facts/autopilot', { headers: owner })).autopilot.lastRun.problems, problems, saved);
+  }
 }
 
 // Review fix: D1 allows 100 bound parameters per query; the list with more than 100 customers must still work.
@@ -1950,18 +1956,22 @@ delete env.GRADHARBOUR_RESEND_KEY;
   const list = (await call('/api/staff/progress', { headers: owner })).customers;
   assert.ok(list.filter((item) => item.id.startsWith('c-wide')).length >= 100, 'more than 100 customers listed');
   assert.ok(list.filter((item) => item.id.startsWith('c-wide')).every((item) => item.autopilotState), 'every row has a state');
-  // The customer file script is plain UTF-8 (a stray Latin-1 byte shows as a replacement character).
+  // The page script is plain UTF-8 (a stray Latin-1 byte shows as a replacement character).
   const bytes = await readFile(new URL('../dist/staff-customers.js', import.meta.url));
   assert.doesNotThrow(() => new TextDecoder('utf-8', { fatal: true }).decode(bytes), 'dist/staff-customers.js is valid UTF-8');
 }
 
 // Review fix r1: a running customer can always be paused, even when a blocker (missing CV, service not turned on, service ended) wins the state.
 {
-  const source = await readFile(new URL('../dist/staff-customers.js', import.meta.url), 'utf8');
-  assert.match(source, /const autoButton = \(auto\) =>/, 'one shared button rule');
-  assert.match(source, /auto\.running\s*\?\s*\{ action: 'pause'/, 'pause is chosen from auto.running, not the state word');
-  assert.doesNotMatch(source, /auto\.state === 'running'/, 'the state word never decides pause');
-  assert.match(source, /auto\.running \|\| auto\.state === 'service-ended'/, 'the control also shows for running or ended-service customers');
+  // One rule for the card's "More" and the window's Overview (dist/staff-customer-kit.js), run here as the pages do.
+  const kit = await readFile(new URL('../dist/staff-customer-kit.js', import.meta.url), 'utf8');
+  const rule = (name) => new RegExp('export const ' + name + ' = ([\\s\\S]+?);\\r?\\n').exec(kit)[1];
+  const { step, shown } = new Function('applying', 'return { step: ' + rule('engineStep') + ', shown: ' + rule('engineShown') + ' }')((row) => row.services.includes('application-support'));
+  for (const state of ['missing-cv', 'service-off', 'service-ended', 'no-facts', 'running', 'paused', 'ready']) assert.deepEqual([step({ running: true, state }).action, step({ running: true, state }).can], ['pause', true], 'pause while running, whatever the state word: ' + state);
+  assert.deepEqual(['ready', 'paused', 'missing-cv', 'service-off', 'service-ended', 'no-facts'].map((state) => [step({ running: false, state }).action, step({ running: false, state }).can]), [['start', true], ['start', true], ['start', false], ['start', false], ['start', false], ['start', false]]);
+  const row = (autopilotState, services = [], more = {}) => shown({ autopilotState, services, team: false, deleting: false, ...more });
+  assert.deepEqual([row({ running: true }), row({ state: 'service-ended' }), row({ state: 'ready' }), row({ state: 'ready' }, ['application-support'])], [true, true, false, true], 'the control also shows for running or ended-service customers');
+  assert.deepEqual([row({ running: true }, [], { team: true }), row({ running: true }, [], { deleting: true })], [false, false], 'never for a team account or one that is being deleted');
 }
 
 // Task 8: the Apply queue view. Every Ready to decide role carries Approve and Decline: the team always decides, so the list has no per-customer flag.
@@ -2002,11 +2012,36 @@ delete env.GRADHARBOUR_RESEND_KEY;
   // Behaviour, not source text: the page's rules module is plain JS, so run it. A regression of #62 (owner Close on blocked rows) fails here.
   const rules = await import('../dist/staff-apply-queue-rules.js');
   assert.match(page, /from '\/staff-apply-queue-rules\.js'/, 'the page uses the rules module');
-  for (const state of ['ready-to-apply', 'needs-person', 'waiting-customer', 'applied', 'reply']) {
-    assert.equal(rules.canCloseBlocked({ state, blocked: 'Service paused' }, true), true, 'owner can Close a blocked ' + state + ' row');
-    assert.equal(rules.canCloseBlocked({ state, blocked: 'Service paused' }, false), false, 'staff cannot Close a blocked ' + state + ' row');
+  // Ready to decide too (second round, 23 Dec 2026): nobody can approve such a role, so without Close it stayed there for ever.
+  for (const state of ['ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer', 'applied', 'reply']) {
+    assert.equal(rules.canCloseBlocked({ state, blocked: 'Service paused' }, true), true, 'its holder or an owner can Close a blocked ' + state + ' row');
+    assert.equal(rules.canCloseBlocked({ state, blocked: 'Service paused' }, false), false, 'other staff cannot Close a blocked ' + state + ' row');
   }
-  for (const state of ['ready-to-decide', 'closed']) assert.equal(rules.canCloseBlocked({ state, blocked: 'Service paused' }, true), false, 'no Close for blocked ' + state);
+  assert.equal(rules.canCloseBlocked({ state: 'closed', blocked: 'Service paused' }, true), false, 'no Close for a closed row');
+  // The server lets the person who holds the role record an application that was sent just before the block (applydeskMove).
+  for (const state of ['ready-to-apply', 'needs-person']) assert.equal(rules.recordsBlocked({ state, blocked: 'Service paused' }, true), true, state);
+  assert.deepEqual([rules.recordsBlocked({ state: 'needs-person', blocked: 'Service paused' }, false), rules.recordsBlocked({ state: 'ready-to-decide', blocked: 'Service paused' }, true),
+    rules.recordsBlocked({ state: 'needs-person', blocked: null }, true)], [false, false, false]);
+  // A role that is over takes no application any more: the server refuses it (recordApplication), so the page offers Close alone.
+  const over = [...(await readFile(new URL('./applydesk-autopilot.mjs', import.meta.url), 'utf8')).match(/^const APPLYDESK_STOPPED = \{(.*)\};$/m)[1].matchAll(/: '([^']+)'/g)].map(([, text]) => text);
+  assert.ok(over.length >= 2, over.join(' | '));
+  for (const blocked of over) assert.deepEqual([rules.recordsBlocked({ state: 'needs-person', blocked }, true), rules.canCloseBlocked({ state: 'needs-person', blocked }, true)], [false, true], blocked);
+  // What the team reads after adding a role by hand (Customers): where it waits, and what the queue already knows about it.
+  assert.equal(rules.addedText({ state: 'ready-to-decide', note: null }), 'Job match added. It waits in the Apply queue, under Ready to decide.');
+  assert.equal(rules.addedText({ state: 'ready-to-decide', note: 'Looks like a duplicate: the same role at Openco is already in the queue.' }),
+    'Job match added. It waits in the Apply queue, under Ready to decide. Looks like a duplicate: the same role at Openco is already in the queue.');
+  assert.equal(rules.addedText({ state: 'closed', note: 'Dropped: duplicate.' }), 'Job match added. Dropped: duplicate.');
+  assert.match(await readFile(new URL('../dist/staff-customer-jobs.js', import.meta.url), 'utf8'), /addedText\(/, "the customer's window uses it");
+  // The apply pack holds the saved ids; the page says them in the words of the customer's own form (dashboard.html).
+  const own = await readFile(new URL('../dist/dashboard.html', import.meta.url), 'utf8');
+  for (const [key, name] of [['visa-type', 'visaType'], ['notice-period', 'noticePeriod'], ['education-level', 'educationLevel'], ['relocate', 'relocate'], ['driving-licence', 'drivingLicence']]) {
+    const lists = [...own.matchAll(new RegExp('<select name="' + name + '"[^>]*>(.*?)</select>', 'gs'))].map(([, options]) => [...options.matchAll(/<option value="([^"]+)">([^<]*)/g)]);
+    const options = lists.sort((a, b) => b.length - a.length)[0];
+    assert.ok(options?.length >= 2, name + ' is on the form');
+    for (const [, value, label] of options) assert.equal(rules.answerText({ key, value }), label, key + ' ' + value);
+  }
+  assert.deepEqual([rules.answerText({ key: 'sponsorship', value: 'needs' }), rules.answerText({ key: 'sponsorship', value: 'no' })], ['Needs sponsorship', 'Does not need sponsorship']);
+  assert.equal(rules.answerText({ key: 'city', value: 'no' }), 'no', 'words the customer typed stay as they are');
   const waiting = { state: 'needs-person', blocked: null, takenBy: null };
   assert.equal(rules.needsHands(waiting), true, 'a free role needing a person counts');
   assert.equal(rules.needsHands({ ...waiting, blocked: 'Service paused' }), false, 'a blocked role does not count');
@@ -2405,7 +2440,7 @@ delete env.GRADHARBOUR_RESEND_KEY;
   // D8: the "needs a person" task is done when the role leaves that state, whichever way it leaves.
   await qa('D8 the task closes with the state', async () => {
     customer('c-task8');
-    const needing = async (reason = 'captcha') => {
+    const needing = async (reason = 'sign-in') => {
       const id = inState('ready-to-apply', { candidateId: 'c-task8' });
       await move(id, 'needs-person', { reason }, owner);
       assert.equal(taskRow(queueRow(id).task_id).status, 'todo');
@@ -2509,10 +2544,15 @@ delete env.GRADHARBOUR_RESEND_KEY;
     }
     const finished = items.filter((item) => item.matchId.startsWith('pile-')).map((item) => Number(item.matchId.slice(5)));
     assert.ok(finished.includes(559) && !finished.includes(0), 'the newest finished roles are kept');
-    const order = items.filter((item) => item.state !== 'needs-person').map((item) => item.waitedHours);
-    assert.deepEqual(order, [...order].sort((a, b) => b - a), 'the order on screen stays oldest first');
+    const waits = (states) => items.filter((item) => states.includes(item.state)).map((item) => item.waitedHours);
+    const open = waits(['ready-to-decide', 'ready-to-apply', 'waiting-customer']);
+    assert.deepEqual(open, [...open].sort((a, b) => b - a), 'open work: the longest waiting first');
+    // The page shows the first rows of a state and folds the rest, so what was finished last must not be at the end (24 Dec 2026).
+    const over = waits(['applied', 'reply', 'closed']);
+    assert.deepEqual(over, [...over].sort((a, b) => a - b), 'finished roles: the newest first');
     const closed = await call(QUEUE + '?state=closed', { headers: admin });
-    assert.ok(closed.items.every((item) => item.state === 'closed') && closed.items.some((item) => item.matchId === 'pile-558'));
+    assert.ok(closed.items.every((item) => item.state === 'closed'));
+    assert.deepEqual(closed.items.map((item) => item.matchId).filter((id) => id.startsWith('pile-')).slice(0, 2), ['pile-558', 'pile-555'], 'also when one state is read on its own');
     sql.exec("DELETE FROM applydesk_queue WHERE candidate_id = 'c-pile'; DELETE FROM matches WHERE candidate_id = 'c-pile'");
   });
 
@@ -2560,6 +2600,79 @@ delete env.GRADHARBOUR_RESEND_KEY;
     assert.equal(queueRow(one).state, 'closed');
     const early = inState('ready-to-apply', { candidateId: 'c-after', open: false });
     assert.equal(msg(await take(early, admin, 409)), 'Check the posting is still open first.', 'before applying it is still asked');
+  });
+
+  // The job is gone: until now a person who looked and saw that could only say "it is open", or decline the role as if the team had chosen so.
+  const jobGone = (id, who = admin, status = 200) => call(QUEUE + '/' + id + '/gone', { method: 'POST', headers: who, data: {} }, status);
+  await qa('a job that is gone closes the role as the employer\'s doing', async () => {
+    customer('c-nojob');
+    for (const state of ['ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer']) {
+      const id = inState(state, { candidateId: 'c-nojob', open: false, reason: state === 'needs-person' ? 'unreadable' : null });
+      const decision = matchRow(id).decision;
+      const { item } = await jobGone(id);
+      assert.deepEqual([item.state, item.note, item.takenBy], ['closed', 'The job was closed: akshay@example.com looked at the posting.', null], state);
+      const kept = matchRow(id);
+      assert.deepEqual([kept.decision, Boolean(kept.closed_at), kept.withdrawn_at], [decision, true, null], state + ': not declined, not stopped by the customer');
+      assert.match(kept.closed_reason, /looked at the posting/);
+      assert.equal(msg(await jobGone(id, admin, 409)), 'This role is already Closed.');
+    }
+    assert.ok(sql.prepare("SELECT 1 FROM staff_activity WHERE subject_id = 'c-nojob' AND actor_email = 'akshay@example.com' AND action = 'Apply Desk recorded that a job is closed'").get());
+    await jobGone('nope', admin, 404);
+    // The task of a role that needed a person is done with it.
+    const needing = inState('ready-to-apply', { candidateId: 'c-nojob' });
+    await take(needing); await move(needing, 'needs-person', { reason: 'unreadable' });
+    const task = queueRow(needing).task_id;
+    assert.equal(taskRow(task).status, 'todo');
+    await jobGone(needing);
+    assert.equal(taskRow(task).status, 'done');
+    // Not under somebody else's hands, not after it was applied for, not by a bookings-only person.
+    const held = inState('ready-to-apply', { candidateId: 'c-nojob' });
+    await take(held, ben);
+    assert.equal(msg(await jobGone(held, admin, 409)), 'ben@example.com is working on this role.');
+    await jobGone(held, ben);
+    const sent = appliedRole('c-nojob').matchId;
+    assert.equal(msg(await jobGone(sent, admin, 409)), 'This role is already Applied.');
+    assert.equal(matchRow(sent).closed_at, null);
+    await jobGone(sent, bookings, 403);
+    // A customer who cannot be applied for now: like Close, for the person who holds the role and for an owner.
+    const paused = inState('ready-to-apply', { candidateId: 'c-nojob' });
+    sql.prepare("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'c-nojob'").run();
+    assert.match(msg(await jobGone(paused, admin, 409)), /paused/);
+    assert.equal(matchRow(paused).closed_at, null);
+    await jobGone(paused, owner);
+    assert.ok(matchRow(paused).closed_at);
+  });
+
+  // Scrape Studio reads the employers' own sites (docs/SCRAPE-STUDIO.md): a role still to do whose advert it saw closed says so.
+  await qa('a role whose advert is closed is flagged, until somebody sees it open', async () => {
+    customer('c-advert');
+    const hour = (n) => new Date(Date.now() - n * 3600000).toISOString();
+    const advert = (id, link, status, closedAt) => {
+      sql.prepare('UPDATE matches SET url = ? WHERE id = ?').run(link + '?utm_source=feed', id);
+      sql.prepare(`INSERT INTO job_finds (link, studio_id, title, company, url, fresh_on, title_words, more_words, status, closed_at, sent_by, received_at, updated_at)
+        VALUES (?1, ?1, 'Analyst', 'Acme', ?1, '2026-12-01', ' analyst ', ' acme ', ?2, ?3, 'studio', ?4, ?4)`).run(link, status, closedAt, hour(99));
+    };
+    const flagged = async (id) => (await call(QUEUE, { headers: admin })).items.find((item) => item.matchId === id).advertClosedAt;
+    const roles = Object.fromEntries(['ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer', 'applied', 'closed'].map((state) => [state, inState(state, { candidateId: 'c-advert', open: false })]));
+    for (const [state, id] of Object.entries(roles)) advert(id, 'https://jobs.advert.example/' + state, 'closed', hour(5));
+    for (const state of ['ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer']) assert.equal(await flagged(roles[state]), sql.prepare('SELECT closed_at FROM job_finds WHERE link LIKE ?').get('%/' + state).closed_at, state);
+    for (const state of ['applied', 'closed']) assert.equal(await flagged(roles[state]), null, state + ': nothing left to do');
+    // An advert that is open, or that Scrape Studio only left out of its own list, says nothing about the job.
+    for (const status of ['open', 'dropped']) { const id = inState('ready-to-apply', { candidateId: 'c-advert', open: false }); advert(id, 'https://jobs.advert.example/is-' + status, status, status === 'open' ? null : hour(5)); assert.equal(await flagged(id), null, status); }
+    // Seen open before the advert closed: still flagged. Seen open after it: the person knows better.
+    const id = roles['ready-to-apply'];
+    sql.prepare("INSERT OR REPLACE INTO automation_state (key, value, updated_at) VALUES (?, 'check', ?)").run('applydesk-open:' + id, hour(9));
+    assert.ok(await flagged(id));
+    const { item } = await call(QUEUE + '/' + id + '/open', { method: 'POST', headers: admin, data: {} });
+    assert.equal(item.advertClosedAt, null);
+    assert.equal(await flagged(id), null);
+    // The list has the link to the posting for a role still to do, so that the person can look at it.
+    const listed = (await call(QUEUE, { headers: admin })).items;
+    assert.equal(listed.find((one) => one.matchId === id).jobUrl, 'https://jobs.advert.example/ready-to-apply?utm_source=feed');
+    assert.ok(!('jobUrl' in listed.find((one) => one.matchId === roles.closed)));
+    const { item: shut } = await jobGone(roles['needs-person']);
+    assert.deepEqual([shut.state, shut.advertClosedAt], ['closed', null]);
+    sql.exec("DELETE FROM job_finds");
   });
 
   // H10: the CVs of a customer (their copy of their data has the list) are found through their own roles, never by reading every application there is.
@@ -2636,6 +2749,39 @@ delete env.GRADHARBOUR_RESEND_KEY;
     assert.equal(kept(one)[0], 'ready-to-decide');
     sql.prepare("DELETE FROM service_deletion_requests WHERE candidate_id = 'c-no-delete'").run();
     assert.equal(msg(await move(one, 'closed', {}, owner, 409)), 'This role cannot move from Ready to decide to Closed.', 'a reason is still asked for: Decline');
+  });
+
+  // A recorded application ends its role, also where the queue row did not follow: ten rows of 17 Dec 2026 stood under Ready to apply for a
+  // week, and the team was reminded about each of them (24 Dec 2026).
+  await qa('a role whose application is recorded moves to Applied by itself', async () => {
+    customer('c-done');
+    const sent = '2026-12-17T13:18:00.000Z';
+    const done = (state, status, reason = null) => {
+      const id = inState(state, { candidateId: 'c-done', ageHours: 30, reason });
+      sql.prepare("INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at) VALUES (?, ?, ?, '', '', ?, ?)").run('app-' + id, id, status, sent, sent);
+      return id;
+    };
+    const [toApply, toDecide, waiting] = [done('ready-to-apply', 'submitted'), done('ready-to-decide', 'submitted'), done('waiting-customer', 'withdrawn', 'sign-in')];
+    const advertGone = done('ready-to-apply', 'submitted');
+    sql.prepare('UPDATE matches SET closed_at = ? WHERE id = ?').run(at, advertGone);
+    // In somebody's hands, with the task that asked for help still open; the employer has answered.
+    const answered = done('needs-person', 'interview', 'sign-in');
+    sql.prepare("INSERT INTO staff_tasks (id, title, created_by, created_at, updated_at) VALUES ('done-task', 'Needs a person', 'applydesk', ?, ?)").run(at, at);
+    sql.prepare("UPDATE applydesk_queue SET task_id = 'done-task', taken_by = 'akshay@example.com', taken_at = ? WHERE match_id = ?").run(new Date().toISOString(), answered);
+    const open = inState('ready-to-apply', { candidateId: 'c-done', ageHours: 30 });
+    const all = [toApply, toDecide, waiting, advertGone, answered];
+    const seen = () => all.map((id) => { const row = queueRow(id); return [row.state, row.state_at, row.taken_by, row.reminded_at]; });
+    const logged = () => sql.prepare("SELECT subject_id AS id FROM staff_activity WHERE instr(action, 'the application was already recorded') > 0").all().map((row) => row.id).filter((id) => all.includes(id)).sort();
+    await internals.reminders(env, new Date().toISOString(), { limit: 200 });
+    assert.deepEqual(seen(), [...Array(4).fill(['applied', sent, null, null]), ['reply', sent, null, null]], 'under Applied on the day it was sent, and nobody is reminded');
+    assert.equal(sql.prepare("SELECT status FROM staff_tasks WHERE id = 'done-task'").get().status, 'done', 'its task is finished with it');
+    assert.deepEqual(logged(), [...all].sort(), 'one line in the activity log for each');
+    assert.deepEqual([queueRow(open).state, Boolean(queueRow(open).reminded_at)], ['ready-to-apply', true], 'a role without an application is reminded about as before');
+    const { counts } = await call('/api/staff/apply-queue', { headers: owner });
+    assert.equal(counts['ready-to-apply'], sql.prepare(`SELECT COUNT(*) AS n FROM applydesk_queue q WHERE state = 'ready-to-apply' AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = q.match_id)
+      AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id)`).get().n, 'the number counts work that is still to do');
+    await internals.reminders(env, new Date().toISOString(), { limit: 200 });
+    assert.equal(logged().length, all.length, 'once');
   });
 
   // Second round: a role that was stopped before its queue row followed is over. No reminder, no task and no move back to the team;

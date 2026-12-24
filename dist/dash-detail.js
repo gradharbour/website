@@ -123,9 +123,14 @@ scrim.className = 'd-sheet-scrim';
 scrim.hidden = true;
 let back = null;
 let onClose = null;
+let mayLeave = null;
+
+// The person closes the sheet: Escape, Close or a press beside it. A sheet with typing in it may ask first.
+const leave = () => { if (!mayLeave || mayLeave()) closeSheet(); };
 
 export function closeSheet() {
   if (sheet.hidden) return;
+  mayLeave = null;
   sheet.hidden = true;
   scrim.hidden = true;
   document.documentElement.classList.remove('d-sheet-open');
@@ -133,29 +138,40 @@ export function closeSheet() {
   onClose = null;
   if (back?.isConnected) back.focus({ preventScroll: true });
 }
-scrim.addEventListener('click', closeSheet);
+scrim.addEventListener('click', leave);
 sheet.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeSheet(); return; }
+  if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); leave(); return; }
   if (event.key !== 'Tab') return;
-  const items = [...sheet.querySelectorAll('a[href],button:not([disabled]),input,select,textarea,summary,[tabindex="0"]')].filter((item) => item.offsetParent !== null);
+  // What lies in a closed fold has an offsetParent and cannot be reached, so Tab after the last fold left the sheet (QA 23 Dec 2026).
+  const items = [...sheet.querySelectorAll('a[href],button:not([disabled]),input,select,textarea,summary,[tabindex="0"]')].filter((item) => item.checkVisibility?.() ?? item.offsetParent !== null);
   if (!items.length) return;
   const first = items[0], last = items.at(-1);
-  if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+  if (event.shiftKey && [first, sheet].includes(document.activeElement)) { event.preventDefault(); last.focus(); }
   else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+});
+// A button is switched off while it works, and a row that is drawn again is gone: the keyboard then stands on the page, where the sheet does not
+// hear it. Escape still closes the sheet, and nothing that lies under it (QA 23 Dec 2026).
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape' || event.defaultPrevented || sheet.hidden || document.activeElement !== document.body || document.querySelector('dialog[open]')) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  leave();
 });
 
 // opener: the control focus returns to on close. By default the focused element; pass it when the sheet opens after an
 // await, or from a click in a browser that does not focus buttons on click (QA 17 Dec H14: Escape on "Add a person").
-export function openSheet({ kicker = '', title, body = [], closed, opener } = {}) {
+// leave: asked before the person closes the sheet; false keeps it open, so what they typed is not lost by one key.
+export function openSheet({ kicker = '', title, body = [], closed, opener, leave: ask } = {}) {
   if (!sheet.isConnected) document.body.append(scrim, sheet);
   hideTip();
   back = opener?.isConnected ? opener : document.activeElement;
   onClose = closed || null;
+  mayLeave = ask || null;
   const close = document.createElement('button');
   close.type = 'button';
   close.className = 'button secondary compact d-sheet-close';
   close.textContent = 'Close';
-  close.addEventListener('click', closeSheet);
+  close.addEventListener('click', leave);
   const head = document.createElement('div');
   head.className = 'd-sheet-head';
   const text = document.createElement('div');

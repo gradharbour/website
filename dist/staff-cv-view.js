@@ -93,12 +93,15 @@ function openLarge(href, filename) {
 export function cvView(href, filename, title = 'Opening the CV is logged') {
   const preview = el('div', { class: 'cv-view-pages', hidden: true });
   const view = el('button', { type: 'button', class: 'cv-view-btn', 'aria-expanded': 'false', text: 'View' });
-  view.addEventListener('click', () => {
+  let drawn = false; // a CV that could not be shown is tried again at the next View (QA 23 Dec 2026)
+  view.addEventListener('click', async () => {
     const show = preview.hidden;
     preview.hidden = !show;
     view.setAttribute('aria-expanded', String(show));
     view.textContent = show ? 'Hide' : 'View';
-    if (show && !preview.childElementCount) drawPages(href, preview, filename);
+    if (!show || drawn) return;
+    drawn = true;
+    drawn = await drawPages(href, preview, filename) > 0;
   });
   return el('div', { class: 'cv-view' },
     el('div', { class: 'cv-view-row' },

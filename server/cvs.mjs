@@ -268,6 +268,11 @@ async function saveTailoredCv(request, env, user, matchId, proof = {}) {
     stmt(db, `UPDATE applydesk_queue SET state = 'ready-to-decide', taken_by = NULL, taken_at = NULL, state_at = ?1, updated_at = ?1
       WHERE match_id = ?2 AND state IN ('ready-to-apply', 'needs-person', 'waiting-customer')
         AND EXISTS (SELECT 1 FROM matches WHERE id = ?2 AND decision = 'pending' AND review_cv_id = ?3)`, at, matchId, cv.id),
+    // A role without a place in the queue (it came while the engine was off) gets one when a person puts a CV on it, as a role added by
+    // hand does: the team decides only there.
+    ...(user.isAgent ? [] : [stmt(db, `INSERT INTO applydesk_queue (match_id, candidate_id, state, state_at, updated_at)
+      SELECT id, candidate_id, 'ready-to-decide', ?1, ?1 FROM matches WHERE id = ?2 AND decision = 'pending' AND review_cv_id = ?3
+      ON CONFLICT(match_id) DO NOTHING`, at, matchId, cv.id)]),
     applydeskTaskDone(db, matchId, at),
   ]);
   if (!saved.results?.length) {

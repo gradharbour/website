@@ -83,7 +83,7 @@ async function staffCustomerFile(env, user, id) {
   const { one, list } = readTogether(db);
   const [password, failures, sessions, codes, methods, lastSignIn, lastSeen, signIns, service, permissionEvents, draft, deletion,
     mailbox, paid, deliverables, matches, applications, cvs, cvVersions, mail, updates, support, calls, leads, enquiries,
-    signup, tasks, agentRecords, leases, kinds, accountEvents, preferences, linkedin, jobs, resumes, answers] = await Promise.all([
+    signup, tasks, agentRecords, leases, kinds, accountEvents, preferences, linkedin, resumes, answers] = await Promise.all([
     one('SELECT created_at AS setAt, updated_at AS changedAt FROM account_passwords WHERE email = ? COLLATE NOCASE', email),
     one('SELECT failures, paused_until AS pausedUntil, updated_at AS updatedAt FROM account_password_failures WHERE email = ? COLLATE NOCASE', email),
     list('SELECT account_id AS accountId, expires_at AS expiresAt FROM account_sessions WHERE email = ? COLLATE NOCASE AND expires_at > ? ORDER BY expires_at DESC LIMIT 20', email, at),
@@ -138,7 +138,6 @@ async function staffCustomerFile(env, user, id) {
       id, ...ACCOUNT_ACTIONS),
     getSearchPreferences(db, id),
     linkedinFor(db, id),
-    customerProgress(db, id, { staff: true }),
     // From the customer's roles to their CVs, so the indexes on the role are used. A CV belongs to one role, and an
     // application uses a CV of its own role, so looking at that role's application is enough (QA 23 Dec 2026, H10).
     list(`SELECT v.id, v.filename, v.bytes, v.created_at AS createdAt, v.ats_score AS atsScore, ${cvAtsKind('v')} AS atsKind,
@@ -176,7 +175,6 @@ async function staffCustomerFile(env, user, id) {
         return { ...row, atsMissing: Array.isArray(missing) ? missing : [], atsDetail: jsonOr(atsDetail, null), sent: Boolean(sent), current: Boolean(current) };
       }),
     },
-    jobs,
     account: {
       methods: ['google', 'password', 'platform'].filter((method) => signInMethods.has(method)),
       password: password ? { setAt: password.setAt, changedAt: password.changedAt } : null,

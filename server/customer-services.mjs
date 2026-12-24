@@ -172,8 +172,8 @@ const SENT_DAY = 'COALESCE(a.submitted_on, substr(a.created_at, 1, 10))';
 const PROGRESS_ORDER = ['shortlisted', 'approved', 'declined', 'closed', 'submitted', 'reply', 'interview', 'offer', 'rejected', 'withdrawn'];
 
 // One row per shortlisted job. The team's view (staff) adds the CV file, the ATS breakdown, Apply Desk's fit, the cover letter, the
-// evidence link, why a job closed, and what the edit form of an application needs (note, follow-up day, last change), so one answer
-// fills the whole Jobs tab of the customer's window. The customer's own page (mine) has the roles of CUSTOMER_ROLES, each as customerRole
+// evidence link, why a job closed, where it stands in the Apply queue, and what the edit form of an application needs (note, follow-up day,
+// last change), so one answer fills the whole Jobs tab of the customer's window. The customer's own page (mine) has the roles of CUSTOMER_ROLES, each as customerRole
 // leaves it, without any of that (customer-dashboard.mjs).
 // Every number on the customer's page, week and weekly email is counted from these rows, so roles with an application come
 // before the rest: past the limit only the oldest roles nobody applied to are left out (QA 23 Dec 2026: the newest 100
@@ -195,7 +195,8 @@ async function customerProgress(db, candidateId, { staff = false, mine = false, 
       v.id AS cvVersionId, v.filename AS cvFilename, v.ats_score AS atsScore, ${cvAtsKind('v')} AS atsKind, v.ats_missing_json AS atsMissing,
       v.ats_detail_json AS atsDetail,
       CASE WHEN a.id IS NULL THEN NULL WHEN EXISTS (SELECT 1 FROM automation_state sa WHERE sa.key = 'applydesk-self-applied:' || m.id) THEN 'customer' ELSE 'team' END AS appliedBy
-    FROM matches m LEFT JOIN applications a ON a.match_id = m.id
+      ${staff ? ', q.state AS queue, q.note AS queueNote, q.state_at AS queueAt' : ''}
+    FROM matches m ${staff ? 'LEFT JOIN applydesk_queue q ON q.match_id = m.id' : ''} LEFT JOIN applications a ON a.match_id = m.id
     LEFT JOIN delegated_work d ON d.id = m.id AND d.candidate_id = m.candidate_id
     LEFT JOIN application_cv_versions v ON v.id = COALESCE(a.cv_version_id, m.review_cv_id, d.cv_id)
     WHERE m.candidate_id = ?1 ${moved ? PROGRESS_MOVED : mine ? CUSTOMER_ROLES : ''} ORDER BY (a.id IS NULL AND COALESCE(d.state, '') <> 'emailed'), m.created_at DESC, m.id LIMIT ${moved ? 2 * PROGRESS_LIMIT : PROGRESS_LIMIT}`,
@@ -240,10 +241,13 @@ async function customerProgress(db, candidateId, { staff = false, mine = false, 
     if (row.withdrawnAt) item.stoppedByCustomer = true;
     if (mine) return customerRole(item, row, updates, repliesOf.get(row.id) || []);
     if (!staff) return item;
+    // The Apply queue dropped it, such as a duplicate: it waits for nobody (matchWaitingSql).
+    const dropped = stage === 'shortlisted' && row.queue === 'closed';
+    if (dropped) { item.stage = 'closed'; timeline.push({ stage: 'closed', date: row.queueAt }); }
     const missing = jsonOr(row.atsMissing, []);
     return { ...item, atsScore: row.atsScore, atsKind: row.atsKind, atsMissing: Array.isArray(missing) ? missing : [], url: row.url, applicationId: row.applicationId, cvVersionId: row.cvVersionId, cvFilename: row.cvFilename,
       atsDetail: jsonOr(row.atsDetail, null), fit: jsonOr(row.fit, null), coverLetter: row.coverLetter, evidenceUrl: row.evidenceUrl || null,
-      closedAt: row.closedAt, closedReason: row.closedReason, status: row.status || null, submittedOn: row.applicationId ? row.submittedOn : null,
+      queue: row.queue, closedAt: row.closedAt || (dropped ? row.queueAt : null), closedReason: row.closedReason || (dropped ? row.queueNote : null), status: row.status || null, submittedOn: row.applicationId ? row.submittedOn : null,
       notes: row.notes || '', followUpOn: row.followUpOn || null, updatedAt: row.updatedAt || null,
       updates: updates.map(({ id, category, label, sender, subject, receivedAt, source, addedBy }) => ({ id, category, label, sender, subject, receivedAt, source, addedBy })) };
   });

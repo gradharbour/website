@@ -1,23 +1,44 @@
 // Pure rules for the Apply queue view (no DOM, so server/check-applydesk-autopilot.mjs runs them in Node).
 // The server rechecks every move; these only decide what the page offers.
 
-// States an owner may close even when the customer is blocked. Mirrors QUEUE_MOVES in server/applydesk-autopilot.mjs.
-const OWNER_CLOSEABLE = ['ready-to-apply', 'needs-person', 'waiting-customer', 'applied', 'reply'];
-export const canCloseBlocked = (item, owner) => Boolean(owner && item.blocked && OWNER_CLOSEABLE.includes(item.state));
+// A role the team may not work on now (its customer is blocked, or the role was stopped) can still be closed by the person who holds it
+// or an owner, so it does not stay in the queue for ever. Mirrors mayClearBlocked in server/applydesk-autopilot.mjs.
+export const canCloseBlocked = (item, canAct) => Boolean(canAct && item.blocked && item.state !== 'closed');
+// The person who holds it may also write down an application that was sent just before the block (mirrors applydeskMove), except on a role
+// that is over: nothing can be recorded for it any more. The server says so in these words (APPLYDESK_STOPPED).
+const OVER = ['The customer stopped this application.', 'The team declined this role.', 'This job was closed.'];
+export const recordsBlocked = (item, holder) => Boolean(holder && item.blocked && !OVER.includes(item.blocked) && ['ready-to-apply', 'needs-person'].includes(item.state));
 
 // Work that is waiting for a person and nobody holds yet.
 export const needsHands = (item) => !item.blocked && !item.takenBy
   && (item.state === 'needs-person' || item.state === 'ready-to-apply' || item.state === 'ready-to-decide');
 
-// A posting is checked before anything is sent; once applied it is often gone, so nobody is asked. Mirrors applydeskTake.
-export const asksPosting = (item) => !item.postingOpen && !['applied', 'reply', 'closed'].includes(item.state);
+// A posting is checked before anything is sent; once applied it is often gone, so nobody is asked. Mirrors applydeskTake. When Scrape
+// Studio saw the advert closed after the last look (advertClosedAt), the question comes again.
+export const asksPosting = (item) => (!item.postingOpen || Boolean(item.advertClosedAt)) && !['applied', 'reply', 'closed'].includes(item.state);
 
 // The log-in code can be read from the customer's job mailbox while the role needs a code or a new account.
 // The server checks again who is asking. Mirrors applydeskWantsCode.
 export const readsCode = (item, canAct) => Boolean(canAct && !item.blocked && ['needs-person', 'waiting-customer'].includes(item.state) && ['code', 'account'].includes(item.reason));
 
-// A question for the customer: never a log-in code (Deepak, 23 Dec 2026). Mirrors applydeskMove.
-export const asksCustomer = (item) => item.state === 'needs-person' && item.reason !== 'code';
+// A question for the customer: never a log-in code (Deepak, 23 Dec 2026), and never a CAPTCHA, which nobody can solve for us.
+export const asksCustomer = (item) => item.state === 'needs-person' && !['code', 'captcha'].includes(item.reason);
+
+// What the team reads after adding a role by hand: where it waits, and what the queue already knows about it, such as a role that looks
+// like one applied for before. queue: { state, note }, the answer of POST /api/staff/matches.
+export const addedText = (queue) => ['Job match added.', queue?.state === 'closed' ? null : 'It waits in the Apply queue, under Ready to decide.', queue?.note].filter(Boolean).join(' ');
+
+// The apply pack holds the customer's answers as they are saved ("stamp-1g", "no"). The person who fills in a form with them reads the
+// words of the customer's own form (dashboard.html; check-applydesk-autopilot.mjs compares the two). key: the item of the details checklist.
+const YES_NO = { yes: 'Yes', no: 'No' };
+const ANSWER_WORDS = {
+  'visa-type': { citizen: 'Citizen or permanent resident where I want to work', 'eu-eea-uk': 'EU, EEA or UK citizen', 'stamp-4': 'Stamp 4', 'stamp-1g': 'Stamp 1G', 'stamp-2': 'Stamp 2',
+    'critical-skills': 'Critical Skills Employment Permit', 'general-employment': 'General Employment Permit', other: 'Other' },
+  'notice-period': { immediate: 'Immediate', '1-week': '1 week', '2-weeks': '2 weeks', '1-month': '1 month', '2-months': '2 months', '3-months': '3 months' },
+  'education-level': { secondary: 'Secondary school', certificate: 'Certificate or diploma', bachelor: "Bachelor's degree", master: "Master's degree", phd: 'PhD', other: 'Other' },
+  sponsorship: { needs: 'Needs sponsorship', no: 'Does not need sponsorship' }, relocate: YES_NO, 'driving-licence': YES_NO,
+};
+export const answerText = ({ key, value }) => ANSWER_WORDS[key]?.[value] ?? value;
 
 // The apply pack is kept only for a role this person holds and can apply to now.
 export const wantsPack = (item, email) => item.takenBy === email && !item.blocked && ['ready-to-apply', 'needs-person'].includes(item.state);

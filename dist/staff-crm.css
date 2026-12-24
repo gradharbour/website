@@ -6,26 +6,59 @@
 /* Lists and boards take the whole row of their view. Settings panels sit in the view's own grid. */
 body.staff-page :is(#enquiries, #leads, #task-work, #projects) { grid-column: 1 / -1; }
 body.staff-page #settings-root { display: contents; }
+/* Small print and quiet buttons are made for a white card. On the grey page, a blue row or a green field the grey of the words is a step darker.
+   On a grey field a quiet button is white, as the cards there are; in dark it is as dark as the card around the field. The words were under
+   4.5 to 1 (QA 23 Dec 2026). */
+body.staff-page :is(.crm-switch, .crm-chats .wa-chat[aria-current="true"], .wa-msg[data-dir="out"], .ct-result, .crm-cal-entry:is([data-kind="booking"], [data-kind="interview"])) { --d-ink-2: color-mix(in srgb, var(--ink) 20%, var(--muted)); }
+body.staff-page :is(.hc-people .portal-actions, .ct-table tbody tr:hover .ct-undo),
+:root:not([data-theme="dark"]) body.staff-page :is(.crm-cards > .crm-all, .harbour-inbox-thread),
+:root[data-theme="dark"] body.staff-page .ct-bulk .portal-actions { --g-fill: var(--g-card); --g-accent-tint: color-mix(in srgb, var(--g-accent) 14%, var(--g-card)); }
+
+/* ---------- Messages: a switch above four lists, one on screen (staff-inbox.js) ---------- */
+body.staff-page #messages.is-active { grid-template-columns: minmax(0, 1fr); }
+body.staff-page #messages > .is-off { display: none; }
+body.staff-page .crm-switch { justify-self: start; max-width: 100%; }
+body.staff-page .crm-switch button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; }
+body.staff-page .crm-switch .crm-short { display: none; }
+/* How many wait there: the blue of the numbers in the menu. */
+body.staff-page .crm-switch .crm-col-count { min-width: 20px; margin: 0; padding: 0 6px; background: var(--g-accent); color: var(--g-on-accent); font-weight: 600; }
+body.staff-page .crm-switch .crm-col-count[hidden] { display: none; }
 
 /* ---------- Filters ---------- */
 body.staff-page .crm-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 12px; margin: 6px 0 10px; }
 body.staff-page .crm-toolbar > label { display: grid; gap: 4px; margin: 0; font-size: 13px; font-weight: 650; color: var(--d-ink-2); }
 body.staff-page .crm-toolbar > label[hidden] { display: none; }
+/* A box to tick stands in front of its words, in line with the boxes beside it. */
+body.staff-page .crm-toolbar > .crm-check { display: flex; gap: 8px; min-height: 40px; color: var(--ink); font-size: 14px; font-weight: 500; }
+/* Buttons and switches in line with the boxes beside them (a phone has 44 px for all of them). */
+@media (pointer: fine) {
+  body.staff-page :is(.crm-toolbar, .crm-inline) > .button { min-height: 40px; }
+  body.staff-page .crm-toolbar > .crm-seg button { min-height: 34px; }
+}
 body.staff-page .crm-toolbar .crm-grow { flex: 1 1 220px; }
 body.staff-page .crm-toolbar .crm-grow input { width: 100%; }
 body.staff-page :is(.crm-toolbar, .crm-dates, .crm-inline) :is(select, input:not([type="checkbox"])) {
   min-width: 0; min-height: 40px; margin: 0; padding: 7px 10px; border: 1px solid var(--control-line); border-radius: 8px;
   background: var(--canvas); color: var(--ink); font-family: inherit; font-size: 14px; font-weight: 500; line-height: 1.3;
 }
-body.staff-page .crm-dates { display: grid; grid-template-columns: auto auto; justify-content: start; align-items: end; gap: 4px 8px; }
-body.staff-page .crm-dates > label { grid-column: 1 / -1; margin: 0; font-size: 13px; font-weight: 650; color: var(--d-ink-2); }
-body.staff-page .crm-custom { display: inline-flex; flex-wrap: wrap; gap: 8px; }
+/* The button that opens the other filters (foldFilters in staff-desk.js): on a phone, or everywhere with .is-always. */
+body.staff-page .crm-toolbar > .crm-filters { display: none; }
+body.staff-page .crm-toolbar.is-always > .crm-filters { display: inline-flex; align-items: center; gap: 6px; }
+/* .crm-stay stays in sight on every screen, .crm-wide where there is room for it. */
+body.staff-page .crm-toolbar.is-always.is-folded > :not(.crm-grow, .crm-filters, .crm-stay, .crm-wide) { display: none; }
+body.staff-page .crm-filters .crm-col-count { margin: 0; background: var(--g-accent); color: var(--g-on-accent); }
+body.staff-page .crm-filters .crm-col-count[hidden] { display: none; }
+body.staff-page .crm-dates { display: grid; grid-template-columns: auto auto; justify-content: start; align-items: end; gap: 4px 0; }
+body.staff-page .crm-dates > :is(label, select) { grid-column: 1; }
+body.staff-page .crm-dates label { margin: 0; font-size: 13px; font-weight: 650; color: var(--d-ink-2); }
+/* From and To of "Custom dates" beside the choice, with their words on the line of its own. */
+body.staff-page .crm-custom { grid-area: 1 / 2 / span 2; display: flex; gap: 12px; margin-left: 12px; }
 body.staff-page .crm-custom[hidden] { display: none; }
-body.staff-page .crm-custom > label { display: grid; gap: 2px; margin: 0; font-size: 12px; font-weight: 600; color: var(--d-ink-2); }
+body.staff-page .crm-custom > label { display: grid; gap: 4px; }
 body.staff-page .crm-counts { margin: 0 0 8px; color: var(--d-ink-2); font-size: 14px; }
 body.staff-page .crm-counts:empty { display: none; }
 body.staff-page .crm-link {
-  min-height: 24px; padding: 0; border: 0; background: none; color: var(--action); font: inherit;
+  min-height: 24px; padding: 0; border: 0; background: none; color: var(--g-accent-text); font: inherit;
   text-decoration: underline; text-underline-offset: 2px; cursor: pointer;
 }
 body.staff-page :is(.crm-link, .crm-x, .crm-seg button, .crm-card, .crm-project):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
@@ -39,12 +72,14 @@ body.staff-page .crm-chips { display: flex; flex-wrap: wrap; align-items: center
 body.staff-page .crm-chips:empty { display: none; }
 body.staff-page :is(.portal-list, .d-sheet, .portal-panel) .crm-meta { margin: 4px 0 6px; color: var(--d-ink-2); font-size: 13px; white-space: normal; }
 body.staff-page .crm-why { margin: 4px 0 8px; padding: 6px 10px; border-radius: 8px; background: var(--d-warn-soft); color: var(--ink); font-size: 13px; white-space: normal; }
+/* Do not contact (noContact in staff-desk.js), at the top of a person's sheet. */
+body.staff-page .crm-why.is-stop { margin: 0; padding: 8px 12px; background: var(--d-bad-soft); font-size: 14px; overflow-wrap: anywhere; }
 body.staff-page .crm-msg.is-spam { padding-left: 12px; box-shadow: inset 3px 0 var(--d-bad); }
 body.staff-page .crm-msg .portal-actions > [hidden] { display: none; }
 body.staff-page .crm-more[aria-expanded="true"] { background: var(--hover-surface); }
 body.staff-page .crm-msg.is-spam .crm-why { background: var(--d-bad-soft); }
 body.staff-page .crm-msg .portal-actions { margin-top: 6px; }
-/* Folded messages: the title is the button that opens the answers and actions; a new message has a teal edge. */
+/* Folded messages: the title is the button that opens the answers and actions; a new message has a blue edge. */
 body.staff-page .crm-msg-head > h3 { flex: 1 1 260px; font-size: 15px; }
 body.staff-page .crm-msg-toggle {
   display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 2px 0; border: 0; background: none;
@@ -58,28 +93,130 @@ body.staff-page .crm-msg-toggle[aria-expanded="true"]::before { transform: rotat
 body.staff-page .crm-msg-toggle:hover { color: var(--action); }
 body.staff-page .crm-msg-toggle:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 6px; }
 body.staff-page .crm-msg-preview {
-  margin: 0 0 2px 22px; overflow: hidden; color: var(--d-ink-2); font-size: 14px; white-space: nowrap; text-overflow: ellipsis;
+  margin: 0 0 2px 19px; overflow: hidden; color: var(--d-ink-2); font-size: 14px; white-space: nowrap; text-overflow: ellipsis;
 }
 /* The list rules in portal.css and staff-premium.css space every h3 and p in a list; a folded row is tighter. */
 body.staff-page .crm-list > .crm-msg .crm-msg-head > h3 { margin: 0; }
-body.staff-page .crm-list > .crm-msg > .crm-meta { margin: 0 0 2px 22px; }
-body.staff-page .crm-list > .crm-msg > .crm-msg-preview { margin: 0 0 2px 22px; }
-body.staff-page .crm-list > .crm-msg > .crm-msg-body { margin: 6px 0 0 22px; }
+body.staff-page .crm-list > .crm-msg > .crm-meta { margin: 0 0 2px 19px; }
+body.staff-page .crm-list > .crm-msg > .crm-msg-preview { margin: 0 0 2px 19px; }
+body.staff-page .crm-list > .crm-msg > .crm-msg-body { margin: 6px 0 0 19px; }
 body.staff-page .crm-msg-body[hidden], body.staff-page .crm-msg-preview[hidden] { display: none; }
 body.staff-page .crm-msg.is-new { box-shadow: inset 3px 0 var(--action); padding-left: 12px; }
 @media (prefers-reduced-motion: reduce) { body.staff-page .crm-msg-toggle::before { transition: none; } }
 
+/* ---------- Conversations: All in one (staff-inbox.js) and WhatsApp (staff-whatsapp.js) ---------- */
+/* The list and the open conversation side by side; on a phone one takes the place of the other (harbour.css). */
+@media (min-width: 761px) { body.staff-page .harbour-inbox { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); } }
+/* A row (chatRow in staff-desk.js) is two short lines on the card itself: no box and no shadow of its own (harbour.css). */
+body.staff-page .crm-chats { grid-template-columns: minmax(0, 1fr); gap: 0; margin: 0; }
+body.staff-page .crm-chats > li + li { border-top: 1px solid var(--line); }
+body.staff-page .crm-chats .wa-chat { grid-template-columns: minmax(0, 1fr); gap: 1px; padding: 8px 12px; border: 0; border-radius: 10px; background: none; box-shadow: none; }
+body.staff-page .crm-chats .wa-chat:hover { background: var(--hover-surface); transform: none; }
+body.staff-page .crm-chats .wa-chat[aria-current="true"] { background: var(--g-accent-tint); }
+body.staff-page .crm-chats .wa-chat:focus-visible { outline-offset: -2px; }
+body.staff-page .crm-chats .wa-chat-top { flex-wrap: nowrap; align-items: baseline; }
+body.staff-page .crm-chats .wa-chat-top > strong { min-width: 0; overflow: hidden; font-size: 15px; text-overflow: ellipsis; white-space: nowrap; }
+body.staff-page .crm-chat-about { flex: 1 1 0; min-width: 0; overflow: hidden; color: var(--d-ink-2); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+body.staff-page .crm-chats time { flex: none; color: var(--d-ink-2); font-size: 13px; }
+body.staff-page .crm-chat-words { display: flex; align-items: center; gap: 8px; min-height: 26px; }
+body.staff-page .crm-chat-words > .wa-chat-last { flex: 1 1 0; min-width: 0; color: var(--d-ink-2); font-size: 14px; }
+body.staff-page .crm-chat-words > .d-chip { flex: none; }
+body.staff-page .harbour-inbox-list > .button { margin-top: 8px; }
+/* The open one. Its panel is grey, so its boxes are white. */
+body.staff-page .harbour-inbox-thread { padding: 14px 18px; }
+body.staff-page .harbour-inbox-thread .crm-msg { padding: 0; box-shadow: none; }
+body.staff-page .harbour-inbox-thread .portal-list { margin: 0; }
+body.staff-page .harbour-inbox-thread .crm-support { padding: 0; border: 0; }
+body.staff-page .harbour-inbox-thread :is(.crm-msg, .crm-support, .crm-msg-head) > h3, body.staff-page .harbour-inbox-thread .crm-support > .crm-msg-head > h3 { margin: 0; font-size: 17px; }
+body.staff-page .harbour-inbox-thread h3:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; border-radius: 6px; }
+body.staff-page .harbour-inbox-thread .wa-reply > label { display: grid; gap: 4px; margin: 0; font-size: 13px; font-weight: 650; color: var(--d-ink-2); }
+body.staff-page .harbour-inbox-thread .crm-inline > label { display: grid; gap: 4px; margin: 0; font-size: 13px; font-weight: 650; color: var(--d-ink-2); }
+body.staff-page .harbour-inbox-thread .s-fold > summary { font-size: 14px; }
+body.staff-page .crm-back { display: none; margin: 0 0 10px; }
+/* Someone who is a customer: their window, the jobs we applied for, their dashboard (customerLine in staff-desk.js). */
+body.staff-page .crm-customer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 2px 0 8px; }
+body.staff-page .crm-customer[hidden] { display: none; }
+/* In a sheet a button is as high as in a panel (staff-premium.css), so what leads on from a person stays one or two rows. */
+@media (pointer: fine) {
+  body.staff-page .d-sheet :is(.crm-person, .crm-about, .crm-customer, .crm-task-form, .crm-comments-box, .ct-sheet) .button { min-height: 36px; padding: 6px 14px; border-radius: 10px; font-size: 14px; }
+}
+
+/* What someone types reads as text, not as bold as the label above it (.portal-form in portal.css). */
+body.staff-page :is(.crm-draft-form, .crm-reply, .wa-reply, .crm-templates, .crm-task-form, #wa-settings-form, #utm-form) :is(input, select, textarea) { font-weight: 450; }
+/* WhatsApp: the switch beside the search box, and the number and assistant form. */
+body.staff-page .crm-toolbar #wa-search { margin: 0; border-color: var(--control-line); }
+body.staff-page .wa-settings > summary { font-weight: 650; }
+body.staff-page .wa-settings .crm-counts { margin: 0; font-size: 13px; }
+body.staff-page .wa-tick input[type="checkbox"] { flex: none; min-height: 0; padding: 0; }
+body.staff-page .wa-msg-text { font-size: 15px; }
+body.staff-page #wa-replies { margin-top: 12px; }
+
+/* ---------- Emails to approve (staff-mail-drafts.js): the subject opens the email ---------- */
+body.staff-page .crm-draft > details > summary { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; column-gap: 6px; list-style: none; cursor: pointer; }
+body.staff-page .crm-draft > details > summary::-webkit-details-marker { display: none; }
+body.staff-page .crm-draft > details > summary::before {
+  content: ""; width: 7px; height: 7px; margin: 8px 5px 0 1px; border: solid var(--d-ink-2); border-width: 0 2px 2px 0; transform: rotate(-45deg); transition: transform .15s ease;
+}
+body.staff-page .crm-draft > details[open] > summary::before { transform: rotate(45deg); }
+body.staff-page .crm-draft > details > summary > .crm-meta { grid-column: 2; margin: 0; overflow-wrap: anywhere; }
+body.staff-page .crm-draft > details > summary strong { min-width: 0; overflow-wrap: anywhere; }
+body.staff-page .crm-draft > details > summary:hover strong { color: var(--action); }
+body.staff-page .crm-draft > details > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 6px; }
+body.staff-page .crm-draft > :is(.crm-draft-form, .crm-why, .portal-actions), body.staff-page .crm-draft-form { margin: 8px 0 0 19px; }
+body.staff-page .crm-draft-form { display: grid; gap: 8px; }
+body.staff-page .crm-draft-form > label { display: grid; gap: 4px; margin: 0; }
+body.staff-page .crm-draft-form [readonly] { color: var(--d-ink-2); }
+/* The whole email is on screen before somebody sends it (a browser that cannot do this keeps the ten rows). */
+body.staff-page .crm-draft-form textarea { max-height: 70vh; field-sizing: content; }
+@media (prefers-reduced-motion: reduce) { body.staff-page .crm-draft > details > summary::before { transition: none; } }
+/* Hiring contacts (staff-hiring-contacts.js) opens a role the same way. Each person to write to stands in a quiet box of its own. */
+body.staff-page .customer-content .crm-draft > details > summary h3 { flex: 1 1 200px; margin: 0; font-size: 15px; }
+body.staff-page .crm-draft > details > summary:hover h3 { color: var(--action); }
+body.staff-page .hc-people { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+body.staff-page .hc-people > li { padding: 10px 12px; border: 0; border-radius: 12px; background: var(--g-card-2); }
+body.staff-page .hc-people .crm-msg-head { margin: 0; color: var(--ink); }
+body.staff-page .hc-people .crm-meta { margin: 0; }
+body.staff-page .hc-people .crm-draft-form { margin: 0; }
+body.staff-page .hc-people .portal-actions { margin-top: 8px; }
+body.staff-page .hc-people .s-fold > summary { font-size: 14px; }
+
+/* ---------- Support rows (staff-support.js) and long texts (staff-desk.js) ---------- */
+/* The person's name is the button that opens their customer window. */
+body.staff-page .crm-who {
+  min-height: 24px; padding: 0; border: 0; background: none; color: var(--g-accent-text); font: inherit; font-weight: 650;
+  text-align: start; overflow-wrap: anywhere; cursor: pointer;
+}
+body.staff-page .crm-who:hover { text-decoration: underline; text-underline-offset: 2px; }
+body.staff-page .crm-who:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 6px; }
+/* A heading in a panel stands apart from what is above it (staff-premium.css); the name at the top of a row does not. */
+body.staff-page .portal-list > .crm-support > .crm-msg-head > h3 { flex: 1 1 140px; margin: 0; font-size: 15px; }
+body.staff-page p.crm-text { margin: 2px 0 4px; color: var(--ink); font-size: 14px; white-space: pre-line; overflow-wrap: anywhere; }
+body.staff-page p.crm-text.is-short { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+body.staff-page .crm-text-box { margin: 0 0 4px; }
+body.staff-page .crm-text-box > .crm-link { font-size: 13px; }
+/* What the team answered stands in a quiet box under the message. */
+body.staff-page .crm-answer:not(:empty) { margin: 6px 0; padding: 6px 12px 4px; border-radius: 10px; background: var(--g-card-2); }
+body.staff-page .crm-answer .s-fold > summary { min-height: 32px; font-size: 13px; }
+body.staff-page .crm-support .portal-actions { margin-top: 6px; }
+body.staff-page .crm-reply { display: grid; gap: 6px; margin-top: 10px; }
+body.staff-page .crm-reply[hidden] { display: none; }
+body.staff-page .crm-reply > label { display: grid; gap: 4px; margin: 0; }
+body.staff-page .crm-done { margin-top: 6px; }
+
 /* ---------- Boards: leads by stage, tasks by status ---------- */
 body.staff-page .crm-board {
-  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(196px, 1fr); gap: 10px; margin: 4px 0 8px;
+  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(164px, 1fr); gap: 10px; margin: 4px 0 8px;
   padding-bottom: 6px; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity;
 }
 body.staff-page .crm-board[hidden] { display: none; }
-body.staff-page .crm-col {
-  display: flex; flex-direction: column; min-width: 0; padding: 8px; border: 1px solid var(--d-line); border-radius: 12px;
-  background: var(--d-bg); scroll-snap-align: start;
+/* A column is a quiet grey field with white cards on it, without a box or a shadow of its own (harbour.css). In dark mode the cards are the
+   lighter ones, on the panel itself. */
+body.staff-page .crm-board > .crm-col {
+  display: flex; flex-direction: column; min-width: 0; padding: 8px; border: 0; border-radius: 14px; background: var(--g-card-2); box-shadow: none;
+  scroll-snap-align: start;
 }
-body.staff-page .crm-col > h3 { display: flex; align-items: center; gap: 8px; margin: 2px 4px 8px; font-size: 14px; }
+:root[data-theme="dark"] body.staff-page .crm-board > .crm-col { padding-inline: 0; background: none; }
+body.staff-page .customer-content .crm-col > h3 { display: flex; align-items: center; gap: 8px; margin: 2px 4px 8px; font-size: 14px; }
 body.staff-page .crm-col > h3::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--d-info); }
 body.staff-page .crm-col:is([data-stage="call_booked"], [data-stage="doing"]) > h3::before { background: var(--d-warn); }
 body.staff-page .crm-col:is([data-stage="converted"], [data-stage="done"]) > h3::before { background: var(--d-good); }
@@ -94,20 +231,30 @@ body.staff-page .crm-cards {
 }
 body.staff-page .crm-cards.is-over { background: var(--d-info-soft); outline: 2px dashed var(--d-info); outline-offset: -2px; }
 body.staff-page .crm-card {
-  padding: 10px 12px; border: 1px solid var(--d-line); border-radius: 10px; background: var(--d-card, var(--surface));
+  padding: 10px 12px; border: 1px solid var(--d-line); border-radius: 10px; background: var(--g-solid);
   box-shadow: 0 1px 2px rgb(0 0 0 / .05); cursor: grab; overflow-wrap: anywhere;
 }
 body.staff-page .crm-card:hover { border-color: var(--control-line); }
 body.staff-page .crm-card.is-dragging { opacity: .55; cursor: grabbing; }
 body.staff-page .crm-card.is-late { box-shadow: inset 3px 0 var(--d-bad), 0 1px 2px rgb(0 0 0 / .05); }
-body.staff-page .crm-card > h4 { margin: 0 0 2px; font-size: 15px; }
-body.staff-page .crm-card .crm-meta { margin: 0 0 6px; }
+body.staff-page .customer-content .crm-card > h4 { margin: 0 0 2px; font-size: 14.5px; }
+body.staff-page .crm-card .crm-meta { margin: 0; }
+/* Each fact of a card stays in one piece when the line breaks (oneLine in staff-desk.js). */
+body.staff-page .crm-whole { display: inline-block; max-width: 100%; }
+body.staff-page .crm-card > :is(.crm-chips, .d-chip) { margin-top: 6px; }
 body.staff-page .crm-card .d-chip { white-space: normal; }
 body.staff-page .crm-none { padding: 10px; color: var(--d-ink-2); font-size: 13px; }
 body.staff-page .crm-cards > .crm-none { text-align: center; }
+/* "Show all N" at the end of a long column or timeline (shortList in staff-desk.js). */
+body.staff-page .crm-cards > .crm-all { display: grid; }
+body.staff-page .crm-timeline > .crm-all { padding-bottom: 4px; }
+body.staff-page .crm-timeline > .crm-all::before { display: none; }
 
 /* ---------- The person sheet ---------- */
 body.staff-page .crm-person { display: grid; gap: 10px; }
+/* One long word in a name made the sheet wider than it is, and every box below it was cut off (QA 23 Dec 2026). */
+body.staff-page :is(.d-sheet-body, .crm-person) { grid-template-columns: minmax(0, 1fr); }
+body.staff-page .ct-sheet .button { max-width: 100%; overflow-wrap: anywhere; }
 body.staff-page .crm-person > h3 { margin: 6px 0 0; }
 body.staff-page .crm-quick { flex-wrap: wrap; }
 body.staff-page .crm-templates .portal-form { display: grid; gap: 8px; }
@@ -125,19 +272,35 @@ body.staff-page .crm-timeline p { margin: 2px 0; }
 body.staff-page .crm-timeline .portal-actions { margin-top: 6px; }
 
 /* ---------- Tasks ---------- */
+/* A finger moves the page and not a card, so that way to change a task or a deal is named only where it works. */
+@media (pointer: coarse) { body.staff-page .crm-drag { display: none; } }
 body.staff-page .crm-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 10px; }
 body.staff-page .crm-seg { display: inline-flex; gap: 2px; margin: 0; padding: 3px; border: 1px solid var(--d-line); border-radius: 10px; background: var(--d-bg); }
 body.staff-page .crm-seg button {
   min-height: 34px; padding: 4px 14px; border: 0; border-radius: 8px; background: none; color: var(--d-ink-2); font: inherit; font-weight: 650; cursor: pointer;
 }
 body.staff-page .crm-seg button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgb(0 0 0 / .1); }
+body.staff-page .crm-row > .crm-counts { flex: 1 1 200px; min-width: 0; margin: 0; }
+/* With no count yet, or none because the list did not load, the button stays on its side. */
+body.staff-page .crm-row > .crm-counts:empty + .button { margin-left: auto; }
+/* The filters of Tasks fit on one row: an email address in a drop-down is cut, not wrapped. */
+@media (min-width: 721px) {
+  body.staff-page #task-filters select { max-width: 164px; }
+  body.staff-page #task-filters .crm-grow { flex-basis: 150px; }
+}
+body.staff-page .crm-about { display: grid; gap: 8px; margin: 0 0 10px; }
+body.staff-page .crm-about:empty { display: none; }
+body.staff-page .crm-about > * { margin: 0; }
+/* The list: the name of the task is what someone looks for. Its "Show all" button (compact.js) goes with it when another view is chosen. */
+body.staff-page #task-rows th { color: var(--ink); font-size: 14px; font-weight: 600; }
+body.staff-page #task-table[hidden] + .gh-more { display: none; }
 body.staff-page #task-rows tr[role="button"] { cursor: pointer; }
 body.staff-page #task-rows tr[role="button"]:hover { background: var(--hover-surface); }
 body.staff-page #task-rows tr.is-late > th { box-shadow: inset 3px 0 var(--d-bad); }
 body.staff-page .crm-projects { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; margin: 0; padding: 0; list-style: none; }
 body.staff-page .crm-project { padding: 12px; border: 1px solid var(--d-line); border-radius: 12px; background: var(--d-card, var(--surface)); cursor: pointer; }
 body.staff-page .crm-project:hover { border-color: var(--control-line); }
-body.staff-page .crm-project h3 { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
+body.staff-page .customer-content .crm-project h3 { flex: 1 1 120px; margin: 0; font-size: 15px; overflow-wrap: anywhere; }
 body.staff-page .crm-project progress {
   display: block; width: 100%; height: 8px; margin: 10px 0 4px; border: 0; border-radius: 999px; background: var(--d-neutral-soft);
   appearance: none; overflow: hidden;
@@ -146,6 +309,59 @@ body.staff-page .crm-project progress::-webkit-progress-bar { border-radius: 999
 body.staff-page .crm-project progress::-webkit-progress-value { border-radius: 999px; background: var(--d-good); }
 body.staff-page .crm-project progress::-moz-progress-bar { border-radius: 999px; background: var(--d-good); }
 body.staff-page .crm-project.is-done h3 { color: var(--d-ink-2); }
+
+/* ---------- The calendar of Tasks (staff-tasks.js) ---------- */
+/* One day under the other with its date on the left; a day with nothing on it stays away. Where the panel has room, seven columns from
+   Monday to Sunday. */
+body.staff-page #task-calendar { container-type: inline-size; }
+body.staff-page #task-calendar[hidden] { display: none; }
+body.staff-page .crm-cal-bar { margin: 4px 0 8px; }
+body.staff-page .crm-cal-steps { display: flex; gap: 6px; }
+body.staff-page .crm-cal-title { display: flex; flex: 1 1 220px; align-items: center; min-height: 40px; color: var(--ink); font-size: 16px; font-weight: 650; }
+body.staff-page #task-calendar > .crm-counts[data-error] { color: var(--d-bad); }
+body.staff-page .crm-cal { display: grid; grid-template-columns: minmax(0, 1fr); margin: 0; padding: 0; list-style: none; }
+body.staff-page .crm-cal-day { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 10px; min-width: 0; padding: 8px 0; border-top: 1px solid var(--line); }
+body.staff-page :is(.crm-cal-day.is-empty, .crm-cal-blank) { display: none; }
+body.staff-page .customer-content .crm-cal-day > h3 { margin: 0; font-size: 13px; text-align: center; }
+body.staff-page .crm-cal-weekday { display: block; color: var(--d-ink-2); font-size: 12px; font-weight: 600; }
+body.staff-page .crm-cal-number { display: inline-grid; place-items: center; min-width: 28px; height: 28px; padding: 0 4px; border-radius: 999px; color: var(--ink); font-size: 16px; font-variant-numeric: tabular-nums; }
+body.staff-page .crm-cal-day.is-today .crm-cal-number { background: var(--g-accent); color: var(--g-on-accent); }
+body.staff-page .crm-cal[data-span="day"] > .crm-cal-day { grid-template-columns: minmax(0, 1fr); padding: 0; border: 0; }
+body.staff-page .customer-content .crm-cal[data-span="day"] > .crm-cal-day > h3 { display: none; }
+body.staff-page .crm-cal-entries { display: grid; align-content: start; gap: 6px; min-width: 0; margin: 0; padding: 0; list-style: none; }
+body.staff-page .crm-cal-entries > .crm-all { display: grid; }
+/* Calls and interviews have a time and somebody waiting, so they are the blue ones. */
+body.staff-page .crm-cal-entry { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; min-width: 0; min-height: 44px; padding: 5px 10px; border-radius: 10px; background: var(--g-card-2); }
+body.staff-page .crm-cal-entry[hidden] { display: none; }
+body.staff-page .crm-cal-entry:is([data-kind="booking"], [data-kind="interview"]) { background: var(--g-accent-tint); }
+body.staff-page .crm-cal-entry.is-late { box-shadow: inset 3px 0 var(--d-bad); }
+body.staff-page .crm-cal-entry .crm-meta { margin: 0; font-size: 12.5px; }
+/* The name is the button or the link, and all of the box belongs to it. */
+body.staff-page .crm-cal-open {
+  flex: 1 0 100%; min-width: 0; padding: 0; border: 0; background: none; color: var(--ink); font: 600 14px/1.3 var(--font);
+  text-align: start; text-decoration: none; overflow-wrap: anywhere; cursor: pointer;
+}
+body.staff-page .crm-cal-open::after { content: ""; position: absolute; inset: 0; border-radius: 10px; }
+/* So the box is what is 44px high on a phone, not the line with the name in it (dash.css). */
+body.staff-page.dash #task-calendar .crm-cal-entry > .crm-cal-open { min-height: 0; }
+body.staff-page .crm-cal-entry:hover > .crm-cal-open { color: var(--g-accent-text); }
+body.staff-page .crm-cal-open:focus-visible { outline: none; }
+body.staff-page .crm-cal-open:focus-visible::after { outline: 2px solid var(--focus); outline-offset: 2px; }
+body.staff-page .crm-cal-entry.is-done .crm-cal-open { color: var(--d-ink-2); font-weight: 500; }
+@container (min-width: 800px) {
+  body.staff-page .crm-cal:not([data-span="day"]) { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 12px 8px; }
+  body.staff-page .crm-cal:not([data-span="day"]) > li { display: block; min-width: 0; padding: 6px 0 0; border-top: 1px solid var(--line); }
+  body.staff-page .crm-cal:not([data-span="day"]) > .is-today { border-top-color: var(--action); }
+  body.staff-page .customer-content .crm-cal-day > h3 { margin: 0 0 6px 2px; text-align: start; }
+  body.staff-page .crm-cal-day .crm-cal-weekday { display: inline; }
+  body.staff-page .crm-cal-blank .crm-cal-weekday { margin-left: 2px; line-height: 28px; }
+  /* A month: one line for each entry (the whole of it is its title), and the first row names the weekdays. */
+  body.staff-page .crm-cal[data-span="month"] > li { min-height: 76px; }
+  body.staff-page .crm-cal[data-span="month"] > li:nth-child(n+8) .crm-cal-weekday { display: none; }
+  body.staff-page .crm-cal[data-span="month"] .crm-cal-entry { min-height: 28px; padding: 3px 8px; }
+  body.staff-page .crm-cal[data-span="month"] .crm-cal-entry > :is(.crm-meta, .d-chip) { display: none; }
+  body.staff-page .crm-cal[data-span="month"] .crm-cal-open { overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+}
 
 /* Task sheet: checklist, inline add rows and comments. */
 body.staff-page .crm-task-form { display: grid; gap: 10px; }
@@ -156,12 +372,13 @@ body.staff-page .crm-fieldset.crm-inline > legend { float: left; width: 100%; }
 body.staff-page .crm-check { display: flex; align-items: center; gap: 10px; min-height: 36px; margin: 0; font-weight: 500; }
 body.staff-page .crm-check input[type="checkbox"] { flex: none; width: 18px; height: 18px; min-height: 0; margin: 0; padding: 0; accent-color: var(--action); }
 body.staff-page .crm-checklist { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
-body.staff-page .crm-checklist > li { display: flex; align-items: center; gap: 4px; }
+body.staff-page .crm-checklist > li { display: flex; align-items: center; gap: 4px; overflow-wrap: anywhere; }
 body.staff-page .crm-checklist > li.is-done .crm-check span { color: var(--d-ink-2); text-decoration: line-through; }
 body.staff-page .crm-inline { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
 body.staff-page .crm-inline > :is(input, label):first-child { flex: 1 1 200px; }
 body.staff-page .crm-comments { display: grid; gap: 10px; margin: 0 0 10px; padding: 0; list-style: none; }
 body.staff-page .crm-comments > li:not(.crm-none) { padding: 8px 10px; border-radius: 10px; background: var(--d-bg); }
+body.staff-page .crm-comments > .crm-none { padding: 0; }
 body.staff-page .crm-comments p { margin: 2px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 body.staff-page .crm-comments-box { margin-top: 14px; }
 
@@ -173,7 +390,7 @@ body.staff-page :is(.crm-setting, .crm-task-form) .fields-2 { align-items: start
 body.staff-page .crm-blocked > li { gap: 4px; padding-right: 4px; }
 body.staff-page .crm-blocked > li.crm-none { padding: 4px 0; background: none; }
 body.staff-page .crm-x {
-  display: inline-grid; place-items: center; width: 24px; height: 24px; min-height: 0; padding: 0; border: 0; border-radius: 50%;
+  display: inline-grid; flex: none; place-items: center; width: 24px; height: 24px; min-height: 0; padding: 0; border: 0; border-radius: 50%;
   background: none; color: inherit; font: inherit; font-size: 16px; line-height: 1; cursor: pointer;
 }
 body.staff-page .crm-x:hover { background: var(--d-neutral-soft); }
@@ -185,26 +402,74 @@ body.staff-page .crm-pages[hidden] { display: none; }
 body.staff-page #utm-link { flex: 1 1 260px; font: 13px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace; }
 
 /* ---------- Phones ---------- */
+/* The list and the open conversation take each other's place (harbour.css), so the way back is needed, and the boxes that filter the
+   list go with it. The page scrolls, not the list. */
+@media (max-width: 760px) {
+  body.staff-page .crm-toolbar:has(~ .harbour-inbox.has-conversation) { display: none; }
+  body.staff-page .crm-back { display: inline-flex; }
+  body.staff-page .harbour-inbox-list .crm-chats { max-height: none; }
+  body.staff-page .harbour-inbox-thread { padding: 12px; }
+}
 @media (max-width: 720px) {
+  body.staff-page .crm-toolbar > .crm-seg { display: flex; grid-column: 1 / -1; }
+  body.staff-page .crm-toolbar > .crm-seg button { flex: 1 1 auto; min-height: 44px; }
+  body.staff-page .crm-toolbar > .crm-check { grid-column: 1 / -1; min-height: 44px; }
+  /* The switch of Messages: the whole width, short words. */
+  body.staff-page .crm-switch { display: flex; justify-self: stretch; }
+  body.staff-page .crm-switch button { flex: 1 1 auto; min-height: 44px; padding: 4px 8px; font-size: 14px; }
+  body.staff-page .crm-switch .crm-long { display: none; }
+  body.staff-page .crm-switch .crm-short { display: inline; }
   /* Phones: filters two to a row (search and a custom date range take a whole row), so messages start sooner. */
   body.staff-page .crm-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  body.staff-page .crm-toolbar:has(> .crm-filters) { display: flex; }
+  body.staff-page .crm-toolbar > .crm-filters { display: inline-flex; align-items: center; gap: 6px; }
+  body.staff-page .crm-toolbar:has(> .crm-filters) > :not(.crm-filters) { flex: 1 1 calc(50% - 12px); }
+  body.staff-page .crm-toolbar:has(> .crm-filters) > .crm-grow { flex-basis: calc(100% - 140px); }
+  body.staff-page .crm-toolbar.is-folded > :not(.crm-grow, .crm-filters, .crm-stay) { display: none; }
   body.staff-page .crm-toolbar > :is(.crm-grow, .crm-dates:has(.crm-custom:not([hidden]))) { grid-column: 1 / -1; }
+  body.staff-page .crm-toolbar:has(> .crm-filters) > .crm-dates:has(.crm-custom:not([hidden])) { flex-basis: 100%; }
   body.staff-page .crm-toolbar :is(select, input), body.staff-page .crm-dates select { width: 100%; }
   body.staff-page .crm-dates { grid-template-columns: minmax(0, 1fr); }
+  body.staff-page .crm-custom { grid-area: auto; margin: 6px 0 0; }
+  body.staff-page .crm-custom > label { flex: 1 1 0; min-width: 0; }
   /* A panel's intro uses the whole width under its title and button, instead of a narrow column beside the button. */
   body.staff-page .customer-content .portal-panel:has(> h2 + p + .button) > h2 + p { grid-column: 1 / -1; }
   body.staff-page .customer-content .portal-panel:has(> h2 + p + .button) > h2 + p + .button { grid-row: 1; align-self: center; }
   body.staff-page .crm-board { grid-auto-columns: minmax(78%, 1fr); }
   body.staff-page .crm-msg-head { align-items: start; }
-  /* The task list: each row becomes a small card (title on top, then labelled facts two to a row) instead of a
-     six-column table squeezed into a phone. The column headings stay for screen readers only. */
+  body.staff-page :is(.crm-list > .crm-msg, .harbour-inbox-thread) .crm-msg-head { flex-wrap: nowrap; align-items: center; }
+  body.staff-page :is(.crm-list > .crm-msg, .harbour-inbox-thread) .crm-msg-head > h3 { flex: 1 1 0; }
+  body.staff-page :is(.crm-list > .crm-msg, .harbour-inbox-thread) .crm-msg-head > .crm-chips { justify-content: flex-end; max-width: 60%; }
+  /* Names, small links and folds are 44 px high to the finger; a name takes that room from the space around it. */
+  body.staff-page :is(.crm-who, .crm-link), body.staff-page :is(.portal-panel, .crm-answer, .d-sheet) .s-fold > summary, body.staff-page .d-sheet .crm-inline input { min-height: 44px; }
+  body.staff-page .crm-who { margin-block: -8px; }
+  /* A customer's three buttons share one row. "Open customer" says already what they are to us. */
+  body.staff-page .crm-customer { gap: 5px; }
+  body.staff-page .crm-customer > .d-chip { display: none; }
+  body.staff-page .crm-customer .button { flex: 1 1 auto; padding-inline: 8px; font-size: 14px; }
+  body.staff-page .crm-about > .portal-actions > .button { padding-inline: 12px; font-size: 14px; }
+  body.staff-page .crm-task-form .is-short { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  /* Two buttons to a row where their words allow it. */
+  body.staff-page :is(.crm-msg, .crm-support, .wa-actions) .button { padding-inline: 14px; }
+  body.staff-page .hc-people .portal-actions .button { padding-inline: 12px; font-size: 14px; }
+  /* What we know about a person: two facts to a row, the email address on a row of its own. */
+  body.staff-page :is(.crm-person, .ct-sheet) .s-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  body.staff-page :is(.crm-person, .ct-sheet) .s-facts > :first-child { grid-column: 1 / -1; }
+  /* The calendar: the days first, then its three buttons side by side and the two choices. */
+  body.staff-page .crm-cal-bar > :is(.crm-cal-title, .crm-cal-steps) { grid-column: 1 / -1; }
+  body.staff-page .crm-cal-title { order: -1; min-height: 0; }
+  body.staff-page .crm-cal-steps > .button { flex: 1 1 0; padding-inline: 8px; }
+  /* The task list: each row becomes its title and one or two lines of labelled facts, instead of a six-column table squeezed into a
+     phone. The column headings stay for screen readers only. */
   body.staff-page #task-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   body.staff-page #task-table :is(table, tbody) { display: block; }
-  body.staff-page #task-table tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px 12px; padding: 12px 14px; }
-  body.staff-page #task-table tr > * { display: block; padding: 0; border: 0; }
-  body.staff-page #task-table tr > th, body.staff-page #task-table td[colspan] { grid-column: 1 / -1; }
-  body.staff-page #task-table td[data-label]::before { content: attr(data-label); display: block; margin-bottom: 2px; color: var(--d-ink-2); font-size: 12px; font-weight: 500; }
-  body.staff-page #task-table td[data-label]:empty { display: none; }
+  body.staff-page #task-table tr { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; padding: 10px 12px; }
+  body.staff-page #task-table tr.is-late { box-shadow: inset 3px 0 var(--d-bad); }
+  body.staff-page #task-table tr.is-late > th { box-shadow: none; }
+  body.staff-page #task-table tr > * { display: block; padding: 0; border: 0; font-size: 13px; }
+  body.staff-page #task-table tr > th, body.staff-page #task-table td[colspan] { flex: 1 0 100%; font-size: 15px; }
+  body.staff-page #task-table td[data-label]::before { content: attr(data-label) " "; color: var(--d-ink-2); }
+  body.staff-page #task-table td:is([data-label]:empty, .is-usual) { display: none; }
   body.staff-page #task-table tbody > tr + tr { border-top: 1px solid var(--d-line); }
 }
 
@@ -369,59 +634,47 @@ body.staff-page .wf-runs { display: grid; gap: 8px; margin: 0; padding: 0; list-
 body.staff-page .wf-run { padding: 8px 10px; border: 1px solid var(--d-line); border-radius: 10px; overflow-wrap: anywhere; }
 body.staff-page .wf-run p { margin: 4px 0 0; }
 /* ---------- Contacts (staff-contacts.js, docs/CRM.md "Contacts") ---------- */
-/* People in segments, companies, deals and imports. One colour per segment, from the same status tokens. */
+/* What to look at, how many there are, and the one button that adds to it. */
 body.staff-page #contacts.is-active { grid-template-columns: minmax(0, 1fr); }
-body.staff-page [data-segment="customers"] { --ct-tone: var(--d-good); }
-body.staff-page [data-segment="past"] { --ct-tone: var(--d-ink-2); }
-body.staff-page [data-segment="leads"] { --ct-tone: var(--d-warn); }
-body.staff-page [data-segment="prospects"] { --ct-tone: var(--d-info); }
-body.staff-page [data-segment="employers"] { --ct-tone: var(--action); }
-body.staff-page [data-segment="other"] { --ct-tone: transparent; }
-body.staff-page .ct-head { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 10px 16px; }
-body.staff-page .ct-head > div:first-child { flex: 1 1 320px; min-width: 0; }
-body.staff-page .customer-content .ct-head p { max-width: 72ch; margin: 4px 0 0; color: var(--d-ink-2); font-size: 14px; }
-body.staff-page .ct-head .portal-actions { margin: 0; }
-body.staff-page .ct-objects { margin: 14px 0 10px; }
-body.staff-page :is(.ct-body, .ct-people-view, .ct-company-view, .ct-imports) { display: grid; gap: 10px; min-width: 0; }
-body.staff-page :is(.ct-people-view, .ct-company-view, .ct-body) > :is(.crm-toolbar, .crm-counts, .portal-actions) { margin: 0; }
+body.staff-page .ct-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 12px; }
+body.staff-page .ct-head > .crm-counts { margin: 0; }
+body.staff-page .ct-head > .portal-actions { margin: 0 0 0 auto; }
+body.staff-page .ct-head > .portal-actions:empty { display: none; }
+body.staff-page #contacts-root > .portal-feedback { scroll-margin-top: 140px; }
+body.staff-page :is(.ct-body, .ct-people-view, .ct-company-view, .ct-imports) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; }
+body.staff-page :is(.ct-people-view, .ct-company-view, .ct-body) > :is(.crm-toolbar, .crm-meta, .portal-actions) { margin: 0; }
 /* Forms sit on their card or sheet: no second background behind the boxes. */
-body.staff-page :is(.ct-grid, .ct-bulk-form, .ct-import, .ct-toolbar) { background: none; }
+body.staff-page :is(.ct-grid, .ct-bulk-form, .ct-import) { background: none; }
 
-/* Segment counts: one sideways row of buttons, each a count with its name. */
-body.staff-page .ct-segments { display: flex; gap: 8px; margin: 0; padding: 0 0 4px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; }
+/* Segment counts: one sideways row of buttons, each a name with its number. */
+body.staff-page .ct-segments { display: flex; gap: 8px; margin: 0; padding: 2px 2px 4px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; }
 body.staff-page .ct-seg {
-  display: grid; flex: 0 0 auto; gap: 2px; min-width: 104px; padding: 8px 12px; border: 1px solid var(--d-line); border-radius: 10px;
+  display: grid; flex: 1 0 auto; gap: 1px; min-width: 92px; padding: 7px 12px; border: 1px solid var(--d-line); border-radius: 12px;
   background: var(--d-card, var(--surface)); color: var(--ink); font: inherit; text-align: left; cursor: pointer;
   transition: border-color .15s, background-color .15s;
 }
 body.staff-page .ct-seg:hover { border-color: var(--control-line); }
-body.staff-page .ct-seg[aria-pressed="true"] { border-color: var(--action); background: var(--d-accent-soft); box-shadow: inset 0 0 0 1px var(--action); }
+body.staff-page .ct-seg[aria-pressed="true"] { border-color: var(--action); background: var(--d-accent-soft); }
 body.staff-page .ct-seg-name { color: var(--d-ink-2); font-size: 12.5px; font-weight: 600; white-space: nowrap; }
 body.staff-page .ct-seg[aria-pressed="true"] .ct-seg-name { color: var(--ink); }
-body.staff-page .ct-seg-count { font-size: 20px; font-weight: 700; line-height: 1.15; font-variant-numeric: tabular-nums; }
-/* A segment's dot: filled for the segment's colour, a ring for Other. */
-body.staff-page :is(.ct-seg[data-segment]:not([data-segment="all"]) .ct-seg-name, .ct-seg-label)::before {
-  content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border: 1.5px solid var(--ct-tone, var(--d-ink-2));
-  border-radius: 50%; background: var(--ct-tone, transparent); vertical-align: 0;
-}
-body.staff-page [data-segment="other"] :is(.ct-seg-name, .ct-seg-label)::before { border-color: var(--d-ink-2); }
+body.staff-page .ct-seg-count { font-size: 18px; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
 
-/* Review and do-not-contact switches, and saved lists. */
-body.staff-page .ct-quality { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 10px; }
+/* The two switches for people to look at, and the filters behind the button. */
 body.staff-page .ct-flag {
   display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 4px 14px; border: 1px solid var(--d-line); border-radius: 999px;
   background: var(--d-card, var(--surface)); color: var(--ink); font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer;
 }
+body.staff-page .ct-flag[hidden] { display: none; }
 body.staff-page .ct-flag strong { font-variant-numeric: tabular-nums; }
 body.staff-page .ct-flag[data-tone="warn"][aria-pressed="true"] { border-color: var(--d-warn); background: var(--d-warn-soft); color: var(--d-warn); }
 body.staff-page .ct-flag[data-tone="bad"][aria-pressed="true"] { border-color: var(--d-bad); background: var(--d-bad-soft); color: var(--d-bad); }
-body.staff-page .ct-lists { display: grid; gap: 4px; margin: 0 0 0 auto; color: var(--d-ink-2); font-size: 13px; font-weight: 650; }
-body.staff-page .ct-inline-form {
-  display: flex; flex: 1 1 100%; flex-wrap: wrap; align-items: end; gap: 8px 10px; padding: 10px 12px; border: 1px solid var(--d-line);
-  border-radius: 10px; background: var(--d-bg);
-}
+body.staff-page .ct-filters { display: flex; flex: 1 1 100%; flex-wrap: wrap; align-items: end; gap: 10px 12px; padding: 12px; border-radius: 12px; background: var(--g-card-2); }
+body.staff-page .ct-filters > label { display: grid; flex: 1 1 150px; gap: 4px; margin: 0; color: var(--d-ink-2); font-size: 13px; font-weight: 650; }
+body.staff-page .ct-filters select { width: 100%; }
+body.staff-page .ct-filters > [hidden] { display: none; }
+body.staff-page .ct-inline-form { display: flex; flex: 1 1 100%; flex-wrap: wrap; align-items: start; gap: 8px 10px; }
 body.staff-page .ct-inline-form .ct-field { flex: 1 1 220px; }
-body.staff-page .ct-inline-form .portal-actions { margin: 0; }
+body.staff-page .ct-inline-form .portal-actions { margin: 20px 0 0; }
 body.staff-page .ct-inline-form .portal-feedback { flex-basis: 100%; margin: 0; }
 
 /* Form boxes: a label above each box and nothing inside it. */
@@ -429,13 +682,17 @@ body.staff-page .ct-field { display: grid; align-content: start; gap: 4px; min-w
 body.staff-page .ct-field[hidden] { display: none; }
 body.staff-page :is(.ct-field > label, .ct-label) { margin: 0; color: var(--d-ink-2); font-size: 13px; font-weight: 650; }
 body.staff-page .ct-field > .crm-meta { margin: 0; font-size: 12.5px; }
-body.staff-page :is(.ct-field, .ct-lists, .ct-map-row) :is(input:not([type="checkbox"]):not([type="file"]), select, textarea) {
+body.staff-page :is(.ct-field, .ct-map-row) :is(input:not([type="checkbox"]):not([type="file"]), select, textarea) {
   width: 100%; min-width: 0; min-height: 40px; margin: 0; padding: 7px 10px; border: 1px solid var(--control-line); border-radius: 8px;
-  background: var(--canvas); color: var(--ink); font-family: inherit; font-size: 14px; font-weight: 500; line-height: 1.3;
+  color: var(--ink); font-family: inherit; font-size: 14px; font-weight: 450; line-height: 1.3;
 }
 body.staff-page .ct-field textarea { min-height: 84px; resize: vertical; }
-body.staff-page .ct-field input[type="file"] { max-width: 100%; color: var(--ink); font: inherit; font-size: 14px; }
-body.staff-page :is(.ct-field, .ct-lists, .ct-map-row) :is(input, select, textarea):disabled { opacity: .65; cursor: not-allowed; }
+body.staff-page .ct-field input[type="file"] { width: 100%; min-width: 0; padding: 5px; border: 1px solid var(--control-line); border-radius: 8px; color: var(--ink); font: inherit; font-size: 14px; }
+body.staff-page .ct-field input[type="file"]::file-selector-button {
+  min-height: 32px; margin-right: 10px; padding: 4px 14px; border: 0; border-radius: 999px; background: var(--g-fill); color: var(--g-accent-text);
+  font: inherit; font-weight: 650; cursor: pointer;
+}
+body.staff-page :is(.ct-field, .ct-map-row) :is(input, select, textarea):disabled { opacity: .65; cursor: not-allowed; }
 body.staff-page .ct-fixed {
   display: flex; align-items: center; min-height: 40px; margin: 0; padding: 0 10px; border: 1px dashed var(--d-line); border-radius: 8px;
   color: var(--ink); font-size: 14px;
@@ -444,45 +701,62 @@ body.staff-page .ct-grid { display: grid; grid-template-columns: repeat(2, minma
 body.staff-page .ct-grid > :is(.is-wide, .portal-actions, .portal-feedback) { grid-column: 1 / -1; }
 body.staff-page .ct-grid > .portal-actions { margin: 2px 0 0; }
 body.staff-page .ct-check-line { display: flex; align-items: center; gap: 8px; min-height: 40px; margin: 0; font-size: 14px; font-weight: 600; cursor: pointer; }
-body.staff-page :is(.ct-check-line, .ct-check) input { width: 18px; height: 18px; margin: 0; accent-color: var(--action); }
-body.staff-page :is(.ct-seg, .ct-flag, .ct-mini-row, .ct-open):focus-visible,
-body.staff-page :is(.ct-field, .ct-lists, .ct-map-row, .ct-check-line, .ct-check) :is(input, select, textarea):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+body.staff-page :is(.ct-check-line, .ct-pick) input { width: 18px; height: 18px; min-height: 0; margin: 0; padding: 0; accent-color: var(--action); }
+body.staff-page :is(.ct-seg, .ct-flag, .ct-mini-row):focus-visible,
+body.staff-page :is(.ct-field, .ct-map-row, .ct-check-line, .ct-pick) :is(input, select, textarea):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
-/* Lists of people, companies and imports. */
-body.staff-page .ct-scroll { min-width: 0; }
-body.staff-page .ct-table { min-width: 680px; }
+/* Lists: columns of a fixed width, two short lines to a row. What does not fit ends in dots; the title and the sheet have all of it. */
+body.staff-page .ct-table { width: 100%; background: none; table-layout: fixed; }
+body.staff-page .ct-table :is(th, td) { overflow: hidden; text-overflow: ellipsis; vertical-align: middle; white-space: nowrap; }
+body.staff-page .ct-table td.crm-none { padding: 24px 10px; text-align: center; }
 body.staff-page .ct-table tbody tr:hover { background: var(--hover-surface); }
-body.staff-page .ct-table .ct-check { width: 40px; }
-body.staff-page .ct-name { min-width: 180px; }
-body.staff-page .ct-open { font-weight: 650; text-align: left; overflow-wrap: anywhere; }
-body.staff-page .ct-email { display: block; color: var(--d-ink-2); overflow-wrap: anywhere; }
-body.staff-page .ct-seg-label { display: block; margin-bottom: 4px; font-weight: 600; white-space: nowrap; }
-body.staff-page .ct-import-list { min-width: 760px; }
+body.staff-page .ct-open { display: block; max-width: 100%; overflow: hidden; color: var(--g-accent-text); font-weight: 600; text-align: left; text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }
+body.staff-page .ct-open:hover { text-decoration: underline; }
+body.staff-page .ct-open:focus-visible { outline-offset: -2px; }
+body.staff-page .ct-email { display: block; overflow: hidden; color: var(--d-ink-2); font-size: 13px; text-overflow: ellipsis; }
+body.staff-page .ct-people .ct-check { width: 40px; padding: 0; }
+body.staff-page .ct-pick { display: grid; place-items: center; min-height: 44px; margin: 0; cursor: pointer; }
+body.staff-page .ct-people .ct-state { width: 196px; white-space: normal; }
+body.staff-page .ct-people .ct-state .crm-chips { gap: 4px; }
+body.staff-page .ct-people .ct-wide { width: 25%; }
+body.staff-page .ct-people .ct-owner { width: 104px; }
+body.staff-page .ct-people .ct-when { width: 106px; }
+body.staff-page .ct-companies .ct-name { width: 28%; }
+body.staff-page .ct-companies .ct-people-count { width: 80px; }
+body.staff-page .ct-import-list .ct-name { width: 26%; }
+body.staff-page .ct-import-list .ct-undo { width: 120px; overflow: visible; }
 
-/* Changing many people at once. */
-body.staff-page .ct-bulk { padding: 10px 12px; border: 1px solid var(--action); border-radius: 12px; background: var(--d-accent-soft); }
+/* Changing many people at once: the bar stays at the bottom of the screen while someone is chosen. */
+body.staff-page .ct-bulk { position: sticky; bottom: 8px; z-index: 3; padding: 10px 14px 12px; border: 1px solid var(--action); border-radius: 14px; background: var(--g-solid, var(--g-card)); box-shadow: 0 6px 24px rgb(0 0 0 / .18); }
 body.staff-page .ct-bulk[hidden] { display: none; }
-body.staff-page .ct-bulk-form { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 12px; }
-body.staff-page .ct-bulk-form .ct-field { flex: 0 1 220px; }
-body.staff-page .ct-bulk-form .portal-actions { margin: 0; }
+body.staff-page .ct-bulk-form { display: flex; flex-wrap: wrap; align-items: end; gap: 6px 12px; }
+body.staff-page .ct-bulk-count { align-self: end; min-height: 40px; line-height: 40px; font-variant-numeric: tabular-nums; }
+body.staff-page .ct-bulk-form .ct-all { display: none; }
+body.staff-page .ct-bulk-form .ct-field { flex: 0 1 200px; }
 body.staff-page .ct-bulk-value { display: contents; }
-body.staff-page .ct-bulk-count { align-self: center; min-height: 40px; line-height: 40px; font-variant-numeric: tabular-nums; }
-body.staff-page .ct-bulk > .portal-feedback { margin: 8px 0 0; }
+body.staff-page .ct-bulk-form .portal-actions { margin: 0; }
+body.staff-page .ct-bulk-form > .portal-feedback { flex-basis: 100%; margin: 0; }
 
-/* The person and company sheets. */
-body.staff-page .ct-sheet > h3 { margin: 10px 0 0; }
-body.staff-page .ct-fold { padding: 10px 12px; border: 1px solid var(--d-line); border-radius: 12px; background: var(--d-card, var(--surface)); }
+/* The sheets of a person, a company and a deal: what we know, then folds for what can be changed or added. */
+body.staff-page .ct-part { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin-top: 6px; }
+body.staff-page .ct-part > h3 { margin: 0; }
+body.staff-page .ct-sheet .s-facts { margin: 0; }
+body.staff-page .ct-sheet .portal-actions { margin: 0; }
+body.staff-page .ct-sheet > .portal-feedback { margin: 0; }
+body.staff-page .ct-fold { padding: 4px 12px; border: 1px solid var(--d-line); border-radius: 12px; background: var(--d-card, var(--surface)); }
+body.staff-page .ct-fold[open] { padding-bottom: 12px; }
+body.staff-page .ct-fold > summary { width: auto; }
+body.staff-page .ct-fold > summary > h3 { margin-right: auto; color: var(--ink); font-size: 15px; }
+body.staff-page .ct-fold > summary > .gh-small { color: var(--d-ink-2); font-weight: 500; }
 body.staff-page .ct-fold > .crm-meta { margin-top: 0; }
 body.staff-page .ct-fold > .ct-mini { margin-bottom: 10px; }
-body.staff-page .ct-erase { border-color: color-mix(in srgb, var(--d-bad) 40%, var(--d-line)); }
-body.staff-page .button.ct-danger { border-color: var(--d-bad); color: var(--d-bad); }
-body.staff-page .button.ct-danger:hover { background: var(--d-bad-soft); }
-body.staff-page .ct-review { padding: 10px 12px; border: 1px solid var(--d-warn); border-radius: 12px; background: var(--d-warn-soft); }
+/* As specific as the button colours of glass.css: before, a button that erases was as blue as the others (QA 23 Dec 2026). */
+html body.staff-page.dash .button.secondary.ct-danger { color: var(--d-bad); }
+html body.staff-page.dash .button.secondary.ct-danger:hover { background: var(--d-bad-soft); }
+body.staff-page .ct-review { padding: 10px 12px; border-radius: 12px; background: var(--d-warn-soft); }
 body.staff-page .ct-review > p { margin: 0 0 8px; }
-body.staff-page .ct-review .portal-actions { margin: 0; }
 body.staff-page .ct-mini { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
 body.staff-page .ct-mini > .crm-meta { margin: 0; }
-body.staff-page .ct-mini > .button { justify-self: start; }
 body.staff-page .ct-mini-row {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; width: 100%; min-height: 44px; margin: 0;
   padding: 8px 12px; border: 1px solid var(--d-line); border-radius: 10px; background: var(--d-card, var(--surface)); color: var(--ink);
@@ -492,7 +766,6 @@ body.staff-page button.ct-mini-row { cursor: pointer; }
 body.staff-page button.ct-mini-row:hover { border-color: var(--control-line); background: var(--hover-surface); }
 body.staff-page .ct-mini-row > :first-child { min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
 body.staff-page .ct-mini-row .gh-small { color: var(--d-ink-2); }
-body.staff-page .ct-pre { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 body.staff-page .ct-timeline { margin-top: 4px; }
 body.staff-page .ct-timeline > li[data-type="note"]::before { background: transparent; border: 1.5px solid var(--d-ink-2); }
 body.staff-page .ct-timeline > li:is([data-type="meeting"], [data-type="service"])::before { background: var(--d-good); }
@@ -506,54 +779,72 @@ body.staff-page .ct-deals .crm-col[data-stage="won"] > h3::before { background: 
 body.staff-page .ct-deals .crm-col[data-stage="lost"] > h3::before { background: transparent; border: 1.5px solid var(--d-ink-2); }
 
 /* Imports: the CSV card, the column matching and past imports. */
-body.staff-page .ct-imports > h3 { margin: 8px 0 0; }
-body.staff-page .ct-card { display: grid; gap: 8px; padding: 14px 16px; border: 1px solid var(--d-line); border-radius: 12px; background: var(--d-card, var(--surface)); }
+body.staff-page .ct-card { display: grid; gap: 8px; padding: 14px 16px; border-radius: 12px; background: var(--g-card-2); }
 body.staff-page .customer-content .ct-card > h3 { margin: 0; }
 body.staff-page .ct-card > .crm-meta { max-width: 72ch; margin: 0; }
 body.staff-page .ct-card > .ct-field { max-width: 420px; }
+body.staff-page .ct-card .portal-feedback { margin: 0; }
 body.staff-page .ct-import-area:empty { display: none; }
 body.staff-page .ct-import { display: grid; gap: 10px; }
 body.staff-page .customer-content .ct-import > h3 { margin: 8px 0 0; }
 body.staff-page .ct-import > :is(.crm-counts, .portal-actions) { margin: 0; }
-body.staff-page .ct-map { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 8px; }
-body.staff-page .ct-map-row { display: grid; gap: 6px; padding: 8px 10px; border: 1px solid var(--d-line); border-radius: 10px; background: var(--d-bg); }
+body.staff-page .ct-map { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); gap: 8px; }
+body.staff-page .ct-map-row { display: grid; gap: 6px; padding: 8px 10px; border-radius: 10px; background: var(--g-card); }
 body.staff-page .ct-map-head { display: grid; gap: 2px; min-width: 0; }
 body.staff-page .ct-map-head > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-body.staff-page .ct-map-head .gh-small { color: var(--d-ink-2); }
-body.staff-page .ct-result { padding: 10px 12px; border: 1px solid var(--d-good); border-radius: 12px; background: var(--d-good-soft); }
-body.staff-page .ct-result:empty { display: none; }
+body.staff-page .ct-map-head .gh-small { min-height: 18px; color: var(--d-ink-2); }
+body.staff-page .ct-sample { display: grid; gap: 2px; margin: -4px 0 0; padding: 0; list-style: none; font-size: 14px; overflow-wrap: anywhere; }
+body.staff-page .ct-result { padding: 10px 12px; border-radius: 12px; background: var(--d-good-soft); font-size: 14px; }
 body.staff-page .ct-result > p { margin: 0 0 6px; }
-body.staff-page .ct-problems { margin: 0 0 6px; padding-left: 20px; font-size: 13.5px; }
-body.staff-page .ct-feed { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0; }
-body.staff-page .ct-feed .crm-meta { margin: 0; }
+body.staff-page .ct-result > .crm-meta { margin: 0; }
+body.staff-page .ct-problems { margin: 0 0 6px; padding-left: 20px; }
+body.staff-page .ct-feed > .crm-meta { margin: 0; overflow-wrap: anywhere; }
 
 @media (max-width: 720px) {
-  /* Phones: the four object buttons share the row, and the counts and switches stay one tap tall. */
-  body.staff-page .ct-head .portal-actions { width: 100%; }
-  body.staff-page .ct-objects { display: flex; width: 100%; }
-  body.staff-page .ct-objects button { flex: 1 1 auto; min-width: 0; padding-inline: 8px; font-size: 14px; }
-  body.staff-page .ct-seg { min-width: 92px; padding: 6px 10px; }
-  body.staff-page .ct-seg-count { font-size: 17px; }
-  body.staff-page .ct-lists { flex: 1 1 100%; margin-left: 0; }
-  body.staff-page .ct-bulk-form .ct-field { flex: 1 1 100%; }
-  /* People and companies: each row becomes a small card (name on top, then labelled facts two to a row) instead of a
-     wide table to scroll sideways. The column headings stay for screen readers only. */
-  body.staff-page :is(.ct-people, .ct-companies), body.staff-page :is(.ct-people, .ct-companies) :is(thead, tbody) { display: block; min-width: 0; }
-  body.staff-page :is(.ct-people, .ct-companies) thead th:not(.ct-check) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  body.staff-page :is(.ct-people, .ct-companies) thead tr { display: flex; align-items: center; gap: 10px; padding: 4px 4px 8px; }
-  body.staff-page .ct-people thead .ct-check { display: flex; align-items: center; gap: 10px; width: auto; padding: 0; border: 0; }
-  body.staff-page .ct-people thead .ct-check::after { content: "Choose everyone shown"; color: var(--d-ink-2); font-size: 13px; font-weight: 600; }
-  body.staff-page .ct-companies thead tr { display: none; }
-  body.staff-page :is(.ct-people, .ct-companies) tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px 12px; padding: 12px 4px; }
-  body.staff-page .ct-people tbody tr { grid-template-columns: 28px minmax(0, 1fr) minmax(0, 1fr); }
-  body.staff-page :is(.ct-people, .ct-companies) tbody tr + tr { border-top: 1px solid var(--d-line); }
-  body.staff-page :is(.ct-people, .ct-companies) tbody td { display: block; min-width: 0; padding: 0; border: 0; }
-  body.staff-page .ct-people tbody .ct-check { grid-row: 1; grid-column: 1; width: auto; }
-  body.staff-page .ct-people tbody :is(.ct-name, td:nth-child(3)) { grid-column: 2 / -1; }
-  body.staff-page .ct-people tbody td:is(:nth-child(4), :nth-child(6)) { grid-column: 2; }
-  body.staff-page .ct-companies tbody .ct-name, body.staff-page :is(.ct-people, .ct-companies) tbody td[colspan] { grid-column: 1 / -1; }
-  body.staff-page :is(.ct-people, .ct-companies) td[data-label]::before { content: attr(data-label); display: block; margin-bottom: 2px; color: var(--d-ink-2); font-size: 12px; font-weight: 500; }
-  body.staff-page :is(.ct-people, .ct-companies) .ct-name { min-width: 0; }
+  body.staff-page .ct-head > .ct-objects { display: flex; flex: 1 1 100%; }
+  body.staff-page .ct-objects button { flex: 1 1 auto; min-width: 0; min-height: 44px; padding-inline: 8px; font-size: 14px; }
+  body.staff-page .ct-seg { min-width: 84px; min-height: 44px; padding: 6px 10px; }
+  body.staff-page .ct-seg-count { font-size: 16px; }
+  body.staff-page :is(.ct-flag, .ct-check-line) { min-height: 44px; }
+  body.staff-page .ct-flag { justify-content: center; padding-inline: 10px; }
+  /* The order on a row of its own, the two switches side by side, then the other filters. */
+  body.staff-page .crm-toolbar:has(> .crm-filters) > :is(.ct-filters, .crm-wide:not(.ct-flag)) { flex-basis: 100%; }
+  body.staff-page .ct-filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  body.staff-page .ct-filters > :is(.ct-inline-form, label:last-of-type) { grid-column: 1 / -1; }
+  /* Everything the finger has to hit is 44 px high. */
+  body.staff-page .ct-fold > summary, body.staff-page :is(.ct-field, .ct-map-row) :is(input:not([type="checkbox"]):not([type="file"]), select, textarea), body.staff-page .ct-fixed { min-height: 44px; }
+  body.staff-page .ct-inline-form .portal-actions { margin: 0; }
+  body.staff-page .ct-filters > .button { padding-inline: 8px; }
+  /* People, companies and imports: a row is two short lines, the name on the left and what matters most on the right. The rest is in the
+     sheet. The name's button covers the whole row; the box in front of it stays its own. */
+  body.staff-page .ct-table, body.staff-page .ct-table tbody { display: block; }
+  body.staff-page .ct-table thead { display: none; }
+  body.staff-page .ct-table tbody tr { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 10px; min-height: 58px; padding: 6px 0; }
+  body.staff-page .ct-table tbody tr + tr { border-top: 1px solid var(--d-line); }
+  body.staff-page .ct-table tbody td { display: block; width: auto; padding: 0; border: 0; }
+  body.staff-page .ct-table tbody td.crm-none { grid-column: 1 / -1; padding: 20px 0; }
+  body.staff-page .ct-table tbody .ct-name { grid-row: 1 / span 2; width: auto; }
+  body.staff-page .ct-open::after { content: ""; position: absolute; inset: 0; }
+  body.staff-page.dash #contacts .ct-table .ct-open { min-height: 0; }
+  body.staff-page .ct-people tbody tr { grid-template-columns: 44px minmax(0, 1fr) auto; column-gap: 6px; }
+  body.staff-page .ct-people .ct-open::after { left: 44px; }
+  body.staff-page .ct-people tbody .ct-check { grid-row: 1 / span 2; width: 44px; }
+  body.staff-page .ct-people tbody .ct-when { grid-area: 1 / 3; width: auto; color: var(--d-ink-2); font-size: 13px; text-align: right; }
+  body.staff-page .ct-people tbody .ct-state { grid-area: 2 / 3; width: auto; max-width: 44vw; }
+  body.staff-page .ct-people .ct-state .crm-chips { justify-content: flex-end; }
+  body.staff-page .ct-companies tbody .ct-kind { grid-area: 1 / 2; font-size: 13px; text-align: right; }
+  body.staff-page .ct-companies tbody .ct-people-count { grid-area: 2 / 2; color: var(--d-ink-2); font-size: 13px; text-align: right; }
+  body.staff-page .ct-people-count:not(:empty)::before { content: "People "; }
+  body.staff-page .ct-table tbody :is(.ct-wide, .ct-owner) { display: none; }
+  body.staff-page .ct-import-list tbody tr { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 10px; padding: 10px 0; }
+  body.staff-page .ct-import-list tbody .ct-name { grid-area: 1 / 1 / 2 / 3; }
+  body.staff-page .ct-import-list tbody .ct-undo { grid-area: 1 / 3; width: auto; text-align: right; }
+  body.staff-page .ct-import-list td[data-label]::before { content: attr(data-label); display: block; color: var(--d-ink-2); font-size: 12px; }
+  body.staff-page .ct-import-list tbody .crm-all { grid-column: 1 / -1; }
+  body.staff-page .ct-bulk-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  body.staff-page .ct-bulk-form .ct-all { display: inline-flex; align-items: center; justify-self: end; font-size: 14px; }
+  body.staff-page .ct-bulk-form > :is(.portal-actions, .portal-feedback) { grid-column: 1 / -1; }
+  body.staff-page .ct-bulk-form .portal-actions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 }
 @media (max-width: 520px) {
   body.staff-page .ct-grid { grid-template-columns: minmax(0, 1fr); }

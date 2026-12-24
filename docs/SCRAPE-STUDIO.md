@@ -51,7 +51,8 @@ stay in.
 | `checked_at` | time | A later look alone is no change |
 
 `gone` says that a job is over: `how` is `closed` (the employer closed it) or `dropped` (it no longer counts). It is found by its
-`url`.
+`url`. When a customer's role in the Apply queue has the same advert and is still to do, its row says "Advert closed" (only for
+`closed`), until somebody sees the posting open again. No role closes by itself.
 
 `read_since` is the time since when every source has been read. `open` is how many open jobs should be here now, without the refused
 ones. When the two sides differ by more than 2 percent (and more than 5), Operations says so on the page.

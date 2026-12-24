@@ -98,11 +98,10 @@ assert.deepEqual([...dashboard.matchAll(/<input type="checkbox" id="([^"]+)"/g)]
 assert.equal((dashboard.match(/data-group="/g) || []).length, 5, 'five parts of details');
 assert.equal((dashboard.match(/<button class="button primary" type="submit">Save<\/button>/g) || []).length, 5, 'and each is only saved');
 assert.ok(dashboard.includes('id="mail-choice"'), 'the choice of application emails is still there');
-const setupHtml = await read('dist/staff.html');
-const setupForm = setupHtml.slice(setupHtml.indexOf('id="setup-service"'), setupHtml.indexOf('</form>', setupHtml.indexOf('id="setup-service"')));
-assert.ok(setupForm.length > 1000, 'the team form was found');
-for (const name of ['confirmed', 'tailor', 'apply']) assert.ok(!setupForm.includes('name="' + name + '"'), 'the team form has no "' + name + '" tick');
-assert.ok(!/gradharbour-delegated|consent/i.test(await read('dist/staff-setup.js')), 'the team script sends no consent');
+const teamForm = await read('dist/staff-customer-setup.js');
+assert.ok(teamForm.includes("person(pane.id, 'application-service')") && teamForm.includes("['visaType',"), "the team's form was found");
+for (const name of ['confirmed', 'tailor', 'apply']) assert.ok(!new RegExp("\\['" + name + "',|\\b" + name + ':').test(teamForm), 'the team form has no "' + name + '" tick');
+assert.ok(!/gradharbour-delegated|consent|checkbox/i.test(teamForm), 'the team script sends no consent');
 console.log('Passed the pages: no code box, no tick to approve, five parts of details.');
 
 // ---------- 2. No route takes a code or a consent ----------
@@ -144,8 +143,13 @@ assert.deepEqual(toCustomer(), [], 'nor about a new account');
 const waiting = (await home('c-role')).applications;
 assert.deepEqual(waiting.map((item) => [item.id, item.stage]).sort(), [[coded, 'approved'], [account, 'approved']], 'the customer still sees both roles');
 assert.doesNotMatch(JSON.stringify(waiting), /code|needs-person|account/i, 'and the customer\'s page does not say what they wait for');
-for (const ask of [{}, { askCustomer: true }]) assert.match(msg(await move(coded, 'waiting-customer', ask, 409)), /never ask a customer for a log-in code/i);
-assert.equal(queue(coded).state, 'needs-person', 'the role stays with the team');
+const puzzle = role('ready-to-apply', null);
+await move(puzzle, 'needs-person', { reason: 'captcha' });
+for (const [id, why] of [[coded, /never ask a customer for a log-in code/i], [puzzle, /a customer cannot solve a CAPTCHA for us/i]]) {
+  for (const ask of [{}, { askCustomer: true }]) assert.match(msg(await move(id, 'waiting-customer', ask, 409)), why);
+  assert.equal(queue(id).state, 'needs-person', 'the role stays with the team');
+}
+assert.deepEqual(toCustomer(), [], 'and the customer hears nothing about either');
 assert.match(msg(await call('/api/staff/apply-queue/' + coded + '/code', { method: 'POST', headers: admin, data: {} }, 409)), /job email is not connected/i,
   'without a job mailbox the team is told so');
 // Asking for other details still works, and the text asks for no code, no password and no approval.
@@ -154,22 +158,22 @@ await move(signIn, 'waiting-customer', { askCustomer: true });
 assert.equal(toCustomer().length, 1);
 assert.match(toCustomer()[0].text, /do not send passwords or log-in codes/i);
 assert.doesNotMatch(toCustomer()[0].text, /one-time code|confirmation of|approv|permission/i);
-// A role left waiting for a code from before this change: no reminder to the customer, back to the team after 72 hours.
+// A role left waiting for a code or a CAPTCHA from before these rules: no reminder to the customer, back to the team after 72 hours.
 mails.length = 0;
-const waited30 = role('waiting-customer', 'code', { hours: 30, takenBy: null });
-const waited80 = role('waiting-customer', 'code', { hours: 80, takenBy: null });
+const waited30 = ['code', 'captcha'].map((reason) => role('waiting-customer', reason, { hours: 30, takenBy: null }));
+const waited80 = ['code', 'captcha'].map((reason) => role('waiting-customer', reason, { hours: 80, takenBy: null }));
 sql.prepare("DELETE FROM automation_state WHERE key LIKE 'applydesk-remind%'").run();
 const jobs = [];
 await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: Date.now() }, env, { waitUntil(job) { jobs.push(job); } });
 await Promise.all(jobs);
-assert.deepEqual(toCustomer(), [], 'no reminder asks the customer for a code');
-assert.equal(queue(waited30).state, 'waiting-customer');
-assert.equal(queue(waited80).state, 'needs-person', 'after 72 hours the team has the role back');
+assert.deepEqual(toCustomer(), [], 'no reminder asks the customer for a code or a CAPTCHA');
+for (const id of waited30) assert.equal(queue(id).state, 'waiting-customer');
+for (const id of waited80) assert.equal(queue(id).state, 'needs-person', 'after 72 hours the team has the role back');
 // A message with a code in it is not kept, and the answer names no box.
 const refused = msg(await call('/api/support', { method: 'POST', headers: person('c-role'), data: { message: 'My verification code is 482913' } }, 422));
 assert.match(refused, /never need one from you/i);
 assert.doesNotMatch(refused, /box|dashboard/i);
-console.log('Passed log-in codes: no email, no box, no route; the team reads them from the job mailbox.');
+console.log('Passed log-in codes and CAPTCHAs: no email, no box, no route to the customer; the team reads the codes from the job mailbox.');
 
 // ---------- 4. Saving the details is enough; paused and stopped stay off until somebody starts again ----------
 customer('c-save');

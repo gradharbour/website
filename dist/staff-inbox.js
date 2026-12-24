@@ -1,191 +1,275 @@
+// Operations > Messages. A switch chooses one of four lists: All in one, Website (staff-crm.js), Support (staff-support.js) and
+// Emails to approve (staff-mail-drafts.js). "All in one" is made here: website messages, support, WhatsApp and employer updates in
+// one list, newest first, with the chosen one open beside it (on a phone: in its place). It uses the rows of the channels' own lists,
+// so a message is answered or changed the same way in both.
 import { api, byId } from '/portal-shared.js';
-import { chip, el, templates, when, whenStaffReady } from '/staff-crm-kit.js';
-import { messageRow } from '/staff-crm.js';
-import { supportRow } from '/staff.js';
-import { whatsappConversation } from '/staff-whatsapp.js';
+import { chip, el, say, templates, when, whenStaffReady } from '/staff-crm-kit.js';
+import { messageRow, previewOf, showWaiting } from '/staff-crm.js';
+import { chatRow, customerButtons, foldFilters, goOn, isOld, keepFocus, onScreen, onTabOpen, pause, shared } from '/staff-desk.js';
+import { supportMessages, supportRow } from '/staff-support.js';
+import { aboutChat, whatsappChats, whatsappConversation } from '/staff-whatsapp.js';
 
+// ---------- The switch ----------
+const tabs = byId('message-switch');
+const choices = () => [...tabs.querySelectorAll('button')].filter((item) => !item.hidden);
+
+// The chosen list is on screen, the others are not (.is-off). "hidden" on a list is something else: the role may not see it.
+function showPanel(id) {
+  for (const item of tabs.querySelectorAll('button')) {
+    const chosen = item.dataset.panel === id;
+    item.setAttribute('aria-pressed', String(chosen));
+    byId(item.dataset.panel).classList.toggle('is-off', !chosen);
+  }
+}
+
+// #enquiries, #inbox, #mail-drafts and #unified-inbox open their list, and so does an address inside one of them: alerts, emails and
+// other tabs link to these. #messages keeps the list that was open. staff-views.js opened the tab itself a moment before.
+function follow() {
+  const target = byId(location.hash.slice(1).split('?')[0]);
+  const panel = target && choices().map((item) => byId(item.dataset.panel)).find((item) => item.contains(target));
+  if (!panel) return;
+  showPanel(panel.id);
+  // From the top of the tab, so the switch is in sight.
+  if (target === panel) window.scrollTo({ top: 0 }); else target.scrollIntoView({ block: 'start' });
+}
+
+function startSwitch() {
+  for (const item of tabs.querySelectorAll('button')) {
+    item.addEventListener('click', () => {
+      showPanel(item.dataset.panel);
+      // The address follows, so a reload or a copied address opens the same list.
+      history.replaceState(history.state, '', '#' + item.dataset.panel);
+    });
+  }
+  window.addEventListener('hashchange', follow);
+  // The address the page was opened with: once more after the tab is open (for the scrolling), and now, because this file can finish
+  // loading after the page has already said that it is ready.
+  document.addEventListener('gh:staff-ready', follow);
+  follow();
+}
+
+// ---------- All in one ----------
 const root = byId('unified-inbox');
+// Rows at first, and more with each "Show older". A phone shows them on the page itself, so fewer; beside a conversation the list scrolls.
+const STEP = window.matchMedia?.('(max-width: 760px)').matches ? 10 : 20;
+// ask: one page of a channel, through the answer the channel's own list uses, so opening Messages reads each channel once.
+// describe: one row in the words of the list. about: what it is, or from which number. me: the signed-in teammate's address.
 const channels = {
-  website: { label: 'Website & email', path: '/api/staff/contact', items: 'enquiries', need: 'bookings',
-    params: { status: 'all', form: 'all', spam: 'hide' }, source: '#enquiries',
-    describe: (row) => ({ title: row.name || row.email || 'Website visitor', subject: row.details?.title || 'Website message',
-      preview: row.details?.text || row.message || row.email, waiting: row.status === 'new', at: row.createdAt }) },
-  support: { label: 'Customer support', path: '/api/staff/support', items: 'messages', need: 'ops', source: '#inbox',
-    describe: (row) => ({ title: row.email, subject: row.byEmail ? 'Customer email' : 'Customer portal', preview: row.message, waiting: !row.reply, at: row.createdAt }) },
-  whatsapp: { label: 'WhatsApp', path: '/api/staff/whatsapp', items: 'chats', need: 'bookings', source: '#whatsapp',
-    describe: (row) => ({ title: row.display, subject: row.assignedTo ? 'Assigned to ' + row.assignedTo : row.phone,
-      preview: row.lastBody, waiting: row.needsReply, at: row.updatedAt }) },
-  employer: { label: 'Employer updates', path: '/api/staff/employer-inbox', items: 'updates', need: 'ops', source: '#pipeline',
-    describe: (row) => ({ title: row.company, subject: row.subject || row.category.replaceAll('-', ' '),
-      preview: [row.customer, row.role].filter(Boolean).join(' · '), waiting: false, at: row.createdAt }) },
+  website: { label: 'Website', ask: (query, fresh) => shared('/api/staff/contact?' + query, { fresh }), items: 'enquiries', need: 'bookings',
+    params: { status: 'all', form: 'all', spam: 'hide' },
+    describe: (row) => ({ title: row.name || row.email || 'Website visitor', about: row.details?.title,
+      preview: (row.details && previewOf(row.details)) || row.message, waiting: row.status === 'new', at: row.createdAt }) },
+  support: { label: 'Support', ask: (query, fresh) => supportMessages(query && '?' + query, { fresh }), items: 'messages', need: 'ops',
+    describe: (row) => ({ title: row.name || row.email, about: row.byEmail ? 'By email' : 'From their dashboard', preview: row.message, waiting: !row.reply, at: row.createdAt }) },
+  whatsapp: { label: 'WhatsApp', ask: (query, fresh) => whatsappChats(fresh), items: 'chats', need: 'bookings',
+    describe: (row, me) => ({ title: row.display, about: aboutChat(row, me), preview: row.lastBody, waiting: row.needsReply, at: row.updatedAt }) },
+  employer: { label: 'Employer updates', one: 'Employer update', ask: (query, fresh) => shared('/api/staff/employer-inbox' + (query && '?' + query), { fresh }), items: 'updates', need: 'ops',
+    describe: (row) => ({ title: row.company, about: [row.customer, row.role].filter(Boolean).join(', '), preview: subjectOf(row), waiting: false, at: row.createdAt }) },
 };
+const subjectOf = (update) => update.subject || update.category.replaceAll('-', ' ');
 
-function start(session) {
-  if (!root || !session.can.has('bookings')) return;
-  root.hidden = false;
+// An employer's answer about one application. The server names the customer; their id is not in the answer yet, so the buttons show when
+// it is, or when the customer has no name and shows with an email address.
+const updateCard = (update) => el('div', { class: 'crm-msg' },
+  el('h3', { text: update.company }),
+  el('p', { class: 'crm-meta', text: ['Employer update', when(update.createdAt)].join(' · ') }),
+  el('p', { class: 'crm-text', text: subjectOf(update) }),
+  el('p', { class: 'crm-meta', text: [update.role, update.customer, update.sender ? 'from ' + update.sender : ''].filter(Boolean).join(' · ') }),
+  el('div', { class: 'portal-actions' }, el('a', { class: 'button secondary', href: '#pipeline', text: 'Open the pipeline' }),
+    customerButtons({ id: update.candidateId, email: update.customer?.includes('@') ? update.customer : '', tab: 'jobs', part: 'jobs' })));
+
+function startAllInOne(session) {
   const feeds = new Map(Object.entries(channels).filter(([, channel]) => session.can.has(channel.need))
-    .map(([key, channel]) => [key, { ...channel, rows: new Map(), data: null, next: null, ticket: 0, pending: false, error: false }]));
+    .map(([key, channel]) => [key, { ...channel, rows: new Map(), data: null, next: null, ticket: 0, pending: false, failed: false }]));
   let selection = null;
   let opening = 0;
-  let started = false;
-  const list = el('ul', { class: 'portal-list wa-chats' });
-  const conversation = el('section', { class: 'harbour-inbox-thread', 'aria-label': 'Selected conversation' });
-  const directory = el('div', { class: 'harbour-inbox-list' });
-  const workspace = el('div', { class: 'harbour-inbox' }, directory, conversation);
-  const scope = el('select', { id: 'unified-channel' }, el('option', { value: 'all', text: 'All channels' }),
-    [...feeds].map(([key, feed]) => el('option', { value: key, text: feed.label })));
-  const search = el('input', { type: 'search', id: 'unified-search', maxlength: 120 });
-  const waiting = el('input', { type: 'checkbox' });
-  const counts = el('p', { class: 'crm-counts', role: 'status' });
-  const refresh = el('button', { type: 'button', class: 'button secondary', text: 'Refresh inbox', onclick: () => loadVisible() });
-  const more = el('button', { type: 'button', class: 'button secondary', text: 'Load older conversations', onclick: () => loadVisible(true) });
-  const controls = el('div', { class: 'crm-toolbar harbour-inbox-tools' },
-    el('label', {}, 'Channel', scope), el('label', { class: 'crm-grow' }, 'Search loaded conversations', search),
-    el('label', { class: 'd-check' }, waiting, 'Needs a reply'), refresh);
-  directory.append(controls, counts, list, more,
-    el('nav', { class: 'harbour-channel-links', 'aria-label': 'Channel tools' },
-      [...feeds.values()].map((feed) => el('a', { href: feed.source, text: feed.label }))));
-  root.replaceChildren(el('h2', { text: 'Unified inbox' }), workspace);
-  const displayed = () => [...feeds].filter(([key]) => scope.value === 'all' || scope.value === key);
-  search.addEventListener('input', paintList);
-  waiting.addEventListener('change', paintList);
-  scope.addEventListener('change', () => { closeConversation(false); paintList(); });
+  let askedAt = 0;
+  let limit = STEP;
+  let resume = null; // while a channel loads
+  const search = el('input', { type: 'search', id: 'unified-search', maxlength: 120, autocomplete: 'off' });
+  const scope = el('select', { id: 'unified-channel' }, el('option', { value: 'all', text: 'All' }), [...feeds].map(([key, feed]) => el('option', { value: key, text: feed.label })));
+  const waiting = el('strong', { text: '0' });
+  const onlyWaiting = el('button', { type: 'button', class: 'ct-flag crm-stay', 'data-tone': 'warn', 'aria-pressed': 'false' }, 'Needs a reply ', waiting);
+  const refresh = el('button', { type: 'button', class: 'button secondary crm-stay', text: 'Refresh', onclick: () => { say(notice, ''); loadVisible(); } });
+  const notice = el('p', { class: 'portal-feedback', id: 'unified-feedback', role: 'status', tabindex: '-1', hidden: true });
+  const problem = el('p', { class: 'portal-feedback', role: 'status', hidden: true });
+  const list = el('ul', { class: 'wa-chats crm-chats' });
+  const more = el('button', { type: 'button', class: 'button secondary', text: 'Show older', hidden: true });
+  const pane = el('section', { class: 'harbour-inbox-thread', 'aria-label': 'The chosen conversation' });
+  const workspace = el('div', { class: 'harbour-inbox' }, el('div', { class: 'harbour-inbox-list' }, list, more), pane);
+  root.replaceChildren(el('h2', { class: 'c-sr', text: 'All in one' }),
+    el('div', { class: 'crm-toolbar harbour-inbox-tools', role: 'search', 'aria-label': 'Filter conversations' },
+      el('label', { class: 'crm-grow' }, 'Search', search), el('label', {}, 'Channel', scope), onlyWaiting, refresh),
+    notice, problem, workspace);
+  foldFilters(root.querySelector('.crm-toolbar'), () => (scope.value === 'all' ? 0 : 1));
+  const shown = () => [...feeds].filter(([key]) => scope.value === 'all' || scope.value === key);
 
-  function paintList() {
-    const visible = displayed();
-    const q = search.value.trim().toLowerCase();
-    const rows = visible.flatMap(([key, feed]) => [...feed.rows.values()].map((row) => ({ key, row, feed, ...feed.describe(row) })))
-      .filter((entry) => (!waiting.checked || entry.waiting)
-        && [entry.title, entry.subject, entry.preview, entry.feed.label].some((value) => String(value || '').toLowerCase().includes(q)))
-      .sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || a.key.localeCompare(b.key) || String(a.row.id).localeCompare(String(b.row.id)));
-    const focused = list.contains(document.activeElement) ? document.activeElement.dataset.conversation : null;
-    list.replaceChildren(...rows.map((entry) => {
-      const key = entry.key + ':' + entry.row.id;
-      return el('li', {}, el('button', { type: 'button', class: 'wa-chat', 'data-conversation': key,
-        'aria-current': selection?.key === key ? 'true' : null,
-        onclick: () => openConversation(entry.key, entry.row) },
-        el('span', { class: 'wa-chat-top' }, el('strong', { text: entry.title }), chip(entry.feed.label, 'muted')),
-        el('span', { class: 'wa-chat-last', text: entry.subject }),
-        el('span', { class: 'wa-chat-last', text: entry.preview }),
-        el('span', { class: 'wa-chat-meta' }, entry.at ? when(entry.at) : '', entry.waiting ? chip('Needs a reply', 'warn') : null)));
-    }));
-    if (focused) [...list.querySelectorAll('button')].find((item) => item.dataset.conversation === focused)?.focus({ preventScroll: true });
-    const pending = visible.some(([, feed]) => feed.pending);
-    const failed = visible.filter(([, feed]) => feed.error).map(([, feed]) => feed.label);
-    list.setAttribute('aria-busy', String(pending));
-    counts.textContent = [
-      pending ? 'Loading conversations…' : (rows.length ? rows.length + ' loaded conversation' + (rows.length === 1 ? '' : 's') : 'No conversations match.'),
-      failed.length ? 'Unavailable: ' + failed.join(', ') + '. Refresh to try again.' : '',
-    ].filter(Boolean).join(' ');
-    more.hidden = !visible.some(([, feed]) => feed.next);
-    more.disabled = refresh.disabled = pending;
+  search.addEventListener('input', () => { limit = STEP; paint(); });
+  scope.addEventListener('change', () => { limit = STEP; closeConversation(false); });
+  onlyWaiting.addEventListener('click', () => {
+    onlyWaiting.setAttribute('aria-pressed', String(onlyWaiting.getAttribute('aria-pressed') !== 'true'));
+    limit = STEP;
+    paint();
+  });
+  more.addEventListener('click', () => {
+    limit += STEP;
+    paint();
+    if (rows().length < limit) loadVisible({ append: true });
+  });
+  // Escape goes back to the list, but not out of a box with typed text in it.
+  pane.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && selection && !/^(TEXTAREA|INPUT|SELECT)$/.test(event.target.tagName)) closeConversation();
+  });
+
+  // ---------- The list ----------
+  const loaded = () => shown().flatMap(([channel, feed]) => [...feed.rows.values()].map((row) => {
+    const { about, ...words } = feed.describe(row, session.email);
+    return { channel, row, key: channel + ':' + row.id, about: [feed.one || feed.label, about].filter(Boolean).join(' · '), ...words };
+  }));
+  function rows() {
+    const words = search.value.trim().toLowerCase();
+    const waits = onlyWaiting.getAttribute('aria-pressed') === 'true';
+    return loaded().filter((entry) => (!waits || entry.waiting) && [entry.title, entry.about, entry.preview].some((value) => String(value || '').toLowerCase().includes(words)))
+      .sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || a.key.localeCompare(b.key));
   }
 
-  async function loadChannel(key, append = false) {
+  function paint() {
+    const found = rows();
+    const pending = shown().some(([, feed]) => feed.pending);
+    const focused = list.contains(document.activeElement) ? document.activeElement.dataset.conversation : null;
+    const empty = pending ? 'Loading…' : search.value.trim() ? 'Nothing found in the conversations shown so far.'
+      : onlyWaiting.getAttribute('aria-pressed') === 'true' ? 'Nobody waits for a reply.' : 'No conversations yet.';
+    list.replaceChildren(...(found.length ? found.slice(0, limit).map((entry) => chatRow({ name: 'data-conversation', key: entry.key, current: selection?.key === entry.key,
+      onOpen: () => { say(notice, ''); openConversation(entry.channel, entry.row); }, title: entry.title, about: entry.about, at: entry.at, words: entry.preview,
+      state: entry.waiting ? chip('Needs a reply', 'warn') : null })) : [el('li', { class: 'empty', text: empty })]));
+    if (focused) [...list.querySelectorAll('button')].find((item) => item.dataset.conversation === focused)?.focus({ preventScroll: true });
+    list.setAttribute('aria-busy', String(pending));
+    waiting.textContent = String(loaded().filter((entry) => entry.waiting).length);
+    more.hidden = found.length <= limit && !shown().some(([, feed]) => feed.next);
+    if (pending) resume ||= pause(more, refresh);
+    else { resume?.(); resume = null; }
+    const failed = shown().filter(([, feed]) => feed.failed).map(([, feed]) => feed.label);
+    say(problem, failed.length ? 'Not loaded: ' + failed.join(', ') + '. Press Refresh to try again.' : '', true);
+  }
+
+  // True when the channel is loaded. After a failure the rows from before stay, and the line above the list says so.
+  async function loadChannel(key, { append = false, fresh = true } = {}) {
     const feed = feeds.get(key);
-    if (!feed || (append && (!feed.next || feed.pending))) return;
-    const ticket = ++feed.ticket;
+    if (append && (!feed.next || feed.pending)) return false;
+    const mine = ++feed.ticket;
     feed.pending = true;
-    feed.error = false;
-    paintList();
-    const query = new URLSearchParams({ ...feed.params, ...(append ? feed.next : null) });
+    feed.failed = false;
+    paint();
     try {
-      const data = await api(feed.path + (query.size ? '?' + query : ''));
-      if (ticket !== feed.ticket) return;
+      const data = await feed.ask(String(new URLSearchParams({ ...feed.params, ...(append ? feed.next : null) })), fresh);
+      if (mine !== feed.ticket) return false;
       if (!append) feed.rows.clear();
       for (const row of data[feed.items]) feed.rows.set(row.id, row);
       feed.next = data.next;
       feed.data = data;
+      if (key === 'website') showWaiting(data.waiting);
       if (selection?.channel === key && !feed.rows.has(selection.id)) closeConversation(false);
+      return true;
     } catch {
-      if (ticket === feed.ticket) {
-        feed.error = true;
-        if (!append) {
-          feed.rows.clear();
-          feed.next = null;
-          if (selection?.channel === key) closeConversation(false);
-        }
-      }
+      if (mine !== feed.ticket) return false;
+      feed.failed = true;
+      askedAt = 0;
+      return false;
     } finally {
-      if (ticket === feed.ticket) { feed.pending = false; paintList(); }
+      if (mine === feed.ticket) { feed.pending = false; paint(); }
     }
   }
+  const loadVisible = (how) => Promise.all(shown().map(([key]) => loadChannel(key, how)));
 
-  function loadVisible(append = false) {
-    return Promise.all(displayed().map(([key]) => loadChannel(key, append)));
-  }
-
-  function closeConversation(restore = true) {
-    const previous = selection;
+  // ---------- The open conversation ----------
+  const stateOf = (row) => [row.status, row.spamStatus, row.repliedAt, row.updatedAt].join();
+  function closeConversation(back = true) {
+    const key = selection?.key;
     selection = null;
     opening++;
     workspace.classList.remove('has-conversation');
-    conversation.removeAttribute('aria-busy');
-    conversation.replaceChildren(el('p', { class: 'crm-counts', text: 'Choose a conversation to view its details.' }));
-    paintList();
-    if (restore) ([...list.querySelectorAll('button')].find((item) => item.dataset.conversation === previous?.key) || search).focus();
+    pane.removeAttribute('aria-busy');
+    pane.replaceChildren(el('p', { class: 'crm-counts', text: 'Choose a conversation to read and answer it.' }));
+    paint();
+    if (back) ([...list.querySelectorAll('button')].find((item) => item.dataset.conversation === key) || search).focus();
   }
 
-  async function openConversation(channel, row) {
-    const feed = feeds.get(channel);
-    selection = { channel, id: row.id, key: channel + ':' + row.id };
-    const ticket = ++opening;
-    const body = el('div');
-    const title = el('h3', { text: channel === 'employer' ? row.company : feed.label, tabindex: '-1' });
+  // focus: false after a change in the open one. It is drawn again where it is, and the line that says what happened has the focus.
+  async function openConversation(channel, row, { focus = true } = {}) {
+    const key = channel + ':' + row.id;
+    const again = selection?.key === key;
+    const mine = ++opening;
+    selection = { channel, id: row.id, key, state: stateOf(row) };
     workspace.classList.add('has-conversation');
-    conversation.replaceChildren(el('button', { type: 'button', class: 'button secondary compact',
-      text: 'Back to conversations', onclick: () => closeConversation() }), title, body);
-    title.focus({ preventScroll: true });
-    conversation.setAttribute('aria-busy', 'true');
-    body.textContent = 'Loading conversation…';
-    paintList();
+    paint();
+    const show = (...parts) => {
+      pane.replaceChildren(el('button', { type: 'button', class: 'button secondary compact crm-back', text: 'Back to conversations', onclick: () => closeConversation() }), ...parts);
+      if (!focus) return;
+      // On a phone it takes the place of the list, which can be far down the page.
+      if (!again && pane.getBoundingClientRect().top < 0) root.scrollIntoView({ block: 'start' });
+      const title = pane.querySelector('h3');
+      if (!title) return;
+      title.tabIndex = -1;
+      goOn(title, list);
+    };
+    if (!again) show(el('p', { class: 'crm-counts', text: 'Loading…' }));
+    pane.setAttribute('aria-busy', 'true');
     try {
       if (channel === 'website') {
         const kit = await templates().catch(() => null);
-        if (ticket !== opening) return;
-        body.replaceChildren(el('ul', { class: 'portal-list' }, messageRow(row, { expanded: true, kit })));
+        if (mine === opening) show(messageRow(row, { kit, place: { feedback: notice, reload: websiteChanged } }));
       } else if (channel === 'support') {
-        body.replaceChildren(el('ul', { class: 'portal-list' }, supportRow(row)));
+        show(el('ul', { class: 'portal-list' }, supportRow(row, { alone: true, feedback: notice })));
       } else if (channel === 'whatsapp') {
-        const thread = await api(feed.path + '/chats/' + encodeURIComponent(row.id));
-        if (ticket !== opening) return;
-        title.remove();
-        whatsappConversation(body, row.id, thread, feed.data, async () => {
-          await loadChannel(channel);
-          const fresh = feed.rows.get(row.id);
-          if (fresh && ticket === opening) await openConversation(channel, fresh);
+        const chat = await api('/api/staff/whatsapp/chats/' + encodeURIComponent(row.id));
+        if (mine !== opening) return;
+        keepFocus(pane, () => {
+          const body = el('div');
+          show(body);
+          whatsappConversation(body, row.id, chat, feeds.get(channel).data, async () => {
+            await loadChannel(channel, { fresh: false });
+            const fresh = feeds.get(channel).rows.get(row.id);
+            if (fresh && mine === opening) await openConversation(channel, fresh);
+          }, notice);
         });
       } else {
-        body.replaceChildren(el('p', { text: row.subject || row.category.replaceAll('-', ' ') }),
-          el('p', { class: 'crm-meta', text: [row.customer, row.role, row.sender, when(row.createdAt)].filter(Boolean).join(' · ') }),
-          el('a', { href: '#pipeline', text: 'Open application pipeline' }));
+        show(updateCard(row));
       }
     } catch (error) {
-      if (ticket === opening) body.replaceChildren(el('p', { role: 'alert', text: error.message }));
+      if (mine === opening) show(el('p', { class: 'portal-feedback', 'data-error': true, role: 'alert', text: error.message }));
     } finally {
-      if (ticket === opening) conversation.removeAttribute('aria-busy');
+      if (mine === opening) pane.removeAttribute('aria-busy');
     }
   }
 
+  // A button on the open website message changed it: the list again, and the message as it is now. It can be gone (spam, deleted).
+  async function websiteChanged() {
+    const done = await loadChannel('website', { fresh: false });
+    const fresh = selection?.channel === 'website' && feeds.get('website').rows.get(selection.id);
+    if (fresh) await openConversation('website', fresh, { focus: false });
+    return done;
+  }
+
+  // Something changed in a channel. In its own list or tab: this list asks again when it is opened next. From here: an open website
+  // message or WhatsApp chat loads its channel itself; an answer to a customer leaves its row open, so only the list follows.
   document.addEventListener('gh:inbox-changed', ({ detail }) => {
-    if (!started || !feeds.has(detail)) return;
-    if (detail === 'whatsapp' && selection?.channel === 'whatsapp') return; // the active composer refreshes its own thread
-    const previous = selection;
-    loadChannel(detail).then(() => {
-      if (detail !== 'website' || previous?.channel !== detail || selection !== previous) return;
-      const fresh = feeds.get(detail).rows.get(previous.id);
-      if (fresh) openConversation(detail, fresh);
-    });
+    if (!feeds.has(detail)) return;
+    if (!onScreen(root)) askedAt = 0; else if (detail === 'support') loadChannel(detail, { fresh: false });
   });
-  const view = root.closest('.s-view');
-  const activate = () => {
-    if (started || !view.classList.contains('is-active')) return;
-    started = true;
-    loadVisible();
-  };
-  new MutationObserver(activate).observe(view, { attributes: true, attributeFilter: ['class'] });
+  document.addEventListener('gh:task-saved', ({ detail }) => { if (detail?.created && onScreen(root)) say(notice, detail.created); });
   closeConversation(false);
-  activate();
+  onTabOpen(root, async () => {
+    if (!isOld(askedAt)) return;
+    askedAt = Date.now();
+    await Promise.all([...feeds.keys()].map((key) => loadChannel(key, { fresh: false })));
+    // The open conversation changed somewhere else meanwhile: draw it again. If not it stays, with an answer that is being typed.
+    const now = selection && feeds.get(selection.channel).rows.get(selection.id);
+    if (now && stateOf(now) !== selection.state) openConversation(selection.channel, now, { focus: false });
+  });
 }
 
-whenStaffReady(start);
+whenStaffReady((session) => {
+  if (!session.can.has('bookings')) return;
+  if (tabs) startSwitch();
+  if (root) startAllInOne(session);
+});

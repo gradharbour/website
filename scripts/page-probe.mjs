@@ -79,8 +79,10 @@ export class Element extends EventTarget {
     return selector.split(',').some((part) => {
       const steps = part.trim().split(/\s+/);
       const fits = (element, step) => {
-        const [, tag, rest] = step.match(/^([a-z0-9]*)(.*)$/i);
+        const [, tag, words] = step.match(/^([a-z0-9]*)(.*)$/i);
         if (tag && element.tagName !== tag.toUpperCase()) return false;
+        if ([...words.matchAll(/:not\(([^)]+)\)/g)].some(([, other]) => fits(element, other))) return false;
+        const rest = words.replace(/:not\([^)]+\)/g, '');
         return [...rest.matchAll(/#([\w-]+)|\.([\w-]+)|\[([\w-]+)(?:="?([^"\]]*)"?)?\]/g)].every(([, id, name, attribute, value]) => (id ? element.id === id
           : name ? element.classList.contains(name) : value === undefined ? element.hasAttribute(attribute) : element.getAttribute(attribute) === value));
       };
@@ -115,6 +117,12 @@ export class Element extends EventTarget {
   }
   set value(value) { this.own = String(value ?? ''); }
   focus() { if (this.isConnected) this.page.activeElement = this; }
+  // As in a browser: a control that is switched off loses the keyboard focus to the page.
+  get disabled() { return this.hasAttribute('disabled'); }
+  set disabled(on) {
+    this.toggleAttribute('disabled', Boolean(on));
+    if (on && this.page.activeElement === this) this.page.activeElement = this.page.body;
+  }
   select() {}
   scrollIntoView() {}
   getBoundingClientRect() { return { top: 0, left: 0, width: 0, height: 0, bottom: 0, right: 0 }; }
@@ -127,7 +135,7 @@ export class Element extends EventTarget {
 for (const name of ['id', 'type', 'href', 'target', 'rel', 'name']) {
   Object.defineProperty(Element.prototype, name, { get() { return this.getAttribute(name) || ''; }, set(value) { this.setAttribute(name, value); } });
 }
-for (const name of ['hidden', 'disabled', 'open', 'required']) {
+for (const name of ['hidden', 'open', 'required']) {
   Object.defineProperty(Element.prototype, name, { get() { return this.hasAttribute(name); }, set(on) { this.toggleAttribute(name, Boolean(on)); } });
 }
 
@@ -154,7 +162,8 @@ function markup(html, page) {
 
 // views: { 'view id': 'the id of the element the module draws in' } (or several ids, or [id, tag] pairs). Nothing is on screen until show(view).
 // extra: more of the browser for a module that needs it, such as a window that carries events ({ window, history, matchMedia }).
-export async function openPage({ views = {}, html = [], modules, fetch, extra = {}, session = { role: 'owner', email: 'owner@example.com', can: ['ops', 'delete', 'bookings', 'tasks'] } }) {
+// late: modules that are still loading when the page says it is ready, as on a slow connection. They run with arrive().
+export async function openPage({ views = {}, html = [], modules, late = [], fetch, extra = {}, session = { role: 'owner', email: 'owner@example.com', can: ['ops', 'delete', 'bookings', 'tasks'] } }) {
   observers = [];
   const page = new EventTarget();
   page.createElement = (tag) => new Element(tag, page);
@@ -194,7 +203,7 @@ export async function openPage({ views = {}, html = [], modules, fetch, extra = 
   for (const [name, value] of Object.entries(globals)) Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
   // The page's modules import each other by site address ("/staff-crm-kit.js"): copy them to one folder, by file name.
   const folder = await mkdtemp(join(tmpdir(), 'gh-page-'));
-  const wanted = [...modules];
+  const wanted = [...modules, ...late];
   for (const name of wanted) {
     const source = await readFile(new URL(name, dist), 'utf8');
     await writeFile(join(folder, name.replace(/\.js$/, '.mjs')), source.replace(/(from\s+|import\s+)'\/([\w-]+)\.js'/g, (_, word, file) => {
@@ -205,10 +214,12 @@ export async function openPage({ views = {}, html = [], modules, fetch, extra = 
   const load = (name) => import(pathToFileURL(join(folder, name.replace(/\.js$/, '.mjs'))).href);
   const loaded = Object.fromEntries(await Promise.all(modules.map(async (name) => [camel(name.replace(/\.js$/, '')), await load(name)])));
   const kit = wanted.includes('staff-crm-kit.js') ? await load('staff-crm-kit.js') : null; // null: a page of the customer
-  await rm(folder, { recursive: true, force: true });
+  const tidy = () => rm(folder, { recursive: true, force: true });
+  if (!late.length) await tidy();
   return {
     document: page, requests, modules: loaded, kit,
     start: () => kit.staffReady(session),
+    async arrive() { for (const name of late) await load(name); await tidy(); },
     show(view) { for (const item of page.querySelectorAll('.s-view')) item.classList.toggle('is-active', item.id === view); },
     // Wait until something is true on the page (requests and drawing are asynchronous).
     async until(test, what = 'the page') {
