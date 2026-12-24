@@ -9,7 +9,8 @@ async function servicePrivateRoute(request, env, url, user) {
   if (path === '/api/application-service/export' && request.method === 'GET') {
     // Everything GradHarbour keeps about this person (their copy of their data). Sign-in secrets (password hash,
     // session and mailbox tokens) are left out. The team's notes on their roles and applications are in it. Website forms are matched on the account email.
-    // What we work by is ours and stays out of every part: a score, how well a role fits, a limit and a setting (24 Dec 2026).
+    // No setting of the tool and no draft of the facts is in it. The scores and the daily limit that were in it before the link with the tool stay
+    // in it: an evaluation of a person is their data, so only a founder can decide to take one out (24 Dec 2026).
     const email = cleanEmail(user.email || '');
     // All reads below go to the database in one call (gatherReads). One call each made 41, close to the 50 the Free plan allows (QA 23 Dec 2026, H13).
     const reads = gatherReads(db);
@@ -42,7 +43,7 @@ async function servicePrivateRoute(request, env, url, user) {
       stmt(reads,'SELECT linkedin_url,updated_at FROM candidate_links WHERE candidate_id=?',user.id).first(),
       mine('SELECT service,purchased_on,expires_on,removed_at FROM customer_services WHERE candidate_id=? ORDER BY purchased_on'),
       byEmail('SELECT id,message,created_at FROM public_enquiries WHERE lower(reply_email)=? ORDER BY created_at'),
-      byEmail(`SELECT id,name,email,phone,country,visa_type,permission_end,graduation_date,target_role,blocker,recommended_service,
+      byEmail(`SELECT id,name,email,phone,country,visa_type,permission_end,graduation_date,target_role,blocker,recommended_service,score,
         marketing_opt_in,status,created_at FROM funnel_leads WHERE lower(email)=? ORDER BY created_at`),
       byEmail("SELECT id,name,email,phone,starts_at,duration_min,status,created_at FROM intro_calls WHERE lower(email)=? AND kind<>'session' ORDER BY starts_at"),
       // Our work for them (audit item 83): job-site logins without the sealed password, collect links without their token, the step of
@@ -52,11 +53,11 @@ async function servicePrivateRoute(request, env, url, user) {
       mine('SELECT site,host,created_at AS createdAt,expires_at AS expiresAt,used_at AS usedAt,revoked_at AS revokedAt FROM applydesk_collect_links WHERE candidate_id=? ORDER BY created_at'),
       mine(`SELECT q.match_id AS matchId,m.company,m.role,q.state,q.reason,q.route,q.decided_at AS decidedAt,q.state_at AS stateAt
         FROM applydesk_queue q LEFT JOIN matches m ON m.id=q.match_id WHERE q.candidate_id=? ORDER BY q.state_at`),
-      stmt(reads,`SELECT running,team_decides AS teamDecides,team_consent_at AS teamConsentAt,team_consent_channel AS teamConsentChannel,
+      stmt(reads,`SELECT running,daily_cap AS dailyCap,team_decides AS teamDecides,team_consent_at AS teamConsentAt,team_consent_channel AS teamConsentChannel,
         team_confirmed_at AS teamConfirmedAt,started_at AS startedAt,updated_at AS updatedAt FROM applydesk_autopilot WHERE candidate_id=?`,user.id).first(),
       mine(`SELECT match_id AS matchId,route,state,pause_reason AS pauseReason,approved_at AS approvedAt,closed_reason AS closedReason,created_at AS createdAt,
         closed_at AS closedAt,proof_key IS NOT NULL AS proofScreenshot FROM applydesk_cloud_sessions WHERE candidate_id=? ORDER BY created_at`),
-      mine('SELECT started_at AS startedAt,finished_at AS finishedAt,found,built FROM applydesk_runs WHERE candidate_id=? ORDER BY started_at'),
+      mine('SELECT started_at AS startedAt,finished_at AS finishedAt,found,built,avg_ats AS avgAts FROM applydesk_runs WHERE candidate_id=? ORDER BY started_at'),
       mine('SELECT action,channel,created_at AS createdAt FROM customer_setups WHERE candidate_id=? ORDER BY created_at'),
       // WhatsApp chats with the company number, matched on the phone numbers they gave us.
       both('SELECT subject,body,status,received_at AS receivedAt FROM inbound_mail WHERE candidate_id=?1 OR lower(from_address)=?2 ORDER BY received_at'),
@@ -64,10 +65,10 @@ async function servicePrivateRoute(request, env, url, user) {
         lead_status AS leadStatus,consent,consent_at AS consentAt,do_not_contact AS doNotContact,source,created_at AS createdAt
         FROM crm_people WHERE candidate_id=?1 OR lower(email)=?2`),
       // What the team did on the account (the log names no team member here).
-      // Not what the team asked the tool for, that it weighed roles or drafted facts, and no change of a setting or a limit: how we work is ours.
+      // Not what the team asked the tool for, that it weighed roles or drafted facts, and no change of its settings: how we work with it is ours.
       mine(`SELECT action,actor_kind AS by,occurred_at AS occurredAt FROM staff_activity WHERE (candidate_id=?1 OR subject_id=?1) AND action NOT LIKE 'Asked the engine:%'
-        AND action NOT LIKE 'Changed the engine settings%' AND action NOT LIKE '% daily cap set to %'
-        AND action NOT IN ('Took an order back from the engine','Roles evaluated','Facts drafted') ORDER BY occurred_at LIMIT 5000`),
+        AND action NOT LIKE 'Changed the engine settings%' AND action NOT IN ('Took an order back from the engine','Roles evaluated','Facts drafted')
+        ORDER BY occurred_at LIMIT 5000`),
       mine(`SELECT key,value,updated_at AS updatedAt FROM automation_state WHERE substr(key,1,length('details-tick:'||?1||':'))='details-tick:'||?1||':'
         OR key='account-access:'||?1`),
       mine('SELECT e.application_id AS applicationId,e.status,e.occurred_at AS occurredAt FROM application_status_events e JOIN applications a ON a.id=e.application_id JOIN matches m ON m.id=a.match_id WHERE m.candidate_id=? ORDER BY e.occurred_at'),

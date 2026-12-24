@@ -834,19 +834,23 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
   put('service_deletion_requests',{candidate_id:gone.id});
   const before=traces(gone),keptBefore=traces(kept);
   assert.deepEqual(holds.filter(place=>!before.includes(place)),[],'a table that can hold a customer has a line above');
-  // Their own copy first: the confirmed facts, and nothing of what the team works by (24 Dec 2026): no setting, limit, fit or score, in no part of
-  // the file and under no name, no draft that nobody has confirmed, no note for the writer and no order.
+  // Their own copy first. It has the confirmed facts, and no setting of the tool, no draft of the facts, no note for the writer and no order, in no
+  // part of the file and under no name. The scores and the daily limit that were in it before are in it: an evaluation of a person is their data, so
+  // only a founder can decide to take one out (24 Dec 2026).
   const headers={'oai-authenticated-user-id':gone.id,'oai-authenticated-user-email':gone.email};
   const text=await (await request('/api/application-service/export',{headers})).text(),copy=JSON.parse(text);
   assert.deepEqual(copy.facts,{confirmed:'Zenobia Quillfeather led a team of five.',confirmedAt:at});
   const keysOf=value=>value&&typeof value==='object' ? Object.entries(value).flatMap(([key,inner])=>[...(Array.isArray(value)?[]:[key]),...keysOf(inner)]) : [];
-  assert.deepEqual([...new Set(keysOf(copy))].filter(key=>/score|ats|fit|cap$|limit|settings|rule|missing|eval|verdict|draft_|^draftAt$/i.test(key)),[]);
-  assert.doesNotMatch(text,/Lowest fit|Follow up after|Kubernetes|Draft: Zenobia/);
-  assert.deepEqual(copy.activity.map(row=>row.action).sort(),['Facts confirmed','Match added','Signed in'],'and the log says nothing of it either');
-  // What stays is theirs: since when we work for them, what they allowed, and when we worked.
+  assert.deepEqual([...new Set(keysOf(copy))].filter(key=>/score|ats|fit|cap$|limit|settings|rule|missing|eval|verdict|draft_|^draftAt$/i.test(key)).sort(),
+    ['atsKind','atsMissing','atsScore','avgAts','dailyCap','score'],'these were in it before, and no other joined them');
+  assert.deepEqual([copy.cvs.map(cv=>[cv.id,cv.atsScore,cv.atsKind,cv.atsMissing]),copy.workRuns.map(run=>[run.found,run.built,run.avgAts]),copy.forms.leads.map(lead=>lead.score)],
+    [[['tcv-91c7e2',71,'ats-hound',['Kubernetes']]],[[3,2,72]],[73]]);
+  assert.doesNotMatch(text,/Lowest fit|Follow up after|Draft: Zenobia|overall/,'no setting, no draft, and not how a score came about');
+  assert.deepEqual(copy.activity.map(row=>row.action).sort(),['Facts confirmed','Job applications daily cap set to 17','Job applications daily cap set to 17','Match added','Signed in'],
+    'the log has the daily limit, as before, and no line about the tool');
+  // Since when we work for them, and what they allowed.
   const {updatedAt,...service}=copy.applicationSupport;
-  assert.deepEqual(service,{running:1,teamDecides:1,teamConsentAt:at,teamConsentChannel:'email',teamConfirmedAt:at,startedAt:at});
-  assert.deepEqual([copy.workRuns.map(({found,built})=>[found,built]),copy.cvs.map(cv=>cv.id),copy.forms.leads.length],[[[3,2]],['tcv-91c7e2'],1]);
+  assert.deepEqual(service,{running:1,dailyCap:17,teamDecides:1,teamConsentAt:at,teamConsentChannel:'email',teamConfirmedAt:at,startedAt:at});
   assert.deepEqual([copy.applicationUpdates[0].meeting.with,copy.support[0].match_id],['Interviewer of 91c7e2',gone.match]);
   assert.equal(copy.support[0].message,'Ask Zenobia Quillfeather about it');
   assert.equal(text.split('Ask Zenobia Quillfeather about it').length-1,2,'only in the question and on the form they sent themselves');

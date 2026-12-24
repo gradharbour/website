@@ -1088,14 +1088,14 @@ for (const path of ['/api/progress', '/api/me/details']) {
   const text = JSON.stringify(await call(path, { headers: as('cara', 'cara@example.com') }));
   assert(!/min_fit|settingsRev|engine_|Team of 4|r-cara-0001|Lead with SQL|ApplyJet|Apply Desk/i.test(text), path);
 }
-// Their own copy says what was done for them, in the words of the site: no order, no evaluation, no word about an engine, and since 24 Dec 2026
-// nothing about the settings and limits the team works by.
+// Their own copy says what was done for them, in the words of the site: no order, no evaluation, no word about an engine and none about its
+// settings. The line about a changed daily limit was in the copy before the link with the tool, so it is still in it.
 {
   const copy = await call('/api/application-service/export', { headers: as('cara', 'cara@example.com') });
   const actions = copy.activity.map((row) => row.action);
   assert(logOf('cara', 'Asked the engine: Full run').length && logOf('cara', 'Took an order back from the engine').length, 'the team did ask');
   assert(logOf('cara', 'Changed the engine settings').length && logOf('cara', 'Apply Desk daily cap set to 6').length, 'and changed settings');
-  assert(actions.includes('Job applications started'), actions.join('; '));
-  assert.doesNotMatch(actions.join('; '), /engine|evaluated|order|settings|daily cap|drafted/i);
+  for (const action of ['Job applications started', 'Job applications daily cap set to 6']) assert(actions.includes(action), actions.join('; '));
+  assert.doesNotMatch(actions.join('; '), /engine|evaluated|order|settings|drafted/i);
 }
 console.log('Passed Control: rights, the values for everybody, one customer and many, emails of a start, facts, orders and runs.');
