@@ -235,6 +235,7 @@ assert.equal(rows('SELECT name FROM crm_deals WHERE id = ?', people.gone.id + '-
   const list = Array.from({ length: 24 }, (_, index) => ({ text: 'Ana ' + '"'.repeat(150), done: index % 2 === 0 }));
   ins('staff_tasks', { id: 'ana-1', title: 'Send the Analyst list to Ana.', notes: 'Not joana@example.com, but ana@example.com.', created_by: 'owner@example.com', created_at: stamp, updated_at: stamp });
   ins('staff_tasks', { id: 'ana-2', contact_email: ana.email, title: full(160), notes: full(4000), checklist: JSON.stringify(list), created_by: 'owner@example.com', created_at: stamp, updated_at: stamp });
+  ins('staff_tasks', { id: 'ana-6', contact_email: ana.email, title: 'Ana ' + '\u{1F44D}'.repeat(78), created_by: 'owner@example.com', created_at: stamp, updated_at: stamp });
   ins('staff_task_comments', { id: 'ana-3', task_id: 'ana-2', author_email: 'owner@example.com', body: full(2000), created_at: stamp });
   ins('staff_projects', { id: 'ana-4', name: full(80), description: (ana.email + ' ' + full(2000)).slice(0, 2000), created_by: 'owner@example.com', created_at: stamp, updated_at: stamp });
   // The activity log keeps its words as well: for a customer called Mat, "Match added" became "a deleted customerch added".
@@ -248,6 +249,7 @@ assert.equal(rows('SELECT name FROM crm_deals WHERE id = ?', people.gone.id + '-
   for (const [text, most] of [[long.title, 160], [long.notes, 4000], [rows("SELECT body FROM staff_task_comments WHERE id = 'ana-3'")[0].body, 2000]]) {
     assert(text.startsWith('a deleted customer, the Analyst. a deleted customer, the Analyst. ') && text.length === most && !/Ana\b/.test(text), text.slice(0, 80));
   }
+  assert.equal(rows("SELECT title FROM staff_tasks WHERE id = 'ana-6'")[0].title, 'a deleted customer ' + '\u{1F44D}'.repeat(70), 'no text ends in half an emoji');
   const items = JSON.parse(long.checklist);
   assert.deepEqual([items.length, items.every((item, index) => /^a deleted customer "{50,}$/.test(item.text) && item.done === (index % 2 === 0))], [24, true], 'no step of the checklist is lost');
 }
@@ -400,16 +402,16 @@ assert.equal(rows('SELECT name FROM crm_deals WHERE id = ?', people.gone.id + '-
   contact('rosa-c', 'rosa.jobs@example.net', 'Rosa Rest');
   task('rest-1', 'Reply to Rosa Rest', 'rosa.jobs@example.net wrote', 'rosa.jobs@example.net');
   ins('hiring_contacts', { id: 'rosa-h', email: 'Rosa.Rest@example.net', full_name: 'Rosa Rest', company: 'Example', company_domain: 'example.net', kind: 'hr', verification: 'vendor', synced_by: 'x', created_at: stamp, updated_at: stamp });
-  // Lists saved in Contacts: one that searches for Rosa goes, two that are named after Rosa keep their search and get two different names.
+  // A list saved in Contacts is the team's, and its search may find others too, so it is not changed: the owner reads that one holds this name.
   const list = (id, name, filter) => ins('crm_lists', { id, name, object: 'people', filter: JSON.stringify(filter), created_by: 'owner@example.com', created_at: stamp, updated_at: stamp });
-  list('l-1', 'Follow up', { q: 'rosa  REST' }); list('l-2', 'Rosa Rest', { segment: 'leads' }); list('l-3', 'ROSA REST', { segment: 'customers' }); list('l-4', 'Leads in May', { q: 'rest' });
-  for (const name of ['Rosa Rest', 'Leads in May']) ins('staff_activity', { actor_id: 'x', actor_email: 'mate@example.com', action: 'Saved a Contacts list', subject_id: name, occurred_at: stamp });
+  list('l-1', 'Follow up', { q: 'RÓSA REST acme' }); list('l-2', 'Leads in May', { q: 'rest' });
+  for (const name of ['Rosa Rest: employers', 'Rosa Restall', 'Leads in May']) ins('staff_activity', { actor_id: 'x', actor_email: 'mate@example.com', action: 'Saved a Contacts list', subject_id: name, occurred_at: stamp });
   await ask(rosa);
   assert.deepEqual((await call('/api/staff/application-service', { headers: owner })).deletions.find((item) => item.id === rosa.id).also, [{ email: 'rosa.jobs@example.net', name: 'Rosa Rest' }]);
-  assert.deepEqual(await remove(rosa), { removed: true, pendingFiles: 0, stays: ['list'], textsLeft: 0 });
+  assert.deepEqual(await remove(rosa), { removed: true, pendingFiles: 0, stays: ['lists', 'list'], textsLeft: 0 });
+  assert.deepEqual(rows("SELECT subject_id FROM staff_activity WHERE action = 'Saved a Contacts list' ORDER BY id").map((row) => row.subject_id), ['a deleted customer: employers', 'Rosa Restall', 'Leads in May'], 'the log loses the name, not a longer one');
+  sql.exec("DELETE FROM crm_lists; DELETE FROM staff_activity WHERE action = 'Saved a Contacts list'");
   assert.deepEqual(['Rosa', 'rosa.rest@', 'rosa.jobs@'].map(named), [['hiring_contact_optouts.email'], ['hiring_contact_optouts.email'], []], 'only the do-not-contact list keeps the address');
-  assert.deepEqual(rows("SELECT id, name FROM crm_lists WHERE id LIKE 'l-%' ORDER BY id").map((row) => Object.values(row)), [['l-2', 'a deleted customer'], ['l-3', 'a deleted customer 2'], ['l-4', 'Leads in May']]);
-  assert.deepEqual(rows("SELECT subject_id FROM staff_activity WHERE action = 'Saved a Contacts list' ORDER BY id").map((row) => row.subject_id), ['a deleted customer', 'Leads in May']);
   assert.deepEqual(rows("SELECT action, actor_email FROM staff_activity WHERE action IN ('Wrong password entered', 'Password reset code emailed', 'Viewed a customer') ORDER BY action").map((row) => Object.values(row)),
     [['Password reset code emailed', 'deleted account'], ['Viewed a customer', 'mate@example.com'], ['Wrong password entered', 'deleted account']], 'the log keeps what happened, and who on the team did it');
   assert.equal(count("SELECT COUNT(*) AS n FROM mail_drafts WHERE id = 'other-d'"), 1);
@@ -429,7 +431,7 @@ assert.equal(rows('SELECT name FROM crm_deals WHERE id = ?', people.gone.id + '-
     if (way === 'merged') contact('home-merged', home, 'Eve Kept', { merged_into: 'eve-merged' });
     ins('public_enquiries', { id: 'home-' + way, reply_email: home, message: 'Eve here', created_at: stamp, customer_name: 'Eve Kept' });
     mailbox(sam, home);
-    await remove(sam);
+    assert.deepEqual((await remove(sam)).stays, ['shared'], 'the owner reads that something from that address stays');
     assert.deepEqual([count("SELECT COUNT(*) AS n FROM crm_people WHERE id = ? AND candidate_id = ?", 'eve-' + way, eve.id), count('SELECT COUNT(*) AS n FROM public_enquiries WHERE id = ?', 'home-' + way),
       count('SELECT COUNT(*) AS n FROM crm_suppressions WHERE email_hash = ?', await hashed(home))], [1, 1, 0], way);
   }
@@ -439,8 +441,17 @@ assert.equal(rows('SELECT name FROM crm_deals WHERE id = ?', people.gone.id + '-
   contact('una-c', una.email, 'Una Gone', { candidate_id: una.id }); contact('kit-old', 'kit.jobs@example.net', 'Kit Kept', { merged_into: 'una-c' });
   ins('inbound_mail', { id: 'kit-in', from_address: 'kit.jobs@example.net', subject: 'Help', body: 'Kit here', candidate_id: kit.id, received_at: stamp });
   ready('kit-d', 'kit.jobs@example.net'); sql.prepare("UPDATE mail_drafts SET candidate_id = ? WHERE id = 'kit-d'").run(kit.id);
-  assert.deepEqual((await remove(una)).stays, ['mailbox']);
+  assert.deepEqual((await remove(una)).stays, ['shared']);
   assert.deepEqual([count("SELECT COUNT(*) AS n FROM inbound_mail WHERE id = 'kit-in'"), count("SELECT COUNT(*) AS n FROM mail_drafts WHERE id = 'kit-d'")], [1, 1]);
+  // The same without a job mailbox: an email of Kit from the address that Vic logs in with.
+  const vic = await customer('vic.gone', 'Vic Gone');
+  ins('inbound_mail', { id: 'kit-in-2', from_address: vic.email, subject: 'Help', body: 'Kit here', candidate_id: kit.id, received_at: stamp });
+  assert.deepEqual([(await remove(vic)).stays, count("SELECT COUNT(*) AS n FROM inbound_mail WHERE id = 'kit-in-2'")], [['shared'], 1]);
+  // Somebody on the team who has a customer account too keeps their name in what the team writes about them.
+  const mate = await customer('mate', 'Mia Mate');
+  ins('booking_access', { email: mate.email, enabled: 1, role: 'admin', granted_by: 'owner@example.com', updated_at: stamp });
+  task('mate-1', 'Ask Mia Mate to call back', 'Mia Mate has the notes', kit.email);
+  assert.deepEqual([(await remove(mate)).textsLeft, words('mate-1')], [1, ['Ask Mia Mate to call back', 'Mia Mate has the notes']]);
   // Somebody on the team who also has a customer account: what they did for others stays in the log with their name.
   const tess = await customer('tess.team', 'Tess Team');
   ins('staff_activity', { actor_kind: 'staff', actor_id: tess.id, actor_email: tess.email, action: 'Viewed Zed', subject_id: kit.id, candidate_id: kit.id, details: '{"a":1}', occurred_at: stamp });

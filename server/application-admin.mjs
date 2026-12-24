@@ -283,5 +283,5 @@ async function serviceApproveDeletion(request,env,user) {
   let pendingFiles = done.at(-1).results[0].pending;
   try { pendingFiles = await serviceRemoveFiles(env); } catch { console.error('CV files of a deleted account are waiting for removal.'); }
   // What stays because it may be somebody else's is said to the owner, who can look at it.
-  return json({removed:true,pendingFiles,stays:forgetStays(chats,calendar,done[elsewhere.length-1]),textsLeft:texts.left});
+  return json({removed:true,pendingFiles,stays:forgetStays(chats,calendar,texts,done[elsewhere.length-1]),textsLeft:texts.left});
 }

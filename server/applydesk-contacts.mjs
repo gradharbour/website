@@ -201,8 +201,11 @@ async function hcAgentPush(request, env, agent) {
     if (!check.ok) { results.push({ email, state: 'rejected', reason: check.reason }); counts.rejected++; continue; }
     const contact = check.contact;
     if (optedOut.has(email)) { refuse(email, 'opted-out'); continue; }
-    // The inbox of a company stays the company's, also after somebody who wrote from it was erased.
-    if (erased.has(email) && contact.kind !== 'inbox') { refuse(email, 'opted-out', existing.get(email)?.kind === 'inbox'); continue; }
+    if (erased.has(email)) {
+      // The inbox of a company stays the company's, without the person who once wrote from it and was erased.
+      if (contact.kind !== 'inbox') { refuse(email, 'opted-out', existing.get(email)?.kind === 'inbox'); continue; }
+      contact.fullName = contact.title = null;
+    }
     const old = existing.get(email);
     const same = old && ['fullName', 'title', 'company', 'companyDomain', 'kind', 'jobFunction', 'verification', 'source']
       .every((key) => (old[key] ?? null) === (contact[key] ?? null));

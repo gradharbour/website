@@ -824,8 +824,9 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
   assert.equal(await remove({stays:['chat'],textsLeft:0},1),'Account records deleted. Some file deletions are waiting for retry. The WhatsApp chat stays, because somebody else gave the same number.');
   assert.equal(await remove({stays:['list'],textsLeft:0}),'The records of someone@example.com are deleted. '
     +'Their address stays on the do-not-contact list of Hiring contacts, so that nobody writes to it.');
-  assert.equal(await remove({stays:['calendar','inbox','mailbox'],textsLeft:0}),'The records of someone@example.com are deleted. A call with them may still stand in the Google Calendar of the team: delete it there. '
-    +'Their address is the inbox of a company in Hiring contacts, so it stays there. Their address is also the job mailbox of another customer, so it stays there.');
+  assert.equal(await remove({stays:['calendar','lists','inbox','shared'],textsLeft:0}),'The records of someone@example.com are deleted. A call with them may still stand in the Google Calendar of the team: delete it there. '
+    +'A list saved in Contacts holds their name or address: look at it there. Their address is the inbox of a company in Hiring contacts, so it stays there without their name. '
+    +'Somebody who stays uses one of their addresses too, so what came from it stays with that person.');
   assert.equal(await remove({stays:[],textsLeft:0}),'Everything of someone@example.com is deleted.');
   keyboard.splice(4,5);
   assert.deepEqual(keyboard,[['Retry file removal',true],['Retry file removal',true],['Retry file removal',true],['Resume replies',true],['Delete GradHarbour records',true]]);

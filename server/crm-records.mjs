@@ -642,7 +642,7 @@ async function recErase(env, user, id) {
       user.email, at, hashes),
     auditStaff(db, user, 'Erased a person from Contacts', id, at),
   ]);
-  return json({ erased: true, stays: forgetStays(chats, calendar, done[elsewhere.length - 1]), textsLeft: texts.left });
+  return json({ erased: true, stays: forgetStays(chats, calendar, texts, done[elsewhere.length - 1]), textsLeft: texts.left });
 }
 
 // ---------- Timeline entries staff add (notes, calls, emails, meetings, LinkedIn and social touches) ----------

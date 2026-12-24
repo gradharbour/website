@@ -236,7 +236,8 @@ const old = (email, kind) => sql.prepare(`INSERT INTO hiring_contacts (id, email
   VALUES (?, ?, 'Acme', 'acme.ie', ?, 'vendor', 'x', '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z')`).run('old-' + kind, email, kind);
 old('erased@acme.ie', 'hr'); old('jobs@acme.ie', 'inbox');
 sql.prepare("INSERT INTO crm_suppressions (email_hash, reason, created_by, created_at) VALUES (?, 'erased', 'owner@example.com', '2026-12-24T00:00:00.000Z')").run(createHash('sha256').update('jobs@acme.ie').digest('hex'));
-const synced2 = await push([rec({ email: 'erased@acme.ie', kind: 'hr' }), rec({ email: 'jobs@acme.ie', kind: 'inbox' })]);
+const synced2 = await push([rec({ email: 'erased@acme.ie', kind: 'hr' }), rec({ email: 'jobs@acme.ie', kind: 'inbox', full_name: 'Erased Person', title: 'Recruiter' })]);
+assert.deepEqual(Object.values(sql.prepare("SELECT kind, full_name, title FROM hiring_contacts WHERE email = 'jobs@acme.ie'").get()), ['inbox', null, null], 'the inbox, without the person');
 assert.deepEqual([synced2.results[0], synced2.results[1].state, synced2.counts.removed], [{ email: 'erased@acme.ie', state: 'rejected', reason: 'opted-out', removed: true }, 'updated', 1]);
 assert.deepEqual((await push([rec({ email: 'jobs@acme.ie', kind: 'hr' })])).results[0], { email: 'jobs@acme.ie', state: 'rejected', reason: 'opted-out' }, 'no person is added under that address');
 assert.deepEqual([stored().includes('erased@acme.ie'), stored().includes('jobs@acme.ie')], [false, true]);

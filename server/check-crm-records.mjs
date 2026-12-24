@@ -635,28 +635,24 @@ await section('C4: erasing a person removes their email drafts, queued jobs and 
   await eraseId(eveId);
   assert.deepEqual(holds('eve.call@example.ie'), []);
   // What may still stand in the team's calendar is said: a call that is over, or one the calendar could not take out. Not one that it did.
-  for (const [n, [status, error, stays]] of [['done', null, ['calendar']], ['cancelled', 'Google said no', ['calendar']], ['cancelled', null, []]].entries()) {
+  for (const [n, [status, event, stays]] of [['done', 'event-12345', ['calendar']], ['cancelled', 'event-12345', ['calendar']], ['cancelled', null, []]].entries()) {
     const email = `calendar${n}@example.ie`, id = await add(email, 'Cal', 'Endar' + n);
-    sql.prepare("INSERT INTO intro_calls (id, name, email, starts_at, status, calendar_event_id, created_at) VALUES (?, 'Cal', ?, ?, ?, 'event-12345', ?)").run('cal-' + n, email, iso(-9000000 - n * 60000), status, iso());
-    if (status === 'cancelled') sql.prepare("INSERT INTO crm_jobs (id, kind, topic, ref_id, dedupe, not_before, created_at, done_at, error) VALUES (?, 'calendar', 'calendar-cancel', ?, ?, ?, ?, ?, ?)")
-      .run('cal-job-' + n, 'cal-' + n, 'calendar-cancel:cal-' + n, iso(), iso(), iso(), error);
-    assert.deepEqual((await eraseId(id)).stays, stays, `${status} ${error}`);
+    sql.prepare("INSERT INTO intro_calls (id, name, email, starts_at, status, calendar_event_id, created_at) VALUES (?, 'Cal', ?, ?, ?, ?, ?)").run('cal-' + n, email, iso(-9000000 - n * 60000), status, event, iso());
+    assert.deepEqual((await eraseId(id)).stays, stays, `${status} ${event}`);
   }
-  // The inbox of a company is the company's: it stays in Hiring contacts when one person who wrote from it is erased.
+  // The inbox of a company is the company's: it stays in Hiring contacts, without a name, when one person who wrote from it is erased.
   const inboxId = await add('jobs@inbox.example', 'One', 'Writer');
-  sql.prepare("INSERT INTO hiring_contacts (id, email, company, company_domain, kind, verification, synced_by, created_at, updated_at) VALUES ('h-inbox', 'jobs@inbox.example', 'Inbox', 'inbox.example', 'inbox', 'printed', 'x', ?, ?)").run(iso(), iso());
+  sql.prepare("INSERT INTO hiring_contacts (id, email, full_name, title, company, company_domain, kind, verification, synced_by, created_at, updated_at) VALUES ('h-inbox', 'jobs@inbox.example', 'One Writer', 'Office Manager', 'Inbox', 'inbox.example', 'inbox', 'printed', 'x', ?, ?)").run(iso(), iso());
   sql.prepare("INSERT INTO hiring_contact_sends (id, email, match_id, candidate_id, sent_by, sent_at) VALUES ('s-inbox', 'jobs@inbox.example', 'm', 'c', 'x', ?), ('s-half', 'half.way@acme.example', 'm', 'c', 'x', ?)").run(iso(), iso());
   assert.deepEqual((await eraseId(inboxId)).stays, ['inbox']);
-  assert.deepEqual(holds('jobs@inbox.example'), ['hiring_contacts.email', 'hiring_contact_sends.email']);
-  // A saved list that searches for them goes, with its name in the log. Other lists stay.
+  assert.deepEqual([holds('jobs@inbox.example'), holds('One Writer'), holds('Office Manager')], [['hiring_contacts.email', 'hiring_contact_sends.email'], [], []]);
+  // A saved list that holds their name or address stays as it is, and the owner reads that. The log holds no name of a list, also not from before.
   const listed = await add('petra.quill@example.ie', 'Petra', 'Quill');
   for (const [name, q] of [['Petra Quill friends', 'petra.quill@example.ie'], ['Quill search', 'petra quill'], ['Warm leads', 'quill']]) await call('/api/staff/crm/lists', { method: 'POST', headers: admin, data: { name, filter: { q } } });
   sql.prepare("INSERT INTO staff_activity (actor_id, actor_email, action, subject_id, occurred_at) VALUES ('x', 'owner@example.com', 'Saved a Contacts list', 'Petra Quill friends', ?)").run(iso());
-  await eraseId(listed);
-  assert.deepEqual([holds('petra.quill@example.ie'), holds('Petra Quill'), sql.prepare('SELECT name FROM crm_lists').all().map((row) => row.name).filter((name) => /quill|warm/i.test(name))], [[], [], ['Warm leads']]);
-  const [twin] = [await add('petra.one@example.ie', 'Petra', 'Quill'), await add('petra.two@example.ie', 'Petra', 'Quill')];
-  await call('/api/staff/crm/lists', { method: 'POST', headers: admin, data: { name: 'Both Petras', filter: { q: 'Petra Quill' } } });
-  assert.deepEqual([(await eraseId(twin)).textsLeft, sql.prepare("SELECT COUNT(*) AS n FROM crm_lists WHERE name = 'Both Petras'").get().n], [1, 1]);
+  assert.deepEqual(await eraseId(listed), { erased: true, stays: ['lists'], textsLeft: 0 });
+  assert.deepEqual([holds('petra.quill@example.ie'), holds('Petra Quill')], [['crm_lists.filter'], ['crm_lists.name', 'crm_lists.filter']]);
+  sql.exec("DELETE FROM crm_lists WHERE name IN ('Petra Quill friends', 'Quill search')");
   // Why somebody is not to be contacted is written about them. It stands on their record and goes with it, so the activity log does not repeat it.
   const dncId = await add('dnc.reason@example.ie', 'Dnc', 'Reason');
   await call('/api/staff/crm/people/bulk', { method: 'POST', headers: admin, data: { ids: [dncId], action: 'dnc', value: true, reason: 'Dnc Reason is angry about a refund' } });
