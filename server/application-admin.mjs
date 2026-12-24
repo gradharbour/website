@@ -16,10 +16,9 @@ async function servicePrivateRoute(request, env, url, user) {
     const byEmail = (sql) => email ? all(stmt(reads, sql, email)) : [];
     // Both: rows linked to the account (?1) or carrying the account email (?2).
     const both = (sql) => all(stmt(reads, sql, user.id, email || ''));
-    const waIds = await serviceWhatsAppIds(db, user.id, email);
     const [profile, cv, cvs, work, permission, permissionEvents, applications, support, supportReplies, searchPreferences, matches,
       decisionEvents, applicationUpdates, jobMail, feedback, availabilityReplies, mailbox, draft, deliverables, sessions, links, services,
-      enquiries, leads, introCalls, jobAccounts, collectLinks, roleSteps, workSettings, applicationSessions, workRuns, setups, waChats, waMessages, inboundMail,
+      enquiries, leads, introCalls, jobAccounts, collectLinks, roleSteps, workSettings, applicationSessions, workRuns, setups, inboundMail,
       contactRecord, activity, checklist, statusEvents, emails, formEntries] = await Promise.all([
       getProfile(reads,user.id),getCv(reads,user.id),listTailoredCvs(reads,user.id),
       all(stmt(reads,'SELECT * FROM delegated_work WHERE candidate_id=?',user.id)),
@@ -59,9 +58,6 @@ async function servicePrivateRoute(request, env, url, user) {
       mine('SELECT started_at AS startedAt,finished_at AS finishedAt,found,built,avg_ats AS avgAts FROM applydesk_runs WHERE candidate_id=? ORDER BY started_at'),
       mine('SELECT action,channel,created_at AS createdAt FROM customer_setups WHERE candidate_id=? ORDER BY created_at'),
       // WhatsApp chats with the company number, matched on the phone numbers they gave us.
-      waIds.length ? all(stmt(reads,`SELECT id,wa_id AS number,name,state,opted_out AS optedOut,created_at AS createdAt FROM wa_chats WHERE wa_id IN (${waIds.map(()=>'?').join(',')})`,...waIds)) : [],
-      waIds.length ? all(stmt(reads,`SELECT w.chat_id AS chatId,w.direction,w.body,w.created_at AS createdAt FROM wa_messages w JOIN wa_chats c ON c.id=w.chat_id
-        WHERE c.wa_id IN (${waIds.map(()=>'?').join(',')}) ORDER BY w.created_at`,...waIds)) : [],
       both('SELECT subject,body,status,received_at AS receivedAt FROM inbound_mail WHERE candidate_id=?1 OR lower(from_address)=?2 ORDER BY received_at'),
       both(`SELECT first_name AS firstName,last_name AS lastName,email,phone,job_title AS jobTitle,linkedin_url AS linkedinUrl,city,lifecycle,
         lead_status AS leadStatus,consent,consent_at AS consentAt,do_not_contact AS doNotContact,source,created_at AS createdAt
@@ -74,11 +70,10 @@ async function servicePrivateRoute(request, env, url, user) {
       mine('SELECT kind,next_at AS queuedFor,sent_at AS sentAt FROM service_mail WHERE candidate_id=? ORDER BY next_at'),
       mine('SELECT match_id AS matchId,step,field,kind,value,created_at AS createdAt FROM applydesk_form_entries WHERE candidate_id=? ORDER BY created_at,step'),
     ]);
-    const whatsapp=waChats.map(chat=>({...chat,messages:waMessages.filter(message=>message.chatId===chat.id).map(({chatId,...message})=>message)}));
     return new Response(JSON.stringify({exportedAt:now(),account:{email,name:user.name||null},profile,searchPreferences,links,permission,
       permissionEvents,draft,cv,cvs,matches,decisionEvents,work,applications,statusEvents,applicationUpdates,jobMail,feedback,availabilityReplies,mailbox,
       services,deliverables,sessions,support,supportReplies,emails,forms:{enquiries,leads,introCalls},jobAccounts,collectLinks,roleSteps,workSettings,
-      applicationSessions:applicationSessions.map(row=>({...row,proofScreenshot:Boolean(row.proofScreenshot)})),formEntries,workRuns,setups,checklist,whatsapp,inboundMail,
+      applicationSessions:applicationSessions.map(row=>({...row,proofScreenshot:Boolean(row.proofScreenshot)})),formEntries,workRuns,setups,checklist,inboundMail,
       contactRecord,activity:activity.map(row=>({...row,action:ourTools(row.action),by:row.by==='agent'?'system':row.by}))},null,2),{headers:{
       'content-type':'application/json','content-disposition':'attachment; filename="GradHarbour-account.json"','cache-control':'private, no-store',
     }});
@@ -150,11 +145,12 @@ async function serviceOperations(env,user,role) {
       WHERE sent.first_at>=consent.first_at AND (? IS NULL OR c.email=?)`,pilotCandidate,pilotCandidate).first(),
     stmt(db,FILES_WAITING).first(),
   ]);
-  // The other addresses that go with an account, because the team merged them in Contacts: the owner reads them before the deletion.
+  // The other addresses that go with an account (merged in Contacts, or the job mailbox they connected): the owner reads them before the deletion.
   const reads=gatherReads(db);
+  const ours=deletions.length ? await forgetOurs(env) : [];
   await Promise.all(deletions.map(async request=>{
-    const email=request.email.toLowerCase();
-    request.also=(await forgetContacts(reads,request.id,email)).goes.filter(row=>row.email!==email).map(row=>({email:row.email,name:row.name}));
+    const {emails,goes}=await forgetContacts(reads,request.id,request.email.toLowerCase(),ours);
+    request.also=emails.filter(email=>email!==request.email.toLowerCase()).map(email=>({email,name:goes.find(row=>row.email===email)?.name||''}));
   }));
   return json({customers:customers.total,work,email,integrations:await jobSwitches(db),canToggle:role==='owner',mailboxAvailable:jobMailboxEnabled(env),
     unfinished:(await stmt(db,"SELECT COUNT(*) AS total FROM candidates c WHERE NOT EXISTS (SELECT 1 FROM application_permissions p WHERE p.candidate_id=c.id AND p.cv_id<>'')").first()).total,
@@ -209,21 +205,6 @@ async function serviceRemoveFiles(env) {
   return (await stmt(db,FILES_WAITING).first()).pending;
 }
 
-// The WhatsApp numbers (wa_chats.wa_id: country code and number, digits only) of the phones a person gave us: on a fit
-// check, a call booking or their Contacts record, matched by account or email. An Irish number written 08x becomes 3538x.
-async function serviceWhatsAppIds(db,id,email) {
-  const phones=await all(stmt(db,`SELECT phone FROM funnel_leads WHERE lower(email)=?2 UNION SELECT phone FROM intro_calls WHERE candidate_id=?1 OR lower(email)=?2
-    UNION SELECT phone FROM crm_people WHERE candidate_id=?1 OR lower(email)=?2`,id,email||''));
-  const ids=new Set();
-  for (const {phone} of phones) {
-    if (typeof phone!=='string') continue;
-    let digits=phone.replace(/\D/g,'');
-    if (!phone.trim().startsWith('+')) digits=digits.startsWith('00') ? digits.slice(2) : digits.startsWith('0') ? '353'+digits.slice(1) : digits;
-    if (/^[1-9]\d{7,14}$/.test(digits)) ids.add(digits);
-  }
-  return [...ids].slice(0,20);
-}
-
 async function serviceApproveDeletion(request,env,user) {
   if (!user.isOwner) fail(403,'Primary owner access is required.');
   if (request.method !== 'POST') fail(405,'Use POST to complete deletion.');
@@ -236,53 +217,33 @@ async function serviceApproveDeletion(request,env,user) {
   const inFlight = await stmt(db,"SELECT id FROM delegated_work WHERE candidate_id=? AND state='checking' LIMIT 1",id).first();
   const lease = await stmt(db,"SELECT key FROM service_control WHERE key='lease' AND substr(value,1,24)>?",now()).first();
   if (inFlight || lease) fail(409,'Wait for active work and uncertain submissions to finish before deleting.');
+  // Audit item 83: what they sent before they were a customer (website messages, fit checks, call bookings, mail to support@,
+  // WhatsApp chats) goes too, found by every address and phone number of theirs (forget.mjs). Read before anything is removed.
+  const ours = await forgetOurs(env);
+  const contacts = await forgetContacts(db,id,(await stmt(db,'SELECT lower(email) AS email FROM candidates WHERE id=?',id).first())?.email||'',ours);
+  const gone = {account:id,emails:contacts.emails,outside:contacts.emails.filter(email=>!ours.has(email)),people:contacts.goes.map(row=>row.id)};
+  await forgetCalls(db,gone);
   const mailbox = await jobMailboxRow(db,id);
   if (mailbox && !mailbox.disconnected_at) {
     try { await jobGoogleRevoke(await jobDecrypt(env,mailbox)); } catch { /* Local deletion also removes the stored grant. */ }
   }
-  // Contacts forgets them too. A hash of the email stops an import or the scraper feed adding them again (crm-records.mjs).
-  const contactEmail = (await stmt(db,'SELECT lower(email) AS email FROM candidates WHERE id=?',id).first())?.email;
   // Confirmation screenshots from cloud sessions are personal data in the file store: remove them first, and stop (rows kept) if one cannot be removed.
   for (const {proof_key} of await all(stmt(db,'SELECT proof_key FROM applydesk_cloud_sessions WHERE candidate_id=? AND proof_key IS NOT NULL',id))) {
     try { await env.BUCKET.delete(proof_key); } catch { fail(502,'A confirmation screenshot could not be removed. Try again.'); }
   }
-  // Audit item 83: what they sent before they were a customer (website messages, fit checks, call bookings, mail to support@,
-  // WhatsApp chats) goes too, found by every address and phone number of theirs (forget.mjs). Read before anything is removed.
-  const contacts = await forgetContacts(db,id,contactEmail||'');
-  const addresses = [...new Set([contactEmail,...contacts.goes.map(row=>row.email)])].filter(Boolean);
-  const gone = {account:id,emails:addresses,outside:await forgetOutside(env,addresses),people:contacts.goes.map(row=>row.id)};
   const chats = await forgetChats(db,gone);
   const texts = await forgetTexts(db,gone);
-  const emails = JSON.stringify(addresses), outside = JSON.stringify(gone.outside), people = JSON.stringify(gone.people);
-  const theirs = 'IN (SELECT value FROM json_each(?2))';
-  const forms = `SELECT id FROM public_enquiries WHERE lower(reply_email) ${theirs} UNION SELECT id FROM intro_calls WHERE candidate_id=?1 OR lower(email) ${theirs}
-    UNION SELECT id FROM funnel_leads WHERE lower(email) ${theirs}`;
+  const people = JSON.stringify(gone.people);
+  const elsewhere = forgetElsewhere(db,gone,user);
   const queries = [
+    ...elsewhere,
     ...forgetChatRows(db,chats.ids),
-    ...(addresses.length ? [
-      // Queued emails and calendar events to them or about their forms, and pilot notices to them.
-      stmt(db,`DELETE FROM crm_jobs WHERE lower(recipient) IN (SELECT value FROM json_each(?3)) OR ref_id IN (${forms})`,id,emails,outside),
-      stmt(db,'DELETE FROM pilot_notice_deliveries WHERE lower(recipient) IN (SELECT value FROM json_each(?))',outside),
-      stmt(db,'DELETE FROM booking_mail WHERE enquiry_id IN (SELECT id FROM public_enquiries WHERE lower(reply_email) IN (SELECT value FROM json_each(?)))',emails),
-      stmt(db,`DELETE FROM inbound_mail WHERE lower(from_address) IN (SELECT value FROM json_each(?3)) OR enquiry_id IN (SELECT id FROM public_enquiries WHERE lower(reply_email) ${theirs})
-        OR candidate_id=?1`,id,emails,outside),
-      stmt(db,`DELETE FROM intro_calls WHERE candidate_id=?1 OR lower(email) ${theirs}`,id,emails),
-      stmt(db,'DELETE FROM funnel_leads WHERE lower(email) IN (SELECT value FROM json_each(?))',emails),
-      stmt(db,'DELETE FROM public_enquiries WHERE lower(reply_email) IN (SELECT value FROM json_each(?))',emails),
-      stmt(db,'DELETE FROM early_access_signups WHERE lower(email) IN (SELECT value FROM json_each(?))',emails),
-      stmt(db,'UPDATE staff_tasks SET contact_email=NULL WHERE lower(contact_email) IN (SELECT value FROM json_each(?))',outside),
-    ] : []),
     ...texts.queries,
     ...contacts.apart.map(row=>stmt(db,'UPDATE crm_people SET merged_into=NULL,candidate_id=? WHERE id=?',row.account,row.id)),
     stmt(db,'DELETE FROM crm_activities WHERE person_id IN (SELECT value FROM json_each(?))',people),
     stmt(db,'DELETE FROM crm_people WHERE id IN (SELECT value FROM json_each(?))',people),
-    stmt(db,"INSERT OR IGNORE INTO crm_suppressions (email_hash,reason,created_by,created_at) SELECT value,'erased',?,? FROM json_each(?)",user.email,now(),JSON.stringify(await Promise.all(addresses.map(recHash)))),
-    // Sign-in data goes too: Google sessions by account id, and the email account (password, codes, wrong-password count
-    // and its sessions) by the customer's email, so a deleted customer can no longer sign in or show as having an account.
-    stmt(db,'DELETE FROM account_sessions WHERE account_id=?1 OR email=(SELECT lower(email) FROM candidates WHERE id=?1)',id),
-    stmt(db,'DELETE FROM account_passwords WHERE email=(SELECT lower(email) FROM candidates WHERE id=?)',id),
-    stmt(db,'DELETE FROM account_password_failures WHERE email=(SELECT lower(email) FROM candidates WHERE id=?)',id),
-    stmt(db,'DELETE FROM account_email_codes WHERE email=(SELECT lower(email) FROM candidates WHERE id=?)',id),
+    // Contacts forgets them too. A hash of each email stops an import or the scraper feed adding them again (crm-records.mjs).
+    stmt(db,"INSERT OR IGNORE INTO crm_suppressions (email_hash,reason,created_by,created_at) SELECT value,'erased',?,? FROM json_each(?)",user.email,now(),JSON.stringify(await Promise.all(gone.emails.map(recHash)))),
     // Older rows may carry the customer's name or email in the action text ("Signed in to LinkedIn for <name>"): take it out first. The name
     // only as a word of its own: for a customer called Mat, "Match added" became "a deleted customerch added" (QA 23 Dec 2026).
     stmt(db,`UPDATE staff_activity SET action=trim(replace(replace(' '||CASE WHEN action LIKE 'Signed in to % for %' THEN substr(action,1,instr(action,' for ')-1) ELSE action END||' ',
@@ -317,8 +278,9 @@ async function serviceApproveDeletion(request,env,user) {
   queries.push(stmt(db,FILES_WAITING));
   // From here the account is gone: a database error while its files are removed is not an error of the deletion. The answer then says how
   // many files wait, and the owner's "Retry file removal" (dist/application-operations.js) takes them.
-  let pendingFiles = (await batch(db,queries)).at(-1).results[0].pending;
+  const done = await batch(db,queries);
+  let pendingFiles = done.at(-1).results[0].pending;
   try { pendingFiles = await serviceRemoveFiles(env); } catch { console.error('CV files of a deleted account are waiting for removal.'); }
   // What stays because it may be somebody else's is said to the owner, who can look at it.
-  return json({removed:true,pendingFiles,chatStays:chats.stays>0,textsLeft:texts.left});
+  return json({removed:true,pendingFiles,chatStays:chats.stays>0,textsLeft:texts.left,listed:done[elsewhere.length-1].results[0].listed>0});
 }

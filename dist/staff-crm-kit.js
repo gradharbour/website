@@ -263,8 +263,9 @@ export async function copy(text) {
 }
 
 // Other screens ask for a person sheet or a new task through these events (staff-crm.js and staff-tasks.js answer).
-// Said after somebody was deleted, here and in Operations > Engine: what stays because it may be about somebody else (server/forget.mjs).
-export const whatStays = ({ chatStays, textsLeft }) => (chatStays ? ' The WhatsApp chat stays, because somebody else gave the same number.' : '')
+// Said after somebody was deleted, here and in Operations > Engine: what stays, and why (server/forget.mjs).
+export const whatStays = ({ chatStays, textsLeft, listed }) => (chatStays ? ' The WhatsApp chat stays, because somebody else gave the same number.' : '')
+  + (listed ? ' Their address stays on the do-not-contact list of Hiring contacts, so that nobody writes to it.' : '')
   + (textsLeft ? ' Their name still stands in ' + (textsLeft === 1 ? '1 text' : textsLeft + ' texts') + ' of the team, maybe about somebody else: search Tasks and Contacts for it.' : '');
 export const openPerson = (email) => document.dispatchEvent(new CustomEvent('gh:open-person', { detail: { email } }));
 export const newTask = (detail) => document.dispatchEvent(new CustomEvent('gh:new-task', { detail }));

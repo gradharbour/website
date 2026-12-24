@@ -167,6 +167,9 @@ async function hcAgentPush(request, env, agent) {
     for (const row of await all(stmt(db, `SELECT id, email, full_name AS fullName, title, company, company_domain AS companyDomain, kind,
         job_function AS jobFunction, verification, source FROM hiring_contacts WHERE email IN (${marks})`, ...part))) existing.set(row.email.toLowerCase(), row);
     for (const row of await all(stmt(db, `SELECT email FROM hiring_contact_optouts WHERE email IN (${marks})`, ...part))) optedOut.add(row.email.toLowerCase());
+    // Somebody who was deleted or erased: only a hash of the address stays (crm-records.mjs).
+    const hashes = await Promise.all(part.map(recHash));
+    for (const row of await all(stmt(db, `SELECT email_hash AS hash FROM crm_suppressions WHERE email_hash IN (${marks})`, ...hashes))) optedOut.add(part[hashes.indexOf(row.hash)]);
   }
   const seen = new Set();
   const writes = [];

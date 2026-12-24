@@ -538,7 +538,8 @@ async function recBulk(request, env, user) {
     action === 'stage' ? 'stage' : 'edit', note, at, user.email, at, list, ...when.slice(1)),
     stmt(db, `UPDATE crm_people SET ${set[0]}, updated_by = ?, updated_at = ? WHERE ${target} AND ${when[0]}`,
       ...set.slice(1), user.email, at, list, ...when.slice(1)),
-    auditStaff(db, user, 'Changed people in Contacts: ' + note, ids.length + ' chosen', at),
+    // Why somebody is not to be contacted is written about them. It stands on their record, so that it goes when they are erased.
+    auditStaff(db, user, 'Changed people in Contacts: ' + (action === 'dnc' ? note.split(':')[0] : note), ids.length + ' chosen', at),
   ]);
   return json({ changed: result[1].meta?.changes ?? 0 });
 }
@@ -605,10 +606,10 @@ async function recMerge(request, env, user, id) {
   return json({ person: await recPersonRow(db, id) });
 }
 
-// Erases a person (owners only): their record, timeline, merged emails, website forms and WhatsApp chats, the email drafts and queued
-// emails to them, and the emails they sent to support. What the team wrote stays, without them (forget.mjs; 24 Dec 2026). A hash of each
-// email stops imports and the scraper feed adding them again. The answer says what stays because it may be somebody else's. A customer is
-// deleted with the account, which removes this record too: also somebody who opened the account after the owner's list was read.
+// Erases a person (owners only): their record, timeline, merged emails, website forms, WhatsApp chats, log-in and everything else that
+// forgetElsewhere names (forget.mjs). What the team wrote stays, without them. A hash of each email stops imports and the scraper feed
+// adding them again. The answer says what stays. A customer is deleted with the account, which removes this record too: also somebody who
+// opened the account after the owner's list was read.
 async function recErase(env, user, id) {
   const db = env.DB;
   const person = await recPersonRow(db, id);
@@ -619,38 +620,29 @@ async function recErase(env, user, id) {
   if (await stmt(db, 'SELECT 1 FROM candidates WHERE id = ?1 OR lower(email) IN (SELECT value FROM json_each(?2))', person.candidateId || '', list).first()) {
     fail(409, 'This person has a customer account, so the record goes with the account. The customer asks for it on the dashboard, and the owner completes it in Operations > Engine.');
   }
-  const gone = { account: '', emails, outside: await forgetOutside(env, emails), people: rows.map((row) => row.id) };
-  const ids = JSON.stringify(gone.people), outside = JSON.stringify(gone.outside);
+  const ours = await forgetOurs(env);
+  const gone = { account: '', emails, outside: emails.filter((email) => !ours.has(email)), people: rows.map((row) => row.id) };
+  await forgetCalls(db, gone);
+  const ids = JSON.stringify(gone.people);
   const hashes = JSON.stringify(await Promise.all(emails.map(recHash)));
   const at = now();
-  const theirs = '(SELECT value FROM json_each(?1))';
   // Read before anything is removed: the phone numbers and the names come from their forms.
   const chats = await forgetChats(db, gone);
   const texts = await forgetTexts(db, gone);
-  await batch(db, [
-    // Found by address and by their forms, so these go before the forms do (booking_mail goes with its enquiry).
-    stmt(db, `DELETE FROM mail_drafts WHERE lower(to_email) IN ${theirs} OR lead_id IN (SELECT id FROM funnel_leads WHERE lower(email) IN ${theirs})`, list),
-    stmt(db, `DELETE FROM crm_jobs WHERE lower(recipient) IN (SELECT value FROM json_each(?2)) OR ref_id IN (SELECT id FROM public_enquiries WHERE lower(reply_email) IN ${theirs}
-      UNION SELECT id FROM funnel_leads WHERE lower(email) IN ${theirs}
-      UNION SELECT id FROM intro_calls WHERE candidate_id IS NULL AND lower(email) IN ${theirs})`, list, outside),
-    stmt(db, `DELETE FROM inbound_mail WHERE lower(from_address) IN (SELECT value FROM json_each(?2))
-      OR enquiry_id IN (SELECT id FROM public_enquiries WHERE lower(reply_email) IN ${theirs})`, list, outside),
+  const elsewhere = forgetElsewhere(db, gone, user);
+  const done = await batch(db, [
+    ...elsewhere,
     ...forgetChatRows(db, chats.ids),
     stmt(db, 'DELETE FROM crm_activities WHERE person_id IN (SELECT value FROM json_each(?))', ids),
     stmt(db, 'UPDATE crm_deals SET person_id = NULL WHERE person_id IN (SELECT value FROM json_each(?))', ids),
     stmt(db, 'DELETE FROM crm_people WHERE merged_into = ?', id),
     stmt(db, 'DELETE FROM crm_people WHERE id = ?', id),
-    stmt(db, 'DELETE FROM intro_calls WHERE candidate_id IS NULL AND lower(email) IN (SELECT value FROM json_each(?))', list),
-    stmt(db, 'DELETE FROM funnel_leads WHERE lower(email) IN (SELECT value FROM json_each(?))', list),
-    stmt(db, 'DELETE FROM public_enquiries WHERE lower(reply_email) IN (SELECT value FROM json_each(?))', list),
-    stmt(db, 'DELETE FROM early_access_signups WHERE lower(email) IN (SELECT value FROM json_each(?))', list),
-    stmt(db, 'UPDATE staff_tasks SET contact_email = NULL WHERE lower(contact_email) IN (SELECT value FROM json_each(?))', outside),
     ...texts.queries,
     stmt(db, `INSERT OR IGNORE INTO crm_suppressions (email_hash, reason, created_by, created_at) SELECT value, 'erased', ?, ? FROM json_each(?)`,
       user.email, at, hashes),
     auditStaff(db, user, 'Erased a person from Contacts', id, at),
   ]);
-  return json({ erased: true, chatStays: chats.stays > 0, textsLeft: texts.left });
+  return json({ erased: true, chatStays: chats.stays > 0, textsLeft: texts.left, listed: done[elsewhere.length - 1].results[0].listed > 0 });
 }
 
 // ---------- Timeline entries staff add (notes, calls, emails, meetings, LinkedIn and social touches) ----------

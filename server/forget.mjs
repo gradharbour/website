@@ -5,27 +5,82 @@
 // gone, the person both functions below work on:
 //   account  the id of the customer account, '' for a person in Contacts who has none
 //   emails   every address of theirs, in small letters
-//   outside  the same without the addresses of the team and the company (forgetOutside)
+//   outside  the same without the addresses of the team and the company (forgetOurs)
 //   people   the ids of the records in Contacts that go
 
-// The records in Contacts that go with a customer account: its own, the ones the team merged into it, and the older one it was merged
-// into. A record whose address has another account belongs to somebody the team keeps. It stays (apart) and stands on its own again.
-async function forgetContacts(db, id, email) {
-  const rows = await all(stmt(db, `WITH root AS (SELECT id FROM crm_people WHERE candidate_id = ?1 OR email = ?2
-      OR (candidate_id IS NULL AND id = (SELECT merged_into FROM crm_people WHERE email = ?2)))
-    SELECT p.id, lower(p.email) AS email, trim(p.first_name || ' ' || p.last_name) AS name, p.merged_into AS mergedInto, p.id IN root AS root,
-      (SELECT c.id FROM candidates c WHERE lower(c.email) = lower(p.email) AND c.id <> ?1) AS account
-    FROM crm_people p WHERE p.id IN root OR p.merged_into IN root ORDER BY p.email`, id, email));
-  const stays = new Set(rows.filter((row) => row.account).map((row) => row.id));
-  const goes = rows.filter((row) => !stays.has(row.id) && (row.root || !stays.has(row.mergedInto)));
-  return { goes, apart: rows.filter((row) => row.account && (row.root || goes.some((other) => other.id === row.mergedInto))) };
+// The addresses of the team and of the company, as a Set. Somebody may have tried a form with one of them. It stands in tasks, mails and
+// notes about everybody, and a teammate signs in with it, so only the record and its forms go with such an address.
+async function forgetOurs(env) {
+  return new Set([...(await crmTeam(env)).map((person) => person.email), cleanEmail(env.GRADHARBOUR_PUBLIC_EMAIL) || COMPANY_EMAIL_DEFAULT, INBOUND_ADDRESS]);
 }
 
-// Somebody may have tried a form with an address of the team or of the company. It stands in tasks, mails and notes about everybody, so
-// only the record and its forms go with such an address.
-async function forgetOutside(env, emails) {
-  const ours = new Set([...(await crmTeam(env)).map((person) => person.email), cleanEmail(env.GRADHARBOUR_PUBLIC_EMAIL) || COMPANY_EMAIL_DEFAULT, INBOUND_ADDRESS]);
-  return emails.filter((email) => !ours.has(email));
+// What belongs to a customer account: { emails, goes, apart }. emails: the address they sign in with, the job mailbox they connected (not
+// one that has another account or is ours), and the addresses of goes. goes: the records in Contacts of these addresses, the ones the team
+// merged into them, and the older one they were merged into. A record whose address has another account belongs to somebody the team keeps.
+// It stays (apart) and stands on its own again.
+async function forgetContacts(db, id, email, ours) {
+  const found = await all(stmt(db, `WITH mine AS (SELECT ?2 AS email UNION SELECT lower(m.address) FROM job_mailboxes m WHERE m.candidate_id = ?1
+        AND lower(m.address) NOT IN (SELECT value FROM json_each(?3)) AND NOT EXISTS (SELECT 1 FROM candidates c WHERE lower(c.email) = lower(m.address) AND c.id <> ?1)),
+      root AS (SELECT id FROM crm_people WHERE candidate_id = ?1 OR email IN (SELECT email FROM mine)
+        OR (candidate_id IS NULL AND id IN (SELECT merged_into FROM crm_people WHERE email IN (SELECT email FROM mine))))
+    SELECT NULL AS id, email, '' AS name, NULL AS mergedInto, 1 AS root, NULL AS account FROM mine
+    UNION ALL SELECT p.id, lower(p.email), trim(p.first_name || ' ' || p.last_name), p.merged_into, p.id IN root,
+      (SELECT c.id FROM candidates c WHERE lower(c.email) = lower(p.email) AND c.id <> ?1)
+    FROM crm_people p WHERE p.id IN root OR p.merged_into IN root ORDER BY 2`, id, email, JSON.stringify([...ours])));
+  const rows = found.filter((row) => row.id);
+  const stays = new Set(rows.filter((row) => row.account).map((row) => row.id));
+  const goes = rows.filter((row) => !stays.has(row.id) && (row.root || !stays.has(row.mergedInto)));
+  return { goes, apart: rows.filter((row) => row.account && (row.root || goes.some((other) => other.id === row.mergedInto))),
+    emails: [...new Set([...found.filter((row) => !row.id), ...goes].map((row) => row.email))].filter(Boolean) };
+}
+
+// A call that is still to come stands in the team's calendar with their name, and only "Cancel call" takes it out there. So that comes
+// first, and a deletion waits until the calendar has followed, but never longer than two hours. A call whose message was deleted has no
+// such button any more (possible until 23 Dec 2026). It stops nothing.
+async function forgetCalls(db, { account, emails }) {
+  const { startsAt, leaving } = await stmt(db, `WITH calls AS (SELECT id, starts_at, status, enquiry_id FROM intro_calls
+      WHERE candidate_id = ?1 OR (candidate_id IS NULL AND lower(email) IN (SELECT value FROM json_each(?2))))
+    SELECT (SELECT MIN(starts_at) FROM calls WHERE status = 'booked' AND starts_at > ?3 AND enquiry_id IS NOT NULL) AS startsAt,
+      EXISTS (SELECT 1 FROM crm_jobs WHERE topic = 'calendar-cancel' AND done_at IS NULL AND created_at > ?4 AND ref_id IN (SELECT id FROM calls)) AS leaving`,
+  account, JSON.stringify(emails), now(), new Date(Date.now() - 2 * 3600000).toISOString()).first();
+  if (startsAt) fail(409, 'Cancel their call on ' + introCallLabel(startsAt) + ' first: find their message under Messages > Website and choose “Cancel call” under “More”.');
+  if (leaving) fail(409, 'Their cancelled call is still being taken out of the calendar. Try again in a few minutes.');
+}
+
+// The statements that remove everything of theirs outside Contacts and the account: what they sent us, what waits to be sent to them, a
+// log-in, and what the activity log says about their attempts to sign in. The last one counts the addresses that stay (listed).
+function forgetElsewhere(db, { account, emails, outside }, user) {
+  const any = JSON.stringify(emails), away = JSON.stringify(outside);
+  const list = (number) => `(SELECT value FROM json_each(?${number}))`;
+  const calls = `(candidate_id = ?1 OR (candidate_id IS NULL AND lower(email) IN ${list(2)}))`;
+  return [
+    // Found by address and through their forms, so these go before the forms do. booking_mail goes with its form.
+    stmt(db, `DELETE FROM mail_drafts WHERE lower(to_email) IN ${list(1)} OR lead_id IN (SELECT id FROM funnel_leads WHERE lower(email) IN ${list(2)})`, away, any),
+    stmt(db, `DELETE FROM crm_jobs WHERE lower(recipient) IN ${list(3)} OR ref_id IN (SELECT id FROM intro_calls WHERE ${calls}
+      UNION SELECT id FROM funnel_leads WHERE lower(email) IN ${list(2)} UNION SELECT id FROM public_enquiries WHERE lower(reply_email) IN ${list(2)})`, account, any, away),
+    stmt(db, `DELETE FROM pilot_notice_deliveries WHERE lower(recipient) IN ${list(1)}`, away),
+    stmt(db, `DELETE FROM inbound_mail WHERE lower(from_address) IN ${list(1)} OR enquiry_id IN (SELECT id FROM public_enquiries WHERE lower(reply_email) IN ${list(2)})`, away, any),
+    stmt(db, `DELETE FROM intro_calls WHERE ${calls}`, account, any),
+    stmt(db, `DELETE FROM funnel_leads WHERE lower(email) IN ${list(1)}`, any),
+    stmt(db, `DELETE FROM public_enquiries WHERE lower(reply_email) IN ${list(1)}`, any),
+    stmt(db, `DELETE FROM early_access_signups WHERE lower(email) IN ${list(1)}`, any),
+    stmt(db, `UPDATE staff_tasks SET contact_email = NULL WHERE lower(contact_email) IN ${list(1)}`, away),
+    // The log-in: Google sessions by account id; password, codes, wrong-password count and sessions of an email account by address.
+    stmt(db, `DELETE FROM account_sessions WHERE account_id = ?1 OR lower(email) IN ${list(2)}`, account, away),
+    ...['account_passwords', 'account_password_failures', 'account_email_codes'].map((table) => stmt(db, `DELETE FROM ${table} WHERE lower(email) IN ${list(1)}`, away)),
+    // Before somebody is signed in, the log holds the address they typed (trackAccountEvent). What happened stays.
+    stmt(db, `UPDATE staff_activity SET actor_id = 'deleted-account', actor_email = 'deleted account', candidate_id = NULL, details = NULL,
+        subject_id = CASE WHEN actor_kind = 'visitor' OR subject_id = actor_id THEN 'deleted-account' ELSE subject_id END
+      WHERE actor_kind IN ('customer', 'visitor') AND lower(actor_email) IN ${list(1)}`, away),
+    // Somebody at an employer (Hiring contacts). The team's other tools hold this address too and read the do-not-contact list by address, so
+    // it moves there. A customer's record that an email went to them stays, without the address.
+    stmt(db, `INSERT OR IGNORE INTO hiring_contact_optouts (email, source, recorded_by, recorded_at)
+      SELECT lower(email), 'gradharbour', ?2, ?3 FROM hiring_contacts WHERE lower(email) IN ${list(1)}`, away, user.email, now()),
+    stmt(db, `UPDATE hiring_contact_optouts SET reason = 'Asked to be forgotten' WHERE lower(email) IN ${list(1)}`, away),
+    stmt(db, `DELETE FROM hiring_contacts WHERE lower(email) IN ${list(1)}`, away),
+    stmt(db, `UPDATE hiring_contact_sends SET email = 'deleted contact ' || id WHERE lower(email) IN ${list(1)}`, away),
+    stmt(db, `SELECT COUNT(*) AS listed FROM hiring_contact_optouts WHERE lower(email) IN ${list(1)}`, away),
+  ];
 }
 
 // Their WhatsApp chats: { ids, stays }. A chat is theirs when the last 9 digits of a number they gave are the same (087 555 0101 and

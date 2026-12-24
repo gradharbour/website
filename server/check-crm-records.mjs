@@ -507,7 +507,7 @@ await section('C4: erasing a person removes their email drafts, queued jobs and 
     chat.run(id, wa, name, iso(), iso());
     wrote.run(id + '-1', id, wa, 'Hi, this is ' + name, iso());
   }
-  assert.deepEqual(await call('/api/staff/crm/people/' + target, { method: 'DELETE', headers: owner }), { erased: true, chatStays: false, textsLeft: 0 });
+  assert.deepEqual(await call('/api/staff/crm/people/' + target, { method: 'DELETE', headers: owner }), { erased: true, chatStays: false, textsLeft: 0, listed: false });
   assert.deepEqual(sql.prepare('SELECT email FROM early_access_signups').all().map((item) => item.email), ['stay.here@example.ie']);
   const ids = (table) => sql.prepare(`SELECT id FROM ${table} WHERE id LIKE '_-_' ORDER BY id`).all().map((item) => item.id);
   assert.deepEqual([ids('mail_drafts'), ids('crm_jobs'), ids('inbound_mail')], [['d-3'], ['j-4'], ['m-3']]);
@@ -575,9 +575,12 @@ await section('C4: erasing a person removes their email drafts, queued jobs and 
   task.run('word-4', 'Write to hr@acme.example', 'HR Team of Acme', null, iso(), iso());
   task.run('word-5', 'Address of Seán', 'sean.old@example.ie bounced. Seán Byrne has a new one.', 'sean.new@example.ie', iso(), iso());
   task.run('word-6', 'CV of Mary', 'Send it to mate@example.com first, then to gradharbour@example.com.', 'mary.kelly@example.ie', iso(), iso());
+  // A teammate signs in with that address, so the log-in stays when somebody tried a form with it.
+  sql.prepare("INSERT INTO account_passwords (email, name, password_hash, created_at, updated_at) VALUES ('mate@example.com', 'Mate', 'x', ?, ?)").run(iso(), iso());
   const textsLeft = [];
   for (const id of [annKelly, hrTeam, oldSean, (await person('mate@example.com')).id]) textsLeft.push((await eraseId(id)).textsLeft);
   assert.deepEqual(textsLeft, [1, 1, 1, 0], 'the owner reads how many other texts still hold the name');
+  assert.equal(sql.prepare("DELETE FROM account_passwords WHERE email = 'mate@example.com'").run().changes, 1, 'the teammate can still sign in');
   assert.deepEqual(['word-1', 'word-2', 'word-3', 'word-4', 'word-5', 'word-6'].map(words), [
     ['Follow up with a deleted contact', 'Mary Ann Kelly knows a deleted contact. a deleted contact called.', null],
     ['Next step with Mary Ann Kelly', 'Ann Kelly sent her.', 'mary.kelly@example.ie'],
@@ -596,7 +599,7 @@ await section('C4: erasing a person removes their email drafts, queued jobs and 
     [['number-far', 1], ['number-mary', 1]]);
   // Only a first name is asked on the contact page: it goes from the tasks about them, and nowhere else. STOP is kept, as a bare number.
   enquiry('zofia@example.pl', 'Zofia');
-  sql.prepare("INSERT INTO intro_calls (id, name, email, phone, starts_at, created_at) VALUES ('call-zofia', 'Zofia', 'zofia@example.pl', '+353 (0)87 555 0404', ?, ?)").run(iso(95000), iso());
+  sql.prepare("INSERT INTO intro_calls (id, name, email, phone, starts_at, created_at) VALUES ('call-zofia', 'Zofia', 'zofia@example.pl', '+353 (0)87 555 0404', ?, ?)").run(iso(-95000), iso());
   await sync();
   task.run('word-8', 'Reply to Zofia', 'Zofia rang twice, write to zofia@example.pl', 'zofia@example.pl', iso(), iso());
   task.run('word-9', 'Zofia Byrne wants a call', 'Not our Zofia', 'mary.kelly@example.ie', iso(), iso());
@@ -605,6 +608,38 @@ await section('C4: erasing a person removes their email drafts, queued jobs and 
   await eraseId((await person('zofia@example.pl')).id);
   assert.deepEqual(['word-8', 'word-9'].map(words), [['Reply to a deleted contact', 'a deleted contact rang twice, write to a deleted contact', null], ['Zofia Byrne wants a call', 'Not our Zofia', 'mary.kelly@example.ie']]);
   assert.deepEqual([Object.values(sql.prepare("SELECT wa_id, name, opted_out FROM wa_chats WHERE id = 'number-stop'").get()), sql.prepare("SELECT COUNT(*) AS n FROM wa_messages WHERE chat_id = 'number-stop'").get().n], [['353875550404', '', 1], 0]);
+  // Somebody who made a log-in and never opened the dashboard has no customer account, so the log-in goes here, with its lines in the log. An
+  // employer's contact also stands in Hiring contacts: it moves to the do-not-contact list there, which the team's other tools read too.
+  const halfId = await add('half.way@acme.example', 'Half', 'Way');
+  const later = iso(90000);
+  sql.prepare("INSERT INTO account_passwords (email, name, password_hash, created_at, updated_at) VALUES ('half.way@acme.example', 'Half Way', 'x', ?, ?)").run(iso(), iso());
+  sql.prepare("INSERT INTO account_password_failures (email, failures, paused_until, updated_at) VALUES ('half.way@acme.example', 1, NULL, ?)").run(iso());
+  sql.prepare("INSERT INTO account_email_codes (token_hash, email, code_hash, tries, created_at, expires_at, purpose, name, password_hash) VALUES ('t-half', 'half.way@acme.example', 'c', 0, ?, ?, 'reset', NULL, 'h')").run(iso(), later);
+  sql.prepare("INSERT INTO account_sessions VALUES ('s-half', 'email:half', 'half.way@acme.example', 'Half Way', ?)").run(later);
+  const logged = sql.prepare("INSERT INTO staff_activity (actor_kind, actor_id, actor_email, action, subject_id, occurred_at) VALUES (?, ?, 'Half.Way@acme.example', ?, 'email:half', ?)");
+  logged.run('customer', 'email:half', 'Account created with email and password', iso());
+  logged.run('visitor', 'visitor', 'Wrong password entered', iso());
+  sql.prepare("INSERT INTO hiring_contacts (id, email, full_name, title, company, company_domain, kind, verification, synced_by, created_at, updated_at) VALUES ('h-half', 'Half.Way@acme.example', 'Half Way', 'Recruiter', 'Acme', 'acme.example', 'hr', 'vendor', 'x', ?, ?)").run(iso(), iso());
+  assert.deepEqual(await eraseId(halfId), { erased: true, chatStays: false, textsLeft: 0, listed: true });
+  assert.deepEqual([holds('half.way@acme.example'), holds('Half Way')], [['hiring_contact_optouts.email'], []]);
+  assert.deepEqual(Object.values(sql.prepare("SELECT source, reason, recorded_by FROM hiring_contact_optouts WHERE email = 'half.way@acme.example'").get()), ['gradharbour', 'Asked to be forgotten', 'owner@example.com']);
+  assert.deepEqual(sql.prepare("SELECT actor_kind, actor_id, actor_email, action, subject_id FROM staff_activity WHERE actor_id = 'deleted-account' AND action <> 'Account opened' ORDER BY action").all().map((item) => Object.values(item)),
+    [['customer', 'deleted-account', 'deleted account', 'Account created with email and password', 'deleted-account'], ['visitor', 'deleted-account', 'deleted account', 'Wrong password entered', 'deleted-account']]);
+  // A call that is still to come is cancelled first.
+  const eveId = await add('eve.call@example.ie', 'Eve', 'Call');
+  sql.prepare("INSERT INTO public_enquiries (id, reply_email, message, created_at) VALUES ('enq-eve', 'eve.call@example.ie', 'Intro call booked', ?)").run(iso());
+  sql.prepare("INSERT INTO intro_calls (id, enquiry_id, name, email, starts_at, created_at) VALUES ('call-eve', 'enq-eve', 'Eve Call', 'eve.call@example.ie', '2099-01-05T11:00:00.000Z', ?)").run(iso());
+  assert.match((await eraseId(eveId, 409)).error, /^Cancel their call on .*5 January.* first: find their message under Messages > Website/);
+  // Without its message nobody can press "Cancel call", so such a call stops nothing.
+  sql.exec("UPDATE intro_calls SET enquiry_id = NULL WHERE id = 'call-eve'");
+  await eraseId(eveId);
+  assert.deepEqual(holds('eve.call@example.ie'), []);
+  // Why somebody is not to be contacted is written about them. It stands on their record and goes with it, so the activity log does not repeat it.
+  const dncId = await add('dnc.reason@example.ie', 'Dnc', 'Reason');
+  await call('/api/staff/crm/people/bulk', { method: 'POST', headers: admin, data: { ids: [dncId], action: 'dnc', value: true, reason: 'Dnc Reason is angry about a refund' } });
+  assert.equal((await record(dncId)).person.dncReason, 'Dnc Reason is angry about a refund');
+  await eraseId(dncId);
+  assert.deepEqual([holds('Dnc Reason'), holds('angry about a refund')], [[], []]);
   // Somebody who opened an account after the list was read is a customer: nothing of theirs goes this way.
   const patId = await add('pat.new@example.ie', 'Pat', 'New');
   task.run('word-7', 'Follow up with Pat New', null, 'pat.new@example.ie', iso(), iso());

@@ -225,6 +225,12 @@ assert.ok(!stored().includes('gone@acme.ie'), 'an opt-out on the Ops Console sid
 assert.deepEqual((await push([rec({ email: 'gone@acme.ie', kind: 'hr' })])).results[0], { email: 'gone@acme.ie', state: 'rejected', reason: 'opted-out' },
   'an address on the list is never stored again');
 assert.equal(synced().length, 6, 'every batch is audited');
+// Somebody who was erased in Contacts, where only a hash of the address stays, is never stored again either.
+const { createHash } = await import('node:crypto');
+sql.prepare("INSERT INTO crm_suppressions (email_hash, reason, created_by, created_at) VALUES (?, 'erased', 'owner@example.com', '2026-12-24T00:00:00.000Z')")
+  .run(createHash('sha256').update('erased@acme.ie').digest('hex'));
+assert.deepEqual((await push([rec({ email: 'Erased@acme.ie', kind: 'hr' })])).results[0], { email: 'erased@acme.ie', state: 'rejected', reason: 'opted-out' });
+assert.ok(!stored().includes('erased@acme.ie'));
 
 // Opt-outs back to the Ops Console.
 const optAll = await agent('/api/agent/contacts/optouts');
