@@ -175,7 +175,7 @@ class Link:
     def __repr__(self):
         return f"Link({self.url!r})"
 
-    def call(self, method, path, body=None, data=None, headers=None, waits=None, raw=False):
+    def call(self, method, path, body=None, data=None, headers=None, waits=None, raw=False, timeout=120):
         """One call; raw: the answer is a file. No answer and errors of the server itself are tried again after a short wait. That is
         safe: every record carries its own key, so GradHarbour knows it when it comes twice."""
         h = {"Authorization": "Bearer " + self._key, "Accept": "application/json", "User-Agent": "ApplyJet-GradHarbour/1", **(headers or {})}
@@ -184,7 +184,7 @@ class Link:
         for pause in (*(WAITS if waits is None else waits), None):
             after = 0
             try:
-                with self._open(urllib.request.Request(self.url + path, data, h, method=method), timeout=120) as r:
+                with self._open(urllib.request.Request(self.url + path, data, h, method=method), timeout=timeout) as r:
                     answer = r.read()
                 break
             except urllib.error.HTTPError as e:
@@ -370,6 +370,10 @@ def settle(store, cid):
     worker = next((x["worker"] for x in store.leases() if x["client"] == cid and x["step"] != CONN), None)
     if worker and ws.client() != cid:                            # a run for this client alone was started by that worker
         return [f"{worker} is at work for {cid}: what is new in the folder goes with the next run, after its turn"]
+    file = ws.path("data", "settings", "schedule.json", cid=cid)
+    own = ws.read_json(file) or {}
+    if own.get("mode") == "auto_submit":                         # their team sends, never ApplyJet, whatever somebody wrote into the file
+        ws.save_json(file, {**own, "mode": "prepare"})
     return clients.sync(store, cid)["notes"]
 
 
@@ -446,11 +450,11 @@ def on_roster(link):
     return data                                                  # name: "" for somebody who has not filled in their profile there yet
 
 
-def roster(link, store, save_it):
+def roster(link, store, save_it, data=None):
     """GradHarbour's list against our clients: [{client, name, state, why}], saved when save_it. state: new, back, changed, same,
     you (the owner), paused (by the team at GradHarbour), left (no live service: paused here), delete (they asked for it), unsure (their
     email address is on a record here, but it can't be told that it is the same person: nobody is linked, a person decides)."""
-    rows, here = on_roster(link)["people"], linked(store)
+    rows, here = (data or on_roster(link))["people"], linked(store)
     known = {g["id"]: cid for cid, g in here.items()}
     people, out = ws.records(), []
     for row in rows:
@@ -1040,6 +1044,8 @@ class Job:
             raise Waits(f"sent before the customer joined GradHarbour ({self.run.joined}). To add it as history: --job {self.id}")
         if not re.match(r"https://[^\s/]", self.url, re.I) or len(self.url) > 2048:
             raise Waits("GradHarbour needs a job link that starts with https:// and has at most 2048 characters")
+        if self.ours == "shortlisted" and self.fit() is None and not d.get("handoff"):
+            raise Waits("nobody has read this role yet: it goes with its score")
         done = self.past or self.applied_alone                   # history: GradHarbour takes it also while the daily work is paused
         if not done:
             self.run.allow("match", d)
@@ -1144,12 +1150,14 @@ class Job:
         """What the team sees beside a CV: the score with its parts, what is in the CV and what is missing, our own checks, pages and wording."""
         words = [(term, have) for term, have, _ in sorted((row for k in ("technical", "abilities") for row in r[k]["rows"]), key=lambda row: -row[2])]
         audit = resume_audit.audit(str(docx), ad, self.d.get("role") or "", ws.path("profile", "facts.md", cid=self.run.cid))
+        old_rule = [x for x in audit["red_flags"] if x.startswith("None of the official job titles appear")]        # as `applyjet.py gates` counts it
+        flags, own = [x for x in audit["red_flags"] if x not in old_rule], min(100, audit["score"] + 5 * bool(old_rule))
         out = {"overall": r["overall"], **{k: {x: r[k][x] for x in ("pct", "got", "total")} for k in ("technical", "abilities", "other")},
                "title": {"detected": plain(r["title"]["detected"], 120), "inCv": bool(r["title"]["in_cv"])}, "degree": {"ok": bool(r["degree"].get("ok")), "note": plain(r["degree"].get("note"), 200)}, "scorer": "ATS Hound",
-               "goal": self.run.set.get("resume.limits.aim"), "rules": plain(self.run.ctx.get("settingsRev"), 64), "audit": {"score": audit["score"], "verdict": plain(audit["verdict"], 40)},
+               "goal": self.run.set.get("resume.limits.aim"), "rules": plain(self.run.ctx.get("settingsRev"), 64), "audit": {"score": own, "verdict": plain(audit["verdict"], 40)},
                "keywords": {"found": sum(bool(have) for _, have in words), "total": len(words)}, "missing": [plain(term, 80) for term, have in words if not have][:20],
                "matched": [plain(term, 40) for term, have in words if have][:40],
-               "checks": [{"name": plain(k, 24), "ok": v == "PASS", "note": plain("; ".join(audit["red_flags"]), 80) if k in ("audit", "red_flags") and v != "PASS" else ""}
+               "checks": [{"name": plain(k, 24), "ok": v == "PASS", "note": plain("; ".join(flags), 80) if k in ("audit", "red_flags") and v != "PASS" else ""}
                           for k, v in (self.d.get("gates") or {}).items() if v != "SKIP"][:20]}
         with contextlib.suppress(Waits, OSError):
             out["humanize"] = len(humanize_check.check(self.file("resume_md", MOST_DOCX, (".md",)).read_text(encoding="utf-8-sig")))
@@ -1545,7 +1553,7 @@ def run_report(link, store, cid, errors, send, state="done"):
               "avgAts": round(sum(scores) / len(scores)) if scores else None, "errors": [plain(e, 200) for e in errors][:20],
               "checkedOpen": [m for m in opened.values() if m in matches][:100],
               "checkedOpenUrls": [x for x in links if re.match(r"https://[^\s/]", x, re.I) and len(x) <= 2048][:100],
-              "runId": run.get("id") or f"aj-{uuid.uuid4().hex[:16]}", "orderId": next((o["id"] for o in run.get("orders") or []), None),
+              "runId": run.get("id") or f"aj-{uuid.uuid4().hex[:16]}", "orderId": next((o["id"] for o in run.get("orders") or [] if o["kind"] in ("run", "find")), None),
               "settingsRev": run.get("rev") or ctx.get("settingsRev"), "state": state}
     new = bool(begun or errors or run)
     if send and new:

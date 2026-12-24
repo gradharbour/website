@@ -5,7 +5,7 @@
  "licence": "MIT, the text is in applyjet/LICENSE",
  "lists": {
   "allow.txt": "4f25eddf4a932d70c5186ac4695ef0029087fe6d5bf38b4d845a58a7f910f7eb",
-  "changes.txt": "aa21a66decab05b0317e8ca06a0d090ac7aae9508d0bb26b2c3ec4b396c767a5"
+  "changes.txt": "81b3ebc9e5e4564e770403e2533d2724a41e0711885f4965650a2c0ab07c189e"
  },
  "replaced": {
   ".claude/agents/apply-assistant.md": "754dbc385216ef92fa9a631b3a0fe175acbbb003b3393b4659908adb1e93a865",
@@ -120,7 +120,7 @@
   "tests/test_search.py": "6260f62de6cac562c8bdb47d2b3f287a12fbf6be377ace1582405e20462c207f",
   "tests/test_world.py": "543a32a3daa51c4a0e2a03314bde0f524941a3835000b66b00419f901bbb594d",
   "tools/agent_log.py": "6398714e72435307370e9a19603251a82ca9af58c2b2d2821d3d2bc4e6f733d4",
-  "tools/applyjet.py": "c04e7996b887885ce1e5c363e7db4352da053538c3169ea35637ec5865c7567c",
+  "tools/applyjet.py": "b1e88546799351163bed9437ee39e58b90878c0ff7abc3d335898e551aca81f3",
   "tools/ats_boards.py": "93694c1e55f89e51c7751dc78a1a109815138be875f85f6035f1aebd486564f7",
   "tools/ats_hound.py": "1accaf7f2ed7f10ec096b42b806dc77c42715b261b2d628872d0bb5602cb8646",
   "tools/ats_hound_test.py": "c795d08e73d6f02ee8f356766028d85be8ae2dbb137c4528f9128fc5ecd5f9cf",
@@ -155,7 +155,7 @@
   "tools/resume_audit.py": "06e3fab8e46cddfd8bacfdc9cbac01d10e1df0f16907902dde7c4abbf0f8eab1",
   "tools/run_schedule.py": "36be7fb92ff938b7505e172b3d9f4b966ee10d047a0f8186751ffaa2f4bb7dda",
   "tools/selfcheck.py": "11000148ac8d14de73d0ee8472540bb5f5b623dbea6746c2078e4cdf01f3f82c",
-  "tools/tracker.py": "a0f094f346e71ed512972e7cae3f8a4e8f45c5c551a9f5abdffcd2957961b5c6",
+  "tools/tracker.py": "a52e367a1456ffc1616a61d13b77ea8a517a0d6f3679be1bf1dcc8d4e0226549",
   "tools/world.py": "df292d9bc1f9293638471d9a54ad5bb5dbf53668dedfc08d54d063eb5ea1aa51",
   "tools/ws.py": "1a04845d98b854d2ea0cdc11e2e3518bf4aaf1beef740740b270713e81fcdf26"
  }

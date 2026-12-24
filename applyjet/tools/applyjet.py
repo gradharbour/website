@@ -64,6 +64,7 @@ ROOT = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
 import config as C  # noqa: E402  first: with --client it points APPLYJET_JOBS and the others to the client's files
 import tracker  # noqa: E402
+import progress  # noqa: E402  gradharbour/progress.py
 import world  # noqa: E402
 
 JOBS = os.environ.get("APPLYJET_JOBS") or os.path.join(ROOT, "jobs")
@@ -691,7 +692,8 @@ def gates(args):
             # first person) are hard rules: a required gate. Only the score is optional (WARN).
             add("red_flags", "FAIL" if flags_ else "PASS", "; ".join(flags_)[:300] if flags_ else
                 "no seniority, title, truth or personal-data red flags", required=True)
-            add("audit", "PASS" if score >= AUDIT_GATE else "FAIL", f"{score}/100 (aim {AUDIT_GATE}){note}", required=False)
+            least = progress.setting("gh.audit")
+            add("audit", "PASS" if score >= (least or AUDIT_GATE) else "FAIL", f"{score}/100 ({'needs' if least else 'aim'} {least or AUDIT_GATE}){note}", required=bool(least))
         except (ValueError, KeyError):
             add("red_flags", "FAIL", "audit did not run: " + (se or so).strip()[-160:], required=True)
             add("audit", "FAIL", (se or so).strip()[-160:], required=False)
@@ -1013,7 +1015,7 @@ def main(argv=None):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     args = parser().parse_args(argv)
     args.json = getattr(args, "json", False) or args.gjson
-    return args.fn(args)
+    return progress.around(args, lambda: args.fn(args))
 
 
 if __name__ == "__main__":

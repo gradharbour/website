@@ -36,8 +36,10 @@ TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
 if TOOLS not in sys.path:
     sys.path.insert(0, TOOLS)
+sys.path.append(os.path.join(ROOT, "gradharbour"))
 import config as C  # noqa: E402  first: with --client it points APPLYJET_DATA to the client's file
 import ws  # noqa: E402
+import progress  # noqa: E402  gradharbour/progress.py
 from db import CHECKED  # noqa: E402
 
 PATH = os.environ.get("APPLYJET_DATA") or os.path.join(ROOT, "data", "applications.json")
@@ -95,6 +97,14 @@ PSEUDO = {"open", "unknown", "evaluated", "gated", "followup"}
 OPEN_TTL_DAYS = 3        # an open-check older than this is re-done before more work or a submit
 FOLLOWUP_WINDOW_DAYS = 14  # a follow-up is drafted from follow_up until 14 days later; older ones are left alone
 EVAL_PASS, EVAL_MAYBE = 4.0, 3.5
+
+
+def worth(x, score):
+    """Is this job worth a resume: the lowest fit that the team set for this customer decides, else 4.0, or 3.5 with a reason."""
+    asked = progress.worth(x, score)
+    return score >= EVAL_PASS or (score >= EVAL_MAYBE and bool(x.get("eval_reason"))) if asked is None else asked
+
+
 DATE_RX = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 TIME_RX = re.compile(r"^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}.*)?$")
 
@@ -422,7 +432,7 @@ def transition(d, doc_id, status, note=None, force=False, self_applied=False, sc
             x["eval_score"] = float(s)
             x["fit"] = int(round(float(s) * 20))
             if not x.get("eval_verdict"):
-                x["eval_verdict"] = "build" if float(s) >= EVAL_PASS or (float(s) >= EVAL_MAYBE and x.get("eval_reason")) else "skip"
+                x["eval_verdict"] = "build" if worth(x, float(s)) else "skip"
         elif status == "gated":
             g = x.get("gates") or {}
             if not force and not (g and all(v in ("PASS", "SKIP", "WARN") for v in g.values()) and x.get("gates_passed")):
@@ -611,7 +621,7 @@ def stage_of(x, doc_id="<id>", follow=None):
     if s is None:
         return "shortlisted", "evaluate", (f"run the job-eval skill on {x.get('jd_file')}, then "
                                            f"`python tools/applyjet.py log {doc_id} evaluated --score <1-5>`")
-    if x.get("eval_verdict") == "skip" or s < EVAL_MAYBE or (s < EVAL_PASS and not x.get("eval_reason")):
+    if x.get("eval_verdict") == "skip" or not worth(x, s):
         return "evaluated", "skip", f"eval {s} is below the gate: `python tools/applyjet.py log {doc_id} skipped --note \"eval {s}\"`"
     md_name, code = names_for(x.get("company"))
     if not (x.get("keywords") or "").strip():
@@ -635,7 +645,7 @@ def stage_of(x, doc_id="<id>", follow=None):
     seen = dict(x.get("approved") or {})
     forced = seen.pop("forced", False)
     if not x.get("gates_passed") or not fresh or seen != fingerprint(x):
-        failed = [k for k, v in gates.items() if v == "FAIL" and k not in OPTIONAL_GATES and k != "where"]  # the place is no fault of the resume
+        failed = [k for k, v in gates.items() if v == "FAIL" and k != "where"]  # the place is no fault of the resume
         if failed and not x.get("gates_passed") and fresh:
             return "tailored", "fix-resume", ("fix " + ", ".join(failed) + " in the .md (true facts only), rebuild, "
                                               f"re-run gates; below {C.limits()['ats']:g} at the honest ceiling the candidate decides")
@@ -668,7 +678,6 @@ def unsure(mark):
             "so look in the mailbox and on the employer's page whether the application arrived")
 
 
-OPTIONAL_GATES = {"page_fill", "audit"}  # AGENTS.md section 7: shown as WARN, never block a submit
 PRI_RANK = {"high": 0, "med": 1, "medium": 1, "low": 2}
 
 

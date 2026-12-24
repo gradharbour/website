@@ -407,6 +407,103 @@ why: names only what is here
 """netcall.py: one call to a web API, JSON in and JSON out. Standard library only.
 >>>>
 
+# --- tools: the team's lowest scores, and the beat after each command
+
+=== tools/tracker.py
+why: gradharbour/progress.py knows what the team set for this customer
+<<<<
+if TOOLS not in sys.path:
+    sys.path.insert(0, TOOLS)
+====
+if TOOLS not in sys.path:
+    sys.path.insert(0, TOOLS)
+sys.path.append(os.path.join(ROOT, "gradharbour"))
+>>>>
+
+=== tools/tracker.py
+why: gradharbour/progress.py knows what the team set for this customer
+<<<<
+from db import CHECKED  # noqa: E402
+====
+import progress  # noqa: E402  gradharbour/progress.py
+from db import CHECKED  # noqa: E402
+>>>>
+
+=== tools/tracker.py
+why: the lowest fit is the team's setting, and a CV that the team asked for is written whatever the score is
+<<<<
+EVAL_PASS, EVAL_MAYBE = 4.0, 3.5
+====
+EVAL_PASS, EVAL_MAYBE = 4.0, 3.5
+
+
+def worth(x, score):
+    """Is this job worth a resume: the lowest fit that the team set for this customer decides, else 4.0, or 3.5 with a reason."""
+    asked = progress.worth(x, score)
+    return score >= EVAL_PASS or (score >= EVAL_MAYBE and bool(x.get("eval_reason"))) if asked is None else asked
+
+
+>>>>
+
+=== tools/tracker.py
+why: the lowest fit is the team's setting, and a CV that the team asked for is written whatever the score is
+<<<<
+                x["eval_verdict"] = "build" if float(s) >= EVAL_PASS or (float(s) >= EVAL_MAYBE and x.get("eval_reason")) else "skip"
+====
+                x["eval_verdict"] = "build" if worth(x, float(s)) else "skip"
+>>>>
+
+=== tools/tracker.py
+why: the lowest fit is the team's setting, and a CV that the team asked for is written whatever the score is
+<<<<
+    if x.get("eval_verdict") == "skip" or s < EVAL_MAYBE or (s < EVAL_PASS and not x.get("eval_reason")):
+====
+    if x.get("eval_verdict") == "skip" or not worth(x, s):
+>>>>
+
+=== tools/tracker.py
+why: our own check of the CV blocks when the team set its lowest score. Without that it is a WARN and never a FAIL
+<<<<
+        failed = [k for k, v in gates.items() if v == "FAIL" and k not in OPTIONAL_GATES and k != "where"]  # the place is no fault of the resume
+====
+        failed = [k for k, v in gates.items() if v == "FAIL" and k != "where"]  # the place is no fault of the resume
+>>>>
+
+=== tools/tracker.py
+why: our own check of the CV blocks when the team set its lowest score. Without that it is a WARN and never a FAIL
+<<<<
+OPTIONAL_GATES = {"page_fill", "audit"}  # AGENTS.md section 7: shown as WARN, never block a submit
+====
+>>>>
+
+=== tools/applyjet.py
+why: the team sees how far the work is, and its stop counts at once (gradharbour/progress.py)
+<<<<
+import tracker  # noqa: E402
+import world  # noqa: E402
+====
+import tracker  # noqa: E402
+import progress  # noqa: E402  gradharbour/progress.py
+import world  # noqa: E402
+>>>>
+
+=== tools/applyjet.py
+why: our own check of the CV blocks when the team set its lowest score
+<<<<
+            add("audit", "PASS" if score >= AUDIT_GATE else "FAIL", f"{score}/100 (aim {AUDIT_GATE}){note}", required=False)
+====
+            least = progress.setting("gh.audit")
+            add("audit", "PASS" if score >= (least or AUDIT_GATE) else "FAIL", f"{score}/100 ({'needs' if least else 'aim'} {least or AUDIT_GATE}){note}", required=bool(least))
+>>>>
+
+=== tools/applyjet.py
+why: the team sees how far the work is, and its stop counts at once (gradharbour/progress.py)
+<<<<
+    return args.fn(args)
+====
+    return progress.around(args, lambda: args.fn(args))
+>>>>
+
 # --- tools: the team of GradHarbour sends the applications of its customers
 
 === tools/clients.py
