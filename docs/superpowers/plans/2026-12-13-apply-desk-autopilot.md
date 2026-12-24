@@ -59,8 +59,8 @@ approves no role and no CV, and is never asked for a log-in code. The bullets be
 - State names (exact, shown in UI): Found, Dropped, Ready to decide, Ready to apply, Needs a person,
   Waiting on customer, Applied, Reply, Closed.
 - Needs-a-person reasons (exact ids): `captcha`, `sign-in`, `account`, `code`, `unreadable`.
-- Time limits: Ready to decide 24 h; Ready to apply 24 h; Needs a person 4 h reminder, 24 h to owner; Waiting on
-  customer 24 h reminder, 72 h back to Needs a person; Applied 7-day follow-up; interview/info reply 4 h.
+- Time limits: roles waiting for the team, one reminder for all every 4 h in the support hours; Waiting on
+  customer 24 h reminder, 72 h back to Needs a person; Applied: a follow-up on the customer's day (5, 7, 10, 14 days or never, 7 as standard); interview/info reply 4 h.
 
 ## Review Focus
 
