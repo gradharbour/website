@@ -84,26 +84,26 @@ const read = (path) => readFile(new URL('../' + path, import.meta.url), 'utf8');
 
 // ---------- 1. The customer's pages: no code box, no tick to approve ----------
 const dashboard = await read('dist/dashboard.html');
-const portal = await read('dist/portal.js');
-const serviceJs = await read('dist/application-service.js');
-assert.ok(!/code-request|log-in code/i.test(dashboard), 'the dashboard has no box for a log-in code');
-assert.ok(!/codeRequests|applydesk\/code|log-in code/i.test(portal), 'the dashboard script asks for no code');
-assert.ok(!/Review CV|Not for me/.test(portal), 'the roles list asks for no review and has one button, "Stop this application"');
-const form = dashboard.slice(dashboard.indexOf('id="application-permission-form"'), dashboard.indexOf('</form>', dashboard.indexOf('id="application-permission-form"')));
-assert.ok(form.length > 1000, 'the details form was found');
+const scripts = (await readdir(new URL('../dist/', import.meta.url))).filter((name) => /^(?:portal|customer-[a-z]+)\.js$/.test(name));
+assert.ok(scripts.length >= 8 && scripts.includes('customer-job.js') && scripts.includes('customer-details.js'), scripts.join(', '));
+const page = dashboard + (await Promise.all(scripts.map((name) => read('dist/' + name)))).join('\n');
+assert.ok(!/code-request|codeRequest|applydesk\/code|log-in code/i.test(page), 'the dashboard has no box for a log-in code');
+assert.ok(!/Review CV|Not for me|Approve/.test(page), 'a role asks for no review: its one button is "Stop this application"');
+assert.match(await read('dist/customer-job.js'), /text: 'Stop this application'/);
 for (const name of ['confirmed', 'tailor', 'apply', 'consent']) {
-  assert.ok(!form.includes('name="' + name + '"'), 'the details form has no "' + name + '" tick');
-  assert.ok(!new RegExp('elements\\.' + name + '\\b|\\b' + name + ':').test(serviceJs), 'the script sends no "' + name + '"');
+  assert.ok(!dashboard.includes('name="' + name + '"'), 'the details have no "' + name + '" tick');
+  assert.ok(!new RegExp('elements\\.' + name + '\\b|[{,] *' + name + ':').test(page), 'the page sends no "' + name + '"');
 }
-assert.equal((form.match(/data-application-step="/g) || []).length, 3, 'three steps of details, no permission step');
-assert.ok(/<button type="submit"[^>]*>Save my details<\/button>/.test(form), 'the last button saves the details');
-assert.ok(form.includes('name="mail"'), 'the choice of application emails is still there');
+assert.deepEqual([...dashboard.matchAll(/<input type="checkbox" id="([^"]+)"/g)].map(([, id]) => id), ['delete-sure'], 'the one tick on the page belongs to deleting the account');
+assert.equal((dashboard.match(/data-group="/g) || []).length, 5, 'five parts of details');
+assert.equal((dashboard.match(/<button class="button primary" type="submit">Save<\/button>/g) || []).length, 5, 'and each is only saved');
+assert.ok(dashboard.includes('id="mail-choice"'), 'the choice of application emails is still there');
 const setupHtml = await read('dist/staff.html');
 const setupForm = setupHtml.slice(setupHtml.indexOf('id="setup-service"'), setupHtml.indexOf('</form>', setupHtml.indexOf('id="setup-service"')));
 assert.ok(setupForm.length > 1000, 'the team form was found');
 for (const name of ['confirmed', 'tailor', 'apply']) assert.ok(!setupForm.includes('name="' + name + '"'), 'the team form has no "' + name + '" tick');
 assert.ok(!/gradharbour-delegated|consent/i.test(await read('dist/staff-setup.js')), 'the team script sends no consent');
-console.log('Passed the pages: no code box, no tick to approve, three steps of details.');
+console.log('Passed the pages: no code box, no tick to approve, five parts of details.');
 
 // ---------- 2. No route takes a code or a consent ----------
 customer('c-routes');

@@ -325,7 +325,7 @@ assert.equal(stored('c-stale').visaExpiry, '', 'expiry ignored for stamp 4');
 // The customer dashboard has no account-access tick box: since 15 Dec 2026 (#81) it stopped nothing, and the public Terms (#91)
 // describe job accounts without it. The server route went on 23 Dec 2026.
 const dashboardHtml = await readFile(new URL('../dist/dashboard.html', import.meta.url), 'utf8');
-const serviceJs = await readFile(new URL('../dist/application-service.js', import.meta.url), 'utf8');
+const detailsJs = await readFile(new URL('../dist/customer-details.js', import.meta.url), 'utf8');
 assert.doesNotMatch(dashboardHtml, /id="account-access/, 'the dashboard has no account-access tick box');
-assert.doesNotMatch(serviceJs, /account-access|will not use your LinkedIn or Indeed account/, 'the dashboard script never offers the old consent');
+assert.doesNotMatch(dashboardHtml + detailsJs, /account-access|will not use your LinkedIn or Indeed account/, 'the page never offers the old consent');
 console.log('application answers ok');

@@ -232,17 +232,17 @@ assert.equal(looking.viewing, alice);
 assert.equal(looking.own('/api/cv/one'), view(alice, 'cv/one'));
 assert.equal(looking.own('#applications'), '#applications');
 assert.equal(looking.own('https://jobs.example/api/1'), 'https://jobs.example/api/1');
-await looking.api('/api/applications?limit=5');
-assert.deepEqual(asked, [['GET', view(alice, 'applications?limit=5')]]);
-for (const method of ['POST', 'PUT', 'DELETE']) await assert.rejects(looking.api('/api/profile', { method, data: {} }), /only looking/i);
+await looking.api('/api/support?after=5');
+assert.deepEqual(asked, [['GET', view(alice, 'support?after=5')]]);
+for (const method of ['POST', 'PUT', 'DELETE']) await assert.rejects(looking.api('/api/me/details', { method, data: {} }), /only looking/i);
 assert.equal(asked.length, 1, 'a refused change is never sent');
 for (const address of ['/dashboard', '/dashboard?mailbox=connected', '/staff?customer=' + encodeURIComponent(alice), '/login']) {
   asked.length = 0;
   const usual = await sharedAt(address);
   assert.equal(usual.viewing, null, address);
   assert.equal(usual.own('/api/cv/one'), '/api/cv/one');
-  await usual.api('/api/profile', { method: 'PUT', data: {} });
-  assert.deepEqual(asked, [['PUT', '/api/profile']], address);
+  await usual.api('/api/me/details', { method: 'PUT', data: {} });
+  assert.deepEqual(asked, [['PUT', '/api/me/details']], address);
 }
 delete globalThis.location;
 // No script of the dashboard opens or fetches a customer address around own() and api(), and each address it reads is in the list above.
@@ -252,7 +252,7 @@ for (const name of [...scripts]) {
   const text = await readFile(new URL('../dist/' + name, import.meta.url), 'utf8');
   for (const [, inner] of text.matchAll(/from '\.?\/([a-z0-9-]+\.js)'/g)) if (!scripts.includes(inner)) scripts.push(inner);
 }
-assert.ok(scripts.includes('customer-tracker.js') && scripts.includes('portal.js'));
+for (const name of ['portal.js', 'customer-kit.js', 'customer-home.js', 'customer-jobs.js', 'customer-job.js', 'customer-reports.js', 'customer-details.js', 'customer-support.js']) assert.ok(scripts.includes(name), name);
 const known = reads('Alice').map((path) => path.split('?')[0]).concat('session');
 // account-menu.js checks that the person at the screen is still logged in, which is the team member in the view too.
 for (const name of scripts.filter((name) => !['portal-shared.js', 'account-menu.js'].includes(name))) {
@@ -260,10 +260,12 @@ for (const name of scripts.filter((name) => !['portal-shared.js', 'account-menu.
   for (const [line, quote] of text.matchAll(/^.*?(['"`])\/api\/.*$/gm)) {
     const start = line.indexOf(quote + '/api/');
     const ahead = line.slice(0, start);
-    assert.match(ahead, /(\bapi\(|\bown\(|\bendpoint = |\bpath = |\breturn own\()$/, name + ': a customer address goes through api() or own(): ' + line.trim().slice(0, 160));
+    // An address with a name of its own (PATHS, cvPath) is used through api() or own() as well: see below.
+    assert.match(ahead, /(\bapi\(|\bown\(|^const PATHS = \{.*|^const cvPath = \(id\) => )$/, name + ': a customer address goes through api() or own(): ' + line.trim().slice(0, 160));
     if (/method:\s*'(POST|PUT|DELETE)'/.test(line.slice(start))) continue;
     const address = line.slice(start + 6).match(/^[^'"`?]*/)[0].replace(/\/$/, '');
     assert.ok(known.some((path) => path === address || path.startsWith(address + '/')), name + ' reads /api/' + address + ', which the view does not cover');
   }
+  for (const [use, before] of text.matchAll(/^(?!const (?:PATHS|cvPath) )(.*?)\b(?:PATHS\[|cvPath\()/gm)) assert.match(before, /\b(?:api|own)\($/, name + ': ' + use.trim());
 }
 console.log('Passed the scripts: every read of ' + scripts.length + ' dashboard scripts follows the view, and no change leaves the browser.');
