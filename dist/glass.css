@@ -179,7 +179,8 @@ html body.customer-page.dash :is(.button.secondary, button.secondary) {
   border: 0; border-radius: 999px; background: var(--g-fill); color: var(--g-accent-text); box-shadow: none;
   -webkit-backdrop-filter: none; backdrop-filter: none;
 }
-html body.customer-page.dash :is(.button.secondary, button.secondary):hover { background: var(--g-accent-tint); }
+/* Only for a pointer that can hover: on a phone the tint stayed on the button after a tap. */
+@media (hover: hover) { html body.customer-page.dash :is(.button.secondary, button.secondary):hover { background: var(--g-accent-tint); } }
 html body.customer-page.dash :is(.button, button):active { transform: scale(.98); }
 
 /* ---------- Header: a frosted bar; brand mark and avatar ---------- */
@@ -282,12 +283,13 @@ html body.customer-page.dash .cd-pop.is-form { background: var(--g-solid); -webk
 html body.customer-page.dash :is(.c-top, .c-tabs, .cp-bar, .s-side) { --muted: var(--g-small); --d-ink-2: var(--g-small); }
 /* The head of a sheet stays while its text goes by under it. */
 html body.customer-page.dash .d-sheet { border-radius: 24px; scroll-padding-top: 90px; }
+html body.customer-page.dash .d-sheet:focus-visible { outline: none; } /* the whole sheet gets the keyboard when it opens; its first press goes to what can be used */
 html body.customer-page.dash :is(.d-sheet-head, .cd-ws-top) {
   --muted: var(--g-small); --d-ink-2: var(--g-small); --g-accent-text: var(--ink);
   background: var(--g-thick); box-shadow: 0 .5px 0 var(--g-hair); -webkit-backdrop-filter: var(--g-blur); backdrop-filter: var(--g-blur);
 }
 html body.customer-page.dash .d-sheet-head {
-  position: sticky; z-index: 2; top: calc(-1 * var(--space-6, 24px)); margin: calc(-1 * var(--space-6, 24px)) calc(-1 * var(--space-6, 24px)) 0; padding: 18px var(--space-6, 24px) 14px;
+  position: sticky; z-index: 2; top: calc(-1 * var(--space-6, 24px)); margin: calc(-1 * var(--space-6, 24px)) calc(-1 * var(--space-6, 24px)) 14px; padding: 18px var(--space-6, 24px) 14px;
 }
 @media (max-width: 640px) { html body.customer-page.dash .d-sheet { border-radius: 24px 24px 0 0; } }
 /* What lies behind a sheet, a window or the search is darker, not blurred as well: one blur is enough, and the page stays the page. */

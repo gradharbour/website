@@ -718,6 +718,31 @@ try {
     }
     assert.deepEqual(admin.problems, []);
     await admin.close();
+    // The same part in a sheet: what an automation listens for. A list for a source; for a WhatsApp chat a reason can be typed too, and a
+    // reason that is in no list stays through a save of something else.
+    const owner = await browser.open('owner', '/staff#workflow');
+    const make = (name, event, filterField, filterValue) => owner.run(`fetch('/api/staff/automations', { method: 'POST', headers: { 'content-type': 'application/json' }, body: ${JSON.stringify(JSON.stringify({ name, step: 'enquiries', event, filterField, filterValue, action: 'task', config: { title: 'Call back', assignee: 'owner@example.com', dueDays: 1 }, enabled: false, test: true }))} }).then((answer) => answer.json())`);
+    const ids = [(await make('From LinkedIn', 'enquiry.created', 'source', 'linkedin')).rule.id, (await make('A visa question', 'whatsapp.handoff', 'reason', 'Library: Visa')).rule.id];
+    const values = () => ids.map((id) => one('SELECT filter_value AS v FROM automation_rules WHERE id = ?', id).v);
+    await owner.reload();
+    const openRule = async (id) => { await owner.until(`document.querySelector('.wf-node[data-id="rule:${id}"]')`, 'the automation'); await owner.run(`document.querySelector('.wf-node[data-id="rule:${id}"]').focus()`); await owner.press('Enter'); await owner.sees('.wf-rule-form'); };
+    const save = async () => { await owner.click('.d-sheet .button', 'Save changes'); await owner.sees('.wf-rule-form .portal-feedback', 'Saved.'); await owner.press('Escape'); await owner.gone('.d-sheet .wf-rule-form'); };
+    await openRule(ids[0]);
+    assert.equal(await owner.run(`document.querySelector('.wf-rule-form select[name="filterValue"]').selectedOptions[0].text`), 'LinkedIn');
+    await owner.pick('.wf-rule-form [name="filterValue"]', 'whatsapp');
+    await save();
+    await openRule(ids[1]);
+    await owner.sees('.wf-rule-form .pick-open', 'Library: Visa');
+    await owner.type('.wf-rule-form [name="name"]', 'Another name');
+    await save();
+    assert.deepEqual(values(), ['whatsapp', 'Library: Visa']);
+    await openRule(ids[1]);
+    await choose(owner, '.wf-rule-form', 'Asked for a person');
+    await owner.press('Tab');
+    await save();
+    assert.deepEqual(values(), ['whatsapp', 'Asked for a person']);
+    assert.deepEqual(owner.problems, []);
+    await owner.close();
     const desk = await browser.open('bookings', '/staff#customers?customer=ada');
     await desk.until(`!document.querySelector('#staff-workspace').hidden`, 'the console');
     await desk.run(`dispatchEvent(new CustomEvent('gh:open-customer', { detail: { id: 'ada' } }))`);

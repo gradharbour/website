@@ -435,7 +435,7 @@ function taskForm(data, task, comments, prefill = {}) {
   // Who it is about: a customer by name, or anybody else by email address. What is saved is the address.
   let customers = [];
   const contact = pick('Customer, or another email', 'contactEmail', { value: value.contactEmail || '', own: true, maxlength: '254', empty: 'Nobody',
-    choices: () => customers.map((row) => ({ value: row.email, label: row.name || row.profile?.name || row.email, more: row.email })) });
+    choices: () => customers.map((row) => ({ value: row.email, label: row.name || row.profile?.name || row.email, more: row.name || row.profile?.name ? row.email : '' })) });
   const ofRole = roleOfTask(contact.field, notes, () => customers);
   customerList().then((list) => { customers = list; contact.fill(contact.field.value); ofRole.show(); });
 
@@ -654,7 +654,7 @@ async function openTask(id) {
 
 async function newTaskSheet(prefill = {}) {
   const data = await ensureData();
-  openSheet({ kicker: prefill.contactEmail ? 'New task for ' + prefill.contactEmail : 'New task', title: 'New task', body: taskForm(data, null, [], prefill) });
+  openSheet({ kicker: prefill.contactEmail ? 'For ' + prefill.contactEmail : 'Tasks', title: 'New task', body: taskForm(data, null, [], prefill) });
   document.querySelector('.d-sheet input[name="title"]')?.focus();
 }
 

@@ -36,8 +36,8 @@ export function pick(label, name, { value = '', choices = [], many = false, own 
   const told = el('p', { class: 'pick-note', role: 'status' });
   // On a phone it is a sheet from the bottom, with its name and a button to leave it.
   const pop = el('div', { class: 'pick-pop g-float', id: id + '-pop', popover: 'auto' },
-    el('div', { class: 'pick-head' }, el('strong', { text: label }), el('button', { type: 'button', class: 'button secondary compact', text: 'Done', onclick: () => shut() })), find, list, told);
-  const root = el('div', { class: wide ? 'pick is-wide' : 'pick' }, el('label', { for: id }, label, hint ? el('small', { text: hint }) : null), box, pop);
+    el('div', { class: 'pick-head' }, el('strong', { text: label }), el('button', { type: 'button', class: 'button secondary compact', text: 'Done', onclick: () => shut() })), el('div', { class: 'pick-search' }, find), list, told);
+  const root = el('div', { class: 'pick' + (many ? ' is-many' : '') + (wide ? ' is-wide' : '') }, el('label', { for: id }, label, hint ? el('small', { text: hint }) : null), box, pop);
 
   const known = () => (typeof choices === 'function' ? choices() : choices).map(asChoice);
   const chosen = () => (many ? splitList(field.value) : field.value ? [field.value] : []);
@@ -124,9 +124,11 @@ export function pick(label, name, { value = '', choices = [], many = false, own 
     pop.hidePopover();
     opener.focus({ preventScroll: true });
   }
+  // What the panel is tall when it opens: a sheet, or a panel over its box, keeps that while lines go (--open in staff-premium.css).
+  const settle = () => pop.style.setProperty('--open', pop.offsetHeight + 'px');
   function begin(typed = '') {
     if (opener.disabled || !pop.showPopover) return;
-    if (!pop.matches(':popover-open')) pop.showPopover();
+    if (!pop.matches(':popover-open')) { pop.showPopover(); settle(); }
     find.value = typed;
     draw();
     (find.hidden ? list : find).focus({ preventScroll: true });
@@ -135,7 +137,7 @@ export function pick(label, name, { value = '', choices = [], many = false, own 
     const open = event.newState === 'open';
     opener.setAttribute('aria-expanded', String(open));
     for (const [target, type] of [[window, 'scroll'], [window, 'resize'], [visualViewport, 'resize']]) target?.[open ? 'addEventListener' : 'removeEventListener'](type, moved, { capture: true, passive: true });
-    if (!open) return;
+    if (!open) { pop.style.removeProperty('--open'); return; }
     find.value = '';
     find.hidden = !own && known().length <= 8;
     draw();
@@ -145,6 +147,7 @@ export function pick(label, name, { value = '', choices = [], many = false, own 
   pop.addEventListener('toggle', (event) => {
     if (event.newState !== 'open' || pop.contains(document.activeElement)) return;
     draw();
+    settle();
     (find.hidden || matchMedia('(pointer: coarse)').matches ? list : find).focus({ preventScroll: true });
   });
   find.addEventListener('input', () => draw());

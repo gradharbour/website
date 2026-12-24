@@ -142,7 +142,7 @@ body.staff-page .crm-customer[hidden] { display: none; }
 }
 
 /* What someone types reads as text, not as bold as the label above it (.portal-form in portal.css). */
-body.staff-page :is(.crm-draft-form, .crm-reply, .wa-reply, .crm-templates, .crm-task-form, #wa-settings-form, #utm-form) :is(input, select, textarea) { font-weight: 450; }
+body.staff-page :is(.crm-draft-form, .crm-reply, .wa-reply, .crm-templates, .crm-task-form, .wf-rule-form, .set-body, #wa-settings-form, #utm-form) :is(input, select, textarea) { font-weight: 450; }
 /* WhatsApp: the switch beside the search box, and the number and assistant form. */
 body.staff-page .crm-toolbar #wa-search { margin: 0; border-color: var(--control-line); }
 body.staff-page .wa-settings > summary { font-weight: 650; }
