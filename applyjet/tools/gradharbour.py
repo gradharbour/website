@@ -1,0 +1,1437 @@
+r"""gradharbour.py: ApplyJet does the job work for GradHarbour's customers, through GradHarbour's own door: the agent link
+(/api/agent/*, contract: ../docs/AGENT-LINK.md in the website's repo). GradHarbour's database is never touched.
+
+  python tools/gradharbour.py check                     does the key work, who is on the list, who is a client here (only reads)
+  python tools/gradharbour.py roster [--save]           customers with a live service become clients; who left the list is paused
+  python tools/gradharbour.py pull <client>|--all       wishes, answers, roles, decisions and employer news into our database
+  python tools/gradharbour.py push <client>|--all [--send] [--job <application id> ...]
+                                                        roles, CVs, applications, results, employer emails, closed jobs to GradHarbour
+  python tools/gradharbour.py run-report <client> [--send]    today's numbers for GradHarbour's team
+  python tools/gradharbour.py connections <client>            the customer's job accounts, never a password
+
+roster, push and run-report only show what would happen until --save or --send is added. Every command takes --json.
+Exit code 1: something failed or was refused. Run the same command again: nothing is ever saved twice.
+
+The key: GRADHARBOUR_URL and GRADHARBOUR_AGENT_KEY in the environment, else %USERPROFILE%\.gradharbour\agent.env (with --agent NAME
+.gradharbour\agents\NAME.env), the same file Apply Desk uses. It stays outside every repo and is never printed.
+
+How customers are kept apart: every call goes through one Person, which carries one id and one email; files come only from
+that client's own folder (tools/ws.py); what GradHarbour already has is remembered per client and job (Store.remote).
+Where the data is: this tool works in the database (tools/db.py), the job tools in the client's folder. tools/clients.py makes
+both the same, before and after. In plain words, with the daily routine: docs/gradharbour.md.
+"""
+import argparse
+import base64
+import contextlib
+import datetime as dt
+import hashlib
+import http.client
+import io
+import json
+import os
+import pathlib
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import traceback
+import urllib.error
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+import zipfile
+from concurrent.futures import ThreadPoolExecutor, wait
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ats_hound  # noqa: E402
+import batch  # noqa: E402
+import clients  # noqa: E402
+import db  # noqa: E402
+import guard  # noqa: E402
+import pagecount  # noqa: E402
+import profile  # noqa: E402  tools/profile.py
+import run_schedule  # noqa: E402
+import world  # noqa: E402
+import ws  # noqa: E402
+
+CONN = ACTOR = "gradharbour"         # our name for this connection in the database, and in its change feed
+KINDS = ("match", "cv", "application", "status", "email", "close")      # the order GradHarbour asks for
+STAGE = {"match": "find", "cv": "tailor", "application": "apply", "status": "track", "email": "track", "close": "track"}
+SERVICES = {"match": ("application-support", "job-search"), "cv": ("application-support",), "application": ("application-support",)}
+ATS_FLOOR = 85                       # the contract's rule for a new CV, and ours (tools/ats_hound.py GATE)
+MOST_PDF, MOST_DOCX, MOST_LETTER = 5 * 1024 * 1024, 2 * 1024 * 1024, 6000
+LEASE = 900                          # seconds a step is ours; taken again when less than two minutes are left
+WAITS = (1, 3, 9)                    # seconds before another try after no answer or an error of the server itself
+STOP = threading.Event()             # Ctrl+C: every customer ends the current call, gives the leases back and stops
+OFFICE = threading.Lock()            # LibreOffice needs a lot of memory: one PDF at a time
+
+SENT = ("applied", "interview", "offer", "rejected")        # our statuses that mean: an application went out
+ENDED = ("closed", "skipped", "dropped")                    # ... and: no more work on this job
+THEIRS = {"applied": "submitted", "interview": "interview", "offer": "offer", "rejected": "rejected", "dropped": "withdrawn"}
+OURS = {v: k for k, v in THEIRS.items()}
+NEWS = {"received": ("Acknowledgement", "neutral"), "assessment": ("Assessment", "positive"), "interview": ("Interview", "positive"),
+        "offer": ("Offer", "positive"), "rejection": ("Rejection", "negative"), "info": ("Action", "neutral")}      # as tools/gmail_scan.py
+NEEDS_PERSON = (("captcha", r"captcha"), ("code", r"\b(code|otp)\b"), ("sign-in", r"\b(sign|log)[ -]?in\b"), ("account", r"\baccount\b"),
+                ("unreadable", r"unreadable|can.?not (read|open)|blocked"))
+COMPANY_WORDS = re.compile(r"\b(the|ltd|limited|plc|inc|incorporated|llc|llp|gmbh|corp|corporation|company|co|group|ireland|irl|dac|uc)\b")
+EMPTY = (None, "", [], {})
+WITH_TEAM = batch.READY + ": with GradHarbour's team now"       # so no worker opens the form, and tools/batch.py counts the job as ready
+WITHDRAWN = "the customer took back their permission at GradHarbour: stop all work for them"
+KEY = re.compile(r"gha_[A-Za-z0-9_-]{43}")
+AGENT = re.compile(r"[a-z][a-z0-9-]{1,39}")
+DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+
+class LinkError(Exception):
+    """A setting or a call that did not work, in plain words. status: the HTTP status, None when there was no answer."""
+
+    def __init__(self, message, status=None):
+        super().__init__(message)
+        self.status = status
+
+
+class Gone(LinkError):
+    """The person asked for deletion, or GradHarbour does not know them any more."""
+
+
+class Waits(Exception):
+    """This piece of work can't go now; the message says why. Everything else goes on."""
+
+
+class Stopped(Exception):
+    """Ctrl+C."""
+
+
+# ------------------------------------------------------------------ the door ------
+def settings(agent=None):
+    """(address, key, where they came from). The rules of Apply Desk's link.py: the environment first, then the key file."""
+    env = os.environ
+    url, key = env.get("GRADHARBOUR_URL"), env.get("GRADHARBOUR_AGENT_KEY")
+    if url and key:
+        return url, key, "the environment"
+    agent = agent or env.get("GRADHARBOUR_AGENT")
+    if agent and not AGENT.fullmatch(agent):
+        raise LinkError("An agent name has 2 to 40 small letters, digits or hyphens and starts with a letter.")
+    path = pathlib.Path(env.get("USERPROFILE") or os.path.expanduser("~"), ".gradharbour", *(["agents", f"{agent}.env"] if agent else ["agent.env"]))
+    if not path.is_file():
+        raise LinkError(f"There is no agent key on this computer yet. The owner makes one at GradHarbour (Operations > Team > Apply Desk agents) "
+                        f"and saves it themselves in {path}. See docs/gradharbour.md.")
+    if path.resolve().is_relative_to(pathlib.Path(ws.CODE).resolve()):
+        raise LinkError(f"{path} is inside this repo. Keep the key outside every repo.")
+    saved = {}
+    for line in path.read_text(encoding="utf-8-sig").splitlines():
+        name, eq, value = line.strip().partition("=")
+        if eq and not name.startswith("#"):
+            saved[name.strip()] = value.strip().strip("\"'")
+    return url or saved.get("GRADHARBOUR_URL"), key or saved.get("GRADHARBOUR_AGENT_KEY"), str(path)
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """The key goes to the address in the settings and nowhere else."""
+
+    def redirect_request(self, *args):
+        return None
+
+
+class Link:
+    """GradHarbour's agent link."""
+
+    def __init__(self, url, key, source=""):
+        try:
+            u = urllib.parse.urlsplit((url or "").strip())
+            u.port  # noqa: B018  raises on a wrong port
+        except ValueError:
+            u = urllib.parse.urlsplit("")
+        local = u.hostname in ("127.0.0.1", "localhost")
+        if not u.hostname or not (u.scheme == "https" or local and u.scheme == "http") or u.username or u.password or u.query or u.fragment:
+            raise LinkError("GRADHARBOUR_URL must look like https://gradharbour.com (http only for a test server on this computer).")
+        if not KEY.fullmatch(key or ""):
+            raise LinkError("GRADHARBOUR_AGENT_KEY is not an agent key: gha_ and 43 more characters, copied in one piece.")
+        self.url, self._key, self.source = url.strip().rstrip("/"), key, source
+        self._open = urllib.request.build_opener(_NoRedirect, *([urllib.request.ProxyHandler({})] if local else [])).open
+
+    def __repr__(self):
+        return f"Link({self.url!r})"
+
+    def call(self, method, path, body=None, data=None, headers=None, waits=None, raw=False):
+        """One call; raw: the answer is a file. No answer and errors of the server itself are tried again after a short wait. That is
+        safe: every record carries its own key, so GradHarbour knows it when it comes twice."""
+        h = {"Authorization": "Bearer " + self._key, "Accept": "application/json", "User-Agent": "ApplyJet-GradHarbour/1", **(headers or {})}
+        if body is not None:
+            data, h["Content-Type"] = json.dumps(body, ensure_ascii=False).encode(), "application/json"
+        for pause in (*(WAITS if waits is None else waits), None):
+            after = 0
+            try:
+                with self._open(urllib.request.Request(self.url + path, data, h, method=method), timeout=120) as r:
+                    answer = r.read()
+                break
+            except urllib.error.HTTPError as e:
+                problem, after = self._refused(e)
+            except (OSError, http.client.HTTPException) as e:
+                problem = LinkError(f"No answer from GradHarbour ({plain(getattr(e, 'reason', e))}). Check the internet connection. "
+                                    "Nothing is lost: run the same command again.")
+            if pause is None or after is None:
+                raise problem from None
+            if STOP.wait(max(pause, after)):
+                raise Stopped from None
+        try:
+            return answer if raw else json.loads(answer or b"{}")
+        except ValueError:
+            raise LinkError(f"The answer of {self.url} does not come from the agent link. Check GRADHARBOUR_URL.") from None
+
+    def _refused(self, e):
+        """The problem in plain words, and after how many seconds another try can help (None: it can't)."""
+        try:
+            said = json.loads(e.read() or b"{}").get("error")
+        except (ValueError, AttributeError, OSError):
+            said = None
+        said, code = plain(said or e.reason).replace(self._key, "(the key)"), e.code
+        if code >= 500:
+            return LinkError(f"GradHarbour has a problem of its own ({code}: {said}) Nothing is lost: run the same command again later.", code), 0
+        if code == 429 and re.fullmatch(r"[1-5]?\d", e.headers.get("Retry-After") or ""):
+            return LinkError(said, code), int(e.headers["Retry-After"])
+        if code == 401:
+            said += " An owner makes a new key at GradHarbour: Operations > Team > Apply Desk agents."
+        elif code < 400:
+            said = "GradHarbour sent us on to another address, and the key only goes to the one in GRADHARBOUR_URL. Check that address."
+        return LinkError(said, code), None
+
+
+class Person:
+    """One customer of GradHarbour. Every call made here carries this id and this email, so it can't reach anybody else's file."""
+
+    def __init__(self, link, id, email, alive=lambda: None):
+        self.link, self.id, self.email, self.alive = link, id, email, alive
+        self.who = {"candidateId": id, "email": email}
+        self.held = {}                         # step -> until when it is ours
+
+    def read(self, part="", raw=False):
+        """What GradHarbour knows about this person. Parts of their own: /connections (their job accounts) and /cv (a file)."""
+        return self.link.call("GET", f"/api/agent/people/{urllib.parse.quote(self.id, safe='')}{part}", headers={"X-Candidate-Email": self.email}, raw=raw)
+
+    def lease(self, kind):
+        """Make sure the step for this kind of record is ours: one agent per person and step at a time."""
+        if STOP.is_set():
+            raise Stopped
+        self.alive()
+        stage = STAGE[kind]
+        if self.held.get(stage, 0) - time.monotonic() < 120:
+            self.link.call("POST", "/api/agent/leases", {**self.who, "stage": stage, "seconds": LEASE})
+            self.held[stage] = time.monotonic() + LEASE
+
+    def release(self):
+        for stage in list(self.held):
+            with contextlib.suppress(LinkError, Stopped):      # without an answer it ends by itself after 15 minutes
+                self.link.call("POST", "/api/agent/leases/release", {**self.who, "stage": stage}, waits=(1,))
+            del self.held[stage]
+
+    def sync(self, kind, records):
+        """Send records of one kind; one result for each, in the same order."""
+        self.lease(kind)
+        sent = [{"kind": kind, **self.who, **r} for r in records]
+        results = self.link.call("POST", "/api/agent/sync", {"schema": "gradharbour.applydesk.push.v2", "records": sent}).get("results") or []
+        if [r.get("key") for r in results] != [r["key"] for r in sent]:
+            raise LinkError("GradHarbour's answer does not belong to what was sent, so nothing was marked as done. Run the same command again.")
+        return results
+
+    def file(self, method, path, data, name, type, headers=()):
+        """Send one file of a tailored CV."""
+        self.lease("cv")
+        return self.link.call(method, "/api/agent/cv" + path, data=data, headers={
+            "X-Candidate-Id": self.id, "X-Candidate-Email": self.email, "Content-Type": type, "X-Content-SHA256": sha(data),
+            "X-Filename": urllib.parse.quote(name, safe=""), **dict(headers)})
+
+
+def sha(data):
+    return hashlib.sha256(data if isinstance(data, bytes) else data.encode()).hexdigest()
+
+
+def record_key(person_id, kind, url, extra=""):
+    """The contract's key of a record. Apply Desk makes the same one, so a job sent by both is known as the same job."""
+    return sha(f"v2|{person_id}|{kind}|{db.link_key(url)}{extra}")[:32]
+
+
+def plain(text, most=300):
+    """One line without control characters, at most `most` characters the way GradHarbour (JavaScript) counts them."""
+    line = " ".join(re.sub(r"[\x00-\x1f\x7f]", " ", str(text or "")).split())
+    return line.encode("utf-16-le")[:2 * most].decode("utf-16-le", "ignore").strip()
+
+
+def employer(name):
+    """An employer's name for comparing, by GradHarbour's rule: "Initech (Ireland) Ltd." is Initech."""
+    return re.sub(r"[^a-z0-9]", "", COMPANY_WORDS.sub(" ", str(name or "").lower().replace("&", " and ")))
+
+
+def irish_day(time_text):
+    return db.moment(time_text).astimezone(run_schedule.tz()).date().isoformat()
+
+
+# ------------------------------------------------------------------ who ------------
+def linked(store):
+    """{client: {"id", "email"}} for every client who is a customer of GradHarbour."""
+    out, seen = {}, {}
+    for c in store.clients():
+        g = (c.get("external") or {}).get(CONN) or {}
+        if g.get("id") and g.get("email"):
+            if g["id"] in seen:
+                raise LinkError(f"{seen[g['id']]} and {c['id']} are linked to the same GradHarbour person. Take the link off one of them first.")
+            seen[g["id"]], out[c["id"]] = c["id"], g
+    return out
+
+
+def meet(link, store, cid):
+    """The client's Person and everything GradHarbour knows about them. Stops when the answer is about somebody else."""
+    g = linked(store)[cid]
+    person = Person(link, g["id"], g["email"])
+    try:
+        ctx = person.read()
+    except LinkError as e:
+        if e.status == 404:
+            raise Gone(f"GradHarbour knows nobody with the id and email we keep for {cid}: their account is gone, or the link in our record is "
+                       f"wrong. If it is gone, delete them here too: python tools/clients.py delete {cid} --yes", 404) from None
+        raise
+    p = ctx.get("person") or {}
+    if p.get("candidateId") != g["id"] or str(p.get("email")).lower() != g["email"].lower():
+        raise LinkError(f"GradHarbour answered about another person than {cid}. Nothing was read or sent.")
+    if p.get("deleting"):
+        raise Gone(f"{p.get('name') or cid} asked GradHarbour to delete their data. Stop all work for them and delete them here now: "
+                   f"python tools/clients.py delete {cid} --yes")
+    return person, ctx
+
+
+def fresh(have, base, new):
+    """The values of `new` that may be saved over `have`: they changed at GradHarbour since the last time (base), and nobody
+    changed them here."""
+    return {k: v for k, v in new.items() if v not in EMPTY and v != have.get(k) and v != base.get(k)
+            and (have.get(k) in EMPTY or have.get(k) == base.get(k))}
+
+
+def remember(store, cid, col, id, remote_id, base):
+    store.set_remote(cid, CONN, col, id, remote_id, sha(db.dumps(base))[:32], base)
+
+
+def save(store, cid, col, id, new, start=None, view=lambda doc: doc, along=lambda doc: {}):
+    """Save in one document what GradHarbour says (start: its other fields when it is new; view: how a saved document is read; along: the
+    fields that go with the ones that changed). Returns the names of what changed."""
+    mark = store.remote(cid, CONN, col, id) or {}
+    base, have = view(mark.get("base") or {}), view(store.client(cid) if col == "clients" else store.get(cid, col, id))
+    if have:
+        change = fresh(have, base, new)
+    elif any(v not in EMPTY for v in base.values()):            # deleted here on purpose: then it stays deleted
+        change = {}
+    else:                                                       # the standard values are nobody's choice, so GradHarbour's may still replace them
+        base = {**(start or {}), **base}
+        change = {**(start or {}), **{k: v for k, v in new.items() if v not in EMPTY}}
+    if change:
+        full = {**change, **along({**(have or {}), **change})} if {"places", "way"} & {*new} & {*change} else change
+        clients.save(store, id, **full) if col == "clients" else store.put(cid, col, {"id": id, **full}, ACTOR)
+    if any(base.get(k) != v for k, v in new.items()):
+        remember(store, cid, col, id, id, {**base, **new})
+    return sorted(change)
+
+
+def settle(store, cid):
+    """The job tools work in the client's folder and this tool in the database: make both the same (tools/clients.py). While a worker
+    has the client (tools/batch.py), that is its own work, at the end of its turn. Returns what a person should know."""
+    if not os.path.isdir(ws.root(cid)):
+        clients.add(store, cid)                                  # known in the database only: now with a folder
+    worker = next((x["worker"] for x in store.leases() if x["client"] == cid and x["step"] != CONN), None)
+    if worker and ws.client() != cid:                            # a run for this client alone was started by that worker
+        return [f"{worker} is at work for {cid}: what is new in the folder goes with the next run, after its turn"]
+    return clients.sync(store, cid)["notes"]
+
+
+def record_of(ctx):
+    """What GradHarbour knows for the client's record. consent_on: the day they last confirmed there what may be done for them."""
+    p, form = ctx["person"], ctx.get("form") or {}
+    return {"name": plain(p.get("name"), 200), "phone": plain(form.get("phone"), 60), "city": plain(form.get("city"), 120),
+            "permission": permission(form, ctx.get("preferences") or {}),
+            "start": min((s["purchasedOn"] for s in p.get("services") or [] if s.get("purchasedOn")), default=None),
+            "consent_on": form.get("jobWantedAt") and irish_day(form["jobWantedAt"])}
+
+
+# ------------------------------------------------------------------ roster ---------
+def save_schedule(store, cid, new, home=""):
+    """When, where and how much we work for them (settings/schedule). Returns the names of what changed. The places are read as
+    tools/world.py reads them, so what a person changed here stays, also when it was changed in the old fields."""
+    home = home or world.home_of(cid)
+    changed, most = save(store, cid, "settings", "schedule", new, profile.SCHEDULE_DEFAULT, lambda doc: world.settle(doc, home),
+                         lambda doc: {**{k: doc[k] for k in ("places", "way") if k in doc}, **world.old_with(doc, home)}), new.get("daily_target")
+    if most and ((store.get(cid, "settings", "schedule") or {}).get("daily_target") or 0) > most:       # GradHarbour takes no more in a day
+        store.put(cid, "settings", {"id": "schedule", "daily_target": most}, ACTOR)
+        changed.append("daily_target")
+    if (store.get(cid, "settings", "schedule") or {}).get("mode") == "auto_submit":                     # their team sends, never ApplyJet
+        store.put(cid, "settings", {"id": "schedule", "mode": "prepare"}, ACTOR)
+        changed.append("mode")
+    return changed
+
+
+def on_roster(link):
+    """GradHarbour's list: who bought job search or applications there. People with only a LinkedIn profile or a CV, for example, are
+    left out: that work is not done with ApplyJet."""
+    data = link.call("GET", "/api/agent/roster")
+    data["people"] = [{**p, "name": plain(p.get("name"), 200)} for p in data["people"] if any(s["service"] in SERVICES["match"] for s in p["services"])]
+    return data                                                  # name: "" for somebody who has not filled in their profile there yet
+
+
+def roster(link, store, save_it):
+    """GradHarbour's list against our clients: [{client, name, state, why}], saved when save_it. state: new, back, changed, same,
+    you (the owner), paused (by the team at GradHarbour), left (no live service: paused here), delete (they asked for it), unsure (their
+    email address is on a record here, but it can't be told that it is the same person: nobody is linked, a person decides)."""
+    rows, here = on_roster(link)["people"], linked(store)
+    known = {g["id"]: cid for cid, g in here.items()}
+    people, out = ws.records(), []
+    for row in rows:
+        cid = known.get(row["candidateId"])
+        same = [] if cid else [c for c, r in people.items() if str(r.get("email")).strip().lower() == row["email"].lower()]
+        if ws.ME in same:
+            out.append({"client": ws.ME, "name": row["name"] or row["email"], "state": "you", "why": "the owner is not made a client"})
+        elif same and (len(same) > 1 or same[0] in here or not same_name(people[same[0]].get("name"), row["name"])):
+            out.append({"client": None, "name": row["name"] or row["email"], "state": "unsure", "why": f"{row['email']} is also on the record of "
+                        + " and ".join(f"{c} ({people[c].get('name')})" for c in same) + ". Nobody was linked. Correct the wrong record, then run this again"})
+        else:
+            try:
+                out.append(on_list(link, store, cid or next(iter(same), None), row, save_it))
+            except ws.WsError as e:                              # their phone number is on another record, for example: the others go on
+                out.append({"client": cid, "name": row["name"] or row["email"], "state": "unsure", "why": str(e)})
+    there = {row["candidateId"] for row in rows}
+    return out + [off_list(link, store, cid, g, save_it) for cid, g in here.items() if cid != ws.ME and g["id"] not in there]
+
+
+def same_name(a, b):
+    """Nora Byrne is Nora Kelly Byrne and Byrne, Nora, but not Omar Haddad."""
+    a, b = set(ws.plain(a).split()), set(ws.plain(b).split())
+    return bool(a and b) and (a <= b or b <= a)
+
+
+def on_list(link, store, cid, row, save_it):
+    """A customer with a live service: a new client, or one whose dates, limits or name may have changed. While the team has paused Apply
+    Desk for them at GradHarbour, they are paused here too."""
+    old, name, on = ws.record(cid) if cid else {}, row["name"] or row["email"], bool(row.get("autopilot"))
+    was, status = (old.get("external") or {}).get(CONN) or {}, old.get("status")
+    limits, mark = {"daily_target": row["dailyCap"], "weekly_target": row.get("weeklyGoal")}, {**was, "id": row["candidateId"], "email": row["email"]}
+    new = {"plan": plain(", ".join(f"{s['label']} until {s['expiresOn']}" for s in row["services"]), 200),
+           "end": max(s["expiresOn"] for s in row["services"] if s["service"] in SERVICES["match"])}
+    back = on and status == "paused" and was.get("paused") and old.get("consent_on")        # we paused them, not a person here
+    if back:
+        new["status"] = "active"
+    if back or status != "paused":
+        mark.pop("paused", None)
+    if status == "active" and not on:
+        new["status"], mark["paused"] = "paused", ws.today()
+    new["external"] = {**(old.get("external") or {}), CONN: mark}
+    change = {k: v for k, v in new.items() if old.get(k) != v}
+    state = "new" if not old else "paused" if not on else "back" if back else "changed" if change else "same"
+    if save_it:
+        if old:
+            settle(store, cid)
+            if (store.get(cid, "settings", "schedule") or {}).get("mode") == "auto_submit":        # first this: only their team sends for them
+                store.put(cid, "settings", {"id": "schedule", "mode": "prepare"}, ACTOR)
+            clients.save(store, cid, **change)
+        else:
+            cid = new_client(link, store, row, name, new)
+        if save(store, cid, "clients", cid, {"name": name, "email": row["email"]}) + save_schedule(store, cid, limits) and state == "same":
+            state = "changed"
+        settle(store, cid)
+    return {"client": cid, "name": name, "state": state,
+            "why": f"{new['plan']}; at most {row['dailyCap']} a day" + (f", goal {row['weeklyGoal']} a week" if row.get("weeklyGoal") else "")
+            + ("" if on else "; Apply Desk is paused for them at GradHarbour, so no new work")}
+
+
+def new_client(link, store, row, name, new):
+    """Record and folder. Paused at first: a person looks at their papers, then python tools/clients.py check <id> and resume <id>."""
+    known = {**record_of(Person(link, row["candidateId"], row["email"]).read()), "name": name, "email": row["email"]}
+    cid = clients.new_id(store, name.partition("@")[0])          # without a name there, theirs is the email address for now
+    clients.add(store, cid, **known, **new)
+    remember(store, cid, "clients", cid, cid, known)
+    return cid
+
+
+def off_list(link, store, cid, g, save_it):
+    """A client who is not on GradHarbour's list any more: paused, and never deleted by this tool."""
+    c = store.client(cid)
+    try:
+        p = meet(link, store, cid)[1]["person"]
+        state, why = "left", "no live service for job search or applications at GradHarbour" if p["mode"] == "active" else "they switched the application service off at GradHarbour"
+    except Gone as e:
+        state, why = "delete", str(e)
+    if save_it and c["status"] == "active":
+        clients.save(store, cid, status="paused", external={**c["external"], CONN: {**g, "paused": ws.today()}})
+    return {"client": cid, "name": c["name"], "state": state, "why": why}
+
+
+# ------------------------------------------------------------------ pull -----------
+VISA = {"eu-eea-uk": "EU, EEA or UK citizen", "stamp-4": "Stamp 4", "stamp-1g": "Stamp 1G", "stamp-2": "Stamp 2",
+        "critical-skills": "Critical Skills Employment Permit", "general-employment": "General Employment Permit"}
+NOTICE = {"immediate": "None, can start at once", "1-week": "1 week", "2-weeks": "2 weeks", "1-month": "1 month", "2-months": "2 months",
+          "3-months": "3 months"}
+DEGREE = {"secondary": "Secondary school", "certificate": "Certificate or diploma", "bachelor": "Bachelor's degree", "master": "Master's degree",
+          "phd": "PhD"}
+YES = {"yes": "Yes", "no": "No", "needs": "Yes"}
+DIVERSITY = {"prefer-not": "Prefer not to say", "answer-own": "Ask the customer each time, never answer for them"}
+UNSURE = clients.UNSURE              # "to be confirmed": python tools/clients.py check looks for it
+DRAFT = re.compile(r" \[draft ([0-9a-f]{12})\]")
+
+
+def words(text):
+    return [w.strip() for w in re.split(r"[,;\n]", str(text or "")) if w.strip()]
+
+
+def names(fields):
+    return ", ".join(fields).replace("_", " ")
+
+
+def languages(form):
+    return ", ".join(f"{x['language']} ({x.get('level')})" for x in form.get("languages") or [] if x.get("language"))
+
+
+def land_of(form, wishes=None):
+    """(country, currency) of the form: the country it names, else Ireland; the currency of their wishes, else the one of that country."""
+    said = str(form.get("country") or "").strip()
+    cc = said.upper() if said.upper() in world.LANDS else next((p["cc"] for p in world.place_of(said) if p["cc"]), "") or "IE"
+    return cc, str((wishes or {}).get("currency") or "").strip().upper() or world.LANDS[cc].get("cur") or "EUR"
+
+
+def plan_there(ctx):
+    """Where and how they want to work, in the words of our plan (tools/world.py). What they did not say is left out."""
+    form, wants = ctx.get("form") or {}, looking_for(ctx)
+    cc, money = land_of(form, ctx.get("preferences"))
+    modes, pay = " ".join(wants["work_modes"]).lower(), str(wants["minimum_pay"] or "").replace(",", "").strip()
+    known = lambda p: p["cc"] or p["area"] or p["maybe"]
+    places = [p["label"] for p in world.place_of(str(form.get("locations") or "")) if known(p)]
+    places += [f"{p['label']}, {world.LANDS[cc]['n']}" for x in wants["locations"] for p in world.place_of(x) if not known(p)]    # a small town
+    spoken = [world.language(x["language"]) for x in form.get("languages") or [] if x.get("language")
+              and not re.match(r"\W*(?:basic|beginner|elementary|a1|a2)\b", str(x.get("level") or ""), re.I)]
+    return {k: v for k, v in {
+        "places": list(dict.fromkeys(places)),
+        "way": modes and ("onsite" if "remote" not in modes else "any" if re.search(r"hybrid|on.?site|office|person", modes) else "remote"),
+        "languages": list(dict.fromkeys(filter(None, spoken))),
+        "min_pay": re.fullmatch(r"\d+(\.\d+)?", pay) and float(pay) and {"amount": int(float(pay)), "currency": money, "period": "year"}}.items() if v}
+
+
+def answers(form):
+    """[(question, answer)] for application forms, with the questions of Apply Desk's answers.md. Only what the customer filled in."""
+    f, cc, money = form.get, *land_of(form)
+    said = [("Phone", f("phone")), ("City or county", f("city")), (f"Right to work in {world.the(cc)}", YES.get(f("authorised"))),
+            ("Needs visa sponsorship now or in the future", YES.get(f("sponsorship"))), ("Notice period", NOTICE.get(f("noticePeriod"))),
+            ("Earliest start date", f("startDate")), ("Availability", f("availability")), (f"Expected salary ({money} per year)", f("expectedPay")),
+            (f"Minimum salary ({money} per year)", f("minimumPay")), ("Current job title", f("currentTitle")), ("Current employer", f("currentEmployer")),
+            ("Highest education", DEGREE.get(f("educationLevel"))), ("Subject", f("educationSubject")), ("College or university", f("educationSchool")),
+            ("Year finished", f("educationYear")), ("Languages and level", languages(form)), ("Willing to relocate", YES.get(f("relocate"))),
+            ("Acceptable commute", f("commute")), ("Full driving licence", YES.get(f("drivingLicence"))), ("LinkedIn", f("linkedin")),
+            ("Portfolio or website", f("portfolio")), ("Diversity questions", DIVERSITY.get(f("diversity"))), ("Their own saved answers", f("answers"))]
+    return [(q, str(a).strip()) for q, a in said if a not in EMPTY]
+
+
+def permission(form, wishes):
+    """Their right to work, for the client's record. Application forms ask for it; it never goes on a resume."""
+    kind, until = VISA.get(form.get("visaType")), form.get("visaExpiry")
+    if not kind:
+        kind, until = wishes.get("permissionType"), wishes.get("permissionEnd")
+    own = plain(form.get("workRight"), 300)
+    return ". ".join(x for x in (f"{kind}, valid until {until}" if kind and until else kind, own and f"In their own words: {own}") if x)
+
+
+def looking_for(ctx):
+    """What the customer wants, and why the team declined roles: for finding and ranking jobs (settings/gradharbour)."""
+    form, wishes, reasons = ctx.get("form") or {}, ctx.get("preferences") or {}, [m.get("declineReason") for m in ctx.get("matches") or []]
+    return {"joined_on": ctx["person"].get("joinedOn"), "roles": words(form.get("roles") or (ctx.get("profile") or {}).get("targetRoles")),
+            "role_family": wishes.get("roleFamily"), "keywords": words(wishes.get("keywords")), "locations": words(form.get("locations")),
+            "work_modes": words(form.get("workModes")), "seniority": form.get("seniority") or wishes.get("seniority"),
+            "employment_types": words(form.get("employmentTypes")), "programme_types": words(form.get("programmeTypes")),
+            "industries": words(form.get("industries")), "never_apply_to": words(form.get("exclusions")),
+            "minimum_pay": form.get("minimumPay") or wishes.get("minimumAnnualPay"), "currency": wishes.get("currency"),
+            "declined": {r: reasons.count(r) for r in sorted(filter(None, set(reasons)))}}
+
+
+def own_cv(person):
+    """The lines of the CV that the customer gave GradHarbour, None when there is none for us (or their switch for automatic work is
+    off). GradHarbour's rule: read it for the facts and never keep the file."""
+    try:
+        data = person.read("/cv", raw=True)
+    except LinkError as e:
+        if e.status == 404:
+            return None
+        raise
+    try:
+        from pypdf import PdfReader
+        lines = [plain(x, 500) for page in PdfReader(io.BytesIO(data)).pages for x in page.extract_text().splitlines() if x.strip()]
+    except BaseException:                                        # pypdf is missing or broken (see tools/pagecount.py), or the PDF is
+        lines = []
+    return lines or ["(No text could be read. Open the CV in GradHarbour's Operations.)"]
+
+
+def profile_parts(ctx):
+    """The parts of profile/candidate.json that the search for jobs goes by (tools/companies.py), as the customer said it at GradHarbour."""
+    form, wants = ctx.get("form") or {}, looking_for(ctx)
+    pay, places, said = wants["minimum_pay"], wants["locations"], languages(form)
+    cc, money = land_of(form, ctx.get("preferences"))
+    return {"targets": wants["roles"] and {"roles": wants["roles"], "avoid_employers": wants["never_apply_to"]},
+            "locations": places and {"accept": places, "search_place": places[0], "country_code": cc},
+            "min_salary": pay and {"currency": money, "amount": pay, "period": "year"},
+            "languages": said and {"fluent": said.split(", ")}}
+
+
+def write_profile(store, cid, ctx):
+    """profile/candidate.json: a part that is still the template's gets what the customer said, or goes away when they said nothing (then the
+    tools do not filter by it). A part that a person worked on stays. Returns the names of the parts that have something new."""
+    path, form = ws.path("profile", "candidate.json", cid=cid), ctx.get("form") or {}
+    old, template = ws.read_json(path), ws.read_json(os.path.join(ws.CODE, "profile.template", "candidate.json"))
+    if not old:                                                  # python tools/clients.py check says that it is missing
+        return []
+    base = (store.remote(cid, CONN, "files", "candidate.json") or {}).get("base") or {}
+    keep = {k: v for k, v in old.items() if k in profile.REQUIRED_KEYS or v != template.get(k) or "<" not in json.dumps(v)}
+    links = {k: re.sub(r"^https?://(www\.)?|/$", "", v or "") for k, v in
+             (("linkedin", form.get("linkedin") or ctx["person"].get("linkedin")), ("website", form.get("portfolio")))}
+    keep["contact"] = [x for x in keep["contact"] if "<" not in str(x.get("value")) or x.get("field") not in links]
+    keep["contact"] += [{"field": k, "value": v} for k, v in links.items() if v and v != base.get(k) and k not in [x.get("field") for x in keep["contact"]]]
+    parts = profile_parts(ctx)
+    new = {**keep, **fresh(keep, base, parts)}
+    if new != old:
+        ws.save_json(path, new)
+    if {**parts, **links} != base:
+        remember(store, cid, "files", "candidate.json", "candidate.json", {**parts, **links})
+    return [k for k in ("contact", *parts) if k in new and new[k] != old.get(k)]
+
+
+def facts_draft(ctx, cv=None):
+    """profile/facts.md for a new customer: what they typed on GradHarbour's forms, under the headings of clients/demo-nora/profile/facts.md, and
+    the lines of their own CV. Nothing is added or worked out, all of it still has to be confirmed, and work permission is left out."""
+    p, form, theirs = ctx["person"], ctx.get("form") or {}, ctx.get("profile") or {}
+
+    def line(label, *values):
+        text = ", ".join(plain(v, 1500) for v in values if v not in EMPTY)
+        return [f"- {label}: {text} ({UNSURE})"] if text else []
+    claims = [f"- {plain(x, 2000)}" for x in str(form.get("facts") or "").splitlines() if x.strip()]
+    parts = {
+        "Identity and contact": line("Name", form.get("name") or p.get("name")) + line("Location", form.get("city") or theirs.get("location"))
+        + line("Phone", form.get("phone")) + line("Email", p["email"]) + line("LinkedIn", form.get("linkedin") or p.get("linkedin"))
+        + line("Website", form.get("portfolio")) + line("Languages", languages(form)),
+        "Work rights (forms only, never on the resume)": ["- Left out on purpose: see the client's record and their saved answers."],
+        "Targets": line("Roles", form.get("roles") or theirs.get("targetRoles")) + line("Level", form.get("seniority"))
+        + line("Location", form.get("locations")) + line("Kind of work", form.get("workModes"), form.get("employmentTypes"))
+        + line("Start", NOTICE.get(form.get("noticePeriod")), form.get("startDate")),
+        "Official titles (source of the real level word in resume designations)": line("Now", form.get("currentTitle"), form.get("currentEmployer"))
+        + ["- Missing: a table with every employer, the official title and the dates. Ask the customer."],
+        "Experience (real facts per job; keep titles and dates exactly)": line("In their own words", form.get("experience")),
+        "Education (always fill in on every portal)": line("Highest", DEGREE.get(form.get("educationLevel")) or theirs.get("educationLevel"),
+                                                           form.get("educationSubject"), form.get("educationSchool"), form.get("educationYear")),
+        "Tools really used": line("Skills they named", form.get("skills") or theirs.get("skills")),
+        "Proof I can use (official record; read by tools/resume_audit.py)": claims and ["What they wrote about themselves, NOT confirmed:", *claims],
+        f"From their own CV ({UNSURE})": cv and [
+            "Copied from the CV they gave GradHarbour (the file is not kept here: that is GradHarbour's rule). Move what is true into the parts above, "
+            "ask about the rest, then delete this part.", "", *(f"> {x}" for x in cv)],
+    }
+    head = (f"# Candidate facts: {plain(form.get('name') or p.get('name'))}\n\n**DRAFT, {UNSURE}.** The customer typed this on GradHarbour's forms. Nobody "
+            f"has checked it and nothing was added. Go through it with them: correct it, fill in what is missing, take out every \"({UNSURE})\" and "
+            "this paragraph. Until then no resume of theirs goes out.")
+    body = "".join(f"\n\n## {h}\n\n" + "\n".join(lines or ["- Nothing yet. Ask the customer."]) for h, lines in parts.items()) + "\n"
+    return f"{head} [draft {sha(head + body)[:12]}]{body}"
+
+
+def write_facts(store, cid, person, ctx):
+    """Save the draft. A file that a person has worked in is never touched: then the new one is put beside it. Says what happened."""
+    form, typed, path = ctx.get("form") or {}, sha(facts_draft(ctx)), pathlib.Path(ws.path("profile", "facts.md", cid=cid))
+    old, mark = path.read_text(encoding="utf-8-sig") if path.exists() else "", store.remote(cid, CONN, "files", "facts.md") or {}
+    same = old and mark.get("digest") == typed                   # the customer changed nothing on the form since the last time
+    if same and mark["base"]["cv"]:
+        return None
+    cv = own_cv(person)
+    if cv is None and (same or not any(form.get(k) for k in ("facts", "skills", "experience", "educationSchool", "currentTitle"))):
+        return None
+    new = facts_draft(ctx, cv)
+    template = set(pathlib.Path(ws.CODE, "profile.template", "facts.md").read_text(encoding="utf-8").splitlines())
+    empty = all(x in template or re.match(r"# Candidate facts:|- (Name|Location|Phone|Email):", x) for x in old.splitlines())
+    ours = DRAFT.search(old) and sha(DRAFT.sub("", old, count=1))[:12] == DRAFT.search(old)[1]
+    if not (empty or ours):
+        path = path.with_name("facts.new.md")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(new, encoding="utf-8", newline="\n")
+    if cv and not any(path.parent.glob("base_cv.*")):            # python tools/clients.py check wants to know where their own CV is
+        path.with_name("base_cv.txt").write_text(f"The CV of {plain(ctx['person'].get('name'))} is at GradHarbour (Operations > Customers). Read it there: "
+                                                 "GradHarbour's rule is that the file is never saved here.\n", encoding="utf-8", newline="\n")
+    store.set_remote(cid, CONN, "files", "facts.md", "facts.md", typed, {"cv": cv is not None})
+    return ("profile/facts.md: a draft, go through it with the customer" if empty or ours else
+            "what the customer wrote now is in profile/facts.new.md: compare it with your profile/facts.md, then delete it")
+
+
+def pull(link, store, cid, out):
+    """What GradHarbour knows about one customer, into our database. What was changed here since the last time stays."""
+    person, ctx = meet(link, store, cid)
+    if ctx["person"]["mode"] == "withdrawn":
+        return wait_for(out, "all", cid, WITHDRAWN)
+    with store.batch():                                          # all of it, or nothing
+        changed = save(store, cid, "clients", cid, record_of(ctx))
+        if changed:
+            say(out, "client", cid, "updated", names(changed))
+        new = pull_answers(store, cid, ctx.get("form") or {})
+        if new:
+            say(out, "answers", cid, "updated", f"{len(new)}: {', '.join(new)}")
+        wants = {k: v for k, v in looking_for(ctx).items() if v not in EMPTY}       # a plain copy: the customer changes it at GradHarbour
+        if wants != {k: v for k, v in (store.get(cid, "settings", CONN) or {}).items() if k not in db.META}:
+            store.put(cid, "settings", {"id": CONN, **wants}, ACTOR, replace=True)
+            say(out, "wishes", cid, "updated", names(wants))
+        changed = save_schedule(store, cid, {"job_families": wants.get("roles"), **plan_there(ctx)}, land_of(ctx.get("form") or {})[0])
+        if changed:
+            say(out, "schedule", cid, "updated", names(changed))
+        pull_jobs(store, cid, ctx, out)
+    changed = write_profile(store, cid, ctx)
+    if changed:
+        say(out, "profile", cid, "written", f"profile/candidate.json: {names(changed)}")
+    told = write_facts(store, cid, person, ctx)
+    if told:
+        say(out, "facts", cid, "written", told)
+
+
+def pull_answers(store, cid, form):
+    """The answers for application forms, one document each. Returns the questions that changed."""
+    said = {db.slug(q): {"q": q, "a": a} for q, a in answers(form)}
+    new = [x["q"] for n, (id, x) in enumerate(said.items(), 1) if save(store, cid, "answers", id, x, start={"order": n})]
+    for x in store.list(cid, "answers"):                         # taken back at GradHarbour, and nobody changed it here
+        if x["id"] not in said and x.get("a") == ((store.remote(cid, CONN, "answers", x["id"]) or {}).get("base") or {}).get("a", UNSURE):
+            store.remove(cid, "answers", x["id"], ACTOR)
+            remember(store, cid, "answers", x["id"], x["id"], {})
+            new.append(f"{x['q']} (taken back)")
+    return new
+
+
+def our_part(ctx):
+    """The status of a job at GradHarbour when the rest is up to their team: the role with its CV, or only the role for a customer who
+    bought no more than the search for jobs."""
+    has = {s["service"] for s in ctx["person"].get("services") or []}
+    return "shortlisted" if has.intersection(SERVICES["match"]) and not has.intersection(SERVICES["cv"]) else "tailored"
+
+
+def pull_jobs(store, cid, ctx, out):
+    part = our_part(ctx)
+    for d, t, mark in pairs(store, cid, jobs_there(ctx)):
+        if not t:
+            continue
+        base = mark.get("base") or {}
+        id, status = old_job(store, cid, d, t, base, out, part) if d else new_job(store, cid, t, out, part)
+        keep = {**base, "there": t["status"], "says": {**(base.get("says") or {}), **t["says"]}, **({"agreed": status} if alike(status, t["status"]) else {})}
+        if keep != base or mark.get("remote_id") != t["id"]:
+            remember(store, cid, "applications", id, t["id"], keep)
+
+
+def old_job(store, cid, d, t, base, out, part):
+    """A job that is on both sides. Returns (its id, its status now)."""
+    status, was = newer(d["status"], t["status"], base, t["sent"]), (d.get("external") or {}).get(CONN) or {}
+    values, email, told = fresh(d, base.get("says") or {}, t["says"]), news(d, t), []
+    change = {**values, **email}
+    if status != d["status"]:
+        change.update(status=status, activity=[*(d.get("activity") or []), event("status", d["status"], status)])
+        change.update({"handoff": None} if status in SENT and d.get("handoff") else {})      # as tools/tracker.py does it
+        told.append(f"{d['status']} to {status}")
+    if status == t["status"] == part and not d.get("handoff"):
+        change["handoff"] = WITH_TEAM
+    if was != t["info"]:
+        change["external"] = {**(d.get("external") or {}), CONN: t["info"]}
+        told += [f"decision: {t['decision']}"] * (was.get("decision", "pending") != t["decision"])
+    told += [f"email: {email['email_summary']}"] if email else []
+    told += [names(values)] if values else []
+    if change:
+        store.put(cid, "applications", {"id": d["id"], **change}, ACTOR)
+    if told:
+        say(out, "job", d["id"], "updated", "; ".join(told))
+    if not alike(status, t["status"]) and t["status"] not in ("shortlisted", "tailored") and t["status"] != base.get("there"):
+        say(out, "job", d["id"], "look", f"GradHarbour says {t['status']}, here it is {status}. Ours stays: check which one is right")
+    return d["id"], status
+
+
+def new_job(store, cid, t, out, part):
+    """A job that somebody else put on the customer's list at GradHarbour."""
+    new = {**{k: v for k, v in t["says"].items() if v not in EMPTY}, **news({}, t), "status": t["status"], "source": "GradHarbour",
+           "external": {CONN: t["info"]}, "activity": [event("created", None, t["status"])], **({"handoff": WITH_TEAM} if t["status"] == part else {})}
+    d, state = store.add(cid, "applications", new, ACTOR)
+    if state == "duplicate":                                     # a second opening with the same company and role
+        d = store.put(cid, "applications", {"id": f"{d['id'][:100]}-{t['id'][:8]}", **new}, ACTOR)[0]
+    say(out, "job", d["id"], "new", t["status"])
+    return d["id"], t["status"]
+
+
+def event(type, old, new):
+    return {"at": db.now(), "type": type, "from": old, "to": new, "note": "GradHarbour"}
+
+
+# ------------------------------------------------------------------ jobs on both sides
+# What we remember about a job that is on both sides (Store.remote, base): there: their status when we last looked or changed it;
+# agreed: the last status that was the same on both sides; says: their other values; cv: the CV we sent; email: the last email we sent.
+NO_PLACE = "Not stated"
+
+
+def alike(a, b):
+    return a == b or a in ENDED and b in ENDED
+
+
+def jobs_there(ctx):
+    """GradHarbour's roles and applications of one customer: one entry per job, in our words."""
+    sent, out = {a["matchId"]: a for a in ctx.get("applications") or []}, []
+    for m in ctx.get("matches") or []:
+        a = sent.get(m["id"]) or {}
+        done = bool(a or m.get("applicationRecorded"))
+        status = (OURS.get(a.get("status"), "applied") if done else "closed" if m.get("closedAt")
+                  else "skipped" if m.get("decision") == "declined" else "tailored" if m.get("reviewCvId") else "shortlisted")
+        hound = not str(m.get("reviewCvId")).startswith("auto-")  # CVs of GradHarbour's own engine have another kind of score
+        updates = sorted(a.get("updates") or [], key=lambda u: u["receivedAt"])
+        info = {"match": m["id"], "application": a.get("id"), "decision": m.get("decision"), "declined": m.get("declineReason"),
+                "withdrawn": m.get("withdrawnAt"),               # the customer took the approval back
+                "cv": m.get("reviewCvFilename"), "notes": a.get("notes"), "updates": updates}
+        out.append({
+            "id": m["id"], "url": m["url"], "status": status, "sent": done, "application": a.get("id"), "decision": m.get("decision"),
+            "cv": m.get("reviewCvSha256"), "cv_id": m.get("reviewCvId"), "news": updates, "info": {k: v for k, v in info.items() if v not in EMPTY},
+            "says": {"company": m["company"], "role": m["role"], "location": m["location"] if m["location"] != NO_PLACE else None, "link": m["url"],
+                     "date": a.get("submittedOn"), "follow_up": a.get("followUpOn"), "confirmation": a.get("evidenceUrl"),
+                     "ats_score": (m.get("reviewCvAtsScore") if hound else None)}})
+    return out
+
+
+def pairs(store, cid, there):
+    """[(our job or None, their job or None, what we remember)]. The same job: the match we know, else the same link, else the same
+    company and role."""
+    ours = [(d, store.remote(cid, CONN, "applications", d["id"]) or {}) for d in store.list(cid, "applications", order="id")]
+    ways = [(lambda d, mark: mark.get("remote_id"), lambda t: t["id"]), (lambda d, mark: db.job_link(d.get("link")), lambda t: db.job_link(t["url"])),
+            (lambda d, mark: db.job_key(d["company"], d["role"]), lambda t: db.job_key(t["says"]["company"], t["says"]["role"]))]
+    found, free = {}, {t["id"]: t for t in there}
+    for of_ours, of_theirs in ways:
+        table = {}
+        for t in free.values():
+            table.setdefault(of_theirs(t), t)
+        for d, mark in ours:
+            t = table.get(of_ours(d, mark) or None) if d["id"] not in found else None      # an empty form is no match
+            if t and t["id"] in free:
+                found[d["id"]] = free.pop(t["id"])
+    links = {db.job_link(t["url"]): id for id, t in found.items()}
+    return ([(d, found.get(d["id"]), mark if d["id"] in found else {**mark, "twin": links.get(db.job_link(d.get("link")) or None)}) for d, mark in ours]
+            + [(None, t, {}) for t in free.values()])
+
+
+def newer(here, there, base, sent):
+    """Which status is right when a job has one on both sides: the side that moved since the last time. When both moved, the one that
+    is further along, and ours when that does not decide it."""
+    if alike(here, there) or there == base.get("there"):
+        return here
+    if base.get("agreed") and alike(here, base["agreed"]):
+        return there
+    return there if (6 if sent and there in ENDED else clients.AHEAD[there]) > clients.AHEAD[here] else here
+
+
+def news(d, t):
+    """Their newest employer email, when it is newer than the one we have."""
+    u = t["news"][-1] if t["news"] else None
+    if not u or irish_day(u["receivedAt"]) <= (d.get("email_date") or ""):
+        return {}
+    label, tone = NEWS.get(u["category"], NEWS["info"])
+    return {"email_summary": label + (f": {u['subject']}" if u.get("subject") else ""), "email_tone": tone, "email_date": irish_day(u["receivedAt"]),
+            "email_from": u.get("sender"), "email_url": None}
+
+
+# ------------------------------------------------------------------ push -----------
+class Job:
+    """One of our jobs on its way to GradHarbour. There is a method for each kind of record: it gives what to send, None when there is
+    nothing to send, or raises Waits with the reason."""
+
+    def __init__(self, run, d, t, mark):
+        self.run, self.d, self.t, self.base, self.twin = run, d, t, dict(mark.get("base") or {}), mark.get("twin")
+        self.known = mark.get("remote_id")
+        self.id, self.ours, self.url = d["id"], d["status"], t["url"] if t else d.get("link") or ""
+        # sent before the customer joined GradHarbour: history, which nobody there approved
+        self.past = self.ours in SENT and (d.get("date") or "9") <= run.joined and not (t and (t["sent"] or t["decision"] == "approved"))
+
+    def record(self, kind, text, extra="", **fields):
+        return {"text": text, "record": {"key": record_key(self.run.person.id, kind, self.url, extra), "url": self.url,
+                                         **{k: v for k, v in fields.items() if v is not None}}}
+
+    def match(self):
+        d = self.d
+        if self.t or self.ours in ENDED:
+            return None
+        if self.twin:
+            raise Waits(f"the same job as {self.twin}: keep one of them (python tools/db.py check)")
+        if self.known:
+            raise Waits("GradHarbour took this role off the customer's list")
+        if self.past and self.id not in self.run.named:
+            raise Waits(f"sent before the customer joined GradHarbour ({self.run.joined}). To add it as history: --job {self.id}")
+        if not re.match(r"https://[^\s/]", self.url, re.I) or len(self.url) > 2048:
+            raise Waits("GradHarbour needs a job link that starts with https:// and has at most 2048 characters")
+        self.run.allow("match", None if self.past else d)
+        n = d.get("fit") if d.get("fit") is not None else round(d["eval_score"] * 20) if d.get("eval_score") else None
+        fit = n is not None and {"score": n, "verdict": "Strong fit" if n >= 80 else "Good fit" if n >= 65 else "Fair fit" if n >= 50 else "Weak fit",
+                                 "flags": [plain(d["warning"], 160)] if d.get("warning") else []}
+        person = next((why for why, rx in NEEDS_PERSON if re.search(rx, d.get("handoff") or "", re.I)), None)
+        return self.record("match", f"{d['company']}, {d['role']}", company=plain(d["company"], 160), role=plain(d["role"], 160),
+                           location=plain(d.get("location"), 160) or NO_PLACE, source=plain(d.get("source"), 40) or None, fit=fit or None, needsPerson=person)
+
+    def file(self, field, most, kind):
+        """A file of this job. It has to be in this client's own folder: a name that leads anywhere else is refused."""
+        try:
+            path = pathlib.Path(ws.path(self.d.get(field) or "", cid=self.run.cid))
+        except ws.WsError as e:
+            raise Waits(str(e)) from None
+        if not self.d.get(field) or not path.is_file():
+            raise Waits(f"the file is missing ({field}: {self.d.get(field) or 'not set'})")
+        if path.suffix.lower() not in kind or path.stat().st_size > most:
+            raise Waits(f"{path.name} must be a {' or '.join(kind)} file of at most {most // 1024} KB")
+        return path
+
+    def checked(self, path):
+        """Nothing of another person may be in this paper (tools/guard.py)."""
+        r = guard.check(str(path), self.run.cid, records=self.run.records)
+        if not r["ok"]:
+            raise Waits(f"{path.name}: {r['problems'][0]}" + (f" And {len(r['problems']) - 1} more: python tools/guard.py check "
+                                                              f"{ws.rel(path, self.run.cid)} --client {self.run.cid}" if r["problems"][1:] else ""))
+        return path
+
+    def cv(self):
+        t, had = self.t, self.base.get("cv") or {}
+        if not t or t["sent"] or t["status"] in ENDED or self.ours not in ("tailored", *SENT):
+            return None
+        if not self.d.get("resume") and (self.past or t["cv"]):  # history without its CV, or a role that somebody else wrote the CV for
+            return None
+        docx = self.file("resume", MOST_DOCX, (".docx",))
+        letter = self.letter()
+        source, pdf = sha(docx.read_bytes()), docx.with_suffix(".pdf")
+        if t["cv"] and not had and pdf.is_file() and sha(pdf.read_bytes()) == t["cv"]:      # sent before, but the answer never reached us
+            had = self.base["cv"] = {"sha256": t["cv"], "source": source}
+        ours = t["cv"] and t["cv"] == had.get("sha256")
+        new = not ours or had["source"] != source
+        need = [k for k, still in (("pdf", new), ("docx", new or had.get("docx") != source), ("letter", letter and (new or had.get("letter") != sha(letter)))) if still]
+        if not need:
+            return None
+        if new and t["cv"] and t["decision"] == "approved":
+            raise Waits("the team approved this role with " + ("the version before this one" if ours else "another CV") + ", and that one stays")
+        if new and t["cv"] and not ours and self.id not in self.run.named:
+            raise Waits(f"GradHarbour has another CV for this role already. To put yours in its place: --job {self.id}")
+        self.run.allow("cv", None if self.past else self.d)
+        score, report = self.ats(docx) if new else (None, None)
+        if new and not self.past:
+            facts = pathlib.Path(ws.path("profile", "facts.md", cid=self.run.cid))
+            if facts.is_file() and UNSURE in facts.read_text(encoding="utf-8-sig").lower():
+                raise Waits("the customer's facts are not confirmed yet: go through profile/facts.md with them")
+            if self.d.get("gates_passed") is not True:
+                raise Waits("the CV has not passed the checks: python tools/applyjet.py gates")
+            if (score or 0) < ATS_FLOOR:
+                raise Waits(f"the CV scores {score or 'nothing yet'} on ATS Hound and needs {ATS_FLOOR}")
+        if score is None and new:
+            raise Waits("the CV has no ATS score yet: python tools/applyjet.py gates")
+        self.checked(docx)
+        if new and not self.past:
+            if self.run.room <= 0:
+                raise Waits(f"the limit of {self.run.cap} CVs a day is reached. The rest goes tomorrow")
+            self.run.room -= 1
+        text = f"{docx.stem}, " + (f"ATS {score}" if new else "nothing new") + ("".join(f", {n}" for k, n in (("docx", "Word copy"), ("letter", "cover letter")) if k in need))
+        return {"text": text, "need": need, "docx": docx, "source": source, "score": score, "report": report, "letter": letter}
+
+    def ats(self, docx):
+        """(score, breakdown) of exactly this file against the job ad, as the gates do it. Without the ad: the score in the tracker."""
+        try:
+            ad = ats_hound.read(str(self.file("jd_file", MOST_DOCX, (".txt", ".md"))))
+        except Waits:
+            ad = self.d.get("jd")
+        if not ad:
+            return self.d.get("ats_score"), None
+        r = ats_hound.score(ats_hound.read(str(docx)), ad)
+        parts = {k: {x: r[k][x] for x in ("pct", "got", "total")} for k in ("technical", "abilities", "other")}
+        missing = [plain(term, 80) for k in ("technical", "abilities") for term, have, _ in sorted(r[k]["rows"], key=lambda row: -row[2]) if not have]
+        report = {"overall": r["overall"], **parts, "title": {"detected": r["title"]["detected"], "inCv": r["title"]["in_cv"]}, "degree": r["degree"],
+                  "missing": missing[:20]}
+        return r["overall"], base64.urlsafe_b64encode(json.dumps(report, ensure_ascii=False).encode()).decode().rstrip("=")
+
+    def letter(self):
+        """The cover letter as text, from its greeting on (forms ask for the contact details themselves). None without a letter."""
+        if not self.d.get("letter"):
+            return None
+        w = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+        signs = {w + "br": "\n", w + "tab": " "}
+        with zipfile.ZipFile(self.checked(self.file("letter", MOST_DOCX, (".docx",)))) as z:
+            page = ET.fromstring(z.read("word/document.xml"))
+        paragraphs = ("".join((e.text or "") if e.tag == w + "t" else signs.get(e.tag, "") for e in p.iter()).strip() for p in page.iter(w + "p"))
+        text = "\n\n".join(p for p in paragraphs if p)
+        text = text[(re.search(r"^dear\b", text, re.I | re.M) or re.match("", text)).start():]
+        if not text or len(text) > MOST_LETTER:
+            raise Waits(f"the cover letter has {len(text)} characters, and GradHarbour takes 1 to {MOST_LETTER}")
+        return text
+
+    def pdf(self, docx):
+        """The PDF beside the Word file, made with LibreOffice when it is missing or older."""
+        pdf = docx.with_suffix(".pdf")
+        if not pdf.is_file() or pdf.stat().st_mtime < docx.stat().st_mtime:
+            with OFFICE, tempfile.TemporaryDirectory() as tmp:
+                try:
+                    subprocess.run([pagecount.soffice(), "-env:UserInstallation=" + pathlib.Path(pagecount.office_home(self.run.cid)).as_uri(),
+                                    "--headless", "--convert-to", "pdf", "--outdir", tmp, str(docx)], check=True, capture_output=True, timeout=180)
+                    shutil.copyfile(os.path.join(tmp, pdf.name), pdf)
+                except (SystemExit, OSError, subprocess.SubprocessError) as e:
+                    raise Waits(f"LibreOffice could not make the PDF of {docx.name} ({plain(e, 120)})") from None
+        data = pdf.read_bytes()
+        if not data.startswith(b"%PDF-") or len(data) > MOST_PDF:
+            raise Waits(f"{pdf.name} is not a PDF of at most {MOST_PDF // 1048576} MB")
+        return data
+
+    def application(self):
+        t, d, today = self.t, self.d, ws.today()
+        if self.ours not in SENT or not t or t["sent"]:
+            return None
+        if t["status"] in ENDED:
+            raise Waits(f"at GradHarbour this role is {t['status']}, and here it says {self.ours}. Settle it with the team")
+        sent_on = d.get("date") or (d.get("applied_at") and irish_day(d["applied_at"]))
+        if not sent_on or sent_on > today:
+            raise Waits("the day it was sent is missing or in the future (date)")
+        fields = {"submittedOn": sent_on, "evidenceUrl": d.get("confirmation") if re.match("https://", d.get("confirmation") or "") else None,
+                  "coverLetter": True if d.get("letter") else False if d.get("letter_needed") is False else None}
+        if self.past:                                            # carries its outcome too, with the day of it
+            if self.ours != "applied":
+                if not sent_on <= (d.get("email_date") or "") <= today:
+                    raise Waits(f"the day of the answer ({self.ours}) is missing (email_date)")
+                fields.update(status=THEIRS[self.ours], statusOn=d["email_date"])
+            self.run.allow("application")
+            return self.record("application", f"sent on {sent_on}, as history", past=True, cvSha256=t["cv"], **fields)
+        if t["decision"] != "approved":
+            raise Waits("GradHarbour's team has not approved this role yet")
+        if not t["cv"] or t["cv"] != (self.base.get("cv") or {}).get("sha256"):
+            raise Waits("the CV the team approved is not the one we sent, so we can't say which one the employer got. Record it at GradHarbour")
+        self.run.allow("application")
+        return self.record("application", f"sent on {sent_on}", matchId=t["id"], cvSha256=t["cv"], followUpOn=d.get("follow_up"), **fields)
+
+    def status(self):
+        t, want = self.t, THEIRS.get(self.ours)
+        if not t or not t["sent"] or not want or t["status"] == self.ours:
+            return None
+        if t["status"] != self.base.get("there"):
+            raise Waits(f"GradHarbour says {t['status']} now: run pull first")
+        if self.base.get("tried") == want:
+            raise Waits(f"GradHarbour takes each status once per job, and it had '{want}' before. Set it there by hand")
+        return self.record("status", f"{t['status']} to {self.ours}", "|" + want, applicationId=t["application"], status=want)
+
+    def email(self):
+        t, d = self.t, self.d
+        if not t or not t["sent"] or not d.get("email_summary") or not "2020" <= (d.get("email_date") or "") <= ws.today():
+            return None
+        label, _, subject = d["email_summary"].partition(": ")
+        kind = next((k for k, (name, _) in NEWS.items() if name.lower() == label.strip().lower()), "info")
+        if any(u["category"] == kind and irish_day(u["receivedAt"]) == d["email_date"] for u in t["news"]):
+            return None                                          # GradHarbour reads the customer's job mailbox itself and has it
+        send = self.record("email", f"{d['email_summary'][:80]} ({d['email_date']})", "|" + (d.get("email_id") or f"applyjet:{d['email_date']}:{kind}"),
+                           applicationId=t["application"], category=kind, receivedOn=d["email_date"], subject=plain(subject or label, 200),
+                           **{"from": plain(d.get("email_from"), 200) or None})
+        return send if send["record"]["key"] != self.base.get("email") else None
+
+    def close(self):
+        t, d = self.t, self.d
+        if not t or t["sent"] or t["status"] in ENDED or self.ours not in ENDED:
+            return None
+        if t["decision"] == "approved" and self.ours != "closed":
+            raise Waits(f"the team approved this role, and here it says {self.ours}. Settle it with them")
+        why = {"closed": ("The advert is closed", d.get("open_reason")), "skipped": ("Left out by ApplyJet", d.get("eval_reason")),
+               "dropped": ("Dropped by ApplyJet", None)}[self.ours]
+        reason = plain(": ".join(filter(None, why)), 200)
+        return self.record("close", reason, matchId=t["id"], reason=reason)
+
+    def done(self, kind, sent, result):
+        """GradHarbour has it. Remember that at once, so it never goes twice and a later change over there is seen."""
+        t = self.t
+        if kind == "match":
+            t = self.t = {"id": result["id"], "url": self.url, "status": "shortlisted", "sent": False, "application": None, "decision": "pending",
+                          "cv": None, "cv_id": None, "news": []}
+        elif kind == "cv":
+            t.update(cv=result["sha256"], cv_id=result["id"], status="tailored")
+            self.base["cv"] = {"sha256": result["sha256"], "source": sent["source"]}
+        elif kind == "application":
+            t.update(sent=True, application=result["id"], status=OURS[sent["record"].get("status", "submitted")])
+        elif kind == "status":
+            t["status"] = self.ours
+        elif kind == "email":
+            self.base["email"] = sent["record"]["key"]
+        else:
+            t["status"] = "closed"
+        if kind != "email":                                      # an email changes no status, so a change over there still counts as new
+            self.base["there"] = t["status"]
+            if alike(self.ours, t["status"]):
+                self.base["agreed"] = t["status"]
+        self.keep()
+        if self.run.send and self.ours in ("shortlisted", "tailored") and t["status"] == self.run.part and not self.d.get("handoff"):
+            self.run.store.put(self.run.cid, "applications", {"id": self.id, "handoff": WITH_TEAM}, ACTOR)
+
+    def keep(self):
+        if self.run.send:
+            remember(self.run.store, self.run.cid, "applications", self.id, self.t["id"], self.base)
+
+
+class Push:
+    """Everything that goes to GradHarbour for one customer in one run. send=False: only say what would go."""
+
+    def __init__(self, link, store, cid, out, alive, send, named, row):
+        self.store, self.cid, self.out, self.send, self.named = store, cid, out, send, named
+        self.person, self.ctx = meet(link, store, cid)
+        self.person.alive = alive
+        self.joined, self.records, self.part = self.ctx["person"].get("joinedOn") or "", ws.records(), our_part(self.ctx)
+        self.on, self.cap = row.get("autopilot"), row.get("dailyCap", 0)      # row: this customer on GradHarbour's list
+        self.never = {employer(x) for x in words((self.ctx.get("form") or {}).get("exclusions"))} - {""}
+        self.room = self.cap - row.get("builtToday", 0)
+        jobs = [Job(self, d, t, mark) for d, t, mark in pairs(store, cid, jobs_there(self.ctx)) if d and (not named or d["id"] in named)]
+        wrong = named - {j.id for j in jobs}
+        if wrong:
+            raise LinkError(f"{cid} has no application {', '.join(sorted(wrong))}.")
+        self.jobs = sorted(jobs, key=lambda j: ({"high": 0, "low": 2}.get(j.d.get("priority"), 1), -(j.d.get("fit") or 0), j.id))      # the best get the room
+
+    def allow(self, kind, job=None):
+        """New work needs a live service at GradHarbour, Apply Desk not paused there, a client who is active here, and for a new job (job) an
+        employer they want. Results of older work always go."""
+        p = self.ctx["person"]
+        if p["mode"] != "active":
+            raise Waits("the customer's application service is switched off at GradHarbour")
+        if not any(s["service"] in SERVICES[kind] for s in p["services"]):
+            raise Waits("the customer has no live service for this at GradHarbour")
+        if kind == "application":
+            return
+        if not self.on:
+            raise Waits("the team has paused Apply Desk for this customer at GradHarbour, so they get no new roles or CVs")
+        why = ws.why_not(self.records[self.cid])
+        if why:
+            raise Waits(f"{self.cid} gets no new work now: {why}")
+        if job and employer(job["company"]) in self.never:
+            raise Waits(f"the customer never wants to work for {job['company']}: leave it out (python tools/applyjet.py log <id> skipped)")
+
+    def run(self):
+        if self.ctx["person"]["mode"] == "withdrawn":
+            return wait_for(self.out, "all", self.cid, WITHDRAWN)
+        try:
+            for kind in KINDS:
+                ready = []
+                for job in self.jobs:
+                    try:
+                        what = getattr(job, kind)()
+                    except Waits as e:
+                        wait_for(self.out, kind, job.id, e)
+                        continue
+                    if what:
+                        ready.append((job, what))
+                if not self.send:
+                    for job, what in ready:
+                        say(self.out, kind, job.id, "would go", what["text"])
+                        job.done(kind, what, {"id": None, "sha256": "new"})       # so that the next kinds can be worked out too
+                elif ready:
+                    self.cvs(ready) if kind == "cv" else self.sync(kind, ready)
+        finally:
+            self.person.release()
+
+    def sync(self, kind, ready):
+        """Send records of one kind, 50 in one call: they always fit in the 256 KB that GradHarbour takes."""
+        while ready:
+            part, ready = ready[:50], ready[50:]
+            try:
+                results = self.person.sync(kind, [what["record"] for _, what in part])
+            except LinkError as e:
+                if e.status not in (403, 409, 429):
+                    raise
+                for job, _ in part + ready:                      # the step is not ours now; the other steps may be
+                    wait_for(self.out, kind, job.id, e)
+                return
+            there = None
+            for (job, what), r in zip(part, results):
+                if r["state"] == "rejected":
+                    say(self.out, kind, job.id, "rejected", r.get("error"))
+                    continue
+                if r["state"] == "duplicate" and kind == "match":           # somebody else sent it, or the team took it off the list
+                    there = there or {t["id"]: t for t in jobs_there(self.person.read())}
+                    job.t = there.get(r["id"])
+                    if not job.t:
+                        wait_for(self.out, kind, job.id, "GradHarbour took this role off the customer's list")
+                        continue
+                    job.keep()
+                elif r["state"] == "duplicate" and kind == "status":        # known from before, so nothing changed over there
+                    job.base["tried"] = what["record"]["status"]
+                    job.keep()
+                else:
+                    job.done(kind, what, r)
+                say(self.out, kind, job.id, r["state"], what["text"])
+
+    def cvs(self, ready):
+        """One CV after the other: the PDF, its Word copy, its cover letter. A CV that is refused does not stop the next one."""
+        for n, (job, what) in enumerate(ready):
+            ours = False
+            try:
+                self.person.lease("cv")
+                ours = True
+                say(self.out, "cv", job.id, self.cv(job, what), what["text"])
+            except Waits as e:
+                wait_for(self.out, "cv", job.id, e)
+            except LinkError as e:
+                if e.status in (403, 429) or e.status == 409 and not ours:       # no service, no room, or another agent is at it
+                    for other, _ in ready[n:]:
+                        wait_for(self.out, "cv", other.id, e)
+                    return
+                if e.status not in (404, 409, 413, 415, 422):
+                    raise
+                say(self.out, "cv", job.id, "rejected", str(e))
+
+    def cv(self, job, what):
+        state, person, docx = "updated", self.person, what["docx"]
+        if "pdf" in what["need"]:
+            data = job.pdf(docx)
+            head = {"X-Record-Key": record_key(person.id, "cv", job.url, "|" + sha(data)), "X-Match-Id": job.t["id"], "X-ATS-Score": str(what["score"]),
+                    "X-Job-Url": urllib.parse.quote(job.url, safe="%/:?#[]@!$&'()*+,;=~")}
+            head.update({"X-ATS-Report": what["report"]} if what["report"] else {}, **({"X-Past-Application": "true"} if job.past else {}))
+            r = person.file("PUT", "", data, docx.stem + ".pdf", "application/pdf", head)
+            job.done("cv", what, {"id": r["id"], "sha256": sha(data)})
+            state = r["state"]
+        cv = job.base["cv"]
+        if "docx" in what["need"]:
+            person.file("POST", f"/{job.t['cv_id']}/docx", docx.read_bytes(), docx.name, DOCX)
+            cv["docx"] = what["source"]
+            job.keep()
+        if "letter" in what["need"]:
+            person.lease("cv")
+            person.link.call("POST", f"/api/agent/cv/{job.t['cv_id']}/cover-letter", {**person.who, "text": what["letter"]})
+            cv["letter"] = sha(what["letter"])
+            job.keep()
+        return state
+
+
+# ------------------------------------------------------------------ the rest --------
+def run_report(link, store, cid, errors, send):
+    """The numbers of our work for one customer since the last report, for GradHarbour's team. A worker's run that found nothing is reported
+    too: their owner gets a task when GradHarbour hears of no run for six hours."""
+    person, ctx = meet(link, store, cid)
+    last = (store.remote(cid, CONN, "agent_runs", "last-report") or {}).get("base") or {}
+    seq, events = last.get("seq", 0), []
+    while True:
+        page = store.changes(seq, cid)
+        if not page["items"]:
+            break
+        events, seq = events + page["items"], page["next"]
+    # what we did ourselves, and each run that tools/batch.py began; the first report covers today only
+    events = [e for e in events if e["actor"] != ACTOR and (last or irish_day(e["ts"]) == ws.today())
+              and (e["collection"] == "applications" or e["collection"] == "agent_runs" and e["action"] == "created")]
+    begun = events[0]["ts"] if events else None
+    events = [e for e in events if e["collection"] == "applications"]
+    jobs = {d["id"]: d for d in store.list(cid, "applications")}
+    touched = {field: {e["id"] for e in events if field in e["fields"] and e["id"] in jobs} for field in ("gated_at", "open_checked")}
+    built = [jobs[x] for x in touched["gated_at"] if jobs[x].get("gates_passed") is True]
+    ends = list({e["id"]: e["values"]["status"][1] for e in events if "status" in e.get("values", {})}.values())
+    scores = [d["ats_score"] for d in built if d.get("ats_score")]
+    matches = {m["id"] for m in ctx.get("matches") or []}
+    checked = [(store.remote(cid, CONN, "applications", x) or {}).get("remote_id") for x in sorted(touched["open_checked"]) if jobs[x].get("open_check") == "open"]
+    now = db.now()
+    report = {"startedAt": begun or now, "finishedAt": now, "found": len({e["id"] for e in events if e["action"] == "created"}),
+              "built": len(built), "dropped": {k: n for k, n in (("fit", ends.count("skipped")), ("closed", ends.count("closed"))) if n},
+              "avgAts": round(sum(scores) / len(scores)) if scores else None, "errors": [plain(e, 200) for e in errors][:20],
+              "checkedOpen": [m for m in checked if m in matches][:100]}
+    new = bool(begun or errors)
+    if send and new:
+        r = link.call("POST", "/api/agent/runs", {**person.who, **{k: v for k, v in report.items() if v is not None}}, waits=())      # never twice
+        store.set_remote(cid, CONN, "agent_runs", "last-report", r.get("id"), "", {"seq": seq})
+    return {**report, "sent": send and new, "nothing_new": not new}
+
+
+def check(link, store):
+    """What works, in plain words. Reads GradHarbour's list and nothing else."""
+    data, here = on_roster(link), linked(store)
+    known = {g["id"]: cid for cid, g in here.items()}
+    names = {p["candidateId"]: p["name"] or p["email"] for p in data["people"]}
+    try:
+        office = bool(pagecount.soffice())
+    except SystemExit:
+        office = False
+    return {"address": link.url, "key": f"works (from {link.source})", "customers": len(names),
+            "clients_here": sorted(known[x] for x in names if x in known), "not_here_yet": sorted(n for x, n in names.items() if x not in known),
+            "autopilot_off": sorted(names[p["candidateId"]] for p in data["people"] if not p.get("autopilot")), "libreoffice": office,
+            "busy": [f"{x['agent']} has the {x['stage']} step of {names.get(x['candidateId'], 'somebody')} until {x['expiresAt'][11:16]} UTC"
+                     for x in data.get("leases") or []]}
+
+
+# ------------------------------------------------------------------ many customers ---
+def say(out, kind, job, state, text=""):
+    out["did"].append({"kind": kind, "job": job, "state": state, "text": str(text or "")})
+
+
+def wait_for(out, kind, job, why):
+    out["waits"].append({"kind": kind, "job": job, "why": str(why)})
+
+
+@contextlib.contextmanager
+def claimed(store, cid):
+    """Our own claim on this client (for the list: on the owner), so that no second run does the same on this computer. Gives a function
+    that takes it again when less than five minutes are left."""
+    me, until = f"gradharbour-{os.getpid()}", 0
+
+    def alive():
+        nonlocal until
+        if until - time.monotonic() < 300:
+            store.claim(cid, CONN, me, LEASE)
+            until = time.monotonic() + LEASE
+    alive()
+    try:
+        yield alive
+    finally:
+        store.release(cid, CONN, me)
+
+
+def each(store, cids, work, parallel):
+    """work(client, out, alive) for several customers at the same time. A problem with one customer never stops the others."""
+    def one(cid):
+        out = {"client": cid, "name": store.client(cid)["name"], "ok": False, "did": [], "waits": [], "error": None}
+        try:
+            if STOP.is_set():
+                raise Stopped
+            with claimed(store, cid) as alive:
+                for note in settle(store, cid):
+                    wait_for(out, "folder", cid, note)
+                work(cid, out, alive)
+                settle(store, cid)
+            out["ok"] = not any(x["state"] == "rejected" for x in out["did"])
+        except Stopped:
+            out["error"] = "Stopped. What is done stays done: run the same command again for the rest."
+        except (LinkError, db.DbError, SystemExit) as e:         # SystemExit: ws.WsError
+            out["error"] = str(e)
+            if getattr(e, "status", None) == 401:                # the key is refused, for everybody
+                STOP.set()
+        except Exception as e:                                   # a mistake in this tool: say where, and go on with the others
+            at = traceback.extract_tb(e.__traceback__)[-1]
+            out["error"] = f"{type(e).__name__}: {e} ({os.path.basename(at.filename)}, line {at.lineno})"
+        return out
+
+    for name in ("SIGINT", "SIGTERM", "SIGBREAK"):
+        if hasattr(signal, name) and threading.current_thread() is threading.main_thread():
+            signal.signal(getattr(signal, name), lambda *_: STOP.set())
+    with ThreadPoolExecutor(max(1, parallel)) as pool:
+        jobs = [pool.submit(one, cid) for cid in cids]
+        while wait(jobs, timeout=0.3).not_done:                  # short waits, or Windows does not hear Ctrl+C
+            pass
+    return [j.result() for j in jobs]
+
+
+def chosen(a, store):
+    """The clients a command is for. A run that was started for one client (APPLYJET_CLIENT, --client) works for that one only."""
+    mine, everybody, all_of_them = ws.client(), [cid for cid in linked(store) if cid != ws.ME], getattr(a, "all", False)
+    if mine != ws.ME and (all_of_them or a.name not in (None, mine)):
+        raise LinkError(f"This run works for {mine} only.")
+    if all_of_them:
+        return everybody
+    name = a.name or mine
+    if name not in everybody:
+        raise LinkError(("Name a client" + (", or --all for everybody." if hasattr(a, "all") else ".") if name == ws.ME else f"{name} is not a GradHarbour customer here.")
+                        + f" There are: {', '.join(everybody) or 'none yet (python tools/gradharbour.py roster --save)'}.")
+    return [name]
+
+
+def show(rows):
+    if not rows:
+        print("There are no GradHarbour customers here yet: python tools/gradharbour.py roster --save")
+    for r in rows:
+        print(f"\n{r['name']} ({r['client']})" + ("" if r["did"] or r["waits"] or r["error"] else ": nothing new"))
+        for x in r["did"]:
+            print(f"  {x['kind']:<12}{x['state']:<11}" + (x["job"] if x["job"] != r["client"] else "") + (": " if x["text"] and x["job"] != r["client"] else "") + x["text"])
+        why = {}
+        for x in r["waits"]:
+            why.setdefault(x["why"], []).append(x["job"])
+        for reason, jobs in why.items():
+            print(f"  waits       {len(jobs)}: {reason} ({', '.join(jobs[:5])}{', ...' if jobs[5:] else ''})")
+        if r["error"]:
+            print(f"  PROBLEM     {r['error']}")
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="ApplyJet works for GradHarbour's customers. In plain words: docs/gradharbour.md")
+    every = argparse.ArgumentParser(add_help=False)
+    every.add_argument("--json", action="store_true")
+    every.add_argument("--agent", metavar="NAME", help="use the key in .gradharbour/agents/NAME.env")
+    ws.add_arg(every)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for name, text in (("check", "does the link work (only reads)"), ("roster", "customers become clients"), ("pull", "GradHarbour to ApplyJet"),
+                       ("push", "ApplyJet to GradHarbour"), ("run-report", "today's numbers"), ("connections", "a customer's job accounts")):
+        p = sub.add_parser(name, help=text, parents=[every])
+        if name not in ("check", "roster"):
+            p.add_argument("name", nargs="?", metavar="client")
+        if name in ("pull", "push"):
+            p.add_argument("--all", action="store_true", help="every customer of GradHarbour")
+        if name in ("push", "run-report"):
+            p.add_argument("--send", action="store_true", help="really send it")
+        if name == "roster":
+            p.add_argument("--save", action="store_true", help="really save it")
+        if name == "push":
+            p.add_argument("--job", action="append", default=[], metavar="ID", help="only this application (also one from before they joined)")
+        if name == "run-report":
+            p.add_argument("--error", action="append", default=[], metavar="TEXT", help="something that went wrong in this run")
+    a = ap.parse_args(argv)
+    try:
+        return command(a)
+    except (LinkError, db.DbError, SystemExit) as e:
+        problem = str(e)
+    except KeyboardInterrupt:
+        problem = "Stopped. What is done stays done."
+    print(json.dumps({"ok": False, "error": problem}, ensure_ascii=False) if a.json else problem, file=sys.stdout if a.json else sys.stderr)
+    return 1
+
+
+def command(a):
+    link = Link(*settings(a.agent))
+    store = db.Store()
+    if a.cmd == "check":
+        out = check(link, store)
+        lines = [f"GradHarbour at {out['address']}: the key {out['key']}.",
+                 f"{out['customers']} customers with a live service for job work, {len(out['clients_here'])} of them are clients here.",
+                 out["not_here_yet"] and f"Not here yet: {', '.join(out['not_here_yet'])}. Next: roster --save",
+                 out["autopilot_off"] and f"Paused at GradHarbour, so they get no new work: {', '.join(out['autopilot_off'])}.",
+                 *(f"{x}." for x in out["busy"]), "" if out["libreoffice"] else "LibreOffice was not found: it makes the PDF of a CV."]
+        print(json.dumps({"ok": True, **out}, ensure_ascii=False, indent=1) if a.json else "\n".join(filter(None, lines)))
+        return 0
+    if a.cmd == "roster":
+        if ws.client() != ws.ME:
+            raise LinkError(f"This run works for {ws.client()} only, and the roster is about everybody.")
+        with claimed(store, ws.ME) if a.save else contextlib.nullcontext():
+            rows = roster(link, store, a.save)
+        if a.json:
+            print(json.dumps({"ok": True, "saved": a.save, "people": rows}, ensure_ascii=False, indent=1))
+        else:
+            for r in rows:
+                print(f"{'DELETE NOW' if r['state'] == 'delete' else r['state']:<11}{r['client'] or ('-' if r['state'] == 'unsure' else '(new)'):<24}{r['name']}: {r['why']}")
+            new = [r["client"] for r in rows if r["state"] == "new" and a.save]
+            print(f"\n{len(rows)} people. " + ("Saved." if a.save else "Nothing was saved. To save it: roster --save"))
+            if new:
+                print(f"New clients are paused at first. Next, for each of them (here {new[0]}):\n"
+                      f"  python tools/gradharbour.py pull {new[0]}      their wishes and answers, and a draft of profile/facts.md\n"
+                      f"  go through profile/facts.md with them, then python tools/clients.py check {new[0]} and python tools/clients.py resume {new[0]}")
+        return 0
+    cids = chosen(a, store)
+    if a.cmd == "connections":
+        rows = meet(link, store, cids[0])[0].read("/connections")["connections"]
+        print(json.dumps({"ok": True, "client": cids[0], "connections": rows}, ensure_ascii=False, indent=1) if a.json else "\n".join(
+            f"{x['label']}: {x['status'].replace('-', ' ')}" + (f" ({x['attentionReason']})" if x.get("attentionReason") else "") for x in rows)
+            or "No job accounts yet.")
+        return 0
+    if a.cmd == "run-report":
+        with claimed(store, cids[0]):
+            settle(store, cids[0])
+            r = run_report(link, store, cids[0], a.error, a.send)
+        drop = ", ".join(f"{n} {k}" for k, n in r["dropped"].items()) or "none"
+        print(json.dumps({"ok": True, "client": cids[0], **r}, ensure_ascii=False, indent=1) if a.json else "Nothing new since the last report." if r["nothing_new"]
+              else f"Found {r['found']}, built {r['built']}" + (f" (average ATS {r['avgAts']})" if r["avgAts"] else "") + f", left out: {drop}, still open: "
+              f"{len(r['checkedOpen'])}, problems: {len(r['errors'])}. " + ("Sent." if r["sent"] else "Nothing was sent. To send it: --send"))
+        return 0
+    most, send = ws.limit("parallel"), getattr(a, "send", False)
+    if a.cmd == "pull":
+        rows = each(store, cids, lambda cid, out, alive: pull(link, store, cid, out), most)
+    else:
+        data, ids = on_roster(link), linked(store)
+        on_it = {p["candidateId"]: p for p in data["people"]}
+        rows = each(store, cids, lambda cid, out, alive: Push(link, store, cid, out, alive, send, set(a.job), on_it.get(ids[cid]["id"], {})).run(),
+                    min(most, data.get("parallel") or most))
+    ok = all(r["ok"] for r in rows)
+    if a.json:
+        print(json.dumps({"ok": ok, **({"sent": send} if a.cmd == "push" else {}), "clients": rows}, ensure_ascii=False, indent=1))
+    else:
+        show(rows)
+        if a.cmd == "push" and not send:
+            print("\nNothing was sent. To send it: the same command with --send")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8", errors="replace")
+    sys.exit(main())

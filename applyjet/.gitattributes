@@ -1,0 +1,6 @@
+# These files come from ApplyJet with scripts/update-applyjet.py (docs/APPLYJET.md). The same line ends on Windows and on Linux.
+* text=auto eol=lf
+*.sh text eol=lf
+*.docx binary
+*.pdf binary
+*.png binary
