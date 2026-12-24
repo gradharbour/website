@@ -236,12 +236,55 @@ try {
   // The address changes a moment after the window: wait for it.
   const place = (page, hash) => page.until('location.hash === ' + JSON.stringify(hash), 'the address ' + hash);
   const now = (query, ...args) => ({ ...one(query, ...args) });
+  // Answers a drop-down that can be searched (dist/staff-pick.js) as a person does: opens it, types, presses Enter. css: what holds it.
+  const OPEN = '.pick-pop:popover-open';
+  const choose = async (page, css, ...values) => {
+    await page.click(css + ' .pick-open');
+    for (const value of values) {
+      await page.type(OPEN + ' .pick-find', value);
+      await page.sees(OPEN + ' .pick-line.is-at', value);
+      await page.press('Enter');
+    }
+    if (await page.run(`Boolean(document.querySelector('${OPEN}'))`)) await page.press('Escape');
+    await page.gone(OPEN);
+  };
+  const holder = (name) => '.cd-ws .pick:has([name="' + name + '"])';
+  // The words on a part of glass that cannot be read (under 4.5:1) when black or white lies behind it, in light and in dark, as Chrome paints
+  // them: the tokens are compared in check-dashboard-look.mjs, and this sees which colour a word really has.
+  const pale = async (page, css) => {
+    const found = [];
+    for (const theme of ['light', 'dark']) {
+      await page.run(`document.documentElement.dataset.theme = '${theme}'`);
+      found.push(...await page.run(`(() => {
+        const glass = document.querySelector(${JSON.stringify(css)});
+        const dot = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
+        const read = (colour) => { dot.clearRect(0, 0, 1, 1); dot.fillStyle = colour; dot.fillRect(0, 0, 1, 1); return [...dot.getImageData(0, 0, 1, 1).data]; };
+        const over = (top, under) => under.map((part, at) => (top[at] * top[3] + part * (255 - top[3])) / 255);
+        const light = (rgb) => rgb.map((part) => part / 255).map((part) => (part <= .03928 ? part / 12.92 : ((part + .055) / 1.055) ** 2.4)).reduce((sum, part, at) => sum + part * [.2126, .7152, .0722][at], 0);
+        const seen = [];
+        for (const words = document.createTreeWalker(glass, NodeFilter.SHOW_TEXT); words.nextNode();) {
+          const text = words.currentNode.data.trim(), holder = words.currentNode.parentElement;
+          if (!text || !holder.checkVisibility()) continue;
+          const under = [];
+          for (let part = holder; ; part = part.parentElement) { under.unshift(read(getComputedStyle(part).backgroundColor)); if (part === glass) break; }
+          for (const behind of [[0, 0, 0], [255, 255, 255]]) {
+            const ground = under.reduce((below, part) => over(part, below), behind);
+            const [low, high] = [light(ground), light(over(read(getComputedStyle(holder).color), ground))].sort((a, b) => a - b);
+            if ((high + .05) / (low + .05) < 4.5) seen.push('${theme}: ' + text + ' ' + ((high + .05) / (low + .05)).toFixed(2));
+          }
+        }
+        return seen;
+      })()`));
+    }
+    await page.run('delete document.documentElement.dataset.theme');
+    return found;
+  };
 
   // ---------- 3. The Details tab asks what the customer's own page asks, in the same words ----------
   {
     // The name, the label, the kind of box and the choices of every answer in a form.
     const read = (page, css) => page.run(`Object.fromEntries([...document.querySelectorAll(${JSON.stringify(css)})].filter((field) => field.name).map((field) => {
-      const label = field.closest('label');
+      const label = field.labels[0];
       return [field.name, [[...label.childNodes].find((node) => node.nodeType === 3 && node.data.trim()).data.trim(), field.tagName, field.maxLength > 0 ? field.maxLength : null, field.options ? [...field.options].map((item) => item.value + '=' + item.text) : field.type]];
     }))`);
     const own = await browser.open('ada', '/dashboard#profile');
@@ -272,10 +315,11 @@ try {
   {
     assert.deepEqual(await texts(page, '#cd-kpis .cd-kpi-label'), ['Paying customers', 'Something to do', 'Applied this week', 'Roles to decide', 'Interviews · offers', 'Ending in 14 days']);
     assert.deepEqual(await page.run(`[...document.querySelectorAll('#cd-cards [data-customer]')].map((item) => item.dataset.customer).sort()`), ['ada', 'ben'], 'only paying customers at first');
-    assert.deepEqual(await texts(page, card('ada') + ' .cd-stat'), ['1 to decide', '3 applied', '1 interview', '0 offers', '84 CV score']);
+    assert.deepEqual(await texts(page, card('ada') + ' .cd-stat'), ['1 to decide', '3 applied', '1 interview', '0 offers', '84 ATS Hound']);
     // The services in a drop-down, the soonest end first; Escape closes it and nothing else opened.
     await page.click(card('ada') + ' .cd-drop', '2 services');
     assert.deepEqual(await texts(page, '.cd-pop:popover-open li'), ['LinkedIn Profile Optimisation 5 days left · to 28 Dec 2026', 'Application Support 40 days left · to 1 Feb 2027']);
+    assert.deepEqual(await pale(page, '.cd-pop:popover-open'), [], 'every word of the menu can be read');
     await page.press('Escape');
     await page.gone('.cd-pop');
     await page.gone('.cd-ws');
@@ -388,7 +432,7 @@ try {
       VALUES ('run-ada', 'ada', 'agent', ?1, ?1, 7, 2, 88, '["The job page of Acme did not load.","No letter for Birch."]')`).run(new Date().toISOString());
     await page.click(card('ada') + ' .cd-name');
     await page.until(loaded, "ada's window");
-    assert.deepEqual(await texts(page, '.cd-path li'), ['Not started CV rewrite', '3 Tailored CVs', '84 Average ATS score', '5 Roles found', '3 Applied', '2 Replied', '1 Interviews', '0 Offers']);
+    assert.deepEqual(await texts(page, '.cd-path li'), ['Not started CV rewrite', '3 Tailored CVs', '84 ATS Hound, average', '5 Roles found', '3 Applied', '2 Replied', '1 Interviews', '0 Offers']);
     // What went wrong in the last run was saved and shown nowhere, while the task about it sent the owner here (24 Dec 2026).
     await page.click('.cd-ws .cd-fold summary', 'Problems in the last run');
     await page.sees('.cd-ws .cd-fold .cd-needs li', 'No letter for Birch.');
@@ -484,7 +528,12 @@ try {
     await page.sees('.cd-role[open] a.button', 'Decide in the Apply queue');
     assert.equal(await page.run(`document.querySelector('.cd-role[open] a.button').getAttribute('href')`), '#apply-queue?match=' + elm);
     await page.click('.cd-ws .cd-fold summary', 'Add a job');
-    for (const [name, value] of [['company', 'Fir Ltd'], ['role', 'BI Analyst'], ['location', 'Munich'], ['url', 'https://jobs.example.com/fir']]) await page.type('.cd-ws .cd-fold [name="' + name + '"]', value);
+    for (const [name, value] of [['role', 'BI Analyst'], ['url', 'https://jobs.example.com/fir']]) await page.type('.cd-ws .cd-fold [name="' + name + '"]', value);
+    // An answer that is needed and missing: the form stays, and the keyboard is on the box.
+    await page.click('.cd-ws .cd-fold button', 'Add the job');
+    await page.until(`document.activeElement.closest('.pick-box.is-missing')?.querySelector('[name="company"]')`, 'the box that needs an answer');
+    await choose(page, holder('company'), 'Fir Ltd');
+    await choose(page, holder('location'), 'Munich');
     await page.click('.cd-ws .cd-fold button', 'Add the job');
     await page.sees('.cd-ws .cd-role.is-focus[open]', 'Fir Ltd');
     assert.equal(one("SELECT location FROM matches WHERE company = 'Fir Ltd'").location, 'Munich');
@@ -498,7 +547,28 @@ try {
     await page.pick('.cd-ws-tools select', 'email');
     await page.type('.cd-ws-tools input', 'Reply of 22 December');
     await page.click('.cd-ws .cd-fold > summary', 'Job wanted');
-    await page.type('.cd-ws .cd-form [name="locations"]', 'Berlin, Hamburg');
+    // Several places: what is there stays, and each new one is a chip. One that is not in the list is typed as it is.
+    await page.sees(holder('locations') + ' .pick-chip', 'Berlin');
+    await choose(page, holder('locations'), 'Hamburg');
+    await choose(page, holder('locations'), 'Little Whinging');
+    assert.equal(await page.run(`document.querySelector('.cd-ws [name="locations"]').value`), 'Berlin, Hamburg, Little Whinging');
+    await page.click(holder('locations') + ' .pick-chip:last-child button');
+    // What is typed and not chosen is an answer too, as in a text box: the next box or a press beside the list keeps it, word for word and
+    // not as the first line that is like it. What is there already stays there. Escape drops what was typed.
+    const typed = async (words, leave) => {
+      await page.run(`document.querySelector('.cd-ws [name="locations"]').focus()`);
+      await page.press('ArrowDown');
+      await page.type(OPEN + ' .pick-find', words);
+      await leave();
+      await page.gone(OPEN);
+      return page.run(`document.querySelector('.cd-ws [name="locations"]').value`);
+    };
+    assert.equal(await typed('Utrecht', () => page.click('.cd-ws-name')), 'Berlin, Hamburg, Utrecht', 'a press beside the list');
+    assert.equal(await typed('hamburg', () => page.press('Tab')), 'Berlin, Hamburg, Utrecht', 'what is there already');
+    assert.equal(await typed('hambu', async () => { await page.press('ArrowDown'); await page.press('ArrowUp'); await page.press('Tab'); }), 'Berlin, Hamburg, Utrecht', 'an arrow to what is there already');
+    assert.equal(await typed('York', () => page.press('Tab')), 'Berlin, Hamburg, Utrecht, York', 'not New York');
+    assert.equal(await typed('Nowhere', () => page.press('Escape')), 'Berlin, Hamburg, Utrecht, York', 'Escape');
+    for (const last of ['York', 'Utrecht']) await page.click(holder('locations') + ' .pick-chip:last-child button[aria-label="Remove ' + last + '"]');
     await page.click('.cd-ws .cd-form button', 'Save');
     await page.sees('.cd-ws-status', 'Job wanted saved. The customer sees it on their dashboard.');
     assert.equal(JSON.parse(one("SELECT profile_json FROM application_permissions WHERE candidate_id = 'ada'").profile_json).locations, 'Berlin, Hamburg');
@@ -516,12 +586,77 @@ try {
     // Languages: a line for each.
     await page.click('.cd-ws .cd-fold > summary', 'Experience and education');
     await page.click('.cd-ws .cd-language-box button', 'Add a language');
-    await page.type('.cd-ws .cd-languages input', 'German');
+    await choose(page, '.cd-ws .cd-languages', 'German');
     await page.pick('.cd-ws .cd-languages select', 'C1');
     await page.run(`document.querySelector('.cd-ws .cd-languages').closest('form').requestSubmit()`);
     await page.sees('.cd-ws-status', 'Experience and education saved.');
     assert.deepEqual(JSON.parse(one("SELECT profile_json FROM application_permissions WHERE candidate_id = 'ada'").profile_json).languages, [{ language: 'German', level: 'C1' }]);
-    // The CV.
+    // Drop-downs by keyboard: a letter opens and searches, the arrows go round, Escape closes the list and not the window, and a line that is
+    // on is taken out by the same key that put it in.
+    await page.click('.cd-ws .cd-fold > summary', 'Only for our team');
+    await page.sees(holder('employmentTypes'));
+    await page.run(`document.querySelector('.cd-ws [name="employmentTypes"]').focus()`);
+    assert.equal(await page.run(`document.activeElement.className`), 'pick-open', 'the keyboard is on the box, not on what it sends');
+    await page.press('ArrowDown');
+    const line = () => page.run(`document.querySelector('${OPEN} .pick-line.is-at span').textContent`);
+    await page.sees(OPEN + ' .pick-line.is-at', 'Full time');
+    await page.press('End');
+    assert.equal(await line(), 'Internship');
+    await page.press('ArrowDown');
+    assert.equal(await line(), 'Full time');
+    await page.press('ArrowUp');
+    await page.press('Enter');
+    await page.press('Home');
+    await page.press('Enter');
+    const types = () => page.run(`document.querySelector('.cd-ws [name="employmentTypes"]').value`);
+    assert.equal(await types(), 'Internship, Full time');
+    assert.deepEqual(await texts(page, OPEN + ' [aria-selected="true"]'), ['Full time', 'Internship']);
+    await page.press('Enter');
+    assert.equal(await types(), 'Internship');
+    assert.equal(await page.run(`(() => { const find = document.activeElement; return find.getAttribute('role') + ' ' + document.getElementById(find.getAttribute('aria-activedescendant')).textContent; })()`), 'combobox Full time');
+    await page.press('Escape');
+    await page.gone(OPEN);
+    await page.sees('.cd-ws-name', 'Ada Demo');
+    assert.equal(await page.run(`document.activeElement.className`), 'pick-open', 'Escape gives the keyboard back to the box');
+    // A short list has no search: a letter goes to the next line that begins with it, as in a select, and hides none. The words for "no
+    // answer" (Any place) can be typed too, and are no place of their own.
+    await page.run(`import(performance.getEntriesByType('resource').find((item) => item.name.includes('/staff-pick.js')).name).then(({ pick }) => document.querySelector('.cd-ws-body').prepend(pick('Short', 'short', { choices: ['Apple', 'Banana', 'Blue'], empty: 'No fruit' }),
+      pick('Where', 'where', { choices: ['Cork'], own: true, empty: 'Any place', value: 'Cork' })))`);
+    const fruit = [];
+    await page.run(`document.querySelector('[name="short"]').focus()`);
+    for (const key of ['b', 'b', 'a']) { await page.press(key); fruit.push(await line()); }
+    assert.deepEqual([fruit, await texts(page, OPEN + ' .pick-line')], [['Banana', 'Blue', 'Apple'], ['No fruit', 'Apple', 'Banana', 'Blue']]);
+    await page.press('Enter');
+    await page.gone(OPEN);
+    assert.equal(await page.run(`document.querySelector('[name="short"]').value`), 'Apple');
+    await choose(page, '.cd-ws .pick:has([name="where"])', 'Any place');
+    assert.equal(await page.run(`document.querySelector('[name="where"]').value`), '');
+    // Words from before the lists stay letter for letter, until somebody changes that very answer.
+    const old = { industries: 'finance;Tech / IT', programmeTypes: 'Grad scheme (2 yrs)', availability: 'Mon, Wed after 5pm; not on 3 Jan' };
+    const store = (values) => put("UPDATE application_permissions SET profile_json = json_patch(profile_json, ?) WHERE candidate_id = 'ada'", JSON.stringify(values));
+    const kept = () => { const saved = JSON.parse(one("SELECT profile_json FROM application_permissions WHERE candidate_id = 'ada'").profile_json); return Object.fromEntries([...Object.keys(old), 'commute'].map((key) => [key, saved[key]])); };
+    store(old);
+    await page.reload();
+    await page.until(loaded, "ada's details again");
+    await page.click('.cd-ws .cd-fold > summary', 'Only for our team');
+    await page.sees(holder('industries') + ' .pick-chip:last-child', 'Tech / IT');
+    assert.deepEqual(await texts(page, holder('industries') + ' .pick-chip'), ['Finance ×', 'Tech / IT ×']);
+    await page.type('.cd-ws [name="commute"]', '40 minutes');
+    await page.click('.cd-ws .cd-form[aria-label="Only for our team"] button', 'Save');
+    await page.sees('.cd-ws-status', 'Only for our team saved.');
+    assert.deepEqual(kept(), { ...old, commute: '40 minutes' });
+    // The server cuts the employers to leave out at every comma, so one with a comma in its name is not offered: it would become two that are
+    // no employer at all, and its jobs would still come.
+    put("UPDATE matches SET company = 'Fir, Ltd' WHERE company = 'Fir Ltd'");
+    await page.reload();
+    await page.until(loaded, "ada's details once more");
+    await page.click('.cd-ws .cd-fold > summary', 'Job wanted');
+    await page.click(holder('exclusions') + ' .pick-open');
+    await page.sees(OPEN + ' .pick-line', 'Elm GmbH');
+    assert.equal((await texts(page, OPEN + ' .pick-line')).some((name) => name.startsWith('Fir')), false);
+    await page.press('Escape');
+    put("UPDATE matches SET company = 'Fir Ltd' WHERE company = 'Fir, Ltd'");
+    assert.deepEqual(await pale(page, '.cd-ws-top'), [], 'every word in the head of the window can be read');
     await page.click('.cd-ws .cd-fold > summary', 'CV');
     await page.upload('.cd-ws input[name="cv"]', 'Ada-CV.pdf', PDF);
     await page.click('.cd-ws .cd-form button', 'Upload');
@@ -592,9 +727,10 @@ try {
     await page.click('.cd-ws [data-site="indeed"] .cd-drop', 'More');
     assert.deepEqual(await texts(page, '.cd-pop:popover-open button'), ['Change', 'Something is wrong', 'Link for the customer', 'Remove']);
     await page.click('.cd-pop:popover-open button', 'Something is wrong');
-    await page.type('.cd-ws [data-site="indeed"] [name="reason"]', 'Asks for a code');
+    await choose(page, '.cd-ws [data-site="indeed"]', 'It asks for a code');
     await page.click('.cd-ws [data-site="indeed"] .cd-form button', 'Save');
-    await page.sees('.cd-ws [data-site="indeed"]', 'Asks for a code');
+    await page.sees('.cd-ws-status', 'Indeed marked.'); // the reason itself stands in the closed box before it is saved
+    await page.sees('.cd-ws [data-site="indeed"]', 'It asks for a code');
     await page.click('.cd-ws [data-site="indeed"] .cd-drop', 'More');
     await page.click('.cd-pop:popover-open button', 'Link for the customer');
     await page.sees('.cd-ws [data-site="indeed"] .cd-secret code', '/collect-login#');
@@ -655,6 +791,31 @@ try {
     }
     assert.deepEqual(admin.problems, []);
     await admin.close();
+    // The same part in a sheet: what an automation listens for. A list for a source; for a WhatsApp chat a reason can be typed too, and a
+    // reason that is in no list stays through a save of something else.
+    const owner = await browser.open('owner', '/staff#workflow');
+    const make = (name, event, filterField, filterValue) => owner.run(`fetch('/api/staff/automations', { method: 'POST', headers: { 'content-type': 'application/json' }, body: ${JSON.stringify(JSON.stringify({ name, step: 'enquiries', event, filterField, filterValue, action: 'task', config: { title: 'Call back', assignee: 'owner@example.com', dueDays: 1 }, enabled: false, test: true }))} }).then((answer) => answer.json())`);
+    const ids = [(await make('From LinkedIn', 'enquiry.created', 'source', 'linkedin')).rule.id, (await make('A visa question', 'whatsapp.handoff', 'reason', 'Library: Visa')).rule.id];
+    const values = () => ids.map((id) => one('SELECT filter_value AS v FROM automation_rules WHERE id = ?', id).v);
+    await owner.reload();
+    const openRule = async (id) => { await owner.until(`document.querySelector('.wf-node[data-id="rule:${id}"]')`, 'the automation'); await owner.run(`document.querySelector('.wf-node[data-id="rule:${id}"]').focus()`); await owner.press('Enter'); await owner.sees('.wf-rule-form'); };
+    const save = async () => { await owner.click('.d-sheet .button', 'Save changes'); await owner.sees('.wf-rule-form .portal-feedback', 'Saved.'); await owner.press('Escape'); await owner.gone('.d-sheet .wf-rule-form'); };
+    await openRule(ids[0]);
+    assert.equal(await owner.run(`document.querySelector('.wf-rule-form select[name="filterValue"]').selectedOptions[0].text`), 'LinkedIn');
+    await owner.pick('.wf-rule-form [name="filterValue"]', 'whatsapp');
+    await save();
+    await openRule(ids[1]);
+    await owner.sees('.wf-rule-form .pick-open', 'Library: Visa');
+    await owner.type('.wf-rule-form [name="name"]', 'Another name');
+    await save();
+    assert.deepEqual(values(), ['whatsapp', 'Library: Visa']);
+    await openRule(ids[1]);
+    await choose(owner, '.wf-rule-form', 'Asked for a person');
+    await owner.press('Tab');
+    await save();
+    assert.deepEqual(values(), ['whatsapp', 'Asked for a person']);
+    assert.deepEqual(owner.problems, []);
+    await owner.close();
     const desk = await browser.open('bookings', '/staff#customers?customer=ada');
     await desk.until(`!document.querySelector('#staff-workspace').hidden`, 'the console');
     await desk.run(`dispatchEvent(new CustomEvent('gh:open-customer', { detail: { id: 'ada' } }))`);

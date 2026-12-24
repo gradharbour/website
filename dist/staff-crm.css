@@ -142,7 +142,7 @@ body.staff-page .crm-customer[hidden] { display: none; }
 }
 
 /* What someone types reads as text, not as bold as the label above it (.portal-form in portal.css). */
-body.staff-page :is(.crm-draft-form, .crm-reply, .wa-reply, .crm-templates, .crm-task-form, #wa-settings-form, #utm-form) :is(input, select, textarea) { font-weight: 450; }
+body.staff-page :is(.crm-draft-form, .crm-reply, .wa-reply, .crm-templates, .crm-task-form, .wf-rule-form, .set-body, #wa-settings-form, #utm-form) :is(input, select, textarea) { font-weight: 450; }
 /* WhatsApp: the switch beside the search box, and the number and assistant form. */
 body.staff-page .crm-toolbar #wa-search { margin: 0; border-color: var(--control-line); }
 body.staff-page .wa-settings > summary { font-weight: 650; }
@@ -572,7 +572,7 @@ body.staff-page .wf-port.is-live:is(:hover, :focus-visible), body.staff-page .wf
 body.staff-page .wf-port.is-hit, body.staff-page .wf-port.is-hit:hover { fill: transparent; stroke: none; transform: none; }
 body.staff-page .wf-wire { fill: none; stroke: var(--d-accent); stroke-width: 2; stroke-dasharray: 6 4; pointer-events: none; }
 body.staff-page .wf-node.is-new .wf-node-body { animation: wf-in .45s var(--ease-out, ease) both; animation-delay: calc(var(--i, 0) * 30ms); }
-body.staff-page .wf-tip { position: absolute; z-index: 3; width: max-content; min-width: 190px; max-width: 260px; padding: 10px 12px; border: 1px solid var(--d-line); border-radius: 12px; background: var(--surface); color: var(--ink); box-shadow: 0 18px 40px -18px rgb(0 0 0 / .45); font-size: 13px; pointer-events: none; transform: translate(-50%, calc(-100% - 10px)); animation: wf-fade .14s ease-out; }
+body.staff-page .wf-tip { position: absolute; z-index: 3; width: max-content; min-width: 190px; max-width: 260px; padding: 10px 12px; border-radius: 12px; font-size: 13px; pointer-events: none; transform: translate(-50%, calc(-100% - 10px)); animation: wf-fade .14s ease-out; }
 body.staff-page .wf-tip.is-below { transform: translate(-50%, 10px); }
 body.staff-page .wf-tip-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 8px; }
 body.staff-page .wf-tip dl, body.staff-page .wf-facts { display: grid; grid-template-columns: 1fr auto; gap: 4px 16px; margin: 0; }
@@ -727,7 +727,7 @@ body.staff-page .ct-import-list .ct-name { width: 26%; }
 body.staff-page .ct-import-list .ct-undo { width: 120px; overflow: visible; }
 
 /* Changing many people at once: the bar stays at the bottom of the screen while someone is chosen. */
-body.staff-page .ct-bulk { position: sticky; bottom: 8px; z-index: 3; padding: 10px 14px 12px; border: 1px solid var(--action); border-radius: 14px; background: var(--g-solid, var(--g-card)); box-shadow: 0 6px 24px rgb(0 0 0 / .18); }
+body.staff-page .ct-bulk { position: sticky; bottom: 8px; z-index: 3; padding: 10px 14px 12px; }
 body.staff-page .ct-bulk[hidden] { display: none; }
 body.staff-page .ct-bulk-form { display: flex; flex-wrap: wrap; align-items: end; gap: 6px 12px; }
 body.staff-page .ct-bulk-count { align-self: end; min-height: 40px; line-height: 40px; font-variant-numeric: tabular-nums; }

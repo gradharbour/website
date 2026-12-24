@@ -137,7 +137,7 @@ globalThis.fetch = async (path, options) => {
 };
 const folder = await mkdtemp(join(tmpdir(), 'gh-settings-'));
 try {
-  const names = ['portal-shared.js', 'staff-crm-kit.js', 'staff-export.js', 'staff-settings.js', 'staff-launch.js'];
+  const names = ['portal-shared.js', 'staff-crm-kit.js', 'staff-lists.js', 'staff-export.js', 'staff-settings.js', 'staff-launch.js'];
   for (const name of names) {
     let code = await readFile(new URL('../dist/' + name, import.meta.url), 'utf8');
     code = code.replace(/from '\/([a-z-]+)\.js'/g, "from './$1.mjs'");
@@ -201,7 +201,7 @@ try {
   // Typed and not saved: the row says so, a refresh asks first, and the open row stays open.
   const mark = (id) => section(id).querySelector('.set-edited');
   const hours = section('support').querySelector('form');
-  labelled(section('support'), 'We reply', 'input').value = 'within 2 hours';
+  labelled(section('support'), 'We reply', 'select').value = 'within 4 hours';
   hours.dispatchEvent(new Event('input'));
   assert.equal(mark('support').hidden, false);
   section('support').open = true;
@@ -211,7 +211,7 @@ try {
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.match(questions.at(-1), /^Refresh drops what you typed and did not save/);
   assert.deepEqual(sent, [], 'No reads nothing');
-  assert.equal(labelled(section('support'), 'We reply', 'input').value, 'within 2 hours');
+  assert.equal(labelled(section('support'), 'We reply', 'select').value, 'within 4 hours');
   sayYes = true;
   refresh.click();
   await until(() => section('support') && section('support').querySelector('form') !== hours, 'the refresh');
@@ -219,7 +219,7 @@ try {
   assert.equal(mark('support').hidden, true);
   section('support').open = false;
   // A save clears the mark, and the row shows the new value.
-  labelled(section('support'), 'We reply', 'input').value = 'within a day';
+  labelled(section('support'), 'We reply', 'select').value = 'within two working days';
   section('support').querySelector('form').dispatchEvent(new Event('input'));
   await submit('support', /^(Saved|Someone)/);
   assert.equal(mark('support').hidden, true);
@@ -232,7 +232,7 @@ try {
   section('support').querySelector('form').dispatchEvent(new Event('submit', { cancelable: true }));
   assert.deepEqual([shown.at(-1), document.activeElement], ['Choose at least one day.', feedback(section('support'))]);
   ticks.forEach((input, index) => { input.checked = before[index]; });
-  assert.match(section('support').querySelector('.crm-summary').textContent, /Replies within a day\.$/);
+  assert.match(section('support').querySelector('.crm-summary').textContent, /Replies within two working days\.$/);
 
   // G2. Two owners have the reply templates open. The other one saves first.
   const template = (id, name, body) => ({ id, name, channel: 'email', subject: 'Hello', body });

@@ -5,6 +5,7 @@
 import { api, byId } from '/portal-shared.js';
 import { customerDashboard, openCustomer, say, whenStaffReady } from '/staff-crm-kit.js';
 import { act, applyStatus, chip, customerChanged, drop, el, engineSave, engineShown, engineStep, hang, initials, labelled, meter, miniForm, nameOf, paying, plural, servicesDrop } from '/staff-customer-kit.js';
+import { points, scorer } from '/staff-scores.js';
 import '/staff-customer-window.js';
 import '/staff-access.js';
 
@@ -128,7 +129,8 @@ async function press(row, step) {
 }
 const jobsButton = (row) => act('Jobs applied' + (row.appliedTotal ? ' (' + row.appliedTotal + ')' : ''), () => open(row, 'jobs'), { 'aria-label': 'Jobs applied for ' + nameOf(row) });
 const dashboardLink = (row, style = 'button secondary compact') => el('a', { class: style, href: customerDashboard(row.id), target: '_blank', rel: 'noopener', text: 'Dashboard ↗', 'aria-label': 'Open the dashboard of ' + nameOf(row) + ' as they see it' });
-const score = (row) => [row.atsAverage === null ? '' : String(row.atsAverage), row.matchAverage === null ? '' : row.matchAverage + '%'].filter(Boolean).join(' · ');
+// Each scorer has its own average, and its name stands with it.
+const scores = (row) => [[row.atsAverage, 'ats-hound'], [row.matchAverage, 'requirements']].filter(([value]) => value !== null);
 // What needs doing, without what the numbers on the card say already.
 const needs = (row) => (row.team ? [] : row.behind.filter((text) => !/weekly goal|decide/.test(text)));
 
@@ -146,7 +148,7 @@ function card(row) {
     works ? el('div', { class: 'cd-week' }, el('span', { text: 'This week' }), el('strong', { text: goal ? row.appliedThisWeek + ' of ' + goal + ' applied' : row.appliedThisWeek + ' applied' }), goal ? meter(row.appliedThisWeek / goal, nameOf(row) + ' this week') : null) : null,
     works ? el('div', { class: 'cd-stats' }, stat(row, String(row.pendingReview), 'to decide', 'jobs', 'waiting', row.pendingReview ? 'info' : ''), stat(row, String(row.appliedTotal), 'applied', 'jobs', 'applied'),
       stat(row, String(row.interviews), row.interviews === 1 ? 'interview' : 'interviews', 'jobs', 'interview', row.interviews ? 'good' : ''), stat(row, String(row.offers), row.offers === 1 ? 'offer' : 'offers', 'jobs', 'offer', row.offers ? 'good' : ''),
-      stat(row, score(row) || '–', 'CV score', 'resume')) : null,
+      stat(row, scores(row).map((one) => points(...one)).join(' · ') || '–', scores(row).map(([, kind]) => scorer(kind)).join(' · ') || 'CV score', 'resume')) : null,
     todo.length ? el('ul', { class: 'cd-needs', 'aria-label': 'What needs doing' }, todo.map((text) => el('li', { text }))) : null,
     el('div', { class: 'cd-card-actions' }, jobsButton(row), dashboardLink(row), servicesDrop(row, () => open(row, 'services')), moreDrop(row)));
   // Anywhere on the card that is no button of its own opens the customer.
@@ -160,7 +162,7 @@ function tableRow(row) {
   return el('tr', { 'data-customer': row.id }, cell('Customer', el('button', { type: 'button', class: 'gh-link-button gh-row-open cd-name', text: nameOf(row), onclick: () => open(row) }), row.name ? el('span', { class: 'gh-small', text: row.email }) : null),
     cell('Status', chip(...applyStatus(row)), ...needs(row).map((text) => el('span', { class: 'gh-small', text }))), cell('Services', servicesDrop(row, () => open(row, 'services'), { quiet: true })),
     cell('This week', row.appliedThisWeek + (row.weeklyGoal ? ' of ' + row.weeklyGoal : '')), cell('To decide', number(row, row.pendingReview, 'to decide', 'waiting')),
-    cell('Applied', number(row, row.appliedTotal, 'jobs applied', 'applied')), cell('Interviews · offers', row.interviews + ' · ' + row.offers), cell('CV score', score(row) || '–'), cell('', el('span', { class: 'cd-row-side' }, dashboardLink(row, 'd-link'), moreDrop(row, true))));
+    cell('Applied', number(row, row.appliedTotal, 'jobs applied', 'applied')), cell('Interviews · offers', row.interviews + ' · ' + row.offers), cell('CV score', ...(scores(row).length ? scores(row).map(([value, kind]) => el('span', { class: 'gh-small' }, el('b', { text: points(value, kind) }), ' ' + scorer(kind))) : ['–'])), cell('', el('span', { class: 'cd-row-side' }, dashboardLink(row, 'd-link'), moreDrop(row, true))));
 }
 
 // One group of cards with its own "Show all N".

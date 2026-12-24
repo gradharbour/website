@@ -2,6 +2,7 @@
 // team, the switch of the applying engine, how to reach the customer, the team's tasks, and what they sent before they had an account.
 import { api, dateLabel } from '/portal-shared.js';
 import { newTask, whatsappLink } from '/staff-crm-kit.js';
+import { scorer, scoreText } from '/staff-scores.js';
 import { act, average, chip, copyButton, el, engineSave, engineShown, engineStep, facts, fold, labelled, later, line, linkedinControl, meter, miniForm, note, outLink, part, paying, person,
   plural, reached, shortList, when, words } from '/staff-customer-kit.js';
 
@@ -13,7 +14,7 @@ function path(pane, detail) {
   const cv = detail.deliverables.find((item) => item.service === 'cv');
   const scores = roles.filter((item) => item.cvVersionId && Number.isFinite(item.atsScore) && item.atsKind !== 'requirements').map((item) => item.atsScore);
   const count = (step) => String(roles.filter((item) => reached(item)[step]).length);
-  const steps = [cv ? ['CV rewrite', DELIVERED[cv.status], 'services'] : null, ['Tailored CVs', String(roles.filter((item) => item.cvVersionId).length), 'resume'], scores.length ? ['Average ATS score', String(average(scores)), 'resume'] : null,
+  const steps = [cv ? ['CV rewrite', DELIVERED[cv.status], 'services'] : null, ['Tailored CVs', String(roles.filter((item) => item.cvVersionId).length), 'resume'], scores.length ? [scorer('ats-hound') + ', average', String(average(scores)), 'resume'] : null,
     ['Roles found', String(roles.length), 'jobs', 'all'], ['Applied', count('submitted'), 'jobs', 'applied'], ['Replied', count('reply'), 'jobs', 'reply'], ['Interviews', count('interview'), 'jobs', 'interview'],
     ['Offers', count('offer'), 'jobs', 'offer']].filter(Boolean);
   return el('ol', { class: 'cd-path', 'aria-label': 'From CV to offer' }, steps.map(([label, value, tab, filter]) => el('li', {},
@@ -85,7 +86,7 @@ function engine(pane, first) {
     const run = auto.lastRun;
     box.replaceChildren(el('h3', { text: 'Applying for them' }),
       ...(can || !auto.missing?.length ? [] : [el('ul', { class: 'cd-needs' }, auto.missing.map((text) => el('li', { text })))]),
-      facts([['Last run', run ? when(run.finishedAt) + ' · ' + (run.found ?? 0) + ' found · ' + plural(run.built ?? 0, 'CV') + ' made' + (run.avgAts == null ? '' : ' · average score ' + run.avgAts) : 'None yet'],
+      facts([['Last run', run ? when(run.finishedAt) + ' · ' + (run.found ?? 0) + ' found · ' + plural(run.built ?? 0, 'CV') + ' made' + (run.avgAts == null ? '' : ' · average ' + scoreText(run.avgAts, 'ats-hound')) : 'None yet'],
         ['Employer emails', auto.mailbox ? 'Read from their job mailbox' : auto.mailboxReconnect ? 'Mailbox has to be connected again' : 'No job mailbox connected', auto.mailboxReconnect ? 'warn' : '']]),
       ...(run?.problems?.length ? [fold('Problems in the last run', String(run.problems.length), () => el('ul', { class: 'cd-needs' }, run.problems.map((text) => el('li', { text }))))] : []),
       el('div', { class: 'cd-ws-actions' }, press),
