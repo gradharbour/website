@@ -93,7 +93,7 @@ So every application still gets one look and one click of a person. Sending with
 
 ## What customers see
 
-In their GradHarbour account: each role while the team looks at it, the CV that was used, its score and missing keywords, the stage of every application, news from employers, and closed jobs for 14 days. Not: how well a job fits, our notes, the parts of the ATS score, how far a run is, whether there was a letter, or why a role was left out.
+In their GradHarbour account: each job and its steps, the CV and the cover letter that were sent, news from employers, and closed jobs for 14 days. Never a score, a missing keyword, a note, how far a run is, or why a role was left out: those are for the team. The copy of their data that they can download has the confirmed facts, the ATS score of each CV with its missing keywords, and the notes of a role, so never write into a note how well a job fits.
 
 ## What stays out of GitHub
 
