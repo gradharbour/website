@@ -1752,7 +1752,7 @@ const t19Tasks = (like) => sql.prepare("SELECT * FROM staff_tasks WHERE title LI
 const t19Min = (minutes) => new Date(Date.now() + minutes * 60000).toISOString();
 const t19Start = async (id) => { const path = customer(id); await put(path, { action: 'start', version: 0 }); return path; };
 
-// Watchdog: no cloud run summary for 6 hours while a customer is running makes one owner task, one open at a time.
+// Watchdog: no sign of the tool for 6 hours while a customer is running makes one owner task, one open at a time.
 const WATCH = 'Apply Desk cloud run has stopped';
 await t19Start('c-w19');
 await t19.watchdog(env, t19Min(60));
@@ -1768,6 +1768,38 @@ await t19.watchdog(env, t19Min(8 * 60 + 30));
 assert.equal(t19Tasks(WATCH).length, 1, 'a fresh run summary keeps the watchdog quiet');
 await t19.watchdog(env, t19Min(8 * 60 + 361));
 assert.equal(t19Tasks(WATCH).length, 2, 'silent for 6 hours again: a new task once the old one is done');
+sql.exec("UPDATE staff_tasks SET status = 'done'");
+// A sign of life is more than a finished run (24 Dec 2026): a long run that beats, and any call of a key that has sent a beat.
+const t19Quiet = async (minutes, why) => { await t19.watchdog(env, t19Min(minutes)); assert.equal(t19Tasks(WATCH).length, 2, why); };
+sql.prepare("INSERT INTO engine_runs (id, candidate_id, agent, started_at, beat_at) VALUES ('run-w19-long', 'c-w19', 'tool', ?, ?)").run(t19Min(8 * 60), t19Min(20 * 60));
+await t19Quiet(25 * 60, 'a run that still beats is a sign of life');
+sql.exec("DELETE FROM engine_runs WHERE id = 'run-w19-long'");
+sql.prepare("INSERT INTO agent_keys (name, scope, key_hash, created_by, created_at, last_seen_at) VALUES ('tool-w19', 'all', ?, 'owner@example.com', ?, ?)").run('w'.repeat(64), t19Min(0), t19Min(20 * 60));
+sql.prepare("UPDATE agent_keys SET app_version = '1.0', next_run_at = ? WHERE name = 'tool-w19'").run(t19Min(32 * 60));
+await t19Quiet(25 * 60, 'nor is a tool that called 5 hours ago missed');
+await t19Quiet(32 * 60 + 50, 'it said when it starts again: a night off is no alarm');
+sql.prepare("UPDATE agent_keys SET revoked_at = ? WHERE name = 'tool-w19'").run(t19Min(0));
+await t19.watchdog(env, t19Min(21 * 60));
+assert.equal(t19Tasks(WATCH).length, 3, 'a key that was taken away counts no more');
+sql.exec("UPDATE agent_keys SET revoked_at = NULL WHERE name = 'tool-w19'");
+// A task under the new name of the tool is the same task.
+sql.prepare("UPDATE staff_tasks SET title = 'ApplyJet cloud run has stopped' WHERE title = ? AND status <> 'done'").run(WATCH);
+await t19Quiet(33 * 60 + 1, 'both spellings of the name count as the open task');
+sql.exec("DELETE FROM staff_tasks WHERE title = 'ApplyJet cloud run has stopped'");
+await t19.watchdog(env, t19Min(33 * 60 + 1));
+assert.equal(t19Tasks(WATCH).length, 3, 'an hour after the time it gave, it is missed');
+assert.match(t19Tasks(WATCH).at(-1).notes, /last heard of on \d{4}-\d\d-\d\d \d\d:\d\d UTC, and 1 customer waits for it\. Check that the computer/);
+sql.exec("DELETE FROM staff_tasks WHERE title LIKE 'Apply Desk cloud%' AND status <> 'done'");
+sql.prepare("UPDATE agent_keys SET next_run_at = ? WHERE name = 'tool-w19'").run(t19Min(900 * 60));
+await t19Quiet(44 * 60, 'a far date holds for a day at most');
+await t19.watchdog(env, t19Min(45 * 60 + 1));
+assert.equal(t19Tasks(WATCH).length, 3, 'and then it is missed all the same');
+sql.exec("DELETE FROM agent_keys WHERE name = 'tool-w19'");
+sql.exec("DELETE FROM staff_tasks WHERE title LIKE 'Apply Desk cloud%' AND status <> 'done'");
+// Nobody may work for a customer whose permission or service has ended: they wait for nothing.
+sql.exec("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'c-w19'");
+await t19Quiet(30 * 60, 'a stopped customer keeps nobody waiting');
+sql.exec("UPDATE application_permissions SET mode = 'active' WHERE candidate_id = 'c-w19'");
 sql.exec("UPDATE staff_tasks SET status = 'done'");
 sql.exec("UPDATE applydesk_autopilot SET running = 0");
 await t19.watchdog(env, t19Min(40 * 60));

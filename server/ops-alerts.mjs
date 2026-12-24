@@ -103,7 +103,7 @@ async function opsProblems(env, at) {
   const add = (key, level, title, detail = '') => problems.push({ key, level, title: title.slice(0, 200), detail: detail.slice(0, 1000) });
   const day = (iso) => String(iso).slice(0, 10);
   const service = typeof env.GRADHARBOUR_SERVICE_RUN_KEY === 'string' && env.GRADHARBOUR_SERVICE_RUN_KEY;
-  const [latest, automationFails, errors, deletions, keys, pendingFiles, mailFails, heartbeat, firstCheck, stepRuns, customerFails, waiting, bridge, stepWaits, studio, health, spend] = await Promise.all([
+  const [latest, automationFails, errors, deletions, keys, pendingFiles, mailFails, heartbeat, firstCheck, stepRuns, customerFails, waiting, bridge, stepWaits, studio, health, spend, life] = await Promise.all([
     all(stmt(db, `SELECT r.job, r.status, r.started_at AS startedAt, r.detail FROM ops_runs r
       WHERE r.job NOT IN ('self-check', 'automations', 'automation-steps') AND r.started_at = (SELECT MAX(x.started_at) FROM ops_runs x WHERE x.job = r.job)`)),
     stmt(db, "SELECT COUNT(*) AS n FROM ops_runs WHERE job = 'automations' AND status = 'failed' AND started_at >= ?", opsHoursAgo(at, 24)).first(),
@@ -117,7 +117,7 @@ async function opsProblems(env, at) {
     all(stmt(db, "SELECT detail FROM ops_runs WHERE job = 'automation-steps' AND started_at >= ? LIMIT 500", opsHoursAgo(at, 24))),
     // Customer emails a sender refused (customer-links.mjs and the Apply Desk customer emails), by their activity rows.
     stmt(db, `SELECT COUNT(*) AS n FROM staff_activity WHERE actor_kind = 'system' AND occurred_at >= ?
-      AND (action LIKE 'Email not sent:%' OR action = 'Apply Desk: customer email not sent')`, opsHoursAgo(at, 24)).first(),
+      AND (action LIKE 'Email not sent:%' OR action IN (?, ?))`, opsHoursAgo(at, 24), ...applydeskBothNames('Apply Desk: customer email not sent')).first(),
     // Customer emails that should have gone by now, by the sender's own rules (serviceMailDue): nothing goes to an account that is being
     // deleted, except the team's answer to a message that person wrote.
     stmt(db, `SELECT COUNT(*) AS n, MIN(next_at) AS oldest FROM service_mail WHERE kind IN (${CUSTOMER_MAIL_KINDS}) AND sent_at IS NULL
@@ -129,6 +129,7 @@ async function opsProblems(env, at) {
     stmt(db, 'SELECT value FROM automation_state WHERE key = ?', JF_STATE).first(),
     service ? pilotHealth({ DB: db }) : null,
     spendProblems({ DB: db }, at),
+    engineLife(db, at),
   ]);
   const ran = new Set(latest.map((row) => row.job));
   for (const row of latest) {
@@ -189,6 +190,15 @@ async function opsProblems(env, at) {
       add('bridge:old', 'amber', 'The company Gmail bridge script is out of date',
         'Paste docs/crm-bridge.gs into the Apps Script project in the company Google account and save (docs/CRM.md, step 4). The new copy keeps each run short.');
     }
+  }
+  // The tool that finds roles and writes CVs, by its last sign of life (engine-link.mjs). One run that fell silent is told only while the
+  // tool itself is there: else both would say the same.
+  if (life.late) {
+    add('tool:late', 'red', 'The tool that finds roles was last heard of on ' + life.last.slice(0, 16).replace('T', ' ') + ' UTC',
+      life.running + ' customer' + (life.running === 1 ? ' waits' : 's wait') + ' for new roles and CVs. Check that the computer the tool runs on is on and online, open the tool there and start it again. Roles already found can still be decided and applied for.');
+  } else if (life.stuck) {
+    add('tool:stuck', 'amber', life.stuck + (life.stuck === 1 ? ' run of the tool stopped' : ' runs of the tool stopped') + ' in the middle',
+      'Nothing was heard of ' + (life.stuck === 1 ? 'it' : 'them') + ' for over an hour, while the tool itself still answers. Open the tool and start the run for that customer again. The new run takes the place of the old one.');
   }
   const studioLate = jfProblem(studio?.value, keys, at);
   if (studioLate) add(...studioLate);

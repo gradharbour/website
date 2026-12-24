@@ -30,6 +30,31 @@ const ENGINE_EVALS = 20;
 const ENGINE_FACTS_MAX = 60000;
 const engineLater = (at, minutes) => new Date(Date.parse(at) + minutes * 60000).toISOString();
 
+// ---------- Is the tool still there? ----------
+// Its last sign of life is the newest of: any call of a key that has sent a beat (only those have an app_version), the beat of a run at
+// work, the end of a run, and the last Start of a customer. It is missed after ENGINE_LATE_HOURS without a sign. When it said when it
+// starts again, that time and an hour count instead, so a night off is no alarm (ENGINE_AWAY_HOURS is the longest it may say).
+// Only customers somebody may work for now count: with none, nobody waits and nothing is late.
+const ENGINE_LATE_HOURS = 6;
+const ENGINE_AWAY_HOURS = 24;
+const ENGINE_STUCK_MINUTES = 60; // a run at work that was not heard of for this long
+const engineLifeSql = () => `SELECT COUNT(*) AS running, MAX(a.updated_at) AS switched,
+    MAX((SELECT MAX(r.finished_at) FROM applydesk_runs r WHERE r.candidate_id = a.candidate_id)) AS finished,
+    MAX((SELECT e.beat_at FROM engine_runs e WHERE e.candidate_id = a.candidate_id AND e.state = 'working')) AS beat,
+    SUM(EXISTS (SELECT 1 FROM engine_runs e WHERE e.candidate_id = a.candidate_id AND e.state = 'working' AND e.beat_at <= ?1)) AS stuck,
+    (SELECT MAX(k.last_seen_at) FROM agent_keys k WHERE k.app_version IS NOT NULL AND k.revoked_at IS NULL) AS called,
+    (SELECT MAX(k.next_run_at) FROM agent_keys k WHERE k.app_version IS NOT NULL AND k.revoked_at IS NULL) AS next
+  FROM applydesk_autopilot a WHERE a.running = 1 AND ${applydeskActing('a.candidate_id')} AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = a.candidate_id)`;
+// { running, last, late, stuck }: customers who wait for the tool, its last sign of life, whether it is missed, and the runs that fell silent.
+async function engineLife(db, at) {
+  const row = await stmt(db, engineLifeSql(), engineLater(at, -ENGINE_STUCK_MINUTES)).first();
+  if (!row?.running) return { running: 0, last: null, late: false, stuck: 0 };
+  const last = [row.switched, row.finished, row.beat, row.called].filter(Boolean).sort().pop();
+  const away = engineLater(last, ENGINE_AWAY_HOURS * 60);
+  const due = row.next > last ? engineLater(row.next < away ? row.next : away, 60) : engineLater(last, ENGINE_LATE_HOURS * 60);
+  return { running: row.running, last, late: due <= at, stuck: row.stuck };
+}
+
 // ---------- Checks of what the tool sends ----------
 const engineObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 // One line of text, cut to size: a tool cannot count characters, and half a note is better than a run nobody sees.

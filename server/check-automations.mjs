@@ -369,11 +369,20 @@ mailR = await edit(mailR, { enabled: false });
 // H. step.stuck fires once when a step turns red, not on every scan while it stays red.
 const stuckR = (await create({ name: 'Enquiries stuck', step: 'enquiries', event: 'step.stuck', action: 'task', config: { title: '{step} is stuck', assignee: 'owner@example.com' }, enabled: true })).rule;
 enquiry.run('e-stuck', minutesAgo(72 * 60));
+// The lights are looked at once an hour (24 Dec 2026): before that they were read on every check. The next look starts when the stamp is an hour old.
+const nextLook = () => sql.prepare("UPDATE automation_state SET value = ? WHERE key = 'stuck_at'").run(minutesAgo(61));
+nextLook(); // an earlier rule of this check already looked
 await tick();
 assert.equal(runsOf(stuckR.id).length, 1);
 assert.match(runsOf(stuckR.id)[0].event_id, /^step\.stuck:enquiries:/);
+sql.prepare("UPDATE automation_state SET value = 'green' WHERE key = 'light:enquiries'").run();
+await tick();
+assert.equal(runsOf(stuckR.id).length, 1, 'no second look within the hour');
+sql.prepare("UPDATE automation_state SET value = 'red' WHERE key = 'light:enquiries'").run();
+nextLook();
 await tick();
 assert.equal(runsOf(stuckR.id).length, 1, 'still red: no second event');
+assert(sql.prepare("SELECT value FROM automation_state WHERE key = 'stuck_at'").get().value > minutesAgo(2), 'and it did look');
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_tasks WHERE title = '[Test] Website enquiries is stuck'").get().n, 1);
 
 // I. mail.failed counts final failures only.
@@ -451,6 +460,11 @@ await call('/api/staff/access', { method: 'PUT', data: { email: 'mate@example.co
 await tick();
 await later();
 support.run('s-left', new Date().toISOString());
+// The team's own notices on a customer's dashboard are no questions, under the old and the new name of the tool.
+for (const [id, text] of [['s-notice-old', 'Apply Desk: we need a document'], ['s-notice-new', 'ApplyJet: we need a document']]) {
+  support.run(id, new Date().toISOString());
+  sql.prepare('UPDATE support_messages SET message = ? WHERE id = ?').run(text, id);
+}
 await tick();
 assert.deepEqual(runsOf(leftR.id).map((run) => [run.status, run.note]), [['failed', 'Assignee is no longer on the team']]);
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_tasks WHERE assignee_email = 'mate@example.com' AND title = 'Q s-left'").get().n, 0);

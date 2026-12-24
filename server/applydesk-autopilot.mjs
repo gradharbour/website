@@ -919,9 +919,10 @@ async function applydeskTeamMail(env, to, subject, text, idempotencyKey) {
 // May the team act for this customer now, as a condition on a query: the same rules as applydeskEligibleFor, but for the expired
 // permission to work, which stops an application and not a question. customer: the column that holds the customer. The condition
 // for customers being deleted is the query's own.
+// The plus signs keep the database on this customer's own services: without them it looks through every live service (24 Dec 2026).
 const applydeskActing = (customer) => `EXISTS (SELECT 1 FROM application_permissions g WHERE g.candidate_id = ${customer} AND g.mode = 'active')
       AND NOT EXISTS (SELECT 1 FROM applydesk_autopilot g WHERE g.candidate_id = ${customer} AND g.running <> 1 AND g.started_at IS NOT NULL)
-      AND EXISTS (SELECT 1 FROM customer_services g WHERE g.candidate_id = ${customer} AND g.removed_at IS NULL AND g.expires_on >= '${todayInDublin()}'
+      AND EXISTS (SELECT 1 FROM customer_services g WHERE g.candidate_id = ${customer} AND +g.removed_at IS NULL AND +g.expires_on >= '${todayInDublin()}'
         AND g.service IN ('${AGENT_STAGE_SERVICES.apply.join("', '")}'))`;
 
 // The time limits of the process table, run by the 5-minute automations tick (at: the tick's clock; limit: most roles handled).
@@ -1030,11 +1031,15 @@ async function applydeskTeamReminder(env, db, at, { hours, cutoff, before }) {
 const applydeskStamp = (db, row, at) => stmt(db, 'UPDATE applydesk_queue SET reminded_at = ? WHERE match_id = ? AND state_at = ?', at, row.match_id, row.state_at).run();
 const APPLYDESK_TRIES = 3;
 
+// A stored text that begins with the name of the tool, in the old and the new spelling. The name changes later, and rows from before keep
+// the old one: whatever compares such a text asks for both (also ops-alerts.mjs and the support.created source in automations.mjs).
+const applydeskBothNames = (text) => ['Apply Desk', 'ApplyJet'].map((name) => text.replace(/^(?:Apply Desk|ApplyJet)/, name));
+
 // An open task for the owner, made once: nothing new while one with this title is not done.
 // dedupe: false when the caller keeps its own key (the follow-up and reply tasks); dueOn: a Dublin date, today by default.
 async function applydeskOwnerTask(env, db, at, title, notes, { dueOn = todayInDublin(), dedupe = true } = {}) {
   const owner = await applydeskNotifyOwner(db, env);
-  if (!owner || (dedupe && await stmt(db, "SELECT 1 AS yes FROM staff_tasks WHERE title = ? AND status <> 'done' LIMIT 1", title).first())) return;
+  if (!owner || (dedupe && await stmt(db, "SELECT 1 AS yes FROM staff_tasks WHERE title IN (?, ?) AND status <> 'done' LIMIT 1", ...applydeskBothNames(title)).first())) return;
   const actor = applydeskSystem();
   const task = { id: crypto.randomUUID(), title, status: 'todo', assignee: owner };
   await batch(db, [
@@ -1100,14 +1105,14 @@ async function applydeskRemindOne(env, db, row, at, h72) {
 // repeated until a clean run is seen (the marker in automation_state is removed then). The task names the customer and says how
 // many runs failed; the errors themselves stay in the run summaries.
 async function applydeskRunProblems(env, db, at) {
-  const rows = await all(stmt(db, `SELECT r.candidate_id AS candidateId, r.n, r.bad, r.lastBad, s.key AS marker, COALESCE(${CUSTOMER_NAME}, r.candidate_id) AS customer FROM (
-      SELECT candidate_id, COUNT(*) AS n, SUM(bad) AS bad, MAX(CASE WHEN rn = 1 THEN bad END) AS lastBad FROM (
-        SELECT candidate_id, bad, ROW_NUMBER() OVER (PARTITION BY candidate_id ORDER BY finished_at DESC, id DESC) AS rn FROM (
-          SELECT candidate_id, id, finished_at, (errors_json IS NOT NULL AND errors_json NOT IN ('', '[]', 'null')) AS bad FROM applydesk_runs WHERE finished_at >= ?1)) WHERE rn <= ?2
-      GROUP BY candidate_id) r
+  // The latest runs of each customer through their index: a read of every run of 30 days would grow with each run (24 Dec 2026).
+  // bad is one letter for each run, the newest first: y when it reported errors, n when not.
+  const rows = await all(stmt(db, `SELECT r.candidate_id AS candidateId, s.key AS marker, COALESCE(${CUSTOMER_NAME}, r.candidate_id) AS customer FROM (
+      SELECT p.candidate_id, (SELECT group_concat(bad, '') FROM (SELECT CASE WHEN errors_json IS NOT NULL AND errors_json NOT IN ('', '[]', 'null') THEN 'y' ELSE 'n' END AS bad
+        FROM applydesk_runs WHERE candidate_id = p.candidate_id AND finished_at >= ?1 ORDER BY finished_at DESC, id DESC LIMIT ?2)) AS bad FROM application_permissions p) r
     LEFT JOIN automation_state s ON s.key = 'applydesk-run-fail:' || r.candidate_id ${customerNameJoins('r.candidate_id')}
     WHERE NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = r.candidate_id)
-      AND ((r.n = ?2 AND r.bad = ?2 AND s.key IS NULL) OR (r.lastBad = 0 AND s.key IS NOT NULL)) LIMIT 5`, applydeskHoursAgo(at, 24 * 30), APPLYDESK_RUN_FAILS));
+      AND CASE WHEN s.key IS NULL THEN r.bad = ?3 ELSE r.bad LIKE 'n%' END LIMIT 5`, applydeskHoursAgo(at, 24 * 30), APPLYDESK_RUN_FAILS, 'y'.repeat(APPLYDESK_RUN_FAILS)));
   for (const row of rows) {
     const key = 'applydesk-run-fail:' + row.candidateId;
     if (row.marker) { await stmt(db, 'DELETE FROM automation_state WHERE key = ?', key).run(); continue; }
@@ -1578,13 +1583,12 @@ async function applydeskCodeView(env, user, matchId) {
 
 // ---------- Health and the team's digest (hardening G5, G7, G10, G20) ----------
 // All of it rides on the 5-minute automations tick (automations.mjs) and keeps its state in automation_state:
-//   watchdog       no cloud run summary for 6 hours while a customer is running: one owner task, one open at a time.
+//   watchdog       no sign of the tool while a customer is running (engineLife, engine-link.mjs): one owner task, one open at a time.
 //   mailbox health a disconnected job mailbox (an auth error on read marks it): the control shows "Reconnect job email", the customer
 //                  gets an email at most every 24 hours (applydesk-mbox:<customer>), the owner one task for each disconnect.
 //   needs digest   one team email an hour listing the new Needs a person items (the per-item staff tasks stay, without their own email);
 //                  a code item says "Live: open it now", because a code runs out in minutes.
 //   Stopped role   the customer stops a role that is not applied yet (POST /api/me/applications/stop).
-const APPLYDESK_WATCH_HOURS = 6;
 const APPLYDESK_WATCH_TITLE = 'Apply Desk cloud run has stopped';
 const APPLYDESK_MBOX_HOURS = 24;
 const APPLYDESK_DIGEST_HOURS = 1;
@@ -1593,13 +1597,10 @@ const APPLYDESK_RECONNECT = 'Reconnect job email';
 
 async function applydeskWatchdog(env, at = now()) {
   const db = env.DB;
-  const state = await stmt(db, `SELECT COUNT(*) AS running, MAX(a.updated_at) AS switched, (SELECT MAX(finished_at) FROM applydesk_runs) AS lastRun
-    FROM applydesk_autopilot a WHERE a.running = 1 AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = a.candidate_id)`).first();
-  if (!state?.running) return false;
-  const newest = [state.switched, state.lastRun].filter(Boolean).sort().pop();
-  if (newest > applydeskHoursAgo(at, APPLYDESK_WATCH_HOURS)) return false;
-  await applydeskOwnerTask(env, db, at, APPLYDESK_WATCH_TITLE, `No Apply Desk run summary has arrived for ${APPLYDESK_WATCH_HOURS} hours while ${state.running} customer${state.running === 1 ? ' is' : 's are'} running. `
-    + 'Check that the cloud run is working and restart it. Then close this task. Roles still wait in the Apply queue: ' + automationOrigin(env) + '/staff#apply-queue');
+  const life = await engineLife(db, at);
+  if (!life.late) return false;
+  await applydeskOwnerTask(env, db, at, APPLYDESK_WATCH_TITLE, `The tool that finds roles and writes CVs was last heard of on ${life.last.slice(0, 16).replace('T', ' ')} UTC, and ${life.running} customer${life.running === 1 ? ' waits' : 's wait'} for it. `
+    + 'Check that the computer it runs on is on and online, open the tool there and start it again. Then close this task. Roles already found still wait in the Apply queue: ' + automationOrigin(env) + '/staff#apply-queue');
   return true;
 }
 

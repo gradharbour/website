@@ -17,6 +17,7 @@ const migrations = new URL('../drizzle/', import.meta.url);
 for (const name of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) sql.exec(await readFile(new URL(name, migrations), 'utf8'));
 
 let calls = 0;
+let asked = null; // the queries of one run, while a list is here
 const used = () => { calls += 1; if (calls > CALLS_ALLOWED) throw new Error('Too many API requests by single Worker invocation.'); };
 class Statement {
   constructor(query, args = []) { this.query = query; this.args = args; }
@@ -26,6 +27,7 @@ class Statement {
     return new Statement(query, indexed.length ? indexed : args);
   }
   run_() {
+    asked?.push(this);
     const prepared = sql.prepare(this.query);
     if (prepared.columns().length) return { success: true, results: prepared.all(...this.args), meta: {} };
     return { success: true, results: [], meta: prepared.run(...this.args) };
@@ -202,6 +204,24 @@ const signups = () => sql.prepare("SELECT COUNT(*) AS n FROM automation_runs WHE
 await tick();
 await tick();
 assert.equal(signups(), 1, 'one run for one sign-up');
+
+// The job runs 288 times a day, so no query of an ordinary run may go through a table that grows with the work: D1 gives 5 million rows a
+// day, and until 24 Dec 2026 one run read about 330,000 at 20,000 roles. The database's own plan says SCAN for that. What is due once an
+// hour (follow-ups, the lights of the steps) may.
+const GROWING = ['matches', 'applications', 'applydesk_queue', 'applydesk_runs', 'engine_runs', 'engine_orders', 'staff_activity', 'staff_tasks', 'application_cv_versions', 'application_updates', 'application_status_events',
+  'automation_state', 'automation_runs', 'support_messages', 'agent_records', 'service_mail', 'job_finds'];
+const scans = (statements) => [...new Set(statements.flatMap(({ query, args }) => {
+  const names = new Map([...query.matchAll(/\b(?:FROM|JOIN|UPDATE)\s+(\w+)(?:\s+(?:AS\s+)?(\w+))?/gi)].flatMap(([, table, alias]) => [[table, table], [alias, table]]));
+  return sql.prepare('EXPLAIN QUERY PLAN ' + query).all(...args).map((row) => row.detail.match(/^SCAN (\w+)/)?.[1]).filter((name) => GROWING.includes(names.get(name)))
+    .map((name) => names.get(name) + ' in: ' + query.replace(/\s+/g, ' ').slice(0, 90));
+}))];
+asked = [];
+await tick();
+const ordinary = asked;
+asked = null;
+assert.ok(ordinary.length > 25, 'the queries of the run were seen: ' + ordinary.length);
+assert.equal(scans([new Statement('SELECT q.state FROM applydesk_queue q')]).length, 1, 'a read from end to end is found');
+assert.deepEqual(scans(ordinary), [], 'whole tables read by an ordinary run');
 
 // A step that gets no room for 3 hours opens one alert that names it, and closes when it runs again.
 const alerts = async () => (await call('/api/staff/alerts', { method: 'POST' })).alerts.filter((alert) => !alert.resolvedAt).map((alert) => alert.key);

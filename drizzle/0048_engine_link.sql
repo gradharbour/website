@@ -122,7 +122,10 @@ CREATE INDEX applydesk_queue_customer ON applydesk_queue (candidate_id, state, u
 -- The CVs made today, for the list of customers a tool asks for.
 CREATE INDEX agent_records_day ON agent_records (kind, created_at, candidate_id);
 --> statement-breakpoint
--- The check that runs every few minutes asks what came since the last time. Without these five it reads each table from end to end.
+-- The check that runs every few minutes asks what came since the last time, and which roles still wait for a CV or a decision. Without
+-- these six it reads each table from end to end.
+CREATE INDEX matches_waiting ON matches (created_at) WHERE decision = 'pending' AND withdrawn_at IS NULL AND closed_at IS NULL;
+--> statement-breakpoint
 CREATE INDEX matches_decided ON matches (decided_at) WHERE decision = 'approved';
 --> statement-breakpoint
 CREATE INDEX application_cv_created ON application_cv_versions (created_at);

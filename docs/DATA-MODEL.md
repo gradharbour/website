@@ -231,6 +231,7 @@ Automations engine (`automations.mjs`, `automation-api.mjs`):
 | `cursor:<event type>` | Where the last event scan stopped |
 | `scan_next` | Which event type to read next |
 | `cleanup_day` | Day the old runs were last pruned |
+| `stuck_at` | When an automation last looked for steps that turned Stuck (once an hour) |
 | `light:<stepId>` | Last status light (`step.light`) the Workflow view saw for each step, kept by `automations.mjs` |
 | `record:<keyId>:<recordKey>` | Idempotency for `/api/automation/*` records |
 
@@ -245,7 +246,7 @@ Apply Desk (`applydesk-autopilot.mjs`, `details-checklist.mjs`):
 | `applydesk-proof:<matchId>` | Proof of applying (confirmation number or screen seen) | Yes |
 | `applydesk-try:<matchId>:<state_at>` | How often the reminder to a customer failed, for one time in a state | No (key holds the match id, not the customer id). Cleared when it is sent or given up |
 | `applydesk-remind-at`, `applydesk-remind-try`, `applydesk-remind-look` | When the team's reminder about all waiting roles last went, how often it failed since, and the last look that found nothing to say | No (no customer data) |
-| `applydesk-run-fail:<candidateId>` | Agent run failure marker for the watchdog | Yes |
+| `applydesk-run-fail:<candidateId>` | Three failed runs in a row were told to the owner; gone after a clean run | Yes |
 | `applydesk-mail:<candidateId>` | Mail tick state for the customer's mailbox | Yes |
 | `applydesk-mail-cursor:<candidateId>` | Mail tick cursor | Yes |
 | `applydesk-mbox:<candidateId>`, `applydesk-mbox-try:<candidateId>:<...>`, `applydesk-mbox-task:<candidateId>:<...>` | Mailbox health markers | Yes |
