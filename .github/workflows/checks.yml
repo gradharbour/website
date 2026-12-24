@@ -11,7 +11,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       # Actions are pinned to exact commits, so a moved tag can not change what runs here. Dependabot proposes updates.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -39,6 +39,8 @@ jobs:
         run: |
           node server/build.mjs
           node --check dist/server/index.js
+          # This one waits for pages for a minute and a half, so it runs beside the others; its result is read at the end.
+          node server/check-applydesk-browser.mjs > "$RUNNER_TEMP/browser.log" 2>&1 & browser=$!
           node server/check-application-service.mjs
           node server/check-funnel.mjs
           node server/check-form-details.mjs
@@ -84,7 +86,6 @@ jobs:
           node server/check-applydesk-vault.mjs
           node server/check-applydesk-connections.mjs
           node server/check-applydesk-cloud.mjs
-          node server/check-applydesk-browser.mjs
           node server/check-support-inbox.mjs
           node server/check-dashboard-look.mjs
           node server/check-public-look.mjs
@@ -110,6 +111,8 @@ jobs:
           node server/check-cv-builder.mjs
           node server/check-engine-fixes.mjs
           node server/check-free-plan-limits.mjs
+          wait "$browser" || { cat "$RUNNER_TEMP/browser.log"; exit 1; }
+          cat "$RUNNER_TEMP/browser.log"
 
   apply-desk:
     runs-on: ubuntu-latest

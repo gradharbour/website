@@ -50,7 +50,8 @@ function todo(pane) {
   const { row } = pane;
   const place = (text) => (/decide/.test(text) ? ['Decide', 'jobs', { filter: 'waiting' }] : /weekly goal/i.test(text) ? ['Approved roles', 'jobs', { filter: 'approved' }] : /Permission/.test(text) ? ['Details', 'details', { part: 'Right to work' }] : null);
   const items = row.behind.map((text) => { const go = place(text); return line(text, null, go ? act(go[0], () => pane.go(go[1], go[2]), { 'aria-label': go[0] + ': ' + text }) : null); });
-  if (!row.team && !paying(row)) items.push(line('No paid service yet', 'Nothing is done for this customer until an owner gives one.', act('Services', () => pane.go('services'))));
+  if (row.deleting) items.push(line('This account is being deleted', 'Nothing more is done for this customer.'));
+  else if (!row.team && !paying(row)) items.push(line(row.autopilotState?.state === 'service-ended' ? 'The paid service has ended' : 'No paid service yet', 'Nothing is done for this customer until an owner gives one.', act('Services', () => pane.go('services'))));
   return part('What waits for the team', row.team ? note('A team account: nothing is counted here.') : items.length ? el('ul', { class: 'cd-cv-list' }, items) : note('Nothing.'));
 }
 

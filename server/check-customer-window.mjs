@@ -399,6 +399,24 @@ try {
     await page.sees('.cd-ws .cd-ws-big', '1 of 6 applied');
     assert.equal(one("SELECT weekly_goal FROM candidate_search_preferences WHERE candidate_id = 'ada'").weekly_goal, 6);
     await page.until(`document.querySelector('${card('ada')} .cd-week strong').textContent === '1 of 6 applied'`, 'the card behind the window');
+    // An account without a name says so instead of the address twice. A customer who is being deleted is not "without a service yet".
+    const old = async (service, more) => {
+      await page.press('Escape');
+      await page.gone('.cd-ws');
+      await page.run(`dispatchEvent(new CustomEvent('gh:open-customer', { detail: { id: 'old' } }))`);
+      await page.sees('.cd-ws h2', 'old@example.com');
+      await page.sees('.cd-ws .cd-cv-list', service);
+      assert.equal(await page.text('.cd-ws .cd-cv-list'), service + ' ' + more);
+    };
+    await old('No paid service yet', 'Nothing is done for this customer until an owner gives one. Services');
+    assert.equal(await page.text('.cd-ws-who > p'), 'No name yet Copy email');
+    put("INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES ('old', ?)", at(-1));
+    await old('This account is being deleted', 'Nothing more is done for this customer.');
+    put("DELETE FROM service_deletion_requests WHERE candidate_id = 'old'");
+    await page.press('Escape');
+    await page.gone('.cd-ws');
+    await page.click(card('ada') + ' .cd-name');
+    await page.until(loaded, 'ada after the others');
     // The LinkedIn link, and the work behind a number.
     await page.click('.cd-ws .cd-li button', 'Change');
     await page.type('.cd-ws .gh-li-form input', 'linkedin.com/in/ada-new');
