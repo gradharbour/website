@@ -418,11 +418,13 @@ async function engineOrder(request, env, user) {
   const [saved] = good.length ? await batch(db, [
     stmt(db, `INSERT INTO engine_orders (candidate_id, kind, match_id, note, asked_by, asked_at, expires_at) SELECT c.id, ?2, ?3, ?4, ?5, ?6, ?7 FROM json_each(?1) j JOIN candidates c ON c.id = j.value WHERE true
       ON CONFLICT(candidate_id, kind, match_id) WHERE state IN ('waiting', 'taken') DO NOTHING RETURNING id, candidate_id AS customer`, JSON.stringify(good), data.kind, matchId, note, user.email, at, engineLater(at, ENGINE_ORDER_HOURS * 60)),
-    // As a new CV does (saveTailoredCv): the approval goes, and the role is back in Ready to decide.
+    // As a new CV does (saveTailoredCv): the approval goes, and the role is back in Ready to decide, also when it had no place in the queue.
     ...(takeBack ? [
       stmt(db, `UPDATE matches SET decision = 'pending', decided_at = NULL WHERE id = ?1 AND candidate_id = ?2 AND decision = 'approved' AND NOT EXISTS (SELECT 1 FROM applications WHERE match_id = ?1) AND ${mine}`, matchId, good[0], at, user.email),
       stmt(db, `UPDATE applydesk_queue SET state = 'ready-to-decide', taken_by = NULL, taken_at = NULL, state_at = ?3, updated_at = ?3 WHERE match_id = ?1 AND candidate_id = ?2 AND state IN ('ready-to-apply', 'needs-person', 'waiting-customer')
         AND EXISTS (SELECT 1 FROM matches WHERE id = ?1 AND decision = 'pending') AND ${mine}`, matchId, good[0], at, user.email),
+      stmt(db, `INSERT INTO applydesk_queue (match_id, candidate_id, state, state_at, updated_at) SELECT id, candidate_id, 'ready-to-decide', ?3, ?3 FROM matches WHERE id = ?1 AND candidate_id = ?2 AND decision = 'pending' AND ${mine}
+        ON CONFLICT(match_id) DO NOTHING`, matchId, good[0], at, user.email),
       applydeskTaskDone(db, matchId, at)] : []),
     ...good.map((id) => stmt(db, `INSERT INTO staff_activity (tracking_id, actor_kind, actor_id, actor_email, action, subject_id, occurred_at, candidate_id, details) SELECT ?1, 'staff', ?2, ?3, ?4, ?5, ?6, ?7, ?8
       WHERE EXISTS (SELECT 1 FROM engine_orders WHERE candidate_id = ?7 AND kind = ?9 AND match_id = ?10 AND asked_at = ?6 AND asked_by = ?3)`,

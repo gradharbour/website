@@ -892,6 +892,16 @@ for (const [path, method] of [[E, 'POST'], [E + '/bulk', 'GET'], [E + '/orders',
   assert.deepEqual([get("SELECT decision FROM matches WHERE id = 'w-c'").decision, get("SELECT state FROM applydesk_queue WHERE match_id = 'w-c'").state], ['pending', 'ready-to-decide']);
   assert.equal(logOf('cara', 'Asked the engine: Write the CV, approval taken back').length, 1);
   put('DELETE FROM engine_orders');
+  // Approved by hand before there was a place in the queue: the team decides only there, so it gets one, and the tool hears of the change.
+  const C = { candidateId: 'cara', email: 'cara@example.com' };
+  for (const [id, ago, decision] of [['w-hand', -500, 'approved'], ['w-new', -1, 'pending']]) put("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at, decided_at) VALUES (?, 'cara', ?, 'Analyst', 'Dublin', ?, '', ?, ?, ?)",
+    id, 'Company ' + id, job(id), decision, minutes(ago), decision === 'approved' ? minutes(ago) : null);
+  const known = (await file(C)).jobsRev;
+  assert.equal((await ask({ customers: ['cara'], kind: 'cv', matchId: 'w-hand', takeBack: true }, 201)).asked.length, 1);
+  assert.equal(get("SELECT state FROM applydesk_queue WHERE match_id = 'w-hand'")?.state, 'ready-to-decide');
+  assert.deepEqual((await file(C, '?since=' + encodeURIComponent(known))).matches.filter((match) => match.id === 'w-hand').map((match) => match.decision), ['pending']);
+  put("UPDATE matches SET closed_at = ? WHERE id IN ('w-hand', 'w-new')", minutes(0));
+  put('DELETE FROM engine_orders');
   // Applied for in the same moment: the order stands, the decision and what was sent stay.
   put("UPDATE matches SET decision = 'approved' WHERE id = 'w-c'");
   justBefore(() => put("INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at) VALUES ('app-w', 'w-c', 'submitted', '', '', ?, ?)", minutes(0), minutes(0)));
