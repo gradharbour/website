@@ -127,9 +127,9 @@ Operations > Apply queue (owners and admins). The red count on the tab is the ro
 
 | State | Means | Next states | Time limit |
 |---|---|---|---|
-| Ready to decide | A role found for the customer; the team approves or declines | Approve or Decline. Closed only when the role was stopped or its customer cannot be applied for now | Owner reminder at 24 h |
-| Ready to apply | Approved, CV built; a person applies | Needs a person, Applied, Closed | Owner reminder at 24 h |
-| Needs a person | A CAPTCHA, a sign-in, a new account, a log-in code or an unreadable page (the reason shows on the row) | Waiting on customer, Applied, Closed | Owner reminder at 4 h if nobody holds it, again at 24 h |
+| Ready to decide | A role found for the customer; the team approves or declines | Approve or Decline. Closed only when the role was stopped or its customer cannot be applied for now | The team's reminder (below) |
+| Ready to apply | Approved, CV built; a person applies | Needs a person, Applied, Closed | The team's reminder |
+| Needs a person | A CAPTCHA, a sign-in, a new account, a log-in code or an unreadable page (the reason shows on the row) | Waiting on customer, Applied, Closed | The team's reminder |
 | Waiting on customer | The customer was asked for one detail on their dashboard, never for a log-in code or a CAPTCHA | Needs a person, Closed | Customer reminder at 24 h; back to Needs a person at 72 h |
 | Applied | Proof recorded | Reply, Closed | Follow-up and reply tasks (see the spec) |
 | Reply | The employer answered | Closed | |
@@ -144,7 +144,7 @@ On a row:
 - Ready to decide shows **Approve** and **Decline** on every card. A role a team member adds by hand always comes here, because a person chose it; when it looks like a duplicate, its note says "Looks like a duplicate: ...". Only roles Apply Desk found are closed as duplicates by the site itself.
 - A row shows the reason instead of its buttons when its customer cannot be applied for now (Apply Desk or their applications are paused, their service is off or has ended, their permission to work has expired) or when the role was stopped. Approve, Take and every step forward are refused. Saying no sends nothing, so an owner, or the person who holds the role, can still close it, or decline it in Ready to decide; the activity log says it was done after the block. A take lasts 2 hours and cannot be renewed on such a row, so after that an owner clears it. The person who holds it can also still record Applied, for an application that was already sent.
 - The roles of a customer who asked for deletion leave the list, and nobody can move them.
-- A role whose application is recorded moves to Applied (or Reply) by itself within five minutes, whatever its row said, so the numbers count only work that is still to do.
+- A role whose application is recorded moves to Applied (or Reply) by itself within the hour, whatever its row said, so the numbers count only work that is still to do.
 - A role that is over (the customer stopped it, the team declined it or its job closed) but still has an open row gets no reminder, no task, no return after 72 hours and no line in the hourly email. Such rows are from before 23 December 2026; an owner, or the person who holds the role, closes them.
 - Every move is checked again on the server and written to the activity log. The page only shows what you may do.
 
@@ -165,7 +165,8 @@ Open a customer and go to **Account**. **Add** a site's login (the password box 
 - A role entering Needs a person makes one task for the owner, due today, with the customer, role, reason and a link to the row. The owner gets one email an hour listing the new items, not one per item. A role waiting for a log-in code is marked "Live: open it now": take it and press "Get log-in code", which reads the customer's connected job mailbox. The code runs out in minutes. If it went to the customer's phone, close the role.
 - A cloud session that pauses or is ready to submit also sends the holder (else the owner) an email and the owner a WhatsApp message. They name the reason, never a code or a password.
 - Ask the customer sends one email to the customer's sign-in address and puts a notice in their dashboard messages. It never asks for a log-in code or an approval, on any channel.
-- The 5-minute check sends the reminders in the table above, once per time in the state. A reminder that fails is tried three times, then one owner task "Apply Desk reminders failing". Three failed runs in a row for a customer, or no run summary for 6 hours while customers are running, make an owner task. A disconnected job mailbox is reported to the customer.
+- The team's reminder is one email to the owner of the queue for all roles that wait. It says how many wait for each customer (to decide, to apply for, need a person) and links to the Apply queue. It goes when the oldest role has waited 4 hours, and again every 4 hours while roles wait, but only in the support hours (Settings > Support) and never on an Irish public holiday. The number of hours is a setting for everybody (`team.remindHours`: 2, 3, 4, 8 or 24). Not counted: roles of customers whose service is paused, stopped or over, whose permission to work has expired or who asked for deletion, and a role somebody took in the last 2 hours. Until 24 December 2026 each role had an email of its own, after 24 hours.
+- A customer who was asked for a detail gets one reminder after 24 hours, unless their service is paused, stopped or over. A reminder that fails is tried three times, then one owner task "Apply Desk reminders failing". Three failed runs in a row for a customer, or no run summary for 6 hours while customers are running, make an owner task. A disconnected job mailbox is reported to the customer.
 - Each customer gets one weekly email on Monday and one monthly email on the 1st, whether Apply Desk or a person sent the applications. The 08:00 UTC run on Monday makes the first 20 weekly reports, the hourly run makes the rest and the monthly ones, 20 a run, and the 5-minute job sends four at a time. `docs/CRM.md` ("Customers: weekly and monthly reports") says who gets one. Apply Desk has no weekly email of its own any more.
 
 ### Cloud run

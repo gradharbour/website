@@ -501,21 +501,26 @@ sql.prepare("UPDATE applydesk_queue SET state = 'needs-person', reason = 'captch
 await tick();
 assert.equal(runsOf(apRule.id).length, 2, 'entering needs-person later fires too');
 apRule = await edit(apRule, { enabled: false });
-// The tick runs the reminders: a 5-hour-old item gets its reminder by Resend, once, within the tick's call limit.
+// The tick runs the reminders: a customer who has not answered for a day is asked once more, once, within the tick's call limit. (The team's own
+// reminder comes in the support hours only, so check-applydesk-autopilot.mjs proves it with a clock of its own.)
+const apDay = (days) => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
+sql.prepare("INSERT INTO application_permissions (candidate_id, mode, revision, cv_id, profile_json, updated_at) VALUES ('c-ap', 'active', 1, '', '{}', ?)").run(minutesAgo(10));
+sql.prepare(`INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, granted_by, granted_at, updated_by, updated_at)
+  VALUES ('svc-ap', 'c-ap', 'application-support', ?1, ?2, 'o', ?3, 'o', ?3)`).run(apDay(-1), apDay(30), minutesAgo(10));
 sql.exec('DELETE FROM applydesk_queue');
-apRole('needs-person', 'code', 5);
+apRole('waiting-customer', 'account', 25);
 const apMailBefore = sent('https://api.resend.com/emails').length;
 await tick();
 await tick();
 const apMail = sent('https://api.resend.com/emails').slice(apMailBefore).map((item) => JSON.parse(item.init.body)).filter((letter) => /Acme/.test(letter.subject));
 assert.equal(apMail.length, 1, 'the tick sends the reminder once');
-assert.deepEqual(apMail[0].to, ['owner@example.com']);
+assert.deepEqual(apMail[0].to, ['ap.customer@example.com']);
 sql.exec('DELETE FROM applydesk_queue');
 
 // Q. A busy tick (a rule on every event type) still runs the Apply Desk reminders, within the call limit.
 let busy = [];
 for (const rule of (await list()).rules.filter((item) => item.name.startsWith('Every '))) busy.push(await edit(rule, { enabled: true }));
-apRole('needs-person', 'code', 6);
+apRole('waiting-customer', 'account', 26);
 const busyBefore = sent('https://api.resend.com/emails').length;
 for (let i = 0; i < 3; i += 1) await tick();
 assert.equal(sent('https://api.resend.com/emails').slice(busyBefore).map((item) => JSON.parse(item.init.body)).filter((letter) => /Acme/.test(letter.subject)).length, 1, 'reminders run on a busy tick');

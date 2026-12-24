@@ -818,9 +818,9 @@ const APPLYDESK_REASON_TEXT = { captcha: 'the portal shows a CAPTCHA', 'sign-in'
 // refuses those two: NEVER_ASK_CUSTOMER). They answer in their dashboard, under Support.
 const APPLYDESK_ASK_TEXT = { account: 'the details to use for a new account on the employer\'s site', 'sign-in': 'how you log in to the employer\'s site' };
 const APPLYDESK_FALLBACK_ASK = 'a detail the employer\'s site asked for';
-const APPLYDESK_REMIND_HOURS = 4;
-const APPLYDESK_ESCALATE_HOURS = 24;
+const APPLYDESK_ASK_AGAIN_HOURS = 24;
 const APPLYDESK_WAIT_BACK_HOURS = 72;
+const APPLYDESK_REMIND_CUSTOMERS = 25; // most customers one reminder names; the others are counted
 const APPLYDESK_TICK_ITEMS = 10; // most roles one 5-minute tick handles (fewer when the tick has used many of its 45 calls)
 const APPLYDESK_RUN_FAILS = 3;
 const applydeskQueueLink = (env, matchId) => automationOrigin(env) + '/staff#apply-queue?match=' + encodeURIComponent(matchId);
@@ -916,42 +916,118 @@ async function applydeskTeamMail(env, to, subject, text, idempotencyKey) {
   }
 }
 
+// May the team act for this customer now, as a condition on a query: the same rules as applydeskEligibleFor, but for the expired
+// permission to work, which stops an application and not a question. customer: the column that holds the customer. The condition
+// for customers being deleted is the query's own.
+const applydeskActing = (customer) => `EXISTS (SELECT 1 FROM application_permissions g WHERE g.candidate_id = ${customer} AND g.mode = 'active')
+      AND NOT EXISTS (SELECT 1 FROM applydesk_autopilot g WHERE g.candidate_id = ${customer} AND g.running <> 1 AND g.started_at IS NOT NULL)
+      AND EXISTS (SELECT 1 FROM customer_services g WHERE g.candidate_id = ${customer} AND g.removed_at IS NULL AND g.expires_on >= '${todayInDublin()}'
+        AND g.service IN ('${AGENT_STAGE_SERVICES.apply.join("', '")}'))`;
+
 // The time limits of the process table, run by the 5-minute automations tick (at: the tick's clock; limit: most roles handled).
-// Each reminder fires once per time in the state: reminded_at / escalated_at older than state_at mean "not yet".
-//   Needs a person  4 h, not held -> reminder to the owner; 24 h -> the owner again (one email saying 24 h if the 4 h one was missed)
-//   Waiting on customer  24 h -> one reminder to the customer (none about a log-in code or a CAPTCHA); 72 h -> back to Needs a person
-//   Ready to decide / Ready to apply  24 h -> one reminder to the owner
+//   Waiting for the team  one email for all roles together, every few hours (applydeskTeamReminder)
+//   Waiting on customer  24 h -> one reminder to the customer (none about a log-in code or a CAPTCHA, none while their service is paused,
+//                        stopped or over); 72 h -> back to Needs a person
+//   Needs a person       a role whose task is missing gets one
 // Then three failed runs in a row for a customer make one owner task. Customers being deleted get nothing, and nor does a role that is
 // over (the customer stopped it, the team declined it or its job closed) but still open in the queue: rows from before the queue
-// followed those (QA 23 Dec 2026). They are left where they are, to be closed by hand. A role whose application is recorded moves to Applied:
-// ten rows of 17 Dec 2026 did not follow theirs and were counted, and reminded about, as work to do.
+// followed those (QA 23 Dec 2026). They are left where they are, to be closed by hand.
 async function applydeskReminders(env, at = now(), { limit = 25 } = {}) {
   const db = env.DB;
-  const [h4, h24, h72, held] = [applydeskHoursAgo(at, APPLYDESK_REMIND_HOURS), applydeskHoursAgo(at, APPLYDESK_ESCALATE_HOURS), applydeskHoursAgo(at, APPLYDESK_WAIT_BACK_HOURS), applydeskHoursAgo(at, 2)];
-  const rows = await all(stmt(db, `SELECT q.match_id, q.candidate_id, q.state, q.reason, q.state_at, q.task_id, q.reminded_at, q.escalated_at, q.taken_by, q.taken_at,
-      m.company, m.role, c.email AS customerEmail, COALESCE(${CUSTOMER_NAME}, 'A customer') AS customer,
-      EXISTS (SELECT 1 FROM staff_tasks t WHERE t.id = q.task_id) AS hasTask, tr.key AS tryKey, sent.status AS sentStatus, sent.created_at AS sentAt
-    FROM applydesk_queue q LEFT JOIN automation_state tr ON tr.key = 'applydesk-try:' || q.match_id || ':' || q.state_at LEFT JOIN applications sent ON sent.match_id = q.match_id
+  const [h24, h72] = [applydeskHoursAgo(at, APPLYDESK_ASK_AGAIN_HOURS), applydeskHoursAgo(at, APPLYDESK_WAIT_BACK_HOURS)];
+  const { list } = readTogether(db);
+  const [rows, marks, settings, [oldest]] = await Promise.all([
+    list(`SELECT q.match_id, q.candidate_id, q.state, q.reason, q.note, q.state_at, q.task_id,
+      m.company, m.role, c.email AS customerEmail, COALESCE(${CUSTOMER_NAME}, 'A customer') AS customer, tr.key AS tryKey
+    FROM applydesk_queue q LEFT JOIN automation_state tr ON tr.key = 'applydesk-try:' || q.match_id || ':' || q.state_at
     JOIN matches m ON m.id = q.match_id JOIN candidates c ON c.id = q.candidate_id ${CUSTOMER_NAME_JOINS}
-    WHERE NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id)
-      AND ((sent.id IS NOT NULL AND q.state IN ('ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer')) OR (sent.id IS NULL AND m.decision <> 'declined' AND m.closed_at IS NULL AND (
-      (q.state = 'needs-person' AND (NOT EXISTS (SELECT 1 FROM staff_tasks t WHERE t.id = q.task_id)
-        OR (q.state_at <= ?1 AND (q.reminded_at IS NULL OR q.reminded_at < q.state_at) AND NOT (q.taken_by IS NOT NULL AND q.taken_at > ?4))
-        OR (q.state_at <= ?2 AND (q.escalated_at IS NULL OR q.escalated_at < q.state_at))))
-      OR (q.state = 'waiting-customer' AND ((COALESCE(q.reason, '') NOT IN ('code', 'captcha') AND q.state_at <= ?2 AND (q.reminded_at IS NULL OR q.reminded_at < q.state_at)) OR q.state_at <= ?3))
-      OR (q.state IN ('ready-to-decide', 'ready-to-apply') AND q.state_at <= ?2 AND (q.reminded_at IS NULL OR q.reminded_at < q.state_at)))))
-    ORDER BY tr.key IS NOT NULL, q.state_at, q.match_id LIMIT ?5`, h4, h24, h72, held, limit));
-  const owner = rows.length ? await applydeskNotifyOwner(db, env) : null;
+    WHERE q.state IN ('needs-person', 'waiting-customer') AND (
+      (q.state = 'needs-person' AND NOT EXISTS (SELECT 1 FROM staff_tasks t WHERE t.id = q.task_id))
+      OR (q.state = 'waiting-customer' AND (q.state_at <= ?2 OR (COALESCE(q.reason, '') NOT IN ('code', 'captcha') AND q.state_at <= ?1
+        AND (q.reminded_at IS NULL OR q.reminded_at < q.state_at) AND ${applydeskActing('q.candidate_id')}))))
+      AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id)
+      AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = q.match_id) AND m.decision <> 'declined' AND m.closed_at IS NULL
+    ORDER BY tr.key IS NOT NULL, q.state_at, q.match_id LIMIT ?3`, h24, h72, limit),
+    list('SELECT key, value FROM automation_state WHERE key IN (?, ?)', APPLYDESK_REMINDED, APPLYDESK_REMIND_LOOK),
+    list("SELECT key, value FROM crm_settings WHERE key IN ('engine', 'support')"),
+    // One look at the index for each state, however many roles there are.
+    list(`SELECT MIN(since) AS since FROM (SELECT (SELECT MIN(q.state_at) FROM applydesk_queue q WHERE q.state = value) AS since FROM json_each(?))`, JSON.stringify(APPLYDESK_TEAM_STATES)),
+  ]);
   for (const row of rows) {
-    try { await applydeskRemindOne(env, db, row, owner, at, { h4, h24, h72, held }); }
+    try { await applydeskRemindOne(env, db, row, at, h72); }
     catch (error) { console.error('Apply Desk reminder failed:', error?.name || 'Error'); }
+  }
+  const [saved, mark] = [settings, marks].map((list) => new Map(list.map((row) => [row.key, row.value])));
+  const sent = mark.get(APPLYDESK_REMINDED);
+  const hours = engineTeamValues(engineShared(saved.get('engine'))).remindHours;
+  const cutoff = applydeskHoursAgo(at, hours);
+  if (oldest?.since <= cutoff && !(sent > cutoff) && !(mark.get(APPLYDESK_REMIND_LOOK) > applydeskHoursAgo(at, 0.5))
+    && applydeskTeamHours(crmSettingOf('support', saved.get('support') ?? null).hours, at)) {
+    await applydeskTeamReminder(env, db, at, { hours, cutoff, before: sent ?? '' });
   }
   await applydeskRunProblems(env, db, at);
 }
 
+// ---------- One reminder for all roles that wait for the team ----------
+// Every few hours (Control: "Remind the team after", team.remindHours, 4 as standard) while the oldest role has waited that long, in the
+// team's support hours (Settings > Support) and never on an Irish public holiday. It names how many roles wait for each customer. Roles of customers
+// the team may not act for now, and a role somebody has taken in the last 2 hours, are not counted. The time of the last one is claimed
+// first, in one statement, so two checks at once send one email.
+const APPLYDESK_REMINDED = 'applydesk-remind-at';
+// The last look that found nothing to say (every old role belongs to a paused customer, or somebody works on it): looked at again after half an hour.
+const APPLYDESK_REMIND_LOOK = 'applydesk-remind-look';
+const APPLYDESK_TEAM_STATES = ['ready-to-decide', 'ready-to-apply', 'needs-person'];
+
+// Is this a time the team answers? hours: the support hours of the settings (Irish time).
+function applydeskTeamHours(hours, at) {
+  const time = dublinParts(new Date(at));
+  if (irishPublicHolidays(time.year).has(dublinDay(new Date(at)))) return false;
+  const day = new Date(Date.UTC(time.year, time.month - 1, time.day)).getUTCDay();
+  const minute = time.hour * 60 + time.minute;
+  return hours.some((row) => row.day === day && introCallClock(row.start) <= minute && minute < introCallClock(row.end));
+}
+
+async function applydeskTeamReminder(env, db, at, { hours, cutoff, before }) {
+  const waiting = await all(stmt(db, `SELECT q.candidate_id AS id, COALESCE(${CUSTOMER_NAME}, 'A customer') AS customer, SUM(q.state = 'ready-to-decide') AS decide,
+      SUM(q.state = 'ready-to-apply') AS apply, SUM(q.state = 'needs-person') AS person, MIN(q.state_at) AS since
+    FROM applydesk_queue q JOIN matches m ON m.id = q.match_id ${customerNameJoins('q.candidate_id')}
+    WHERE q.state IN (SELECT value FROM json_each(?2)) AND NOT (q.taken_by IS NOT NULL AND q.taken_at > ?1) AND m.decision <> 'declined' AND m.closed_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = q.match_id)
+    GROUP BY q.candidate_id ORDER BY since, q.candidate_id`, applydeskHoursAgo(at, 2), JSON.stringify(APPLYDESK_TEAM_STATES)));
+  const may = await applydeskEligibleFor(db, waiting.map((row) => row.id));
+  const people = waiting.filter((row) => may.get(row.id).ok);
+  if (!people.length || people[0].since > cutoff) { await applydeskStampState(db, APPLYDESK_REMIND_LOOK, at, at); return; }
+  const owner = await applydeskNotifyOwner(db, env);
+  if (!owner) return;
+  const claimed = await stmt(db, `INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?2) ON CONFLICT(key) DO UPDATE
+    SET value = excluded.value, updated_at = excluded.updated_at WHERE automation_state.value <= ?3 RETURNING key`, APPLYDESK_REMINDED, at, cutoff).first();
+  if (!claimed) return;
+  const count = (row) => row.decide + row.apply + row.person;
+  const total = people.reduce((sum, row) => sum + count(row), 0);
+  const roles = total + (total === 1 ? ' role waits' : ' roles wait');
+  const line = (row) => '- ' + row.customer + ': ' + [row.decide && row.decide + ' to decide', row.apply && row.apply + ' to apply for',
+    row.person && row.person + (row.person === 1 ? ' needs a person' : ' need a person')].filter(Boolean).join(', ')
+    + ' (oldest since ' + engineDayName.format(new Date(row.since)) + ', ' + engineClock.format(new Date(row.since)) + ')';
+  const more = people.slice(APPLYDESK_REMIND_CUSTOMERS);
+  const text = `${roles} for the team, for ${people.length} ${people.length === 1 ? 'customer' : 'customers'}:\n\n${people.slice(0, APPLYDESK_REMIND_CUSTOMERS).map(line).join('\n')}`
+    + (more.length ? `\n- ${more.length} more ${more.length === 1 ? 'customer' : 'customers'}: ${more.reduce((sum, row) => sum + count(row), 0)} roles` : '')
+    + '\n\nOpen the Apply queue: ' + automationOrigin(env) + '/staff#apply-queue\n\n'
+    + `While roles wait, a reminder comes every ${hours} hours, in the support hours only.`;
+  const result = await applydeskTeamMail(env, owner, `Reminder: ${roles} for the team`, text, 'applydesk-remind:' + (before || 'first'));
+  const log = (action) => trackActivity(db, 'system', applydeskSystem(), action, 'applydesk', at).run();
+  if (result === 'sent') { await stmt(db, "DELETE FROM automation_state WHERE key = 'applydesk-remind-try'").run(); return; }
+  if (result === 'off') { await log('Apply Desk: reminder not sent (mail is off)'); return; }
+  // Not sent: the next check tries again, three times. Then this one is left out and one task tells the owner.
+  if (!await applydeskTried(db, 'applydesk-remind-try', at)) {
+    await stmt(db, 'UPDATE automation_state SET value = ?1 WHERE key = ?2 AND value = ?3', before, APPLYDESK_REMINDED, at).run();
+    return;
+  }
+  await log('Apply Desk: reminder not sent (gave up after ' + APPLYDESK_TRIES + ' tries)');
+  await applydeskRemindersFailing(env, db, at);
+}
+
 // Writes the stamp only while the role is still in the state it was read in.
-const applydeskStamp = (db, row, at, escalated) => stmt(db, `UPDATE applydesk_queue SET reminded_at = ?1, escalated_at = CASE WHEN ?2 = 1 THEN ?1 ELSE escalated_at END WHERE match_id = ?3 AND state_at = ?4`,
-  at, escalated ? 1 : 0, row.match_id, row.state_at).run();
+const applydeskStamp = (db, row, at) => stmt(db, 'UPDATE applydesk_queue SET reminded_at = ? WHERE match_id = ? AND state_at = ?', at, row.match_id, row.state_at).run();
 const APPLYDESK_TRIES = 3;
 
 // An open task for the owner, made once: nothing new while one with this title is not done.
@@ -972,66 +1048,52 @@ async function applydeskOwnerTask(env, db, at, title, notes, { dueOn = todayInDu
 
 const applydeskLog = (db, action, row, at) => trackActivity(db, 'system', applydeskSystem(), action, row.match_id, at, { candidateId: row.candidate_id }).run();
 
-// A reminder that did not go: counted per role and state; after 3 tries it is given up (stamped, logged, one task for the owner
-// however many roles fail), so a stuck mail never keeps the same roles at the front of the pass.
-async function applydeskReminderFailed(env, db, row, at, escalated) {
-  const key = 'applydesk-try:' + row.match_id + ':' + row.state_at;
-  const tried = await stmt(db, `INSERT INTO automation_state (key, value, updated_at) VALUES (?1, '1', ?2)
-    ON CONFLICT(key) DO UPDATE SET value = CAST(automation_state.value AS INTEGER) + 1, updated_at = excluded.updated_at RETURNING value`, key, at).first();
-  if (Number(tried?.value) < APPLYDESK_TRIES) return;
-  await applydeskStamp(db, row, at, escalated);
-  await stmt(db, 'DELETE FROM automation_state WHERE key = ?', key).run();
+const applydeskRemindersFailing = (env, db, at) => applydeskOwnerTask(env, db, at, 'Apply Desk reminders failing', 'Apply Desk reminders could not be sent after ' + APPLYDESK_TRIES
+  + ' tries each. Check that email sending works, then open the Apply queue: ' + automationOrigin(env) + '/staff#apply-queue');
+
+// A reminder to a customer that did not go: counted per role and state; after 3 tries it is given up (stamped, logged, one task for the
+// owner however many roles fail), so a stuck mail never keeps the same roles at the front of the pass.
+async function applydeskReminderFailed(env, db, row, at) {
+  if (!await applydeskTried(db, 'applydesk-try:' + row.match_id + ':' + row.state_at, at)) return;
+  await applydeskStamp(db, row, at);
   await applydeskLog(db, 'Apply Desk: reminder not sent (gave up after ' + APPLYDESK_TRIES + ' tries)', row, at);
-  await applydeskOwnerTask(env, db, at, 'Apply Desk reminders failing', 'Apply Desk reminders could not be sent after ' + APPLYDESK_TRIES + ' tries each. Check that email sending works, then open the Apply queue: ' + automationOrigin(env) + '/staff#apply-queue');
+  await applydeskRemindersFailing(env, db, at);
 }
 
-async function applydeskReminderDone(db, row, at, escalated) {
-  await applydeskStamp(db, row, at, escalated);
+async function applydeskReminderDone(db, row, at) {
+  await applydeskStamp(db, row, at);
   if (row.tryKey) await stmt(db, 'DELETE FROM automation_state WHERE key = ?', row.tryKey).run();
 }
 
-// The row follows the application that is recorded, as it does when one is recorded now: under Applied (or Reply) since the day it was sent.
-function applydeskFollowSent(db, row, at) {
-  const state = ['interview', 'offer', 'rejected'].includes(row.sentStatus) ? 'reply' : 'applied';
-  return batch(db, [
-    stmt(db, 'UPDATE applydesk_queue SET state = ?1, taken_by = NULL, taken_at = NULL, state_at = ?2, updated_at = ?3 WHERE match_id = ?4 AND state = ?5', state, row.sentAt, at, row.match_id, row.state),
-    trackActivity(db, 'system', applydeskSystem(), 'Apply Desk: moved to ' + QUEUE_LABELS[state] + ', the application was already recorded', row.match_id, at, { candidateId: row.candidate_id, afterWrite: true }),
-    applydeskTaskDone(db, row.match_id, at),
-  ]);
+// A role whose application is recorded is no work any more: the row follows it, as it does when one is recorded now, under Applied (or Reply)
+// since the day it was sent. Ten rows of 17 Dec 2026 did not follow theirs and were counted as work to do. Runs hourly (applydeskMailTick).
+// Returns how many moved.
+async function applydeskFollowSent(db, at, limit) {
+  const rows = await all(stmt(db, `SELECT q.match_id, q.candidate_id, q.state, a.status AS sentStatus, a.created_at AS sentAt FROM applydesk_queue q JOIN applications a ON a.match_id = q.match_id
+    WHERE q.state IN ('ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer')
+      AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id) ORDER BY q.state_at, q.match_id LIMIT ?`, limit));
+  for (const row of rows) {
+    const state = ['interview', 'offer', 'rejected'].includes(row.sentStatus) ? 'reply' : 'applied';
+    await batch(db, [
+      stmt(db, 'UPDATE applydesk_queue SET state = ?1, taken_by = NULL, taken_at = NULL, state_at = ?2, updated_at = ?3 WHERE match_id = ?4 AND state = ?5', state, row.sentAt, at, row.match_id, row.state),
+      trackActivity(db, 'system', applydeskSystem(), 'Apply Desk: moved to ' + QUEUE_LABELS[state] + ', the application was already recorded', row.match_id, at, { candidateId: row.candidate_id, afterWrite: true }),
+      applydeskTaskDone(db, row.match_id, at),
+    ]);
+  }
+  return rows.length;
 }
 
-async function applydeskRemindOne(env, db, row, owner, at, cut) {
-  if (row.sentAt) return applydeskFollowSent(db, row, at);
-  const who = `${row.customer}, ${row.role} at ${row.company}`;
-  const link = applydeskQueueLink(env, row.match_id);
-  const team = async (kind, subject, text, escalated) => {
-    const result = await applydeskTeamMail(env, owner, subject, text + '\n\nOpen it in the Apply queue: ' + link, 'applydesk-remind:' + row.match_id + ':' + row.state_at + ':' + kind);
-    if (result === 'failed') return applydeskReminderFailed(env, db, row, at, escalated);
-    if (result === 'off') await applydeskLog(db, 'Apply Desk: reminder not sent (mail is off)', row, at);
-    await applydeskReminderDone(db, row, at, escalated);
-  };
-  if (row.state === 'needs-person') {
-    if (!row.hasTask) await applydeskNotifyNeedsPerson(db, env, row, false);
-    const stamped = (value) => Boolean(value) && value >= row.state_at;
-    const escalate = row.state_at <= cut.h24 && !stamped(row.escalated_at);
-    const remind = row.state_at <= cut.h4 && !stamped(row.reminded_at) && !(row.taken_by && row.taken_at > cut.held);
-    if (escalate) await team('escalation', 'Still waiting after 24 hours: ' + row.company + ' needs a person', `${who} has needed a person for 24 hours and nobody has finished it.`, true);
-    else if (remind) await team('reminder', 'Reminder: ' + row.company + ' still needs a person', `${who} has needed a person for 4 hours and nobody has taken it.`, false);
-  } else if (row.state === 'waiting-customer') {
-    if (row.state_at <= cut.h72) {
-      await applydeskMove(db, env, applydeskSystem(), row.match_id, 'needs-person', { reason: row.reason || 'unreadable', note: 'No answer from the customer in ' + APPLYDESK_WAIT_BACK_HOURS + ' hours.' });
-    } else if (!serviceMailReady(env)) {
-      await applydeskLog(db, 'Apply Desk: reminder not sent (mail is off)', row, at);
-      await applydeskReminderDone(db, row, at, false);
-    } else if (await applydeskCustomerMail(env, 'applydesk-ask-reminder:' + row.match_id + ':' + row.state_at, row.customerEmail,
-      'Reminder: quick step needed for your ' + row.company + ' application', applydeskAskBody(env, row, row.reason, null, true))) {
-      await applydeskReminderDone(db, row, at, false);
-    } else await applydeskReminderFailed(env, db, row, at, false);
-  } else if (row.state === 'ready-to-decide') {
-    await team('decide', 'Reminder: a ' + row.company + ' role is waiting for a decision', `${who} has been waiting for an approve or decline for 24 hours.`, false);
-  } else {
-    await team('ready', 'Reminder: a ' + row.company + ' role is ready to apply', `${who} has been ready to apply for 24 hours.`, false);
-  }
+async function applydeskRemindOne(env, db, row, at, h72) {
+  if (row.state === 'needs-person') { await applydeskNotifyNeedsPerson(db, env, row, false); return; }
+  if (row.state_at <= h72) {
+    await applydeskMove(db, env, applydeskSystem(), row.match_id, 'needs-person', { reason: row.reason || 'unreadable', note: 'No answer from the customer in ' + APPLYDESK_WAIT_BACK_HOURS + ' hours.' });
+  } else if (!serviceMailReady(env)) {
+    await applydeskLog(db, 'Apply Desk: reminder not sent (mail is off)', row, at);
+    await applydeskReminderDone(db, row, at);
+  } else if (await applydeskCustomerMail(env, 'applydesk-ask-reminder:' + row.match_id + ':' + row.state_at, row.customerEmail,
+    'Reminder: quick step needed for your ' + row.company + ' application', applydeskAskBody(env, row, row.reason, null, true))) {
+    await applydeskReminderDone(db, row, at);
+  } else await applydeskReminderFailed(env, db, row, at);
 }
 
 // Three failed runs in a row for one customer (the latest three runs all reported errors) make one task for the owner, not
@@ -1395,9 +1457,11 @@ async function applydeskMailTick(env, at = now(), { limit = APPLYDESK_MAIL_BOXES
       }
     }
     const stamp = await stmt(db, "SELECT value FROM automation_state WHERE key = 'applydesk_mail_at'").first();
-    const items = Math.min(APPLYDESK_FOLLOW_ITEMS, Math.floor((room() - 1) / APPLYDESK_FOLLOW_CALLS));
-    if ((!stamp || stamp.value <= before) && items >= 1) {
-      const done = await applydeskFollowUps(env, db, at, items);
+    const items = () => Math.min(APPLYDESK_FOLLOW_ITEMS, Math.floor((room() - 1) / APPLYDESK_FOLLOW_CALLS));
+    if ((!stamp || stamp.value <= before) && items() >= 1) {
+      const moves = Math.min(APPLYDESK_FOLLOW_ITEMS, room() - 1);
+      const moved = await applydeskFollowSent(db, at, moves);
+      const done = moved === moves || items() < 1 ? { made: 0, more: true } : await applydeskFollowUps(env, db, at, items());
       result.followUps = done.made;
       // Not stamped while the limit cut the list short: the next tick carries on instead of waiting an hour.
       if (!done.more) {
