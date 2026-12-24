@@ -14,6 +14,9 @@ Only the team and the tool read these files. No page of the website and no file 
   itself took from others. Never remove them.
 - The link with GradHarbour came from the private edition and is our own file now: `tools/gradharbour.py`, `docs/gradharbour.md`,
   `tests/test_gradharbour.py` and `tests/gradharbour/`. They hold made-up people only.
+- The hour of work was written here: `gradharbour/run.py` (start, next, finish, watch), `gradharbour/progress.py` (the team sees the step
+  and the role, and a stop counts at once) and `tests/test_gradharbour_run.py`. How to use them: `applyjet/docs/gradharbour.md`. What the
+  website says and takes: `docs/AGENT-LINK.md`.
 
 Three files in `applyjet/gradharbour/upstream/` say what the folder is:
 
@@ -92,12 +95,14 @@ pip install -r requirements.txt
 python tests/run_tests.py
 python tests/test_db.py                  # and every other tests/test_*.py, one after the other
 GRADHARBOUR_CODE=<this repository> python tests/test_gradharbour.py
+GRADHARBOUR_CODE=<this repository> python tests/test_gradharbour_run.py
 python tools/check_agents.py
 python tools/check_links.py
 ```
 
-They need no network and no key, and work in temporary folders. `test_gradharbour.py` talks to the Worker that you just built, on your own
-computer. Without `GRADHARBOUR_CODE` it talks to a small stand-in and says so at the end; the workflow fails then.
+They need no network and no key, and work in temporary folders. The two `test_gradharbour*.py` talk to the Worker that you just built, on
+your own computer. Without `GRADHARBOUR_CODE` the first talks to a small stand-in and the second is skipped. Both say so at the end, and
+the workflow fails then.
 
 What a test does when a program is missing:
 
