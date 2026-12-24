@@ -249,7 +249,13 @@ An alert that is no longer found is marked resolved. The owners (`GRADHARBOUR_OW
 - Job runs, error counts and resolved alerts: 90 days.
 - Backups: 30 days (above).
 
-**Deleting a customer** (Operations > Engine > Application service > Needs attention, `/staff#service-operations`, owners) removes their account data, CV files, screenshots, job-site logins, collect links, the apply queue and cloud sessions, and also what they sent before they were a customer: website messages, fit checks, call bookings, mail to support@, queued emails, their Contacts record and their WhatsApp chat (matched on the phone numbers they gave). What they sent from another address goes too, when the team merged that contact into theirs in Contacts; an address that has an account of its own stays. Team tasks stay without their name or email; the activity log stays without their identity. "Export account records" in their dashboard includes all of this, without passwords, tokens or the team's notes.
+**Deleting a customer** (Operations > Engine > Application service > Needs attention, `/staff#service-operations`, owners) removes their account data, CV files, screenshots, job-site logins, collect links, the apply queue and cloud sessions, and also what they sent before they were a customer: website messages, fit checks, call bookings, mail to support@, queued emails, their Contacts record and their WhatsApp chat (matched on the phone numbers they gave). What they sent from another address goes too, when the team merged that contact into theirs in Contacts. The row and the question name those addresses. Read them first: after a wrong merge they are somebody else's. An address that has an account of its own stays.
+
+Team tasks, notes and deals stay without the customer: their email goes from every text, and their name from the texts about them and from any other text when nobody else has that name. The activity log stays without their identity.
+
+What may be somebody else's stays, and the message after the deletion says what: the WhatsApp chat when somebody else gave the same number, and how many texts still hold their full name. Of somebody who sent STOP on WhatsApp the bare number stays, so that no message ever goes there again. The addresses of the team and of the company are never taken out of texts.
+
+"Export account records" in their dashboard holds what belongs to the account, what was sent from its own address and their WhatsApp chat, without passwords, tokens or the team's notes. It does not hold what was sent from an address the team merged into theirs: add that by hand when somebody asks for a copy of everything.
 
 **Restore (manual, a founder with the Cloudflare login).**
 

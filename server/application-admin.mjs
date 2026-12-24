@@ -16,7 +16,7 @@ async function servicePrivateRoute(request, env, url, user) {
     const byEmail = (sql) => email ? all(stmt(reads, sql, email)) : [];
     // Both: rows linked to the account (?1) or carrying the account email (?2).
     const both = (sql) => all(stmt(reads, sql, user.id, email || ''));
-    const waIds = await serviceWhatsAppIds(db, user.id, email ? [email] : []);
+    const waIds = await serviceWhatsAppIds(db, user.id, email);
     const [profile, cv, cvs, work, permission, permissionEvents, applications, support, supportReplies, searchPreferences, matches,
       decisionEvents, applicationUpdates, jobMail, feedback, availabilityReplies, mailbox, draft, deliverables, sessions, links, services,
       enquiries, leads, introCalls, jobAccounts, collectLinks, roleSteps, workSettings, applicationSessions, workRuns, setups, waChats, waMessages, inboundMail,
@@ -150,6 +150,12 @@ async function serviceOperations(env,user,role) {
       WHERE sent.first_at>=consent.first_at AND (? IS NULL OR c.email=?)`,pilotCandidate,pilotCandidate).first(),
     stmt(db,FILES_WAITING).first(),
   ]);
+  // The other addresses that go with an account, because the team merged them in Contacts: the owner reads them before the deletion.
+  const reads=gatherReads(db);
+  await Promise.all(deletions.map(async request=>{
+    const email=request.email.toLowerCase();
+    request.also=(await forgetContacts(reads,request.id,email)).goes.filter(row=>row.email!==email).map(row=>({email:row.email,name:row.name}));
+  }));
   return json({customers:customers.total,work,email,integrations:await jobSwitches(db),canToggle:role==='owner',mailboxAvailable:jobMailboxEnabled(env),
     unfinished:(await stmt(db,"SELECT COUNT(*) AS total FROM candidates c WHERE NOT EXISTS (SELECT 1 FROM application_permissions p WHERE p.candidate_id=c.id AND p.cv_id<>'')").first()).total,
     health:await pilotHealth(env),
@@ -203,13 +209,11 @@ async function serviceRemoveFiles(env) {
   return (await stmt(db,FILES_WAITING).first()).pending;
 }
 
-const THEIR_EMAILS = '(SELECT value FROM json_each(?2))'; // the addresses of one person: a JSON list, in small letters
-
 // The WhatsApp numbers (wa_chats.wa_id: country code and number, digits only) of the phones a person gave us: on a fit
 // check, a call booking or their Contacts record, matched by account or email. An Irish number written 08x becomes 3538x.
-async function serviceWhatsAppIds(db,id,emails) {
-  const phones=await all(stmt(db,`SELECT phone FROM funnel_leads WHERE lower(email) IN ${THEIR_EMAILS} UNION SELECT phone FROM intro_calls WHERE candidate_id=?1 OR lower(email) IN ${THEIR_EMAILS}
-    UNION SELECT phone FROM crm_people WHERE candidate_id=?1 OR lower(email) IN ${THEIR_EMAILS}`,id,JSON.stringify(emails)));
+async function serviceWhatsAppIds(db,id,email) {
+  const phones=await all(stmt(db,`SELECT phone FROM funnel_leads WHERE lower(email)=?2 UNION SELECT phone FROM intro_calls WHERE candidate_id=?1 OR lower(email)=?2
+    UNION SELECT phone FROM crm_people WHERE candidate_id=?1 OR lower(email)=?2`,id,email||''));
   const ids=new Set();
   for (const {phone} of phones) {
     if (typeof phone!=='string') continue;
@@ -218,58 +222,6 @@ async function serviceWhatsAppIds(db,id,emails) {
     if (/^[1-9]\d{7,14}$/.test(digits)) ids.add(digits);
   }
   return [...ids].slice(0,20);
-}
-
-// What the team wrote stays when a customer is deleted (it is the team's work), without the person: table, column, most letters it takes.
-const TEAM_TEXTS = [['staff_tasks','title',160],['staff_tasks','notes',4000],['staff_tasks','checklist',8000],['staff_task_comments','body',2000],
-  ['staff_projects','name',80],['staff_projects','description',2000],['crm_deals','name',160],['crm_deals','lost_reason',200],
-  ['crm_activities','subject',200],['crm_activities','body',4000]];
-
-// Every address a customer used, the one of the account first: also those of contacts the team merged into theirs (Contacts), because what
-// they sent from there is theirs too (24 Dec 2026). An address with an account of its own belongs to somebody the team keeps.
-async function serviceAddresses(db,id,email) {
-  const merged = await all(stmt(db,`SELECT DISTINCT lower(m.email) AS email FROM crm_people m WHERE m.merged_into IN (SELECT id FROM crm_people WHERE candidate_id=?1 OR email=?2)
-    AND NOT EXISTS (SELECT 1 FROM candidates c WHERE lower(c.email)=lower(m.email) AND c.id<>?1)`,id,email));
-  return [...new Set([email,...merged.map(row=>row.email)])].filter(Boolean);
-}
-
-// The updates that take a customer's email and names out of those texts. Read first and changed here, because SQL also replaces inside other
-// words: with a customer called Ana, "Analyst" became "a deleted customerlyst" in every task. The new words are longer than a short name, so
-// a text is cut at the limit of its column: one full title stopped the whole deletion (QA 23 Dec 2026).
-// contacts: the records in Contacts that are erased, for a person without an account (recErase). Somebody the team keeps can have the same
-// name, such as a customer whose old address is erased: those texts may be about them, so then only the email goes.
-async function serviceForgetInTexts(db,id,emails,contacts=null) {
-  const instead = contacts ? 'a deleted contact' : 'a deleted customer';
-  const own = contacts ? `AND NOT EXISTS (SELECT 1 FROM crm_people o WHERE o.id NOT IN (SELECT value FROM json_each(?3)) AND lower(trim(o.first_name||' '||o.last_name))=lower(trim(n.name)))
-      AND NOT EXISTS (SELECT 1 FROM candidates c ${CUSTOMER_NAME_JOINS} WHERE lower(trim(${CUSTOMER_NAME}))=lower(trim(n.name)))` : '';
-  // Every name they are known by, the longest first, so no part of a name is left behind: the one in their profile, in the application form
-  // or in its draft (CUSTOMER_NAME), and the one in Contacts or on a website form, which "Follow up with", "Reply to" and "Next step with"
-  // write into a task. Anybody can type any word as a name on a website form, so there only a first and a last name count.
-  const names = (await all(stmt(db,`SELECT DISTINCT trim(n.name) AS name FROM (SELECT name FROM candidate_profiles WHERE candidate_id=?1
-    UNION ALL SELECT json_extract(profile_json,'$.name') FROM application_permissions WHERE candidate_id=?1
-    UNION ALL SELECT json_extract(profile_json,'$.name') FROM onboarding_drafts WHERE candidate_id=?1
-    UNION ALL SELECT name FROM (SELECT first_name||' '||last_name AS name FROM crm_people WHERE candidate_id=?1 OR lower(email) IN ${THEIR_EMAILS}
-      UNION ALL SELECT customer_name FROM public_enquiries WHERE lower(reply_email) IN ${THEIR_EMAILS} UNION ALL SELECT name FROM funnel_leads WHERE lower(email) IN ${THEIR_EMAILS}
-      UNION ALL SELECT name FROM intro_calls WHERE candidate_id=?1 OR lower(email) IN ${THEIR_EMAILS}) WHERE instr(trim(name),' ')>0) n
-    WHERE length(trim(n.name))>=3 ${own} ORDER BY length(trim(n.name)) DESC LIMIT 20`,id,JSON.stringify(emails),...(contacts ? [contacts] : [])))).map(row=>row.name);
-  const literal = text => text.replace(/[.*+?^${}()|[\]\\/]/g,'\\$&');
-  const whole = (list,flags) => list.length ? [new RegExp('(?<!\\p{Script=Latin})(?:'+list.map(literal).join('|')+')(?!\\p{Script=Latin})',flags)] : [];
-  // Their email and a full name in any case; one word only as it is written ("Mark", not "mark"). joana@example.com is not ana@example.com.
-  const theirs = [...emails.map(email=>new RegExp('(?<!\\w[.%+-]?)'+literal(email)+'(?!\\w)','gi')),
-    ...whole(names.filter(name=>name.includes(' ')),'giu'),...whole(names.filter(name=>!name.includes(' ')),'gu')];
-  const without = text => theirs.reduce((left,known)=>left.replace(known,instead),text);
-  const steps = text => [200,100].map(most=>JSON.stringify(JSON.parse(text).map(step=>({...step,text:without(String(step.text)).slice(0,most)})))).find(list=>list.length<=8000);
-  const written = JSON.stringify([...new Set([...emails,...names].flatMap(text=>[text,JSON.stringify(text).slice(1,-1)]))]); // a checklist is JSON: Pat \"Paddy\" Byrne
-  const found = await batch(db,TEAM_TEXTS.map(([table,column])=>stmt(db,`SELECT id,${column} AS text FROM ${table}
-    WHERE EXISTS (SELECT 1 FROM json_each(?) WHERE instr(lower(${column}),lower(value))>0)`,written)));
-  return TEAM_TEXTS.map(([table,column,most],index)=>{
-    const changed = found[index].results.flatMap(({id,text})=>{
-      const left = column==='checklist' ? steps(text) : without(text);
-      return left===text ? [] : [{id,text:left.slice(0,most)}];
-    });
-    return stmt(db,`UPDATE ${table} SET ${column}=(SELECT json_extract(value,'$.text') FROM json_each(?1) WHERE json_extract(value,'$.id')=${table}.id)
-      WHERE ${table}.id IN (SELECT json_extract(value,'$.id') FROM json_each(?1))`,JSON.stringify(changed));
-  });
 }
 
 async function serviceApproveDeletion(request,env,user) {
@@ -295,34 +247,35 @@ async function serviceApproveDeletion(request,env,user) {
     try { await env.BUCKET.delete(proof_key); } catch { fail(502,'A confirmation screenshot could not be removed. Try again.'); }
   }
   // Audit item 83: what they sent before they were a customer (website messages, fit checks, call bookings, mail to support@,
-  // WhatsApp chats) goes too, matched on the account email (any case) and the phone numbers they gave. Read before anything is removed.
-  const addresses = contactEmail ? await serviceAddresses(db,id,contactEmail) : [];
-  const emails = JSON.stringify(addresses);
-  const waIds = await serviceWhatsAppIds(db,id,addresses);
-  const forms = `SELECT id FROM public_enquiries WHERE lower(reply_email) IN ${THEIR_EMAILS} UNION SELECT id FROM intro_calls WHERE candidate_id=?1 OR lower(email) IN ${THEIR_EMAILS}
-    UNION SELECT id FROM funnel_leads WHERE lower(email) IN ${THEIR_EMAILS}`;
+  // WhatsApp chats) goes too, found by every address and phone number of theirs (forget.mjs). Read before anything is removed.
+  const contacts = await forgetContacts(db,id,contactEmail||'');
+  const addresses = [...new Set([contactEmail,...contacts.goes.map(row=>row.email)])].filter(Boolean);
+  const gone = {account:id,emails:addresses,outside:await forgetOutside(env,addresses),people:contacts.goes.map(row=>row.id)};
+  const chats = await forgetChats(db,gone);
+  const texts = await forgetTexts(db,gone);
+  const emails = JSON.stringify(addresses), outside = JSON.stringify(gone.outside), people = JSON.stringify(gone.people);
+  const theirs = 'IN (SELECT value FROM json_each(?2))';
+  const forms = `SELECT id FROM public_enquiries WHERE lower(reply_email) ${theirs} UNION SELECT id FROM intro_calls WHERE candidate_id=?1 OR lower(email) ${theirs}
+    UNION SELECT id FROM funnel_leads WHERE lower(email) ${theirs}`;
   const queries = [
-    ...(waIds.length ? [
-      stmt(db,`DELETE FROM wa_messages WHERE chat_id IN (SELECT id FROM wa_chats WHERE wa_id IN (${waIds.map(()=>'?').join(',')}))`,...waIds),
-      stmt(db,`DELETE FROM wa_chats WHERE wa_id IN (${waIds.map(()=>'?').join(',')})`,...waIds),
-    ] : []),
+    ...forgetChatRows(db,chats.ids),
     ...(addresses.length ? [
       // Queued emails and calendar events to them or about their forms, and pilot notices to them.
-      stmt(db,`DELETE FROM crm_jobs WHERE lower(recipient) IN ${THEIR_EMAILS} OR ref_id IN (${forms})`,id,emails),
-      stmt(db,'DELETE FROM pilot_notice_deliveries WHERE lower(recipient) IN (SELECT value FROM json_each(?))',emails),
+      stmt(db,`DELETE FROM crm_jobs WHERE lower(recipient) IN (SELECT value FROM json_each(?3)) OR ref_id IN (${forms})`,id,emails,outside),
+      stmt(db,'DELETE FROM pilot_notice_deliveries WHERE lower(recipient) IN (SELECT value FROM json_each(?))',outside),
       stmt(db,'DELETE FROM booking_mail WHERE enquiry_id IN (SELECT id FROM public_enquiries WHERE lower(reply_email) IN (SELECT value FROM json_each(?)))',emails),
-      stmt(db,`DELETE FROM inbound_mail WHERE lower(from_address) IN ${THEIR_EMAILS} OR enquiry_id IN (SELECT id FROM public_enquiries WHERE lower(reply_email) IN ${THEIR_EMAILS})
-        OR candidate_id=?1`,id,emails),
-      stmt(db,`DELETE FROM intro_calls WHERE candidate_id=?1 OR lower(email) IN ${THEIR_EMAILS}`,id,emails),
+      stmt(db,`DELETE FROM inbound_mail WHERE lower(from_address) IN (SELECT value FROM json_each(?3)) OR enquiry_id IN (SELECT id FROM public_enquiries WHERE lower(reply_email) ${theirs})
+        OR candidate_id=?1`,id,emails,outside),
+      stmt(db,`DELETE FROM intro_calls WHERE candidate_id=?1 OR lower(email) ${theirs}`,id,emails),
       stmt(db,'DELETE FROM funnel_leads WHERE lower(email) IN (SELECT value FROM json_each(?))',emails),
       stmt(db,'DELETE FROM public_enquiries WHERE lower(reply_email) IN (SELECT value FROM json_each(?))',emails),
       stmt(db,'DELETE FROM early_access_signups WHERE lower(email) IN (SELECT value FROM json_each(?))',emails),
-      stmt(db,'UPDATE staff_tasks SET contact_email=NULL WHERE lower(contact_email) IN (SELECT value FROM json_each(?))',emails),
-      ...await serviceForgetInTexts(db,id,addresses),
+      stmt(db,'UPDATE staff_tasks SET contact_email=NULL WHERE lower(contact_email) IN (SELECT value FROM json_each(?))',outside),
     ] : []),
-    stmt(db,'DELETE FROM crm_activities WHERE person_id IN (SELECT id FROM crm_people WHERE candidate_id=?1 OR email=?2 OR merged_into IN (SELECT id FROM crm_people WHERE candidate_id=?1 OR email=?2))',id,contactEmail||''),
-    stmt(db,'DELETE FROM crm_people WHERE merged_into IN (SELECT id FROM crm_people WHERE candidate_id=?1 OR email=?2)',id,contactEmail||''),
-    stmt(db,'DELETE FROM crm_people WHERE candidate_id=?1 OR email=?2',id,contactEmail||''),
+    ...texts.queries,
+    ...contacts.apart.map(row=>stmt(db,'UPDATE crm_people SET merged_into=NULL,candidate_id=? WHERE id=?',row.account,row.id)),
+    stmt(db,'DELETE FROM crm_activities WHERE person_id IN (SELECT value FROM json_each(?))',people),
+    stmt(db,'DELETE FROM crm_people WHERE id IN (SELECT value FROM json_each(?))',people),
     stmt(db,"INSERT OR IGNORE INTO crm_suppressions (email_hash,reason,created_by,created_at) SELECT value,'erased',?,? FROM json_each(?)",user.email,now(),JSON.stringify(await Promise.all(addresses.map(recHash)))),
     // Sign-in data goes too: Google sessions by account id, and the email account (password, codes, wrong-password count
     // and its sessions) by the customer's email, so a deleted customer can no longer sign in or show as having an account.
@@ -366,5 +319,6 @@ async function serviceApproveDeletion(request,env,user) {
   // many files wait, and the owner's "Retry file removal" (dist/application-operations.js) takes them.
   let pendingFiles = (await batch(db,queries)).at(-1).results[0].pending;
   try { pendingFiles = await serviceRemoveFiles(env); } catch { console.error('CV files of a deleted account are waiting for removal.'); }
-  return json({removed:true,pendingFiles});
+  // What stays because it may be somebody else's is said to the owner, who can look at it.
+  return json({removed:true,pendingFiles,chatStays:chats.stays>0,textsLeft:texts.left});
 }

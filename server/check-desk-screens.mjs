@@ -1149,6 +1149,44 @@ await section('An answer that comes late leaves a sheet that was opened meanwhil
   run("DELETE FROM crm_deals WHERE name = 'Late deal'");
 });
 
+await section('Erase says before what goes, and after what stays because it may be somebody else\'s.', async () => {
+  const at = ago(1);
+  const person = (id, email, name, phone, into = null) => run(`INSERT INTO crm_people (id, email, first_name, last_name, phone, merged_into, source, created_by, updated_by, created_at, updated_at, last_activity_at)
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'manual', 'owner@example.com', 'owner@example.com', ?7, ?7, ?7)`, id, email, ...name.split(' '), phone, into, at);
+  person('gone', 'gone@example.com', 'Gone Person', '+353 87 900 1100');
+  person('gone-old', 'gone.old@example.com', 'Gone Person', '', 'gone');
+  person('home', 'same.home@example.com', 'Same Home', '+353 87 900 1100');
+  person('plain', 'plain@example.com', 'Plain Case', '');
+  run("INSERT INTO wa_chats (id, wa_id, name, created_at, updated_at) VALUES ('home-chat', '353879001100', 'Home', ?, ?)", at, at);
+  run("INSERT INTO staff_tasks (id, title, notes, assignee_email, created_by, created_at, updated_at) VALUES ('gone-task', 'Ask Gone Person about the flat', '', 'owner@example.com', 'owner@example.com', ?, ?)", at, at);
+  const page = await openContacts();
+  const line = page.box.querySelector('.portal-feedback');
+  const erase = async (name, email) => {
+    await page.open(name);
+    page.button('Erase this person', page.sheet()).click();
+    const warning = page.sheet().querySelector('.ct-erase').querySelector('.portal-feedback').textContent;
+    page.button('Erase ' + email + ' for good?', page.sheet()).click();
+    await page.until(() => line.textContent.startsWith(email), 'the answer');
+    return [warning, line.textContent];
+  };
+  const [plain, simple] = await erase('Plain Case', 'plain@example.com');
+  assert.match(plain, /emails they sent to support\. It takes their email out of every task and note, and their name out of those about them\./);
+  assert.equal(simple, 'plain@example.com was erased.');
+  const [warning, words] = await erase('Gone Person', 'gone@example.com');
+  assert.match(warning, /emails they sent to support, also what came from gone\.old@example\.com\. /);
+  assert.equal(words, 'gone@example.com was erased. The WhatsApp chat stays, because somebody else gave the same number. '
+    + 'Their name still stands in 1 text of the team, maybe about somebody else: search Tasks and Contacts for it.');
+  assert.equal(one("SELECT title FROM staff_tasks WHERE id = 'gone-task'").title, 'Ask Gone Person about the flat');
+  // The record of a customer goes with the account, so there is no button that can only be refused.
+  await page.open('Person 03');
+  assert.match(page.sheet().querySelector('.ct-erase').textContent, /customer.*Operations > Engine/);
+  assert.ok(!page.button('Erase this person', page.sheet()));
+  page.close();
+  run("DELETE FROM staff_tasks WHERE id = 'gone-task'");
+  run("DELETE FROM wa_chats WHERE id = 'home-chat'");
+  run("DELETE FROM crm_people WHERE id = 'home'");
+});
+
 await section('Tab goes round in a sheet that ends with a closed fold, and does not leave it.', async () => {
   const page = await openContacts();
   await page.open(page.names()[0]);

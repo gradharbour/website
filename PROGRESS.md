@@ -28,7 +28,8 @@
 - Built: the faults of the backend audit, weekly and monthly reports in the dashboard and by email, jobs and hiring contacts from Scrape Studio ([contract](docs/SCRAPE-STUDIO.md)), the new customer dashboard, and Operations with one window for a customer.
 - Decided by Deepak in writing: the team decides every role and CV, and nothing asks a customer for an approval or a log-in code. Customers see only what they need. ApplyJet takes the place of Apply Desk when its own development is finished.
 - Evidence: all 71 listed checks passed on this computer and on GitHub, and 382 Python tests. Every changed screen was clicked through in a real browser with fictional customers. The team's own screens were not opened on the live site.
-- Needs a founder's written OK: #129 (what deleting removes; it also names two parts that are live already) and #125 (real submissions stay off, as they are live).
+- #129 (what deleting removes) has Deepak's written OK of 24 December, also for two parts that were live already. An independent review before the release found that it could reach other people's data, so it was made stricter first: what may be somebody else's stays, and the owner reads what that is.
+- Needs a founder's written OK: #125 (real submissions stay off, as they are live).
 - Left for later: the hourly copy to the Google Sheet reads a lot, and pressing Start for a customer with about 300 waiting roles takes 21 to 31 ms of processor time where the Free plan counts on 10.
 
 Update this checkpoint with branch, commit, test evidence, open questions and PR after each handoff. Keep issue status on GitHub authoritative.
