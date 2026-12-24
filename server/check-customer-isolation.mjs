@@ -176,7 +176,13 @@ assert.doesNotMatch(aoifeText, /brian/i, 'Aoife’s export holds nothing of Bria
   for (const answer of brians) assert.doesNotMatch(JSON.stringify(answer), /Zebra|aoife/i);
   assert.equal(brians[0].settings['schedule.min_fit'], 70);
   for (const who of [aoife, brian]) for (const path of ['/api/progress', '/api/me/details', '/api/session', '/api/application-service/export']) {
-    const text = await (await request(path, { headers: who })).text();
+    let text = await (await request(path, { headers: who })).text();
+    if (path.endsWith('/export')) {
+      // The one place that gives a customer their own facts and choices. The notes, the order and the run stay ours.
+      const { facts, ownSettings, ...rest } = JSON.parse(text);
+      assert.deepEqual([facts?.confirmed ?? null, ownSettings], who === aoife ? ['Zebra facts', [{ setting: 'Lowest fit', value: '90' }]] : [null, []]);
+      text = JSON.stringify(rest);
+    }
     assert.doesNotMatch(text, /Zebra|min_fit|settingsRev|r-iso-0000/, path);
     assert.equal((await request('/api/staff/engine', { headers: who })).status, 403);
   }

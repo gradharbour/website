@@ -269,8 +269,8 @@ async function engineApply(env, user, customers, { kind, value }, { preview = fa
 const ENGINE_START_LOOK = 100;
 async function engineAutoStart(env, at = now()) {
   const live = `FROM customer_services s WHERE s.candidate_id = p.candidate_id AND +s.removed_at IS NULL AND +s.expires_on >= ?1 AND s.service IN ('${AGENT_STAGE_SERVICES.apply.join("', '")}')`;
-  const waiting = await all(stmt(env.DB, `SELECT p.candidate_id AS id, COALESCE(a.version, 0) AS switchVersion FROM application_permissions p LEFT JOIN applydesk_autopilot a ON a.candidate_id = p.candidate_id
-    WHERE EXISTS (SELECT 1 FROM crm_settings g WHERE g.key = 'engine' AND json_extract(g.value, '$.team.autoStart') = 1)
+  const waiting = await all(stmt(env.DB, `SELECT p.candidate_id AS id, COALESCE(a.version, 0) AS switchVersion FROM crm_settings g CROSS JOIN application_permissions p LEFT JOIN applydesk_autopilot a ON a.candidate_id = p.candidate_id
+    WHERE g.key = 'engine' AND json_extract(g.value, '$.team.autoStart') = 1
       AND p.mode = 'active' AND a.started_at IS NULL AND COALESCE(a.running, 0) = 0 AND EXISTS (SELECT 1 ${live}) AND EXISTS (SELECT 1 FROM candidate_cvs v WHERE v.candidate_id = p.candidate_id)
       AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = p.candidate_id)
     ORDER BY (SELECT MAX(s.granted_at) ${live}) DESC, p.candidate_id LIMIT ${ENGINE_START_LOOK}`, todayInDublin(Date.parse(at))));
