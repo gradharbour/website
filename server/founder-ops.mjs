@@ -104,25 +104,22 @@ async function spendToday(env) {
 // ---------- Refund checks (Interview Guarantee) ----------
 
 // Interview invitations per Application Support period: invitations received during the period (Irish days) on applications we
-// sent on or after its start. An update of category interview counts, and so does an application marked interview in the period.
+// sent on or after its start, one for each application. What an invitation is comes from the rule the customer's own page has
+// (firstReachSql): a message from the employer, or a team member who marked the application as interview. As /refunds says, a job the
+// customer applied to alone is not counted, and an offer without an invitation is not one: then an owner decides.
 async function refundInterviews(db, periods) {
   if (!periods.length) return new Map();
   const ids = JSON.stringify([...new Set(periods.map((period) => period.candidateId))]);
-  const rows = await all(stmt(db, `SELECT m.candidate_id AS candidateId, a.id AS applicationId, COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) AS sentOn, u.received_at AS at
-      FROM application_updates u JOIN applications a ON a.id = u.application_id JOIN matches m ON m.id = a.match_id
-      WHERE u.category = 'interview' AND m.candidate_id IN (SELECT value FROM json_each(?1))
-    UNION ALL SELECT m.candidate_id, a.id, COALESCE(a.submitted_on, substr(a.created_at, 1, 10)), a.first_interview_at
-      FROM applications a JOIN matches m ON m.id = a.match_id
-      WHERE a.first_interview_at IS NOT NULL AND m.candidate_id IN (SELECT value FROM json_each(?1))`, ids));
+  const rows = await all(stmt(db, `SELECT m.candidate_id AS candidateId, ${SENT_DAY} AS sentOn, ${firstReachSql('interview', { only: true })} AS at
+    FROM applications a JOIN matches m ON m.id = a.match_id
+    WHERE m.candidate_id IN (SELECT value FROM json_each(?1)) AND NOT ${mailSelfApplied('a.match_id')}`, ids));
   const counts = new Map();
   for (const period of periods) {
-    const found = new Set();
-    for (const row of rows) {
-      if (row.candidateId !== period.candidateId || !row.at || row.sentOn < period.startOn) continue;
+    counts.set(period.id, rows.filter((row) => {
+      if (row.candidateId !== period.candidateId || !row.at || row.sentOn < period.startOn) return false;
       const day = accessIrishDay(row.at);
-      if (day >= period.startOn && day <= period.endOn) found.add(row.applicationId);
-    }
-    counts.set(period.id, found.size);
+      return day >= period.startOn && day <= period.endOn;
+    }).length);
   }
   return counts;
 }
@@ -269,14 +266,14 @@ async function founderWeekData(env, at) {
   const to = accessAddDays(today, -1);
   const start = founderDayStart(from);
   const end = founderDayStart(today);
-  const [counts, usage, ending] = (await batch(db, [
+  const [counts, answers, usage, ending] = (await batch(db, [
     stmt(db, `SELECT (SELECT COUNT(DISTINCT candidate_id) FROM customer_services WHERE removed_at IS NULL AND purchased_on <= ?1 AND expires_on >= ?1) AS customers,
       (SELECT COUNT(*) FROM customer_services WHERE removed_at IS NULL AND purchased_on BETWEEN ?2 AND ?3) AS started,
-      (SELECT COUNT(*) FROM applications WHERE COALESCE(submitted_on, substr(created_at, 1, 10)) BETWEEN ?2 AND ?3) AS applications,
-      (SELECT COUNT(*) FROM application_updates WHERE received_at >= ?4 AND received_at < ?5 AND category <> 'received') AS replies,
-      (SELECT COUNT(*) FROM application_updates WHERE received_at >= ?4 AND received_at < ?5 AND category = 'interview') AS interviews,
-      (SELECT COUNT(*) FROM application_updates WHERE received_at >= ?4 AND received_at < ?5 AND category = 'offer') AS offers,
-      (SELECT COUNT(*) FROM staff_tasks WHERE status <> 'done' AND title = ?6) AS refundChecks`, today, from, to, start, end, REFUND_TITLE),
+      (SELECT COUNT(*) FROM applications a WHERE ${SENT_DAY} BETWEEN ?2 AND ?3) AS applications,
+      (SELECT COUNT(*) FROM staff_tasks WHERE status <> 'done' AND title = ?4) AS refundChecks`, today, from, to, REFUND_TITLE),
+    // Applications that got their first reply, invitation or offer this week, not messages: two about one interview are one interview.
+    stmt(db, `SELECT ${['reply', 'interview', 'offer'].map((step) => `COUNT(CASE WHEN ${step} >= ?1 AND ${step} < ?2 THEN 1 END) AS ${step}`).join(', ')}
+      FROM (SELECT ${firstReachSql('reply')} AS reply, ${firstReachSql('interview', { only: true })} AS interview, ${firstReachSql('offer')} AS offer FROM applications a)`, start, end),
     stmt(db, `SELECT kind, SUM(used) AS used, SUM(refused) AS refused, SUM(tokens) AS tokens, SUM(cost_cents) AS costCents FROM ops_usage
       WHERE day BETWEEN ? AND ? GROUP BY kind`, from, to),
     // Live Application Support periods that end in the next 14 days: refund risk when they have no interview yet.
@@ -286,7 +283,7 @@ async function founderWeekData(env, at) {
   ])).map((result) => result.results || []);
   const interviews = await refundInterviews(db, ending);
   const of = (kind) => usage.find((row) => row.kind === kind) || { used: 0, refused: 0, tokens: 0, costCents: 0 };
-  return { from, to, ...counts[0], atRisk: ending.filter((period) => !interviews.get(period.id)).length, ending: ending.length,
+  return { from, to, ...counts[0], replies: answers[0].reply, interviews: answers[0].interview, offers: answers[0].offer, atRisk: ending.filter((period) => !interviews.get(period.id)).length, ending: ending.length,
     whatsapp: of('whatsapp-ai'), cloud: of('cloud-run') };
 }
 

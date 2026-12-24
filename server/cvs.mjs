@@ -226,8 +226,7 @@ async function listTailoredCvs(db, candidateId) {
   const rows = await all(stmt(db, `SELECT v.id, v.filename, v.created_at AS createdAt, m.role, m.company, a.status,
       v.ats_score AS atsScore, ${cvAtsKind('v')} AS atsKind, v.ats_missing_json AS atsMissing,
       CASE WHEN a.id IS NULL THEN 0 ELSE 1 END AS submitted,
-      CASE WHEN a.first_interview_at IS NOT NULL OR a.status = 'interview' THEN 1 ELSE 0 END AS interviewed,
-      CASE WHEN a.first_offer_at IS NOT NULL OR a.status = 'offer' THEN 1 ELSE 0 END AS offered
+      ${firstReachSql('interview')} IS NOT NULL AS interviewed, ${firstReachSql('offer')} IS NOT NULL AS offered
     FROM application_cv_versions v JOIN matches m ON m.id = v.match_id
     LEFT JOIN applications a ON a.match_id = v.match_id AND a.cv_version_id = v.id
     WHERE m.candidate_id = ?1 AND v.candidate_id = ?1 ORDER BY offered DESC, interviewed DESC, v.created_at DESC, v.id`, candidateId));

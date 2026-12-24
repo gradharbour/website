@@ -252,6 +252,9 @@ update('fionn', applied('fionn', '2026-12-30'), 'interview', '2027-01-02T09:00:0
 const aoibheJob = applied('aoibhe', '2026-12-30');
 update('aoibhe', aoibheJob, 'received', '2026-12-30T12:00:00.000Z');
 update('fionn', applied('fionn', '2026-12-31'), 'rejection', '2027-01-01T12:00:00.000Z');
+// More messages about Fionn's interview are not more interviews; and a team member marked one of Grainne's without a message.
+for (const hour of ['09', '11']) update('fionn', one("SELECT application_id AS id FROM application_updates WHERE candidate_id = 'fionn' AND category = 'interview'").id, 'interview', '2027-01-03T' + hour + ':00:00.000Z');
+applied('grainne', '2026-12-20', { firstInterviewAt: '2026-12-30T12:00:00.000Z' });
 sql.prepare("INSERT INTO ops_usage (day, kind, used, refused, tokens, cost_cents, updated_at) VALUES ('2027-01-03', 'whatsapp-ai', 12, 2, 8400, 0, ?), ('2027-01-03', 'cloud-run', 20, 0, 0, 150, ?), ('2027-01-02', 'cloud-run', 10, 0, 0, 50, ?)")
   .run(stamp, stamp, stamp);
 sql.prepare("INSERT INTO applydesk_cloud_sessions (id, match_id, candidate_id, route, context_id, state, started_by, last_activity_at, created_at, updated_at, closed_at) VALUES ('s1', ?, 'aoibhe', 'portal', 'gh-1', 'closed', 'owner@example.com', ?, ?, ?, ?)")
@@ -322,7 +325,7 @@ assert(!text.includes('WhatsApp AI answers stopped'), 'a cap alert ends with its
 assert.equal(weekly.headers['idempotency-key'], 'founder-mail:week:2027-01-04');
 assert.equal(weekly.body.subject, 'GradHarbour weekly report 2026-12-28 to 2027-01-03');
 for (const line of ['- With a live paid service today: 5', '- Revenue: not recorded on the site yet (payments are not connected).',
-  '- Applications sent: 4', '- Employer replies: 3 (reply rate 75%)', '- Interview invitations: 2 (interview rate 50%)',
+  '- Applications sent: 4', '- Employer replies: 4 (reply rate 100%)', '- Interview invitations: 3 (interview rate 75%)', '- Offers: 0',
   '- Application Support periods ending in the next 14 days with no interview invitation yet: 1 of 2', '- Refund checks open: 2',
   '- Cloud runs: 30 customer runs', '- Recorded spend: €2.00', '- Cost per customer: €0.40']) {
   assert(weekly.body.text.includes(line), 'the weekly report has: ' + line + '\n' + weekly.body.text);
@@ -373,11 +376,39 @@ assert.equal(one("SELECT COUNT(*) AS n FROM crm_jobs WHERE recipient IS NOT NULL
 assert.equal(one("SELECT COUNT(*) AS n FROM service_mail WHERE kind <> 'welcome' OR candidate_id NOT IN ('una', 'ruairi', 'grainne')").n, 0, 'nothing queued for a customer (only the sign-up welcomes of the lease test)');
 console.log('PASS 94: a period that ends with zero interview invitations opens one owner task "Refund check"; no money, no customer email');
 
+// The check counts what the customer's own page shows as an interview (firstReachSql), and stays as strict as /refunds.
+{
+  const engineRead = (id, category, at) => {
+    sql.prepare(`INSERT INTO delegated_work (id, candidate_id, vacancy_key, vacancy_json, state, reason, permission_revision, next_at)
+      SELECT m.id, m.candidate_id, m.id, '{}', 'submitted', '', 1, ?2 FROM matches m WHERE m.id = ?1`).run(id, at);
+    sql.prepare("INSERT INTO job_mail_events (work_id, provider_id, category, received_at, subject) VALUES (?, 'mail', ?, ?, 'Your application')").run(id, category, at);
+  };
+  const ended = (id, name) => { customer(id, name); period('as-' + id, id, '2026-10-01', '2027-01-06'); return applied(id, '2026-10-20'); };
+  // The invitation came in the period and the mailbox was read after it: it counts by the day it came.
+  const nora = ended('nora', 'Nora Testperson');
+  engineRead(nora, 'interview', '2027-01-05T10:00:00.000Z');
+  sql.prepare("UPDATE applications SET status = 'interview', first_interview_at = '2027-01-07T06:00:00.000Z', updated_at = '2027-01-07T06:00:00.000Z' WHERE id = ?").run(nora);
+  // The same message, and the team put the status back: no invitation.
+  engineRead(ended('tadhg', 'Tadhg Testperson'), 'interview', '2027-01-05T10:00:00.000Z');
+  // An offer with no invitation on record is for a person to judge, not for this count.
+  update('dara', ended('dara', 'Dara Testperson'), 'offer', '2026-12-10T10:00:00.000Z');
+  // The only invitation is for a job the customer applied to alone: /refunds says those are not counted.
+  const own = ended('eoin', 'Eoin Testperson');
+  update('eoin', own, 'interview', '2026-12-10T10:00:00.000Z');
+  sql.prepare("INSERT INTO automation_state (key, value, updated_at) VALUES (?, '1', ?)").run('applydesk-self-applied:' + own, stamp);
+  // Marked as interview before the site kept the date of it: the last change is not that date, so a person looks.
+  sql.prepare("UPDATE applications SET status = 'interview', updated_at = '2026-12-10T10:00:00.000Z' WHERE id = ?").run(ended('aine', 'Aine Testperson'));
+  await cron(MONDAY + 3 * DAY);
+  assert.deepEqual(rows("SELECT key, value FROM automation_state WHERE key IN ('refund-check:as-aine', 'refund-check:as-nora', 'refund-check:as-tadhg', 'refund-check:as-dara', 'refund-check:as-eoin') ORDER BY key").map((row) => [row.key.slice(16), row.value]),
+    [['aine', 'task'], ['dara', 'task'], ['eoin', 'task'], ['nora', 'interviews:1'], ['tadhg', 'task']]);
+}
+console.log('PASS 94: an invitation counts by the day it came; one the team took back, an offer alone and a job the customer applied to alone do not');
+
 // ---------- Failure paths ----------
 // The digest can be turned off: refund checks still run, nothing is emailed, the run is recorded as skipped.
 await call('/api/staff/crm/settings', { method: 'PUT', headers: owner, data: { key: 'spend', value: { whatsappAi: 100, cloudRuns: 50, digest: false } } });
 const before = founderMails().length;
-await cron(MONDAY + 3 * DAY);
+await cron(MONDAY + 4 * DAY);
 assert.equal(founderMails().length, before, 'off: no digest');
 assert.equal(rows("SELECT status FROM ops_runs WHERE job = 'founder-digest' ORDER BY started_at DESC LIMIT 1")[0].status, 'skipped');
 await call('/api/staff/crm/settings', { method: 'PUT', headers: owner, data: { key: 'spend', value: { whatsappAi: 100, cloudRuns: 50, digest: true } } });

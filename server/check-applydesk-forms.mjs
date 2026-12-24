@@ -225,15 +225,17 @@ assert.equal(results.days, 90);
 // An interview or an offer that was reached still counts after the answer changed (QA 23 Dec 2026, D11).
 for (const [id, status, interviewAt, offerAt] of [['r1', 'interview', null, null], ['r2', 'rejected', results.since, null], ['r3', 'offer', results.since, results.since], ['r4', 'rejected', results.since, results.since], ['r5', 'rejected', null, null],
   // An offer with no interview date (a direct offer, or a row from before the dates were kept) counts as both, as in Today and Reporting.
-  ['r6', 'offer', null, null], ['r7', 'rejected', null, results.since]]) {
+  ['r6', 'offer', null, null], ['r7', 'rejected', null, results.since], ['r8', 'submitted', null, null]]) {
   sql.prepare("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, created_at, decision, source) VALUES (?, 'eva', 'Reached', 'Analyst', 'Dublin', ?, '', ?, 'approved', 'Lever')")
     .run('m-' + id, 'https://jobs.lever.co/reached/' + id, new Date().toISOString());
   sql.prepare("INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at, first_interview_at, first_offer_at) VALUES (?, ?, ?, '', '', ?, ?, ?, ?)")
     .run('a-' + id, 'm-' + id, status, new Date().toISOString(), new Date().toISOString(), interviewAt, offerAt);
 }
+// r8: the employer's invitation is on record, and nobody changed the status.
+sql.prepare("INSERT INTO application_updates (id, application_id, candidate_id, source, category, received_at, added_by, created_at) VALUES ('u-r8', 'a-r8', 'eva', 'email', 'interview', ?, 'agent:x', ?)").run(results.since, results.since);
 assert.deepEqual(row((await call('/api/staff/apply-queue/results', { headers: owner })).bySource, 'Lever'),
-  { name: 'Lever', found: 7, approved: 7, declined: 0, applied: 7, interviews: 6, offers: 4, rejected: 4 });
-sql.exec("DELETE FROM applications WHERE id LIKE 'a-r_'; DELETE FROM matches WHERE id LIKE 'm-r_'");
+  { name: 'Lever', found: 8, approved: 8, declined: 0, applied: 8, interviews: 7, offers: 4, rejected: 4 });
+sql.exec("DELETE FROM application_updates WHERE id = 'u-r8'; DELETE FROM applications WHERE id LIKE 'a-r_'; DELETE FROM matches WHERE id LIKE 'm-r_'");
 
 // 45: a cloud session that meets a question with no saved answer pauses for a person: Needs a person, the questions named in
 // the note and the staff task, what was typed saved without secrets, and Submit never pressed.

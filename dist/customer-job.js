@@ -46,7 +46,9 @@ export function stepText(item, step) {
 const SAID = { interview: 'Interview invitation', offer: 'Offer', rejected: 'Not progressing' };
 export function stepsOf(item) {
   const told = item.timeline.map((step) => ({ step, text: stepText(item, step), day: String(step.date).slice(0, 10) }));
-  return told.filter((one, index) => !told.some((other, at) => other.day === one.day && (other.text === one.text ? at < index : other.text === SAID[one.step.stage])))
+  // Only the bare step goes: "Interview rescheduled" is news of its own.
+  const bare = (one) => one.text === STAGE[one.step.stage]?.[0];
+  return told.filter((one, index) => !told.some((other, at) => other.day === one.day && (other.text === one.text ? at < index : bare(one) && other.text === SAID[one.step.stage])))
     .map(({ step }) => step);
 }
 
@@ -90,7 +92,7 @@ function papersPart(item) {
   const id = encodeURIComponent(item.id);
   const rows = [
     item.prep && paper('Interview preparation', own('/api/application-service/' + id + '/interview-prep')),
-    item.cvId && paper('The CV we sent', own('/api/cv/' + encodeURIComponent(item.cvId))),
+    item.cvId && paper(item.appliedBy === 'customer' ? 'The CV you sent' : 'The CV we sent', own('/api/cv/' + encodeURIComponent(item.cvId))),
     item.cover && paper('The cover letter we sent', own('/api/application-service/' + id + '/cover')),
     https(item.proofUrl) && paper('Confirmation', item.proofUrl, true),
     https(item.url) && paper('Job advert', item.url, true),

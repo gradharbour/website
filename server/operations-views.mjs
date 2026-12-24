@@ -66,15 +66,17 @@ async function opsReport(db, range, pilot) {
   const { list } = readTogether(db);
   const perHour = (table, column) => list(`SELECT substr(${column}, 1, 13) AS hour, COUNT(*) AS total FROM ${table}
     WHERE ${column} >= ? AND ${column} < ? GROUP BY hour ORDER BY hour`, range.start, range.end);
+  // By the day an employer's message came, as on the customer's page (customer-services.mjs).
+  const perHourReached = (step) => perHour(`(SELECT ${firstReachSql(step)} AS reached FROM applications a)`, 'reached');
   const [applications, interviews, offers, accounts, support, employerUpdates, leads, cohort, snapshot, appointments] = await Promise.all([
-    perHour('applications', 'created_at'), perHour('applications', 'first_interview_at'), perHour('applications', 'first_offer_at'),
+    perHour('applications', 'created_at'), perHourReached('interview'), perHourReached('offer'),
     perHour('candidates', 'created_at'), perHour('support_messages', 'created_at'), perHour('application_updates', 'received_at'),
     list(`SELECT json_extract(value,'$.day') AS day, (SELECT COUNT(*) FROM funnel_leads l WHERE l.created_at>=json_extract(value,'$.start')
         AND l.created_at<json_extract(value,'$.end') AND NOT EXISTS (
         SELECT 1 FROM public_enquiries e WHERE e.id=l.enquiry_id AND e.spam_status='spam')) AS total FROM json_each(?)`, JSON.stringify(days)),
     stmt(db, `SELECT COUNT(*) AS applications,
-      COUNT(CASE WHEN first_interview_at IS NOT NULL OR first_offer_at IS NOT NULL THEN 1 END) AS interviews
-      FROM applications WHERE created_at>=?1 AND created_at<?2`, range.start, range.end).first(),
+      COUNT(${firstReachSql('interview')}) AS interviews
+      FROM applications a WHERE created_at>=?1 AND created_at<?2`, range.start, range.end).first(),
     stmt(db, `SELECT (SELECT COUNT(*) FROM candidates) AS customers,
       (SELECT COUNT(*) FROM candidates c WHERE NOT EXISTS (SELECT 1 FROM candidate_profiles p WHERE p.candidate_id=c.id)
         OR NOT EXISTS (SELECT 1 FROM candidate_cvs v WHERE v.candidate_id=c.id)) AS needsSetup,

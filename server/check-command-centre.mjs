@@ -206,6 +206,19 @@ assert.deepEqual(combined.followUps.map((item) => [item.id, item.dueOn]), [['a-a
 const report = await call('/api/staff/reporting' + range, { headers: owner });
 assert.deepEqual(report.daily, [{day:'2026-06-20',applications:2,interviews:2,offers:0,accounts:0,leads:0,support:1,employerUpdates:1}]);
 assert.deepEqual(report.cohort, { applications: 2, interviews: 2 });
+// An offer that is only in the employer's message counts on the day it came, here and on Today (customer-services.mjs, firstReachSql).
+{
+  match('m-offer-only', 'bob', 'Offer role');
+  insert(`INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at) VALUES ('a-offer-only', 'm-offer-only', 'submitted', '', '', ?, ?)`, fixtureTime, fixtureTime);
+  const before = (await call('/api/staff/overview', { headers: owner })).totals;
+  insert(`INSERT INTO application_updates (id,application_id,candidate_id,source,category,received_at,added_by,created_at) VALUES ('u-offer-only','a-offer-only','bob','email','offer',?,'agent:x',?)`, fixtureTime, fixtureTime);
+  const [day] = (await call('/api/staff/reporting' + range, { headers: owner })).daily;
+  assert.deepEqual([day.applications, day.interviews, day.offers], [3, 3, 1]);
+  sql.prepare("UPDATE application_updates SET received_at = ? WHERE id = 'u-offer-only'").run(at);
+  const after = (await call('/api/staff/overview', { headers: owner })).totals;
+  assert.deepEqual([after.interviews - before.interviews, after.offers - before.offers], [1, 1]);
+  sql.exec("DELETE FROM application_updates WHERE id = 'u-offer-only'; DELETE FROM applications WHERE id = 'a-offer-only'; DELETE FROM matches WHERE id = 'm-offer-only'");
+}
 assert.equal(report.bookingCount, 1);
 assert.equal(report.scheduledInterviews, 1);
 assert.equal(report.snapshot.customers, 2);
@@ -386,7 +399,7 @@ console.log('Passed operations reporting, combined calendar and employer inbox: 
   asked.length = 0;
   const card = row('cian', await get('/api/staff/progress'));
   assert.deepEqual([card.appliedTotal, card.interviews, card.offers, card.lastUpdate, card.pendingReview, card.appliedThisWeek, card.atsAverage, card.matchAverage, card.deliverablesOpen, card.nextSession],
-    [4, 1, 1, cianLast, 0, 0, 86, 60, 1, null]);
+    [4, 2, 1, cianLast, 0, 0, 86, 60, 1, null], 'an offer counts as an interview too, as on the customer\'s own page');
   const dan = row('dan', await get('/api/staff/progress'));
   assert.deepEqual([dan.appliedTotal, dan.interviews, dan.offers, dan.lastUpdate], [2, 0, 0, at]);
   assert.ok(asked.some((statement) => /FROM candidates c/.test(statement.query)));
