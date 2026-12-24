@@ -232,6 +232,11 @@ console.log('Passed Overview and Jobs: 9 of 15 roles, and no score, note, file n
   assert.deepEqual(['c-newer', 'c-none', 'c-self'].map((id) => page.get(id).cvId), ['v-c-newer', undefined, 'v-c-self'], 'the CV stored with the application, or none at all');
   const seen = new Map((await call('/api/staff/candidates/proof/progress', { headers: admin })).applications.map((item) => [item.id, item]));
   assert.deepEqual(['c-newer', 'c-none'].map((id) => seen.get(id).cvVersionId), ['v-c-newer', null], 'the team sees the same');
+  // The team never reads "not recorded" about a letter that the customer's page shows as sent: in the window and in the Pipeline.
+  const pipeline = new Map((await call('/api/staff/overview?customer=proof', { headers: owner })).pipeline.map((item) => [item.id, item]));
+  for (const [id, flag] of [['l-sent', 1], ['l-form', 1], ['l-not', 0], ['l-unknown', null], ['l-open', null], ['l-engine', 0], ['c-self', null]]) {
+    assert.deepEqual([seen.get(id).coverLetter, pipeline.get('a-' + id).coverLetter], [flag, flag], 'the letter of ' + id);
+  }
   // The interview notes name the CV of the application too, or none.
   mine('i-notes', { sent: { days: -8, id: 'i-notes', interview: -1, status: 'interview' } });
   engine('i-notes', 'submitted', { who: 'proof' });

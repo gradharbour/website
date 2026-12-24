@@ -224,6 +224,9 @@ const sentLetterSql = () => `CASE WHEN d.state IN ('emailed', 'submitted') AND d
       WHEN a.cover_letter = 1 THEN COALESCE(v.cover_letter_text, d.cover_text)
       WHEN a.id IS NOT NULL AND a.cover_letter IS NULL AND EXISTS (SELECT 1 FROM applydesk_form_entries f JOIN applydesk_cloud_sessions s ON s.id = f.session_id
         WHERE f.match_id = m.id AND f.kind = 'cover-letter' AND s.state = 'done') THEN v.cover_letter_text END`;
+// For the team: 1 sent, 0 not sent, NULL not known. What the application says, or else a letter that the customer's page shows as sent.
+const letterSentSql = () => `COALESCE(a.cover_letter, (SELECT CASE WHEN ${sentLetterSql()} > '' THEN 1 END FROM (SELECT 1)
+      LEFT JOIN delegated_work d ON d.id = m.id AND d.candidate_id = m.candidate_id))`;
 const PROGRESS_MOVED = `AND (m.created_at >= ?2 AND m.created_at < ?3 OR ${SENT_DAY} >= ?4 AND ${SENT_DAY} < ?5 OR d.delivery_day >= ?4 AND d.delivery_day < ?5
       OR a.updated_at >= ?2 AND a.updated_at < ?3 OR a.first_interview_at >= ?2 AND a.first_interview_at < ?3 OR a.first_offer_at >= ?2 AND a.first_offer_at < ?3
       OR EXISTS (SELECT 1 FROM application_status_events x WHERE x.application_id = a.id AND x.occurred_at >= ?2 AND x.occurred_at < ?3)
@@ -233,7 +236,7 @@ async function customerProgress(db, candidateId, { staff = false, mine = false, 
   const rows = await all(stmt(db, `SELECT m.id, m.company, m.role, m.location, m.created_at AS shortlistedAt, m.decision, m.decided_at AS decidedAt,
       m.closed_at AS closedAt, m.closed_reason AS closedReason, m.withdrawn_at AS withdrawnAt, m.fit_json AS fit, m.url,
       a.id AS applicationId, a.status, COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) AS submittedOn, a.updated_at AS updatedAt,
-      a.first_interview_at AS interviewAt, a.first_offer_at AS offerAt, a.cover_letter AS coverLetter, a.evidence_url AS evidenceUrl, a.notes, a.follow_up_on AS followUpOn,
+      a.first_interview_at AS interviewAt, a.first_offer_at AS offerAt, ${letterSentSql()} AS coverLetter, a.evidence_url AS evidenceUrl, a.notes, a.follow_up_on AS followUpOn,
       d.state AS workState, d.delivery_day AS deliveryDay, ${sentLetterSql()} > '' AS hasCover,
       v.id AS cvVersionId, v.filename AS cvFilename, v.ats_score AS atsScore, ${cvAtsKind('v')} AS atsKind, v.ats_missing_json AS atsMissing,
       v.ats_detail_json AS atsDetail,
@@ -501,7 +504,7 @@ async function founderProgress(db, team = new Set()) {
 async function pipelineRows(read, pick, ...params) {
   const rows = await read(`SELECT a.id, a.status, a.submitted_on AS submittedOn, a.follow_up_on AS followUpOn, a.updated_at AS updatedAt,
       a.notes, a.cv_version_id AS cvVersionId, v.filename AS cvFilename, v.ats_score AS atsScore, ${cvAtsKind('v')} AS atsKind,
-      v.ats_missing_json AS atsMissing, a.cover_letter AS coverLetter, a.evidence_url AS evidenceUrl, m.url,
+      v.ats_missing_json AS atsMissing, ${letterSentSql()} AS coverLetter, a.evidence_url AS evidenceUrl, m.url,
       m.company, m.role, c.id AS candidateId, c.email, ${CUSTOMER_NAME} AS name,
       (SELECT l.phone FROM funnel_leads l WHERE l.email = lower(c.email) AND l.phone IS NOT NULL AND l.phone <> ''
         ORDER BY l.created_at DESC LIMIT 1) AS phone
