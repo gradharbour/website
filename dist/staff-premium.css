@@ -512,7 +512,7 @@ body.staff-page .wa-people > div { display: grid; gap: 6px; }
 /* A CV in the customer file: View shows the pages under the row, Open shows them large, Download saves the file. */
 body.staff-page .cv-view { display: grid; gap: 8px; min-width: 0; }
 body.staff-page .cv-view-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-width: 0; }
-body.staff-page .cv-view-name { min-width: 0; overflow-wrap: anywhere; font-weight: 600; color: var(--ink); }
+body.staff-page .cv-view-name { min-width: 0; overflow-wrap: anywhere; font-size: 14px; font-weight: 600; color: var(--ink); }
 body.staff-page .cv-view-actions { display: inline-flex; flex-wrap: wrap; gap: 6px; }
 body.staff-page .cv-view-btn { display: inline-flex; align-items: center; min-height: 32px; padding: 0 12px; border: 1px solid var(--d-line); border-radius: 999px; background: var(--surface); color: var(--ink); font: 600 13px/1 var(--font); text-decoration: none; cursor: pointer; }
 body.staff-page .cv-view-btn:hover { border-color: currentColor; }
