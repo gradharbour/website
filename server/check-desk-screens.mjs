@@ -1413,11 +1413,25 @@ await section('A task leads to the person it is about, to their customer window,
   await page.until(() => role.closest('.pick').hidden, 'a customer without roles');
   assert.equal(notes.value, 'Call at noon.');
   change(about, 'mei@example.com');
-  await page.settle();
+  assert.equal(role.closest('.pick').hidden, true, 'the roles of the customer before are gone while the new ones are on the way');
+  await page.until(() => !role.closest('.pick').hidden, 'the roles again');
   // A person written in the task appears once it is saved.
   page.button('Save changes', other).closest('form').submit();
   await page.until(() => page.button('Person and history', other), 'the person');
   await page.until(() => !other.querySelector('.crm-customer').hidden, 'the customer line');
+  // The notes of an Apply Desk task name a role already (applydeskNeedsTask). Another one that is chosen is the one that shows afterwards.
+  const link = (id) => location.origin + '/staff#apply-queue?match=' + id;
+  task('Needs a person', { contact: 'mei@example.com', notes: 'Mei needs a person.\nOpen it in the Apply queue: ' + link('m-task') + '\nBI Analyst, Sample Cloud: ' + link('m-more') });
+  const next = await openTasks();
+  const third = await next.openTask('Needs a person');
+  await next.until(() => !next.field('Role', third).closest('.pick').hidden, 'the roles');
+  assert.equal(next.field('Role', third).value, 'm-more');
+  // The list holds the 50 newest customers. An older one is found by the address, so their roles are there too.
+  for (let n = 0; n < 50; n += 1) run('INSERT INTO candidates (id, email, created_at) VALUES (?1, ?2, ?3)', 'new-' + n, 'new-' + n + '@example.com', ago(-n - 1));
+  const later = await openTasks();
+  const fourth = await later.openTask('Needs a person');
+  await later.until(() => !later.field('Role', fourth).closest('.pick').hidden, 'the roles of an older customer');
+  run("DELETE FROM candidates WHERE id LIKE 'new-%'");
 });
 
 await section('A task about someone who asked for no contact says so first.', async () => {

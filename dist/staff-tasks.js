@@ -9,7 +9,7 @@ import { api, button, byId, link, refocus } from '/portal-shared.js';
 import { openSheet, closeSheet, clickable } from '/dash-detail.js';
 import { whenStaffReady, el, chip, say, when, dayLabel, dublinDay, shiftDay, openCustomer, openPerson, draggable, dropTarget } from '/staff-crm-kit.js';
 import { choiceRow, pick } from '/staff-pick.js';
-import { cardOf, customerLine, customerList, foldFilters, forget, inSight, isOld, oneLine, onScreen, onTabOpen, pause, redraw, sayWhy, shared, shortList, shortWhen, stopLine, timeOf } from '/staff-desk.js';
+import { cardOf, customerLine, customerList, findCustomer, foldFilters, forget, inSight, isOld, oneLine, onScreen, onTabOpen, pause, redraw, sayWhy, shared, shortList, shortWhen, stopLine, timeOf } from '/staff-desk.js';
 
 const STATUS = [['todo', 'To do'], ['doing', 'In progress'], ['waiting', 'Waiting'], ['done', 'Done']];
 const STATUS_LABEL = Object.fromEntries(STATUS);
@@ -380,26 +380,26 @@ function noteLinks(notes) {
 
 // The role a task is about, once its customer is known. Tasks have no field for it, so its link goes into the notes, where it is a button
 // (noteLinks) for everybody who opens the task. Another choice takes the line of this list out again and leaves all other notes alone.
-const ROLE_LINK = /\/staff#apply-queue\?match=([\w-]+)/;
-function roleOfTask(person, notes, customers) {
+const ROLE_LINK = /\/staff#apply-queue\?match=([\w-]+)/g;
+function roleOfTask(person, notes) {
   let roles = [];
-  let asked = '';
+  let asked;
   const line = (item) => item.role + ', ' + item.company + ': ' + location.origin + '/staff#apply-queue?match=' + encodeURIComponent(item.id);
-  const box = pick('Role', 'role', { value: notes.value.match(ROLE_LINK)?.[1] || '', empty: 'No role', choices: () => roles.map((item) => ({ value: item.id, label: item.role, more: item.company })) });
+  const box = pick('Role', 'role', { empty: 'No role', choices: () => roles.map((item) => ({ value: item.id, label: item.role, more: item.company })) });
   box.hidden = true;
   const show = async () => {
-    const customer = customers().find((row) => row.email.toLowerCase() === person.value.trim().toLowerCase());
-    asked = customer?.id || '';
-    const found = customer ? (await shared('/api/staff/candidates/' + encodeURIComponent(customer.id) + '/progress').catch(() => ({ applications: [] }))).applications : [];
-    if (asked !== (customer?.id || '')) return; // another one was chosen meanwhile
-    roles = found;
-    const now = notes.value.match(ROLE_LINK)?.[1] || '';
-    box.fill(roles.some((item) => item.id === now) ? now : '');
+    const mine = asked = {};
+    // Also a customer who is not among the newest that the list shows.
+    const found = await findCustomer({ email: person.value }).then((customer) => customer && shared('/api/staff/candidates/' + encodeURIComponent(customer.id) + '/progress')).catch(() => null);
+    if (asked !== mine) return; // another one was chosen meanwhile
+    roles = found?.applications || [];
+    // The last one: the notes of an Apply Desk task name a role above the line of this list.
+    box.fill([...notes.value.matchAll(ROLE_LINK)].map(([, id]) => id).filter((id) => roles.some((item) => item.id === id)).at(-1));
     box.hidden = !roles.length;
   };
   // Notes without a line this list wrote.
   const others = () => notes.value.split('\n').filter((text) => !roles.some((item) => text === line(item)));
-  person.addEventListener('change', () => { notes.value = others().join('\n'); show(); });
+  person.addEventListener('change', () => { notes.value = others().join('\n'); roles = []; box.hidden = true; show(); });
   box.field.addEventListener('change', () => {
     const chosen = roles.find((item) => item.id === box.field.value);
     notes.value = [...others(), ...(chosen ? [line(chosen)] : [])].join('\n').replace(/^\n+/, '');
@@ -436,8 +436,9 @@ function taskForm(data, task, comments, prefill = {}) {
   let customers = [];
   const contact = pick('Customer, or another email', 'contactEmail', { value: value.contactEmail || '', own: true, maxlength: '254', empty: 'Nobody',
     choices: () => customers.map((row) => ({ value: row.email, label: row.name || row.profile?.name || row.email, more: row.name || row.profile?.name ? row.email : '' })) });
-  const ofRole = roleOfTask(contact.field, notes, () => customers);
-  customerList().then((list) => { customers = list; contact.fill(contact.field.value); ofRole.show(); });
+  const ofRole = roleOfTask(contact.field, notes);
+  customerList().then((list) => { customers = list; contact.fill(contact.field.value); });
+  ofRole.show();
 
   // Checklist: on a saved task each change saves at once; on a new task it is saved with the task.
   const items = el('ul', { class: 'crm-checklist' });
