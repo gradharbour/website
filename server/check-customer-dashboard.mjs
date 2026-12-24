@@ -396,8 +396,9 @@ try {
     await page.reload();
     await page.until(ready, 'the dashboard');
     assert.equal(await page.text('#home-range [aria-pressed="true"]'), 'So far');
-    // What is new since the last visit, once.
+    // What is new since the last visit, once. Also when the clock that wrote it is ahead of this one.
     assert.doesNotMatch(await page.text('#home-sub'), /update/, 'a first visit has no last one');
+    write("UPDATE service_deliverables SET updated_at = ? WHERE candidate_id = 'ada' AND updated_at IS NOT NULL", iso(0.1));
     await page.run(`localStorage.setItem('gh-seen-ada', JSON.stringify({ at: Date.now() - 4.5 * 86400000, keys: [] }))`);
     await page.reload();
     await page.sees('.c-news', '2 updates since your last visit');

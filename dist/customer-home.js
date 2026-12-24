@@ -41,7 +41,7 @@ function eventRow(event, { opener, back } = {}) {
 }
 
 // "3 updates since your last visit", on this device. Opening them marks them as seen. An event that has only a day is new on that day until it
-// was seen, so its key is kept too. The team's look at the page counts nothing.
+// was seen, and the clock behind an event can be ahead of this one: so the keys of today's events are kept too. The team's look counts nothing.
 const seenKey = () => 'gh-seen-' + me.user.id;
 function seen() {
   try {
@@ -57,7 +57,7 @@ function news(list) {
   if (viewing) return [];
   const last = seen();
   if (!last) { markSeen(list); return []; }
-  return list.filter((event) => (event.date.length === 10 ? event.date >= irishDay(last.at) && !last.keys.includes(event.key) : Date.parse(event.date) > last.at));
+  return list.filter((event) => !last.keys.includes(event.key) && (event.date.length === 10 ? event.date >= irishDay(last.at) : Date.parse(event.date) > last.at));
 }
 
 function greeting(list) {
