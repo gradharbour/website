@@ -122,7 +122,9 @@ put(`INSERT INTO application_updates (id, application_id, candidate_id, source, 
   const team = (await call('/api/staff/candidates/ada/progress', { headers: owner })).applications.find((item) => item.id === acme);
   assert.deepEqual([team.notes, team.followUpOn, team.updatedAt, team.status], ['First talk on Monday', day(2), at(-2), 'interview']);
   const own = (await call('/api/progress', { headers: ada })).applications.find((item) => item.id === acme);
-  assert.ok(!['notes', 'followUpOn', 'updatedAt', 'url'].some((key) => key in own), JSON.stringify(own));
+  assert.deepEqual(Object.keys(own).sort(), ['company', 'cvId', 'id', 'location', 'proofUrl', 'role', 'stage', 'timeline', 'update', 'url'],
+    JSON.stringify(own));
+  assert.ok(!JSON.stringify(own).includes(team.notes), 'and the note is not in another field');
   // An account that is being deleted says so in the list, and nothing waits for a decision there.
   put("INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES ('ada', ?)", at(-1));
   const leaving = (await call('/api/staff/progress?customer=ada', { headers: owner })).customers[0];

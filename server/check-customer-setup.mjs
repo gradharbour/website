@@ -110,28 +110,34 @@ await call(staffPath, { method: 'PUT', headers: admin, data: { mode: 'draft', pr
 const draft = await call(staffPath, { method: 'PUT', headers: admin, data: { mode: 'draft', previous: view.draft.updatedAt, channel: 'whatsapp-call', ...form, workRight: '' } });
 assert(draft.updatedAt);
 
-// The customer signs in later with that email (a new sign-in id): they open the same record and see the team's draft.
+// The customer signs in later with that email (a new sign-in id): they open the same record and see what the team filled in.
 await call('/api/account', { method: 'POST', headers: person('riya-google', 'riya@example.com') });
 assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM candidates WHERE email = ? COLLATE NOCASE').get('riya@example.com').n, 1);
 const customer = person('riya-google', 'riya@example.com');
-let mine = await call('/api/application-service/draft', { headers: customer });
-assert.equal(mine.draft.profile.roles, 'Data Analyst');
-assert.equal(mine.draft.profile.workRight, '');
-assert.equal(mine.draft.updatedAt, draft.updatedAt);
+const savedForms = () => sql.prepare('SELECT candidate_id AS id, updated_at AS at FROM onboarding_drafts').all().map((row) => ({ ...row }));
+let mine = await call('/api/me/details', { headers: customer });
+assert.equal(mine.answers.roles, 'Data Analyst');
+assert.equal(mine.answers.workRight, '');
+assert.equal(mine.service.mode, null);
+assert.deepEqual(savedForms(), [{ id: riya, at: draft.updatedAt }], 'one saved form for both sides, the one the team just saved');
 
 // The customer adds their work authorisation; the team sees it. A stale team save is refused, not overwritten.
-const edited = await call('/api/application-service/draft', { method: 'PUT', headers: customer, data: { ...form, previous: mine.draft.updatedAt } });
+mine = await call('/api/me/details', { method: 'PUT', headers: customer, data: { values: { workRight: 'Stamp 1G until 2027' } } });
+assert.equal(mine.answers.workRight, 'Stamp 1G until 2027');
 view = await call(staffPath, { headers: admin });
-assert.equal(view.draft.profile.workRight, 'Stamp 1G until 2027');
-assert.equal(view.draft.updatedAt, edited.updatedAt);
-await call(staffPath, { method: 'PUT', headers: admin, data: { mode: 'draft', previous: draft.updatedAt, channel: 'whatsapp-call', ...form } }, 409);
+assert.deepEqual([view.draft.profile.workRight, view.draft.profile.roles], ['Stamp 1G until 2027', 'Data Analyst']);
+assert.deepEqual(savedForms(), [{ id: riya, at: view.draft.updatedAt }]);
+assert(view.draft.updatedAt > draft.updatedAt, 'the team sees that the form changed after its own save');
+const stale = { mode: 'draft', previous: draft.updatedAt, channel: 'whatsapp-call', ...form, workRight: '' };
+await call(staffPath, { method: 'PUT', headers: admin, data: stale }, 409);
+assert.equal((await call(staffPath, { headers: admin })).draft.profile.workRight, 'Stamp 1G until 2027');
 
 // ---------- 3. The team uploads the CV and turns the service on ----------
 await call(staffPath, { method: 'PUT', headers: admin, data: { mode: 'active', revision: 0, channel: 'whatsapp-call', ...form } }, 422);
 await call(`/api/staff/candidates/${riya}/cv?channel=whatsapp`, { method: 'POST', headers: bookings, body: tinyPdf, type: 'application/pdf' }, 403);
 await call(`/api/staff/candidates/${riya}/cv`, { method: 'POST', headers: admin, body: tinyPdf, type: 'application/pdf' }, 422);
 const { cv } = await call(`/api/staff/candidates/${riya}/cv?channel=whatsapp`, { method: 'POST', headers: { ...admin, 'X-Filename': 'Riya-CV.pdf' }, body: tinyPdf, type: 'application/pdf' }, 201);
-mine = await call('/api/application-service', { headers: customer });
+mine = await call('/api/me/details', { headers: customer });
 assert.deepEqual([mine.cv.id, mine.cv.filename], [cv.id, 'Riya-CV.pdf']);
 
 // Turning it on needs the CV and the details, nothing else: the team decides, nobody ticks anything for the customer (Deepak, 23 Dec 2026).
@@ -147,10 +153,10 @@ assert.doesNotMatch(mail[0].text, /permission|consent|agree|instruction/i);
 assert.doesNotMatch(mail[0].text, /Agreed on the call/);
 
 // The customer sees it on, and who turned it on.
-mine = await call('/api/application-service', { headers: customer });
-assert.equal(mine.permission.mode, 'active');
-assert.equal(mine.permission.profile.roles, 'Data Analyst');
-assert.deepEqual([mine.permission.setBy.by, mine.permission.setBy.channel], ['team', 'whatsapp-call']);
+mine = await call('/api/me/details', { headers: customer });
+assert.equal(mine.service.mode, 'active');
+assert.equal(mine.answers.roles, 'Data Analyst');
+assert.deepEqual([mine.service.setBy.by, mine.service.setBy.channel], ['team', 'whatsapp-call']);
 assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM onboarding_drafts WHERE candidate_id = ?').get(riya).n, 0);
 assert.deepEqual(sql.prepare('SELECT revision, mode FROM application_permission_events WHERE candidate_id = ?').all(riya).map((row) => ({ ...row })), [{ revision: 1, mode: 'active' }]);
 
@@ -162,8 +168,8 @@ const untold = () => sql.prepare("SELECT json_extract(payload_json, '$.mode') AS
 assert.deepEqual(untold(), ['paused']);
 view = await call(staffPath, { headers: admin });
 assert.deepEqual([view.permission.mode, view.permission.revision], ['paused', 2]);
-mine = await call('/api/application-service', { headers: customer });
-assert.equal(mine.permission.setBy, null);
+mine = await call('/api/me/details', { headers: customer });
+assert.deepEqual([mine.service.mode, mine.service.revision, mine.service.setBy], ['paused', 2, null]);
 await call(staffPath, { method: 'PUT', headers: admin, data: { mode: 'active', revision: 1, channel: 'whatsapp-call', ...form } }, 409);
 assert.equal(take().length, 0);
 
@@ -224,7 +230,7 @@ assert.equal(take().length, 0);
   assert.deepEqual(await held(), [four, four]);
   await saveDraft({ linkedin: '', linkedinWas: four });
   assert.deepEqual(await held(), [null, ''], 'a link removed in the form is removed');
-  // A customer who saved a link in Profile and has no application form yet: the form the team saves for them takes it over.
+  // A customer whose link was saved on its own and who has no application form yet: the form the team saves for them takes it over.
   const { id: olga } = await call('/api/staff/customers', { method: 'POST', headers: admin, data: { email: 'olga@example.com', name: 'Olga Test', channel: 'phone' } }, 201);
   take();
   sql.prepare('DELETE FROM onboarding_drafts WHERE candidate_id = ?').run(olga);
@@ -235,7 +241,7 @@ assert.equal(take().length, 0);
   const setupJs = await readFile(new URL('../dist/staff-setup.js', import.meta.url), 'utf8');
   assert.match(setupJs, /data\.linkedinWas = shownLinkedin/, 'the page sends the link its form was filled with');
 
-  // Turned on by the team: the permission answer reaches My services and the card, as when the customer confirms it.
+  // Turned on by the team: the permission answer reaches the customer's page, the lists and the card, as when the customer saves it.
   const { cv: niaCv } = await call(`/api/staff/candidates/${id}/cv?channel=phone`, { method: 'POST', headers: { ...admin, 'X-Filename': 'Nia.pdf' }, body: tinyPdf, type: 'application/pdf' }, 201);
   await call(servicePath, { method: 'PUT', headers: admin, data: { mode: 'active', revision: 0, channel: 'phone', ...typed, linkedin: 'https://www.linkedin.com/in/nia-three' } });
   take();
@@ -243,6 +249,7 @@ assert.equal(take().length, 0);
   const shown = await card(id);
   assert.deepEqual([shown.name, shown.permissionType, shown.permissionEnd, shown.linkedin], ['Nia Draft', 'Stamp 1G', ends, 'https://www.linkedin.com/in/nia-three']);
   assert.match(shown.behind.join(), /Permission ends in (19|20|21) days/);
+  assert.equal((await call('/api/progress', { headers: person('nia-google', 'nia@example.com') })).permission.end, ends);
 
   // An older record, where only the form has the answer, shows the same on the card and in the customer's workspace.
   sql.prepare('DELETE FROM candidate_search_preferences WHERE candidate_id = ?').run(id);
@@ -306,88 +313,135 @@ assert.equal(take().length, 0);
   assert.deepEqual((await get('candidates?q=mia%20own')).candidates.map((row) => row.id), [id]);
 }
 
-// ---------- 7. The customer's own form keeps the LinkedIn link in step, as the team's form does ----------
-// QA 23 Dec 2026 (B13): the link typed into the customer's own application form stayed in the form, so the LinkedIn card and the
-// team's record kept the old one, and a form left open put an old link back into the CV contact line.
+// ---------- 7. The customer's own details keep the LinkedIn link in step, as the team's form does ----------
+// QA 23 Dec 2026 (B13): the link the customer typed into their own form stayed in the form, so the team's record and the card kept the
+// old one, and a form left open put an old link back into the CV contact line.
 {
   const lena = person('lena');
   await call('/api/account', { method: 'POST', headers: lena });
-  const link = async () => (await call('/api/linkedin', { headers: lena })).linkedin;
-  const card = (url) => call('/api/linkedin', { method: 'PUT', headers: lena, data: { url } });
-  const draftNow = async () => (await call('/api/application-service/draft', { headers: lena })).draft;
-  const save = async (data) => call('/api/application-service/draft', { method: 'PUT', headers: lena, data: { ...form, name: 'Lena Test', ...data, previous: (await draftNow())?.updatedAt || '' } });
-  const [one, two, three, four, five] = ['one', 'two', 'three', 'four', 'five'].map((name) => 'https://www.linkedin.com/in/lena-' + name);
-  await save({ linkedin: one, linkedinWas: '' });
-  assert.deepEqual([(await link()).url, (await link()).by], [one, 'you'], 'a link typed into the form is the customer\'s link');
-  assert.equal((await call(`/api/staff/candidates/lena/linkedin`, { headers: owner })).linkedin.url, one, 'the team sees it too');
-  // The LinkedIn card saved a newer link while the form was open: the form was filled with the old one and did not change it.
-  await card(two);
-  assert.equal((await save({ linkedin: one, linkedinWas: one, skills: 'SQL, Power BI' })).linkedin, two, 'the answer says which link the site has now, so the open page can show it');
-  assert.deepEqual([(await link()).url, (await draftNow()).profile.linkedin, (await draftNow()).profile.skills], [two, two, 'SQL, Power BI']);
-  await save({ linkedin: three, linkedinWas: one });
-  assert.deepEqual([(await link()).url, (await draftNow()).profile.linkedin], [three, three], 'a link changed in the form wins');
-  // The same when the customer confirms the form.
-  take();
-  const { cv: lenaCv } = await call('/api/cv', { method: 'POST', headers: { ...lena, 'X-Filename': 'Lena.pdf' }, body: tinyPdf, type: 'application/pdf' }, 201);
-  const mine = async () => (await call('/api/application-service', { headers: lena })).permission;
-  const confirmed = (revision, data) => ({ mode: 'active', revision, cvId: lenaCv.id, consent: 'gradharbour-delegated-v1', confirmed: true, apply: true, tailor: true,
-    ...form, name: 'Lena Test', ...data });
-  const confirm = async (data) => call('/api/application-service', { method: 'PUT', headers: lena, data: confirmed((await mine())?.revision || 0, data) });
-  await confirm({ linkedin: four, linkedinWas: three });
-  assert.deepEqual([(await link()).url, (await mine()).profile.linkedin], [four, four]);
-  await card(five);
-  assert.equal((await confirm({ linkedin: four, linkedinWas: four })).linkedin, five);
-  assert.deepEqual([(await link()).url, (await mine()).profile.linkedin], [five, five], 'an open form does not put the old link back');
-  // Pause and resume send no form, so they never touch the link.
+  const link = async () => (await call('/api/staff/candidates/lena/linkedin', { headers: owner })).linkedin;
+  const teamLink = (url) => call('/api/staff/candidates/lena/linkedin', { method: 'PUT', headers: owner, data: { url } });
+  // The saved form is in onboarding_drafts until everything is there, and in application_permissions once applications are on.
+  const savedIn = (table) => JSON.parse(sql.prepare(`SELECT profile_json FROM ${table} WHERE candidate_id = 'lena'`).get()?.profile_json || 'null');
+  const draftNow = () => savedIn('onboarding_drafts');
+  const mine = () => savedIn('application_permissions');
+  const save = (values, status) => call('/api/me/details', { method: 'PUT', headers: lena, data: { values } }, status);
   const saves = () => sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE candidate_id = 'lena' AND action LIKE 'LinkedIn link%'").get().n;
+  const [one, two, three, four, five] = ['one', 'two', 'three', 'four', 'five'].map((name) => 'https://www.linkedin.com/in/lena-' + name);
+  const whole = { ...form, name: 'Lena Test', phone: '+353 85 000 0000', city: 'Dublin', visaType: 'stamp-4', workRight: '', expectedPay: 42000,
+    noticePeriod: '1-month', educationLevel: 'master', educationSubject: 'Data Analytics', educationSchool: 'University College Dublin',
+    educationYear: 2026 };
+  await save({ name: 'Lena Test', linkedin: one, linkedinWas: '' });
+  // The team reads the link here, so it sees it too.
+  assert.deepEqual([(await link()).url, (await link()).by, draftNow().linkedin], [one, 'customer', one],
+    'a link typed into the form is the customer\'s link');
+  // The team saved a newer link while the form was open: the form was filled with the old one and did not change it.
+  await teamLink(two);
+  const { answers } = await save({ linkedin: one, linkedinWas: one, skills: 'SQL, Power BI' });
+  assert.equal(answers.linkedin, two, 'the answer says which link the site has now, so the open page can show it');
+  assert.deepEqual([(await link()).url, draftNow().linkedin, draftNow().skills], [two, two, 'SQL, Power BI']);
+  await save({ linkedin: three, linkedinWas: one });
+  assert.deepEqual([(await link()).url, draftNow().linkedin], [three, three], 'a link changed in the form wins');
+
+  // The form and the link are saved together or not at all (QA 23 Dec 2026). When only the link failed, the form had it already, so no later
+  // save wrote it. A save that is refused, because the form changed each time it was tried, leaves the link alone.
+  const { batch } = DB;
+  const writesLink = (queries) => queries.some(({ query }) => query.includes('INSERT INTO candidate_links'));
+  const together = async (table, change) => {
+    const state = async () => [savedIn(table), (await link()).url, saves()];
+    const held = await state();
+    const [profile, linkNow, logged] = held;
+    const next = { linkedin: one, linkedinWas: linkNow, skills: 'SQL, R' };
+    let tried = 0;
+    // onWrite: what happens at the moment the save writes. The reads of a save are let through.
+    const during = (onWrite) => { DB.batch = (queries) => { if (writesLink(queries)) { tried += 1; onWrite(); } return batch(queries); }; };
+    during(() => { throw new Error('Database is not available.'); });
+    await save(next, 503);
+    assert.equal(tried, 1);
+    assert.deepEqual(await state(), held, 'a save that failed changed nothing');
+    during(() => sql.exec(`UPDATE ${table} SET ${change} WHERE candidate_id = 'lena'`));
+    assert.match((await save(next, 409)).error, /changed in another tab/);
+    DB.batch = batch;
+    assert.equal(tried, 1 + 3, 'it is tried again on top of what somebody else saved, three times at most');
+    assert.deepEqual(await state(), held, 'a save that was refused changed nothing');
+    await save(next);
+    assert.deepEqual(await state(), [{ ...profile, linkedin: one, skills: 'SQL, R' }, one, logged + 1], 'the same save again works');
+  };
+  await together('onboarding_drafts', "updated_at = updated_at || '.'");
+
+  // The same when the save completes the details, and from then on. The newer link comes from another tab of the customer here.
+  take();
+  await call('/api/cv', { method: 'POST', headers: { ...lena, 'X-Filename': 'Lena.pdf' }, body: tinyPdf, type: 'application/pdf' }, 201);
+  // When the link cannot be written, applications do not go on either: no email says so, and the progress is still there for the next try.
+  const progress = draftNow();
+  DB.batch = (queries) => { if (writesLink(queries)) throw new Error('Database is not available.'); return batch(queries); };
+  await save({ ...whole, linkedin: four, linkedinWas: one }, 503);
+  DB.batch = batch;
+  assert.deepEqual([mine(), draftNow(), (await link()).url, take()], [null, progress, one, []]);
+  assert.equal((await save({ ...whole, linkedin: four, linkedinWas: one })).service.mode, 'active');
+  assert.deepEqual([(await link()).url, mine().linkedin], [four, four]);
+  assert.equal(draftNow(), null, 'the saved form takes the place of the progress');
+  await save({ linkedin: five, linkedinWas: four });
+  assert.equal((await save({ ...whole, linkedin: four, linkedinWas: four })).answers.linkedin, five);
+  assert.deepEqual([(await link()).url, mine().linkedin], [five, five], 'an open form does not put the old link back');
+  // A pause and "Start applications again" send no form, so they never touch the link, and not the saved progress either: answers the team
+  // has typed into its own form and not confirmed yet. Starting again deleted them (QA 23 Dec 2026).
   const before = saves();
-  await save({ linkedin: five, linkedinWas: five, skills: 'Tableau' });
-  await call('/api/application-service', { method: 'PUT', headers: lena, data: { mode: 'paused', revision: (await mine()).revision } });
-  await call('/api/application-service', { method: 'PUT', headers: lena, data: { mode: 'active', resume: true, revision: (await mine()).revision } });
-  // "Resume applications" deleted the saved progress, answers the customer had typed and not confirmed yet (QA 23 Dec 2026).
-  assert.deepEqual([(await draftNow())?.profile.skills, (await mine()).profile.skills], ['Tableau', form.skills], 'the saved progress is still there');
-  await confirm({ linkedin: five, linkedinWas: five });
+  const teamPath = '/api/staff/candidates/lena/application-service';
+  const revision = async () => (await call(teamPath, { headers: admin })).permission.revision;
+  const setting = async (data) => call('/api/application-service', { method: 'PUT', headers: lena, data: { ...data, revision: await revision() } });
+  const teamSave = async (data) => {
+    const previous = (await call(teamPath, { headers: admin })).draft?.updatedAt || '';
+    return call(teamPath, { method: 'PUT', headers: admin,
+      data: { mode: 'draft', channel: 'phone', ...form, name: 'Lena Test', previous, revision: await revision(), ...data } });
+  };
+  await teamSave({ linkedin: five, linkedinWas: five, skills: 'Tableau' });
+  await setting({ mode: 'paused' });
+  await setting({ mode: 'active', resume: true });
+  assert.deepEqual([draftNow()?.skills, mine().skills], ['Tableau', form.skills], 'the saved progress is still there');
+  await save({ linkedin: five, linkedinWas: five });
   assert.deepEqual([(await link()).url, saves()], [five, before], 'nothing changed, so nothing is written');
-  assert.equal(await draftNow(), null, 'the confirmed form takes the place of the saved progress');
-  // A page from before this change does not say which link it showed. An empty box there is no wish to remove the link.
-  await confirm({ linkedin: '' });
+  await teamSave({ mode: 'active', linkedin: five, linkedinWas: five });
+  assert.equal(draftNow(), null, 'the confirmed form takes the place of the saved progress');
+  // A save that does not say which link the form showed: an empty box there is no wish to remove the link.
+  await save({ linkedin: '' });
   assert.equal((await link()).url, five);
-  await confirm({ linkedin: '', linkedinWas: five });
-  assert.deepEqual([(await link()).url, (await mine()).profile.linkedin], [null, ''], 'a link removed in the form is removed');
-  // A pause makes the confirmed form newer than the saved progress, but the page still shows the saved progress. A save without a change
+  await save({ linkedin: '', linkedinWas: five });
+  assert.deepEqual([(await link()).url, mine().linkedin], [null, ''], 'a link removed in the form is removed');
+  // A pause makes the confirmed form newer than the saved progress, but the team's page still shows the saved progress. A save without a change
   // put the older link of the confirmed form in it (QA 23 Dec 2026). An old /pub/ address is not a link we know, so only that form has it.
   const pub = 'https://www.linkedin.com/pub/lena-test/1/2/3';
-  await confirm({ linkedin: five, linkedinWas: '' });
-  await save({ linkedin: pub, linkedinWas: five });
-  await call('/api/application-service', { method: 'PUT', headers: lena, data: { mode: 'paused', revision: (await mine()).revision } });
-  await save({ linkedin: pub, linkedinWas: pub, skills: 'SQL, R' });
-  assert.deepEqual([(await draftNow()).profile.linkedin, (await draftNow()).profile.skills, (await link()).url], [pub, 'SQL, R', five]);
-  await confirm({ linkedin: pub, linkedinWas: pub });
-  assert.deepEqual([(await mine()).profile.linkedin, (await link()).url], [pub, five]);
-  // The form and the link are saved together or not at all (QA 23 Dec 2026). When only the link failed, the form had it already, so no later
-  // save wrote it. A form that is refused, because it changed in another tab, leaves the link alone.
+  await save({ linkedin: five, linkedinWas: '' });
+  await teamSave({ linkedin: pub, linkedinWas: five });
+  await setting({ mode: 'paused' });
+  await teamSave({ linkedin: pub, linkedinWas: pub, skills: 'SQL, R' });
+  assert.deepEqual([draftNow().linkedin, draftNow().skills, (await link()).url], [pub, 'SQL, R', five]);
+  await teamSave({ mode: 'active', linkedin: pub, linkedinWas: pub });
+  assert.deepEqual([mine().linkedin, (await link()).url], [pub, five]);
+  // The customer's page has that address in the box too. It does not stop the save of another answer.
+  assert.equal((await save({ city: 'Cork', linkedin: pub, linkedinWas: pub })).answers.city, 'Cork');
+  assert.deepEqual([mine().linkedin, mine().city, (await link()).url], [pub, 'Cork', five]);
   await save({ linkedin: five, linkedinWas: pub });
-  const held = await draftNow();
-  const { batch } = DB;
-  DB.batch = (queries) => { if (queries.some(({ query }) => query.includes('candidate_links'))) throw new Error('Database is not available.'); return batch(queries); };
-  const failed = { ...form, name: 'Lena Test', linkedin: one, linkedinWas: five };
-  await call('/api/application-service/draft', { method: 'PUT', headers: lena, data: { ...failed, previous: held.updatedAt } }, 503);
-  DB.batch = batch;
-  assert.deepEqual([await draftNow(), (await link()).url], [held, five], 'a save that failed changed nothing');
-  await call('/api/application-service/draft', { method: 'PUT', headers: lena, data: { ...failed, previous: 'an older save' } }, 409);
-  assert.deepEqual([await draftNow(), (await link()).url], [held, five], 'a save that was refused changed nothing');
-  await call('/api/application-service/draft', { method: 'PUT', headers: lena, data: { ...failed, previous: held.updatedAt } });
-  assert.deepEqual([(await draftNow()).profile.linkedin, (await link()).url], [one, one], 'the same save again works');
-  // Two tabs confirm in the same millisecond: one is refused, and the link is the one of the form that was saved.
-  const revision = (await mine()).revision;
+  await together('application_permissions', 'revision = revision + 1');
+  // Two tabs save in the same millisecond, and both have read the form before one of them writes. The second save is refused once and then goes
+  // on top of the first, and the link is the one of the form that was saved last.
+  const logged = saves();
   const [Clock, stopped] = [Date, Date.now()];
   globalThis.Date = class extends Clock { constructor(...args) { super(...(args.length ? args : [stopped])); } static now() { return stopped; } };
-  const both = await Promise.all([two, three].map((linkedin) => worker.fetch(new Request(origin + '/api/application-service', { method: 'PUT',
-    headers: { origin, ...lena, 'content-type': 'application/json' }, body: JSON.stringify(confirmed(revision, { linkedin, linkedinWas: one })) }), env)));
+  let writes = 0;
+  let bothRead;
+  const start = new Promise((resolve) => { bothRead = resolve; });
+  DB.batch = async (queries) => {
+    if (writesLink(queries)) { writes += 1; if (writes === 2) bothRead(); await start; }
+    return batch(queries);
+  };
+  await Promise.all([two, three].map((linkedin) => save({ linkedin, linkedinWas: one })));
   globalThis.Date = Clock;
-  assert.deepEqual(both.map(({ status }) => status).sort(), [200, 409]);
-  const kept = both[0].status === 200 ? two : three;
-  assert.deepEqual([(await mine()).profile.linkedin, (await link()).url], [kept, kept]);
+  DB.batch = batch;
+  assert.equal(writes, 2 + 1);
+  const kept = mine().linkedin;
+  assert([two, three].includes(kept));
+  assert.deepEqual([(await link()).url, saves()], [kept, logged + 2]);
   take();
 
   // The page says which link its form showed, and an untouched box follows a link saved elsewhere.

@@ -73,9 +73,13 @@ const details = { name: 'Riya Test', roles: 'Data Analyst', locations: 'Dublin',
   educationSchool: 'University College Dublin', educationYear: '2026' };
 const row = (id) => sql.prepare('SELECT * FROM application_permissions WHERE candidate_id = ?').get(id);
 const revision = (id) => row(id)?.revision ?? 0;
-const save = (id, extra = {}, status = 200) => call(SERVICE, { method: 'PUT', headers: person(id), data: { ...details, ...extra, revision: revision(id), mode: extra.mode || 'active' } }, status);
+const saved = (id) => JSON.parse(row(id).profile_json);
+// What the customer does and reads: save the details, press pause, stop or start, and open the two answers their page is made of.
+const DETAILS = '/api/me/details';
+const save = (id, extra = {}, status = 200) => call(DETAILS, { method: 'PUT', headers: person(id), data: { values: { ...details, ...extra } } }, status);
 const setMode = (id, mode, status = 200) => call(SERVICE, { method: 'PUT', headers: person(id), data: { mode, revision: revision(id), ...(mode === 'active' ? { resume: true } : {}) } }, status);
-const mine = (id) => call(SERVICE, { headers: person(id) });
+const mine = (id) => call(DETAILS, { headers: person(id) });
+const home = (id) => call('/api/progress', { headers: person(id) });
 const read = (path) => readFile(new URL('../' + path, import.meta.url), 'utf8');
 
 // ---------- 1. The customer's pages: no code box, no tick to approve ----------
@@ -107,7 +111,8 @@ for (const path of ['/api/me/applydesk/code', '/api/me/applydesk/account-access'
   await call(path, { headers: person('c-routes') }, 404);
   await call(path, { method: 'POST', headers: person('c-routes'), data: { matchId: 'x', code: '123456', allow: true } }, 404);
 }
-assert.ok(!('codeRequests' in await call('/api/matches', { headers: person('c-routes') })), 'the matches answer lists no code requests');
+assert.doesNotMatch(JSON.stringify([await home('c-routes'), await mine('c-routes')]), /code|consent|account-?access/i,
+  'nothing that the customer\'s page reads is about a code or a consent');
 assert.match(msg(await call('/api/matches/none/decision', { method: 'POST', headers: person('c-routes'), data: { decision: 'approved' } }, 409)), /our team decides/i);
 
 // ---------- 3. A log-in code is read from the job mailbox, never asked from the customer ----------
@@ -136,6 +141,9 @@ assert.deepEqual(toCustomer(), [], 'the customer gets no email about a log-in co
 const account = role('ready-to-apply', null);
 await move(account, 'needs-person', { reason: 'account' });
 assert.deepEqual(toCustomer(), [], 'nor about a new account');
+const waiting = (await home('c-role')).applications;
+assert.deepEqual(waiting.map((item) => [item.id, item.stage]).sort(), [[coded, 'approved'], [account, 'approved']], 'the customer still sees both roles');
+assert.doesNotMatch(JSON.stringify(waiting), /code|needs-person|account/i, 'and the customer\'s page does not say what they wait for');
 for (const ask of [{}, { askCustomer: true }]) assert.match(msg(await move(coded, 'waiting-customer', ask, 409)), /never ask a customer for a log-in code/i);
 assert.equal(queue(coded).state, 'needs-person', 'the role stays with the team');
 assert.match(msg(await call('/api/staff/apply-queue/' + coded + '/code', { method: 'POST', headers: admin, data: {} }, 409)), /job email is not connected/i,
@@ -165,23 +173,38 @@ console.log('Passed log-in codes: no email, no box, no route; the team reads the
 
 // ---------- 4. Saving the details is enough; paused and stopped stay off until somebody starts again ----------
 customer('c-save');
-assert.equal((await save('c-save')).mode, 'active', 'the first save turns the service on');
+assert.equal((await save('c-save')).service.mode, 'active', 'the first save turns the service on');
 assert.equal(row('c-save').cv_id, 'cv-c-save');
-assert.equal(JSON.parse(row('c-save').profile_json).roles, 'Data Analyst');
+assert.equal(saved('c-save').roles, 'Data Analyst');
 customer('c-nocv', { cv: false });
-assert.match(msg(await save('c-nocv', {}, 422)), /upload your cv/i, 'a CV is still needed');
+const noCv = await save('c-nocv');
+assert.deepEqual([noCv.service.mode, row('c-nocv')], [null, undefined], 'a CV is still needed');
+assert.deepEqual(noCv.items.filter((item) => item.required && item.status !== 'done').map((item) => item.why), ['Upload your CV.'], 'and nothing else');
 await save('c-save', { roles: '' }, 422);
-// A page that was open before this change still sends the old fields: they change nothing.
-assert.equal((await save('c-save', { consent: 'gradharbour-delegated-v1', confirmed: true, apply: true, tailor: true, cvId: 'cv-c-save' })).mode, 'active');
+// The start button needs a CV too: a customer can delete it while the service is paused.
+customer('c-gone');
+await save('c-gone');
+await setMode('c-gone', 'paused');
+sql.prepare("DELETE FROM candidate_cvs WHERE candidate_id = 'c-gone'").run();
+assert.match(msg(await setMode('c-gone', 'active', 409)), /upload your cv/i);
+assert.equal(row('c-gone').mode, 'paused');
+// A page that is still open in a browser may send ticks of consent. The details keep none of them, and the whole form of such a page is refused.
+const old = { consent: 'gradharbour-delegated-v1', confirmed: true, apply: true, tailor: true, cvId: 'cv-c-save' };
+assert.equal((await save('c-save', old)).service.mode, 'active');
+const kept = row('c-save');
+assert.deepEqual(Object.keys(old).filter((key) => key in saved('c-save')), [], 'no consent is stored');
+const oldForm = { ...details, ...old, roles: 'Chef', mode: 'active', revision: revision('c-save') };
+assert.match(msg(await call(SERVICE, { method: 'PUT', headers: person('c-save'), data: oldForm }, 409)), /reload this page/i);
+assert.deepEqual(row('c-save'), kept, 'a refused form changes nothing');
 for (const mode of ['paused', 'withdrawn']) {
   await setMode('c-save', mode);
   sql.prepare("DELETE FROM service_mail WHERE candidate_id = 'c-save'").run();
-  assert.equal((await save('c-save', { roles: 'Data Analyst, ' + mode })).mode, mode, 'saving details does not start a ' + mode + ' service');
+  assert.equal((await save('c-save', { roles: 'Data Analyst, ' + mode })).service.mode, mode, 'saving details does not start a ' + mode + ' service');
   assert.equal(row('c-save').mode, mode);
-  assert.equal(JSON.parse(row('c-save').profile_json).roles, 'Data Analyst, ' + mode, 'the new details are kept');
+  assert.equal(saved('c-save').roles, 'Data Analyst, ' + mode, 'the new details are kept');
   assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM service_mail WHERE candidate_id = 'c-save'").get().n, 0, 'no email: nothing went on or off');
   assert.equal((await setMode('c-save', 'active')).mode, 'active', 'one press starts it again from ' + mode);
-  assert.equal(JSON.parse(row('c-save').profile_json).roles, 'Data Analyst, ' + mode, 'with the saved details');
+  assert.equal(saved('c-save').roles, 'Data Analyst, ' + mode, 'with the saved details');
 }
 await setMode('c-routes', 'active', 409);
 console.log('Passed the details form: saving is enough, paused and stopped stay off, one press starts again.');
@@ -193,10 +216,10 @@ const uploaded = (await call('/api/cv', { method: 'POST', headers: { ...person('
 assert.notEqual(uploaded.id, 'cv-c-save');
 assert.equal(row('c-save').cv_id, uploaded.id, 'the service uses the new CV at once');
 assert.deepEqual([row('c-save').mode, row('c-save').revision], [before.mode, before.revision], 'and nothing else changed');
-assert.equal((await mine('c-save')).permission.cvId, uploaded.id);
+assert.equal((await mine('c-save')).cv.id, uploaded.id);
 await setMode('c-save', 'paused');
 assert.equal((await setMode('c-save', 'active')).mode, 'active', 'start again works with the new CV');
-assert.ok((await call(SERVICE + '/linkedin-copy', { headers: person('c-save') })).headline, 'the LinkedIn draft works with the new CV');
+assert.equal(row('c-save').cv_id, uploaded.id);
 customer('c-first', { cv: false });
 await call('/api/cv', { method: 'POST', headers: { ...person('c-first'), 'content-type': 'application/pdf', 'x-filename': 'first.pdf' }, body: pdf }, 201);
 assert.equal(row('c-first'), undefined, 'a CV alone does not turn anything on');
@@ -213,13 +236,14 @@ const teamMails = mails.filter((mail) => mail.to === 'c-team@example.com').map((
 assert.equal(teamMails.length, 4, 'the customer is told each time');
 
 // ---------- 7. The details checklist asks for details only ----------
-const list = await call('/api/me/details-checklist', { headers: person('c-save') });
-assert.deepEqual([...new Set(list.items.map((item) => item.group))], ['Contact', 'Right to work', 'Job wanted', 'Background', 'Links', 'Extras'], 'no "Consents" group');
+const list = await mine('c-save');
+assert.deepEqual([...new Set(list.items.map((item) => item.group))],
+  ['Contact', 'Right to work', 'Job wanted', 'Experience and education', 'More answers', 'CV', 'Job email'], 'no "Consents" group');
 assert.ok(!list.items.some((item) => /consent|account-access/.test(item.key)), 'no item asks for a consent');
-assert.ok(!('accountAccess' in list), 'the answer carries no consent');
+assert.doesNotMatch(JSON.stringify(list), /consent|account-?access/i, 'the answer carries no consent');
 assert.equal(list.complete, true, JSON.stringify(list.items.filter((item) => item.required && item.status !== 'done')));
 await setMode('c-save', 'paused');
-assert.equal((await call('/api/me/details-checklist', { headers: person('c-save') })).complete, true, 'a pause does not make the details incomplete');
+assert.equal((await mine('c-save')).complete, true, 'a pause does not make the details incomplete');
 await setMode('c-save', 'active');
 const setup = { missingFor: (await call('/api/staff/candidates/c-nocv/autopilot', { headers: admin })).autopilot };
 assert.equal(setup.missingFor.state, 'missing-cv');
@@ -236,7 +260,9 @@ const ASKS = [/withdr(?:aw|ew|awn|awing|awal)[^.<>\n]{0,30}\b(?:permission|appro
 const FINE = [/withdraw consent(?=\. Not happy| or request removal)/gi, /marketing emails only with your consent/gi, /your agreed (?:application support |support )?period/gi,
   /you agree to the service/gi, /(?:client|customer) approves no(?:thing| role)/gi];
 const PAGES = [...(await readdir(new URL('../dist/', import.meta.url))).filter((name) => (name.endsWith('.html') || /^(?:portal|customer|application-service|staff)[\w-]*\.js$/.test(name) || name === 'llms.txt')).map((name) => 'dist/' + name),
-  ...['service-access', 'customer-setup', 'job-updates', 'funnel-emails', 'candidates', 'activity', 'knowledge-seed', 'application-service', 'details-checklist', 'application-jobs', 'applydesk-autopilot', 'agents', 'form-details', 'founder-ops'].map((name) => 'server/' + name + '.mjs'),
+  ...['service-access', 'customer-setup', 'customer-dashboard', 'customer-view', 'job-updates', 'funnel-emails', 'candidates', 'activity', 'knowledge-seed',
+    'application-service', 'details-checklist', 'application-jobs', 'applydesk-autopilot', 'agents', 'form-details', 'founder-ops']
+    .map((name) => 'server/' + name + '.mjs'),
   ...['applydesk/gate.py', 'applydesk/sync.py', 'push/AGENT-LINK.md', 'README.md', 'CLAUDE.md', 'method/workflow.md', 'AUTOPILOT.md'].map((name) => 'apply-desk/' + name)];
 const found = [];
 for (const path of PAGES) {

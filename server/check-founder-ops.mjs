@@ -164,7 +164,8 @@ console.log('PASS 90: WhatsApp AI answers stop at the owner\'s daily cap, go to 
 // ---------- Item 90: cloud runs (new find leases) stop at the cap ----------
 for (const [id, name] of [['una', 'Una'], ['ruairi', 'Ruairi'], ['grainne', 'Grainne']]) {
   await call('/api/account', { method: 'POST', headers: person(id) });
-  await call('/api/profile', { method: 'PUT', headers: person(id), data: { name, location: 'Dublin', educationLevel: 'MSc', targetRoles: 'Analyst', skills: 'SQL', employmentPreferences: '' } });
+  const values = { name, locations: 'Dublin', educationLevel: 'master', roles: 'Analyst', skills: 'SQL' };
+  await call('/api/me/details', { method: 'PUT', headers: person(id), data: { values } });
   sql.prepare("INSERT INTO application_permissions (candidate_id, mode, revision, cv_id, profile_json, updated_at) VALUES (?, 'active', 1, 'cv', '{}', ?)").run(id, stamp);
   sql.prepare(`INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, granted_by, granted_at, updated_by, updated_at)
     VALUES (?, ?, 'application-support', '2025-01-01', '2099-12-31', 'owner@example.com', ?, 'owner@example.com', ?)`).run('svc-' + id, id, stamp, stamp);
@@ -256,14 +257,16 @@ sql.prepare("INSERT INTO ops_usage (day, kind, used, refused, tokens, cost_cents
 sql.prepare("INSERT INTO applydesk_cloud_sessions (id, match_id, candidate_id, route, context_id, state, started_by, last_activity_at, created_at, updated_at, closed_at) VALUES ('s1', ?, 'aoibhe', 'portal', 'gh-1', 'closed', 'owner@example.com', ?, ?, ?, ?)")
   .run(aoibheJob, '2027-01-03T10:00:00.000Z', '2027-01-03T10:00:00.000Z', '2027-01-03T10:04:30.000Z', '2027-01-03T10:04:30.000Z');
 sql.prepare("INSERT INTO applydesk_queue (match_id, candidate_id, state, state_at, updated_at) VALUES (?, 'aoibhe', 'ready-to-decide', ?, ?)").run(aoibheJob, stamp, stamp);
-// QA 23 Dec 2026 (I6): what customers stopped since the digest a day ago. Niamh stopped a role and paused (one customer), Ciaran stopped
-// one in the Apply queue and Liam stopped his applications: three customers. Not counted: the team paused Maeve, Orla only saved her form while
-// paused, Sean paused two days ago, and Aoibhe turned her service on.
+// QA 23 Dec 2026 (I6): what customers stopped since the digest a day ago. Niamh stopped a role and paused (one customer), Ciaran only
+// stopped a role and Liam stopped his applications: three customers. Not counted: the team paused Maeve, Orla only saved her form while
+// paused, Sean paused two days ago and only saved his details since, Grainne stopped a role two days ago, and Aoibhe turned her service on.
 {
   const recent = '2027-01-03T20:00:00.000Z', older = '2027-01-02T06:00:00.000Z';
   const mode = (id, revision, name, at) => sql.prepare('INSERT INTO application_permission_events (candidate_id, revision, mode, occurred_at) VALUES (?, ?, ?, ?)').run(id, revision, name, at);
-  sql.prepare(`INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at, decided_at, withdrawn_at)
-    VALUES ('stopped-1', 'niamh', 'Example Ltd', 'Analyst', 'Dublin', 'https://jobs.example.com/stopped-1', '', 'declined', ?1, ?2, ?2)`).run(older, recent);
+  const stopped = sql.prepare(`INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at,
+    decided_at, withdrawn_at)
+    VALUES (?1, ?2, 'Example Ltd', 'Analyst', 'Dublin', 'https://jobs.example.com/' || ?1, '', 'declined', ?3, ?4, ?4)`);
+  for (const [id, at] of [['niamh', recent], ['ciaran', recent], ['grainne', older]]) stopped.run('stopped-' + id, id, older, at);
   for (const id of ['niamh', 'liam', 'maeve', 'sean']) mode(id, 1, 'active', older);
   mode('niamh', 2, 'paused', recent);
   mode('liam', 2, 'withdrawn', recent);
@@ -272,9 +275,8 @@ sql.prepare("INSERT INTO applydesk_queue (match_id, candidate_id, state, state_a
     VALUES ('team-pause', 'maeve', 2, 'paused', 'phone', '', 'owner@example.com', ?)`).run(recent);
   mode('orla', 1, 'paused', recent);
   mode('sean', 2, 'paused', older);
+  mode('sean', 3, 'paused', recent);
   mode('aoibhe', 1, 'active', recent);
-  for (const [id, at] of [['ciaran', recent], ['grainne', older]]) sql.prepare(`INSERT INTO staff_activity (actor_id, actor_email, action, subject_id, occurred_at, candidate_id)
-    VALUES (?1, ?1 || '@example.com', 'Customer said not for me', 'some-role', ?2, ?1)`).run(id, at);
 }
 // QA 23 Dec 2026 (A6): Una asked for deletion, so her role is in no count of the Apply queue, as in Operations.
 sql.prepare(`INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at)

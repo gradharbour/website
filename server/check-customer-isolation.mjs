@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import worker from '../dist/server/index.js';
 
 // Akshay's QA, 10 Dec 2026 (section 4): two synthetic customers, Aoife and Brian. Each one's CV, support questions,
-// forms and export stay theirs; a replaced or deleted CV is gone from storage; Brian can neither read nor delete
+// forms, roles and export stay theirs; a replaced or deleted CV is gone from storage; Brian can neither read nor delete
 // Aoife's CV by its id. Also: database migrations only ever add (no DROP, no RENAME), and the journal lists every file.
 const migrations = new URL('../drizzle/', import.meta.url);
 const sqlFiles = (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort();
@@ -68,6 +68,8 @@ async function call(path, options, status = 200) {
 const pdf = (label) => Buffer.from(`%PDF-1.4\n1 0 obj\n<<>>\nendobj\nxref\n0 2\n0000000000 65535 f \n0000000009 00000 n \ntrailer\n<< /Size 2 /ID [(${label})] >>\nstartxref\n29\n%%EOF\n`);
 const upload = (who, label) => call('/api/cv', { method: 'POST', headers: { ...who, 'content-type': 'application/pdf', 'x-filename': label + '.pdf' },
   body: pdf(label) }, 201).then((result) => result.cv);
+// What a customer finds under Details: their answers and their CV.
+const details = (who) => call('/api/me/details', { headers: who });
 const key = (id) => 'candidate-cvs/' + id;
 
 await call('/api/account', { method: 'POST', headers: aoife });
@@ -78,14 +80,14 @@ const aoifeFirst = await upload(aoife, 'aoife-first');
 const brianCv = await upload(brian, 'brian-cv');
 assert.equal((await request('/api/cv/' + encodeURIComponent(aoifeFirst.id), { headers: brian })).status, 404);
 assert.equal((await request('/api/cv/' + encodeURIComponent(aoifeFirst.id), { method: 'DELETE', headers: brian })).status, 404);
-assert.equal((await call('/api/cv', { headers: aoife })).cv.id, aoifeFirst.id, 'Brian’s delete did not touch Aoife’s CV');
+assert.equal((await details(aoife)).cv.id, aoifeFirst.id, 'Brian’s delete did not touch Aoife’s CV');
 assert(files.has(key(aoifeFirst.id)));
-assert.equal((await call('/api/cv', { headers: brian })).cv.id, brianCv.id, 'Brian sees only his own CV');
+assert.equal((await details(brian)).cv.id, brianCv.id, 'Brian sees only his own CV');
 
 // 3. Aoife replaces her CV: the new one is hers, the old file is gone from storage, Brian's is untouched.
 const aoifeSecond = await upload(aoife, 'aoife-second');
 assert.notEqual(aoifeSecond.id, aoifeFirst.id);
-assert.equal((await call('/api/cv', { headers: aoife })).cv.id, aoifeSecond.id);
+assert.equal((await details(aoife)).cv.id, aoifeSecond.id);
 assert.equal((await request('/api/cv/' + encodeURIComponent(aoifeFirst.id), { headers: aoife })).status, 404, 'the replaced CV no longer downloads');
 assert(!files.has(key(aoifeFirst.id)), 'the replaced CV file is removed from storage');
 assert(files.has(key(brianCv.id)));
@@ -95,14 +97,17 @@ assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()), pdf('aoife-second'
 
 // 4. Aoife deletes her CV: it stops downloading, the file leaves storage, a second delete says not found.
 assert.equal((await request('/api/cv/' + encodeURIComponent(aoifeSecond.id), { method: 'DELETE', headers: aoife })).status, 204);
-assert.equal((await call('/api/cv', { headers: aoife })).cv, null);
+assert.equal((await details(aoife)).cv, null);
 assert.equal((await request('/api/cv/' + encodeURIComponent(aoifeSecond.id), { headers: aoife })).status, 404);
 assert(!files.has(key(aoifeSecond.id)));
 assert.equal((await request('/api/cv/' + encodeURIComponent(aoifeSecond.id), { method: 'DELETE', headers: aoife })).status, 404);
 assert.equal((await request('/api/cv/' + encodeURIComponent(brianCv.id), { headers: brian })).status, 200, 'Brian’s CV still downloads');
 assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM cv_cleanup').get().n, 0, 'no cleanup left waiting');
 
-// 5. Support questions, forms and the data export stay with their owner.
+// 5. Details, support questions, forms and the data export stay with their owner.
+await call('/api/me/details', { method: 'PUT', headers: aoife, data: { values: { name: 'Aoife Iso', city: 'Galway' } } });
+assert.equal((await details(aoife)).answers.city, 'Galway');
+assert.doesNotMatch(JSON.stringify(await details(brian)), /aoife|galway/i, 'Brian’s details hold nothing of Aoife’s');
 const aoifeQuestion = 'Aoife private question about my visa dates';
 await call('/api/support', { method: 'POST', headers: aoife, data: { message: aoifeQuestion } }, 201);
 await call('/api/contact', { method: 'POST', data: { service: 'pricing', name: 'Aoife Iso', email: 'aoife.iso@example.com',
@@ -124,4 +129,19 @@ const aoifeText = await (await request('/api/application-service/export', { head
 assert.match(aoifeText, /Aoife contact form message/, 'Aoife’s export includes her own contact form');
 assert.doesNotMatch(aoifeText, /brian/i, 'Aoife’s export holds nothing of Brian’s');
 
-console.log('Passed: migrations only add, CV upload/replace/delete per customer, no cross-customer CV read or delete, support and export isolation.');
+// 6. A role belongs to its customer: Brian neither sees nor stops one of Aoife's that our team is preparing. She can stop it.
+{
+  const at = new Date().toISOString();
+  sql.prepare(`INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at, decided_at)
+    VALUES ('iso-role', 'iso-aoife', 'Synthetic Bank', 'Analyst', 'Galway', 'https://jobs.example.com/iso', '', 'approved', ?, ?)`).run(at, at);
+  const roles = async (who) => (await call('/api/progress', { headers: who })).applications.map((item) => [item.id, item.stage]);
+  const stop = (who, status) => call('/api/me/applications/stop', { method: 'POST', headers: who, data: { matchId: 'iso-role' } }, status);
+  assert.deepEqual([await roles(aoife), await roles(brian)], [[['iso-role', 'approved']], []]);
+  await stop(brian, 404);
+  assert.deepEqual(await roles(aoife), [['iso-role', 'approved']], 'Brian’s stop did not touch Aoife’s role');
+  await stop(aoife);
+  assert.deepEqual(await roles(aoife), [['iso-role', 'declined']]);
+}
+
+console.log('Passed: migrations only add, CV upload/replace/delete per customer, no cross-customer CV read or delete, '
+  + 'details, support, export and role isolation.');

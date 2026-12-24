@@ -51,6 +51,8 @@ async function call(path, options = {}, status = 200) {
   return body;
 }
 const plain = (value) => JSON.parse(JSON.stringify(value));
+// What a customer sees of their services: the list on their own page.
+const own = async (headers) => plain((await call('/api/progress', { headers })).services);
 const irishDay = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Dublin', year: 'numeric', month: '2-digit', day: '2-digit' });
 const todayParts = Object.fromEntries(irishDay.formatToParts(new Date()).map(({ type, value }) => [type, value]));
 const today = todayParts.year + '-' + todayParts.month + '-' + todayParts.day;
@@ -67,8 +69,7 @@ await call('/api/staff/access', { method: 'PUT', headers: owner, data: { email: 
 // 1. Who may do what. Owners have the service-access permission; admins and booking staff do not.
 assert.ok((await call('/api/session', { headers: owner })).user.can.includes('service-access'));
 assert.ok(!(await call('/api/session', { headers: admin })).user.can.includes('service-access'));
-assert.deepEqual(plain((await call('/api/services', { headers: alice })).services), []);
-assert.deepEqual(plain((await call('/api/progress', { headers: alice })).services), []);
+assert.deepEqual(await own(alice), []);
 const first = { service: 'cv-rewrite', purchasedOn: day(-10), expiresOn: day(20), note: 'Paid by bank transfer' };
 await call(services('', 'alice'), { method: 'POST', headers: admin, data: first }, 403);
 await call(services('', 'alice'), { method: 'POST', headers: bookingStaff, data: first }, 403);
@@ -77,7 +78,9 @@ await call(services('', 'alice'), { method: 'POST', headers: alice, data: first 
 await call('/api/staff/service-access', { headers: alice }, 403);
 await call(services('', 'alice'), { method: 'POST', data: first }, 401);
 await call(services('', 'alice'), { method: 'POST', headers: owner, data: first, from: 'https://evil.example' }, 403);
-await call('/api/services', { method: 'POST', headers: alice, data: {} }, 405);
+// The customer's own list can only be read, and the address that a page still open in a browser asks for takes nothing.
+await call('/api/progress', { method: 'POST', headers: alice, data: first }, 405);
+await call('/api/services', { method: 'POST', headers: alice, data: first }, 410);
 assert.equal(rows().length, 0);
 console.log('Passed roles: owners give access; admins, booking staff, customers, signed-out and cross-site calls cannot.');
 
@@ -89,10 +92,9 @@ assert.match(cv.id, /^[0-9a-f-]{36}$/);
 assert.deepEqual({ ...plain(cv), id: 'id', grantedAt: 'at', updatedAt: 'at' }, { id: 'id', service: 'cv-rewrite', label: 'CV Rewrite', purchasedOn: day(-10),
   expiresOn: day(20), state: 'active', daysLeft: 20, endedOn: null, note: 'Paid by bank transfer', grantedBy: 'owner@example.com', grantedAt: 'at',
   updatedBy: 'owner@example.com', updatedAt: 'at', removedBy: null, removedAt: null });
-const mine = (await call('/api/services', { headers: alice })).services;
-assert.deepEqual(plain(mine), [{ service: 'cv-rewrite', label: 'CV Rewrite', purchasedOn: day(-10), expiresOn: day(20), state: 'active', daysLeft: 20, endedOn: null }]);
-assert.deepEqual(plain((await call('/api/progress', { headers: alice })).services), plain(mine));
-assert.deepEqual(plain((await call('/api/services', { headers: bob })).services), []);
+assert.deepEqual(await own(alice), [{ service: 'cv-rewrite', label: 'CV Rewrite', purchasedOn: day(-10), expiresOn: day(20), state: 'active', daysLeft: 20,
+  endedOn: null }]);
+assert.deepEqual(await own(bob), []);
 // Admins can see it, in the customer's record and in the list across customers.
 assert.equal((await call(services('', 'alice'), { headers: admin })).services[0].note, 'Paid by bank transfer');
 assert.equal((await call('/api/staff/candidates/alice/progress', { headers: admin })).services[0].id, cv.id);
@@ -158,8 +160,8 @@ assert.deepEqual([gone.state, gone.endedOn, gone.daysLeft, gone.removedBy], ['re
 assert.equal((await call(services(cv.id, 'alice'), { method: 'DELETE', headers: owner }, 409)).error, 'This access was already removed.');
 assert.equal((await call(services(cv.id, 'alice'), { method: 'PATCH', headers: owner, data: { purchasedOn: day(-10), expiresOn: day(60) } }, 409)).error,
   'This access was removed. Give the service again instead.');
-const seen = (await call('/api/services', { headers: alice })).services;
-assert.deepEqual(plain(seen.map((item) => [item.label, item.state, item.endedOn])),
+const seen = await own(alice);
+assert.deepEqual(seen.map((item) => [item.label, item.state, item.endedOn]),
   [['LinkedIn Profile Optimisation', 'active', null], ['CV Rewrite', 'removed', today], ['CV Rewrite', 'expired', day(-300)]]);
 assert.ok(seen.every((item) => !('id' in item) && !('note' in item) && !('removedBy' in item)));
 await call(services('', 'alice'), { method: 'POST', headers: owner, data: { service: 'cv-rewrite', purchasedOn: day(0), expiresOn: day(30) } }, 201);
