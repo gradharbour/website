@@ -752,7 +752,7 @@ function erasePanel(person) {
       await api('/api/staff/crm/people/' + encodeURIComponent(person.id), { method: 'DELETE' });
       state.chosen.delete(person.id);
       leaveSheet(note, person.email + ' was erased.');
-    }, { danger: true, warn: 'This removes their record, timeline, website forms, WhatsApp chat, the email drafts to them and the emails they sent to support. It takes their name and email out of tasks and notes, and keeps their email out of imports and the scraper feed. It cannot be undone.' }), note);
+    }, { danger: true, warn: 'This removes their record, timeline, website forms, the email drafts to them and the emails they sent to support, and keeps their email out of imports and the scraper feed. It cannot be undone.' }), note);
   panel.classList.add('ct-erase');
   return panel;
 }

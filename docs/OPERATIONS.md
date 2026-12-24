@@ -249,7 +249,7 @@ An alert that is no longer found is marked resolved. The owners (`GRADHARBOUR_OW
 - Job runs, error counts and resolved alerts: 90 days.
 - Backups: 30 days (above).
 
-**Deleting a customer** (Operations > Engine > Application service > Needs attention, `/staff#service-operations`, owners) removes their account data, CV files, screenshots, job-site logins, collect links, the apply queue and cloud sessions, and also what they sent before they were a customer: website messages, fit checks, call bookings, mail to support@, queued emails, their Contacts record and their WhatsApp chat (matched on the phone numbers they gave). What they sent from another address goes too, when the team merged that contact into theirs in Contacts; an address that has an account of its own stays. Team tasks stay without their name or email; the activity log stays without their identity. "Export account records" in their dashboard includes all of this, without passwords, tokens or the team's notes.
+**Deleting a customer** (Operations > Engine > Application service > Needs attention, `/staff#service-operations`, owners) removes their account data, CV files, screenshots, job-site logins, collect links, the apply queue and cloud sessions, and also what they sent before they were a customer: website messages, fit checks, call bookings, mail to support@, queued emails, their Contacts record and their WhatsApp chat (matched on the phone numbers they gave). Team tasks stay without their name or email; the activity log stays without their identity. "Export account records" in their dashboard includes all of this, without passwords, tokens or the team's notes.
 
 **Restore (manual, a founder with the Cloudflare login).**
 

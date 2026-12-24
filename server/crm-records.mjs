@@ -543,16 +543,13 @@ async function recBulk(request, env, user) {
   return json({ changed: result[1].meta?.changes ?? 0 });
 }
 
-// The last 9 digits of a phone number, however it was typed: +353 87 555 0101 and 087 555 0101 are one number.
-const recLastDigits = (column) => `substr(replace(replace(replace(replace(replace(replace(COALESCE(${column}, ''), ' ', ''), '-', ''), '(', ''), ')', ''), '.', ''), '+', ''), -9)`;
-
 // Possible duplicates of one person: same phone (last 9 digits), same full name, or same LinkedIn page.
 async function recDuplicates(env, id) {
   const db = env.DB;
   const person = await recPersonRow(db, id);
   const digits = (person.phone || '').replace(/\D/g, '').slice(-9);
   const rows = await all(stmt(db, `${REC_PEOPLE} SELECT ${REC_PERSON_FIELDS} FROM people x LEFT JOIN crm_companies c ON c.id = x.company_id
-    WHERE x.id <> ?2 AND ((length(?3) = 9 AND ${recLastDigits('x.phone')} = ?3)
+    WHERE x.id <> ?2 AND ((length(?3) = 9 AND substr(replace(replace(replace(replace(replace(replace(COALESCE(x.phone, ''), ' ', ''), '-', ''), '(', ''), ')', ''), '.', ''), '+', ''), -9) = ?3)
       OR (?4 <> '' AND ?5 <> '' AND lower(x.first_name) = ?4 AND lower(x.last_name) = ?5)
       OR (?6 IS NOT NULL AND x.linkedin_url = ?6))
     ORDER BY x.updated_at DESC LIMIT 5`, todayInDublin(), person.id, digits, person.firstName.toLowerCase(), person.lastName.toLowerCase(), person.linkedinUrl));
@@ -605,9 +602,8 @@ async function recMerge(request, env, user, id) {
   return json({ person: await recPersonRow(db, id) });
 }
 
-// Erases a person (owners only): their record, timeline, merged emails, website forms and WhatsApp chats, the email drafts and queued
-// emails to them, and the emails they sent to support. What the team wrote stays, without their name and email (serviceForgetInTexts,
-// application-admin.mjs; 24 Dec 2026). A hash of each email stops imports and the scraper feed adding them again.
+// Erases a person (owners only): their record, timeline, merged emails and website forms, the email drafts and queued emails
+// to them, and the emails they sent to support. A hash of each email stops imports and the scraper feed adding them again.
 // A customer account is deleted in Customers, which removes this too.
 async function recErase(env, user, id) {
   const db = env.DB;
@@ -617,21 +613,12 @@ async function recErase(env, user, id) {
     fail(409, 'This person has a customer account. Delete the account in Customers; the contact record goes with it.');
   }
   const losers = await all(stmt(db, 'SELECT id, email FROM crm_people WHERE merged_into = ?', id));
-  const emails = [person.email, ...losers.map((row) => row.email)].map((email) => email.toLowerCase());
+  const emails = [person.email, ...losers.map((row) => row.email)];
   const ids = JSON.stringify([id, ...losers.map((row) => row.id)]);
   const list = JSON.stringify(emails);
   const hashes = JSON.stringify(await Promise.all(emails.map(recHash)));
   const at = now();
   const theirs = '(SELECT value FROM json_each(?1))';
-  // Read before anything is removed: the phone numbers and the names come from their forms. A chat stays while somebody else has given its
-  // number: another contact, or a customer on the application form.
-  const same = (column) => recLastDigits(column) + ' = substr(w.wa_id, -9)';
-  const chats = JSON.stringify((await all(stmt(db, `SELECT w.id FROM wa_chats w WHERE w.wa_id IN ${theirs}
-    AND NOT EXISTS (SELECT 1 FROM crm_people o WHERE o.id NOT IN (SELECT value FROM json_each(?2)) AND ${same('o.phone')})
-    AND NOT EXISTS (SELECT 1 FROM application_permissions s WHERE ${same("json_extract(s.profile_json, '$.phone')")})
-    AND NOT EXISTS (SELECT 1 FROM onboarding_drafts s WHERE ${same("json_extract(s.profile_json, '$.phone')")})`,
-  JSON.stringify(await serviceWhatsAppIds(db, '', emails)), ids))).map((row) => row.id));
-  const texts = await serviceForgetInTexts(db, '', emails, ids);
   await batch(db, [
     // Found by address and by their forms, so these go before the forms do (booking_mail goes with its enquiry).
     stmt(db, `DELETE FROM mail_drafts WHERE lower(to_email) IN ${theirs} OR lead_id IN (SELECT id FROM funnel_leads WHERE lower(email) IN ${theirs})`, list),
@@ -639,8 +626,6 @@ async function recErase(env, user, id) {
       UNION SELECT id FROM funnel_leads WHERE lower(email) IN ${theirs}
       UNION SELECT id FROM intro_calls WHERE candidate_id IS NULL AND lower(email) IN ${theirs})`, list),
     stmt(db, `DELETE FROM inbound_mail WHERE lower(from_address) IN ${theirs} OR enquiry_id IN (SELECT id FROM public_enquiries WHERE lower(reply_email) IN ${theirs})`, list),
-    stmt(db, 'DELETE FROM wa_messages WHERE chat_id IN (SELECT value FROM json_each(?))', chats),
-    stmt(db, 'DELETE FROM wa_chats WHERE id IN (SELECT value FROM json_each(?))', chats),
     stmt(db, 'DELETE FROM crm_activities WHERE person_id IN (SELECT value FROM json_each(?))', ids),
     stmt(db, 'UPDATE crm_deals SET person_id = NULL WHERE person_id IN (SELECT value FROM json_each(?))', ids),
     stmt(db, 'DELETE FROM crm_people WHERE merged_into = ?', id),
@@ -648,9 +633,7 @@ async function recErase(env, user, id) {
     stmt(db, 'DELETE FROM intro_calls WHERE candidate_id IS NULL AND lower(email) IN (SELECT value FROM json_each(?))', list),
     stmt(db, 'DELETE FROM funnel_leads WHERE lower(email) IN (SELECT value FROM json_each(?))', list),
     stmt(db, 'DELETE FROM public_enquiries WHERE lower(reply_email) IN (SELECT value FROM json_each(?))', list),
-    stmt(db, 'DELETE FROM early_access_signups WHERE lower(email) IN (SELECT value FROM json_each(?))', list),
     stmt(db, 'UPDATE staff_tasks SET contact_email = NULL WHERE lower(contact_email) IN (SELECT value FROM json_each(?))', list),
-    ...texts,
     stmt(db, `INSERT OR IGNORE INTO crm_suppressions (email_hash, reason, created_by, created_at) SELECT value, 'erased', ?, ? FROM json_each(?)`,
       user.email, at, hashes),
     auditStaff(db, user, 'Erased a person from Contacts', id, at),
