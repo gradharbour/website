@@ -907,20 +907,23 @@ async function applydeskTeamMail(env, to, subject, text, idempotencyKey) {
 //   Ready to decide / Ready to apply  24 h -> one reminder to the owner
 // Then three failed runs in a row for a customer make one owner task. Customers being deleted get nothing, and nor does a role that is
 // over (the customer stopped it, the team declined it or its job closed) but still open in the queue: rows from before the queue
-// followed those (QA 23 Dec 2026). They are left where they are, to be closed by hand.
+// followed those (QA 23 Dec 2026). They are left where they are, to be closed by hand. A role whose application is recorded moves to Applied:
+// ten rows of 17 Dec 2026 did not follow theirs and were counted, and reminded about, as work to do.
 async function applydeskReminders(env, at = now(), { limit = 25 } = {}) {
   const db = env.DB;
   const [h4, h24, h72, held] = [applydeskHoursAgo(at, APPLYDESK_REMIND_HOURS), applydeskHoursAgo(at, APPLYDESK_ESCALATE_HOURS), applydeskHoursAgo(at, APPLYDESK_WAIT_BACK_HOURS), applydeskHoursAgo(at, 2)];
   const rows = await all(stmt(db, `SELECT q.match_id, q.candidate_id, q.state, q.reason, q.state_at, q.task_id, q.reminded_at, q.escalated_at, q.taken_by, q.taken_at,
       m.company, m.role, c.email AS customerEmail, COALESCE(${CUSTOMER_NAME}, 'A customer') AS customer,
-      EXISTS (SELECT 1 FROM staff_tasks t WHERE t.id = q.task_id) AS hasTask, tr.key AS tryKey
-    FROM applydesk_queue q LEFT JOIN automation_state tr ON tr.key = 'applydesk-try:' || q.match_id || ':' || q.state_at JOIN matches m ON m.id = q.match_id JOIN candidates c ON c.id = q.candidate_id ${CUSTOMER_NAME_JOINS}
-    WHERE NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id) AND m.decision <> 'declined' AND m.closed_at IS NULL AND (
+      EXISTS (SELECT 1 FROM staff_tasks t WHERE t.id = q.task_id) AS hasTask, tr.key AS tryKey, sent.status AS sentStatus, sent.created_at AS sentAt
+    FROM applydesk_queue q LEFT JOIN automation_state tr ON tr.key = 'applydesk-try:' || q.match_id || ':' || q.state_at LEFT JOIN applications sent ON sent.match_id = q.match_id
+    JOIN matches m ON m.id = q.match_id JOIN candidates c ON c.id = q.candidate_id ${CUSTOMER_NAME_JOINS}
+    WHERE NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id)
+      AND ((sent.id IS NOT NULL AND q.state IN ('ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer')) OR (sent.id IS NULL AND m.decision <> 'declined' AND m.closed_at IS NULL AND (
       (q.state = 'needs-person' AND (NOT EXISTS (SELECT 1 FROM staff_tasks t WHERE t.id = q.task_id)
         OR (q.state_at <= ?1 AND (q.reminded_at IS NULL OR q.reminded_at < q.state_at) AND NOT (q.taken_by IS NOT NULL AND q.taken_at > ?4))
         OR (q.state_at <= ?2 AND (q.escalated_at IS NULL OR q.escalated_at < q.state_at))))
       OR (q.state = 'waiting-customer' AND ((COALESCE(q.reason, '') NOT IN ('code', 'captcha') AND q.state_at <= ?2 AND (q.reminded_at IS NULL OR q.reminded_at < q.state_at)) OR q.state_at <= ?3))
-      OR (q.state IN ('ready-to-decide', 'ready-to-apply') AND q.state_at <= ?2 AND (q.reminded_at IS NULL OR q.reminded_at < q.state_at)))
+      OR (q.state IN ('ready-to-decide', 'ready-to-apply') AND q.state_at <= ?2 AND (q.reminded_at IS NULL OR q.reminded_at < q.state_at)))))
     ORDER BY tr.key IS NOT NULL, q.state_at, q.match_id LIMIT ?5`, h4, h24, h72, held, limit));
   const owner = rows.length ? await applydeskNotifyOwner(db, env) : null;
   for (const row of rows) {
@@ -971,7 +974,18 @@ async function applydeskReminderDone(db, row, at, escalated) {
   if (row.tryKey) await stmt(db, 'DELETE FROM automation_state WHERE key = ?', row.tryKey).run();
 }
 
+// The row follows the application that is recorded, as it does when one is recorded now: under Applied (or Reply) since the day it was sent.
+function applydeskFollowSent(db, row, at) {
+  const state = ['interview', 'offer', 'rejected'].includes(row.sentStatus) ? 'reply' : 'applied';
+  return batch(db, [
+    stmt(db, 'UPDATE applydesk_queue SET state = ?1, taken_by = NULL, taken_at = NULL, state_at = ?2, updated_at = ?3 WHERE match_id = ?4 AND state = ?5', state, row.sentAt, at, row.match_id, row.state),
+    trackActivity(db, 'system', applydeskSystem(), 'Apply Desk: moved to ' + QUEUE_LABELS[state] + ', the application was already recorded', row.match_id, at, { candidateId: row.candidate_id, afterWrite: true }),
+    applydeskTaskDone(db, row.match_id, at),
+  ]);
+}
+
 async function applydeskRemindOne(env, db, row, owner, at, cut) {
+  if (row.sentAt) return applydeskFollowSent(db, row, at);
   const who = `${row.customer}, ${row.role} at ${row.company}`;
   const link = applydeskQueueLink(env, row.match_id);
   const team = async (kind, subject, text, escalated) => {

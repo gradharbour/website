@@ -2751,6 +2751,39 @@ delete env.GRADHARBOUR_RESEND_KEY;
     assert.equal(msg(await move(one, 'closed', {}, owner, 409)), 'This role cannot move from Ready to decide to Closed.', 'a reason is still asked for: Decline');
   });
 
+  // A recorded application ends its role, also where the queue row did not follow: ten rows of 17 Dec 2026 stood under Ready to apply for a
+  // week, and the team was reminded about each of them (24 Dec 2026).
+  await qa('a role whose application is recorded moves to Applied by itself', async () => {
+    customer('c-done');
+    const sent = '2026-12-17T13:18:00.000Z';
+    const done = (state, status, reason = null) => {
+      const id = inState(state, { candidateId: 'c-done', ageHours: 30, reason });
+      sql.prepare("INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at) VALUES (?, ?, ?, '', '', ?, ?)").run('app-' + id, id, status, sent, sent);
+      return id;
+    };
+    const [toApply, toDecide, waiting] = [done('ready-to-apply', 'submitted'), done('ready-to-decide', 'submitted'), done('waiting-customer', 'withdrawn', 'sign-in')];
+    const advertGone = done('ready-to-apply', 'submitted');
+    sql.prepare('UPDATE matches SET closed_at = ? WHERE id = ?').run(at, advertGone);
+    // In somebody's hands, with the task that asked for help still open; the employer has answered.
+    const answered = done('needs-person', 'interview', 'sign-in');
+    sql.prepare("INSERT INTO staff_tasks (id, title, created_by, created_at, updated_at) VALUES ('done-task', 'Needs a person', 'applydesk', ?, ?)").run(at, at);
+    sql.prepare("UPDATE applydesk_queue SET task_id = 'done-task', taken_by = 'akshay@example.com', taken_at = ? WHERE match_id = ?").run(new Date().toISOString(), answered);
+    const open = inState('ready-to-apply', { candidateId: 'c-done', ageHours: 30 });
+    const all = [toApply, toDecide, waiting, advertGone, answered];
+    const seen = () => all.map((id) => { const row = queueRow(id); return [row.state, row.state_at, row.taken_by, row.reminded_at]; });
+    const logged = () => sql.prepare("SELECT subject_id AS id FROM staff_activity WHERE instr(action, 'the application was already recorded') > 0").all().map((row) => row.id).filter((id) => all.includes(id)).sort();
+    await internals.reminders(env, new Date().toISOString(), { limit: 200 });
+    assert.deepEqual(seen(), [...Array(4).fill(['applied', sent, null, null]), ['reply', sent, null, null]], 'under Applied on the day it was sent, and nobody is reminded');
+    assert.equal(sql.prepare("SELECT status FROM staff_tasks WHERE id = 'done-task'").get().status, 'done', 'its task is finished with it');
+    assert.deepEqual(logged(), [...all].sort(), 'one line in the activity log for each');
+    assert.deepEqual([queueRow(open).state, Boolean(queueRow(open).reminded_at)], ['ready-to-apply', true], 'a role without an application is reminded about as before');
+    const { counts } = await call('/api/staff/apply-queue', { headers: owner });
+    assert.equal(counts['ready-to-apply'], sql.prepare(`SELECT COUNT(*) AS n FROM applydesk_queue q WHERE state = 'ready-to-apply' AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = q.match_id)
+      AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id)`).get().n, 'the number counts work that is still to do');
+    await internals.reminders(env, new Date().toISOString(), { limit: 200 });
+    assert.equal(logged().length, all.length, 'once');
+  });
+
   // Second round: a role that was stopped before its queue row followed is over. No reminder, no task and no move back to the team;
   // whoever still holds it or an owner clears it away.
   await qa('a stopped role still open in the queue is left alone and can be cleared', async () => {
