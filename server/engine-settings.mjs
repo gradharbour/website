@@ -1,0 +1,190 @@
+// The settings of the tool that finds roles and writes CVs (docs/AGENT-LINK.md "Settings"). This file holds the one list of them: the
+// pages of Operations and the tool itself read it, and nothing repeats it. Rules:
+//   - A setting is named by the tool's own path (resume.limits.ats, sources.sites.linkedin.on, schedule.min_fit). Ours start with "gh.".
+//   - What counts for a customer: the default here, then the value for everybody (crm_settings, key "engine"), then the customer's own
+//     value (engine_settings). The server puts them together. The tool gets one finished list and never learns where a value came from.
+//   - A value that already has a home stays there: `home` names it. The switch and the daily limit are in applydesk_autopilot, the weekly
+//     goal in candidate_search_preferences.
+//   - A default of null means "the look decides": the tool's look (resume.template) brings its own font, spacing and headings, and
+//     naming one here would undo the look. Such a setting is left out of the finished list until somebody chooses.
+//   - A saved value that is no longer one of the choices counts as not saved.
+// Each entry: key, label, group, kind ('choice' one of the choices, 'switch' on or off, 'list' several of the choices, 'number' min to max,
+// 'text' up to max characters, 'hours' from and to), choices, standard (the default), who may change it ('ops' owners and admins, for one
+// customer; 'settings' owners, for everybody), home, and hint where the label is not enough.
+const ENGINE_ATS_LOWEST = 60; // the lowest score any customer may have; the server refuses a CV under it (AGENT_ATS_FLOOR, agents.mjs)
+const ENGINE_JSON_MAX = 8000;
+const engineSteps = (from, to, by, unit = '') => Array.from({ length: Math.floor((to - from) / by) + 1 }, (item, index) => ({ value: from + index * by, label: from + index * by + unit }));
+const engineChoices = (values, unit = '') => values.map((value) => ({ value, label: value + unit }));
+const engineOwn = (group, key, label, kind, standard, more = {}) => ({ key, label, group, kind, standard, who: 'ops', home: 'engine_settings', ...more });
+const engineTeam = (key, label, kind, standard, more = {}) => ({ key, label, group: 'team', kind, standard, who: 'settings', home: 'crm_settings.engine', ...more });
+const engineSite = (id, label, on) => engineOwn('search', 'sources.sites.' + id + '.on', label, 'switch', on, { part: 'Where to look' });
+
+const ENGINE_GROUPS = [{ id: 'search', label: 'Search' }, { id: 'rhythm', label: 'Rhythm' }, { id: 'cv', label: 'CV' }, { id: 'letter', label: 'Letter' },
+  { id: 'more', label: 'More' }, { id: 'team', label: 'Defaults' }];
+const ENGINE_CATALOGUE = [
+  engineOwn('rhythm', 'running', 'Running', 'switch', false, { home: 'applydesk_autopilot.running' }),
+  engineOwn('search', 'schedule.min_fit', 'Lowest fit', 'choice', 70, { choices: engineChoices([60, 70, 80, 90]), hint: 'A role with a lower fit gets no CV.' }),
+  engineOwn('search', 'gh.jobs', 'Jobs found', 'choice', 'suggest', { choices: [{ value: 'off', label: 'Off' }, { value: 'suggest', label: 'Suggest' }, { value: 'add', label: 'Add' }] }),
+  engineOwn('search', 'gh.jobs_most', 'Most added a day', 'choice', 'same', { choices: [{ value: 'same', label: 'As "CVs a day"' }, ...engineChoices([5, 10, 15, 20])] }),
+  engineSite('greenhouse', 'Greenhouse', true), engineSite('ashby', 'Ashby', true), engineSite('lever', 'Lever', true),
+  engineSite('linkedin', 'LinkedIn (public lists)', true), engineSite('indeed', 'Indeed (public lists)', true),
+  engineSite('himalayas', 'Himalayas', true), engineSite('jobicy', 'Jobicy', true), engineSite('weworkremotely', 'We Work Remotely', true),
+  engineSite('workday', 'Workday', false), engineSite('irishjobs', 'IrishJobs', false), engineSite('jobsie', 'Jobs.ie', false),
+  engineOwn('rhythm', 'dailyCap', 'CVs a day', 'choice', 12, { choices: engineChoices([5, 8, 10, 12, 15, 20]), home: 'applydesk_autopilot.daily_cap' }),
+  engineOwn('rhythm', 'goal', 'Goal a week', 'number', null, { choices: engineChoices([25, 50, 75, 100]), min: 1, max: 250, home: 'candidate_search_preferences.weekly_goal' }),
+  engineOwn('rhythm', 'schedule.days', 'Days', 'list', ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], { choices: [{ value: 'mon', label: 'Monday' }, { value: 'tue', label: 'Tuesday' },
+    { value: 'wed', label: 'Wednesday' }, { value: 'thu', label: 'Thursday' }, { value: 'fri', label: 'Friday' }, { value: 'sat', label: 'Saturday' }, { value: 'sun', label: 'Sunday' }] }),
+  engineOwn('rhythm', 'schedule.slots', 'Hours', 'hours', [{ start: '08:00', end: '22:00' }], { hint: 'Irish time' }),
+  engineOwn('rhythm', 'schedule.max_per_run', 'CVs in one run', 'choice', 3, { choices: engineChoices([1, 2, 3, 5, 8, 10]) }),
+  engineOwn('cv', 'gh.titles', 'Job titles', 'choice', 'official', { choices: [{ value: 'official', label: 'The real title' }, { value: 'official-fit', label: 'The real title and one true bracket' }] }),
+  engineOwn('cv', 'gh.headline', 'Headline', 'choice', 'official', { choices: [{ value: 'official', label: 'The real present title' },
+    { value: 'official-fit', label: 'The real title and one true bracket' }, { value: 'none', label: 'None' }] }),
+  engineOwn('cv', 'gh.length', 'Length', 'choice', 'by-experience', { choices: [{ value: 'by-experience', label: 'By experience' }, { value: '1', label: 'One page' }, { value: '2', label: 'Two pages' }],
+    hint: 'By experience: one page up to about 5 years, then two' }),
+  engineOwn('cv', 'gh.order', 'Order of sections', 'choice', 'by-field', { choices: [{ value: 'by-field', label: 'By field and level' }, { value: 'graduate', label: 'Graduate' },
+    { value: 'experienced', label: 'Experienced' }, { value: 'regulated', label: 'Regulated work' }] }),
+  engineOwn('cv', 'gh.summary', 'Summary', 'choice', 40, { choices: engineChoices([40, 50], ' words') }),
+  engineOwn('cv', 'gh.skills', 'Skill groups', 'choice', 3, { choices: engineChoices([3, 4]) }),
+  engineOwn('cv', 'gh.bullets', 'Bullets', 'choice', 'full', { choices: [{ value: 'full', label: 'Full' }, { value: 'short', label: 'Short' }] }),
+  engineOwn('cv', 'resume.limits.ats', 'Lowest ATS score', 'choice', ENGINE_ATS_LOWEST, { choices: engineSteps(ENGINE_ATS_LOWEST, 85, 5), hint: 'A CV with a lower score is not accepted.' }),
+  engineOwn('cv', 'resume.limits.aim', 'Goal of the ATS score', 'choice', 85, { choices: engineSteps(80, 95, 5) }),
+  engineOwn('cv', 'gh.audit', 'Own check of the CV', 'choice', 80, { choices: engineChoices([80, 85]) }),
+  engineOwn('cv', 'resume.limits.keywords', 'Words of the advert', 'choice', 95, { choices: engineChoices([90, 95, 100], ' %'), hint: 'Counted only over words the facts of the customer prove' }),
+  engineOwn('cv', 'resume.template', 'Look', 'choice', 'classic', { choices: [{ value: 'classic', label: 'Classic' }, { value: 'modern', label: 'Modern' }, { value: 'compact', label: 'Compact' }] }),
+  engineOwn('letter', 'gh.letter', 'Cover letter', 'choice', 'asked', { choices: [{ value: 'asked', label: 'When asked for' }, { value: 'always', label: 'Always' }, { value: 'never', label: 'Never' }] }),
+  engineOwn('letter', 'gh.follow_days', 'Follow up after', 'choice', 7, { choices: [...engineChoices([5, 7, 10, 14], ' days'), { value: 'never', label: 'Never' }] }),
+  engineOwn('letter', 'gh.note', 'Notes for the writer', 'text', '', { max: 600 }),
+  engineOwn('more', 'resume.file_name', 'File name', 'choice', '{name}-CV-{company}', { choices: [{ value: '{name}-CV-{company}', label: 'Name-CV-Company' },
+    { value: '{name}-CV-{company}-{role}', label: 'Name-CV-Company-Role' }, { value: '{name}-{company}-{date}', label: 'Name-Company-Date' }] }),
+  engineOwn('more', 'resume.page', 'Paper', 'choice', 'auto', { choices: [{ value: 'auto', label: 'A4, and Letter for the US and Canada' }, { value: 'A4', label: 'A4' }, { value: 'Letter', label: 'Letter' }] }),
+  engineOwn('more', 'resume.font', 'Font', 'choice', null, { choices: ['Calibri', 'Arial', 'Georgia', 'Cambria', 'Garamond', 'Helvetica', 'Times New Roman', 'Verdana'].map((value) => ({ value, label: value })) }),
+  engineOwn('more', 'resume.space', 'Spacing', 'choice', null, { choices: [{ value: 'tight', label: 'Tight' }, { value: 'normal', label: 'Normal' }, { value: 'airy', label: 'Airy' }] }),
+  engineOwn('more', 'resume.name_align', 'Name', 'choice', null, { choices: [{ value: 'left', label: 'Left' }, { value: 'center', label: 'Centre' }] }),
+  engineOwn('more', 'resume.heading_caps', 'Headings in capitals', 'switch', null),
+  engineOwn('more', 'resume.heading_line', 'Line under headings', 'switch', null),
+  ...[['summary', 'Summary'], ['skills', 'Skills'], ['projects', 'Projects'], ['education', 'Education'], ['certifications', 'Certifications']]
+    .map(([id, label]) => engineOwn('more', 'resume.sections.' + id + '.on', label, 'switch', true, { part: 'Sections' })),
+  engineOwn('more', 'resume.contact', 'Contact line', 'list', ['city', 'phone', 'email', 'linkedin', 'website'], { choices: [{ value: 'city', label: 'City' }, { value: 'phone', label: 'Phone' },
+    { value: 'email', label: 'Email' }, { value: 'linkedin', label: 'LinkedIn' }, { value: 'website', label: 'Website' }] }),
+  engineTeam('autoStart', 'Start ready customers by themselves', 'switch', false),
+  engineTeam('autoClose', 'Close a role nobody decided when its advert is closed', 'switch', false),
+  engineTeam('studioOpen', 'Scrape Studio\'s look counts as "advert open"', 'switch', true),
+  engineTeam('remindHours', 'Remind the team after', 'choice', 4, { choices: engineChoices([2, 3, 4, 8, 24], ' hours') }),
+  engineTeam('sameJob', 'Same job for at most', 'choice', 2, { choices: [{ value: 1, label: '1 customer' }, ...engineChoices([2, 3, 5], ' customers')] }),
+  engineTeam('owner', 'Owner of the queue', 'choice', null, { home: 'crm_settings.applydesk', route: '/api/staff/applydesk/settings' }),
+  engineTeam('parallel', 'Customers at once', 'choice', 4, { choices: engineSteps(1, 8, 1), home: 'crm_settings.applydesk', route: '/api/staff/applydesk/settings' }),
+  engineTeam('cloudRuns', 'Runs a day', 'number', 50, { min: 0, max: 500, home: 'crm_settings.spend', route: '/api/staff/crm/settings' }),
+];
+const ENGINE_BY_KEY = new Map(ENGINE_CATALOGUE.map((entry) => [entry.key, entry]));
+const engineCustomerKeys = ENGINE_CATALOGUE.filter((entry) => entry.home === 'engine_settings');
+const engineTeamKeys = ENGINE_CATALOGUE.filter((entry) => entry.home === 'crm_settings.engine');
+
+// ---------- One value ----------
+const engineHour = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+// The value as it is stored, or undefined when it is not one of this setting's.
+function engineValue(entry, value) {
+  if (entry.kind === 'switch') return typeof value === 'boolean' ? value : undefined;
+  if (entry.kind === 'choice') return entry.choices?.some((choice) => choice.value === value) ? value : undefined;
+  if (entry.kind === 'number') return Number.isInteger(value) && value >= entry.min && value <= entry.max ? value : undefined;
+  if (entry.kind === 'text') {
+    if (typeof value !== 'string') return undefined;
+    const text = value.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, ' ').trim();
+    return text.length <= entry.max ? text : undefined;
+  }
+  if (entry.kind === 'list') {
+    if (!Array.isArray(value) || !value.length || value.some((item) => !entry.choices.some((choice) => choice.value === item))) return undefined;
+    return entry.choices.map((choice) => choice.value).filter((item) => value.includes(item));
+  }
+  if (entry.kind === 'hours') {
+    const slot = Array.isArray(value) && value.length === 1 && value[0] && typeof value[0] === 'object' ? value[0] : null;
+    if (!slot || typeof slot.start !== 'string' || typeof slot.end !== 'string' || !engineHour.test(slot.start) || !(engineHour.test(slot.end) || slot.end === '24:00') || slot.start >= slot.end) return undefined;
+    return [{ start: slot.start, end: slot.end }];
+  }
+  return undefined;
+}
+
+function engineRefusal(entry) {
+  const name = '"' + entry.label + '"';
+  if (entry.key === 'resume.limits.ats') return 'The lowest ATS score is one of ' + entry.choices.map((choice) => choice.value).join(', ') + '. A CV under ' + ENGINE_ATS_LOWEST + ' is never accepted.';
+  if (entry.kind === 'switch') return name + ' is on or off.';
+  if (entry.kind === 'text') return name + ' takes up to ' + entry.max + ' characters.';
+  if (entry.kind === 'hours') return name + ' needs one start and one end on the same day, for example 08:00 to 22:00.';
+  if (entry.kind === 'number') return name + ' is a whole number from ' + entry.min + ' to ' + entry.max + '.';
+  return name + (entry.kind === 'list' ? ' needs at least one of: ' : ' is one of: ') + entry.choices.map((choice) => choice.label).join(', ') + '.';
+}
+
+// ---------- Many values ----------
+// A saved text as an object. Anything else counts as empty.
+function engineParse(text) {
+  try {
+    const value = JSON.parse(text || '{}');
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  } catch { return {}; }
+}
+
+// The values for everybody: { customer, team } with only what was saved and still fits.
+function engineShared(text) {
+  const saved = engineParse(text);
+  const part = (value, entries) => {
+    const from = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+    return Object.fromEntries(entries.filter((entry) => Object.hasOwn(from, entry.key)).map((entry) => [entry.key, engineValue(entry, from[entry.key])]).filter(([, item]) => item !== undefined));
+  };
+  return { customer: part(saved.customer, engineCustomerKeys), team: part(saved.team, engineTeamKeys) };
+}
+const engineTeamValues = (shared) => Object.fromEntries(engineTeamKeys.map((entry) => [entry.key, shared.team[entry.key] ?? entry.standard]));
+
+// The finished list for one customer. The goal never lies under the lowest score, also when the two were set in different places.
+function engineMerge(shared, own) {
+  const merged = {};
+  for (const entry of engineCustomerKeys) {
+    const mine = Object.hasOwn(own, entry.key) ? engineValue(entry, own[entry.key]) : undefined;
+    const value = mine ?? shared.customer[entry.key] ?? entry.standard;
+    if (value !== null) merged[entry.key] = value;
+  }
+  merged['resume.limits.aim'] = Math.max(merged['resume.limits.aim'], merged['resume.limits.ats']);
+  return merged;
+}
+
+// Puts a change into what is saved: { key: value }, null takes a value away. Refuses a key it does not know and a value outside the
+// choices. entries: the settings this place holds.
+function engineChange(saved, change, entries) {
+  if (!change || typeof change !== 'object' || Array.isArray(change) || !Object.keys(change).length) fail(422, 'Send the settings to change.');
+  const next = { ...saved };
+  for (const [key, value] of Object.entries(change)) {
+    const entry = ENGINE_BY_KEY.get(key);
+    if (!entry) fail(422, 'There is no setting "' + key.slice(0, 60) + '".');
+    if (!entries.includes(entry)) fail(422, '"' + entry.label + '" is not changed here.');
+    if (value === null) { delete next[key]; continue; }
+    const clean = engineValue(entry, value);
+    if (clean === undefined) fail(422, engineRefusal(entry));
+    next[key] = clean;
+  }
+  if (JSON.stringify(next).length > ENGINE_JSON_MAX) fail(422, 'These settings are too long to keep.');
+  return next;
+}
+
+// The goal may not lie under the lowest score. shared and own as they will be after the change.
+function engineScoresFit(shared, own = {}) {
+  const of = (key) => own[key] ?? shared.customer[key] ?? ENGINE_BY_KEY.get(key).standard;
+  return of('resume.limits.aim') >= of('resume.limits.ats');
+}
+const ENGINE_GOAL_LOW = 'The goal of the ATS score cannot be under the lowest score.';
+
+// ---------- Reading ----------
+const engineSharedRow = (db) => stmt(db, "SELECT value, updated_by AS updatedBy, updated_at AS updatedAt FROM crm_settings WHERE key = 'engine'").first();
+const ENGINE_OWN_COLUMNS = 'settings_json AS settingsJson, version, updated_by AS updatedBy, updated_at AS updatedAt';
+const engineOwnRow = (db, id) => stmt(db, `SELECT ${ENGINE_OWN_COLUMNS} FROM engine_settings WHERE candidate_id = ?`, id).first();
+
+// settingsRev: a short text the tool only compares. It changes when anything the tool works by changes. Everything in it exists already,
+// so nothing extra is written. ENGINE_REV reads the parts for the customer `c`; engineRev puts them together. services: the live ones.
+const ENGINE_REV = `(SELECT revision FROM application_permissions WHERE candidate_id = c.id) AS revPermission,
+  (SELECT version FROM applydesk_autopilot WHERE candidate_id = c.id) AS revSwitch,
+  (SELECT version FROM engine_settings WHERE candidate_id = c.id) AS revSettings,
+  (SELECT weekly_goal FROM candidate_search_preferences WHERE candidate_id = c.id) AS revGoal,
+  (SELECT substr(id, 1, 8) FROM candidate_cvs WHERE candidate_id = c.id) AS revCv,
+  (SELECT version FROM customer_facts WHERE candidate_id = c.id) AS revFacts`;
+function engineRev(parts, services, sharedAt) {
+  const last = services.map((live) => live.expiresOn).sort().at(-1) || '';
+  return ['p' + (parts.revPermission ?? 0), 'a' + (parts.revSwitch ?? 0), 'e' + (parts.revSettings ?? 0), 'g' + (parts.revGoal ?? 0), 'c' + (parts.revCv || 0),
+    's' + services.length + (last && '-' + last.replaceAll('-', '')), 'f' + (parts.revFacts ?? 0), 'd' + (Date.parse(sharedAt || '') || 0).toString(36)].join('.').slice(0, 64);
+}
