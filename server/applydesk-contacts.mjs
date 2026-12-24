@@ -160,6 +160,7 @@ async function hcAgentPush(request, env, agent) {
   const emails = [...new Set(checked.map((c) => c.email || c.contact?.email).filter(Boolean))];
   const existing = new Map();
   const optedOut = new Set();
+  const erased = new Set();
   // Read the stored rows and the do-not-contact list for this batch, 50 addresses a query.
   for (let i = 0; i < emails.length; i += 50) {
     const part = emails.slice(i, i + 50);
@@ -169,38 +170,39 @@ async function hcAgentPush(request, env, agent) {
     for (const row of await all(stmt(db, `SELECT email FROM hiring_contact_optouts WHERE email IN (${marks})`, ...part))) optedOut.add(row.email.toLowerCase());
     // Somebody who was deleted or erased: only a hash of the address stays (crm-records.mjs).
     const hashes = await Promise.all(part.map(recHash));
-    for (const row of await all(stmt(db, `SELECT email_hash AS hash FROM crm_suppressions WHERE email_hash IN (${marks})`, ...hashes))) optedOut.add(part[hashes.indexOf(row.hash)]);
+    for (const row of await all(stmt(db, `SELECT email_hash AS hash FROM crm_suppressions WHERE email_hash IN (${marks})`, ...hashes))) erased.add(part[hashes.indexOf(row.hash)]);
   }
   const seen = new Set();
   const writes = [];
   const results = [];
   const counts = { created: 0, updated: 0, unchanged: 0, rejected: 0, removed: 0 };
+  // Refused for good: a copy that is stored goes too.
+  const refuse = (email, reason, keep = false) => {
+    const removed = !keep && existing.delete(email);
+    if (removed) writes.push(stmt(db, 'DELETE FROM hiring_contacts WHERE email = ?', email));
+    results.push({ email, state: 'rejected', reason, ...(removed ? { removed } : {}) });
+    counts.rejected++;
+    counts.removed += removed;
+  };
   for (const check of checked) {
     const email = check.email || check.contact?.email || null;
     if (email && seen.has(email)) { results.push({ email, state: 'rejected', reason: 'duplicate' }); counts.rejected++; continue; }
     if (email) seen.add(email);
-    if (!check.ok) {
-      const result = { email, state: 'rejected', reason: check.reason };
-      if (check.optOut) {
-        // Marked do-not-contact or opted out in the Ops Console: never stored, kept on the list forever, any copy removed.
-        if (!optedOut.has(email)) {
-          writes.push(stmt(db, `INSERT INTO hiring_contact_optouts (email, source, reason, recorded_by, recorded_at) VALUES (?, 'ops-console', ?, ?, ?)
-            ON CONFLICT(email) DO NOTHING`, email, 'Do not contact in the DSM Ops Console', actor, at));
-          optedOut.add(email);
-        }
-        if (existing.has(email)) {
-          writes.push(stmt(db, 'DELETE FROM hiring_contacts WHERE email = ?', email));
-          existing.delete(email);
-          result.removed = true;
-          counts.removed++;
-        }
+    if (check.optOut) {
+      // Marked do-not-contact or opted out in the Ops Console: never stored, kept on the list forever, any copy removed.
+      if (!optedOut.has(email)) {
+        writes.push(stmt(db, `INSERT INTO hiring_contact_optouts (email, source, reason, recorded_by, recorded_at) VALUES (?, 'ops-console', ?, ?, ?)
+          ON CONFLICT(email) DO NOTHING`, email, 'Do not contact in the DSM Ops Console', actor, at));
+        optedOut.add(email);
       }
-      results.push(result);
-      counts.rejected++;
+      refuse(email, check.reason);
       continue;
     }
+    if (!check.ok) { results.push({ email, state: 'rejected', reason: check.reason }); counts.rejected++; continue; }
     const contact = check.contact;
-    if (optedOut.has(email)) { results.push({ email, state: 'rejected', reason: 'opted-out' }); counts.rejected++; continue; }
+    if (optedOut.has(email)) { refuse(email, 'opted-out'); continue; }
+    // The inbox of a company stays the company's, also after somebody who wrote from it was erased.
+    if (erased.has(email) && contact.kind !== 'inbox') { refuse(email, 'opted-out', existing.get(email)?.kind === 'inbox'); continue; }
     const old = existing.get(email);
     const same = old && ['fullName', 'title', 'company', 'companyDomain', 'kind', 'jobFunction', 'verification', 'source']
       .every((key) => (old[key] ?? null) === (contact[key] ?? null));

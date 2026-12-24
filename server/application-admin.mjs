@@ -222,7 +222,7 @@ async function serviceApproveDeletion(request,env,user) {
   const ours = await forgetOurs(env);
   const contacts = await forgetContacts(db,id,(await stmt(db,'SELECT lower(email) AS email FROM candidates WHERE id=?',id).first())?.email||'',ours);
   const gone = {account:id,emails:contacts.emails,outside:contacts.emails.filter(email=>!ours.has(email)),people:contacts.goes.map(row=>row.id)};
-  await forgetCalls(db,gone);
+  const calendar = await forgetCalls(db,gone);
   const mailbox = await jobMailboxRow(db,id);
   if (mailbox && !mailbox.disconnected_at) {
     try { await jobGoogleRevoke(await jobDecrypt(env,mailbox)); } catch { /* Local deletion also removes the stored grant. */ }
@@ -249,11 +249,12 @@ async function serviceApproveDeletion(request,env,user) {
     stmt(db,`UPDATE staff_activity SET action=trim(replace(replace(' '||CASE WHEN action LIKE 'Signed in to % for %' THEN substr(action,1,instr(action,' for ')-1) ELSE action END||' ',
       COALESCE((SELECT email FROM candidates WHERE id=?1),''),'a deleted customer'),COALESCE(' '||(SELECT NULLIF(trim(name),'') FROM candidate_profiles WHERE candidate_id=?1)||' ',''),' a deleted customer '))
       WHERE candidate_id=?1 OR subject_id=?1`,id),
-    // The activity log keeps what happened and who on the team did it, without this person's identity.
-    stmt(db,`UPDATE staff_activity SET actor_id=CASE WHEN actor_id=?1 THEN 'deleted-account' ELSE actor_id END,
-      actor_email=CASE WHEN actor_id=?1 THEN 'deleted account' ELSE actor_email END,
+    // The activity log keeps what happened and who on the team did it, without this person's identity. A teammate may have a customer
+    // account too: what they did for others is the team's record.
+    stmt(db,`UPDATE staff_activity SET actor_id=CASE WHEN actor_id=?1 AND actor_kind IN ('customer','visitor') THEN 'deleted-account' ELSE actor_id END,
+      actor_email=CASE WHEN actor_id=?1 AND actor_kind IN ('customer','visitor') THEN 'deleted account' ELSE actor_email END,
       subject_id=CASE WHEN subject_id=?1 THEN 'deleted-account' ELSE subject_id END, candidate_id=NULL, details=NULL
-      WHERE actor_id=?1 OR candidate_id=?1 OR subject_id=?1`,id),
+      WHERE (actor_id=?1 AND actor_kind IN ('customer','visitor')) OR candidate_id=?1 OR subject_id=?1`,id),
     stmt(db,'INSERT OR IGNORE INTO service_file_deletions SELECT id,? FROM candidate_cvs WHERE candidate_id=? UNION SELECT id,? FROM application_cv_versions WHERE candidate_id=? UNION SELECT id,? FROM cv_cleanup WHERE candidate_id=?',now(),id,now(),id,now(),id),
     // Apply Desk's per-customer markers kept in automation_state: checklist ticks, the account-access consent some gave before 23 Dec 2026, ask stamps and each role's open-check and proof.
     stmt(db,`DELETE FROM automation_state WHERE substr(key,1,length('details-tick:'||?1||':'))='details-tick:'||?1||':' OR key='account-access:'||?1
@@ -282,5 +283,5 @@ async function serviceApproveDeletion(request,env,user) {
   let pendingFiles = done.at(-1).results[0].pending;
   try { pendingFiles = await serviceRemoveFiles(env); } catch { console.error('CV files of a deleted account are waiting for removal.'); }
   // What stays because it may be somebody else's is said to the owner, who can look at it.
-  return json({removed:true,pendingFiles,chatStays:chats.stays>0,textsLeft:texts.left,listed:done[elsewhere.length-1].results[0].listed>0});
+  return json({removed:true,pendingFiles,stays:forgetStays(chats,calendar,done[elsewhere.length-1]),textsLeft:texts.left});
 }

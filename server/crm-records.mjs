@@ -622,7 +622,7 @@ async function recErase(env, user, id) {
   }
   const ours = await forgetOurs(env);
   const gone = { account: '', emails, outside: emails.filter((email) => !ours.has(email)), people: rows.map((row) => row.id) };
-  await forgetCalls(db, gone);
+  const calendar = await forgetCalls(db, gone);
   const ids = JSON.stringify(gone.people);
   const hashes = JSON.stringify(await Promise.all(emails.map(recHash)));
   const at = now();
@@ -642,7 +642,7 @@ async function recErase(env, user, id) {
       user.email, at, hashes),
     auditStaff(db, user, 'Erased a person from Contacts', id, at),
   ]);
-  return json({ erased: true, chatStays: chats.stays > 0, textsLeft: texts.left, listed: done[elsewhere.length - 1].results[0].listed > 0 });
+  return json({ erased: true, stays: forgetStays(chats, calendar, done[elsewhere.length - 1]), textsLeft: texts.left });
 }
 
 // ---------- Timeline entries staff add (notes, calls, emails, meetings, LinkedIn and social touches) ----------
@@ -937,10 +937,12 @@ async function recSaveList(request, env, user) {
   const filter = recListFilter(data.filter);
   if (!Object.keys(filter).length) fail(422, 'Choose at least one filter before saving a list.');
   const at = now();
+  // The activity log holds the id: a list is often named after a person, and the log is kept.
+  const id = (await stmt(db, 'SELECT id FROM crm_lists WHERE name = ?', name).first())?.id || crypto.randomUUID();
   await batch(db, [
     stmt(db, `INSERT INTO crm_lists (id, name, object, filter, created_by, created_at, updated_at) VALUES (?, ?, 'people', ?, ?, ?, ?)
-      ON CONFLICT(name) DO UPDATE SET filter = excluded.filter, updated_at = excluded.updated_at`, crypto.randomUUID(), name, JSON.stringify(filter), user.email, at, at),
-    auditStaff(db, user, 'Saved a Contacts list', name, at),
+      ON CONFLICT(name) DO UPDATE SET filter = excluded.filter, updated_at = excluded.updated_at`, id, name, JSON.stringify(filter), user.email, at, at),
+    auditStaff(db, user, 'Saved a Contacts list', id, at),
   ]);
   return recLists(env);
 }

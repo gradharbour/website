@@ -15,12 +15,14 @@ async function forgetOurs(env) {
 }
 
 // What belongs to a customer account: { emails, goes, apart }. emails: the address they sign in with, the job mailbox they connected (not
-// one that has another account or is ours), and the addresses of goes. goes: the records in Contacts of these addresses, the ones the team
-// merged into them, and the older one they were merged into. A record whose address has another account belongs to somebody the team keeps.
-// It stays (apart) and stands on its own again.
+// one that is ours, has another account, or is in Contacts for somebody with another account, as when two people share it), and the
+// addresses of goes. goes: the records in Contacts of these addresses, the ones the team merged into them, and the older one they were
+// merged into. A record whose address has another account belongs to somebody the team keeps. It stays (apart) and stands on its own again.
 async function forgetContacts(db, id, email, ours) {
   const found = await all(stmt(db, `WITH mine AS (SELECT ?2 AS email UNION SELECT lower(m.address) FROM job_mailboxes m WHERE m.candidate_id = ?1
-        AND lower(m.address) NOT IN (SELECT value FROM json_each(?3)) AND NOT EXISTS (SELECT 1 FROM candidates c WHERE lower(c.email) = lower(m.address) AND c.id <> ?1)),
+        AND lower(m.address) NOT IN (SELECT value FROM json_each(?3)) AND NOT EXISTS (SELECT 1 FROM candidates c WHERE lower(c.email) = lower(m.address) AND c.id <> ?1)
+        AND NOT EXISTS (SELECT 1 FROM crm_people p JOIN crm_people o ON COALESCE(o.merged_into, o.id) = COALESCE(p.merged_into, p.id) WHERE lower(p.email) = lower(m.address)
+          AND (o.candidate_id <> ?1 OR EXISTS (SELECT 1 FROM candidates c WHERE lower(c.email) = lower(o.email) AND c.id <> ?1)))),
       root AS (SELECT id FROM crm_people WHERE candidate_id = ?1 OR email IN (SELECT email FROM mine)
         OR (candidate_id IS NULL AND id IN (SELECT merged_into FROM crm_people WHERE email IN (SELECT email FROM mine))))
     SELECT NULL AS id, email, '' AS name, NULL AS mergedInto, 1 AS root, NULL AS account FROM mine
@@ -36,30 +38,39 @@ async function forgetContacts(db, id, email, ours) {
 
 // A call that is still to come stands in the team's calendar with their name, and only "Cancel call" takes it out there. So that comes
 // first, and a deletion waits until the calendar has followed, but never longer than two hours. A call whose message was deleted has no
-// such button any more (possible until 23 Dec 2026). It stops nothing.
+// such button any more (possible until 23 Dec 2026). It stops nothing. Answers whether the calendar may hold a call of theirs afterwards:
+// one that is over, or one that was not taken out.
 async function forgetCalls(db, { account, emails }) {
-  const { startsAt, leaving } = await stmt(db, `WITH calls AS (SELECT id, starts_at, status, enquiry_id FROM intro_calls
-      WHERE candidate_id = ?1 OR (candidate_id IS NULL AND lower(email) IN (SELECT value FROM json_each(?2))))
-    SELECT (SELECT MIN(starts_at) FROM calls WHERE status = 'booked' AND starts_at > ?3 AND enquiry_id IS NOT NULL) AS startsAt,
-      EXISTS (SELECT 1 FROM crm_jobs WHERE topic = 'calendar-cancel' AND done_at IS NULL AND created_at > ?4 AND ref_id IN (SELECT id FROM calls)) AS leaving`,
-  account, JSON.stringify(emails), now(), new Date(Date.now() - 2 * 3600000).toISOString()).first();
-  if (startsAt) fail(409, 'Cancel their call on ' + introCallLabel(startsAt) + ' first: find their message under Messages > Website and choose “Cancel call” under “More”.');
-  if (leaving) fail(409, 'Their cancelled call is still being taken out of the calendar. Try again in a few minutes.');
+  const job = "SELECT 1 FROM crm_jobs j WHERE j.ref_id = c.id AND j.topic = 'calendar-cancel' AND ";
+  const calls = await all(stmt(db, `SELECT c.starts_at AS startsAt, c.status = 'booked' AND c.starts_at > ?3 AND e.id IS NOT NULL AS coming, e.spam_status = 'spam' AS spam,
+      EXISTS (${job} j.done_at IS NULL AND j.created_at > ?4) AS leaving, c.calendar_event_id IS NOT NULL AND (c.status <> 'cancelled'
+        OR EXISTS (${job} (j.done_at IS NULL OR j.error IS NOT NULL OR j.result LIKE 'Google Calendar is off%'))) AS stands
+    FROM intro_calls c LEFT JOIN public_enquiries e ON e.id = c.enquiry_id
+    WHERE c.candidate_id = ?1 OR (c.candidate_id IS NULL AND lower(c.email) IN (SELECT value FROM json_each(?2))) ORDER BY c.starts_at`,
+  account, JSON.stringify(emails), now(), new Date(Date.now() - 2 * 3600000).toISOString()));
+  const next = calls.find((call) => call.coming);
+  if (next) fail(409, 'Cancel their call on ' + introCallLabel(next.startsAt) + ' first: find their message under Messages > Website'
+    + (next.spam ? ' (set Spam to “Show everything”)' : '') + ' and choose “Cancel call” under “More”.');
+  if (calls.some((call) => call.leaving)) fail(409, 'Their cancelled call is still being taken out of the calendar. Try again in a few minutes.');
+  return calls.some((call) => call.stands);
 }
 
 // The statements that remove everything of theirs outside Contacts and the account: what they sent us, what waits to be sent to them, a
-// log-in, and what the activity log says about their attempts to sign in. The last one counts the addresses that stay (listed).
+// log-in, and what the activity log says about their attempts to sign in. The last one reads where an address of theirs stays (forgetStays).
 function forgetElsewhere(db, { account, emails, outside }, user) {
   const any = JSON.stringify(emails), away = JSON.stringify(outside);
   const list = (number) => `(SELECT value FROM json_each(?${number}))`;
   const calls = `(candidate_id = ?1 OR (candidate_id IS NULL AND lower(email) IN ${list(2)}))`;
   return [
-    // Found by address and through their forms, so these go before the forms do. booking_mail goes with its form.
-    stmt(db, `DELETE FROM mail_drafts WHERE lower(to_email) IN ${list(1)} OR lead_id IN (SELECT id FROM funnel_leads WHERE lower(email) IN ${list(2)})`, away, any),
+    // Found by address and through their forms, so these go before the forms do. booking_mail goes with its form. A draft or an email that
+    // is filed under another customer is that customer's: two people may use one address.
+    stmt(db, `DELETE FROM mail_drafts WHERE (lower(to_email) IN ${list(3)} AND COALESCE(candidate_id, ?1) = ?1) OR lead_id IN (SELECT id FROM funnel_leads WHERE lower(email) IN ${list(2)})`,
+      account, any, away),
     stmt(db, `DELETE FROM crm_jobs WHERE lower(recipient) IN ${list(3)} OR ref_id IN (SELECT id FROM intro_calls WHERE ${calls}
       UNION SELECT id FROM funnel_leads WHERE lower(email) IN ${list(2)} UNION SELECT id FROM public_enquiries WHERE lower(reply_email) IN ${list(2)})`, account, any, away),
     stmt(db, `DELETE FROM pilot_notice_deliveries WHERE lower(recipient) IN ${list(1)}`, away),
-    stmt(db, `DELETE FROM inbound_mail WHERE lower(from_address) IN ${list(1)} OR enquiry_id IN (SELECT id FROM public_enquiries WHERE lower(reply_email) IN ${list(2)})`, away, any),
+    stmt(db, `DELETE FROM inbound_mail WHERE (lower(from_address) IN ${list(3)} AND COALESCE(candidate_id, ?1) = ?1)
+      OR enquiry_id IN (SELECT id FROM public_enquiries WHERE lower(reply_email) IN ${list(2)})`, account, any, away),
     stmt(db, `DELETE FROM intro_calls WHERE ${calls}`, account, any),
     stmt(db, `DELETE FROM funnel_leads WHERE lower(email) IN ${list(1)}`, any),
     stmt(db, `DELETE FROM public_enquiries WHERE lower(reply_email) IN ${list(1)}`, any),
@@ -73,15 +84,22 @@ function forgetElsewhere(db, { account, emails, outside }, user) {
         subject_id = CASE WHEN actor_kind = 'visitor' OR subject_id = actor_id THEN 'deleted-account' ELSE subject_id END
       WHERE actor_kind IN ('customer', 'visitor') AND lower(actor_email) IN ${list(1)}`, away),
     // Somebody at an employer (Hiring contacts). The team's other tools hold this address too and read the do-not-contact list by address, so
-    // it moves there. A customer's record that an email went to them stays, without the address.
+    // it moves there. A customer's record that an email went to them stays, without the address. The inbox of a company (jobs@...) is the
+    // company's, also when this person once wrote from it.
     stmt(db, `INSERT OR IGNORE INTO hiring_contact_optouts (email, source, recorded_by, recorded_at)
-      SELECT lower(email), 'gradharbour', ?2, ?3 FROM hiring_contacts WHERE lower(email) IN ${list(1)}`, away, user.email, now()),
+      SELECT lower(email), 'gradharbour', ?2, ?3 FROM hiring_contacts WHERE kind <> 'inbox' AND lower(email) IN ${list(1)}`, away, user.email, now()),
     stmt(db, `UPDATE hiring_contact_optouts SET reason = 'Asked to be forgotten' WHERE lower(email) IN ${list(1)}`, away),
-    stmt(db, `DELETE FROM hiring_contacts WHERE lower(email) IN ${list(1)}`, away),
-    stmt(db, `UPDATE hiring_contact_sends SET email = 'deleted contact ' || id WHERE lower(email) IN ${list(1)}`, away),
-    stmt(db, `SELECT COUNT(*) AS listed FROM hiring_contact_optouts WHERE lower(email) IN ${list(1)}`, away),
+    stmt(db, `DELETE FROM hiring_contacts WHERE kind <> 'inbox' AND lower(email) IN ${list(1)}`, away),
+    stmt(db, `UPDATE hiring_contact_sends SET email = 'deleted contact ' || id
+      WHERE lower(email) IN ${list(1)} AND lower(email) NOT IN (SELECT lower(email) FROM hiring_contacts)`, away),
+    stmt(db, `SELECT 'list' AS stays WHERE EXISTS (SELECT 1 FROM hiring_contact_optouts WHERE lower(email) IN ${list(2)})
+      UNION ALL SELECT 'inbox' WHERE EXISTS (SELECT 1 FROM hiring_contacts WHERE lower(email) IN ${list(2)})
+      UNION ALL SELECT 'mailbox' WHERE EXISTS (SELECT 1 FROM job_mailboxes WHERE lower(address) IN ${list(2)} AND candidate_id <> ?1)`, account, away),
   ];
 }
+
+// What stays, as the owner reads it afterwards (whatStays in dist/staff-crm-kit.js): 'chat', 'calendar', 'list', 'inbox', 'mailbox'.
+const forgetStays = (chats, calendar, addresses) => [...(chats.stays ? ['chat'] : []), ...(calendar ? ['calendar'] : []), ...addresses.results.map((row) => row.stays)];
 
 // Their WhatsApp chats: { ids, stays }. A chat is theirs when the last 9 digits of a number they gave are the same (087 555 0101 and
 // +353 87 555 0101 are one number). It stays when somebody else gave that number too: another contact, another customer, or a form from
@@ -191,10 +209,10 @@ async function forgetTexts(db, { account, emails, outside, people }) {
     return match;
   });
   const words = JSON.stringify([...new Set([...outside, ...names.filter((name) => name.includes(' ')).flatMap(ways)].flatMap((text) => [text, JSON.stringify(text).slice(1, -1)]))]); // a checklist is JSON: Pat \"Paddy\" Byrne
-  const found = await batch(db, FORGET_TEXTS.map(({ table, texts, about, around = "''" }) => stmt(db, `${FORGET_WITH} SELECT t.id, ${Object.keys(texts).map((column) => 't.' + column).join(', ')},
+  const found = await batch(db, [...FORGET_TEXTS.map(({ table, texts, about, around = "''" }) => stmt(db, `${FORGET_WITH} SELECT t.id, ${Object.keys(texts).map((column) => 't.' + column).join(', ')},
       (${about}) AS about, ${around} AS around FROM ${table} t
     WHERE about OR EXISTS (SELECT 1 FROM words WHERE instr(lower(${Object.keys(texts).map((column) => `COALESCE(t.${column}, '')`).join(" || ' ' || ")}), lower(value)) > 0)`,
-  JSON.stringify(outside), JSON.stringify(people), words)));
+  JSON.stringify(outside), JSON.stringify(people), words)), stmt(db, "SELECT id, name, json_extract(filter, '$.q') AS search FROM crm_lists")]);
 
   let left = 0;
   const queries = FORGET_TEXTS.flatMap(({ table, texts }, index) => {
@@ -218,5 +236,24 @@ async function forgetTexts(db, { account, emails, outside, people }) {
         WHERE json_extract(value, '$.id') = ${table}.id)
       WHERE ${table}.id IN (SELECT json_extract(value, '$.id') FROM json_each(?1))`, JSON.stringify(rows)));
   });
+
+  // The lists saved in Contacts. One that searches for them is about them, so it goes. Another keeps its search and loses them in its name,
+  // and two lists never have the same name. Until 24 Dec 2026 the activity log held the name of a list, so it loses them there.
+  const only = names.filter((name) => name.includes(' ') && !shared.has(key(name)));
+  const searches = new Set([...outside, ...only.map(key)]);
+  const lists = found.at(-1).results, taken = new Set(lists.map((row) => row.name));
+  for (const row of lists) {
+    if (searches.has(key(row.search ?? ''))) { queries.push(stmt(db, 'DELETE FROM crm_lists WHERE id = ?', row.id)); continue; }
+    row.near = Boolean(address) && row.name.search(address) >= 0;
+    const [name] = [row.name, row.search ?? ''].map((text) => without(text, row)); // their name in the search counts as left too
+    if (row.left) left += 1;
+    if (name === row.name) continue;
+    let text = name.slice(0, 60);
+    for (let number = 2; taken.has(text); number += 1) text = name.slice(0, 55) + ' ' + number;
+    taken.add(text);
+    queries.push(stmt(db, 'UPDATE crm_lists SET name = ? WHERE id = ?', text, row.id));
+  }
+  queries.push(stmt(db, `UPDATE staff_activity SET subject_id = ?1 WHERE action = 'Saved a Contacts list'
+    AND EXISTS (SELECT 1 FROM json_each(?2) WHERE instr(lower(subject_id), lower(value)) > 0)`, instead, JSON.stringify([...outside, ...only.flatMap(ways)])));
   return { queries, left };
 }
