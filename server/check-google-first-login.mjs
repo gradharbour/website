@@ -92,7 +92,7 @@ const aoife = { sub: '104857600000000000001', email: 'aoife.new@gmail.com', name
 assert.equal(records(aoife.email).length, 0);
 let { back, session } = await googleLogIn(aoife);
 assert.equal(back.status, 303);
-assert.equal(back.headers.get('location'), origin + '/dashboard#profile');
+assert.equal(back.headers.get('location'), origin + '/dashboard');
 assert.match(session, /^[\w-]{20,}$/);
 assert.equal((await get('/dashboard', '__Host-gh_session=' + session)).status, 200, 'the dashboard opens');
 let opened = await openDashboard(session);

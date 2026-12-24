@@ -965,7 +965,7 @@ try {
   const attempt=await directAttempt();
   const accepted=await request(attempt.callback,{headers:{cookie:attempt.loginCookie}});
   assert.equal(accepted.status,303);
-  assert.equal(accepted.headers.get('location'),origin+'/dashboard#profile');
+  assert.equal(accepted.headers.get('location'),origin+'/dashboard');
   const cookie=accepted.headers.getSetCookie().find(value=>value.startsWith('__Host-gh_session='));
   assert.match(cookie,/Secure; HttpOnly; SameSite=Lax/);
   const cookieHeader={cookie:cookie.split(';')[0]};

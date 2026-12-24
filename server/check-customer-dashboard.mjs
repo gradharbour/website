@@ -634,14 +634,23 @@ try {
   // ---------- 12. A phone ----------
   for (const who of ['ada', 'ben']) {
     const page = await show(who, '/dashboard', { width: 390, height: 844, theme: 'dark' });
+    const measure = (scope) => page.run(`({ wide: document.documentElement.scrollWidth - innerWidth,
+      small: [...document.querySelectorAll('${scope} :is(a, button, select, input, textarea, summary), .cp-bar a, .topbar :is(a, button)')].filter((node) => node.offsetParent && !node.closest('p, [hidden]') && !['checkbox', 'file'].includes(node.type))
+        .filter((node) => { const { width, height } = node.getBoundingClientRect(); return width && (height < 43.5 || width < 30); }).map((node) => (node.id || node.name || node.className) + ' ' + node.textContent.trim().slice(0, 30)) })`);
     for (const tab of ['applications', 'reports', 'profile', 'support', 'overview']) {
       await page.click('.cp-bar a[href="#' + tab + '"]');
       await page.sees('#' + tab);
       await page.run(`for (const fold of document.querySelectorAll('#${tab} details')) fold.open = true`);
-      const found = await page.run(`({ wide: document.documentElement.scrollWidth - innerWidth,
-        small: [...document.querySelectorAll('#${tab} :is(a, button, select, input, textarea, summary), .cp-bar a, .topbar :is(a, button)')].filter((node) => node.offsetParent && !node.closest('p, [hidden]') && !['checkbox', 'file'].includes(node.type))
-          .filter((node) => { const { width, height } = node.getBoundingClientRect(); return width && (height < 43.5 || width < 30); }).map((node) => (node.id || node.name || node.className) + ' ' + node.textContent.trim().slice(0, 30)) })`);
-      assert.deepEqual(found, { wide: 0, small: [] }, who + ' ' + tab + ': fits the screen and is easy to touch');
+      assert.deepEqual(await measure('#' + tab), { wide: 0, small: [] }, who + ' ' + tab + ': fits the screen and is easy to touch');
+    }
+    if (who === 'ada') { // the side sheet: the roles behind a number, one of them, and the way back
+      await page.click('#home-range button', 'So far');
+      await page.click('#home-stats .c-stat');
+      await page.sees('.d-sheet .cp-row');
+      assert.deepEqual(await measure('.d-sheet'), { wide: 0, small: [] }, 'the list of roles');
+      await page.click('.d-sheet .cp-row', 'Data Analyst');
+      await page.sees('.d-sheet .cp-back');
+      assert.deepEqual(await measure('.d-sheet'), { wide: 0, small: [] }, 'one role');
     }
     assert.deepEqual(page.problems, [], DOWN);
     await page.close();
