@@ -529,6 +529,62 @@ const summaries = (who) => get('SELECT COUNT(*) AS n FROM applydesk_runs WHERE c
   assert.equal((await mail({ subject: 'Without one' }))[0].state, 'created');
 }
 
+// ---------- Paused by the team (decision 7) ----------
+{
+  const PAUSED = /paused/i;
+  const pause = (who, on) => put('UPDATE applydesk_autopilot SET running = ?, version = version + 1 WHERE candidate_id = ?', on ? 0 : 1, who.candidateId);
+  // Before the pause: a role with a sent application, and an order and a run at work.
+  await beat({ runs: [work(A, 'r-aoife-0010')] });
+  const waiting = order(A, 'run');
+  await beat();
+  pause(A, true);
+  assert.deepEqual([(await onRoster(A)).paused, (await onRoster(B)).paused], [true, false]);
+  // The beat says it at once, gives no order and keeps none. A new run does not begin.
+  const told = await beat({ runs: [work(A, 'r-aoife-0010')] });
+  assert.deepEqual([told.stop, told.orders.filter((item) => item.id === waiting)], [[{ candidateId: 'aoife', why: 'paused' }], []]);
+  await ended(A, { runId: 'r-aoife-0010' });
+  assert.equal(runRow('r-aoife-0010').state, 'done', 'the end of a run still passes');
+  await beat({ runs: [work(A, 'r-aoife-0011')] });
+  assert.equal(runRow('r-aoife-0011'), null);
+  // No new role, no CV, no Word file, no evaluation, no facts, no find or tailor lease. Leases that are held already change nothing.
+  const [newRole] = await sync([{ kind: 'match', ...A, url: job('p1'), company: 'Company', role: 'Analyst', location: 'Dublin' }]);
+  assert.deepEqual([newRole.state, newRole.status], ['rejected', 409]); assert.match(newRole.error, PAUSED);
+  assert.match((await cv(A, 'a2', {}, 409)).error, PAUSED);
+  assert.match((await cv(A, 'a2', { 'x-past-application': 'true' }, 409)).error, PAUSED);
+  for (const stage of ['find', 'tailor']) assert.match((await lease(A, stage, 409)).error, PAUSED);
+  assert.match((await evals(A, [{ matchId: a2, score: 80 }], {}, 409)).error, PAUSED);
+  assert.match((await facts(A, { text: 'x' }, 409)).error, PAUSED);
+  // What already happened still comes in: outcomes, emails, closed jobs, and what was sent before or by the customer. The past role comes in
+  // the same call as its application, and the apply lease is enough for it.
+  put("DELETE FROM agent_leases WHERE candidate_id = 'aoife'");
+  for (const stage of ['apply', 'track']) await lease(A, stage);
+  const past = minutes(-3000).slice(0, 10);
+  const states = (await sync([{ kind: 'status', ...A, url: job('a1'), status: 'interview' }, { kind: 'email', ...A, url: job('a1'), category: 'info', from: 'hr@example.com', subject: 'Later', receivedOn: past }, { kind: 'close', ...A, url: job('a2'), reason: 'Gone' },
+    { kind: 'match', ...A, url: job('p2') + '?utm_source=x', company: 'Past', role: 'Analyst', location: 'Dublin' }, { kind: 'application', ...A, url: job('p2'), appliedBy: 'customer', submittedOn: past }])).map((item) => item.state + (item.error || ''));
+  assert.deepEqual(states, ['updated', 'created', 'updated', 'created', 'created']);
+  assert.equal(get("SELECT COUNT(*) AS n FROM applydesk_queue q JOIN matches m ON m.id = q.match_id WHERE m.url = ?", job('p2')).n, 0, 'nothing for the team to decide');
+  // The application of another job or of another customer does not open the door.
+  const [other] = await sync([{ kind: 'match', ...A, url: job('p3'), company: 'Company', role: 'Analyst', location: 'Dublin' }, { kind: 'application', ...B, url: job('p3'), appliedBy: 'customer', submittedOn: past }]);
+  assert.match(other.error, PAUSED);
+  await agent('/api/agent/leases/release', { method: 'POST', data: { ...A, stage: 'apply' } });
+  // Brian is not touched. Never started is not paused.
+  assert.equal((await sync([{ kind: 'match', ...B, url: job('p1'), company: 'Company', role: 'Analyst', location: 'Dublin' }]))[0].state, 'created');
+  put("UPDATE applydesk_autopilot SET started_at = NULL WHERE candidate_id = 'aoife'");
+  for (const stage of ['find', 'tailor']) await lease(A, stage);
+  assert.equal((await sync([{ kind: 'match', ...A, url: job('p1'), company: 'Company', role: 'Analyst', location: 'Dublin' }]))[0].state, 'created');
+  put("UPDATE applydesk_autopilot SET started_at = ? WHERE candidate_id = 'aoife'", minutes(-900));
+  // Started again: at once.
+  pause(A, false);
+  assert.deepEqual((await beat({ take: 0 })).stop, []);
+  await lease(A, 'find');
+  // The team's own switch of the whole service says the same.
+  put("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'aoife'");
+  assert.deepEqual((await beat({ take: 0, runs: [work(A, 'r-aoife-0012')] })).stop, [{ candidateId: 'aoife', why: 'paused' }]);
+  assert.equal(runRow('r-aoife-0012'), null);
+  put("UPDATE application_permissions SET mode = 'active' WHERE candidate_id = 'aoife'");
+  put("UPDATE engine_orders SET state = 'cancelled' WHERE state IN ('waiting', 'taken')");
+}
+
 // ---------- A customer who is deleted in the middle of a run ----------
 {
   await beat({ runs: [work(B, 'r-brian-0002')] });

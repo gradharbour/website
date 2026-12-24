@@ -123,6 +123,9 @@ async function agentLiveServices(db, candidateId) {
 // happens for a person who stopped the service or asked for deletion. services: the paid services that cover this
 // work; null skips that check (a deliverable of an unknown kind, which its own check then refuses). endedStatus: 409 when
 // an agent asks to take a lease, 403 on a write (sync, CV): a run that held a lease when the service ended is stopped.
+// The team's pause is always 409. It stops what is new (roles, CVs, deliverables, and with them the find and tailor
+// leases). An application, a status, an email, a closed job and the end of a run report what already happened, so they still pass.
+const AGENT_PAUSE_STOPS = ['match', 'cv', 'deliverable'];
 function agentAllowed(person, kind, services = AGENT_KIND_SERVICES[kind] || null, endedStatus = 409) {
   if (person.deleting) fail(409, 'This person asked for their data to be deleted. Stop all work for them.');
   if (person.mode === 'withdrawn') fail(409, 'Application Support is stopped for this person. Stop all work for them.');
@@ -132,6 +135,7 @@ function agentAllowed(person, kind, services = AGENT_KIND_SERVICES[kind] || null
     fail(endedStatus, 'This person has no live paid service for this work (it ended, was removed or was never given): it needs '
       + services.map((service) => SERVICE_ACCESS.get(service) || service).join(' or ') + '. Do no new work for them.');
   }
+  if (person.paused && AGENT_PAUSE_STOPS.includes(kind)) fail(409, 'The team paused the daily work for this person. Do no new work for them until it is started again.');
 }
 
 async function agentHoldsLease(db, agent, candidateId, stage) {
@@ -555,7 +559,12 @@ async function agentSyncRead(db, agent, records, cache) {
   return used;
 }
 
-async function agentSyncRecord(db, agent, record, cache, used) {
+// The jobs of this call that were applied for in the past or by the person, as 'candidate id' + link key. While the team has paused a
+// person, such an application still comes in, and so does its role, but only together with it. The apply lease is then enough for both.
+const agentPastJob = (record) => record.candidateId + ' ' + agentUrlKey(record.url);
+const agentPastJobs = (records) => new Set(records.filter((record) => record?.kind === 'application' && (record.past === true || record.appliedBy === 'customer')).map(agentPastJob));
+
+async function agentSyncRecord(db, agent, record, cache, used, pastJobs) {
   if (!record || typeof record !== 'object' || Array.isArray(record)) fail(422, 'Each record must be an object.');
   if (typeof record.key !== 'string' || !AGENT_RECORD_KEY.test(record.key)) fail(422, 'Each record needs a 32-character lowercase hex key.');
   if (!AGENT_SYNC_KINDS.includes(record.kind)) fail(422, 'Record kind must be match, application, status, close, email or deliverable. Send CVs to /api/agent/cv.');
@@ -563,9 +572,10 @@ async function agentSyncRecord(db, agent, record, cache, used) {
   await agentOwnsIds(db, person, { matchId: record.matchId, cvId: record.cvId, applicationId: record.applicationId });
   const previous = await agentLedger(db, record.key, person, record.kind, used);
   if (previous) return { state: 'duplicate', id: previous };
-  agentAllowed(person, record.kind, record.kind === 'deliverable'
+  const past = Boolean(person.paused) && record.kind === 'match' && pastJobs.has(agentPastJob(record));
+  agentAllowed(past ? { ...person, paused: 0 } : person, record.kind, record.kind === 'deliverable'
     ? (Object.hasOwn(AGENT_DELIVERABLE_SERVICES, record.service) ? AGENT_DELIVERABLE_SERVICES[record.service] : null) : undefined, 403);
-  await agentRecordLease(db, agent, person.candidateId, AGENT_KIND_STAGE[record.kind], cache);
+  await agentRecordLease(db, agent, person.candidateId, past ? 'apply' : AGENT_KIND_STAGE[record.kind], cache);
   let result;
   if (record.kind === 'deliverable') result = await agentSyncDeliverable(db, agent, person, record);
   else {
@@ -596,6 +606,7 @@ async function agentSync(request, env, agent) {
   const db = meter.env.DB;
   const cache = new Map();
   const used = await agentSyncRead(db, agent, data.records, cache);
+  const pastJobs = agentPastJobs(data.records);
   const results = [];
   for (const record of data.records) {
     const key = typeof record?.key === 'string' ? record.key.slice(0, 64) : null;
@@ -605,7 +616,7 @@ async function agentSync(request, env, agent) {
       continue;
     }
     try {
-      results.push({ key, kind, ...await agentSyncRecord(db, agent, record, cache, used) });
+      results.push({ key, kind, ...await agentSyncRecord(db, agent, record, cache, used, pastJobs) });
     } catch (error) {
       if (!(error instanceof ApiError)) throw error;
       results.push({ key, kind, state: 'rejected', status: error.status, error: error.message });

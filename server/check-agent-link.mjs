@@ -994,6 +994,8 @@ assert.equal((await cvRead('gina', 'gina@example.com', null)).status, 401);
   sql.prepare("UPDATE application_permissions SET mode = 'active' WHERE candidate_id = 'hank'").run();
   setAutopilot('hank', 0, 8, 0);
   assert.equal((await cvRead('hank', 'hank@example.com')).status, 404);
+  // From here on Hank was never started. Started and off again is a pause: then no new role comes in (check-engine-link.mjs).
+  sql.prepare("UPDATE applydesk_autopilot SET started_at = NULL WHERE candidate_id = 'hank'").run();
 }
 // cv read logged: one activity row per successful read, none for refusals.
 {
@@ -1059,7 +1061,7 @@ const queueRow = (matchId) => sql.prepare('SELECT * FROM applydesk_queue WHERE m
   assert.match(row.state_at, /^\d{4}-/);
   const plainRow = queueRow(plain.id);
   assert.deepEqual([plainRow.state, plainRow.reason, plainRow.route], ['ready-to-decide', null, null]);
-  // hank's autopilot is off: no queue row, and the match is still made
+  // hank's autopilot was never started: no queue row, and the match is still made
   assert.equal(queueRow(hankMatch.id), undefined);
   // the same job again changes nothing
   assert.equal((await sync([{ key: hex(307), kind: 'match', ...G, ...job, url: ginaJob, needsPerson: 'code' }]))[0].state, 'duplicate');
