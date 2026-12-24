@@ -79,8 +79,10 @@ export class Element extends EventTarget {
     return selector.split(',').some((part) => {
       const steps = part.trim().split(/\s+/);
       const fits = (element, step) => {
-        const [, tag, rest] = step.match(/^([a-z0-9]*)(.*)$/i);
+        const [, tag, words] = step.match(/^([a-z0-9]*)(.*)$/i);
         if (tag && element.tagName !== tag.toUpperCase()) return false;
+        if ([...words.matchAll(/:not\(([^)]+)\)/g)].some(([, other]) => fits(element, other))) return false;
+        const rest = words.replace(/:not\([^)]+\)/g, '');
         return [...rest.matchAll(/#([\w-]+)|\.([\w-]+)|\[([\w-]+)(?:="?([^"\]]*)"?)?\]/g)].every(([, id, name, attribute, value]) => (id ? element.id === id
           : name ? element.classList.contains(name) : value === undefined ? element.hasAttribute(attribute) : element.getAttribute(attribute) === value));
       };
@@ -115,6 +117,12 @@ export class Element extends EventTarget {
   }
   set value(value) { this.own = String(value ?? ''); }
   focus() { if (this.isConnected) this.page.activeElement = this; }
+  // As in a browser: a control that is switched off loses the keyboard focus to the page.
+  get disabled() { return this.hasAttribute('disabled'); }
+  set disabled(on) {
+    this.toggleAttribute('disabled', Boolean(on));
+    if (on && this.page.activeElement === this) this.page.activeElement = this.page.body;
+  }
   select() {}
   scrollIntoView() {}
   getBoundingClientRect() { return { top: 0, left: 0, width: 0, height: 0, bottom: 0, right: 0 }; }
@@ -127,7 +135,7 @@ export class Element extends EventTarget {
 for (const name of ['id', 'type', 'href', 'target', 'rel', 'name']) {
   Object.defineProperty(Element.prototype, name, { get() { return this.getAttribute(name) || ''; }, set(value) { this.setAttribute(name, value); } });
 }
-for (const name of ['hidden', 'disabled', 'open', 'required']) {
+for (const name of ['hidden', 'open', 'required']) {
   Object.defineProperty(Element.prototype, name, { get() { return this.hasAttribute(name); }, set(on) { this.toggleAttribute(name, Boolean(on)); } });
 }
 

@@ -102,6 +102,7 @@ jobs:
           node server/check-asset-cache.mjs
           node server/check-module-urls.mjs
           node server/check-staff-console-polish.mjs
+          node server/check-desk-screens.mjs
           node server/check-ops-look.mjs
           node server/check-backend-safety.mjs
           node server/check-alerts-backups.mjs

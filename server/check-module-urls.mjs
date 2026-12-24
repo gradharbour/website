@@ -46,15 +46,18 @@ for (const [name, list] of named) {
   assert.equal(list.size, 1, `${name} is named by ${list.size} addresses, so it would run ${list.size} times: ${JSON.stringify(Object.fromEntries(list))}`);
 }
 
-// The three staff scripts from the QA report: the page and the importing scripts use one address each.
+// The three staff scripts from the QA report: the page and the importing scripts use one address each. staff.js was the third one that
+// another script imported (the support rows, for "All in one"); those rows are in staff-support.js now, which both import (QA 23 Dec 2026).
 for (const name of ['staff.js', 'staff-whatsapp.js', 'staff-views.js']) {
   const list = named.get(name);
   assert.ok(list, `${name} is used`);
   const [address, by] = [...list][0];
   assert.equal(address, `/${name}?v=${hashOf(name)}`);
   assert.ok(by.includes('/staff.html'), `${name} is loaded by the staff page`);
-  assert.ok(by.some((file) => file.endsWith('.js')), `${name} is also imported by another script`);
+  assert.equal(by.some((file) => file.endsWith('.js')), name !== 'staff.js', `${name} and the scripts that import it`);
 }
+const support = [...named.get('staff-support.js')][0];
+assert.deepEqual([support[0], support[1].sort()], [`/staff-support.js?v=${hashOf('staff-support.js')}`, ['/staff-inbox.js', '/staff.js']]);
 
 // The hash in an import is the hash of the file as served, so the year-long cache rule in the worker applies to it.
 // (The team's own scripts are for the team alone: check-team-only.mjs.)

@@ -333,6 +333,7 @@ assert.equal(outside, 0, 'no email or other outside call');
 const page = await readFile(new URL('../dist/staff-hiring-contacts.js', import.meta.url), 'utf8');
 for (const words of ['Mark sent by hand', 'Do not contact', "chip('Draft'", 'nothing is sent', 'One message per contact per role']) assert.ok(page.includes(words), words);
 assert.ok(!/mail-drafts|\/send\b|resend|mailto:/i.test(page), 'the page has no send action');
+assert.equal(page.split('One message per contact per role').length, 2, 'said once: on a draft that is closed for that reason');
 // Files may be checked out with CRLF line ends (Windows); the check reads staff.html with LF.
 const html = (await readFile(new URL('../dist/staff.html', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
 assert.match(html, /<a href="#hiring-contacts" data-need="ops" hidden>/);
@@ -363,10 +364,14 @@ await section('C7: the opt-out line does not promise one message, and a contact 
 
 // The page, run with no browser (scripts/page-probe.mjs).
 const { openPage } = await import('../scripts/page-probe.mjs');
+await import('../scripts/page-focus.mjs');
 const site = (path, init) => worker.fetch(new Request(origin + path, { method: init.method, body: init.body, headers: { origin, ...owner, ...init.headers,
   'CF-Connecting-IP': '192.0.2.' + (ip++ % 250 + 1) } }), env);
+let held = null; // a promise that the next change waits for: time for what a person does meanwhile
 const hiringPage = async () => {
-  const probe = await openPage({ views: { today: 'cc-today', 'hiring-contacts': 'hc-root' }, modules: ['staff-hiring-contacts.js'], fetch: site });
+  const probe = await openPage({ views: { today: 'cc-today', 'hiring-contacts': 'hc-root' }, modules: ['staff-hiring-contacts.js'],
+    fetch: async (path, init) => { if (init?.method === 'POST') await held; return site(path, init); },
+    session: { role: 'owner', email: 'owner@example.com', can: ['ops', 'audit'] } });
   probe.start();
   probe.show('today');
   // The item of one contact under one role ("SDR at Acme").
@@ -398,18 +403,57 @@ await section('C7 on screen: "Already written to" on a contact with an open draf
   assert.doesNotMatch(probe.item(SALES, 'nora@acme.ie').textContent, /Already written to/, 'sent for this role: it says so already');
 });
 
+// Opens a draft like a click on it does, and waits for its text.
+const readDraft = async (probe, role, email) => {
+  const details = probe.item(role, email).querySelector('details');
+  details.open = true;
+  details.dispatchEvent(new Event('toggle'));
+  return probe.until(() => !details.querySelector('textarea').disabled && details.querySelector('textarea'), 'the draft text');
+};
+
+await section('Whoever reads or writes one draft stays there while another contact is marked sent.', async () => {
+  const probe = await hiringPage();
+  probe.show('hiring-contacts');
+  await probe.until(() => probe.item(SALES, 'aoife@acme.ie'), 'the list');
+  const text = await readDraft(probe, SALES, 'aoife@acme.ie');
+  const mark = async (meanwhile) => {
+    let answer;
+    held = new Promise((resolve) => { answer = resolve; });
+    const button = probe.button('Mark sent by hand', probe.item(SALES, 'hr@acme.ie'));
+    button.focus();
+    button.click();
+    meanwhile();
+    answer();
+    await probe.until(() => probe.item(SALES, 'hr@acme.ie').textContent.includes('Sent by hand'), 'the mark');
+    await probe.settle();
+    sql.prepare("DELETE FROM hiring_contact_sends WHERE email = 'hr@acme.ie' AND match_id = 'm-acme'").run();
+  };
+  // Only read: the draft is still open, and the focus is on the line that says what the button did.
+  await mark(() => {});
+  assert.equal(text.isConnected && text.closest('details').open, true, 'the open draft stays open');
+  assert.match(probe.document.activeElement.textContent, /^Marked as sent by you\./);
+  probe.button('Refresh').click();
+  await probe.until(() => probe.button('Mark sent by hand', probe.item(SALES, 'hr@acme.ie')), 'the contact again');
+  // Written in meanwhile: still there, with what was typed.
+  await mark(() => { text.focus(); text.write('My own words'); });
+  assert.ok(probe.document.activeElement === text && text.isConnected, 'still in the box');
+  assert.equal(text.value, 'My own words');
+  // This contact changed itself: drawn again, open, with what was typed.
+  sql.prepare("INSERT INTO hiring_contact_sends (id, email, match_id, candidate_id, sent_by, sent_at) VALUES ('newest', 'aoife@acme.ie', 'm-other', 'liam', 'owner@example.com', '2026-12-20T09:00:00.000Z')").run();
+  probe.button('Refresh').click();
+  const item = () => probe.item(SALES, 'aoife@acme.ie');
+  await probe.until(() => /20 Dec 2026/.test(item().textContent), 'the later message');
+  assert.equal(item().querySelector('textarea').value, 'My own words');
+  assert.equal(item().querySelector('details').open, true);
+  sql.prepare("DELETE FROM hiring_contact_sends WHERE id = 'newest'").run();
+});
+
 await section('C13: edits in the other drafts stay after Mark sent, Do not contact, Refresh and the tick box.', async () => {
   const probe = await hiringPage();
   probe.show('hiring-contacts');
   await probe.until(() => probe.item(SALES, 'aoife@acme.ie'), 'the list');
   const boxes = (email) => { const item = probe.item(SALES, email); return [item?.querySelector('input'), item?.querySelector('textarea')]; };
-  // Opens a draft like a click on it does, and waits for its text.
-  const openDraft = async (role, email) => {
-    const details = probe.item(role, email).querySelector('details');
-    details.open = true;
-    details.dispatchEvent(new Event('toggle'));
-    return probe.until(() => !details.querySelector('textarea').disabled && details.querySelector('textarea'), 'the draft text');
-  };
+  const openDraft = (role, email) => readDraft(probe, role, email);
   const first = boxes('aoife@acme.ie')[1];
   assert.equal(first.disabled, true, 'no typing before the text is there');
   await openDraft(SALES, 'aoife@acme.ie');
@@ -418,7 +462,7 @@ await section('C13: edits in the other drafts stay after Mark sent, Do not conta
   first.write('My own words');
   (await openDraft(SALES, 'hr@acme.ie')).write('Words for the inbox');
   const kept = async (what) => {
-    await probe.until(() => boxes('aoife@acme.ie')[1] && boxes('aoife@acme.ie')[1] !== first, what);
+    await probe.until(() => boxes('aoife@acme.ie')[1] && !probe.button('Refresh').disabled, what);
     assert.deepEqual(boxes('aoife@acme.ie').map((box) => box.value), ['My own subject', 'My own words'], what);
     assert.equal(probe.item(SALES, 'aoife@acme.ie').querySelector('details').open, true, 'an edited draft is shown open');
   };
@@ -444,6 +488,75 @@ await section('C13: edits in the other drafts stay after Mark sent, Do not conta
   assert.match((await openDraft(SALES, 'aoife@acme.ie')).value, /^Hello Aoife,/, 'a sent draft leaves no old edit behind');
 });
 
+// ---------- The look of the list (QA 23 Dec 2026): short rows that open, the customer one click away, words beside what was pressed ----------
+const roleOf = (probe, name) => probe.document.querySelectorAll('#hc-root .crm-draft').find((li) => li.querySelector('h3').textContent.startsWith(name));
+const openRole = (row, open = true) => { const details = row.querySelector('details'); details.open = open; details.dispatchEvent(new Event('toggle')); };
+
+await section('Each role is one short row that says what is left to do; an opened row stays open after Refresh.', async () => {
+  const probe = await hiringPage();
+  probe.show('hiring-contacts');
+  const row = await probe.until(() => roleOf(probe, SALES), 'the list');
+  const folds = () => probe.document.querySelectorAll('#hc-root .crm-draft').map((item) => item.querySelector('details').open);
+  assert.ok(folds().length > 1 && folds().every((open) => !open), 'closed at first');
+  assert.match(row.querySelector('summary').textContent, /\d to write/);
+  openRole(row);
+  probe.button('Refresh').click();
+  await probe.until(() => roleOf(probe, SALES) && roleOf(probe, SALES) !== row, 'the new list');
+  assert.equal(roleOf(probe, SALES).querySelector('details').open, true);
+  assert.equal(folds().filter(Boolean).length, 1, 'only this one');
+  openRole(roleOf(probe, SALES), false);
+});
+
+await section('From a role there is one click to the customer, on this role, and to their dashboard and the advert.', async () => {
+  const probe = await hiringPage();
+  const opened = [];
+  window.addEventListener('gh:open-customer', (event) => opened.push(event.detail));
+  probe.show('hiring-contacts');
+  const row = await probe.until(() => roleOf(probe, SALES), 'the list');
+  const role = (await list()).roles.find((item) => item.matchId === 'm-acme');
+  probe.button('Open customer', row).click();
+  assert.deepEqual(opened.map(({ id, tab, job }) => ({ id, tab, job })), [{ id: role.candidateId, tab: 'jobs', job: 'm-acme' }]);
+  assert.equal(probe.link('Dashboard', row).getAttribute('href'), '/dashboard?customer=' + role.candidateId + '#jobs');
+  assert.equal(probe.link('Job advert', row).getAttribute('href'), role.url);
+});
+
+await section('What a button did is said beside that contact, where the focus goes; a colleague who was faster is named.', async () => {
+  const probe = await hiringPage();
+  probe.show('hiring-contacts');
+  await probe.until(() => probe.item(SALES, 'aoife@acme.ie'), 'the list');
+  const mark = probe.button('Mark sent by hand', probe.item(SALES, 'aoife@acme.ie'));
+  mark.click();
+  mark.click();
+  await probe.until(() => /Marked as sent by you/.test(probe.item(SALES, 'aoife@acme.ie').textContent), 'the words');
+  assert.equal(probe.requests.filter((line) => line.startsWith('POST')).length, 1, 'one press, one request');
+  assert.match(probe.document.activeElement.textContent, /^Marked as sent by you/);
+  assert.equal(probe.button('Mark sent by hand', probe.item(SALES, 'aoife@acme.ie')), null);
+  // The same contact on another page that was read before: the server refuses, the row shows how it stands now.
+  sql.prepare("DELETE FROM hiring_contact_sends WHERE email = 'aoife@acme.ie' AND match_id = 'm-acme'").run();
+  probe.button('Refresh').click();
+  await probe.until(() => probe.button('Mark sent by hand', probe.item(SALES, 'aoife@acme.ie')), 'the draft again');
+  sql.prepare("INSERT INTO hiring_contact_sends (id, email, match_id, candidate_id, sent_by, sent_at) VALUES ('faster', 'aoife@acme.ie', 'm-acme', ?, 'admin@example.com', ?)")
+    .run((await list()).roles.find((item) => item.matchId === 'm-acme').candidateId, new Date().toISOString());
+  probe.button('Mark sent by hand', probe.item(SALES, 'aoife@acme.ie')).click();
+  await probe.until(() => /sent by admin@example\.com/.test(probe.item(SALES, 'aoife@acme.ie').textContent), 'the mark of the colleague');
+  assert.equal(probe.document.activeElement.hasAttribute('data-error'), true, probe.document.activeElement.textContent);
+});
+
+await section('The search looks at the role, the employer, the customer and the contact.', async () => {
+  const probe = await hiringPage();
+  probe.show('hiring-contacts');
+  await probe.until(() => roleOf(probe, SALES), 'the list');
+  const search = probe.document.getElementById('hc-search');
+  const titles = () => probe.document.querySelectorAll('#hc-root .crm-draft h3').map((title) => title.textContent);
+  const all = titles().length;
+  search.write('  AOIFE@acme ');
+  assert.ok(titles().length && titles().length < all && titles().every((title) => / at acme/i.test(title)), titles().join());
+  search.write('zzz');
+  assert.match(probe.document.querySelector('#hc-root .empty').textContent, /No sent role matches this search\./);
+  search.write('');
+  assert.equal(titles().length, all);
+});
+
 await section('H5: the work grows with the contacts, not with contacts times roles, and a big answer stays small.', async () => {
   const add = sql.prepare(`INSERT INTO hiring_contacts (id, email, full_name, title, company, company_domain, kind, job_function, verification, source, synced_by, created_at, updated_at)
     VALUES (?, ?, 'Big Name', 'Talent Partner', ?, ?, 'talent', NULL, 'vendor', 'test', 'test', ?, ?)`);
@@ -464,6 +577,17 @@ await section('H5: the work grows with the contacts, not with contacts times rol
   // The same contacts in the same order as the rule itself gives over everyone.
   const everyone = sql.prepare("SELECT id, email, full_name AS fullName, title, company, company_domain AS companyDomain, kind, job_function AS jobFunction, verification FROM hiring_contacts").all();
   for (const r of big.roles) assert.deepEqual(r.contacts.map((c) => c.email), P.link({ url: r.url, company: r.company, role: r.role }, everyone).map((c) => c.email), r.matchId);
+});
+
+await section('A long list shows ten roles and the rest on request.', async () => {
+  const probe = await hiringPage();
+  probe.show('hiring-contacts');
+  await probe.until(() => probe.document.querySelectorAll('#hc-root .crm-draft').length > 100, 'the list');
+  const rows = probe.document.querySelectorAll('#hc-root .crm-draft');
+  const shown = () => rows.filter((row) => !row.hidden).length;
+  assert.equal(shown(), 10);
+  probe.button('Show all ' + rows.length).click();
+  assert.equal(shown(), rows.length);
 });
 assert.deepEqual(failed, [], failed.length + ' sections failed');
 

@@ -250,11 +250,18 @@
 <section class="portal-panel" id="hc-root" aria-label="Hiring contacts"></section>
 </div>
 <div class="s-view" id="messages">
-<section class="portal-panel" id="unified-inbox" aria-label="Unified inbox" data-need="bookings" hidden></section>
-<section class="portal-panel crm-messages" id="enquiries">
-  <h2>Website messages</h2><p>Every website form in one place, newest first, with where the person came from. Reply in Gmail or on WhatsApp, then mark it replied. Spam is checked as it arrives.</p>
-  <button class="button secondary" id="refresh-enquiries" type="button">Refresh messages</button>
+<div class="crm-seg crm-switch" id="message-switch" role="group" aria-label="Messages to show">
+  <button type="button" data-panel="unified-inbox" aria-pressed="true"><span class="crm-long">All in one</span><span class="crm-short">All</span></button>
+  <button type="button" data-panel="enquiries" aria-pressed="false"><span>Website</span><span class="crm-col-count" hidden></span></button>
+  <button type="button" data-panel="inbox" aria-pressed="false" data-need="ops" hidden><span>Support</span><span class="crm-col-count" hidden></span></button>
+  <button type="button" data-panel="mail-drafts" aria-pressed="false" data-need="ops" hidden><span class="crm-long">Emails to approve</span><span class="crm-short">Approve</span><span class="crm-col-count" hidden></span></button>
+</div>
+<section class="portal-panel" id="unified-inbox" aria-label="All in one" data-need="bookings" hidden></section>
+<section class="portal-panel is-off" id="enquiries" aria-labelledby="enquiries-title">
+  <h2 id="enquiries-title">Website</h2><p>Every form on the website. Answer in Gmail or on WhatsApp, then press Mark replied.</p>
+  <button class="button secondary" id="refresh-enquiries" type="button">Refresh</button>
   <form class="crm-toolbar" id="enquiry-filters" role="search" aria-label="Filter website messages">
+    <label class="crm-grow">Search<input type="search" id="enquiry-search" maxlength="100" autocomplete="off"></label>
     <span id="enquiry-dates"></span>
     <label>Status<select id="enquiry-status">
       <option value="all">All</option><option value="new">New</option><option value="replied">Replied</option><option value="closed">Closed</option>
@@ -265,47 +272,56 @@
       <option value="session">1-on-1 sessions</option>
     </select></label>
     <label>Spam<select id="enquiry-spam"><option value="hide">Hide spam</option><option value="only">Only spam</option><option value="all">Show everything</option></select></label>
-    <label class="crm-grow">Search<input type="search" id="enquiry-search" maxlength="100" autocomplete="off"></label>
   </form>
   <p id="enquiry-counts" class="crm-counts"></p>
   <p id="enquiry-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <ul id="staff-enquiries" class="portal-list crm-list" data-compact="8" data-compact-pager="more-enquiries"></ul>
   <button class="button secondary" id="more-enquiries" type="button" hidden>Load older messages</button>
 </section>
-<section class="portal-panel" id="mail-drafts" data-need="ops" hidden aria-label="Emails to approve"></section>
-<section class="portal-panel" id="inbox" data-need="ops" hidden>
-  <h2>Support inbox</h2><p>Replies appear in the candidate’s GradHarbour account.</p>
-  <button class="button secondary" id="refresh-support" type="button">Refresh inbox</button>
+<section class="portal-panel is-off" id="mail-drafts" data-need="ops" hidden aria-labelledby="drafts-title">
+  <h2 id="drafts-title">Emails to approve</h2><p>Emails to customers wait here. Read each one, change it if needed, then send or discard it.</p>
+  <button class="button secondary" id="refresh-drafts" type="button">Refresh</button>
+  <p id="draft-sender" class="portal-feedback" role="status" hidden></p>
+  <p id="draft-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
+  <ul id="mail-drafts-list" class="portal-list" data-compact="6"></ul>
+  <details class="s-fold crm-done" id="drafts-decided" hidden><summary>Sent or discarded lately</summary><ul id="drafts-done" class="portal-list" data-compact="6"></ul></details>
+  <details class="s-fold crm-done" data-need="settings" hidden><summary>Which emails are written for you</summary>
+    <label class="crm-check"><input type="checkbox" id="drafts-funnel">After a fit check or an intro call</label>
+    <label class="crm-check"><input type="checkbox" id="drafts-support-ai">Answers to support@ mail, written by AI from the published library</label>
+    <p id="drafts-ai-note" class="crm-meta" hidden></p>
+  </details>
+</section>
+<section class="portal-panel is-off" id="inbox" data-need="ops" hidden aria-labelledby="support-title">
+  <h2 id="support-title">Support</h2><p>Customers wrote these in their dashboard or by email to support@gradharbour.com.</p>
+  <button class="button secondary" id="refresh-support" type="button">Refresh</button>
+  <p id="inbox-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <ul id="staff-support" class="portal-list" data-compact="6" data-compact-pager="more-support"></ul>
+  <details class="s-fold crm-done" id="support-done" hidden><summary>Answered <span class="crm-col-count"></span></summary><ul id="staff-support-done" class="portal-list" data-compact="6"></ul></details>
   <button class="button secondary" id="more-support" type="button" hidden>Load older support messages</button>
-  <p id="inbox-feedback" class="portal-feedback" role="status" hidden></p>
 </section>
 </div>
 <div class="s-view" id="tasks" data-need="tasks" hidden>
 <section class="portal-panel" id="task-work">
-  <h2>Tasks</h2><p>Who is doing what, and by when. Drag a card to change its status, or open it for notes, a checklist and comments.</p>
+  <h2>Tasks</h2><p>Open a task to change it<span class="crm-drag" id="task-drag">, or drag it to another column</span>.</p>
   <button class="button primary" id="new-task" type="button">New task</button>
   <form class="crm-toolbar" id="task-filters" role="search" aria-label="Filter tasks">
+    <div class="crm-seg crm-stay" id="task-views" role="group" aria-label="Show tasks as"><button type="button" data-view="board" aria-pressed="true">Board</button><button type="button" data-view="list" aria-pressed="false">List</button><button type="button" data-view="calendar" aria-pressed="false">Calendar</button></div>
+    <label class="crm-grow">Search<input type="search" id="task-search" maxlength="100" autocomplete="off"></label>
     <label data-need="tasks-all" hidden>Assigned to<select id="task-who"></select></label>
     <div class="crm-dates"><label for="task-due">Due</label><select id="task-due"><option value="">Any time</option><option value="overdue">Overdue</option><option value="today">Due today</option><option value="week">Due in the next 7 days</option><option value="month">Due this month</option><option value="none">No due date</option><option value="custom">Custom dates</option></select>
       <span class="crm-custom" id="task-due-custom" hidden><label>From<input type="date" id="task-due-from" min="2020-01-01" max="2100-12-31"></label><label>To<input type="date" id="task-due-to" min="2020-01-01" max="2100-12-31"></label></span></div>
     <label>Project<select id="task-project"></select></label>
-    <label class="crm-grow">Search<input type="search" id="task-search" maxlength="100" autocomplete="off"></label>
   </form>
-  <div class="crm-row">
-    <div class="crm-seg" id="task-views" role="group" aria-label="Show tasks as"><button type="button" data-view="board" aria-pressed="true">Board</button><button type="button" data-view="list" aria-pressed="false">List</button><button type="button" data-view="calendar" aria-pressed="false">Calendar</button></div>
-    <button class="button secondary" id="refresh-tasks" type="button">Refresh tasks</button>
-  </div>
-  <p id="task-counts" class="crm-counts"></p>
+  <div class="crm-row"><p id="task-counts" class="crm-counts"></p><button class="button secondary compact" id="refresh-tasks" type="button">Refresh</button></div>
   <p id="task-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
-  <div id="task-board" class="crm-board" aria-label="Tasks by status"></div>
-    <div id="task-calendar" class="harbour-calendar" aria-label="Task calendar" hidden></div>
-<div class="gh-table-scroll" id="task-table" hidden><table class="gh-founder-table">
+  <div id="task-board" class="crm-board" role="group" aria-label="Tasks by status"></div>
+  <div id="task-calendar" role="group" aria-label="Task calendar" hidden></div>
+  <div class="gh-table-scroll" id="task-table" hidden><table class="gh-founder-table">
     <thead><tr><th scope="col">Task</th><th scope="col">Project</th><th scope="col">Assigned to</th><th scope="col">Due</th><th scope="col">Priority</th><th scope="col">Status</th></tr></thead>
     <tbody id="task-rows" data-compact="15"></tbody></table></div>
 </section>
 <section class="portal-panel" id="projects">
-  <h2>Projects</h2><p>Tasks grouped into projects, with how far each one has got.</p>
+  <h2>Projects</h2><p>Tasks that belong together.</p>
   <button class="button secondary" id="new-project" type="button" data-need="tasks-all" hidden>New project</button>
   <p id="project-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <ul id="task-projects" class="crm-projects"></ul>
@@ -362,51 +378,52 @@
 </div>
 <div class="s-view" id="whatsapp" data-need="bookings" hidden>
 <section class="portal-panel" id="wa-inbox">
-  <h2>WhatsApp</h2><p>Chats with the company number. The assistant answers from the knowledge library and hands a chat to the team when a person is needed.</p>
-  <div class="crm-row"><button class="button secondary" id="wa-refresh" type="button">Refresh</button>
-    <div class="crm-seg" id="wa-filter" role="group" aria-label="Show chats"><button type="button" data-filter="open" aria-pressed="true">Need the team</button><button type="button" data-filter="mine" aria-pressed="false">Mine</button><button type="button" data-filter="all" aria-pressed="false">All</button></div></div>
-  <p id="wa-counts" class="crm-counts" aria-live="polite"></p>
+  <h2>WhatsApp</h2><p id="wa-counts" class="crm-counts" aria-live="polite"></p>
+  <button class="button secondary" id="wa-refresh" type="button">Refresh</button>
+  <div class="crm-toolbar harbour-inbox-tools" role="search" aria-label="Filter chats">
+    <label class="crm-grow">Search<input id="wa-search" type="search" maxlength="120" autocomplete="off"></label>
+    <div class="crm-seg" id="wa-filter" role="group" aria-label="Show chats"><button type="button" data-filter="open" aria-pressed="true">Need the team</button><button type="button" data-filter="mine" aria-pressed="false">Mine</button><button type="button" data-filter="all" aria-pressed="false">All</button></div>
+  </div>
   <p id="wa-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <div class="harbour-inbox" id="wa-workspace">
     <div class="harbour-inbox-list">
-      <label for="wa-search">Search conversations</label>
-      <input id="wa-search" type="search" maxlength="120">
-      <ul id="wa-chats" class="portal-list wa-chats" data-compact="8"></ul>
+      <ul id="wa-chats" class="wa-chats crm-chats" data-compact="8"></ul>
       <p id="wa-empty" class="crm-counts" hidden></p>
     </div>
-    <section class="harbour-inbox-thread" id="wa-conversation" aria-label="Selected conversation">
-      <p class="crm-counts">Choose a conversation to see its messages.</p>
+    <section class="harbour-inbox-thread" id="wa-conversation" aria-label="The chosen conversation">
+      <p class="crm-counts">Choose a conversation to read and answer it.</p>
     </section>
   </div>
 </section>
-<section class="portal-panel" id="wa-number-panel">
+<section class="portal-panel" id="wa-setup">
   <h2>Number and assistant</h2>
   <p class="wa-number-line"><strong id="wa-number"></strong> <a id="wa-number-link" class="button secondary compact" target="_blank" rel="noopener noreferrer" hidden>Open chat</a></p>
-  <p id="wa-number-source" class="crm-counts"></p>
   <p id="wa-status" class="wa-status"></p>
   <p id="wa-handoff-list" class="crm-counts"></p>
   <p id="wa-settings-locked" class="crm-counts" hidden>Only owners can change the number and the assistant.</p>
-  <details class="wa-settings" id="wa-settings" hidden><summary>Change the number or the assistant</summary>
-    <form id="wa-settings-form" novalidate>
+  <details class="s-fold wa-settings" id="wa-settings" hidden><summary>Change the number or the assistant</summary>
+    <form class="portal-form" id="wa-settings-form" novalidate>
       <label>WhatsApp number<input name="number" type="tel" autocomplete="off" inputmode="tel"></label>
+      <p id="wa-number-source" class="crm-counts"></p>
       <p class="crm-counts">With the country code. Leave it empty to use the hosting number. The website footer, Contact page and booking page change at once.</p>
       <label class="wa-tick"><input type="checkbox" name="bot"> Automatic assistant answers from the knowledge library</label>
       <label class="wa-tick"><input type="checkbox" name="ai"> AI answers when no words match (still only from the library)</label>
-      <p id="wa-ai-note" class="crm-counts" hidden>AI answers need an Anthropic key on the host (docs/WHATSAPP.md).</p>
+      <p id="wa-ai-note" class="crm-counts" hidden>AI answers need an Anthropic key in the hosting settings.</p>
       <fieldset class="wa-people"><legend>Handoff alerts go to</legend><div id="wa-handoff-people"></div></fieldset>
-      <button class="button" type="submit">Save</button>
+      <button class="button primary" type="submit">Save</button>
       <p id="wa-settings-feedback" class="portal-feedback" role="status" hidden></p>
     </form>
   </details>
-</section>
-<section class="portal-panel" id="wa-replies-panel">
-  <h2>Replies and questions</h2><p>What the assistant can answer. Edit them in Workflow, Knowledge library: tick "WhatsApp replies", add the words people use, then publish. "Hand to a person" sends that question to the team.</p>
-  <p><a class="button secondary compact" href="#workflow">Open the knowledge library</a></p>
-  <ul id="wa-replies" class="portal-list wa-chats" data-compact="6"></ul>
-  <p id="wa-replies-empty" class="crm-counts" hidden>No library entries are on WhatsApp replies yet, so every chat goes to the team.</p>
-  <h3>WhatsApp reply templates</h3>
-  <ul id="wa-templates" class="portal-list wa-chats" data-compact="4"></ul>
-  <p id="wa-templates-empty" class="crm-counts" hidden>No WhatsApp templates. Add them in Settings, Reply templates.</p>
+  <details class="s-fold" id="wa-answers"><summary>What the assistant answers <span class="crm-col-count"></span></summary>
+    <p class="crm-counts">These come from the knowledge library. Tick "WhatsApp replies" on an entry there, add the words people use, then publish it.</p>
+    <a class="button secondary compact" href="#workflow">Open the knowledge library</a>
+    <ul id="wa-replies" class="portal-list" data-compact="6"></ul>
+    <p id="wa-replies-empty" class="crm-counts" hidden>No library entries are on WhatsApp replies yet, so every chat goes to the team.</p>
+  </details>
+  <details class="s-fold" id="wa-reply-templates"><summary>Reply templates <span class="crm-col-count"></span></summary>
+    <ul id="wa-templates" class="portal-list" data-compact="6"></ul>
+    <p id="wa-templates-empty" class="crm-counts" hidden>No WhatsApp templates. Add them in Settings, Reply templates.</p>
+  </details>
 </section>
 </div>
 <div class="s-view" id="growth" data-need="ops" hidden>

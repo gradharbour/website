@@ -635,12 +635,17 @@ await section('C9 on screen: "Show more" adds the next companies and a new searc
   page.show('contacts');
   (await page.until(() => page.button('Companies'))).click();
   await page.until(() => names(page).includes('Bulk Co 00'), 'the companies');
-  assert.equal(names(page).length, 50);
+  // 15 rows at a time (QA 23 Dec 2026: 50 rows were 13,500 px on a phone). The next 50 are asked for when those on hand are used up.
+  assert.equal(names(page).length, 15);
   const total = Number(page.document.querySelector('.ct-company-view .ct-seg-count').textContent);
   const more = page.button('Show more');
   assert.equal(more.hidden, false);
-  more.click();
-  await page.until(() => names(page).length > 50, 'more companies');
+  while (!more.hidden) {
+    const before = names(page).length;
+    more.click();
+    await page.until(() => names(page).length > before, 'more companies');
+  }
+  assert.ok(page.requests.some((line) => /companies\?page=1/.test(line)), 'the second page was needed');
   assert.equal(names(page).length, total);
   assert.equal(new Set(names(page)).size, total, 'no company twice');
   assert.equal(page.button('Show more').hidden, true);
@@ -719,7 +724,7 @@ await section('C6 on screen: the person sheet warns and offers no email, WhatsAp
   assert.equal(fine.page.button('Open in Contacts'), null, 'booking staff cannot open Contacts');
   assert.ok(!fine.text.includes('Do not contact'));
   const stop = await sheet('sheet.stop@example.ie');
-  assert.ok(stop.text.startsWith('Do not contact Asked us by phone to stop'), stop.text.slice(0, 80));
+  assert.ok(stop.text.startsWith('Do not contact. Asked us by phone to stop'), stop.text.slice(0, 80));
   assert.equal(stop.page.link('Email in Gmail'), null);
   assert.equal(stop.page.link('WhatsApp'), null);
   assert.ok(!stop.text.includes('Write from a template'));

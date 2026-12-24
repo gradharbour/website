@@ -1,15 +1,17 @@
 // Operations CRM screens (docs/CRM.md):
-// - Messages: every website form with the date filter, status, form type, spam view, search, counts and "waiting" badges.
+// - Messages > Website: every website form with the date filter, status, form type, spam view, search, counts and "waiting" badges.
+//   "All in one" (staff-inbox.js) shows the same messages with the same buttons.
 // - The person sheet: one timeline per email address, reply templates, and one-click Gmail, WhatsApp, LinkedIn and task.
 // - Growth: the leads pipeline board (drag a card to change its stage, every open lead shows its next step), leads by
 //   channel, and a tracked-link builder for each social channel.
 // The server checks the role on every request; hiding a button here is presentation only.
-import { api, button, byId, link, dateLabel } from '/portal-shared.js';
+import { api, button, byId, link, dateLabel, refocus } from '/portal-shared.js';
 import { openSheet, closeSheet, bindTips, clickable } from '/dash-detail.js';
 import {
-  whenStaffReady, el, chip, say, answerList, when, dayLabel, dublinDay, waitingChip, dateFilter, templates, fill, realName,
+  whenStaffReady, whenViewOpens, el, chip, say, answerList, when, dayLabel, dublinDay, waitingChip, dateFilter, templates, fill, realName,
   gmailCompose, gmailThread, whatsappText, linkedinSearch, copy, openPerson, newTask, draggable, dropTarget,
 } from '/staff-crm-kit.js';
+import { customerLine, dayAndTime, foldFilters, forget, inSight, isOld, noContact, onScreen, onTabOpen, panelCount, pause, redraw, shared, shortList, shortWhen, stopLine, time } from '/staff-desk.js';
 import { showViewFor } from '/staff-views.js';
 
 const plural = (count, word) => count.toLocaleString('en-IE') + ' ' + word + (count === 1 ? '' : 's');
@@ -29,12 +31,16 @@ const messages = {
   list: byId('staff-enquiries'), more: byId('more-enquiries'), feedback: byId('enquiry-feedback'), counts: byId('enquiry-counts'),
   refresh: byId('refresh-enquiries'), filters: byId('enquiry-filters'), status: byId('enquiry-status'), form: byId('enquiry-form'),
   spam: byId('enquiry-spam'), search: byId('enquiry-search'), tab: document.querySelector('#staff-tabs a[href="#messages"]'),
-  cursor: null, loading: false, busy: false, ticket: 0, dates: null, kit: null, open: new Set(),
+  cursor: null, loading: false, busy: false, ticket: 0, askedAt: 0, dates: null, kit: null, open: new Set(), countFilters: () => {},
 };
+// Where a message stands: in its own list, or in "All in one" (staff-inbox.js passes its own place). feedback: the line that says what a
+// button did. reload: loads that list again, true when it did.
+const ownList = { feedback: messages.feedback, reload: () => loadMessages() };
 
-// The Messages tab shows how many website messages are still new (spam left out).
-function showWaiting(total) {
+// How many website messages are still new (spam left out): on the Messages tab in the menu and on the switch in Messages.
+export function showWaiting(total) {
   const tab = messages.tab;
+  if (Number.isInteger(total)) panelCount('enquiries', total);
   if (!tab || !Number.isInteger(total)) return;
   let badge = tab.querySelector('.s-count');
   if (!badge) tab.append(badge = el('span', { class: 's-count' }));
@@ -43,10 +49,11 @@ function showWaiting(total) {
   tab.setAttribute('aria-label', total ? 'Messages, ' + total + ' new' : 'Messages');
 }
 
-function showCounts({ total, waiting, spam, blocked = {}, held: heldMail = {} }) {
+// How many wait is on the switch above the list (showWaiting), so it is not said again here.
+function showCounts({ total, spam, blocked = {}, held: heldMail = {} }) {
   const m = messages;
   const range = m.dates.describe();
-  const parts = [plural(total, 'message') + (range ? ' ' + range : ''), waiting ? plural(waiting, 'new message') + ' waiting for a reply' : 'nothing new waiting'];
+  const parts = [plural(total, 'message') + (range ? ' ' + range : '')];
   const stopped = BLOCKED.filter(([key]) => blocked[key]).map(([key, one, many]) => blocked[key] + ' ' + (blocked[key] === 1 ? one : many));
   if (stopped.length) parts.push('blocked before saving: ' + stopped.join(', '));
   const held = NOT_EMAILED.filter(([key]) => heldMail[key]).map(([key, one, many]) => heldMail[key] + ' ' + (heldMail[key] === 1 ? one : many));
@@ -76,69 +83,79 @@ function draftFor(kit, type, person) {
   return { subject: fill(template?.subject || 'Your message to GradHarbour', person, kit.links), body: fill(template?.body || 'Hi {first_name},\n\n', person, kit.links) };
 }
 
-// A button that changes one message, then reloads the list. Only one change runs at a time.
-function messageAction(actions, label, request, { question = '', done = 'Message updated.' } = {}) {
-  return button(label, async () => {
+// A button that changes one message, then reloads the list it stands in and says there what it did. Only one change runs at a time.
+function messageAction(actions, place, label, request, { question = '', done = 'Message updated.' } = {}) {
+  const pressed = button(label, async () => {
     const m = messages;
     if (m.busy || m.loading || (question && !window.confirm(question))) return;
     m.busy = true;
     for (const control of actions.querySelectorAll('button')) control.disabled = true;
     try {
       await request();
-      document.dispatchEvent(new CustomEvent("gh:inbox-changed", { detail: "website" }));
-      if (await loadMessages()) say(m.feedback, done);
+      forget('/api/staff/contact');
+      document.dispatchEvent(new CustomEvent('gh:inbox-changed', { detail: 'website' })); // the other list and the numbers
+      say(place.feedback, await place.reload() ? done : done + ' Press Refresh to see it in the list.');
     } catch (error) {
-      say(m.feedback, error.message, true);
+      say(place.feedback, error.message, true);
     } finally {
       m.busy = false;
       for (const control of actions.querySelectorAll('button')) control.disabled = false;
-      m.feedback.focus();
+      refocus(pressed, place.feedback, true); // whoever went on with something else stays there
     }
   });
+  return pressed;
 }
 
-export function messageRow(entry, { expanded = false, kit = messages.kit } = {}) {
+export function messageRow(entry, { place = ownList, kit = messages.kit } = {}) {
   const m = messages;
   const details = entry.details || { title: 'Message', type: 'message', fields: entry.email ? [['Email', entry.email]] : [], text: entry.message };
   const who = entry.name || entry.email || 'Website visitor';
   const [label, tone] = ENQUIRY_STATUS[entry.status] || [entry.status, 'muted'];
   const spam = entry.spamStatus === 'spam';
-  // Each message is one short row: who, its chips, when, and a line of what they wrote. The answers and the actions open
-  // under it, like an inbox, and stay open when the list reloads after an action.
-  const open = expanded || m.open.has(entry.id);
-  const bodyId = (expanded ? 'unified-msg-' : 'msg-') + String(entry.id).replace(/[^A-Za-z0-9_-]/g, '');
-  const toggle = el('button', { type: 'button', class: 'crm-msg-toggle', 'aria-expanded': String(open), 'aria-controls': bodyId, text: details.title + ' · ' + who, id: expanded ? 'unified-website-title' : null });
-  const preview = el('p', { class: 'crm-msg-preview', text: previewOf(details), hidden: open || !previewOf(details) });
-  const body = el('div', { class: 'crm-msg-body', id: bodyId, hidden: !open });
-  toggle.addEventListener('click', () => {
+  // In its own list each message is one short row: who, what kind, its chips, and a line with the day and what they wrote. The answers and
+  // the actions open under it, like an inbox, and stay open when the list reloads after an action. In "All in one" the message stands
+  // open beside the list, so its name is a plain heading there.
+  const folds = place === ownList;
+  const open = !folds || m.open.has(entry.id);
+  // "Direct or unknown" says nothing, so it is left out (as in the alert emails, server/crm.mjs).
+  const source = entry.sourceLabel && entry.source !== 'direct' ? 'From ' + entry.sourceLabel : '';
+  const bodyId = 'msg-' + String(entry.id).replace(/[^A-Za-z0-9_-]/g, '');
+  const body = el('div', { class: 'crm-msg-body', id: folds ? bodyId : null, hidden: !open },
+    el('p', { class: 'crm-meta', text: [folds ? '' : details.title, when(entry.createdAt), source && source + (entry.sourceDetail ? ' (' + entry.sourceDetail + ')' : ''),
+      entry.repliedBy ? 'replied by ' + entry.repliedBy + (entry.repliedAt ? ' on ' + when(entry.repliedAt) : '') : ''].filter(Boolean).join(' · ') }));
+  const preview = folds ? el('p', { class: 'crm-msg-preview', hidden: open }, time(entry.createdAt),
+    ...[source, previewOf(details)].filter(Boolean).map((text) => ' · ' + text)) : null;
+  const toggle = folds ? el('button', { type: 'button', class: 'crm-msg-toggle', 'aria-expanded': String(open), 'aria-controls': bodyId, text: who + ' · ' + details.title }) : null;
+  toggle?.addEventListener('click', () => {
     const next = toggle.getAttribute('aria-expanded') !== 'true';
     toggle.setAttribute('aria-expanded', String(next));
     body.hidden = !next;
-    preview.hidden = next || !preview.textContent;
+    preview.hidden = next;
     if (next) m.open.add(entry.id); else m.open.delete(entry.id);
   });
-  const row = el('li', { class: 'crm-msg' + (spam ? ' is-spam' : '') + (entry.status === 'new' && !spam ? ' is-new' : '') },
-    el('div', { class: 'crm-msg-head' }, el('h3', {}, toggle),
+  const row = el(folds ? 'li' : 'div', { class: 'crm-msg' + (spam ? ' is-spam' : '') + (entry.status === 'new' && !spam ? ' is-new' : '') },
+    el('div', { class: 'crm-msg-head' }, folds ? el('h3', {}, toggle) : el('h3', { text: who }),
       el('div', { class: 'crm-chips' }, chip(label, tone), entry.status === 'new' && !spam ? waitingChip(entry.createdAt) : null,
-        spam ? chip('Spam', 'bad') : entry.spamStatus === 'suspect' ? chip('Possible spam', 'warn') : null,
-        entry.sourceLabel ? chip('From ' + entry.sourceLabel, 'muted', entry.sourceDetail || '') : null)),
-    el('p', { class: 'crm-meta', text: [when(entry.createdAt), entry.repliedBy ? 'replied by ' + entry.repliedBy + (entry.repliedAt ? ' on ' + when(entry.repliedAt) : '') : ''].filter(Boolean).join(' · ') }),
+        spam ? chip('Spam', 'bad') : entry.spamStatus === 'suspect' ? chip('Possible spam', 'warn') : null)),
     preview, body);
   if (entry.spamReasons && entry.spamStatus !== 'clean') body.append(el('p', { class: 'crm-why', text: 'Spam check: ' + entry.spamReasons }));
-  body.append(answerList(details.fields, { list: details.list || [], listLabel: 'Fixes to email', text: details.text || '' }));
+  // The name is the heading of the message, so it does not stand here once more.
+  body.append(answerList(details.fields.filter(([name, value]) => name !== 'Name' || value !== who), { list: details.list || [], listLabel: 'Fixes to email', text: details.text || '' }));
 
   const actions = el('div', { class: 'portal-actions' });
   const add = (...items) => actions.append(...items.filter(Boolean));
   const person = { name: entry.name, email: entry.email };
-  if (entry.email) add(button('Person', () => openPerson(entry.email)));
   const thread = entry.gmailThread || entry.replyThread;
   if (entry.email && kit) {
-    if (thread) add(link('Open Gmail thread', gmailThread(kit.mailbox, thread), { external: true, buttonStyle: 'secondary' }));
+    // A new message waits for this one button, so it is the blue one.
+    const style = { external: true, buttonStyle: entry.status === 'new' && !spam ? 'primary' : 'secondary' };
+    if (thread) add(link('Open Gmail thread', gmailThread(kit.mailbox, thread), style));
     else {
       const draft = draftFor(kit, details.type, person);
-      add(link('Reply in Gmail', gmailCompose(kit.mailbox, entry.email, draft.subject, draft.body), { external: true, buttonStyle: 'secondary' }));
+      add(link('Reply in Gmail', gmailCompose(kit.mailbox, entry.email, draft.subject, draft.body), style));
     }
   }
+  if (entry.email) add(button('Person and history', () => openPerson(entry.email)));
   if (entry.whatsapp) {
     const hello = kit?.templates.find((template) => template.channel === 'whatsapp');
     add(link('WhatsApp', whatsappText(entry.whatsapp, hello ? fill(hello.body, person, kit.links) : ''), { external: true, buttonStyle: 'secondary' }));
@@ -147,10 +164,10 @@ export function messageRow(entry, { expanded = false, kit = messages.kit } = {})
   if (meet) add(link('Join Google Meet', meet, { external: true, buttonStyle: 'secondary' }));
   if (me.can.has('tasks')) add(button('Make a task', () => newTask({ title: 'Reply to ' + who, contactEmail: entry.email || '', enquiryId: entry.id })));
   const path = '/api/staff/contact/' + encodeURIComponent(entry.id);
-  const setStatus = (text, status) => messageAction(actions, text, () => api(path, { method: 'PATCH', data: { status, previousStatus: entry.status } }));
+  const setStatus = (text, status) => messageAction(actions, place, text, () => api(path, { method: 'PATCH', data: { status, previousStatus: entry.status } }));
   if (entry.status === 'new') add(setStatus('Mark replied', 'replied'));
-  add(entry.status === 'closed' ? setStatus('Reopen', 'new') : setStatus('Close', 'closed'));
-  const markSpam = (value) => messageAction(actions, value ? 'Mark spam' : 'Not spam',
+  add(entry.status === 'closed' ? setStatus('Reopen', 'new') : setStatus('Mark closed', 'closed'));
+  const markSpam = (value) => messageAction(actions, place, value ? 'Mark spam' : 'Not spam',
     () => api(path + '/spam', { method: 'PATCH', data: { spam: value } }), { done: value ? 'Moved to the Spam view.' : 'Marked not spam.' });
   if (entry.spamStatus !== 'clean') add(markSpam(false));
   // Rare or risky actions wait behind "More", so each row shows its next step first.
@@ -163,13 +180,17 @@ export function messageRow(entry, { expanded = false, kit = messages.kit } = {})
     // A cancelled call can move its lead back to Contacted (crmLeadAfterCancel), so the leads board loads again too.
     const cancel = async () => {
       await api('/api/staff/intro-calls/' + encodeURIComponent(entry.callId), { method: 'PATCH', data: { status: 'cancelled' } });
-      if (leads.dates) loadLeads();
+      leadsChanged();
     };
-    rare.push(messageAction(actions, 'Cancel call', cancel,
+    rare.push(messageAction(actions, place, 'Cancel call', cancel,
       emailed ? { question: 'Cancel this call? The guest gets an email with a link to book again.', done: 'Call cancelled. The guest will get an email.' }
         : { question: 'Cancel this call? No email goes to the guest automatically, so tell them yourself.', done: 'Call cancelled. Email the guest to let them know.' }));
   }
-  if (me.can.has('delete')) rare.push(messageAction(actions, 'Delete', () => api(path, { method: 'DELETE' }), { question: 'Permanently delete this website message?', done: 'Message deleted.' }));
+  if (me.can.has('delete')) {
+    const remove = messageAction(actions, place, 'Delete', () => api(path, { method: 'DELETE' }), { question: 'Permanently delete this website message?', done: 'Message deleted.' });
+    remove.classList.add('ct-danger');
+    rare.push(remove);
+  }
   if (rare.length) {
     const more = button('More', () => {
       const open = more.getAttribute('aria-expanded') !== 'true';
@@ -186,15 +207,16 @@ export function messageRow(entry, { expanded = false, kit = messages.kit } = {})
   return row;
 }
 
-// The line under a folded message: what the person wrote, or else the answers that say most (not name and email,
+// The first words of a message in a list: what the person wrote, or else the answers that say most (not name and email,
 // which are already in the title).
-function previewOf(details) {
+export function previewOf(details) {
   if (details.text) return details.text.replace(/\s+/g, ' ').trim();
   return (details.fields || []).filter(([name, value]) => value && !['Name', 'Email'].includes(name)).slice(0, 4)
     .map(([name, value]) => name + ': ' + value).join(' · ');
 }
 
-async function loadMessages(append = false) {
+// fresh: ask again even when an answer from the last minute is there (Refresh, a filter, a change just made).
+async function loadMessages({ append = false, fresh = true } = {}) {
   const m = messages;
   if (append && (!m.cursor || m.loading)) return false;
   const ticket = ++m.ticket;
@@ -203,18 +225,23 @@ async function loadMessages(append = false) {
   if (search) query.set('q', search);
   if (append) for (const [key, value] of Object.entries(m.cursor)) query.set(key, value);
   m.loading = true;
+  m.countFilters();
+  if (!append) m.askedAt = Date.now();
   m.list.setAttribute('aria-busy', 'true');
-  m.more.disabled = m.refresh.disabled = true;
+  const resume = pause(m.more, m.refresh);
+  let first = null; // of the older messages that came in
   say(m.feedback, '');
   try {
-    const [result, kit] = await Promise.all([api('/api/staff/contact?' + query), templates().catch(() => null)]);
+    const [result, kit] = await Promise.all([shared('/api/staff/contact?' + query, { fresh }), templates().catch(() => null)]);
     if (ticket !== m.ticket) return false;
     m.kit = kit;
     showWaiting(result.waiting);
     showCounts(result);
-    const rows = result.enquiries.map(messageRow);
-    if (append) m.list.append(...rows);
-    else {
+    const rows = result.enquiries.map((entry) => messageRow(entry));
+    if (append) {
+      m.list.append(...rows);
+      first = rows[0]?.querySelector('button');
+    } else {
       const empty = m.spam.value === 'only' ? 'No spam in these dates.' : 'No website messages match these filters.';
       m.list.replaceChildren(...(rows.length ? rows : [el('li', { class: 'empty', text: empty })]));
     }
@@ -225,6 +252,7 @@ async function loadMessages(append = false) {
   } catch (error) {
     if (ticket !== m.ticket) return false;
     if (!append) {
+      m.askedAt = 0;
       m.list.replaceChildren();
       m.cursor = null;
       m.more.hidden = true;
@@ -236,7 +264,7 @@ async function loadMessages(append = false) {
     if (ticket === m.ticket) {
       m.loading = false;
       m.list.removeAttribute('aria-busy');
-      m.more.disabled = m.refresh.disabled = false;
+      resume(first);
     }
   }
 }
@@ -254,25 +282,39 @@ function startMessages() {
   m.search.addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(() => loadMessages(), 350); });
   m.filters.addEventListener('submit', (event) => { event.preventDefault(); clearTimeout(typing); loadMessages(); });
   m.refresh.addEventListener('click', () => loadMessages());
-  m.more.addEventListener('click', () => loadMessages(true));
-  loadMessages();
+  m.more.addEventListener('click', () => loadMessages({ append: true }));
+  m.countFilters = foldFilters(m.filters, () => [m.status.value !== 'all', m.form.value !== 'all', m.spam.value !== 'hide', m.dates.describe()].filter(Boolean).length);
+  // The number in the menu is there from the start. The list itself, and the reply templates its buttons need, wait until the list is
+  // opened: both ask for the same page of messages, so opening it in the first minute asks nothing twice.
+  const countWaiting = () => shared('/api/staff/contact?status=all&form=all&spam=hide').then(({ waiting }) => showWaiting(waiting), () => {});
+  countWaiting();
+  onTabOpen(m.list, () => { if (isOld(m.askedAt)) loadMessages({ fresh: false }); });
+  document.addEventListener('gh:open-message', ({ detail }) => { if (detail?.name) showMessagesFor(detail.name, detail.id); });
+  // Changed from "All in one", or answered by an approved email: the numbers follow now, this list when it is opened.
+  document.addEventListener('gh:inbox-changed', ({ detail }) => {
+    if (detail !== 'website' || onScreen(m.list)) return;
+    m.askedAt = 0;
+    countWaiting();
+  });
 }
 
-// Shows one person's messages: used from the person sheet.
-function showMessagesFor(email) {
+// Shows one person's messages, by email address or name: from the person sheet, and from a call in the calendar of Tasks, with the message
+// it was booked with open. Whatever the list was on before, its dates too, hides none of them.
+function showMessagesFor(words, id = '') {
   const m = messages;
-  m.search.value = email;
+  m.search.value = words;
   m.status.value = 'all';
   m.form.value = 'all';
   m.spam.value = 'all';
   saveMessageFilters();
+  if (id) m.open.add(id);
   closeSheet();
-  if (location.hash !== '#enquiries') location.hash = '#enquiries';
-  else {
-    showViewFor(m.list);
-    byId('enquiries').scrollIntoView({ block: 'start' });
-  }
-  loadMessages();
+  // The address opens the tab (staff-views.js) and the list (staff-inbox.js). When it is there already, say so again.
+  if (location.hash !== '#enquiries') location.hash = '#enquiries'; else window.dispatchEvent(new Event('hashchange'));
+  const dates = m.dates.element.querySelector('select');
+  if (dates.value === 'all') return loadMessages();
+  dates.value = 'all';
+  dates.dispatchEvent(new Event('change', { bubbles: true })); // the date filter remembers it, and loads the list
 }
 
 // ---------- One person: timeline, templates and quick actions ----------
@@ -285,7 +327,7 @@ const ITEM_STATUS = {
 
 function timeline(person, kit) {
   if (!person.items.length) return el('p', { class: 'crm-meta', text: 'Nothing on record for this address.' });
-  return el('ol', { class: 'crm-timeline' }, person.items.map((item) => {
+  return el('ol', { class: 'crm-timeline' }, shortList(person.items.map((item) => {
     const [label, tone] = item.type === 'call' && item.status === 'done' ? ['Showed up', 'good'] : ITEM_STATUS[item.status] || [item.status, 'muted'];
     const links = el('div', { class: 'portal-actions' });
     const put = (item) => { if (item) links.append(item); };
@@ -303,7 +345,7 @@ function timeline(person, kit) {
       el('div', { class: 'crm-msg-head' }, el('h4', { text: item.title }), chips),
       item.detail ? el('p', { text: item.detail }) : null,
       links.childElementCount ? links : null);
-  }));
+  }), 'history ' + person.email, 6));
 }
 
 let pickers = 0;
@@ -371,9 +413,8 @@ async function showPerson(email) {
     put(button('Show their messages', () => showMessagesFor(person.email)));
     if (me.can.has('tasks')) put(button('New task', () => { closeSheet(); newTask({ title: 'Follow up with ' + (person.name || person.email), contactEmail: person.email }); }));
     if (me.can.has('ops')) put(button('Open in Contacts', () => openInContacts(person.email)));
-    // The reason is plain text beside the chip: a chip never wraps, and a reason can be 200 letters.
-    body.replaceChildren(person.dnc ? el('p', {}, chip('Do not contact', 'bad'), person.dncReason ? el('span', { text: ' ' + person.dncReason }) : null) : '', answerList(facts), quick,
-      kit?.templates?.length && !person.dnc ? templatePicker(person, kit) : '', el('h3', { text: 'History' }), timeline(person, kit));
+    body.replaceChildren(...[person.dnc ? noContact(person.dncReason) : null, customerLine({ email: person.email }), answerList(facts), quick,
+      kit?.templates?.length && !person.dnc ? templatePicker(person, kit) : null, el('h3', { text: 'History' }), timeline(person, kit)].filter(Boolean));
   } catch (error) {
     if (body.isConnected) body.replaceChildren(el('p', { class: 'portal-feedback', 'data-error': true, text: error.message }));
   }
@@ -387,8 +428,10 @@ const LEAD_BLOCKERS = { no_replies: 'No replies', sponsorship: 'Sponsorship', re
 const LEAD_SERVICES = { cv: 'CV Rewrite', linkedin: 'LinkedIn Profile Optimisation', 'career-launch-package': 'Career Launch Package', 'application-support': 'Application Support' };
 const leads = {
   board: byId('lead-board'), more: byId('more-leads'), feedback: byId('lead-feedback'), refresh: byId('refresh-leads'), summary: byId('lead-summary'),
-  rows: [], offset: null, ticket: 0, dates: null,
+  rows: [], offset: null, ticket: 0, askedAt: 0, dates: null,
 };
+// Something changed that the board shows. It loads again now when it is on screen, or else when Growth is opened next.
+const leadsChanged = () => { if (leads.dates && onScreen(leads.board)) loadLeads(); else leads.askedAt = 0; };
 const overdue = (day) => Boolean(day) && day < dublinDay();
 // A booked call that has not started yet is a next step too. Once its time has passed, staff record how it went.
 const callAhead = (lead) => Boolean(lead.callAt) && Date.parse(lead.callAt) > Date.now();
@@ -429,6 +472,9 @@ async function moveLead(lead, status) {
   }
 }
 
+// Which check the person did, and how they scored.
+const leadCheck = (lead) => (lead.source === 'cv-check' ? 'CV check ' + lead.cvScore : 'Fit check ' + lead.score) + '/100';
+
 function leadSheet(lead) {
   const stages = el('div', { class: 'portal-actions' }, LEAD_STAGES.filter(([status]) => status !== lead.status)
     .map(([status, label]) => button('Move to ' + label, () => { closeSheet(); moveLead(lead, status); })));
@@ -436,36 +482,44 @@ function leadSheet(lead) {
     button('Person and history', () => openPerson(lead.email)),
     button(lead.nextTask ? 'Add another step' : 'Add the next step', () => { closeSheet(); newTask({ title: 'Next step with ' + lead.name, contactEmail: lead.email }); }, !lead.nextTask));
   if (!lead.quoteSentAt) {
-    actions.append(button('Mark quote sent', async () => {
+    const quote = button('Mark quote sent', async () => {
+      pause(quote); // the sheet closes when it is done
+      const close = () => { if (inSight(quote)) closeSheet(); }; // not another one that was opened meanwhile
       try {
         await api('/api/staff/leads/' + encodeURIComponent(lead.id) + '/quote', { method: 'POST', data: {} });
-        closeSheet();
+        close();
         await loadLeads();
         say(leads.feedback, 'Quote recorded for ' + lead.name + '. They appear in follow-ups after 3 days.');
-      } catch (error) { say(leads.feedback, error.message, true); closeSheet(); }
-    }));
+      } catch (error) { say(leads.feedback, error.message, true); close(); }
+    });
+    actions.append(quote);
   }
-  openSheet({ kicker: lead.source === 'cv-check' ? 'CV check lead · ' + lead.cvScore + ' of 100' : 'Fit check lead · score ' + lead.score, title: lead.name,
-    body: [answerList(leadFacts(lead), { list: lead.fixes || [], listLabel: 'Fixes to email' }), el('h3', { text: 'Stage' }), stages, el('h3', { text: 'Next' }), actions] });
+  openSheet({ kicker: leadCheck(lead), title: lead.name,
+    // Someone who bought, or who made an account, is one press from their window and their dashboard.
+    body: el('div', { class: 'crm-person' }, stopLine(lead.email), customerLine({ email: lead.email }), answerList(leadFacts(lead), { list: lead.fixes || [], listLabel: 'Fixes to email' }),
+      el('h3', { text: 'Next' }), actions, el('h3', { text: 'Stage' }), stages) });
 }
 
 function leadCard(lead) {
   const live = OPEN_STAGES.has(lead.status);
-  const next = lead.nextTask;
+  // Colour is for what needs someone now. A step that is planned is a line of words.
+  const next = live ? lead.nextTask : null;
+  const late = overdue(next?.dueOn);
   const card = el('li', { class: 'crm-card', 'data-id': lead.id },
     el('h4', { text: lead.name }),
-    el('p', { class: 'crm-meta', text: (lead.source === 'cv-check' ? 'CV check ' + lead.cvScore + '/100' : 'Fit check, score ' + lead.score) + ' · ' + dateLabel(lead.createdAt) }),
+    el('p', { class: 'crm-meta' }, leadCheck(lead) + ' · ', time(lead.createdAt)),
+    next ? el('p', { class: 'crm-meta', text: 'Next: ' + next.title + (next.dueOn && !late ? ', ' + shortWhen(next.dueOn) : '') }) : null,
     el('div', { class: 'crm-chips' },
-      lead.callAt && live ? chip('Call ' + when(lead.callAt), callAhead(lead) ? 'info' : 'warn', callAhead(lead) ? '' : 'The call time has passed. Record how it went.') : null,
+      lead.callAt && live ? chip('Call ' + dayAndTime(lead.callAt), callAhead(lead) ? 'info' : 'warn', callAhead(lead) ? '' : 'The call time has passed. Record how it went.') : null,
       lead.status === 'new' ? waitingChip(lead.createdAt) : null,
-      next && live ? chip('Next: ' + next.title + (next.dueOn ? ', ' + dayLabel(next.dueOn) : ''), overdue(next.dueOn) ? 'bad' : 'info') : null,
+      late ? chip('Overdue, ' + shortWhen(next.dueOn), 'bad') : null,
       live && !hasNextStep(lead) ? chip('No next step', 'warn') : null));
   draggable(card, 'lead:' + lead.id);
   return clickable(card, () => leadSheet(lead), 'Open lead ' + lead.name);
 }
 
 function paintLeads() {
-  leads.board.replaceChildren(...LEAD_STAGES.map(([stage, label]) => {
+  redraw(leads.board, ...LEAD_STAGES.map(([stage, label]) => {
     const rows = leads.rows.filter((lead) => lead.status === stage);
     const list = el('ul', { class: 'crm-cards', 'aria-label': label }, rows.length ? rows.map(leadCard) : el('li', { class: 'crm-none', text: 'No leads here' }));
     dropTarget(list, 'lead', (id) => {
@@ -485,7 +539,8 @@ async function loadLeads(append = false) {
   if (append && leads.offset == null) return;
   const ticket = ++leads.ticket;
   const query = leads.dates.query(new URLSearchParams({ offset: String(append ? leads.offset : 0) }));
-  leads.more.disabled = leads.refresh.disabled = true;
+  if (!append) leads.askedAt = Date.now();
+  const resume = pause(leads.more, leads.refresh);
   leads.board.setAttribute('aria-busy', 'true');
   try {
     const result = await api('/api/staff/leads?' + query);
@@ -503,6 +558,7 @@ async function loadLeads(append = false) {
     // Nothing from the earlier dates stays on screen under dates that did not load.
     if (!append) {
       leads.failed = true;
+      leads.askedAt = 0;
       leads.rows = [];
       leads.offset = null;
       leads.more.hidden = true;
@@ -512,7 +568,7 @@ async function loadLeads(append = false) {
     say(leads.feedback, error.message, true);
   } finally {
     if (ticket === leads.ticket) {
-      leads.more.disabled = leads.refresh.disabled = false;
+      resume();
       leads.board.removeAttribute('aria-busy');
     }
   }
@@ -524,25 +580,26 @@ function startLeads() {
   leads.refresh.addEventListener('click', () => { say(leads.feedback, ''); loadLeads(); });
   leads.more.addEventListener('click', () => loadLeads(true));
   // A new task for a lead's email shows as its next step.
-  document.addEventListener('gh:task-saved', () => loadLeads());
+  document.addEventListener('gh:task-saved', leadsChanged);
   // A task made from Messages or the leads board is confirmed there, where the person is working (the Tasks tab
   // shows its own copy). Without this the only confirmation sat on the hidden Tasks tab.
   document.addEventListener('gh:task-saved', (event) => {
     const created = event.detail?.created;
     if (!created) return;
     for (const feedback of [messages.feedback, leads.feedback]) {
-      if (feedback.closest('.s-view')?.classList.contains('is-active')) say(feedback, created);
+      if (onScreen(feedback)) say(feedback, created);
     }
   });
-  loadLeads();
+  onTabOpen(leads.board, () => { if (isOld(leads.askedAt)) loadLeads(); });
 }
 
 // ---------- Growth: where leads come from, and tracked links ----------
-const channels = { rows: byId('channel-rows'), feedback: byId('channel-feedback'), refresh: byId('refresh-channels'), dates: null, ticket: 0 };
+const channels = { rows: byId('channel-rows'), feedback: byId('channel-feedback'), refresh: byId('refresh-channels'), dates: null, ticket: 0, askedAt: 0 };
 
 async function loadChannels() {
   const ticket = ++channels.ticket;
-  channels.refresh.disabled = true;
+  channels.askedAt = Date.now();
+  const resume = pause(channels.refresh);
   try {
     const result = await api('/api/staff/crm/channels?' + channels.dates.query());
     if (ticket !== channels.ticket) return;
@@ -555,10 +612,11 @@ async function loadChannels() {
     say(channels.feedback, '');
   } catch (error) {
     if (ticket !== channels.ticket) return;
+    channels.askedAt = 0;
     channels.rows.replaceChildren();
     say(channels.feedback, error.message, true);
   } finally {
-    if (ticket === channels.ticket) channels.refresh.disabled = false;
+    if (ticket === channels.ticket) resume();
   }
 }
 
@@ -585,13 +643,13 @@ function startLinkBuilder() {
     output.value = site + form.elements.page.value + '?' + params;
   };
   // The company's own pages (Settings > Social pages), to open and post the link there.
-  templates().then((kit) => {
+  whenViewOpens(form, () => templates().then((kit) => {
     site = kit.links.site || site;
     build();
     const saved = PAGES.filter(([key]) => kit.links[key]).map(([key, label]) => link(label, kit.links[key], { external: true, buttonStyle: 'secondary' })).filter(Boolean);
     pages.replaceChildren(...(saved.length ? [el('span', { class: 'crm-meta', text: 'Our pages:' }), ...saved] : []));
     pages.hidden = !saved.length;
-  }).catch(() => {});
+  }).catch(() => {}));
   form.addEventListener('input', () => { say(feedback, ''); build(); });
   form.addEventListener('change', build);
   form.addEventListener('submit', async (event) => {
@@ -606,7 +664,7 @@ function startChannels() {
   channels.dates = dateFilter('channels', '30d', () => loadChannels());
   byId('channel-dates').replaceWith(channels.dates.element);
   channels.refresh.addEventListener('click', () => loadChannels());
-  loadChannels();
+  onTabOpen(channels.rows, () => { if (isOld(channels.askedAt)) loadChannels(); });
   startLinkBuilder();
 }
 
