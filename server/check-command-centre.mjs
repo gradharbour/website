@@ -479,11 +479,12 @@ console.log('Passed Today and Customers with real amounts of data: sent dates, r
   pipeline.button('Cian Synthetic', pipeline.rows()[1]).click();
   assert.deepEqual(pipeline.sent, [['gh:open-customer', { id: 'cian', email: 'cian@example.com', tab: 'jobs', job: 'cian-interview' }]]);
 
-  // The customer reads the note, so every label says so (B1).
-  assert.ok(pipeline.all('#cc-pipeline thead th').some((cell) => cell.textContent === 'Note to the customer'));
+  // The team alone reads the note on its screens, so no label says that the customer sees it. The copy of their records that a
+  // customer may download holds it, and the box says that too.
+  assert.ok(pipeline.all('#cc-pipeline thead th').some((cell) => cell.textContent === 'Team note'));
   pipeline.document.querySelector('[data-notes="cian-due"]').click();
-  assert.match(pipeline.document.activeElement.getAttribute('aria-label'), /^Note to the customer for /);
-  assert.match(pipeline.document.getElementById('cc-note-hint').textContent, /^The customer sees this\. Enter saves/);
+  assert.match(pipeline.document.activeElement.getAttribute('aria-label'), /^Team note for /);
+  assert.match(pipeline.document.getElementById('cc-note-hint').textContent, /^Only the team sees this here\. The copy of their records that a customer can download holds it too\. Enter saves/);
 
   // The email that is ready to send greets a customer by first name. Somebody saved under their address has no name to greet (B12).
   const greeting = (id) => {

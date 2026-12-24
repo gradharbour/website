@@ -437,7 +437,7 @@ try {
     await page.click('.cd-role summary', 'Acme GmbH');
     await page.sees('.cd-role[open]', 'Acme-GmbH-CV.pdf');
     const all = await page.text('.cd-role[open]');
-    for (const words of ['Acme-GmbH-CV.pdf', 'ATS 88', 'dbt, Tableau', 'First talk on Monday', 'Job advert', 'Proof of sending', 'Your interview', 'jobs@acme.example']) assert.ok(all.includes(words), words + ' in ' + all);
+    for (const words of ['Acme-GmbH-CV.pdf', 'ATS Hound 88', 'dbt, Tableau', 'First talk on Monday', 'Job advert', 'Proof of sending', 'Your interview', 'jobs@acme.example']) assert.ok(all.includes(words), words + ' in ' + all);
     await page.click('.cd-role[open] .button', 'Change');
     await page.pick('.cd-role-form [name="status"]', 'offer');
     await page.type('.cd-role-form [name="notes"]', 'They made an offer');

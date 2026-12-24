@@ -6,8 +6,9 @@
 // Every write goes through existing owner-guarded routes; the server checks access on every call.
 import { api, byId, dateLabel, plainText as plain } from '/portal-shared.js';
 import { bindTips, clickable, openSheet, closeSheet, hideTip, sheetIsOpen } from '/dash-detail.js';
-import { customerChanged, customerDashboard, dayLabel, draggable, dropTarget, dublinDay, firstLoad, openCustomer, openPerson, realName, shiftDay, whatsappLink, whatsappText, whenStaffReady } from '/staff-crm-kit.js';
+import { customerDashboard, dayLabel, draggable, dropTarget, dublinDay, firstLoad, openCustomer, openPerson, realName, shiftDay, whatsappLink, whatsappText, whenStaffReady } from '/staff-crm-kit.js';
 import { showViewFor } from '/staff-views.js';
+import { SCORERS, scoreText, scoreTip, scoreTone } from '/staff-scores.js';
 
 const root = byId('command-centre');
 const pipelineRoot = byId('pipeline-root');
@@ -39,15 +40,8 @@ const el = (tag, attrs = {}, ...kids) => {
   return element;
 };
 const chip = (key, map = STATUS) => { const [label, tone] = map[key] || [key, 'muted']; return el('span', { class: 'd-chip', 'data-tone': tone, text: label }); };
-// A CV's score is either ATS Hound's score out of 100 (Apply Desk agents) or the share of the advert's listed
-// requirements found in the CV (the application engine). The label says which, so the two are never read as one number.
-const ATS_KIND = { 'ats-hound': ['ATS', 'ATS Hound score out of 100', 'ATS Hound (out of 100)'],
-  requirements: ['Match', 'Share of the advert’s listed requirements found in the CV', 'Requirements found (%)'] };
-const scoreText = (score, kind) => (ATS_KIND[kind]?.[0] || 'Score') + ' ' + score + (kind === 'requirements' ? '%' : '');
-// ATS Hound: green at the target (85), amber from the floor (60) to 84, red under the floor. A requirements match (%) keeps 80 and 65.
-const atsTone = (score, kind) => kind === 'requirements' ? (score >= 80 ? 'good' : score >= 65 ? 'warn' : 'bad') : score >= 85 ? 'good' : score >= 60 ? 'warn' : 'bad';
 const scoreChip = (score, kind) => Number.isFinite(score)
-  ? el('span', { class: 'd-chip', 'data-tone': atsTone(score, kind), text: scoreText(score, kind) }) : null;
+  ? el('span', { class: 'd-chip', 'data-tone': scoreTone(score, kind), 'data-tip': scoreTip(score, kind), text: scoreText(score, kind) }) : null;
 const coverText = (value) => value === 1 ? 'Sent' : value === 0 ? 'Not sent' : 'Not recorded';
 const head = (id, title, extra) => el('div', { class: 'd-card-head' }, el('h2', { id, text: title }), extra || null);
 const card = (id, title, extra, ...body) => el('section', { class: 'd-card', id: 'cc-' + id.replace('-title', ''), 'aria-labelledby': id, tabindex: '-1' }, head(id, title, extra), ...body);
@@ -845,7 +839,7 @@ function pipelineCard() {
   const table = el('div', { class: 'd-table-wrap', id: 'cc-pipeline-scroll' }, el('table', { class: 'd-table s-apps' },
     el('caption', { class: 'signup-trap', text: 'Applications, newest change first. Use j and k to move, x to select, s for the status, n for the note.' }),
     el('thead', {}, el('tr', {}, el('th', { scope: 'col', class: 's-c-box' }, el('label', { class: 's-box' }, all)),
-      ...[['who', 'Customer'], ['role', 'Role'], ['status', 'Status'], ['cv', 'CV'], ['follow', 'Follow-up'], ['note', 'Note to the customer']].map(([key, text]) => el('th', { scope: 'col', class: 's-c-' + key, text })),
+      ...[['who', 'Customer'], ['role', 'Role'], ['status', 'Status'], ['cv', 'CV'], ['follow', 'Follow-up'], ['note', 'Team note']].map(([key, text]) => el('th', { scope: 'col', class: 's-c-' + key, text })),
       el('th', { scope: 'col', class: 's-c-more' }, el('span', { class: 'c-sr', text: 'More' })))),
     tbody));
   const board = el('div', { class: 'harbour-board s-board', role: 'region', 'aria-label': 'Applications by status', tabindex: '0' });
@@ -887,7 +881,7 @@ function pipelineCard() {
       canAudit ? menuLink('Dashboard', customerDashboard(row.candidateId), inNewTab) : null,
       menuItem('Followed up, next check in 7 days', () => followedUp([row])),
       menuItem('Snooze to tomorrow', () => snooze([row])),
-      layout === 'table' ? menuItem(row.notes ? 'Edit the note to the customer' : 'Add a note to the customer', () => editNote(row)) : null,
+      layout === 'table' ? menuItem(row.notes ? 'Edit the team note' : 'Add a team note', () => editNote(row)) : null,
       layout === 'board' ? Object.entries(STATUS).filter(([key]) => key !== row.status).map(([key, [label]]) => menuItem('Set to ' + label, () => setStatus([row], key))) : null,
       menuLink('Email', mailTo(row)),
       chat ? menuLink('WhatsApp', whatsappText(chat, hello(row)), inNewTab) : null,
@@ -903,8 +897,8 @@ function pipelineCard() {
     if (!row.cvVersionId) return el('span', { class: 'd-sub', tabindex: '0', 'data-tip': 'No tailored CV is recorded for this application', text: 'No CV' });
     const scored = Number.isFinite(row.atsScore);
     const text = scored ? scoreText(row.atsScore, row.atsKind) : 'CV';
-    const tip = [row.cvFilename, scored ? ATS_KIND[row.atsKind]?.[1] : '', row.atsMissing?.length ? 'Missing: ' + row.atsMissing.join(', ') : '', 'Cover letter: ' + coverText(row.coverLetter).toLowerCase(), 'Opening it is logged'];
-    return el('a', { class: 'd-chip', 'data-tone': scored ? atsTone(row.atsScore, row.atsKind) : 'muted', 'data-part': 'cv', href: cvPath(row), ...inNewTab, 'aria-label': text + ': open the CV', 'data-tip': tip.filter(Boolean).join(' · '), text });
+    const tip = [row.cvFilename, scored ? scoreTip(row.atsScore, row.atsKind) : '', row.atsMissing?.length ? 'Missing: ' + row.atsMissing.join(', ') : '', 'Cover letter: ' + coverText(row.coverLetter).toLowerCase(), 'Opening it is logged'];
+    return el('a', { class: 'd-chip', 'data-tone': scored ? scoreTone(row.atsScore, row.atsKind) : 'muted', 'data-part': 'cv', href: cvPath(row), ...inNewTab, 'aria-label': text + ': open the CV', 'data-tip': tip.filter(Boolean).join(' · '), text });
   }
 
   function rowOf(row) {
@@ -936,18 +930,18 @@ function pipelineCard() {
         el('button', { class: 'd-linkish', type: 'button', 'data-part': 'snooze', text: 'Snooze', 'data-tip': withKey('Ask again tomorrow', 'z'), onclick: once(() => snooze([row])) })));
       noteCell.classList.toggle('is-empty', !row.notes && note?.id !== row.id);
       if (note?.id === row.id) {
-        if (!noteCell.contains(note.input)) noteCell.replaceChildren(note.input, el('span', { class: 'd-sub', id: 'cc-note-hint', text: (note.unsaved ? 'Not saved yet. Enter saves it for the customer' : 'The customer sees this. Enter saves') + (onTouch() ? '.' : ', Esc cancels.') }));
-      } else noteCell.replaceChildren(el('button', { class: 'd-inline' + (row.notes ? '' : ' is-empty'), type: 'button', 'data-notes': row.id, 'data-part': 'note', 'data-tip': withKey('Note to the customer: they see it under this job', 'n'), text: row.notes || 'Add note', onclick: () => editNote(row) }));
+        if (!noteCell.contains(note.input)) noteCell.replaceChildren(note.input, el('span', { class: 'd-sub', id: 'cc-note-hint', text: (note.unsaved ? 'Not saved yet. Enter saves it' : 'Only the team sees this here. The copy of their records that a customer can download holds it too. Enter saves') + (onTouch() ? '.' : ', Esc cancels.') }));
+      } else noteCell.replaceChildren(el('button', { class: 'd-inline' + (row.notes ? '' : ' is-empty'), type: 'button', 'data-notes': row.id, 'data-part': 'note', 'data-tip': withKey('Team note: the customer’s dashboard never shows it', 'n'), text: row.notes || 'Add note', onclick: () => editNote(row) }));
     });
     refreshers.get(row.id)();
     return tr;
   }
 
-  // The customer reads this note under the job, so the box says so and shows all of it, and half a sentence is never saved
-  // because another window came to the front.
+  // The team's own note. No page and no email shows it to the customer, but the copy of their records that a customer may download
+  // holds it, so the box says both. It shows all of the note, and half a sentence is never saved because another window came to the front.
   function editNote(row) {
     note?.close(true);
-    const input = el('textarea', { rows: '2', maxlength: '1000', 'data-part': 'note', 'aria-label': 'Note to the customer for ' + row.role + ' at ' + row.company, 'aria-describedby': 'cc-note-hint' });
+    const input = el('textarea', { rows: '2', maxlength: '1000', 'data-part': 'note', 'aria-label': 'Team note for ' + row.role + ' at ' + row.company, 'aria-describedby': 'cc-note-hint' });
     input.value = row.unsaved ?? (row.notes || ''); // unsaved: what somebody typed here and the server did not take
     const close = (save) => {
       if (note?.input !== input) return;
@@ -1082,10 +1076,10 @@ function pipelineCard() {
     const cell = (value) => { let text = String(value ?? ''); if (/^[=+\-@\t\r]/.test(text)) text = "'" + text; return '"' + text.replace(/"/g, '""') + '"'; };
     const [rows, { rows: listed, total }] = [shown(), list()];
     if (total === null) return announce('Not exported: the whole list did not load', true); // what is on screen is only a part of it
-    const lines = [['Customer', 'Email', 'Company', 'Role', 'Status', 'Submitted', 'Follow-up', 'Note to the customer', 'CV used', 'CV score', 'Score type', 'Missing keywords',
+    const lines = [['Customer', 'Email', 'Company', 'Role', 'Status', 'Submitted', 'Follow-up', 'Team note', 'CV used', 'CV score', 'Score type', 'Missing keywords',
       'Cover letter', 'Evidence link', 'Job link'].map(cell).join(',')]
       .concat(rows.map((row) => [row.name, row.email, row.company, row.role, STATUS[row.status]?.[0] || row.status, row.submittedOn, row.followUpOn, row.notes,
-        row.cvFilename, row.atsScore, ATS_KIND[row.atsKind]?.[2] || '', (row.atsMissing || []).join(', '), coverText(row.coverLetter), row.evidenceUrl, row.url].map(cell).join(',')));
+        row.cvFilename, row.atsScore, SCORERS[row.atsKind]?.column || '', (row.atsMissing || []).join(', '), coverText(row.coverLetter), row.evidenceUrl, row.url].map(cell).join(',')));
     const link = el('a', { href: URL.createObjectURL(new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv' })), download: 'gradharbour-applications-' + dublinDay() + '.csv' });
     document.body.append(link); link.click(); link.remove();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
@@ -1167,149 +1161,6 @@ function weeklyCard(overview) {
       el('li', {}, el('span', { text: 'Last weekly email sent' }), el('b', { text: w.lastSent ? fmtTime(w.lastSent) : 'None recorded' })),
       el('li', {}, el('span', { text: 'Waiting to send' }), el('b', { text: w.pending }))),
 );
-}
-
-// ---------- One customer: deliverables, application facts, LinkedIn, employer emails and the weekly email ----------
-// moves to staff-customer-window.js: everything from here to "Navigation". Nothing in this file uses these parts any more.
-const SERVICE = { not_started: ['Not started', 'muted'], in_progress: ['In progress', 'warn'], delivered: ['Delivered', 'good'] };
-const STAGE = { shortlisted: 'Shortlisted', approved: 'Approved', declined: 'Declined', closed: 'Job closed', submitted: 'Submitted', reply: 'Employer replied', interview: 'Interview', offer: 'Offer', rejected: 'Unsuccessful', withdrawn: 'Withdrawn' };
-
-// moves to staff-customer-window.js
-function deliverableRow(id, item) {
-  const select = el('select', { class: 'd-inline-select is-visible', 'aria-label': 'Status of ' + item.label }, Object.entries(SERVICE).map(([key, [label]]) => el('option', { value: key, text: label })));
-  select.value = item.status;
-  const badge = el('span', {}, chip(item.status, SERVICE));
-  select.addEventListener('change', () => {
-    const previous = item.status; const next = select.value;
-    withUndo(item.label + ' → ' + SERVICE[next][0], {
-      apply: () => { item.status = next; badge.replaceChildren(chip(next, SERVICE)); },
-      revert: () => { item.status = previous; select.value = previous; badge.replaceChildren(chip(previous, SERVICE)); },
-      save: () => api('/api/staff/candidates/' + encodeURIComponent(id) + '/deliverables', { method: 'PUT', data: { service: item.service, status: next, note: item.note || '', fileUrl: item.fileUrl || '' } }),
-    });
-  });
-  // Scores an Apply Desk agent sent, such as the LinkedIn profile out of 100 before and after, and the points per part.
-  const score = Number.isFinite(item.score) ? el('p', { class: 'd-sub', text: 'Score ' + (Number.isFinite(item.scoreBefore) ? item.scoreBefore + ' → ' : '') + item.score + ' of 100' }) : null;
-  const parts = item.detail?.parts?.length ? el('details', { class: 'd-more' }, el('summary', { text: 'Score by part' }),
-    el('ul', { class: 'd-health' }, item.detail.parts.map((part) => el('li', {}, el('span', { text: part.label }),
-      el('b', { text: (part.before ?? '—') + ' → ' + (part.after ?? '—') + ' of ' + part.max }))))) : null;
-  return el('li', {}, el('div', { class: 'd-row-main' }, el('div', {}, el('h3', { text: item.label }), item.note ? el('p', { text: item.note }) : null, score),
-    el('div', { class: 'd-actions' }, badge, select)), parts);
-}
-
-// moves to staff-customer-window.js
-// One job, folded: the CV used and its score by part, the keywords it misses, Apply Desk's fit, the cover letter, the
-// evidence, and when and why the job closed. Only the team's view of progress has these fields.
-function applicationFacts(id, item) {
-  const ats = item.atsDetail || {};
-  const part = (name, label) => Number.isFinite(ats[name]?.pct) ? [label, ats[name].pct + '% · ' + ats[name].got + ' of ' + ats[name].total] : null;
-  const link = (href, text) => el('a', { class: 'd-link', href, target: '_blank', rel: 'noopener noreferrer', text });
-  const facts = [
-    ['CV used', item.cvVersionId ? el('a', { class: 'd-link', href: '/api/staff/candidates/' + encodeURIComponent(id) + '/cv/' + encodeURIComponent(item.cvVersionId),
-      target: '_blank', rel: 'noopener', text: item.cvFilename || 'Tailored CV', 'data-tip': 'Open the tailored CV (the download is logged)' }) : 'None yet'],
-    Number.isFinite(item.atsScore) ? [ATS_KIND[item.atsKind]?.[2] || 'CV score', String(item.atsScore)] : null,
-    part('technical', 'Technical skills'), part('abilities', 'Abilities'), part('other', 'Other keywords'),
-    ats.title ? ['Job title', (ats.title.detected || 'Not found in the advert') + (ats.title.inCv ? ' · in the CV' : ' · not in the CV')] : null,
-    ats.degree ? ['Degree', (ats.degree.ok ? 'Meets it' : 'Check it') + (ats.degree.note ? ' · ' + ats.degree.note : '')] : null,
-    Number.isFinite(ats.audit?.score) ? ['CV audit', ats.audit.score + ' of 100' + (ats.audit.verdict ? ' · ' + ats.audit.verdict : '')] : null,
-    Number.isFinite(ats.pages) ? ['Pages', String(ats.pages)] : null,
-    Number.isFinite(ats.humanize) ? ['Phrases to humanise', String(ats.humanize)] : null,
-    item.atsMissing?.length ? ['Missing keywords', item.atsMissing.join(', ')] : null,
-    item.fit ? ['Apply Desk fit', item.fit.score + ' of 100' + (item.fit.verdict ? ' · ' + item.fit.verdict : '')] : null,
-    item.fit?.flags?.length ? ['Fit flags', item.fit.flags.join(' · ')] : null,
-    item.applicationId ? ['Cover letter', coverText(item.coverLetter)] : null,
-    item.evidenceUrl ? ['Evidence', link(item.evidenceUrl, 'Open')] : null,
-    item.closedAt ? ['Job closed', dateLabel(item.closedAt) + (item.closedReason ? ' · ' + item.closedReason : '')] : null,
-    item.url ? ['Job advert', link(item.url, 'Open')] : null,
-  ].filter(Boolean);
-  return el('details', { class: 'd-more' }, el('summary', { text: 'CV, score and fit' }),
-    el('ul', { class: 'd-health' }, facts.map(([label, value]) => el('li', {}, el('span', { text: label }), el('b', {}, value)))));
-}
-
-// moves to staff-customer-window.js
-const UPDATE_KIND = { received: ['Application received', 'info'], assessment: ['Assessment', 'warn'], interview: ['Interview invitation', 'good'],
-  offer: ['Offer', 'good'], rejection: ['Not progressing', 'bad'], info: ['Employer update', 'muted'] };
-const MODE = { active: ['Service on', 'good'], paused: ['Paused', 'warn'], withdrawn: ['Stopped', 'bad'] };
-let canDelete = false;
-const personPath = (id, rest) => '/api/staff/candidates/' + encodeURIComponent(id) + '/' + rest;
-const linkedinBy = (by) => by === 'customer' ? 'added by the customer' : by === 'application-service' ? 'from their application form'
-  : String(by).startsWith('agent:') ? 'added by Apply Desk' : 'added by ' + by;
-
-// moves to staff-customer-window.js
-// The person's LinkedIn profile: open it, see who added it, add, change or remove it. The Customers table and the
-// customer's own Profile show the same link.
-function linkedinValue(id, link) {
-  const value = el('b', { class: 'd-li' });
-  // replaceChildren writes a null as the text "null", so leave out the "added by" part when nobody added the link.
-  const paint = () => value.replaceChildren(...[
-    link.url ? el('a', { class: 'd-link', href: link.url, target: '_blank', rel: 'noopener noreferrer', text: link.url.replace(/^https:\/\/www\./, '') }) : el('span', { text: 'Not added' }),
-    link.by ? el('span', { class: 'd-sub', text: ' · ' + linkedinBy(link.by) }) : null, ' ',
-    el('button', { class: 'd-linkish', type: 'button', text: link.url ? 'Edit' : 'Add', onclick: edit })].filter((kid) => kid != null));
-  function edit() {
-    const input = el('input', { type: 'text', inputmode: 'url', autocomplete: 'off', spellcheck: 'false', value: link.url || '', maxlength: '300', 'aria-label': 'LinkedIn profile link' });
-    const save = el('button', { class: 'button primary compact', type: 'submit', text: 'Save' });
-    const form = el('form', { class: 'd-inline-form' }, input, save, el('button', { class: 'button secondary compact', type: 'button', text: 'Cancel', onclick: paint }));
-    form.addEventListener('submit', async (event) => {
-      event.preventDefault();
-      save.disabled = true;
-      try {
-        link = (await api(personPath(id, 'linkedin'), { method: 'PUT', data: { url: input.value.trim() } })).linkedin;
-        const row = data.progress?.customers.find((item) => item.id === id);
-        if (row) row.linkedin = link.url;
-        customerChanged(id);
-        paint();
-        announce(link.url ? 'LinkedIn link saved' : 'LinkedIn link removed');
-      } catch (error) { save.disabled = false; announce('Not saved: ' + error.message); input.focus(); }
-    });
-    value.replaceChildren(form);
-    input.focus();
-  }
-  paint();
-  return value;
-}
-
-// moves to staff-customer-window.js
-// Emails from the employer about one application: read in the person's mailbox by Apply Desk, or added here.
-function updatesBlock(item) {
-  const updates = item.updates || [];
-  const list = el('ul', { class: 'd-updates' });
-  const paint = () => list.replaceChildren(...(updates.length ? updates.map((update) => el('li', {},
-    chip(update.category, UPDATE_KIND),
-    el('span', { class: 'd-update-text', text: [update.sender, update.subject].filter(Boolean).join(' · ') || 'No sender or subject' }),
-    el('time', { datetime: update.receivedAt, text: dateLabel(update.receivedAt) }),
-    el('span', { class: 'd-sub', text: update.source === 'email' ? 'from their mailbox' : 'added by the team' }),
-    canDelete ? el('button', { class: 'd-linkish', type: 'button', text: 'Delete', 'aria-label': 'Delete this employer update', onclick: () => {
-      const index = updates.indexOf(update);
-      withUndo('Employer update deleted', {
-        apply: () => { updates.splice(updates.indexOf(update), 1); paint(); },
-        revert: () => { updates.splice(Math.min(index, updates.length), 0, update); paint(); },
-        save: () => api('/api/staff/application-updates/' + encodeURIComponent(update.id), { method: 'DELETE' }),
-      });
-    } }) : null)) : [el('li', { class: 'd-sub', text: 'No employer emails yet.' })]));
-  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Dublin' });
-  const kind = el('select', { name: 'category', 'aria-label': 'Kind of update' }, Object.entries(UPDATE_KIND).map(([key, [label]]) => el('option', { value: key, text: label })));
-  const from = el('input', { name: 'from', maxlength: '200', 'aria-label': 'From' });
-  const subject = el('input', { name: 'subject', maxlength: '200', 'aria-label': 'Subject' });
-  const day = el('input', { name: 'receivedOn', type: 'date', value: today, max: today, required: true, 'aria-label': 'Date received' });
-  const save = el('button', { class: 'button primary compact', type: 'submit', text: 'Save update' });
-  const form = el('form', { class: 'd-update-form' }, kind, day, from, subject, save);
-  form.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    save.disabled = true;
-    try {
-      const { update } = await api('/api/staff/applications/' + encodeURIComponent(item.applicationId) + '/updates', { method: 'POST',
-        data: { category: kind.value, from: from.value.trim(), subject: subject.value.trim(), receivedOn: day.value } });
-      updates.push(update);
-      updates.sort((a, b) => b.receivedAt.localeCompare(a.receivedAt));
-      paint();
-      from.value = ''; subject.value = ''; day.value = today;
-      announce('Employer update saved. The customer sees it under this job.');
-    } catch (error) { announce('Not saved: ' + error.message); }
-    save.disabled = false;
-    save.focus();
-  });
-  paint();
-  return el('div', { class: 'd-updates-box' }, el('h4', { text: 'Employer emails' }), list,
-    el('details', { class: 'd-more' }, el('summary', { text: 'Add an employer email' }), form));
 }
 
 // ---------- Navigation ----------
@@ -1468,7 +1319,7 @@ palette.addEventListener('click', (event) => { if (event.target === palette) pal
 const SHORTCUTS = [
   ['On every tab', [['Ctrl K or ⌘ K', 'Search customers, leads and pages, or run an action'], ['/', 'Search the Pipeline'], ['a', 'Roles the team has to decide, in the Apply queue'], ['g then c', 'Who is behind on their plan'],
     ['g then b', 'Calls, next 7 days'], ['g then l', 'Leads board'], ['g then a', 'Pipeline'], ['r', 'Refresh Today, Pipeline or Engine'], ['p', 'Pause or resume auto-refresh'], ['?', 'This list'], ['Esc', 'Close what is open']]],
-  ['In the Pipeline', [['j / k', 'Next or previous application'], ['x', 'Select it, or clear it'], ['s', 'Change its status'], ['n', 'Write the note to the customer'], ['f', 'Mark followed up: next check in 7 days'],
+  ['In the Pipeline', [['j / k', 'Next or previous application'], ['x', 'Select it, or clear it'], ['s', 'Change its status'], ['n', 'Write the team note'], ['f', 'Mark followed up: next check in 7 days'],
     ['z', 'Snooze the follow-up to tomorrow'], ['e', 'Email the customer about it'], ['o or Enter', 'Open the customer at this job']]],
 ];
 // "g then c" is two keys with a word between them; "/" alone is a key.
@@ -1509,7 +1360,6 @@ document.addEventListener('keydown', (event) => {
 whenStaffReady((session) => {
   if (!root || !session.can.has('ops')) return;
   started = true;
-  canDelete = session.can.has('delete');
   canAudit = session.can.has('audit');
   root.hidden = false;
   document.body.append(palette, help, toastRegion, menu);

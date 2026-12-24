@@ -8,7 +8,7 @@ async function servicePrivateRoute(request, env, url, user) {
   if (path === '/api/application-service') return serviceAccount(request,env,user);
   if (path === '/api/application-service/export' && request.method === 'GET') {
     // Everything GradHarbour keeps about this person (their copy of their data). Sign-in secrets (password hash,
-    // session and mailbox tokens) and staff-only notes are left out. Website forms are matched on the account email.
+    // session and mailbox tokens) are left out. The team's notes on their roles and applications are in it. Website forms are matched on the account email.
     const email = cleanEmail(user.email || '');
     // All reads below go to the database in one call (gatherReads). One call each made 41, close to the 50 the Free plan allows (QA 23 Dec 2026, H13).
     const reads = gatherReads(db);

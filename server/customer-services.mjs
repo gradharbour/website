@@ -215,8 +215,9 @@ const PROGRESS_LIMIT = 500;
 const ROLE_CV = "CASE WHEN a.id IS NOT NULL THEN a.cv_version_id WHEN d.state = 'emailed' THEN d.cv_id ELSE COALESCE(m.review_cv_id, d.cv_id) END";
 // The text of the cover letter that went with an application, or NULL when it is not known that one did. The engine's own letter went when
 // the engine sent the application. The letter stored with the CV (v: ROLE_CV) went when the application says so, or when it was typed into
-// the form of a session that was submitted. Never for a job the customer applied to alone.
-const sentLetterSql = () => `CASE WHEN ${mailSelfApplied('m.id')} THEN NULL WHEN d.state IN ('emailed', 'submitted') AND d.cover_text > '' THEN d.cover_text
+// the form of a session that was submitted, but never for a job the customer applied to alone.
+const sentLetterSql = () => `CASE WHEN d.state IN ('emailed', 'submitted') AND d.cover_text > '' THEN d.cover_text
+      WHEN ${mailSelfApplied('m.id')} THEN NULL
       WHEN a.cover_letter = 1 THEN COALESCE(v.cover_letter_text, d.cover_text)
       WHEN a.id IS NOT NULL AND a.cover_letter IS NULL AND EXISTS (SELECT 1 FROM applydesk_form_entries f JOIN applydesk_cloud_sessions s ON s.id = f.session_id
         WHERE f.match_id = m.id AND f.kind = 'cover-letter' AND s.state = 'done') THEN v.cover_letter_text END`;
