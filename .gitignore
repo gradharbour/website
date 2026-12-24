@@ -10,6 +10,22 @@ dist/server/
 # What lives where: docs/DATA-STORAGE.md. server/check-apply-desk-data.mjs fails the checks if one slips in.
 apply-desk/clients/*
 !apply-desk/clients/demo-*/
+# ApplyJet (applyjet/, docs/APPLYJET.md): the same, and what one person makes there without a client. applyjet/.gitignore says it file by file.
+applyjet/clients/*
+!applyjet/clients/README.md
+!applyjet/clients/demo-*/
+applyjet/profile/
+applyjet/profile_*/
+applyjet/data/*
+!applyjet/data/ats_hound_dict.json
+!applyjet/data/schema/
+!applyjet/data/settings/
+!applyjet/data/confirmations/
+applyjet/resumes/
+applyjet/resumes_md/
+applyjet/jobs/
+applyjet/exports/
+applyjet/*.db*
 *.env
 __pycache__/
 .pytest_cache/
