@@ -122,8 +122,11 @@ assert.equal(teamById['m-pending'].stage, 'shortlisted');
 assert.deepEqual((await page(bob)).applications.map((item) => item.id), ['m-bob']);
 console.log('Passed progress timeline: shortlisted, approved, submitted, reply and interview stages, per-application keyword match, customer isolation.');
 
-// 3. Deliverables: visible to the customer, editable only by the founder.
-assert.deepEqual((await page(alice)).deliverables.map((item) => item.status), ['not_started', 'not_started', 'not_started', 'not_started']);
+// 3. Deliverables: editable only by the founder. The team always has all four. The customer sees what is begun, and what one of their
+// services includes.
+const workOf = (progress) => progress.deliverables.map((item) => [item.service, item.status]);
+const nothingBegun = ['cv', 'linkedin', 'cover-letter', 'interview'].map((service) => [service, 'not_started']);
+assert.deepEqual([workOf(await page(alice)), workOf(await teamPage('alice'))], [[], nothingBegun]);
 const change = { service: 'cv', status: 'in_progress', note: 'First draft with you on Friday', fileUrl: '' };
 await call('/api/staff/candidates/alice/deliverables', { method: 'PUT', data: change }, 401);
 await call('/api/staff/candidates/alice/deliverables', { method: 'PUT', data: change, headers: alice }, 403);
@@ -134,9 +137,14 @@ await call('/api/staff/candidates/nobody/deliverables', { method: 'PUT', data: c
 await call('/api/staff/candidates/alice/deliverables', { method: 'PUT', data: change, headers: owner });
 await call('/api/staff/candidates/alice/deliverables', { method: 'PUT', data: { service: 'linkedin', status: 'delivered', note: 'Headline and About rewritten', fileUrl: 'https://drive.example/linkedin' }, headers: owner });
 const delivered = (await page(alice)).deliverables;
-assert.deepEqual(delivered.slice(0, 2).map((item) => [item.service, item.status, item.note]), [['cv', 'in_progress', 'First draft with you on Friday'], ['linkedin', 'delivered', 'Headline and About rewritten']]);
+assert.deepEqual(delivered.map((item) => [item.service, item.status, item.note]), [['cv', 'in_progress', 'First draft with you on Friday'], ['linkedin', 'delivered', 'Headline and About rewritten']]);
 assert.equal(delivered[1].fileUrl, 'https://drive.example/linkedin');
-assert.equal((await page(bob)).deliverables[0].status, 'not_started');
+assert.deepEqual([workOf(await page(bob)), workOf(await teamPage('bob'))], [[], nothingBegun]);
+sql.prepare(`INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, note, granted_by, granted_at, updated_by, updated_at)
+  VALUES ('grant-bob', 'bob', 'cv-rewrite', ?, ?, '', 'owner@example.com', ?, 'owner@example.com', ?)`)
+  .run(...[-86400000, 30 * 86400000].map((ms) => new Date(Date.now() + ms).toISOString().slice(0, 10)), at, at);
+assert.deepEqual(workOf(await page(bob)), [['cv', 'not_started']], 'their service includes it');
+sql.exec("DELETE FROM customer_services WHERE id = 'grant-bob'");
 assert.ok(sql.prepare("SELECT 1 FROM staff_activity WHERE subject_id = 'alice' AND action LIKE 'Updated CV Rewrite%'").get());
 console.log('Passed deliverables: founder-only edits with audit, status and link validation, customer read-only view and isolation.');
 
@@ -233,13 +241,10 @@ const html = await weekly.text();
 const shown = await reportWords('/api/report/weekly', alice);
 assert.match(shown, /Applications sent 2 /);
 assert.match(shown, /Interviews 1 /);
-assert.match(shown, /Average requirements found 70%/);
-assert.match(shown, /Average keyword match 84 out of 100/);
-// Customers never see "ATS score" (audit item 67).
-assert.doesNotMatch(html, /ATS score/);
-assert.doesNotMatch(html, /Average CV score/);
-assert.doesNotMatch(await reportWords('/api/staff/candidates/bob/weekly', owner), /Average|null/, 'no average without a tailored CV');
-assert.match(shown, /Our team is checking 1 new job for you/);
+// How well a CV matches an advert is for the team (audit item 67, and the request of 23 December 2026): no score, no average, in no report.
+for (const id of ['alice', 'bob']) assert.doesNotMatch(await reportWords('/api/staff/candidates/' + id + '/weekly', owner), /ATS|Average|keyword|out of 100|null/i);
+// A role that waits for the team's own decision is not told either. What is told: the applications that are being prepared (part 11).
+assert.doesNotMatch(shown, /preparing|checking|decide/);
 assert.match(shown, /We are working on your CV Rewrite/);
 assert.match(shown, /Your next session is/);
 assert.doesNotMatch(html, /<script>/);
@@ -253,7 +258,7 @@ assert.match(older(), /\nApplications sent: 2\n/);
 assert.match(older(), /\n1 of these applications went by email and waits for the employer to confirm it\.\n/);
 assert.match(older({ summary: { interviews: 1, atsAverage: 70, nextSteps: ['Our team is checking 1 new job for you.'] } }), /\nApplications sent: 2\nInterviews: 1\n[\s\S]*\nWhat happens next:\n- Our team is checking 1 new job for you\.\n/);
 assert.doesNotMatch(older(), /undefined|null|NaN/);
-console.log('Passed the weekly report page: counts, averages, interviews, next steps, escaping, sign-in, owner view, and an email queued by an older release.');
+console.log('Passed the weekly report page: counts, no scores, interviews, next steps, escaping, sign-in, owner view, and an email queued by an older release.');
 
 // 8. A long list keeps every application (QA 23 Dec 2026, A-extra, B3, I3). Carol has an interview from two months ago, 130
 // newer roles without an application and three applications from today. The page, the week's numbers and the weekly page
@@ -326,7 +331,7 @@ for (let index = 0; index < 130; index++) {
 // 11. A role the Apply queue closed is not waiting for anybody (QA 23 Dec 2026, F3): the weekly page, the customer's own page and
 // the team's customer file count the same roles as the queue.
 {
-  const waiting = async () => [(await (await request('/api/report/weekly', { headers: carol })).text()).match(/checking (\d+) new jobs/)[1],
+  const waiting = async () => [(await (await request('/api/report/weekly', { headers: carol })).text()).match(/We are preparing (\d+) more applications for you\./)[1],
     (await page(carol)).applications.filter((item) => item.stage === 'shortlisted').length,
     (await call('/api/staff/candidates/carol/file', { headers: owner })).file.work.matches.pending];
   assert.deepEqual(await waiting(), ['130', 130, 130]);

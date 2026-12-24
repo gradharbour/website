@@ -214,7 +214,7 @@ const queued = await call('/api/staff/candidates/alice/weekly-email', { method: 
 assert.deepEqual([queued.state, queued.mail.ready, weeklyOf(queued)], ['queued', false, [['waiting', undefined]]]);
 const key = 'weekly-alice-' + today + '-team';
 const snapshot = JSON.parse(sql.prepare('SELECT payload_json AS p FROM service_mail WHERE id = ?').get(key).p);
-assert.deepEqual(snapshot.roles, [{ company: 'Synthetic Bank', role: 'Data Analyst', status: 'reply', ats: 87 }]);
+assert.deepEqual(snapshot.roles, [{ company: 'Synthetic Bank', role: 'Data Analyst', status: 'reply' }], 'without the score of the CV, which is for the team');
 assert.deepEqual(snapshot.replies.map((item) => item.category), ['interview invitation']);
 // A sender with only one of its two settings is not a sender.
 for (const half of [{ MAIL }, { GRADHARBOUR_MAIL_FROM: 'updates@gradharbour.example' }]) assert.deepEqual((await reportsOf('alice', { ...env, ...half })).mail, { ready: false, sender: null });
@@ -223,9 +223,9 @@ const out = await call('/api/staff/candidates/alice/weekly-email', { method: 'PO
 assert.deepEqual([out.state, out.mail.ready, weeklyOf(out), sent.length], ['sent', true, [['emailed', undefined]], 1]);
 assert.deepEqual({ to: sent[0].to, from: sent[0].from, subject: sent[0].subject, replyTo: sent[0].replyTo },
   { to: 'alice@example.com', from: { email: 'updates@gradharbour.example', name: 'GradHarbour' }, subject: 'Your GradHarbour weekly report', replyTo: 'gradharbour@example.com' });
-assert.match(sent[0].text, /Data Analyst at Synthetic Bank · employer replied · CV keyword match 87 out of 100/);
+assert.match(sent[0].text, /Data Analyst at Synthetic Bank · employer replied$/m);
 assert.match(sent[0].text, /Data Analyst at Synthetic Bank · interview invitation/);
-assert.doesNotMatch(sent[0].text, /ATS score/);
+assert.doesNotMatch(sent[0].text, /ATS|keyword|out of 100/i);
 assert.match(sent[0].text, /Thanks,\nThe GradHarbour team$/);
 assert.doesNotMatch(sent[0].text, /<b>|guarantee|automated/i);
 assert.equal((await call('/api/staff/candidates/alice/weekly-email', { method: 'POST', headers: owner, data: {} }, 200, mailEnv)).state, 'already-sent');

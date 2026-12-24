@@ -188,6 +188,12 @@ const revision = () => sql.prepare("SELECT revision FROM application_permissions
 const details = (id, values) => call('/api/me/details', { method: 'PUT', headers: person(id), data: { values } });
 const setting = (data, status = 200) => call('/api/application-service', { method: 'PUT', headers: dan, data: { revision: revision(), ...data } }, status);
 const startAgain = { mode: 'active', resume: true };
+// The emails are about Application Support, so Dan and Bob have it. Carol, further down, does not.
+for (const id of ['dan', 'bob']) {
+  sql.prepare(`INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, note, granted_by, granted_at, updated_by, updated_at)
+    VALUES (?, ?, 'application-support', ?, ?, '', 'owner@example.com', ?, 'owner@example.com', ?)`)
+    .run('grant-' + id, id, day(-1), day(30), new Date().toISOString(), new Date().toISOString());
+}
 const untold = () => sql.prepare(`SELECT json_extract(payload_json, '$.mode') AS mode, next_at AS nextAt FROM service_mail
   WHERE candidate_id = 'dan' AND kind = 'service-mode' AND sent_at IS NULL`).all().map((row) => ({ ...row }));
 take();
@@ -209,6 +215,11 @@ sql.prepare("INSERT INTO candidate_cvs (candidate_id, id, filename, bytes, creat
   .run(new Date().toISOString());
 assert.equal((await details('bob', { ...profile, name: 'Bob Example' })).service.mode, 'active');
 assert.deepEqual(take(), [{ ...mail[0], to: 'bob@example.com' }]);
+// Without Application Support the same save turns the setting on too, so the team can begin the day the service starts. No email says so yet.
+sql.prepare("INSERT INTO candidate_cvs (candidate_id, id, filename, bytes, created_at) VALUES ('carol', 'cv-carol', 'cv.pdf', 1000, ?)")
+  .run(new Date().toISOString());
+assert.equal((await details('carol', { ...profile, name: 'Carol Example' })).service.mode, 'active');
+assert.deepEqual(take(), []);
 // Saving the details again while on, or the same press again, sends nothing; pausing and stopping each send one, even with email set to none.
 assert.equal((await details('dan', { ...profile, city: 'Cork' })).service.mode, 'active');
 assert.equal((await setting(startAgain)).mode, 'active');
@@ -259,4 +270,4 @@ assert.equal(untold().length, 0, 'a refused save queues nothing');
 assert.equal(take().length, 0);
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Application service email sent' AND candidate_id = 'dan'").get().n, 5);
 console.log('Passed application service emails: on, paused and stopped once each, on with the first complete details, off emails after 10 minutes, '
-  + 'a quick off and on silent, nothing for a first save while paused, a repeat save or a stale revision.');
+  + 'a quick off and on silent, nothing for a first save while paused, a repeat save, a stale revision or a customer without the service.');

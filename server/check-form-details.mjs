@@ -91,7 +91,7 @@ const { cv } = await call('/api/cv', { method: 'POST', body: pdf, type: 'applica
 // The customer's whole form, in two parts: the team's form has the first part too, and leaves the second one as the customer saved it.
 const shared = { name: 'Niamh Customer', experience: 'Graduate analyst.', skills: 'SQL, Power BI',
   facts: 'MSc Business Analytics, University of Galway.\nBuilt a sales dashboard.', linkedin: 'https://www.linkedin.com/in/niamh-example',
-  roles: 'Data Analyst, BI Analyst', locations: 'Galway, Dublin', workModes: 'Hybrid', seniority: 'Entry or graduate',
+  roles: 'Data Analyst, BI Analyst', locations: 'Galway, Dublin', workModes: 'Hybrid', seniority: 'entry',
   authorised: 'yes', workRight: 'Stamp 1G until August 2027', sponsorship: 'needs', minimumPay: 38000, exclusions: 'Example Bank', mail: 'digest' };
 const own = { phone: '+353 86 123 4567', city: 'Galway', visaType: 'stamp-1g', visaExpiry: '2027-08-31', noticePeriod: 'immediate', startDate: '2027-02-01',
   expectedPay: 42000, currentTitle: 'Intern Analyst', currentEmployer: 'Café Example', educationLevel: 'master', educationSubject: 'Business Analytics',
@@ -228,7 +228,7 @@ assert.deepEqual(candidate.service.answers, [
   ['Full name', answers.name], ['Experience summary', answers.experience], ['Verified skills', answers.skills],
   ['Verified experience, education and achievements', answers.facts], ['LinkedIn', answers.linkedin], ['Target roles', answers.roles],
   ['Preferred locations', answers.locations], ['Industries', answers.industries], ['Acceptable commute', answers.commute],
-  ['Work arrangements', answers.workModes], ['Experience level', answers.seniority], ['Employment types', answers.employmentTypes],
+  ['Work arrangements', answers.workModes], ['Experience level', 'Entry or graduate'], ['Employment types', answers.employmentTypes],
   ['Programme types', answers.programmeTypes], ['Availability to share', answers.availability], ['Share availability with recruiters', 'Yes'],
   ['Daily application limit', '4'], ['Authorised to work where you are applying', 'Yes'], ['Work authorisation details', answers.workRight],
   ['Sponsorship', 'Needs sponsorship'], ['Minimum annual salary', '€38,000'], ['Excluded employers', answers.exclusions],
@@ -281,11 +281,11 @@ sql.prepare(`INSERT INTO inbound_mail (id, from_address, candidate_id, support_m
   SELECT 'mail-1', 'niamh.customer@example.com', candidate_id, id, created_at FROM support_messages WHERE message = 'Can you look at my cover letter?'`).run();
 const helpClaim = await call('/api/bridge/claim', { method: 'POST', data: { quota: 100, calendar: false },
   headers: { Authorization: 'Bearer ' + env.GRADHARBOUR_BRIDGE_KEY } });
-// The same claim also carries the welcome email queued when this customer opened the account (audit item 37) and the
-// "service is on" email queued when this customer's details were complete above. The team's save after it sends no second one.
+// The same claim also carries the welcome email queued when this customer opened the account (audit item 37). No email says that
+// Application Support is on, although the details are complete: this customer has no such service (check-service-emails.mjs has one who does).
 const helpSubjects = helpClaim.jobs.map((job) => job.subject).filter((subject) => subject.includes('Customer help message')).sort();
 assert.deepEqual(helpSubjects, ['Customer help message: niamh.customer@example.com', '[Refund] Customer help message: niamh.customer@example.com']);
-assert.deepEqual(helpClaim.jobs.map((job) => job.subject).filter((subject) => !subject.includes('Customer help message')), ['Welcome to GradHarbour, Niamh', 'Your GradHarbour Application Support is on']);
+assert.deepEqual(helpClaim.jobs.map((job) => job.subject).filter((subject) => !subject.includes('Customer help message')), ['Welcome to GradHarbour, Niamh']);
 const refundMail = helpClaim.jobs.find((job) => job.subject.startsWith('[Refund]'));
 assert.deepEqual(refundMail.to, ['owner@example.com']);
 assert(refundMail.text.includes('I had no interviews in my support period. Can I get my refund?'));

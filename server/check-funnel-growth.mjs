@@ -466,7 +466,7 @@ for (const name of ['fit-check.html', 'book-call.html', 'index.html', 'dashboard
   const html = await page(name);
   for (const [input] of html.matchAll(/<(?:input|select|textarea)(?![^>]*type="(?:hidden|radio|checkbox|file)")(?![^>]*tabindex="-1")[^>]*>/g)) {
     const id = /id="([^"]+)"/.exec(input)?.[1];
-    const wrapped = new RegExp('<label[^>]*>[^<]*' + input.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).test(html);
+    const wrapped = new RegExp('<label[^>]*>[^<]*(?:<small>[^<]*</small>[^<]*)?' + input.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).test(html);
     assert.ok(/aria-label/.test(input) || (id && html.includes('for="' + id + '"')) || wrapped, name + ' has an unlabelled field: ' + input);
   }
 }
