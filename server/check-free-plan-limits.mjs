@@ -438,9 +438,10 @@ globalThis.Date = RealDate;
 // ---------- The agent link: one full batch of the Apply Desk client, and the 50 records an older copy of it sends (D2) ----------
 const SYNC_LIMIT = Number((await readFile(new URL('../apply-desk/applydesk/link.py', import.meta.url), 'utf8')).match(/^SYNC_LIMIT = (\d+)/m)[1]);
 const { key: agentKey } = await call('/api/staff/agents', { method: 'POST', data: { name: 'desk-limits' } }, 201);
-async function agent(path, data) {
+async function agent(path, data, headers = {}) {
   calls = 0;
-  const response = await worker.fetch(new Request(origin + path, { method: 'POST', headers: { authorization: 'Bearer ' + agentKey, 'content-type': 'application/json' }, body: JSON.stringify(data) }), env);
+  const response = await worker.fetch(new Request(origin + path, { method: data ? 'POST' : 'GET', headers: { authorization: 'Bearer ' + agentKey, ...(data ? { 'content-type': 'application/json' } : {}), ...headers },
+    body: data ? JSON.stringify(data) : undefined }), env);
   const body = await response.json();
   assert.equal(response.status, 200, path + ' after ' + calls + ' database calls: ' + JSON.stringify(body).slice(0, 300));
   return body;
@@ -517,6 +518,13 @@ const within = (label, most) => { measured.push(label + ' ' + calls); assert.ok(
   assert.deepEqual(beats.flatMap(({ query, args }) => sql.prepare('EXPLAIN QUERY PLAN ' + query).all(...args).map((row) => row.detail)
     .filter((step) => (new RegExp('^SCAN (' + GROWING.join('|') + ')').test(step) || /customer_services_expiry/.test(step)) && !small(query, step))), [], 'too many rows read by a beat');
   assert.deepEqual([beat.stop, beat.orders.length], [[], 5]);
+  // The tool reads the file of each customer again whenever something about them changed: only that customer's rows.
+  asked = [];
+  await agent('/api/agent/people/c5', null, { 'X-Candidate-Email': who(5).email });
+  const reads = asked;
+  asked = null;
+  assert.ok(reads.length > 5, 'the queries of the file were seen: ' + reads.length);
+  assert.deepEqual(scans(reads).filter((text) => !text.includes('MAX(id)')), [], "whole tables read for one customer's file");
   await agent('/api/agent/evals', { ...who(5), evals: sql.prepare("SELECT id FROM matches WHERE url LIKE 'https://boards.example.com/5/1__' LIMIT 20").all().map(({ id }) => ({ matchId: id, score: 80, verdict: 'Apply' })) });
   within('20 evaluations', 4);
   await call('/api/staff/engine/runs/r-limits-1');
