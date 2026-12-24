@@ -196,6 +196,9 @@ function role(candidateId, { cv = true, closed = false, reason = null } = {}) {
   return id;
 }
 const decide = (matchId, decision, headers = admin, status = 200) => call('/api/staff/apply-queue/' + matchId + '/decide', { method: 'POST', headers, data: { decision, ...(decision === 'decline' ? { reason: 'level' } : {}) } }, status);
+// "Stop this application" on the customer's own dashboard.
+const STOP = '/api/me/applications/stop';
+const stop = (headers, matchId, status = 200) => call(STOP, { method: 'POST', headers, data: { matchId } }, status);
 const events = (matchId) => sql.prepare('SELECT COUNT(*) AS n FROM match_decision_events WHERE match_id = ?').get(matchId).n;
 const queueRow = (matchId) => sql.prepare('SELECT * FROM applydesk_queue WHERE match_id = ?').get(matchId);
 
@@ -205,7 +208,9 @@ await call('/api/me/applydesk/confirm-team', { method: 'POST', headers: person('
 const noOk = role('c-team');
 await decide(noOk, 'approve', bookings, 403);
 assert.equal(sql.prepare('SELECT decision FROM matches WHERE id = ?').get(noOk).decision, 'pending');
-assert.deepEqual(await call('/api/matches', { headers: person('c-team') }).then((r) => [r.teamDecides, r.teamConfirmPending]), [undefined, undefined]);
+for (const path of ['/api/progress', '/api/me/details']) {
+  assert.doesNotMatch(JSON.stringify(await call(path, { headers: person('c-team') })), /teamDecides|teamConfirm/i, path);
+}
 assert.equal('teamDecides' in (await call(tm, { headers: admin })).autopilot, false);
 
 // Approve: needs a tailored CV, an open job; sets decision, decided_by and the queue state.
@@ -241,7 +246,7 @@ await decide(good, 'decline', admin, 409);
 const own = role('c-team');
 for (const decision of ['approved', 'declined']) {
   const refusedOwn = await call('/api/matches/' + own + '/decision', { method: 'POST', headers: person('c-team'), data: { decision, cvVersionId: 'v-' + own } }, 409);
-  assert.equal(refusedOwn.error ?? refusedOwn.message, 'Our team decides on roles for you.');
+  assert.equal(msg(refusedOwn), 'Our team decides on roles for you. You can only stop an application.');
 }
 assert.equal(sql.prepare('SELECT decision FROM matches WHERE id = ?').get(own).decision, 'pending');
 // A customer who never gave any OK is decided for the same way, and the team can approve straight away.
@@ -250,9 +255,9 @@ const soloRole = role('c-solo');
 await call('/api/matches/' + soloRole + '/decision', { method: 'POST', headers: person('c-solo'), data: { decision: 'approved', cvVersionId: 'v-' + soloRole } }, 409);
 await decide(soloRole, 'approve');
 assert.deepEqual([queueRow(soloRole).state, queueRow(soloRole).decided_by, events(soloRole)], ['ready-to-apply', 'akshay@example.com', 1]);
-// The customer can still withdraw an approval before an application is recorded.
-const withdrawn = await call('/api/matches/' + soloRole + '/decision', { method: 'POST', headers: person('c-solo'), data: { decision: 'withdraw' } });
-assert.equal(withdrawn.match.decision, 'declined');
+// The customer can still stop a role the team approved, before an application is recorded.
+assert.deepEqual(await stop(person('c-solo'), soloRole), { stopped: true, matchId: soloRole });
+assert.equal(sql.prepare('SELECT decision FROM matches WHERE id = ?').get(soloRole).decision, 'declined');
 // A paused customer, an ended service, an expired permit or deletion still block the team (eligibility is unchanged).
 const pausedRole = role('c-solo');
 sql.prepare("INSERT INTO applydesk_autopilot (candidate_id, running, daily_cap, started_at, version, updated_by, updated_at) VALUES ('c-solo', 0, 12, ?, 1, 'x', ?) ON CONFLICT(candidate_id) DO UPDATE SET running = 0, started_at = excluded.started_at").run(at, at);
@@ -1267,13 +1272,21 @@ assert.equal((await decide(soRole, 'approve')).match.decision, 'approved');
 // ---------- Task 14: log-in codes for the team member, read from the job mailbox only ----------
 // Deepak, 23 Dec 2026: "dont keep this login code". A customer is never asked for a code: no box, no route, no email. The code
 // comes from the customer's connected job mailbox, or the role is closed.
+// Random ids and times in milliseconds have six digits in a row too, and now and then the very six of a code below. They are taken out before
+// looking, so a row that only holds one of those is not read as a kept code.
+const RANDOM_IDS = /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|\bT\d{6}-[0-9A-Z]{8}\b|\b[0-9a-f]{32}\b|\b1\d{12}\b/g;
+const holds = (value, needle) => JSON.stringify(value, (key, item) => (typeof item === 'bigint' ? String(item) : item))
+  .replace(RANDOM_IDS, ' ').includes(needle);
 // The first table (if any) in the whole database whose rows contain the text.
 function inDatabase(needle) {
   for (const { name } of sql.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all()) {
-    for (const row of sql.prepare('SELECT * FROM "' + name + '"').all()) if (JSON.stringify(row, (key, value) => (typeof value === 'bigint' ? String(value) : value)).includes(needle)) return name;
+    if (sql.prepare('SELECT * FROM "' + name + '"').all().some((row) => holds(row, needle))) return name;
   }
   return null;
 }
+sql.prepare("INSERT INTO automation_state (key, value, updated_at) VALUES ('kept-code', 'Your code is 739415.', ?)").run(at);
+assert.equal(inDatabase('739415'), 'automation_state', 'a code that is kept is found');
+sql.prepare("DELETE FROM automation_state WHERE key = 'kept-code'").run();
 globalThis.fetch = gmailFetch;
 const codeRoute = (matchId) => QUEUE + '/' + matchId + '/code';
 const seeCode = (matchId, headers = admin, status = 200) => call(codeRoute(matchId), { method: 'POST', headers, data: {} }, status);
@@ -1312,7 +1325,9 @@ for (const [candidateId, url] of [['c-ask', 'https://www.linkedin.com/jobs/view/
   }
 }
 assert.equal(mails.length, 0, 'no email asks a customer for a code');
-assert.ok(!('codeRequests' in await call('/api/matches', { headers: person('c-ask') })), 'the dashboard answer names no code request');
+const askHome = await call('/api/progress', { headers: person('c-ask') });
+assert.equal(askHome.applications.length, 4, 'the customer sees the four roles');
+assert.doesNotMatch(JSON.stringify(askHome), /code|account/i, 'the dashboard answer names no code request');
 assert.equal(inDatabase('739415'), null, 'a code sent to the old route is not kept');
 
 // Reading the customer's job mailbox: only the last 30 minutes, a verified sender from the portal or a known system.
@@ -1428,7 +1443,7 @@ assert.equal((await seeCode(codeRole('c-gm', { host: 'careers.acme.example' })))
 // No code, ever, in any row, email or outgoing call after all of this.
 for (const secret of ['482913', 'K7M2Q9X4', '246810', '135790', '606060', '313131', '424242', '646464', '757575', '112358']) {
   assert.equal(inDatabase(secret), null, 'D1 never holds ' + secret);
-  assert.ok(!JSON.stringify(mails).includes(secret) && !JSON.stringify(fetched).includes(secret), 'no email or call carries ' + secret);
+  assert.ok(!holds(mails, secret) && !holds(fetched, secret), 'no email or call carries ' + secret);
 }
 
 // ---------- Task 18: apply pack, proof and no duplicates ----------
@@ -1868,21 +1883,28 @@ assert.equal(swMails()[2].subject, 'Application Support has started for you');
 // A customer can stop a role before it is applied: "Stop this application" closes it.
 customer('c-nf19');
 customer('c-nf19b');
-const stopPath = '/api/me/applications/stop';
-const stop = (headers, matchId, status = 200) => call(stopPath, { method: 'POST', headers, data: { matchId } }, status);
+// A role as it is on the customer's own page.
+const theirRole = async (candidateId, matchId) => {
+  const { applications } = await call('/api/progress', { headers: person(candidateId) });
+  return applications.find((item) => item.id === matchId);
+};
 const nfReady = inState('ready-to-apply', { candidateId: 'c-nf19' });
 sql.prepare("UPDATE applydesk_queue SET taken_by = 'akshay@example.com', taken_at = ? WHERE match_id = ?").run(new Date().toISOString(), nfReady);
-const stoppableList = (await call('/api/matches', { headers: person('c-nf19') })).stoppable;
-assert.ok(Array.isArray(stoppableList) && stoppableList.includes(nfReady), '/api/matches says which roles can be stopped');
+assert.equal((await theirRole('c-nf19', nfReady)).stage, 'approved', 'the page shows it in preparation, so it can be stopped');
 await stop(person('c-nf19b'), nfReady, 404);
 assert.equal(queueRow(nfReady).state, 'ready-to-apply', 'another customer cannot stop it');
 await stop(person('c-nf19'), nfReady);
 assert.equal(queueRow(nfReady).state, 'closed');
 assert.equal(queueRow(nfReady).taken_by, null, 'the hold is released');
-assert.equal(auditCount('Customer said not for me', nfReady), 1);
-await stop(person('c-nf19'), nfReady, 409);
+assert.equal(auditCount('Customer stopped the application', nfReady), 1);
+const nfStopped = await theirRole('c-nf19', nfReady);
+assert.deepEqual([nfStopped.stage, nfStopped.stoppedByCustomer], ['declined', true], 'the page says who stopped it');
+await stop(person('c-nf19'), nfReady);
+assert.equal(auditCount('Customer stopped the application', nfReady), 1, 'pressing again is no error and no second stop');
 const nfDecide = inState('ready-to-decide', { candidateId: 'c-nf19' });
-assert.match(msg(await stop(person('c-nf19'), nfDecide, 409)), /^Our team is still checking this role\. Contact us to stop it\.$/, 'a role still to decide is not stopped here');
+assert.equal((await theirRole('c-nf19', nfDecide)).stage, 'shortlisted');
+await stop(person('c-nf19'), nfDecide);
+assert.equal(queueRow(nfDecide).state, 'closed', 'a role still to decide can be stopped too');
 for (const state of ['needs-person', 'waiting-customer']) {
   const roleId = inState(state, { candidateId: 'c-nf19', reason: 'captcha' });
   await stop(person('c-nf19'), roleId);
@@ -1892,7 +1914,7 @@ const nfApplied = appliedRole('c-nf19').matchId;
 assert.match(msg(await stop(person('c-nf19'), nfApplied, 409)), /already applied/i);
 assert.equal(queueRow(nfApplied).state, 'applied');
 await stop(person('c-nf19'), 'nope', 404);
-await call(stopPath, { method: 'GET', headers: person('c-nf19') }, 405);
+await call(STOP, { method: 'GET', headers: person('c-nf19') }, 405);
 
 // Customer data deletion also removes this task's markers.
 customer('c-er19');
@@ -2099,12 +2121,12 @@ delete env.GRADHARBOUR_RESEND_KEY;
   const past = await linkRecord({ kind: 'application', past: true, url: 'https://example.com/' + pastRole, submittedOn: dublinToday });
   assert.equal(past.results[0].state, 'created', JSON.stringify(past));
   assert.equal(queueRow(pastRole).state, 'applied', 'an imported past application moves the row to Applied');
-  // The customer's own list leaves out roles not prepared yet (no tailored CV) and roles dropped as a duplicate; the team sees all.
+  // The customer's own page leaves out roles not prepared yet (no tailored CV) and roles dropped as a duplicate; the team sees all.
   const noCv = role('c-dup', { cv: false });
   const withCv = inState('ready-to-decide', { candidateId: 'c-dup' });
   const droppedWithCv = inState('ready-to-decide', { candidateId: 'c-dup' });
   sql.prepare("UPDATE applydesk_queue SET state = 'closed', note = 'Dropped: duplicate. Already applied to Acme on 2026-12-01.' WHERE match_id = ?").run(droppedWithCv);
-  const seen = (await call('/api/matches', { headers: person('c-dup') })).matches.map((m) => m.id);
+  const seen = (await call('/api/progress', { headers: person('c-dup') })).applications.map((item) => item.id);
   for (const hidden of [noCv, droppedWithCv, dropped1]) assert.ok(!seen.includes(hidden), hidden + ' is not shown to the customer');
   for (const shown of [withCv, appliedByAgent, stuck]) assert.ok(seen.includes(shown), shown + ' is shown to the customer');
   const team = (await call('/api/staff/matches?candidateId=c-dup', { headers: admin })).matches.map((m) => m.id);
@@ -2130,7 +2152,6 @@ delete env.GRADHARBOUR_RESEND_KEY;
   };
   const patchApp = (id, status, headers = admin, extra = {}, expect = 200) => call('/api/staff/applications/' + id, { method: 'PATCH', headers,
     data: { status, previousUpdatedAt: sql.prepare('SELECT updated_at AS u FROM applications WHERE id = ?').get(id).u, ...extra } }, expect);
-  const withdraw = (id, matchId, status = 200) => call('/api/matches/' + matchId + '/decision', { method: 'POST', headers: person(id), data: { decision: 'withdraw' } }, status);
   // Database calls of one request: a batch counts as one, as on D1.
   const countCalls = async (work) => {
     const real = { first: Statement.prototype.first, all: Statement.prototype.all, run: Statement.prototype.run, batch: DB.batch };
@@ -2182,7 +2203,7 @@ delete env.GRADHARBOUR_RESEND_KEY;
     const item = (await call(QUEUE + '?state=ready-to-decide', { headers: admin })).items.find((entry) => entry.matchId === twin.match.id);
     assert.deepEqual([item?.note, item?.dropped], [twin.queue.note, null], 'the queue shows it with the note, not as dropped');
     await uploadCv(twin.match.id, 'twin');
-    assert.ok((await call('/api/matches', { headers: person('c-hand') })).matches.some((match) => match.id === twin.match.id), 'the customer sees it like any other role');
+    assert.equal((await theirRole('c-hand', twin.match.id))?.stage, 'shortlisted', 'the customer sees it like any other role');
     await decide(twin.match.id, 'approve');
     assert.equal(queueRow(twin.match.id).state, 'ready-to-apply', 'and it can be approved');
   });
@@ -2243,7 +2264,7 @@ delete env.GRADHARBOUR_RESEND_KEY;
     for (const state of ['ready-to-apply', 'needs-person', 'waiting-customer']) {
       const id = inState(state, { candidateId: 'c-stopapp', reason: state === 'ready-to-apply' ? null : 'captcha' });
       sql.prepare("UPDATE applydesk_queue SET taken_by = 'akshay@example.com', taken_at = ? WHERE match_id = ?").run(new Date().toISOString(), id);
-      await withdraw('c-stopapp', id);
+      await stop(person('c-stopapp'), id);
       const row = queueRow(id);
       assert.deepEqual([row.state, row.taken_by, row.taken_at, row.note], ['closed', null, null, 'The customer stopped this application'], state);
       assert.equal(matchRow(id).decision, 'declined');
@@ -2251,14 +2272,14 @@ delete env.GRADHARBOUR_RESEND_KEY;
       assert.equal(matchRow(id).closed_at, null, 'never the employer closed the job');
       assert.equal(auditCount('Customer stopped the application', id), 1);
       assert.equal(auditCount('Match declined', id), 0, 'one line in the activity log, not two');
-      await withdraw('c-stopapp', id);
+      await stop(person('c-stopapp'), id);
       assert.equal(auditCount('Customer stopped the application', id), 1, 'again changes nothing');
     }
     const other = inState('ready-to-apply', { candidateId: 'c-stopapp' });
-    await withdraw('c-hand', other, 404);
+    await stop(person('c-hand'), other, 404);
     assert.equal(queueRow(other).state, 'ready-to-apply', 'another customer cannot stop it');
     const sent = appliedRole('c-stopapp').matchId;
-    await withdraw('c-stopapp', sent, 409);
+    await stop(person('c-stopapp'), sent, 409);
     assert.equal(queueRow(sent).state, 'applied', 'an application that was sent stays');
   });
   await qa('D1 rows stuck before the fix', async () => {
@@ -2272,8 +2293,10 @@ delete env.GRADHARBOUR_RESEND_KEY;
     assert.equal(msg(await call(QUEUE + '/' + held + '/pack', { headers: admin }, 409)), why);
     const items = (await call(QUEUE, { headers: admin })).items;
     assert.deepEqual([id, held].map((one) => items.find((item) => item.matchId === one).blocked), [why, why], 'the list says so');
-    const theirs = await call('/api/matches', { headers: person('c-stopapp') });
-    assert.ok(![id, held].some((one) => theirs.stoppable.includes(one)), 'and has nothing left to stop');
+    for (const one of [id, held]) {
+      const { stage, stoppedByCustomer } = await theirRole('c-stopapp', one);
+      assert.deepEqual([stage, stoppedByCustomer], ['declined', true], 'the customer sees it as stopped, with nothing left to stop');
+    }
     await move(id, 'closed', {}, owner);
     assert.equal(queueRow(id).state, 'closed', 'an owner can clear it');
     const team = inState('ready-to-apply', { candidateId: 'c-stopapp' });
@@ -2296,7 +2319,9 @@ delete env.GRADHARBOUR_RESEND_KEY;
     await stop(person('c-notme'), pending);
     assert.equal(matchRow(pending).decision, 'declined', 'also a role whose CV was replaced');
     const deciding = inState('ready-to-decide', { candidateId: 'c-notme' });
-    assert.equal(msg(await stop(person('c-notme'), deciding, 409)), 'Our team is still checking this role. Contact us to stop it.');
+    await stop(person('c-notme'), deciding);
+    assert.deepEqual([queueRow(deciding).state, matchRow(deciding).decision], ['closed', 'declined'], 'also a role the team has not decided on yet');
+    assert.ok(matchRow(deciding).withdrawn_at);
   });
   await qa('D6 a close by the team', async () => {
     const id = inState('ready-to-apply', { candidateId: 'c-notme' });
@@ -2304,8 +2329,9 @@ delete env.GRADHARBOUR_RESEND_KEY;
     const row = matchRow(id);
     assert.deepEqual([row.decision, row.withdrawn_at, row.closed_at], ['declined', null, null]);
     assert.equal(row.decided_at, queueRow(id).state_at);
-    const seen = (await call('/api/matches', { headers: person('c-notme') })).matches.find((item) => item.id === id);
+    const seen = (await call('/api/staff/matches?candidateId=c-notme', { headers: admin })).matches.find((item) => item.id === id);
     assert.deepEqual([seen.decision, seen.withdrawnAt, seen.closedAt], ['declined', null, null]);
+    assert.equal(await theirRole('c-notme', id), undefined, 'the customer page does not call it stopped by the customer: the role is gone');
     const sent = appliedRole('c-notme').matchId;
     await move(sent, 'closed', {}, owner);
     assert.equal(matchRow(sent).decision, 'approved', 'closing a role that was applied for changes nothing for the customer');
@@ -2389,8 +2415,7 @@ delete env.GRADHARBOUR_RESEND_KEY;
       applied: ({ id }) => move(id, 'applied', {}, owner),
       closed: ({ id }) => move(id, 'closed', {}, owner),
       'waiting on the customer': ({ id }) => move(id, 'waiting-customer', {}, owner),
-      'stopped with Stop this application': ({ id }) => withdraw('c-task8', id),
-      'stopped while the team works on it': ({ id }) => stop(person('c-task8'), id),
+      'stopped by the customer': ({ id }) => stop(person('c-task8'), id),
       'recorded on the customer record': ({ id }) => call('/api/staff/applications', { method: 'POST', headers: admin, data: { matchId: id, cvVersionId: 'v-' + id } }, 201),
       'given a new CV': ({ id }) => uploadCv(id, 'task'),
     };
@@ -2537,14 +2562,14 @@ delete env.GRADHARBOUR_RESEND_KEY;
     assert.equal(msg(await take(early, admin, 409)), 'Check the posting is still open first.', 'before applying it is still asked');
   });
 
-  // H10: a customer's CV list is found through their own roles, never by reading every application there is.
+  // H10: the CVs of a customer (their copy of their data has the list) are found through their own roles, never by reading every application there is.
   await qa('H10 the CV list reads no whole table', async () => {
     const one = appliedRole('c-after').matchId;
     const other = inState('ready-to-apply', { candidateId: 'c-after' });
     const real = DB.prepare; const asked = [];
     DB.prepare = (query) => { if (query.includes('FROM application_cv_versions v JOIN matches m')) asked.push(query); return real(query); };
     let versions;
-    try { versions = (await call('/api/cv-versions', { headers: person('c-after') })).versions; } finally { DB.prepare = real; }
+    try { versions = (await call('/api/application-service/export', { headers: person('c-after') })).cvs; } finally { DB.prepare = real; }
     assert.equal(asked.length, 1);
     const plan = sql.prepare('EXPLAIN QUERY PLAN ' + asked[0].replace(/\?1/g, "'c-after'").replace(/\?/g, "'c-after'")).all().map((step) => step.detail);
     assert.ok(!plan.some((step) => /^SCAN [avm]\b/.test(step)), plan.join(' | '));
@@ -2556,9 +2581,11 @@ delete env.GRADHARBOUR_RESEND_KEY;
   // The customer's own route: only stopping is possible, and the text says so.
   await qa('I11 the customer route has no approve wording', async () => {
     const id = role('c-hand');
-    const answer = msg(await call('/api/matches/' + id + '/decision', { method: 'POST', headers: person('c-hand'), data: { decision: 'maybe' } }, 422));
-    assert.doesNotMatch(answer, /approve|decline/i);
-    for (const decision of ['approved', 'declined']) assert.equal(msg(await call('/api/matches/' + id + '/decision', { method: 'POST', headers: person('c-hand'), data: { decision } }, 409)), 'Our team decides on roles for you.');
+    for (const decision of ['maybe', 'approved', 'declined']) {
+      const answer = msg(await call('/api/matches/' + id + '/decision', { method: 'POST', headers: person('c-hand'), data: { decision } }, 409));
+      assert.equal(answer, 'Our team decides on roles for you. You can only stop an application.');
+    }
+    assert.equal(matchRow(id).decision, 'pending');
   });
 
   // Second round: saying no harms nobody. A role of a customer who cannot be applied for now is declined or closed by the person who

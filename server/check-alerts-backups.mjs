@@ -179,12 +179,12 @@ await cron(t0 + HOUR);
 await cron(t0 + 22 * HOUR);
 assert.equal(sent.length, 1, 'no repeat within 23 hours while the problem lasts');
 // A new problem the same day is emailed at once, with the open ones.
-for (let i = 0; i < 5; i += 1) await request('/api/profile', { headers: { ...customer, 'cf-ray': 'ray-' + i }, useEnv: { ...env, DB: { prepare(query) {
+for (let i = 0; i < 5; i += 1) await request('/api/me/details', { headers: { ...customer, 'cf-ray': 'ray-' + i }, useEnv: { ...env, DB: { prepare(query) {
   if (/candidate_profiles/.test(query)) throw new Error('broken'); return DB.prepare(query); }, batch: DB.batch } } });
 await cron(t0 + 22 * HOUR + 30 * 60000);
 assert.equal(sent.length, 2, 'a new problem is emailed');
 assert.match(sent[1].body.text, /5 server errors in the last 24 hours/);
-assert.match(sent[1].body.text, /\/api\/profile \(5\)/);
+assert.match(sent[1].body.text, /\/api\/me\/details \(5\)/);
 assert.match(sent[1].body.text, /Daily backups are off/, 'the email lists every open alert');
 // Next day, the backup is still off: one more email.
 await cron(t0 + DAY);

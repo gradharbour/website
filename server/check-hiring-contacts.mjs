@@ -158,10 +158,10 @@ for (const id of ['owner', 'desk', 'admin']) await call('/api/account', { method
 await call('/api/staff/access', { method: 'PUT', headers: owner, data: { email: 'desk@example.com', role: 'bookings', enabled: true } });
 await call('/api/staff/access', { method: 'PUT', headers: owner, data: { email: 'admin@example.com', role: 'admin', enabled: true } });
 for (const id of ['eva', 'liam', 'noname']) await call('/api/account', { method: 'POST', headers: as(id) });
-await call('/api/profile', { method: 'PUT', headers: as('eva'), data: { name: 'Eva Example', location: 'Dublin', educationLevel: 'MSc Marketing',
-  targetRoles: 'SDR', skills: 'Sales, CRM, Cold calling', employmentPreferences: '' } });
-await call('/api/profile', { method: 'PUT', headers: as('liam'), data: { name: 'Liam Test', location: 'Cork', educationLevel: 'BSc', targetRoles: 'Engineer',
-  skills: 'Python', employmentPreferences: '' } });
+await call('/api/me/details', { method: 'PUT', headers: as('eva'), data: { values: { name: 'Eva Example', locations: 'Dublin', educationLevel: 'master',
+  educationSubject: 'Marketing', roles: 'SDR', skills: 'Sales, CRM, Cold calling' } } });
+await call('/api/me/details', { method: 'PUT', headers: as('liam'), data: { values: { name: 'Liam Test', locations: 'Cork', educationLevel: 'bachelor',
+  roles: 'Engineer', skills: 'Python' } } });
 const addRole = (id, candidate, company, title, url, status = 'submitted') => {
   sql.prepare("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at) VALUES (?, ?, ?, ?, 'Dublin', ?, '', 'approved', ?)")
     .run(id, candidate, company, title, url, at);
@@ -257,6 +257,8 @@ const draftOf = async (matchId, contactId, status = 200, headers = owner) => cal
 const noraDraft = (await draftOf('m-acme', nora.id)).draft;
 assert.match(noraDraft.body, /^Hello Nora,/);
 assert.match(noraDraft.body, /Eva Example recently applied for the Sales Development Representative role at Acme\./);
+assert.match(noraDraft.body, /\n- Education: Master's\n- Skills: Sales, CRM, Cold calling\n- Based in: Dublin\n/,
+  'the facts are the ones the customer saved in the form');
 let drafts = 0;
 for (const r of data.roles) for (const c of r.contacts) {
   const { draft: text } = await draftOf(r.matchId, c.id);
@@ -274,7 +276,11 @@ await call('/api/staff/hiring-contacts/draft', { headers: owner }, 422);
 await call('/api/staff/hiring-contacts/draft', { method: 'POST', headers: owner, data: {} }, 405);
 assert.deepEqual(data.counts, { roles: 4, withContacts: 4, contacts: 7, sent: 0, doNotContact: 3 });
 // The customer never sees any of it.
-assert.ok(!JSON.stringify(await call('/api/matches', { headers: as('eva') })).match(/nora@|hiring/i), 'nothing on the customer\'s pages');
+const theirPage = await call('/api/progress', { headers: as('eva') });
+assert.ok(theirPage.applications.some((item) => item.id === 'm-acme'), 'the customer sees the role');
+for (const answer of [theirPage, await call('/api/me/details', { headers: as('eva') })]) {
+  assert.doesNotMatch(JSON.stringify(answer), /nora@|hiring/i, 'nothing of its contacts on the customer\'s pages');
+}
 
 // Mark sent by hand: once per contact per role, only a linked contact, only a sent role.
 const sent = (matchId, contactId, status = 200, headers = owner) => call('/api/staff/hiring-contacts/sent', { method: 'POST', headers, data: { matchId, contactId } }, status);

@@ -114,10 +114,10 @@ async function agent(path, { method = 'GET', data, raw, auth } = {}, status = 20
 for (const id of ['owner', 'desk', 'admin', 'eva', 'liam']) await call('/api/account', { method: 'POST', headers: as(id) });
 await call('/api/staff/access', { method: 'PUT', data: { email: 'desk@example.com', role: 'bookings', enabled: true } });
 await call('/api/staff/access', { method: 'PUT', data: { email: 'admin@example.com', role: 'admin', enabled: true } });
-await call('/api/profile', { method: 'PUT', headers: as('eva'), data: { name: 'Eva Example', location: 'Dublin, Ireland', educationLevel: 'MSc Marketing',
-  targetRoles: 'Sales Development Representative (SDR), Account Executive', skills: 'Sales, CRM', employmentPreferences: '' } });
-await call('/api/profile', { method: 'PUT', headers: as('liam'), data: { name: 'Liam Test', location: 'Cork', educationLevel: 'BSc', targetRoles: 'Nurse',
-  skills: 'Care', employmentPreferences: '' } });
+await call('/api/me/details', { method: 'PUT', headers: as('eva'), data: { values: { name: 'Eva Example', locations: 'Dublin, Ireland', educationLevel: 'master',
+  educationSubject: 'Marketing', roles: 'Sales Development Representative (SDR), Account Executive', skills: 'Sales, CRM' } } });
+await call('/api/me/details', { method: 'PUT', headers: as('liam'), data: { values: { name: 'Liam Test', locations: 'Cork', educationLevel: 'bachelor',
+  roles: 'Nurse', skills: 'Care' } } });
 
 // 1. The key: an owner chooses what it opens. A Scrape Studio key sees no customer.
 studioKey = (await call('/api/staff/agents', { method: 'POST', data: { name: 'scrape-studio', scope: 'scraper' } }, 201)).key;

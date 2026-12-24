@@ -62,7 +62,9 @@ for (const setting of [undefined, '', 'google ', 'Headers', 'platform']) {
   assert.equal(session.status, 200);
   assert.equal((await session.json()).user, null, 'forged owner headers sign nobody in when the setting is ' + JSON.stringify(setting));
   assert.equal((await request('/api/staff/launch', { headers: owner, useEnv: open })).status, 401, 'no staff access through headers: ' + JSON.stringify(setting));
-  assert.equal((await request('/api/profile', { headers: owner, useEnv: open })).status, 401, 'no customer access through headers: ' + JSON.stringify(setting));
+  for (const path of ['/api/progress', '/api/me/details']) {
+    assert.equal((await request(path, { headers: owner, useEnv: open })).status, 401, 'no customer access through headers: ' + path + ' ' + JSON.stringify(setting));
+  }
 }
 // Google mode ignores the headers too.
 assert.equal((await (await request('/api/session', { headers: owner, useEnv: { ...base, GRADHARBOUR_ACCOUNT_SIGN_IN: 'google',
@@ -337,15 +339,15 @@ console.log('PASS 85: deletion reminders');
 const broken = { ...env, DB: { prepare(query) { if (/candidate_profiles/.test(query)) throw new Error('boom for niamh.secret@example.com 0871234567'); return DB.prepare(query); }, batch: DB.batch } };
 const logged = [];
 console.error = (...args) => logged.push(args.map((arg) => typeof arg === 'string' ? arg : JSON.stringify(arg)).join(' '));
-const failed = await worker.fetch(new Request(origin + '/api/profile', { headers: { origin, 'cf-ray': '8f00aa11bb22cc33-DUB', ...who(people.kept) } }), broken);
+const failed = await worker.fetch(new Request(origin + '/api/me/details', { headers: { origin, 'cf-ray': '8f00aa11bb22cc33-DUB', ...who(people.kept) } }), broken);
 console.error = realError;
 assert.equal(failed.status, 503);
 assert.equal(failed.headers.get('x-request-id'), '8f00aa11bb22cc33-DUB', 'the answer names the request id for support');
 const line = logged.find((entry) => entry.includes('request failed'));
 assert(line, 'the failure is logged');
-assert(line.includes('8f00aa11bb22cc33-DUB') && line.includes('/api/profile') && line.includes('GET'), 'request id, method and route are logged: ' + line);
+assert(line.includes('8f00aa11bb22cc33-DUB') && line.includes('/api/me/details') && line.includes('GET'), 'request id, method and route are logged: ' + line);
 assert(!/@|0871234567|niamh/.test(line), 'no personal data in the log line: ' + line);
-assert.equal(count("SELECT total AS n FROM ops_error_counts WHERE route = '/api/profile'"), 1, 'errors are counted per route for the alerts');
+assert.equal(count("SELECT total AS n FROM ops_error_counts WHERE route = '/api/me/details'"), 1, 'errors are counted per route for the alerts');
 console.error = () => {};
 await worker.fetch(new Request(origin + '/api/cv/0f8c2b7e-1a2b-4c3d-9e8f-123456789abc', { headers: { origin, ...who(people.kept) } }),
   { ...broken, DB: { prepare() { throw new Error('down'); }, batch() { throw new Error('down'); } } });
