@@ -57,9 +57,9 @@ async function engineLife(db, at) {
 
 // ---------- Checks of what the tool sends ----------
 const engineObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-// One line of text, cut to size: a tool cannot count characters, and half a note is better than a run nobody sees.
+// One line of text, cut to size and without half an emoji: a tool cannot count characters, and half a note is better than a run nobody sees.
 function engineLine(value, max) {
-  return typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max).replace(/[\ud800-\udbff]$/, '') : '';
+  return typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max).replace(/\p{Cs}/gu, '') : '';
 }
 const engineCount = (value) => Number.isInteger(value) && value >= 0 && value <= 100000 ? value : null;
 const engineTime = (value) => {
@@ -252,7 +252,7 @@ function engineEval(item, runId, at) {
   const detail = { confidence: engineLine(item.confidence, 20), real: engineLine(item.real, 200), gaps: words(item.gaps, 5, 120), lead: words(item.lead, 3, 200),
     rows: (Array.isArray(item.rows) ? item.rows : []).filter(engineObject).slice(0, 12).map((row) => ({ need: engineLine(row.need, 120), weight: Number.isInteger(row.weight) && row.weight >= 0 && row.weight <= 10 ? row.weight : null,
       fit: engineLine(row.fit, 20), proof: engineLine(row.proof, 200) })).filter((row) => row.need), at, ...(runId ? { runId } : {}) };
-  while (JSON.stringify(detail).length > 4000) detail.rows.pop();
+  while (detail.rows.length && JSON.stringify(detail).length > 4000) detail.rows.pop();
   return { fit: agentFit({ score: item.score, verdict: item.verdict, flags: item.flags }), detail: JSON.stringify(detail) };
 }
 
@@ -336,7 +336,10 @@ function engineMeeting(value) {
   if (!meeting) fail(422, 'Send meeting with start and end (date, time and offset, at most 12 hours apart), timeZone, and if known format, location, an https link and deadline.');
   const state = value.state ?? 'confirmed';
   if (!ENGINE_MEETING_STATES.includes(state)) fail(422, 'Choose the state of the meeting: ' + ENGINE_MEETING_STATES.join(', ') + '.');
-  return JSON.stringify({ ...meeting, with: engineLine(value.with, 200), state });
+  const text = (link) => JSON.stringify({ ...meeting, link, with: engineLine(value.with, 200), state });
+  // The column takes 2,000 characters. The interview without its link is better than no interview.
+  const fits = [text(meeting.link), text('')].find((item) => item.length <= 2000);
+  return fits ?? fail(422, 'The meeting is too long to keep. Send a shorter format and location.');
 }
 
 function engineLinkRoute(request, env, url, agent) {

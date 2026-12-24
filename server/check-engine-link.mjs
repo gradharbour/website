@@ -387,6 +387,10 @@ const roleRow = (id) => ({ ...get('SELECT fit_json AS fit, eval_json AS eval, de
   // Sent again: written over in place. Very long: the rows go, the rest stays, and the database takes it.
   await evals(A, [{ ...good, score: 71, rows: Array(12).fill({ need: 'n'.repeat(120), weight: 1, fit: 'weak', proof: 'ü'.repeat(200) }) }]);
   assert.deepEqual([JSON.parse(roleRow(a1).fit).score, JSON.parse(roleRow(a1).eval).rows.length < 12, roleRow(a1).eval.length <= 4000], [71, true, true]);
+  // Half an emoji counts six letters in JSON. It goes, also when no row is left that could make room.
+  const half = '\udc00a\ud83d '.repeat(60);
+  await evals(A, [{ ...good, score: 71, real: half, gaps: Array(5).fill(half), lead: Array(3).fill(half), rows: [] }]);
+  assert.deepEqual([JSON.parse(roleRow(a1).eval).real.slice(0, 5), roleRow(a1).eval.length <= 4000], ['a a a', true]);
   // A decided and a closed role stay as they are, also when the team decides in that very moment.
   put("UPDATE matches SET decision = 'declined', decided_at = ? WHERE id = ?", minutes(0), a2);
   assert.match((await evals(A, [{ ...good, matchId: a2 }])).results[0].why, /already decided/);
@@ -527,6 +531,11 @@ const summaries = (who) => get('SELECT COUNT(*) AS n FROM applydesk_runs WHERE c
   assert.equal((await mail({ meeting: { ...meeting, state: 'maybe' } }))[0].status, 422);
   assert.equal((await mail({ meeting: 'tomorrow' }))[0].status, 422);
   assert.equal((await mail({ subject: 'Without one' }))[0].state, 'created');
+  // A link too long for the column: the interview comes in without it, and the other records of the call are not lost.
+  const [far, next] = await sync([{ kind: 'email', ...A, url: job('a1'), category: 'interview', from: 'hr@example.com', subject: 'Long link', receivedOn: minutes(0).slice(0, 10), meeting: { ...meeting, link: 'https://meet.example.com/' + 'x'.repeat(1950) } },
+    { kind: 'email', ...A, url: job('a1'), category: 'info', from: 'hr@example.com', subject: 'After it', receivedOn: minutes(0).slice(0, 10) }]);
+  assert.deepEqual([far.state, next.state], ['created', 'created']);
+  assert.deepEqual([JSON.parse(get('SELECT meeting_json AS meeting FROM application_updates WHERE id = ?', far.id).meeting)].map((item) => [item.link, item.with]), [['', 'Ms Byrne']]);
 }
 
 // ---------- Paused by the team (decision 7) ----------
