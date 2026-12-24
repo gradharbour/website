@@ -155,7 +155,7 @@ async function listEnquiries(db, query) {
   const afterId = query.get('after');
   const spam = query.get('spam') || 'hide';
   const form = query.get('form') || 'all';
-  const search = field(query.get('q'), 'Search', 100).toLowerCase();
+  const search = searchWays(field(query.get('q'), 'Search', 100));
   const range = crmRange(query);
   if (state !== 'all' && !ENQUIRY_STATES.has(state)) fail(422, 'Choose a valid enquiry status.');
   if (!ENQUIRY_SPAM_VIEWS.includes(spam)) fail(422, 'Choose a valid spam view.');
@@ -163,21 +163,20 @@ async function listEnquiries(db, query) {
   if ((afterDate !== null || afterId !== null) &&
       (!afterDate || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(afterDate) ||
        !afterId || !/^[0-9a-f-]{36}$/i.test(afterId))) fail(422, 'Choose a valid message page.');
-  // Every filter but the spam view. The hidden-spam count uses these, so it counts only the spam the other filters let through.
+  // Every filter but the spam view, in two parts, as the search comes last. The hidden-spam count uses these, so it counts only the spam the other filters let through.
   const others = `(?1 = 'all' OR e.workflow_status = ?1) AND (?2 IS NULL OR e.created_at >= ?2) AND (?3 IS NULL OR e.created_at < ?3)
-    AND (?5 = 'all' OR ${CRM_FORM_KIND} = ?5)
-    AND (?6 = '' OR instr(lower(COALESCE(e.customer_name, '') || ' ' || COALESCE(e.reply_email, '') || ' ' || e.message), ?6) > 0)`;
-  const filters = `${others} AND (?4 = 'all' OR (?4 = 'only' AND e.spam_status = 'spam') OR (?4 = 'hide' AND e.spam_status <> 'spam'))`;
+    AND (?5 = 'all' OR ${CRM_FORM_KIND} = ?5)`;
+  const found = `(?6 IS NULL OR ${searchIn("concat_ws(' ', e.customer_name, e.reply_email, e.message)", '?6')})`;
+  const shown = "(?4 = 'all' OR (?4 = 'only' AND e.spam_status = 'spam') OR (?4 = 'hide' AND e.spam_status <> 'spam'))";
   const params = [state, range.start, range.end, spam, form, search];
   const [rows, counts, blocked, held] = await Promise.all([
     all(stmt(db, `SELECT ${CRM_ENQUIRY_FIELDS}, ${CRM_FORM_KIND} AS form,
       (SELECT thread_id FROM booking_mail b WHERE b.enquiry_id = e.id AND b.kind = 'customer') AS replyThread
-      FROM public_enquiries e WHERE ${filters} AND (?7 IS NULL OR e.created_at < ?7 OR (e.created_at = ?7 AND e.id > ?8))
+      FROM public_enquiries e WHERE ${others} AND ${shown} AND (?7 IS NULL OR e.created_at < ?7 OR (e.created_at = ?7 AND e.id > ?8)) AND ${found}
       ORDER BY e.created_at DESC, e.id LIMIT ?9`, ...params, afterDate, afterId, ENQUIRY_PAGE_SIZE + 1)),
-    stmt(db, `SELECT (SELECT COUNT(*) FROM public_enquiries e WHERE ${filters}) AS total,
-      (SELECT COUNT(*) FROM public_enquiries WHERE workflow_status = 'new' AND spam_status <> 'spam') AS waiting,
-      (SELECT COUNT(*) FROM public_enquiries e WHERE ${others} AND e.spam_status = 'spam') AS spam`,
-    ...params).first(),
+    stmt(db, `SELECT COALESCE(SUM(${shown}), 0) AS total, COALESCE(SUM(e.spam_status = 'spam'), 0) AS spam,
+      (SELECT COUNT(*) FROM public_enquiries WHERE workflow_status = 'new' AND spam_status <> 'spam') AS waiting
+      FROM public_enquiries e WHERE ${others} AND ${found}`, ...params).first(),
     // Bots and fake, throwaway or misspelled email addresses are refused, so only their daily counts exist.
     all(stmt(db, 'SELECT name, SUM(total) AS total FROM crm_daily_counts WHERE (? IS NULL OR day >= ?) AND (? IS NULL OR day <= ?) GROUP BY name',
       range.from, range.from, range.to, range.to)),
@@ -233,12 +232,12 @@ function staffCandidateRecord({ candidateId, email, shownName, cvId, cvFilename,
 }
 
 async function staffCandidates(db, query) {
-  const keyword = field(query.get('q'), 'Candidate search', 160).toLowerCase();
+  const keyword = searchWays(field(query.get('q'), 'Candidate search', 160));
   const offset = Number(query.get('offset') || 0);
   if (!Number.isSafeInteger(offset) || offset < 0) fail(422, 'Choose a valid candidate page.');
   const size = 50;
   const rows = await all(stmt(db, `${staffCandidateQuery()}
-    WHERE instr(lower(c.email), ?1) > 0 OR instr(lower(coalesce(${CUSTOMER_NAME}, '')), ?1) > 0
+    WHERE ?1 IS NULL OR ${searchIn(`concat_ws(' ', c.email, ${CUSTOMER_NAME})`, '?1')}
     ORDER BY c.created_at DESC, c.id LIMIT ?2 OFFSET ?3`, keyword, size + 1, offset));
   return json({ candidates: rows.slice(0, size).map(staffCandidateRecord), nextOffset: rows.length > size ? offset + size : null });
 }
@@ -481,9 +480,9 @@ async function staffActivity(db, query) {
       s.subject_id AS subjectId, s.candidate_id AS candidateId, c.email AS candidateEmail, s.details, s.occurred_at AS occurredAt
     FROM staff_activity s LEFT JOIN candidates c ON c.id = s.candidate_id
     WHERE (?1 = '' OR s.actor_kind = ?1) AND (?2 IS NULL OR s.id < ?2)
-      AND (?3 IS NULL OR upper(s.tracking_id) = upper(?4) OR instr(lower(s.actor_email), ?3) > 0 OR instr(lower(c.email), ?3) > 0
-        OR instr(${searchSql('s.action')}, ?3) > 0 OR s.subject_id = ?4 OR s.candidate_id = ?4)
-    ORDER BY s.id DESC LIMIT 51`, kind, before, searchText(q), q));
+      AND (?3 IS NULL OR upper(s.tracking_id) = upper(?4) OR s.subject_id = ?4 OR s.candidate_id = ?4
+        OR ${searchIn("concat_ws(' ', s.actor_email, c.email, s.action)", '?3')})
+    ORDER BY s.id DESC LIMIT 51`, kind, before, searchWays(q), q));
   const page = rows.slice(0, 50).map(({ details, ...row }) => {
     let parsed = null;
     try { parsed = details ? JSON.parse(details) : null; } catch { parsed = null; }

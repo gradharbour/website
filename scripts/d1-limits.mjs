@@ -3,7 +3,7 @@
 // (scripts/run-checks.sh and .github/workflows/checks.yml do that with NODE_OPTIONS).
 import { DatabaseSync } from 'node:sqlite';
 
-export const D1_LIMITS = Object.freeze({ likePatternLength: 50, variableNumber: 100, functionArg: 127, sqlLength: 100000, compoundSelect: 5 });
+export const D1_LIMITS = Object.freeze({ likePatternLength: 50, variableNumber: 100, functionArg: 127, sqlLength: 100000, compoundSelect: 5, exprDepth: 100 });
 
 const limited = new WeakSet();
 for (const name of ['exec', 'prepare']) {
