@@ -153,7 +153,7 @@ globalThis.fetch = async (path, { method = 'GET', body } = {}) => {
     : { entry: { ...data, id: url.pathname.split('/').at(-1), version: 1, state: 'draft', updated_at: '2026-12-23T10:00:00.000Z', problems: [] } });
   if (url.pathname.includes('/cv/')) return new Response('%PDF');
   if (url.pathname === '/api/staff/agents' && method === 'GET') return answer({ agents: db.agents });
-  if (url.pathname === '/api/staff/agents') return data.name === 'dub-pc' ? answer({ error: 'That name is taken.' }, 409) : answer({ key: 'made-up-key' });
+  if (url.pathname === '/api/staff/agents') return data.name === 'dub-pc' ? answer({ error: 'That name is taken.' }, 409) : answer({ key: 'made-up-key', agent: { scope: 'all' } });
   if (url.pathname.startsWith('/api/staff/agents/')) { db.agents = db.agents.map((one) => ({ ...one, revokedAt: '2026-12-23T10:00:00.000Z' })); return answer({}); }
   if (url.pathname === '/api/staff/funnel') return answer({ steps: [], sources: [], followUps: [], callsAwaitingOutcome: db.calls });
   if (url.pathname.startsWith('/api/staff/intro-calls/')) { db.calls = []; return answer({}); }
@@ -196,7 +196,7 @@ await qa('a sheet with typing in it asks before the person closes it, however th
   openSheet({ title: 'Test', body: [new Node('p')], leave: () => false }); closeSheet(); assert.equal(sheetIsOpen(), false);
 });
 
-for (const name of ['staff-workflow', 'staff-automations', 'staff-agents', 'staff-services', 'staff-alerts']) await import('/' + name + '.js');
+for (const name of ['staff-workflow', 'staff-automations', 'staff-agents', 'staff-funnel', 'staff-alerts']) await import('/' + name + '.js');
 for (const part of [byId('staff-workspace'), ...document.querySelectorAll('[data-need]')]) part.hidden = false; // as staff.js does for an owner
 const kit = await import('/staff-crm-kit.js');
 store.set('gh-wf-customer', 'c1'); // chosen before this tab was reloaded

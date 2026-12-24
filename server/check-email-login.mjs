@@ -259,7 +259,7 @@ console.log('Passed the log-in page parts for customers and the team log-in.');
   assert.equal(arrive('', '#cv'), '/dashboard#cv');
   assert.equal(arrive('#matches', '#services'), '/dashboard#matches', 'an address with a place of its own stays');
   assert.equal(arrive('#profile', null), '/dashboard#profile');
-  assert.ok(portal.indexOf(open) < portal.indexOf('function currentSection'), 'before the page reads its address');
+  assert.ok(portal.indexOf(open) < portal.indexOf('function navigate('), 'before the page reads its address');
 }
 console.log('Passed keeping the place of a link through the log-in.');
 

@@ -98,11 +98,10 @@ assert.deepEqual([...dashboard.matchAll(/<input type="checkbox" id="([^"]+)"/g)]
 assert.equal((dashboard.match(/data-group="/g) || []).length, 5, 'five parts of details');
 assert.equal((dashboard.match(/<button class="button primary" type="submit">Save<\/button>/g) || []).length, 5, 'and each is only saved');
 assert.ok(dashboard.includes('id="mail-choice"'), 'the choice of application emails is still there');
-const setupHtml = await read('dist/staff.html');
-const setupForm = setupHtml.slice(setupHtml.indexOf('id="setup-service"'), setupHtml.indexOf('</form>', setupHtml.indexOf('id="setup-service"')));
-assert.ok(setupForm.length > 1000, 'the team form was found');
-for (const name of ['confirmed', 'tailor', 'apply']) assert.ok(!setupForm.includes('name="' + name + '"'), 'the team form has no "' + name + '" tick');
-assert.ok(!/gradharbour-delegated|consent/i.test(await read('dist/staff-setup.js')), 'the team script sends no consent');
+const teamForm = await read('dist/staff-customer-setup.js');
+assert.ok(teamForm.includes("person(pane.id, 'application-service')") && teamForm.includes("['visaType',"), "the team's form was found");
+for (const name of ['confirmed', 'tailor', 'apply']) assert.ok(!new RegExp("\\['" + name + "',|\\b" + name + ':').test(teamForm), 'the team form has no "' + name + '" tick');
+assert.ok(!/gradharbour-delegated|consent|checkbox/i.test(teamForm), 'the team script sends no consent');
 console.log('Passed the pages: no code box, no tick to approve, five parts of details.');
 
 // ---------- 2. No route takes a code or a consent ----------

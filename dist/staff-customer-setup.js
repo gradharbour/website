@@ -1,7 +1,7 @@
 // The Details tab of a customer's window (staff-customer-window.js): the customer's own form, filled in by the team when the answers came by
 // phone, WhatsApp or email, their CV, and applications on, paused or stopped. It is one record: what the customer changes on their dashboard
-// shows here, and what is saved here shows there. Nothing asks for the customer's approval. Labels and choices are those of the customer's
-// page (dashboard.html; check-customer-window.mjs compares them), and the server checks the answers the same way
+// shows here, and what is saved here shows there. What the team saves counts at once. Labels and choices are those of the customer's page
+// (dashboard.html; check-customer-window.mjs compares them), and the server checks the answers the same way
 // (PUT /api/staff/candidates/:id/details in customer-dashboard.mjs; the switch and the CV in customer-setup.mjs).
 import { api, dateLabel } from '/portal-shared.js';
 import { cvView } from '/staff-cv-view.js';

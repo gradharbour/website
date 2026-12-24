@@ -1,6 +1,6 @@
 // Shared pieces of Operations > Customers: the page (staff-customers.js), one customer's window (staff-customer-window.js) and its tabs.
 // One place for the words and the small parts, so a date, a count, a status or a line of a list reads the same in all of them.
-import { api, dateLabel } from '/portal-shared.js';
+import { api, dateLabel, refocus } from '/portal-shared.js';
 import { chip, copy, customerChanged, el } from '/staff-crm-kit.js';
 
 export { chip, customerChanged, el };
@@ -180,9 +180,11 @@ export function miniForm(title, fields, saveText, onSave, { onCancel = null, ton
     if (save.disabled || !form.reportValidity()) return;
     save.disabled = true;
     said.textContent = '';
+    let failed = false;
     try { said.textContent = await onSave(form) || ''; said.removeAttribute('data-error'); }
-    catch (error) { said.textContent = error.message; said.setAttribute('data-error', ''); said.focus(); }
+    catch (error) { failed = true; said.textContent = error.message; said.setAttribute('data-error', ''); }
     save.disabled = false;
+    refocus(save, said, failed);
   });
   return form;
 }

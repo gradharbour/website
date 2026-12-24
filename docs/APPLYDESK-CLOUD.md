@@ -14,13 +14,13 @@ Routes (any team role may call; the handler allows the holder of the take, an ow
 
 ## Connections (the customer's job accounts)
 
-The customer file has a **Connections** section (`server/applydesk-connections.mjs`, migration `0036_applydesk_connections.sql`). It lists, in this order: the job email (Gmail, from the job mailbox), LinkedIn, Indeed, Glassdoor, IrishJobs, Jobs.ie, then any other portal. Each row shows the login email, the status (Connected, Needs attention, Not set up), when it was last used (the latest take of one of the customer's roles, a cloud session, or a reveal), and who last revealed the password and when.
+The customer's window has the **Job accounts** under Account (`server/applydesk-connections.mjs`, migration `0036_applydesk_connections.sql`). It lists, in this order: the job email (Gmail, from the job mailbox), LinkedIn, Indeed, Glassdoor, IrishJobs, Jobs.ie, then any other portal. Each row shows the login email, the status (Ready, Needs attention, Not set up), when it was last used (the latest take of one of the customer's roles, a cloud session, or a reveal), and who last revealed the password and when.
 
-- **Add / Update** saves a login email and a password. The password is write-only: no list, log, audit row, email or WhatsApp message ever holds it.
-- **Reveal** is the audited vault reveal: an owner, an admin, or the team member holding one of the customer's roles.
-- **Mark needs attention** takes a reason (up to 200 characters). Saving a new password marks the row Connected again.
+- **Add**, later **Change**, saves a login email and a password. The password is write-only: no list, log, audit row, email or WhatsApp message ever holds it.
+- **Show password** is the audited vault reveal: an owner, an admin, or the team member holding one of the customer's roles.
+- **Something is wrong** takes a reason (up to 200 characters). **It works again**, or a new password, marks the row Ready.
 - **Remove** deletes the row (asks first; audited).
-- **Collect link** makes a link the customer opens to type the login themselves: it works once, ends after 48 hours, and only a hash of its token is stored. The link is shown once. Making a new link for the same site cancels the old one; **Cancel link** cancels it by hand. The public page `/collect-login` is `no-store`, `noindex` and rate-limited (10 tries per 15 minutes per address). The login goes straight into the vault and the row shows "Received from the customer".
+- **Link for the customer** makes a link the customer opens to type the login themselves: it works once, ends after 48 hours, and only a hash of its token is stored. The link is shown once. Making a new link for the same site cancels the old one; **Cancel link** cancels it by hand. The public page `/collect-login` is `no-store`, `noindex` and rate-limited (10 tries per 15 minutes per address). The login goes straight into the vault and the row shows "Received from the customer".
 
 Routes: `GET /api/staff/candidates/:id/connections`, `POST /api/staff/candidates/:id/collect-links` `{site, host?}`, `DELETE /api/staff/candidates/:id/collect-links/:linkId`, `POST /api/staff/candidates/:id/portal-accounts/:accountId/attention` `{needsAttention, reason}` (all `ops`); public `POST /api/collect-login/check` and `POST /api/collect-login` `{token, loginEmail, password}`; agents `GET /api/agent/people/:id/connections`.
 

@@ -1950,18 +1950,22 @@ delete env.GRADHARBOUR_RESEND_KEY;
   const list = (await call('/api/staff/progress', { headers: owner })).customers;
   assert.ok(list.filter((item) => item.id.startsWith('c-wide')).length >= 100, 'more than 100 customers listed');
   assert.ok(list.filter((item) => item.id.startsWith('c-wide')).every((item) => item.autopilotState), 'every row has a state');
-  // The customer file script is plain UTF-8 (a stray Latin-1 byte shows as a replacement character).
+  // The page script is plain UTF-8 (a stray Latin-1 byte shows as a replacement character).
   const bytes = await readFile(new URL('../dist/staff-customers.js', import.meta.url));
   assert.doesNotThrow(() => new TextDecoder('utf-8', { fatal: true }).decode(bytes), 'dist/staff-customers.js is valid UTF-8');
 }
 
 // Review fix r1: a running customer can always be paused, even when a blocker (missing CV, service not turned on, service ended) wins the state.
 {
-  const source = await readFile(new URL('../dist/staff-customers.js', import.meta.url), 'utf8');
-  assert.match(source, /const autoButton = \(auto\) =>/, 'one shared button rule');
-  assert.match(source, /auto\.running\s*\?\s*\{ action: 'pause'/, 'pause is chosen from auto.running, not the state word');
-  assert.doesNotMatch(source, /auto\.state === 'running'/, 'the state word never decides pause');
-  assert.match(source, /auto\.running \|\| auto\.state === 'service-ended'/, 'the control also shows for running or ended-service customers');
+  // One rule for the card's "More" and the window's Overview (dist/staff-customer-kit.js), run here as the pages do.
+  const kit = await readFile(new URL('../dist/staff-customer-kit.js', import.meta.url), 'utf8');
+  const rule = (name) => new RegExp('export const ' + name + ' = ([\\s\\S]+?);\\r?\\n').exec(kit)[1];
+  const { step, shown } = new Function('applying', 'return { step: ' + rule('engineStep') + ', shown: ' + rule('engineShown') + ' }')((row) => row.services.includes('application-support'));
+  for (const state of ['missing-cv', 'service-off', 'service-ended', 'no-facts', 'running', 'paused', 'ready']) assert.deepEqual([step({ running: true, state }).action, step({ running: true, state }).can], ['pause', true], 'pause while running, whatever the state word: ' + state);
+  assert.deepEqual(['ready', 'paused', 'missing-cv', 'service-off', 'service-ended', 'no-facts'].map((state) => [step({ running: false, state }).action, step({ running: false, state }).can]), [['start', true], ['start', true], ['start', false], ['start', false], ['start', false], ['start', false]]);
+  const row = (autopilotState, services = [], more = {}) => shown({ autopilotState, services, team: false, deleting: false, ...more });
+  assert.deepEqual([row({ running: true }), row({ state: 'service-ended' }), row({ state: 'ready' }), row({ state: 'ready' }, ['application-support'])], [true, true, false, true], 'the control also shows for running or ended-service customers');
+  assert.deepEqual([row({ running: true }, [], { team: true }), row({ running: true }, [], { deleting: true })], [false, false], 'never for a team account or one that is being deleted');
 }
 
 // Task 8: the Apply queue view. Every Ready to decide role carries Approve and Decline: the team always decides, so the list has no per-customer flag.
@@ -2021,7 +2025,7 @@ delete env.GRADHARBOUR_RESEND_KEY;
   assert.equal(rules.addedText({ state: 'ready-to-decide', note: 'Looks like a duplicate: the same role at Openco is already in the queue.' }),
     'Job match added. It waits in the Apply queue, under Ready to decide. Looks like a duplicate: the same role at Openco is already in the queue.');
   assert.equal(rules.addedText({ state: 'closed', note: 'Dropped: duplicate.' }), 'Job match added. Dropped: duplicate.');
-  assert.match(await readFile(new URL('../dist/staff.js', import.meta.url), 'utf8'), /addedText\(queue\)/, 'Customers uses it');
+  assert.match(await readFile(new URL('../dist/staff-customer-jobs.js', import.meta.url), 'utf8'), /addedText\(/, "the customer's window uses it");
   // The apply pack holds the saved ids; the page says them in the words of the customer's own form (dashboard.html).
   const own = await readFile(new URL('../dist/dashboard.html', import.meta.url), 'utf8');
   for (const [key, name] of [['visa-type', 'visaType'], ['notice-period', 'noticePeriod'], ['education-level', 'educationLevel'], ['relocate', 'relocate'], ['driving-licence', 'drivingLicence']]) {

@@ -736,7 +736,7 @@ console.log('Passed Today and Customers with real amounts of data: sent dates, r
         'call-' + name, 'enquiry-' + name, name + ' Synthetic', name + '@example.com', ago(name === 'aine' ? 1 : 2), ago(3));
     }
     const page = await command('today');
-    const calls = () => waiting(page, /How did the call with/);
+    const calls = () => waiting(page, /How did the call with (aine|brid) Synthetic/); // other parts have calls of their own
     await page.until(() => calls().length === 2, 'the two calls');
     click(page.button('Showed up', calls()[0]));
     click(page.button('Showed up', calls()[0]), 2);

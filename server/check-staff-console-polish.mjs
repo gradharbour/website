@@ -6,9 +6,9 @@ import { runInNewContext } from 'node:vm';
 // plan) are proved in check-crm, check-application-service and check-command-centre; the click-through was done in a
 // local headless browser. This check keeps the page-side fixes from slipping back.
 const read = (name) => readFile(new URL('../dist/' + name, import.meta.url), 'utf8');
-const [html, shared, settings, whatsapp, tasks, setup, contacts, detail, customers, services, dash, siteV3, staff] = await Promise.all(
-  ['staff.html', 'portal-shared.js', 'staff-settings.js', 'staff-whatsapp.js', 'staff-tasks.js', 'staff-setup.js', 'staff-contacts.js',
-    'dash-detail.js', 'staff-customers.js', 'staff-services.js', 'dash.css', 'site-v3.css', 'staff.js'].map(read));
+const [html, shared, settings, whatsapp, tasks, customerForms, contacts, detail, customers, funnel, access, customerWindow, dash, siteV3, staff] = await Promise.all(
+  ['staff.html', 'portal-shared.js', 'staff-settings.js', 'staff-whatsapp.js', 'staff-tasks.js', 'staff-customer-kit.js', 'staff-contacts.js',
+    'dash-detail.js', 'staff-customers.js', 'staff-funnel.js', 'staff-access.js', 'staff-customer-window.js', 'dash.css', 'site-v3.css', 'staff.js'].map(read));
 
 // H14: "Give access" starts on the least access, Bookings; Admin stays a choice that asks first.
 const role = /<select name="role">([\s\S]*?)<\/select>/.exec(html.slice(html.indexOf('id="booking-access-form"')))[1];
@@ -28,7 +28,7 @@ const runFocus = (active, failed) => {
 assert.deepEqual(runFocus('body', true), { button: 0, feedback: 1, tabindex: -1 }, 'a failure focuses the message');
 assert.deepEqual(runFocus('body', false), { button: 1, feedback: 0, tabindex: undefined }, 'a success gives the button its focus back');
 assert.deepEqual(runFocus('other', true), { button: 0, feedback: 0, tabindex: undefined }, 'focus moved elsewhere is left alone');
-for (const [name, source] of [['Settings', settings], ['WhatsApp', whatsapp], ['Tasks', tasks], ['Customers set-up', setup], ['Contacts', contacts]]) {
+for (const [name, source] of [['Settings', settings], ['WhatsApp', whatsapp], ['Tasks', tasks], ["Customers' forms", customerForms], ['Contacts', contacts]]) {
   assert.match(source, /refocus\(/, `${name} returns the focus after a failed save`);
 }
 assert.match(shared, /refocus\(submit, feedback, failed\)/, 'every form saved through run() does the same');
@@ -107,12 +107,12 @@ assert.deepEqual(asked, ['/api/staff/activity?q=omar&kind=customer', '/api/staff
 }
 
 // H15: the bookings role never asks for /api/staff/progress, so its console shows no 403s.
-for (const [name, source] of [['staff-customers.js', customers], ['staff-services.js', services]]) {
+for (const [name, source] of Object.entries({ 'staff-customers.js': customers, 'staff-funnel.js': funnel, 'staff-access.js': access, 'staff-customer-window.js': customerWindow })) {
   assert.doesNotMatch(source, /fetch\('\/api\/staff\/progress'/, `${name} does not probe the owners' progress route`);
-  assert.match(source, /whenStaffReady\(\(staff\) => \{ ?\n?\s*if \(staff\.can\.has\('ops'\)\)/, `${name} starts only for the 'ops' permission`);
+  assert.match(source, /whenStaffReady\(\(staff\) => \{\s*(?:if \(staff\.can\.has\('ops'\)\)|if \(!staff\.can\.has\('ops'\)\) return;)/, `${name} starts only for the 'ops' permission`);
 }
 // H15: Customers says which week it counts.
-assert.match(customers, /kpi\('Applied this week', String\(applied\), 'Since Monday · '/);
+assert.match(customers, /tile\('Applied this week', [^\n]*'Since Monday · '/);
 // H15: a long name with no spaces wraps inside the Today action card.
 assert.match(dash, /button\.d-action-link \{[^}]*overflow-wrap: anywhere;/);
 

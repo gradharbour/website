@@ -63,7 +63,7 @@ function paintTotals() {
   byId('cd-kpis').replaceChildren(
     tile('Paying customers', String(customers.length), plural(people.length - customers.length, 'account') + ' without a service', { show: 'customers' }),
     tile('Something to do', String(attention), attention ? 'See who' : 'Everyone is on track', { tone: attention ? 'warn' : 'good', show: 'attention' }),
-    tile('Applied this week', String(sum(people, (row) => row.appliedThisWeek)), goal ? toGoal + ' of ' + goal + ' toward the goals' : 'No weekly goals set', { bar: goal ? toGoal / goal : null, pressed: behindFirst,
+    tile('Applied this week', String(sum(people, (row) => row.appliedThisWeek)), 'Since Monday · ' + (goal ? toGoal + ' of ' + goal + ' toward the goals' : 'no weekly goals set'), { bar: goal ? toGoal / goal : null, pressed: behindFirst,
       onclick: () => { cd.sort = behindFirst ? 'attention' : 'behind'; cd.show = 'customers'; refresh(); } }),
     tile('Roles to decide', String(sum(waiting, (row) => row.pendingReview)), waiting.length ? 'For ' + plural(waiting.length, 'customer') : 'Nothing waits', { tone: waiting.length ? 'info' : '', show: 'review' }),
     tile('Interviews · offers', interviews + ' · ' + offers, 'Since the start', { tone: offers ? 'good' : '', show: 'results' }),
