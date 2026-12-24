@@ -687,7 +687,7 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
   await jsonCall('/api/application-service/deletion',{...post,headers:big,data:{confirm:true}},202);
   stuckFile='big-cv-7'; // the PDF and the Word copy of one CV
   dbCalls=0;callLimit=45;
-  assert.deepEqual(await jsonCall('/api/staff/application-service/deletion',{...post,headers:owner,data:{candidateId:'big'}}),{removed:true,pendingFiles:1,stays:[],textsLeft:0});
+  assert.deepEqual(await jsonCall('/api/staff/application-service/deletion',{...post,headers:owner,data:{candidateId:'big'}}),{removed:true,pendingFiles:1,stays:['name'],textsLeft:0});
   callLimit=Infinity;
   assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM candidates WHERE id='big'").get().n,0);
   assert.deepEqual(sql.prepare('SELECT file_id FROM service_file_deletions').all().map(row=>row.file_id),['big-cv-7']);
@@ -824,9 +824,10 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
   assert.equal(await remove({stays:['chat'],textsLeft:0},1),'Account records deleted. Some file deletions are waiting for retry. The WhatsApp chat stays, because somebody else gave the same number.');
   assert.equal(await remove({stays:['list'],textsLeft:0}),'The records of someone@example.com are deleted. '
     +'Their address stays on the do-not-contact list of Hiring contacts, so that nobody writes to it.');
-  assert.equal(await remove({stays:['calendar','lists','inbox','shared'],textsLeft:0}),'The records of someone@example.com are deleted. A call with them may still stand in the Google Calendar of the team: delete it there. '
-    +'A list saved in Contacts holds their name or address: look at it there. Their address is the inbox of a company in Hiring contacts, so it stays there without their name. '
-    +'Somebody who stays uses one of their addresses too, so what came from it stays with that person.');
+  assert.equal(await remove({stays:['calendar','lists','name','inbox','shared'],textsLeft:0}),'The records of someone@example.com are deleted. A call with them may still stand in the Google Calendar of the team: delete it there. '
+    +'A list saved in Contacts holds their name or address: look at it there. Only one name of theirs is known, so a task, a note or a saved list may still hold it: search for it there. '
+    +'Their address is the inbox of a company in Hiring contacts, so it stays there without a name. '
+    +'Somebody who stays uses one of their addresses too, so an email, a draft or a form with it may stay with that person.');
   assert.equal(await remove({stays:[],textsLeft:0}),'Everything of someone@example.com is deleted.');
   keyboard.splice(4,5);
   assert.deepEqual(keyboard,[['Retry file removal',true],['Retry file removal',true],['Retry file removal',true],['Resume replies',true],['Delete GradHarbour records',true]]);

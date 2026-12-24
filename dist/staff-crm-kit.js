@@ -268,9 +268,10 @@ export const whatStays = ({ stays = [], textsLeft }) => stays.map((what) => ' ' 
   chat: 'The WhatsApp chat stays, because somebody else gave the same number.',
   calendar: 'A call with them may still stand in the Google Calendar of the team: delete it there.',
   lists: 'A list saved in Contacts holds their name or address: look at it there.',
+  name: 'Only one name of theirs is known, so a task, a note or a saved list may still hold it: search for it there.',
   list: 'Their address stays on the do-not-contact list of Hiring contacts, so that nobody writes to it.',
-  inbox: 'Their address is the inbox of a company in Hiring contacts, so it stays there without their name.',
-  shared: 'Somebody who stays uses one of their addresses too, so what came from it stays with that person.',
+  inbox: 'Their address is the inbox of a company in Hiring contacts, so it stays there without a name.',
+  shared: 'Somebody who stays uses one of their addresses too, so an email, a draft or a form with it may stay with that person.',
 }[what]).join('')
   + (textsLeft ? ' Their name still stands in ' + (textsLeft === 1 ? '1 text' : textsLeft + ' texts') + ' of the team, maybe about somebody else: search Tasks and Contacts for it.' : '');
 export const openPerson = (email) => document.dispatchEvent(new CustomEvent('gh:open-person', { detail: { email } }));

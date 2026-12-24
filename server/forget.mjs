@@ -84,7 +84,7 @@ function forgetElsewhere(db, { account, emails, outside }, user) {
       WHERE actor_kind IN ('customer', 'visitor') AND lower(actor_email) IN ${list(1)}`, away),
     // Somebody at an employer (Hiring contacts). The team's other tools hold this address too and read the do-not-contact list by address, so
     // it moves there. A customer's record that an email went to them stays, without the address. The inbox of a company (jobs@...) is the
-    // company's, also when this person once wrote from it: it stays without their name.
+    // company's, also when this person once wrote from it: it stays, without a name.
     stmt(db, `INSERT OR IGNORE INTO hiring_contact_optouts (email, source, recorded_by, recorded_at)
       SELECT lower(email), 'gradharbour', ?2, ?3 FROM hiring_contacts WHERE kind <> 'inbox' AND lower(email) IN ${list(1)}`, away, user.email, now()),
     stmt(db, `UPDATE hiring_contact_optouts SET reason = 'Asked to be forgotten' WHERE lower(email) IN ${list(1)}`, away),
@@ -101,9 +101,9 @@ function forgetElsewhere(db, { account, emails, outside }, user) {
   ];
 }
 
-// What stays, as the owner reads it afterwards (whatStays in dist/staff-crm-kit.js): 'chat', 'calendar', 'lists', 'list', 'inbox', 'shared'.
+// What stays, as the owner reads it afterwards (whatStays in dist/staff-crm-kit.js): 'chat', 'calendar', 'lists', 'name', 'list', 'inbox', 'shared'.
 const forgetStays = (chats, calendar, texts, addresses) => [...(chats.stays ? ['chat'] : []), ...(calendar ? ['calendar'] : []), ...(texts.lists ? ['lists'] : []),
-  ...addresses.results.map((row) => row.stays)];
+  ...(texts.single ? ['name'] : []), ...addresses.results.map((row) => row.stays)];
 
 // Their WhatsApp chats: { ids, stays }. A chat is theirs when the last 9 digits of a number they gave are the same (087 555 0101 and
 // +353 87 555 0101 are one number). It stays when somebody else gave that number too: another contact, another customer, or a form from
@@ -154,7 +154,7 @@ const FORGET_WITH = `WITH emails AS (SELECT value FROM json_each(?1)), people AS
 // A text with its spaces, hyphens and apostrophes as single spaces, to find a name inside a longer one (Ann Kelly in Mary Ann Kelly-Byrne).
 const forgetSpaced = (value) => `' ' || replace(replace(replace(lower(${value}), '-', ' '), '''', ' '), '’', ' ') || ' '`;
 
-// Takes the person out of those texts: { queries, left, lists }. The texts are read first and changed here, because SQL also replaces inside other
+// Takes the person out of those texts: { queries, left, lists, single }. The texts are read first and changed here, because SQL also replaces inside other
 // words: with a customer called Ana, "Analyst" became "a deleted customerlyst" in every task (QA 23 Dec 2026).
 //   * Their address goes from every text.
 //   * A text that is about them loses every name they used, also a first name on its own. So does a text that holds their address, but there
@@ -164,7 +164,8 @@ const forgetSpaced = (value) => `' ' || replace(replace(replace(lower(${value}),
 //   * The longer name of somebody who stays (Mary Ann Kelly) is never touched when Ann Kelly goes.
 //   * A teammate who had a customer account keeps their name in what is not about that account, as the team's addresses do.
 // left: how many texts still hold their full name for one of these reasons, in any capitals. The owner reads it after the deletion.
-// lists: a list saved in Contacts holds their name or address. It is the team's and may find others too, so the owner looks at it.
+// lists: a list saved in Contacts holds their full name or address. It is the team's and may find others too, so the owner looks at it.
+// single: they are known by one name only. In a text that is not about them it may be anybody's, so it stays and is not counted.
 async function forgetTexts(db, { account, emails, outside, people }) {
   const theirs = [account, JSON.stringify(emails), JSON.stringify(people)];
   const instead = account ? 'a deleted customer' : 'a deleted contact';
@@ -190,6 +191,7 @@ async function forgetTexts(db, { account, emails, outside, people }) {
     WHERE EXISTS (SELECT 1 FROM json_each(?4) w WHERE instr(${forgetSpaced('n.name')}, ${forgetSpaced('w.value')}) > 0) LIMIT 1000`,
   ...theirs, JSON.stringify(names.flatMap(ways))))) : [];
 
+  const fullNames = names.filter((name) => name.includes(' '));
   const key = (text) => text.normalize('NFC').toLowerCase().replace(/\s+/g, ' ');
   const mine = new Set(names.map(key));
   const shared = outside.length < emails.length ? mine : new Set(others.map(key).filter((name) => mine.has(name)));
@@ -217,15 +219,18 @@ async function forgetTexts(db, { account, emails, outside, people }) {
   });
   // At the limit of its column, and not in the middle of an emoji.
   const cut = (text, most) => text.slice(0, most).replace(/[\uD800-\uDBFF]$/, '');
-  const words = JSON.stringify([...new Set([...outside, ...names.filter((name) => name.includes(' ')).flatMap(ways)].flatMap((text) => [text, JSON.stringify(text).slice(1, -1)]))]); // a checklist is JSON: Pat \"Paddy\" Byrne
+  const words = JSON.stringify([...new Set([...outside, ...fullNames.flatMap(ways)].flatMap((text) => [text, JSON.stringify(text).slice(1, -1)]))]); // a checklist is JSON: Pat \"Paddy\" Byrne
   const found = await batch(db, [...FORGET_TEXTS.map(({ table, texts, about, around = "''" }) => stmt(db, `${FORGET_WITH} SELECT t.id, ${Object.keys(texts).map((column) => 't.' + column).join(', ')},
       (${about}) AS about, ${around} AS around FROM ${table} t
     WHERE about OR EXISTS (SELECT 1 FROM words WHERE instr(lower(${Object.keys(texts).map((column) => `COALESCE(t.${column}, '')`).join(" || ' ' || ")}), lower(value)) > 0)`,
   JSON.stringify(outside), JSON.stringify(people), words)),
-  stmt(db, `SELECT 1 FROM crm_lists l JOIN json_each(?) w ON instr(${searchSql("l.name || ' ' || COALESCE(json_extract(l.filter, '$.q'), '')")}, w.value) > 0 LIMIT 1`,
-    JSON.stringify([...outside, ...names.filter((name) => name.includes(' '))].map(searchText))),
+  stmt(db, "SELECT name || ' ' || COALESCE((SELECT group_concat(value, ' ') FROM json_each(filter)), '') AS text FROM crm_lists"),
   stmt(db, "SELECT DISTINCT subject_id AS name FROM staff_activity WHERE action = 'Saved a Contacts list'")]);
-  const [lists, logged] = found.slice(-2);
+  const [saved, logged] = found.slice(-2);
+  // Compared here, because SQL's lower() leaves Ö and Ł as they are. Vowels are folded as in the search of Contacts.
+  const fold = (text) => searchText(text.normalize('NFC'));
+  const anyName = fullNames.length ? new RegExp(fullNames.map((name) => literal(fold(name))).join('|'), 'u') : null;
+  const lists = saved.results.some(({ text }) => (address && text.search(address) >= 0) || anyName?.test(fold(text)));
 
   let left = 0;
   const queries = FORGET_TEXTS.flatMap(({ table, texts }, index) => {
@@ -255,5 +260,5 @@ async function forgetTexts(db, { account, emails, outside, people }) {
     const text = without(name, { about: true });
     if (text !== name) queries.push(stmt(db, "UPDATE staff_activity SET subject_id = ? WHERE action = 'Saved a Contacts list' AND subject_id = ?", text, name));
   }
-  return { queries, left, lists: lists.results.length > 0 };
+  return { queries, left, lists, single: names.length > 0 && !fullNames.length };
 }

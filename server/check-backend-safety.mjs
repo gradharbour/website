@@ -241,7 +241,8 @@ assert.equal(rows('SELECT name FROM crm_deals WHERE id = ?', people.gone.id + '-
   // The activity log keeps its words as well: for a customer called Mat, "Match added" became "a deleted customerch added".
   ins('staff_activity', { actor_id: 'owner', actor_email: 'owner@example.com', action: 'Analyst role added for Ana', subject_id: 'ana-5', occurred_at: stamp, candidate_id: ana.id });
   await call('/api/application-service/deletion', { method: 'POST', headers: who(ana), data: { confirm: true } }, 202);
-  await call('/api/staff/application-service/deletion', { method: 'POST', headers: owner, data: { candidateId: ana.id } });
+  // One name alone may mean somebody else, so it is only taken out of texts about her. The owner reads that it may still stand somewhere.
+  assert.deepEqual((await call('/api/staff/application-service/deletion', { method: 'POST', headers: owner, data: { candidateId: ana.id } })).stays, ['name']);
   assert.deepEqual({ ...rows("SELECT title, notes FROM staff_tasks WHERE id = 'ana-1'")[0] },
     { title: 'Send the Analyst list to a deleted customer.', notes: 'Not joana@example.com, but a deleted customer.' });
   assert.equal(rows("SELECT action FROM staff_activity WHERE subject_id = 'ana-5'")[0].action, 'Analyst role added for a deleted customer');
@@ -411,6 +412,13 @@ assert.equal(rows('SELECT name FROM crm_deals WHERE id = ?', people.gone.id + '-
   assert.deepEqual(await remove(rosa), { removed: true, pendingFiles: 0, stays: ['lists', 'list'], textsLeft: 0 });
   assert.deepEqual(rows("SELECT subject_id FROM staff_activity WHERE action = 'Saved a Contacts list' ORDER BY id").map((row) => row.subject_id), ['a deleted customer: employers', 'Rosa Restall', 'Leads in May'], 'the log loses the name, not a longer one');
   sql.exec("DELETE FROM crm_lists; DELETE FROM staff_activity WHERE action = 'Saved a Contacts list'");
+  // A list is found by any name, however it is typed: SQL's lower() leaves Ö and Ł as they are, and a Mac may write ë as two characters.
+  for (const [index, [name, saved, filter]] of [['\u00d6mer Kaya', '\u00d6mer Kaya referrals', { tag: 'vip' }], ['\u0141ukasz Nowak', 'To call', { q: '\u0141UKASZ NOWAK' }],
+    ['Zo\u00eb N\u00ed Bhriain', 'Zoe\u0308 Ni Bhriain, Cork', { tag: 'vip' }], ['Bea Tagg', 'To call', { tag: 'friend of Bea Tagg' }]].entries()) {
+    list('l-cap', saved, filter);
+    assert.deepEqual((await remove(await customer('capital-' + index, name))).stays, ['lists'], name);
+    sql.exec('DELETE FROM crm_lists');
+  }
   assert.deepEqual(['Rosa', 'rosa.rest@', 'rosa.jobs@'].map(named), [['hiring_contact_optouts.email'], ['hiring_contact_optouts.email'], []], 'only the do-not-contact list keeps the address');
   assert.deepEqual(rows("SELECT action, actor_email FROM staff_activity WHERE action IN ('Wrong password entered', 'Password reset code emailed', 'Viewed a customer') ORDER BY action").map((row) => Object.values(row)),
     [['Password reset code emailed', 'deleted account'], ['Viewed a customer', 'mate@example.com'], ['Wrong password entered', 'deleted account']], 'the log keeps what happened, and who on the team did it');
