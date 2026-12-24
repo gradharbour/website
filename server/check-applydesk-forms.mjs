@@ -87,7 +87,7 @@ assert.deepEqual(['https://acme.wd3.myworkdayjobs.com/Careers/job/1', 'https://a
 // The staff page offers the same decline reasons as the server accepts.
 const page = await readFile(new URL('../dist/staff-apply-queue.js', import.meta.url), 'utf8');
 for (const [id, label] of Object.entries(__probe.reasons)) assert.ok(page.includes(id + ": '" + label + "'") || page.includes("'" + id + "': '" + label + "'"), 'reason ' + id);
-assert.match(page, /decision: 'decline', reason: reason\.value/, 'Decline sends the reason');
+assert.match(page, /decision: 'decline', reason \}/, 'Decline sends the reason');
 assert.match(page, /BASE \+ '\/results'/, 'the results section reads the results route');
 
 // ---------- Part 2: the worker ----------
