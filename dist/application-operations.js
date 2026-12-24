@@ -1,5 +1,5 @@
 import { api, byId, dateLabel, node, refocus, tell, showList } from './portal-shared.js';
-import { chip, firstLoad, openCustomer, when, whenStaffReady, whenViewOpens } from './staff-crm-kit.js';
+import { chip, firstLoad, openCustomer, whatStays, when, whenStaffReady, whenViewOpens } from './staff-crm-kit.js';
 
 // Operations > Engine > Application service. What needs attention stands first; the switches, the figures and the job sources are rows that
 // say what they hold and open one at a time. It is read when the Engine tab opens (QA 23 Dec 2026).
@@ -58,17 +58,21 @@ function fileRemoval(model) {
   return [row(waiting===1?'1 CV file of a deleted customer is still in storage.':waiting+' CV files of deleted customers are still in storage.',null,'',retry)];
 }
 function deletionRow(request) {
+  // Addresses the team merged into this customer in Contacts go with the account, so the owner reads them first: a wrong merge can be seen here.
+  const also=request.also.map(({email,name})=>name?email+' ('+name+')':email).join(', ');
   const remove=button('Delete GradHarbour records',async ()=>{
-    if (!window.confirm('Delete all GradHarbour data and CV files of '+request.email+'? This cannot be undone.')) return;
+    if (!window.confirm('Delete all GradHarbour data and CV files of '+request.email+'?'+(also?' What came from '+also+' goes too: the team merged it into this customer in Contacts.':'')+' This cannot be undone.')) return;
     remove.disabled=true;
     try {
       const result=await api(service+'/deletion',{method:'POST',data:{candidateId:request.id}});
       await loadServiceOperations();
-      tell(feedback,result.pendingFiles?'Account records deleted. Some file deletions are waiting for retry.':'Everything of '+request.email+' is deleted.',Boolean(result.pendingFiles));
+      const stays=whatStays(result);
+      tell(feedback,(result.pendingFiles?'Account records deleted. Some file deletions are waiting for retry.':
+        stays?'The records of '+request.email+' are deleted.':'Everything of '+request.email+' is deleted.')+stays,Boolean(result.pendingFiles));
     } catch (error) { tell(feedback,error.message,true);remove.disabled=false; }
     refocus(remove,feedback,true);
   },' wf-danger');
-  return row('Data deletion requested · ',{id:request.id,email:request.email},' · '+dateLabel(request.requestedAt)+', due by '+dateLabel(dueBy(request.requestedAt)),remove);
+  return row('Data deletion requested · ',{id:request.id,email:request.email},' · '+dateLabel(request.requestedAt)+', due by '+dateLabel(dueBy(request.requestedAt))+(also?', also '+also:''),remove);
 }
 function switchRow([integration,enabled]) {
   const words=node('span');

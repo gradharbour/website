@@ -22,7 +22,8 @@ Migration `0031_whatsapp` adds `wa_chats` and `wa_messages`. Full design: `docs/
    writes again after a team reply; if they have left the team it goes to the handoff list. WhatsApp allows a free reply
    only within 24 hours of the customer's last message. A reaction, a sticker or a number change is kept, but it gets
    no answer, does not open a closed chat and does not need a reply.
-5. STOP stops every message to that person; START turns them back on.
+5. STOP stops every message to that person; START turns them back on. When the person is deleted, the bare number stays,
+   so that STOP holds.
 6. AI answers (Claude Haiku) are off by default. When an owner turns them on and `ANTHROPIC_API_KEY` is set, they are
    used only when no words match. The AI must name a library entry, and a reply with a price, a promise or a
    placeholder is never sent: the chat goes to the team instead. At most the owner's daily number of AI answers

@@ -654,7 +654,7 @@ await jsonCall('/api/staff/application-service/deletion',{...post,data:{candidat
   }
   sql.prepare('INSERT INTO account_sessions VALUES (?,?,?,?,?)').run('s-google','candidate','candidate@example.com','Test',later);
 }
-assert.deepEqual(await jsonCall('/api/staff/application-service/deletion',{...post,headers:owner,data:{candidateId:'candidate'}}),{removed:true,pendingFiles:0});
+assert.deepEqual(await jsonCall('/api/staff/application-service/deletion',{...post,headers:owner,data:{candidateId:'candidate'}}),{removed:true,pendingFiles:0,chatStays:false,textsLeft:0});
 assert.equal(files.size,0);
 assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM candidates').get().n,0);
 for (const table of ['account_passwords','account_password_failures','account_email_codes','account_sessions']) {
@@ -687,7 +687,7 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
   await jsonCall('/api/application-service/deletion',{...post,headers:big,data:{confirm:true}},202);
   stuckFile='big-cv-7'; // the PDF and the Word copy of one CV
   dbCalls=0;callLimit=45;
-  assert.deepEqual(await jsonCall('/api/staff/application-service/deletion',{...post,headers:owner,data:{candidateId:'big'}}),{removed:true,pendingFiles:1});
+  assert.deepEqual(await jsonCall('/api/staff/application-service/deletion',{...post,headers:owner,data:{candidateId:'big'}}),{removed:true,pendingFiles:1,chatStays:false,textsLeft:0});
   callLimit=Infinity;
   assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM candidates WHERE id='big'").get().n,0);
   assert.deepEqual(sql.prepare('SELECT file_id FROM service_file_deletions').all().map(row=>row.file_id),['big-cv-7']);
@@ -705,7 +705,7 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
   await jsonCall('/api/application-service/deletion',{...post,headers:big,data:{confirm:true}},202);
   const prepare=DB.prepare;
   DB.prepare=query=>{ if (query.startsWith('SELECT file_id FROM service_file_deletions')) throw new Error('Database is not available.'); return prepare(query); };
-  assert.deepEqual(await jsonCall('/api/staff/application-service/deletion',{...post,headers:owner,data:{candidateId:'big'}}),{removed:true,pendingFiles:1});
+  assert.deepEqual(await jsonCall('/api/staff/application-service/deletion',{...post,headers:owner,data:{candidateId:'big'}}),{removed:true,pendingFiles:1,chatStays:false,textsLeft:0});
   DB.prepare=prepare;
   assert.deepEqual(await jsonCall('/api/staff/application-service/deletion',{...post,headers:owner,data:{retryFiles:true}}),{pendingFiles:0});
 }
@@ -718,10 +718,13 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
   const byId=id=>parts[id]||=element('div');
   const words=item=>[item.textContent,...item.children.map(words)].join(' ').trim();
   const model=(pendingFiles,canToggle)=>({pendingFiles,canToggle,sourceCapabilities:[],interviews:[],integrations:{discovery:true,replies:false},work:[],sources:[],email:{},applicationTiming:{},
-    health:{issues:['A health issue']},issues:[],mailboxes:[],deletions:canToggle?[{id:'c1',email:'someone@example.com',requestedAt:'2026-12-01T09:00:00.000Z'}]:[]});
-  let answer=model(3,true), left=1, yes=true, reads=0, broken=false, open=null, ready=null;
+    health:{issues:['A health issue']},issues:[],mailboxes:[],deletions:canToggle?[{id:'c1',email:'someone@example.com',requestedAt:'2026-12-01T09:00:00.000Z',also:[]}]:[]});
+  let answer=model(3,true), left=1, stayed={}, yes=true, reads=0, broken=false, open=null, ready=null;
+  // The words about what stays are shared with Contacts, so they are read from the kit itself.
+  const kit=(await readFile(new URL('../dist/staff-crm-kit.js',import.meta.url),'utf8')).replace(/\r/g,'');
+  const whatStays=runInNewContext(kit.match(/export const whatStays = ([\s\S]+?);\n/)[1]);
   const context={byId,window:{confirm:question=>{ asked.push(question); return yes; }},Intl,Date,JSON,String,Object,
-    whenStaffReady:start=>{ ready=start; },whenViewOpens:(part,load)=>{ open=load; },firstLoad:path=>context.api(path),
+    whenStaffReady:start=>{ ready=start; },whenViewOpens:(part,load)=>{ open=load; },firstLoad:path=>context.api(path),whatStays,
     // Where the keyboard goes after a press (QA 23 Dec 2026): the rows are drawn again, so it goes to the message.
     refocus:(control,message,failed)=>keyboard.push([control.textContent,message===byId('service-operations-feedback') && !message.hidden && failed]),
     openCustomer:detail=>opened.push(detail),chip:text=>Object.assign(element('span'),{textContent:text}),
@@ -729,7 +732,7 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
     node:(tag,text,className)=>Object.assign(element(tag),{textContent:text??'',className}),
     tell:(target,text,error=false)=>Object.assign(target,{textContent:text,hidden:false,error}),
     showList:(target,rows,empty)=>target.replaceChildren(...(rows.length?rows:[Object.assign(element('li'),{textContent:empty})])),
-    api:async (path,options)=>{ if (!options) { if (broken) throw new Error('No answer.'); reads++; return answer; } sent.push([path,options.data]); if (left instanceof Error) throw left; answer=model(left,true); return {pendingFiles:left}; }};
+    api:async (path,options)=>{ if (!options) { if (broken) throw new Error('No answer.'); reads++; return answer; } sent.push([path,options.data]); if (left instanceof Error) throw left; answer=model(left,true); return {pendingFiles:left,...stayed}; }};
   const script=(await readFile(new URL('../dist/application-operations.js',import.meta.url),'utf8')).replace(/^import .*$/gm,'');
   runInNewContext(script,context);
   const settle=()=>new Promise(resolve=>setTimeout(resolve,5));
@@ -781,7 +784,15 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
   // Deleting and pausing ask first, in words that name the person or the switch. No changes nothing.
   yes=false;
   await press('Delete GradHarbour records').listeners.click();
-  assert.match(asked.at(-1),/someone@example\.com.*cannot be undone/);
+  assert.equal(asked.at(-1),'Delete all GradHarbour data and CV files of someone@example.com? This cannot be undone.');
+  // An address the team merged into this customer goes with the account, so the owner reads it before: a wrong merge can be seen here (24 Dec 2026).
+  assert(!request().includes('also'));
+  answer.deletions[0].also=[{email:'old@example.com',name:'Some One'},{email:'work@example.com',name:''}];
+  open();await settle();
+  assert.match(request(),/due by 2027-02-28, also old@example\.com \(Some One\), work@example\.com/);
+  await press('Delete GradHarbour records').listeners.click();
+  assert.equal(asked.at(-1),'Delete all GradHarbour data and CV files of someone@example.com? What came from old@example.com (Some One), work@example.com goes too: '
+    +'the team merged it into this customer in Contacts. This cannot be undone.');
   const switches=()=>byId('service-integration-controls').children;
   assert.deepEqual(switches().map(words).map(text=>text.replace(/\s+/g,' ')),['Discovery finds new roles On Pause discovery','Replies reads employer replies Paused Resume replies']);
   await press('Pause discovery',switches()).listeners.click();
@@ -804,7 +815,15 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
   assert.equal(retry(),undefined);
   await press('Resume replies',switches()).listeners.click();
   assert.deepEqual(JSON.parse(JSON.stringify(sent.at(-1))),['/api/staff/application-service/integrations',{integration:'replies',enabled:true}]);
-  await press('Delete GradHarbour records').listeners.click();
+  // Afterwards "everything" is only said when nothing stays. What may be somebody else's stays, and the owner reads what that is.
+  const remove=async(result,files=0)=>{ stayed=result;left=files; await press('Delete GradHarbour records').listeners.click();await settle(); return byId('service-operations-feedback').textContent; };
+  assert.equal(await remove({chatStays:true,textsLeft:2}),'The records of someone@example.com are deleted. The WhatsApp chat stays, because somebody else gave the same number. '
+    +'Their name still stands in 2 texts of the team, maybe about somebody else: search Tasks and Contacts for it.');
+  assert.equal(await remove({chatStays:false,textsLeft:1}),'The records of someone@example.com are deleted. '
+    +'Their name still stands in 1 text of the team, maybe about somebody else: search Tasks and Contacts for it.');
+  assert.equal(await remove({chatStays:true,textsLeft:0},1),'Account records deleted. Some file deletions are waiting for retry. The WhatsApp chat stays, because somebody else gave the same number.');
+  assert.equal(await remove({chatStays:false,textsLeft:0}),'Everything of someone@example.com is deleted.');
+  keyboard.splice(4,3);
   assert.deepEqual(keyboard,[['Retry file removal',true],['Retry file removal',true],['Retry file removal',true],['Resume replies',true],['Delete GradHarbour records',true]]);
   // Only an owner can remove files or use the switches, so nobody else is offered the buttons.
   answer=model(3,false);

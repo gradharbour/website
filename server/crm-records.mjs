@@ -543,13 +543,16 @@ async function recBulk(request, env, user) {
   return json({ changed: result[1].meta?.changes ?? 0 });
 }
 
+// The last 9 digits of a phone number, however it was typed: +353 87 555 0101 and 087 555 0101 are one number.
+const recLastDigits = (column, most = 9) => `substr(replace(replace(replace(replace(replace(replace(COALESCE(${column}, ''), ' ', ''), '-', ''), '(', ''), ')', ''), '.', ''), '+', ''), -${most})`;
+
 // Possible duplicates of one person: same phone (last 9 digits), same full name, or same LinkedIn page.
 async function recDuplicates(env, id) {
   const db = env.DB;
   const person = await recPersonRow(db, id);
   const digits = (person.phone || '').replace(/\D/g, '').slice(-9);
   const rows = await all(stmt(db, `${REC_PEOPLE} SELECT ${REC_PERSON_FIELDS} FROM people x LEFT JOIN crm_companies c ON c.id = x.company_id
-    WHERE x.id <> ?2 AND ((length(?3) = 9 AND substr(replace(replace(replace(replace(replace(replace(COALESCE(x.phone, ''), ' ', ''), '-', ''), '(', ''), ')', ''), '.', ''), '+', ''), -9) = ?3)
+    WHERE x.id <> ?2 AND ((length(?3) = 9 AND ${recLastDigits('x.phone')} = ?3)
       OR (?4 <> '' AND ?5 <> '' AND lower(x.first_name) = ?4 AND lower(x.last_name) = ?5)
       OR (?6 IS NOT NULL AND x.linkedin_url = ?6))
     ORDER BY x.updated_at DESC LIMIT 5`, todayInDublin(), person.id, digits, person.firstName.toLowerCase(), person.lastName.toLowerCase(), person.linkedinUrl));
@@ -602,30 +605,37 @@ async function recMerge(request, env, user, id) {
   return json({ person: await recPersonRow(db, id) });
 }
 
-// Erases a person (owners only): their record, timeline, merged emails and website forms, the email drafts and queued emails
-// to them, and the emails they sent to support. A hash of each email stops imports and the scraper feed adding them again.
-// A customer account is deleted in Customers, which removes this too.
+// Erases a person (owners only): their record, timeline, merged emails, website forms and WhatsApp chats, the email drafts and queued
+// emails to them, and the emails they sent to support. What the team wrote stays, without them (forget.mjs; 24 Dec 2026). A hash of each
+// email stops imports and the scraper feed adding them again. The answer says what stays because it may be somebody else's. A customer is
+// deleted with the account, which removes this record too: also somebody who opened the account after the owner's list was read.
 async function recErase(env, user, id) {
   const db = env.DB;
   const person = await recPersonRow(db, id);
   if (person.id !== id) fail(409, 'This person was merged into another record. Open that record instead.');
-  if (person.candidateId && await stmt(db, 'SELECT 1 FROM candidates WHERE id = ?', person.candidateId).first()) {
-    fail(409, 'This person has a customer account. Delete the account in Customers; the contact record goes with it.');
-  }
-  const losers = await all(stmt(db, 'SELECT id, email FROM crm_people WHERE merged_into = ?', id));
-  const emails = [person.email, ...losers.map((row) => row.email)];
-  const ids = JSON.stringify([id, ...losers.map((row) => row.id)]);
+  const rows = [person, ...await all(stmt(db, 'SELECT id, email FROM crm_people WHERE merged_into = ?', id))];
+  const emails = rows.map((row) => row.email.toLowerCase());
   const list = JSON.stringify(emails);
+  if (await stmt(db, 'SELECT 1 FROM candidates WHERE id = ?1 OR lower(email) IN (SELECT value FROM json_each(?2))', person.candidateId || '', list).first()) {
+    fail(409, 'This person has a customer account, so the record goes with the account. The customer asks for it on the dashboard, and the owner completes it in Operations > Engine.');
+  }
+  const gone = { account: '', emails, outside: await forgetOutside(env, emails), people: rows.map((row) => row.id) };
+  const ids = JSON.stringify(gone.people), outside = JSON.stringify(gone.outside);
   const hashes = JSON.stringify(await Promise.all(emails.map(recHash)));
   const at = now();
   const theirs = '(SELECT value FROM json_each(?1))';
+  // Read before anything is removed: the phone numbers and the names come from their forms.
+  const chats = await forgetChats(db, gone);
+  const texts = await forgetTexts(db, gone);
   await batch(db, [
     // Found by address and by their forms, so these go before the forms do (booking_mail goes with its enquiry).
     stmt(db, `DELETE FROM mail_drafts WHERE lower(to_email) IN ${theirs} OR lead_id IN (SELECT id FROM funnel_leads WHERE lower(email) IN ${theirs})`, list),
-    stmt(db, `DELETE FROM crm_jobs WHERE lower(recipient) IN ${theirs} OR ref_id IN (SELECT id FROM public_enquiries WHERE lower(reply_email) IN ${theirs}
+    stmt(db, `DELETE FROM crm_jobs WHERE lower(recipient) IN (SELECT value FROM json_each(?2)) OR ref_id IN (SELECT id FROM public_enquiries WHERE lower(reply_email) IN ${theirs}
       UNION SELECT id FROM funnel_leads WHERE lower(email) IN ${theirs}
-      UNION SELECT id FROM intro_calls WHERE candidate_id IS NULL AND lower(email) IN ${theirs})`, list),
-    stmt(db, `DELETE FROM inbound_mail WHERE lower(from_address) IN ${theirs} OR enquiry_id IN (SELECT id FROM public_enquiries WHERE lower(reply_email) IN ${theirs})`, list),
+      UNION SELECT id FROM intro_calls WHERE candidate_id IS NULL AND lower(email) IN ${theirs})`, list, outside),
+    stmt(db, `DELETE FROM inbound_mail WHERE lower(from_address) IN (SELECT value FROM json_each(?2))
+      OR enquiry_id IN (SELECT id FROM public_enquiries WHERE lower(reply_email) IN ${theirs})`, list, outside),
+    ...forgetChatRows(db, chats.ids),
     stmt(db, 'DELETE FROM crm_activities WHERE person_id IN (SELECT value FROM json_each(?))', ids),
     stmt(db, 'UPDATE crm_deals SET person_id = NULL WHERE person_id IN (SELECT value FROM json_each(?))', ids),
     stmt(db, 'DELETE FROM crm_people WHERE merged_into = ?', id),
@@ -633,12 +643,14 @@ async function recErase(env, user, id) {
     stmt(db, 'DELETE FROM intro_calls WHERE candidate_id IS NULL AND lower(email) IN (SELECT value FROM json_each(?))', list),
     stmt(db, 'DELETE FROM funnel_leads WHERE lower(email) IN (SELECT value FROM json_each(?))', list),
     stmt(db, 'DELETE FROM public_enquiries WHERE lower(reply_email) IN (SELECT value FROM json_each(?))', list),
-    stmt(db, 'UPDATE staff_tasks SET contact_email = NULL WHERE lower(contact_email) IN (SELECT value FROM json_each(?))', list),
+    stmt(db, 'DELETE FROM early_access_signups WHERE lower(email) IN (SELECT value FROM json_each(?))', list),
+    stmt(db, 'UPDATE staff_tasks SET contact_email = NULL WHERE lower(contact_email) IN (SELECT value FROM json_each(?))', outside),
+    ...texts.queries,
     stmt(db, `INSERT OR IGNORE INTO crm_suppressions (email_hash, reason, created_by, created_at) SELECT value, 'erased', ?, ? FROM json_each(?)`,
       user.email, at, hashes),
     auditStaff(db, user, 'Erased a person from Contacts', id, at),
   ]);
-  return new Response(null, { status: 204 });
+  return json({ erased: true, chatStays: chats.stays > 0, textsLeft: texts.left });
 }
 
 // ---------- Timeline entries staff add (notes, calls, emails, meetings, LinkedIn and social touches) ----------

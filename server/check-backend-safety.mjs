@@ -81,8 +81,10 @@ const stamp = new Date().toISOString();
 const ins = (table, row) => sql.prepare(`INSERT INTO ${table} (${Object.keys(row).join(',')}) VALUES (${Object.keys(row).map(() => '?').join(',')})`)
   .run(...Object.values(row));
 const people = {
-  gone: { id: 'safety-gone', email: 'niamh.gone@example.com', name: 'Niamh Gone', typed: 'Niamh "Nia" Typed', phone: '+353 87 555 0101', wa: '353875550101' },
-  kept: { id: 'safety-kept', email: 'cian.kept@example.com', name: 'Cian Kept', typed: 'Cian Typed', phone: '087 555 0202', wa: '353875550202' },
+  gone: { id: 'safety-gone', email: 'niamh.gone@example.com', name: 'Niamh Gone', typed: 'Niamh "Nia" Typed', phone: '+353 87 555 0101', wa: '353875550101',
+    second: { email: 'eve.second@example.org', name: 'Eve Second', phone: '+353 87 555 0303', wa: '353875550303' } },
+  kept: { id: 'safety-kept', email: 'cian.kept@example.com', name: 'Cian Kept', typed: 'Cian Typed', phone: '087 555 0202', wa: '353875550202',
+    second: { email: 'finn.second@example.org', name: 'Finn Second', phone: '087 555 0404', wa: '353875550404' } },
 };
 const who = (person) => ({ 'oai-authenticated-user-id': person.id, 'oai-authenticated-user-email': person.email });
 for (const person of Object.values(people)) {
@@ -134,7 +136,26 @@ for (const person of Object.values(people)) {
   ins('crm_deals', { id: p + '-d', name: person.name + ', Application Support', person_id: p + '-crm', created_by: 'owner@example.com', created_at: stamp, updated_by: 'owner@example.com', updated_at: stamp });
   ins('crm_activities', { id: p + '-da', kind: 'note', body: person.name + ' wants to start in January', deal_id: p + '-d', occurred_at: stamp, created_by: 'owner@example.com', created_at: stamp });
   ins('automation_state', { key: 'details-tick:' + p + ':linkedin', value: '1', updated_at: stamp });
+  // Once they wrote from another address, with another number, and the team merged that contact into theirs (24 Dec 2026).
+  const { email: other, name: otherName, phone: otherPhone, wa: otherWa } = person.second;
+  for (const email of [person.email, other]) ins('early_access_signups', { email, created_at: stamp, consent_version: '1' });
+  ins('crm_people', { id: p + '-crm2', email: other, first_name: otherName.split(' ')[0], last_name: otherName.split(' ')[1], phone: otherPhone, merged_into: p + '-crm', source: 'website',
+    created_by: 'system', created_at: stamp, updated_by: 'system', updated_at: stamp });
+  ins('public_enquiries', { id: p + '-e2', reply_email: other, message: 'Hello from ' + otherName, created_at: stamp, customer_name: otherName });
+  ins('funnel_leads', { id: p + '-f2', enquiry_id: p + '-e2', name: otherName, email: other, phone: otherPhone, country: 'IE', visa_type: 'stamp1g',
+    target_role: 'Analyst', blocker: 'other', recommended_service: 'cv', score: 50, consent_version: '1', created_at: stamp, updated_at: stamp });
+  ins('intro_calls', { id: p + '-call2', lead_id: p + '-f2', name: otherName, email: other, phone: otherPhone, starts_at: p === 'safety-gone' ? '2026-12-02T10:00:00.000Z' : '2026-12-02T11:00:00.000Z', created_at: stamp });
+  ins('inbound_mail', { id: p + '-in2', from_address: other, subject: 'Question', body: 'Is there news?', received_at: stamp });
+  ins('wa_chats', { id: p + '-wa2', wa_id: otherWa, name: otherName, created_at: stamp, updated_at: stamp });
+  ins('wa_messages', { id: p + '-wam2', chat_id: p + '-wa2', direction: 'in', author: otherWa, body: 'Hi, this is ' + otherName, created_at: stamp });
+  ins('crm_jobs', { id: p + '-job2', kind: 'mail', topic: 'booking-reminder', ref_id: p + '-call2', recipient: other, dedupe: 'reminder2:' + p, not_before: stamp, created_at: stamp });
+  ins('staff_tasks', { id: p + '-t4', title: 'Reply to ' + otherName, notes: other + ' asked twice', contact_email: other, created_by: 'owner@example.com', created_at: stamp, updated_at: stamp });
 }
+// An address that was merged in the same way and then opened an account of its own is somebody the deletion leaves alone.
+const own = { id: 'safety-own', email: 'orla.own@example.com' };
+await call('/api/account', { method: 'POST', headers: who(own) });
+ins('crm_people', { id: 'own-crm', email: own.email, first_name: 'Orla', merged_into: people.gone.id + '-crm', source: 'website', created_by: 'system', created_at: stamp, updated_by: 'system', updated_at: stamp });
+ins('public_enquiries', { id: 'own-e', reply_email: own.email, message: 'Hello from Orla', created_at: stamp, customer_name: 'Orla Own' });
 
 // The export: everything held about the person, without secrets (vault password, link tokens) or staff-only notes.
 const exported = await call('/api/application-service/export', { headers: who(people.gone) });
@@ -173,6 +194,7 @@ const leftFor = (person) => {
     inbound: count('SELECT COUNT(*) AS n FROM inbound_mail WHERE lower(from_address) = ?', email),
     whatsapp: count('SELECT COUNT(*) AS n FROM wa_chats WHERE wa_id = ?', person.wa) + count('SELECT COUNT(*) AS n FROM wa_messages WHERE author = ?', person.wa),
     contacts: count('SELECT COUNT(*) AS n FROM crm_people WHERE lower(email) = ?', email),
+    signUps: count('SELECT COUNT(*) AS n FROM early_access_signups WHERE email IN (?, ?)', email, person.second.email),
     mailJobs: count('SELECT COUNT(*) AS n FROM crm_jobs WHERE recipient = ?', email),
     taskMentions: count('SELECT COUNT(*) AS n FROM staff_tasks WHERE contact_email = ? OR instr(title, ?) > 0 OR instr(notes, ?) > 0', email, person.name, person.name),
     typedMentions: count(`SELECT (SELECT COUNT(*) FROM staff_tasks WHERE instr(title, ?1) > 0 OR instr(notes, ?1) > 0) + (SELECT COUNT(*) FROM staff_task_comments
@@ -187,8 +209,16 @@ assert.equal(count('SELECT COUNT(*) AS n FROM staff_tasks WHERE id = ?', people.
 // Every column of every table, so a new place that names people is found here too.
 const named = (text) => rows("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").flatMap(({ name: table }) => rows(`PRAGMA table_info("${table}")`)
   .filter(({ name: column }) => count(`SELECT COUNT(*) AS n FROM "${table}" WHERE instr(lower("${column}"), lower(?)) > 0`, text)).map(({ name: column }) => table + '.' + column));
-for (const text of ['Niamh', people.gone.email, people.gone.phone, people.gone.wa]) assert.deepEqual(named(text), [], 'nothing holds ' + text);
+const { second } = people.gone;
+for (const text of ['Niamh', people.gone.email, people.gone.phone, people.gone.wa, 'Eve ', second.email, second.phone, second.wa]) assert.deepEqual(named(text), [], 'nothing holds ' + text);
 assert(named('Cian').length > 10 && named(people.kept.email).length > 5, 'the other customer is still there');
+assert(named('Finn ').length > 5 && named(people.kept.second.email).length > 5, 'and so is what they sent from another address');
+assert.deepEqual(rows('SELECT title, notes, contact_email AS contact FROM staff_tasks WHERE id = ?', people.gone.id + '-t4').map((row) => ({ ...row })),
+  [{ title: 'Reply to a deleted customer', notes: 'a deleted customer asked twice', contact: null }]);
+// An import or the scraper feed does not bring back either address.
+const hashed = async (text) => Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))).toString('hex');
+for (const email of [people.gone.email, second.email]) assert.equal(count('SELECT COUNT(*) AS n FROM crm_suppressions WHERE email_hash = ?', await hashed(email)), 1, email + ' is not added again');
+assert.deepEqual([count('SELECT COUNT(*) AS n FROM candidates WHERE id = ?', own.id), count("SELECT COUNT(*) AS n FROM public_enquiries WHERE id = 'own-e'")], [1, 1], 'an account of its own stays');
 const task = rows('SELECT title, notes, checklist FROM staff_tasks WHERE id = ?', people.gone.id + '-t3')[0];
 assert.deepEqual([task.title, task.notes, JSON.parse(task.checklist)], ['Follow up with a deleted customer', 'Next step with a deleted customer. a deleted customer wrote.',
   [{ text: 'Ring a deleted customer today', done: true }, { text: 'Send the "Analyst" list', done: false }]]);
@@ -203,9 +233,9 @@ assert.equal(rows('SELECT name FROM crm_deals WHERE id = ?', people.gone.id + '-
   const full = (most) => 'Ana, the Analyst. '.repeat(most).slice(0, most);
   const list = Array.from({ length: 24 }, (_, index) => ({ text: 'Ana ' + '"'.repeat(150), done: index % 2 === 0 }));
   ins('staff_tasks', { id: 'ana-1', title: 'Send the Analyst list to Ana.', notes: 'Not joana@example.com, but ana@example.com.', created_by: 'owner@example.com', created_at: stamp, updated_at: stamp });
-  ins('staff_tasks', { id: 'ana-2', title: full(160), notes: full(4000), checklist: JSON.stringify(list), created_by: 'owner@example.com', created_at: stamp, updated_at: stamp });
+  ins('staff_tasks', { id: 'ana-2', contact_email: ana.email, title: full(160), notes: full(4000), checklist: JSON.stringify(list), created_by: 'owner@example.com', created_at: stamp, updated_at: stamp });
   ins('staff_task_comments', { id: 'ana-3', task_id: 'ana-2', author_email: 'owner@example.com', body: full(2000), created_at: stamp });
-  ins('staff_projects', { id: 'ana-4', name: full(80), description: full(2000), created_by: 'owner@example.com', created_at: stamp, updated_at: stamp });
+  ins('staff_projects', { id: 'ana-4', name: full(80), description: (ana.email + ' ' + full(2000)).slice(0, 2000), created_by: 'owner@example.com', created_at: stamp, updated_at: stamp });
   // The activity log keeps its words as well: for a customer called Mat, "Match added" became "a deleted customerch added".
   ins('staff_activity', { actor_id: 'owner', actor_email: 'owner@example.com', action: 'Analyst role added for Ana', subject_id: 'ana-5', occurred_at: stamp, candidate_id: ana.id });
   await call('/api/application-service/deletion', { method: 'POST', headers: who(ana), data: { confirm: true } }, 202);
@@ -219,6 +249,140 @@ assert.equal(rows('SELECT name FROM crm_deals WHERE id = ?', people.gone.id + '-
   }
   const items = JSON.parse(long.checklist);
   assert.deepEqual([items.length, items.every((item, index) => /^a deleted customer "{50,}$/.test(item.text) && item.done === (index % 2 === 0))], [24, true], 'no step of the checklist is lost');
+}
+// What belongs to somebody else stays (review of 24 Dec 2026).
+{
+  const customer = async (id, name) => {
+    const person = { id: 'safety-' + id, email: id + '@example.net' };
+    await call('/api/account', { method: 'POST', headers: who(person) });
+    ins('candidate_profiles', { candidate_id: person.id, name, location: '', education_level: '', target_roles: '', skills: '', employment_preferences: '', updated_at: stamp });
+    return person;
+  };
+  const contact = (id, email, name, more = {}) => ins('crm_people', { id, email, first_name: name.split(' ')[0], last_name: name.split(' ').slice(1).join(' '), source: 'website', created_by: 'system',
+    created_at: stamp, updated_by: 'system', updated_at: stamp, ...more });
+  const task = (id, title, notes, email = null) => ins('staff_tasks', { id, title, notes, contact_email: email, created_by: 'owner@example.com', created_at: stamp, updated_at: stamp });
+  const words = (id) => Object.values(rows('SELECT title, notes FROM staff_tasks WHERE id = ?', id)[0]);
+  const chat = (id, wa) => { ins('wa_chats', { id, wa_id: wa, name: 'Somebody', created_at: stamp, updated_at: stamp }); ins('wa_messages', { id: id + '-1', chat_id: id, direction: 'in', author: wa, body: 'Hi', created_at: stamp }); };
+  const chats = (...ids) => ids.map((id) => count('SELECT COUNT(*) AS n FROM wa_messages WHERE chat_id = ?', id));
+  const ask = (person) => call('/api/application-service/deletion', { method: 'POST', headers: who(person), data: { confirm: true } }, 202);
+  const remove = async (person) => { await ask(person); return call('/api/staff/application-service/deletion', { method: 'POST', headers: owner, data: { candidateId: person.id } }); };
+  const details = (table, person, form) => ins(table, { candidate_id: person.id, cv_id: '', profile_json: JSON.stringify(form), updated_at: stamp, ...(table === 'application_permissions' ? { mode: 'active', revision: 1 } : {}) });
+  const call1 = (id, email, name, phone, more = {}) => ins('intro_calls', { id, name, email, phone, starts_at: '2027-01-' + String(10 + count('SELECT COUNT(*) AS n FROM intro_calls')).padStart(2, '0') + 'T10:00:00.000Z', created_at: stamp, ...more });
+
+  // Names: another customer with the same name, a longer name with this one inside, and a first name that is an ordinary word.
+  const rahul = await customer('rahul.one', 'Rahul Sharma');
+  const sameName = await customer('rahul.two', 'Rahul Sharma');
+  task('name-1', 'Call Rahul Sharma', 'Rahul Sharma wants a call', rahul.email);
+  task('name-2', 'Call Rahul Sharma', 'He starts in May', sameName.email);
+  task('name-3', 'Rahul Sharma asked twice', 'Which of the two?');
+  assert.deepEqual(await remove(rahul), { removed: true, pendingFiles: 0, chatStays: false, textsLeft: 2 }, 'the owner reads that two texts still hold this name');
+  assert.deepEqual([words('name-1'), words('name-2'), words('name-3')], [['Call a deleted customer', 'a deleted customer wants a call'],
+    ['Call Rahul Sharma', 'He starts in May'], ['Rahul Sharma asked twice', 'Which of the two?']]);
+  const ann = await customer('ann.short', 'Ann Kelly');
+  const maryAnn = await customer('ann.long', 'Mary Ann Kelly');
+  task('name-4', 'Next step with Mary Ann Kelly', 'Ann Kelly knows her. ANN KELLY-BYRNE is somebody else.', maryAnn.email);
+  contact('byrne', 'byrne@example.net', 'Ann Kelly-Byrne');
+  await remove(ann);
+  assert.deepEqual(words('name-4'), ['Next step with Mary Ann Kelly', 'a deleted customer knows her. ANN KELLY-BYRNE is somebody else.']);
+  const may = await customer('may.only', 'May');
+  task('name-5', 'Call Mary on 5 May', 'May is a good month', maryAnn.email);
+  task('name-6', 'May called', 'She may start in January', may.email);
+  await remove(may);
+  assert.deepEqual([words('name-5'), words('name-6')], [['Call Mary on 5 May', 'May is a good month'], ['a deleted customer called', 'She may start in January']]);
+
+  // WhatsApp: a family shares one number, and an old contact of the customer carries the number of somebody else.
+  const ada = await customer('ada.family', 'Ada Family');
+  const ben = await customer('ben.family', 'Ben Family');
+  contact('ada-c', ada.email, 'Ada Family', { phone: '+353 87 555 0808', candidate_id: ada.id });
+  contact('ada-old', 'ada.old@example.net', 'Ada Family', { phone: '+353 87 555 0909', merged_into: 'ada-c' });
+  contact('ben-c', ben.email, 'Ben Family', { phone: '087 555 0808', candidate_id: ben.id });
+  contact('ben-friend', 'ben.friend@example.net', 'Ben Friend', { phone: '0875550909' });
+  contact('ada-own', 'ada.third@example.net', 'Ada Family', { phone: '+353 87 555 0707', merged_into: 'ada-c' });
+  chat('family-1', '353875550808'); chat('family-2', '353875550909'); chat('family-3', '353875550707');
+  // Each place where somebody else can have given the number, on its own: the details form or its draft, a fit check, a booking, and a
+  // booking on another customer's account.
+  const others = { form: await customer('form.kept', 'Form Kept'), draft: await customer('draft.kept', 'Draft Kept') };
+  details('application_permissions', others.form, { name: 'Form Kept', phone: '087 555 0811' });
+  details('onboarding_drafts', others.draft, { name: 'Draft Kept', phone: '87-555-0812' });
+  ins('funnel_leads', { id: 'kept-f', name: 'Lead Kept', email: 'lead.kept@example.net', phone: '(087) 5550813', country: 'IE', visa_type: 'stamp1g', target_role: 'Analyst', blocker: 'other',
+    recommended_service: 'cv', score: 50, consent_version: '1', created_at: stamp, updated_at: stamp });
+  call1('kept-call', 'call.kept@example.net', 'Call Kept', '+353 87 555 0814');
+  call1('kept-call2', ada.email, 'Ben Family', '+353 87 555 0815', { candidate_id: ben.id });
+  for (const last of [11, 12, 13, 14, 15]) {
+    contact('ada-' + last, 'ada.' + last + '@example.net', 'Ada Family', { phone: '+353 87 555 08' + last, merged_into: 'ada-c' });
+    chat('place-' + last, '3538755508' + last);
+  }
+  assert.equal((await remove(ada)).chatStays, true, 'the owner reads that a chat stays');
+  assert.deepEqual(chats('family-1', 'family-2', 'family-3'), [1, 1, 0], 'only the chat of a number that nobody else gave goes');
+  assert.deepEqual(chats('place-11', 'place-12', 'place-13', 'place-14', 'place-15'), [1, 1, 1, 1, 1]);
+
+  // Contacts: somebody who was merged with a customer and has an account of their own is a contact of their own again, also when the
+  // shared record carries the other one's account.
+  const hugo = await customer('hugo.home', 'Hugo Home');
+  const wendy = await customer('wendy.home', 'Wendy Home');
+  contact('hugo-c', hugo.email, 'Hugo Home', { candidate_id: hugo.id });
+  contact('wendy-c', wendy.email, 'Wendy Home', { merged_into: 'hugo-c', do_not_contact: 1, dnc_at: stamp });
+  const bea = await customer('bea.pair', 'Bea Pair');
+  const amy = await customer('amy.pair', 'Amy Pair');
+  contact('amy-c', amy.email, 'Amy Pair', { candidate_id: bea.id });
+  contact('amy-old', 'amy.old@example.net', 'Amy Pair', { merged_into: 'amy-c' });
+  contact('bea-c', bea.email, 'Bea Pair', { merged_into: 'amy-c' });
+  ins('crm_activities', { id: 'amy-note', kind: 'note', body: 'Amy Pair wants a call after six. Bea Pair too.', person_id: 'amy-c', occurred_at: stamp, created_by: 'owner@example.com', created_at: stamp });
+  await remove(hugo); await remove(bea);
+  assert.deepEqual(rows("SELECT id, candidate_id, merged_into, do_not_contact FROM crm_people WHERE id IN ('hugo-c', 'wendy-c', 'amy-c', 'amy-old', 'bea-c') ORDER BY id").map((row) => Object.values(row)),
+    [['amy-c', amy.id, null, 0], ['amy-old', null, 'amy-c', 0], ['wendy-c', wendy.id, null, 1]]);
+  assert.equal(rows("SELECT body FROM crm_activities WHERE id = 'amy-note'")[0].body, 'Amy Pair wants a call after six. a deleted customer too.');
+
+  // The owner reads before the deletion which other addresses go with the account. A merge into the older record counts as well.
+  const jane = await customer('jane.new', 'Jane New');
+  contact('jane-c', 'jane.older@example.net', 'Jane Older', { candidate_id: jane.id });
+  contact('jane-new', jane.email, 'Jane New', { merged_into: 'jane-c' });
+  contact('jane-work', 'jane.work@example.net', '', { merged_into: 'jane-c' });
+  ins('public_enquiries', { id: 'jane-e', reply_email: 'jane.older@example.net', message: 'Hello', created_at: stamp, customer_name: 'Jane Older' });
+  await ask(jane);
+  const waiting = (await call('/api/staff/application-service', { headers: owner })).deletions.find((item) => item.id === jane.id);
+  assert.deepEqual(waiting.also, [{ email: 'jane.older@example.net', name: 'Jane Older' }, { email: 'jane.work@example.net', name: '' }]);
+  await remove(jane);
+  assert.deepEqual([count("SELECT COUNT(*) AS n FROM public_enquiries WHERE id = 'jane-e'"), count("SELECT COUNT(*) AS n FROM crm_people WHERE id LIKE 'jane-%'")], [0, 0]);
+  for (const email of [jane.email, 'jane.older@example.net', 'jane.work@example.net']) assert.equal(count('SELECT COUNT(*) AS n FROM crm_suppressions WHERE email_hash = ?', await hashed(email)), 1, email);
+
+  // All of theirs goes, however it was written: numbers with "(0)", without the first 0, from the UK or without a country code, from My
+  // details, a booking or a merged record, and a name in other capitals or without a last name in a text that is about them.
+  const orla = await customer('orla.all', 'Órla Ní Bhriain');
+  contact('orla-c', orla.email, 'Órla Ní Bhriain', { candidate_id: orla.id, phone: '87 555 1101' });
+  contact('orla-two', 'orla.two@example.net', '', { merged_into: 'orla-c', phone: '07911 123 456' });
+  details('application_permissions', orla, { name: 'Órla Ní Bhriain', phone: '+353 (0)87 555 1102' });
+  call1('orla-call', 'orla.two@example.net', 'Orla Booked', '98765 43210');
+  ins('public_enquiries', { id: 'orla-e', reply_email: 'orla.two@example.net', message: 'Hi', created_at: stamp, customer_name: 'Zofia' });
+  chat('orla-1', '353875551101'); chat('orla-2', '447911123456'); chat('orla-3', '919876543210'); chat('orla-4', '353875551102');
+  // She sent STOP from one of the numbers: the bare number stays, so that nobody writes to it again (dist/privacy.html).
+  sql.exec("UPDATE wa_chats SET opted_out = 1, state = 'closed', assigned_to = 'owner@example.com', handoff_reason = 'Órla asked for a person', handoff_at = created_at, last_in_at = created_at WHERE id = 'orla-4'");
+  task('orla-5', 'Reply to Zofia', 'Zofia rang twice. ÓRLA NÍ BHRIAIN, órla  ní bhriain. Zofia’s CV.', orla.email);
+  ins('staff_tasks', { id: 'orla-6', title: 'Reply to Zofia', enquiry_id: 'orla-e', created_by: 'owner@example.com', created_at: stamp, updated_at: stamp });
+  task('orla-7', 'Ask Orla Booked', 'ÓRLA NÍ BHRIAIN is away', maryAnn.email);
+  task('orla-8', 'Reply to Zofia', 'Another Zofia', maryAnn.email);
+  assert.deepEqual(await remove(orla), { removed: true, pendingFiles: 0, chatStays: false, textsLeft: 0 });
+  assert.deepEqual([chats('orla-1', 'orla-2', 'orla-3', 'orla-4'), count("SELECT COUNT(*) AS n FROM wa_chats WHERE id LIKE 'orla-%'")], [[0, 0, 0, 0], 1]);
+  assert.deepEqual(Object.values(rows("SELECT wa_id, name, opted_out, assigned_to, handoff_reason, handoff_at, last_in_at FROM wa_chats WHERE id = 'orla-4'")[0]), ['353875551102', '', 1, null, '', null, null]);
+  assert.deepEqual(['orla-5', 'orla-6', 'orla-7', 'orla-8'].map(words), [
+    ['Reply to a deleted customer', 'a deleted customer rang twice. a deleted customer, a deleted customer. a deleted customer’s CV.'],
+    ['Reply to a deleted customer', null], ['Ask a deleted customer', 'a deleted customer is away'], ['Reply to Zofia', 'Another Zofia']]);
+  assert.equal(rows("SELECT contact_email FROM staff_tasks WHERE id = 'orla-8'")[0].contact_email, maryAnn.email, 'the task of somebody else keeps its person');
+
+  // An account that the team opened to try something: its name is an ordinary phrase, or its address is the company's own.
+  const trial = await customer('trial.account', 'Test Account');
+  task('trial-1', 'Check the test account flow', 'Test Account is ours');
+  assert.equal((await remove(trial)).textsLeft, 1, 'a name in small letters may be ordinary words: it stays, and the owner reads that it does');
+  assert.deepEqual(words('trial-1'), ['Check the test account flow', 'a deleted customer is ours']);
+  const desk = { id: 'safety-desk', email: 'support@gradharbour.com' };
+  await call('/api/account', { method: 'POST', headers: who(desk) });
+  task('desk-1', 'Tell Mary Ann Kelly to write to support@gradharbour.com', 'Not to me', maryAnn.email);
+  task('desk-2', 'Look at the mailbox', null, desk.email);
+  ins('public_enquiries', { id: 'desk-e', reply_email: desk.email, message: 'A trial', created_at: stamp, customer_name: 'Desk Trial' });
+  ins('inbound_mail', { id: 'desk-in', from_address: desk.email, subject: 'Fwd: Mary Ann', body: 'She asks for a call', received_at: stamp });
+  await remove(desk);
+  assert.deepEqual([words('desk-1'), rows("SELECT contact_email FROM staff_tasks WHERE id = 'desk-2'")[0].contact_email, count("SELECT COUNT(*) AS n FROM inbound_mail WHERE id = 'desk-in'"),
+    count("SELECT COUNT(*) AS n FROM public_enquiries WHERE id = 'desk-e'")], [['Tell Mary Ann Kelly to write to support@gradharbour.com', 'Not to me'], desk.email, 1, 0]);
 }
 console.log('PASS 83: deletion removes everything held; the export includes it');
 

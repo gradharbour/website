@@ -5,7 +5,7 @@
 // Lists are short: 15 rows and "Show more", with the filters in a drop-down. Everything else about a person is in their sheet.
 import { api, byId, dateLabel, link, button, refocus } from '/portal-shared.js';
 import { openSheet, closeSheet, sheetIsOpen } from '/dash-detail.js';
-import { el, chip, say, answerList, when, dayLabel, dublinDay, whenStaffReady, templates, gmailCompose, linkedinSearch, copy, draggable, dropTarget } from '/staff-crm-kit.js';
+import { el, chip, say, answerList, when, dayLabel, dublinDay, whenStaffReady, templates, gmailCompose, linkedinSearch, copy, draggable, dropTarget, whatStays } from '/staff-crm-kit.js';
 import { customerLine, foldFilters, forget, goOn, inSight, isOld, longText, noContact, oneLine, onTabOpen, redraw, sayWhy, shortList, shortWhen, time } from '/staff-desk.js';
 
 const SEGMENTS = [['', 'Everyone'], ['customers', 'Customers'], ['past', 'Past customers'], ['leads', 'Leads'], ['prospects', 'Prospects'],
@@ -747,12 +747,16 @@ function mergePanel(person, refresh) {
 
 function erasePanel(person) {
   const note = sheetNote();
-  const panel = fold('Erase (owner)', el('p', { class: 'crm-meta', text: 'For a request to be forgotten. Customers are deleted from Customers, which removes this record too.' }),
-    sureButton('Erase this person', 'Erase ' + person.email + ' for good?', note, async () => {
-      await api('/api/staff/crm/people/' + encodeURIComponent(person.id), { method: 'DELETE' });
+  // Addresses the team merged into this person go too, so they stand in the question: a wrong merge can be seen here.
+  const merged = person.emails.slice(1).join(', ');
+  const panel = fold('Erase (owner)', ...person.candidateId
+    ? [el('p', { class: 'crm-meta', text: 'This person is a customer, so the record goes with their account. They ask for it on their dashboard, and you complete it in Operations > Engine.' })]
+    : [el('p', { class: 'crm-meta', text: 'For a request to be forgotten.' }), sureButton('Erase this person', 'Erase ' + person.email + ' for good?', note, async () => {
+      const result = await api('/api/staff/crm/people/' + encodeURIComponent(person.id), { method: 'DELETE' });
       state.chosen.delete(person.id);
-      leaveSheet(note, person.email + ' was erased.');
-    }, { danger: true, warn: 'This removes their record, timeline, website forms, the email drafts to them and the emails they sent to support, and keeps their email out of imports and the scraper feed. It cannot be undone.' }), note);
+      leaveSheet(note, person.email + ' was erased.' + whatStays(result));
+    }, { danger: true, warn: 'This removes their record, timeline, website forms, WhatsApp chat, the email drafts to them and the emails they sent to support' + (merged ? ', also what came from ' + merged : '')
+      + '. It takes their email out of every task and note, and their name out of those about them. It keeps their email out of imports and the scraper feed. It cannot be undone.' }), note]);
   panel.classList.add('ct-erase');
   return panel;
 }
