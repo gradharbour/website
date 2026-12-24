@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../dist/server/index.js';
+import { plainText } from '../dist/portal-shared.js';
 
 // The site runs on Cloudflare's Free plan: 50 database calls per request or scheduled run (a db.batch() counts as one), and D1 refuses a
 // LIKE pattern over 50 bytes. This check opens every staff page's data with many customers and fails on the call that would fail live.
@@ -149,6 +150,12 @@ put("INSERT INTO public_enquiries (id, reply_email, message, created_at, custome
 for (const text of ['Çağla', 'cagla demir', 'ÇAĞLA', 'sao paulo']) assert.deepEqual((await find('/api/staff/contact', text)).enquiries.map((row) => row.id), ['00000000-0000-4000-8000-0000000000aa'], 'message search: ' + text);
 put("UPDATE candidate_profiles SET name = 'Żaneta Woźniak' WHERE candidate_id = 'c2'");
 for (const text of ['Żaneta', 'zaneta wozniak', 'woźniak', 'WOŹNIAK']) assert.deepEqual((await find('/api/staff/candidates', text)).candidates.map((row) => row.id), ['c2'], 'customer search: ' + text);
+// A page that filters its own list has the same rule, from one place (plainText in portal-shared.js).
+for (const [name, typed] of [['Ömer Kaya', 'omer'], ['Łódź', 'LODZ'], ['Иван', 'иван'], ['Groß', 'gross'], ['Søren', 'soren'], ['Işık', 'ISIK'], ['Zoë', 'Zoe\u0308'], [null, '']]) assert.ok(plainText(name).includes(plainText(typed)), name + ' is found by ' + typed);
+const pages = new URL('../dist/', import.meta.url);
+for (const file of (await readdir(pages)).filter((file) => /^(staff.*|customer-jobs)\.js$/.test(file))) {
+  assert.ok(!/toLowerCase\(\)\.includes\(/.test(await readFile(new URL(file, pages), 'utf8')), file + ' compares a typed text without plainText');
+}
 // The counts above the messages follow the search. Nothing found is 0, and what waits is counted without it.
 const [some, none] = [await find('/api/staff/contact', 'cagla'), await find('/api/staff/contact', 'nobody has this name')];
 assert.deepEqual([some.total, some.spam, none.total, none.spam, none.enquiries], [1, 0, 0, 0, []]);

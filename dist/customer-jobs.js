@@ -1,5 +1,5 @@
 // Jobs: every role we applied for, and the ones in preparation. One line for each role; the line opens everything about it (customer-job.js).
-import { byId } from '/portal-shared.js';
+import { byId, plainText } from '/portal-shared.js';
 import { el, have, plural, problem, use } from '/customer-kit.js';
 import { STAGE, applied, jobRow, jobSheet, lastDate, stageOf } from '/customer-job.js';
 
@@ -30,8 +30,8 @@ function paint() {
   stage.value = picked;
   stage.parentElement.hidden = counts.size < 2;
   tools.hidden = all.length < SEARCH_FROM && !q.value;
-  const words = q.value.trim().toLowerCase();
-  const rows = all.filter((item) => (!picked || label(item) === picked) && (!words || [item.role, item.company, item.location].join(' ').toLowerCase().includes(words)));
+  const words = plainText(q.value).trim();
+  const rows = all.filter((item) => (!picked || label(item) === picked) && (!words || plainText([item.role, item.company, item.location].join(' ')).includes(words)));
   const focused = document.activeElement?.dataset?.job;
   list.replaceChildren(...(rows.length ? rows.map((item) => jobRow(item)) : [nothing(kind, all.length > 0)]));
   if (focused) [...list.querySelectorAll('[data-job]')].find((row) => row.dataset.job === focused)?.focus({ preventScroll: true });

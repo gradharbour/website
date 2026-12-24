@@ -6,7 +6,7 @@
 // Both are read when the Workflow tab opens, not before (QA 23 Dec 2026). On a phone a table row is a name with its state and,
 // under it, the other cells with their data-label.
 // Built with DOM calls only (no HTML strings), so entry text always shows as text. The server checks every request.
-import { api, byId, dateLabel, refocus } from '/portal-shared.js';
+import { api, byId, dateLabel, plainText, refocus } from '/portal-shared.js';
 import { openSheet, clickable } from '/dash-detail.js';
 import { whenStaffReady, whenViewOpens, openCustomer, customerDashboard, el, chip, say, when } from '/staff-crm-kit.js';
 import { canvasAge, canvasWaited } from '/staff-canvas-model.js';
@@ -173,12 +173,12 @@ function stateChip(entry) {
 function matches(entry) {
   const kind = byId('kb-kind').value;
   const state = byId('kb-state').value;
-  const words = byId('kb-search').value.trim().toLowerCase();
+  const words = plainText(byId('kb-search').value).trim();
   if (kind && entry.kind !== kind) return false;
   if (state === 'changes' && !(entry.state === 'published' && entry.has_changes)) return false;
   if (state === 'problems' && !entry.problems.length) return false;
   if (state && !['changes', 'problems'].includes(state) && entry.state !== state) return false;
-  return !words || [entry.id, entry.title, entry.question, entry.answer].some((text) => String(text || '').toLowerCase().includes(words));
+  return !words || [entry.id, entry.title, entry.question, entry.answer].some((text) => plainText(text).includes(words));
 }
 
 function paintLibrary() {

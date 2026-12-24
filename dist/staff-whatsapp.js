@@ -5,7 +5,7 @@
 //    alerts (owners change these, everyone else sees them), what the assistant answers, and the reply templates. The answers are
 //    entries of the knowledge library and are edited in Workflow > Knowledge library, so one change updates every place.
 // Built with DOM calls only (no HTML strings), so message text always shows as text. The server checks every request.
-import { api, byId, refocus } from '/portal-shared.js';
+import { api, byId, plainText, refocus } from '/portal-shared.js';
 import { whenStaffReady, el, chip, dublinDay, fill, say, when } from '/staff-crm-kit.js';
 import { chatRow, customerLine, dayAndTime, forget, goOn, isOld, keepFocus, keepTyped, longText, onScreen, onTabOpen, pause, redraw, shared, timeOf } from '/staff-desk.js';
 
@@ -53,10 +53,10 @@ function paintInbox() {
   byId('wa-counts').textContent = [counts.waiting && counts.waiting + (counts.waiting === 1 ? ' needs' : ' need') + ' a person',
     counts.human && counts.human + ' with the team' + (toAnswer > 0 ? ' (' + toAnswer + ' to answer)' : ''),
     counts.bot && counts.bot + ' with the assistant'].filter(Boolean).join(' · ') || (chats.length ? 'No open chats' : '');
-  const query = byId('wa-search').value.trim().toLowerCase();
+  const query = plainText(byId('wa-search').value).trim();
   const shown = chats.filter((chat) => (wa.filter === 'all' || (wa.filter === 'mine'
     ? chat.assignedTo === me && chat.state === 'human' : chat.state === 'waiting' || chat.state === 'human'))
-    && [chat.display, chat.phone, chat.lastBody].some((value) => String(value || '').toLowerCase().includes(query)));
+    && [chat.display, chat.phone, chat.lastBody].some((value) => plainText(value).includes(query)));
   for (const button of byId('wa-filter').querySelectorAll('button')) button.setAttribute('aria-pressed', String(button.dataset.filter === wa.filter));
   redraw(byId('wa-chats'), ...shown.map((chat) => chatRow({ name: 'data-chat', key: chat.id, current: chat.id === wa.open, onOpen: () => openChat(chat.id),
     title: chat.display, about: aboutChat(chat, me), at: chat.updatedAt, words: chat.lastBody,

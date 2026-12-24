@@ -5,7 +5,7 @@
 // by hand from a GradHarbour address, then presses "Mark sent by hand" (one message per contact per role). "Do not contact" puts
 // the address on the do-not-contact list for good, here and in the DSM Ops Console. The list loads when the tab opens, a draft
 // when it is opened.
-import { api, byId, link, refocus } from '/portal-shared.js';
+import { api, byId, link, plainText, refocus } from '/portal-shared.js';
 import { chip, copy, el, say, when, whenStaffReady } from '/staff-crm-kit.js';
 import { customerButtons, isOld, keepFocus, onTabOpen, pause, shortList, time } from '/staff-desk.js';
 
@@ -135,7 +135,7 @@ function start(session) {
   let askedAt = 0;
   const paint = () => {
     if (!rows) return;
-    const wanted = search.value.trim().toLowerCase();
+    const wanted = plainText(search.value).trim();
     const shown = rows.filter(({ role, words }) => (!onlyWith.checked || role.contacts.length) && (!wanted || words.includes(wanted))).map(({ row }) => row);
     for (const row of shown) row.hidden = false;
     list.replaceChildren(...(shown.length ? shortList(shown, 'hiring-roles', 10)
@@ -149,7 +149,7 @@ function start(session) {
       for (const note of notes.values()) say(note, '');
       keepFocus(list, () => {
         rows = data.roles.map((role) => ({ role, row: roleRow(role, press),
-          words: [role.role, role.company, role.customerName, ...role.contacts.flatMap((contact) => [contact.fullName, contact.email])].filter(Boolean).join('\n').toLowerCase() }));
+          words: plainText([role.role, role.company, role.customerName, ...role.contacts.flatMap((contact) => [contact.fullName, contact.email])].filter(Boolean).join('\n')) }));
         paint();
       });
       const c = data.counts;

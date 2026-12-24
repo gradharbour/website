@@ -4,7 +4,7 @@
 // Convenience layer: command palette (Ctrl/Cmd+K), keyboard shortcuts with a "?" window, saved views, inline edits, bulk
 // changes, an undo toast for every change, filters kept in the address, a refresh every minute and a CSV export.
 // Every write goes through existing owner-guarded routes; the server checks access on every call.
-import { api, byId, dateLabel } from '/portal-shared.js';
+import { api, byId, dateLabel, plainText as plain } from '/portal-shared.js';
 import { bindTips, clickable, openSheet, closeSheet, hideTip, sheetIsOpen } from '/dash-detail.js';
 import { customerChanged, customerDashboard, dayLabel, draggable, dropTarget, dublinDay, firstLoad, openCustomer, openPerson, realName, shiftDay, whatsappLink, whatsappText, whenStaffReady } from '/staff-crm-kit.js';
 import { showViewFor } from '/staff-views.js';
@@ -68,7 +68,6 @@ const plural = (count, one, more = one + 's') => count.toLocaleString('en-IE') +
 const typing = (target) => target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|SELECT|TEXTAREA)$/.test(target.tagName));
 const nameOf = (person) => person.name || person.email || '';
 // For searching: small letters without accents, so "siobhan" finds Siobhán.
-const plain = (text) => text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const onTouch = () => matchMedia('(hover: none)').matches; // a phone: no keys to press, so none are named
 const withKey = (tip, key) => (onTouch() ? tip : tip + ' (' + key + ')');
