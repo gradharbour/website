@@ -553,6 +553,22 @@ try {
     await choose(page, holder('locations'), 'Little Whinging');
     assert.equal(await page.run(`document.querySelector('.cd-ws [name="locations"]').value`), 'Berlin, Hamburg, Little Whinging');
     await page.click(holder('locations') + ' .pick-chip:last-child button');
+    // What is typed and not chosen is an answer too, as in a text box: the next box or a press beside the list keeps it, word for word and
+    // not as the first line that is like it. What is there already stays there. Escape drops what was typed.
+    const typed = async (words, leave) => {
+      await page.run(`document.querySelector('.cd-ws [name="locations"]').focus()`);
+      await page.press('ArrowDown');
+      await page.type(OPEN + ' .pick-find', words);
+      await leave();
+      await page.gone(OPEN);
+      return page.run(`document.querySelector('.cd-ws [name="locations"]').value`);
+    };
+    assert.equal(await typed('Utrecht', () => page.click('.cd-ws-name')), 'Berlin, Hamburg, Utrecht', 'a press beside the list');
+    assert.equal(await typed('hamburg', () => page.press('Tab')), 'Berlin, Hamburg, Utrecht', 'what is there already');
+    assert.equal(await typed('hambu', async () => { await page.press('ArrowDown'); await page.press('ArrowUp'); await page.press('Tab'); }), 'Berlin, Hamburg, Utrecht', 'an arrow to what is there already');
+    assert.equal(await typed('York', () => page.press('Tab')), 'Berlin, Hamburg, Utrecht, York', 'not New York');
+    assert.equal(await typed('Nowhere', () => page.press('Escape')), 'Berlin, Hamburg, Utrecht, York', 'Escape');
+    for (const last of ['York', 'Utrecht']) await page.click(holder('locations') + ' .pick-chip:last-child button[aria-label="Remove ' + last + '"]');
     await page.click('.cd-ws .cd-form button', 'Save');
     await page.sees('.cd-ws-status', 'Job wanted saved. The customer sees it on their dashboard.');
     assert.equal(JSON.parse(one("SELECT profile_json FROM application_permissions WHERE candidate_id = 'ada'").profile_json).locations, 'Berlin, Hamburg');
@@ -602,6 +618,19 @@ try {
     await page.gone(OPEN);
     await page.sees('.cd-ws-name', 'Ada Demo');
     assert.equal(await page.run(`document.activeElement.className`), 'pick-open', 'Escape gives the keyboard back to the box');
+    // A short list has no search: a letter goes to the next line that begins with it, as in a select, and hides none. The words for "no
+    // answer" (Any place) can be typed too, and are no place of their own.
+    await page.run(`import(performance.getEntriesByType('resource').find((item) => item.name.includes('/staff-pick.js')).name).then(({ pick }) => document.querySelector('.cd-ws-body').prepend(pick('Short', 'short', { choices: ['Apple', 'Banana', 'Blue'], empty: 'No fruit' }),
+      pick('Where', 'where', { choices: ['Cork'], own: true, empty: 'Any place', value: 'Cork' })))`);
+    const fruit = [];
+    await page.run(`document.querySelector('[name="short"]').focus()`);
+    for (const key of ['b', 'b', 'a']) { await page.press(key); fruit.push(await line()); }
+    assert.deepEqual([fruit, await texts(page, OPEN + ' .pick-line')], [['Banana', 'Blue', 'Apple'], ['No fruit', 'Apple', 'Banana', 'Blue']]);
+    await page.press('Enter');
+    await page.gone(OPEN);
+    assert.equal(await page.run(`document.querySelector('[name="short"]').value`), 'Apple');
+    await choose(page, '.cd-ws .pick:has([name="where"])', 'Any place');
+    assert.equal(await page.run(`document.querySelector('[name="where"]').value`), '');
     // Words from before the lists stay letter for letter, until somebody changes that very answer.
     const old = { industries: 'finance;Tech / IT', programmeTypes: 'Grad scheme (2 yrs)', availability: 'Mon, Wed after 5pm; not on 3 Jan' };
     const store = (values) => put("UPDATE application_permissions SET profile_json = json_patch(profile_json, ?) WHERE candidate_id = 'ada'", JSON.stringify(values));
@@ -616,6 +645,17 @@ try {
     await page.click('.cd-ws .cd-form[aria-label="Only for our team"] button', 'Save');
     await page.sees('.cd-ws-status', 'Only for our team saved.');
     assert.deepEqual(kept(), { ...old, commute: '40 minutes' });
+    // The server cuts the employers to leave out at every comma, so one with a comma in its name is not offered: it would become two that are
+    // no employer at all, and its jobs would still come.
+    put("UPDATE matches SET company = 'Fir, Ltd' WHERE company = 'Fir Ltd'");
+    await page.reload();
+    await page.until(loaded, "ada's details once more");
+    await page.click('.cd-ws .cd-fold > summary', 'Job wanted');
+    await page.click(holder('exclusions') + ' .pick-open');
+    await page.sees(OPEN + ' .pick-line', 'Elm GmbH');
+    assert.equal((await texts(page, OPEN + ' .pick-line')).some((name) => name.startsWith('Fir')), false);
+    await page.press('Escape');
+    put("UPDATE matches SET company = 'Fir Ltd' WHERE company = 'Fir, Ltd'");
     assert.deepEqual(await pale(page, '.cd-ws-top'), [], 'every word in the head of the window can be read');
     await page.click('.cd-ws .cd-fold > summary', 'CV');
     await page.upload('.cd-ws input[name="cv"]', 'Ada-CV.pdf', PDF);
@@ -689,6 +729,7 @@ try {
     await page.click('.cd-pop:popover-open button', 'Something is wrong');
     await choose(page, '.cd-ws [data-site="indeed"]', 'It asks for a code');
     await page.click('.cd-ws [data-site="indeed"] .cd-form button', 'Save');
+    await page.sees('.cd-ws-status', 'Indeed marked.'); // the reason itself stands in the closed box before it is saved
     await page.sees('.cd-ws [data-site="indeed"]', 'It asks for a code');
     await page.click('.cd-ws [data-site="indeed"] .cd-drop', 'More');
     await page.click('.cd-pop:popover-open button', 'Link for the customer');

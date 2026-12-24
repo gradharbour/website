@@ -2,7 +2,7 @@
 // select, and up to four short choices stand side by side (choiceRow, below).
 //   pick('Target roles', 'roles', { value, choices, many: true, own: true, maxlength: '400' })
 // The box is a real field of its form: form.elements.roles.value is exactly what a text box would hold, several choices joined with ", ".
-// It is written only when somebody chooses, so an answer from before this list stays letter for letter as it is, also when it is not in
+// It is written only when somebody chooses or types, so an answer from before this list stays letter for letter as it is, also when it is not in
 // the list. own: what is typed can be used as it is. choices: words, { value, label, more }, or a function that gives them when it opens.
 import { plainText } from '/portal-shared.js';
 import { el } from '/staff-crm-kit.js';
@@ -39,11 +39,15 @@ export function pick(label, name, { value = '', choices = [], many = false, own 
     el('div', { class: 'pick-head' }, el('strong', { text: label }), el('button', { type: 'button', class: 'button secondary compact', text: 'Done', onclick: () => shut() })), el('div', { class: 'pick-search' }, find), list, told);
   const root = el('div', { class: 'pick' + (many ? ' is-many' : '') + (wide ? ' is-wide' : '') }, el('label', { for: id }, label, hint ? el('small', { text: hint }) : null), box, pop);
 
-  const known = () => (typeof choices === 'function' ? choices() : choices).map(asChoice);
+  // Where several stand in one text, a choice with a comma in it (an employer "Example, Inc.") would be read as two: it is not offered.
+  const known = () => (typeof choices === 'function' ? choices() : choices).map(asChoice).filter((item) => !many || splitList(item.value).length === 1);
+  // The line that takes the answer out again, for one choice that may stay open.
+  const none = () => (!many && !more.required && (empty || field.value) ? [{ value: '', label: empty || 'None' }] : []);
   const chosen = () => (many ? splitList(field.value) : field.value ? [field.value] : []);
   const nameOf = (text, all = known()) => all.find((item) => same(item.value, text))?.label || text;
   let lines = [];
   let at = 0;
+  let walked = false; // the arrows were used since the last letter
 
   function paint() {
     const all = known();
@@ -66,7 +70,7 @@ export function pick(label, name, { value = '', choices = [], many = false, own 
   }
   function choose(item) {
     if (!item) return;
-    if (!many) { if (write(item.value ? [item.value] : [])) shut(); return; }
+    if (!many) { if (write(item.value ? [item.value] : [])) { find.value = ''; shut(); } return; }
     const have = chosen();
     const on = have.some((text) => same(text, item.value));
     // Several can be typed at once: "Berlin, Hamburg".
@@ -74,6 +78,20 @@ export function pick(label, name, { value = '', choices = [], many = false, own 
     if (!write(on ? have.filter((text) => !same(text, item.value)) : [...have, ...added])) return;
     find.value = '';
     draw(item.value);
+  }
+  // What is typed and not chosen is used when somebody goes on to something else, as in a text box: the one line with those very words, or
+  // the words themselves where own words are allowed. Never a line that is only like them, or one of two with the same name.
+  function keep() {
+    const typed = find.value.trim();
+    find.value = '';
+    if (!typed) return;
+    const all = [...none(), ...known()];
+    const have = chosen();
+    const used = (many ? splitList(typed) : [typed]).map((text) => {
+      const fits = all.filter((item) => same(item.label, text) || same(item.value, text));
+      return fits.length === 1 ? fits[0] : own ? asChoice(text) : null;
+    }).filter((item) => item && !have.some((text) => same(text, item.value))).map((item) => item.value);
+    if (used.length) write(many ? [...have, ...used] : used);
   }
 
   // The lines of the list. stay: the line the keyboard stays on.
@@ -87,14 +105,19 @@ export function pick(label, name, { value = '', choices = [], many = false, own 
     lines = matching(every, typed);
     const over = lines.length - MOST;
     lines = lines.slice(0, MOST);
-    if (!typed && !many && !more.required && (empty || have.length)) lines.unshift({ value: '', label: empty || 'None' });
-    if (own && typed && !every.some((item) => same(item.label, typed) || same(item.value, typed))) lines.push({ value: typed, label: (many ? 'Add “' : 'Use “') + typed + '”', own: true });
+    lines.unshift(...none().filter((item) => !typed || same(item.label, typed)));
+    if (own && typed && ![...lines, ...every].some((item) => same(item.label, typed) || same(item.value, typed))) lines.push({ value: typed, label: (many ? 'Add “' : 'Use “') + typed + '”', own: true });
     const isOn = (item) => (item.value ? have.some((text) => same(text, item.value)) : !have.length);
     list.replaceChildren(...lines.map((item, index) => el('li', { role: 'option', id: id + '-' + index, class: item.own ? 'pick-line is-own' : 'pick-line', 'aria-selected': String(!item.own && isOn(item)), onclick: () => { at = index; choose(item); } },
       el('span', { text: item.label }), item.more ? el('small', { text: item.more }) : null)));
     told.textContent = !lines.length ? (own ? 'Type it in the box above.' : 'Nothing here fits.') : over > 0 ? over + ' more. Type to find them.' : '';
     const kept = stay === null ? (typed ? 0 : lines.findIndex((item) => item.value && isOn(item))) : lines.findIndex((item) => same(item.value, stay));
     go(many && stay === null ? 0 : Math.max(0, kept));
+  }
+  // A list without a search goes to the next line with that letter, as a select does.
+  function jump(letter) {
+    const next = [...lines.keys()].map((step) => (at + 1 + step) % lines.length).find((index) => plainText(lines[index].label).startsWith(plainText(letter)));
+    if (next !== undefined) go(next);
   }
   function go(index) {
     if (!lines.length) { find.removeAttribute('aria-activedescendant'); list.removeAttribute('aria-activedescendant'); return; }
@@ -129,15 +152,16 @@ export function pick(label, name, { value = '', choices = [], many = false, own 
   function begin(typed = '') {
     if (opener.disabled || !pop.showPopover) return;
     if (!pop.matches(':popover-open')) { pop.showPopover(); settle(); }
-    find.value = typed;
+    find.value = find.hidden ? '' : typed;
     draw();
+    if (find.hidden && typed) jump(typed);
     (find.hidden ? list : find).focus({ preventScroll: true });
   }
   pop.addEventListener('beforetoggle', (event) => {
     const open = event.newState === 'open';
     opener.setAttribute('aria-expanded', String(open));
     for (const [target, type] of [[window, 'scroll'], [window, 'resize'], [visualViewport, 'resize']]) target?.[open ? 'addEventListener' : 'removeEventListener'](type, moved, { capture: true, passive: true });
-    if (!open) { pop.style.removeProperty('--open'); return; }
+    if (!open) { pop.style.removeProperty('--open'); keep(); return; }
     find.value = '';
     find.hidden = !own && known().length <= 8;
     draw();
@@ -150,19 +174,26 @@ export function pick(label, name, { value = '', choices = [], many = false, own 
     settle();
     (find.hidden || matchMedia('(pointer: coarse)').matches ? list : find).focus({ preventScroll: true });
   });
-  find.addEventListener('input', () => draw());
+  find.addEventListener('input', () => { walked = false; draw(); });
   // Pressing a line leaves the keyboard where it is.
   list.addEventListener('mousedown', (event) => event.preventDefault());
   pop.addEventListener('keydown', (event) => {
     if (event.isComposing || event.target.closest('.pick-head')) { if (event.key !== 'Escape') return; }
     const step = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: lines.length - 1 }[event.key];
-    if (step !== undefined) go(step);
+    if (step !== undefined) { walked = true; go(step); }
     else if (event.key === 'Enter' || (event.key === ' ' && event.target === list)) choose(lines[at]);
     // Only this list closes, not the window or the sheet it stands in.
-    else if (event.key === 'Escape') { event.stopPropagation(); shut(); }
+    else if (event.key === 'Escape') { event.stopPropagation(); find.value = ''; shut(); }
     else if (event.key === 'Backspace' && many && !find.value && chosen().length) { write(chosen().slice(0, -1)); draw(); }
-    // On to the next box, from this one. What was typed is used, as in a text box.
-    else if (event.key === 'Tab') { if (find.value.trim()) choose(lines[at]); shut(); return; }
+    // On to the next box, from this one: with the line the arrows went to, or with what was typed (keep).
+    else if (event.key === 'Tab') {
+      if (walked && find.value.trim() && lines[at]) {
+        if (!many || !chosen().some((text) => same(text, lines[at].value))) choose(lines[at]);
+        find.value = '';
+      }
+      shut();
+      return;
+    } else if (event.target === list && event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) jump(event.key);
     else return;
     event.preventDefault();
   });
