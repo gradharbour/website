@@ -272,6 +272,10 @@ const work = (who, runId, more = {}) => ({ runId, ...who, startedAt: minutes(-5)
   // A run id cannot be moved to another customer.
   assert.deepEqual((await beat({ runs: [work(B, 'r-aoife-0001')] })).stop, [{ candidateId: 'brian', why: 'busy' }]);
   assert.equal(runRow('r-aoife-0001').who, 'aoife');
+  // Nor is a word of the run written over, by another customer's beat or by another key that uses the same id.
+  await beat({ runs: [work(B, 'r-aoife-0001', { step: 'find', note: 'Not hers' })] });
+  await beat({ runs: [work(A, 'r-aoife-0001', { step: 'find', note: 'Not this key\'s' })] }, { key: key2 });
+  assert.deepEqual({ ...get("SELECT step, agent, candidate_id AS who, note FROM engine_runs WHERE id = 'r-aoife-0001'") }, { step: 'check', agent: 'desk-1', who: 'aoife', note: null });
 
   // Two keys at once: the working run wins, the newcomer reads its customer in stop. After 20 silent minutes it gives way.
   assert.deepEqual((await beat({ runs: [work(A, 'r-aoife-k2-1')] }, { key: key2 })).stop, [{ candidateId: 'aoife', why: 'busy' }]);
@@ -518,7 +522,14 @@ const summaries = (who) => get('SELECT COUNT(*) AS n FROM applydesk_runs WHERE c
   await ended(A, { runId: 'r-aoife-0008', orderId: brians });
   assert.equal(orderRow(brians).state, 'taken');
   await ended(A, { state: 'gone' }, 422);
-  await beat({ orders: [{ id: brians, state: 'done' }] });
+  // Nor by a run of another key for the same customer.
+  await ended(B, { runId: 'r-brian-k2-9', orderId: brians }, 201, key2);
+  assert.equal(orderRow(brians).state, 'taken');
+  // What the team took back stays taken back, whatever the tool says about it later.
+  put("UPDATE engine_orders SET state = 'cancelled' WHERE id = ?", brians);
+  await beat({ take: 0, orders: [{ id: brians, state: 'done' }] });
+  await ended(B, { runId: 'r-brian-0020', orderId: brians });
+  assert.equal(orderRow(brians).state, 'cancelled');
 
   // An interview in an employer's email.
   const meeting = { start: '2027-01-12T10:00:00+00:00', end: '2027-01-12T10:30:00+00:00', timeZone: 'Europe/Dublin', format: 'Video', link: 'https://meet.example.com/x', with: 'Ms Byrne' };
