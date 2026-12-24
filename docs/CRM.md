@@ -77,7 +77,7 @@ Fit check and CV check leads sit on a board: New, Contacted, Call booked, Custom
 Tasks sit on a board (To do, In progress, Waiting, Done) or in a list. Drag a card to change its status.
 
 - Filters: assigned to, due (overdue, today, the next 7 days, this month, no due date, or custom dates), project and search.
-- The task sheet edits the title, notes, project, assignee, due date, priority (Low, Normal, High, Urgent), status, a checklist, and the person it is about, and holds the comments.
+- The task sheet edits the title, notes, project, assignee, due date, priority (Low, Normal, High, Urgent), status, a checklist, and the person it is about, and holds the comments. For a customer it also offers their roles; the chosen one is kept as a link in the notes.
 - Projects group tasks and show how far each one has got.
 - Owners and admins manage every task and project. Bookings teammates see their own tasks, add tasks for themselves and update them. Only an owner deletes.
 - With the bridge on, a teammate gets an email when someone gives them a task (Settings > Task emails).
@@ -102,7 +102,7 @@ Two owners can have Settings open at once. Each save carries the version the pag
 | New form alerts | On or off, which forms, who gets them (empty means the owners), also alert for possible spam, most alerts in one day (40 by default) |
 | AI spend caps | Most WhatsApp AI answers a day (100 by default) and most cloud runs a day (50 by default), each 0 to stop them, counted per Irish day; the daily founder digest and Monday report on or off (on by default). Shows today's use and the cloud browser minutes (`APPLYDESK_BROWSER_MINUTES`). `docs/OPERATIONS.md`, Founder digest, spend caps and refund checks |
 | Call booking hours | Days, first call starts, last call ends by, call length, break between calls, shortest notice in hours, days offered to book, most new bookings in 24 hours, blocked dates, calendar events with Meet, the 24-hour reminder, hide times when the company calendar is busy |
-| Support hours | The days and times the team answers messages, and the reply time customers read ("within two working days"). Library answers and templates use them as `{support_hours}` and `{reply_time}`. The website pages and customer emails still have their own text for the reply time: change them too |
+| Support hours | The days and times the team answers messages, and the reply time customers read, chosen from a list ("within two working days"). Library answers and templates use them as `{support_hours}` and `{reply_time}`. The website pages and customer emails still have their own text for the reply time: change them too |
 | Reply templates | Email and WhatsApp templates. A published library entry with the same id is used in its place, and an archived one removes the template (`docs/OPERATIONS.md`, Knowledge library). `{first_name}`, `{name}`, `{email}`, `{booking_link}`, `{fit_check_link}`, `{site}` and the social pages are filled in when a teammate uses one. `{email}` is for email templates only: a WhatsApp chat has no email address, so a WhatsApp template that holds it is refused, here and in the library |
 | Company social pages | LinkedIn, Facebook, Instagram, YouTube and X addresses, used for tracked links and templates |
 | Task emails and Google Sheet | Email a teammate when someone gives them a task; keep a Google Sheet of every form up to date |
