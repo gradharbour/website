@@ -81,8 +81,10 @@ const stamp = new Date().toISOString();
 const ins = (table, row) => sql.prepare(`INSERT INTO ${table} (${Object.keys(row).join(',')}) VALUES (${Object.keys(row).map(() => '?').join(',')})`)
   .run(...Object.values(row));
 const people = {
-  gone: { id: 'safety-gone', email: 'niamh.gone@example.com', name: 'Niamh Gone', typed: 'Niamh "Nia" Typed', phone: '+353 87 555 0101', wa: '353875550101' },
-  kept: { id: 'safety-kept', email: 'cian.kept@example.com', name: 'Cian Kept', typed: 'Cian Typed', phone: '087 555 0202', wa: '353875550202' },
+  gone: { id: 'safety-gone', email: 'niamh.gone@example.com', name: 'Niamh Gone', typed: 'Niamh "Nia" Typed', phone: '+353 87 555 0101', wa: '353875550101',
+    second: { email: 'eve.second@example.org', name: 'Eve Second', phone: '+353 87 555 0303', wa: '353875550303' } },
+  kept: { id: 'safety-kept', email: 'cian.kept@example.com', name: 'Cian Kept', typed: 'Cian Typed', phone: '087 555 0202', wa: '353875550202',
+    second: { email: 'finn.second@example.org', name: 'Finn Second', phone: '087 555 0404', wa: '353875550404' } },
 };
 const who = (person) => ({ 'oai-authenticated-user-id': person.id, 'oai-authenticated-user-email': person.email });
 for (const person of Object.values(people)) {
@@ -134,7 +136,25 @@ for (const person of Object.values(people)) {
   ins('crm_deals', { id: p + '-d', name: person.name + ', Application Support', person_id: p + '-crm', created_by: 'owner@example.com', created_at: stamp, updated_by: 'owner@example.com', updated_at: stamp });
   ins('crm_activities', { id: p + '-da', kind: 'note', body: person.name + ' wants to start in January', deal_id: p + '-d', occurred_at: stamp, created_by: 'owner@example.com', created_at: stamp });
   ins('automation_state', { key: 'details-tick:' + p + ':linkedin', value: '1', updated_at: stamp });
+  // Once they wrote from another address, with another number, and the team merged that contact into theirs (24 Dec 2026).
+  const { email: other, name: otherName, phone: otherPhone, wa: otherWa } = person.second;
+  ins('crm_people', { id: p + '-crm2', email: other, first_name: otherName.split(' ')[0], last_name: otherName.split(' ')[1], phone: otherPhone, merged_into: p + '-crm', source: 'website',
+    created_by: 'system', created_at: stamp, updated_by: 'system', updated_at: stamp });
+  ins('public_enquiries', { id: p + '-e2', reply_email: other, message: 'Hello from ' + otherName, created_at: stamp, customer_name: otherName });
+  ins('funnel_leads', { id: p + '-f2', enquiry_id: p + '-e2', name: otherName, email: other, phone: otherPhone, country: 'IE', visa_type: 'stamp1g',
+    target_role: 'Analyst', blocker: 'other', recommended_service: 'cv', score: 50, consent_version: '1', created_at: stamp, updated_at: stamp });
+  ins('intro_calls', { id: p + '-call2', lead_id: p + '-f2', name: otherName, email: other, phone: otherPhone, starts_at: p === 'safety-gone' ? '2026-12-02T10:00:00.000Z' : '2026-12-02T11:00:00.000Z', created_at: stamp });
+  ins('inbound_mail', { id: p + '-in2', from_address: other, subject: 'Question', body: 'Is there news?', received_at: stamp });
+  ins('wa_chats', { id: p + '-wa2', wa_id: otherWa, name: otherName, created_at: stamp, updated_at: stamp });
+  ins('wa_messages', { id: p + '-wam2', chat_id: p + '-wa2', direction: 'in', author: otherWa, body: 'Hi, this is ' + otherName, created_at: stamp });
+  ins('crm_jobs', { id: p + '-job2', kind: 'mail', topic: 'booking-reminder', ref_id: p + '-call2', recipient: other, dedupe: 'reminder2:' + p, not_before: stamp, created_at: stamp });
+  ins('staff_tasks', { id: p + '-t4', title: 'Reply to ' + otherName, notes: other + ' asked twice', contact_email: other, created_by: 'owner@example.com', created_at: stamp, updated_at: stamp });
 }
+// An address that was merged in the same way and then opened an account of its own is somebody the deletion leaves alone.
+const own = { id: 'safety-own', email: 'orla.own@example.com' };
+await call('/api/account', { method: 'POST', headers: who(own) });
+ins('crm_people', { id: 'own-crm', email: own.email, first_name: 'Orla', merged_into: people.gone.id + '-crm', source: 'website', created_by: 'system', created_at: stamp, updated_by: 'system', updated_at: stamp });
+ins('public_enquiries', { id: 'own-e', reply_email: own.email, message: 'Hello from Orla', created_at: stamp, customer_name: 'Orla Own' });
 
 // The export: everything held about the person, without secrets (vault password, link tokens) or staff-only notes.
 const exported = await call('/api/application-service/export', { headers: who(people.gone) });
@@ -187,8 +207,16 @@ assert.equal(count('SELECT COUNT(*) AS n FROM staff_tasks WHERE id = ?', people.
 // Every column of every table, so a new place that names people is found here too.
 const named = (text) => rows("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").flatMap(({ name: table }) => rows(`PRAGMA table_info("${table}")`)
   .filter(({ name: column }) => count(`SELECT COUNT(*) AS n FROM "${table}" WHERE instr(lower("${column}"), lower(?)) > 0`, text)).map(({ name: column }) => table + '.' + column));
-for (const text of ['Niamh', people.gone.email, people.gone.phone, people.gone.wa]) assert.deepEqual(named(text), [], 'nothing holds ' + text);
+const { second } = people.gone;
+for (const text of ['Niamh', people.gone.email, people.gone.phone, people.gone.wa, 'Eve ', second.email, second.phone, second.wa]) assert.deepEqual(named(text), [], 'nothing holds ' + text);
 assert(named('Cian').length > 10 && named(people.kept.email).length > 5, 'the other customer is still there');
+assert(named('Finn ').length > 5 && named(people.kept.second.email).length > 5, 'and so is what they sent from another address');
+assert.deepEqual(rows('SELECT title, notes, contact_email AS contact FROM staff_tasks WHERE id = ?', people.gone.id + '-t4').map((row) => ({ ...row })),
+  [{ title: 'Reply to a deleted customer', notes: 'a deleted customer asked twice', contact: null }]);
+// An import or the scraper feed does not bring back either address.
+const hashed = async (text) => Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))).toString('hex');
+for (const email of [people.gone.email, second.email]) assert.equal(count('SELECT COUNT(*) AS n FROM crm_suppressions WHERE email_hash = ?', await hashed(email)), 1, email + ' is not added again');
+assert.deepEqual([count('SELECT COUNT(*) AS n FROM candidates WHERE id = ?', own.id), count("SELECT COUNT(*) AS n FROM public_enquiries WHERE id = 'own-e'")], [1, 1], 'an account of its own stays');
 const task = rows('SELECT title, notes, checklist FROM staff_tasks WHERE id = ?', people.gone.id + '-t3')[0];
 assert.deepEqual([task.title, task.notes, JSON.parse(task.checklist)], ['Follow up with a deleted customer', 'Next step with a deleted customer. a deleted customer wrote.',
   [{ text: 'Ring a deleted customer today', done: true }, { text: 'Send the "Analyst" list', done: false }]]);

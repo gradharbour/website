@@ -492,9 +492,59 @@ await section('C4: erasing a person removes their email drafts, queued jobs and 
   mail.run('m-1', 'Erase.Old@example.ie', null, iso());
   mail.run('m-2', 'alias@example.ie', message, iso());
   mail.run('m-3', 'stay.here@example.ie', null, iso());
+  // The team names them in its own texts, and they wrote on WhatsApp from the number on their form (24 Dec 2026).
+  const task = sql.prepare("INSERT INTO staff_tasks (id, title, notes, contact_email, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, 'owner@example.com', ?, ?)");
+  task.run('erase-t1', 'Follow up with Erase Me', 'erase.old@example.ie is an old address. Erase Me wants a call.', 'erase.me@example.ie', iso(), iso());
+  task.run('erase-t2', 'Erase the whiteboard', 'Stay Here does it.', 'stay.here@example.ie', iso(), iso());
+  sql.prepare("UPDATE funnel_leads SET phone = '+353 87 555 0909' WHERE email = 'erase.me@example.ie'").run();
+  const chat = sql.prepare('INSERT INTO wa_chats (id, wa_id, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)');
+  const wrote = sql.prepare("INSERT INTO wa_messages (id, chat_id, direction, author, body, created_at) VALUES (?, ?, 'in', ?, ?, ?)");
+  for (const [id, wa, name] of [['erase-wa', '353875550909', 'Erase Me'], ['stay-wa', '353875550808', 'Stay Here']]) {
+    chat.run(id, wa, name, iso(), iso());
+    wrote.run(id + '-1', id, wa, 'Hi, this is ' + name, iso());
+  }
   await call('/api/staff/crm/people/' + target, { method: 'DELETE', headers: owner }, 204);
   const ids = (table) => sql.prepare(`SELECT id FROM ${table} WHERE id LIKE '_-_' ORDER BY id`).all().map((item) => item.id);
   assert.deepEqual([ids('mail_drafts'), ids('crm_jobs'), ids('inbound_mail')], [['d-3'], ['j-4'], ['m-3']]);
+  const texts = sql.prepare("SELECT title, notes, contact_email AS contact FROM staff_tasks WHERE id LIKE 'erase-t_' ORDER BY id").all().map((item) => ({ ...item }));
+  assert.deepEqual(texts, [{ title: 'Follow up with a deleted contact', notes: 'a deleted contact is an old address. a deleted contact wants a call.', contact: null },
+    { title: 'Erase the whiteboard', notes: 'Stay Here does it.', contact: 'stay.here@example.ie' }]);
+  assert.deepEqual(sql.prepare('SELECT id FROM wa_chats ORDER BY id').all().map((item) => item.id), ['stay-wa']);
+  // Every column of every table, so a new place that keeps people is found here too.
+  const holds = (text) => sql.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all().flatMap(({ name: table }) => sql.prepare(`PRAGMA table_info("${table}")`).all()
+    .filter(({ name: column }) => sql.prepare(`SELECT 1 FROM "${table}" WHERE instr(lower("${column}"), lower(?)) > 0 LIMIT 1`).get(text)).map(({ name: column }) => table + '.' + column));
+  for (const text of ['Erase Me', 'erase.me@example.ie', 'erase.old@example.ie', '555 0909', '353875550909']) assert.deepEqual(holds(text), [], 'nothing holds ' + text);
+  assert.ok(holds('Stay Here').length > 3, 'the other person is still there');
+  // Somebody the team keeps has the same name (an old address of a customer is erased): the texts may be about them, so only the email goes.
+  for (const [email, lastName] of [['twin.old@example.ie', 'Twin'], ['twin.new@example.ie', 'Twin'], ['form.old@example.ie', 'Form']]) {
+    await call('/api/staff/crm/people', { method: 'POST', headers: admin, data: { email, firstName: 'Tara', lastName } }, 201);
+  }
+  sql.prepare("INSERT INTO candidates (id, email, created_at) VALUES ('form-customer', 'form.new@example.ie', ?)").run(iso());
+  sql.prepare("INSERT INTO onboarding_drafts (candidate_id, cv_id, profile_json, updated_at) VALUES ('form-customer', '', ?, ?)").run(JSON.stringify({ name: 'tara form' }), iso());
+  task.run('erase-t3', 'Follow up with Tara Twin', 'twin.old@example.ie bounced', 'twin.new@example.ie', iso(), iso());
+  task.run('erase-t4', 'Next step with Tara Form', 'form.old@example.ie bounced', null, iso(), iso());
+  for (const email of ['twin.old@example.ie', 'form.old@example.ie']) await call('/api/staff/crm/people/' + (await person(email)).id, { method: 'DELETE', headers: owner }, 204);
+  assert.deepEqual(sql.prepare("SELECT title, notes FROM staff_tasks WHERE id IN ('erase-t3', 'erase-t4') ORDER BY id").all().map((item) => Object.values(item)),
+    [['Follow up with Tara Twin', 'a deleted contact bounced'], ['Next step with Tara Form', 'a deleted contact bounced']]);
+  for (const query of ["onboarding_drafts WHERE candidate_id = 'form-customer'", "crm_people WHERE email = 'form.new@example.ie'", "candidates WHERE id = 'form-customer'"]) sql.exec('DELETE FROM ' + query);
+  // A number that somebody else has given too keeps its chat: another contact, or a customer on the application form.
+  const chats = () => sql.prepare("SELECT id FROM wa_chats WHERE id LIKE 'shared-%'").all().length;
+  for (const email of ['shared.one@example.ie', 'shared.two@example.ie']) await call('/api/staff/crm/people', { method: 'POST', headers: admin, data: { email, phone: '+353 87 555 0606' } }, 201);
+  chat.run('shared-wa', '353875550606', 'Shared', iso(), iso());
+  wrote.run('shared-wa-1', 'shared-wa', '353875550606', 'Hi', iso());
+  const erase = async (email) => call('/api/staff/crm/people/' + (await person(email)).id, { method: 'DELETE', headers: owner }, 204);
+  await erase('shared.one@example.ie');
+  assert.equal(chats(), 1, 'another contact has this number');
+  sql.prepare("INSERT INTO candidates (id, email, created_at) VALUES ('shared-customer', 'shared.customer@example.ie', ?)").run(iso());
+  sql.prepare("INSERT INTO onboarding_drafts (candidate_id, cv_id, profile_json, updated_at) VALUES ('shared-customer', '', ?, ?)").run(JSON.stringify({ phone: '087 555 0606' }), iso());
+  await call('/api/staff/crm/people', { method: 'POST', headers: admin, data: { email: 'shared.three@example.ie', phone: '087 5550606' } }, 201);
+  await erase('shared.two@example.ie');
+  await erase('shared.three@example.ie');
+  assert.equal(chats(), 1, 'a customer has this number');
+  for (const query of ["onboarding_drafts WHERE candidate_id = 'shared-customer'", "crm_people WHERE email = 'shared.customer@example.ie'", "candidates WHERE id = 'shared-customer'"]) sql.exec('DELETE FROM ' + query);
+  await call('/api/staff/crm/people', { method: 'POST', headers: admin, data: { email: 'shared.four@example.ie', phone: '087 5550606' } }, 201);
+  await erase('shared.four@example.ie');
+  assert.deepEqual([chats(), sql.prepare("SELECT COUNT(*) AS n FROM wa_messages WHERE id = 'shared-wa-1'").get().n], [0, 0], 'the last one who has it takes the chat along');
 });
 
 await section('C6: the person sheet data says Do not contact, for a merged email too.', async () => {
