@@ -1,0 +1,67 @@
+# The tests of applyjet/ (docs/APPLYJET.md). They talk to the Worker that this same commit builds, so a change in server/ that breaks
+# the link with ApplyJet shows here. Nothing runs when only pages or documents of the website changed.
+name: ApplyJet
+
+on:
+  pull_request:
+    paths:
+      - 'applyjet/**'
+      - 'server/**'
+      - 'scripts/*update*applyjet.py'
+      - '.github/workflows/applyjet.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'applyjet/**'
+      - 'server/**'
+      - 'scripts/*update*applyjet.py'
+      - '.github/workflows/applyjet.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  applyjet:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash # with this line a failing test counts although its words go through tee
+    steps:
+      # The same pinned commits as in checks.yml.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Build the Worker and install what ApplyJet needs
+        run: |
+          node server/build.mjs
+          python -m pip install -r applyjet/requirements.txt
+      - name: The folder is what the update script made, and the script stops when it should
+        run: |
+          python scripts/update-applyjet.py --verify
+          python scripts/test_update_applyjet.py
+      # LibreOffice, Word and a browser are not here: docs/APPLYJET.md says which tests leave something out without them.
+      - name: ApplyJet's own tests
+        working-directory: applyjet
+        env:
+          GRADHARBOUR_CODE: ${{ github.workspace }}
+          PYTHONUTF8: '1'
+        run: |
+          python tests/run_tests.py
+          for test in tests/test_*.py; do
+            echo "== $test"
+            python "$test" 2>&1 | tee "$RUNNER_TEMP/said.log"
+            # Without a built Worker this one would quietly talk to its small stand-in.
+            if [ "$test" = tests/test_gradharbour.py ]; then grep -q "GradHarbour's real code, on this computer" "$RUNNER_TEMP/said.log"; fi
+          done
+      - name: The two self checks
+        working-directory: applyjet
+        run: |
+          python tools/check_agents.py
+          python tools/check_links.py

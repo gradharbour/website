@@ -316,8 +316,9 @@ assert.equal(new Set(settings.ratelimits.map((item) => item.namespace_id)).size,
 assert.equal(settings.observability?.enabled, true);
 assert.equal(settings.observability?.logs?.invocation_logs, false, 'Request lines (with one-time sign-in codes) are not logged.');
 const workflow = await readFile(new URL('.github/workflows/checks.yml', root), 'utf8');
-for (const [, action] of workflow.matchAll(/uses:\s*(\S+)/g)) assert.match(action, /^[\w.-]+\/[\w.-]+@[0-9a-f]{40}$/, action + ' is pinned to a commit');
-assert.match(workflow, /persist-credentials: false/);
+const applyjetWorkflow = await readFile(new URL('.github/workflows/applyjet.yml', root), 'utf8');
+for (const [, action] of (workflow + applyjetWorkflow).matchAll(/uses:\s*(\S+)/g)) assert.match(action, /^[\w.-]+\/[\w.-]+@[0-9a-f]{40}$/, action + ' is pinned to a commit');
+for (const text of [workflow, applyjetWorkflow]) assert.match(text, /persist-credentials: false/);
 assert.match(workflow, /node server\/check-security\.mjs/);
 
 console.warn = realWarn;
