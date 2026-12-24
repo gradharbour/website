@@ -97,7 +97,8 @@ function updateView(row) {
 }
 
 // Saves one update. A record key already used returns null (the agent's sync answers "duplicate").
-async function addApplicationUpdate(db, actor, application, data, { source, key = null }) {
+// meeting: the interview it announces, as JSON (engineMeeting, engine-link.mjs).
+async function addApplicationUpdate(db, actor, application, data, { source, key = null, meeting = null }) {
   const category = updateCategory(data.category);
   const sender = field(data.from ?? data.sender, 'Sender', 200) || null;
   const subject = field(data.subject, 'Subject', 200) || null;
@@ -105,9 +106,9 @@ async function addApplicationUpdate(db, actor, application, data, { source, key 
   const id = crypto.randomUUID();
   const at = now();
   const [inserted] = await batch(db, [
-    stmt(db, `INSERT INTO application_updates (id, application_id, candidate_id, source, category, sender, subject, received_at, record_key, added_by, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(record_key) DO NOTHING RETURNING id`,
-    id, application.id, application.candidateId, source, category, sender, subject, receivedAt, key, actor.isAgent ? 'agent:' + actor.name : actor.email, at),
+    stmt(db, `INSERT INTO application_updates (id, application_id, candidate_id, source, category, sender, subject, received_at, record_key, added_by, created_at, meeting_json)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(record_key) DO NOTHING RETURNING id`,
+    id, application.id, application.candidateId, source, category, sender, subject, receivedAt, key, actor.isAgent ? 'agent:' + actor.name : actor.email, at, meeting),
     trackActivity(db, actor.isAgent ? 'agent' : 'staff', actor, 'Employer update recorded: ' + UPDATE_CATEGORIES.get(category).toLowerCase(),
       application.id, at, { candidateId: application.candidateId, afterWrite: true }),
   ]);

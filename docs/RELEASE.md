@@ -25,6 +25,8 @@ https://gradharbour.com runs the Cloudflare worker `www` (`docs/HOSTING.md`). On
 
 To go back, `npx wrangler deployments list` lists the earlier versions and `npx wrangler rollback <version-id>` makes one live again. A rollback does not undo migrations. Migrations only add tables and columns, so the older code keeps working on the newer database.
 
+Going back to `2396c5a` (24 December 2026, #132) or an older version needs no SQL for the reminders. Those versions write an email about each waiting role. The version that is live marks the waiting roles every 3 hours, so they find nothing to write about. Only a role that came in the last 3 hours is not marked yet, and gets their own reminder when its time comes.
+
 ### Which commit is live
 
 - https://gradharbour.com/api/version: `commit` is the GitHub commit the live worker was built from. `"dirty": true` means the build had changes that were not committed, so the live site matches no commit.

@@ -143,5 +143,52 @@ assert.doesNotMatch(aoifeText, /brian/i, 'Aoife’s export holds nothing of Bria
   assert.deepEqual(await roles(aoife), [['iso-role', 'declined']]);
 }
 
+// 7. What the tool sends and the team sets for one customer never shows up at the other: not in the tool's file, not in Control, and on
+// no customer's page at all.
+{
+  const owner = { 'oai-authenticated-user-id': 'owner', 'oai-authenticated-user-email': 'owner@example.com' };
+  const at = new Date().toISOString();
+  for (const id of ['iso-aoife', 'iso-brian']) {
+    sql.prepare("INSERT INTO application_permissions (candidate_id, mode, revision, cv_id, profile_json, updated_at) VALUES (?, 'active', 1, 'cv', '{}', ?) ON CONFLICT(candidate_id) DO UPDATE SET mode = 'active'").run(id, at);
+    sql.prepare("INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, granted_by, granted_at, updated_by, updated_at) VALUES (?1, ?1, 'application-support', '2025-01-01', '2099-12-31', 'o', ?2, 'o', ?2)").run(id, at);
+    sql.prepare("INSERT INTO applydesk_autopilot (candidate_id, running, daily_cap, started_at, updated_by, updated_at) VALUES (?1, 1, 12, ?2, 'o', ?2)").run(id, at);
+  }
+  const { key: agentKey } = await call('/api/staff/agents', { method: 'POST', headers: owner, data: { name: 'iso-desk' } }, 201);
+  const tool = (path, { headers = {}, ...options } = {}, status) => call(path, { ...options, headers: { ...headers, authorization: 'Bearer ' + agentKey } }, status);
+  const A = { candidateId: 'iso-aoife', email: 'aoife.iso@example.com' }, B = { candidateId: 'iso-brian', email: 'brian.iso@example.com' };
+  const file = (who, status) => tool('/api/agent/people/' + who.candidateId, { headers: { 'X-Candidate-Email': who.email } }, status);
+  const sheet = (who) => call('/api/staff/candidates/' + who.candidateId + '/engine', { headers: owner });
+  const SECRET = /Zebra/; // in every text below that belongs to Aoife
+  await call('/api/staff/candidates/iso-aoife/engine', { method: 'PUT', headers: owner, data: { version: (await sheet(A)).version, change: { settings: { 'gh.note': 'Zebra note', 'schedule.min_fit': 90 } } } });
+  await tool('/api/agent/people/iso-aoife/facts', { method: 'POST', headers: { 'X-Candidate-Email': A.email }, data: { text: 'Zebra facts' } }, 201);
+  await tool('/api/agent/people/iso-aoife/facts', { method: 'POST', headers: { 'X-Candidate-Email': B.email }, data: { text: 'Wrong person' } }, 404);
+  assert.equal((await call('/api/application-service/export', { headers: aoife })).facts, null, 'a draft that nobody confirmed is not in her copy');
+  await call('/api/staff/candidates/iso-aoife/facts', { method: 'PUT', headers: owner, data: { version: 1, text: 'Zebra facts', confirm: true } });
+  await call('/api/staff/engine/orders', { method: 'POST', headers: owner, data: { customers: ['iso-aoife'], kind: 'find', note: 'Zebra order' } }, 201);
+  const beat = (runs) => tool('/api/agent/beat', { method: 'POST', data: { schema: 'gradharbour.applyjet.beat.v1', runs } });
+  assert.deepEqual((await beat([{ runId: 'r-iso-00001', ...A, step: 'find', note: 'Zebra run' }])).orders.map((order) => order.candidateId), ['iso-aoife']);
+  // Brian's id with Aoife's email, and her run under his name.
+  assert.deepEqual((await beat([{ runId: 'r-iso-00002', candidateId: 'iso-brian', email: A.email }])).stop, [{ candidateId: 'iso-brian', why: 'unknown' }]);
+  await tool('/api/agent/runs', { method: 'POST', data: { ...B, runId: 'r-iso-00001', startedAt: at, finishedAt: at } }, 409);
+  assert.deepEqual((await tool('/api/agent/evals', { method: 'POST', data: { ...B, evals: [{ matchId: 'iso-role', score: 5, verdict: 'Skip' }] } })).results.map((row) => row.state), ['ignored']);
+  await file({ candidateId: 'iso-aoife', email: B.email }, 404);
+  assert.match(JSON.stringify(await file(A)), SECRET);
+  const brians = [await file(B), await sheet(B), await call('/api/staff/candidates/iso-brian/facts', { headers: owner }), await call('/api/staff/engine?customer=iso-brian', { headers: owner }), await call('/api/staff/engine/runs?customer=iso-brian', { headers: owner })];
+  for (const answer of brians) assert.doesNotMatch(JSON.stringify(answer), /Zebra|aoife/i);
+  assert.equal(brians[0].settings['schedule.min_fit'], 70);
+  for (const who of [aoife, brian]) for (const path of ['/api/progress', '/api/me/details', '/api/session', '/api/application-service/export']) {
+    let text = await (await request(path, { headers: who })).text();
+    if (path.endsWith('/export')) {
+      // The one place that gives a customer their own confirmed facts. The settings, the notes, the order and the run stay ours (24 Dec 2026).
+      const { facts, ...rest } = JSON.parse(text);
+      assert.equal(facts?.confirmed ?? null, who === aoife ? 'Zebra facts' : null);
+      assert.doesNotMatch(text, /Lowest fit|ownSettings/);
+      text = JSON.stringify(rest);
+    }
+    assert.doesNotMatch(text, /Zebra|min_fit|settingsRev|r-iso-0000/, path);
+    assert.equal((await request('/api/staff/engine', { headers: who })).status, 403);
+  }
+}
+
 console.log('Passed: migrations only add, CV upload/replace/delete per customer, no cross-customer CV read or delete, '
-  + 'details, support, export and role isolation.');
+  + 'details, support, export and role isolation, and nothing of the tool or of Control crosses from one customer to the other.');

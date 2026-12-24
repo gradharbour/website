@@ -994,6 +994,8 @@ assert.equal((await cvRead('gina', 'gina@example.com', null)).status, 401);
   sql.prepare("UPDATE application_permissions SET mode = 'active' WHERE candidate_id = 'hank'").run();
   setAutopilot('hank', 0, 8, 0);
   assert.equal((await cvRead('hank', 'hank@example.com')).status, 404);
+  // From here on Hank was never started. Started and off again is a pause: then no new role comes in (check-engine-link.mjs).
+  sql.prepare("UPDATE applydesk_autopilot SET started_at = NULL WHERE candidate_id = 'hank'").run();
 }
 // cv read logged: one activity row per successful read, none for refusals.
 {
@@ -1059,7 +1061,7 @@ const queueRow = (matchId) => sql.prepare('SELECT * FROM applydesk_queue WHERE m
   assert.match(row.state_at, /^\d{4}-/);
   const plainRow = queueRow(plain.id);
   assert.deepEqual([plainRow.state, plainRow.reason, plainRow.route], ['ready-to-decide', null, null]);
-  // hank's autopilot is off: no queue row, and the match is still made
+  // hank's autopilot was never started: no queue row, and the match is still made
   assert.equal(queueRow(hankMatch.id), undefined);
   // the same job again changes nothing
   assert.equal((await sync([{ key: hex(307), kind: 'match', ...G, ...job, url: ginaJob, needsPerson: 'code' }]))[0].state, 'duplicate');
@@ -1167,9 +1169,17 @@ console.log('Passed autopilot agent link: roster fields and parallel, base CV re
 // Deleting a customer removes their queue rows, run summaries and autopilot row, with their matches.
 {
   assert(sql.prepare("SELECT COUNT(*) AS n FROM applydesk_queue WHERE candidate_id = 'gina'").get().n >= 1);
+  // What the tool and Control keep about her (0048), and an email of a start that still waits.
+  const at = new Date().toISOString();
+  sql.prepare("INSERT INTO engine_settings (candidate_id, settings_json, updated_by, updated_at) VALUES ('gina', '{}', 'o', ?)").run(at);
+  sql.prepare("INSERT INTO customer_facts (candidate_id, draft_text, updated_at) VALUES ('gina', 'Gina facts', ?)").run(at);
+  sql.prepare("INSERT INTO engine_orders (candidate_id, kind, asked_by, asked_at, expires_at) VALUES ('gina', 'run', 'o', ?1, ?1)").run(at);
+  sql.prepare("INSERT INTO engine_runs (id, candidate_id, agent, started_at, beat_at) VALUES ('r-gina-0001', 'gina', 'desk', ?1, ?1)").run(at);
+  sql.prepare("INSERT INTO automation_state (key, value, updated_at) VALUES ('applydesk-start-mail:gina', '1', ?)").run(at);
   sql.prepare('INSERT INTO service_deletion_requests VALUES (?, ?)').run('gina', new Date().toISOString());
   await call('/api/staff/application-service/deletion', { method: 'POST', headers: owner, data: { candidateId: 'gina' } });
-  for (const table of ['applydesk_queue', 'applydesk_runs', 'applydesk_autopilot', 'matches']) assert.equal(sql.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE candidate_id = 'gina'`).get().n, 0, table);
+  for (const table of ['applydesk_queue', 'applydesk_runs', 'applydesk_autopilot', 'matches', 'engine_settings', 'customer_facts', 'engine_orders', 'engine_runs']) assert.equal(sql.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE candidate_id = 'gina'`).get().n, 0, table);
+  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM automation_state WHERE key LIKE '%:gina'").get().n, 0);
   assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM candidates WHERE id = 'gina'").get().n, 0);
   console.log('Passed autopilot data deleted with the customer.');
 }

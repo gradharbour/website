@@ -163,6 +163,17 @@ const WORKFLOW_SQL = {
     FROM kb_entries`,
 };
 
+// The same three steps for their light alone (step.stuck, automations.mjs): what waits and since when, and only whether the step has
+// any rows. A light needs no totals, and counting every role and every CV read each of those tables from end to end.
+const WORKFLOW_LIGHT_SQL = {
+  'cv-tailoring': `SELECT EXISTS (SELECT 1 FROM matches) OR EXISTS (SELECT 1 FROM application_cv_versions) AS rows, COUNT(*) AS waiting, MIN(m.created_at) AS oldestAt, 0 AS errors
+    FROM matches m WHERE m.decision = 'pending' AND NOT EXISTS (SELECT 1 FROM application_cv_versions v WHERE v.match_id = m.id) AND ${WORKFLOW_ROLE_OPEN}`,
+  matches: `SELECT EXISTS (SELECT 1 FROM matches) AS rows, COUNT(*) AS waiting, MIN(m.created_at) AS oldestAt, 0 AS errors
+    FROM matches m WHERE m.decision = 'pending' AND ${WORKFLOW_ROLE_OPEN}`,
+  applications: `SELECT EXISTS (SELECT 1 FROM applications) AS rows, COUNT(*) AS waiting, MIN(m.decided_at) AS oldestAt, 0 AS errors
+    FROM matches m WHERE m.decision = 'approved' AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id) AND ${WORKFLOW_ROLE_OPEN}`,
+};
+
 // The engine keeps only its last two runs (application-jobs.mjs). Overdue after a week counts as one waiting item; a
 // discovery failure in the last day counts as an error.
 function workflowJobSearch(rows, week, day, at) {
@@ -277,8 +288,9 @@ async function workflowCustomers(env) {
   return json({ customers: rows.map(({ id, label, services }) => ({ id, label, services: String(services || '').split(',').filter(Boolean) })) });
 }
 
-// The step counts behind the Workflow tab, for the team or one customer. Automations read them too (step.stuck).
-async function workflowStepData(env, customer = null) {
+// The step counts behind the Workflow tab, for the team or one customer. Automations read them too (step.stuck), with lightOnly: the
+// steps in without are left out, and the numbers a light does not need are not counted.
+async function workflowStepData(env, customer = null, { lightOnly = false, without = [] } = {}) {
   const atMs = Date.now();
   const at = new Date(atMs).toISOString();
   const week = new Date(atMs - 7 * 86400000).toISOString();
@@ -286,9 +298,10 @@ async function workflowStepData(env, customer = null) {
   const today = at.slice(0, 10);
   if (customer !== null && !(typeof customer === 'string' && customer.length <= 200
     && await stmt(env.DB, 'SELECT 1 AS found FROM candidates WHERE id = ?', customer).first())) fail(404, 'This customer was not found.');
-  const sqlFor = customer ? WORKFLOW_CUSTOMER_SQL : WORKFLOW_SQL;
+  const sqlFor = customer ? WORKFLOW_CUSTOMER_SQL : lightOnly ? { ...WORKFLOW_SQL, ...WORKFLOW_LIGHT_SQL } : WORKFLOW_SQL;
   const tablesFor = customer ? WORKFLOW_CUSTOMER_TABLES : WORKFLOW_TABLES;
-  const ids = WORKFLOW_STEPS.map(([id]) => id).filter((id) => sqlFor[id]);
+  const listed = WORKFLOW_STEPS.filter(([id]) => !without.includes(id));
+  const ids = listed.map(([id]) => id).filter((id) => sqlFor[id]);
   const tables = new Set((await all(stmt(env.DB, "SELECT name FROM sqlite_master WHERE type = 'table'"))).map((row) => row.name));
   const held = !customer && tables.has('mail_held_counts');
   const ready = ids.filter((id) => tablesFor[id].every((name) => tables.has(name)));
@@ -300,7 +313,7 @@ async function workflowStepData(env, customer = null) {
   const found = queries.length ? await batch(env.DB, queries) : [];
   const heldToday = held ? Number(found.at(-1).results?.[0]?.held || 0) : 0;
   const rowsFor = Object.fromEntries(ready.map((id, index) => [id, found[index].results || []]));
-  const full = WORKFLOW_STEPS.map(([id, name, opens]) => {
+  const full = listed.map(([id, name, opens]) => {
     if (customer && !WORKFLOW_CUSTOMER_SQL[id]) {
       return { id, name, team: true, rows: 0, week: 0, waiting: null, oldestAt: null, lastAt: null, errors: 0, light: 'grey', opens };
     }

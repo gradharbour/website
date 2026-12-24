@@ -68,6 +68,10 @@ function staffNeed(pathname, method) {
   if (pathname === '/api/staff/apply-queue' || pathname.startsWith('/api/staff/apply-queue/')) return 'ops';
   // Apply Desk settings: everyone with 'ops' reads them, only owners change them. The team's approval of a queued role is 'ops'.
   if (pathname === '/api/staff/applydesk/settings') return method === 'GET' ? 'ops' : 'settings';
+  // Control (engine-staff.mjs): everyone with 'ops' reads the values for everybody, only owners change them. Its other routes, CVs and jobs that fit are 'ops'.
+  if (pathname === '/api/staff/engine/defaults') return method === 'GET' ? 'ops' : 'settings';
+  // What is new (live.mjs): every team role, and the answer leaves out what a role may not open.
+  if (pathname === '/api/staff/changes') return 'bookings';
   // A customer's whole file and timeline, sign-ins and account security included (customer-file.mjs): owners and admins.
   if (/^\/api\/staff\/candidates\/[^/]+\/(file|timeline)$/.test(pathname)) return 'audit';
   // The customer's own dashboard, read only (customer-view.mjs): owners and admins.
@@ -307,6 +311,8 @@ async function recordApplication(request, db, user, link = null) {
   if (submittedOn > today) fail(422, 'Choose a submission date up to today.');
   const followUpOn = field(data.followUpOn, 'Follow-up date', 10);
   if (followUpOn) followUpDay(followUpOn);
+  // Saved without one, the date follows the customer's setting (gh.follow_days), counted from the day it was sent. "Never" gives none, and
+  // neither does an application that was sent so long ago that the day has passed.
   // Whether a cover letter went with the application: true, false, or left out when not known.
   if (data.coverLetter !== undefined && data.coverLetter !== null && typeof data.coverLetter !== 'boolean') fail(422, 'Send coverLetter as true or false.');
   const coverLetter = typeof data.coverLetter === 'boolean' ? Number(data.coverLetter) : null;
@@ -314,14 +320,15 @@ async function recordApplication(request, db, user, link = null) {
   const timestamp = now();
   const [inserted] = await batch(db, [
     stmt(db, `INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at, submitted_on, cv_version_id, follow_up_on, cover_letter)
-      SELECT ?, m.id, 'submitted', ?, ?, ?, ?, ?, v.id, ?, ? FROM matches m
+      SELECT ?, m.id, 'submitted', ?, ?, ?, ?, ?, v.id,
+        COALESCE(?, (SELECT CASE WHEN f.day >= ? THEN f.day END FROM (SELECT date(?, '+' || ${engineFollowDays('m.candidate_id')} || ' days') AS day) f)), ? FROM matches m
       LEFT JOIN application_cv_versions v ON v.id = m.review_cv_id AND v.match_id = m.id AND v.candidate_id = m.candidate_id
       WHERE m.id = ? AND m.decision = 'approved' AND m.closed_at IS NULL AND COALESCE(m.review_cv_id, '') = ?
         AND (m.review_cv_id IS NULL OR v.id IS NOT NULL)
         AND NOT EXISTS (SELECT 1 FROM applications a JOIN matches existing ON existing.id = a.match_id
           WHERE existing.candidate_id = m.candidate_id AND existing.url = m.url)
         ${link ? 'AND ' + link.guard[0] : ''}
-      ON CONFLICT(match_id) DO NOTHING RETURNING id`, id, notes, evidenceUrl, timestamp, timestamp, submittedOn, followUpOn || null, coverLetter, matchId, cvVersionId, ...(link ? link.guard.slice(1) : [])),
+      ON CONFLICT(match_id) DO NOTHING RETURNING id`, id, notes, evidenceUrl, timestamp, timestamp, submittedOn, followUpOn || null, today, submittedOn, coverLetter, matchId, cvVersionId, ...(link ? link.guard.slice(1) : [])),
     auditStaff(db, user, 'Application recorded', id, timestamp, true),
     ...(link ? [...link.after(timestamp, id), applydeskTaskDone(db, matchId, timestamp)] : agentQueueFollows(db, matchId, 'applied', null, timestamp)),
   ]);
@@ -551,6 +558,8 @@ async function staffRoute(request, env, url, user) {
   if (hiringContactsResponse) return hiringContactsResponse;
   const studioResponse = await scrapeStudioStaffRoute(request, env, url, user);
   if (studioResponse) return studioResponse;
+  const engineResponse = await engineStaffRoute(request, env, url, user) || await cvPanelRoute(request, env, url, user) || await jobFitsRoute(request, env, url, user) || await liveStaffRoute(request, env, url, user);
+  if (engineResponse) return engineResponse;
   const detailsResponse = await detailsStaffRoute(request, env, url, user) || await staffWeeklyGoal(request, env, url, user) || await staffDetails(request, env, url, user);
   if (detailsResponse) return detailsResponse;
   const whatsappResponse = await whatsappStaffRoute(request, env, url, user);

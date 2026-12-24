@@ -237,7 +237,8 @@ async function listTailoredCvs(db, candidateId) {
 }
 
 // Every tailored CV is stored with the SHA-256 of its exact file, so an application can prove which file it used.
-// Agents also send the hash they computed (checked here), the CV's ATS Hound score, its breakdown and missing keywords.
+// Agents also send the hash they computed (checked here), the CV's ATS Hound score, its breakdown and missing keywords, and the run
+// and the order it was written for.
 async function saveTailoredCv(request, env, user, matchId, proof = {}) {
   const db = env.DB;
   const match = await getMatch(db, matchId);
@@ -252,11 +253,11 @@ async function saveTailoredCv(request, env, user, matchId, proof = {}) {
   const at = now();
   const [saved] = await batch(db, [
     stmt(db, `INSERT INTO application_cv_versions (id, candidate_id, match_id, filename, bytes, created_at, sha256, ats_score,
-        ats_kind, ats_detail_json, ats_missing_json)
-      SELECT ?, candidate_id, id, ?, ?, ?, ?, ?, ?, ?, ? FROM matches WHERE id = ? AND decision <> 'declined' AND closed_at IS NULL
+        ats_kind, ats_detail_json, ats_missing_json, run_id, order_id)
+      SELECT ?, candidate_id, id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM matches WHERE id = ? AND decision <> 'declined' AND closed_at IS NULL
         AND NOT EXISTS (SELECT 1 FROM applications WHERE match_id = ?) RETURNING id`,
       cv.id, cv.filename, cv.bytes, cv.createdAt, sha256, proof.atsScore ?? null, proof.atsScore === undefined ? null : proof.atsKind ?? null,
-      proof.atsDetail ?? null, proof.atsMissing ?? null, matchId, matchId),
+      proof.atsDetail ?? null, proof.atsMissing ?? null, proof.runId ?? null, proof.orderId ?? null, matchId, matchId),
     auditStaff(db, user, 'Tailored CV added', cv.id, cv.createdAt, true),
     stmt(db, `UPDATE matches SET review_cv_id = ?, decision = CASE WHEN decision = 'approved' THEN 'pending' ELSE decision END,
       decided_at = CASE WHEN decision = 'approved' THEN NULL ELSE decided_at END

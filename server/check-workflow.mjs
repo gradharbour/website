@@ -43,7 +43,20 @@ async function call(path, headers, status = 200) {
   assert.equal(response.status, status, path + ' ' + text);
   return { body: JSON.parse(text), text };
 }
-const steps = async () => (await call('/api/staff/workflow', owner)).body;
+// The 5-minute check asks for the light alone, with its own shorter queries (WORKFLOW_LIGHT_SQL). After every look at the page both must
+// say the same: what waits, since when, and whether there is anything at all.
+const workflowSource = await readFile(new URL('./workflow.mjs', import.meta.url), 'utf8');
+const { workflowLight, WORKFLOW_SQL, WORKFLOW_LIGHT_SQL } = runInNewContext(workflowSource + '\n;({ workflowLight, WORKFLOW_SQL, WORKFLOW_LIGHT_SQL });', { firstReachSql: () => 'NULL' });
+let compared = 0;
+const sameLights = () => {
+  if (!sql.prepare("SELECT 1 FROM sqlite_master WHERE name = 'applydesk_queue'").get()) return;
+  for (const id of Object.keys(WORKFLOW_LIGHT_SQL)) {
+    const [page, light] = [WORKFLOW_SQL, WORKFLOW_LIGHT_SQL].map((list) => DB.prepare(list[id].replaceAll('?2', "'" + ago(168) + "'")).first());
+    assert.deepEqual([light.rows > 0, light.waiting, light.oldestAt, light.errors], [page.rows > 0, page.waiting ?? 0, page.oldestAt, page.errors], id);
+    compared += light.waiting;
+  }
+};
+const steps = async () => { const { body } = await call('/api/staff/workflow', owner); sameLights(); return body; };
 const step = (data, id) => data.steps.find((item) => item.id === id);
 const ago = (hours) => new Date(Date.now() - hours * 3600000).toISOString();
 
@@ -102,8 +115,6 @@ assert.equal(heldMail.errors, 2);
 assert.equal(heldMail.light, 'red');
 
 // 7. The light rule on its own.
-const source = await readFile(new URL('./workflow.mjs', import.meta.url), 'utf8');
-const { workflowLight } = runInNewContext(source + '\n;({ workflowLight });', { firstReachSql: () => 'NULL' });
 const at = Date.parse('2026-12-10T12:00:00Z');
 const hoursBefore = (hours) => new Date(at - hours * 3600000).toISOString();
 const ages = { amber: 2, red: 6 };
@@ -241,7 +252,7 @@ assert.doesNotMatch(await readFile(new URL('../dist/staff-workflow.js', import.m
 
 // A role the team closed in the Apply queue, or a duplicate Apply Desk dropped, waits for nobody (F2, F3): not "approved, not
 // applied", not a match to review, not a CV to tailor. The whole team and the customer's own view agree.
-const view = async (customer) => (await call('/api/staff/workflow' + (customer ? '?customer=' + customer : ''), owner)).body;
+const view = async (customer) => { const { body } = await call('/api/staff/workflow' + (customer ? '?customer=' + customer : ''), owner); sameLights(); return body; };
 const waitingAt = async (customer) => {
   const data = await view(customer);
   return ['cv-tailoring', 'matches', 'applications'].map((id) => step(data, id).waiting);
@@ -315,5 +326,6 @@ sql.exec('DROP TABLE kb_entries');
 const partial = await steps();
 assert.equal(step(partial, 'knowledge').light, 'grey', 'a missing table greys its own step');
 assert.equal(step(partial, 'enquiries').light, 'green', 'and the other steps still load');
+assert(compared > 10, 'the short queries of the 5-minute check were compared while roles waited: ' + compared);
 
 console.log('Passed: workflow steps in order, grey when empty, red when stuck or failing, green when moving, no personal data, owners and admins only, per customer.');

@@ -709,6 +709,170 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
   DB.prepare=prepare;
   assert.deepEqual(await jsonCall('/api/staff/application-service/deletion',{...post,headers:owner,data:{retryFiles:true}}),{pendingFiles:0});
 }
+// Nothing of a deleted customer stays, looked up in the database itself: every table that has a column for a customer, a role, an
+// application or an address must be filled below, so a new table without its line here fails, and so does one that the deletion forgets.
+// A second customer with the same rows keeps all of theirs.
+{
+  const at=new Date().toISOString(),later=new Date(Date.now()+86400000).toISOString(),day=at.slice(0,10);
+  const tables=sql.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all().map(row=>row.name);
+  const columns=Object.fromEntries(tables.map(table=>[table,sql.prepare('SELECT name,type,"notnull" AS needed,dflt_value AS standard,pk FROM pragma_table_info(?)').all(table)]));
+  // One row: what is given, and something for every other column that needs a value.
+  const put=(table,row)=>{
+    const full={...Object.fromEntries(columns[table].filter(column=>column.needed&&column.standard===null&&!(column.type==='INTEGER'&&column.pk&&columns[table].filter(({pk})=>pk).length===1))
+      .map(({name,type})=>[name,type==='INTEGER'?1:/_(at|on)$/.test(name)?at:name.endsWith('_json')?'{}':table+' '+name])),...row};
+    const names=Object.keys(full);
+    try { sql.prepare(`INSERT INTO ${table} (${names.join(',')}) VALUES (${names.map(()=>'?')})`).run(...Object.values(full)); }
+    catch (error) { throw new Error(table+': '+error.message); }
+  };
+  // team: the number of the team's own records about them, which stay without the person.
+  const people={gone:{tag:'91c7e2',team:'team-1',name:'Zenobia Quillfeather',phone:'+353 86 555 0101',digits:'353865550101'},
+    kept:{tag:'44b0d8',team:'team-2',name:'Barnaby Thistlewood',phone:'+353 86 555 0202',digits:'353865550202'}};
+  const stateKeys=[...new Set((await Promise.all((await readdir(new URL('./',import.meta.url))).filter(name=>name.endsWith('.mjs')&&!name.startsWith('check-'))
+    .map(name=>readFile(new URL('./'+name,import.meta.url),'utf8')))).join('\n').match(/(?<=['`])[a-z]+(?:-[a-z]+)+:(?=['`]|\$\{)/g))];
+  assert(stateKeys.includes('applydesk-follow:')&&stateKeys.includes('details-tick:')&&stateKeys.length>20,'the keys of automation_state are found in the source');
+  if (!sql.prepare("SELECT 1 FROM agent_keys WHERE name='test-desk'").get()) put('agent_keys',{name:'test-desk',key_hash:'0'.repeat(64)});
+  for (const person of Object.values(people)) {
+    const {tag,name,team}=person;
+    const c=person.id='acct-'+tag,m=person.match='match-'+tag,a=person.application='appl-'+tag,email=person.email='person.'+tag+'@example.com';
+    const cv='cv-'+tag,tailored='tcv-'+tag,session='sess-'+tag,note='Ask '+name+' about it',profile=JSON.stringify({name,email});
+    put('candidates',{id:c,email});
+    put('candidate_profiles',{candidate_id:c,name});
+    put('candidate_cvs',{candidate_id:c,id:cv,filename:name+'.pdf'});
+    put('candidate_links',{candidate_id:c});
+    put('candidate_search_preferences',{candidate_id:c});
+    put('cv_cleanup',{id:'old-'+tag,candidate_id:c});
+    put('onboarding_drafts',{candidate_id:c,cv_id:cv,profile_json:profile});
+    put('application_permissions',{candidate_id:c,mode:'paused',cv_id:cv,profile_json:profile});
+    put('application_permission_events',{candidate_id:c,mode:'paused'});
+    const service=person.service='serv-'+tag;
+    put('customer_services',{id:service,candidate_id:c,service:'application-support',purchased_on:day,expires_on:day});
+    put('customer_setups',{id:'setup-'+tag,candidate_id:c,action:'active',channel:'whatsapp'});
+    put('service_deliverables',{candidate_id:c,service:'cv'});
+    put('matches',{id:m,candidate_id:c,url:'https://jobs.example.com/'+tag,fit_json:'{"score":74}',eval_json:'{"score":4,"verdict":"Skip"}',decline_reason:'level'});
+    put('match_decision_events',{match_id:m,candidate_id:c,decision:'approved'});
+    put('application_cv_versions',{id:tailored,candidate_id:c,match_id:m,ats_score:71,ats_kind:'ats-hound',ats_missing_json:'["Kubernetes"]',ats_detail_json:'{"overall":71}'});
+    sql.prepare('UPDATE matches SET review_cv_id=? WHERE id=?').run(tailored,m);
+    put('applications',{id:a,match_id:m,status:'submitted'});
+    put('application_status_events',{application_id:a,status:'submitted'});
+    put('application_updates',{id:'upd-'+tag,application_id:a,candidate_id:c,source:'team',category:'interview',
+      meeting_json:JSON.stringify({start:later,with:'Interviewer of '+tag,state:'confirmed'})});
+    put('applydesk_autopilot',{candidate_id:c,running:1,daily_cap:17,team_decides:1,team_consent_at:at,team_consent_channel:'email',team_confirmed_at:at,started_at:at});
+    put('applydesk_queue',{match_id:m,candidate_id:c,state:'reply'});
+    put('applydesk_runs',{id:'report-'+tag,candidate_id:c,found:3,built:2,avg_ats:72});
+    put('applydesk_portal_accounts',{id:'login-'+tag,candidate_id:c,login_email:email});
+    put('applydesk_collect_links',{id:'link-'+tag,candidate_id:c,site:'other',account_id:'login-'+tag,token_hash:'hash-'+tag});
+    put('applydesk_cloud_sessions',{id:session,match_id:m,candidate_id:c,context_id:'context-'+tag,state:'closed'});
+    put('applydesk_form_entries',{id:'entry-'+tag,session_id:session,match_id:m,candidate_id:c,kind:'text'});
+    put('agent_leases',{candidate_id:c,stage:'find',agent:'test-desk'});
+    put('agent_records',{key:tag.padStart(32,'0'),candidate_id:c,kind:'match'});
+    put('agent_records_extra',{key:tag.padStart(32,'0'),candidate_id:c,kind:'close'});
+    put('engine_settings',{candidate_id:c,settings_json:JSON.stringify({'schedule.min_fit':80,'gh.follow_days':'never','gh.note':note})});
+    put('engine_orders',{candidate_id:c,kind:'cv',match_id:m,note,message:name});
+    put('engine_runs',{id:'run-'+tag+'-0001',candidate_id:c,note:name});
+    put('customer_facts',{candidate_id:c,draft_text:'Draft: '+name,confirmed_text:name+' led a team of five.',confirmed_at:at});
+    const work='work-'+tag;
+    put('delegated_work',{id:work,candidate_id:c,vacancy_key:'vac-'+tag,state:'issue',delivery_address:'delivery.'+tag+'@example.com'});
+    put('job_mail_events',{work_id:work,provider_id:'provider-'+tag});
+    put('job_feedback',{work_id:work,candidate_id:c,value:'useful'});
+    put('availability_replies',{work_id:work,candidate_id:c,address:'hr@employer.example',status:'sent'});
+    put('recruiter_message_claims',{candidate_id:c,message_id:'claim-'+tag,work_id:work});
+    put('vacancy_send_claims',{candidate_id:c,identity_key:'identity-'+tag,work_id:work});
+    put('service_mail',{id:'mail-'+tag,candidate_id:c,work_id:work,kind:'weekly'});
+    put('job_mailboxes',{candidate_id:c,address:'jobs.'+tag+'@example.com'});
+    put('job_mailbox_states',{candidate_id:c});
+    put('support_messages',{id:'question-'+tag,candidate_id:c,message:note,match_id:m});
+    put('support_replies',{message_id:'question-'+tag});
+    put('hiring_contact_sends',{id:'sent-'+tag,email:'hr@employer.example',match_id:m,candidate_id:c});
+    put('automation_runs',{id:'auto-'+tag,event_id:'support:question-'+tag,candidate_id:c,event_json:JSON.stringify({candidateId:c,name})});
+    put('mail_drafts',{id:'draft-'+tag,source_key:'draft:'+c,kind:'reply',candidate_id:c,to_email:email});
+    // What they sent without an account, and what the team wrote about them.
+    const form='form-'+tag,lead='lead-'+tag;
+    put('public_enquiries',{id:form,reply_email:email,customer_name:name,message:note});
+    put('booking_mail',{enquiry_id:form,kind:'customer'});
+    put('funnel_leads',{id:lead,name,email,phone:person.phone,enquiry_id:form,country:'IE',blocker:'other',score:73});
+    put('early_access_signups',{email});
+    put('inbound_mail',{id:'mail-'+tag,from_address:email,candidate_id:c,enquiry_id:form});
+    put('intro_calls',{id:'call-'+tag,name,email,phone:person.phone,candidate_id:c,lead_id:lead,enquiry_id:form,starts_at:person===people.gone?'2026-01-01T10:00:00.000Z':'2026-01-02T10:00:00.000Z'});
+    put('crm_jobs',{id:'job-'+tag,kind:'mail',topic:'booking-reminder',ref_id:'call-'+tag,recipient:email,dedupe:'ending:'+tag});
+    put('pilot_notice_deliveries',{id:'notice-'+tag,mail_id:'mail-'+tag,recipient:email});
+    put('crm_people',{id:'contact-'+tag,email,first_name:name.split(' ')[0],last_name:name.split(' ')[1],phone:person.phone,source:'manual',candidate_id:c});
+    put('crm_activities',{id:'act-'+tag,person_id:'contact-'+tag,kind:'note',body:note});
+    put('crm_deals',{id:team,name:'Deal with '+name,person_id:'contact-'+tag});
+    put('wa_chats',{id:'chat-'+tag,wa_id:person.digits,name});
+    put('wa_messages',{id:'wa-'+tag,chat_id:'chat-'+tag,direction:'in',author:'customer',body:note});
+    put('account_sessions',{token_hash:'s-'+tag,account_id:c,email,name});
+    put('account_passwords',{email,name});
+    put('account_password_failures',{email});
+    put('account_email_codes',{token_hash:'t-'+tag,email,purpose:'reset'});
+    // Tasks of the team: one with their address, and one that only the link to the customer says is about them.
+    put('staff_tasks',{id:team,title:'Call back',notes:note,contact_email:email});
+    put('staff_tasks',{id:team+'-role',title:'Reply needed: Employer',notes:`${name.toLowerCase()} got an answer (customer ID ${c}).`,candidate_id:c,match_id:m});
+    put('staff_task_comments',{id:team,task_id:team,body:note});
+    put('staff_activity',{actor_id:c,actor_email:email,actor_kind:'customer',action:'Signed in',subject_id:c,candidate_id:c});
+    for (const action of ['Match added','Apply Desk daily cap set to 17','ApplyJet daily cap set to 17','Changed the engine settings','Changed the engine settings to the shared values',
+      'Changed the engine settings to those of another customer','Asked the engine: CV','Took an order back from the engine','Roles evaluated','Facts drafted','Facts confirmed']) {
+      put('staff_activity',{actor_id:'staff',actor_email:'owner@example.com',actor_kind:'staff',action,subject_id:m,candidate_id:c});
+    }
+    for (const prefix of stateKeys) for (const about of [c,m,a,service,session]) for (const more of ['',':'+at]) {
+      sql.prepare("INSERT INTO automation_state (key,value,updated_at) VALUES (?,'1',?)").run(prefix+about+more,at);
+    }
+  }
+  const {gone,kept}=people;
+  // An order and the notes for the writer of another customer may name this one: the text stays, without the person.
+  put('engine_orders',{candidate_id:kept.id,kind:'letter',note:'As for Zenobia Quillfeather, person.91c7e2@example.com',message:'Like Zenobia Quillfeather'});
+  sql.prepare("UPDATE engine_settings SET settings_json=json_set(settings_json,'$.\"gh.note\"','Not like Zenobia Quillfeather: \"short\"') WHERE candidate_id=?").run(kept.id);
+  // Where a value of theirs stands: table.column of each hit.
+  const traces=({tag,name,phone,digits})=>tables.flatMap(table=>{
+    const words=[tag,name,phone,digits].map(word=>word.toLowerCase());
+    return columns[table].flatMap(({name:column})=>sql.prepare(`SELECT "${column}" AS value FROM ${table}`).all()
+      .filter(({value})=>words.some(word=>String(value??'').toLowerCase().includes(word))).map(()=>table+'.'+column));
+  });
+  // Whose column it is when it is not the customer's.
+  const notTheirs=['booking_access.email','hiring_contacts.email','hiring_contact_optouts.email','hiring_contact_sends.email','availability_replies.address'];
+  const holds=tables.flatMap(table=>columns[table].map(column=>table+'.'+column.name))
+    .filter(place=>/\.(candidate_id|match_id|application_id|work_id|account_id|email|recipient|address|phone|wa_id|reply_email|to_email|from_address|contact_email|login_email)$/.test(place)&&!notTheirs.includes(place));
+  put('service_deletion_requests',{candidate_id:gone.id});
+  const before=traces(gone),keptBefore=traces(kept);
+  assert.deepEqual(holds.filter(place=>!before.includes(place)),[],'a table that can hold a customer has a line above');
+  // Their own copy first. It has the confirmed facts, and no setting of the tool, no draft of the facts, no note for the writer and no order, in no
+  // part of the file and under no name. The scores and the daily limit that were in it before are in it: an evaluation of a person is their data, so
+  // only a founder can decide to take one out (24 Dec 2026).
+  const headers={'oai-authenticated-user-id':gone.id,'oai-authenticated-user-email':gone.email};
+  const text=await (await request('/api/application-service/export',{headers})).text(),copy=JSON.parse(text);
+  assert.deepEqual(copy.facts,{confirmed:'Zenobia Quillfeather led a team of five.',confirmedAt:at});
+  const keysOf=value=>value&&typeof value==='object' ? Object.entries(value).flatMap(([key,inner])=>[...(Array.isArray(value)?[]:[key]),...keysOf(inner)]) : [];
+  assert.deepEqual([...new Set(keysOf(copy))].filter(key=>/score|ats|fit|cap$|limit|settings|rule|missing|eval|verdict|draft_|^draftAt$/i.test(key)).sort(),
+    ['atsKind','atsMissing','atsScore','avgAts','dailyCap','score'],'these were in it before, and no other joined them');
+  assert.deepEqual([copy.cvs.map(cv=>[cv.id,cv.atsScore,cv.atsKind,cv.atsMissing]),copy.workRuns.map(run=>[run.found,run.built,run.avgAts]),copy.forms.leads.map(lead=>lead.score)],
+    [[['tcv-91c7e2',71,'ats-hound',['Kubernetes']]],[[3,2,72]],[73]]);
+  assert.doesNotMatch(text,/Lowest fit|Follow up after|Draft: Zenobia|overall/,'no setting, no draft, and not how a score came about');
+  assert.deepEqual(copy.activity.map(row=>row.action).sort(),['Facts confirmed','Job applications daily cap set to 17','Job applications daily cap set to 17','Match added','Signed in'],
+    'the log has the daily limit, as before, and no line about the tool');
+  // Since when we work for them, and what they allowed.
+  const {updatedAt,...service}=copy.applicationSupport;
+  assert.deepEqual(service,{running:1,dailyCap:17,teamDecides:1,teamConsentAt:at,teamConsentChannel:'email',teamConfirmedAt:at,startedAt:at});
+  assert.deepEqual([copy.applicationUpdates[0].meeting.with,copy.support[0].match_id],['Interviewer of 91c7e2',gone.match]);
+  assert.equal(copy.support[0].message,'Ask Zenobia Quillfeather about it');
+  assert.equal(text.split('Ask Zenobia Quillfeather about it').length-1,2,'only in the question and on the form they sent themselves');
+  assert.doesNotMatch(text,/44b0d8|Thistlewood|ApplyJet|Apply Desk|Scrape Studio|gh\.|run-91c7e2/);
+  dbCalls=0;callLimit=45;
+  const answer=await jsonCall('/api/staff/application-service/deletion',{...post,headers:owner,data:{candidateId:gone.id}});
+  callLimit=Infinity;
+  assert.deepEqual(answer,{removed:true,pendingFiles:0,stays:[],textsLeft:0});
+  assert.deepEqual(traces(gone),[],'nothing of the deleted customer stays in any table');
+  assert.deepEqual(traces(kept),keptBefore,'the other customer keeps everything');
+  assert.deepEqual({...sql.prepare("SELECT note,message FROM engine_orders WHERE candidate_id=? AND kind='letter'").get(kept.id)},{note:'As for a deleted customer, a deleted customer',message:'Like a deleted customer'});
+  const settings=sql.prepare('SELECT settings_json,version FROM engine_settings WHERE candidate_id=?').get(kept.id);
+  assert.deepEqual([JSON.parse(settings.settings_json),settings.version],[{'schedule.min_fit':80,'gh.follow_days':'never','gh.note':'Not like a deleted customer: "short"'},2],'the tool sees a new version');
+  assert.deepEqual({...sql.prepare("SELECT notes,candidate_id,match_id,contact_email FROM staff_tasks WHERE id='team-1-role'").get()},
+    {notes:'a deleted customer got an answer (customer ID deleted).',candidate_id:null,match_id:null,contact_email:null});
+  assert.deepEqual(sql.prepare('PRAGMA foreign_key_check').all(),[]);
+  // The rest of this file starts without them.
+  put('service_deletion_requests',{candidate_id:kept.id});
+  assert.equal((await jsonCall('/api/staff/application-service/deletion',{...post,headers:owner,data:{candidateId:kept.id}})).removed,true);
+  assert.deepEqual(traces(kept),[]);
+  for (const table of ['staff_task_comments','staff_tasks','crm_deals']) sql.exec(`DELETE FROM ${table} WHERE id LIKE 'team-_%'`);
+}
 // The Engine tab's "Needs attention" list, run from the page's own script with a small stand-in for the page (G4 and I14). It is read when the
 // tab opens; an owner sees the health issues in the card above it, not a second time here; each question names what it is about (QA 23 Dec 2026).
 {

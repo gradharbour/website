@@ -17,6 +17,7 @@ const migrations = new URL('../drizzle/', import.meta.url);
 for (const name of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) sql.exec(await readFile(new URL(name, migrations), 'utf8'));
 
 let calls = 0;
+let asked = null; // the queries of one run, while a list is here
 const used = () => { calls += 1; if (calls > CALLS_ALLOWED) throw new Error('Too many API requests by single Worker invocation.'); };
 class Statement {
   constructor(query, args = []) { this.query = query; this.args = args; }
@@ -26,6 +27,7 @@ class Statement {
     return new Statement(query, indexed.length ? indexed : args);
   }
   run_() {
+    asked?.push(this);
     const prepared = sql.prepare(this.query);
     if (prepared.columns().length) return { success: true, results: prepared.all(...this.args), meta: {} };
     return { success: true, results: [], meta: prepared.run(...this.args) };
@@ -80,6 +82,7 @@ for (let n = 0; n < CUSTOMERS; n++) {
     else put("INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at, submitted_on) VALUES (?, ?, 'submitted', '', '', ?, ?, ?)", id + '-a', match, iso(1), iso(1), day(-1));
   }
 }
+put("INSERT INTO engine_runs (id, candidate_id, agent, started_at, beat_at) VALUES ('r-limits-0000', 'c0', 'desk-older', ?, ?)", iso(0.01), iso(0.01));
 sql.exec('COMMIT');
 
 // ---------- Every page's data answers inside the budget ----------
@@ -92,7 +95,8 @@ const READS = ['/api/session', '/api/staff/overview', '/api/staff/progress', `/a
   '/api/staff/crm/deals', '/api/staff/crm/lists', '/api/staff/crm/imports', '/api/staff/crm/settings', '/api/staff/crm/templates', `/api/staff/crm/channels?from=${from}&to=${today}`, '/api/staff/crm/person?email=customer0@example.net',
   '/api/staff/crm/export', '/api/staff/crm/export?sheet=People', '/api/staff/contact', '/api/staff/support', '/api/staff/employer-inbox', '/api/staff/whatsapp', '/api/staff/mail-drafts', '/api/staff/tasks', `/api/staff/calendar?from=${today}&to=${to}`,
   '/api/staff/workflow', '/api/staff/workflow?customer=c0', '/api/staff/workflow/customers', '/api/staff/workflow/layout', '/api/staff/automations', '/api/staff/automation-keys', '/api/staff/knowledge', '/api/staff/knowledge/export',
-  '/api/staff/access', '/api/staff/agents', '/api/staff/launch', '/api/staff/company'];
+  '/api/staff/access', '/api/staff/agents', '/api/staff/launch', '/api/staff/company',
+  '/api/staff/engine', '/api/staff/engine?customer=c0', '/api/staff/engine/runs', '/api/staff/engine/runs?customer=c0&state=done', '/api/staff/engine/runs/r-limits-0000', '/api/staff/engine/defaults', '/api/staff/candidates/c0/engine', '/api/staff/candidates/c0/facts'];
 const heavy = [];
 for (const path of READS) {
   try { await call(path); } catch (error) { heavy.push(error.message); continue; }
@@ -188,7 +192,7 @@ await tick(); // the first tick only starts each event's cursor
 sql.exec("DELETE FROM automation_state WHERE key = 'applydesk_mail_at'");
 await tick();
 assert.ok(state('applydesk_mail_at'), 'the job-email step has room with every automation on');
-const NAMES = ['mail', 'purge', 'watchdog', 'mailboxes', 'needs', 'cloud', 'customer-mail', 'pause', 'drafts', 'support'];
+const NAMES = ['mail', 'purge', 'watchdog', 'mailboxes', 'needs', 'cloud', 'start', 'customer-mail', 'pause', 'drafts', 'support'];
 const waiting = () => JSON.parse(state('tick_waiting'));
 assert.ok(!('mail' in waiting()));
 // Every step waiting at once still fits the 400 characters that table takes.
@@ -200,6 +204,24 @@ const signups = () => sql.prepare("SELECT COUNT(*) AS n FROM automation_runs WHE
 await tick();
 await tick();
 assert.equal(signups(), 1, 'one run for one sign-up');
+
+// The job runs 288 times a day, so no query of an ordinary run may go through a table that grows with the work: D1 gives 5 million rows a
+// day, and until 24 Dec 2026 one run read about 330,000 at 20,000 roles. The database's own plan says SCAN for that. What is due once an
+// hour (follow-ups, the lights of the steps) may.
+const GROWING = ['matches', 'applications', 'applydesk_queue', 'applydesk_runs', 'engine_runs', 'engine_orders', 'staff_activity', 'staff_tasks', 'application_cv_versions', 'application_updates', 'application_status_events',
+  'automation_state', 'automation_runs', 'support_messages', 'agent_records', 'service_mail', 'job_finds'];
+const scans = (statements) => [...new Set(statements.flatMap(({ query, args }) => {
+  const names = new Map([...query.matchAll(/\b(?:FROM|JOIN|UPDATE)\s+(\w+)(?:\s+(?:AS\s+)?(\w+))?/gi)].flatMap(([, table, alias]) => [[table, table], [alias, table]]));
+  return sql.prepare('EXPLAIN QUERY PLAN ' + query).all(...args).map((row) => row.detail.match(/^SCAN (\w+)/)?.[1]).filter((name) => GROWING.includes(names.get(name)))
+    .map((name) => names.get(name) + ' in: ' + query.replace(/\s+/g, ' ').slice(0, 90));
+}))];
+asked = [];
+await tick();
+const ordinary = asked;
+asked = null;
+assert.ok(ordinary.length > 25, 'the queries of the run were seen: ' + ordinary.length);
+assert.equal(scans([new Statement('SELECT q.state FROM applydesk_queue q')]).length, 1, 'a read from end to end is found');
+assert.deepEqual(scans(ordinary), [], 'whole tables read by an ordinary run');
 
 // A step that gets no room for 3 hours opens one alert that names it, and closes when it runs again.
 const alerts = async () => (await call('/api/staff/alerts', { method: 'POST' })).alerts.filter((alert) => !alert.resolvedAt).map((alert) => alert.key);
@@ -416,9 +438,10 @@ globalThis.Date = RealDate;
 // ---------- The agent link: one full batch of the Apply Desk client, and the 50 records an older copy of it sends (D2) ----------
 const SYNC_LIMIT = Number((await readFile(new URL('../apply-desk/applydesk/link.py', import.meta.url), 'utf8')).match(/^SYNC_LIMIT = (\d+)/m)[1]);
 const { key: agentKey } = await call('/api/staff/agents', { method: 'POST', data: { name: 'desk-limits' } }, 201);
-async function agent(path, data) {
+async function agent(path, data, headers = {}) {
   calls = 0;
-  const response = await worker.fetch(new Request(origin + path, { method: 'POST', headers: { authorization: 'Bearer ' + agentKey, 'content-type': 'application/json' }, body: JSON.stringify(data) }), env);
+  const response = await worker.fetch(new Request(origin + path, { method: data ? 'POST' : 'GET', headers: { authorization: 'Bearer ' + agentKey, ...(data ? { 'content-type': 'application/json' } : {}), ...headers },
+    body: data ? JSON.stringify(data) : undefined }), env);
   const body = await response.json();
   assert.equal(response.status, 200, path + ' after ' + calls + ' database calls: ' + JSON.stringify(body).slice(0, 300));
   return body;
@@ -457,6 +480,56 @@ while (left.length) {
   left = left.filter((_, i) => results[i].state !== 'created');
 }
 assert.equal(count("SELECT COUNT(*) AS n FROM matches WHERE url LIKE 'https://boards.example.com/5/1__'"), 50);
+
+// ---------- The tool's own calls and Control (docs/AGENT-LINK.md): their budgets are part of the contract, with every customer in one call ----------
+const within = (label, most) => { measured.push(label + ' ' + calls); assert.ok(calls <= most, label + ' used ' + calls + ' database calls, the budget is ' + most); };
+{
+  const everybody = Array.from({ length: CUSTOMERS }, (_, n) => 'c' + n);
+  // Everybody ready, not started yet, and with a role that came before the start.
+  for (const id of everybody) put("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at) VALUES (?, ?, 'Waiting Ltd', 'Role before the start', 'Dublin', ?, '', 'pending', ?)", id + '-early', id, 'https://early.example.com/' + id, iso(1));
+  sql.exec(`UPDATE application_permissions SET mode = 'active', profile_json = '{"roles":"Analyst","locations":"Dublin","phone":"1","city":"Dublin","visaType":"citizen","noticePeriod":"None","expectedPay":"1","educationLevel":"master","educationSubject":"Data","educationSchool":"UCD","educationYear":"2024"}'`);
+  put("INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, granted_by, granted_at, updated_by, updated_at) VALUES ('s3', 'c3', 'application-support', ?, ?, 'owner@example.com', ?, 'owner@example.com', ?)", day(-10), day(30), iso(10), iso(10));
+  sql.exec("DELETE FROM applydesk_autopilot; DELETE FROM engine_runs");
+  const bulk = async (label, change, version, more = {}) => {
+    const answer = await call('/api/staff/engine/bulk', { method: 'POST', data: { customers: everybody.map((id) => ({ id, version })), change, ...more } });
+    within(label, 8);
+    assert.equal(answer.changed, CUSTOMERS, label + ': ' + JSON.stringify(answer.refused.slice(0, 3)));
+  };
+  await bulk('A look before a start of ' + CUSTOMERS, { running: true }, '0.0', { preview: true });
+  await bulk('A start of ' + CUSTOMERS, { running: true }, '0.0');
+  assert.equal(count("SELECT COUNT(*) AS n FROM applydesk_queue WHERE match_id LIKE '%-early' AND state = 'ready-to-decide'"), CUSTOMERS, 'each role that waited is in the queue');
+  await bulk('A change of settings for ' + CUSTOMERS, { settings: { 'schedule.min_fit': 80 } }, '1.0');
+  await bulk('A goal for ' + CUSTOMERS, { goal: 20 }, '1.1');
+  await call('/api/staff/engine');
+  within('Control with ' + CUSTOMERS + ' customers', 7);
+  const orders = await call('/api/staff/engine/orders', { method: 'POST', data: { customers: everybody, kind: 'run' } }, 201);
+  within('Orders for ' + CUSTOMERS, 5);
+  assert.equal(orders.asked.length, CUSTOMERS);
+  const runs = Array.from({ length: 8 }, (_, n) => ({ runId: 'r-limits-' + n, ...who(n), startedAt: iso(0.01), step: 'find', done: 1, total: 9 }));
+  asked = [];
+  const beat = await agent('/api/agent/beat', { schema: 'gradharbour.applyjet.beat.v1', app: 'limits', since: 1, runs });
+  within('A beat with 8 runs', 6);
+  const beats = asked;
+  asked = null;
+  // It comes 1,440 times a day, so the same rule. Reading the newest number of the log and the runs at work (an index of their own) is one
+  // row or a few. A customer's services are read by the customer: by their end date it would be everybody's services for each customer.
+  assert.ok(beats.length > 10, 'the queries of the beat were seen: ' + beats.length);
+  const small = (query, step) => query === 'SELECT MAX(id) AS id FROM staff_activity' || /INDEX engine_runs_working/.test(step);
+  assert.deepEqual(beats.flatMap(({ query, args }) => sql.prepare('EXPLAIN QUERY PLAN ' + query).all(...args).map((row) => row.detail)
+    .filter((step) => (new RegExp('^SCAN (' + GROWING.join('|') + ')').test(step) || /customer_services_expiry/.test(step)) && !small(query, step))), [], 'too many rows read by a beat');
+  assert.deepEqual([beat.stop, beat.orders.length], [[], 5]);
+  // The tool reads the file of each customer again whenever something about them changed: only that customer's rows.
+  asked = [];
+  await agent('/api/agent/people/c5', null, { 'X-Candidate-Email': who(5).email });
+  const reads = asked;
+  asked = null;
+  assert.ok(reads.length > 5, 'the queries of the file were seen: ' + reads.length);
+  assert.deepEqual(scans(reads).filter((text) => !text.includes('MAX(id)')), [], "whole tables read for one customer's file");
+  await agent('/api/agent/evals', { ...who(5), evals: sql.prepare("SELECT id FROM matches WHERE url LIKE 'https://boards.example.com/5/1__' LIMIT 20").all().map(({ id }) => ({ matchId: id, score: 80, verdict: 'Apply' })) });
+  within('20 evaluations', 4);
+  await call('/api/staff/engine/runs/r-limits-1');
+  within('One run', 4);
+}
 
 // ---------- gatherReads: functions that read together themselves (readTogether, batch) join the same call ----------
 const { gatherReads, readTogether, batch, stmt } = new Function((await readFile(new URL('./common.mjs', import.meta.url), 'utf8'))

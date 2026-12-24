@@ -353,6 +353,13 @@ ins('staff_activity', { actor_id: 'system:mail', actor_email: 'mail sender', act
 ins('service_mail', { id: 'late-access', candidate_id: 'alerts-customer', kind: 'access', next_at: iso(t5 - 7 * HOUR), payload_json: '{}' });
 await cron(t5 + 4 * HOUR, withBackups);
 assert.equal(alertOf('mail:customer-failed')?.title, '1 customer email was refused in 24 hours');
+// The customer emails of the tool are counted under both spellings of its name, and nothing else is.
+for (const [id, action] of [['m2', 'Apply Desk: customer email not sent'], ['m3', 'ApplyJet: customer email not sent'], ['m4', 'ApplyJet: reminder sent']]) {
+  ins('staff_activity', { actor_id: 'applydesk', actor_email: 'applydesk@system', action, subject_id: id, occurred_at: iso(t5 + 3 * HOUR), actor_kind: 'system' });
+}
+await cron(t5 + 4 * HOUR + 60000, withBackups);
+assert.equal(alertOf('mail:customer-failed')?.title, '3 customer emails were refused in 24 hours');
+sql.exec("DELETE FROM staff_activity WHERE subject_id IN ('m2', 'm3', 'm4')");
 assert.match(alertOf('mail:customer-waiting')?.title || '', /^\d+ customer emails? (has|have) waited over 6 hours$/);
 sql.prepare('UPDATE service_mail SET sent_at = ? WHERE sent_at IS NULL').run(iso(t5));
 await cron(t5 + 5 * HOUR, withBackups);
@@ -387,6 +394,39 @@ await cron(t5 + 6 * HOUR + 10 * 60000, bridged);
 assert(!openKeys().includes('bridge:old'), 'the current script: no alert');
 await cron(t5 + 7 * HOUR, withBackups);
 assert(!openKeys().includes('bridge:late'), 'no bridge, no bridge alert');
+
+// The tool that finds roles and writes CVs (24 Dec 2026): missed by its last sign of life, not by its last finished run, and only while
+// somebody waits for it. A run that fell silent while the tool still answers is another, smaller alert. Neither names a customer.
+const t6 = t5 + 10 * HOUR;
+const toolAlert = () => openKeys().filter((key) => key.startsWith('tool:'));
+ins('candidates', { id: 'tool-one', email: 'tool.one@example.com', created_at: iso(t5) });
+ins('customer_services', { id: 'tool-service', candidate_id: 'tool-one', service: 'application-support', purchased_on: iso(t5).slice(0, 10), expires_on: '2099-01-01', granted_by: 'o', granted_at: iso(t5), updated_by: 'o', updated_at: iso(t5) });
+ins('application_permissions', { candidate_id: 'tool-one', mode: 'active', revision: 1, cv_id: '', profile_json: '{}', updated_at: iso(t5) });
+ins('applydesk_autopilot', { candidate_id: 'tool-one', running: 1, daily_cap: 12, started_at: iso(t6), version: 1, updated_by: 'o', updated_at: iso(t6) });
+ins('agent_keys', { name: 'tool', scope: 'all', key_hash: 't'.repeat(64), created_by: 'o', created_at: iso(t6), last_seen_at: iso(t6 + 4 * HOUR), app_version: '1.0' });
+await cron(t6 + 9 * HOUR, withBackups);
+assert.deepEqual(toolAlert(), [], 'no finished run for 9 hours, but it called 5 hours ago');
+ins('engine_runs', { id: 'tool-run-1', candidate_id: 'tool-one', agent: 'tool', started_at: iso(t6), beat_at: iso(t6 + 4 * HOUR) });
+await cron(t6 + 9 * HOUR + 60000, withBackups);
+assert.deepEqual(toolAlert(), ['tool:stuck'], 'its run was not heard of for 5 hours');
+assert.equal(alertOf('tool:stuck').level, 'amber');
+assert.equal(alertOf('tool:stuck').title, '1 run of the tool stopped in the middle');
+await cron(t6 + 10 * HOUR + 60000, withBackups);
+assert.deepEqual(toolAlert(), ['tool:late'], 'no sign for 6 hours: one alert, not two');
+assert.equal(alertOf('tool:late').level, 'red');
+assert.equal(alertOf('tool:late').title, 'The tool that finds roles was last heard of on ' + iso(t6 + 4 * HOUR).slice(0, 16).replace('T', ' ') + ' UTC');
+assert.match(alertOf('tool:late').detail, /^1 customer waits for new roles and CVs\. Check that the computer the tool runs on is on and online, open the tool there and start it again\./);
+assert.doesNotMatch(JSON.stringify(sql.prepare("SELECT * FROM ops_alerts WHERE key LIKE 'tool:%'").all()), /tool-one|tool\.one/, 'no customer is named');
+sql.prepare("UPDATE agent_keys SET next_run_at = ? WHERE name = 'tool'").run(iso(t6 + 14 * HOUR));
+sql.exec('DELETE FROM engine_runs');
+await cron(t6 + 14 * HOUR, withBackups);
+assert.deepEqual(toolAlert(), [], 'it said when it starts again');
+await cron(t6 + 15 * HOUR + 60000, withBackups);
+assert.deepEqual(toolAlert(), ['tool:late'], 'and did not');
+sql.exec("UPDATE applydesk_autopilot SET running = 0 WHERE candidate_id = 'tool-one'");
+await cron(t6 + 15 * HOUR + 120000, withBackups);
+assert.deepEqual(toolAlert(), [], 'nobody waits for it: no alert');
+console.log('PASS 24 Dec: the tool is missed by its last sign of life, a silent run is told apart, and no alert names a customer');
 console.log('PASS QA 17 Dec: the 5-minute job heartbeat and failed steps, jobs that never ran, refused and waiting customer emails, a stopped Gmail bridge');
 
 console.error = realError;

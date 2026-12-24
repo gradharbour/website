@@ -117,7 +117,7 @@ async function api(request, env, url) {
   if (isRetiredOperator(env, user.email) && !managesExistingData && !['GET', 'HEAD'].includes(request.method)) {
     fail(403, 'Contact GradHarbour for help with this account.');
   }
-  const response = await candidateRoute(request, env, url, user);
+  const response = await liveCustomerRoute(request, env, url, user) || await candidateRoute(request, env, url, user);
   await trackRequest(env, 'customer', user, request, pathname, response, user.id);
   return outsideAnswer(response);
 }
