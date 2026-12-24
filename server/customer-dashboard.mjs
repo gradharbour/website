@@ -85,7 +85,8 @@ const STOPPED_BY_CUSTOMER = 'The customer stopped this application'; // the note
 async function customerStop(db, user, matchId) {
   if (typeof matchId !== 'string' || !matchId || matchId.length > 200) fail(422, 'Choose the role to stop.');
   const at = now();
-  const SENT = "EXISTS (SELECT 1 FROM applications a WHERE a.match_id = matches.id) OR EXISTS (SELECT 1 FROM delegated_work d WHERE d.id = matches.id AND d.state IN ('emailed', 'submitted'))";
+  // 'checking': it went out, and the employer's confirmation is not there yet.
+  const SENT = "EXISTS (SELECT 1 FROM applications a WHERE a.match_id = matches.id) OR EXISTS (SELECT 1 FROM delegated_work d WHERE d.id = matches.id AND d.state IN ('checking', 'emailed', 'submitted'))";
   const [stopped] = await batch(db, [
     stmt(db, `UPDATE matches SET decision = 'declined', decided_at = ?1, withdrawn_at = ?1
       WHERE id = ?2 AND candidate_id = ?3 AND decision IN ('approved', 'pending') AND closed_at IS NULL AND NOT (${SENT}) RETURNING id`, at, matchId, user.id),
@@ -225,14 +226,15 @@ async function detailsSaveOnce(env, user, origin, sent, linkedinWas) {
   return written.results.length > 0;
 }
 
-// The first time everything is there: applications go on, and the customer gets the email that says so.
-async function detailsSwitchOn(env, user, origin, { cv, draft, known }, profile, keys, at) {
+// The first time everything is there: applications go on, and the customer gets the email that says so. by: the teammate, when it was not the
+// customer who brought the last piece.
+async function detailsSwitchOn(env, user, origin, { cv, draft, known }, profile, keys, at, by = null) {
   const db = env.DB;
   profile.jobWantedAt = at;
   const text = JSON.stringify(profile);
   const saved = ['EXISTS (SELECT 1 FROM application_permissions WHERE candidate_id = ? AND updated_at = ? AND profile_json = ?)', user.id, at, text];
   const revision = await serviceSettingSave(env, user, origin, { previous: null, mode: 'active', cvId: cv.id, profile, at, more: [
-    trackActivity(db, 'customer', user, 'Application service turned on', user.id, at, { candidateId: user.id, afterWrite: true, details: { mode: 'active', revision: 1 } }),
+    trackActivity(db, !by ? 'customer' : by.isAgent ? 'agent' : 'staff', by || user, 'Application service turned on', user.id, at, { candidateId: user.id, afterWrite: true, details: { mode: 'active', revision: 1 } }),
     ...(draft ? [stmt(db, `DELETE FROM onboarding_drafts WHERE candidate_id = ? AND profile_json = ? AND ${saved[0]}`, user.id, draft.profile_json, ...saved.slice(1))] : []),
     ...detailsCopies(db, user.id, profile, keys, at, saved),
     ...linkedinFromForm(db, user, user.id, 'customer', profile, known.linkedin || '', 'application_permissions', at),
@@ -240,12 +242,18 @@ async function detailsSwitchOn(env, user, origin, { cv, draft, known }, profile,
   return revision !== null;
 }
 
-// After the customer's own CV upload: details that waited only for a CV are complete now.
-async function detailsStart(env, user, origin) {
+// Turns applications on when everything is there and nothing was ever on. True when it did. "Start" on the page asks for it too.
+async function detailsStart(env, user, origin, by = null) {
   const record = await detailsRecord(env.DB, user.id);
-  if (record.permission || record.deletion || !record.cv) return;
+  if (record.permission || record.deletion || !record.cv) return false;
   const profile = detailsWhole(record.known);
-  if (detailsReady(profile)) await detailsSwitchOn(env, { ...user }, origin, record, profile, [], now());
+  return detailsReady(profile) && detailsSwitchOn(env, { ...user }, origin, record, profile, [], now(), by);
+}
+
+// After a CV upload, by the customer or by our team: details that waited only for the CV are complete now. The CV is saved in any case, so
+// a start that fails is no answer to the upload: the page offers "Start" then.
+async function detailsAfterCv(env, user, origin, by = null) {
+  try { await detailsStart(env, user, origin, by); } catch (error) { console.error('Applications not turned on after a CV upload:', error?.name || 'Error'); }
 }
 
 // The answers of the form in the two older records that the lists, the emails and the agents read: the account's profile and the search

@@ -140,7 +140,12 @@ async function serviceAccount(request, env, user) {
     stmt(reads, 'SELECT * FROM application_permissions WHERE candidate_id = ?', user.id).first(), getCv(reads, user.id),
     stmt(reads, 'SELECT candidate_id FROM service_deletion_requests WHERE candidate_id = ?', user.id).first()]);
   if (deletion) fail(409, 'This account has requested deletion.');
-  if (!previous) fail(409, 'Save your details first, and our team can start.');
+  const { origin } = new URL(request.url);
+  if (!previous) {
+    // Everything is there and nothing was ever on: details from the form of before 23 Dec 2026, or a start that failed after the CV upload.
+    if (data.mode === 'active' && await detailsStart(env, user, origin)) return json({ mode: 'active', revision: 1 });
+    fail(409, 'Save your details first, and our team can start.');
+  }
   if (data.revision !== previous.revision) fail(409, 'Reload the page and try again.');
   const profile = jsonOr(previous.profile_json, {});
   // Start again after a pause or a stop: the saved details still stand, so one press is enough, also with a newer CV.
@@ -149,7 +154,7 @@ async function serviceAccount(request, env, user) {
     const gap = serviceDetailsGap(profile);
     if (gap) fail(409, gap);
   }
-  const revision = await serviceSettingSave(env, user, new URL(request.url).origin, { previous, mode: data.mode, cvId: cv?.id || previous.cv_id, profile });
+  const revision = await serviceSettingSave(env, user, origin, { previous, mode: data.mode, cvId: cv?.id || previous.cv_id, profile });
   if (revision === null) fail(409, 'Reload the page and try again.');
   return json({ mode: data.mode, revision });
 }
@@ -164,9 +169,12 @@ async function serviceSettingSave(env, user, origin, { previous, mode, cvId, pro
   // QA 17 Dec 2026 (G12, as the Apply Desk pause): the "paused" or "stopped" email waits SERVICE_OFF_MAIL_MINUTES, and the
   // 5-minute tick sends it then. Switching back on in that time drops it and sends no "started" email either: the customer
   // was never told it was off. A later switch-off replaces an earlier one that has not gone yet.
+  // "It is on" goes only to somebody whose Application Support runs: the details can be complete before the service starts.
   const off = mode !== 'active';
   const sendAt = off ? new Date(Date.parse(at) + SERVICE_OFF_MAIL_MINUTES * 60000).toISOString() : at;
   const saved = 'EXISTS (SELECT 1 FROM application_permissions WHERE candidate_id = ? AND updated_at = ? AND mode = ?)';
+  const served = "EXISTS (SELECT 1 FROM customer_services WHERE candidate_id = ? AND service = 'application-support' AND removed_at IS NULL AND purchased_on <= ? AND expires_on >= ?)";
+  const today = todayInDublin();
   const untold = `SELECT 1 FROM service_mail u WHERE u.candidate_id = ? AND u.kind = 'service-mode' AND u.sent_at IS NULL AND u.next_at > ?
     AND json_extract(u.payload_json, '$.mode') IN ('paused', 'withdrawn')`;
   const [, updated] = await batch(db, [
@@ -177,8 +185,8 @@ async function serviceSettingSave(env, user, origin, { previous, mode, cvId, pro
     stmt(db, 'INSERT OR IGNORE INTO application_permission_events SELECT candidate_id, revision, mode, updated_at FROM application_permissions WHERE candidate_id=? AND updated_at=?', user.id, at),
     ...more,
     ...(notice ? [stmt(db, `INSERT OR IGNORE INTO service_mail(id,candidate_id,kind,next_at,payload_json) SELECT ?,?,'service-mode',?,?
-      WHERE ${saved} ${off ? '' : `AND NOT EXISTS (${untold})`}`,
-      notice, user.id, sendAt, JSON.stringify({ mode }), user.id, at, mode, ...(off ? [] : [user.id, at])),
+      WHERE ${saved} ${off ? '' : `AND ${served} AND NOT EXISTS (${untold})`}`,
+      notice, user.id, sendAt, JSON.stringify({ mode }), user.id, at, mode, ...(off ? [] : [user.id, today, today, user.id, at])),
     stmt(db, `DELETE FROM service_mail WHERE id <> ? AND EXISTS (${untold} AND u.id = service_mail.id) AND ${saved}`,
       notice, user.id, at, user.id, at, mode)] : []),
   ]);

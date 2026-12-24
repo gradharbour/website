@@ -177,8 +177,9 @@ byId('cv-read').addEventListener('click', async (event) => {
     const words = text.trim();
     if (!words) throw new Error('This PDF is a picture, so its text cannot be read. Type or paste your details instead.');
     if (pages > 8 || words.length > 12000) throw new Error('This CV is too long to read here. Paste the parts that matter instead.');
-    const lines = words.split('\n').map((line) => line.trim());
-    const under = (heading, most) => { const line = lines[lines.findIndex((entry) => heading.test(entry)) + 1] || ''; return lines.some((entry) => heading.test(entry)) && line.includes(' ') && line.length <= most ? line : ''; };
+    // The line under a heading. The text has empty lines wherever the PDF has some space.
+    const lines = words.split('\n').map((line) => line.trim()).filter(Boolean);
+    const under = (heading, most) => { const at = lines.findIndex((line) => heading.test(line)); const line = (at >= 0 && lines[at + 1]) || ''; return line.includes(' ') && line.length <= most ? line : ''; };
     if (facts.value.trim() && facts.value.trim() !== words) {
       // Older text is there already: the customer decides.
       tell(said, 'The box “CV text” has an older text. ');
@@ -214,18 +215,18 @@ async function setMode(mode, words) {
   await read('details', { fresh: true }).catch(() => {});
   [start, pause, stop].find((button) => !button.hidden)?.focus();
 }
-for (const [button, mode, words] of [[pause, 'paused', 'Applications are paused.'], [start, 'active', 'Applications are on again.']]) {
+for (const [button, mode] of [[pause, 'paused'], [start, 'active']]) {
   button.addEventListener('click', async () => {
     button.disabled = true;
     modeSaid.hidden = true;
-    await setMode(mode, words);
+    await setMode(mode, mode === 'paused' ? 'Applications are paused.' : have('details').service.mode ? 'Applications are on again.' : 'Applications are on.');
     button.disabled = false;
   });
 }
 const stopSure = sure(stop, { question: 'Stop all applications?', text: 'We stop applying for you. You can start again here at any time.', yes: 'Yes, stop', no: 'Keep going', run: () => setMode('withdrawn', 'Applications are stopped.') });
 byId('mode-actions').after(stopSure);
 
-function showMode({ service, deletion, cv }) {
+function showMode({ service, deletion, cv, complete }) {
   const services = have('progress')?.services;
   const support = services?.filter((item) => item.service === 'application-support') || [];
   const running = !services || support.some((item) => item.state === 'active');
@@ -237,7 +238,7 @@ function showMode({ service, deletion, cv }) {
         : mode === 'active' ? ['On', 'good', 'Our team finds roles, prepares your documents and sends your applications.']
           : mode === 'paused' ? ['Paused', 'warn', 'Nothing is sent until you start again.']
             : mode === 'withdrawn' ? ['Stopped', 'muted', 'Nothing more is sent. You can start again at any time.']
-              : ['Not on yet', 'warn', 'They start by themselves when your CV and details are complete.'];
+              : ['Not on yet', 'warn', complete ? 'We have everything we need. Press Start, and our team begins.' : 'They start by themselves when your CV and details are complete.'];
   byId('mode-now').replaceChildren(chip(label, tone));
   const words = byId('mode-words');
   words.textContent = text + (service.setBy && !deletion && running ? ' Set by our team on ' + dateLabel(service.setBy.at) + '.' : '');
@@ -245,7 +246,8 @@ function showMode({ service, deletion, cv }) {
   const changes = running && !deletion && !me.fixed;
   pause.hidden = !changes || mode !== 'active';
   stop.hidden = !changes || !['active', 'paused'].includes(mode);
-  start.hidden = !changes || !['paused', 'withdrawn'].includes(mode) || !cv;
+  start.hidden = !changes || !cv || mode === 'active' || (!mode && !complete);
+  start.textContent = mode ? 'Start again' : 'Start';
   if (stop.hidden) stopSure.hidden = true;
 }
 

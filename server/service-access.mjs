@@ -129,7 +129,7 @@ function serviceNoticeCopy(row, origin) {
   const team = setupNoticeCopy(row, origin);
   if (team) return team;
   if (row.kind === 'service-mode') {
-    if (data.mode === 'active') return ['Your GradHarbour Application Support is on', 'You turned on GradHarbour Application Support. '
+    if (data.mode === 'active') return ['Your GradHarbour Application Support is on', 'GradHarbour Application Support is on for your account. '
       + 'Our team decides which roles to apply for, within the job titles and places you set, and a named team member checks each role and CV before we apply. You can pause it at any time in your dashboard.\n\n' + origin + '/dashboard'];
     if (data.mode === 'paused') return ['Your GradHarbour Application Support is paused', 'You paused GradHarbour Application Support. '
       + 'No new applications go out while it is paused. Turn it back on in your dashboard when you are ready.\n\n' + origin + '/dashboard'];

@@ -92,8 +92,9 @@ function nextSteps() {
     if (cv?.status === 'missing') add('Upload your CV', 'Our team tailors it for each role.', '#cv', 'is-key');
     if (open && weApply()) add(plural(open, 'detail') + ' to add or update', 'We need them for application forms.', '#profile', 'is-key');
     if (cv?.status === 'out-of-date') add('Is your CV up to date?', 'It is more than six months old.', '#cv');
-    if (active.some((item) => item.service === 'application-support') && ['paused', 'withdrawn'].includes(details.service.mode)) {
-      add('Applications are ' + (details.service.mode === 'paused' ? 'paused' : 'stopped'), 'Start again when you want us to continue.', '#applying', 'is-warn');
+    if (active.some((item) => item.service === 'application-support')) {
+      if (['paused', 'withdrawn'].includes(details.service.mode)) add('Applications are ' + (details.service.mode === 'paused' ? 'paused' : 'stopped'), 'Start again when you want us to continue.', '#applying', 'is-warn');
+      if (!details.service.mode && details.complete) add('Start your applications', 'We have everything we need.', '#applying', 'is-key');
     }
   }
   for (const item of applications.filter((role) => role.interview && !role.interview.cancelled && Date.parse(role.interview.start) > now)

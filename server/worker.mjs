@@ -23,7 +23,7 @@ async function candidateRoute(request, env, url, user) {
   if (reportsResponse) return reportsResponse;
   if (pathname === '/api/cv' && method === 'POST') {
     const response = await saveCv(request, env, user);
-    await detailsStart(env, user, url.origin);
+    await detailsAfterCv(env, user, url.origin);
     return response;
   }
   const cv = pathname.match(/^\/api\/cv\/([^/]+)$/);

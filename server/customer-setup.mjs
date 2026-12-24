@@ -199,6 +199,7 @@ async function setupCv(request, env, user, id) {
       VALUES (?, ?, NULL, 'cv', ?, '', ?, ?)`, crypto.randomUUID(), id, channel, user.email, at),
     setupActivity(db, user, 'CV uploaded', id, at),
   ]);
+  await detailsAfterCv(env, { id, email: candidate.email }, url.origin, user);
   return response;
 }
 

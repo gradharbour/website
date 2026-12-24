@@ -25,7 +25,7 @@ const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 const quote = (...values) => values.filter((value) => value !== undefined).map((value) => JSON.stringify(value)).join(', ');
 
 // In every page: sight(css, text) is the first element of that selector which a person can see, with that text in it when one is given.
-const SIGHT = `globalThis.sight = (css, text) => [...document.querySelectorAll(css)].find((node) => node.getClientRects().length && getComputedStyle(node).visibility !== 'hidden'
+const SIGHT = `globalThis.sight = (css, text) => [...document.querySelectorAll(css)].find((node) => node.checkVisibility({ visibilityProperty: true }) && node.getClientRects().length
   && (text === undefined || (node.innerText ?? node.textContent).includes(text))) ?? null;`;
 
 export async function openBrowser(check, { worker, env, people }) {
@@ -101,7 +101,8 @@ export async function openBrowser(check, { worker, env, people }) {
   });
 
   // ---------- One page ----------
-  async function open(who, path, { width = 1280, height = 900, theme = 'light' } = {}) {
+  // A narrow page is a phone: it has a touch screen.
+  async function open(who, path, { width = 1280, height = 900, theme = 'light', phone = width < 500 } = {}) {
     const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
     const ask = (method, params) => send(method, params, sessionId);
@@ -115,7 +116,8 @@ export async function openBrowser(check, { worker, env, people }) {
     });
     for (const domain of ['Page', 'Runtime', 'Log', 'DOM']) await ask(domain + '.enable');
     await ask('Emulation.setFocusEmulationEnabled', { enabled: true }); // every open page counts as the one in front
-    await ask('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 500 });
+    await ask('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: phone });
+    await ask('Emulation.setTouchEmulationEnabled', { enabled: phone, maxTouchPoints: phone ? 5 : 1 });
     await ask('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }, { name: 'prefers-color-scheme', value: theme }] });
     await ask('Page.addScriptToEvaluateOnNewDocument', { source: SIGHT });
 

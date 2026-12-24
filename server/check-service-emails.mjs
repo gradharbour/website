@@ -193,7 +193,7 @@ assert.equal(take().length, 0);
 await call('/api/application-service', { method: 'PUT', headers: dan, data: { mode: 'active', resume: true, revision: revision() } });
 mail = take();
 assert.deepEqual(mail.map((item) => [item.to, item.subject]), [['dan@example.com', 'Your GradHarbour Application Support is on']]);
-assert.match(mail[0].text, /You turned on GradHarbour Application Support\./);
+assert.match(mail[0].text, /GradHarbour Application Support is on for your account\./);
 // Saving again while on (same mode) sends nothing; pausing and stopping each send one, even with email set to none.
 await call('/api/application-service', { method: 'PUT', headers: dan, data: { ...profile, mode: 'active', revision: revision() } });
 assert.equal(take().length, 0);

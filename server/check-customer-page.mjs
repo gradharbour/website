@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
+import { runInNewContext } from 'node:vm';
 import worker from '../dist/server/index.js';
 
 // What the customer's dashboard gets from the server and may change (customer-dashboard.mjs). Deepak, 23 Dec 2026: "not all features
@@ -58,7 +59,8 @@ for (const id of ['owner', 'akshay']) await call('/api/account', { method: 'POST
 await call('/api/staff/access', { method: 'PUT', headers: owner, data: { email: 'akshay@example.com', role: 'admin', enabled: true } });
 
 const DAY = 86400000;
-const iso = (days) => new Date(Date.now() + days * DAY).toISOString();
+const NOW = Date.now(); // one moment for all of them, so two things "2 days ago" happened together
+const iso = (days) => new Date(NOW + days * DAY).toISOString();
 const day = (days) => iso(days).slice(0, 10);
 const msg = (result) => result.error ?? result.message;
 const one = (query, ...args) => sql.prepare(query).get(...args);
@@ -188,6 +190,11 @@ assert.equal(one("SELECT status FROM staff_tasks WHERE id = 't-1'").status, 'don
 assert.equal((await call('/api/progress', { headers: person('home') })).applications.find((item) => item.id === 'r-ready').stoppedByCustomer, true);
 for (const id of ['r-interview', 'r-emailed', 'r-engine']) assert.match(msg(await stop(id, 'home', 409)), /already applied/i, id + ' was sent');
 assert.equal(place('r-emailed').decision, 'approved', 'a role that was emailed to the employer is not marked as stopped');
+// It is on its way: the email to the employer went out, and the confirmation is not there yet.
+role('r-checking', { decision: 'approved', cv: true });
+engine('r-checking', 'checking');
+assert.match(msg(await stop('r-checking', 'home', 409)), /already applied/i);
+assert.deepEqual([place('r-checking').decision, place('r-checking').withdrawn_at], ['approved', null]);
 assert.match(msg(await stop('r-closed', 'home', 409)), /already closed/i);
 assert.match(msg(await stop('r-interview', 'empty', 404)), /not in your list/i);
 await stop('nothing', 'home', 404);
@@ -268,6 +275,41 @@ assert.equal((await get('new2')).service.mode, null);
 assert.equal((await put('new2', background)).service.mode, 'active');
 customer('new3', { cv: true });
 assert.equal((await put('new3', { ...contact, ...rights, ...job, ...background })).service.mode, 'active');
+// Our team brings the last piece: the same, and the log says who did it.
+const whole = { ...contact, ...rights, ...job, ...background };
+const log = (id, action) => sql.prepare('SELECT actor_kind AS kind, actor_email AS who, details FROM staff_activity WHERE candidate_id = ? AND action = ? ORDER BY id').all(id, action).map((row) => ({ ...row }));
+customer('new4');
+await put('new4', whole);
+await call('/api/staff/candidates/new4/cv?channel=email', { method: 'POST', headers: { ...admin, 'content-type': 'application/pdf', 'x-filename': 'cv.pdf' }, body: pdf }, 201);
+assert.equal((await get('new4')).service.mode, 'active');
+assert.deepEqual(log('new4', 'Application service turned on').map((row) => [row.kind, row.who]), [['staff', 'akshay@example.com']]);
+// The CV is saved even when the start fails, and "Start" on the page does it then. It is for this case only: with gaps there is nothing to start.
+customer('new5');
+await put('new5', whole);
+const { batch: works } = DB;
+DB.batch = (queries) => { if (queries.some(({ query }) => /INSERT INTO application_permissions/.test(query))) throw new Error('D1_ERROR'); return works(queries); };
+const { error: quiet } = console;
+console.error = () => {};
+await upload('new5');
+console.error = quiet;
+DB.batch = works;
+const waits = await get('new5');
+assert.deepEqual([waits.complete, waits.open, waits.service.mode, waits.cv.filename], [true, 0, null, 'cv.pdf']);
+const START = { method: 'PUT', data: { mode: 'active', resume: true, revision: 0 } };
+assert.deepEqual(await call('/api/application-service', { ...START, headers: person('new5') }), { mode: 'active', revision: 1 });
+assert.equal((await get('new5')).service.mode, 'active');
+customer('new6', { cv: true });
+await put('new6', contact);
+assert.match(msg(await call('/api/application-service', { ...START, headers: person('new6') }, 409)), /Save your details first/);
+// Without the service there is nothing to announce: the details are ready for the day it starts.
+customer('new7', { cv: true, service: false });
+mails.length = 0;
+assert.equal((await put('new7', whole)).service.mode, 'active');
+assert.deepEqual([mails.length, one("SELECT COUNT(*) AS n FROM service_mail WHERE candidate_id = 'new7'").n], [0, 0]);
+// The log names the answers that were saved, never what they say.
+assert.deepEqual(log('new1', 'Details saved').map((row) => JSON.parse(row.details).answers.length), [5, 5, 10, 11]);
+assert.doesNotMatch(JSON.stringify(log('new1', 'Details saved')), /Riya|Dublin|353|Stamp|Example/);
+assert.deepEqual([log('new1', 'Application service turned on').length, log('new1', 'CV uploaded').length], [1, 1]);
 
 // What is on stays on, and a pause stays a pause: only the button starts applications again.
 const SERVICE = '/api/application-service';
@@ -364,6 +406,23 @@ assert.equal((await get('new3')).deletion, true);
 assert.match(msg(await put('new3', { city: 'Cork' }, 409)), /requested deletion/);
 assert.equal((await get('empty')).answers.name ?? '', '', 'an account sees its own details only');
 await call(DETAILS, {}, 401);
+// The form on the page: the same answers in the same parts under the same names as the server's list, and what is needed there is needed here.
+const html = await read('dist/dashboard.html');
+const { DETAILS_FORM: LIST } = runInNewContext(`${(await read('server/details-checklist.mjs')).match(/^const DETAILS_FORM = \[[\s\S]*?^\];/m)[0]};({ DETAILS_FORM })`, {});
+const shown = new Map();
+for (const [, group, form] of html.matchAll(/<details class="cp-fold"[^>]* data-group="([^"]+)">([\s\S]*?)<\/form>/g)) {
+  for (const [, label, small, control] of form.matchAll(/<label(?: class="[^"]*")?>([^<]+)(<small>optional<\/small>)?<((?:input|select|textarea) [^>]*)>/g)) {
+    shown.set(control.match(/name="([^"]+)"/)[1], [label.trim(), group, control.includes(' required'), Boolean(small)]);
+  }
+}
+for (const [key, label, group, needed] of LIST) if (!['languages', 'mail'].includes(key)) {
+  const field = shown.get(key);
+  assert.ok(field, key + ' is on the page');
+  assert.deepEqual([field[0], field[1]], [label, group], key);
+  // The end date and the note depend on the status: the page asks for them when the status does.
+  if (!['visaExpiry', 'workRight'].includes(key)) assert.deepEqual([field[2], field[3]], [Boolean(needed), !needed], key + ': needed or optional');
+}
+assert.equal(shown.size, LIST.length - 2, 'and nothing else is asked');
 console.log('Passed Details: saved part by part, checked, kept, and on as soon as everything is there.');
 
 // ---------- 4. What the old page used is gone ----------

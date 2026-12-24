@@ -57,8 +57,9 @@ async function call(path, options = {}, status = 200) {
 await call('/api/account', { method: 'POST', headers: owner });
 
 const DAY = 86400000;
-const now = new Date().toISOString();
-const iso = (days) => new Date(Date.now() + days * DAY).toISOString();
+const NOW = Date.now(); // one moment for all of them, so two things "5 days ago" happened together
+const iso = (days) => new Date(NOW + days * DAY).toISOString();
+const now = iso(0);
 const irish = (date = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Dublin' }).format(date);
 const addDays = (day, n) => new Date(Date.parse(day + 'T00:00:00Z') + n * DAY).toISOString().slice(0, 10);
 const today = irish();
@@ -145,9 +146,9 @@ const status = (answer, key) => answer.items.find((item) => item.key === key).st
   await setMode(customer('nothing-saved'), 'active', 409);
   // A gap is named with the words of the form, so nobody has to look for it.
   await setMode(id, 'paused');
-  write("UPDATE application_permissions SET profile_json = json_remove(profile_json, '$.phone', '$.sponsorship') WHERE candidate_id = ?", id);
+  write("UPDATE application_permissions SET profile_json = json_remove(profile_json, '$.roles', '$.sponsorship') WHERE candidate_id = ?", id);
   const gap = said(await setMode(id, 'active', 409));
-  assert.match(gap, /Phone, Sponsorship/);
+  assert.match(gap, /Target roles, Sponsorship|Sponsorship, Target roles/);
   assert.match(gap, /under Details/);
   assert.equal(permission(id).mode, 'paused');
   console.log('Passed one press to start again: after a pause or a stop, with a newer CV, and a gap is named.');
@@ -223,8 +224,11 @@ console.log('Passed links: ' + [...places].sort().map((place) => '#' + place).jo
 }
 
 // ---------- The page in a real Chrome ----------
-// ada has had us work for her for a month. cat's service is over, her CV is still being written. ben has just joined.
+// ada has had us work for her for a month. cat's service is over, her CV is still being written. ben has just joined. dan filled in everything
+// on the page of before 23 Dec 2026 and never turned applications on there.
 customer('ada');
+customer('dan');
+write('INSERT INTO onboarding_drafts (candidate_id, cv_id, profile_json, updated_at) VALUES (?, ?, ?, ?)', 'dan', 'cv-dan', JSON.stringify({ ...all, name: 'Dan Test', workRight: 'Stamp 1G', country: 'IE' }), iso(-2));
 customer('ben', { cv: false });
 customer('cat', { service: false });
 await save('ada', { ...all, name: 'Ada Test' });
@@ -241,7 +245,7 @@ function role(id, title, { sent = null, status: step = 'submitted', reached = nu
   }
   if (sent === null) return;
   write(`INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at, cv_version_id, submitted_on) VALUES (?, ?, 'submitted', 'TEAM-NOTE', '', ?, ?, ?, ?)`, id, id, iso(sent), iso(sent), cv ? 'v-' + id : null, iso(sent).slice(0, 10));
-  if (step !== 'submitted') write('UPDATE applications SET status = ?, updated_at = ? WHERE id = ?', step, iso(reached), id);
+  if (step !== 'submitted') write('UPDATE applications SET status = ?, updated_at = ?, first_interview_at = ? WHERE id = ?', step, iso(reached), step === 'rejected' ? null : iso(reached), id);
 }
 role('j-1', 'Data Analyst', { sent: -20, status: 'interview', reached: -5 });
 role('j-2', 'Reporting Analyst', { sent: -18, status: 'offer', reached: -4 });
@@ -253,7 +257,7 @@ write(`INSERT INTO delegated_work (id, candidate_id, vacancy_key, vacancy_json, 
 write("INSERT INTO job_mail_events (work_id, provider_id, category, received_at, subject, meeting_json) VALUES ('j-1', 'mail-1', 'interview', ?, 'Interview with us', ?)", iso(-5),
   JSON.stringify({ start: iso(4), end: iso(4.05), timeZone: 'Europe/Dublin', format: 'Video call', location: '', link: 'https://meet.example.com/x', deadline: null }));
 
-const browser = await openBrowser('customer dashboard', { worker, env, people: { ada: person('ada'), ben: person('ben'), cat: person('cat'), owner } });
+const browser = await openBrowser('customer dashboard', { worker, env, people: { ada: person('ada'), ben: person('ben'), cat: person('cat'), dan: person('dan'), owner } });
 if (!browser) {
   console.log('The page itself: no local Chrome, skipped. GitHub runs it.');
   process.exit(0);
@@ -340,10 +344,21 @@ try {
     assert.deepEqual(await values(page, '#details-parts [data-group] .cp-fold-now'),
       ['Ben Test · +353 85 000 0000 · Dublin', 'Stamp 1G · ' + (await page.text('#your-right-to-work .cp-fold-now')).split(' · ')[1], 'Data Analyst, BI Analyst · Dublin · €42,000', "Master's degree · Data Analytics · Example College", '']);
     await page.click('.c-tabs a', 'Overview');
-    await page.sees('#home-next', 'Nothing needs you right now.');
+    await page.sees('.c-next', 'Nothing needs you right now.');
     assert.match(await page.text('#home-title'), /, Ben$/);
     assert.deepEqual([page.problems, page.dialogs], [[], []], DOWN);
     await page.close();
+    // Everything was there already and nothing is on: one press.
+    const old = await show('dan', '/dashboard');
+    await old.click('.c-next-item', 'Start your applications');
+    await old.sees('#mode-words', 'We have everything we need. Press Start');
+    assert.equal(permission('dan'), undefined);
+    await old.click('#mode-start', 'Start');
+    await old.sees('#page-said', 'Applications are on.');
+    await old.sees('#mode-now', 'On');
+    assert.equal(permission('dan').mode, 'active');
+    assert.deepEqual(old.problems, [], DOWN);
+    await old.close();
     console.log('Passed a new customer: what is next, saved part by part, filled in from the CV, on as soon as everything is there.');
   }
 
@@ -351,7 +366,7 @@ try {
   {
     const page = await show('ada', '/dashboard');
     assert.match(await page.text('#home-title'), /, Ada$/);
-    assert.deepEqual(await values(page, '.c-next-item strong'), ['Interview with Company j-1']);
+    assert.deepEqual(await values(page, '.c-next-item strong'), ['Interview with Company j-1', 'Prepare for Company j-1']);
     await page.click('.c-next-item', 'Interview');
     await page.sees('.d-sheet', 'Add to calendar');
     await page.press('Escape');
@@ -402,7 +417,7 @@ try {
     assert.deepEqual(page.problems, [], DOWN);
     await page.close();
     const other = await show('cat', '/dashboard#services');
-    assert.equal(await other.text('#services-now'), 'CV Rewrite · in progress');
+    assert.equal(await other.run(`document.getElementById('services-now').textContent`), 'CV Rewrite · in progress'); // shown while the part is closed
     assert.equal(await other.text('#services-body'), 'Work on your documents CV Rewrite In progress', '"no active services" does not stand beside work that is going on');
     assert.deepEqual(other.problems, [], DOWN);
     await other.close();
