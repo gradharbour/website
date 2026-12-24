@@ -217,11 +217,27 @@ function readTogether(db) {
   return { one: reader((rows) => rows[0] || null), list: reader((rows) => rows) };
 }
 
-// Text search. D1 refuses a LIKE pattern over 50 bytes, so a search looks for the text with instr(searchSql(column), searchText(typed)).
-// SQLite's lower() knows only A to Z, so the vowels with a fada are folded on both sides: "orla" and "\u00d3rla" find the same person.
-const SEARCH_FOLDS = [['\u00e1', 'a'], ['\u00e9', 'e'], ['\u00ed', 'i'], ['\u00f3', 'o'], ['\u00fa', 'u']];
-const searchText = (typed) => (typed ? SEARCH_FOLDS.reduce((text, [from, to]) => text.replaceAll(from, to), typed.toLowerCase()) : null);
-const searchSql = (column) => SEARCH_FOLDS.reduce((sql, [from, to]) => `replace(replace(${sql}, '${from}', '${to}'), '${from.toUpperCase()}', '${to}')`, `lower(${column})`);
+// Text search: searchIn(column, place) is the condition, searchWays(typed) its value (null for an empty box), and the place is numbered, like ?3.
+// D1 refuses a LIKE pattern over 50 bytes, so it looks with instr(). SQLite's lower() knows only A to Z: "Ömer" keeps its "Ö". So
+//   * the marks below are taken off on both sides: "orla" finds "Órla" and "omer" finds "Ömer" (capitals only where a name starts with them);
+//   * the typed text is looked for as typed, small, in capitals and like a name: "иван" finds "Иван", in any language.
+// D1 takes an expression of at most 100 levels (scripts/d1-limits.mjs). Every letter below is one, so is every AND and ||, and a nested SELECT
+// counts all that is around it again. So this condition comes last in its WHERE, and a query with it is not put inside another SELECT.
+const SEARCH_FOLDS = Object.entries({ a: 'áÁâÂàãÃäÄåÅąă', c: 'çÇćĆčČ', e: 'éÉèêëęě', g: 'ğ', i: 'íÍîïıİ', l: 'łŁ', n: 'ñńň', o: 'óÓôõöÖøØő',
+  r: 'ř', s: 'śŚšŠşŞșȘ', ss: 'ß', t: 'țȚ', u: 'úÚüÜů', y: 'ý', z: 'żŻźžŽ' }).flatMap(([to, letters]) => [...letters].map((from) => [from, to]));
+const searchFold = (text) => SEARCH_FOLDS.reduce((out, [from, to]) => out.replaceAll(from, to), text);
+const searchText = (text) => searchFold(searchFold(text).toLowerCase());
+const searchWays = (typed) => {
+  if (!typed) return null;
+  const text = typed.normalize('NFC'), small = text.toLowerCase();
+  const ways = [text, small, text.toUpperCase(), small.replace(/(?<!\p{L})\p{L}/gu, (letter) => letter.toUpperCase())];
+  return JSON.stringify([...new Set(ways.map((way) => searchFold(way).replace(/[A-Z]+/g, (letters) => letters.toLowerCase())))]);
+};
+const searchIn = (column, place) => {
+  const text = SEARCH_FOLDS.reduce((sql, [from, to]) => `replace(${sql}, '${from}', '${to}')`, `lower(${column})`);
+  const [first, second, third, fourth] = [0, 1, 2, 3].map((n) => `instr(${text}, json_extract(${place}, '$[${n}]')) > 0`);
+  return `(${first} OR (json_array_length(${place}) > 1 AND (${second} OR ${third} OR ${fourth})))`;
+};
 
 const now = () => new Date().toISOString();
 

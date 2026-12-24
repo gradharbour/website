@@ -295,8 +295,9 @@ async function jfStaffList(env, url) {
   const status = ask.get('status') || 'open';
   if (!JF_STATUSES.includes(status)) fail(422, 'Choose open, closed or dropped jobs.');
   const offset = jfOffset(ask);
-  const where = ['j.status = ?'];
-  const params = [status];
+  const params = [];
+  const value = (one) => '?' + params.push(one); // its numbered place
+  const where = [`j.status = ${value(status)}`];
   const customerId = field(ask.get('customer'), 'Customer', 200);
   let customer = null;
   if (customerId) {
@@ -306,20 +307,15 @@ async function jfStaffList(env, url) {
     customer = { id: row.id, name: row.name || row.email, roles: jfRoles(row.targetRoles), place: jfTown(row.location) };
     const roles = jfRoleWords(row.targetRoles);
     // Without a target role nothing can be compared, so nothing is offered: the page asks for one.
-    where.push(roles.length ? '(' + roles.map((words) => '(' + words.map(() => 'instr(j.title_words, ?) > 0').join(' AND ') + ')').join(' OR ') + ')' : '0');
-    params.push(...roles.flat().map(jfNeedle));
-    where.push('NOT EXISTS (SELECT 1 FROM matches m WHERE m.url = j.url AND m.candidate_id = ?)');
-    params.push(row.id);
+    where.push(roles.length ? '(' + roles.map((words) => '(' + words.map((word) => `instr(j.title_words, ${value(jfNeedle(word))}) > 0`).join(' AND ') + ')').join(' OR ') + ')' : '0');
+    where.push(`NOT EXISTS (SELECT 1 FROM matches m WHERE m.url = j.url AND m.candidate_id = ${value(row.id)})`);
   }
   for (const word of jfWords(field(ask.get('q'), 'Search', 100)).trim().split(' ').filter(Boolean).slice(0, 6)) {
-    where.push('(instr(j.title_words, ?) > 0 OR instr(j.more_words, ?) > 0)');
-    params.push(' ' + word, ' ' + word);
+    const start = value(' ' + word);
+    where.push(`(instr(j.title_words, ${start}) > 0 OR instr(j.more_words, ${start}) > 0)`);
   }
   const place = field(ask.get('place'), 'Place', 80);
-  if (place) {
-    where.push(`(instr(${searchSql("COALESCE(j.place, '')")}, ?) > 0 OR lower(COALESCE(j.mode, '')) = 'remote')`);
-    params.push(searchText(place));
-  }
+  if (place) where.push(`(lower(COALESCE(j.mode, '')) = 'remote' OR ${searchIn('j.place', value(searchWays(place)))})`);
   const { one, list } = readTogether(db);
   const filter = where.join(' AND ');
   const at = now();
@@ -327,7 +323,7 @@ async function jfStaffList(env, url) {
     list(`SELECT ${JF_SELECT}, j.closed_at AS closedAt, j.received_at AS receivedAt,
         (SELECT COUNT(*) FROM hiring_contacts h WHERE h.company_domain = j.company_site) AS contacts,
         (SELECT COUNT(*) FROM matches m WHERE m.url = j.url) AS onLists
-      FROM job_finds j WHERE ${filter} ORDER BY j.fresh_on DESC, j.id DESC LIMIT ${JF_PAGE} OFFSET ?`, ...params, offset),
+      FROM job_finds j WHERE ${filter} ORDER BY j.fresh_on DESC, j.id DESC LIMIT ${JF_PAGE} OFFSET ?${params.length + 1}`, ...params, offset),
     one(`SELECT COUNT(*) AS n FROM job_finds j WHERE ${filter}`, ...params),
     one(`SELECT COALESCE(SUM(status = 'open'), 0) AS open, COALESCE(SUM(status = 'open' AND received_at >= ?1), 0) AS newToday,
         COALESCE(SUM(status = 'closed' AND closed_at >= ?2), 0) AS closedWeek FROM job_finds`, agentDayStart(), new Date(Date.parse(at) - 7 * 86400000).toISOString()),
@@ -353,20 +349,20 @@ function jfState(value) {
 async function jfStaffContacts(env, url) {
   const ask = url.searchParams;
   const offset = jfOffset(ask);
-  const where = ['1'];
   const params = [];
+  const value = (one) => '?' + params.push(one);
+  const where = ['1'];
   const typed = ask.get('site') ? hcSite(hcDomain(ask.get('site'))) : '';
   if (ask.get('site') && !typed) fail(422, 'Enter the employer’s website.');
-  if (typed) { where.push('company_domain = ?'); params.push(typed); }
-  for (const word of (searchText(field(ask.get('q'), 'Search', 100)) || '').split(/\s+/).filter(Boolean).slice(0, 6)) {
-    where.push(`instr(${searchSql("COALESCE(full_name, '') || ' ' || COALESCE(title, '') || ' ' || company || ' ' || email")}, ?) > 0`);
-    params.push(word);
+  if (typed) where.push(`company_domain = ${value(typed)}`);
+  for (const word of field(ask.get('q'), 'Search', 100).split(/\s+/).filter(Boolean).slice(0, 6)) {
+    where.push(searchIn("concat_ws(' ', full_name, title, company, email)", value(searchWays(word))));
   }
   const { one, list } = readTogether(env.DB);
   const [contacts, total] = await Promise.all([
     list(`SELECT id, email, full_name AS fullName, title, company, company_domain AS companyDomain, kind, verification, source, updated_at AS updatedAt FROM hiring_contacts
       WHERE ${where.join(' AND ')} ORDER BY CASE kind WHEN 'hr' THEN 0 WHEN 'talent' THEN 0 WHEN 'hiring-manager' THEN 1 WHEN 'other' THEN 2 ELSE 3 END,
-        CASE verification WHEN 'printed' THEN 0 WHEN 'vendor' THEN 1 WHEN 'pattern' THEN 2 ELSE 3 END, company, email LIMIT ${JF_PAGE} OFFSET ?`, ...params, offset),
+        CASE verification WHEN 'printed' THEN 0 WHEN 'vendor' THEN 1 WHEN 'pattern' THEN 2 ELSE 3 END, company, email LIMIT ${JF_PAGE} OFFSET ?${params.length + 1}`, ...params, offset),
     one(`SELECT COUNT(*) AS n FROM hiring_contacts WHERE ${where.join(' AND ')}`, ...params),
   ]);
   return json({ contacts: contacts.map((contact) => ({ ...contact, kindLabel: HC_KINDS[contact.kind], verificationLabel: HC_VERIFICATION[contact.verification] })), total: total.n });

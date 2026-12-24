@@ -99,6 +99,10 @@ export function showList(container, rows, empty) {
 
 // A YYYY-MM-DD day is the same day everywhere. A moment (a timestamp) shows the Irish day it happened on, so a message
 // sent at 00:30 Irish summer time (23:30 UTC the day before) shows the day the Operations date filters count it in.
+// A text as every search box on a page compares it: small letters without their marks. "omer" finds "Ömer" and "lodz" finds "Łódź".
+const BARE = { 'ł': 'l', 'ø': 'o', 'đ': 'd', 'ı': 'i', 'ß': 'ss' };
+export const plainText = (text) => String(text ?? '').toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/[łøđıß]/g, (letter) => BARE[letter]);
+
 export function dateLabel(value) {
   if (!value) return '';
   const date = new Date(value);

@@ -2,7 +2,7 @@
 // Emails to approve (staff-mail-drafts.js). "All in one" is made here: website messages, support, WhatsApp and employer updates in
 // one list, newest first, with the chosen one open beside it (on a phone: in its place). It uses the rows of the channels' own lists,
 // so a message is answered or changed the same way in both.
-import { api, byId } from '/portal-shared.js';
+import { api, byId, plainText } from '/portal-shared.js';
 import { chip, el, say, templates, when, whenStaffReady } from '/staff-crm-kit.js';
 import { messageRow, previewOf, showWaiting } from '/staff-crm.js';
 import { chatRow, customerButtons, foldFilters, goOn, isOld, keepFocus, onScreen, onTabOpen, pause, shared } from '/staff-desk.js';
@@ -127,9 +127,9 @@ function startAllInOne(session) {
     return { channel, row, key: channel + ':' + row.id, about: [feed.one || feed.label, about].filter(Boolean).join(' · '), ...words };
   }));
   function rows() {
-    const words = search.value.trim().toLowerCase();
+    const words = plainText(search.value).trim();
     const waits = onlyWaiting.getAttribute('aria-pressed') === 'true';
-    return loaded().filter((entry) => (!waits || entry.waiting) && [entry.title, entry.about, entry.preview].some((value) => String(value || '').toLowerCase().includes(words)))
+    return loaded().filter((entry) => (!waits || entry.waiting) && [entry.title, entry.about, entry.preview].some((value) => plainText(value).includes(words)))
       .sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || a.key.localeCompare(b.key));
   }
 

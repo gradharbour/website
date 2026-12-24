@@ -2,7 +2,7 @@
 // applied for. A row opens to the CV that went out and its score, the advert, the proof, the employer's emails and the forms of the team:
 // change the application, record a sent one, put another CV on the role, write down an employer's email. The team decides on roles in the
 // Apply queue, and each role links to it.
-import { api, applicationLabels, dateLabel } from '/portal-shared.js';
+import { api, applicationLabels, dateLabel, plainText } from '/portal-shared.js';
 import { dublinDay } from '/staff-crm-kit.js';
 import { cvView } from '/staff-cv-view.js';
 import { addedText } from '/staff-apply-queue-rules.js';
@@ -47,9 +47,9 @@ function jobs(pane, { applications }) {
   function show() {
     select.replaceChildren(...FILTERS.map(([id, label, keep]) => [id, label, roles.filter(keep).length]).filter(([id, , total]) => total || id === filter || id === 'all').map(([id, label, total]) => el('option', { value: id, text: label + ' (' + total + ')' })));
     select.value = filter;
-    const text = search.value.trim().toLowerCase();
+    const text = plainText(search.value).trim();
     const keep = FILTERS.find(([id]) => id === filter)[2];
-    const shown = roles.filter((item) => keep(item) || kept.has(item.id)).filter((item) => !text || (item.company + ' ' + item.role + ' ' + (item.location || '')).toLowerCase().includes(text));
+    const shown = roles.filter((item) => keep(item) || kept.has(item.id)).filter((item) => !text || plainText(item.company + ' ' + item.role + ' ' + (item.location || '')).includes(text));
     const cut = !whole && shown.length > LIMIT + 1 ? shown.slice(0, LIMIT) : shown;
     count.textContent = shown.length ? '' : roles.length ? 'No role here.' : 'No role found for this customer yet.';
     list.replaceChildren(...cut.map(role), shown.length > cut.length || (whole && shown.length > LIMIT + 1) ? act(whole ? 'Show fewer' : 'Show all ' + shown.length, () => {

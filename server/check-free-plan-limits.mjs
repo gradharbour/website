@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../dist/server/index.js';
+import { plainText } from '../dist/portal-shared.js';
 
 // The site runs on Cloudflare's Free plan: 50 database calls per request or scheduled run (a db.batch() counts as one), and D1 refuses a
 // LIKE pattern over 50 bytes. This check opens every staff page's data with many customers and fails on the call that would fail live.
@@ -110,7 +111,7 @@ assert.deepEqual(blockedFor('c3'), ['This customer\'s service has ended.']);
 assert.deepEqual(blockedFor('c4'), ['Apply Desk is paused for this customer.']);
 assert.equal(queue.items.filter((item) => item.blocked).length, 8);
 
-// ---------- Searches take a long text (a pasted company or job title), and names with a fada ----------
+// ---------- Searches take a long text (a pasted company or job title), and names with marks on their letters ----------
 const company = await call('/api/staff/crm/companies', { method: 'POST', data: { name: LONG_NAME, kind: 'employer' } }, 201);
 const companyId = company.company?.id || company.id;
 await call('/api/staff/crm/people', { method: 'POST', data: { email: 'orla.long@example.net', firstName: 'Órla', lastName: 'Ní Bhriain', jobTitle: LONG_NAME, segment: 'employer', companyId } }, 201);
@@ -124,6 +125,41 @@ assert.deepEqual((await find('/api/staff/activity', LONG_NAME)).activity.map((ro
 for (const text of ['Órla', 'órla', 'orla', 'NÍ BHRIAIN', 'ni bhriain']) {
   assert.deepEqual((await find('/api/staff/crm/people', text)).people.map((row) => row.email), ['orla.long@example.net'], 'people search: ' + text);
 }
+// A name is found as it is written, small, in capitals and as a Mac writes it (a letter and its mark apart), in any language.
+// The most common marks may also be left out: see SEARCH_FOLDS in common.mjs.
+for (const [email, firstName, lastName, typed] of [
+  ['omer.kaya@example.net', 'Ömer', 'Kaya', ['Ömer Kaya', 'ömer kaya', 'omer kaya', 'ÖMER KAYA', 'O\u0308mer K']],
+  ['lukasz.d@example.net', 'Łukasz', 'Dąbrowski', ['Łukasz', 'lukasz dabrowski', 'dąbrowski', 'DĄBROWSKI']],
+  ['joao.s@example.net', 'João', 'Simões', ['João', 'joao simoes', 'simões', 'SIMÕES']],
+  ['ipek.s@example.net', 'İpek', 'ŞAHİN', ['İpek', 'ipek', 'şahin', 'Sahin']],
+  ['stefan.m@example.net', 'Ștefan', 'Munteanu', ['Ștefan', 'ștefan m', 'stefan m']],
+  ['ivan.p@example.net', 'Иван', 'Петров', ['Иван', 'иван', 'ПЕТРОВ', 'иван петров']]]) {
+  await call('/api/staff/crm/people', { method: 'POST', data: { email, firstName, lastName, segment: 'employer' } }, 201);
+  for (const text of typed) assert.deepEqual((await find('/api/staff/crm/people', text)).people.map((row) => row.email), [email], 'people search: ' + text);
+}
+// The searches of companies, deals, the activity log, tasks, website messages and customers know the same letters.
+const koln = await call('/api/staff/crm/companies', { method: 'POST', data: { name: 'Škoda Süd', city: 'Köln', kind: 'employer' } }, 201);
+for (const text of ['Škoda', 'skoda sud', 'SÜD', 'köln', 'koln']) assert.deepEqual((await find('/api/staff/crm/companies', text)).companies.map((row) => row.name), ['Škoda Süd'], 'company search: ' + text);
+await call('/api/staff/crm/deals', { method: 'POST', data: { name: 'Søren & Zoë', companyId: koln.company?.id || koln.id } }, 201);
+for (const text of ['søren', 'soren & zoe', 'ZOË', 'skoda']) assert.deepEqual((await find('/api/staff/crm/deals', text)).deals.map((row) => row.name), ['Søren & Zoë'], 'deal search: ' + text);
+put("INSERT INTO staff_activity (tracking_id, actor_kind, actor_id, actor_email, action, subject_id, candidate_id, occurred_at) VALUES ('T-mark', 'staff', 'owner', 'owner@example.com', 'Note: Małgorzata', 'c0', 'c0', ?)", iso());
+for (const text of ['Małgorzata', 'malgorzata', 'MAŁGORZATA', 't-mark']) assert.deepEqual((await find('/api/staff/activity', text)).activity.map((row) => row.trackingId), ['T-mark'], 'activity search: ' + text);
+await call('/api/staff/tasks', { method: 'POST', data: { title: 'Call Órla about Łódź', notes: 'Her manager is Ömer.' } }, 201);
+for (const text of ['Órla', 'orla', 'ŁÓDŹ', 'łódź', 'lodz', 'omer']) assert.deepEqual((await find('/api/staff/tasks', text)).tasks.map((row) => row.title), ['Call Órla about Łódź'], 'task search: ' + text);
+put("INSERT INTO public_enquiries (id, reply_email, message, created_at, customer_name) VALUES ('00000000-0000-4000-8000-0000000000aa', 'cagla@example.net', 'I live in São Paulo.', ?, 'Çağla Demir')", iso());
+for (const text of ['Çağla', 'cagla demir', 'ÇAĞLA', 'sao paulo']) assert.deepEqual((await find('/api/staff/contact', text)).enquiries.map((row) => row.id), ['00000000-0000-4000-8000-0000000000aa'], 'message search: ' + text);
+put("UPDATE candidate_profiles SET name = 'Żaneta Woźniak' WHERE candidate_id = 'c2'");
+for (const text of ['Żaneta', 'zaneta wozniak', 'woźniak', 'WOŹNIAK']) assert.deepEqual((await find('/api/staff/candidates', text)).candidates.map((row) => row.id), ['c2'], 'customer search: ' + text);
+// A page that filters its own list has the same rule, from one place (plainText in portal-shared.js).
+for (const [name, typed] of [['Ömer Kaya', 'omer'], ['Łódź', 'LODZ'], ['Иван', 'иван'], ['Groß', 'gross'], ['Søren', 'soren'], ['Işık', 'ISIK'], ['Zoë', 'Zoe\u0308'], [null, '']]) assert.ok(plainText(name).includes(plainText(typed)), name + ' is found by ' + typed);
+const pages = new URL('../dist/', import.meta.url);
+for (const file of (await readdir(pages)).filter((file) => /^(staff.*|customer-jobs)\.js$/.test(file))) {
+  assert.ok(!/toLowerCase\(\)\.includes\(/.test(await readFile(new URL(file, pages), 'utf8')), file + ' compares a typed text without plainText');
+}
+// The counts above the messages follow the search. Nothing found is 0, and what waits is counted without it.
+const [some, none] = [await find('/api/staff/contact', 'cagla'), await find('/api/staff/contact', 'nobody has this name')];
+assert.deepEqual([some.total, some.spam, none.total, none.spam, none.enquiries], [1, 0, 0, 0, []]);
+assert.ok(none.waiting >= 1 && none.waiting === some.waiting, 'messages that wait: ' + none.waiting);
 // A % or _ is searched as itself.
 assert.deepEqual((await find('/api/staff/crm/companies', '%')).companies, []);
 assert.deepEqual((await find('/api/staff/activity', '100%')).activity, []);

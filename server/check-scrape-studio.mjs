@@ -313,6 +313,11 @@ const search1 = await call('/api/staff/jobs-found?q=' + encodeURIComponent('acme
 assert.deepEqual(search1.jobs.map((j) => j.title), ['Sales Development Representative'], 'every word must be there, in any order');
 assert.equal((await call('/api/staff/jobs-found?q=' + encodeURIComponent('100% _x'))).total, 0, 'signs with a meaning in SQL are only text');
 assert.deepEqual((await call('/api/staff/jobs-found?place=cork')).jobs.map((j) => j.company), ['Globex Teoranta', 'Acme'], 'a place, and what can be done from anywhere');
+const oldPlace = sql.prepare("SELECT place FROM job_finds WHERE company = 'Globex Teoranta'").get().place;
+sql.prepare("UPDATE job_finds SET place = 'Łódź' WHERE company = 'Globex Teoranta'").run();
+for (const place of ['lodz', 'Łódź', 'ŁÓDŹ']) assert.deepEqual((await call('/api/staff/jobs-found?place=' + encodeURIComponent(place))).jobs.map((j) => j.company), ['Globex Teoranta', 'Acme'], 'a place with marks: ' + place);
+assert.deepEqual((await call('/api/staff/jobs-found?q=acme&place=cork')).jobs.map((j) => j.company), ['Acme'], 'a word and a place together');
+sql.prepare("UPDATE job_finds SET place = ? WHERE company = 'Globex Teoranta'").run(oldPlace);
 assert.deepEqual((await call('/api/staff/jobs-found?status=dropped')).jobs.map((j) => j.company), ['Initech']);
 await call('/api/staff/jobs-found?status=odd', {}, 422);
 await call('/api/staff/jobs-found?offset=-1', {}, 422);
@@ -358,6 +363,10 @@ for (const headers of [as('eva'), as('desk')]) await call('/api/staff/jobs-found
 const people = await call('/api/staff/jobs-found/contacts');
 assert.equal(people.total, 3);
 assert.deepEqual((await call('/api/staff/jobs-found/contacts?q=sile')).contacts.map((c) => c.email), ['sile@globex.ie'], 'with or without the fada');
+sql.prepare("UPDATE hiring_contacts SET full_name = 'Jürgen Groß' WHERE email = 'sile@globex.ie'").run();
+for (const text of ['jurgen', 'Groß Jürgen', 'GROSS', 'globex groß']) assert.deepEqual((await call('/api/staff/jobs-found/contacts?q=' + encodeURIComponent(text))).contacts.map((c) => c.email), ['sile@globex.ie'], 'a person with marks: ' + text);
+assert.equal((await call('/api/staff/jobs-found/contacts?site=globex.ie&q=jurgen')).total, 1, 'an employer and a name together');
+sql.prepare("UPDATE hiring_contacts SET full_name = 'Síle Ryan' WHERE email = 'sile@globex.ie'").run();
 assert.deepEqual((await call('/api/staff/jobs-found/contacts?site=acme.ie')).contacts.map((c) => c.email), ['nora@acme.ie', 'jobs@acme.ie'], 'people before inboxes');
 assert.deepEqual(Object.keys(people.contacts[0]).sort(), ['company', 'companyDomain', 'email', 'fullName', 'id', 'kind', 'kindLabel', 'source', 'title', 'updatedAt', 'verification', 'verificationLabel'].sort());
 await call('/api/staff/hiring-contacts/do-not-contact', { method: 'POST', data: { email: 'nora@acme.ie' } });

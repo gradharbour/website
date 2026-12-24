@@ -227,7 +227,7 @@ async function forgetTexts(db, { account, emails, outside, people }) {
   stmt(db, "SELECT name || ' ' || COALESCE((SELECT group_concat(value, ' ') FROM json_each(filter)), '') AS text FROM crm_lists"),
   stmt(db, "SELECT DISTINCT subject_id AS name FROM staff_activity WHERE action = 'Saved a Contacts list'")]);
   const [saved, logged] = found.slice(-2);
-  // Compared here, because SQL's lower() leaves Ö and Ł as they are. Vowels are folded as in the search of Contacts.
+  // Compared here, because SQL's lower() leaves Ö and Ł as they are. The same marks are taken off as in the search of Contacts.
   const fold = (text) => searchText(text.normalize('NFC'));
   const anyName = fullNames.length ? new RegExp(fullNames.map((name) => literal(fold(name))).join('|'), 'u') : null;
   const lists = saved.results.some(({ text }) => (address && text.search(address) >= 0) || anyName?.test(fold(text)));

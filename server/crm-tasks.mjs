@@ -101,7 +101,7 @@ async function crmListTasks(env, user, query) {
   const range = crmRange(query);
   const project = field(query.get('project'), 'Project', 36);
   const assignee = query.get('assignee') === 'me' ? user.email : cleanEmail(query.get('assignee') || '') || '';
-  const search = field(query.get('q'), 'Search', 100).toLowerCase();
+  const search = searchWays(field(query.get('q'), 'Search', 100));
   // from and to without a due choice are custom dates too.
   const due = query.get('due') || (range.from || range.to ? 'custom' : '');
   if (!CRM_TASK_DUE.includes(due)) fail(422, 'Choose a listed due date filter.');
@@ -111,14 +111,13 @@ async function crmListTasks(env, user, query) {
   const own = scope.all ? 1 : 0;
   const [rows, projects, counts, team] = await Promise.all([
     all(stmt(db, `SELECT ${CRM_TASK_FIELDS} FROM staff_tasks t LEFT JOIN staff_projects p ON p.id = t.project_id
-      WHERE (? = 1 OR t.assignee_email = ?) AND (? = '' OR t.project_id = ?) AND (? = '' OR t.assignee_email = ?)
-      AND (? = '' OR instr(lower(t.title), ?) > 0 OR instr(lower(COALESCE(t.notes, '')), ?) > 0 OR instr(lower(COALESCE(t.contact_email, '')), ?) > 0)
-      AND (? IS NULL OR t.due_on >= ?) AND (? IS NULL OR t.due_on <= ?)
-      AND (? <> 'overdue' OR (t.due_on < ? AND t.status <> 'done')) AND (? <> 'none' OR t.due_on IS NULL)
-      AND (t.status <> 'done' OR t.done_at >= ?)
+      WHERE (?1 = 1 OR t.assignee_email = ?2) AND (?3 = '' OR t.project_id = ?3) AND (?4 = '' OR t.assignee_email = ?4)
+      AND (?5 IS NULL OR t.due_on >= ?5) AND (?6 IS NULL OR t.due_on <= ?6)
+      AND (?7 <> 'overdue' OR (t.due_on < ?8 AND t.status <> 'done')) AND (?7 <> 'none' OR t.due_on IS NULL)
+      AND (t.status <> 'done' OR t.done_at >= ?9)
+      AND (?10 IS NULL OR ${searchIn("concat_ws(' ', t.title, t.notes, t.contact_email)", '?10')})
       ORDER BY CASE t.status WHEN 'todo' THEN 0 WHEN 'doing' THEN 1 WHEN 'waiting' THEN 2 ELSE 3 END, t.position, t.created_at LIMIT 500`,
-    own, user.email, project, project, assignee, assignee, search, search, search, search,
-    low, low, high, high, due, today, due, new Date(Date.now() - 30 * 86400000).toISOString())),
+    own, user.email, project, assignee, low, high, due, today, new Date(Date.now() - 30 * 86400000).toISOString(), search)),
     all(stmt(db, `SELECT p.id, p.name, p.description, p.owner_email AS owner, p.status, p.due_on AS dueOn, p.updated_at AS updatedAt,
       COUNT(t.id) AS total, COALESCE(SUM(t.status = 'done'), 0) AS done FROM staff_projects p LEFT JOIN staff_tasks t ON t.project_id = p.id
       GROUP BY p.id ORDER BY p.status = 'done', p.name LIMIT 200`)),

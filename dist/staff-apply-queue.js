@@ -2,7 +2,7 @@
 // person's choice; the server (server/applydesk-autopilot.mjs) checks the role, the take, whether the customer's applications are on, and every move.
 // The note on a role is for the team: it stands on the row and never reaches the customer. The message for the customer has its own box,
 // under "Ask the customer".
-import { api, dateLabel } from './portal-shared.js';
+import { api, dateLabel, plainText } from './portal-shared.js';
 import { whenStaffReady, whenViewOpens, firstLoad, openCustomer, customerDashboard, el, chip, say, copy, answerList } from '/staff-crm-kit.js';
 import { cvView } from '/staff-cv-view.js';
 import { canCloseBlocked, recordsBlocked, needsHands, asksPosting, readsCode, asksCustomer, answerText, wantsPack, cloudLive, cloudControls, showLiveView } from '/staff-apply-queue-rules.js';
@@ -444,8 +444,8 @@ async function findRole(id) {
 // Whether a state holds more roles than the server lists. The page says so: a search and a link see only the listed ones.
 const isCut = (state) => (counts[state] ?? 0) > LISTED && items.filter((item) => item.state === state).length >= LISTED;
 function matching() {
-  const query = search.trim().toLowerCase();
-  return query ? items.filter((item) => [item.customer, item.role, item.company, item.takenBy].some((value) => String(value || '').toLowerCase().includes(query))) : items;
+  const query = plainText(search).trim();
+  return query ? items.filter((item) => [item.customer, item.role, item.company, item.takenBy].some((value) => plainText(value).includes(query))) : items;
 }
 
 // The number beside a state: what the search found in it, else all of it.
