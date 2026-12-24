@@ -255,10 +255,10 @@ Apply Desk (`applydesk-autopilot.mjs`, `details-checklist.mjs`):
 | `applydesk-start-mail:<candidateId>` | The email "started" waits after a start in Control: the 5-minute job sends it | Yes |
 | `applydesk-seen:<hash>` | A mail message already handled (hash of candidate and message id) | No (hash only) |
 | `applydesk-reply:<applicationId>` | A reply task already created | No (application id) |
-| `applydesk-follow:<applicationId>` | The 7-day follow-up task already created | No (application id) |
+| `applydesk-follow:<applicationId>` | The follow-up task already created | No (application id) |
 | `applydesk-code-ask:<matchId>:<state_at>` | Old rows: the email asking the customer for a code was sent. Nothing writes them since 23 Dec 2026 | No (match id) |
 | `applydesk-digest-at`, `applydesk-digest-seen` | When the hourly needs-a-person digest last went and what it listed | No (no customer data) |
-| `applydesk_mail_at` | Global key: when the last hourly follow-up run finished (the 7-day follow-up task for Applied roles with no update) | No |
+| `applydesk_mail_at` | Global key: when the last hourly follow-up run finished (the follow-up task for Applied roles with no update, on their follow-up date) | No |
 
 Names that look like keys but are not stored here: `applydesk-switch:`, `applydesk-ask:`, `applydesk-ask-reminder:`, `applydesk-remind:`, `applydesk-digest:` and `applydesk-cloud:` are idempotency keys passed to the mail sender (`serviceMailSend`, `applydeskTeamMail`). Where the mail sender stores them is unclear.
 

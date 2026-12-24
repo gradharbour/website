@@ -133,7 +133,7 @@ Operations > Apply queue (owners and admins). The red count on the tab is the ro
 | Ready to apply | Approved, CV built; a person applies | Needs a person, Applied, Closed | The team's reminder |
 | Needs a person | A CAPTCHA, a sign-in, a new account, a log-in code or an unreadable page (the reason shows on the row) | Waiting on customer, Applied, Closed | The team's reminder |
 | Waiting on customer | The customer was asked for one detail on their dashboard, never for a log-in code or a CAPTCHA | Needs a person, Closed | Customer reminder at 24 h; back to Needs a person at 72 h |
-| Applied | Proof recorded | Reply, Closed | Follow-up and reply tasks (see the spec) |
+| Applied | Proof recorded | Reply, Closed | One follow-up task on the follow-up date while the employer is silent, and a reply task. An application saved without a date gets the customer's own number of days after it was sent (`gh.follow_days`: 5, 7, 10, 14 or never, 7 as standard); an application older than 90 days is not chased |
 | Reply | The employer answered | Closed | |
 | Closed | Left the queue | | |
 

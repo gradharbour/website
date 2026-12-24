@@ -832,7 +832,7 @@ assert.equal(offLogs(), offBefore + 1, 'a reminder skipped because mail is off i
 env.GRADHARBOUR_RESEND_KEY = 're_' + 'a'.repeat(30);
 clean();
 
-// ---------- Task 6: email tracking and the 7-day follow-up ----------
+// ---------- Task 6: email tracking and the follow-up ----------
 const probe6 = new URL('../dist/server/_task6-probe.mjs', import.meta.url);
 await writeFile(probe6, (await readFile(bundle, 'utf8')).replace('export default createWorker(',
   "export const __probe = { mailTick: typeof applydeskMailTick === 'function' ? applydeskMailTick : null, encrypt: jobEncrypt, mailCalls: typeof APPLYDESK_MAIL_CALLS === 'number' ? APPLYDESK_MAIL_CALLS : null, followCalls: typeof APPLYDESK_FOLLOW_CALLS === 'number' ? APPLYDESK_FOLLOW_CALLS : null, tickCalls: AUTOMATION_TICK_CALLS, followItems: APPLYDESK_FOLLOW_ITEMS };\nexport default createWorker("));
@@ -2531,6 +2531,53 @@ delete env.GRADHARBOUR_RESEND_KEY;
     await patchApp(one, 'submitted', admin, { followUpOn: '' });
     const id = inState('ready-to-apply', { candidateId: 'c-follow7' });
     await call('/api/staff/applications', { method: 'POST', headers: admin, data: { matchId: id, cvVersionId: 'v-' + id, followUpOn: '1900-01-01' } }, 422);
+  });
+
+  // Saved without a follow-up date, an application gets the one of the customer's setting; the reminder task comes on that date (24 Dec 2026).
+  await qa('the follow-up date follows the setting of the customer', async () => {
+    const set = (value) => sql.prepare("INSERT INTO crm_settings (key, value, updated_by, updated_at) VALUES ('engine', ?1, 'x', ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify({ customer: { 'gh.follow_days': value } }), at);
+    const own = (id, value) => sql.prepare('INSERT INTO engine_settings (candidate_id, settings_json, version, updated_by, updated_at) VALUES (?1, ?2, 1, ?3, ?4) ON CONFLICT(candidate_id) DO UPDATE SET settings_json = excluded.settings_json').run(id, JSON.stringify({ 'gh.follow_days': value }), 'x', at);
+    const day = (add) => new Date(Date.parse(dublinToday + 'T12:00:00Z') + add * 86400000).toISOString().slice(0, 10);
+    customer('c-days');
+    const save = async (more = {}) => {
+      const id = inState('ready-to-apply', { candidateId: 'c-days' });
+      const { application } = await call('/api/staff/applications', { method: 'POST', headers: admin, data: { matchId: id, cvVersionId: 'v-' + id, ...more } }, 201);
+      return application.followUpOn;
+    };
+    assert.equal(await save(), day(7), 'the standard');
+    assert.equal(await save({ followUpOn: '' }), day(7), 'an empty box is no date');
+    set(10);
+    assert.equal(await save(), day(10), 'for everybody');
+    own('c-days', 5);
+    assert.equal(await save(), day(5), 'the own value goes first');
+    assert.equal(await save({ submittedOn: day(-3) }), day(2), 'counted from the day it was sent');
+    assert.equal(await save({ submittedOn: day(-5) }), day(0), 'today is not past');
+    assert.equal(await save({ submittedOn: day(-6) }), null, 'a day that has passed is not filled in');
+    assert.equal(await save({ followUpOn: day(1) }), day(1), 'a date somebody chose stays');
+    own('c-days', 'never');
+    assert.equal(await save(), null, 'never');
+    assert.equal(await save({ followUpOn: day(1) }), day(1), 'also under never');
+    // Through the queue, where most applications are saved.
+    own('c-days', 14);
+    const moved = inState('ready-to-apply', { candidateId: 'c-days' });
+    await call(QUEUE + '/' + moved + '/take', { method: 'POST', headers: admin, data: {} });
+    await call(QUEUE + '/' + moved + '/move', { method: 'POST', headers: admin, data: { to: 'applied', confirmation: 'ABC-123' } });
+    assert.equal(sql.prepare('SELECT follow_up_on AS day FROM applications WHERE match_id = ?').get(moved)?.day, day(14));
+
+    // The task: on the date when there is one, else the setting's days after the application.
+    sql.exec("DELETE FROM staff_tasks WHERE title LIKE 'Follow up: Days%'");
+    const followed = () => taskTitles('Follow up: Days%').map((task) => task.title.replace('Follow up: Days ', ''));
+    const chase = async () => { sql.exec("DELETE FROM automation_state WHERE key = 'applydesk_mail_at'"); await mailProbe.mailTick(env, later(0)); return followed(); };
+    const role = (id, name, ageDays, on = null) => { const made = appliedRole(id, { company: 'Days ' + name, ageHours: ageDays * 24 + 1 }); sql.prepare('UPDATE applications SET follow_up_on = ? WHERE id = ?').run(on, made.applicationId); };
+    for (const [id, value] of [['c-days5', 5], ['c-days14', 14], ['c-daysno', 'never'], ['c-days0', null]]) { customer(id); if (value) own(id, value); }
+    role('c-days5', 'five', 5); role('c-days5', 'four', 4); role('c-days14', 'thirteen', 13); role('c-daysno', 'never', 30); role('c-days0', 'nine', 9);
+    role('c-days5', 'later', 9, day(1)); role('c-daysno', 'chosen', 2, day(0)); role('c-days5', 'old', 91);
+    assert.deepEqual(await chase(), ['chosen', 'five'], 'everybody has 10 days here, so nine days are too few');
+    set(7);
+    assert.deepEqual(await chase(), ['chosen', 'five', 'nine']);
+    assert.match(sql.prepare("SELECT notes FROM staff_tasks WHERE title = 'Follow up: Days nine'").get().notes, / 9 days ago and the employer has not replied/);
+    sql.exec("DELETE FROM crm_settings WHERE key = 'engine'");
+    sql.exec("DELETE FROM engine_settings WHERE candidate_id LIKE 'c-days%'");
   });
 
   // D8: the "needs a person" task is done when the role leaves that state, whichever way it leaves.

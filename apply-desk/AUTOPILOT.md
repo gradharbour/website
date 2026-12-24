@@ -73,4 +73,4 @@ A run keeps its state: jobs already tailored, decided or applied on the site are
   Waiting on customer, Applied, Reply, Closed.
 - Needs-a-person reasons (exact ids): `captcha`, `sign-in`, `account`, `code`, `unreadable`.
 - Time limits: roles waiting for the team, one reminder for all every 4 h in the support hours; Waiting on
-  customer 24 h reminder, 72 h back to Needs a person; Applied 7-day follow-up; interview/info reply 4 h.
+  customer 24 h reminder, 72 h back to Needs a person; Applied: a follow-up on the customer's day (5, 7, 10, 14 days or never, 7 as standard); interview/info reply 4 h.

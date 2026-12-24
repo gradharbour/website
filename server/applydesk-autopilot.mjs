@@ -1186,7 +1186,7 @@ async function applydeskAutopilotRoute(request, env, url, user) {
   fail(405, 'Use GET or PUT for the Apply Desk autopilot.');
 }
 
-// ---------- Email tracking and the 7-day follow-up (spec: "Email tracking") ----------
+// ---------- Email tracking and the follow-up (spec: "Email tracking") ----------
 // applydeskMailTick runs on every 5-minute automations tick, with no cron of its own. Each customer's connected mailbox is read
 // at most once an hour (automation_state key applydesk-mail:<candidate>, stamped before the read so a broken mailbox is not
 // retried for an hour); a tick reads at most `limit` mailboxes, the longest-unread first, so every mailbox is read about hourly.
@@ -1196,7 +1196,7 @@ async function applydeskAutopilotRoute(request, env, url, user) {
 // one email update per message (addApplicationUpdate, record key from application and message). An interview or information
 // request also moves the role to Reply and makes one owner task, due in 4 hours; that step is driven by "a reply-kind message
 // matched and no applydesk-reply key yet", so a failed move or task (or no owner) is finished by a later hour.
-// The global key applydesk_mail_at is the last completed hourly follow-up run: an Applied role 7 days old with no update gets
+// The global key applydesk_mail_at is the last completed hourly follow-up run: an Applied role whose follow-up day has come with no update gets
 // one "Follow up: <company>" task (key applydesk-follow:<application>, never made twice).
 // Budget: with a meter, D1 calls (counted by the metered env) and Gmail calls (counted here) stay under cap; a mailbox is started
 // only with APPLYDESK_MAIL_CALLS left, a message with APPLYDESK_MAIL_MESSAGE_CALLS, a follow-up with APPLYDESK_FOLLOW_CALLS.
@@ -1208,7 +1208,7 @@ const APPLYDESK_MAIL_MESSAGE_CALLS = 12; // a message: fetch, update, Reply move
 const APPLYDESK_MAIL_PAGE = 10; // Gmail results per page
 const APPLYDESK_FOLLOW_CALLS = 6; // a follow-up task: owner, key, task batch, task email job
 const APPLYDESK_MAIL_MESSAGES = 5;
-const APPLYDESK_FOLLOW_DAYS = 7;
+const APPLYDESK_FOLLOW_WINDOW = 90; // days: an older application is not chased any more, and need not be looked at every hour
 const APPLYDESK_FOLLOW_ITEMS = 10;
 const APPLYDESK_REPLY_DUE_HOURS = 4;
 const APPLYDESK_REPLY_KINDS = new Set(['interview', 'interview-rescheduled', 'availability', 'documents', 'assessment', 'offer']);
@@ -1405,22 +1405,25 @@ async function applydeskReadMessage(env, db, candidateId, account, apps, stub, a
   }
 }
 
-// An Applied role 7 days old with no recorded update gets one owner task, "Follow up: <company>", once ever. Only while the
+// An Applied role with no recorded update gets one owner task, "Follow up: <company>", once ever, on its follow-up date. Without a date it
+// is the customer's number of days after it was recorded (gh.follow_days, 7 as standard); "Never" makes none. Only while the
 // application still waits for an answer: one the team marked as rejected, interview, offer or withdrawn is not chased.
 // Returns { made, more }: tasks made, and whether the limit cut the list short.
 async function applydeskFollowUps(env, db, at, limit = APPLYDESK_FOLLOW_ITEMS) {
-  const rows = await all(stmt(db, `SELECT a.id, m.id AS matchId, m.company, m.role, COALESCE(${CUSTOMER_NAME}, 'A customer') AS customer
+  const rows = await all(stmt(db, `SELECT a.id, a.created_at AS createdAt, a.submitted_on AS submittedOn, m.id AS matchId, m.company, m.role, COALESCE(${CUSTOMER_NAME}, 'A customer') AS customer
     FROM applications a JOIN matches m ON m.id = a.match_id JOIN applydesk_queue q ON q.match_id = m.id
     ${customerNameJoins('m.candidate_id')}
-    WHERE q.state = 'applied' AND a.status = 'submitted' AND a.created_at <= ?1 AND NOT EXISTS (SELECT 1 FROM application_updates u WHERE u.application_id = a.id)
+    WHERE q.state = 'applied' AND a.status = 'submitted' AND a.created_at >= ?1 AND a.created_at <= ?3
+      AND CASE WHEN a.follow_up_on IS NOT NULL THEN a.follow_up_on <= ?4 ELSE datetime(a.created_at, '+' || ${engineFollowDays('m.candidate_id')} || ' days') <= datetime(?3) END AND NOT EXISTS (SELECT 1 FROM application_updates u WHERE u.application_id = a.id)
       AND NOT EXISTS (SELECT 1 FROM automation_state s WHERE s.key = 'applydesk-follow:' || a.id)
       AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = m.candidate_id)
-    ORDER BY a.created_at, a.id LIMIT ?2`, applydeskHoursAgo(at, APPLYDESK_FOLLOW_DAYS * 24), limit));
+    ORDER BY a.created_at, a.id LIMIT ?2`, applydeskHoursAgo(at, APPLYDESK_FOLLOW_WINDOW * 24), limit, at, todayInDublin(Date.parse(at))));
   let made = 0;
   for (const row of rows) {
     try {
+      const days = Math.floor((Date.parse(at) - Date.parse(row.submittedOn || row.createdAt)) / 86400000);
       if (await applydeskKeyedTask(env, db, at, 'applydesk-follow:' + row.id, 'Follow up: ' + row.company,
-        `${row.customer} applied for the ${row.role} role at ${row.company} ${APPLYDESK_FOLLOW_DAYS} days ago and the employer has not replied.\nOpen it in the Apply queue: ${applydeskQueueLink(env, row.matchId)}`, todayInDublin())) made += 1;
+        `${row.customer} applied for the ${row.role} role at ${row.company} ${days} day${days === 1 ? '' : 's'} ago and the employer has not replied.\nOpen it in the Apply queue: ${applydeskQueueLink(env, row.matchId)}`, todayInDublin())) made += 1;
     } catch (error) { console.error('Apply Desk follow-up failed:', error?.name || 'Error'); }
   }
   return { made, more: rows.length >= limit && made > 0 };

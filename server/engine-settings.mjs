@@ -188,3 +188,8 @@ function engineRev(parts, services, sharedAt) {
   return ['p' + (parts.revPermission ?? 0), 'a' + (parts.revSwitch ?? 0), 'e' + (parts.revSettings ?? 0), 'g' + (parts.revGoal ?? 0), 'c' + (parts.revCv || 0),
     's' + services.length + (last && '-' + last.replaceAll('-', '')), 'f' + (parts.revFacts ?? 0), 'd' + (Date.parse(sharedAt || '') || 0).toString(36)].join('.').slice(0, 64);
 }
+
+// After how many days without an answer the team follows up with an employer (gh.follow_days), as SQL: the customer's own value, else the
+// one for everybody, else the standard. It gives a number, or 'never', from which date() makes no date. customer: SQL of the customer's id.
+const engineFollowDays = (customer) => `COALESCE((SELECT json_extract(fo.settings_json, '$."gh.follow_days"') FROM engine_settings fo WHERE fo.candidate_id = ${customer}),
+  (SELECT json_extract(fa.value, '$.customer."gh.follow_days"') FROM crm_settings fa WHERE fa.key = 'engine'), ${ENGINE_BY_KEY.get('gh.follow_days').standard})`;
