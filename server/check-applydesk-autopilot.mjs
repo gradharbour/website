@@ -433,7 +433,8 @@ for (const reason of ['captcha', 'sign-in', 'account', 'code', 'unreadable']) {
   assert.equal((await move(id, 'needs-person', { reason })).item.reason, reason);
 }
 
-// Queue list: Needs a person first, then oldest first; waitedHours; counts per state; takenBy only while live; deleting customers hidden.
+// Queue list: Needs a person first, then the longest waiting, then what is finished, newest first; waitedHours; counts per state; takenBy
+// only while live; deleting customers hidden.
 sql.exec("DELETE FROM applydesk_queue");
 const qa = inState('ready-to-apply', { ageHours: 30 });
 const qb = inState('needs-person', { ageHours: 2, reason: 'captcha' });
@@ -442,13 +443,13 @@ const qd = inState('ready-to-apply', { ageHours: 50 });
 const qe = inState('closed', { ageHours: 100 });
 await take(qb);
 const listing = await call(QUEUE, { headers: admin });
-assert.deepEqual(listing.items.map((i) => i.matchId), [qc, qb, qe, qd, qa]);
+assert.deepEqual(listing.items.map((i) => i.matchId), [qc, qb, qd, qa, qe]);
 assert.deepEqual(listing.counts, { 'ready-to-decide': 0, 'ready-to-apply': 2, 'needs-person': 2, 'waiting-customer': 0, applied: 0, reply: 0, closed: 1 });
 const first = listing.items[0];
 assert.deepEqual([first.customer, first.company, first.role, first.state, first.reason, first.route, first.cvId, first.candidateId, first.takenBy],
   ['Quinn Queue', 'Acme', 'Analyst', 'needs-person', 'sign-in', null, 'v-' + qc, 'c-queue', null]);
 assert.ok(Math.abs(first.waitedHours - 6) < 0.1, 'waitedHours ' + first.waitedHours);
-assert.ok(Math.abs(listing.items[3].waitedHours - 50) < 0.1);
+assert.ok(Math.abs(listing.items[2].waitedHours - 50) < 0.1);
 assert.equal(listing.items[1].takenBy, 'akshay@example.com');
 const only = await call(QUEUE + '?state=ready-to-apply', { headers: admin });
 assert.deepEqual(only.items.map((i) => i.matchId), [qd, qa]);
@@ -2543,10 +2544,15 @@ delete env.GRADHARBOUR_RESEND_KEY;
     }
     const finished = items.filter((item) => item.matchId.startsWith('pile-')).map((item) => Number(item.matchId.slice(5)));
     assert.ok(finished.includes(559) && !finished.includes(0), 'the newest finished roles are kept');
-    const order = items.filter((item) => item.state !== 'needs-person').map((item) => item.waitedHours);
-    assert.deepEqual(order, [...order].sort((a, b) => b - a), 'the order on screen stays oldest first');
+    const waits = (states) => items.filter((item) => states.includes(item.state)).map((item) => item.waitedHours);
+    const open = waits(['ready-to-decide', 'ready-to-apply', 'waiting-customer']);
+    assert.deepEqual(open, [...open].sort((a, b) => b - a), 'open work: the longest waiting first');
+    // The page shows the first rows of a state and folds the rest, so what was finished last must not be at the end (24 Dec 2026).
+    const over = waits(['applied', 'reply', 'closed']);
+    assert.deepEqual(over, [...over].sort((a, b) => a - b), 'finished roles: the newest first');
     const closed = await call(QUEUE + '?state=closed', { headers: admin });
-    assert.ok(closed.items.every((item) => item.state === 'closed') && closed.items.some((item) => item.matchId === 'pile-558'));
+    assert.ok(closed.items.every((item) => item.state === 'closed'));
+    assert.deepEqual(closed.items.map((item) => item.matchId).filter((id) => id.startsWith('pile-')).slice(0, 2), ['pile-558', 'pile-555'], 'also when one state is read on its own');
     sql.exec("DELETE FROM applydesk_queue WHERE candidate_id = 'c-pile'; DELETE FROM matches WHERE candidate_id = 'c-pile'");
   });
 

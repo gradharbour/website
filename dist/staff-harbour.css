@@ -231,6 +231,8 @@ body.staff-page .aq-post:hover { text-decoration-color: currentColor; }
 body.staff-page :is(.aq-name, .aq-dash):hover { text-decoration: underline; }
 .aq-side { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; min-width: 0; }
 body.staff-page .aq-more[hidden] { display: none; }
+/* Every box to type in or choose from has room around its words, and our font. :where() weighs nothing, so the rule of a page wins. */
+:where(body.staff-page) :where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="hidden"]), select, textarea) { padding: 8px 12px; font: 500 15px/1.4 var(--font); }
 body.staff-page .aq-form { display: flex; flex-wrap: wrap; width: min(100%, 480px); max-width: none; padding-top: 4px; }
 body.staff-page .aq-form > :is(label, p) { flex: 1 0 100%; min-width: 0; }
 body.staff-page .aq-form input[type="text"] { min-height: 40px; padding: 6px 12px; }

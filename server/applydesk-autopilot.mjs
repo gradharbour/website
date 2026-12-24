@@ -413,7 +413,8 @@ async function queueShown(db, items) {
 }
 
 // At most 500 roles. Which ones, when there are more: open work first (a person needed, then the longest waiting), then the newest
-// finished roles. By age alone, old closed roles took every place and new roles were counted but never listed (QA 23 Dec 2026).
+// finished roles. By age alone, old closed roles took every place and new roles were counted but never listed (QA 23 Dec 2026). They come
+// in that order too: the page shows the first rows of a state and folds the rest.
 async function applydeskQueueList(db, state) {
   if (state !== null && !QUEUE_STATES.includes(state)) fail(422, 'Choose a queue state: ' + QUEUE_STATES.join(', ') + '.');
   const [rows, counted] = await Promise.all([
@@ -421,7 +422,8 @@ async function applydeskQueueList(db, state) {
         AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = l.candidate_id)
       ORDER BY CASE l.state WHEN 'needs-person' THEN 0 WHEN 'applied' THEN 2 WHEN 'reply' THEN 2 WHEN 'closed' THEN 3 ELSE 1 END,
         CASE WHEN l.state IN ('applied', 'reply', 'closed') THEN l.state_at END DESC, l.state_at, l.match_id LIMIT 500)
-      ORDER BY CASE q.state WHEN 'needs-person' THEN 0 ELSE 1 END, q.state_at ASC, q.match_id`, takeCutoff(), state)),
+      ORDER BY CASE WHEN q.state = 'needs-person' THEN 0 WHEN q.state IN ('applied', 'reply', 'closed') THEN 2 ELSE 1 END,
+        CASE WHEN q.state IN ('applied', 'reply', 'closed') THEN q.state_at END DESC, q.state_at, q.match_id`, takeCutoff(), state)),
     all(stmt(db, `SELECT q.state, COUNT(*) AS n FROM applydesk_queue q WHERE NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id) GROUP BY q.state`)),
   ]);
   const counts = Object.fromEntries(QUEUE_STATES.map((name) => [name, 0]));
