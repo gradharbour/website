@@ -5,6 +5,8 @@ commands (POST /__test) as server.mjs, everything in memory, on 127.0.0.1 only. 
 that our side keeps to the contract as we understand it, and no more. Used by tests/test_gradharbour.py.
 
   server, info = start()      info: {"url", "key", "control"}
+
+What it does not have: the beat, orders, the scores of roles and the services' pages. tests/test_gradharbour_run.py needs the real code.
 """
 import base64
 import datetime as dt
@@ -75,9 +77,9 @@ class GradHarbour:
 
     def allowed(self, p, kind, ended):
         need(not p["deleting"], 409, "This person asked for their data to be deleted. Stop all work for them.")
-        need(p["mode"] != "withdrawn", 409, "This person withdrew their application permission. Stop all work for them.")
+        need(p["mode"] != "withdrawn", 409, "Application Support is stopped for this person. Stop all work for them.")
         if kind in SERVICES:
-            need(p["mode"] == "active", 409, "The application service is not switched on for this person.")
+            need(p["mode"] == "active", 409, "This person's application service is not on. Do no new work for them.")
             need(any(s["service"] in SERVICES[kind] for s in self.live(p)), ended, "This person has no live paid service for this work.")
 
     def lease(self, agent, data, release):
@@ -115,8 +117,16 @@ class GradHarbour:
         people = [p for p in self.people.values() if p["mode"] == "active" and not p["deleting"] and self.live(p)]
         return {"parallel": 4, "people": [{
             "candidateId": p["id"], "email": p["email"], "name": p["name"], "weeklyGoal": p["preferences"].get("weeklyGoal"), "appliedThisWeek": len(p["applications"]),
-            "services": self.live(p), "autopilot": p["autopilot"], "dailyCap": p["dailyCap"], "builtToday": self.built(p)} for p in people],
+            "services": self.live(p), "autopilot": p["autopilot"], "dailyCap": p["dailyCap"], "builtToday": self.built(p), "settingsRev": self.rev(p)} for p in people],
             "leases": [{"candidateId": who, "stage": stage, "agent": agent, "expiresAt": until} for (who, stage), (agent, until) in self.leases.items()]}
+
+    def rev(self, p):
+        return hashlib.sha256(json.dumps([p["settings"], p["facts"], p["file"] and len(p["file"])]).encode()).hexdigest()[:12]
+
+    def take_facts(self, p, r):
+        need(p["autopilot"], 409, "The team paused the daily work for this person. Do no new work for them until it is started again.")
+        p["facts"] = {**p["facts"], "draft": r["text"], "version": p["facts"]["version"] + 1}
+        return 201, {"state": "created", "version": p["facts"]["version"]}
 
     def built(self, p):
         return sum(1 for c in p["cvs"] if not c["past"])
@@ -133,12 +143,14 @@ class GradHarbour:
             matches.append({**{k: m[k] for k in ("id", "company", "role", "location", "url", "notes", "decision", "withdrawnAt", "reviewCvId", "closedAt")},
                             **({"declineReason": m["declineReason"]} if m["declineReason"] else {}), "applicationRecorded": any(a["matchId"] == m["id"] for a in p["applications"]),
                             "reviewCvFilename": cv.get("filename"), "reviewCvSha256": cv.get("sha256"), "reviewCvAtsScore": cv.get("ats")})
-        return {"person": who, "profile": p["profile"], "form": p["form"], "preferences": p["preferences"], "deliverables": [], "matches": matches,
+        facts = p["facts"]
+        facts = {"state": "confirmed" if facts["confirmed"] else "draft" if facts["draft"] else "none", "version": facts["version"], "text": facts["confirmed"]}
+        return {"person": who, "settingsRev": self.rev(p), "settings": p["settings"], "facts": facts, "profile": p["profile"], "form": p["form"], "preferences": p["preferences"], "deliverables": [], "matches": matches,
                 "applications": [{**a, "updates": [{**u, "source": "agent"} for u in p["updates"] if u["applicationId"] == a["id"]]} for a in p["applications"]]}
 
     # ---- records
     def sync(self, agent, data):
-        need(data.get("schema") == "gradharbour.applydesk.push.v2" and 1 <= len(data["records"]) <= 50, 422, "Send 1 to 50 records.")
+        need(data.get("schema") == "gradharbour.applyjet.push.v3" and 1 <= len(data["records"]) <= 50, 422, "Send 1 to 50 records.")
         out = []
         for r in data["records"]:
             row = {"key": r.get("key"), "kind": r.get("kind")}
@@ -183,7 +195,7 @@ class GradHarbour:
         m = self.match(p, urllib.parse.unquote(head["X-Job-Url"]))
         need(m and m["id"] == head["X-Match-Id"], 404, "No match for this job.")
         need(m["decision"] == "pending" and not m["closedAt"], 409, "This job is decided or closed, so its CV stays.")
-        need(past or int(head["X-ATS-Score"]) >= 85, 422, "A tailored CV needs an ATS score of 85.")
+        need(past or int(head["X-ATS-Score"]) >= 60, 422, "A tailored CV needs an ATS score of 60.")
         need(past or self.built(p) < p["dailyCap"], 429, f"This person's daily cap of {p['dailyCap']} tailored CVs is reached for today. Try again tomorrow.")
         report = head.get("X-ATS-Report")
         detail = json.loads(base64.urlsafe_b64decode(report + "=" * (-len(report) % 4))) if report else None
@@ -217,7 +229,7 @@ class GradHarbour:
         need(not m["closedAt"] and m["decision"] != "declined", 409, "This job is declined or closed.")
         need(r.get("cvSha256") == cv.get("sha256"), 409, "Another CV was reviewed for this job.")
         need(day(r["submittedOn"]) and r["submittedOn"] <= (p["joinedOn"] if r.get("past") else ws.today()), 422, "submittedOn is not a possible day.")
-        need(r.get("past") or m["decision"] == "approved", 409, "The person has not approved this job and CV yet.")
+        need(r.get("past") or m["decision"] == "approved", 409, "The team has not approved this job and CV yet.")
         need(r.get("status", "submitted") == "submitted" or r.get("past") and r["submittedOn"] <= r["statusOn"] <= ws.today(), 422, "statusOn is not a possible day.")
         return "created", self.record(p, m, r["submittedOn"], r.get("status", "submitted"), evidenceUrl=r.get("evidenceUrl"), followUpOn=r.get("followUpOn"), coverLetter=r.get("coverLetter"))["id"]
 
@@ -263,7 +275,7 @@ class GradHarbour:
     def op_person(self, id, name, email, mode="active", services=None, autopilot=True, dailyCap=12, joinedOn=None, profile=None, preferences=None, form=None):
         self.people[id] = {"id": id, "name": name, "email": email, "mode": mode, "autopilot": autopilot, "dailyCap": dailyCap, "joinedOn": joinedOn or ws.today(), "deleting": False,
                            "profile": {"name": name, "targetRoles": "Analyst", "location": "Dublin", **(profile or {})}, "preferences": preferences or {}, "form": form or {}, "file": None,
-                           "services": {}, "matches": [], "cvs": [], "applications": [], "updates": [], "runs": []}
+                           "settings": {}, "facts": {"draft": None, "confirmed": None, "version": 0}, "services": {}, "matches": [], "cvs": [], "applications": [], "updates": [], "runs": []}
         for service, end in (services or {"application-support": "2099-12-31"}).items():
             self.op_service(id, service, end)
 
@@ -273,6 +285,16 @@ class GradHarbour:
 
     def op_form(self, id, form):
         self.people[id]["form"] = form
+
+    def op_settings(self, id, settings):
+        self.people[id]["settings"] = {**self.people[id]["settings"], **settings}
+
+    def op_facts(self, id, text, confirm=True):
+        facts = self.people[id]["facts"]
+        self.people[id]["facts"] = {**facts, "confirmed" if confirm else "draft": text, "version": facts["version"] + 1}
+
+    def op_readFacts(self, id):
+        return {k: v and {"text": v} for k, v in self.people[id]["facts"].items() if k != "version"}
 
     def op_cv(self, id, email, **file):
         self.person(id, email)["file"] = base64.b64decode(file["base64"])
@@ -335,10 +357,12 @@ class GradHarbour:
         agent = self.agents.get(head.get("Authorization", "")[7:])
         need(agent, 401, "Send a valid agent key.")
         body = json.loads(data) if head.get("Content-Type") == "application/json" else {}
-        person = re.fullmatch(r"/api/agent/people/([^/]+)(/connections|/cv)?", path)
+        person = re.fullmatch(r"/api/agent/people/([^/]+)(/connections|/cv|/facts)?", path)
         extra = re.fullmatch(r"/api/agent/cv/([^/]+)/(docx|cover-letter)", path)
         if (method, path) == ("GET", "/api/agent/roster"):
             return 200, self.roster()
+        if method == "POST" and person and person[2] == "/facts":
+            return self.take_facts(self.person(urllib.parse.unquote(person[1]), head.get("X-Candidate-Email")), body)
         if method == "GET" and person:
             p = self.person(urllib.parse.unquote(person[1]), head.get("X-Candidate-Email"))
             if person[2] == "/cv":

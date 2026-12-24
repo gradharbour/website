@@ -57,8 +57,8 @@ jobs:
           for test in tests/test_*.py; do
             echo "== $test"
             python "$test" 2>&1 | tee "$RUNNER_TEMP/said.log"
-            # Without a built Worker this one would quietly talk to its small stand-in.
-            if [ "$test" = tests/test_gradharbour.py ]; then grep -q "GradHarbour's real code, on this computer" "$RUNNER_TEMP/said.log"; fi
+            # Without a built Worker these would quietly talk to the small stand-in, or leave everything out.
+            case "$test" in tests/test_gradharbour*) grep -q "GradHarbour's real code, on this computer" "$RUNNER_TEMP/said.log";; esac
           done
       - name: The two self checks
         working-directory: applyjet

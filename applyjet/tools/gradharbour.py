@@ -3,13 +3,15 @@ r"""gradharbour.py: ApplyJet does the job work for GradHarbour's customers, thro
 
   python tools/gradharbour.py check                     does the key work, who is on the list, who is a client here (only reads)
   python tools/gradharbour.py roster [--save]           customers with a live service become clients; who left the list is paused
-  python tools/gradharbour.py pull <client>|--all       wishes, answers, roles, decisions and employer news into our database
+  python tools/gradharbour.py pull <client>|--all       settings, facts, wishes, answers, roles, decisions and employer news to us
   python tools/gradharbour.py push <client>|--all [--send] [--job <application id> ...]
-                                                        roles, CVs, applications, results, employer emails, closed jobs to GradHarbour
-  python tools/gradharbour.py run-report <client> [--send]    today's numbers for GradHarbour's team
+                                                        roles, their scores, CVs, applications, results, emails, closed jobs to GradHarbour
+  python tools/gradharbour.py run-report <client> [--send]    the numbers since the last report for GradHarbour's team
+  python tools/gradharbour.py deliver <client> <service> --status in_progress [--send]    how far the LinkedIn work or another service is
   python tools/gradharbour.py connections <client>            the customer's job accounts, never a password
 
-roster, push and run-report only show what would happen until --save or --send is added. Every command takes --json.
+roster, push, run-report and deliver only show what would happen until --save or --send is added. Every command takes --json.
+The whole hour of work is one command: python gradharbour/run.py start (docs/gradharbour.md).
 Exit code 1: something failed or was refused. Run the same command again: nothing is ever saved twice.
 
 The key: GRADHARBOUR_URL and GRADHARBOUR_AGENT_KEY in the environment, else %USERPROFILE%\.gradharbour\agent.env (with --agent NAME
@@ -39,6 +41,7 @@ import tempfile
 import threading
 import time
 import traceback
+import uuid
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -50,21 +53,28 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ats_hound  # noqa: E402
 import batch  # noqa: E402
 import clients  # noqa: E402
+import config  # noqa: E402
 import db  # noqa: E402
 import guard  # noqa: E402
+import humanize_check  # noqa: E402
 import pagecount  # noqa: E402
 import profile  # noqa: E402  tools/profile.py
+import resume_audit  # noqa: E402
 import run_schedule  # noqa: E402
 import world  # noqa: E402
 import ws  # noqa: E402
 
 CONN = ACTOR = "gradharbour"         # our name for this connection in the database, and in its change feed
-KINDS = ("match", "cv", "application", "status", "email", "close")      # the order GradHarbour asks for
-STAGE = {"match": "find", "cv": "tailor", "application": "apply", "status": "track", "email": "track", "close": "track"}
+SCHEMA = "gradharbour.applyjet.push.v3"
+KINDS = ("match", "evaluation", "cv", "application", "status", "email", "close")      # the order GradHarbour asks for
+STAGE = {"match": "find", "cv": "tailor", "deliverable": "tailor", "application": "apply", "status": "track", "email": "track", "close": "track"}
 SERVICES = {"match": ("application-support", "job-search"), "cv": ("application-support",), "application": ("application-support",)}
-ATS_FLOOR = 85                       # the contract's rule for a new CV, and ours (tools/ats_hound.py GATE)
-MOST_PDF, MOST_DOCX, MOST_LETTER = 5 * 1024 * 1024, 2 * 1024 * 1024, 6000
-LEASE = 900                          # seconds a step is ours; taken again when less than two minutes are left
+SERVICES["evaluation"] = SERVICES["match"]
+FEW, EVALS = 6, 20                   # records, and scores of roles, in one call
+ATS_LOWEST = 60                      # GradHarbour takes no new CV under this; the team may set a higher one (resume.limits.ats)
+MOST_PDF, MOST_DOCX, MOST_LETTER, MOST_FACTS = 5 * 1024 * 1024, 2 * 1024 * 1024, 6000, 60000
+LEASE = 3600                         # seconds a step at GradHarbour is ours; taken again when less than two minutes are left
+CLAIM = 900                          # seconds a client is ours in our own database
 WAITS = (1, 3, 9)                    # seconds before another try after no answer or an error of the server itself
 STOP = threading.Event()             # Ctrl+C: every customer ends the current call, gives the leases back and stops
 OFFICE = threading.Lock()            # LibreOffice needs a lot of memory: one PDF at a time
@@ -80,7 +90,15 @@ NEEDS_PERSON = (("captcha", r"captcha"), ("code", r"\b(code|otp)\b"), ("sign-in"
 COMPANY_WORDS = re.compile(r"\b(the|ltd|limited|plc|inc|incorporated|llc|llp|gmbh|corp|corporation|company|co|group|ireland|irl|dac|uc)\b")
 EMPTY = (None, "", [], {})
 WITH_TEAM = batch.READY + ": with GradHarbour's team now"       # so no worker opens the form, and tools/batch.py counts the job as ready
-WITHDRAWN = "the customer took back their permission at GradHarbour: stop all work for them"
+WITHDRAWN = "Application Support is stopped for this customer at GradHarbour: stop all work for them"
+PAUSED = "the team has paused the daily work for this customer at GradHarbour"
+# Refusals that are about the person or the moment, not about one record: then the record waits. Every other refusal of this kind (409)
+# is final, so the record is kept as ignored and never sent again.
+ABOUT_THEM = re.compile(r"\bfor them\b|lease for this person first|not switched on|not on\.|has not approved", re.I)
+# why a job was left out, by the words of the reason, for the numbers of a run; every other reason is the fit
+LEFT_OUT = (("right-to-work", r"right to work|work permi|\bvisa\b|sponsor"), ("language", r"\blanguage|fluent|native speaker"), ("closed", r"\bclosed\b|no longer (open|listed)|\bfilled\b"),
+            ("duplicate", r"duplicate|already (applied|tracked)|the same job"), ("job-board", r"job.?board|\bagency\b"), ("ats", r"\bats\b"))
+DELIVER = {"cv": "tailored CVs", "linkedin": "LinkedIn", "cover-letter": "cover letters", "interview": "interview preparation"}
 KEY = re.compile(r"gha_[A-Za-z0-9_-]{43}")
 AGENT = re.compile(r"[a-z][a-z0-9-]{1,39}")
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -208,6 +226,7 @@ class Person:
         self.link, self.id, self.email, self.alive = link, id, email, alive
         self.who = {"candidateId": id, "email": email}
         self.held = {}                         # step -> until when it is ours
+        self.kept = set()                      # steps that a run took at its start and gives back at its end (gradharbour/run.py)
 
     def read(self, part="", raw=False):
         """What GradHarbour knows about this person. Parts of their own: /connections (their job accounts) and /cv (a file)."""
@@ -224,19 +243,28 @@ class Person:
             self.held[stage] = time.monotonic() + LEASE
 
     def release(self):
-        for stage in list(self.held):
-            with contextlib.suppress(LinkError, Stopped):      # without an answer it ends by itself after 15 minutes
+        for stage in [x for x in self.held if x not in self.kept]:
+            with contextlib.suppress(LinkError, Stopped):      # without an answer it ends by itself after an hour
                 self.link.call("POST", "/api/agent/leases/release", {**self.who, "stage": stage}, waits=(1,))
             del self.held[stage]
 
     def sync(self, kind, records):
-        """Send records of one kind; one result for each, in the same order."""
+        """Send records of one kind, FEW in a call; one result for each, in the same order. A record may name a kind of its own: a job that
+        was applied for goes with its application, in one call. What did not fit into a call (503) goes again at once."""
         self.lease(kind)
-        sent = [{"kind": kind, **self.who, **r} for r in records]
-        results = self.link.call("POST", "/api/agent/sync", {"schema": "gradharbour.applydesk.push.v2", "records": sent}).get("results") or []
-        if [r.get("key") for r in results] != [r["key"] for r in sent]:
-            raise LinkError("GradHarbour's answer does not belong to what was sent, so nothing was marked as done. Run the same command again.")
-        return results
+        sent, out = [{"kind": kind, **self.who, **r} for r in records], {}
+        left = sent
+        while left:
+            part, left = left[:FEW], left[FEW:]
+            results = self.link.call("POST", "/api/agent/sync", {"schema": SCHEMA, "records": part}).get("results") or []
+            if [r.get("key") for r in results] != [r["key"] for r in part]:
+                raise LinkError("GradHarbour's answer does not belong to what was sent, so nothing was marked as done. Run the same command again.")
+            full = [r for r, x in zip(part, results) if x["state"] == "rejected" and x.get("status") == 503]
+            if len(full) == len(part):
+                raise LinkError("GradHarbour has no room for these records now. Nothing is lost: run the same command again later.", 503)
+            out.update({x["key"]: x for x in results})
+            left = full + left
+        return [out[r["key"]] for r in sent]
 
     def file(self, method, path, data, name, type, headers=()):
         """Send one file of a tailored CV."""
@@ -345,6 +373,46 @@ def settle(store, cid):
     return clients.sync(store, cid)["notes"]
 
 
+def run_now(store, cid):
+    """The run that is at work for this customer (gradharbour/run.py): {id, started, rev, orders, step, ...}, {} when there is none."""
+    return (store.remote(cid, CONN, "agent_runs", "now") or {}).get("base") or {}
+
+
+def set_run(store, cid, change):
+    """Change the notes of the run that is at work: change(run) alters them in place. None: there is no run any more."""
+    with store.batch():                                          # several programs of one run may write at the same time
+        run = run_now(store, cid)
+        if change is None:
+            run = {}
+        else:
+            change(run)
+        store.set_remote(cid, CONN, "agent_runs", "now", run.get("id"), "", run)
+    return run
+
+
+def keep_call(store, cid, path, body):
+    """Put a call into the customer's outbox. It stays there until GradHarbour has it, also when the network is away for days."""
+    with store.batch():
+        calls = ((store.remote(cid, CONN, "agent_runs", "outbox") or {}).get("base") or {}).get("calls") or []
+        store.set_remote(cid, CONN, "agent_runs", "outbox", None, "", {"calls": [*calls, {"path": path, "body": body}][-50:]})
+
+
+def send_calls(link, store, cid):
+    """Send what waits in the outbox, oldest first. Every call may be sent twice. Returns the refusals: those calls are dropped."""
+    refused = []
+    while True:
+        calls = ((store.remote(cid, CONN, "agent_runs", "outbox") or {}).get("base") or {}).get("calls") or []
+        if not calls:
+            return refused
+        try:
+            link.call("POST", calls[0]["path"], calls[0]["body"], waits=(1,))
+        except LinkError as e:
+            if e.status not in (400, 404, 409, 413, 422):        # no answer, a bad key or a bad day over there: it waits for the next time
+                raise
+            refused.append(str(e))
+        store.set_remote(cid, CONN, "agent_runs", "outbox", None, "", {"calls": calls[1:]})
+
+
 def record_of(ctx):
     """What GradHarbour knows for the client's record. consent_on: the day they last confirmed there what may be done for them."""
     p, form = ctx["person"], ctx.get("form") or {}
@@ -409,8 +477,8 @@ def same_name(a, b):
 
 
 def on_list(link, store, cid, row, save_it):
-    """A customer with a live service: a new client, or one whose dates, limits or name may have changed. While the team has paused Apply
-    Desk for them at GradHarbour, they are paused here too."""
+    """A customer with a live service: a new client, or one whose dates, limits or name may have changed. While the team has paused the
+    daily work for them at GradHarbour, they are paused here too."""
     old, name, on = ws.record(cid) if cid else {}, row["name"] or row["email"], bool(row.get("autopilot"))
     was, status = (old.get("external") or {}).get(CONN) or {}, old.get("status")
     limits, mark = {"daily_target": row["dailyCap"], "weekly_target": row.get("weeklyGoal")}, {**was, "id": row["candidateId"], "email": row["email"]}
@@ -419,8 +487,11 @@ def on_list(link, store, cid, row, save_it):
     back = on and status == "paused" and was.get("paused") and old.get("consent_on")        # we paused them, not a person here
     if back:
         new["status"] = "active"
-    if back or status != "paused":
+    if back or status not in (None, "paused"):
         mark.pop("paused", None)
+        mark.pop("new", None)
+    if not old:
+        mark["new"] = True                                       # paused until everything is there: see wake()
     if status == "active" and not on:
         new["status"], mark["paused"] = "paused", ws.today()
     new["external"] = {**(old.get("external") or {}), CONN: mark}
@@ -439,11 +510,11 @@ def on_list(link, store, cid, row, save_it):
         settle(store, cid)
     return {"client": cid, "name": name, "state": state,
             "why": f"{new['plan']}; at most {row['dailyCap']} a day" + (f", goal {row['weeklyGoal']} a week" if row.get("weeklyGoal") else "")
-            + ("" if on else "; Apply Desk is paused for them at GradHarbour, so no new work")}
+            + ("" if on else "; the daily work is paused for them at GradHarbour, so no new work")}
 
 
 def new_client(link, store, row, name, new):
-    """Record and folder. Paused at first: a person looks at their papers, then python tools/clients.py check <id> and resume <id>."""
+    """Record and folder. Paused at first: wake() starts the work once the team has confirmed their facts and nothing is missing."""
     known = {**record_of(Person(link, row["candidateId"], row["email"]).read()), "name": name, "email": row["email"]}
     cid = clients.new_id(store, name.partition("@")[0])          # without a name there, theirs is the email address for now
     clients.add(store, cid, **known, **new)
@@ -633,34 +704,109 @@ def facts_draft(ctx, cv=None):
     return f"{head} [draft {sha(head + body)[:12]}]{body}"
 
 
-def write_facts(store, cid, person, ctx):
-    """Save the draft. A file that a person has worked in is never touched: then the new one is put beside it. Says what happened."""
+def confirmed(ctx):
+    """The facts that a named person of the team confirmed at GradHarbour, "" when nobody has. Only these may be in a CV."""
+    facts = ctx.get("facts") or {}
+    return facts["text"].strip() + "\n" if facts.get("state") == "confirmed" and facts.get("text") else ""
+
+
+def write_facts(store, cid, person, ctx, out):
+    """profile/facts.md is a copy of the confirmed facts, and GradHarbour's text always wins. Before there are any it holds our draft. A new
+    draft goes up to GradHarbour when the customer's form or their own CV has changed; a person of the team reads and confirms it there."""
     form, typed, path = ctx.get("form") or {}, sha(facts_draft(ctx)), pathlib.Path(ws.path("profile", "facts.md", cid=cid))
-    old, mark = path.read_text(encoding="utf-8-sig") if path.exists() else "", store.remote(cid, CONN, "files", "facts.md") or {}
-    same = old and mark.get("digest") == typed                   # the customer changed nothing on the form since the last time
-    if same and mark["base"]["cv"]:
-        return None
-    cv = own_cv(person)
-    if cv is None and (same or not any(form.get(k) for k in ("facts", "skills", "experience", "educationSchool", "currentTitle"))):
-        return None
-    new = facts_draft(ctx, cv)
-    template = set(pathlib.Path(ws.CODE, "profile.template", "facts.md").read_text(encoding="utf-8").splitlines())
-    empty = all(x in template or re.match(r"# Candidate facts:|- (Name|Location|Phone|Email):", x) for x in old.splitlines())
-    ours = DRAFT.search(old) and sha(DRAFT.sub("", old, count=1))[:12] == DRAFT.search(old)[1]
-    if not (empty or ours):
-        path = path.with_name("facts.new.md")
+    old, mark, theirs = path.read_text(encoding="utf-8-sig") if path.exists() else "", store.remote(cid, CONN, "files", "facts.md") or {}, confirmed(ctx)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(new, encoding="utf-8", newline="\n")
+    if theirs and old != theirs:
+        path.write_text(theirs, encoding="utf-8", newline="\n")
+        say(out, "facts", cid, "written", f"profile/facts.md: the facts that the team confirmed (version {ctx['facts'].get('version')})")
+    base, rev = mark.get("base") or {}, ctx.get("settingsRev")   # rev changes with their own CV too, so the file is not read each time
+    if base and mark.get("digest") == typed and base.get("rev") == rev:
+        return
+    cv = own_cv(person)
+    if cv is None and not any(form.get(k) for k in ("facts", "skills", "experience", "educationSchool", "currentTitle")):
+        return
+    new = facts_draft(ctx, cv)
     if cv and not any(path.parent.glob("base_cv.*")):            # python tools/clients.py check wants to know where their own CV is
         path.with_name("base_cv.txt").write_text(f"The CV of {plain(ctx['person'].get('name'))} is at GradHarbour (Operations > Customers). Read it there: "
                                                  "GradHarbour's rule is that the file is never saved here.\n", encoding="utf-8", newline="\n")
-    store.set_remote(cid, CONN, "files", "facts.md", "facts.md", typed, {"cv": cv is not None})
-    return ("profile/facts.md: a draft, go through it with the customer" if empty or ours else
-            "what the customer wrote now is in profile/facts.new.md: compare it with your profile/facts.md, then delete it")
+    template = set(pathlib.Path(ws.CODE, "profile.template", "facts.md").read_text(encoding="utf-8").splitlines())
+    empty = all(x in template or re.match(r"# Candidate facts:|- (Name|Location|Phone|Email):", x) for x in old.splitlines())
+    ours = DRAFT.search(old) and sha(DRAFT.sub("", old, count=1))[:12] == DRAFT.search(old)[1]
+    if not theirs and (empty or ours) and old != new:
+        path.write_text(new, encoding="utf-8", newline="\n")
+    known = base.get("draft") or (ctx.get("facts") or {}).get("state", "none") != "none" and sha(new)
+    if known != sha(new):                                        # a draft that is there and not from this computer stays: a person may be at work in it
+        try:
+            person.link.call("POST", f"/api/agent/people/{urllib.parse.quote(person.id, safe='')}/facts", {"text": new[:MOST_FACTS]},
+                             headers={"X-Candidate-Email": person.email})
+        except LinkError as e:
+            if e.status not in (403, 409):
+                raise
+            return wait_for(out, "facts", cid, e)                # paused, for example: the next pull sends it
+        say(out, "facts", cid, "sent", "a draft of the facts: the team reads and confirms it at GradHarbour")
+    store.set_remote(cid, CONN, "files", "facts.md", "facts.md", typed, {"rev": rev, "draft": sha(new)})
 
 
-def pull(link, store, cid, out):
-    """What GradHarbour knows about one customer, into our database. What was changed here since the last time stays."""
+# ------------------------------------------------------------------ settings -------
+RHYTHM = ("min_fit", "days", "slots", "max_per_run")             # the parts of our schedule that the team sets
+
+
+def engine(cid):
+    """The team's settings for this customer (Operations > Control) as GradHarbour sent them last: {key: value}."""
+    return (ws.read_json(ws.path("data", "settings", "gradharbour.json", cid=cid)) or {}).get("settings") or {}
+
+
+def apply_settings(store, cid, new, rev, out):
+    """The team's settings become the settings of our tools. GradHarbour's list is complete and always wins: a copy is never the master.
+    A key that no tool here knows is kept, and shown to the writer with the others."""
+    path = ws.path("data", "settings", "gradharbour.json", cid=cid)
+    old = ws.read_json(path) or {}
+    if old.get("rev") == rev and old.get("settings") == new:
+        return
+    if old.get("settings") != new:
+        with ws.acting(cid):
+            config.save("resume", None)                          # what is not in the list is the standard, or the look decides it
+            look = [("resume.template", new.get("resume.template"))]     # first: it sets the font, the spacing and the headings
+            rest = [(k, v) for k, v in new.items() if k.startswith(("resume.", "sources.")) and k != "resume.template"]
+            for key, value in [*look, *rest, ("resume.limits.pages", 1 if new.get("gh.length") == "1" else 2)]:
+                if value is not None:
+                    try:
+                        config.put(key, value)
+                    except config.ConfigError as e:
+                        wait_for(out, "settings", cid, f"{key} is not a setting of ApplyJet: {e}")
+        plan = {k: new[f"schedule.{k}"] for k in RHYTHM if new.get(f"schedule.{k}") is not None}
+        store.put(cid, "settings", {"id": "schedule", "enabled": True, "timezone": "Europe/Dublin", **plan, "mode": "prepare"}, ACTOR)
+        changed = [k for k in sorted({*new, *(old.get("settings") or {})}) if new.get(k) != (old.get("settings") or {}).get(k)]
+        say(out, "settings", cid, "updated", f"{len(changed)}: {', '.join(changed[:8])}{', ...' if changed[8:] else ''}")
+    ws.save_json(path, {"rev": rev, "settings": new})
+
+
+def letters(store, cid):
+    """The team's setting for cover letters, on every job that is not ready yet. "asked": the advert or a person decides."""
+    want = {"always": True, "never": False}.get(engine(cid).get("gh.letter"))
+    for d in store.list(cid, "applications") if want is not None else ():
+        if d["status"] in ("shortlisted", "tailored") and not d.get("letter") and d.get("letter_needed") is not want:
+            store.put(cid, "applications", {"id": d["id"], "letter_needed": want}, ACTOR)
+
+
+def wake(store, cid, ctx, row, out):
+    """A customer whom we paused, or who is new, is active once the team started them, confirmed their facts, and nothing is missing. A
+    customer whom a person paused here stays paused."""
+    c = store.client(cid)
+    mark = (c.get("external") or {}).get(CONN) or {}
+    if c["status"] != "paused" or not (mark.get("new") or mark.get("paused")) or not row.get("autopilot"):
+        return
+    left = [] if confirmed(ctx) else ["nobody has confirmed the customer's facts at GradHarbour yet"]
+    left = left or [why for _, why in clients.missing(cid, c, clients.schedule(cid, store))]
+    if left:
+        return wait_for(out, "client", cid, f"not started yet: {left[0]}")
+    clients.save(store, cid, status="active", external={**c["external"], CONN: {k: v for k, v in mark.items() if k not in ("new", "paused")}})
+    say(out, "client", cid, "active", "their facts are confirmed and nothing is missing")
+
+
+def pull(link, store, cid, out, row):
+    """What GradHarbour knows about one customer, into our database. What was changed here since the last time stays, except the settings
+    and the facts: those are the team's. row: this customer on GradHarbour's list."""
     person, ctx = meet(link, store, cid)
     if ctx["person"]["mode"] == "withdrawn":
         return wait_for(out, "all", cid, WITHDRAWN)
@@ -679,12 +825,14 @@ def pull(link, store, cid, out):
         if changed:
             say(out, "schedule", cid, "updated", names(changed))
         pull_jobs(store, cid, ctx, out)
+    apply_settings(store, cid, ctx.get("settings") or {}, ctx.get("settingsRev"), out)
+    letters(store, cid)
     changed = write_profile(store, cid, ctx)
     if changed:
         say(out, "profile", cid, "written", f"profile/candidate.json: {names(changed)}")
-    told = write_facts(store, cid, person, ctx)
-    if told:
-        say(out, "facts", cid, "written", told)
+    write_facts(store, cid, person, ctx, out)
+    wake(store, cid, ctx, row, out)
+    return ctx
 
 
 def pull_answers(store, cid, form):
@@ -831,6 +979,32 @@ def news(d, t):
 
 
 # ------------------------------------------------------------------ push -----------
+ITEM = re.compile(r"\s*(?:;|\n|(?:^|(?<=\s))(?:\d{1,2}[.)]|[-*])\s|(?<=[.!?])\s+(?=[A-Z]))\s*")
+
+
+def read_eval(text):
+    """The report of the skill job-eval (.claude/skills/job-eval), in the shape GradHarbour's team sees beside the role."""
+    text = str(text or "").replace("**", "")
+
+    def said(name, stop="|\n"):
+        found = re.search(rf"^.*?\b{name}\s*:[ \t]*([^{stop}]*)", text, re.I | re.M)
+        return plain(found[1], 1000) if found else ""
+
+    def items(name, most, length):
+        part = re.search(rf"^{name}\s*:(.*?)(?=^\s*(?:#|\||[A-Z][\w ]+:)|\Z)", text, re.M | re.S)
+        return [x for x in (plain(x, length) for x in ITEM.split(part[1] if part else "")) if x][:most]
+    weights, fits = {"critical": 5, "high": 4, "meaningful": 3, "preferred": 2, "low_signal": 1}, (("\u2705", "strong"), ("strong", "strong"), ("\u26a0", "partial"),
+                                                                                                 ("partial", "partial"), ("\u274c", "missing"), ("missing", "missing"))
+    rows = []
+    for line in re.findall(r"^\s*\|(.+)\|\s*$", text, re.M):
+        cell = [plain(x, 200) for x in line.split("|")]
+        weight = weights.get(re.sub(r"\(.*|\W+$", "", cell[1].lower()).strip().replace(" ", "_")) if len(cell) >= 5 else None      # critical (stated)
+        if weight:
+            rows.append({"need": plain(cell[0], 120), "weight": weight, "fit": next((name for sign, name in fits if sign in cell[2].lower()), ""), "proof": cell[4]})
+    return {"confidence": plain(said("Confidence"), 20), "real": plain(said("Legitimacy"), 200), "gaps": items("Top gaps", 5, 120), "lead": items("Lead with", 3, 200),
+            "rows": sorted((x for x in rows if x["need"]), key=lambda x: -x["weight"])[:12]}
+
+
 class Job:
     """One of our jobs on its way to GradHarbour. There is a method for each kind of record: it gives what to send, None when there is
     nothing to send, or raises Waits with the reason."""
@@ -841,6 +1015,14 @@ class Job:
         self.id, self.ours, self.url = d["id"], d["status"], t["url"] if t else d.get("link") or ""
         # sent before the customer joined GradHarbour: history, which nobody there approved
         self.past = self.ours in SENT and (d.get("date") or "9") <= run.joined and not (t and (t["sent"] or t["decision"] == "approved"))
+        self.applied_alone = self.ours in SENT and bool(d.get("self_applied")) and not self.past       # the customer applied by themselves
+
+    def fit(self):
+        """(score 0 to 100, the words for it, what to look at) of the role, None before it was read."""
+        d = self.d
+        n = d.get("fit") if d.get("fit") is not None else round(d["eval_score"] * 20) if d.get("eval_score") else None
+        return None if n is None else {"score": n, "verdict": "Strong fit" if n >= 80 else "Good fit" if n >= 65 else "Fair fit" if n >= 50 else "Weak fit",
+                                       "flags": [plain(d["warning"], 160)] if d.get("warning") else []}
 
     def record(self, kind, text, extra="", **fields):
         return {"text": text, "record": {"key": record_key(self.run.person.id, kind, self.url, extra), "url": self.url,
@@ -858,13 +1040,31 @@ class Job:
             raise Waits(f"sent before the customer joined GradHarbour ({self.run.joined}). To add it as history: --job {self.id}")
         if not re.match(r"https://[^\s/]", self.url, re.I) or len(self.url) > 2048:
             raise Waits("GradHarbour needs a job link that starts with https:// and has at most 2048 characters")
-        self.run.allow("match", None if self.past else d)
-        n = d.get("fit") if d.get("fit") is not None else round(d["eval_score"] * 20) if d.get("eval_score") else None
-        fit = n is not None and {"score": n, "verdict": "Strong fit" if n >= 80 else "Good fit" if n >= 65 else "Fair fit" if n >= 50 else "Weak fit",
-                                 "flags": [plain(d["warning"], 160)] if d.get("warning") else []}
+        done = self.past or self.applied_alone                   # history: GradHarbour takes it also while the daily work is paused
+        if not done:
+            self.run.allow("match", d)
         person = next((why for why, rx in NEEDS_PERSON if re.search(rx, d.get("handoff") or "", re.I)), None)
-        return self.record("match", f"{d['company']}, {d['role']}", company=plain(d["company"], 160), role=plain(d["role"], 160),
-                           location=plain(d.get("location"), 160) or NO_PLACE, source=plain(d.get("source"), 40) or None, fit=fit or None, needsPerson=person)
+        role = self.record("match", f"{d['company']}, {d['role']}", company=plain(d["company"], 160), role=plain(d["role"], 160),
+                           location=plain(d.get("location"), 160) or NO_PLACE, source=plain(d.get("source"), 40) or None, fit=self.fit(), needsPerson=person,
+                           runId=self.run.run_id)
+        if done and not self.run.on:                             # then the role goes with its application, in one call
+            return {**role, "with": self.applied()}
+        return role
+
+    def evaluation(self):
+        """Why the role fits, for the team only. It goes when the role was scored, and again when the score changed."""
+        t, d = self.t, self.d
+        if not t or t["sent"] or t["decision"] != "pending" or t["status"] in ENDED or not d.get("eval_score") or self.ours not in ("shortlisted", "tailored"):
+            return None
+        try:
+            more = read_eval(self.file("eval_file", MOST_DOCX, (".md", ".txt")).read_text(encoding="utf-8-sig", errors="replace")) if d.get("eval_file") else {}
+        except Waits:
+            more = {}
+        record = {"matchId": t["id"], **self.fit(), **more}
+        if sha(db.dumps(record)) == self.base.get("eval"):
+            return None
+        self.run.allow("evaluation", d)
+        return {"text": f"fit {record['score']}", "record": record}
 
     def file(self, field, most, kind):
         """A file of this job. It has to be in this client's own folder: a name that leads anywhere else is refused."""
@@ -890,7 +1090,7 @@ class Job:
         t, had = self.t, self.base.get("cv") or {}
         if not t or t["sent"] or t["status"] in ENDED or self.ours not in ("tailored", *SENT):
             return None
-        if not self.d.get("resume") and (self.past or t["cv"]):  # history without its CV, or a role that somebody else wrote the CV for
+        if self.applied_alone or not self.d.get("resume") and (self.past or t["cv"]):     # sent without our CV, or a role that somebody else wrote it for
             return None
         docx = self.file("resume", MOST_DOCX, (".docx",))
         letter = self.letter()
@@ -907,22 +1107,25 @@ class Job:
         if new and t["cv"] and not ours and self.id not in self.run.named:
             raise Waits(f"GradHarbour has another CV for this role already. To put yours in its place: --job {self.id}")
         self.run.allow("cv", None if self.past else self.d)
+        if new and not self.past and not confirmed(self.run.ctx):
+            raise Waits("the customer's facts are not confirmed yet: a person of the team reads and confirms them at GradHarbour")
         score, report = self.ats(docx) if new else (None, None)
         if new and not self.past:
-            facts = pathlib.Path(ws.path("profile", "facts.md", cid=self.run.cid))
-            if facts.is_file() and UNSURE in facts.read_text(encoding="utf-8-sig").lower():
-                raise Waits("the customer's facts are not confirmed yet: go through profile/facts.md with them")
             if self.d.get("gates_passed") is not True:
                 raise Waits("the CV has not passed the checks: python tools/applyjet.py gates")
-            if (score or 0) < ATS_FLOOR:
-                raise Waits(f"the CV scores {score or 'nothing yet'} on ATS Hound and needs {ATS_FLOOR}")
+            lowest, own = max(ATS_LOWEST, self.run.set.get("resume.limits.ats") or 0), self.run.set.get("gh.audit") or 0
+            if (score or 0) < lowest:
+                raise Waits(f"the CV scores {score or 'nothing yet'} on ATS Hound and needs {lowest}")
+            if report and report["audit"]["score"] < own:
+                raise Waits(f"our own check of the CV gives {report['audit']['score']} and it needs {own}: python tools/resume_audit.py")
         if score is None and new:
             raise Waits("the CV has no ATS score yet: python tools/applyjet.py gates")
         self.checked(docx)
         if new and not self.past:
-            if self.run.room <= 0:
-                raise Waits(f"the limit of {self.run.cap} CVs a day is reached. The rest goes tomorrow")
-            self.run.room -= 1
+            if t["id"] not in self.run.ordered:                  # what the team asked for does not count
+                if self.run.room <= 0:
+                    raise Waits(f"the limit of {self.run.cap} CVs a day is reached. The rest goes tomorrow")
+                self.run.room -= 1
         text = f"{docx.stem}, " + (f"ATS {score}" if new else "nothing new") + ("".join(f", {n}" for k, n in (("docx", "Word copy"), ("letter", "cover letter")) if k in need))
         return {"text": text, "need": need, "docx": docx, "source": source, "score": score, "report": report, "letter": letter}
 
@@ -935,11 +1138,38 @@ class Job:
         if not ad:
             return self.d.get("ats_score"), None
         r = ats_hound.score(ats_hound.read(str(docx)), ad)
-        parts = {k: {x: r[k][x] for x in ("pct", "got", "total")} for k in ("technical", "abilities", "other")}
-        missing = [plain(term, 80) for k in ("technical", "abilities") for term, have, _ in sorted(r[k]["rows"], key=lambda row: -row[2]) if not have]
-        report = {"overall": r["overall"], **parts, "title": {"detected": r["title"]["detected"], "inCv": r["title"]["in_cv"]}, "degree": r["degree"],
-                  "missing": missing[:20]}
-        return r["overall"], base64.urlsafe_b64encode(json.dumps(report, ensure_ascii=False).encode()).decode().rstrip("=")
+        return r["overall"], self.report(docx, ad, r)
+
+    def report(self, docx, ad, r):
+        """What the team sees beside a CV: the score with its parts, what is in the CV and what is missing, our own checks, pages and wording."""
+        words = [(term, have) for term, have, _ in sorted((row for k in ("technical", "abilities") for row in r[k]["rows"]), key=lambda row: -row[2])]
+        audit = resume_audit.audit(str(docx), ad, self.d.get("role") or "", ws.path("profile", "facts.md", cid=self.run.cid))
+        out = {"overall": r["overall"], **{k: {x: r[k][x] for x in ("pct", "got", "total")} for k in ("technical", "abilities", "other")},
+               "title": {"detected": plain(r["title"]["detected"], 120), "inCv": bool(r["title"]["in_cv"])}, "degree": {"ok": bool(r["degree"].get("ok")), "note": plain(r["degree"].get("note"), 200)}, "scorer": "ATS Hound",
+               "goal": self.run.set.get("resume.limits.aim"), "rules": plain(self.run.ctx.get("settingsRev"), 64), "audit": {"score": audit["score"], "verdict": plain(audit["verdict"], 40)},
+               "keywords": {"found": sum(bool(have) for _, have in words), "total": len(words)}, "missing": [plain(term, 80) for term, have in words if not have][:20],
+               "matched": [plain(term, 40) for term, have in words if have][:40],
+               "checks": [{"name": plain(k, 24), "ok": v == "PASS", "note": plain("; ".join(audit["red_flags"]), 80) if k in ("audit", "red_flags") and v != "PASS" else ""}
+                          for k, v in (self.d.get("gates") or {}).items() if v != "SKIP"][:20]}
+        with contextlib.suppress(Waits, OSError):
+            out["humanize"] = len(humanize_check.check(self.file("resume_md", MOST_DOCX, (".md",)).read_text(encoding="utf-8-sig")))
+        return {k: v for k, v in out.items() if v is not None}
+
+    @staticmethod
+    def pack(report):
+        """The report as GradHarbour takes it: at most 4,000 characters, and 8,000 in the header. The least useful goes first."""
+        while True:
+            text = json.dumps(report, ensure_ascii=False, separators=(",", ":"))
+            code = base64.urlsafe_b64encode(text.encode()).decode().rstrip("=")
+            if len(text.encode("utf-16-le")) <= 7800 and len(code) <= 8000:
+                return code
+            note = next((x for x in report["checks"] if x["ok"] and x["note"]), None)
+            if note:
+                note["note"] = ""
+            elif report["matched"]:
+                report["matched"].pop()
+            else:
+                (report["missing"] or report["checks"]).pop()
 
     def letter(self):
         """The cover letter as text, from its greeting on (forms ask for the contact details themselves). None without a letter."""
@@ -983,19 +1213,31 @@ class Job:
             raise Waits("the day it was sent is missing or in the future (date)")
         fields = {"submittedOn": sent_on, "evidenceUrl": d.get("confirmation") if re.match("https://", d.get("confirmation") or "") else None,
                   "coverLetter": True if d.get("letter") else False if d.get("letter_needed") is False else None}
+        if self.applied_alone:                                   # nobody approves what the customer did by themselves
+            return self.record("application", f"the customer applied on {sent_on}", appliedBy="customer", cvSha256=t["cv"],
+                               submittedOn=sent_on, evidenceUrl=fields["evidenceUrl"])
         if self.past:                                            # carries its outcome too, with the day of it
             if self.ours != "applied":
                 if not sent_on <= (d.get("email_date") or "") <= today:
                     raise Waits(f"the day of the answer ({self.ours}) is missing (email_date)")
                 fields.update(status=THEIRS[self.ours], statusOn=d["email_date"])
-            self.run.allow("application")
             return self.record("application", f"sent on {sent_on}, as history", past=True, cvSha256=t["cv"], **fields)
         if t["decision"] != "approved":
             raise Waits("GradHarbour's team has not approved this role yet")
         if not t["cv"] or t["cv"] != (self.base.get("cv") or {}).get("sha256"):
             raise Waits("the CV the team approved is not the one we sent, so we can't say which one the employer got. Record it at GradHarbour")
         self.run.allow("application")
-        return self.record("application", f"sent on {sent_on}", matchId=t["id"], cvSha256=t["cv"], followUpOn=d.get("follow_up"), **fields)
+        after = self.run.set.get("gh.follow_days")               # the team's setting: so many days, or "never"
+        ask_on = (dt.date.fromisoformat(sent_on) + dt.timedelta(days=after)).isoformat() if isinstance(after, int) else d.get("follow_up") if not after else None
+        return self.record("application", f"sent on {sent_on}", matchId=t["id"], cvSha256=t["cv"], followUpOn=ask_on, **fields)
+
+    def applied(self):
+        """The application of a job that is not at GradHarbour yet, for the call that brings its role too."""
+        self.t = {"id": None, "status": "shortlisted", "sent": False, "decision": "pending", "cv": None}
+        try:
+            return self.application()["record"]
+        finally:
+            self.t = None
 
     def status(self):
         t, want = self.t, THEIRS.get(self.ours)
@@ -1046,9 +1288,11 @@ class Job:
             t["status"] = self.ours
         elif kind == "email":
             self.base["email"] = sent["record"]["key"]
+        elif kind == "evaluation":
+            self.base["eval"] = sha(db.dumps(sent["record"]))
         else:
             t["status"] = "closed"
-        if kind != "email":                                      # an email changes no status, so a change over there still counts as new
+        if kind not in ("email", "evaluation"):                  # these change no status, so a change over there still counts as new
             self.base["there"] = t["status"]
             if alike(self.ours, t["status"]):
                 self.base["agreed"] = t["status"]
@@ -1058,7 +1302,25 @@ class Job:
 
     def keep(self):
         if self.run.send:
-            remember(self.run.store, self.run.cid, "applications", self.id, self.t["id"], self.base)
+            remember(self.run.store, self.run.cid, "applications", self.id, self.t["id"] if self.t else self.known, self.base)
+
+    def print_of(self, what):
+        """The fingerprint of what goes, without the run that brings it."""
+        return sha(db.dumps({k: v for k, v in what["record"].items() if k != "runId"})) if "record" in what else what["source"]
+
+    def ignored(self, kind, what):
+        return ((self.base.get("ignored") or {}).get(kind) or {}).get("of") == self.print_of(what)
+
+    def refused(self, kind, what, status, why):
+        """GradHarbour did not take it. A refusal of this record for good is kept, so that it is not sent again; the others wait or are told."""
+        if status == 409 and not ABOUT_THEM.search(why):
+            self.base["ignored"] = {**(self.base.get("ignored") or {}), kind: {"of": self.print_of(what), "why": plain(why)}}
+            self.keep()
+            return say(self.run.out, kind, self.id, "ignored", why)
+        if status not in (403, 409):
+            return say(self.run.out, kind, self.id, "rejected", why)
+        self.run.stop_new(why)
+        wait_for(self.run.out, kind, self.id, why)
 
 
 class Push:
@@ -1069,7 +1331,10 @@ class Push:
         self.person, self.ctx = meet(link, store, cid)
         self.person.alive = alive
         self.joined, self.records, self.part = self.ctx["person"].get("joinedOn") or "", ws.records(), our_part(self.ctx)
-        self.on, self.cap = row.get("autopilot"), row.get("dailyCap", 0)      # row: this customer on GradHarbour's list
+        self.on, self.cap = bool(row.get("autopilot")), row.get("dailyCap", 0)      # row: this customer on GradHarbour's list
+        now = run_now(store, cid)
+        self.set, self.run_id, self.ordered = self.ctx.get("settings") or {}, now.get("id"), {o.get("matchId") for o in now.get("orders") or [] if o["kind"] == "cv"}
+        self.person.kept, self.halt = set(now.get("leases") or []), None
         self.never = {employer(x) for x in words((self.ctx.get("form") or {}).get("exclusions"))} - {""}
         self.room = self.cap - row.get("builtToday", 0)
         jobs = [Job(self, d, t, mark) for d, t, mark in pairs(store, cid, jobs_there(self.ctx)) if d and (not named or d["id"] in named)]
@@ -1078,10 +1343,17 @@ class Push:
             raise LinkError(f"{cid} has no application {', '.join(sorted(wrong))}.")
         self.jobs = sorted(jobs, key=lambda j: ({"high": 0, "low": 2}.get(j.d.get("priority"), 1), -(j.d.get("fit") or 0), j.id))      # the best get the room
 
+    def stop_new(self, why):
+        """GradHarbour refused something because of the person: nothing new goes for them in this run any more."""
+        if ABOUT_THEM.search(why) and "has not approved" not in why and "lease" not in why:
+            self.halt = why
+
     def allow(self, kind, job=None):
-        """New work needs a live service at GradHarbour, Apply Desk not paused there, a client who is active here, and for a new job (job) an
-        employer they want. Results of older work always go."""
+        """New work needs a live service at GradHarbour, the daily work not paused there, a client who is active here, and for a new job (job)
+        an employer they want. Results of older work always go."""
         p = self.ctx["person"]
+        if self.halt:
+            raise Waits(self.halt)
         if p["mode"] != "active":
             raise Waits("the customer's application service is switched off at GradHarbour")
         if not any(s["service"] in SERVICES[kind] for s in p["services"]):
@@ -1089,7 +1361,7 @@ class Push:
         if kind == "application":
             return
         if not self.on:
-            raise Waits("the team has paused Apply Desk for this customer at GradHarbour, so they get no new roles or CVs")
+            raise Waits(PAUSED + ", so they get no new roles or CVs")
         why = ws.why_not(self.records[self.cid])
         if why:
             raise Waits(f"{self.cid} gets no new work now: {why}")
@@ -1108,33 +1380,48 @@ class Push:
                     except Waits as e:
                         wait_for(self.out, kind, job.id, e)
                         continue
-                    if what:
+                    if what and not job.ignored(kind, what):
                         ready.append((job, what))
                 if not self.send:
                     for job, what in ready:
                         say(self.out, kind, job.id, "would go", what["text"])
                         job.done(kind, what, {"id": None, "sha256": "new"})       # so that the next kinds can be worked out too
                 elif ready:
-                    self.cvs(ready) if kind == "cv" else self.sync(kind, ready)
+                    {"cv": self.cvs, "evaluation": self.evaluations}.get(kind, lambda x: self.sync(kind, x))(ready)
         finally:
             self.person.release()
 
     def sync(self, kind, ready):
-        """Send records of one kind, 50 in one call: they always fit in the 256 KB that GradHarbour takes."""
-        while ready:
-            part, ready = ready[:50], ready[50:]
+        """Send records of one kind, and remember each answer before the next call. A role of history has its application in the same call."""
+        pairs = [x for x in ready if x[1].get("with")]
+        ready = [x for x in ready if not x[1].get("with")]
+        while ready or pairs:
+            part, ready = (ready[:FEW], ready[FEW:]) if ready else (pairs[:1], [])
+            pairs = pairs if "with" not in part[0][1] else pairs[1:]
+            both = part[0][1].get("with")
             try:
-                results = self.person.sync(kind, [what["record"] for _, what in part])
+                results = (self.person.sync("application", [{"kind": "match", **part[0][1]["record"]}, both]) if both else
+                           self.person.sync(kind, [what["record"] for _, what in part]))
             except LinkError as e:
                 if e.status not in (403, 409, 429):
                     raise
-                for job, _ in part + ready:                      # the step is not ours now; the other steps may be
+                self.stop_new(str(e))
+                for job, _ in part + ready + pairs:              # the step is not ours now; the other steps may be
                     wait_for(self.out, kind, job.id, e)
                 return
             there = None
+            if both:
+                (job, what), (role, app) = part[0], results
+                if app["state"] == "rejected":
+                    job.refused(kind, what, app.get("status"), str(app.get("error")))
+                    continue
+                job.done("match", what, role)
+                job.done("application", {"record": both}, app)
+                say(self.out, "application", job.id, app["state"], "with its role")
+                continue
             for (job, what), r in zip(part, results):
                 if r["state"] == "rejected":
-                    say(self.out, kind, job.id, "rejected", r.get("error"))
+                    job.refused(kind, what, r.get("status"), str(r.get("error")))
                     continue
                 if r["state"] == "duplicate" and kind == "match":           # somebody else sent it, or the team took it off the list
                     there = there or {t["id"]: t for t in jobs_there(self.person.read())}
@@ -1150,6 +1437,24 @@ class Push:
                     job.done(kind, what, r)
                 say(self.out, kind, job.id, r["state"], what["text"])
 
+    def evaluations(self, ready):
+        """Send the scores of the roles. A role that the team decided or closed in the meantime keeps what it has: that is fine too."""
+        while ready:
+            part, ready = ready[:EVALS], ready[EVALS:]
+            try:
+                results = self.person.link.call("POST", "/api/agent/evals", {**self.person.who, "runId": self.run_id, "evals": [what["record"] for _, what in part]})["results"]
+            except LinkError as e:
+                if e.status not in (403, 409, 429):
+                    raise
+                self.stop_new(str(e))
+                for job, _ in part + ready:
+                    wait_for(self.out, "evaluation", job.id, e)
+                return
+            for (job, what), r in zip(part, results):
+                if r["state"] != "rejected":
+                    job.done("evaluation", what, r)
+                say(self.out, "evaluation", job.id, r["state"], r.get("why") or what["text"])
+
     def cvs(self, ready):
         """One CV after the other: the PDF, its Word copy, its cover letter. A CV that is refused does not stop the next one."""
         for n, (job, what) in enumerate(ready):
@@ -1161,13 +1466,14 @@ class Push:
             except Waits as e:
                 wait_for(self.out, "cv", job.id, e)
             except LinkError as e:
-                if e.status in (403, 429) or e.status == 409 and not ours:       # no service, no room, or another agent is at it
+                self.stop_new(str(e))
+                if e.status in (403, 429) or e.status == 409 and (not ours or self.halt):       # no service, no room, paused, or another agent is at it
                     for other, _ in ready[n:]:
                         wait_for(self.out, "cv", other.id, e)
                     return
                 if e.status not in (404, 409, 413, 415, 422):
                     raise
-                say(self.out, "cv", job.id, "rejected", str(e))
+                job.refused("cv", what, e.status, str(e))
 
     def cv(self, job, what):
         state, person, docx = "updated", self.person, what["docx"]
@@ -1175,7 +1481,11 @@ class Push:
             data = job.pdf(docx)
             head = {"X-Record-Key": record_key(person.id, "cv", job.url, "|" + sha(data)), "X-Match-Id": job.t["id"], "X-ATS-Score": str(what["score"]),
                     "X-Job-Url": urllib.parse.quote(job.url, safe="%/:?#[]@!$&'()*+,;=~")}
-            head.update({"X-ATS-Report": what["report"]} if what["report"] else {}, **({"X-Past-Application": "true"} if job.past else {}))
+            if what["report"]:
+                with contextlib.suppress(OSError, ValueError):
+                    what["report"]["pages"] = len(pagecount.PdfReader(str(docx.with_suffix(".pdf"))).pages)
+                head["X-ATS-Report"] = job.pack(what["report"])
+            head.update({"X-Run-Id": self.run_id} if self.run_id else {}, **({"X-Past-Application": "true"} if job.past else {}))
             r = person.file("PUT", "", data, docx.stem + ".pdf", "application/pdf", head)
             job.done("cv", what, {"id": r["id"], "sha256": sha(data)})
             state = r["state"]
@@ -1193,10 +1503,18 @@ class Push:
 
 
 # ------------------------------------------------------------------ the rest --------
-def run_report(link, store, cid, errors, send):
+def left_out(d):
+    """Why this job was left out, in GradHarbour's words."""
+    said = " ".join(str(x) for x in (d.get("eval_reason"), str(d.get("notes") or "").split(" | ")[-1], d.get("open_reason")) if x)
+    return "closed" if d["status"] == "closed" else next((why for why, rx in LEFT_OUT if re.search(rx, said, re.I)), "fit")
+
+
+def run_report(link, store, cid, errors, send, state="done"):
     """The numbers of our work for one customer since the last report, for GradHarbour's team. A worker's run that found nothing is reported
-    too: their owner gets a task when GradHarbour hears of no run for six hours."""
+    too: their owner gets a task when GradHarbour hears of no run for six hours. It goes through the outbox, and its run id makes it safe to
+    send twice."""
     person, ctx = meet(link, store, cid)
+    refused = send_calls(link, store, cid) if send else []       # what an earlier run could not send
     last = (store.remote(cid, CONN, "agent_runs", "last-report") or {}).get("base") or {}
     seq, events = last.get("seq", 0), []
     while True:
@@ -1212,20 +1530,47 @@ def run_report(link, store, cid, errors, send):
     jobs = {d["id"]: d for d in store.list(cid, "applications")}
     touched = {field: {e["id"] for e in events if field in e["fields"] and e["id"] in jobs} for field in ("gated_at", "open_checked")}
     built = [jobs[x] for x in touched["gated_at"] if jobs[x].get("gates_passed") is True]
-    ends = list({e["id"]: e["values"]["status"][1] for e in events if "status" in e.get("values", {})}.values())
+    ends = {e["id"]: e["values"]["status"][1] for e in events if "status" in e.get("values", {})}
     scores = [d["ats_score"] for d in built if d.get("ats_score")]
     matches = {m["id"] for m in ctx.get("matches") or []}
-    checked = [(store.remote(cid, CONN, "applications", x) or {}).get("remote_id") for x in sorted(touched["open_checked"]) if jobs[x].get("open_check") == "open"]
-    now = db.now()
-    report = {"startedAt": begun or now, "finishedAt": now, "found": len({e["id"] for e in events if e["action"] == "created"}),
-              "built": len(built), "dropped": {k: n for k, n in (("fit", ends.count("skipped")), ("closed", ends.count("closed"))) if n},
+    opened = {x: (store.remote(cid, CONN, "applications", x) or {}).get("remote_id") for x in sorted(touched["open_checked"]) if jobs[x].get("open_check") == "open"}
+    links = [jobs[x].get("link") or "" for x, m in opened.items() if m not in matches]
+    now, run, dropped = db.now(), run_now(store, cid), {}
+    for why in [left_out(jobs[x]) for x, status in ends.items() if status in ENDED and x in jobs]:
+        dropped[why] = dropped.get(why, 0) + 1
+    for why, n in (run.get("dropped") or {}).items():            # left out by the search, before they were on the list
+        dropped[why] = dropped.get(why, 0) + n
+    report = {"startedAt": min(filter(None, (begun, run.get("started"), now))), "finishedAt": now, "found": len({e["id"] for e in events if e["action"] == "created"}),
+              "built": len(built), "dropped": dropped,
               "avgAts": round(sum(scores) / len(scores)) if scores else None, "errors": [plain(e, 200) for e in errors][:20],
-              "checkedOpen": [m for m in checked if m in matches][:100]}
-    new = bool(begun or errors)
+              "checkedOpen": [m for m in opened.values() if m in matches][:100],
+              "checkedOpenUrls": [x for x in links if re.match(r"https://[^\s/]", x, re.I) and len(x) <= 2048][:100],
+              "runId": run.get("id") or f"aj-{uuid.uuid4().hex[:16]}", "orderId": next((o["id"] for o in run.get("orders") or []), None),
+              "settingsRev": run.get("rev") or ctx.get("settingsRev"), "state": state}
+    new = bool(begun or errors or run)
     if send and new:
-        r = link.call("POST", "/api/agent/runs", {**person.who, **{k: v for k, v in report.items() if v is not None}}, waits=())      # never twice
-        store.set_remote(cid, CONN, "agent_runs", "last-report", r.get("id"), "", {"seq": seq})
-    return {**report, "sent": send and new, "nothing_new": not new}
+        with store.batch():
+            keep_call(store, cid, "/api/agent/runs", {**person.who, **{k: v for k, v in report.items() if v is not None}})
+            store.set_remote(cid, CONN, "agent_runs", "last-report", None, "", {"seq": seq})
+        refused += send_calls(link, store, cid)
+    return {**report, "sent": send and new and not refused, "nothing_new": not new, "refused": refused}
+
+
+def deliver(link, store, cid, record, send):
+    """How far one paid service is, with its score before and after: for the customer's page of that service."""
+    person = meet(link, store, cid)[0]
+    record = {k: v for k, v in record.items() if v is not None}
+    content = sha(json.dumps(record, ensure_ascii=False, sort_keys=True, separators=(",", ":")))
+    record["key"] = sha(f"v2|{person.id}|deliverable|{record['service']}|{content}")[:32]
+    if not send:
+        return {"state": "would go", "text": DELIVER[record["service"]]}
+    try:
+        r, = person.sync("deliverable", [record])
+    finally:
+        person.release()
+    if r["state"] == "rejected":
+        raise LinkError(r.get("error"), r.get("status"))
+    return {"state": r["state"], "text": DELIVER[record["service"]]}
 
 
 def check(link, store):
@@ -1262,8 +1607,8 @@ def claimed(store, cid):
     def alive():
         nonlocal until
         if until - time.monotonic() < 300:
-            store.claim(cid, CONN, me, LEASE)
-            until = time.monotonic() + LEASE
+            store.claim(cid, CONN, me, CLAIM)
+            until = time.monotonic() + CLAIM
     alive()
     try:
         yield alive
@@ -1343,13 +1688,23 @@ def main(argv=None):
     ws.add_arg(every)
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name, text in (("check", "does the link work (only reads)"), ("roster", "customers become clients"), ("pull", "GradHarbour to ApplyJet"),
-                       ("push", "ApplyJet to GradHarbour"), ("run-report", "today's numbers"), ("connections", "a customer's job accounts")):
+                       ("push", "ApplyJet to GradHarbour"), ("run-report", "the numbers since the last report"), ("deliver", "how far a paid service is"),
+                       ("connections", "a customer's job accounts")):
         p = sub.add_parser(name, help=text, parents=[every])
         if name not in ("check", "roster"):
             p.add_argument("name", nargs="?", metavar="client")
         if name in ("pull", "push"):
             p.add_argument("--all", action="store_true", help="every customer of GradHarbour")
-        if name in ("push", "run-report"):
+        if name == "deliver":
+            p.add_argument("service", choices=DELIVER)
+            p.add_argument("--status", required=True, choices=("not_started", "in_progress", "delivered"))
+            p.add_argument("--score", type=int, metavar="0-100", help="the score now")
+            p.add_argument("--before", type=int, metavar="0-100", help="the score before our work")
+            p.add_argument("--note", help="one short text for the team")
+            p.add_argument("--file-url", metavar="LINK")
+            p.add_argument("--profile-url", metavar="LINK", help="the customer's LinkedIn profile")
+            p.add_argument("--detail", metavar="FILE", help="a JSON file: {\"parts\": [{\"id\", \"label\", \"max\", \"before\", \"after\"}]}")
+        if name in ("push", "run-report", "deliver"):
             p.add_argument("--send", action="store_true", help="really send it")
         if name == "roster":
             p.add_argument("--save", action="store_true", help="really save it")
@@ -1393,11 +1748,17 @@ def command(a):
             new = [r["client"] for r in rows if r["state"] == "new" and a.save]
             print(f"\n{len(rows)} people. " + ("Saved." if a.save else "Nothing was saved. To save it: roster --save"))
             if new:
-                print(f"New clients are paused at first. Next, for each of them (here {new[0]}):\n"
-                      f"  python tools/gradharbour.py pull {new[0]}      their wishes and answers, and a draft of profile/facts.md\n"
-                      f"  go through profile/facts.md with them, then python tools/clients.py check {new[0]} and python tools/clients.py resume {new[0]}")
+                print(f"New clients are paused at first. python tools/gradharbour.py pull {new[0]} reads their wishes and answers and sends a draft of their\n"
+                      "facts to GradHarbour. Once a person of the team has confirmed the facts there, the next pull starts the work for them.")
         return 0
     cids = chosen(a, store)
+    if a.cmd == "deliver":
+        detail = ws.read_json(ws.find(a.detail)) if a.detail else None
+        r = deliver(link, store, cids[0], {"service": a.service, "status": a.status, "score": a.score, "scoreBefore": a.before, "note": a.note, "fileUrl": a.file_url,
+                                           "profileUrl": a.profile_url, "detail": detail}, a.send)
+        print(json.dumps({"ok": True, "client": cids[0], **r}, ensure_ascii=False, indent=1) if a.json else f"{r['text']}: {r['state']}"
+              + ("" if a.send else ". Nothing was sent. To send it: --send"))
+        return 0
     if a.cmd == "connections":
         rows = meet(link, store, cids[0])[0].read("/connections")["connections"]
         print(json.dumps({"ok": True, "client": cids[0], "connections": rows}, ensure_ascii=False, indent=1) if a.json else "\n".join(
@@ -1411,14 +1772,15 @@ def command(a):
         drop = ", ".join(f"{n} {k}" for k, n in r["dropped"].items()) or "none"
         print(json.dumps({"ok": True, "client": cids[0], **r}, ensure_ascii=False, indent=1) if a.json else "Nothing new since the last report." if r["nothing_new"]
               else f"Found {r['found']}, built {r['built']}" + (f" (average ATS {r['avgAts']})" if r["avgAts"] else "") + f", left out: {drop}, still open: "
-              f"{len(r['checkedOpen'])}, problems: {len(r['errors'])}. " + ("Sent." if r["sent"] else "Nothing was sent. To send it: --send"))
-        return 0
+              f"{len(r['checkedOpen']) + len(r['checkedOpenUrls'])}, problems: {len(r['errors'])}. "
+              + (f"GradHarbour refused it: {r['refused'][0]}" if r["refused"] else "Sent." if r["sent"] else "Nothing was sent. To send it: --send"))
+        return 1 if r["refused"] else 0
     most, send = ws.limit("parallel"), getattr(a, "send", False)
+    data, ids = on_roster(link), linked(store)
+    on_it = {p["candidateId"]: p for p in data["people"]}
     if a.cmd == "pull":
-        rows = each(store, cids, lambda cid, out, alive: pull(link, store, cid, out), most)
+        rows = each(store, cids, lambda cid, out, alive: pull(link, store, cid, out, on_it.get(ids[cid]["id"], {})), most)
     else:
-        data, ids = on_roster(link), linked(store)
-        on_it = {p["candidateId"]: p for p in data["people"]}
         rows = each(store, cids, lambda cid, out, alive: Push(link, store, cid, out, alive, send, set(a.job), on_it.get(ids[cid]["id"], {})).run(),
                     min(most, data.get("parallel") or most))
     ok = all(r["ok"] for r in rows)

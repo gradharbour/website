@@ -173,7 +173,7 @@ class World(unittest.TestCase):
         return subprocess.Popen([sys.executable, str(HERE / "test_gradharbour.py"), "--tool", *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", **kw)
 
     def customers(self, *ids, **given):
-        """People of GradHarbour who are active clients here, with their papers confirmed. Returns their ids here."""
+        """People of GradHarbour who are active clients here, with their facts confirmed there by the team. Returns their ids here."""
         for id in ids:
             self.person(id, **given)
         self.tool("roster", "--save")
@@ -181,6 +181,7 @@ class World(unittest.TestCase):
             _, cid, _, _ = PEOPLE[id]
             for path in (DEMO / "profile").iterdir():
                 (self.home / "clients" / cid / "profile" / path.name).write_bytes(theirs(path.read_bytes(), id))
+            self.op("facts", id=id, text=(self.home / "clients" / cid / "profile" / "facts.md").read_text(encoding="utf-8"))
             self.store.save_client({"id": cid, "status": "active"})
         return [PEOPLE[id][1] for id in ids]
 
@@ -293,7 +294,7 @@ class OneCustomer(World):
             self.assertNotIn(secret, seen)                       # what the customer's own pages get
 
     def test_pull(self):
-        """pull: record, answers, wishes, schedule, draft facts, roles, decisions, employer news; newer work here stays"""
+        """pull: record, answers, wishes, schedule, confirmed facts, roles, decisions, employer news; newer work here stays"""
         cid, = self.customers("p-nora")
         desk = gh.Link(self.url, self.op("agent", name="apply-desk")["key"])
         nora = gh.Person(desk, "p-nora", "nora.byrne@example.com")
@@ -331,10 +332,7 @@ class OneCustomer(World):
                          ("level", 88, "GradHarbour"))
         self.assertEqual([jobs[x].get("handoff") for x in ("Acme Foods", "Globex")], [gh.WITH_TEAM, None])       # it has its CV: nothing to do here
         papers = self.home / "clients" / cid / "profile"
-        self.assertNotIn("DRAFT", (papers / "facts.md").read_text(encoding="utf-8"))          # facts that a person worked on stay
-        draft = (papers / "facts.new.md").read_text(encoding="utf-8")
-        self.assertIn("- Wrote 120 blog posts", draft)
-        self.assertNotIn("Stamp", draft)
+        self.assertNotIn("DRAFT", (papers / "facts.md").read_text(encoding="utf-8"))          # the facts that the team confirmed
         seq = self.store.changes(limit=100000)["next"]
         self.assertEqual(self.tool("pull", cid)["clients"][0]["did"], [])
         self.assertEqual(self.store.changes(seq)["items"], [])   # a second pull changes nothing
@@ -433,17 +431,21 @@ class OneCustomer(World):
                          ("+353 20 915 0199",) * 2)              # a new number is on the next resume
 
     def test_facts(self):
-        """facts of a new customer: a draft from the form and their own CV that says so, and no CV goes out before a person confirmed it"""
+        """facts of a new customer: our draft goes to the team, only what they confirmed comes back, no CV goes before, and then the work starts"""
         self.person("p-nora")
         self.op("cv", id="p-nora", email="nora.byrne@example.com", base64=base64.b64encode(pdf("Marketing Assistant", "Quillstone Media, 2022 to 2025")).decode())
         self.tool("roster", "--save")
-        did = self.tool("pull", "nora-byrne")["clients"][0]["did"]
-        self.assertIn("a draft, go through it", next(x["text"] for x in did if x["kind"] == "facts"))
+        row = self.tool("pull", "nora-byrne")["clients"][0]
+        self.assertEqual([x["state"] for x in row["did"] if x["kind"] == "facts"], ["sent"])
+        self.assertIn("nobody has confirmed the customer's facts", " ".join(x["why"] for x in row["waits"]))
         path = self.home / "clients" / "nora-byrne" / "profile" / "facts.md"
         draft = path.read_text(encoding="utf-8")
         for text in ("**DRAFT, to be confirmed.**", "- Name: Nora Byrne (to be confirmed)", "- Now: Marketing Assistant, Quillstone Media (to be confirmed)", "Missing: a table",
                      "## From their own CV (to be confirmed)", "\n> Quillstone Media, 2022 to 2025\n"):
             self.assertIn(text, draft)
+        self.assertNotIn("Stamp", draft)                         # the permission itself is only in the record
+        theirs_now = self.op("readFacts", id="p-nora")
+        self.assertEqual((theirs_now["draft"]["text"].strip(), theirs_now["confirmed"]), (draft.strip(), None))
         self.assertEqual([x.name for x in self.home.rglob("*") if x.suffix == ".pdf"], [])      # GradHarbour's rule: the file is never kept
         self.assertIn("never saved here", path.with_name("base_cv.txt").read_text(encoding="utf-8"))
         self.assertEqual({what for what, _ in self.missing("nora-byrne")}, {"facts"})        # only what a person has to do
@@ -461,21 +463,27 @@ class OneCustomer(World):
         self.assertIn("Canva", path.read_text(encoding="utf-8"))
         c = json.loads(file.read_text(encoding="utf-8"))
         self.assertEqual((c["targets"]["roles"], c["min_salary"]["amount"], c["contact"][-1]["value"]), (["Copywriter"], 35000, "linkedin.com/in/nora-byrne-example"))
-        self.assertFalse(path.with_name("facts.new.md").exists())
-        path.write_text(path.read_text(encoding="utf-8").replace("Canva", "Canva, Figma"), encoding="utf-8")
-        self.store.save_client({"id": "nora-byrne", "status": "active"})
+        self.store.save_client({"id": "nora-byrne", "status": "active"})        # a person here starts them too early
         job = self.job("p-nora", "Acme Foods")
         did, waits, _ = self.push()
         self.assertEqual(did, {("match", job): "created"})
         self.assertIn("facts are not confirmed yet", waits[0])
-        self.op("form", id="p-nora", form={**FORM, "name": "Nora Byrne", "skills": "Excel"})
-        self.tool("pull", "nora-byrne")
-        self.assertIn("Figma", path.read_text(encoding="utf-8"))
-        self.assertTrue(path.with_name("facts.new.md").exists())
-        for name in ("facts.md", "projects_certs.md"):           # a person has gone through them
-            path.with_name(name).write_bytes((DEMO / "profile" / name).read_bytes())
-        self.assertEqual(self.missing("nora-byrne"), [])         # so python tools/clients.py resume starts the work
+        self.store.save_client({"id": "nora-byrne", "status": "paused"})
+        path.with_name("projects_certs.md").write_bytes((DEMO / "profile" / "projects_certs.md").read_bytes())
+        good = (DEMO / "profile" / "facts.md").read_text(encoding="utf-8").strip() + "\n"
+        self.op("facts", id="p-nora", text=good)                 # a named person of the team read them and confirmed them
+        row = self.tool("pull", "nora-byrne")["clients"][0]
+        self.assertEqual({(x["kind"], x["state"]) for x in row["did"]}, {("facts", "written"), ("client", "active")})
+        self.assertEqual((path.read_text(encoding="utf-8"), self.missing("nora-byrne")), (good, []))
         self.assertEqual(self.push()[0], {("cv", job): "created"})
+        path.write_text(good + "- Ran a team of 40\n", encoding="utf-8")        # changed here by hand: the team's text comes back
+        self.op("form", id="p-nora", form={**FORM, "name": "Nora Byrne", "skills": "Excel"})
+        row = self.tool("pull", "nora-byrne")["clients"][0]
+        self.assertEqual([x["state"] for x in row["did"] if x["kind"] == "facts"], ["written", "sent"])     # and a new draft goes up
+        self.assertEqual(path.read_text(encoding="utf-8"), good)
+        theirs_now = self.op("readFacts", id="p-nora")
+        self.assertIn("Excel", theirs_now["draft"]["text"])
+        self.assertEqual(theirs_now["confirmed"]["text"].strip(), good.strip())
 
     def test_closed_and_skipped(self):
         """closed jobs: sent as closed when the role was there, never sent when it was not; closed or taken back there is so here"""
@@ -548,7 +556,7 @@ class ManyCustomers(World):
         self.assertEqual(set(clients), {"nora-byrne", "nora-byrne-2", "omar-haddad"})
         second, = [c for c in clients.values() if c["email"] == "n.byrne@example.org"]
         self.assertEqual((second["external"]["gradharbour"], second["end"], second["consent_on"], second["status"]),
-                         ({"id": "p-mei", "email": "n.byrne@example.org"}, "2027-03-31", "2026-12-02", "paused"))
+                         ({"id": "p-mei", "email": "n.byrne@example.org", "new": True}, "2027-03-31", "2026-12-02", "paused"))
         plan = json.loads((self.home / "clients" / second["id"] / "data" / "settings" / "schedule.json").read_text(encoding="utf-8"))
         self.assertEqual((plan["daily_target"], plan["weekly_target"]), (3, 5))
         self.assertEqual({p["state"] for p in self.tool("roster", "--save")["people"]}, {"same"})
@@ -670,7 +678,7 @@ class ManyCustomers(World):
 
 class Limits(World):
     def test_held_back_before_the_call(self):
-        """ATS under 85, checks not passed, daily limit, paused there or here, an employer they do not want, no https link: held back with the reason"""
+        """ATS under the team's lowest score, checks not passed, daily limit, paused there or here, an employer they do not want, no https link: held back with the reason"""
         self.customers("p-nora", dailyCap=1)
         best, second = self.job("p-nora", "Acme Foods", fit=95, handoff="Stopped: CAPTCHA on the form"), self.job("p-nora", "Globex", fit=70)
         did, waits, _ = self.push()
@@ -679,6 +687,7 @@ class Limits(World):
         queue = self.op("state")["queue"]
         self.assertEqual({q["reason"] for q in queue.values()} - {None, ""}, {"captcha"})
         self.op("cap", id="p-nora", dailyCap=12)
+        self.op("settings", id="p-nora", settings={"resume.limits.ats": 85})     # 60 is the standard, and the team may ask for more
         low, unchecked, plain_http = self.job("p-nora", "Initech"), self.job("p-nora", "Hooli", gates_passed=False), self.job("p-nora", "Vandelay", link="http://jobs.example.com/v")
         self.job("p-nora", "Umbrella (Ireland) Ltd")             # "Umbrella Corp" is on their list of employers they never want
         (self.home / "clients" / "nora-byrne" / "jobs" / "jd-initech.txt").write_text(
@@ -692,7 +701,7 @@ class Limits(World):
         self.set("p-nora", low, jd_file=None)                    # would go now
         did, waits, _ = self.push()
         self.assertEqual(did, {})
-        self.assertIn("the team has paused Apply Desk for this customer", " ".join(waits))
+        self.assertIn(gh.PAUSED, " ".join(waits))
         self.op("desk", id="p-nora", on=True)
         self.store.save_client({"id": "nora-byrne", "status": "paused"})
         self.set("p-nora", second, status="closed")
@@ -745,8 +754,8 @@ class Limits(World):
         self.op("runs", limit=500)
         self.assertEqual(self.push()[0], {("match", second): "created", ("cv", second): "created"})
         self.op("mode", id="p-nora", mode="withdrawn")
-        self.assertIn("took back their permission", self.push()[1][0])
-        self.assertIn("took back their permission", self.tool("pull", "--all")["clients"][0]["waits"][0]["why"])
+        self.assertIn("Application Support is stopped", self.push()[1][0])
+        self.assertIn("Application Support is stopped", self.tool("pull", "--all")["clients"][0]["waits"][0]["why"])
 
     def test_cv_already_there(self):
         """a CV of another agent stays unless the job is named, and an approved CV always stays"""

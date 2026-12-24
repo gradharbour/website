@@ -116,8 +116,23 @@ const OPS = {
   mode({ id, mode }) { sql.prepare('UPDATE application_permissions SET mode = ? WHERE candidate_id = ?').run(mode, id); },
   deletion({ id }) { sql.prepare('INSERT INTO service_deletion_requests VALUES (?, ?)').run(id, now()); },
   // The team's button Start or Pause Apply Desk for one customer.
-  desk({ id, on }) { sql.prepare('UPDATE applydesk_autopilot SET running = ? WHERE candidate_id = ?').run(on ? 1 : 0, id); },
-  cap({ id, dailyCap }) { sql.prepare('UPDATE applydesk_autopilot SET daily_cap = ? WHERE candidate_id = ?').run(dailyCap, id); },
+  desk({ id, on }) { sql.prepare('UPDATE applydesk_autopilot SET running = ?, version = version + 1 WHERE candidate_id = ?').run(on ? 1 : 0, id); },
+  cap({ id, dailyCap }) { sql.prepare('UPDATE applydesk_autopilot SET daily_cap = ?, version = version + 1 WHERE candidate_id = ?').run(dailyCap, id); },
+  // Operations > Control, with the real routes: the list of all settings, one customer's settings ({ key: value }), the facts, and orders.
+  async catalogue() { return (await site('GET', '/api/staff/engine/defaults', owner)).catalogue; },
+  async settings({ id, settings }) {
+    const path = `/api/staff/candidates/${encodeURIComponent(id)}/engine`;
+    const { version } = await site('GET', path, owner);
+    return site('PUT', path, owner, { version, change: { settings } });
+  },
+  async facts({ id, text, confirm = true }) { // confirm: what a named person of the team does after they read it
+    const path = `/api/staff/candidates/${encodeURIComponent(id)}/facts`;
+    const { version } = await site('GET', path, owner);
+    return site('PUT', path, owner, { version, text, confirm });
+  },
+  async readFacts({ id }) { return site('GET', `/api/staff/candidates/${encodeURIComponent(id)}/facts`, owner); },
+  async order(order) { return site('POST', '/api/staff/engine/orders', owner, order); },
+  async orderBack({ id }) { await site('DELETE', '/api/staff/engine/orders/' + id, owner); },
   async runs({ limit }) { await site('PUT', '/api/staff/crm/settings', owner, { key: 'spend', value: { whatsappAi: 0, cloudRuns: limit, digest: false } }); },
   async agent({ name }) { return { key: (await site('POST', '/api/staff/agents', owner, { name })).key }; },
   async revoke({ name }) { await site('DELETE', '/api/staff/agents/' + name, owner); },
@@ -141,18 +156,21 @@ const OPS = {
   },
   // Everything kept about each person, for the tests to compare.
   state() {
-    const people = Object.fromEntries(rows('SELECT id, email FROM candidates').map(({ id, email }) => [id, { email, matches: [], cvs: [], applications: [], updates: [], runs: [] }]));
-    for (const row of rows(`SELECT id, candidate_id AS who, company, role, location, url, notes, source, decision, decline_reason AS declineReason,
-      closed_at AS closedAt, closed_reason AS closedReason, fit_json AS fit FROM matches ORDER BY created_at, id`)) people[row.who].matches.push({ ...row, fit: JSON.parse(row.fit || 'null') });
-    for (const row of rows(`SELECT id, candidate_id AS who, match_id AS matchId, filename, sha256, ats_score AS ats, ats_detail_json AS detail, ats_missing_json AS missing,
+    const people = Object.fromEntries(rows('SELECT id, email FROM candidates').map(({ id, email }) => [id, { email, matches: [], cvs: [], applications: [], updates: [], runs: [], working: [], deliverables: [] }]));
+    for (const row of rows(`SELECT id, candidate_id AS who, company, role, location, url, notes, source, decision, decline_reason AS declineReason, run_id AS runId,
+      closed_at AS closedAt, closed_reason AS closedReason, fit_json AS fit, eval_json AS eval FROM matches ORDER BY created_at, id`)) people[row.who].matches.push({ ...row, fit: JSON.parse(row.fit || 'null'), eval: JSON.parse(row.eval || 'null') });
+    for (const row of rows(`SELECT id, candidate_id AS who, match_id AS matchId, filename, sha256, ats_score AS ats, ats_detail_json AS detail, ats_missing_json AS missing, run_id AS runId,
       docx_sha256 AS docx, cover_letter_text AS letter FROM application_cv_versions ORDER BY created_at, id`)) people[row.who].cvs.push({ ...row, stored: files.has('candidate-cvs/' + row.id) });
     for (const row of rows(`SELECT a.id, m.candidate_id AS who, a.match_id AS matchId, m.url, a.status, a.submitted_on AS submittedOn, a.notes, a.evidence_url AS evidenceUrl,
       a.follow_up_on AS followUpOn, a.cover_letter AS coverLetter, v.sha256 AS cvSha256 FROM applications a JOIN matches m ON m.id = a.match_id
       LEFT JOIN application_cv_versions v ON v.id = a.cv_version_id ORDER BY a.created_at, a.id`)) people[row.who].applications.push(row);
-    for (const row of rows('SELECT application_id AS applicationId, candidate_id AS who, category, sender, subject, received_at AS receivedAt FROM application_updates')) people[row.who].updates.push(row);
-    for (const row of rows('SELECT candidate_id AS who, agent, found, built, dropped_json AS dropped, avg_ats AS avgAts, errors_json AS errors FROM applydesk_runs')) people[row.who].runs.push(row);
+    for (const row of rows('SELECT application_id AS applicationId, candidate_id AS who, category, sender, subject, received_at AS receivedAt, meeting_json AS meeting FROM application_updates')) people[row.who].updates.push(row);
+    for (const row of rows('SELECT candidate_id AS who, agent, found, built, dropped_json AS dropped, avg_ats AS avgAts, errors_json AS errors, run_id AS runId FROM applydesk_runs')) people[row.who].runs.push(row);
+    for (const row of rows(`SELECT id, candidate_id AS who, agent, state, step, done, total, note, steps_json AS steps, waits_json AS waits, order_id AS orderId, settings_rev AS rev
+      FROM engine_runs ORDER BY started_at, id`)) people[row.who].working.push({ ...row, steps: JSON.parse(row.steps), waits: JSON.parse(row.waits) });
+    for (const row of rows('SELECT * FROM service_deliverables')) people[row.candidate_id].deliverables.push(row);
     const queue = Object.fromEntries(rows('SELECT match_id AS id, state, reason, route FROM applydesk_queue').map(({ id, ...row }) => [id, row]));
-    return { people, queue, leases: rows('SELECT candidate_id AS who, stage, agent FROM agent_leases WHERE expires_at > ?', now()) };
+    return { people, queue, orders: rows('SELECT id, candidate_id AS who, kind, state, message, run_id AS runId FROM engine_orders ORDER BY id'), leases: rows('SELECT candidate_id AS who, stage, agent FROM agent_leases WHERE expires_at > ?', now()) };
   },
   // What the customer's own pages get, to prove that nothing internal is in it.
   async view({ id, email }) { return { progress: await site('GET', '/api/progress', as(id, email)), details: await site('GET', '/api/me/details', as(id, email)) }; },
