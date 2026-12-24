@@ -126,7 +126,7 @@ body:is(.gh-v3, .customer-page) .button.primary:hover { background: var(--gh-act
 }
 
 body.customer-page .customer-content :is(.portal-panel, .d-card),
-body.customer-page :is(.d-sheet, .wa-chat, .crm-board > *, .cd-today) {
+body.customer-page :is(.d-sheet, .wa-chat, .crm-board > *) {
   border-color: var(--gh-line);
   border-radius: var(--gh-radius);
   background: var(--gh-paper);

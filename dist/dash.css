@@ -198,12 +198,6 @@
 .f-cc { display: grid; gap: var(--space-4, 16px); margin-bottom: var(--space-8, 32px); }
 .f-cc .d-kpis { --kpi-cols: 5; }
 .f-row { display: grid; gap: var(--space-4, 16px); grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: start; }
-.f-drill { position: fixed; z-index: 30; inset: 0 0 0 auto; width: min(560px, 100%); overflow-y: auto; padding: var(--space-6, 24px); border-left: 1px solid var(--d-line); background: var(--d-card); box-shadow: var(--shadow-lg, -20px 0 60px #0003); }
-.f-drill[hidden] { display: none; }
-.f-drill-head { display: flex; justify-content: space-between; align-items: start; gap: 12px; margin-bottom: var(--space-4, 16px); }
-.f-drill-head h2 { font: 500 1.6rem/1.15 var(--font-display); }
-.f-drill section + section { margin-top: var(--space-5, 20px); }
-.f-drill h3 { font: 600 var(--text-sm, 14px)/1.3 var(--font); color: var(--d-ink-2); margin-bottom: 8px; }
 .f-scrim { position: fixed; inset: 0; z-index: 29; background: #0006; }
 .f-scrim[hidden] { display: none; }
 .f-tools-title { margin: var(--space-8, 32px) 0 var(--space-3, 12px); font: 500 1.5rem/1.2 var(--font-display); }

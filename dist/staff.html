@@ -6,14 +6,12 @@
 <meta name="robots" content="noindex"><meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <title>GradHarbour operations</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png"><script src="theme.js"></script><script src="/staff-side.js"></script>
 <link rel="stylesheet" href="hirebridge.css"><link rel="stylesheet" href="portal.css"><link rel="stylesheet" href="/funnel.css"><link rel="stylesheet" href="/dash.css"><link rel="stylesheet" href="/customer-v2.css"><link rel="stylesheet" href="/dash-premium.css"><link rel="stylesheet" href="/dash-polish.css"><link rel="stylesheet" href="/staff-premium.css"><link rel="stylesheet" href="/staff-crm.css">
-<link rel="stylesheet" href="/staff-file.css"><link rel="stylesheet" href="/staff-jobs-found.css">
+<link rel="stylesheet" href="/staff-customers.css"><link rel="stylesheet" href="/staff-jobs-found.css">
 <script defer src="/account-menu.js"></script>
 <script type="module" src="staff.js"></script>
 <script type="module" src="application-operations.js"></script>
-<script type="module" src="staff-services.js"></script>
-<script type="module" src="/staff-file.js"></script>
+<script type="module" src="/staff-funnel.js"></script>
 <script type="module" src="staff-customers.js"></script>
-<script type="module" src="staff-setup.js"></script>
 <script type="module" src="staff-whatsapp.js"></script>
 <script type="module" src="/staff-inbox.js"></script>
 <script type="module" src="/staff-mail-drafts.js"></script>
@@ -100,142 +98,38 @@
 </div>
 <div class="s-view" id="customers" data-need="ops" hidden>
 <section class="portal-panel cd" id="customer-progress" data-need="ops" hidden aria-labelledby="customer-progress-title">
-  <div class="cd-head"><div><h2 id="customer-progress-title">Customers</h2><p>Every customer's progress, plan, CVs and applications. Press a customer to manage them.</p></div>
-    <button class="button secondary" id="refresh-progress" type="button">Refresh</button></div>
+  <div class="cd-head"><div><h2 id="customer-progress-title">Customers</h2><p>Press a name to see their jobs, CVs, details, services and emails, and to work for them.</p></div>
+    <div class="cd-head-side"><button class="button primary compact" id="cd-new-open" type="button">New customer</button><button class="button secondary compact" id="refresh-progress" type="button">Refresh</button></div></div>
+  <div id="cd-new"></div>
   <p id="progress-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <div class="cd-kpis" id="cd-kpis" role="group" aria-label="Customer totals"></div>
-  <details class="cd-today" open><summary><h3>Today</h3><span class="cd-today-count" id="cd-today-count"></span></summary>
+  <details class="cd-today"><summary><h3>Today</h3><span class="cd-today-count" id="cd-today-count"></span></summary>
     <ul id="founder-actions" class="cd-today-list"></ul></details>
   <form class="cd-tools" id="cd-tools" role="search" aria-label="Find and sort customers">
     <label class="cd-search">Search<input type="search" id="cd-search" maxlength="120" autocomplete="off"></label>
-    <div class="cd-seg" id="cd-show" role="group" aria-label="Show"></div>
-    <label>Service<select id="cd-service"><option value="">Any service</option></select></label>
-    <label>Auto-apply<select id="cd-mode"><option value="">Any</option><option value="active">On</option><option value="paused">Paused</option><option value="withdrawn">Stopped</option><option value="off">Off</option></select></label>
+    <label>Show<select id="cd-show"></select></label>
+    <span class="cd-drop-box"><button type="button" class="button secondary cd-drop" id="cd-filters-open" popovertarget="cd-filters">Filters <span class="cd-badge" id="cd-filters-count"></span></button>
+      <span class="cd-pop is-form" id="cd-filters" popover><label>Service<select id="cd-service"><option value="">Any service</option></select></label>
+        <label>Applications<select id="cd-mode"><option value="">Any</option><option value="active">On</option><option value="paused">Paused</option><option value="withdrawn">Stopped</option><option value="off">Not started</option></select></label></span></span>
     <label>Sort<select id="cd-sort"></select></label>
     <div class="cd-seg cd-view" role="group" aria-label="View"><button type="button" id="cd-view-cards" aria-pressed="true">Cards</button><button type="button" id="cd-view-table" aria-pressed="false">Table</button></div>
   </form>
-  <p class="cd-count"><span id="cd-count" aria-live="polite"></span> <button class="gh-link-button" id="cd-clear" type="button" hidden>Clear filters</button></p>
+  <p class="cd-count"><span id="cd-count" aria-live="polite"></span> <button class="gh-link-button" id="cd-clear" type="button" hidden>Show all customers</button></p>
   <div id="cd-cards-box"><div class="cd-groups" id="cd-cards"></div></div>
-  <div id="cd-table-box" hidden><div class="gh-table-scroll"><table class="gh-founder-table gh-customer-table">
-    <thead><tr><th scope="col">Customer</th><th scope="col">LinkedIn</th><th scope="col">Services</th><th scope="col">This week</th><th scope="col">All time</th>
-      <th scope="col">CV score</th><th scope="col">Last update</th><th scope="col">Needs</th></tr></thead>
-    <tbody id="founder-customers" data-compact="8"></tbody></table></div></div>
+  <div id="cd-table-box" hidden><div class="gh-table-scroll"><table class="gh-founder-table cd-table">
+    <thead><tr><th scope="col">Customer</th><th scope="col">Status</th><th scope="col">Services</th><th scope="col">This week</th><th scope="col">To decide</th>
+      <th scope="col">Applied</th><th scope="col">Interviews · offers</th><th scope="col">CV score</th><th scope="col" aria-label="Open"></th></tr></thead>
+    <tbody id="founder-customers" data-compact="12"></tbody></table></div></div>
+  <div id="cd-others"></div>
 </section>
-<section class="portal-panel s-paid-panel" id="service-access" data-need="ops" hidden aria-labelledby="service-access-title">
-  <h2 id="service-access-title">Service access</h2><p>Every paid service with its purchase and expiry dates, the soonest to end first. Open a name to give, change or remove access.</p>
-  <button class="button secondary" id="refresh-service-access" type="button">Refresh service access</button>
-  <div class="s-paid-views" id="service-access-views" role="group" aria-label="Which services to show"></div>
+<details class="portal-panel cd-fold" id="service-access" data-need="ops" hidden>
+  <summary><h2>Paid services of every customer</h2></summary>
+  <div class="cd-tools"><label>Show<select id="service-access-view"><option value="active">Active</option></select></label></div>
   <p id="service-access-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
-  <div class="gh-table-scroll"><table class="gh-founder-table s-paid-table">
-    <thead><tr><th scope="col">Customer</th><th scope="col">Service</th><th scope="col">Purchased</th><th scope="col">Expires</th><th scope="col">Status</th></tr></thead>
+  <div class="gh-table-scroll"><table class="gh-founder-table cd-table">
+    <thead><tr><th scope="col">Customer</th><th scope="col">Service</th><th scope="col">Bought</th><th scope="col">Ends</th><th scope="col">Status</th></tr></thead>
     <tbody id="service-access-rows" data-compact="8"></tbody></table></div>
-</section>
-<section class="portal-panel" id="candidates" data-need="ops" hidden>
-  <h2>Candidates</h2><p>Choose a customer to open their whole file: account and sign-ins, services, job work, emails, support and every recorded step.</p>
-  <details class="portal-item s-fold" id="setup-new"><summary><h3>Set up a new customer</h3></summary>
-    <p>For a lead who gave us their details on a call or in a message. They get an email saying we set up their account, and they see the same record when they log in with this email.</p>
-    <form class="portal-form" id="setup-new-form">
-      <div class="fields-2"><label>Customer email<input name="email" type="email" maxlength="254" autocomplete="off" required></label>
-        <label>Full name<input name="name" maxlength="120" autocomplete="off" required></label></div>
-      <div class="fields-2"><label>From a<select name="channel" required><option value="whatsapp-call">WhatsApp call</option><option value="whatsapp">WhatsApp message</option><option value="phone">Phone call</option><option value="email">Email</option><option value="in-person">In person</option></select></label>
-        <label>Note for the team<input name="note" maxlength="300" autocomplete="off"></label></div>
-      <button class="button primary" type="submit">Set up customer</button><p class="portal-feedback" id="setup-new-feedback" role="status" tabindex="-1" hidden></p>
-    </form>
-  </details>
-  <form class="portal-form" id="candidate-search" role="search" aria-label="Find customer accounts">
-    <label>Find a customer<input type="search" name="q" maxlength="160"></label>
-    <button class="button secondary" type="submit">Search accounts</button>
-  </form>
-  <form class="portal-form"><label>Candidate<select id="candidate-select"><option value="">Select a candidate</option></select></label></form>
-  <button class="button secondary" id="more-candidates" type="button" hidden>Load more accounts</button>
-  <button class="button secondary" id="refresh-candidate" type="button" disabled>Refresh candidate</button>
-  <p id="candidate-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
-  <div id="candidate-work" hidden>
-    <div class="portal-item s-file" id="customer-file" aria-label="Customer file" hidden></div>
-    <div class="portal-item" id="candidate-profile"></div>
-    <details class="portal-item s-fold" id="setup-service"><summary><h3>Applications on their behalf</h3></summary>
-      <p>Fill the customer’s application form and turn the service on, pause it or stop it. It is the same record the customer sees under Details: their edits show here and yours show there. Nothing needs the customer’s approval. They get an email each time the service goes on, is paused or is stopped.</p>
-      <p id="setup-state" role="status"></p>
-      <form class="portal-form" id="setup-form" novalidate>
-        <fieldset><legend>How we got these details</legend>
-          <div class="fields-2"><label>From a<select name="channel" required><option value="whatsapp-call">WhatsApp call</option><option value="whatsapp">WhatsApp message</option><option value="phone">Phone call</option><option value="email">Email</option><option value="in-person">In person</option></select></label>
-            <label>Note for the team<input name="note" maxlength="300" autocomplete="off"></label></div>
-        </fieldset>
-        <fieldset><legend>CV</legend>
-          <p id="setup-cv"></p>
-          <label>Upload their CV (PDF)<input type="file" name="cvFile" accept="application/pdf,.pdf"></label>
-          <button class="button secondary" type="button" id="setup-cv-upload">Upload CV</button>
-        </fieldset>
-        <fieldset><legend>CV and experience</legend>
-          <label>Full name<input name="name" maxlength="120"></label>
-          <label>Experience summary<textarea name="experience" maxlength="500" rows="2"></textarea></label>
-          <label>Verified skills<textarea name="skills" maxlength="1500" rows="2"></textarea></label>
-          <label>Verified experience, education and achievements<textarea name="facts" maxlength="12000" rows="6"></textarea></label>
-          <label>LinkedIn profile URL<input name="linkedin" type="url" maxlength="2048"></label>
-        </fieldset>
-        <fieldset><legend>Job preferences</legend>
-          <div class="fields-2"><label>Target roles, separated by commas<input name="roles" maxlength="400"></label>
-            <label>Preferred locations<input name="locations" maxlength="400"></label></div>
-          <div class="fields-2"><label>Industries<input name="industries" maxlength="400"></label>
-            <label>Acceptable commute<input name="commute" maxlength="300"></label></div>
-          <div class="fields-2"><label>Work arrangements<input name="workModes" maxlength="100"></label>
-            <label>Experience level<input name="seniority" maxlength="80"></label></div>
-          <div class="fields-2"><label>Employment types<input name="employmentTypes" maxlength="120"></label>
-            <label>Programme types<input name="programmeTypes" maxlength="120"></label></div>
-          <label>Availability they are happy to share<input name="availability" maxlength="500"></label>
-          <label><input type="checkbox" name="availabilityReplies"> Reply with this availability when an employer asks</label>
-          <div class="fields-2"><label>Daily application limit<input name="dailyLimit" type="number" min="1" max="20" value="5"></label>
-            <label>Minimum annual salary in euro, if any<input name="minimumPay" type="number" min="1" max="10000000"></label></div>
-          <div class="fields-2"><label>Authorised to work where you are applying<select name="authorised"><option value="">Choose one</option><option value="yes">Yes</option><option value="no">No</option></select></label>
-            <label>Sponsorship<select name="sponsorship"><option value="">Choose one</option><option value="needs">Needs sponsorship</option><option value="no">Does not need sponsorship</option></select></label></div>
-          <label>Work authorisation details<textarea name="workRight" maxlength="600" rows="2"></textarea></label>
-          <label>Excluded employers, separated by commas<textarea name="exclusions" maxlength="1500" rows="2"></textarea></label>
-          <label>Reusable application answers<textarea name="answers" maxlength="4000" rows="3"></textarea></label>
-          <label>Application emails<select name="mail"><option value="each">Each submitted application</option><option value="digest">Daily digest</option><option value="none">Reports only</option></select></label>
-        </fieldset>
-        <div class="portal-actions">
-          <button class="button secondary" type="button" id="setup-save-draft">Save form</button>
-          <button class="button primary" type="button" id="setup-turn-on">Save and turn on</button>
-          <button class="button secondary" type="button" id="setup-pause">Pause applications</button>
-          <button class="button secondary" type="button" id="setup-withdraw">Stop applications</button>
-        </div>
-        <p class="portal-feedback" id="setup-feedback" role="status" tabindex="-1" hidden></p>
-      </form>
-      <h4>Set-up history</h4>
-      <ul id="setup-history" class="portal-list" data-compact="5"></ul>
-    </details>
-    <details class="portal-item s-fold"><summary><h3>Add a job match</h3></summary>
-      <form class="portal-form" id="match-form">
-        <div class="fields-2"><label>Employer<input name="company" maxlength="160" required></label><label>Role title<input name="role" maxlength="160" required></label></div>
-        <label>Location<input name="location" maxlength="160" required></label>
-        <label>Job advert URL<input name="url" type="url" maxlength="2048" required></label>
-        <label>Why this role fits (visible to candidate)<textarea name="notes" rows="3" maxlength="1000"></textarea></label>
-        <button class="button primary" type="submit">Add to shortlist</button><p class="portal-feedback" id="match-save" role="status" hidden></p>
-      </form>
-    </details>
-    <div class="portal-item"><h3>Shortlist</h3><p>The team decides each role, and a named person checks each application. Record the submission once it’s confirmed.</p>
-    <p id="record-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p><ul id="staff-matches" class="portal-list" data-compact="6"></ul></div>
-    <div class="portal-item" id="candidate-services"><h3>Services and progress</h3>
-      <p id="candidate-services-summary"></p>
-      <p><a id="candidate-weekly" hidden target="_blank" rel="noopener">Open weekly summary</a></p>
-      <h4>CV and LinkedIn work</h4>
-      <ul id="candidate-deliverables" class="portal-list"></ul>
-      <details class="s-fold"><summary>Update a service</summary>
-      <form class="portal-form" id="deliverable-form">
-        <div class="fields-2">
-          <label>Service<select name="service"><option value="cv">CV Rewrite</option><option value="linkedin">LinkedIn Profile Optimisation</option><option value="cover-letter">Cover letter</option><option value="interview">Mock interview</option></select></label>
-          <label>Status<select name="status"><option value="not_started">Not started</option><option value="in_progress">In progress</option><option value="delivered">Delivered</option></select></label>
-        </div>
-        <label>Note (visible to the customer)<textarea name="note" rows="2" maxlength="1000"></textarea></label>
-        <label>File link (https, optional)<input name="fileUrl" type="url" maxlength="500"></label>
-        <button class="button primary" type="submit">Save service status</button><p class="portal-feedback" id="deliverable-feedback" role="status" hidden></p>
-      </form>
-      </details>
-      <h4>Applications with keyword match</h4><ul id="candidate-progress" class="portal-list" data-compact="5"></ul>
-    </div>
-    <div class="portal-item"><h3>Applications</h3><ul id="staff-applications" class="portal-list" data-compact="5" data-compact-pager="more-staff-applications"></ul><button class="button secondary" id="more-staff-applications" type="button" hidden>Load older applications</button></div>
-  </div>
-</section>
+</details>
 </div>
 <div class="s-view" id="contacts" data-need="ops" hidden>
 <section class="portal-panel" id="contacts-root" aria-labelledby="contacts-title"></section>

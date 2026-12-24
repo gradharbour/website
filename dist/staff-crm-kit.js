@@ -47,8 +47,10 @@ export function whenViewOpens(element, load) {
 
 // ---------- One customer ----------
 // Opens the customer's window over whatever tab is open (staff-customer-window.js). An id or an email is enough.
-// tab: overview, jobs, services, resume, account, emails or timeline. job: the application or match to open in Jobs applied.
+// tab: overview, jobs, details, services, resume, emails, account or timeline. job: the application or match to open in Jobs applied.
 export const openCustomer = (detail) => window.dispatchEvent(new CustomEvent('gh:open-customer', { detail }));
+// Something about a customer was saved: their window and the lists they stand in (Customers, Service access) ask for it again.
+export const customerChanged = (id) => window.dispatchEvent(new CustomEvent('gh:customer-changed', { detail: { id } }));
 // The customer's own dashboard as they see it, read only (server/customer-view.mjs; owners and admins).
 export const customerDashboard = (id, part = '') => '/dashboard?customer=' + encodeURIComponent(id) + (part ? '#' + part : '');
 

@@ -1,9 +1,9 @@
 // Shared pieces of Operations > Customers: the page (staff-customers.js), one customer's window (staff-customer-window.js) and its tabs.
 // One place for the words and the small parts, so a date, a count, a status or a line of a list reads the same in all of them.
 import { api, dateLabel } from '/portal-shared.js';
-import { chip, copy, el } from '/staff-crm-kit.js';
+import { chip, copy, customerChanged, el } from '/staff-crm-kit.js';
 
-export { chip, el };
+export { chip, customerChanged, el };
 export const person = (id, part) => '/api/staff/candidates/' + encodeURIComponent(id) + '/' + part;
 export const plural = (count, word) => count + ' ' + (count === 1 ? word : /[^aeiou]y$/.test(word) ? word.slice(0, -1) + 'ies' : word + 's');
 
@@ -60,7 +60,7 @@ export function copyButton(text, value) {
 // the server's (autopilotState in server/applydesk-autopilot.mjs).
 export const paying = (row) => (row.services || []).length > 0;
 const applying = (row) => (row.services || []).some((item) => ['application-support', 'job-search'].includes(item.service));
-const ENGINE = { 'missing-cv': ['CV missing', 'warn'], 'no-facts': ['Details missing', 'warn'], 'service-off': ['Details missing', 'warn'], paused: ['Paused by the team', 'warn'],
+const ENGINE = { 'missing-cv': ['CV missing', 'warn'], 'no-facts': ['Details missing', 'warn'], 'service-off': ['Details missing', 'warn'], paused: ['Paused by us', 'warn'],
   ready: ['Ready to start', 'info'] };
 export function applyStatus(row) {
   const auto = row.autopilotState || {};
@@ -68,8 +68,8 @@ export function applyStatus(row) {
   if (row.team) return ['Team account', 'info'];
   if (!paying(row)) return auto.state === 'service-ended' ? ['Service ended', 'bad'] : ['No service yet', 'muted'];
   if (!applying(row)) return row.behind.length ? ['Work to do', 'warn'] : ['Active', 'good'];
-  if (row.serviceMode === 'withdrawn') return ['Applications stopped', 'bad'];
-  if (row.serviceMode === 'paused') return ['Applications paused', 'warn'];
+  if (row.serviceMode === 'withdrawn') return ['Stopped', 'bad'];
+  if (row.serviceMode === 'paused') return ['Paused', 'warn'];
   if (auto.running && auto.state === 'running') return ['Applying', 'good'];
   return ENGINE[auto.state] || ['Active', 'good'];
 }
@@ -116,15 +116,13 @@ export function fold(title, now, kids, { open = false } = {}) {
   else box.addEventListener('toggle', fill, { once: true });
   return box;
 }
-// A drop-down with links, buttons or a short list. The browser closes it on Escape and on a press beside it.
-let drops = 0;
-export function drop(label, kids, { name = '', quiet = false } = {}) {
-  const pop = el('div', { class: 'cd-pop', popover: 'auto', id: 'cd-pop-' + ++drops });
-  const opener = el('button', { type: 'button', class: quiet ? 'cd-drop is-quiet' : 'button secondary compact cd-drop', popovertarget: pop.id, 'aria-label': name || null, 'aria-expanded': 'false' }, label);
+// A box that opens beside its button (popover and popovertarget in the markup). The browser closes it on Escape and on a press beside it.
+export function hang(pop, opener, fill = () => {}) {
   const close = () => pop.hidePopover?.();
+  opener.setAttribute('aria-expanded', 'false');
   pop.addEventListener('beforetoggle', (event) => {
     if (event.newState !== 'open') return;
-    pop.replaceChildren(...[kids].flat().map((kid) => (typeof kid === 'function' ? kid(close) : kid)).flat().filter(Boolean));
+    fill();
     const at = opener.getBoundingClientRect();
     const width = Math.min(340, innerWidth - 24);
     pop.style.setProperty('--x', Math.max(12, Math.min(at.left, innerWidth - width - 12)) + 'px');
@@ -140,19 +138,27 @@ export function drop(label, kids, { name = '', quiet = false } = {}) {
     if (open) addEventListener('scroll', pop.away = away, { capture: true, passive: true });
     else removeEventListener('scroll', pop.away, { capture: true });
   });
+  return close;
+}
+// A drop-down with links, buttons or a short list. kids can be a function: what it holds is made when it opens.
+let drops = 0;
+export function drop(label, kids, { name = '', quiet = false } = {}) {
+  const pop = el('div', { class: 'cd-pop', popover: 'auto', id: 'cd-pop-' + ++drops });
+  const opener = el('button', { type: 'button', class: quiet ? 'cd-drop is-quiet' : 'button secondary compact cd-drop', popovertarget: pop.id, 'aria-label': name || null }, label);
+  const close = hang(pop, opener, () => pop.replaceChildren(...[typeof kids === 'function' ? kids() : kids].flat().filter(Boolean)));
   // A choice closes the list; a press on its plain text does not.
-  pop.addEventListener('click', (event) => { if (event.target.closest('a, button') && !event.target.closest('[data-stay]')) close(); });
+  pop.addEventListener('click', (event) => { if (event.target.closest('a, button')) close(); });
   return el('span', { class: 'cd-drop-box' }, opener, pop);
 }
 // "Application Support · 21 days left" for every service that runs. tone: the soonest end.
 export const daysText = (item) => (item.daysLeft === 0 ? 'ends today' : item.daysLeft > 365 ? 'until ' + dateLabel(item.expiresOn) : plural(item.daysLeft, 'day') + ' left');
-export function servicesDrop(row, manage) {
+export function servicesDrop(row, manage, { quiet = false } = {}) {
   const list = row.services || [];
   if (!list.length) return el('button', { type: 'button', class: 'cd-drop is-quiet', text: 'No paid service', 'aria-label': 'No paid service. Services of ' + nameOf(row), onclick: manage });
   const soon = list.filter((item) => item.daysLeft <= 14);
   return drop([plural(list.length, 'service'), soon.length ? chip(soon.some((item) => item.daysLeft <= 7) ? daysText(soon.reduce((a, b) => (a.daysLeft <= b.daysLeft ? a : b))) : 'ends soon', 'warn') : null], [
     el('ul', { class: 'cd-pop-list' }, list.map((item) => el('li', {}, el('strong', { text: item.label }), el('span', { 'data-tone': item.daysLeft <= 14 ? 'warn' : null, text: daysText(item) + ' · to ' + dateLabel(item.expiresOn) })))),
-    el('button', { type: 'button', class: 'button secondary compact', text: 'Manage services', onclick: manage })], { name: plural(list.length, 'service') + ' of ' + nameOf(row) });
+    el('button', { type: 'button', class: 'button secondary compact', text: 'Manage services', onclick: manage })], { quiet, name: plural(list.length, 'service') + ' of ' + nameOf(row) });
 }
 
 // Something that is asked for when its place is on the page: "Loading…", then what render makes of it, or the reason and a way to try again.

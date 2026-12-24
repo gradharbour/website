@@ -6,7 +6,7 @@
 // Every write goes through existing owner-guarded routes; the server checks access on every call.
 import { api, byId, dateLabel } from '/portal-shared.js';
 import { bindTips, clickable, openSheet, closeSheet, hideTip, sheetIsOpen } from '/dash-detail.js';
-import { customerDashboard, dayLabel, draggable, dropTarget, dublinDay, firstLoad, openCustomer, openPerson, realName, shiftDay, whatsappLink, whatsappText, whenStaffReady } from '/staff-crm-kit.js';
+import { customerChanged, customerDashboard, dayLabel, draggable, dropTarget, dublinDay, firstLoad, openCustomer, openPerson, realName, shiftDay, whatsappLink, whatsappText, whenStaffReady } from '/staff-crm-kit.js';
 import { showViewFor } from '/staff-views.js';
 
 const root = byId('command-centre');
@@ -1256,7 +1256,7 @@ function linkedinValue(id, link) {
         link = (await api(personPath(id, 'linkedin'), { method: 'PUT', data: { url: input.value.trim() } })).linkedin;
         const row = data.progress?.customers.find((item) => item.id === id);
         if (row) row.linkedin = link.url;
-        document.dispatchEvent(new CustomEvent('gh:linkedin-saved', { detail: { id, url: link.url } }));
+        customerChanged(id);
         paint();
         announce(link.url ? 'LinkedIn link saved' : 'LinkedIn link removed');
       } catch (error) { save.disabled = false; announce('Not saved: ' + error.message); input.focus(); }
@@ -1512,8 +1512,6 @@ whenStaffReady((session) => {
   started = true;
   canDelete = session.can.has('delete');
   canAudit = session.can.has('audit');
-  // Some screens still ask for a customer on the document (Customers, Contacts, Service access): the same window answers them.
-  document.addEventListener('gh:open-customer', (event) => openCustomer(event.detail));
   root.hidden = false;
   document.body.append(palette, help, toastRegion, menu);
   byId('s-search')?.addEventListener('click', openPalette);
