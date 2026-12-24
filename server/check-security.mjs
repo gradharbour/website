@@ -318,7 +318,10 @@ assert.equal(settings.observability?.logs?.invocation_logs, false, 'Request line
 const workflow = await readFile(new URL('.github/workflows/checks.yml', root), 'utf8');
 for (const [, action] of workflow.matchAll(/uses:\s*(\S+)/g)) assert.match(action, /^[\w.-]+\/[\w.-]+@[0-9a-f]{40}$/, action + ' is pinned to a commit');
 assert.match(workflow, /persist-credentials: false/);
-assert.match(workflow, /node server\/check-security\.mjs/);
+// GitHub runs every check by its name (server/check-*.mjs), this one too, and no step may fail in silence.
+assert.match(workflow, /^ +run: sh scripts\/run-checks\.sh \.\r?$/m);
+assert.match(await readFile(new URL('scripts/run-checks.sh', root), 'utf8'), /^ls server\/check-\*\.mjs > /m);
+assert.doesNotMatch(workflow, /continue-on-error|\|\| true/);
 
 console.warn = realWarn;
 console.log('Security checks passed.');

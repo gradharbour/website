@@ -24,7 +24,7 @@
 
 ## 23 and 24 December 2026: Operations, the customer dashboard and Scrape Studio
 
-- Live: `f39432c` (#130), site version `a1dd7838-626b-4f02-9855-ca5e00481eb5`, since 24 December, 09:05 UTC. Before it #124, #126 (migration 0047, live database exported first), #127, #128 and #129. Migrations 0044 to 0046 stay reserved by #108, #109 and #111.
+- Live: `dd9213b` (#131), site version `d737ad3d-3aa5-468a-bf71-dde8a63a2652`, since 24 December, 09:30 UTC. Before it #124, #126 (migration 0047, live database exported first), #127, #128, #129 and #130 (`f39432c`, version `a1dd7838-626b-4f02-9855-ca5e00481eb5`). Migrations 0044 to 0046 stay reserved by #108, #109 and #111.
 - Built: the faults of the backend audit, weekly and monthly reports in the dashboard and by email, jobs and hiring contacts from Scrape Studio ([contract](docs/SCRAPE-STUDIO.md)), the new customer dashboard, and Operations with one window for a customer.
 - Decided by Deepak in writing: the team decides every role and CV, and nothing asks a customer for an approval or a log-in code. Customers see only what they need. ApplyJet takes the place of Apply Desk when its own development is finished.
 - Evidence: all 71 listed checks passed on this computer and on GitHub, and 382 Python tests. Every changed screen was clicked through in a real browser with fictional customers. The team's own screens were not opened on the live site.
@@ -34,3 +34,10 @@
 - Left for later: the hourly copy to the Google Sheet reads a lot, and pressing Start for a customer with about 300 waiting roles takes 21 to 31 ms of processor time where the Free plan counts on 10.
 
 Update this checkpoint with branch, commit, test evidence, open questions and PR after each handoff. Keep issue status on GitHub authoritative.
+
+## 24 December 2026: ApplyJet and Scrape Studio as one system with Operations
+
+- Order by Deepak in writing: bring ApplyJet and Scrape Studio in, one master dashboard for all customers, everything in step, CVs with their scores, timelines and links, dropdowns, Liquid Glass, faster automations, and work that can be given to teammates.
+- Design: [the whole system](docs/superpowers/specs/2026-12-24-applyjet-studio-design.md) in nine parts and [team work](docs/superpowers/specs/2026-12-24-team-work-design.md) in three. Each part is a pull request and a release of its own.
+- Part 1, repairs and look: an employer's invitation or offer counts as that step everywhere, the letter and the CV that were really sent show, the team's own labels are right, Liquid Glass on what floats, dropdowns with a search, and a new check runs by itself (`scripts/run-checks.sh` takes every `server/check-*.mjs`).
+- Next: part 3 (settings, runs, orders, facts and a pause that stops at once, migration 0048) and part 4 (the folder `applyjet/`). Migration 0049 is for team work, 0050 for found jobs.

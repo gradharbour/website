@@ -148,6 +148,38 @@ function progressFirstReach(item, stage) {
   const dates = item.timeline.filter((step) => PROGRESS_REACH.indexOf(step.stage) >= index && step.date).map((step) => Date.parse(step.date)).filter(Number.isFinite);
   return dates.length ? Math.min(...dates) : null;
 }
+// What a message from an employer means, wherever it came in: an update that the team or Apply Desk recorded (application_updates) or a
+// message the engine read in the mailbox (job_mail_events). A receipt is no answer, and 'review' is not sorted yet. Every other kind is a
+// reply. The customer's page, the reports, the team's lists and the refund check all ask here (employerStep, or firstReachSql in a query),
+// so an invitation counts as an interview also when nobody changed the status of the application.
+const EMPLOYER_STEP = { received: 'submitted', receipt: 'submitted', review: 'submitted', interview: 'interview', 'interview-rescheduled': 'interview', offer: 'offer' };
+const employerStep = (category) => EMPLOYER_STEP[category] || 'reply';
+const progressFrom = (step) => PROGRESS_REACH.slice(PROGRESS_REACH.indexOf(step));
+// The same rule in a query: the kinds in this column that mean one of these steps.
+function employerSql(column, steps) {
+  const kinds = (list) => list.map((kind) => `'${kind}'`).join(', ');
+  const [inside, outside] = [true, false].map((wanted) => Object.keys(EMPLOYER_STEP).filter((kind) => steps.includes(EMPLOYER_STEP[kind]) === wanted));
+  return steps.includes('reply') ? `${column} NOT IN (${kinds(outside)})` : `${column} IN (${kinds(inside)})`;
+}
+// The engine sorts messages by their subject. When the team put the status back below what it read, it was none, also when the application
+// was refused or withdrawn after that, as in statusSteps. (An update that is wrong is deleted.) An invitation that was cancelled later was
+// one: its date stays with the application. events: the status changes of the application.
+const employerMisread = (step, row, date, events) => Boolean(row.applicationId) && !row[step + 'At'] && [{ status: row.status, date }, ...events]
+  .some((event) => event.date >= date && STATUS_ORDER.indexOf(event.status) < STATUS_ORDER.indexOf(step));
+// progressFirstReach in a query: when the application a first reached 'reply', 'interview' or 'offer', or a later step. A status from before
+// the site kept these dates has the date of the last change. only: this step alone and with its own date, for a count that money hangs on.
+function firstReachSql(step, { only = false } = {}) {
+  const steps = only ? [step] : progressFrom(step);
+  const marked = ['interview', 'offer'].filter((one) => steps.includes(one));
+  const below = (one) => STATUS_ORDER.slice(0, STATUS_ORDER.indexOf(one)).map((status) => `'${status}'`).join(', ');
+  const mail = steps.includes('reply') ? employerSql('e.category', steps)
+    : marked.map((one) => `${employerSql('e.category', [one])} AND (a.first_${one}_at IS NOT NULL OR a.status NOT IN (${below(one)})
+        AND NOT EXISTS (SELECT 1 FROM application_status_events s WHERE s.application_id = a.id AND s.status IN (${below(one)}) AND s.occurred_at >= e.received_at))`).join(' OR ');
+  const date = (one) => (only ? `a.first_${one}_at` : `CASE WHEN a.status = '${one}' THEN COALESCE(a.first_${one}_at, a.updated_at) ELSE a.first_${one}_at END`);
+  return `(SELECT MIN(x.at) FROM (${marked.map((one) => `SELECT ${date(one)} AS at UNION ALL `).join('')}
+      SELECT u.received_at AS at FROM application_updates u WHERE u.application_id = a.id AND ${employerSql('u.category', steps)}
+      UNION ALL SELECT e.received_at FROM job_mail_events e WHERE e.work_id = a.match_id AND (${mail})) x)`;
+}
 // A role still waiting for the team's decision (m: matches). One the Apply queue closed is not waiting for anybody, such as
 // a duplicate it dropped: no screen offers a decision for it (QA 23 Dec 2026, F3).
 const matchWaitingSql = (m) => `${m}.decision = 'pending' AND ${m}.closed_at IS NULL
@@ -181,6 +213,20 @@ const PROGRESS_ORDER = ['shortlisted', 'approved', 'declined', 'closed', 'submit
 // moved: { startDay, endDay, start, end } reads only the roles where something happened in that time, each with its whole timeline: what a
 // weekly or monthly report counts (customer-reports.mjs), however many roles the customer has.
 const PROGRESS_LIMIT = 500;
+// The CV of a role: the version stored with its application, and nothing when none is stored: a newer version or the customer's own file is
+// not what the employer got. An email of the engine that the employer has not confirmed has its own CV, and before that it is the one in review.
+const ROLE_CV = "CASE WHEN a.id IS NOT NULL THEN a.cv_version_id WHEN d.state = 'emailed' THEN d.cv_id ELSE COALESCE(m.review_cv_id, d.cv_id) END";
+// The text of the cover letter that went with an application, or NULL when it is not known that one did. The engine's own letter went when
+// the engine sent the application. The letter stored with the CV (v: ROLE_CV) went when the application says so, or when it was typed into
+// the form of a session that was submitted, but never for a job the customer applied to alone.
+const sentLetterSql = () => `CASE WHEN d.state IN ('emailed', 'submitted') AND d.cover_text > '' THEN d.cover_text
+      WHEN ${mailSelfApplied('m.id')} THEN NULL
+      WHEN a.cover_letter = 1 THEN COALESCE(v.cover_letter_text, d.cover_text)
+      WHEN a.id IS NOT NULL AND a.cover_letter IS NULL AND EXISTS (SELECT 1 FROM applydesk_form_entries f JOIN applydesk_cloud_sessions s ON s.id = f.session_id
+        WHERE f.match_id = m.id AND f.kind = 'cover-letter' AND s.state = 'done') THEN v.cover_letter_text END`;
+// For the team: 1 sent, 0 not sent, NULL not known. What the application says, or else a letter that the customer's page shows as sent.
+const letterSentSql = () => `COALESCE(a.cover_letter, (SELECT CASE WHEN ${sentLetterSql()} > '' THEN 1 END FROM (SELECT 1)
+      LEFT JOIN delegated_work d ON d.id = m.id AND d.candidate_id = m.candidate_id))`;
 const PROGRESS_MOVED = `AND (m.created_at >= ?2 AND m.created_at < ?3 OR ${SENT_DAY} >= ?4 AND ${SENT_DAY} < ?5 OR d.delivery_day >= ?4 AND d.delivery_day < ?5
       OR a.updated_at >= ?2 AND a.updated_at < ?3 OR a.first_interview_at >= ?2 AND a.first_interview_at < ?3 OR a.first_offer_at >= ?2 AND a.first_offer_at < ?3
       OR EXISTS (SELECT 1 FROM application_status_events x WHERE x.application_id = a.id AND x.occurred_at >= ?2 AND x.occurred_at < ?3)
@@ -190,15 +236,15 @@ async function customerProgress(db, candidateId, { staff = false, mine = false, 
   const rows = await all(stmt(db, `SELECT m.id, m.company, m.role, m.location, m.created_at AS shortlistedAt, m.decision, m.decided_at AS decidedAt,
       m.closed_at AS closedAt, m.closed_reason AS closedReason, m.withdrawn_at AS withdrawnAt, m.fit_json AS fit, m.url,
       a.id AS applicationId, a.status, COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) AS submittedOn, a.updated_at AS updatedAt,
-      a.first_interview_at AS interviewAt, a.first_offer_at AS offerAt, a.cover_letter AS coverLetter, a.evidence_url AS evidenceUrl, a.notes, a.follow_up_on AS followUpOn,
-      d.state AS workState, d.delivery_day AS deliveryDay, d.cover_text IS NOT NULL AS hasCover,
+      a.first_interview_at AS interviewAt, a.first_offer_at AS offerAt, ${letterSentSql()} AS coverLetter, a.evidence_url AS evidenceUrl, a.notes, a.follow_up_on AS followUpOn,
+      d.state AS workState, d.delivery_day AS deliveryDay, ${sentLetterSql()} > '' AS hasCover,
       v.id AS cvVersionId, v.filename AS cvFilename, v.ats_score AS atsScore, ${cvAtsKind('v')} AS atsKind, v.ats_missing_json AS atsMissing,
       v.ats_detail_json AS atsDetail,
-      CASE WHEN a.id IS NULL THEN NULL WHEN EXISTS (SELECT 1 FROM automation_state sa WHERE sa.key = 'applydesk-self-applied:' || m.id) THEN 'customer' ELSE 'team' END AS appliedBy
+      CASE WHEN a.id IS NULL THEN NULL WHEN ${mailSelfApplied('m.id')} THEN 'customer' ELSE 'team' END AS appliedBy
       ${staff ? ', q.state AS queue, q.note AS queueNote, q.state_at AS queueAt' : ''}
     FROM matches m ${staff ? 'LEFT JOIN applydesk_queue q ON q.match_id = m.id' : ''} LEFT JOIN applications a ON a.match_id = m.id
     LEFT JOIN delegated_work d ON d.id = m.id AND d.candidate_id = m.candidate_id
-    LEFT JOIN application_cv_versions v ON v.id = COALESCE(a.cv_version_id, m.review_cv_id, d.cv_id)
+    LEFT JOIN application_cv_versions v ON v.id = ${ROLE_CV}
     WHERE m.candidate_id = ?1 ${moved ? PROGRESS_MOVED : mine ? CUSTOMER_ROLES : ''} ORDER BY (a.id IS NULL AND COALESCE(d.state, '') <> 'emailed'), m.created_at DESC, m.id LIMIT ${moved ? 2 * PROGRESS_LIMIT : PROGRESS_LIMIT}`,
   candidateId, ...(moved ? [moved.start, moved.end, moved.startDay, moved.endDay] : mine ? [serviceFuture(-CUSTOMER_ROLE_DAYS * 1440)] : [])));
   // Shown newest first, whether or not an application was made.
@@ -219,14 +265,17 @@ async function customerProgress(db, candidateId, { staff = false, mine = false, 
     if (row.closedAt && !row.applicationId) timeline.push({ stage: 'closed', date: row.closedAt });
     if (row.applicationId) timeline.push({ stage: 'submitted', date: row.submittedOn });
     else if (row.workState === 'emailed') timeline.push({ stage: 'submitted', date: row.deliveryDay, note: 'Application email sent, awaiting employer confirmation' });
+    const changes = eventsOf.get(row.applicationId) || [];
     for (const reply of repliesOf.get(row.id) || []) {
-      timeline.push({ stage: reply.category === 'interview' ? 'interview' : 'reply', date: reply.date, note: reply.category.replaceAll('-', ' ') });
+      const step = employerStep(reply.category);
+      const misread = employerMisread(step, row, reply.date, changes);
+      // Taken back by the team: the customer reads "Employer replied", not "Offer". The team still sees what the engine read.
+      timeline.push({ stage: misread ? 'reply' : step, date: reply.date, note: misread && !staff ? undefined : reply.category.replaceAll('-', ' ') });
     }
     const updates = (row.applicationId && updatesOf.get(row.applicationId)) || [];
-    // "Application received" is a receipt, not a reply: it stays at submitted, as the engine's own receipts do (one reply rule, QA 17 Dec 2026).
-    for (const update of [...updates].reverse()) timeline.push({ stage: update.category === 'received' ? 'submitted' : 'reply', date: update.receivedAt, note: update.label });
-    // A step above the status now was a mistake the team put right, so the customer does not see it (statusSteps, tracking.mjs).
-    const steps = row.applicationId ? statusSteps([{ status: 'submitted' }, ...eventsOf.get(row.applicationId) || []], row.status) : [];
+    for (const update of [...updates].reverse()) timeline.push({ stage: employerStep(update.category), date: update.receivedAt, note: update.label });
+    // A step that the team put back was a mistake, so the customer does not see it (statusSteps, tracking.mjs).
+    const steps = row.applicationId ? statusSteps([{ status: 'submitted' }, ...changes], row.status, { interview: row.interviewAt, offer: row.offerAt }) : [];
     for (const step of steps) if (step.status !== 'submitted') timeline.push({ stage: step.status, date: step.date });
     if (row.applicationId && row.status !== 'submitted' && !timeline.some((item) => item.stage === row.status)) {
       timeline.push({ stage: row.status, date: row.status === 'interview' ? row.interviewAt || row.updatedAt : row.status === 'offer' ? row.offerAt || row.updatedAt : row.updatedAt });
@@ -371,8 +420,8 @@ async function customerRows(db, team, customers, today) {
   const ASKED = 'IN (SELECT value FROM json_each(?1))';
   const [access, roles, emailed, updates, scores, open, sessions] = await Promise.all([
     liveAccessByCustomer(db, today),
-    list(`SELECT m.candidate_id AS id, COUNT(a.id) AS appliedTotal, COUNT(CASE WHEN a.status = 'interview' THEN 1 END) AS interviews,
-        COUNT(CASE WHEN a.status = 'offer' THEN 1 END) AS offers, MAX(a.updated_at) AS lastUpdate, COUNT(CASE WHEN ${SENT_DAY} >= ?2 THEN 1 END) AS appliedThisWeek,
+    list(`SELECT m.candidate_id AS id, COUNT(a.id) AS appliedTotal, COUNT(${firstReachSql('interview')}) AS interviews,
+        COUNT(${firstReachSql('offer')}) AS offers, MAX(a.updated_at) AS lastUpdate, COUNT(CASE WHEN ${SENT_DAY} >= ?2 THEN 1 END) AS appliedThisWeek,
         COUNT(CASE WHEN ${matchWaitingSql('m')} THEN 1 END) AS pendingReview, MAX(m.created_at) AS newestRole
       FROM matches m LEFT JOIN applications a ON a.match_id = m.id WHERE m.candidate_id ${ASKED} GROUP BY m.candidate_id`, ids, week.startDay),
     list(`SELECT candidate_id AS id, COUNT(*) AS total FROM delegated_work WHERE candidate_id ${ASKED} AND state = 'emailed' AND delivery_day >= ?2 GROUP BY candidate_id`, ids, week.startDay),
@@ -457,7 +506,7 @@ async function founderProgress(db, team = new Set()) {
 async function pipelineRows(read, pick, ...params) {
   const rows = await read(`SELECT a.id, a.status, a.submitted_on AS submittedOn, a.follow_up_on AS followUpOn, a.updated_at AS updatedAt,
       a.notes, a.cv_version_id AS cvVersionId, v.filename AS cvFilename, v.ats_score AS atsScore, ${cvAtsKind('v')} AS atsKind,
-      v.ats_missing_json AS atsMissing, a.cover_letter AS coverLetter, a.evidence_url AS evidenceUrl, m.url,
+      v.ats_missing_json AS atsMissing, ${letterSentSql()} AS coverLetter, a.evidence_url AS evidenceUrl, m.url,
       m.company, m.role, c.id AS candidateId, c.email, ${CUSTOMER_NAME} AS name,
       (SELECT l.phone FROM funnel_leads l WHERE l.email = lower(c.email) AND l.phone IS NOT NULL AND l.phone <> ''
         ORDER BY l.created_at DESC LIMIT 1) AS phone
@@ -498,13 +547,13 @@ async function founderOverview(db) {
     // a message in the engine's mailbox or one that Apply Desk read or the team recorded, but never a receipt; an interview or an
     // offer counts too; and one application counts once.
     stmt(db, `SELECT COUNT(CASE WHEN day >= ?1 THEN 1 END) AS today, COUNT(CASE WHEN day >= ?2 THEN 1 END) AS week, COUNT(CASE WHEN day >= ?3 THEN 1 END) AS month,
-        COUNT(CASE WHEN day >= ?3 AND (outcome OR EXISTS (SELECT 1 FROM application_updates u WHERE u.application_id = application AND u.category <> 'received')
-          OR EXISTS (SELECT 1 FROM job_mail_events e WHERE e.work_id = role AND e.category NOT IN ('receipt', 'review'))) THEN 1 END) AS replies
+        COUNT(CASE WHEN day >= ?3 AND (outcome OR EXISTS (SELECT 1 FROM application_updates u WHERE u.application_id = application AND ${employerSql('u.category', progressFrom('reply'))})
+          OR EXISTS (SELECT 1 FROM job_mail_events e WHERE e.work_id = role AND ${employerSql('e.category', progressFrom('reply'))})) THEN 1 END) AS replies
       FROM (SELECT a.id AS application, a.match_id AS role, ${SENT_DAY} AS day, COALESCE(a.first_interview_at, a.first_offer_at) IS NOT NULL AS outcome FROM applications a
         UNION ALL SELECT NULL, id, delivery_day, 0 FROM delegated_work WHERE state = 'emailed')`,
     today, week.startDay, sinceDay(29)).first(),
-    stmt(db, `SELECT COUNT(*) AS total, SUM(CASE WHEN first_interview_at >= ?1 THEN 1 ELSE 0 END) AS interviews,
-        SUM(CASE WHEN first_offer_at >= ?1 THEN 1 ELSE 0 END) AS offers FROM applications`, since(29)).first(),
+    stmt(db, `SELECT COUNT(*) AS total, COUNT(CASE WHEN ${firstReachSql('interview')} >= ?1 THEN 1 END) AS interviews,
+        COUNT(CASE WHEN ${firstReachSql('offer')} >= ?1 THEN 1 END) AS offers FROM applications a`, since(29)).first(),
     stmt(db, 'SELECT COUNT(DISTINCT candidate_id) AS total FROM matches WHERE created_at >= ?', activeSince(today)).first(),
     // New leads leave out spam, as the leads board does (staffLeads in funnel.mjs).
     stmt(db, `SELECT COUNT(*) AS total FROM funnel_leads l WHERE l.created_at >= ?

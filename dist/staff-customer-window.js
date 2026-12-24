@@ -63,6 +63,8 @@ function frame() {
   box.addEventListener('close', () => { if (!box.open) closed(); });
   document.body.append(box);
   win.box = box;
+  // The head is glass and lies over the body: the body begins under it, however many lines a name takes.
+  new ResizeObserver(([head]) => box.style.setProperty('--top', head.target.offsetHeight + 'px')).observe(at('top'));
   return box;
 }
 function say(text, error = false) {

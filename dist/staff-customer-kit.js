@@ -2,6 +2,7 @@
 // One place for the words and the small parts, so a date, a count, a status or a line of a list reads the same in all of them.
 import { api, dateLabel, refocus } from '/portal-shared.js';
 import { chip, copy, customerChanged, el } from '/staff-crm-kit.js';
+import { scoreText, scoreTone, scoreWord } from '/staff-scores.js';
 
 export { chip, customerChanged, el };
 export const person = (id, part) => '/api/staff/candidates/' + encodeURIComponent(id) + '/' + part;
@@ -60,7 +61,7 @@ export function copyButton(text, value) {
 // the server's (autopilotState in server/applydesk-autopilot.mjs).
 export const paying = (row) => (row.services || []).length > 0;
 const applying = (row) => (row.services || []).some((item) => ['application-support', 'job-search'].includes(item.service));
-const ENGINE = { 'missing-cv': ['CV missing', 'warn'], 'no-facts': ['Details missing', 'warn'], 'service-off': ['Details missing', 'warn'], paused: ['Paused by us', 'warn'],
+const ENGINE = { 'missing-cv': ['CV missing', 'warn'], 'no-facts': ['Details missing', 'warn'], 'service-off': ['Applications are off', 'warn'], paused: ['Paused by us', 'warn'],
   ready: ['Ready to start', 'info'] };
 export function applyStatus(row) {
   const auto = row.autopilotState || {};
@@ -89,11 +90,9 @@ export function reached(item) {
   return { shortlisted: true, approved: submitted || has.has('approved'), submitted, reply, interview, offer };
 }
 
-// The score of a CV. ATS Hound: green from the target (85), amber from the floor (60). A match in percent keeps 80 and 65.
-const SCORE = { 'ats-hound': ['ATS', ''], requirements: ['Match', '%'] };
-export const scoreText = (score, kind) => (SCORE[kind]?.[0] || 'Score') + ' ' + score + (SCORE[kind]?.[1] || '');
-export const scoreTone = (score, kind) => { const [good, fair] = kind === 'requirements' ? [80, 65] : [85, 60]; return score >= good ? 'good' : score >= fair ? 'warn' : 'bad'; };
-export const scoreChip = (score, kind) => (Number.isFinite(score) ? chip(scoreText(score, kind), scoreTone(score, kind)) : null);
+// The score of a CV: who scored it, the points, and what they mean (staff-scores.js holds the limits).
+export { scoreText };
+export const scoreChip = (score, kind) => (Number.isFinite(score) ? chip([scoreText(score, kind), scoreWord(score, kind)].filter(Boolean).join(' · '), scoreTone(score, kind)) : null);
 
 // ---------- Small parts ----------
 export function meter(ratio, label, tone = '') {

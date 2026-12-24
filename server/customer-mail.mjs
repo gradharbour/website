@@ -135,7 +135,7 @@ async function mailCustomerDrafts(env, at, limit) {
     const [subject, opening] = employerUpdateCopy(row.category, row.role, row.company, mailGreeting(row));
     queries.push(mailDraftInsert(db, at, { sourceKey: 'update:' + row.id, kind: 'employer-update', candidateId: row.candidate_id, to: row.email, subject,
       body: opening.replace(' The details are below and in your job-search email.', ' Our team will be in touch about it.')
-        + (row.category === 'interview' ? '\n\nOur team will help you prepare. Your interview notes are in your dashboard.' : '')
+        + (row.category === 'interview' ? '\n\nOur team will help you prepare. Book a 1-on-1 in your dashboard.' : '')
         + '\n\nView your dashboard: ' + origin + '/dashboard' + customerSignOff() }));
   }
   const today = todayInDublin();

@@ -134,6 +134,3 @@ for (const [, ring] of sheets.join('\n').matchAll(/:focus-visible[^{}]*\{([^}]*)
 }
 
 console.log('staff console polish: least-access default, focus after failed saves, one request per click, no bookings 403s, week label, long names wrap, dark tour pins pass AA');
-
-// Workflow, Growth, Team and Alerts by keyboard, on the real page.
-await import('./check-staff-keyboard.mjs');

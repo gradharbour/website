@@ -21,98 +21,13 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
-      - name: Check source JavaScript
-        run: |
-          node --version
-          for script in dist/*.js server/*.mjs; do
-            node --check "$script"
-          done
-          # node --check reads a .js file with import lines leniently and can miss a syntax error in it,
-          # so the browser modules in dist/ are parsed as modules too.
-          for script in $(grep -lE '^(import|export) ' dist/*.js); do
-            node --input-type=module --check < "$script"
-          done
-      # NODE_OPTIONS gives every check's in-memory database Cloudflare D1's own limits, so a query D1 would refuse fails here.
+      # The same file as on a local computer: the syntax of every script, the build, and every server/check-*.mjs by its name, so a new
+      # check runs without a line here. One at a time, with the slow browser check beside them; the whole job takes about 4 minutes.
       - name: Build and verify the Worker
         env:
-          NODE_OPTIONS: --import ./scripts/d1-limits.mjs
-        run: |
-          node server/build.mjs
-          node --check dist/server/index.js
-          # This one waits for pages for a minute and a half, so it runs beside the others; its result is read at the end.
-          node server/check-applydesk-browser.mjs > "$RUNNER_TEMP/browser.log" 2>&1 & browser=$!
-          node server/check-application-service.mjs
-          node server/check-funnel.mjs
-          node server/check-form-details.mjs
-          node server/check-customer-services.mjs
-          node server/check-customer-reports.mjs
-          node server/check-customer-dashboard.mjs
-          node server/check-funnel-growth.mjs
-          node server/check-command-centre.mjs
-          node server/check-launch.mjs
-          node server/check-staff-roles.mjs
-          node server/check-theme.mjs
-          node server/check-agent-link.mjs
-          node server/check-static-assets.mjs
-          node server/check-site-address.mjs
-          node server/check-security.mjs
-          node server/check-crm.mjs
-          node server/check-email-login.mjs
-          node server/check-google-first-login.mjs
-          node server/check-customer-tracking.mjs
-          node server/check-service-access.mjs
-          node server/check-cv-pdf.mjs
-          node server/check-customer-isolation.mjs
-          node server/check-customer-page.mjs
-          node server/check-customer-file.mjs
-          node server/check-customer-view.mjs
-          node server/check-customer-window.mjs
-          node server/check-workflow.mjs
-          node server/check-facts.mjs
-          node server/check-knowledge.mjs
-          node server/check-knowledge-drift.mjs
-          node server/check-canvas.mjs
-          node server/check-automations.mjs
-          node server/check-service-emails.mjs
-          node server/check-apply-desk-data.mjs
-          node server/check-customer-setup.mjs
-          node server/check-crm-records.mjs
-          node server/check-whatsapp.mjs
-          node server/check-applydesk-autopilot.mjs
-          node server/check-applydesk-queue-page.mjs
-          node server/check-application-answers.mjs
-          node server/check-no-customer-approval.mjs
-          node server/check-team-only.mjs
-          node server/check-applydesk-vault.mjs
-          node server/check-applydesk-connections.mjs
-          node server/check-applydesk-cloud.mjs
-          node server/check-support-inbox.mjs
-          node server/check-dashboard-look.mjs
-          node server/check-public-look.mjs
-          node server/check-team-decides-wording.mjs
-          node server/check-support-drafts.mjs
-          node server/check-automation-starters.mjs
-          node server/check-customer-mail.mjs
-          node server/check-customer-wording.mjs
-          node server/check-public-legal.mjs
-          node server/check-founder-ops.mjs
-          node server/check-applydesk-forms.mjs
-          node server/check-hiring-contacts.mjs
-          node server/check-scrape-studio.mjs
-          node server/check-hero-video.mjs
-          node server/check-asset-cache.mjs
-          node server/check-module-urls.mjs
-          node server/check-staff-console-polish.mjs
-          node server/check-desk-screens.mjs
-          node server/check-ops-look.mjs
-          node server/check-backend-safety.mjs
-          node server/check-alerts-backups.mjs
-          node server/check-cv-checker.mjs
-          node server/check-cv-builder.mjs
-          node server/check-engine-fixes.mjs
-          node server/check-free-plan-limits.mjs
-          wait "$browser" || { cat "$RUNNER_TEMP/browser.log"; exit 1; }
-          cat "$RUNNER_TEMP/browser.log"
+          JOBS: 1
+          TAIL: 200
+        run: sh scripts/run-checks.sh .
 
   apply-desk:
     runs-on: ubuntu-latest
