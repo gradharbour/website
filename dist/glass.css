@@ -288,6 +288,7 @@ html body.customer-page.dash :is(.d-sheet-head, .cd-ws-top) {
   --muted: var(--g-small); --d-ink-2: var(--g-small); --g-accent-text: var(--ink);
   background: var(--g-thick); box-shadow: 0 .5px 0 var(--g-hair); -webkit-backdrop-filter: var(--g-blur); backdrop-filter: var(--g-blur);
 }
+html body.customer-page.dash :is(.d-sheet-head, .cd-ws-top) .gh-link-button { color: var(--ink); } /* its line says that it is a link */
 html body.customer-page.dash .d-sheet-head {
   position: sticky; z-index: 2; top: calc(-1 * var(--space-6, 24px)); margin: calc(-1 * var(--space-6, 24px)) calc(-1 * var(--space-6, 24px)) 14px; padding: 18px var(--space-6, 24px) 14px;
 }

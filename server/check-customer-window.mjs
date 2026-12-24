@@ -249,6 +249,36 @@ try {
     await page.gone(OPEN);
   };
   const holder = (name) => '.cd-ws .pick:has([name="' + name + '"])';
+  // The words on a part of glass that cannot be read (under 4.5:1) when black or white lies behind it, in light and in dark, as Chrome paints
+  // them: the tokens are compared in check-dashboard-look.mjs, and this sees which colour a word really has.
+  const pale = async (page, css) => {
+    const found = [];
+    for (const theme of ['light', 'dark']) {
+      await page.run(`document.documentElement.dataset.theme = '${theme}'`);
+      found.push(...await page.run(`(() => {
+        const glass = document.querySelector(${JSON.stringify(css)});
+        const dot = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
+        const read = (colour) => { dot.clearRect(0, 0, 1, 1); dot.fillStyle = colour; dot.fillRect(0, 0, 1, 1); return [...dot.getImageData(0, 0, 1, 1).data]; };
+        const over = (top, under) => under.map((part, at) => (top[at] * top[3] + part * (255 - top[3])) / 255);
+        const light = (rgb) => rgb.map((part) => part / 255).map((part) => (part <= .03928 ? part / 12.92 : ((part + .055) / 1.055) ** 2.4)).reduce((sum, part, at) => sum + part * [.2126, .7152, .0722][at], 0);
+        const seen = [];
+        for (const words = document.createTreeWalker(glass, NodeFilter.SHOW_TEXT); words.nextNode();) {
+          const text = words.currentNode.data.trim(), holder = words.currentNode.parentElement;
+          if (!text || !holder.checkVisibility()) continue;
+          const under = [];
+          for (let part = holder; ; part = part.parentElement) { under.unshift(read(getComputedStyle(part).backgroundColor)); if (part === glass) break; }
+          for (const behind of [[0, 0, 0], [255, 255, 255]]) {
+            const ground = under.reduce((below, part) => over(part, below), behind);
+            const [low, high] = [light(ground), light(over(read(getComputedStyle(holder).color), ground))].sort((a, b) => a - b);
+            if ((high + .05) / (low + .05) < 4.5) seen.push('${theme}: ' + text + ' ' + ((high + .05) / (low + .05)).toFixed(2));
+          }
+        }
+        return seen;
+      })()`));
+    }
+    await page.run('delete document.documentElement.dataset.theme');
+    return found;
+  };
 
   // ---------- 3. The Details tab asks what the customer's own page asks, in the same words ----------
   {
@@ -289,6 +319,7 @@ try {
     // The services in a drop-down, the soonest end first; Escape closes it and nothing else opened.
     await page.click(card('ada') + ' .cd-drop', '2 services');
     assert.deepEqual(await texts(page, '.cd-pop:popover-open li'), ['LinkedIn Profile Optimisation 5 days left · to 28 Dec 2026', 'Application Support 40 days left · to 1 Feb 2027']);
+    assert.deepEqual(await pale(page, '.cd-pop:popover-open'), [], 'every word of the menu can be read');
     await page.press('Escape');
     await page.gone('.cd-pop');
     await page.gone('.cd-ws');
@@ -585,6 +616,7 @@ try {
     await page.click('.cd-ws .cd-form[aria-label="Only for our team"] button', 'Save');
     await page.sees('.cd-ws-status', 'Only for our team saved.');
     assert.deepEqual(kept(), { ...old, commute: '40 minutes' });
+    assert.deepEqual(await pale(page, '.cd-ws-top'), [], 'every word in the head of the window can be read');
     await page.click('.cd-ws .cd-fold > summary', 'CV');
     await page.upload('.cd-ws input[name="cv"]', 'Ada-CV.pdf', PDF);
     await page.click('.cd-ws .cd-form button', 'Upload');

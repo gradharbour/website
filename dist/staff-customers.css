@@ -68,7 +68,7 @@ body.staff-page .cd-pop-list { display: grid; margin: 0 4px 6px; padding: 0; lis
 body.staff-page .cd-pop-list li { display: grid; gap: 1px; padding: 8px 4px; border-bottom: 1px solid var(--d-line); font-size: 14px; }
 body.staff-page .cd-pop-list li:last-child { border-bottom: 0; }
 body.staff-page .cd-pop-list span { color: var(--d-ink-2); font-size: 13px; }
-body.staff-page .cd-pop-list [data-tone="warn"] { color: var(--d-warn); font-weight: 600; }
+body.staff-page .cd-pop-list [data-tone="warn"] { color: color-mix(in srgb, var(--d-warn) 80%, var(--ink)); font-weight: 600; } /* the amber alone is 4.1:1 on glass */
 body.staff-page .cd-pop.is-form { gap: 12px; padding: 14px; }
 body.staff-page .cd-pop.is-form:popover-open { gap: 12px; }
 
