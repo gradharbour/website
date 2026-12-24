@@ -4,7 +4,7 @@
 import { byId, viewing } from '/portal-shared.js';
 import { clickable, closeSheet, openSheet } from '/dash-detail.js';
 import { chip, el, go, have, me, moment, plural, problem, time, use, weApply, zone } from '/customer-kit.js';
-import { STAGE, firstReach, jobRow, jobSheet, stepText } from '/customer-job.js';
+import { STAGE, firstReach, jobRow, jobSheet, stepText, stepsOf } from '/customer-job.js';
 
 const DAY = 86400000;
 const root = byId('customer-home');
@@ -19,7 +19,7 @@ const empty = (strong, text) => el('div', { class: 'd-empty' }, el('strong', { t
 function events() {
   const list = [];
   const progress = have('progress');
-  for (const item of progress.applications) for (const step of item.timeline) if (step.date && step.stage !== 'shortlisted') {
+  for (const item of progress.applications) for (const step of stepsOf(item)) if (step.date && step.stage !== 'shortlisted') {
     list.push({ key: item.id + ' ' + step.stage + ' ' + step.date, date: step.date, tone: STAGE[step.stage]?.[1], title: stepText(item, step), text: item.role + ' at ' + item.company,
       open: (from) => jobSheet(item, from) });
   }

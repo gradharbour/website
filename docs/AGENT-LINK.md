@@ -219,8 +219,8 @@ Search it in **Operations > Team > Activity log** by tracking ID, email, action 
    `SELECT lower(email), COUNT(*) FROM candidates GROUP BY 1 HAVING COUNT(*) > 1;`
    For each pair, keep the id that has the data, move rows from the other id, then delete it.
 2. Apply migrations 0017, 0018 and 0019 to D1, then deploy the worker.
-3. Weekly and monthly reports need the scheduler running and the mail sender configured (`docs/CRM.md`). The average
-   ATS score and the average CV keyword match (one per kind of score) are on the report page.
+3. Weekly and monthly reports need the scheduler running and the mail sender configured (`docs/CRM.md`). The scores of
+   the CVs are for the team: Operations shows them, a customer's page and reports do not.
 4. Migration 0022 adds the ATS breakdown, fit, closed jobs, cover-letter flag and deliverable scores. Export the
    database, apply 0021 and 0022, then deploy the worker. A worker without 0022 refuses `close` and `deliverable`
    records (`422`; send them again with the same keys after the deploy) and ignores `fit`, `coverLetter` and

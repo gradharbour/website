@@ -8,6 +8,7 @@
 //   await page.until('document.title', 'a title');    waits until the expression is true, and returns its value
 //   page.problems                                     script errors, refused requests, whatever the console shows in red
 //   page.dialogs                                      questions of the browser itself ("beforeunload"), each answered with yes
+//   page.requests                                     what the page asked its server for: "GET /api/progress"
 //   browser.answer('ada', 'GET /api/progress', 500, { error: 'Try again.' });   an answer in place of the Worker's; with no status, the Worker's again
 //   await browser.close();
 import { spawn } from 'node:child_process';
@@ -108,13 +109,15 @@ export async function openBrowser(check, { worker, env, people }) {
     const ask = (method, params) => send(method, params, sessionId);
     const problems = [];
     const dialogs = [];
+    const requests = [];
     listeners.set(sessionId, (method, params) => {
       if (method === 'Runtime.exceptionThrown') problems.push(params.exceptionDetails.exception?.description || params.exceptionDetails.text);
       if (method === 'Runtime.consoleAPICalled' && params.type === 'error') problems.push(params.args.map((arg) => arg.description || arg.value).join(' '));
       if (method === 'Log.entryAdded' && params.entry.level === 'error') problems.push(params.entry.text + ' ' + (params.entry.url || '').replace(base(who), ''));
+      if (method === 'Network.requestWillBeSent' && params.request.url.startsWith(base(who))) requests.push(params.request.method + ' ' + params.request.url.slice(base(who).length));
       if (method === 'Page.javascriptDialogOpening') { dialogs.push(params.type); ask('Page.handleJavaScriptDialog', { accept: true }); } // "Leave this page?" and the like: yes
     });
-    for (const domain of ['Page', 'Runtime', 'Log', 'DOM']) await ask(domain + '.enable');
+    for (const domain of ['Page', 'Runtime', 'Log', 'DOM', 'Network']) await ask(domain + '.enable');
     await ask('Emulation.setFocusEmulationEnabled', { enabled: true }); // every open page counts as the one in front
     await ask('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: phone });
     await ask('Emulation.setTouchEmulationEnabled', { enabled: phone, maxTouchPoints: phone ? 5 : 1 });
@@ -160,7 +163,7 @@ export async function openBrowser(check, { worker, env, people }) {
       await ask('Input.dispatchKeyEvent', { type: 'keyUp', ...code });
     }
     const page = {
-      problems, dialogs, run, until, click, press,
+      problems, dialogs, requests, run, until, click, press,
       sees: (css, text) => until(`Boolean(sight(${quote(css, text)}))`, css + (text === undefined ? '' : ' "' + text + '"')),
       gone: (css, text) => until(`!sight(${quote(css, text)})`, css + (text === undefined ? '' : ' "' + text + '"') + ' to go'),
       text: (css) => run(`(sight(${quote(css)})?.innerText ?? '').replace(/\\s+/g, ' ').trim()`),

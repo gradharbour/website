@@ -1,7 +1,7 @@
 // Customer service tracking on top of the application service: CV keyword match per tailored CV,
 // deliverables, self-declared permission dates, 1-on-1 sessions, progress timelines and the weekly summary.
 
-// Same matching rule as dist/customer-cv-keywords.js: whole phrase, case-insensitive, NFKC-normalised.
+// The matching rule: whole phrase, case-insensitive, NFKC-normalised. The result is for the team; no page or report of a customer has it.
 function atsNormalize(value) {
   return String(value).normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
 }

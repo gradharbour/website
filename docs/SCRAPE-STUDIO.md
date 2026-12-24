@@ -43,7 +43,7 @@ stay in.
 | --- | --- | --- |
 | `id` | up to 120 characters | Needed. Comes back in `rejected` |
 | `title`, `company` | up to 160 | Needed |
-| `url` | up to 2,000 | Needed, `https` only. Two links that differ only in tracking are the same job |
+| `url` | up to 2,000 | Needed, `https` only. Two links that differ only in tracking are the same job. One job is kept per address: an employer whose adverts all sit on one careers page shows as one job, so send each advert's own link where there is one |
 | `verdict` | | Only `"true"` (or left out) comes in |
 | `domain` | the employer's website | Joins the job to its hiring contacts. Left out for a job site's own address |
 | `place`, `mode`, `type`, `pay`, `department`, `apply_url`, `found_on`, `system`, `agency` | as sent, shortened | |

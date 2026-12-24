@@ -7,7 +7,6 @@
 //   DELETE /api/staff/candidates/:id/collect-links/:linkId   'ops' cancels an open link
 //   POST   /api/collect-login/check                          public body { token } -> { site, expiresAt } (the site's name only)
 //   POST   /api/collect-login                                public body { token, loginEmail, password } -> { saved: true, site }
-//   GET    /api/me/job-accounts                              the signed-in customer -> { accounts: [{ site, label, status: 'connected' | 'not-set-up' }] }
 //   GET    /api/agent/people/:id/connections                 an agent, header X-Candidate-Email -> { connections } (that one customer only)
 // The collect link: 32 random bytes in the link's #fragment (never sent to the server in the address, so never in a log); only its SHA-256
 // is stored. It lasts 48 hours, works once and is for one customer and one site. /collect-login is no-store and noindex. The public routes

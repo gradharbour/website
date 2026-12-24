@@ -155,7 +155,7 @@ export function accessSection(id, services, catalogue) {
       }
       if (last) {
         saved(last, (given.length === 1 ? given[0] : given.length + ' services: ' + given.join(', ')) + ' given until ' + dateLabel(expires.value)
-          + '. The customer sees ' + (given.length === 1 ? 'it' : 'them') + ' in My services.' + (failed.length ? ' Not given: ' + failed.join('; ') + '.' : ''));
+          + '. The customer sees ' + (given.length === 1 ? 'it' : 'them') + ' on their dashboard, under Your services.' + (failed.length ? ' Not given: ' + failed.join('; ') + '.' : ''));
       } else {
         say('Not given: ' + failed.join('; ') + '.', true);
       }

@@ -42,6 +42,14 @@ export function stepText(item, step) {
   return note || STAGE[step.stage === 'declined' && item.stoppedByCustomer ? 'stopped' : step.stage]?.[0] || step.stage;
 }
 
+// What the employer wrote and what our team noted about it on the same day is one thing. It is told once, in the employer's words.
+const SAID = { interview: 'Interview invitation', offer: 'Offer', rejected: 'Not progressing' };
+export function stepsOf(item) {
+  const told = item.timeline.map((step) => ({ step, text: stepText(item, step), day: String(step.date).slice(0, 10) }));
+  return told.filter((one, index) => !told.some((other, at) => other.day === one.day && (other.text === one.text ? at < index : other.text === SAID[one.step.stage])))
+    .map(({ step }) => step);
+}
+
 const place = (item) => [item.company, item.location].filter(Boolean).join(' · ');
 
 // A role as one line. open: what a click does, by default the sheet with everything about the role.
@@ -112,7 +120,7 @@ export function jobSheet(item, { opener, back } = {}) {
     back ? el('button', { type: 'button', class: 'cp-back', text: '‹ ' + back.label, onclick: back.open }) : null,
     el('div', { class: 'cp-lead' }, stageChip(item), sentence ? el('p', { text: sentence }) : null),
     interviewPart(item), updatePart(item), papersPart(item),
-    el('section', {}, el('h3', { text: 'History' }), el('ol', { class: 'd-timeline' }, item.timeline.map((step) => el('li', {}, el('span', { text: stepText(item, step) }), time(step.date))))),
+    el('section', {}, el('h3', { text: 'History' }), el('ol', { class: 'd-timeline' }, stepsOf(item).map((step) => el('li', {}, el('span', { text: stepText(item, step) }), time(step.date))))),
     stopPart(item),
   ] });
 }

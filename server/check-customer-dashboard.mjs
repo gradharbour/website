@@ -256,6 +256,9 @@ write(`INSERT INTO delegated_work (id, candidate_id, vacancy_key, vacancy_json, 
   VALUES ('j-1', 'ada', 'key-j-1', '{"company":"Company j-1","role":"Data Analyst"}', 'submitted', '', 1, ?, 'Dear team, …', ?, ?)`, iso(1), iso(-20).slice(0, 10), iso(-20));
 write("INSERT INTO job_mail_events (work_id, provider_id, category, received_at, subject, meeting_json) VALUES ('j-1', 'mail-1', 'interview', ?, 'Interview with us', ?)", iso(-5),
   JSON.stringify({ start: iso(4), end: iso(4.05), timeZone: 'Europe/Dublin', format: 'Video call', location: '', link: 'https://meet.example.com/x', deadline: null }));
+// The same invitation again: our team wrote it down, and set the status.
+write(`INSERT INTO application_updates (id, application_id, candidate_id, source, category, subject, received_at, added_by, created_at)
+  VALUES ('u-1', 'j-1', 'ada', 'team', 'interview', 'Interview with us', ?, 'owner@example.com', ?)`, iso(-5), iso(-5));
 
 const browser = await openBrowser('customer dashboard', { worker, env, people: { ada: person('ada'), ben: person('ben'), cat: person('cat'), dan: person('dan'), owner } });
 if (!browser) {
@@ -443,6 +446,7 @@ try {
     const sheet = await page.text('.d-sheet');
     for (const words of ['Company j-1 · Dublin', 'The CV we sent', 'The cover letter we sent', 'Job advert', 'History', 'Role found', 'Applied', 'Interview']) assert.ok(sheet.includes(words), words + ' in ' + sheet);
     assert.doesNotMatch(sheet, /TEAM-|88|score|approved/i);
+    assert.deepEqual(await values(page, '.d-sheet .d-timeline li > span'), ['Role found', 'Applied', 'Interview invitation'], 'one invitation is one line, although three records tell of it');
     assert.deepEqual(await page.run(`Promise.all([...document.querySelectorAll('.d-sheet a[href^="/api/"]')].map(async (link) => (await fetch(link.href)).status))`), [200, 200, 200, 200], 'calendar, preparation, CV and letter open');
     await page.press('Escape');
     await page.gone('.d-sheet');
@@ -506,6 +510,14 @@ try {
     await page.until(ready, 'the dashboard');
     assert.deepEqual(page.dialogs, ['beforeunload']);
     assert.match(await page.text('#your-contact .cp-fold-now'), /\+353 85 999 9999 · Cork$/);
+    // Our team saves a LinkedIn link while the customer has that part of the page open. The customer's own save keeps it.
+    await call('/api/staff/candidates/ada/linkedin', { method: 'PUT', headers: owner, data: { url: 'https://www.linkedin.com/in/ada-test' } });
+    await page.click('#your-contact summary');
+    await page.type('#your-contact [name="city"]', 'Galway');
+    await page.click('#your-contact button[type="submit"]');
+    await page.sees('#your-contact .cp-save .portal-feedback', 'Saved.');
+    assert.deepEqual([(await details('ada')).answers.city, one("SELECT linkedin_url AS url FROM candidate_links WHERE candidate_id = 'ada'").url,
+      await page.run(`document.querySelector('#your-contact [name="linkedin"]').value`)], ['Galway', 'https://www.linkedin.com/in/ada-test', 'https://www.linkedin.com/in/ada-test']);
     // Without a CV nothing is sent. The page says so and asks for one.
     await page.click('#cv-remove');
     await page.click('.cp-cv .c-confirm button', 'Yes, remove');
@@ -612,6 +624,9 @@ try {
     assert.equal(papers.length, 4);
     assert.equal(JSON.stringify([permission('ada'), one("SELECT COUNT(*) AS n FROM matches WHERE candidate_id = 'ada' AND withdrawn_at IS NOT NULL").n]), before);
     assert.deepEqual(page.problems, [], DOWN);
+    // Everything it reads is the customer's, through the address that writes down who looked. Nothing is sent.
+    const others = page.requests.filter((line) => / \/api\//.test(line) && !line.startsWith('GET /api/staff/candidates/ada/view/'));
+    assert.deepEqual([...new Set(others)], ['GET /api/session']);
     await page.close();
     console.log("Passed the team's look: the same page and papers, and nothing to change.");
   }

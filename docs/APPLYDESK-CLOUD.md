@@ -22,9 +22,9 @@ The customer file has a **Connections** section (`server/applydesk-connections.m
 - **Remove** deletes the row (asks first; audited).
 - **Collect link** makes a link the customer opens to type the login themselves: it works once, ends after 48 hours, and only a hash of its token is stored. The link is shown once. Making a new link for the same site cancels the old one; **Cancel link** cancels it by hand. The public page `/collect-login` is `no-store`, `noindex` and rate-limited (10 tries per 15 minutes per address). The login goes straight into the vault and the row shows "Received from the customer".
 
-Routes: `GET /api/staff/candidates/:id/connections`, `POST /api/staff/candidates/:id/collect-links` `{site, host?}`, `DELETE /api/staff/candidates/:id/collect-links/:linkId`, `POST /api/staff/candidates/:id/portal-accounts/:accountId/attention` `{needsAttention, reason}` (all `ops`); public `POST /api/collect-login/check` and `POST /api/collect-login` `{token, loginEmail, password}`; customer `GET /api/me/job-accounts` (site, label and Connected or Not set up only); agents `GET /api/agent/people/:id/connections`.
+Routes: `GET /api/staff/candidates/:id/connections`, `POST /api/staff/candidates/:id/collect-links` `{site, host?}`, `DELETE /api/staff/candidates/:id/collect-links/:linkId`, `POST /api/staff/candidates/:id/portal-accounts/:accountId/attention` `{needsAttention, reason}` (all `ops`); public `POST /api/collect-login/check` and `POST /api/collect-login` `{token, loginEmail, password}`; agents `GET /api/agent/people/:id/connections`.
 
-The customer dashboard shows a read-only **Your job accounts** list: each site, Connected or Not set up. No emails and no passwords.
+The customer dashboard has no list of these accounts (23 Dec 2026): the team connects and runs them, and nothing there asks the customer to do anything.
 
 ## Switching it on (owner only, nothing is on by default)
 
