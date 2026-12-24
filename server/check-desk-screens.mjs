@@ -1170,10 +1170,10 @@ await section('Erase says before what goes, and after what stays because it may 
     return [warning, line.textContent];
   };
   const [plain, simple] = await erase('Plain Case', 'plain@example.com');
-  assert.match(plain, /emails they sent to support\. It takes their email out of every task and note, and their name out of those about them\./);
+  assert.match(plain, /emails they sent to support and a saved list that searches for them\. It takes their email out of every task and note, and their name out of those about them\./);
   assert.equal(simple, 'plain@example.com was erased.');
   const [warning, words] = await erase('Gone Person', 'gone@example.com');
-  assert.match(warning, /emails they sent to support, also what came from gone\.old@example\.com\. /);
+  assert.match(warning, /a saved list that searches for them, also what came from gone\.old@example\.com\. /);
   assert.equal(words, 'gone@example.com was erased. The WhatsApp chat stays, because somebody else gave the same number. '
     + 'Their name still stands in 1 text of the team, maybe about somebody else: search Tasks and Contacts for it.');
   assert.equal(one("SELECT title FROM staff_tasks WHERE id = 'gone-task'").title, 'Ask Gone Person about the flat');

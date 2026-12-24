@@ -21,7 +21,7 @@ async function forgetOurs(env) {
 async function forgetContacts(db, id, email, ours) {
   const found = await all(stmt(db, `WITH mine AS (SELECT ?2 AS email UNION SELECT lower(m.address) FROM job_mailboxes m WHERE m.candidate_id = ?1
         AND lower(m.address) NOT IN (SELECT value FROM json_each(?3)) AND NOT EXISTS (SELECT 1 FROM candidates c WHERE lower(c.email) = lower(m.address) AND c.id <> ?1)
-        AND NOT EXISTS (SELECT 1 FROM crm_people p JOIN crm_people o ON COALESCE(o.merged_into, o.id) = COALESCE(p.merged_into, p.id) WHERE lower(p.email) = lower(m.address)
+        AND NOT EXISTS (SELECT 1 FROM crm_people p JOIN crm_people o ON o.id = COALESCE(p.merged_into, p.id) OR o.merged_into = COALESCE(p.merged_into, p.id) WHERE p.email = lower(m.address)
           AND (o.candidate_id <> ?1 OR EXISTS (SELECT 1 FROM candidates c WHERE lower(c.email) = lower(o.email) AND c.id <> ?1)))),
       root AS (SELECT id FROM crm_people WHERE candidate_id = ?1 OR email IN (SELECT email FROM mine)
         OR (candidate_id IS NULL AND id IN (SELECT merged_into FROM crm_people WHERE email IN (SELECT email FROM mine))))
@@ -253,7 +253,7 @@ async function forgetTexts(db, { account, emails, outside, people }) {
     taken.add(text);
     queries.push(stmt(db, 'UPDATE crm_lists SET name = ? WHERE id = ?', text, row.id));
   }
-  queries.push(stmt(db, `UPDATE staff_activity SET subject_id = ?1 WHERE action = 'Saved a Contacts list'
-    AND EXISTS (SELECT 1 FROM json_each(?2) WHERE instr(lower(subject_id), lower(value)) > 0)`, instead, JSON.stringify([...outside, ...only.flatMap(ways)])));
+  queries.push(stmt(db, `UPDATE staff_activity SET subject_id = ?1 WHERE action = 'Saved a Contacts list' AND (EXISTS (SELECT 1 FROM json_each(?2) WHERE instr(lower(subject_id), value) > 0)
+    OR EXISTS (SELECT 1 FROM json_each(?3) WHERE instr(${forgetSpaced('subject_id')}, ${forgetSpaced('value')}) > 0))`, instead, JSON.stringify(outside), JSON.stringify(only.flatMap(ways))));
   return { queries, left };
 }

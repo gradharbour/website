@@ -755,7 +755,7 @@ function erasePanel(person) {
       const result = await api('/api/staff/crm/people/' + encodeURIComponent(person.id), { method: 'DELETE' });
       state.chosen.delete(person.id);
       leaveSheet(note, person.email + ' was erased.' + whatStays(result));
-    }, { danger: true, warn: 'This removes their record, timeline, log-in, website forms, WhatsApp chat, the email drafts to them and the emails they sent to support' + (merged ? ', also what came from ' + merged : '')
+    }, { danger: true, warn: 'This removes their record, timeline, log-in, website forms, WhatsApp chat, the email drafts to them, the emails they sent to support and a saved list that searches for them' + (merged ? ', also what came from ' + merged : '')
       + '. It takes their email out of every task and note, and their name out of those about them. It keeps their email out of imports, the scraper feed and Hiring contacts. It cannot be undone.' }), note]);
   panel.classList.add('ct-erase');
   return panel;
