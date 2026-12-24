@@ -130,10 +130,12 @@ globalThis.localStorage = { getItem: () => null, setItem() {} };
 // ---------- The screen's own files, with its requests sent to the Worker ----------
 const sent = [];
 let refuse = null; // one path that answers 503
+let otherWords = null; // what the server says when somebody else saved first, in other words
 globalThis.fetch = async (path, options) => {
   sent.push({ path, method: options.method, data: options.body ? JSON.parse(options.body) : undefined });
   if (path === refuse) return Response.json({ error: 'Not available now.' }, { status: 503 });
-  return ask(path, options);
+  const answer = await ask(path, options);
+  return answer.status === 409 && otherWords ? Response.json({ error: otherWords }, { status: 409 }) : answer;
 };
 const folder = await mkdtemp(join(tmpdir(), 'gh-settings-'));
 try {
@@ -360,6 +362,21 @@ try {
   assert.deepEqual(desk().map((item) => item.value), ['owner@example.com', '1']);
   assert.equal(section('applydesk').querySelector('.crm-typed').querySelectorAll('select')[1].value, '8');
   assert.match(section('applydesk').textContent, /Cloud applyingOff/);
+  // That sentence names the tool, and the name changes: the page takes the old name and the new one, and also the words of the new settings
+  // routes (engineChangedBy). It always keeps what was typed and offers Reload, and nothing is overwritten.
+  for (const words of ['Someone else changed the Apply Desk settings. Reload to see them.', 'Someone else changed the ApplyJet settings. Reload to see them.', 'Changed by second@example.com 24 Dec, 10:05.']) {
+    await pause();
+    await other('/api/staff/applydesk/settings', { owner: 'owner@example.com', parallel: 3, cloudLive: false });
+    const row = section('applydesk');
+    desk()[1].value = '8';
+    otherWords = words;
+    assert.equal(await submit('applydesk', /^(Saved|Someone|Changed)/), words + ' What you typed is kept. Reload');
+    otherWords = null;
+    assert.equal(stored('applydesk').parallel, 3);
+    button(feedback(row), 'Reload').click();
+    await until(() => section('applydesk') !== row && section('applydesk').querySelector('.crm-typed'), 'the reload after: ' + words);
+    assert.deepEqual([desk()[1].value, section('applydesk').querySelector('.crm-typed').querySelectorAll('select')[1].value], ['3', '8'], words);
+  }
   // A queue owner whose access was removed is shown as that, not as nobody.
   sql.prepare("UPDATE crm_settings SET value = json_set(value, '$.owner', 'gone@example.com') WHERE key = 'applydesk'").run();
   refresh.click();

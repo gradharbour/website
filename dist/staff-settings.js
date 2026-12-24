@@ -71,8 +71,8 @@ async function saving(form, feedback, send, reload) {
     return result;
   } catch (error) {
     failed = true;
-    // api() gives only the message, so the clash is known by its first words (crmSaveSettings and applydeskSettingsSave).
-    if (/^Someone else changed /.test(error.message)) offerReload(feedback, error.message + (form ? ' What you typed is kept.' : ''), reload);
+    // Somebody else saved first. The status says it, not the words: the server's sentence names the tool, and that name changes.
+    if (error.status === 409) offerReload(feedback, error.message + (form ? ' What you typed is kept.' : ''), reload);
     else say(feedback, error.message, true);
     return null;
   } finally {
