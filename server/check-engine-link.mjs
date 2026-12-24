@@ -1050,4 +1050,12 @@ for (const path of ['/api/progress', '/api/me/details']) {
   const text = JSON.stringify(await call(path, { headers: as('cara', 'cara@example.com') }));
   assert(!/min_fit|settingsRev|engine_|Team of 4|r-cara-0001|Lead with SQL|ApplyJet|Apply Desk/i.test(text), path);
 }
+// Their own copy says what was done for them, in the words of the site: no order, no evaluation, and no word about an engine.
+{
+  const copy = await call('/api/application-service/export', { headers: as('cara', 'cara@example.com') });
+  const actions = copy.activity.map((row) => row.action);
+  assert(logOf('cara', 'Asked the engine: Full run').length && logOf('cara', 'Took an order back from the engine').length, 'the team did ask');
+  assert(actions.includes('Changed the job application settings'), actions.join('; '));
+  assert.doesNotMatch(actions.join('; '), /engine|evaluated|order/i);
+}
 console.log('Passed Control: rights, the values for everybody, one customer and many, emails of a start, facts, orders and runs.');

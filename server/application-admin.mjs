@@ -1,5 +1,6 @@
 // The activity log is written for the team and names its tools; how we work is ours, so the customer's copy says it without them.
-const ourTools = (text) => String(text ?? '').replace(/\b(?:Apply ?Desk|ApplyJet)\b(?: autopilot)?/gi, 'Job applications').replace(/\bautopilot\b/gi, 'job applications');
+const ourTools = (text) => String(text ?? '').replace(/\b(?:Apply ?Desk|ApplyJet)\b(?: autopilot)?/gi, 'Job applications').replace(/\bautopilot\b/gi, 'job applications')
+  .replace(/\bthe engine settings\b/gi, 'the job application settings');
 
 async function servicePrivateRoute(request, env, url, user) {
   const db = env.DB;
@@ -63,7 +64,9 @@ async function servicePrivateRoute(request, env, url, user) {
         lead_status AS leadStatus,consent,consent_at AS consentAt,do_not_contact AS doNotContact,source,created_at AS createdAt
         FROM crm_people WHERE candidate_id=?1 OR lower(email)=?2`),
       // What the team did on the account (the log names no team member here).
-      mine('SELECT action,actor_kind AS by,occurred_at AS occurredAt FROM staff_activity WHERE candidate_id=?1 OR subject_id=?1 ORDER BY occurred_at LIMIT 5000'),
+      // Not what the team asked the tool for, and not that it weighed roles: how we work is ours.
+      mine(`SELECT action,actor_kind AS by,occurred_at AS occurredAt FROM staff_activity WHERE (candidate_id=?1 OR subject_id=?1) AND action NOT LIKE 'Asked the engine:%'
+        AND action NOT IN ('Took an order back from the engine','Roles evaluated') ORDER BY occurred_at LIMIT 5000`),
       mine(`SELECT key,value,updated_at AS updatedAt FROM automation_state WHERE substr(key,1,length('details-tick:'||?1||':'))='details-tick:'||?1||':'
         OR key='account-access:'||?1`),
       mine('SELECT e.application_id AS applicationId,e.status,e.occurred_at AS occurredAt FROM application_status_events e JOIN applications a ON a.id=e.application_id JOIN matches m ON m.id=a.match_id WHERE m.candidate_id=? ORDER BY e.occurred_at'),
