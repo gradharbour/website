@@ -66,7 +66,7 @@ const ENGINE_CATALOGUE = [
     .map(([id, label]) => engineOwn('more', 'resume.sections.' + id + '.on', label, 'switch', true, { part: 'Sections' })),
   engineOwn('more', 'resume.contact', 'Contact line', 'list', ['city', 'phone', 'email', 'linkedin', 'website'], { choices: [{ value: 'city', label: 'City' }, { value: 'phone', label: 'Phone' },
     { value: 'email', label: 'Email' }, { value: 'linkedin', label: 'LinkedIn' }, { value: 'website', label: 'Website' }] }),
-  engineTeam('autoStart', 'Start ready customers by themselves', 'switch', false),
+  engineTeam('autoStart', 'Start ready customers by themselves', 'switch', false, { hint: 'In the support hours only, because the customer gets an email' }),
   engineTeam('autoClose', 'Close a role nobody decided when its advert is closed', 'switch', false),
   engineTeam('studioOpen', 'Scrape Studio\'s look counts as "advert open"', 'switch', true),
   engineTeam('remindHours', 'Remind the team after', 'choice', 4, { choices: engineChoices([2, 3, 4, 8, 24], ' hours') }),

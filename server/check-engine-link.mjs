@@ -1007,12 +1007,23 @@ for (const [path, method] of [[E, 'POST'], [E + '/bulk', 'GET'], [E + '/orders',
   await forAll({ 'resume.limits.ats': null });
 }
 
-// Ready customers start by themselves: a step of the 5-minute job, off until an owner turns it on.
+// Ready customers start by themselves: a step of the 5-minute job, off until an owner turns it on, and only in the hours the team answers.
 {
-  const check = async () => { calls = 0; const work = []; await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: Date.now() }, env, { waitUntil: (promise) => work.push(promise) }); await Promise.all(work); return calls; };
+  // The job reads the clock itself, so each check here has a time of its own. All of them lie around the August holiday of 2027, when the
+  // clock in Dublin is an hour ahead of UTC.
+  const OPEN = '2027-08-03T09:00:00.000Z'; // Tuesday, 10:00 in Dublin: the team has just opened
+  const Clock = globalThis.Date;
+  const at = async (time, work) => {
+    const stopped = Clock.parse(time);
+    globalThis.Date = class extends Clock { constructor(...args) { super(...(args.length ? args : [stopped])); } static now() { return stopped; } };
+    try { return await work(); } finally { globalThis.Date = Clock; }
+  };
+  const job = async () => { calls = 0; const work = []; await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: Date.now() }, env, { waitUntil: (promise) => work.push(promise) }); await Promise.all(work); return calls; };
+  const check = (time = OPEN) => at(time, job);
   const news = () => rowsOf("SELECT candidate_id AS id, running, version, updated_by AS who FROM applydesk_autopilot WHERE candidate_id LIKE 'new-%' ORDER BY updated_at, candidate_id");
   const turn = (value) => put(`INSERT INTO crm_settings (key, value, updated_by, updated_at) VALUES ('engine', ?1, 'owner@example.com', ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, value, minutes(0));
-  put("UPDATE application_permissions SET mode = 'paused'"); // everybody from above is out of the way
+  put("UPDATE application_permissions SET mode = 'paused'"); // everybody from above is out of the way, and so are their emails
+  put("DELETE FROM automation_state WHERE key LIKE 'applydesk-start-mail:%' OR key LIKE 'applydesk-pause-mail%'");
   for (const [id, more, granted] of [['new-old', {}, -800], ['new-last', {}, -100], ['new-visa', { visaType: 'stamp-1g', visaExpiry: '2020-01-01' }, -10], ['new-facts', { phone: '' }, -11], ['new-roles', { roles: '' }, -12],
     ['new-cv', {}, -13], ['new-ended', {}, -14], ['new-removed', {}, -15], ['new-off', {}, -16], ['new-leaving', {}, -17], ['new-paused', {}, -18]]) {
     ready(id, more);
@@ -1034,6 +1045,22 @@ for (const [path, method] of [[E, 'POST'], [E + '/bulk', 'GET'], [E + '/orders',
   }
   const quiet = await check();
   turn('{"team":{"autoStart":true}}');
+  // The customer gets an email with the start, so nobody starts while the team is away: the support hours of the settings, in Irish time.
+  const support = (value) => put(`INSERT INTO crm_settings (key, value, updated_by, updated_at) VALUES ('support', ?1, 'owner@example.com', ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, value, minutes(0));
+  const NIGHT = '2027-08-03T23:30:00.000Z';
+  for (const [closed, why] of [['2027-07-31T11:00:00.000Z', 'a Saturday'], ['2027-08-02T11:00:00.000Z', 'a public holiday, a Monday'], ['2027-08-03T08:55:00.000Z', 'five minutes before the team opens'],
+    ['2027-08-03T17:00:00.000Z', '18:00 in Dublin, although it is 17:00 UTC'], [NIGHT, 'the night']]) {
+    await check(closed);
+    assert.deepEqual(news(), before, 'nobody starts: ' + why);
+  }
+  const night = await check(NIGHT);
+  turn('{"team":{"autoStart":false}}');
+  assert.equal(await check(NIGHT), night, 'a check at night asks the same while it is on and while it is off');
+  turn('{"team":{"autoStart":true}}');
+  support('{"hours":[{"day":2,"start":"10:05","end":"18:00"}]}');
+  await check();
+  assert.deepEqual(news(), before, 'the hours the team saved count, not the ones we began with');
+  put("DELETE FROM crm_settings WHERE key = 'support'");
   put("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at) VALUES ('new-role', 'new-last', 'Gamma', 'Data Analyst', 'Dublin', 'https://jobs.example/new-role', '', 'pending', ?)", minutes(-50));
   const used = await check();
   assert(used - quiet <= 8, 'a start by itself takes ' + (used - quiet) + ' calls more than a check without one');
@@ -1042,7 +1069,7 @@ for (const [path, method] of [[E, 'POST'], [E + '/bulk', 'GET'], [E + '/orders',
   assert.deepEqual(rowsOf("SELECT actor_kind AS kind, actor_email AS who FROM staff_activity WHERE action = 'Apply Desk started' AND candidate_id = 'new-last'"), [{ kind: 'system', who: 'applydesk@system' }]);
   assert.equal(get("SELECT COUNT(*) AS n FROM automation_state WHERE key IN ('applydesk-start-mail:new-last', 'applydesk-pause-mail-try:new-last')").n > 0, true, 'the email about the start waits or was tried');
   // Two checks at once start the next one once.
-  await Promise.all([check(), check()]);
+  await at(OPEN, () => Promise.all([job(), job()]));
   assert.deepEqual(news().filter((row) => row.running).map((row) => [row.id, row.version]).sort(), [['new-last', 1], ['new-old', 2]]);
   assert.equal(get("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Apply Desk started' AND candidate_id = 'new-old'").n, 1);
   assert.equal(get("SELECT daily_cap AS cap FROM applydesk_autopilot WHERE candidate_id = 'new-old'").cap, 5, 'the daily limit somebody chose stays');
@@ -1050,11 +1077,11 @@ for (const [path, method] of [[E, 'POST'], [E + '/bulk', 'GET'], [E + '/orders',
   assert.equal(news().filter((row) => row.running).length, 2, 'nobody else is ready');
   // Put right, they start: the permission to work first, then the facts.
   put("UPDATE application_permissions SET profile_json = json_set(profile_json, '$.visaExpiry', '2099-01-01') WHERE candidate_id = 'new-visa'");
-  await check();
-  assert.equal(get("SELECT running FROM applydesk_autopilot WHERE candidate_id = 'new-visa'")?.running, 1);
+  await check('2027-08-03T16:55:00.000Z');
+  assert.equal(get("SELECT running FROM applydesk_autopilot WHERE candidate_id = 'new-visa'")?.running, 1, 'the last check before the team closes still starts one');
   turn('{"team":{"autoStart":false}}');
 }
-console.log('Passed the start of ready customers: off as standard, one a check, newest first, and everything that stops the button stops it.');
+console.log('Passed the start of ready customers: off as standard, in the support hours only, one a check, newest first, and everything that stops the button stops it.');
 
 // Nothing of this reaches a customer's page.
 for (const path of ['/api/progress', '/api/me/details']) {

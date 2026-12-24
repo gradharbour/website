@@ -703,8 +703,8 @@ async function automationTick(env) {
   // is not on the meter), the drafts step up to 12 (one batch per kind of draft), and 3 calls stay free for the clean-up below.
   // A busy tick leaves them to the next one, and the 07:00 run (accessScheduled) sends every queued customer email once a day.
   const left = () => AUTOMATION_TICK_CALLS - 3 - meter.used;
-  // Ready customers start by themselves, one a check, when an owner turned it on (engineAutoStart, engine-staff.mjs): at most 8 calls. Before
-  // the emails, so the email about the start can go in the same run.
+  // Ready customers start by themselves, one a check and in the support hours only, when an owner turned it on (engineAutoStart,
+  // engine-staff.mjs): at most 8 calls. Before the emails, so the email about the start can go in the same run.
   await step('start', left() >= 8, 'Start of ready customers', () => engineAutoStart(meter.env, at));
   await step('customer-mail', left() >= 7, 'Customer email step', () => customerMailTick(meter.env, at, { limit: Math.min(4, Math.floor((left() - 3) / 5)) }));
   // The Apply Desk "paused" email after a pause of 10 minutes, and "started" when many were started together (applydesk-autopilot.mjs): one

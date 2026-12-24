@@ -275,16 +275,19 @@ async function engineApply(env, user, customers, { kind, value }, { preview = fa
 // A step of the 5-minute job (automations.mjs), off until an owner turns on "Start ready customers by themselves" (team.autoStart). It
 // presses the same Start as Control, for one customer a time and the newest service first, so whatever stops the button stops it too: an
 // expired permission to work, an ended service, a missing CV, missing facts, a deletion. Only a customer nobody ever started: one the team
-// paused stays paused. Off or with nobody to start it asks one question; a start takes at most 8. Returns the customer started, or null.
+// paused stays paused. Nobody starts outside the support hours or on an Irish public holiday (applydeskTeamHours, as for the reminder), because
+// the customer gets an email with the start. Off, closed or with nobody to start it asks one question, so the hours come with the customers; a
+// start takes at most 8. Returns the customer started, or null.
 const ENGINE_START_LOOK = 100;
 async function engineAutoStart(env, at = now()) {
   const live = `FROM customer_services s WHERE s.candidate_id = p.candidate_id AND +s.removed_at IS NULL AND +s.expires_on >= ?1 AND s.service IN ('${AGENT_STAGE_SERVICES.apply.join("', '")}')`;
-  const waiting = await all(stmt(env.DB, `SELECT p.candidate_id AS id, COALESCE(a.version, 0) AS switchVersion FROM crm_settings g CROSS JOIN application_permissions p LEFT JOIN applydesk_autopilot a ON a.candidate_id = p.candidate_id
+  const waiting = await all(stmt(env.DB, `SELECT p.candidate_id AS id, COALESCE(a.version, 0) AS switchVersion, (SELECT value FROM crm_settings WHERE key = 'support') AS support
+    FROM crm_settings g CROSS JOIN application_permissions p LEFT JOIN applydesk_autopilot a ON a.candidate_id = p.candidate_id
     WHERE g.key = 'engine' AND json_extract(g.value, '$.team.autoStart') = 1
       AND p.mode = 'active' AND a.started_at IS NULL AND COALESCE(a.running, 0) = 0 AND EXISTS (SELECT 1 ${live}) AND EXISTS (SELECT 1 FROM candidate_cvs v WHERE v.candidate_id = p.candidate_id)
       AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = p.candidate_id)
     ORDER BY (SELECT MAX(s.granted_at) ${live}) DESC, p.candidate_id LIMIT ${ENGINE_START_LOOK}`, todayInDublin(Date.parse(at))));
-  if (!waiting.length) return null;
+  if (!waiting.length || !applydeskTeamHours(crmSettingOf('support', waiting[0].support).hours, at)) return null;
   const { changed } = await engineApply(env, applydeskSystem(), waiting, { kind: 'running', value: true }, { most: 1, actor: 'system' });
   return changed[0] ?? null;
 }
