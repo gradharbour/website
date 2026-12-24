@@ -75,7 +75,7 @@ export function applyStatus(row) {
 }
 
 // ---------- A role and where it stands ----------
-export const STAGE = { shortlisted: ['Waiting for the team', 'warn'], approved: ['Approved, not sent', 'info'], declined: ['Declined', 'muted'], closed: ['Job closed', 'muted'],
+export const STAGE = { shortlisted: ['Waiting for the team', 'warn'], approved: ['Approved, not sent', 'info'], declined: ['Declined', 'muted'], closed: ['Closed', 'muted'],
   submitted: ['Applied', 'info'], reply: ['Employer replied', 'info'], interview: ['Interview', 'good'], offer: ['Offer', 'good'], rejected: ['Unsuccessful', 'bad'],
   withdrawn: ['Withdrawn', 'muted'] };
 export const stageChip = (item) => chip(...(item.stoppedByCustomer ? ['Stopped by the customer', 'muted'] : STAGE[item.stage] || [words(item.stage), 'muted']));

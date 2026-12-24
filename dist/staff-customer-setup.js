@@ -15,7 +15,7 @@ const DATELESS = ['', 'citizen', 'eu-eea-uk', 'stamp-4']; // a status without an
 // [the answer's name, its label, its box]. The groups are those of the customer's form.
 const FORM = [
   ['Contact', [['name', 'Full name', { maxlength: '120' }], ['phone', 'Phone', { kind: 'tel', maxlength: '40' }], ['city', 'City or county', { maxlength: '80' }],
-    ['linkedin', 'LinkedIn profile', { inputmode: 'url', maxlength: '2048', spellcheck: 'false' }], ['portfolio', 'Portfolio or website', { inputmode: 'url', maxlength: '2048', spellcheck: 'false' }]]],
+    ['linkedin', 'LinkedIn profile', { inputmode: 'url', maxlength: '2048', spellcheck: 'false' }], ['portfolio', 'Portfolio or website', { kind: 'url', maxlength: '2048', spellcheck: 'false' }]]],
   ['Right to work', [['visaType', 'Visa or residence status', { options: [CHOOSE, ['citizen', 'Citizen or permanent resident where I want to work'], ['eu-eea-uk', 'EU, EEA or UK citizen'], ['stamp-4', 'Stamp 4'], ['stamp-1g', 'Stamp 1G'], ['stamp-2', 'Stamp 2'],
     ['critical-skills', 'Critical Skills Employment Permit'], ['general-employment', 'General Employment Permit'], ['other', 'Other']] }], ['visaExpiry', 'Permission valid until', { kind: 'date' }],
   ['authorised', 'Authorised to work where you apply', { options: YES_NO }], ['sponsorship', 'Sponsorship', { options: [CHOOSE, ['needs', 'I need sponsorship'], ['no', 'I do not need sponsorship']] }],
@@ -145,7 +145,7 @@ function cvFold(pane, cv, open, channel, again) {
     miniForm('Upload their CV', labelled(cv ? 'A newer CV as a PDF, up to 5 MB' : 'Their CV as a PDF, up to 5 MB', 'cv', { kind: 'file', accept: 'application/pdf,.pdf', required: true }), 'Upload', async (form) => {
       const file = form.elements.cv.files[0];
       if (!/\.pdf$/i.test(file.name) || file.size > 5 * 1024 * 1024) throw new Error('Choose a PDF up to 5 MB.');
-      await api(person(pane.id, 'application-service/cv?channel=' + encodeURIComponent(channel.value)), { method: 'POST', body: file, headers: { 'content-type': 'application/pdf', 'X-Filename': encodeURIComponent(file.name) } });
+      await api(person(pane.id, 'cv?channel=' + encodeURIComponent(channel.value)), { method: 'POST', body: file, headers: { 'content-type': 'application/pdf', 'X-Filename': encodeURIComponent(file.name) } });
       await again('CV uploaded. The customer sees it on their dashboard.', 'CV');
     }, { tone: cv ? 'secondary' : 'primary' })], { open: pane.options.part === 'CV' });
 }

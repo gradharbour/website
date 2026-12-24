@@ -17,6 +17,8 @@ const EMAIL = [['received', 'Application received'], ['assessment', 'Assessment'
 const EMAIL_TONE = { interview: 'good', offer: 'good', rejection: 'bad' };
 // A step that is behind the role reads otherwise than the same step as its state now.
 const STEP = { shortlisted: 'Found', approved: 'Approved' };
+// Where a role stands in the Apply queue while there is something left to do. A role that came while the engine was off is not in it yet.
+const QUEUE = { 'ready-to-decide': 'Ready to decide', 'ready-to-apply': 'Ready to apply', 'needs-person': 'Needs a person', 'waiting-customer': 'Waiting on customer' };
 const queueLink = (item, text) => el('a', { class: 'button secondary compact', href: '#apply-queue?match=' + encodeURIComponent(item.id), text });
 const pdf = (file) => {
   if (!file || !/\.pdf$/i.test(file.name) || file.size > 5 * 1024 * 1024) throw new Error('Choose a PDF up to 5 MB.');
@@ -34,9 +36,10 @@ function jobs(pane, { applications }) {
   if (filter === 'applied' && !roles.some(FILTERS[0][2])) filter = 'all';
   if (wanted && !FILTERS.find(([id]) => id === filter)[2](wanted)) filter = 'all';
   const open = new Set(wanted ? [wanted.id] : []);
+  const kept = new Set(); // what was saved just now stays in sight, also when its new state belongs to another list
   let whole = Boolean(wanted);
 
-  const select = el('select', { onchange: () => { filter = select.value; whole = false; show(); } });
+  const select = el('select', { onchange: () => { filter = select.value; whole = false; kept.clear(); show(); } });
   const search = el('input', { type: 'search', maxlength: '120', autocomplete: 'off', oninput: () => show() });
   const count = el('p', { class: 'cd-ws-sub', role: 'status' });
   const list = el('div', { class: 'cd-roles' });
@@ -45,7 +48,8 @@ function jobs(pane, { applications }) {
     select.replaceChildren(...FILTERS.map(([id, label, keep]) => [id, label, roles.filter(keep).length]).filter(([id, , total]) => total || id === filter || id === 'all').map(([id, label, total]) => el('option', { value: id, text: label + ' (' + total + ')' })));
     select.value = filter;
     const text = search.value.trim().toLowerCase();
-    const shown = roles.filter(FILTERS.find(([id]) => id === filter)[2]).filter((item) => !text || (item.company + ' ' + item.role + ' ' + (item.location || '')).toLowerCase().includes(text));
+    const keep = FILTERS.find(([id]) => id === filter)[2];
+    const shown = roles.filter((item) => keep(item) || kept.has(item.id)).filter((item) => !text || (item.company + ' ' + item.role + ' ' + (item.location || '')).toLowerCase().includes(text));
     const cut = !whole && shown.length > LIMIT + 1 ? shown.slice(0, LIMIT) : shown;
     count.textContent = shown.length ? '' : roles.length ? 'No role here.' : 'No role found for this customer yet.';
     list.replaceChildren(...cut.map(role), shown.length > cut.length || (whole && shown.length > LIMIT + 1) ? act(whole ? 'Show fewer' : 'Show all ' + shown.length, () => {
@@ -59,6 +63,7 @@ function jobs(pane, { applications }) {
   async function saved(item, text) {
     roles = (await pane.again('progress')).applications;
     open.add(item.id);
+    kept.add(item.id);
     show();
     pane.changed();
     pane.say(text);
@@ -94,18 +99,20 @@ function jobs(pane, { applications }) {
         ['Score', Number.isFinite(item.atsScore) ? [scoreText(item.atsScore, item.atsKind), share('technical', 'skills'), share('abilities', 'abilities'), share('other', 'other keywords')].filter(Boolean).join(' · ') : ''],
         ['Keywords it lacks', item.atsMissing?.length ? item.atsMissing.join(', ') : ''],
         ['Fit with their wishes', item.fit ? item.fit.score + ' of 100' + (item.fit.verdict ? ' · ' + item.fit.verdict : '') + (item.fit.flags?.length ? ' · ' + item.fit.flags.join(' · ') : '') : ''],
+        ['Apply queue', QUEUE[item.queue] || (item.stage === 'shortlisted' ? el('span', { class: 'cd-ws-inline' }, 'Not in it yet: roles go there when applying is started.',
+          act('Overview', () => pane.go('overview'), { class: 'gh-link-button', 'aria-label': 'Go to Overview to start applying' })) : '')],
         ['Cover letter', sent ? (item.coverLetter === 1 ? 'Sent' : item.coverLetter === 0 ? 'Not sent' : 'Not written down') : ''],
         ['Applied by', item.appliedBy === 'customer' ? 'The customer' : ''],
         ['Follow up on', item.followUpOn ? dateLabel(item.followUpOn) : '', item.followUpOn && item.followUpOn <= dublinDay() ? 'warn' : ''],
         ['Team note', item.notes],
-        ['Job closed', item.closedAt ? dateLabel(item.closedAt) + (item.closedReason ? ' · ' + item.closedReason : '') : ''],
+        ['Closed', item.closedAt ? dateLabel(item.closedAt) + (item.closedReason ? ' · ' + item.closedReason : '') : ''],
         ['Links', item.url || item.evidenceUrl ? el('span', { class: 'cd-ws-inline' }, item.url ? outLink(item.url, 'Job advert') : null, item.evidenceUrl ? outLink(item.evidenceUrl, 'Proof of sending') : null) : ''],
         ['Steps', el('ol', { class: 'cd-steps' }, item.timeline.map((step) => el('li', {}, el('span', { text: STEP[step.stage] || STAGE[step.stage]?.[0] || words(step.stage) }),
           el('small', { text: [step.date ? dateLabel(step.date) : '', step.note].filter(Boolean).join(' · ') }))))],
       ]),
       sent ? emails(item) : null,
       el('div', { class: 'cd-ws-actions' },
-        item.stage === 'shortlisted' ? queueLink(item, 'Decide in the Apply queue') : item.stage === 'approved' ? queueLink(item, 'Open in the Apply queue') : null,
+        QUEUE[item.queue] ? queueLink(item, item.stage === 'shortlisted' ? 'Decide in the Apply queue' : 'Open in the Apply queue') : null,
         sent ? opens('Change', (close) => changeForm(item, close), { 'aria-label': 'Change the application for ' + item.role }) : null,
         sent ? opens('Add an employer email', (close) => emailForm(item, close)) : null,
         item.stage === 'approved' && !sent ? opens('Record as sent', (close) => sentForm(item, close)) : null,
@@ -149,7 +156,7 @@ function jobs(pane, { applications }) {
 
   const cvForm = (item, onCancel) => miniForm('A CV for ' + item.role, labelled('CV as a PDF, up to 5 MB', 'cv', { kind: 'file', accept: '.pdf,application/pdf', required: true }), 'Put it on this role', async (form) => {
     await api('/api/staff/matches/' + encodeURIComponent(item.id) + '/cv', pdf(form.elements.cv.files[0]));
-    await saved(item, 'CV saved on ' + item.role + '.');
+    await saved(item, 'CV saved on ' + item.role + '.' + (item.stage === 'approved' ? ' The role waits for a decision again, with the new CV.' : ''));
   }, { onCancel });
 
   show();

@@ -31,7 +31,7 @@ export const addedText = (queue) => ['Job match added.', queue?.state === 'close
 // words of the customer's own form (dashboard.html; check-applydesk-autopilot.mjs compares the two). key: the item of the details checklist.
 const YES_NO = { yes: 'Yes', no: 'No' };
 const ANSWER_WORDS = {
-  'visa-type': { 'eu-eea-uk': 'EU, EEA or UK citizen', 'stamp-4': 'Stamp 4', 'stamp-1g': 'Stamp 1G', 'stamp-2': 'Stamp 2',
+  'visa-type': { citizen: 'Citizen or permanent resident where I want to work', 'eu-eea-uk': 'EU, EEA or UK citizen', 'stamp-4': 'Stamp 4', 'stamp-1g': 'Stamp 1G', 'stamp-2': 'Stamp 2',
     'critical-skills': 'Critical Skills Employment Permit', 'general-employment': 'General Employment Permit', other: 'Other' },
   'notice-period': { immediate: 'Immediate', '1-week': '1 week', '2-weeks': '2 weeks', '1-month': '1 month', '2-months': '2 months', '3-months': '3 months' },
   'education-level': { secondary: 'Secondary school', certificate: 'Certificate or diploma', bachelor: "Bachelor's degree", master: "Master's degree", phd: 'PhD', other: 'Other' },

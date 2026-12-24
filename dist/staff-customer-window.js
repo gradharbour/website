@@ -76,10 +76,11 @@ function closed() {
   if (!pane) return;
   win.pane = null;
   at('body').replaceChildren();
-  // The address of the screen under the window comes back, unless a link in the window already went to another one.
-  if (win.address === null) return;
-  history.replaceState(history.state, '', location.pathname + location.search + win.address);
+  // The address of the screen under the window comes back, unless the page has gone to another one by now.
+  const { address } = win;
   win.address = null;
+  if (address === null) return;
+  if (location.hash.startsWith(PLACE)) history.replaceState(history.state, '', location.pathname + location.search + address);
   const back = win.opener?.isConnected ? win.opener : document.querySelector('[data-customer="' + CSS.escape(pane?.id || '') + '"] .cd-name');
   back?.focus();
 }

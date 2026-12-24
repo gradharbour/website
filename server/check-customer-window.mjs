@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
+import { openBrowser } from '../scripts/browser-probe.mjs';
 import worker from '../dist/server/index.js';
 
 // Synthetic checks for one customer in Operations (Deepak, 23 Dec 2026: "maka a easy access to customer dashboard and jobs applied",
 // "add drop down where required to keep mostly compact for example for services given to customer"): the list, the customer's window and
-// its tabs, with the page's own modules running against the server. Fictional example.com people; the clock is set to one afternoon.
+// its tabs, in a real Chrome that clicks as a teammate does. Fictional example.com people; the server's clock is set to one afternoon.
 const RealDate = Date;
 let clock = RealDate.parse('2026-12-23T15:00:00Z'); // a Wednesday
 globalThis.Date = class extends RealDate {
@@ -46,10 +47,11 @@ const BUCKET = { async put(key, body) { files.set(key, body); return { key }; },
 const sent = [];
 const env = { DB, BUCKET, MAIL: { async send(message) { sent.push(message); return { messageId: 'm-' + sent.length }; } }, GRADHARBOUR_MAIL_FROM: 'updates@gradharbour.example',
   GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', GRADHARBOUR_OWNER_EMAIL: 'owner@example.com', HIREBRIDGE_STAFF_EMAILS: 'bookings@example.com', GRADHARBOUR_CONTACT_KEY: 'c'.repeat(32),
-  GRADHARBOUR_BOOKING_MAIL_KEY: 'b'.repeat(32), GRADHARBOUR_PUBLIC_EMAIL: 'gradharbour@example.com', GRADHARBOUR_ACCOUNT_ORIGIN: 'https://gradharbour.example' };
+  GRADHARBOUR_BOOKING_MAIL_KEY: 'b'.repeat(32), GRADHARBOUR_PUBLIC_EMAIL: 'gradharbour@example.com', GRADHARBOUR_ACCOUNT_ORIGIN: 'https://gradharbour.example',
+  GRADHARBOUR_PORTAL_VAULT_KEY: Buffer.alloc(32, 7).toString('base64') };
 const origin = 'https://gradharbour.example';
 const person = (id) => ({ 'oai-authenticated-user-id': id, 'oai-authenticated-user-email': id + '@example.com' });
-const [owner, bookings, ada] = ['owner', 'bookings', 'ada'].map(person);
+const [owner, bookings, ada, mate] = ['owner', 'bookings', 'ada', 'mate'].map(person);
 let ip = 10;
 const request = (path, { method = 'GET', data, body, headers = {} } = {}) => worker.fetch(new Request(origin + path, { method,
   headers: { origin, ...headers, 'CF-Connecting-IP': '192.0.2.' + (ip++ % 250), ...(data ? { 'content-type': 'application/json' } : {}) }, body: data ? JSON.stringify(data) : body }), env);
@@ -63,6 +65,13 @@ const put = (query, ...args) => sql.prepare(query).run(...args);
 const one = (query, ...args) => sql.prepare(query).get(...args);
 const day = (offset) => new RealDate(RealDate.parse('2026-12-23T12:00:00Z') + offset * 86400000).toISOString().slice(0, 10);
 const at = (offset) => day(offset) + 'T12:00:00.000Z';
+// A small, complete PDF with one empty page.
+const PDF = (() => {
+  const parts = ['<</Type/Catalog/Pages 2 0 R>>', '<</Type/Pages/Kids[3 0 R]/Count 1>>', '<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]>>'];
+  let out = '%PDF-1.4\n';
+  const starts = parts.map((part, index) => { const start = out.length; out += (index + 1) + ' 0 obj\n' + part + '\nendobj\n'; return start; });
+  return Buffer.from(out + 'xref\n0 4\n0000000000 65535 f \n' + starts.map((start) => String(start).padStart(10, '0') + ' 00000 n \n').join('') + 'trailer\n<</Size 4/Root 1 0 R>>\nstartxref\n' + out.length + '\n%%EOF\n', 'latin1');
+})();
 
 // ---------- The people ----------
 // ada: applying, two services, seven roles. ben: a new account with nothing yet. old: the oldest of 230 accounts, so the list leaves them out.
@@ -100,6 +109,7 @@ const birch = role('ada', -5, 'Birch AG', { cv: 74 });
 const cedar = role('ada', -9, 'Cedar SE', { status: 'rejected' });
 const dune = role('ada', -1, 'Dune GmbH', { status: null, cv: 91 });
 const elm = role('ada', -1, 'Elm GmbH', { decision: 'pending', status: null });
+for (const [id, state] of [[dune, 'ready-to-apply'], [elm, 'ready-to-decide']]) put('INSERT INTO applydesk_queue (match_id, candidate_id, state, state_at, updated_at) VALUES (?, ?, ?, ?, ?)', id, 'ada', state, at(-1), at(-1));
 put(`INSERT INTO application_updates (id, application_id, candidate_id, source, category, sender, subject, received_at, added_by, created_at)
   VALUES ('u1', ?, 'ada', 'team', 'interview', 'jobs@acme.example', 'Your interview', ?, 'owner@example.com', ?)`, 'a-' + acme, at(-1), at(-1));
 
@@ -130,8 +140,25 @@ put(`INSERT INTO application_updates (id, application_id, candidate_id, source, 
   const leaving = (await call('/api/staff/progress?customer=ada', { headers: owner })).customers[0];
   assert.deepEqual([leaving.deleting, leaving.pendingReview, row.deleting, row.pendingReview], [true, 0, false, 1]);
   put("DELETE FROM service_deletion_requests WHERE candidate_id = 'ada'");
+  // Where a role stands in the Apply queue. One that came while the engine was off is not in it; a CV that a person puts on it gives it a
+  // place, because the team decides only there. One the queue dropped waits for nobody.
+  const roleOf = async (id, who = 'ben') => (await call('/api/staff/candidates/' + who + '/progress', { headers: owner })).applications.find((item) => item.id === id);
+  assert.deepEqual([(await roleOf(dune, 'ada')).queue, (await roleOf(elm, 'ada')).queue, (await roleOf(acme, 'ada')).queue], ['ready-to-apply', 'ready-to-decide', null]);
+  assert.equal('queue' in own, false, 'the customer does not see it');
+  const [fresh, twin] = [role('ben', -1, 'Fig Ltd', { decision: 'pending', status: null }), role('ben', -1, 'Gorse Ltd', { decision: 'pending', status: null })];
+  put("INSERT INTO applydesk_queue (match_id, candidate_id, state, note, state_at, updated_at) VALUES (?, 'ben', 'closed', 'Duplicate of a role from 1 December', ?, ?)", twin, at(-1), at(-1));
+  const waits = await roleOf(fresh);
+  assert.deepEqual([waits.stage, waits.queue, waits.closedReason], ['shortlisted', null, null]);
+  const dropped = await roleOf(twin);
+  assert.deepEqual([dropped.stage, dropped.queue, dropped.closedReason, dropped.closedAt, dropped.timeline.at(-1).stage], ['closed', 'closed', 'Duplicate of a role from 1 December', at(-1), 'closed']);
+  await call('/api/staff/matches/' + fresh + '/cv', { method: 'POST', headers: { ...owner, 'content-type': 'application/pdf', 'x-filename': 'Ben-for-Fig.pdf' }, body: PDF }, 201);
+  const placed = await roleOf(fresh);
+  assert.deepEqual([placed.stage, placed.queue, placed.cvFilename], ['shortlisted', 'ready-to-decide', 'Ben-for-Fig.pdf']);
+  put("UPDATE matches SET review_cv_id = NULL WHERE candidate_id = 'ben'");
+  for (const table of ['applydesk_queue', 'application_cv_versions']) put(`DELETE FROM ${table} WHERE candidate_id = 'ben'`);
+  put("DELETE FROM matches WHERE candidate_id = 'ben'");
 }
-console.log('Passed one customer from the server: the same row as in the list, by id or email, also outside the first 200; the note, follow-up and last change of each application for the team only.');
+console.log('Passed one customer from the server: the same row as in the list, by id or email, also outside the first 200; the note, follow-up and last change of each application for the team only; and where each role stands in the Apply queue.');
 
 // ---------- 2. The team fills in a customer's own details ----------
 {
@@ -195,3 +222,421 @@ console.log('Passed one customer from the server: the same row as in the list, b
   assert.deepEqual(sent.map((mail) => mail.to), ['ben@example.com'], 'the customer is told that applications are on');
 }
 console.log("Passed the team's own save of a customer's details: in parts, with the channel and the teammate on record, the same rules as the customer's form, and applications start with the last answer.");
+
+// ---------- In a real Chrome ----------
+put("INSERT INTO booking_access (email, enabled, updated_at, role, granted_by) VALUES ('mate@example.com', 1, ?, 'admin', 'owner@example.com')", at(-9));
+const browser = await openBrowser('customer window', { worker, env, people: { owner, mate, bookings, ada } });
+if (!browser) { console.log('No Chrome here: the window was not clicked through.'); process.exit(0); }
+try {
+  const card = (id) => '[data-customer="' + id + '"]';
+  const loaded = `document.querySelector('.cd-ws[open]') && !/Loading/.test(document.querySelector('.cd-ws').innerText)`;
+  const texts = (page, css) => page.run(`[...document.querySelectorAll(${JSON.stringify(css)})].filter((node) => node.checkVisibility()).map((node) => node.innerText.replace(/\\s+/g, ' ').trim())`);
+  const tab = async (page, name) => { await page.click('.cd-ws-tabs button', name); await page.until(loaded, 'the tab ' + name); };
+  // The address changes a moment after the window: wait for it.
+  const place = (page, hash) => page.until('location.hash === ' + JSON.stringify(hash), 'the address ' + hash);
+  const now = (query, ...args) => ({ ...one(query, ...args) });
+
+  // ---------- 3. The Details tab asks what the customer's own page asks, in the same words ----------
+  {
+    // The name, the label, the kind of box and the choices of every answer in a form.
+    const read = (page, css) => page.run(`Object.fromEntries([...document.querySelectorAll(${JSON.stringify(css)})].filter((field) => field.name).map((field) => {
+      const label = field.closest('label');
+      return [field.name, [[...label.childNodes].find((node) => node.nodeType === 3 && node.data.trim()).data.trim(), field.tagName, field.maxLength > 0 ? field.maxLength : null, field.options ? [...field.options].map((item) => item.value + '=' + item.text) : field.type]];
+    }))`);
+    const own = await browser.open('ada', '/dashboard#profile');
+    await own.until(`document.querySelector('[name="visaType"]')`, "the customer's page");
+    // The choice of emails stands beside the form there, in the row of settings.
+    const theirs = await read(own, ':is(#profile form, .cp-set-row) :is(input, select, textarea):not([type="file"], [type="checkbox"], [type="hidden"])');
+    await own.close();
+    const page = await browser.open('owner', '/staff#customers?customer=ada&tab=details');
+    await page.until(loaded, "ada's details");
+    const groups = ['Contact', 'Right to work', 'Job wanted', 'Experience and education', 'More answers', 'Only for our team'];
+    for (const name of groups) await page.click('.cd-ws .cd-fold > summary', name);
+    await page.until(`document.querySelectorAll('.cd-ws .cd-form').length === ${groups.length}`, 'every group open');
+    const ours = await read(page, '.cd-ws .cd-form :is(input, select, textarea)');
+    const teamOnly = ['industries', 'commute', 'employmentTypes', 'programmeTypes', 'availability', 'answers'];
+    assert.deepEqual(Object.keys(ours).filter((name) => !(name in theirs)).sort(), [...teamOnly].sort(), 'what only the team writes down');
+    assert.deepEqual(Object.keys(theirs).filter((name) => !(name in ours)), [], 'every answer of the customer can be filled in by the team');
+    for (const name of Object.keys(theirs)) assert.deepEqual(ours[name], theirs[name], name + ': the same label, box and choices');
+    assert.ok(Object.keys(theirs).length >= 25, Object.keys(theirs).length + ' answers compared');
+    assert.deepEqual(page.problems, []);
+    await page.close();
+    console.log('Passed the Details tab against the customer\'s own page: ' + Object.keys(theirs).length + ' answers with the same names, labels, boxes and choices.');
+  }
+
+  const page = await browser.open('owner', '/staff#customers');
+  await page.sees('#cd-cards ' + card('ada'));
+
+  // ---------- 4. The page: totals, one line to find and sort, cards, the table, other accounts ----------
+  {
+    assert.deepEqual(await texts(page, '#cd-kpis .cd-kpi-label'), ['Paying customers', 'Something to do', 'Applied this week', 'Roles to decide', 'Interviews · offers', 'Ending in 14 days']);
+    assert.deepEqual(await page.run(`[...document.querySelectorAll('#cd-cards [data-customer]')].map((item) => item.dataset.customer).sort()`), ['ada', 'ben'], 'only paying customers at first');
+    assert.deepEqual(await texts(page, card('ada') + ' .cd-stat'), ['1 to decide', '3 applied', '1 interview', '0 offers', '84 CV score']);
+    // The services in a drop-down, the soonest end first; Escape closes it and nothing else opened.
+    await page.click(card('ada') + ' .cd-drop', '2 services');
+    assert.deepEqual(await texts(page, '.cd-pop:popover-open li'), ['LinkedIn Profile Optimisation 5 days left · to 28 Dec 2026', 'Application Support 40 days left · to 1 Feb 2027']);
+    await page.press('Escape');
+    await page.gone('.cd-pop');
+    await page.gone('.cd-ws');
+    // The customer's dashboard and the jobs are one press away.
+    assert.equal(await page.run(`document.querySelector('${card('ada')} a[target="_blank"]').getAttribute('href')`), '/dashboard?customer=ada');
+    await page.click(card('ada') + ' .button', 'Jobs applied (3)');
+    await page.sees('.cd-ws .cd-role', 'Acme GmbH');
+    await page.press('Escape');
+    await page.gone('.cd-ws');
+    // What the list shows, its filters, the table.
+    await page.click('.cd-kpi', 'Roles to decide');
+    await page.until(`document.querySelectorAll('#cd-cards [data-customer]').length === 1`, 'only ada has a role to decide');
+    assert.equal(await page.run(`document.querySelector('#cd-show').value`), 'review');
+    await page.click('#cd-clear');
+    await page.click('#cd-filters-open');
+    await page.pick('#cd-service', 'linkedin');
+    await page.until(`document.querySelectorAll('#cd-cards [data-customer]').length === 1 && document.querySelector('#cd-filters-count').textContent === '1'`, 'one customer has LinkedIn work');
+    await page.press('Escape');
+    await page.click('#cd-clear');
+    await page.click('#cd-view-table');
+    assert.deepEqual(await texts(page, '.cd-table thead th'), ['Customer', 'Status', 'Services', 'This week', 'To decide', 'Applied', 'Interviews · offers', 'CV score', '']);
+    await page.click('tr' + card('ada') + ' button', '1');
+    await page.sees('.cd-ws .cd-role', 'Elm GmbH');
+    await place(page, '#customers?customer=ada&tab=jobs');
+    await page.click('.cd-ws-close');
+    await page.gone('.cd-ws');
+    await page.click('#cd-view-cards');
+    // 233 accounts, 200 in the list: a search also finds the others, and a name opens the same window.
+    await page.pick('#cd-show', 'all');
+    await page.sees('#cd-count', '200 accounts of 233');
+    await page.type('#cd-search', 'old@');
+    await page.click('#cd-others button', 'old@example.com');
+    await page.sees('.cd-ws h2', 'old@example.com');
+    await page.press('Escape');
+    await page.gone('.cd-ws');
+    await page.click('#cd-clear');
+    // Paid services of everybody: closed, and nothing asked, until somebody opens it.
+    assert.equal(page.requests.some((item) => item.includes('/service-access')), false);
+    await page.click('#service-access > summary');
+    await page.sees('#service-access-rows', 'LinkedIn Profile Optimisation');
+    await page.pick('#service-access-view', 'expired');
+    await page.sees('#service-access-rows', 'CV Rewrite');
+    await page.click('#service-access-rows button', 'Ada Demo');
+    await page.sees('.cd-ws [role="tab"][aria-selected="true"]', 'Services');
+    await page.press('Escape');
+    await page.gone('.cd-ws');
+    await page.click('#service-access > summary');
+    assert.deepEqual(page.problems, []);
+    console.log('Passed the Customers page: totals, cards with their services in a drop-down, filters, the table, accounts outside the list, and the paid services of everybody.');
+  }
+
+  // ---------- 5. The window: opening, the keyboard, its address, two customers in a row ----------
+  {
+    await page.click(card('ada') + ' .cd-name');
+    await page.until(loaded, "ada's window");
+    assert.deepEqual(await texts(page, '.cd-ws [role="tab"]'), ['Overview', 'Jobs applied', 'Details', 'Services', 'CVs', 'Emails & reports', 'Account']);
+    await place(page, '#customers?customer=ada&tab=overview');
+    assert.equal(await page.run('document.activeElement.textContent'), 'Overview');
+    await page.press('ArrowRight');
+    await page.press('ArrowRight');
+    await page.sees('.cd-ws [aria-selected="true"]', 'Details');
+    await page.press('ArrowLeft');
+    await page.press('ArrowLeft');
+    await page.press('ArrowLeft');
+    await page.sees('.cd-ws [aria-selected="true"]', 'Account');
+    await page.press('Escape');
+    await page.gone('.cd-ws');
+    await place(page, '#customers');
+    assert.equal(await page.run('document.activeElement.className.includes("cd-name")'), true, 'the focus is back where it was');
+    // Closed and opened again in one breath, on somebody else: the second one is not emptied by the first one's end.
+    await page.click(card('ada') + ' .cd-name');
+    await page.until(loaded, 'ada again');
+    await page.run(`document.querySelector('.cd-ws').close(); dispatchEvent(new CustomEvent('gh:open-customer', { detail: { id: 'ben', tab: 'services' } }))`);
+    await page.until(loaded + ` && document.querySelector('.cd-ws h2').textContent === 'Ben Demo'`, "ben's window");
+    await page.sees('.cd-ws .cd-fold', 'Application Support');
+    await place(page, '#customers?customer=ben&tab=services');
+    await page.press('Escape');
+    await page.gone('.cd-ws');
+    await place(page, '#customers');
+    // From another screen, by email: the screen under it stays, and so does its address.
+    await page.goto('/staff#tasks');
+    await page.sees('#tasks');
+    await page.run(`dispatchEvent(new CustomEvent('gh:open-customer', { detail: { email: 'ADA@example.com' } }))`);
+    await page.sees('.cd-ws h2', 'Ada Demo');
+    await page.press('Escape');
+    await page.gone('.cd-ws');
+    await place(page, '#tasks');
+    assert.equal(await page.run(`document.querySelector('#tasks').classList.contains('is-active')`), true);
+    // An address with a role in it, as the customer's dashboard and the Apply queue link to; then a link to another screen closes the window.
+    await page.goto('/staff#customers?customer=ada&tab=jobs&job=a-' + acme);
+    await page.sees('.cd-ws .cd-role.is-focus[open]', 'Acme GmbH');
+    await page.run(`location.hash = '#tasks'`);
+    await page.gone('.cd-ws');
+    await place(page, '#tasks');
+    // Nobody with that name: the reason, and a way out.
+    await page.run(`dispatchEvent(new CustomEvent('gh:open-customer', { detail: { id: 'nobody' } }))`);
+    await page.sees('.cd-ws [role="alert"]', 'This customer was not found.');
+    await page.click('.cd-ws-close');
+    await page.gone('.cd-ws');
+    page.problems.splice(0, page.problems.length, ...page.problems.filter((item) => !item.includes('/candidates/nobody/') && !item.includes('customer=nobody')));
+    await page.goto('/staff#customers');
+    await page.sees('#cd-cards ' + card('ada'));
+    assert.deepEqual(page.problems, []);
+    console.log('Passed the window: from a name, an address and another screen, with the keyboard, two customers in a row, and back to where it was opened.');
+  }
+
+  // ---------- 6. Overview: the goal, the way from CV to offer, the engine ----------
+  {
+    await page.click(card('ada') + ' .cd-name');
+    await page.until(loaded, "ada's window");
+    assert.deepEqual(await texts(page, '.cd-path li'), ['Not started CV rewrite', '3 Tailored CVs', '84 Average ATS score', '5 Roles found', '3 Applied', '2 Replied', '1 Interviews', '0 Offers']);
+    await page.click('.cd-ws button', 'Set a weekly goal');
+    await page.type('.cd-ws input[name="weeklyGoal"]', '6');
+    await page.click('.cd-ws .cd-form button', 'Save goal');
+    await page.sees('.cd-ws-status', 'Weekly goal saved.');
+    await page.sees('.cd-ws .cd-ws-big', '1 of 6 applied');
+    assert.equal(one("SELECT weekly_goal FROM candidate_search_preferences WHERE candidate_id = 'ada'").weekly_goal, 6);
+    await page.until(`document.querySelector('${card('ada')} .cd-week strong').textContent === '1 of 6 applied'`, 'the card behind the window');
+    // The LinkedIn link, and the work behind a number.
+    await page.click('.cd-ws .cd-li button', 'Change');
+    await page.type('.cd-ws .gh-li-form input', 'linkedin.com/in/ada-new');
+    await page.click('.cd-ws .gh-li-form button', 'Save');
+    await page.sees('.cd-ws-status', 'LinkedIn link saved.');
+    assert.equal(one("SELECT linkedin_url AS url FROM candidate_links WHERE candidate_id = 'ada'").url, 'https://www.linkedin.com/in/ada-new');
+    await page.click('.cd-path button', 'Interviews');
+    await page.sees('.cd-ws .cd-role', 'Acme GmbH');
+    await page.gone('.cd-ws .cd-role', 'Birch AG');
+    assert.deepEqual(page.problems, []);
+    console.log('Passed Overview: the weekly goal, the LinkedIn link and the numbers that open the jobs behind them.');
+  }
+
+  // ---------- 7. Jobs applied: everything about a role, and the team's work on it ----------
+  {
+    await tab(page, 'Jobs applied');
+    assert.deepEqual(await page.run(`[...document.querySelector('.cd-ws-tools select').options].map((item) => item.text)`), ['Applied (3)', 'Waiting for the team (1)', 'Approved, not sent (1)', 'Employer replied (2)', 'Interviews (1)', 'Unsuccessful (1)', 'All roles (5)']);
+    await page.click('.cd-role summary', 'Acme GmbH');
+    await page.sees('.cd-role[open]', 'Acme-GmbH-CV.pdf');
+    const all = await page.text('.cd-role[open]');
+    for (const words of ['Acme-GmbH-CV.pdf', 'ATS 88', 'dbt, Tableau', 'First talk on Monday', 'Job advert', 'Proof of sending', 'Your interview', 'jobs@acme.example']) assert.ok(all.includes(words), words + ' in ' + all);
+    await page.click('.cd-role[open] .button', 'Change');
+    await page.pick('.cd-role-form [name="status"]', 'offer');
+    await page.type('.cd-role-form [name="notes"]', 'They made an offer');
+    await page.click('.cd-role-form button', 'Save');
+    await page.sees('.cd-ws-status', 'Application for Data Analyst saved.');
+    assert.deepEqual(now('SELECT status, notes FROM applications WHERE id = ?', 'a-' + acme), { status: 'offer', notes: 'They made an offer' });
+    await page.sees('.cd-role[open] summary', 'Offer');
+    await page.until(`document.querySelector('${card('ada')}').innerText.replace(/\\s+/g, ' ').includes('1 offer')`, 'the offer on the card');
+    // An employer's email is written down, and an owner can take it out again.
+    await page.click('.cd-role[open] .button', 'Add an employer email');
+    await page.pick('.cd-role-form [name="category"]', 'offer');
+    await page.pick('.cd-role-form [name="receivedOn"]', day(-1));
+    await page.type('.cd-role-form [name="subject"]', 'Our offer to you');
+    await page.click('.cd-role-form button', 'Add');
+    await page.sees('.cd-role[open] .cd-role-mail', 'Our offer to you');
+    await page.click('.cd-role-mail button[aria-label="Delete the email Our offer to you"]');
+    await page.gone('.cd-role[open] .cd-role-mail', 'Our offer to you');
+    assert.deepEqual([page.dialogs, one("SELECT COUNT(*) AS n FROM application_updates WHERE subject = 'Our offer to you'").n], [['confirm'], 0]);
+    // An approved role: another CV on it, then recorded as sent with that CV.
+    await page.pick('.cd-ws-tools select', 'approved');
+    await page.click('.cd-role summary', 'Dune GmbH');
+    await page.click('.cd-role[open] .button', 'Put another CV on it');
+    await page.upload('.cd-role-form input[type="file"]', 'Ada-for-Dune.pdf', PDF);
+    await page.click('.cd-role-form button', 'Put it on this role');
+    // A new CV takes the approval back. The role stays in sight, says so, and leads to the decision.
+    await page.sees('.cd-ws-status', 'CV saved on Data Analyst. The role waits for a decision again, with the new CV.');
+    await page.sees('.cd-role[open]', 'Ada-for-Dune.pdf');
+    await page.sees('.cd-role[open] summary', 'Waiting for the team');
+    await page.sees('.cd-role[open] .cd-role-body', 'Ready to decide');
+    assert.equal(await page.run(`document.querySelector('.cd-role[open] a.button').getAttribute('href')`), '#apply-queue?match=' + dune);
+    await call('/api/staff/apply-queue/' + dune + '/decide', { method: 'POST', headers: owner, data: { decision: 'approve' } });
+    await tab(page, 'Overview');
+    await page.click('.cd-path button', 'Roles found');
+    await page.pick('.cd-ws-tools select', 'approved');
+    await page.click('.cd-role summary', 'Dune GmbH');
+    await page.click('.cd-role[open] .button', 'Record as sent');
+    await page.pick('.cd-role-form [name="submittedOn"]', day(0));
+    await page.click('.cd-role-form button', 'Record as sent');
+    await page.sees('.cd-ws-status', 'Data Analyst at Dune GmbH recorded as sent.');
+    assert.deepEqual(now('SELECT a.status, a.submitted_on, v.filename FROM applications a JOIN application_cv_versions v ON v.id = a.cv_version_id WHERE a.match_id = ?', dune), { status: 'submitted', submitted_on: day(0), filename: 'Ada-for-Dune.pdf' });
+    // A role that waits links to the queue where the team decides. A new job is added here and opens at once.
+    await page.pick('.cd-ws-tools select', 'waiting');
+    await page.click('.cd-role summary', 'Elm GmbH');
+    await page.sees('.cd-role[open] a.button', 'Decide in the Apply queue');
+    assert.equal(await page.run(`document.querySelector('.cd-role[open] a.button').getAttribute('href')`), '#apply-queue?match=' + elm);
+    await page.click('.cd-ws .cd-fold summary', 'Add a job');
+    for (const [name, value] of [['company', 'Fir Ltd'], ['role', 'BI Analyst'], ['location', 'Munich'], ['url', 'https://jobs.example.com/fir']]) await page.type('.cd-ws .cd-fold [name="' + name + '"]', value);
+    await page.click('.cd-ws .cd-fold button', 'Add the job');
+    await page.sees('.cd-ws .cd-role.is-focus[open]', 'Fir Ltd');
+    assert.equal(one("SELECT location FROM matches WHERE company = 'Fir Ltd'").location, 'Munich');
+    assert.deepEqual(page.problems, []);
+    console.log('Passed Jobs applied: filters, the CV, score, proof and emails of a role, its status, a CV put on a role, a role recorded as sent, and a job added.');
+  }
+
+  // ---------- 8. Details: a part saved with how the answers came in, applications paused and started, the CV ----------
+  {
+    await tab(page, 'Details');
+    await page.pick('.cd-ws-tools select', 'email');
+    await page.type('.cd-ws-tools input', 'Reply of 22 December');
+    await page.click('.cd-ws .cd-fold > summary', 'Job wanted');
+    await page.type('.cd-ws .cd-form [name="locations"]', 'Berlin, Hamburg');
+    await page.click('.cd-ws .cd-form button', 'Save');
+    await page.sees('.cd-ws-status', 'Job wanted saved. The customer sees it on their dashboard.');
+    assert.equal(JSON.parse(one("SELECT profile_json FROM application_permissions WHERE candidate_id = 'ada'").profile_json).locations, 'Berlin, Hamburg');
+    assert.deepEqual(now("SELECT channel, note FROM customer_setups WHERE candidate_id = 'ada' ORDER BY rowid DESC LIMIT 1"), { channel: 'email', note: 'Reply of 22 December' });
+    await page.click('.cd-ws .button', 'Pause');
+    await page.sees('.cd-ws-status', 'Applications are paused.');
+    await page.sees('.cd-ws-name .d-chip', 'Paused');
+    assert.equal(one("SELECT mode FROM application_permissions WHERE candidate_id = 'ada'").mode, 'paused');
+    // An end date only for a status that has one.
+    await page.click('.cd-ws .cd-fold > summary', 'Right to work');
+    await page.pick('.cd-ws .cd-form [name="visaType"]', 'citizen');
+    await page.gone('.cd-ws .cd-form [name="visaExpiry"]');
+    await page.pick('.cd-ws .cd-form [name="visaType"]', 'stamp-1g');
+    await page.sees('.cd-ws .cd-form [name="visaExpiry"]');
+    // Languages: a line for each.
+    await page.click('.cd-ws .cd-fold > summary', 'Experience and education');
+    await page.click('.cd-ws .cd-language-box button', 'Add a language');
+    await page.type('.cd-ws .cd-languages input', 'German');
+    await page.pick('.cd-ws .cd-languages select', 'C1');
+    await page.run(`document.querySelector('.cd-ws .cd-languages').closest('form').requestSubmit()`);
+    await page.sees('.cd-ws-status', 'Experience and education saved.');
+    assert.deepEqual(JSON.parse(one("SELECT profile_json FROM application_permissions WHERE candidate_id = 'ada'").profile_json).languages, [{ language: 'German', level: 'C1' }]);
+    // The CV.
+    await page.click('.cd-ws .cd-fold > summary', 'CV');
+    await page.upload('.cd-ws input[name="cv"]', 'Ada-CV.pdf', PDF);
+    await page.click('.cd-ws .cd-form button', 'Upload');
+    await page.sees('.cd-ws-status', 'CV uploaded.');
+    assert.equal(one("SELECT filename FROM candidate_cvs WHERE candidate_id = 'ada'").filename, 'Ada-CV.pdf');
+    // What is still missing is asked for by email, once a day.
+    await page.click('.cd-ws .button', 'Ask the customer by email');
+    await page.sees('.cd-ws-status', 'Email sent.');
+    await page.sees('.cd-ws .cd-fold', 'Set-up history');
+    assert.deepEqual(page.problems, []);
+    console.log("Passed Details: a part saved with the channel on record, applications paused, dates only where they belong, languages, the CV, and the customer asked for what is missing.");
+  }
+
+  // ---------- 9. Services: dates, taken away, two given at once, and the work ----------
+  {
+    await tab(page, 'Services');
+    await page.click('.cd-ws .cd-fold > summary', 'LinkedIn Profile Optimisation');
+    await page.click('.cd-ws .cd-fold[open] .button', 'Change dates');
+    await page.click('.cd-ws .cd-form button', '3 months');
+    await page.click('.cd-ws .cd-form button', 'Save dates');
+    await page.sees('.cd-ws-status', 'LinkedIn Profile Optimisation now ends on');
+    assert.equal(one("SELECT expires_on FROM customer_services WHERE id = 'svc-ada-linkedin'").expires_on, '2027-03-03', 'three months from the day it was bought');
+    await page.click('.cd-ws .cd-fold[open] .button', 'Take away');
+    await page.sees('.cd-ws-status', 'LinkedIn Profile Optimisation ended today.');
+    assert.equal(one("SELECT removed_by FROM customer_services WHERE id = 'svc-ada-linkedin'").removed_by, 'owner@example.com');
+    await page.click('.cd-ws .cd-fold > summary', 'Give a service');
+    for (const name of ['Interview preparation', 'CV Rewrite']) await page.click('.cd-picks label', name);
+    await page.pick('.cd-ws .cd-form [name="purchasedOn"]', day(-1));
+    await page.click('.cd-ws .cd-form button', '1 month');
+    await page.click('.cd-ws .cd-form button', 'Give');
+    await page.sees('.cd-ws-status', 'given until');
+    assert.deepEqual(sql.prepare("SELECT service, expires_on FROM customer_services WHERE candidate_id = 'ada' AND purchased_on = ? ORDER BY service").all(day(-1)).map((item) => ({ ...item })),
+      [{ service: 'cv-rewrite', expires_on: '2027-01-22' }, { service: 'interview-prep', expires_on: '2027-01-22' }]);
+    await page.sees('.cd-ws-side .cd-drop', '3 services');
+    // The work under a service, and what the customer reads about it.
+    await page.run(`[...document.querySelectorAll('.cd-ws .cd-ws-card')].at(-1).querySelector('summary').click()`);
+    await page.pick('.cd-ws .cd-form [name="status"]', 'in_progress');
+    await page.type('.cd-ws .cd-form [name="note"]', 'First draft on Friday');
+    await page.run(`document.querySelector('.cd-ws .cd-form [name="fileUrl"]').closest('form').requestSubmit()`);
+    await page.sees('.cd-ws-status', 'CV Rewrite: in progress.');
+    assert.deepEqual(now("SELECT status, note FROM service_deliverables WHERE candidate_id = 'ada' AND service = 'cv'"), { status: 'in_progress', note: 'First draft on Friday' });
+    assert.deepEqual(page.problems, []);
+    console.log('Passed Services: new dates, one taken away, two given at once, and the state of the CV work.');
+  }
+
+  // ---------- 10. CVs, emails and reports, account ----------
+  {
+    await tab(page, 'CVs');
+    const cvs = await page.text('.cd-ws-body');
+    for (const words of ['Ada-CV.pdf', 'In use', 'Data Analyst · Dune GmbH', 'an older version', 'Keywords missing in more than one CV']) assert.ok(cvs.includes(words), words + ' in ' + cvs);
+    await tab(page, 'Emails & reports');
+    await page.sees('.cd-ws', 'This week so far');
+    await page.sees('.cd-ws .cd-fold', 'Emails from employers');
+    // Job accounts: saved, shown for a moment, marked, handed over to the customer, removed. The page never holds a password it was not asked for.
+    await tab(page, 'Account');
+    await page.click('.cd-ws [data-site="indeed"] button', 'Add');
+    await page.type('.cd-ws [data-site="indeed"] [name="loginEmail"]', 'ada.jobs@example.com');
+    await page.type('.cd-ws [data-site="indeed"] [name="password"]', 'Correct-horse-9');
+    await page.click('.cd-ws [data-site="indeed"] .cd-form button', 'Save');
+    await page.sees('.cd-ws-status', 'Indeed saved.');
+    assert.equal(await page.run(`document.querySelector('.cd-ws').outerHTML.includes('Correct-horse-9')`), false);
+    // Not while the customer's applications are paused (part 8), and the reason is said.
+    await page.click('.cd-ws [data-site="indeed"] button', 'Show password');
+    await page.sees('.cd-ws-status', "The customer's applications are paused.");
+    put("UPDATE application_permissions SET mode = 'active' WHERE candidate_id = 'ada'");
+    await page.click('.cd-ws [data-site="indeed"] button', 'Show password');
+    await page.sees('.cd-ws [data-site="indeed"] .cd-secret code', 'Correct-horse-9');
+    await page.click('.cd-ws [data-site="indeed"] .cd-drop', 'More');
+    assert.deepEqual(await texts(page, '.cd-pop:popover-open button'), ['Change', 'Something is wrong', 'Link for the customer', 'Remove']);
+    await page.click('.cd-pop:popover-open button', 'Something is wrong');
+    await page.type('.cd-ws [data-site="indeed"] [name="reason"]', 'Asks for a code');
+    await page.click('.cd-ws [data-site="indeed"] .cd-form button', 'Save');
+    await page.sees('.cd-ws [data-site="indeed"]', 'Asks for a code');
+    await page.click('.cd-ws [data-site="indeed"] .cd-drop', 'More');
+    await page.click('.cd-pop:popover-open button', 'Link for the customer');
+    await page.sees('.cd-ws [data-site="indeed"] .cd-secret code', '/collect-login#');
+    await page.click('.cd-ws [data-site="indeed"] .cd-drop', 'More');
+    await page.click('.cd-pop:popover-open button', 'Remove');
+    await page.sees('.cd-ws-status', 'Indeed removed.');
+    assert.equal(one("SELECT COUNT(*) AS n FROM applydesk_portal_accounts WHERE candidate_id = 'ada'").n, 0);
+    // Every recorded step, by who did it.
+    await page.click('.cd-ws .cd-fold > summary', 'Everything recorded');
+    await page.sees('.cd-timeline li', 'owner@example.com');
+    await page.pick('.cd-ws-tools select', 'customer');
+    await page.until(`[...document.querySelectorAll('.cd-timeline li .cd-ws-sub')].length && [...document.querySelectorAll('.cd-timeline li .cd-ws-sub')].every((item) => item.textContent.startsWith('Customer'))`, 'only what the customer did');
+    await page.press('Escape');
+    await page.gone('.cd-ws');
+    assert.deepEqual(page.problems.splice(0).filter((item) => !item.includes('409 (Conflict)')), []);
+    console.log('Passed CVs, emails and reports, and the account: a job account saved, shown, marked, handed over and removed, and every recorded step.');
+  }
+
+  // ---------- 11. A new customer, set up by the team ----------
+  {
+    await page.click('#cd-new-open');
+    await page.type('#cd-new [name="email"]', 'cleo@example.com');
+    await page.type('#cd-new [name="name"]', 'Cleo Demo');
+    await page.click('#cd-new button', 'Set up');
+    await page.until(loaded + ` && document.querySelector('.cd-ws h2').textContent === 'Cleo Demo'`, "the new customer's window");
+    await page.sees('.cd-ws [aria-selected="true"]', 'Details');
+    assert.equal(one("SELECT channel FROM customer_setups s JOIN candidates c ON c.id = s.candidate_id WHERE c.email = 'cleo@example.com' AND action = 'account'").channel, 'whatsapp-call');
+    await page.press('Escape');
+    await page.gone('.cd-ws');
+    // An answer that does not come: the reason stands in its place, with a way to ask again.
+    browser.answer('owner', 'GET /api/staff/candidates/ben/services', 500, { error: 'The database is busy.' });
+    await page.run(`dispatchEvent(new CustomEvent('gh:open-customer', { detail: { id: 'ben', tab: 'services' } }))`);
+    await page.sees('.cd-ws [role="alert"]', 'The database is busy.');
+    browser.answer('owner', 'GET /api/staff/candidates/ben/services');
+    await page.click('.cd-ws .cd-later button', 'Try again');
+    await page.sees('.cd-ws .cd-fold', 'Application Support');
+    assert.deepEqual(page.problems.filter((item) => !item.includes('/ben/services')), []);
+    await page.close();
+    console.log('Passed a new customer set up from the page, and an answer that fails with a way to try again.');
+  }
+
+  // ---------- 12. An admin, a bookings teammate, and a phone ----------
+  {
+    const admin = await browser.open('mate', '/staff#customers?customer=ada&tab=services', { width: 390, height: 844 });
+    await admin.until(loaded, "ada's services for an admin");
+    await admin.sees('.cd-ws', 'Only an owner can give, change or take away a service.');
+    await admin.click('.cd-ws .cd-fold > summary', 'Application Support');
+    assert.equal(await admin.run(`[...document.querySelectorAll('.cd-ws button')].some((item) => /Take away|Change dates/.test(item.textContent))`), false);
+    // On a phone the window is the whole screen; nothing is wider than it, and the open tab is in sight.
+    for (const name of ['Overview', 'Jobs applied', 'Details', 'Services', 'CVs', 'Emails & reports', 'Account']) {
+      await admin.run(`[...document.querySelectorAll('.cd-ws [role="tab"]')].find((item) => item.textContent === ${JSON.stringify(name)}).click()`);
+      await admin.until(loaded, name);
+      const box = await admin.run(`(() => { const box = document.querySelector('.cd-ws'), body = box.querySelector('.cd-ws-body'), tab = box.querySelector('[aria-selected="true"]').getBoundingClientRect(), at = box.getBoundingClientRect();
+        return [at.width === innerWidth && at.height === innerHeight, body.scrollWidth <= body.clientWidth, tab.left >= 0 && tab.right <= innerWidth, document.documentElement.scrollWidth <= innerWidth]; })()`);
+      assert.deepEqual(box, [true, true, true, true], name + ' on a phone: the whole screen, no wider body, the tab in sight, no wider page');
+      const small = await admin.run(`[...document.querySelectorAll('.cd-ws :is(.button, select, input:not([type="checkbox"]), summary, [role="tab"])')].filter((item) => item.checkVisibility() && item.getBoundingClientRect().height < 43.5).map((item) => item.textContent.slice(0, 40) || item.name)`);
+      assert.deepEqual(small, [], name + ': everything to press is 44 points high');
+    }
+    assert.deepEqual(admin.problems, []);
+    await admin.close();
+    const desk = await browser.open('bookings', '/staff#customers?customer=ada');
+    await desk.until(`!document.querySelector('#staff-workspace').hidden`, 'the console');
+    await desk.run(`dispatchEvent(new CustomEvent('gh:open-customer', { detail: { id: 'ada' } }))`);
+    assert.deepEqual([await desk.run(`document.querySelector('.cd-ws')`), desk.requests.filter((item) => /candidates|progress|service-access/.test(item))], [null, []], 'a bookings teammate has no window, and their page asks for nothing it may not have');
+    assert.deepEqual(desk.problems, []);
+    await desk.close();
+    console.log('Passed the roles and the phone: an admin reads the services, bookings has no window, and every tab fits a phone with large targets.');
+  }
+} finally { await browser.close(); }
