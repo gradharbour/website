@@ -77,7 +77,7 @@ Never use (checked): spearheaded, leveraged, utilised, orchestrated, seamless, r
 
 ## 5. The checks before a CV is used
 
-`python tools/applyjet.py gates <md> <jd> <docx> --id <id> --client <id>` does all of this and stops the CV when one fails:
+`python tools/applyjet.py gates <md> <jd> <docx> --id <id> --client <id>` does all of this and stops the CV when one fails. In the hourly run `python gradharbour/run.py check <client> <id>` builds the CV and calls it:
 
 1. Every fact is confirmed. Titles, dates and degree are the official ones.
 2. The words of the advert that the facts prove are in the CV, and none of the others. Share: 95% (setting: `resume.limits.keywords`), counted only over the words that the facts prove. Nobody has to write something untrue for a number.
@@ -86,7 +86,7 @@ Never use (checked): spearheaded, leveraged, utilised, orchestrated, seamless, r
 5. ATS score at least 60 (setting: `resume.limits.ats`, never under 60), aim 85 (`resume.limits.aim`).
 6. The scorecard below at least 80 (setting: `gh.audit`).
 
-`python gradharbour/truth.py brief <id> --client <id>` says before the first line which words count, which do not, how many pages, and in which order. **After three versions that fail, a person takes the CV.**
+`python gradharbour/truth.py brief <id> --client <id>` says before the first line which words count, which do not, how many pages, and in which order (the hourly run prints it with `fit`). **After three versions that fail, a person takes the CV.**
 
 What a tool cannot see, `resume-qa` reads: is the field right (part 1), and does it sound like this person? The checks compare words and numbers with the facts, they do not understand them. A true number behind the wrong job or for another thing ("sales up 21%" when the open rate was 21%), two true words put together to a skill that nobody has, and a wrong sector pass. Read every number and every skill beside the line of the facts that it comes from.
 

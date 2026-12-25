@@ -24,7 +24,7 @@ AGENTS.md (hard limits, the loop and the gates). Then, after the claim, `python 
 Every command names the client: `--client <id>` at the end, or `APPLYJET_CLIENT=<id>` in front. Your shell may forget it between two commands, and a command without a client works for the owner.
 
 ## Do
-0. **A customer of GradHarbour: never claim, renew or end with `batch.py`.** `gradharbour/run.py start` took them already. `python gradharbour/run.py next <id>` says each step, and `python gradharbour/run.py finish <id>` is the end, also when something broke. The settings of the team count, not the 85 below. Then only 2 and 4 to 6 of this list are for you.
+0. **A customer of GradHarbour: never claim, renew or end with `batch.py`.** `gradharbour/run.py start` took them already. Read `gradharbour/rules/RUN.md` and do its steps 2 to 4 for this customer, then `python gradharbour/run.py finish <id>`, also when something broke. The settings of the team count, not the 85 below, and nothing else of this list is for you.
 1. Claim. Exit code 1 means nobody is due, somebody else has the client, or something is missing: report the sentence and stop. Never work without a claim. When the claim says `me`, your client is the owner: their files are in the main folder instead of `clients/<id>/`, the rest of this file stays the same.
 2. See where you are: `python tools/ws.py --client <id>` prints the name and the folder. Read the files above.
 3. Do what the client is due for, in this order. Stop when `next` says nothing is waiting or you have reached the number of applications of the claim.

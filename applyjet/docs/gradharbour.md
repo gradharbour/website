@@ -41,22 +41,25 @@ ApplyJet does the job work for all customers of GradHarbour at the same time: it
 ## Every hour, for all of them: one command
 
 ```bash
-python gradharbour/run.py start                  # prints the plan: which customer, which role, which step
-python gradharbour/run.py next nora-byrne        # after each step: what comes next for her
-python gradharbour/run.py finish nora-byrne      # sends everything, reports the run and gives her back
+python gradharbour/run.py start                  # finds the jobs and prints the plan
+python gradharbour/run.py next                   # one role to read: the advert, the facts, the questions
+python gradharbour/run.py fit nora-byrne <role>  # takes the judgement, prints what to write
+python gradharbour/run.py check nora-byrne <role> # builds the CV, runs every check, then the next role
+python gradharbour/run.py finish --all           # sends everything, reports the runs and gives the customers back
 ```
 
-An agent (Claude Code, Codex or a person) starts the first one once an hour, does what the plan says, customer after customer, and ends each of them with `finish`.
+An agent (Claude Code, Codex or a person) does that once an hour. `gradharbour/rules/RUN.md` is all it reads before it begins: 1 page. How to start it on a computer or in the cloud, and what it costs: `../docs/APPLYJET.md`.
 
 - **`start` needs no model.** It reads GradHarbour's list, does what the team asked for first, sends what a lost network left behind, looks once for everybody at the page Jobs found, the open job boards and the lists that employers in Ireland publish on Workable, Personio and, when the team switched it on for somebody, Workday (`gradharbour/sources_ie.py`), and puts the best jobs on each customer's list. No word about a customer goes into a question to a board. It does not ask LinkedIn, Indeed, IrishJobs or the feeds of `tools/find_jobs.py`: `gradharbour/rules/PLAYBOOK.md` says who looks there.
-- **Nothing to do?** Then it says so, reports the run and ends with exit code 3. No model is needed, and nobody is held at GradHarbour. Exit code 1 is a real problem, with the reason.
+- **Nothing to do?** Then it says so and why, and ends with exit code 3. No model is needed, and nobody is held at GradHarbour. So `watch` calls `start` first and the model only after exit code 0. Exit code 1 is a real problem, with the reason.
 - **The team hears every step.** Each command of `tools/applyjet.py` tells GradHarbour how far the work is, at most once a minute for all customers together. The work goes on when that call fails.
+- **One role is two commands and two short pages.** The facts and the rules are printed with the first role of a customer, not again with the next one. A check that fails prints only what is wrong. `next` prints the page again, whole. Roles like one that the team declined come last, with the reason.
 - **`STOP` means stop.** When the team pauses a customer, ends the service or closes the run, the next command for them refuses. Do nothing more for them, run `finish`, go on with the next customer. Papers that were ready stay here and go when the team switches the work on again.
 - **The team's settings count, not the numbers in the guides.** The lowest fit, the lowest ATS score, our own check of the CV, titles, length, order, the note for the writer: `pull` writes them into the customer's folder, the tools use them, and the plan names them. The team changes them in Operations.
 - **An order from the team** ("write this CV again", "find jobs now", "a letter", "look at the adverts") is marked in the plan and comes first. A CV the team asked for is written whatever its score is.
 - **`finish --failed "what went wrong"`** when it did not work. An agent that stops without a word is found by the next `start`, once its hour is over.
 - **On a computer that is thrown away** (a cloud run): `finish nora-byrne --cloud` deletes her folder and her data there, after GradHarbour has everything. When a paper still waits, it deletes nothing and says what to do.
-- **On a computer that stays on:** `python gradharbour/run.py watch --run "<the command that starts your agent>"` listens to the team and starts the agent for an order. Without `--run` it only listens.
+- **On a computer that stays on:** `python gradharbour/run.py watch --run "<the command that starts your agent>"` runs `start` every hour and at once for an order of the team, and starts the agent only when there is work for a model. An agent that ends without `finish`: what it made is sent, and its customers are given back. Without `--run` it only listens.
 
 ## The CV: what is checked, and what the team sees
 

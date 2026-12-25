@@ -1,6 +1,6 @@
 # AGENTS.md: start here (any AI model)
 
-This is the one file any AI model reads first to run **ApplyJet**: Claude (Claude Code, claude.ai), OpenAI (Codex, ChatGPT agent mode), Google (Gemini CLI), GitHub Copilot or any other agent that can read files and run shell commands. This copy belongs to GradHarbour: what is different here is in `CLAUDE.md`, and it wins.
+This is the one file any AI model reads first to run **ApplyJet**: Claude (Claude Code, claude.ai), OpenAI (Codex, ChatGPT agent mode), Google (Gemini CLI), GitHub Copilot or any other agent that can read files and run shell commands. This copy belongs to GradHarbour: what is different here is in `CLAUDE.md`, and it wins. **The hourly run for GradHarbour's customers needs one page only: `gradharbour/rules/RUN.md`. Read that and not this file.**
 
 ## 1. What ApplyJet is
 

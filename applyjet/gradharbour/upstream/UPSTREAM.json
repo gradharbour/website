@@ -5,7 +5,7 @@
  "licence": "MIT, the text is in applyjet/LICENSE",
  "lists": {
   "allow.txt": "84065df6d7f4911c4cbedb35b50c0e32323fff8783abb05d7305f799b8649b52",
-  "changes.txt": "99a716cb287cdcdc68ab02bbfa07b4111d1f798a50b073f6ecc001e4910b0c81"
+  "changes.txt": "02a8ed62688df735b123d84b05d2ca6d5871fd9d8ef53b733f1ce63cf0611919"
  },
  "replaced": {
   ".claude/agents/apply-assistant.md": "754dbc385216ef92fa9a631b3a0fe175acbbb003b3393b4659908adb1e93a865",
@@ -15,7 +15,7 @@
  "files": {
   ".claude/agents/ats-hound.md": "1c6e5f740ab9d8a1cb108d0bfecb82b3d8b0bab89ebe2c642107ae6ea7e19dee",
   ".claude/agents/brain.md": "e09a09ccbda4427c752755d1854e6de85cb6c44f2d61ea7ee9d6f6038359925f",
-  ".claude/agents/client-worker.md": "efb7d9f07ba2296595ee4a3d0ee282c76e5fd42d01a97328f86bf6a2e289feee",
+  ".claude/agents/client-worker.md": "c5ec301317128522f85163f9eeb773d6d7ccb178cc228420f91be0e2362379bc",
   ".claude/agents/coordinator.md": "fb261a4edb369d98cf286210a2c6248f229a12300b115e613673ddcedddf6327",
   ".claude/agents/cover-letter-writer.md": "fdb8bef590705e332a52404496a31f97470fad93c8986962ca69534202f13ffb",
   ".claude/agents/interview-coach.md": "d019d270e36b91cec5dd5d56e4b79f64f918858f70d5b0537e77efa0662e723b",
@@ -38,7 +38,7 @@
   ".claude/skills/job-eval/SKILL.md": "091dfdcf90154d63d6ef7ad0c8edb01870fe311b3f4be82af7968d8f02e966ca",
   ".gitattributes": "9a0ec79be68d6fcbdbc63895af3250a37759f6b0d3b7510d629918c4aa46add8",
   ".gitignore": "6d050e7fb93dee919cea280e9a615262cb3fa49f913885cfa7c00160d7761550",
-  "AGENTS.md": "e65fba09ea4e968b1511e78b5eba86cc11ce932ba1a5432fc52a68fa11572495",
+  "AGENTS.md": "7786c290d68d130ab0088d8734f5de5c492a9f3cfa61d0578df1809145d20093",
   "LICENSE": "a9f7d105b3c40ca235e9b3759588a9184439950901cd40f672b76f40e69948ed",
   "THIRD_PARTY.md": "fd3ede0f37c4182ebf8f8cba5c38429d85c3df8bf8ca50e073c7cc81eb63c4cb",
   "clients/README.md": "be0f7609d0ae3a4efcbb402c494713d8ce6a38d1acdf6445d33ec060884c687d",
@@ -55,7 +55,7 @@
   "clients/demo-nora/resumes_md/TidewellAnalytics_v8.md": "e2fcbbe3b6f25aeb6b1ed0605c21114f1ad05656813006418d39bdea852a18c8",
   "config/applyjet.json": "88fd12c83de799f51569778021d273f73e623646125c6a70bac385145f809829",
   "config/places.json": "8920064ad7260ccbf975f2dea4ec8609840b81e5c1bf83d36e8ff8cf9c378a1d",
-  "config/schema.json": "fa8f8540c0b6a6f95abac89f2ff63146b33c05bf3ad9ee3e6a9dc6acf3e397f9",
+  "config/schema.json": "c4ef654ade4a054ede7f7cecd254ee0c70701f1d6b98bccb75cdaae53cfe2e95",
   "data/ats_hound_dict.json": "cf8e599dd838b4bc8a6b158f0d77e36493ea1fc0044fde59f1f2f0b4a207ab7d",
   "data/confirmations/.keep": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "data/schema/applications.schema.json": "fd0b61d52fcbde5f99bd8e60343106fbb3ff4823619360a6455522a8005d48a6",
@@ -129,7 +129,7 @@
   "tools/check_links.py": "096ec20f060a2669bb06fe4a5bd95dd4cc0dd28e595a14cc784e18d7e3ddff22",
   "tools/clients.py": "091685041440c88ce9e0f7ca1cecb0bf9c45086b32862afc4b311bc499eaef1d",
   "tools/companies.py": "85ce2ed36a75d59edba996b0f6bfc5ae2be2cb1033ab6532627b00dd692bb29a",
-  "tools/config.py": "469127a1ec6d29b9db03b861ae737fd04f146c2d35707126ed61ffae656b3b6a",
+  "tools/config.py": "96c6dd1980837a1ccf20275eec49e8c18f5a9e066eb22e4419f226f233770fe1",
   "tools/db.py": "ac953356fbe6ac08402b4890a6ca8c4e42a49dd3284aac244e4e13bbc5851c69",
   "tools/db_sync.py": "3a3878b28b029f04a6a98fb6c0229e6dbd39b250d39d7d80e9a1c4a48743d8dd",
   "tools/docmeta.py": "8776ce4c12555d5f881bdf205b508008379d921988636d2402d2921507ad9a4f",
