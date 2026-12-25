@@ -422,7 +422,7 @@ Rules (full text in `AGENTS.md`, `docs/RELEASE.md`):
 
 | Rule | Detail |
 | --- | --- |
-| Branches | `main` is live. `apply-desk-autopilot-design` holds the autopilot work, 60 commits ahead of `main` (merge base `195c0848`). Personal branches start from the latest `apply-desk-autopilot-design` and target it in the PR. |
+| Branches | `main` is live. Personal branches start from the latest `main` and target it in the PR (`docs/RELEASE.md`). |
 | Never push to `main` | All changes go by pull request. |
 | Founder approval | The founder who asked for a change approves it; the other founder's approval is not needed. Changes to access, owners, deleting, engine switches or real submissions need a founder's written OK in the PR. |
 | Migrations | Add-only. Never edit an applied migration. Never run SQL on the live database without a written OK. |
