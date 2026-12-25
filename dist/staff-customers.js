@@ -297,6 +297,8 @@ function start() {
   byId('cd-new-open').addEventListener('click', newCustomer);
   byId('refresh-progress').addEventListener('click', () => reload());
   window.addEventListener('gh:customer-changed', hear);
+  // Somebody left the team, and their customers have another lead. That line names no customer.
+  window.addEventListener('gh:changed', ({ detail }) => { if (detail.changes.some(({ area, customer, subject }) => area === 'work' && !customer && !subject)) hear({ detail: { all: true, live: true } }); });
   // Another lead, given on this page: the answer says it already.
   window.addEventListener('gh:work-changed', ({ detail: { leads } }) => {
     const now = new Map(leads.map((one) => [one.id, one.lead]));

@@ -230,10 +230,10 @@ const drawWhenFree = () => whenFree('control-draw', () => { if (s.choosing) setT
 function hear({ detail }) {
   if (!s.rows) return;
   if (detail.all) { s.all = true; s.mine.clear(); } // too much to name: what this page changed is not told again either
-  for (const { area, customer, own } of detail.changes) {
+  for (const { area, customer, subject, own } of detail.changes) {
     if (!['engine', 'queue', 'jobs', 'work', 'other'].includes(area)) continue;
     if (own && s.mine.delete(customer)) continue; // a change for many, which this list has read already
-    if (customer) { if (rowOf(customer) || area !== 'jobs') s.stale.add(customer); } else if (area === 'engine') s.all = true;
+    if (customer) { if (rowOf(customer) || area !== 'jobs') s.stale.add(customer); } else if (area === 'engine' || (area === 'work' && !subject)) s.all = true; // the second: somebody left the team, and their customers have another lead
     if (customer) settingsChanged(customer);
   }
   // The runs that work now, all of them: their step shows without another question. One that ended is read again, for its result.

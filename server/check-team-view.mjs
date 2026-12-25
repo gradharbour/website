@@ -73,6 +73,8 @@ const fits = async (page, what) => {
 const who = (customer) => sql.prepare("SELECT match_id AS id, assignee_email AS own FROM applydesk_queue WHERE candidate_id = ? ORDER BY match_id").all(customer).map(({ id, own }) => id + ' ' + (own || '-')).join(', ');
 const leadOf = (id) => one('SELECT lead_email AS lead FROM candidates WHERE id = ?', id).lead;
 const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+// The page asks at once what is new, and has the answer.
+const caughtUp = (page) => page.run("new Promise((done) => { addEventListener('gh:live', () => done(true), { once: true }); dispatchEvent(new Event('online')); })");
 // The browser of this check has no mouse that drags: the same events a drag sends, one after the other.
 const drag = (page, from, to) => page.run(`(() => {
   const card = document.querySelector(${JSON.stringify(from)}), zone = document.querySelector(${JSON.stringify(to)}), dataTransfer = new DataTransfer();
@@ -441,6 +443,12 @@ try {
   await olga.press('Escape');
   await olga.gone(SHEET);
   assert.equal(access('ben').role, 'admin', 'the form asks the same question');
+  // Two colleagues have the lists open: they show the new lead by themselves, although the line of this change names no customer.
+  const control = await browser.open('anna', '/staff#control'), list = await browser.open('anna', '/staff#customers');
+  await control.sees('#control-panel [data-customer="hal"] .ctl-lead', 'Ben');
+  await list.click('#cd-view-table');
+  await list.sees('#customers tr[data-customer="hal"] .cd-lead', 'Ben');
+  for (const page of [control, list]) { await page.quiet(); await caughtUp(page); }
   await olga.click(member('ben') + ' button', 'Make Bookings');
   await olga.pick(SHEET + ' select[name=giveTo]', 'anna@example.com');
   await olga.click(SHEET + ' button[type=submit]', 'Make Bookings');
@@ -448,6 +456,13 @@ try {
   await olga.sees('#access-feedback', 'Bookings access for ben@example.com. Anna got 2 customers.');
   assert.deepEqual([access('ben').role, leadOf('hal'), leadOf('ivy')], ['bookings', 'anna@example.com', 'anna@example.com']);
   await olga.sees(member('ben') + ' button', 'Make Admin');
+  await wait(3100); // the least time between two questions
+  for (const page of [control, list]) await caughtUp(page);
+  await control.sees('#control-panel [data-customer="hal"] .ctl-lead', 'Anna');
+  await list.run('globalThis.clock = Date.now; Date.now = () => clock() + 120000'); // the whole list is read at most once a minute
+  await list.until(`(dispatchEvent(new Event('gh:live')), document.querySelector('#customers tr[data-customer="hal"] .cd-lead').textContent.includes('Anna'))`, 'the new lead in the list of customers');
+  await control.close();
+  await list.close();
   // Nothing to give: the question has no list. Without a choice the work shows on the shared list, and the Team view has it at once.
   await olga.click(member('ben') + ' button', 'Remove access');
   await olga.sees(SHEET + ' .ws-has', 'Ben has no open work.');
