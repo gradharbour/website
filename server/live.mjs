@@ -1,0 +1,93 @@
+// What is new, told by the numbers of the activity log (staff_activity.id), which only grow. The tool compares the newest number today
+// (the roster and the beat). Open pages ask here whether something changed, and read only that again (dist/live.js):
+//   GET /api/staff/changes?since=<id>   { id, all, changes: [{ area, customer, subject, own }], runs: [{ customer, id, step, done, total, at }] }
+//   GET /api/changes                    { id }: a number that is another one after something the customer's own page shows changed
+// Answers hold ids only: no name, no email, no text of the log. own: this person's own change, so the screen that made it can skip it.
+const LIVE_LAST = 'SELECT MAX(id) AS id FROM staff_activity';
+const liveLastNumber = async (db) => (await stmt(db, LIVE_LAST).first())?.id || 0;
+const LIVE_LINES = 50; // more news than this: the screen reads itself again
+
+// The one table from the first words of a log line to its area. The longest words win. need: who may get the line ('ops' when it does not
+// say). page: the customer's own page shows what these are about, so they move the customer's number. A line without an area changes
+// nothing on a screen. check-live.mjs fails when the server writes an action that is not here.
+const LIVE_AREAS = [
+  { area: 'queue', words: ['Apply Desk', 'Match added', 'Tailored Word CV added', 'Roles evaluated', 'Hiring contact'],
+    page: ['Apply Desk team approved a role', 'Apply Desk team declined a role', 'Apply Desk moved a role to', 'Apply Desk recorded', 'Tailored CV added', 'Cover letter added', 'Job closed', 'Past application imported',
+      'Application recorded', 'Application updated', 'Application submitted by the engine', 'Application withdrawn', 'Application emailed to the employer', 'Employer update', 'Customer stopped the application'] },
+  { area: 'engine', words: ['Apply Desk started', 'Apply Desk paused', 'Apply Desk daily cap', 'Changed Apply Desk settings', 'Changed the engine settings', 'Asked the engine', 'Took an order back from the engine', 'Run summary',
+    'Facts drafted', 'Facts confirmed', 'Facts changed', 'Agent key', 'Engine integration switched', 'Resumed integration', 'Paused integration'] },
+  { area: 'jobs', words: ['Jobs received from Scrape Studio', 'Scrape Studio answered a request', 'Asked Scrape Studio', 'Cancelled a Scrape Studio request'] },
+  { area: 'messages', need: 'bookings', words: ['Website message', 'Reopened website message', 'Closed website message', 'Marked website message', 'Deleted website message', 'Booking enquiry received', 'Fit check received',
+    'CV check request received', 'Intro call booked', 'Replied on WhatsApp', 'Took a WhatsApp chat', 'Gave a WhatsApp chat', 'Handed a WhatsApp chat', 'Closed a WhatsApp chat'] },
+  { area: 'messages', words: ['Email draft'], page: ['Support message sent', 'Support reply sent', 'POST /api/support/', 'Support mail receipt', 'Asked the customer to update', 'Email draft approved and sent: support-answer'] },
+  { area: 'tasks', need: 'tasks', words: ['Created task', 'Updated task', 'Deleted task', 'Commented on task', 'Task moved to', 'Created project', 'Updated project', 'Deleted project', 'Automation: created task', 'Apply Desk: created'] },
+  { area: 'other', words: ['Account opened', 'Application service email sent', 'Service email sent', 'Account set-up email sent', 'Email sent', 'Email not sent', 'Email closed unsent', 'Booking email closed unsent',
+    'Early access sign-up', 'POST /', 'PUT /', 'PATCH /', 'DELETE /', 'Lead status changed', 'Marked fit check lead', 'Reopened fit check lead', 'Closed fit check lead', 'Call outcome', 'Quote sent',
+    'Login collect link', 'Portal password saved', 'Portal password deleted', '* login received from the customer', '* account marked', 'Automation key', 'Automation rule', 'Automation test run', 'Starter automation',
+    'Added a person to Contacts', 'Added a company to Contacts', 'Changed a person in Contacts', 'Changed people in Contacts', 'Changed a company in Contacts', 'Merged two people in Contacts', 'Erased a person from Contacts',
+    'Removed a timeline entry', 'Removed a company from Contacts', 'Removed a deal from Contacts', 'Removed a Contacts list', 'Opened a deal', 'Moved a deal to', 'Changed a deal', 'Saved a Contacts list', 'Imported people into Contacts',
+    'Undid an import in Contacts', 'Contacts feed sent people', 'Changed CRM settings', 'Changed WhatsApp settings', 'Changed company details', 'Ticked a launch task', 'Unticked a launch task', 'Funnel email drafts', 'AI draft answers',
+    'Published knowledge entry', 'Rolled back knowledge entry', 'Archived knowledge entry', 'Acknowledged changed code facts', 'Loaded starter library', 'Copied reply templates', 'Saved workflow layout', 'CV cleanup run',
+    'Granted admin access', 'Granted booking access', 'Removed admin access', 'Removed booking access'],
+    page: ['CV uploaded', 'CV deleted', 'Session booked', 'Application service', 'Data deletion requested', 'Account data deletion approved', 'Job mailbox', 'Deliverable saved', 'Details saved', 'Customer set-up', 'Customer marked',
+      'Customer cleared', 'Marked job email added', 'Cleared job email added', 'Set the weekly goal', 'Removed the weekly goal', 'LinkedIn link', 'Weekly report', 'Monthly report', 'Unsubscribed from tips and offers'] },
+  { area: null, words: ['Signed in', 'Signed out', 'Password ', 'Wrong password entered', 'Sign-in paused', 'Emailed code locked', 'Account created with email', 'Customer file opened', 'Customer dashboard viewed', 'CV downloaded',
+    'Base CV read', 'Exported CRM data', 'Portal password viewed', '* password viewed', 'Portal code viewed', 'LinkedIn code shown'] },
+];
+// Services and the team's work on them are named in their lines. Their lists stand in other files, so the table is put together on first use.
+let liveWords;
+function liveTable() {
+  return liveWords ??= [...LIVE_AREAS, { area: 'other', page: [...[...SERVICE_ACCESS.values()].flatMap((name) => ['Gave ', 'Changed ', 'Removed '].map((verb) => verb + name + ' access')),
+    ...[...DELIVERABLES.values()].map((name) => 'Updated ' + name + ' to')] }]
+    .flatMap(({ area, need = 'ops', words = [], page = [] }) => [...words, ...page].map((start) => ({ start, area, need, page: page.includes(start) })))
+    .sort((a, b) => b.start.length - a.start.length);
+}
+// "*" stands for the name of a job site. An action nobody listed is news for the team and none for the customer.
+const liveArea = (action) => liveTable().find(({ start }) => start[0] === '*' ? action.includes(start.slice(1)) : action.startsWith(start)) || { area: 'other', need: 'ops', page: false, unknown: true };
+
+async function liveStaffRoute(request, env, url, user) {
+  if (url.pathname !== '/api/staff/changes') return null;
+  if (request.method !== 'GET') fail(405, 'Use GET to ask what is new.');
+  const asked = url.searchParams.get('since') || '';
+  if (asked && !/^\d{1,15}$/.test(asked)) fail(422, 'Send since as the number of the last answer.');
+  const since = asked ? Number(asked) : null;
+  const can = roleCan(await operationsRole(env, user));
+  const { one, list } = readTogether(env.DB);
+  const [newest, lines, runs] = await Promise.all([
+    one(LIVE_LAST),
+    since === null ? [] : list('SELECT action, actor_id AS who, candidate_id AS customer, subject_id AS subject FROM staff_activity WHERE id > ?1 ORDER BY id LIMIT ' + (LIVE_LINES + 1), since),
+    can.includes('ops') ? list("SELECT candidate_id AS customer, id, step, done, total, beat_at AS at FROM engine_runs WHERE state = 'working' ORDER BY candidate_id LIMIT 200") : [],
+  ]);
+  const id = newest?.id || 0;
+  // A number from before a restored copy of the database says nothing any more, and the line of a deleted account no longer says whose it was.
+  if (since !== null && (since > id || lines.length > LIVE_LINES || lines.some(({ action }) => action === 'Account data deletion approved'))) return json({ id, all: true, changes: [], runs });
+  const changes = new Map();
+  for (const line of lines) {
+    const { area, need } = liveArea(line.action);
+    if (!area || !can.includes(need)) continue;
+    // The booking role gets the messages it answers. Of a task it learns that something moved: whose task it is, it may not know.
+    const full = can.includes('ops');
+    const change = { area, customer: full ? line.customer : null, subject: (full || area === 'messages') && /^[\w:.-]{1,120}$/.test(line.subject) ? line.subject : '' };
+    const key = JSON.stringify(change);
+    changes.set(key, { ...change, own: line.who === user.id && changes.get(key)?.own !== false });
+  }
+  return json({ id, all: false, changes: [...changes.values()], runs });
+}
+
+// The customer gets a number and nothing else. It moves only with a line about something their own page shows, so what our team does behind
+// it is not to be seen here either. It is made of the line's random code: the number of the log itself would tell by its jumps how much is
+// done for everybody. Two reads at the most: the newest lines, and further back when none of them counts.
+const liveNumber = ({ id, code }) => [...String(code || id)].reduce((sum, letter) => Math.imul(sum ^ letter.charCodeAt(0), 16777619) >>> 0, 2166136261) || 1;
+async function liveCustomerRoute(request, env, url, user) {
+  if (url.pathname !== '/api/changes') return null;
+  if (request.method !== 'GET') fail(405, 'Use GET to ask what is new.');
+  let before = Number.MAX_SAFE_INTEGER;
+  for (const most of [40, 400]) {
+    const lines = await all(stmt(env.DB, 'SELECT id, action, tracking_id AS code FROM staff_activity WHERE candidate_id = ?1 AND id < ?2 ORDER BY id DESC LIMIT ?3', user.id, before, most));
+    const found = lines.find((line) => liveArea(line.action).page);
+    if (found) return json({ id: liveNumber(found) });
+    if (lines.length < most) break;
+    before = lines.at(-1).id;
+  }
+  return json({ id: 0 });
+}

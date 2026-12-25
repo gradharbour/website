@@ -196,6 +196,8 @@ assert.deepEqual(settings.spendToday.whatsappAi, { used: 2, refused: 2, tokens: 
 console.log('PASS 90: cloud runs stop at the owner\'s daily cap with the reason; renewals are free; run cost is recorded');
 
 // ---------- Item 94 data: Application Support periods around Monday 4 January 2027 ----------
+// What was counted above under the real day goes to an earlier one: from 28 December 2026 to 4 January 2027 it would be in the week and the days below.
+sql.prepare("UPDATE ops_usage SET day = '2026-12-01' WHERE day = ?").run(irishToday);
 const MONDAY = Date.parse('2027-01-04T07:15:00Z');
 const HOUR = 3600000;
 const DAY = 24 * HOUR;
@@ -252,6 +254,9 @@ update('fionn', applied('fionn', '2026-12-30'), 'interview', '2027-01-02T09:00:0
 const aoibheJob = applied('aoibhe', '2026-12-30');
 update('aoibhe', aoibheJob, 'received', '2026-12-30T12:00:00.000Z');
 update('fionn', applied('fionn', '2026-12-31'), 'rejection', '2027-01-01T12:00:00.000Z');
+// More messages about Fionn's interview are not more interviews; and a team member marked one of Grainne's without a message.
+for (const hour of ['09', '11']) update('fionn', one("SELECT application_id AS id FROM application_updates WHERE candidate_id = 'fionn' AND category = 'interview'").id, 'interview', '2027-01-03T' + hour + ':00:00.000Z');
+applied('grainne', '2026-12-20', { firstInterviewAt: '2026-12-30T12:00:00.000Z' });
 sql.prepare("INSERT INTO ops_usage (day, kind, used, refused, tokens, cost_cents, updated_at) VALUES ('2027-01-03', 'whatsapp-ai', 12, 2, 8400, 0, ?), ('2027-01-03', 'cloud-run', 20, 0, 0, 150, ?), ('2027-01-02', 'cloud-run', 10, 0, 0, 50, ?)")
   .run(stamp, stamp, stamp);
 sql.prepare("INSERT INTO applydesk_cloud_sessions (id, match_id, candidate_id, route, context_id, state, started_by, last_activity_at, created_at, updated_at, closed_at) VALUES ('s1', ?, 'aoibhe', 'portal', 'gh-1', 'closed', 'owner@example.com', ?, ?, ?, ?)")
@@ -290,7 +295,7 @@ const customerEmail = (text) => /(niamh|ciaran|liam|maeve|orla|sean|aoibhe|fionn
 await call('/api/staff/crm/settings', { method: 'PUT', headers: owner, data: { key: 'spend', value: { whatsappAi: 100, cloudRuns: 50, digest: true } } });
 const founderMails = () => sent.filter((mail) => /^GradHarbour (digest|weekly report)/.test(mail.body.subject));
 // The other scheduled jobs ran and the sign-up welcomes went: the digest below shows only the problems this check makes.
-for (const job of ['backup', 'retention', 'deletion-reminders', 'cleanup', 'service-emails', 'weekly', 'founder-digest']) {
+for (const job of ['backup', 'retention', 'deletion-reminders', 'cleanup', 'service-emails', 'weekly', 'monthly', 'founder-digest']) {
   sql.prepare("INSERT INTO ops_runs (id, job, status, started_at, finished_at, detail) VALUES (?1, ?2, ?3, ?4, ?4, '{}')").run('seed-' + job, job, job === 'founder-digest' ? 'skipped' : 'ok', new Date(MONDAY - 2 * HOUR).toISOString());
 }
 sql.prepare('UPDATE service_mail SET sent_at = ? WHERE sent_at IS NULL').run(new Date(MONDAY - 2 * HOUR).toISOString());
@@ -322,7 +327,7 @@ assert(!text.includes('WhatsApp AI answers stopped'), 'a cap alert ends with its
 assert.equal(weekly.headers['idempotency-key'], 'founder-mail:week:2027-01-04');
 assert.equal(weekly.body.subject, 'GradHarbour weekly report 2026-12-28 to 2027-01-03');
 for (const line of ['- With a live paid service today: 5', '- Revenue: not recorded on the site yet (payments are not connected).',
-  '- Applications sent: 4', '- Employer replies: 3 (reply rate 75%)', '- Interview invitations: 2 (interview rate 50%)',
+  '- Applications sent: 4', '- Employer replies: 4 (reply rate 100%)', '- Interview invitations: 3 (interview rate 75%)', '- Offers: 0',
   '- Application Support periods ending in the next 14 days with no interview invitation yet: 1 of 2', '- Refund checks open: 2',
   '- Cloud runs: 30 customer runs', '- Recorded spend: €2.00', '- Cost per customer: €0.40']) {
   assert(weekly.body.text.includes(line), 'the weekly report has: ' + line + '\n' + weekly.body.text);
@@ -373,11 +378,52 @@ assert.equal(one("SELECT COUNT(*) AS n FROM crm_jobs WHERE recipient IS NOT NULL
 assert.equal(one("SELECT COUNT(*) AS n FROM service_mail WHERE kind <> 'welcome' OR candidate_id NOT IN ('una', 'ruairi', 'grainne')").n, 0, 'nothing queued for a customer (only the sign-up welcomes of the lease test)');
 console.log('PASS 94: a period that ends with zero interview invitations opens one owner task "Refund check"; no money, no customer email');
 
+// The check counts what the customer's own page shows as an interview (firstReachSql), and stays as strict as /refunds.
+{
+  const engineRead = (id, category, at) => {
+    sql.prepare(`INSERT INTO delegated_work (id, candidate_id, vacancy_key, vacancy_json, state, reason, permission_revision, next_at)
+      SELECT m.id, m.candidate_id, m.id, '{}', 'submitted', '', 1, ?2 FROM matches m WHERE m.id = ?1`).run(id, at);
+    sql.prepare("INSERT INTO job_mail_events (work_id, provider_id, category, received_at, subject) VALUES (?, 'mail', ?, ?, 'Your application')").run(id, category, at);
+  };
+  const ended = (id, name) => { customer(id, name); period('as-' + id, id, '2026-10-01', '2027-01-06'); return applied(id, '2026-10-20'); };
+  // The invitation came in the period and the mailbox was read after it: it counts by the day it came.
+  const nora = ended('nora', 'Nora Testperson');
+  engineRead(nora, 'interview', '2027-01-05T10:00:00.000Z');
+  sql.prepare("UPDATE applications SET status = 'interview', first_interview_at = '2027-01-07T06:00:00.000Z', updated_at = '2027-01-07T06:00:00.000Z' WHERE id = ?").run(nora);
+  // The same message, and the team put the status back: no invitation.
+  engineRead(ended('tadhg', 'Tadhg Testperson'), 'interview', '2027-01-05T10:00:00.000Z');
+  // The same, and later the employer said no or the job was withdrawn: what the team took back stays taken back.
+  const status = (id, value, at, reached) => sql.prepare('UPDATE applications SET status = ?2, updated_at = ?3, first_interview_at = ?4 WHERE id = ?1').run(id, value, at, reached);
+  for (const [id, name, end] of [['sile', 'Sile Testperson', 'rejected'], ['conor', 'Conor Testperson', 'withdrawn']]) {
+    const misread = ended(id, name);
+    engineRead(misread, 'interview', '2027-01-04T10:00:00.000Z');
+    status(misread, 'interview', '2027-01-04T10:05:00.000Z', '2027-01-04T10:05:00.000Z');
+    status(misread, 'submitted', '2027-01-04T12:00:00.000Z', null);
+    status(misread, end, '2027-01-05T12:00:00.000Z', null);
+  }
+  // An invitation that came after the customer had stopped is one: nobody took it back.
+  const late = ended('blathnaid', 'Blathnaid Testperson');
+  status(late, 'withdrawn', '2027-01-03T10:00:00.000Z', null);
+  engineRead(late, 'interview', '2027-01-04T10:00:00.000Z');
+  // An offer with no invitation on record is for a person to judge, not for this count.
+  update('dara', ended('dara', 'Dara Testperson'), 'offer', '2026-12-10T10:00:00.000Z');
+  // The only invitation is for a job the customer applied to alone: /refunds says those are not counted.
+  const own = ended('eoin', 'Eoin Testperson');
+  update('eoin', own, 'interview', '2026-12-10T10:00:00.000Z');
+  sql.prepare("INSERT INTO automation_state (key, value, updated_at) VALUES (?, '1', ?)").run('applydesk-self-applied:' + own, stamp);
+  // Marked as interview before the site kept the date of it: the last change is not that date, so a person looks.
+  sql.prepare("UPDATE applications SET status = 'interview', updated_at = '2026-12-10T10:00:00.000Z' WHERE id = ?").run(ended('aine', 'Aine Testperson'));
+  await cron(MONDAY + 3 * DAY);
+  assert.deepEqual(rows("SELECT key, value FROM automation_state WHERE key IN ('refund-check:as-aine', 'refund-check:as-nora', 'refund-check:as-tadhg', 'refund-check:as-dara', 'refund-check:as-eoin', 'refund-check:as-sile', 'refund-check:as-conor', 'refund-check:as-blathnaid') ORDER BY key").map((row) => [row.key.slice(16), row.value]),
+    [['aine', 'task'], ['blathnaid', 'interviews:1'], ['conor', 'task'], ['dara', 'task'], ['eoin', 'task'], ['nora', 'interviews:1'], ['sile', 'task'], ['tadhg', 'task']]);
+}
+console.log('PASS 94: an invitation counts by the day it came; one the team took back, an offer alone and a job the customer applied to alone do not');
+
 // ---------- Failure paths ----------
 // The digest can be turned off: refund checks still run, nothing is emailed, the run is recorded as skipped.
 await call('/api/staff/crm/settings', { method: 'PUT', headers: owner, data: { key: 'spend', value: { whatsappAi: 100, cloudRuns: 50, digest: false } } });
 const before = founderMails().length;
-await cron(MONDAY + 3 * DAY);
+await cron(MONDAY + 4 * DAY);
 assert.equal(founderMails().length, before, 'off: no digest');
 assert.equal(rows("SELECT status FROM ops_runs WHERE job = 'founder-digest' ORDER BY started_at DESC LIMIT 1")[0].status, 'skipped');
 await call('/api/staff/crm/settings', { method: 'PUT', headers: owner, data: { key: 'spend', value: { whatsappAi: 100, cloudRuns: 50, digest: true } } });

@@ -303,7 +303,7 @@ function servicesCard({ services, deliverables }) {
       : begun.length ? null // "no active services" would be odd beside work that we do or did
         : el('p', {}, 'You have no active services right now. ', el('a', { href: '/services', text: 'See our services' }), ' or ', el('a', { href: '/book-call', text: 'book a free call' }), '.'),
     deliverables.length ? [el('h3', { class: 'cp-sub', text: 'Work on your documents' }), el('ul', { class: 'cp-services' }, deliverables.map(work))] : null,
-    past.length ? el('details', { class: 'c-howto' }, el('summary', { text: 'Past services (' + past.length + ')' }), el('ul', { class: 'cp-services' }, past.map(service))) : null,
+    past.length ? el('details', { class: 'c-howto', open: byId('services-body').querySelector('details')?.open }, el('summary', { text: 'Past services (' + past.length + ')' }), el('ul', { class: 'cp-services' }, past.map(service))) : null,
   ].flat().filter(Boolean));
 }
 

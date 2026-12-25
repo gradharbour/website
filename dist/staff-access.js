@@ -4,6 +4,7 @@
 import { api, byId, dateLabel } from '/portal-shared.js';
 import { openCustomer, say, whenStaffReady } from '/staff-crm-kit.js';
 import { chip, daysText, el } from '/staff-customer-kit.js';
+import { whenFree } from '/staff-desk.js';
 
 const VIEWS = [['active', 'Active'], ['ending', 'Ending in 30 days'], ['expired', 'Ended'], ['removed', 'Taken away'], ['all', 'All']];
 const box = byId('service-access');
@@ -29,5 +30,6 @@ whenStaffReady((staff) => {
   if (!staff.can.has('ops')) return;
   box.addEventListener('toggle', () => { if (box.open) show(); });
   view.addEventListener('change', show);
-  window.addEventListener('gh:customer-changed', () => { if (box.open) show(); });
+  // Once for all customers that changed at the same moment (live.js).
+  window.addEventListener('gh:customer-changed', () => { if (box.open) whenFree('service-access', show, box); });
 });

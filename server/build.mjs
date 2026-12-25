@@ -65,7 +65,10 @@ const versioned = (prefix, name) => (hashes.has(name) ? `${prefix}${name}?v=${ha
 // Scripts name the scripts they import with the same ?v=<hash> address the pages use (QA 17 Dec H1): a browser runs a
 // module once per address, so a page's /staff.js?v=<hash> and an import of /staff.js ran the script twice. Imported
 // scripts are hashed before the scripts that import them; the imports form no loop, and the build stops if one ever does.
+// LATER: the screens that Operations reads when somebody opens them, import('/staff-contacts.js') in staff.js. They get their hash too.
 const IMPORT = /(\bfrom\s*|\bimport\s*)(['"])\.?\/([A-Za-z0-9._-]+\.m?js)\2/g;
+const LATER = /(\bimport\s*\(\s*)(['"])\/([A-Za-z0-9_-]+\.js)\2/g;
+const importsOf = (entry, pattern = IMPORT) => [...entry.content.matchAll(pattern)].map((match) => byName.get(match[3])).filter(Boolean);
 const byName = new Map(files.map((entry) => [entry.name, entry]));
 const scriptOrder = [];
 const seen = new Map();
@@ -73,7 +76,7 @@ const visit = (entry, path) => {
   if (seen.get(entry.name) === 'done') return;
   if (seen.get(entry.name) === 'open') throw new Error('Scripts import each other in a loop: ' + [...path, entry.name].join(' > '));
   seen.set(entry.name, 'open');
-  for (const [, , , name] of entry.content.matchAll(IMPORT)) if (byName.has(name)) visit(byName.get(name), [...path, entry.name]);
+  for (const other of [...importsOf(entry), ...importsOf(entry, LATER)]) visit(other, [...path, entry.name]);
   seen.set(entry.name, 'done');
   scriptOrder.push(entry);
 };
@@ -92,11 +95,26 @@ const usedBy = (pages) => {
 const openFiles = usedBy(files.filter((entry) => entry.type === mime.get('.html') && entry.name !== 'staff.html'));
 const teamFiles = new Set([...usedBy(files.filter((entry) => entry.name === 'staff.html')), ...files.filter((entry) => /^staff-/.test(entry.name))]
   .filter((entry) => entry.name !== 'staff.html' && !openFiles.has(entry)).map((entry) => entry.name));
+// The two pages behind the log-in start with many scripts that import each other. A browser learns what a script imports only when it has
+// read that script, so each step of imports waits for the one before it. These pages name them all at the top: the browser asks for all at once.
+// Only what the page starts with: a screen that is read later is not among them.
+const PRELOADED = ['dashboard.html', 'staff.html'];
+const preloads = (html) => {
+  const named = [...html.matchAll(/<script type="module" src="\/?([A-Za-z0-9._-]+)"/g)].map((match) => byName.get(match[1])).filter(Boolean);
+  const tree = new Set(named);
+  for (const entry of tree) importsOf(entry).forEach((other) => tree.add(other));
+  return [...tree].filter((entry) => !named.includes(entry)).map((entry) => `<link rel="modulepreload" href="/${entry.name}">`).join('');
+};
+for (const name of PRELOADED) {
+  const page = byName.get(name);
+  page.content = page.content.replace('<script type="module"', () => preloads(page.content) + '\n<script type="module"');
+}
 const ordered = [...files].sort((a, b) => rank(a) - rank(b));
 ordered.splice(ordered.findIndex(isScript), scriptOrder.length, ...scriptOrder);
 for (const entry of ordered) {
   if (isScript(entry)) {
-    entry.content = entry.content.replace(IMPORT, (all, before, quote, name) => (byName.has(name) ? before + quote + versioned('/', name) + quote : all));
+    const withHash = (all, before, quote, name) => (byName.has(name) ? before + quote + versioned('/', name) + quote : all);
+    entry.content = entry.content.replace(IMPORT, withHash).replace(LATER, withHash);
   } else if (entry.type === mime.get('.css')) {
     entry.content = entry.content.replace(/url\(("?)\/([A-Za-z0-9._-]+)\1\)/g, (all, quote, name) => `url(${quote}${versioned('/', name)}${quote})`);
   } else if (entry.type === mime.get('.html')) {
@@ -122,7 +140,7 @@ for (const { name, type, bytes, binary, content, hash } of files) {
 if (!assets.some(([path]) => path === '/index.html')) throw new Error('Missing site homepage');
 
 // Keep the source separated by purpose, with one self-contained deploy entry.
-const modules = ['common', 'facts', 'copy-rules', 'candidates', 'tracking', 'search-preferences', 'support-history', 'cvs', 'public', 'funnel', 'staff', 'mail', 'application-service', 'application-jobs', 'application-admin', 'forget', 'job-mailbox', 'job-messages', 'job-updates', 'public-job-sources', 'pilot-operations', 'pilot-availability', 'pilot-identity', 'pilot-controlled', 'pilot-notices', 'account-auth', 'account-email', 'stage-access', 'security', 'customer-services', 'customer-reports', 'customer-links', 'service-access', 'customer-setup', 'funnel-emails', 'customer-mail', 'support-drafts', 'applydesk-autopilot', 'applydesk-vault', 'applydesk-connections', 'applydesk-browser', 'applydesk-forms', 'applydesk-cloud', 'applydesk-contacts', 'scrape-studio', 'details-checklist', 'customer-dashboard', 'support-inbox', 'whatsapp', 'funnel-growth', 'form-details', 'crm', 'crm-booking', 'crm-export', 'crm-tasks', 'crm-records', 'operations-views', 'launch', 'agents', 'activity', 'customer-file', 'customer-view', 'knowledge-seed', 'knowledge', 'automations', 'automation-api', 'workflow', 'retention', 'backup', 'ops-alerts', 'founder-ops', 'worker'];
+const modules = ['common', 'facts', 'copy-rules', 'candidates', 'tracking', 'search-preferences', 'support-history', 'cvs', 'public', 'funnel', 'staff', 'mail', 'application-service', 'application-jobs', 'application-admin', 'forget', 'job-mailbox', 'job-messages', 'job-updates', 'public-job-sources', 'pilot-operations', 'pilot-availability', 'pilot-identity', 'pilot-controlled', 'pilot-notices', 'account-auth', 'account-email', 'stage-access', 'security', 'customer-services', 'customer-reports', 'customer-links', 'service-access', 'customer-setup', 'funnel-emails', 'customer-mail', 'support-drafts', 'applydesk-autopilot', 'applydesk-vault', 'applydesk-connections', 'applydesk-browser', 'applydesk-forms', 'applydesk-cloud', 'applydesk-contacts', 'scrape-studio', 'engine-settings', 'engine-link', 'live', 'cv-panel', 'job-fits', 'team-work', 'engine-staff', 'details-checklist', 'customer-dashboard', 'support-inbox', 'whatsapp', 'funnel-growth', 'form-details', 'crm', 'crm-booking', 'crm-export', 'crm-tasks', 'crm-records', 'operations-views', 'launch', 'agents', 'activity', 'customer-file', 'customer-view', 'knowledge-seed', 'knowledge', 'automations', 'automation-api', 'workflow', 'retention', 'backup', 'ops-alerts', 'founder-ops', 'worker'];
 const source = await Promise.all(modules.map((name) => readFile(new URL(`./${name}.mjs`, import.meta.url), 'utf8')));
 // funnel-emails.mjs is also imported by its own check, so it keeps its exports; here it gets its own scope (its helper
 // names stay private) and gives the worker FUNNEL_EMAILS and renderFunnelEmail.

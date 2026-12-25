@@ -83,6 +83,7 @@ const customer = (id, { name = null, created = at(-60), mode = null, profile = {
 const service = (who, name, bought, ends, removed = null) => put(`INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, note, granted_by, granted_at, updated_by, updated_at, removed_by, removed_at)
   VALUES (?, ?, ?, ?, ?, 'Agreed on the call', 'owner@example.com', ?, 'owner@example.com', ?, ?, ?)`, 'svc-' + who + '-' + name, who, name, day(bought), day(ends), at(bought), at(bought), removed && 'owner@example.com', removed && at(removed));
 customer('ada', { name: 'Ada Demo', mode: 'active', profile: { roles: 'Data Analyst', locations: 'Berlin' } });
+put("INSERT INTO engine_settings (candidate_id, settings_json, version, updated_by, updated_at) VALUES ('ada', '{\"resume.limits.aim\":95}', 1, 'owner@example.com', ?)", at(-20));
 service('ada', 'application-support', -20, 40);
 service('ada', 'linkedin', -20, 5);
 service('ada', 'cv-rewrite', -200, -20);
@@ -96,9 +97,10 @@ const role = (who, offset, company, { decision = 'approved', status = 'submitted
   put('INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at, decided_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     id, who, company, title, 'Berlin', 'https://jobs.example.com/' + id, '', decision, at(offset - 1), decision === 'pending' ? null : at(offset - 1));
   if (cv) {
-    put(`INSERT INTO application_cv_versions (id, candidate_id, match_id, filename, bytes, created_at, ats_score, ats_kind, ats_missing_json, ats_detail_json) VALUES (?, ?, ?, ?, 42000, ?, ?, 'ats-hound', ?, ?)`,
+    put(`INSERT INTO application_cv_versions (id, candidate_id, match_id, filename, bytes, created_at, ats_score, ats_kind, ats_missing_json, ats_detail_json) VALUES (?, ?, ?, ?, ${PDF.length}, ?, ?, 'ats-hound', ?, ?)`,
       'cv-' + id, who, id, company.replace(/\W/g, '-') + '-CV.pdf', at(offset - 1), cv, JSON.stringify(['dbt', 'Tableau']), JSON.stringify({ technical: { pct: 80, got: 8, total: 10 } }));
     put('UPDATE matches SET review_cv_id = ? WHERE id = ?', 'cv-' + id, id);
+    files.set('candidate-cvs/cv-' + id, PDF);
   }
   if (status) put('INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at, submitted_on, cv_version_id, follow_up_on) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     'a-' + id, id, status, notes, 'https://proof.example.com/' + id, at(offset), at(offset), day(offset), cv ? 'cv-' + id : null, followUp);
@@ -236,12 +238,55 @@ try {
   // The address changes a moment after the window: wait for it.
   const place = (page, hash) => page.until('location.hash === ' + JSON.stringify(hash), 'the address ' + hash);
   const now = (query, ...args) => ({ ...one(query, ...args) });
+  // Answers a drop-down that can be searched (dist/staff-pick.js) as a person does: opens it, types, presses Enter. css: what holds it.
+  const OPEN = '.pick-pop:popover-open';
+  const choose = async (page, css, ...values) => {
+    await page.click(css + ' .pick-open');
+    for (const value of values) {
+      await page.type(OPEN + ' .pick-find', value);
+      await page.sees(OPEN + ' .pick-line.is-at', value);
+      await page.press('Enter');
+    }
+    if (await page.run(`Boolean(document.querySelector('${OPEN}'))`)) await page.press('Escape');
+    await page.gone(OPEN);
+  };
+  const holder = (name) => '.cd-ws .pick:has([name="' + name + '"])';
+  // The words on a part of glass that cannot be read (under 4.5:1) when black or white lies behind it, in light and in dark, as Chrome paints
+  // them: the tokens are compared in check-dashboard-look.mjs, and this sees which colour a word really has.
+  const pale = async (page, css) => {
+    const found = [];
+    for (const theme of ['light', 'dark']) {
+      await page.run(`document.documentElement.dataset.theme = '${theme}'`);
+      found.push(...await page.run(`(() => {
+        const glass = document.querySelector(${JSON.stringify(css)});
+        const dot = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
+        const read = (colour) => { dot.clearRect(0, 0, 1, 1); dot.fillStyle = colour; dot.fillRect(0, 0, 1, 1); return [...dot.getImageData(0, 0, 1, 1).data]; };
+        const over = (top, under) => under.map((part, at) => (top[at] * top[3] + part * (255 - top[3])) / 255);
+        const light = (rgb) => rgb.map((part) => part / 255).map((part) => (part <= .03928 ? part / 12.92 : ((part + .055) / 1.055) ** 2.4)).reduce((sum, part, at) => sum + part * [.2126, .7152, .0722][at], 0);
+        const seen = [];
+        for (const words = document.createTreeWalker(glass, NodeFilter.SHOW_TEXT); words.nextNode();) {
+          const text = words.currentNode.data.trim(), holder = words.currentNode.parentElement;
+          if (!text || !holder.checkVisibility()) continue;
+          const under = [];
+          for (let part = holder; ; part = part.parentElement) { under.unshift(read(getComputedStyle(part).backgroundColor)); if (part === glass) break; }
+          for (const behind of [[0, 0, 0], [255, 255, 255]]) {
+            const ground = under.reduce((below, part) => over(part, below), behind);
+            const [low, high] = [light(ground), light(over(read(getComputedStyle(holder).color), ground))].sort((a, b) => a - b);
+            if ((high + .05) / (low + .05) < 4.5) seen.push('${theme}: ' + text + ' ' + ((high + .05) / (low + .05)).toFixed(2));
+          }
+        }
+        return seen;
+      })()`));
+    }
+    await page.run('delete document.documentElement.dataset.theme');
+    return found;
+  };
 
   // ---------- 3. The Details tab asks what the customer's own page asks, in the same words ----------
   {
     // The name, the label, the kind of box and the choices of every answer in a form.
     const read = (page, css) => page.run(`Object.fromEntries([...document.querySelectorAll(${JSON.stringify(css)})].filter((field) => field.name).map((field) => {
-      const label = field.closest('label');
+      const label = field.labels[0];
       return [field.name, [[...label.childNodes].find((node) => node.nodeType === 3 && node.data.trim()).data.trim(), field.tagName, field.maxLength > 0 ? field.maxLength : null, field.options ? [...field.options].map((item) => item.value + '=' + item.text) : field.type]];
     }))`);
     const own = await browser.open('ada', '/dashboard#profile');
@@ -272,10 +317,11 @@ try {
   {
     assert.deepEqual(await texts(page, '#cd-kpis .cd-kpi-label'), ['Paying customers', 'Something to do', 'Applied this week', 'Roles to decide', 'Interviews · offers', 'Ending in 14 days']);
     assert.deepEqual(await page.run(`[...document.querySelectorAll('#cd-cards [data-customer]')].map((item) => item.dataset.customer).sort()`), ['ada', 'ben'], 'only paying customers at first');
-    assert.deepEqual(await texts(page, card('ada') + ' .cd-stat'), ['1 to decide', '3 applied', '1 interview', '0 offers', '84 CV score']);
+    assert.deepEqual(await texts(page, card('ada') + ' .cd-stat'), ['1 to decide', '3 applied', '1 interview', '0 offers', '84 ATS Hound']);
     // The services in a drop-down, the soonest end first; Escape closes it and nothing else opened.
     await page.click(card('ada') + ' .cd-drop', '2 services');
     assert.deepEqual(await texts(page, '.cd-pop:popover-open li'), ['LinkedIn Profile Optimisation 5 days left · to 28 Dec 2026', 'Application Support 40 days left · to 1 Feb 2027']);
+    assert.deepEqual(await pale(page, '.cd-pop:popover-open'), [], 'every word of the menu can be read');
     await page.press('Escape');
     await page.gone('.cd-pop');
     await page.gone('.cd-ws');
@@ -382,13 +428,59 @@ try {
     console.log('Passed the window: from a name, an address and another screen, with the keyboard, two customers in a row, and back to where it was opened.');
   }
 
+  // ---------- A colleague changes something while the window is open (dist/live.js) ----------
+  {
+    const status = (to) => put('UPDATE applications SET status = ? WHERE id = ?', to, 'a-' + acme);
+    const news = `dispatchEvent(new CustomEvent('gh:customer-changed', { detail: { id: 'ada', live: true } }))`;
+    const said = () => page.run(`document.querySelector('.cd-ws-status').textContent`);
+    const settle = () => page.run('new Promise((done) => setTimeout(done, 600))');
+    await page.click(card('ada') + ' .button', 'Jobs applied (3)');
+    await page.sees('.cd-ws .cd-role', 'Interview');
+    // Nobody touched the tab: it shows the change by itself, and the keyboard stays on the button it was on.
+    await page.run(`document.querySelector('.cd-ws-close').focus()`);
+    status('offer');
+    await page.run(news);
+    await page.sees('.cd-ws .cd-role', 'Offer');
+    assert.deepEqual([await page.run(`document.activeElement.className.includes('cd-ws-close')`), await said()], [true, '']);
+    // Somebody typed in it: it stays, and a line offers what is new.
+    await page.type('.cd-ws-body input[type="search"]', 'acme');
+    status('interview');
+    await page.run(news);
+    await page.sees('.cd-ws-status', 'Something changed here meanwhile.');
+    assert.deepEqual(await page.run(`[document.querySelector('.cd-ws-body input[type="search"]').value, document.querySelector('.cd-ws .cd-role').innerText.includes('Offer')]`), ['acme', true]);
+    await page.click('.cd-ws-status button', 'Show it');
+    await page.sees('.cd-ws .cd-role', 'Interview');
+    assert.equal(await said(), '');
+    // The server is away for a moment: the change is shown when it is heard again.
+    status('offer');
+    await page.run(`globalThis.real = fetch; globalThis.fetch = async () => new Response('{}', { status: 500 })`);
+    await page.run(news);
+    await settle();
+    await page.run(`globalThis.fetch = real; dispatchEvent(new Event('gh:live'))`);
+    await page.sees('.cd-ws .cd-role', 'Offer');
+    status('interview');
+    await page.run(news);
+    await page.sees('.cd-ws .cd-role', 'Interview');
+    // News that changes nothing in this tab says nothing, and an open list of the head stays open.
+    await page.type('.cd-ws-body input[type="search"]', 'acme');
+    await page.click('.cd-ws-side .cd-drop', '2 services');
+    await page.run(news);
+    await settle();
+    assert.deepEqual([await said(), await page.run(`Boolean(document.querySelector('.cd-ws-side [popover]:popover-open'))`)], ['', true]);
+    await page.press('Escape');
+    await page.click('.cd-ws-close');
+    await page.gone('.cd-ws');
+    assert.deepEqual(page.problems, []);
+    console.log('Passed a change by a colleague: the open tab shows it, or offers it when somebody is at work in it.');
+  }
+
   // ---------- 6. Overview: the goal, the way from CV to offer, the engine ----------
   {
     sql.prepare(`INSERT INTO applydesk_runs (id, candidate_id, agent, started_at, finished_at, found, built, avg_ats, errors_json)
       VALUES ('run-ada', 'ada', 'agent', ?1, ?1, 7, 2, 88, '["The job page of Acme did not load.","No letter for Birch."]')`).run(new Date().toISOString());
     await page.click(card('ada') + ' .cd-name');
     await page.until(loaded, "ada's window");
-    assert.deepEqual(await texts(page, '.cd-path li'), ['Not started CV rewrite', '3 Tailored CVs', '84 Average ATS score', '5 Roles found', '3 Applied', '2 Replied', '1 Interviews', '0 Offers']);
+    assert.deepEqual(await texts(page, '.cd-path li'), ['Not started CV rewrite', '3 Tailored CVs', '84 ATS Hound, average', '5 Roles found', '3 Applied', '2 Replied', '1 Interviews', '0 Offers']);
     // What went wrong in the last run was saved and shown nowhere, while the task about it sent the owner here (24 Dec 2026).
     await page.click('.cd-ws .cd-fold summary', 'Problems in the last run');
     await page.sees('.cd-ws .cd-fold .cd-needs li', 'No letter for Birch.');
@@ -432,12 +524,17 @@ try {
 
   // ---------- 7. Jobs applied: everything about a role, and the team's work on it ----------
   {
+    // Ada's own goal is higher than the usual one: the row and the ring of the CV say the same about one score.
     await tab(page, 'Jobs applied');
+    await page.sees('.cd-roles', 'ATS Hound 88 · Below the goal');
     assert.deepEqual(await page.run(`[...document.querySelector('.cd-ws-tools select').options].map((item) => item.text)`), ['Applied (3)', 'Waiting for the team (1)', 'Approved, not sent (1)', 'Employer replied (2)', 'Interviews (1)', 'Unsuccessful (1)', 'All roles (5)']);
     await page.click('.cd-role summary', 'Acme GmbH');
     await page.sees('.cd-role[open]', 'Acme-GmbH-CV.pdf');
     const all = await page.text('.cd-role[open]');
-    for (const words of ['Acme-GmbH-CV.pdf', 'ATS 88', 'dbt, Tableau', 'First talk on Monday', 'Job advert', 'Proof of sending', 'Your interview', 'jobs@acme.example']) assert.ok(all.includes(words), words + ' in ' + all);
+    // The CV and its score are the CV panel's (dist/staff-cv-panel.js): its parts, the words it lacks, and no zero for what was never measured.
+    for (const words of ['Acme-GmbH-CV.pdf', 'ATS Hound 88', 'Below the goal · ATS Hound Goal 95, lowest 60', 'Technical skills 8 of 10', 'In the advert, not in this CV dbt Tableau', 'already applied for. What was sent stays as it is.', 'First talk on Monday', 'Job advert', 'Proof of sending', 'Your interview', 'jobs@acme.example']) assert.ok(all.includes(words), words + ' in ' + all);
+    assert.ok(!/Abilities|Other words|Improve CV/.test(all), all);
+    await page.until(`document.querySelectorAll('.cd-role[open] .cvp canvas').length === 1`, 'the page of the CV');
     await page.click('.cd-role[open] .button', 'Change');
     await page.pick('.cd-role-form [name="status"]', 'offer');
     await page.type('.cd-role-form [name="notes"]', 'They made an offer');
@@ -467,7 +564,13 @@ try {
     await page.sees('.cd-role[open]', 'Ada-for-Dune.pdf');
     await page.sees('.cd-role[open] summary', 'Waiting for the team');
     await page.sees('.cd-role[open] .cd-role-body', 'Ready to decide');
-    assert.equal(await page.run(`document.querySelector('.cd-role[open] a.button').getAttribute('href')`), '#apply-queue?match=' + dune);
+    assert.equal(await page.run(`document.querySelector('.cd-role[open] a.button[href^="#"]').getAttribute('href')`), '#apply-queue?match=' + dune);
+    // Escape closes the form of "Improve CV" and nothing else: the window with the role stays, and the keyboard is back on the button.
+    await page.click('.cd-role[open] .cvp .button', 'Improve CV');
+    await page.until(`document.activeElement?.name === 'note'`, 'the keyboard in the note');
+    await page.press('Escape');
+    await page.gone('.cvp-place form');
+    assert.deepEqual(await page.run(`[document.querySelector('.cd-ws').open, document.activeElement.textContent, document.activeElement.getAttribute('aria-expanded')]`), [true, 'Improve CV', 'false']);
     await call('/api/staff/apply-queue/' + dune + '/decide', { method: 'POST', headers: owner, data: { decision: 'approve' } });
     await tab(page, 'Overview');
     await page.click('.cd-path button', 'Roles found');
@@ -482,9 +585,14 @@ try {
     await page.pick('.cd-ws-tools select', 'waiting');
     await page.click('.cd-role summary', 'Elm GmbH');
     await page.sees('.cd-role[open] a.button', 'Decide in the Apply queue');
-    assert.equal(await page.run(`document.querySelector('.cd-role[open] a.button').getAttribute('href')`), '#apply-queue?match=' + elm);
+    assert.equal(await page.run(`document.querySelector('.cd-role[open] a.button[href^="#"]').getAttribute('href')`), '#apply-queue?match=' + elm);
     await page.click('.cd-ws .cd-fold summary', 'Add a job');
-    for (const [name, value] of [['company', 'Fir Ltd'], ['role', 'BI Analyst'], ['location', 'Munich'], ['url', 'https://jobs.example.com/fir']]) await page.type('.cd-ws .cd-fold [name="' + name + '"]', value);
+    for (const [name, value] of [['role', 'BI Analyst'], ['url', 'https://jobs.example.com/fir']]) await page.type('.cd-ws .cd-fold [name="' + name + '"]', value);
+    // An answer that is needed and missing: the form stays, and the keyboard is on the box.
+    await page.click('.cd-ws .cd-fold button', 'Add the job');
+    await page.until(`document.activeElement.closest('.pick-box.is-missing')?.querySelector('[name="company"]')`, 'the box that needs an answer');
+    await choose(page, holder('company'), 'Fir Ltd');
+    await choose(page, holder('location'), 'Munich');
     await page.click('.cd-ws .cd-fold button', 'Add the job');
     await page.sees('.cd-ws .cd-role.is-focus[open]', 'Fir Ltd');
     assert.equal(one("SELECT location FROM matches WHERE company = 'Fir Ltd'").location, 'Munich');
@@ -498,7 +606,28 @@ try {
     await page.pick('.cd-ws-tools select', 'email');
     await page.type('.cd-ws-tools input', 'Reply of 22 December');
     await page.click('.cd-ws .cd-fold > summary', 'Job wanted');
-    await page.type('.cd-ws .cd-form [name="locations"]', 'Berlin, Hamburg');
+    // Several places: what is there stays, and each new one is a chip. One that is not in the list is typed as it is.
+    await page.sees(holder('locations') + ' .pick-chip', 'Berlin');
+    await choose(page, holder('locations'), 'Hamburg');
+    await choose(page, holder('locations'), 'Little Whinging');
+    assert.equal(await page.run(`document.querySelector('.cd-ws [name="locations"]').value`), 'Berlin, Hamburg, Little Whinging');
+    await page.click(holder('locations') + ' .pick-chip:last-child button');
+    // What is typed and not chosen is an answer too, as in a text box: the next box or a press beside the list keeps it, word for word and
+    // not as the first line that is like it. What is there already stays there. Escape drops what was typed.
+    const typed = async (words, leave) => {
+      await page.run(`document.querySelector('.cd-ws [name="locations"]').focus()`);
+      await page.press('ArrowDown');
+      await page.type(OPEN + ' .pick-find', words);
+      await leave();
+      await page.gone(OPEN);
+      return page.run(`document.querySelector('.cd-ws [name="locations"]').value`);
+    };
+    assert.equal(await typed('Utrecht', () => page.click('.cd-ws-name')), 'Berlin, Hamburg, Utrecht', 'a press beside the list');
+    assert.equal(await typed('hamburg', () => page.press('Tab')), 'Berlin, Hamburg, Utrecht', 'what is there already');
+    assert.equal(await typed('hambu', async () => { await page.press('ArrowDown'); await page.press('ArrowUp'); await page.press('Tab'); }), 'Berlin, Hamburg, Utrecht', 'an arrow to what is there already');
+    assert.equal(await typed('York', () => page.press('Tab')), 'Berlin, Hamburg, Utrecht, York', 'not New York');
+    assert.equal(await typed('Nowhere', () => page.press('Escape')), 'Berlin, Hamburg, Utrecht, York', 'Escape');
+    for (const last of ['York', 'Utrecht']) await page.click(holder('locations') + ' .pick-chip:last-child button[aria-label="Remove ' + last + '"]');
     await page.click('.cd-ws .cd-form button', 'Save');
     await page.sees('.cd-ws-status', 'Job wanted saved. The customer sees it on their dashboard.');
     assert.equal(JSON.parse(one("SELECT profile_json FROM application_permissions WHERE candidate_id = 'ada'").profile_json).locations, 'Berlin, Hamburg');
@@ -516,12 +645,77 @@ try {
     // Languages: a line for each.
     await page.click('.cd-ws .cd-fold > summary', 'Experience and education');
     await page.click('.cd-ws .cd-language-box button', 'Add a language');
-    await page.type('.cd-ws .cd-languages input', 'German');
+    await choose(page, '.cd-ws .cd-languages', 'German');
     await page.pick('.cd-ws .cd-languages select', 'C1');
     await page.run(`document.querySelector('.cd-ws .cd-languages').closest('form').requestSubmit()`);
     await page.sees('.cd-ws-status', 'Experience and education saved.');
     assert.deepEqual(JSON.parse(one("SELECT profile_json FROM application_permissions WHERE candidate_id = 'ada'").profile_json).languages, [{ language: 'German', level: 'C1' }]);
-    // The CV.
+    // Drop-downs by keyboard: a letter opens and searches, the arrows go round, Escape closes the list and not the window, and a line that is
+    // on is taken out by the same key that put it in.
+    await page.click('.cd-ws .cd-fold > summary', 'Only for our team');
+    await page.sees(holder('employmentTypes'));
+    await page.run(`document.querySelector('.cd-ws [name="employmentTypes"]').focus()`);
+    assert.equal(await page.run(`document.activeElement.className`), 'pick-open', 'the keyboard is on the box, not on what it sends');
+    await page.press('ArrowDown');
+    const line = () => page.run(`document.querySelector('${OPEN} .pick-line.is-at span').textContent`);
+    await page.sees(OPEN + ' .pick-line.is-at', 'Full time');
+    await page.press('End');
+    assert.equal(await line(), 'Internship');
+    await page.press('ArrowDown');
+    assert.equal(await line(), 'Full time');
+    await page.press('ArrowUp');
+    await page.press('Enter');
+    await page.press('Home');
+    await page.press('Enter');
+    const types = () => page.run(`document.querySelector('.cd-ws [name="employmentTypes"]').value`);
+    assert.equal(await types(), 'Internship, Full time');
+    assert.deepEqual(await texts(page, OPEN + ' [aria-selected="true"]'), ['Full time', 'Internship']);
+    await page.press('Enter');
+    assert.equal(await types(), 'Internship');
+    assert.equal(await page.run(`(() => { const find = document.activeElement; return find.getAttribute('role') + ' ' + document.getElementById(find.getAttribute('aria-activedescendant')).textContent; })()`), 'combobox Full time');
+    await page.press('Escape');
+    await page.gone(OPEN);
+    await page.sees('.cd-ws-name', 'Ada Demo');
+    assert.equal(await page.run(`document.activeElement.className`), 'pick-open', 'Escape gives the keyboard back to the box');
+    // A short list has no search: a letter goes to the next line that begins with it, as in a select, and hides none. The words for "no
+    // answer" (Any place) can be typed too, and are no place of their own.
+    await page.run(`import(performance.getEntriesByType('resource').find((item) => item.name.includes('/staff-pick.js')).name).then(({ pick }) => document.querySelector('.cd-ws-body').prepend(pick('Short', 'short', { choices: ['Apple', 'Banana', 'Blue'], empty: 'No fruit' }),
+      pick('Where', 'where', { choices: ['Cork'], own: true, empty: 'Any place', value: 'Cork' })))`);
+    const fruit = [];
+    await page.run(`document.querySelector('[name="short"]').focus()`);
+    for (const key of ['b', 'b', 'a']) { await page.press(key); fruit.push(await line()); }
+    assert.deepEqual([fruit, await texts(page, OPEN + ' .pick-line')], [['Banana', 'Blue', 'Apple'], ['No fruit', 'Apple', 'Banana', 'Blue']]);
+    await page.press('Enter');
+    await page.gone(OPEN);
+    assert.equal(await page.run(`document.querySelector('[name="short"]').value`), 'Apple');
+    await choose(page, '.cd-ws .pick:has([name="where"])', 'Any place');
+    assert.equal(await page.run(`document.querySelector('[name="where"]').value`), '');
+    // Words from before the lists stay letter for letter, until somebody changes that very answer.
+    const old = { industries: 'finance;Tech / IT', programmeTypes: 'Grad scheme (2 yrs)', availability: 'Mon, Wed after 5pm; not on 3 Jan' };
+    const store = (values) => put("UPDATE application_permissions SET profile_json = json_patch(profile_json, ?) WHERE candidate_id = 'ada'", JSON.stringify(values));
+    const kept = () => { const saved = JSON.parse(one("SELECT profile_json FROM application_permissions WHERE candidate_id = 'ada'").profile_json); return Object.fromEntries([...Object.keys(old), 'commute'].map((key) => [key, saved[key]])); };
+    store(old);
+    await page.reload();
+    await page.until(loaded, "ada's details again");
+    await page.click('.cd-ws .cd-fold > summary', 'Only for our team');
+    await page.sees(holder('industries') + ' .pick-chip:last-child', 'Tech / IT');
+    assert.deepEqual(await texts(page, holder('industries') + ' .pick-chip'), ['Finance ×', 'Tech / IT ×']);
+    await page.type('.cd-ws [name="commute"]', '40 minutes');
+    await page.click('.cd-ws .cd-form[aria-label="Only for our team"] button', 'Save');
+    await page.sees('.cd-ws-status', 'Only for our team saved.');
+    assert.deepEqual(kept(), { ...old, commute: '40 minutes' });
+    // The server cuts the employers to leave out at every comma, so one with a comma in its name is not offered: it would become two that are
+    // no employer at all, and its jobs would still come.
+    put("UPDATE matches SET company = 'Fir, Ltd' WHERE company = 'Fir Ltd'");
+    await page.reload();
+    await page.until(loaded, "ada's details once more");
+    await page.click('.cd-ws .cd-fold > summary', 'Job wanted');
+    await page.click(holder('exclusions') + ' .pick-open');
+    await page.sees(OPEN + ' .pick-line', 'Elm GmbH');
+    assert.equal((await texts(page, OPEN + ' .pick-line')).some((name) => name.startsWith('Fir')), false);
+    await page.press('Escape');
+    put("UPDATE matches SET company = 'Fir Ltd' WHERE company = 'Fir, Ltd'");
+    assert.deepEqual(await pale(page, '.cd-ws-top'), [], 'every word in the head of the window can be read');
     await page.click('.cd-ws .cd-fold > summary', 'CV');
     await page.upload('.cd-ws input[name="cv"]', 'Ada-CV.pdf', PDF);
     await page.click('.cd-ws .cd-form button', 'Upload');
@@ -571,7 +765,13 @@ try {
   {
     await tab(page, 'CVs');
     const cvs = await page.text('.cd-ws-body');
-    for (const words of ['Ada-CV.pdf', 'In use', 'Data Analyst · Dune GmbH', 'an older version', 'Keywords missing in more than one CV']) assert.ok(cvs.includes(words), words + ' in ' + cvs);
+    for (const words of ['Ada-CV.pdf', 'In use', 'Data Analyst · Dune GmbH', 'an older version', 'ATS Hound 88 · Below the goal', 'Keywords missing in more than one CV']) assert.ok(cvs.includes(words), words + ' in ' + cvs);
+    // One press opens a CV with its score under its line, the next one closes it.
+    await page.click('.cd-cv-list button[aria-label^="The CV Ada-for-Dune.pdf"]');
+    await page.sees('.cd-cv-list .cvp', 'This CV has no score.');
+    await page.sees('.cd-cv-list .cvp', 'No details for this version.');
+    await page.click('.cd-cv-list button[aria-label^="The CV Ada-for-Dune.pdf"]');
+    await page.gone('.cd-cv-list .cvp');
     await tab(page, 'Emails & reports');
     await page.sees('.cd-ws', 'This week so far');
     await page.sees('.cd-ws .cd-fold', 'Emails from employers');
@@ -592,9 +792,10 @@ try {
     await page.click('.cd-ws [data-site="indeed"] .cd-drop', 'More');
     assert.deepEqual(await texts(page, '.cd-pop:popover-open button'), ['Change', 'Something is wrong', 'Link for the customer', 'Remove']);
     await page.click('.cd-pop:popover-open button', 'Something is wrong');
-    await page.type('.cd-ws [data-site="indeed"] [name="reason"]', 'Asks for a code');
+    await choose(page, '.cd-ws [data-site="indeed"]', 'It asks for a code');
     await page.click('.cd-ws [data-site="indeed"] .cd-form button', 'Save');
-    await page.sees('.cd-ws [data-site="indeed"]', 'Asks for a code');
+    await page.sees('.cd-ws-status', 'Indeed marked.'); // the reason itself stands in the closed box before it is saved
+    await page.sees('.cd-ws [data-site="indeed"]', 'It asks for a code');
     await page.click('.cd-ws [data-site="indeed"] .cd-drop', 'More');
     await page.click('.cd-pop:popover-open button', 'Link for the customer');
     await page.sees('.cd-ws [data-site="indeed"] .cd-secret code', '/collect-login#');
@@ -655,6 +856,31 @@ try {
     }
     assert.deepEqual(admin.problems, []);
     await admin.close();
+    // The same part in a sheet: what an automation listens for. A list for a source; for a WhatsApp chat a reason can be typed too, and a
+    // reason that is in no list stays through a save of something else.
+    const owner = await browser.open('owner', '/staff#workflow');
+    const make = (name, event, filterField, filterValue) => owner.run(`fetch('/api/staff/automations', { method: 'POST', headers: { 'content-type': 'application/json' }, body: ${JSON.stringify(JSON.stringify({ name, step: 'enquiries', event, filterField, filterValue, action: 'task', config: { title: 'Call back', assignee: 'owner@example.com', dueDays: 1 }, enabled: false, test: true }))} }).then((answer) => answer.json())`);
+    const ids = [(await make('From LinkedIn', 'enquiry.created', 'source', 'linkedin')).rule.id, (await make('A visa question', 'whatsapp.handoff', 'reason', 'Library: Visa')).rule.id];
+    const values = () => ids.map((id) => one('SELECT filter_value AS v FROM automation_rules WHERE id = ?', id).v);
+    await owner.reload();
+    const openRule = async (id) => { await owner.until(`document.querySelector('.wf-node[data-id="rule:${id}"]')`, 'the automation'); await owner.run(`document.querySelector('.wf-node[data-id="rule:${id}"]').focus()`); await owner.press('Enter'); await owner.sees('.wf-rule-form'); };
+    const save = async () => { await owner.click('.d-sheet .button', 'Save changes'); await owner.sees('.wf-rule-form .portal-feedback', 'Saved.'); await owner.press('Escape'); await owner.gone('.d-sheet .wf-rule-form'); };
+    await openRule(ids[0]);
+    assert.equal(await owner.run(`document.querySelector('.wf-rule-form select[name="filterValue"]').selectedOptions[0].text`), 'LinkedIn');
+    await owner.pick('.wf-rule-form [name="filterValue"]', 'whatsapp');
+    await save();
+    await openRule(ids[1]);
+    await owner.sees('.wf-rule-form .pick-open', 'Library: Visa');
+    await owner.type('.wf-rule-form [name="name"]', 'Another name');
+    await save();
+    assert.deepEqual(values(), ['whatsapp', 'Library: Visa']);
+    await openRule(ids[1]);
+    await choose(owner, '.wf-rule-form', 'Asked for a person');
+    await owner.press('Tab');
+    await save();
+    assert.deepEqual(values(), ['whatsapp', 'Asked for a person']);
+    assert.deepEqual(owner.problems, []);
+    await owner.close();
     const desk = await browser.open('bookings', '/staff#customers?customer=ada');
     await desk.until(`!document.querySelector('#staff-workspace').hidden`, 'the console');
     await desk.run(`dispatchEvent(new CustomEvent('gh:open-customer', { detail: { id: 'ada' } }))`);

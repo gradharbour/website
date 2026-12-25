@@ -139,7 +139,8 @@ const forgetChatRows = (db, ids) => ids.length ? [
 ] : [];
 
 // What the team wrote is the team's work, so it stays, without the person. For each table its texts, the most letters each of them takes,
-// and which rows are about the person. In these statements emails, people and tasks are theirs (FORGET_WITH).
+// and which rows are about the person. A text inside a JSON value also says how it is read (from) and saved (set). In these statements
+// emails, people and tasks are theirs (FORGET_WITH), and ?4 is their account.
 const FORGET_TEXTS = [
   { table: 'staff_tasks', texts: { title: 160, notes: 4000, checklist: 8000 }, about: 't.id IN tasks' },
   { table: 'staff_task_comments', texts: { body: 2000 }, about: 't.task_id IN tasks',
@@ -147,9 +148,14 @@ const FORGET_TEXTS = [
   { table: 'staff_projects', texts: { name: 80, description: 2000 }, about: '0' },
   { table: 'crm_deals', texts: { name: 160, lost_reason: 200 }, about: 't.person_id IN people' },
   { table: 'crm_activities', texts: { subject: 200, body: 4000 }, about: 't.person_id IN people OR t.deal_id IN (SELECT id FROM crm_deals WHERE person_id IN people)' },
+  // What the team asks the tool for one customer, and its answer, may name somebody else. Their own orders and notes go with the account.
+  { table: 'engine_orders', from: '(SELECT * FROM engine_orders WHERE candidate_id IS NOT ?4)', texts: { note: 500, message: 300 }, about: '0' },
+  { table: 'engine_settings', key: 'candidate_id', from: `(SELECT candidate_id AS id, json_extract(settings_json, '$."gh.note"') AS note FROM engine_settings
+    WHERE candidate_id IS NOT ?4)`,
+    texts: { note: 600 }, about: '0', set: (value) => `settings_json = json_set(settings_json, '$."gh.note"', ${value}), version = version + 1` },
 ];
 const FORGET_WITH = `WITH emails AS (SELECT value FROM json_each(?1)), people AS (SELECT value FROM json_each(?2)), words AS (SELECT value FROM json_each(?3)),
-  tasks AS (SELECT id FROM staff_tasks WHERE lower(contact_email) IN emails OR enquiry_id IN (SELECT id FROM public_enquiries WHERE lower(reply_email) IN emails))`;
+  tasks AS (SELECT id FROM staff_tasks WHERE candidate_id = ?4 OR lower(contact_email) IN emails OR enquiry_id IN (SELECT id FROM public_enquiries WHERE lower(reply_email) IN emails))`;
 
 // A text with its spaces, hyphens and apostrophes as single spaces, to find a name inside a longer one (Ann Kelly in Mary Ann Kelly-Byrne).
 const forgetSpaced = (value) => `' ' || replace(replace(replace(lower(${value}), '-', ' '), '''', ' '), '’', ' ') || ' '`;
@@ -220,10 +226,10 @@ async function forgetTexts(db, { account, emails, outside, people }) {
   // At the limit of its column, and not in the middle of an emoji.
   const cut = (text, most) => text.slice(0, most).replace(/[\uD800-\uDBFF]$/, '');
   const words = JSON.stringify([...new Set([...outside, ...fullNames.flatMap(ways)].flatMap((text) => [text, JSON.stringify(text).slice(1, -1)]))]); // a checklist is JSON: Pat \"Paddy\" Byrne
-  const found = await batch(db, [...FORGET_TEXTS.map(({ table, texts, about, around = "''" }) => stmt(db, `${FORGET_WITH} SELECT t.id, ${Object.keys(texts).map((column) => 't.' + column).join(', ')},
-      (${about}) AS about, ${around} AS around FROM ${table} t
+  const found = await batch(db, [...FORGET_TEXTS.map(({ table, texts, about, around = "''", from = table }) => stmt(db, `${FORGET_WITH} SELECT t.id, ${Object.keys(texts).map((column) => 't.' + column).join(', ')},
+      (${about}) AS about, ${around} AS around FROM ${from} t
     WHERE about OR EXISTS (SELECT 1 FROM words WHERE instr(lower(${Object.keys(texts).map((column) => `COALESCE(t.${column}, '')`).join(" || ' ' || ")}), lower(value)) > 0)`,
-  JSON.stringify(outside), JSON.stringify(people), words)),
+  JSON.stringify(outside), JSON.stringify(people), words, account)),
   stmt(db, "SELECT name || ' ' || COALESCE((SELECT group_concat(value, ' ') FROM json_each(filter)), '') AS text FROM crm_lists"),
   stmt(db, "SELECT DISTINCT subject_id AS name FROM staff_activity WHERE action = 'Saved a Contacts list'")]);
   const [saved, logged] = found.slice(-2);
@@ -233,7 +239,7 @@ async function forgetTexts(db, { account, emails, outside, people }) {
   const lists = saved.results.some(({ text }) => (address && text.search(address) >= 0) || anyName?.test(fold(text)));
 
   let left = 0;
-  const queries = FORGET_TEXTS.flatMap(({ table, texts }, index) => {
+  const queries = FORGET_TEXTS.flatMap(({ table, texts, key: id = 'id', set }, index) => {
     const changed = Object.fromEntries(Object.keys(texts).map((column) => [column, []]));
     for (const row of found[index].results) {
       const steps = row.checklist ? JSON.parse(row.checklist).map((step) => ({ ...step, text: String(step.text) })) : [];
@@ -250,9 +256,10 @@ async function forgetTexts(db, { account, emails, outside, people }) {
       }
       if (row.left) left += 1;
     }
-    return Object.entries(changed).filter(([, rows]) => rows.length).map(([column, rows]) => stmt(db, `UPDATE ${table} SET ${column} = (SELECT json_extract(value, '$.text') FROM json_each(?1)
-        WHERE json_extract(value, '$.id') = ${table}.id)
-      WHERE ${table}.id IN (SELECT json_extract(value, '$.id') FROM json_each(?1))`, JSON.stringify(rows)));
+    return Object.entries(changed).filter(([, rows]) => rows.length).map(([column, rows]) => {
+      const text = `(SELECT json_extract(value, '$.text') FROM json_each(?1) WHERE json_extract(value, '$.id') = ${table}.${id})`;
+      return stmt(db, `UPDATE ${table} SET ${set ? set(text) : column + ' = ' + text} WHERE ${table}.${id} IN (SELECT json_extract(value, '$.id') FROM json_each(?1))`, JSON.stringify(rows));
+    });
   });
 
   // Until 24 Dec 2026 the activity log held the name of a saved list. A log does not need their name, so it goes in any case.

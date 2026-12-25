@@ -226,8 +226,7 @@ async function listTailoredCvs(db, candidateId) {
   const rows = await all(stmt(db, `SELECT v.id, v.filename, v.created_at AS createdAt, m.role, m.company, a.status,
       v.ats_score AS atsScore, ${cvAtsKind('v')} AS atsKind, v.ats_missing_json AS atsMissing,
       CASE WHEN a.id IS NULL THEN 0 ELSE 1 END AS submitted,
-      CASE WHEN a.first_interview_at IS NOT NULL OR a.status = 'interview' THEN 1 ELSE 0 END AS interviewed,
-      CASE WHEN a.first_offer_at IS NOT NULL OR a.status = 'offer' THEN 1 ELSE 0 END AS offered
+      ${firstReachSql('interview')} IS NOT NULL AS interviewed, ${firstReachSql('offer')} IS NOT NULL AS offered
     FROM application_cv_versions v JOIN matches m ON m.id = v.match_id
     LEFT JOIN applications a ON a.match_id = v.match_id AND a.cv_version_id = v.id
     WHERE m.candidate_id = ?1 AND v.candidate_id = ?1 ORDER BY offered DESC, interviewed DESC, v.created_at DESC, v.id`, candidateId));
@@ -238,7 +237,8 @@ async function listTailoredCvs(db, candidateId) {
 }
 
 // Every tailored CV is stored with the SHA-256 of its exact file, so an application can prove which file it used.
-// Agents also send the hash they computed (checked here), the CV's ATS Hound score, its breakdown and missing keywords.
+// Agents also send the hash they computed (checked here), the CV's ATS Hound score, its breakdown and missing keywords, and the run
+// and the order it was written for.
 async function saveTailoredCv(request, env, user, matchId, proof = {}) {
   const db = env.DB;
   const match = await getMatch(db, matchId);
@@ -253,11 +253,11 @@ async function saveTailoredCv(request, env, user, matchId, proof = {}) {
   const at = now();
   const [saved] = await batch(db, [
     stmt(db, `INSERT INTO application_cv_versions (id, candidate_id, match_id, filename, bytes, created_at, sha256, ats_score,
-        ats_kind, ats_detail_json, ats_missing_json)
-      SELECT ?, candidate_id, id, ?, ?, ?, ?, ?, ?, ?, ? FROM matches WHERE id = ? AND decision <> 'declined' AND closed_at IS NULL
+        ats_kind, ats_detail_json, ats_missing_json, run_id, order_id)
+      SELECT ?, candidate_id, id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM matches WHERE id = ? AND decision <> 'declined' AND closed_at IS NULL
         AND NOT EXISTS (SELECT 1 FROM applications WHERE match_id = ?) RETURNING id`,
       cv.id, cv.filename, cv.bytes, cv.createdAt, sha256, proof.atsScore ?? null, proof.atsScore === undefined ? null : proof.atsKind ?? null,
-      proof.atsDetail ?? null, proof.atsMissing ?? null, matchId, matchId),
+      proof.atsDetail ?? null, proof.atsMissing ?? null, proof.runId ?? null, proof.orderId ?? null, matchId, matchId),
     auditStaff(db, user, 'Tailored CV added', cv.id, cv.createdAt, true),
     stmt(db, `UPDATE matches SET review_cv_id = ?, decision = CASE WHEN decision = 'approved' THEN 'pending' ELSE decision END,
       decided_at = CASE WHEN decision = 'approved' THEN NULL ELSE decided_at END
@@ -317,11 +317,16 @@ async function downloadCv(env, candidateId, id) {
   if (!env.BUCKET) fail(503, 'CV storage is temporarily unavailable.');
   const object = await env.BUCKET.get(cvKey(cv.id));
   if (!object) fail(404, 'This CV was not found.');
+  return cvAnswer(object.body, cv, PDF_TYPE);
+}
+
+// A stored file as a download with its own name.
+function cvAnswer(body, cv, type) {
   const safeName = cv.filename.replace(/[^a-zA-Z0-9_. -]/g, '_');
   const utf8 = encodeURIComponent(cv.filename).replace(/['()*]/g, (char) => '%' + char.charCodeAt(0).toString(16));
-  return new Response(object.body, {
+  return new Response(body, {
     headers: {
-      'Content-Type': PDF_TYPE,
+      'Content-Type': type,
       'Content-Disposition': `attachment; filename="${safeName}"; filename*=UTF-8''${utf8}`,
       'Content-Length': String(cv.bytes),
       'Cache-Control': 'private, no-store',

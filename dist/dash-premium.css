@@ -120,17 +120,14 @@ body.customer-page .c-tabs.has-ink > a { position: relative; z-index: 1; }
 .customer-page .c-approval[data-leave="skip"] { background: color-mix(in srgb, var(--c-flat-soft) 80%, transparent); border-radius: 12px; }
 .customer-page .c-approval[data-swipe="approve"] { background: color-mix(in srgb, var(--c-up-soft) 55%, transparent); }
 
-/* ---------- Tooltip, toast and side sheet: the site glass (hirebridge.css sets their background), ink text ---------- */
-.customer-page .d-tip { border: 1px solid var(--glass-edge); border-radius: 12px; color: var(--ink); box-shadow: inset 0 1px 0 var(--glass-line), 0 14px 32px -14px rgb(12 40 34 / .35); }
-.customer-page .d-toast { position: relative; overflow: hidden; min-height: 52px; border: 1px solid var(--glass-edge); border-radius: 16px; color: var(--ink); box-shadow: inset 0 1px 0 var(--glass-line), 0 18px 40px -16px rgb(12 40 34 / .4); }
-:root[data-theme="dark"] .customer-page :is(.d-tip, .d-toast) { box-shadow: inset 0 1px 0 var(--glass-line), 0 18px 40px -16px rgb(0 0 0 / .7); }
-.customer-page .d-toast.is-error { color: var(--ink); box-shadow: inset 4px 0 0 var(--d-bad), 0 18px 40px -16px rgb(12 40 34 / .4); }
+/* ---------- Tooltip, toast and side sheet (their glass is the last word of glass.css) ---------- */
+.customer-page .d-tip { border-radius: 12px; }
+.customer-page .d-toast { position: relative; overflow: hidden; min-height: 52px; border: 1px solid var(--glass-edge); color: var(--ink); }
 .customer-page .d-toast-undo { min-height: 40px; padding-inline: 16px; border-color: color-mix(in srgb, var(--ink) 22%, transparent); border-radius: 999px; color: var(--ink); }
 @media (hover: hover) and (pointer: fine) { .customer-page .d-toast-undo:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); } }
 @media (pointer: coarse) { .customer-page .d-toast-undo { min-height: 44px; } }
 .customer-page .d-toast:has(.d-toast-undo)::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--p-ink); transform-origin: 0 50%; }
 .customer-page .d-sheet { border: 1px solid var(--p-glass-edge); -webkit-backdrop-filter: blur(24px) saturate(170%); backdrop-filter: blur(24px) saturate(170%); box-shadow: var(--p-glass-hl), 0 30px 80px -30px rgb(0 0 0 / .45); }
-.customer-page .d-sheet-scrim { background: rgb(8 20 16 / .34); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
 
 @media (prefers-reduced-transparency: reduce) {
   body.customer-page :is(.d-card, .d-kpi, .c-user, .c-round), body.customer-page .customer-content .portal-panel, .customer-page :is(.d-sheet, .c-top) { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }

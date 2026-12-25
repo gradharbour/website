@@ -4,7 +4,7 @@
 // says beforehand what Send does and afterwards what happened. "All in one" (staff-inbox.js) shows the same rows.
 import { api, button, byId, refocus } from '/portal-shared.js';
 import { chip, el, openCustomer, say, waitingChip, when, whenStaffReady } from '/staff-crm-kit.js';
-import { customerNames, dashboardLink, forget, isOld, keepTyped, longText, onScreen, onTabOpen, panelCount, pause, redraw, shared } from '/staff-desk.js';
+import { customerNames, dashboardLink, forget, isOld, keepTyped, longText, onNews, onScreen, onTabOpen, panelCount, pause, redraw, shared } from '/staff-desk.js';
 
 const inbox = {
   list: byId('staff-support'), done: byId('staff-support-done'), folded: byId('support-done'), more: byId('more-support'),
@@ -161,32 +161,37 @@ function paintInbox() {
   if (count) count.textContent = String(done.length);
 }
 
-async function loadInbox({ append = false, fresh = true } = {}) {
+// news: read by itself, so the older ones that were loaded stay, and so does the line above the list. It says whether the answer may
+// be drawn (onNews).
+async function loadInbox({ append = false, fresh = true, news = null } = {}) {
   if (inbox.loading || (append && !inbox.next)) return;
   inbox.loading = true;
   if (!append) inbox.askedAt = Date.now();
   const resume = pause(inbox.more, inbox.refresh);
   let first = null; // of the older messages that came in
   inbox.list.setAttribute('aria-busy', 'true');
-  say(inbox.feedback, '');
+  if (!news) say(inbox.feedback, '');
   try {
     const { messages, next } = await supportMessages(append ? '?' + new URLSearchParams(inbox.next) : '', { fresh });
+    if (news && !news()) return;
     // A row whose message did not change stays, with a reply that is being typed in it.
     const before = inbox.rows;
     const same = ({ message }, now) => message.repliedAt === now.repliedAt && message.reply === now.reply && message.name === now.name;
-    inbox.rows = new Map([...(append ? before : []), ...messages.map((message) => {
+    const older = news && next && before.size > messages.length;
+    inbox.rows = new Map([...(append || older ? before : []), ...messages.map((message) => {
       const known = before.get(message.id);
       return [message.id, known && same(known, message) ? known : { message, row: supportRow(message) }];
     })]);
-    inbox.next = next;
-    inbox.more.hidden = !next;
+    if (!older) inbox.next = next;
+    inbox.more.hidden = !inbox.next;
     paintInbox();
-    showUnanswered([...inbox.rows.values()].map((item) => item.message), next);
+    showUnanswered([...inbox.rows.values()].map((item) => item.message), inbox.next);
     if (append) {
       say(inbox.feedback, messages.length ? messages.length + ' older messages loaded.' : 'No older messages.');
       first = inbox.rows.get(messages[0]?.id)?.row.querySelector('button');
     }
   } catch (error) {
+    if (news) return; // the next news, or Refresh, asks again
     if (!append) inbox.askedAt = 0;
     say(inbox.feedback, error.message, true);
   } finally {
@@ -203,6 +208,9 @@ whenStaffReady((session) => {
   // Loads with the tab, not only with this list: how many wait is on the switch above every list of Messages.
   const tabs = byId('message-switch');
   for (const part of [tabs, inbox.list]) onTabOpen(part, () => { if (isOld(inbox.askedAt)) loadInbox({ fresh: false }); });
+  const readNews = (news = () => true) => loadInbox({ fresh: false, news });
+  onNews(inbox.list, { key: 'support', about: (change) => change.area === 'messages' && change.customer, read: readNews, askedAt: () => inbox.askedAt,
+    off: () => { inbox.askedAt = 0; if (onScreen(tabs)) readNews(); } });
   // An answer sent from this list stays where it was sent, with the note about the email, and moves to the answered ones at the next load.
   // One sent from "All in one", or by approving an email, loads this list again.
   document.addEventListener('gh:inbox-changed', ({ detail }) => {

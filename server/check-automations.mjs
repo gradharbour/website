@@ -103,6 +103,19 @@ await call('/api/staff/automations/' + openFilter.id, { method: 'DELETE' });
 for (const step of ['replies', 'interviews']) await refused({ ...taskRule, step, event: 'step.stuck' }, /never turns Stuck/);
 assert.deepEqual(seen.neverRed, ['replies', 'interviews']);
 const rulePage = await readFile(new URL('../dist/staff-automations.js', import.meta.url), 'utf8');
+// The page offers a list too for a field the server has no fixed list for: every code the server can write there, and only those.
+const { FILTER_VALUES } = await import('../dist/staff-lists.js');
+const codes = (type, field) => FILTER_VALUES[type][field].map(([value]) => value).sort();
+const source = (name) => readFile(new URL(name, import.meta.url), 'utf8');
+const mapOf = async (file, name) => [...new Function('return ' + (await source(file)).match(new RegExp('const ' + name + ' = (new Map\\(\\[[\\s\\S]*?\\]\\));'))[1])().keys()].sort();
+const allowed = (table, column) => [...sql.prepare('SELECT sql FROM sqlite_master WHERE name = ?').get(table).sql.match(new RegExp(column + '[^,]*? IN \\(([^)]*)\\)'))[1].matchAll(/'([^']+)'/g)].map(([, value]) => value).sort();
+assert.deepEqual(codes('enquiry.created', 'source'), await mapOf('crm.mjs', 'CRM_CHANNELS'));
+assert.deepEqual(codes('fitcheck.created', 'recommended_service'), await mapOf('funnel.mjs', 'FUNNEL_SERVICES'));
+assert.deepEqual(codes('fitcheck.created', 'source'), allowed('funnel_leads', 'source'));
+assert.deepEqual(codes('call.booked', 'kind'), allowed('intro_calls', 'kind'));
+const chats = await source('whatsapp.mjs');
+assert.deepEqual(codes('whatsapp.handoff', 'reason'), [...[...chats.matchAll(/waHandoff\(env, chat, '([^']+)', text\)/g)].map(([, text]) => text), (await source('founder-ops.mjs')).match(/SPEND_WA_REASON = '([^']+)'/)[1]].sort());
+for (const [type, fields] of Object.entries(FILTER_VALUES)) for (const name of Object.keys(fields)) assert(seen.events[type]?.fields.includes(name) && !seen.filterValues[type]?.[name], type + ' ' + name);
 for (const words of ['data.neverRed', 'data.filterValues', 'No events at this step yet.']) assert(rulePage.includes(words), 'the page uses ' + words);
 await refused({ ...taskRule, name: 'a\u0007b' }, /Name: 1 to 80 characters/);
 await refused({ ...taskRule, action: 'sms' }, /Choose an action: task, email, webhook or customer email draft\./);
@@ -369,11 +382,20 @@ mailR = await edit(mailR, { enabled: false });
 // H. step.stuck fires once when a step turns red, not on every scan while it stays red.
 const stuckR = (await create({ name: 'Enquiries stuck', step: 'enquiries', event: 'step.stuck', action: 'task', config: { title: '{step} is stuck', assignee: 'owner@example.com' }, enabled: true })).rule;
 enquiry.run('e-stuck', minutesAgo(72 * 60));
+// The lights are looked at once an hour (24 Dec 2026): before that they were read on every check. The next look starts when the stamp is an hour old.
+const nextLook = () => sql.prepare("UPDATE automation_state SET value = ? WHERE key = 'stuck_at'").run(minutesAgo(61));
+nextLook(); // an earlier rule of this check already looked
 await tick();
 assert.equal(runsOf(stuckR.id).length, 1);
 assert.match(runsOf(stuckR.id)[0].event_id, /^step\.stuck:enquiries:/);
+sql.prepare("UPDATE automation_state SET value = 'green' WHERE key = 'light:enquiries'").run();
+await tick();
+assert.equal(runsOf(stuckR.id).length, 1, 'no second look within the hour');
+sql.prepare("UPDATE automation_state SET value = 'red' WHERE key = 'light:enquiries'").run();
+nextLook();
 await tick();
 assert.equal(runsOf(stuckR.id).length, 1, 'still red: no second event');
+assert(sql.prepare("SELECT value FROM automation_state WHERE key = 'stuck_at'").get().value > minutesAgo(2), 'and it did look');
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_tasks WHERE title = '[Test] Website enquiries is stuck'").get().n, 1);
 
 // I. mail.failed counts final failures only.
@@ -451,6 +473,11 @@ await call('/api/staff/access', { method: 'PUT', data: { email: 'mate@example.co
 await tick();
 await later();
 support.run('s-left', new Date().toISOString());
+// The team's own notices on a customer's dashboard are no questions, under the old and the new name of the tool.
+for (const [id, text] of [['s-notice-old', 'Apply Desk: we need a document'], ['s-notice-new', 'ApplyJet: we need a document']]) {
+  support.run(id, new Date().toISOString());
+  sql.prepare('UPDATE support_messages SET message = ? WHERE id = ?').run(text, id);
+}
 await tick();
 assert.deepEqual(runsOf(leftR.id).map((run) => [run.status, run.note]), [['failed', 'Assignee is no longer on the team']]);
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_tasks WHERE assignee_email = 'mate@example.com' AND title = 'Q s-left'").get().n, 0);
@@ -501,21 +528,26 @@ sql.prepare("UPDATE applydesk_queue SET state = 'needs-person', reason = 'captch
 await tick();
 assert.equal(runsOf(apRule.id).length, 2, 'entering needs-person later fires too');
 apRule = await edit(apRule, { enabled: false });
-// The tick runs the reminders: a 5-hour-old item gets its reminder by Resend, once, within the tick's call limit.
+// The tick runs the reminders: a customer who has not answered for a day is asked once more, once, within the tick's call limit. (The team's own
+// reminder comes in the support hours only, so check-applydesk-autopilot.mjs proves it with a clock of its own.)
+const apDay = (days) => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
+sql.prepare("INSERT INTO application_permissions (candidate_id, mode, revision, cv_id, profile_json, updated_at) VALUES ('c-ap', 'active', 1, '', '{}', ?)").run(minutesAgo(10));
+sql.prepare(`INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, granted_by, granted_at, updated_by, updated_at)
+  VALUES ('svc-ap', 'c-ap', 'application-support', ?1, ?2, 'o', ?3, 'o', ?3)`).run(apDay(-1), apDay(30), minutesAgo(10));
 sql.exec('DELETE FROM applydesk_queue');
-apRole('needs-person', 'code', 5);
+apRole('waiting-customer', 'account', 25);
 const apMailBefore = sent('https://api.resend.com/emails').length;
 await tick();
 await tick();
 const apMail = sent('https://api.resend.com/emails').slice(apMailBefore).map((item) => JSON.parse(item.init.body)).filter((letter) => /Acme/.test(letter.subject));
 assert.equal(apMail.length, 1, 'the tick sends the reminder once');
-assert.deepEqual(apMail[0].to, ['owner@example.com']);
+assert.deepEqual(apMail[0].to, ['ap.customer@example.com']);
 sql.exec('DELETE FROM applydesk_queue');
 
 // Q. A busy tick (a rule on every event type) still runs the Apply Desk reminders, within the call limit.
 let busy = [];
 for (const rule of (await list()).rules.filter((item) => item.name.startsWith('Every '))) busy.push(await edit(rule, { enabled: true }));
-apRole('needs-person', 'code', 6);
+apRole('waiting-customer', 'account', 26);
 const busyBefore = sent('https://api.resend.com/emails').length;
 for (let i = 0; i < 3; i += 1) await tick();
 assert.equal(sent('https://api.resend.com/emails').slice(busyBefore).map((item) => JSON.parse(item.init.body)).filter((letter) => /Acme/.test(letter.subject)).length, 1, 'reminders run on a busy tick');

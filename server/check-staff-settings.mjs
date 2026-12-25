@@ -9,7 +9,7 @@ import worker from '../dist/server/index.js';
 // Operations > Settings as an owner uses it: the real dist/staff-settings.js on a small stand-in for the page, with its
 // requests answered by the real Worker on a local database (QA 23 Dec 2026: G2, H11, the Apply Desk and old CV files panels), and after
 // it dist/staff-launch.js, the two rows above the settings.
-// No browser and no network: layout is not proved here. check-crm.mjs runs this file at its end, so CI runs it too.
+// No browser and no network: layout is not proved here.
 
 // ---------- The Worker and its database ----------
 const sql = new DatabaseSync(':memory:');
@@ -130,14 +130,16 @@ globalThis.localStorage = { getItem: () => null, setItem() {} };
 // ---------- The screen's own files, with its requests sent to the Worker ----------
 const sent = [];
 let refuse = null; // one path that answers 503
+let otherWords = null; // what the server says when somebody else saved first, in other words
 globalThis.fetch = async (path, options) => {
   sent.push({ path, method: options.method, data: options.body ? JSON.parse(options.body) : undefined });
   if (path === refuse) return Response.json({ error: 'Not available now.' }, { status: 503 });
-  return ask(path, options);
+  const answer = await ask(path, options);
+  return answer.status === 409 && otherWords ? Response.json({ error: otherWords }, { status: 409 }) : answer;
 };
 const folder = await mkdtemp(join(tmpdir(), 'gh-settings-'));
 try {
-  const names = ['portal-shared.js', 'staff-crm-kit.js', 'staff-export.js', 'staff-settings.js', 'staff-launch.js'];
+  const names = ['portal-shared.js', 'staff-crm-kit.js', 'staff-lists.js', 'staff-export.js', 'staff-settings.js', 'staff-launch.js'];
   for (const name of names) {
     let code = await readFile(new URL('../dist/' + name, import.meta.url), 'utf8');
     code = code.replace(/from '\/([a-z-]+)\.js'/g, "from './$1.mjs'");
@@ -201,7 +203,7 @@ try {
   // Typed and not saved: the row says so, a refresh asks first, and the open row stays open.
   const mark = (id) => section(id).querySelector('.set-edited');
   const hours = section('support').querySelector('form');
-  labelled(section('support'), 'We reply', 'input').value = 'within 2 hours';
+  labelled(section('support'), 'We reply', 'select').value = 'within 4 hours';
   hours.dispatchEvent(new Event('input'));
   assert.equal(mark('support').hidden, false);
   section('support').open = true;
@@ -211,7 +213,7 @@ try {
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.match(questions.at(-1), /^Refresh drops what you typed and did not save/);
   assert.deepEqual(sent, [], 'No reads nothing');
-  assert.equal(labelled(section('support'), 'We reply', 'input').value, 'within 2 hours');
+  assert.equal(labelled(section('support'), 'We reply', 'select').value, 'within 4 hours');
   sayYes = true;
   refresh.click();
   await until(() => section('support') && section('support').querySelector('form') !== hours, 'the refresh');
@@ -219,7 +221,7 @@ try {
   assert.equal(mark('support').hidden, true);
   section('support').open = false;
   // A save clears the mark, and the row shows the new value.
-  labelled(section('support'), 'We reply', 'input').value = 'within a day';
+  labelled(section('support'), 'We reply', 'select').value = 'within two working days';
   section('support').querySelector('form').dispatchEvent(new Event('input'));
   await submit('support', /^(Saved|Someone)/);
   assert.equal(mark('support').hidden, true);
@@ -232,7 +234,7 @@ try {
   section('support').querySelector('form').dispatchEvent(new Event('submit', { cancelable: true }));
   assert.deepEqual([shown.at(-1), document.activeElement], ['Choose at least one day.', feedback(section('support'))]);
   ticks.forEach((input, index) => { input.checked = before[index]; });
-  assert.match(section('support').querySelector('.crm-summary').textContent, /Replies within a day\.$/);
+  assert.match(section('support').querySelector('.crm-summary').textContent, /Replies within two working days\.$/);
 
   // G2. Two owners have the reply templates open. The other one saves first.
   const template = (id, name, body) => ({ id, name, channel: 'email', subject: 'Hello', body });
@@ -360,6 +362,21 @@ try {
   assert.deepEqual(desk().map((item) => item.value), ['owner@example.com', '1']);
   assert.equal(section('applydesk').querySelector('.crm-typed').querySelectorAll('select')[1].value, '8');
   assert.match(section('applydesk').textContent, /Cloud applyingOff/);
+  // That sentence names the tool, and the name changes: the page takes the old name and the new one, and also the words of the new settings
+  // routes (engineChangedBy). It always keeps what was typed and offers Reload, and nothing is overwritten.
+  for (const words of ['Someone else changed the Apply Desk settings. Reload to see them.', 'Someone else changed the ApplyJet settings. Reload to see them.', 'Changed by second@example.com 24 Dec, 10:05.']) {
+    await pause();
+    await other('/api/staff/applydesk/settings', { owner: 'owner@example.com', parallel: 3, cloudLive: false });
+    const row = section('applydesk');
+    desk()[1].value = '8';
+    otherWords = words;
+    assert.equal(await submit('applydesk', /^(Saved|Someone|Changed)/), words + ' What you typed is kept. Reload');
+    otherWords = null;
+    assert.equal(stored('applydesk').parallel, 3);
+    button(feedback(row), 'Reload').click();
+    await until(() => section('applydesk') !== row && section('applydesk').querySelector('.crm-typed'), 'the reload after: ' + words);
+    assert.deepEqual([desk()[1].value, section('applydesk').querySelector('.crm-typed').querySelectorAll('select')[1].value], ['3', '8'], words);
+  }
   // A queue owner whose access was removed is shown as that, not as nobody.
   sql.prepare("UPDATE crm_settings SET value = json_set(value, '$.owner', 'gone@example.com') WHERE key = 'applydesk'").run();
   refresh.click();

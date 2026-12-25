@@ -121,7 +121,7 @@ for (const [index, state] of states.entries()) {
     .run('m' + index, 'cara', state, state === 'needs-person' ? 'unreadable' : null, '', at, at);
   if (sent) {
     sql.prepare("INSERT INTO applications (id, match_id, status, submitted_on, evidence_url, notes, created_at, updated_at) VALUES (?, ?, 'submitted', ?, 'https://jobs.example/proof', '', ?, ?)")
-      .run('a' + index, 'm' + index, day(-1), at, at);
+      .run('m' + index, 'm' + index, day(-1), at, at);
     sql.prepare('INSERT INTO automation_state (key, value, updated_at) VALUES (?, ?, ?)').run('applydesk-self-applied:m' + index, '1', at);
   }
 }
@@ -138,13 +138,13 @@ sql.prepare("INSERT INTO support_replies (message_id, reply, created_at, actor_e
 sql.prepare("UPDATE matches SET notes = 'ApplyJet: strong fit, found by apply-desk' WHERE candidate_id = 'cara'").run();
 sql.prepare("UPDATE applications SET notes = 'Sent with Apply Desk'").run();
 sql.prepare(`INSERT INTO application_updates (id, application_id, candidate_id, source, category, sender, subject, received_at, added_by, created_at)
-  VALUES ('u5', 'a5', 'cara', 'email', 'received', 'jobs@globex.example', 'Thank you for applying with Apply Desk', ?1, 'agent:applyjet', ?1)`).run(at);
-// The papers of an application (cover letter, interview preparation, calendar entry) are made for the role a4.
-sql.prepare("UPDATE applications SET status = 'interview', first_interview_at = ? WHERE id = 'a4'").run(at);
+  VALUES ('u5', 'm5', 'cara', 'email', 'received', 'jobs@globex.example', 'Thank you for applying with Apply Desk', ?1, 'agent:applyjet', ?1)`).run(at);
+// The papers of an application (cover letter, interview preparation, calendar entry) are made for the role m4: the engine's work and its application have the id of their role.
+sql.prepare("UPDATE applications SET status = 'interview', first_interview_at = ? WHERE id = 'm4'").run(at);
 sql.prepare(`INSERT INTO delegated_work (id, candidate_id, vacancy_key, vacancy_json, state, reason, permission_revision, next_at, cv_id, cover_text)
-  VALUES ('a4', 'cara', 'globex', ?, 'submitted', '', 1, ?, 'cv-cara', 'Dear team, I would like to join Globex.')`)
+  VALUES ('m4', 'cara', 'globex', ?, 'submitted', '', 1, ?, 'cv-cara', 'Dear team, I would like to join Globex.')`)
   .run(JSON.stringify({ company: 'Globex', role: 'Data Analyst', url: 'https://jobs.example/4', required: ['SQL'] }), at);
-sql.prepare("INSERT INTO job_mail_events (work_id, provider_id, category, received_at, subject, meeting_json) VALUES ('a4', 'p4', 'interview', ?, 'Interview', ?)")
+sql.prepare("INSERT INTO job_mail_events (work_id, provider_id, category, received_at, subject, meeting_json) VALUES ('m4', 'p4', 'interview', ?, 'Interview', ?)")
   .run(at, JSON.stringify({ start: day(3) + 'T10:00:00.000Z', end: day(3) + 'T10:45:00.000Z', timeZone: 'Europe/Dublin', format: 'Video call', location: '', link: '', deadline: null }));
 const asked = await ask('/api/staff/candidates/cara/details-checklist/ask', { method: 'POST', headers: owner });
 assert.equal(asked.status, 200, await asked.clone().text());
@@ -158,7 +158,7 @@ assert.match(mails.at(-1).text, /A note from our team: Our team needs your portf
 for (const mail of mails) assert.ok(!TOOLS.test(JSON.stringify(mail)), 'an email names a tool: ' + JSON.stringify(mail).match(TOOLS)?.[0]);
 const cara = person('cara');
 const reads = ['session', 'progress', 'me/details', 'me/reports', 'report/weekly', 'report/monthly', 'sessions/slots', 'support', 'support/old-ask/replies',
-  'application-service/export', 'application-service/mailbox', 'application-service/a4/cover', 'application-service/a4/interview-prep', 'application-service/a4/interview.ics'];
+  'application-service/export', 'application-service/mailbox', 'application-service/m4/cover', 'application-service/m4/interview-prep', 'application-service/m4/interview.ics'];
 let read = 0;
 for (const path of reads) {
   const response = await ask('/api/' + path, { headers: cara });

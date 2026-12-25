@@ -41,18 +41,32 @@ const thread = (message) => el('li', { class: 'cp-msgs' }, bubble('You', message
   message.reply ? bubble('GradHarbour', message.repliedAt, message.reply) : el('p', { class: 'cp-wait', text: 'With our team. We answer here.' }),
   message.replyCount > 1 ? earlier(message) : null);
 
+// A message that says the same keeps its row, with the answers that are open in it. The older ones that were loaded stay too.
+let shown = new Map(); // id: { text, message, row }
+function keep(message) {
+  const known = shown.get(message.id);
+  const text = JSON.stringify(message);
+  if (known?.text === text) return known;
+  const row = thread(message);
+  const answers = known?.row.querySelector('.cp-earlier[open]') && row.querySelector('.cp-earlier');
+  if (answers) answers.open = true;
+  return { text, message, row };
+}
+
 use('support', ({ messages, next }) => {
-  // A page of older messages that is open stays open only until something new comes: the list starts again from the newest.
-  list.replaceChildren(...(messages.length ? messages.map(thread) : [el('li', { class: 'empty', text: 'No messages yet.' })]));
-  older = next;
-  more.hidden = next === null;
+  const last = messages.at(-1)?.createdAt;
+  const before = next ? [...shown].filter(([, { message }]) => message.createdAt < last) : [];
+  shown = new Map([...messages.map((message) => [message.id, keep(message)]), ...before]);
+  list.replaceChildren(...(messages.length ? [...shown.values()].map(({ row }) => row) : [el('li', { class: 'empty', text: 'No messages yet.' })]));
+  if (!before.length) older = next;
+  more.hidden = older === null;
 }, (error) => list.replaceChildren(el('li', {}, problem('support', error))));
 
 more.addEventListener('click', async () => {
   more.disabled = true;
   try {
     const { messages, next } = await api('/api/support?' + new URLSearchParams(older));
-    const rows = messages.map(thread);
+    const rows = messages.map((message) => { const one = keep(message); shown.set(message.id, one); return one.row; });
     list.append(...rows);
     older = next;
     more.hidden = next === null;

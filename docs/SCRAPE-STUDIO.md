@@ -24,6 +24,10 @@ An owner makes it in **Operations > Team > Apply Desk agents**: any name, and **
 shown once. Paste it in Scrape Studio under Connections, GradHarbour, Agent key. It works for 90 days; the owners get an alert 14
 days before it ends.
 
+A Scrape Studio on a server makes its key itself and shows only the **code** of it (the SHA-256 that is kept here in any case). An owner
+types that code into the same form, under **Code of its own key**. Then no key is shown, copied or sent, and the studio connects by itself.
+A code counts once: after a key was revoked or has ended, the studio makes a new one and shows a new code.
+
 This key opens the routes on this page and the hiring-contact routes in [AGENT-LINK.md](AGENT-LINK.md). Every route about a customer
 answers it with `403`, whatever it asks for. Send it as `Authorization: Bearer gha_...` over https.
 

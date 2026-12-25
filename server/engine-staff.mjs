@@ -1,0 +1,476 @@
+// Operations > Control: the team's side of the tool that finds roles and writes CVs (docs/AGENT-LINK.md "Control"). Rules:
+//   - Owners and admins change a customer. Only owners change the values for everybody (staffNeed, staff.mjs).
+//   - A version guards every change: whoever saves second gets 409 with who changed it, when, and the new values.
+//   - A change for one customer and for a hundred goes the same way (engineApply). Everything is read once and written as sets in one batch.
+//   - The team asks with orders. Only the five kinds of engine-link.mjs exist: none can apply, log in, send an email or approve.
+//   - Every change is one line in the activity log. The tool sees such lines through its beat (engineBeat) and reads that customer again.
+//
+// Routes:
+//   GET    /api/staff/engine?customer=               every customer with a service or a switch, what the tool does now, what waits
+//   GET    /api/staff/engine/runs?customer=&state=&before=   50 runs, newest first
+//   GET    /api/staff/engine/runs/:id                one run: its steps, what waits, its order, its roles and CVs
+//   GET, PUT /api/staff/engine/defaults              the values for everybody
+//   POST   /api/staff/engine/bulk                    { preview?, customers: [{ id, version }], change }
+//   POST   /api/staff/engine/orders                  { customers, kind, matchId?, note?, takeBack? }
+//   DELETE /api/staff/engine/orders/:id
+//   GET, PUT /api/staff/candidates/:id/engine        one customer's settings: { version, change }
+//   GET, PUT /api/staff/candidates/:id/facts         the facts a CV may use: { version, text, confirm? }
+// change is one of { running }, { dailyCap }, { goal }, { settings: { key: value, or null to take the own value away } },
+// { clear: 'all' or [keys] } and { copyFrom: customer id }. A version is the switch's, a dot, and that of the own settings: "4.3".
+const ENGINE_LIST = 200;
+const ENGINE_BULK = 100;
+const ENGINE_RUN_STATES = ['working', 'done', 'failed', 'stopped'];
+const ENGINE_CHANGE_KINDS = ['running', 'dailyCap', 'goal', 'settings', 'clear', 'copyFrom'];
+const engineClock = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Dublin', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const engineDayName = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Dublin', day: 'numeric', month: 'short' });
+// "at 14:02", and with the day when that was not today.
+const engineWhen = (iso) => { const date = new Date(iso); return (accessIrishDay(iso) === todayInDublin() ? '' : 'on ' + engineDayName.format(date) + ' ') + 'at ' + engineClock.format(date); };
+const engineChangedBy = (row) => row?.updatedBy ? 'Changed by ' + row.updatedBy + ' ' + engineWhen(row.updatedAt) + '.' : 'Somebody else changed this.';
+const engineVersion = (row) => (row?.switchVersion ?? 0) + '.' + (row?.settingsVersion ?? 0);
+const engineAskedVersion = (value) => {
+  const parts = typeof value === 'string' ? /^(\d{1,9})\.(\d{1,9})$/.exec(value) : null;
+  if (!parts) fail(422, 'Send the version you last saw, for example "4.3".');
+  return { switchVersion: Number(parts[1]), settingsVersion: Number(parts[2]) };
+};
+
+// ---------- What is read about customers ----------
+// One row for each customer `c`: the switch, the goal, the own settings and the state of the facts. check: a draft newer than the confirmed text.
+const ENGINE_STAFF_ROW = `c.id, c.email, COALESCE(${CUSTOMER_NAME}, c.email) AS name, a.version AS switchVersion, a.updated_by AS switchBy, a.updated_at AS switchAt, a.running, a.started_at AS startedAt,
+  COALESCE(a.daily_cap, ${AUTOPILOT_DEFAULT_CAP}) AS dailyCap, sp.weekly_goal AS goal, e.settings_json AS settingsJson, e.version AS settingsVersion, e.updated_by AS settingsBy, e.updated_at AS settingsAt,
+  CASE WHEN f.draft_at IS NOT NULL AND (f.confirmed_at IS NULL OR f.draft_at > f.confirmed_at) AND f.draft_text IS NOT f.confirmed_text THEN 'check' WHEN f.confirmed_text IS NOT NULL THEN 'confirmed' ELSE 'none' END AS facts,
+  EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = c.id) AS deleting
+  FROM candidates c ${CUSTOMER_NAME_JOINS} LEFT JOIN applydesk_autopilot a ON a.candidate_id = c.id LEFT JOIN candidate_search_preferences sp ON sp.candidate_id = c.id
+  LEFT JOIN engine_settings e ON e.candidate_id = c.id LEFT JOIN customer_facts f ON f.candidate_id = c.id`;
+const engineRowsOf = (db, ids) => all(stmt(db, `SELECT ${ENGINE_STAFF_ROW} WHERE c.id IN (SELECT value FROM json_each(?))`, JSON.stringify(ids)));
+// Who changed the switch or the settings last, whichever came later.
+const engineLastChange = (row) => (row.settingsAt || '') > (row.switchAt || '') ? { updatedBy: row.settingsBy, updatedAt: row.settingsAt } : row.switchAt ? { updatedBy: row.switchBy, updatedAt: row.switchAt } : null;
+const engineRunView = ({ stepsJson, waitsJson, problems, dropped, ...run }) => {
+  return { ...run, silent: run.state === 'working' && run.beatAt <= engineLater(now(), -ENGINE_SILENT_MINUTES), waits: jsonOr(waitsJson, []).length, dropped: jsonOr(dropped, null), problems: runProblems(problems) };
+};
+const ENGINE_REPORT = 'r.found, r.built, r.avg_ats AS avgAts, r.dropped_json AS dropped, r.errors_json AS problems';
+const ENGINE_RUN = `e.id, e.candidate_id AS customer, e.agent, e.order_id AS orderId, e.state, e.step, e.done, e.total, e.note, e.waits_json AS waitsJson, e.started_at AS startedAt, e.beat_at AS beatAt, e.finished_at AS finishedAt`;
+
+// ---------- GET /api/staff/engine ----------
+async function engineOverview(env, customer) {
+  const db = gatherReads(env.DB); // reads asked for together go as one call
+  const at = now(), today = todayInDublin();
+  const [rows, services, shared, agents, spend, usage, newest] = await Promise.all([
+    customer ? engineRowsOf(db, [customer]) : all(stmt(db, `SELECT ${ENGINE_STAFF_ROW} WHERE c.id IN (SELECT candidate_id FROM applydesk_autopilot UNION SELECT candidate_id FROM customer_services WHERE removed_at IS NULL AND expires_on >= ?1)
+      ORDER BY a.running IS NOT 1, name, c.id LIMIT ${ENGINE_LIST + 1}`, today)),
+    liveAccessByCustomer(db, today), engineSharedRow(db),
+    all(stmt(db, "SELECT name, last_seen_at AS lastSeenAt, app_version AS version, next_run_at AS nextRunAt FROM agent_keys WHERE scope = 'all' AND revoked_at IS NULL ORDER BY last_seen_at DESC, name")),
+    crmSetting(db, 'spend'), stmt(db, "SELECT used FROM ops_usage WHERE day = ?1 AND kind = 'cloud-run'", founderDay(at)).first(), liveLastNumber(db),
+  ]);
+  if (customer && !rows.length) fail(404, 'No customer has this ID.');
+  const people = rows.slice(0, ENGINE_LIST).filter((row) => customer || !row.deleting);
+  const ids = JSON.stringify(people.map((row) => row.id));
+  const [states, queue, week, today_, scores, reports, working, orders] = await Promise.all([
+    autopilotStatesFor(db, people.map((row) => ({ id: row.id, services: services.get(row.id) }))),
+    all(stmt(db, `SELECT candidate_id AS id, state, COUNT(*) AS n FROM applydesk_queue WHERE ${CUSTOMERS_ASKED} GROUP BY candidate_id, state`, ids)),
+    all(stmt(db, `SELECT m.candidate_id AS id, COUNT(*) AS n FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.${CUSTOMERS_ASKED} AND COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) >= ? GROUP BY m.candidate_id`, ids, agentWeekStart())),
+    all(stmt(db, `SELECT r.candidate_id AS id, COUNT(*) AS n ${AGENT_BUILT} GROUP BY r.candidate_id`, agentDayStart())),
+    all(stmt(db, `SELECT candidate_id AS id, CAST(ROUND(AVG(ats_score)) AS INTEGER) AS score FROM application_cv_versions WHERE created_at >= ?1 AND ats_kind = 'ats-hound' GROUP BY candidate_id`, new Date(Date.parse(at) - 30 * 86400000).toISOString())),
+    all(stmt(db, `SELECT r.candidate_id AS customer, COALESCE(r.run_id, r.id) AS id, COALESCE(e.state, 'done') AS state, r.started_at AS startedAt, r.finished_at AS finishedAt, ${ENGINE_REPORT} FROM json_each(?1) j
+      JOIN applydesk_runs r ON r.id = (SELECT x.id FROM applydesk_runs x WHERE x.candidate_id = j.value ORDER BY x.finished_at DESC LIMIT 1) LEFT JOIN engine_runs e ON e.id = r.run_id`, ids)),
+    all(stmt(db, `SELECT ${ENGINE_RUN} FROM engine_runs e WHERE e.state = 'working'`)),
+    all(stmt(db, "SELECT id, candidate_id AS customer, kind, match_id AS matchId, note, state, asked_by AS askedBy, asked_at AS askedAt, taken_by AS takenBy FROM engine_orders WHERE state IN ('waiting', 'taken') AND expires_at > ?1 ORDER BY id", at)),
+  ]);
+  const by = (list, key = 'id') => new Map(list.map((row) => [row[key], row]));
+  const [weekOf, todayOf, scoreOf, reportOf, workOf] = [by(week), by(today_), by(scores), by(reports, 'customer'), by(working, 'customer')];
+  const queueOf = Map.groupBy(queue, (row) => row.id), ordersOf = Map.groupBy(orders, (order) => order.customer);
+  const forAll = engineShared(shared?.value);
+  const customers = people.map((row) => {
+    const own = engineParse(row.settingsJson), merged = engineMerge(forAll, own), { state, missing } = states.get(row.id);
+    const counts = Object.fromEntries((queueOf.get(row.id) || []).map((item) => [item.state, item.n]));
+    const running = workOf.get(row.id), report = reportOf.get(row.id);
+    return { id: row.id, name: row.name, email: row.email, version: engineVersion(row), state, missing, running: row.running === 1, deleting: Boolean(row.deleting),
+      now: running ? engineRunView(running) : null, lastRun: report ? engineRunView(report) : null, orders: ordersOf.get(row.id) || [],
+      toDecide: counts['ready-to-decide'] || 0, toApply: counts['ready-to-apply'] || 0, needsPerson: counts['needs-person'] || 0, appliedThisWeek: weekOf.get(row.id)?.n || 0, goal: row.goal ?? null,
+      builtToday: todayOf.get(row.id)?.n || 0, dailyCap: row.dailyCap, minFit: merged['schedule.min_fit'], jobs: jobFitsPlan(merged, row.dailyCap), ownSettings: Object.keys(own).filter((key) => ENGINE_BY_KEY.has(key)).length,
+      cvScore: scoreOf.get(row.id)?.score ?? null, facts: row.facts, changed: engineLastChange(row) };
+  });
+  return json({ at, logId: newest, catalogue: ENGINE_CATALOGUE, groups: ENGINE_GROUPS, totals: teamWorkTotals(customers), customers, more: rows.length > ENGINE_LIST,
+    tool: { agents, runsToday: usage?.used || 0, runsMost: spend.cloudRuns } });
+}
+
+// ---------- Runs ----------
+async function engineRuns(env, query) {
+  const customer = field(query.get('customer'), 'Customer', 200), state = query.get('state') || '';
+  if (state && !ENGINE_RUN_STATES.includes(state)) fail(422, 'Choose a result: ' + ENGINE_RUN_STATES.join(', ') + '.');
+  const [before = '', beforeId = ''] = field(query.get('before'), 'Page', 120).split('|');
+  if (before && engineTime(before) !== before) fail(422, 'Choose a valid page.');
+  const { list } = readTogether(env.DB);
+  const page = "(?1 = '' OR (X.started_at, X.id) < (?1, ?2)) AND (?3 = '' OR X.candidate_id = ?3)", order = 'ORDER BY X.started_at DESC, X.id DESC LIMIT 51';
+  const name = `COALESCE(${CUSTOMER_NAME}, c.email) AS name`, joins = (table) => `JOIN candidates c ON c.id = ${table}.candidate_id ${CUSTOMER_NAME_JOINS}`;
+  const [own, older] = await Promise.all([
+    list(`SELECT ${ENGINE_RUN}, ${name}, ${ENGINE_REPORT} FROM engine_runs e ${joins('e')} LEFT JOIN applydesk_runs r ON r.run_id = e.id
+      WHERE ${page.replaceAll('X.', 'e.')} AND (?4 = '' OR e.state = ?4) ${order.replaceAll('X.', 'e.')}`, before, beforeId, customer, state),
+    // Reports of the older tool, which sends no beat. They are always finished.
+    state && state !== 'done' ? [] : list(`SELECT r.id, r.candidate_id AS customer, r.agent, 'done' AS state, r.started_at AS startedAt, r.finished_at AS finishedAt, ${name}, ${ENGINE_REPORT} FROM applydesk_runs r ${joins('r')}
+      WHERE r.run_id IS NULL AND ${page.replaceAll('X.', 'r.')} ${order.replaceAll('X.', 'r.')}`, before, beforeId, customer),
+  ]);
+  const place = (run) => run.startedAt + '|' + run.id;
+  const rows = [...own, ...older].sort((a, b) => place(a) < place(b) ? 1 : -1);
+  return json({ runs: rows.slice(0, 50).map(engineRunView), nextBefore: rows.length > 50 ? place(rows[49]) : null });
+}
+
+async function engineRunOne(env, id) {
+  const db = env.DB;
+  const run = await stmt(db, `SELECT ${ENGINE_RUN}, e.steps_json AS stepsJson, e.settings_rev AS settingsRev, COALESCE(${CUSTOMER_NAME}, c.email) AS name, ${ENGINE_REPORT}
+    FROM engine_runs e JOIN candidates c ON c.id = e.candidate_id ${CUSTOMER_NAME_JOINS} LEFT JOIN applydesk_runs r ON r.run_id = e.id WHERE e.id = ?`, id).first();
+  if (!run) fail(404, 'This run was not found.');
+  const { one, list } = readTogether(db);
+  // Only what is this customer's, whatever a role or a CV says about its run.
+  const [roles, cvs, order] = await Promise.all([
+    list('SELECT id, company, role, location, url, decision, closed_at AS closedAt, fit_json AS fit FROM matches WHERE run_id = ?1 AND candidate_id = ?2 ORDER BY created_at, id LIMIT 200', id, run.customer),
+    list(`SELECT v.id, v.match_id AS matchId, v.filename, v.created_at AS createdAt, v.ats_score AS atsScore, v.ats_detail_json AS detail, v.ats_missing_json AS missing, m.company, m.role FROM application_cv_versions v JOIN matches m ON m.id = v.match_id
+      WHERE v.run_id = ?1 AND v.candidate_id = ?2 ORDER BY v.created_at, v.id LIMIT 200`, id, run.customer),
+    run.orderId ? one('SELECT id, kind, match_id AS matchId, note, state, message, asked_by AS askedBy, asked_at AS askedAt FROM engine_orders WHERE id = ?1 AND candidate_id = ?2', run.orderId, run.customer) : null,
+  ]);
+  return json({ run: { ...engineRunView(run), steps: jsonOr(run.stepsJson, []), waits: jsonOr(run.waitsJson, []) }, order,
+    roles: roles.map((role) => ({ ...role, fit: jsonOr(role.fit, null)?.score ?? null })), cvs: cvs.map(({ detail, missing, atsScore, ...cv }) => ({ ...cv, score: cvPanelScore(atsScore, detail, missing) })) });
+}
+
+// ---------- The values for everybody ----------
+async function engineDefaults(env) {
+  const db = gatherReads(env.DB);
+  const [row, desk, spend] = await Promise.all([engineSharedRow(db), applydeskSettings(db), crmSetting(db, 'spend')]);
+  const shared = engineShared(row?.value);
+  return { catalogue: ENGINE_CATALOGUE, groups: ENGINE_GROUPS, customer: shared.customer, team: { ...engineTeamValues(shared), owner: desk.owner, parallel: desk.parallel, cloudRuns: spend.cloudRuns },
+    version: row?.updatedAt ?? '', changed: row ? { updatedBy: row.updatedBy, updatedAt: row.updatedAt } : null };
+}
+
+async function engineDefaultsSave(request, env, user) {
+  const db = env.DB;
+  const data = await readJson(request, 20000);
+  if (typeof data.version !== 'string') fail(422, 'Send the version you last saw.');
+  const change = data.change;
+  if (!engineObject(change) || !Object.keys(change).length || Object.keys(change).some((name) => !['customer', 'team'].includes(name))) fail(422, 'Send change as { customer, team }.');
+  const row = await engineSharedRow(db);
+  const stale = async () => json({ error: engineChangedBy(await engineSharedRow(db)), current: await engineDefaults(env) }, 409);
+  if ((row?.updatedAt ?? '') !== data.version) return stale();
+  const next = engineShared(row?.value);
+  if (change.customer !== undefined) next.customer = engineChange(next.customer, change.customer, engineCustomerKeys);
+  if (change.team !== undefined) next.team = engineChange(next.team, change.team, engineTeamKeys);
+  if (!engineScoresFit(next)) fail(422, ENGINE_GOAL_LOW);
+  // The time is the version: two saves in one millisecond must not look alike.
+  const at = [now(), row ? new Date(Date.parse(row.updatedAt) + 1).toISOString() : ''].sort().at(-1);
+  const [saved] = await batch(db, [
+    stmt(db, `INSERT INTO crm_settings (key, value, updated_by, updated_at) SELECT 'engine', ?1, ?2, ?3 WHERE ?4 = '' OR EXISTS (SELECT 1 FROM crm_settings WHERE key = 'engine')
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = excluded.updated_at WHERE crm_settings.updated_at = ?4 RETURNING key`, JSON.stringify(next), user.email, at, data.version),
+    trackActivity(db, 'staff', user, 'Changed the engine settings for everybody', 'engine', at, { afterWrite: true, details: { change: change.customer ? { ...change, customer: engineLogged(change.customer) } : change } }),
+  ]);
+  return saved.results?.length ? json(await engineDefaults(env)) : stale();
+}
+
+// Settings as the activity log keeps them: that there is a note for the writer, not what it says. The log stays when a customer is deleted,
+// and a note may name anybody.
+const engineLogged = (values) => values['gh.note'] ? { ...values, 'gh.note': 'written' } : values;
+
+// ---------- One change, for one customer or for many ----------
+// What was asked, checked. Settings are checked against the list here once; what depends on the customer comes in engineApply.
+function engineAskedChange(change) {
+  const kinds = engineObject(change) ? Object.keys(change) : [];
+  if (kinds.length !== 1 || !ENGINE_CHANGE_KINDS.includes(kinds[0])) fail(422, 'Send change with one of: ' + ENGINE_CHANGE_KINDS.join(', ') + '.');
+  const [kind] = kinds, value = change[kind];
+  if (kind === 'running' && typeof value !== 'boolean') fail(422, 'Send running as true or false.');
+  if (kind === 'dailyCap' && (!Number.isInteger(value) || value < 1 || value > 20)) fail(422, 'Choose 1 to 20 CVs a day.');
+  if (kind === 'goal' && value !== null && (!Number.isInteger(value) || value < 1 || value > 250)) fail(422, 'Set a weekly goal from 1 to 250, or none.');
+  if (kind === 'settings') engineChange({}, value, engineCustomerKeys);
+  if (kind === 'clear' && value !== 'all' && (!Array.isArray(value) || !value.length)) fail(422, "Send clear as 'all' or as a list of settings.");
+  if (kind === 'clear' && value !== 'all') engineChange({}, Object.fromEntries(value.map((key) => [String(key), null])), engineCustomerKeys);
+  if (kind === 'copyFrom' && (typeof value !== 'string' || !value || value.length > 200)) fail(422, 'Choose the customer to copy from.');
+  return { kind, value };
+}
+
+// customers: [{ id, switchVersion, settingsVersion }]. Answers { changed: [ids], refused: [{ id, code, why }] } and with preview writes
+// nothing. A refusal is for one customer and never stops the others. most: how many are changed, in the order they were asked for.
+// actor: who the log says did it, 'staff' or 'system' (engineAutoStart).
+async function engineApply(env, user, customers, { kind, value }, { preview = false, most = customers.length, actor = 'staff' } = {}) {
+  const db = env.DB, reads = gatherReads(db), at = now();
+  const ids = customers.map((item) => item.id);
+  const [rows, services, shared] = await Promise.all([engineRowsOf(reads, kind === 'copyFrom' ? [...ids, value] : ids), kind === 'running' && value ? liveAccessByCustomer(reads, todayInDublin()) : new Map(), engineSharedRow(reads)]);
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const forAll = engineShared(shared?.value);
+  const source = kind === 'copyFrom' ? byId.get(value) : null;
+  if (kind === 'copyFrom' && !source) fail(404, 'The customer to copy from was not found.');
+  // The note for the writer is about one person, so it is never copied.
+  const copied = source && Object.fromEntries(Object.entries(engineParse(source.settingsJson)).filter(([key, item]) => key !== 'gh.note' && engineCustomerKeys.includes(ENGINE_BY_KEY.get(key)) && engineValue(ENGINE_BY_KEY.get(key), item) !== undefined));
+  const starting = kind === 'running' && value ? rows.map((row) => ({ id: row.id, services: services.get(row.id) })) : [];
+  const [states, may] = starting.length ? await Promise.all([autopilotStatesFor(reads, starting), applydeskEligibleFor(reads, starting.map((row) => row.id))]) : [];
+
+  const refused = [], good = [];
+  for (const asked of customers) {
+    const row = byId.get(asked.id);
+    const no = (code, why) => { refused.push({ id: asked.id, code, why }); };
+    if (!row) { no('unknown', 'No customer has this ID.'); continue; }
+    if (row.deleting) { no('deleting', BLOCK_DELETING); continue; }
+    const onSwitch = kind === 'running' || kind === 'dailyCap';
+    const expected = onSwitch ? asked.switchVersion : asked.settingsVersion;
+    if (expected !== ((onSwitch ? row.switchVersion : row.settingsVersion) ?? 0)) {
+      no('changed', engineChangedBy(onSwitch ? { updatedBy: row.switchBy, updatedAt: row.switchAt } : { updatedBy: row.settingsBy, updatedAt: row.settingsAt }));
+      continue;
+    }
+    const old = engineParse(row.settingsJson);
+    let next = old;
+    if (kind === 'running') {
+      if ((row.running === 1) === value) { no('same', value ? 'Already running.' : 'Not running.'); continue; }
+      if (value) {
+        // A pause is no obstacle to starting. Everything else that stops the team from acting for this customer is.
+        const { state, missing } = states.get(asked.id), { reason } = may.get(asked.id);
+        if (reason === BLOCK_EXPIRED) { no('visa', reason); continue; }
+        if (!['ready', 'paused'].includes(state)) { no(state, missing.join(' ')); continue; }
+      }
+    } else if (kind === 'dailyCap' ? row.switchVersion !== null && row.dailyCap === value : kind === 'goal' && (row.goal ?? null) === value) { no('same', 'Nothing to change.'); continue; }
+    else if (kind !== 'dailyCap' && kind !== 'goal') {
+      if (kind === 'copyFrom') next = { ...copied, ...(Object.hasOwn(old, 'gh.note') ? { 'gh.note': old['gh.note'] } : {}) };
+      else next = kind === 'settings' ? engineChange(old, value, engineCustomerKeys) : value === 'all' ? {} : Object.fromEntries(Object.entries(old).filter(([key]) => !value.includes(key)));
+      // Only when this change moves one of the two scores. When everybody's lowest score went over this customer's goal, the tool gets the goal
+      // lifted to it (engineMerge), and every other setting can still be changed.
+      const scored = ['resume.limits.ats', 'resume.limits.aim'].some((key) => next[key] !== old[key]);
+      if (scored && !engineScoresFit(forAll, next)) { no('scores', ENGINE_GOAL_LOW); continue; }
+      const keys = (item) => JSON.stringify(Object.keys(item).sort().map((key) => [key, item[key]]));
+      if (keys(next) === keys(old)) { no('same', 'Nothing to change.'); continue; }
+    }
+    if (good.length < most) good.push({ id: asked.id, expected, json: JSON.stringify(next), tracking: trackingId(at), wasRunning: row.running === 1, before: kind === 'running' ? null : kind === 'dailyCap' ? row.dailyCap : kind === 'goal' ? row.goal ?? null : engineLogged(old) });
+  }
+  if (preview || !good.length) return { changed: good.map((item) => item.id), refused };
+
+  const sent = JSON.stringify(good);
+  const onSwitch = kind === 'running' || kind === 'dailyCap';
+  const table = onSwitch ? 'applydesk_autopilot' : 'engine_settings';
+  // Won: this customer's row carries exactly the version this change makes. Everything that follows from the change is written only for those.
+  const won = `FROM json_each(?1) r JOIN ${table} t ON t.candidate_id = r.value ->> 'id' WHERE t.version = (r.value ->> 'expected') + 1 AND t.updated_at = ?2 AND t.updated_by = ?3`;
+  const label = { running: value ? 'Apply Desk started' : 'Apply Desk paused', dailyCap: 'Apply Desk daily cap set to ' + value, goal: value ? 'Set the weekly goal to ' + value + ' applications' : 'Removed the weekly goal',
+    settings: 'Changed the engine settings', clear: 'Changed the engine settings to the shared values', copyFrom: 'Changed the engine settings to those of another customer' }[kind];
+  // The log says what was copied, not from whom.
+  const change = kind === 'copyFrom' ? { settings: copied } : { [kind]: kind === 'settings' ? engineLogged(value) : value };
+  const line = "json_object('before', json_extract(r.value, '$.before'), 'change', json(?6))";
+  const [saved] = await batch(db, [
+    onSwitch ? stmt(db, `INSERT INTO applydesk_autopilot (candidate_id, running, daily_cap, started_at, version, updated_by, updated_at)
+        SELECT c.id, ?4, ?5, ?6, (r.value ->> 'expected') + 1, ?3, ?2 FROM json_each(?1) r JOIN candidates c ON c.id = r.value ->> 'id'
+        WHERE r.value ->> 'expected' = 0 OR EXISTS (SELECT 1 FROM applydesk_autopilot x WHERE x.candidate_id = c.id)
+        ON CONFLICT(candidate_id) DO UPDATE SET ${kind === 'running' ? 'running = excluded.running, started_at = COALESCE(applydesk_autopilot.started_at, excluded.started_at)' : 'daily_cap = excluded.daily_cap'},
+          version = excluded.version, updated_by = excluded.updated_by, updated_at = excluded.updated_at WHERE applydesk_autopilot.version = excluded.version - 1 RETURNING candidate_id AS id, version`,
+      sent, at, user.email, kind === 'running' && value ? 1 : 0, kind === 'dailyCap' ? value : AUTOPILOT_DEFAULT_CAP, kind === 'running' && value ? at : null)
+      : stmt(db, `INSERT INTO engine_settings (candidate_id, settings_json, version, updated_by, updated_at)
+        SELECT c.id, r.value ->> 'json', (r.value ->> 'expected') + 1, ?3, ?2 FROM json_each(?1) r JOIN candidates c ON c.id = r.value ->> 'id'
+        WHERE r.value ->> 'expected' = 0 OR EXISTS (SELECT 1 FROM engine_settings x WHERE x.candidate_id = c.id)
+        ON CONFLICT(candidate_id) DO UPDATE SET settings_json = excluded.settings_json, version = excluded.version, updated_by = excluded.updated_by, updated_at = excluded.updated_at
+        WHERE engine_settings.version = excluded.version - 1 RETURNING candidate_id AS id, version`, sent, at, user.email),
+    ...(kind === 'goal' ? [stmt(db, `INSERT INTO candidate_search_preferences (candidate_id, weekly_goal) SELECT t.candidate_id, ?4 ${won}
+      ON CONFLICT(candidate_id) DO UPDATE SET weekly_goal = excluded.weekly_goal`, sent, at, user.email, value)] : []),
+    ...(kind === 'running' ? applydeskSwitchMails(db, won, value, [sent, at, user.email]) : []),
+    stmt(db, `INSERT INTO staff_activity (tracking_id, actor_kind, actor_id, actor_email, action, subject_id, occurred_at, candidate_id, details)
+      SELECT r.value ->> 'tracking', ?7, ?4, ?3, ?5, t.candidate_id, ?2, t.candidate_id, CASE WHEN json_type(r.value, '$.before') = 'null' THEN NULL WHEN length(${line}) > 4000 THEN '{"truncated":true}' ELSE ${line} END ${won}`,
+    sent, at, user.email, user.id, label, JSON.stringify(change), actor),
+  ]);
+  const changed = new Set((saved.results || []).map((row) => row.id));
+  for (const item of good) if (!changed.has(item.id)) refused.push({ id: item.id, code: 'changed', why: 'Somebody else changed this just now.' });
+  if (kind === 'running' && value && changed.size) await applydeskQueueWaiting(db, [...changed], at);
+  return { changed: [...changed], refused };
+}
+
+// ---------- Ready customers start by themselves ----------
+// A step of the 5-minute job (automations.mjs), off until an owner turns on "Start ready customers by themselves" (team.autoStart). It
+// presses the same Start as Control, for one customer a time and the newest service first, so whatever stops the button stops it too: an
+// expired permission to work, an ended service, a missing CV, missing facts, a deletion. Only a customer nobody ever started: one the team
+// paused stays paused. Nobody starts outside the support hours or on an Irish public holiday (applydeskTeamHours, as for the reminder), because
+// the customer gets an email with the start. Off, closed or with nobody to start it asks one question, so the hours come with the customers; a
+// start takes at most 8. Returns the customer started, or null.
+const ENGINE_START_LOOK = 100;
+async function engineAutoStart(env, at = now()) {
+  const live = `FROM customer_services s WHERE s.candidate_id = p.candidate_id AND +s.removed_at IS NULL AND +s.expires_on >= ?1 AND s.service IN ('${AGENT_STAGE_SERVICES.apply.join("', '")}')`;
+  const waiting = await all(stmt(env.DB, `SELECT p.candidate_id AS id, COALESCE(a.version, 0) AS switchVersion, (SELECT value FROM crm_settings WHERE key = 'support') AS support
+    FROM crm_settings g CROSS JOIN application_permissions p LEFT JOIN applydesk_autopilot a ON a.candidate_id = p.candidate_id
+    WHERE g.key = 'engine' AND json_extract(g.value, '$.team.autoStart') = 1
+      AND p.mode = 'active' AND a.started_at IS NULL AND COALESCE(a.running, 0) = 0 AND EXISTS (SELECT 1 ${live}) AND EXISTS (SELECT 1 FROM candidate_cvs v WHERE v.candidate_id = p.candidate_id)
+      AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = p.candidate_id)
+    ORDER BY (SELECT MAX(s.granted_at) ${live}) DESC, p.candidate_id LIMIT ${ENGINE_START_LOOK}`, todayInDublin(Date.parse(at))));
+  if (!waiting.length || !applydeskTeamHours(crmSettingOf('support', waiting[0].support).hours, at)) return null;
+  const { changed } = await engineApply(env, applydeskSystem(), waiting, { kind: 'running', value: true }, { most: 1, actor: 'system' });
+  return changed[0] ?? null;
+}
+
+async function engineBulk(request, env, user) {
+  const data = await readJson(request, 65536);
+  if (data.preview !== undefined && typeof data.preview !== 'boolean') fail(422, 'Send preview as true or false.');
+  if (!Array.isArray(data.customers) || !data.customers.length || data.customers.length > ENGINE_BULK) fail(422, 'Choose 1 to ' + ENGINE_BULK + ' customers.');
+  const customers = data.customers.map((item) => {
+    if (typeof item?.id !== 'string' || !item.id || item.id.length > 200) fail(422, 'Send each customer with id and version.');
+    return { id: item.id, ...engineAskedVersion(item.version) };
+  });
+  if (new Set(customers.map((item) => item.id)).size !== customers.length) fail(422, 'Send each customer once.');
+  user.tracked = true; // engineApply writes one line for each customer it changed. A look beforehand and a refusal change nothing.
+  const { changed, refused } = await engineApply(env, user, customers, engineAskedChange(data.change), { preview: data.preview === true });
+  return json({ preview: data.preview === true, changed: changed.length, customers: changed, refused });
+}
+
+// ---------- One customer's settings ----------
+async function engineCustomer(env, id) {
+  const db = gatherReads(env.DB);
+  const [[row], services, shared, parts, may] = await Promise.all([engineRowsOf(db, [id]), agentLiveServices(db, id), engineSharedRow(db), stmt(db, `SELECT ${ENGINE_REV} FROM candidates c WHERE c.id = ?`, id).first(), applydeskEligibleFor(db, [id])]);
+  if (!row) fail(404, 'No customer has this ID.');
+  const { state, missing } = (await autopilotStatesFor(db, [{ id, services }])).get(id);
+  const forAll = engineShared(shared?.value), own = engineChangeless(engineParse(row.settingsJson));
+  return { customer: { id, name: row.name, email: row.email }, catalogue: ENGINE_CATALOGUE.filter((entry) => entry.who === 'ops'), groups: ENGINE_GROUPS.filter((group) => group.id !== 'team'), version: engineVersion(row),
+    state, missing: may.get(id).reason === BLOCK_EXPIRED ? [...missing, BLOCK_EXPIRED] : missing, running: row.running === 1, dailyCap: row.dailyCap, goal: row.goal ?? null,
+    own, shared: forAll.customer, settings: engineMerge(forAll, own), settingsRev: engineRev(parts, services, shared?.updatedAt), facts: row.facts, changed: engineLastChange(row) };
+}
+// The own values that still fit the list, as the merge sees them.
+const engineChangeless = (saved) => Object.fromEntries(engineCustomerKeys.filter((entry) => Object.hasOwn(saved, entry.key) && engineValue(entry, saved[entry.key]) !== undefined).map((entry) => [entry.key, saved[entry.key]]));
+
+async function engineCustomerSave(request, env, user, id) {
+  const data = await readJson(request, 20000);
+  user.tracked = true;
+  const { refused: [no] } = await engineApply(env, user, [{ id, ...engineAskedVersion(data.version) }], engineAskedChange(data.change));
+  if (no && no.code !== 'same') {
+    if (no.code === 'unknown') fail(404, no.why);
+    if (no.code === 'scores') fail(422, no.why);
+    return json({ error: no.why, code: no.code, current: await engineCustomer(env, id) }, 409);
+  }
+  return json(await engineCustomer(env, id));
+}
+
+// ---------- A customer's facts ----------
+const ENGINE_OPEN_FACT = /to be confirmed/i;
+const engineOpenFacts = (text) => (text || '').split('\n').filter((line) => ENGINE_OPEN_FACT.test(line)).map((line) => line.trim().slice(0, 200)).slice(0, 50);
+async function engineFactsPage(env, id) {
+  const { one } = readTogether(env.DB);
+  const [person, row, cv] = await Promise.all([one('SELECT id, EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = candidates.id) AS deleting FROM candidates WHERE id = ?', id), one('SELECT * FROM customer_facts WHERE candidate_id = ?', id),
+    one('SELECT id, filename, created_at AS createdAt FROM candidate_cvs WHERE candidate_id = ?', id)]);
+  if (!person) fail(404, 'No customer has this ID.');
+  const newer = Boolean(row?.draft_at && (!row.confirmed_at || row.draft_at > row.confirmed_at) && row.draft_text !== row.confirmed_text);
+  return { deleting: Boolean(person.deleting), view: { state: newer ? 'check' : row?.confirmed_text ? 'confirmed' : 'none', version: row?.version ?? 0, cv, open: engineOpenFacts(newer ? row.draft_text : row?.confirmed_text),
+    draft: row?.draft_text ? { text: row.draft_text, cvId: row.draft_cv_id, at: row.draft_at } : null,
+    confirmed: row?.confirmed_text ? { text: row.confirmed_text, cvId: row.confirmed_cv_id, by: row.confirmed_by, at: row.confirmed_at } : null } };
+}
+
+// Without confirm the text is kept as the draft. With confirm it becomes the only text a CV may use, and the tool's draft stays beside it.
+async function engineFactsSave(request, env, user, id) {
+  const db = env.DB;
+  const data = await readJson(request, 262144);
+  const text = engineFactsText(data.text);
+  if (!text || text.length > ENGINE_FACTS_MAX) fail(422, 'Write the facts, up to ' + ENGINE_FACTS_MAX + ' characters.');
+  if (!Number.isSafeInteger(data.version) || data.version < 0) fail(422, 'Send the version you last saw.');
+  if (data.confirm !== undefined && typeof data.confirm !== 'boolean') fail(422, 'Send confirm as true or false.');
+  const open = engineOpenFacts(text);
+  if (data.confirm && open.length) fail(422, 'Clear this line first: "' + open[0] + '".' + (open.length > 1 ? ' ' + (open.length - 1) + ' more still say "to be confirmed".' : ''));
+  const { deleting, view } = await engineFactsPage(env, id);
+  if (deleting) fail(409, BLOCK_DELETING);
+  const stale = async () => json({ error: 'The facts changed in the meantime. Look at the new text first.', current: (await engineFactsPage(env, id)).view }, 409);
+  if (view.version !== data.version) return stale();
+  const at = now();
+  const [saved] = await batch(db, [
+    data.confirm ? stmt(db, `INSERT INTO customer_facts (candidate_id, confirmed_text, confirmed_cv_id, confirmed_by, confirmed_at, version, updated_at) SELECT c.id, ?2, ?3, ?4, ?5, 1, ?5 FROM candidates c WHERE c.id = ?1 AND (?6 = 0 OR EXISTS (SELECT 1 FROM customer_facts f WHERE f.candidate_id = c.id))
+        ON CONFLICT(candidate_id) DO UPDATE SET confirmed_text = excluded.confirmed_text, confirmed_cv_id = excluded.confirmed_cv_id, confirmed_by = excluded.confirmed_by, confirmed_at = excluded.confirmed_at, version = customer_facts.version + 1,
+          updated_at = excluded.updated_at WHERE customer_facts.version = ?6 RETURNING version`, id, text, view.cv?.id ?? null, user.email, at, data.version)
+      : stmt(db, `INSERT INTO customer_facts (candidate_id, draft_text, draft_cv_id, draft_at, version, updated_at) SELECT c.id, ?2, ?3, ?4, 1, ?4 FROM candidates c WHERE c.id = ?1 AND (?5 = 0 OR EXISTS (SELECT 1 FROM customer_facts f WHERE f.candidate_id = c.id))
+        ON CONFLICT(candidate_id) DO UPDATE SET draft_text = excluded.draft_text, draft_at = excluded.draft_at, version = customer_facts.version + 1, updated_at = excluded.updated_at
+        WHERE customer_facts.version = ?5 RETURNING version`, id, text, view.cv?.id ?? null, at, data.version),
+    trackActivity(db, 'staff', user, data.confirm ? 'Facts confirmed' : 'Facts changed', id, at, { candidateId: id, afterWrite: true }),
+  ]);
+  return saved.results?.length ? json((await engineFactsPage(env, id)).view) : stale();
+}
+
+// ---------- Orders ----------
+const ENGINE_NO = { deleting: BLOCK_DELETING, stopped: BLOCK_SERVICE_STOPPED, paused: BLOCK_PAUSED, off: BLOCK_SERVICE_OFF, ended: BLOCK_ENDED };
+async function engineOrder(request, env, user) {
+  const db = env.DB;
+  const data = await readJson(request, 65536);
+  const kind = Object.hasOwn(ENGINE_ORDER_KINDS, data.kind) ? ENGINE_ORDER_KINDS[data.kind] : null;
+  if (!kind) fail(422, 'Choose what to ask for: ' + Object.keys(ENGINE_ORDER_KINDS).join(', ') + '.');
+  if (!Array.isArray(data.customers) || !data.customers.length || data.customers.length > ENGINE_BULK || data.customers.some((id) => typeof id !== 'string' || !id || id.length > 200)) fail(422, 'Choose 1 to ' + ENGINE_BULK + ' customers.');
+  const ids = [...new Set(data.customers)];
+  const matchId = field(data.matchId, 'Role', 100);
+  if (kind.role ? !matchId || ids.length !== 1 : matchId) fail(422, kind.role ? '"' + kind.label + '" needs one customer and one role.' : '"' + kind.label + '" is for a customer, not for one role.');
+  const note = field(data.note, 'Note', 500) || null;
+  if (data.takeBack !== undefined && typeof data.takeBack !== 'boolean') fail(422, 'Send takeBack as true or false.');
+  const at = now(), asked = JSON.stringify(ids);
+  const [, open, people, started, [role]] = (await batch(db, [engineTidyOrders(db, at),
+    stmt(db, `SELECT id, candidate_id AS customer, asked_at AS askedAt FROM engine_orders WHERE state IN ('waiting', 'taken') AND kind = ?2 AND match_id = ?3 AND candidate_id IN (SELECT value FROM json_each(?1))`, asked, data.kind, matchId),
+    stmt(db, enginePeopleSql('SELECT value FROM json_each(?2)'), todayInDublin(), asked),
+    stmt(db, `SELECT candidate_id AS id FROM applydesk_autopilot WHERE ${CUSTOMERS_ASKED} AND running = 1`, asked),
+    stmt(db, `SELECT m.id, m.decision, m.closed_at AS closedAt, q.state, q.taken_by, q.taken_at, EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id) AS sent
+      FROM matches m LEFT JOIN applydesk_queue q ON q.match_id = m.id WHERE m.id = ?1 AND m.candidate_id = ?2`, matchId, ids[0])])).map((result) => result.results || []);
+  const byId = new Map(people.map((row) => [row.candidateId, enginePersonOf(row)]));
+  const running = new Set(started.map((row) => row.id)), openBy = new Map(open.map((row) => [row.customer, row]));
+  const refused = [];
+  const already = (order) => ({ customer: order.customer, code: 'open', orderId: order.id, why: 'Already asked ' + engineWhen(order.askedAt) + '.' });
+  const good = ids.filter((id) => {
+    const no = (code, why) => { refused.push({ customer: id, code, why }); return false; };
+    const person = byId.get(id);
+    if (!person) return no('unknown', 'No customer has this ID.');
+    const why = engineStop(person);
+    if (why) return no(why, ENGINE_NO[why]);
+    if (openBy.has(id)) { refused.push(already(openBy.get(id))); return false; }
+    // Looking for roles is the daily work, which Start begins. A CV or a letter for one role can be asked for at any time.
+    if (!kind.role) return running.has(id) || no('not-started', 'Press Start for this customer first.');
+    if (!role) return no('unknown-role', 'This role is not one of this customer\'s.');
+    if (role.sent) return no('sent', 'This role is already applied for. What was sent stays as it is.');
+    if (role.closedAt || role.state === 'closed') return no('closed', 'This job is closed.');
+    if (role.decision === 'declined') return no('declined', 'The team declined this role.');
+    if (data.kind === 'cv' && role.decision === 'approved') {
+      if (holds(role)) return no('taken', role.taken_by + ' is working on this role now.');
+      if (!data.takeBack) return no('approved', 'This role is approved. A new CV takes the approval back, and the team decides again.');
+    }
+    return true;
+  });
+  const takeBack = data.kind === 'cv' && good.length && role.decision === 'approved';
+  const mine = 'EXISTS (SELECT 1 FROM engine_orders o WHERE o.candidate_id = ?2 AND o.kind = \'cv\' AND o.match_id = ?1 AND o.asked_at = ?3 AND o.asked_by = ?4)';
+  const [saved] = good.length ? await batch(db, [
+    stmt(db, `INSERT INTO engine_orders (candidate_id, kind, match_id, note, asked_by, asked_at, expires_at) SELECT c.id, ?2, ?3, ?4, ?5, ?6, ?7 FROM json_each(?1) j JOIN candidates c ON c.id = j.value WHERE true
+      ON CONFLICT(candidate_id, kind, match_id) WHERE state IN ('waiting', 'taken') DO NOTHING RETURNING id, candidate_id AS customer`, JSON.stringify(good), data.kind, matchId, note, user.email, at, engineLater(at, ENGINE_ORDER_HOURS * 60)),
+    // As a new CV does (saveTailoredCv): the approval goes, and the role is back in Ready to decide, also when it had no place in the queue.
+    ...(takeBack ? [
+      stmt(db, `UPDATE matches SET decision = 'pending', decided_at = NULL WHERE id = ?1 AND candidate_id = ?2 AND decision = 'approved' AND NOT EXISTS (SELECT 1 FROM applications WHERE match_id = ?1) AND ${mine}`, matchId, good[0], at, user.email),
+      stmt(db, `UPDATE applydesk_queue SET state = 'ready-to-decide', taken_by = NULL, taken_at = NULL, state_at = ?3, updated_at = ?3 WHERE match_id = ?1 AND candidate_id = ?2 AND state IN ('ready-to-apply', 'needs-person', 'waiting-customer')
+        AND EXISTS (SELECT 1 FROM matches WHERE id = ?1 AND decision = 'pending') AND ${mine}`, matchId, good[0], at, user.email),
+      stmt(db, `INSERT INTO applydesk_queue (match_id, candidate_id, state, state_at, updated_at) SELECT id, candidate_id, 'ready-to-decide', ?3, ?3 FROM matches WHERE id = ?1 AND candidate_id = ?2 AND decision = 'pending' AND ${mine}
+        ON CONFLICT(match_id) DO NOTHING`, matchId, good[0], at, user.email),
+      applydeskTaskDone(db, matchId, at)] : []),
+    ...good.map((id) => stmt(db, `INSERT INTO staff_activity (tracking_id, actor_kind, actor_id, actor_email, action, subject_id, occurred_at, candidate_id, details) SELECT ?1, 'staff', ?2, ?3, ?4, ?5, ?6, ?7, ?8
+      WHERE EXISTS (SELECT 1 FROM engine_orders WHERE candidate_id = ?7 AND kind = ?9 AND match_id = ?10 AND asked_at = ?6 AND asked_by = ?3)`,
+    trackingId(at), user.id, user.email, 'Asked the engine: ' + kind.label + (takeBack ? ', approval taken back' : ''), matchId || id, at, id, JSON.stringify({ kind: data.kind, note: Boolean(note) }), data.kind, matchId)),
+  ]) : [{ results: [] }];
+  user.tracked = true;
+  const made = new Set(saved.results.map((row) => row.customer));
+  // Pressed twice in the same moment: the unique index let one through, and the other hears about it.
+  for (const id of good) if (!made.has(id)) refused.push(already({ customer: id, id: null, askedAt: at }));
+  return json({ asked: saved.results, refused }, saved.results.length ? 201 : 200);
+}
+
+async function engineOrderCancel(env, user, id) {
+  const db = env.DB, at = now();
+  const row = /^\d{1,15}$/.test(id) ? await stmt(db, 'SELECT state, candidate_id AS customer FROM engine_orders WHERE id = ?', Number(id)).first() : null;
+  if (!row) fail(404, 'This order was not found.');
+  const [cancelled] = await batch(db, [stmt(db, "UPDATE engine_orders SET state = 'cancelled', done_at = ?1, lease_until = NULL WHERE id = ?2 AND state IN ('waiting', 'taken') RETURNING id", at, Number(id)),
+    trackActivity(db, 'staff', user, 'Took an order back from the engine', id, at, { candidateId: row.customer, afterWrite: true })]);
+  if (!cancelled.results?.length && row.state !== 'cancelled') fail(409, 'This order has already ended.');
+  return json({ cancelled: true });
+}
+
+// ---------- The routes ----------
+async function engineStaffRoute(request, env, url, user) {
+  const { pathname, searchParams } = url, { method } = request;
+  const only = (...methods) => { if (!methods.includes(method)) fail(405, 'Use ' + methods.join(' or ') + ' here.'); };
+  const one = pathname.match(/^\/api\/staff\/candidates\/([^/]+)\/(engine|facts)$/);
+  if (one) {
+    only('GET', 'PUT');
+    const id = decodePath(one[1]);
+    if (one[2] === 'engine') return method === 'GET' ? json(await engineCustomer(env, id)) : engineCustomerSave(request, env, user, id);
+    return method === 'GET' ? json((await engineFactsPage(env, id)).view) : engineFactsSave(request, env, user, id);
+  }
+  if (pathname !== '/api/staff/engine' && !pathname.startsWith('/api/staff/engine/')) return null;
+  const part = pathname.slice('/api/staff/engine'.length);
+  if (part === '') { only('GET'); return engineOverview(env, field(searchParams.get('customer'), 'Customer', 200)); }
+  if (part === '/defaults') { only('GET', 'PUT'); return method === 'GET' ? json(await engineDefaults(env)) : engineDefaultsSave(request, env, user); }
+  if (part === '/runs') { only('GET'); return engineRuns(env, searchParams); }
+  if (part === '/bulk') { only('POST'); return engineBulk(request, env, user); }
+  if (part === '/orders') { only('POST'); return engineOrder(request, env, user); }
+  const run = part.match(/^\/runs\/([^/]+)$/);
+  if (run) { only('GET'); return engineRunOne(env, decodePath(run[1])); }
+  const order = part.match(/^\/orders\/([^/]+)$/);
+  if (order) { only('DELETE'); return engineOrderCancel(env, user, decodePath(order[1])); }
+  return null;
+}

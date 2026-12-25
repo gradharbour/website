@@ -58,13 +58,19 @@ function workflowLight({ rows, waiting, oldestAt, errors }, ages, at) {
   return 'green';
 }
 
+// Each application's first interview and first offer, as the customer's page counts them (firstReachSql, customer-services.mjs): an
+// employer's message counts also when nobody changed the status, and a status that the team put back does not.
+const WORKFLOW_REACH_TABLES = ['applications', 'application_status_events', 'application_updates', 'job_mail_events'];
+const workflowReachSql = (from) => `SELECT COUNT(at) AS rows, SUM(at >= ?2) AS week, 0 AS waiting, NULL AS oldestAt, MAX(at) AS lastAt, 0 AS errors
+    FROM (SELECT ${firstReachSql('interview', { only: true })} AS at FROM ${from} UNION ALL SELECT ${firstReachSql('offer')} FROM ${from})`;
+
 // The tables each step reads. A step whose table is missing (code deployed before its migration) is grey; the rest load.
 const WORKFLOW_TABLES = {
   enquiries: ['public_enquiries'], 'fit-checks': ['funnel_leads'], 'intro-calls': ['intro_calls'],
   'sign-ups': ['candidates', 'candidate_cvs'], 'cv-uploads': ['candidate_cvs', 'cv_cleanup'],
   'paid-services': ['customer_services', 'service_deliverables'], 'job-search': ['service_control'], 'cv-tailoring': ['matches', 'application_cv_versions', 'applydesk_queue'],
   matches: ['matches', 'applydesk_queue'], applications: ['applications', 'matches', 'applydesk_queue'], replies: ['application_updates', 'job_mail_events'],
-  interviews: ['application_status_events'], support: ['support_messages'], mail: ['crm_jobs', 'booking_mail', 'service_mail'],
+  interviews: WORKFLOW_REACH_TABLES, support: ['support_messages'], mail: ['crm_jobs', 'booking_mail', 'service_mail'],
   knowledge: ['kb_entries'],
 };
 
@@ -136,8 +142,7 @@ const WORKFLOW_SQL = {
     NULL AS waiting, NULL AS oldestAt,
     MAX(COALESCE((SELECT MAX(received_at) FROM application_updates), ''), COALESCE((SELECT MAX(received_at) FROM job_mail_events), '')) AS lastAt,
     0 AS errors`,
-  interviews: `SELECT COUNT(*) AS rows, SUM(occurred_at >= ?2) AS week, 0 AS waiting, NULL AS oldestAt, MAX(occurred_at) AS lastAt,
-    0 AS errors FROM application_status_events WHERE status IN ('interview', 'offer')`,
+  interviews: workflowReachSql('applications a'),
   support: `SELECT COUNT(*) AS rows, SUM(created_at >= ?2) AS week, SUM(reply IS NULL) AS waiting,
     MIN(CASE WHEN reply IS NULL THEN created_at END) AS oldestAt, MAX(created_at) AS lastAt, 0 AS errors
     FROM support_messages`,
@@ -156,6 +161,17 @@ const WORKFLOW_SQL = {
   knowledge: `SELECT COUNT(*) AS rows, SUM(updated_at >= ?2) AS week, SUM(state = 'draft' OR has_changes = 1) AS waiting,
     MIN(CASE WHEN state = 'draft' OR has_changes = 1 THEN updated_at END) AS oldestAt, MAX(published_at) AS lastAt, 0 AS errors
     FROM kb_entries`,
+};
+
+// The same three steps for their light alone (step.stuck, automations.mjs): what waits and since when, and only whether the step has
+// any rows. A light needs no totals, and counting every role and every CV read each of those tables from end to end.
+const WORKFLOW_LIGHT_SQL = {
+  'cv-tailoring': `SELECT EXISTS (SELECT 1 FROM matches) OR EXISTS (SELECT 1 FROM application_cv_versions) AS rows, COUNT(*) AS waiting, MIN(m.created_at) AS oldestAt, 0 AS errors
+    FROM matches m WHERE m.decision = 'pending' AND NOT EXISTS (SELECT 1 FROM application_cv_versions v WHERE v.match_id = m.id) AND ${WORKFLOW_ROLE_OPEN}`,
+  matches: `SELECT EXISTS (SELECT 1 FROM matches) AS rows, COUNT(*) AS waiting, MIN(m.created_at) AS oldestAt, 0 AS errors
+    FROM matches m WHERE m.decision = 'pending' AND ${WORKFLOW_ROLE_OPEN}`,
+  applications: `SELECT EXISTS (SELECT 1 FROM applications) AS rows, COUNT(*) AS waiting, MIN(m.decided_at) AS oldestAt, 0 AS errors
+    FROM matches m WHERE m.decision = 'approved' AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id) AND ${WORKFLOW_ROLE_OPEN}`,
 };
 
 // The engine keeps only its last two runs (application-jobs.mjs). Overdue after a week counts as one waiting item; a
@@ -187,7 +203,7 @@ const WORKFLOW_CUSTOMER_TABLES = {
   'job-search': ['matches', 'customer_services', 'candidate_search_preferences', 'application_permissions'],
   'cv-tailoring': ['matches', 'application_cv_versions', 'applydesk_queue'],
   matches: ['matches', 'applydesk_queue'], applications: ['applications', 'matches', 'applydesk_queue'], replies: ['application_updates'],
-  interviews: ['application_status_events', 'applications', 'matches'], support: ['support_messages'], mail: ['service_mail'],
+  interviews: [...WORKFLOW_REACH_TABLES, 'matches'], support: ['support_messages'], mail: ['service_mail'],
 };
 const WORKFLOW_SEARCH_OPEN = `SELECT granted_at FROM customer_services WHERE candidate_id = ?4 AND removed_at IS NULL
   AND expires_on >= substr(?1, 1, 10) AND service IN ('application-support', 'job-search')
@@ -235,9 +251,7 @@ const WORKFLOW_CUSTOMER_SQL = {
     (SELECT MAX(a.created_at) FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = ?4) AS lastAt, 0 AS errors`,
   replies: `SELECT COUNT(*) AS rows, SUM(received_at >= ?2) AS week, NULL AS waiting, NULL AS oldestAt, MAX(received_at) AS lastAt,
     0 AS errors FROM application_updates WHERE candidate_id = ?4`,
-  interviews: `SELECT COUNT(*) AS rows, SUM(e.occurred_at >= ?2) AS week, 0 AS waiting, NULL AS oldestAt, MAX(e.occurred_at) AS lastAt, 0 AS errors
-    FROM application_status_events e JOIN applications a ON a.id = e.application_id JOIN matches m ON m.id = a.match_id
-    WHERE m.candidate_id = ?4 AND e.status IN ('interview', 'offer')`,
+  interviews: workflowReachSql('applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = ?4'),
   support: `SELECT COUNT(*) AS rows, SUM(created_at >= ?2) AS week, SUM(reply IS NULL) AS waiting,
     MIN(CASE WHEN reply IS NULL THEN created_at END) AS oldestAt, MAX(created_at) AS lastAt, 0 AS errors
     FROM support_messages WHERE candidate_id = ?4`,
@@ -274,8 +288,9 @@ async function workflowCustomers(env) {
   return json({ customers: rows.map(({ id, label, services }) => ({ id, label, services: String(services || '').split(',').filter(Boolean) })) });
 }
 
-// The step counts behind the Workflow tab, for the team or one customer. Automations read them too (step.stuck).
-async function workflowStepData(env, customer = null) {
+// The step counts behind the Workflow tab, for the team or one customer. Automations read them too (step.stuck), with lightOnly: the
+// steps in without are left out, and the numbers a light does not need are not counted.
+async function workflowStepData(env, customer = null, { lightOnly = false, without = [] } = {}) {
   const atMs = Date.now();
   const at = new Date(atMs).toISOString();
   const week = new Date(atMs - 7 * 86400000).toISOString();
@@ -283,9 +298,10 @@ async function workflowStepData(env, customer = null) {
   const today = at.slice(0, 10);
   if (customer !== null && !(typeof customer === 'string' && customer.length <= 200
     && await stmt(env.DB, 'SELECT 1 AS found FROM candidates WHERE id = ?', customer).first())) fail(404, 'This customer was not found.');
-  const sqlFor = customer ? WORKFLOW_CUSTOMER_SQL : WORKFLOW_SQL;
+  const sqlFor = customer ? WORKFLOW_CUSTOMER_SQL : lightOnly ? { ...WORKFLOW_SQL, ...WORKFLOW_LIGHT_SQL } : WORKFLOW_SQL;
   const tablesFor = customer ? WORKFLOW_CUSTOMER_TABLES : WORKFLOW_TABLES;
-  const ids = WORKFLOW_STEPS.map(([id]) => id).filter((id) => sqlFor[id]);
+  const listed = WORKFLOW_STEPS.filter(([id]) => !without.includes(id));
+  const ids = listed.map(([id]) => id).filter((id) => sqlFor[id]);
   const tables = new Set((await all(stmt(env.DB, "SELECT name FROM sqlite_master WHERE type = 'table'"))).map((row) => row.name));
   const held = !customer && tables.has('mail_held_counts');
   const ready = ids.filter((id) => tablesFor[id].every((name) => tables.has(name)));
@@ -297,7 +313,7 @@ async function workflowStepData(env, customer = null) {
   const found = queries.length ? await batch(env.DB, queries) : [];
   const heldToday = held ? Number(found.at(-1).results?.[0]?.held || 0) : 0;
   const rowsFor = Object.fromEntries(ready.map((id, index) => [id, found[index].results || []]));
-  const full = WORKFLOW_STEPS.map(([id, name, opens]) => {
+  const full = listed.map(([id, name, opens]) => {
     if (customer && !WORKFLOW_CUSTOMER_SQL[id]) {
       return { id, name, team: true, rows: 0, week: 0, waiting: null, oldestAt: null, lastAt: null, errors: 0, light: 'grey', opens };
     }

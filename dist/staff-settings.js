@@ -9,6 +9,7 @@
 // the form keeps what was typed and offers Reload. Built with DOM calls only (no HTML strings), like the other Operations
 // screens. check-staff-settings.mjs runs this file against the real server.
 import { api, byId, refocus } from '/portal-shared.js';
+import { REPLY_TIMES } from '/staff-lists.js';
 import { whenStaffReady, whenViewOpens, el, chip, say, showAnswer, answerList, when, dayLabel, dublinDay, dateFilter, templates } from '/staff-crm-kit.js';
 import { buildXlsx, buildCsv, download, XLSX_TYPE } from '/staff-export.js';
 
@@ -70,8 +71,8 @@ async function saving(form, feedback, send, reload) {
     return result;
   } catch (error) {
     failed = true;
-    // api() gives only the message, so the clash is known by its first words (crmSaveSettings and applydeskSettingsSave).
-    if (/^Someone else changed /.test(error.message)) offerReload(feedback, error.message + (form ? ' What you typed is kept.' : ''), reload);
+    // Somebody else saved first. The status says it, not the words: the server's sentence names the tool, and that name changes.
+    if (error.status === 409) offerReload(feedback, error.message + (form ? ' What you typed is kept.' : ''), reload);
     else say(feedback, error.message, true);
     return null;
   } finally {
@@ -323,11 +324,13 @@ function supportPanel() {
     sync();
     return { day, on, start, end, line: el('div', { class: 'set-day' }, on.label, start, el('span', { 'aria-hidden': 'true', text: 'to' }), end) };
   });
-  const reply = el('input', { maxlength: '60', required: true, value: value.replyTime, autocomplete: 'off' });
+  // Words from before this list stay as they are until somebody chooses.
+  const reply = el('select', {}, [...new Set([value.replyTime, ...REPLY_TIMES])].sort((a, b) => REPLY_TIMES.indexOf(a) - REPLY_TIMES.indexOf(b)).map((words) => el('option', { value: words, text: words })));
+  reply.value = value.replyTime;
   const feedback = status();
   const form = el('form', { class: 'portal-form', 'aria-label': 'Support hours' },
     el('fieldset', { class: 'crm-fieldset' }, el('legend', { text: 'Days and times the team answers (Irish time)' }), rows.map((row) => row.line)),
-    field('We reply', reply, 'Plain words that finish the sentence "We aim to reply by email …".'),
+    field('We reply', reply),
     el('p', { class: 'crm-meta', text: 'The website pages and customer emails still have their own text for the reply time. Change them too if you change this.' }),
     el('button', { class: 'button primary', type: 'submit', text: 'Save support hours' }), feedback);
   const { section, line } = panel('support', 'Support hours', 'When a person answers messages, and how fast. Knowledge library entries use them as {support_hours} and {reply_time}. Irish public holidays are closed.',
@@ -336,7 +339,7 @@ function supportPanel() {
     event.preventDefault();
     const hours = rows.filter((row) => row.on.input.checked).map((row) => ({ day: row.day, start: row.start.value, end: row.end.value }));
     if (!hours.length) return refuse(feedback, 'Choose at least one day.');
-    const saved = await save('support', { hours, replyTime: reply.value.trim() }, form, feedback);
+    const saved = await save('support', { hours, replyTime: reply.value }, form, feedback);
     if (saved) line.textContent = supportSummary(saved);
   });
   return section;

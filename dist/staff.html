@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="hirebridge.css"><link rel="stylesheet" href="portal.css"><link rel="stylesheet" href="/funnel.css"><link rel="stylesheet" href="/dash.css"><link rel="stylesheet" href="/customer-v2.css"><link rel="stylesheet" href="/dash-premium.css"><link rel="stylesheet" href="/dash-polish.css"><link rel="stylesheet" href="/staff-premium.css"><link rel="stylesheet" href="/staff-crm.css">
 <link rel="stylesheet" href="/staff-customers.css"><link rel="stylesheet" href="/staff-jobs-found.css">
 <script defer src="/account-menu.js"></script>
+<script type="module" src="/live.js"></script>
 <script type="module" src="staff.js"></script>
 <script type="module" src="application-operations.js"></script>
 <script type="module" src="/staff-funnel.js"></script>
@@ -29,7 +30,7 @@
   <link rel="stylesheet" href="/glass.css">
 <script type="module" src="/workspace-nav.js"></script>
 </head>
-<body class="portal-page customer-page staff-page dash" data-session-guard>
+<body class="portal-page customer-page staff-page dash">
 <a class="skip-link" href="#main">Skip to content</a>
 <header class="topbar c-top s-top"><div class="shell nav-row c-top-row">
   <a class="wordmark" href="/staff" aria-label="GradHarbour operations"><img src="/logo-76.png" width="36" height="36" alt="">GradHarbour<span class="s-badge" aria-hidden="true">Ops</span></a>
@@ -412,6 +413,7 @@
   <form class="portal-form s-agent-form" id="agent-form">
     <label>Agent name<input name="name" autocomplete="off" maxlength="40" pattern="[a-z][a-z0-9\-]{1,39}" required></label>
     <label>What it opens<select name="scope"><option value="all" selected>Customers’ job work</option><option value="scraper">Scrape Studio only: jobs and HR emails, no customers</option></select></label>
+    <label id="agent-code" hidden>Code of its own key, when Scrape Studio shows one<input name="code" autocomplete="off" maxlength="64" pattern="[0-9A-Fa-f]{64}"></label>
     <button class="button primary" type="submit">Create key</button>
   </form>
   </details>

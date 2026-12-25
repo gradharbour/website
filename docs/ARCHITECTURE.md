@@ -112,13 +112,13 @@ Notes on the diagram:
 
 | Path | What it holds |
 | --- | --- |
-| `dist/` | Browser files, served as they are: the HTML pages with their JS and CSS. Customer side (`dashboard.html`): `portal.js` starts the page and moves between the tabs, `customer-kit.js` has what the tabs share (one read per part of the page, kept for all of them), and each tab has its own file: `customer-home.js` (Overview), `customer-jobs.js` with `customer-job.js` (Jobs), `customer-reports.js`, `customer-details.js` and `customer-support.js`; the look is in `customer-page.css`, and `glass.css` comes last. Staff side: `staff.js` loads `staff-views.js`, `staff-agents.js`, `staff-jobs-found.js` (jobs, hiring contacts and requests), `staff-apply-queue.js` (and `staff-apply-queue-rules.js`), `staff-crm.js`, `staff-contacts.js`, `staff-tasks.js`, `staff-settings.js`, `staff-canvas.js`, `staff-workflow.js`, `staff-automations.js`, `staff-customers.js` (the Customers page), `staff-access.js` (the paid services of every customer, on that page), `staff-funnel.js`, `staff-whatsapp.js`, `staff-export.js`, `staff-command.js`, `staff-cv-view.js`. One customer opens in one window over whatever screen is open: `staff-customer-window.js`, with a file for each tab (`staff-customer-overview.js`, `-jobs.js`, `-setup.js` for Details, `-services.js`, `-cvs.js`, `-mail.js`, `-account.js`) and `staff-customer-kit.js` for what the page and the tabs share; the look is in `staff-customers.css`. Public pages load `site-v3.js`, `funnel-config.js`, `public-settings.js`, `book-call.js`, `fit-check.js`, `cv-lead.js`, `pricing.js`, `login.js`. `dist/server/` is generated and git-ignored. |
+| `dist/` | Browser files, served as they are: the HTML pages with their JS and CSS. Customer side (`dashboard.html`): `portal.js` starts the page and moves between the tabs, `customer-kit.js` has what the tabs share (one read per part of the page, kept for all of them), and each tab has its own file: `customer-home.js` (Overview), `customer-jobs.js` with `customer-job.js` (Jobs), `customer-reports.js`, `customer-details.js` and `customer-support.js`; the look is in `customer-page.css`, and `glass.css` comes last. Staff side: `staff.js` loads `staff-views.js`, `staff-agents.js`, `staff-jobs-found.js` (jobs, hiring contacts and requests), `staff-apply-queue.js` (and `staff-apply-queue-rules.js`), `staff-crm.js`, `staff-contacts.js`, `staff-tasks.js`, `staff-settings.js`, `staff-canvas.js`, `staff-workflow.js`, `staff-automations.js`, `staff-customers.js` (the Customers page), `staff-access.js` (the paid services of every customer, on that page), `staff-funnel.js`, `staff-whatsapp.js`, `staff-export.js`, `staff-command.js`, `staff-cv-view.js`, `staff-scores.js` (what a CV's score means). The team's page and the customer's page both load `live.js` (section 5.5). One customer opens in one window over whatever screen is open: `staff-customer-window.js`, with a file for each tab (`staff-customer-overview.js`, `-jobs.js`, `-setup.js` for Details, `-services.js`, `-cvs.js`, `-mail.js`, `-account.js`) and `staff-customer-kit.js` for what the page and the tabs share. `staff-pick.js` is the drop-down with a search that the team's forms share, and `staff-lists.js` holds its suggestions; the look is in `staff-customers.css`. Public pages load `site-v3.js`, `funnel-config.js`, `public-settings.js`, `book-call.js`, `fit-check.js`, `cv-lead.js`, `pricing.js`, `login.js`. `dist/server/` is generated and git-ignored. |
 | `server/` | The Worker source, 52 `.mjs` modules plus `build.mjs`. Grouped below. |
 | `drizzle/` | D1 migrations `0000` to `0034`, add-only. |
 | `apply-desk/` | Apply Desk: the team's Python toolkit and Claude Code agents. See section 3.2. |
 | `applyjet/` | GradHarbour's copy of ApplyJet, tools and agent guides that prepare applications and never send one. Not in use by the website yet. `scripts/update-applyjet.py` brings in a later version. See `docs/APPLYJET.md`. |
 | `docs/` | Operating docs. `docs/superpowers/` holds the autopilot spec, plan, progress ledger, HANDOFF and TESTING-GUIDE. `docs/design/` and `docs/qa/` hold design and QA notes. `docs/*.gs` are Google Apps Scripts (see section 9). |
-| `scripts/` | `run-checks.sh` (runs the same checks as CI) and two small queue tests. `_live-test.mjs` is a live-site test helper. |
+| `scripts/` | `run-checks.sh` (every check, here and in CI) and two small queue tests. `_live-test.mjs` is a live-site test helper. |
 | `.github/` | `workflows/checks.yml` and `workflows/applyjet.yml` (CI), `CODEOWNERS` (both founders), `dependabot.yml`. |
 | `operations/` | Pilot-era files: `ireland-pilot.gs`, `ireland-pilot-cloudflare.gs`, `pilot-scheduler.mjs`, `pilot-schema.sql`, `cloudflare-test-wrapper.mjs`, `cloudflare-static/`. Legacy pilot tooling; its production relevance is unclear. |
 | Root files | `AGENTS.md`, `CLAUDE.md` (one line: `@AGENTS.md`), `README.md`, `PROJECT_CONTEXT.md`, `PROGRESS.md`, `ROADMAP.md`, `QA_TEST_PLAN.md`, `wrangler.jsonc`, `.nvmrc` (Node 24). `.dev.vars` is local and git-ignored. |
@@ -140,7 +140,7 @@ There are no `import` statements and no npm packages. `server/build.mjs` concate
 | Public funnel | `public.mjs` (early access, contact, daily cleanup), `funnel.mjs`, `funnel-growth.mjs`, `funnel-emails.mjs` (templates, not wired to a sender) |
 | Application engine (older path) | `application-service.mjs`, `application-jobs.mjs`, `application-admin.mjs` (also customer export and deletion), `forget.mjs` (what deleting a customer and Erase in Contacts share: what is this person's, and what stays because it may be somebody else's), `job-mailbox.mjs`, `job-messages.mjs`, `job-updates.mjs`, `public-job-sources.mjs` |
 | Pilot controls (older path) | `pilot-availability.mjs`, `pilot-controlled.mjs`, `pilot-identity.mjs`, `pilot-notices.mjs`, `pilot-operations.mjs` |
-| Agent link | `agents.mjs`, `applydesk-contacts.mjs` (hiring contacts), `scrape-studio.mjs` (jobs from the team's own scraper, and the team's requests to it: `docs/SCRAPE-STUDIO.md`) |
+| Agent link | `agents.mjs`, `engine-link.mjs` (beats, orders, evaluations, facts), `engine-settings.mjs` (the one list of settings), `engine-staff.mjs` (Control, the team's side), `live.mjs`, `cv-panel.mjs`, `job-fits.mjs` and `team-work.mjs` (small parts that later pages build on), `applydesk-contacts.mjs` (hiring contacts), `scrape-studio.mjs` (jobs from the team's own scraper, and the team's requests to it: `docs/SCRAPE-STUDIO.md`) |
 | Apply Desk autopilot | `applydesk-autopilot.mjs` (live), `applydesk-vault.mjs` (live), `applydesk-connections.mjs` (on the branch, not live), `applydesk-cloud.mjs` (on the branch, not live), `support-inbox.mjs` (on the branch, not live), `details-checklist.mjs` (on the branch, not live) |
 | WhatsApp | `whatsapp.mjs` |
 | Tests | 33 `check-*.mjs` scripts |
@@ -167,7 +167,7 @@ Customer data and keys never go into the repository. The agent key sits on the a
 | --- | --- | --- |
 | Build the Worker | `node server/build.mjs` | Writes `dist/server/index.js` and `SITE_BUILD` (git commit and dirty flag, served at `/api/version`). Node 24 (`.nvmrc`). |
 | Split build for Cloudflare | `node server/build.mjs --external-assets=dist/server/public --site-origin=https://gradharbour.com` | Files of 100 KB or more, and binaries, go to the `ASSETS` binding. Pages stay in the Worker. `check-static-assets.mjs` enforces the Free-plan limit of 3 MiB compressed. |
-| Run every check | `sh scripts/run-checks.sh .` | Mirrors CI. Prints PASS or FAIL per step. |
+| Run every check | `sh scripts/run-checks.sh .` | CI starts the same file. Prints PASS or FAIL per check, and the failed ones at the end. |
 | One check | `node server/check-staff-roles.mjs` (any `check-*.mjs`) | Each is a plain Node script. |
 | Apply Desk tests | `cd apply-desk && pip install -r requirements.txt && python -m pytest -q tests` | |
 | Local development | See `docs/superpowers/TESTING-GUIDE-apply-desk.md` | Local D1, fictional customers, mocked providers. Test sign-in mode `GRADHARBOUR_ACCOUNT_SIGN_IN=headers` reads two request headers (section 5.2). Local secrets go in `.dev.vars` (git-ignored). |
@@ -176,7 +176,7 @@ CI (`.github/workflows/checks.yml`, actions pinned to commit SHAs):
 
 | Job | Does |
 | --- | --- |
-| `build` | `node --check` on `dist/*.js` and `server/*.mjs`, then `node server/build.mjs`, then the 33 `server/check-*.mjs` scripts |
+| `build` | `sh scripts/run-checks.sh .`: `node --check` on every script, `node server/build.mjs`, then every `server/check-*.mjs`. A new check needs no line anywhere |
 | `apply-desk` | Python 3.12, `pip install -r requirements.txt`, `python -m pytest -q tests` |
 
 `.github/workflows/applyjet.yml` has one more job for `applyjet/`. It runs only when `applyjet/`, `server/`, the update script or that file changed.
@@ -289,6 +289,15 @@ The full list is `staffNeed` in `server/staff.mjs`. `server/check-staff-roles.mj
 - `securityRateLimit` uses three Cloudflare rate limit bindings, keyed by client network: `RATE_LIMIT_SIGN_IN` 20 per 60 seconds, `RATE_LIMIT_FORMS` 20 per 60 seconds, `RATE_LIMIT_API` 300 per 60 seconds. It skips the key-protected families `/api/agent/`, `/api/booking-mail/`, `/api/background/`, `/api/bridge/` and `/api/feed/`, which have their own keys.
 - Public forms also have a per-window counter in `signup_rate_limits` (15-minute windows) and a spam check described in `docs/CRM.md`.
 - Keys are stored hashed and compared in constant time (`docs/SECURITY.md`).
+
+### 5.5 How Operations opens, and how open pages keep up
+
+- **Who is asking** is one statement: session, account and role together (`accountUser`, `check-session.mjs` compares it with the old three for every kind of person).
+- **One batch per answer.** A read of Operations gathers its statements and sends them together (`readTogether`, and `gatherReads` for the routes in `READ_TOGETHER` of `worker.mjs`). Opening Operations takes 24 database calls. `check-free-plan-limits.mjs` fails above 25.
+- **Scripts.** `build.mjs` writes `modulepreload` lines into `staff.html` and `dashboard.html`, so the browser fetches all scripts at once. Contacts, Settings, Canvas, Workflow and Automations come when they are opened (`LATER` in `staff.js`). When one does not arrive, the screen says so and has a Try again button.
+- **News.** `live.js` asks `GET /api/staff/changes?since=` (`live.mjs`) every 15 seconds while the page is used, every minute when nobody touched it for 2 minutes, and never while it is hidden. The customer's page asks `GET /api/changes` every 30 seconds and gets one number, made of the random code of the newest line their page shows, so it does not tell how much is done for others. The team's answers hold ids and areas, no names, and only what the role may open. They come from the activity log, so **a new action in the log needs a line in `LIVE_AREAS`** (`check-live.mjs` fails without one).
+- **Screens** listen to `gh:changed` and `gh:customer-changed` and read only what changed. A person's own save is applied from its own answer. Nothing is drawn while a menu, a form, a drag or marked text is in use, also when that began after the question went out: the answer waits and is asked for again (`onNews` in `staff-desk.js`, `follow` in `portal.js`). News is told once, so a question that fails is asked again when the server is heard again. The customer's window draws its open tab again as long as nobody did anything in it; after that a line offers what is new.
+- **Not in the log:** mail to support@, WhatsApp messages that arrive and the email drafts written at night. The open list of Messages and the Tasks tab are read once a minute as well.
 
 ## 6. Background work (cron and email)
 

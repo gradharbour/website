@@ -1299,12 +1299,14 @@ await section('What is due first stands first, on the board and in the list; wha
   run("DELETE FROM staff_tasks WHERE id = 'No date' OR id LIKE 'Tomorrow%' OR id LIKE 'Done %'");
 });
 
+// Status and Priority are a row of buttons (choiceRow in dist/staff-pick.js).
+const rowOf = (sheet, name) => sheet.querySelectorAll('.pick-row').find((row) => row.querySelector('legend').textContent === name);
 await section('Mark done saves the task with what was changed in the sheet, and closes it; Open again takes it back.', async () => {
   task('Quick one', { due: inDublin(6) });
   const page = await openTasks();
   const saved = () => ({ ...one("SELECT status, priority, done_at IS NOT NULL AS done FROM staff_tasks WHERE id = 'Quick one'") });
   const sheet = await page.openTask('Quick one');
-  page.field('Priority', sheet).value = 'high';
+  rowOf(sheet, 'Priority').value = 'high';
   page.button('Mark done', sheet).click();
   await page.until(() => page.document.querySelector('.d-sheet').hidden, 'the sheet to close');
   assert.deepEqual(saved(), { status: 'done', priority: 'high', done: 1 });
@@ -1330,7 +1332,7 @@ await section('After a save the keyboard is still in the sheet, and Escape close
     await page.settle();
     assert.ok(page.document.activeElement === pressed, text + ' has the focus again');
   };
-  page.field('Priority', sheet).value = 'low';
+  rowOf(sheet, 'Priority').value = 'low';
   await press('Save changes', 'Task saved.');
   page.field('New comment', sheet).value = 'Seen.';
   // The second half of a double click lands on a button that is switched off by then, and leaves the focus on the sheet around it.
@@ -1393,11 +1395,43 @@ await section('A task leads to the person it is about, to their customer window,
   assert.equal(page.document.querySelector('.d-sheet').hidden, true);
   const other = await page.openTask('About nobody');
   assert.deepEqual(other.querySelector('.crm-about').querySelectorAll('button, a').map((item) => item.textContent), ['Mark done']);
+  // The customer shows by name, and is saved by address. Then their roles can be chosen: the link of one goes into the notes, and no more
+  // than one. Another customer takes it out again.
+  run("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, created_at) VALUES ('m-task', 'mei', 'Example Bank', 'Data Analyst', 'Dublin', 'https://jobs.example.org/7', '', ?1), ('m-more', 'mei', 'Sample Cloud', 'BI Analyst', 'Dublin', 'https://jobs.example.org/8', '', ?1)", ago(5));
+  const about = page.field('Customer, or another email', other);
+  const role = page.field('Role', other);
+  const notes = page.field('Notes', other);
+  const change = (box, value) => { box.value = value; box.dispatchEvent(new Event('change')); };
+  assert.equal(role.closest('.pick').hidden, true, 'no customer, no roles');
+  change(notes, 'Call at noon.');
+  change(about, 'mei@example.com');
+  await page.until(() => !role.closest('.pick').hidden, 'the roles of the customer');
+  change(role, 'm-task');
+  change(role, 'm-more');
+  assert.equal(notes.value, 'Call at noon.\nBI Analyst, Sample Cloud: ' + location.origin + '/staff#apply-queue?match=m-more');
+  change(about, 'aoife@example.com');
+  await page.until(() => role.closest('.pick').hidden, 'a customer without roles');
+  assert.equal(notes.value, 'Call at noon.');
+  change(about, 'mei@example.com');
+  assert.equal(role.closest('.pick').hidden, true, 'the roles of the customer before are gone while the new ones are on the way');
+  await page.until(() => !role.closest('.pick').hidden, 'the roles again');
   // A person written in the task appears once it is saved.
-  page.field('Person’s email (optional)', other).value = 'mei@example.com';
   page.button('Save changes', other).closest('form').submit();
   await page.until(() => page.button('Person and history', other), 'the person');
   await page.until(() => !other.querySelector('.crm-customer').hidden, 'the customer line');
+  // The notes of an Apply Desk task name a role already (applydeskNeedsTask). Another one that is chosen is the one that shows afterwards.
+  const link = (id) => location.origin + '/staff#apply-queue?match=' + id;
+  task('Needs a person', { contact: 'mei@example.com', notes: 'Mei needs a person.\nOpen it in the Apply queue: ' + link('m-task') + '\nBI Analyst, Sample Cloud: ' + link('m-more') });
+  const next = await openTasks();
+  const third = await next.openTask('Needs a person');
+  await next.until(() => !next.field('Role', third).closest('.pick').hidden, 'the roles');
+  assert.equal(next.field('Role', third).value, 'm-more');
+  // The list holds the 50 newest customers. An older one is found by the address, so their roles are there too.
+  for (let n = 0; n < 50; n += 1) run('INSERT INTO candidates (id, email, created_at) VALUES (?1, ?2, ?3)', 'new-' + n, 'new-' + n + '@example.com', ago(-n - 1));
+  const later = await openTasks();
+  const fourth = await later.openTask('Needs a person');
+  await later.until(() => !later.field('Role', fourth).closest('.pick').hidden, 'the roles of an older customer');
+  run("DELETE FROM candidates WHERE id LIKE 'new-%'");
 });
 
 await section('A task about someone who asked for no contact says so first.', async () => {
@@ -1474,7 +1508,7 @@ await section('When the sheet of a task closes, the focus is on its card, also w
   const before = page.card('Later one');
   before.focus();
   const sheet = await page.openTask('Later one');
-  page.field('Status', sheet).value = 'doing';
+  rowOf(sheet, 'Status').value = 'doing';
   page.button('Save changes', sheet).closest('form').submit();
   await page.until(() => page.card('Later one') !== before, 'the new board');
   page.button('Close').click();
@@ -1570,7 +1604,7 @@ await section('A comment or a step that was typed and not added yet is not lost:
   assert.equal(page.field('New comment', sheet).value, 'Called, no answer.');
   assert.equal(page.document.querySelector('.d-sheet').hidden, false);
   assert.equal(one("SELECT status FROM staff_tasks WHERE id = 'Typed'").status, 'todo');
-  assert.equal(page.field('Status', sheet).value, 'todo');
+  assert.equal(rowOf(sheet, 'Status').value, 'todo');
   page.refuse = '';
   page.button('Mark done', sheet).click();
   page.button('Mark done', sheet).click();

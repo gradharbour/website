@@ -160,7 +160,7 @@ ins('public_enquiries', { id: 'own-e', reply_email: own.email, message: 'Hello f
 // The export: everything held about the person, without secrets (vault password, link tokens) or staff-only notes.
 const exported = await call('/api/application-service/export', { headers: who(people.gone) });
 const text = JSON.stringify(exported);
-for (const key of ['jobAccounts', 'collectLinks', 'roleSteps', 'workSettings', 'applicationSessions', 'workRuns', 'setups', 'inboundMail', 'contactRecord',
+for (const key of ['jobAccounts', 'collectLinks', 'roleSteps', 'applicationSupport', 'applicationSessions', 'workRuns', 'setups', 'inboundMail', 'contactRecord',
   'activity', 'checklist', 'cvs', 'statusEvents', 'emails']) assert(key in exported, 'export has ' + key);
 assert.equal(exported.jobAccounts.length, 1);
 assert.equal(exported.jobAccounts[0].host, 'www.linkedin.com');
@@ -547,6 +547,15 @@ ins('hiring_contact_sends', { id: 'hcs-1', email: 'SENT.hr@example.com', match_i
 ins('hiring_contact_optouts', { email: 'gone.hr@example.com', source: 'gradharbour', recorded_by: 'owner@example.com', recorded_at: daysAgo(2000) });
 // Old run records.
 ins('ops_runs', { id: 'run-old', job: 'retention', status: 'ok', started_at: daysAgo(100), finished_at: daysAgo(100) });
+// What the team asked the tool and its runs: 90 days after they ended. One that never ended counts from its last sign of life. The report of
+// a run and what the team set for the customer stay.
+const order = (note, state, ended) => ins('engine_orders', { candidate_id: kept, kind: 'find', state, note, asked_by: 'owner@example.com', asked_at: daysAgo(120), expires_at: daysAgo(119), done_at: ended });
+order('ended long ago', 'done', daysAgo(91)); order('ended lately', 'done', daysAgo(89)); order('nobody took it', 'expired', null);
+const toolRun = (id, state, beat, finished) => ins('engine_runs', { id, candidate_id: kept, agent: 'desk', state, started_at: daysAgo(120), beat_at: beat, finished_at: finished });
+toolRun('tool-old-done', 'done', daysAgo(120), daysAgo(91)); toolRun('tool-new-done', 'done', daysAgo(120), daysAgo(89));
+toolRun('tool-old-stuck', 'stopped', daysAgo(91), null); toolRun('tool-new-working', 'working', daysAgo(1), null);
+ins('applydesk_runs', { id: 'tool-report', candidate_id: kept, agent: 'desk', started_at: daysAgo(120), finished_at: daysAgo(120), run_id: 'tool-old-done' });
+ins('engine_settings', { candidate_id: kept, updated_by: 'owner@example.com', updated_at: daysAgo(400) });
 
 await opsCron();
 const ids = (table, where = '1 = 1') => rows(`SELECT id FROM ${table} WHERE ${where} ORDER BY id`).map((row) => row.id);
@@ -565,15 +574,19 @@ assert.equal(count('SELECT COUNT(*) AS n FROM applydesk_portal_accounts WHERE ca
 assert.deepEqual(ids('hiring_contacts', "id LIKE 'hc-%'"), ['hc-new', 'hc-sent'], 'an unused hiring contact goes after 24 months');
 assert.equal(count('SELECT COUNT(*) AS n FROM hiring_contact_optouts WHERE email = ?', 'gone.hr@example.com'), 1, 'the do-not-contact list stays');
 assert.deepEqual(ids('ops_runs', "id = 'run-old'"), []);
+assert.deepEqual(rows('SELECT note FROM engine_orders').map((row) => row.note), ['ended lately']);
+assert.deepEqual(ids('engine_runs'), ['tool-new-done', 'tool-new-working']);
+assert.deepEqual([ids('applydesk_runs', "id = 'tool-report'").length, count('SELECT COUNT(*) AS n FROM engine_settings WHERE candidate_id = ?', kept)], [1, 1]);
 const retentionRun = rows("SELECT status, detail FROM ops_runs WHERE job = 'retention' ORDER BY started_at DESC LIMIT 1")[0];
 assert.equal(retentionRun.status, 'ok');
 assert.equal(JSON.parse(retentionRun.detail).whatsappMessages, 2);
 assert.equal(JSON.parse(retentionRun.detail).hiringContacts, 1);
+assert.deepEqual([JSON.parse(retentionRun.detail).toolOrders, JSON.parse(retentionRun.detail).toolRuns, JSON.parse(retentionRun.detail).logins], [2, 2, 1]);
 // The limits are written in one place and in docs/OPERATIONS.md.
 const operations = await readFile(new URL('../docs/OPERATIONS.md', import.meta.url), 'utf8');
 for (const line of ['WhatsApp messages: 90 days', 'Activity log: 12 months', 'Contacts imports: 12 months', 'Confirmation screenshots: 12 months',
   'Mail to support@ that was refused or a duplicate: 30 days', 'Job-site logins of a customer with no paid service: 30 days',
-  'Hiring contacts at employers: 24 months']) assert(operations.includes(line), 'OPERATIONS.md lists ' + line);
+  'Hiring contacts at employers: 24 months', 'What the team asked the tool that finds roles, and its runs: 90 days after they ended']) assert(operations.includes(line), 'OPERATIONS.md lists ' + line);
 console.log('PASS 84: retention limits');
 
 // ---------- Item 85: deletion requests get a staff task at day 21 and an alert at day 28 ----------

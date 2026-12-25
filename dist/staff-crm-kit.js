@@ -7,6 +7,10 @@ import { api, node, refocus } from '/portal-shared.js';
 // ---------- The signed-in teammate ----------
 // staff.js calls staffReady once it knows the role. Each CRM screen starts from whenStaffReady, whatever order the
 // modules load in. Presentation only: the server checks the role on every request.
+// A page that stayed open over a release and then opens a screen for the first time gets the new script of that screen, and with it a
+// second copy of this file, which never hears who is signed in: that screen would stay empty. It stops here, and staff.js says so.
+if (document.ghStaffKit) throw new Error('Operations has a new version. Try again to read it.');
+document.ghStaffKit = true;
 let session = null;
 const waiting = [];
 export function staffReady({ role, email, can }) {

@@ -3,6 +3,8 @@
 // A saved password can be written and, on purpose, shown for half a minute; each time somebody looks is on record
 // (server/applydesk-connections.mjs, server/applydesk-vault.mjs). Data: /connections, /file and /timeline of the customer.
 import { api } from '/portal-shared.js';
+import { ACCOUNT_TROUBLE } from '/staff-lists.js';
+import { pick } from '/staff-pick.js';
 import { act, chip, copyButton, drop, el, facts, fold, labelled, later, line, miniForm, note, part, person, plural, shortList, when, words } from '/staff-customer-kit.js';
 
 const METHOD = { google: 'Google', password: 'Email and password', email: 'Emailed code', platform: 'Hosting log-in' };
@@ -62,7 +64,7 @@ function connections(pane, data) {
         }), { 'aria-label': 'Show the password of ' + item.label });
         const attention = item.status === 'needs-attention'
           ? act('It works again', run(() => attention, () => api(path(saved + '/attention'), { method: 'POST', data: { needsAttention: false } }).then(() => load(item.label + ' is ready again.'))), entry)
-          : act('Something is wrong', () => opens(miniForm('What is wrong with ' + item.label, labelled('What is wrong', 'reason', { maxlength: '200', required: true }), 'Save', async (form) => {
+          : act('Something is wrong', () => opens(miniForm('What is wrong with ' + item.label, pick('What is wrong', 'reason', { choices: ACCOUNT_TROUBLE, own: true, maxlength: '200', required: true }), 'Save', async (form) => {
             await api(path(saved + '/attention'), { method: 'POST', data: { needsAttention: true, reason: form.elements.reason.value.trim() } });
             await load(item.label + ' marked.');
           }, { onCancel: shut })), entry);

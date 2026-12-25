@@ -10,9 +10,20 @@
   const menuOf = (button) => document.getElementById(button.getAttribute('aria-controls'));
   const itemsOf = (menu) => [...menu.querySelectorAll('[role="menuitem"]')].filter((item) => !item.closest('[hidden]') && !item.disabled);
 
+  // An open menu lies in the top layer of the page, under the right edge of its button: inside the frosted bar its own glass would have
+  // nothing behind it to blur. A browser without a top layer shows it where it stands in the page.
+  function place(button) {
+    const at = button.getBoundingClientRect();
+    const menu = menuOf(button);
+    menu.style.setProperty('--x', Math.max(12, document.documentElement.clientWidth - at.right) + 'px');
+    menu.style.setProperty('--y', at.bottom + 8 + 'px');
+  }
+  addEventListener('resize', () => openButtons.forEach(place));
+
   function close(button, returnFocus) {
     const menu = menuOf(button);
     if (menu) menu.hidden = true;
+    if (menu?.matches('[popover]')) menu.hidePopover();
     button.setAttribute('aria-expanded', 'false');
     openButtons.delete(button);
     document.body.classList.toggle('gh-menu-open', openButtons.size > 0);
@@ -29,6 +40,11 @@
       if (slot) slot.textContent = (document.querySelector(source)?.textContent || '').trim();
     }
     menu.hidden = false;
+    if (menu.showPopover) {
+      place(button);
+      menu.setAttribute('popover', 'manual');
+      menu.showPopover();
+    }
     button.setAttribute('aria-expanded', 'true');
     openButtons.add(button);
     document.body.classList.toggle('gh-menu-open', true);
@@ -81,7 +97,8 @@
     if (/\/api\/auth\/sign-out$/.test(event.target.getAttribute('action') || '')) clearDashboardData();
   }, true);
 
-  // A page shown again from the back/forward cache re-checks the session and leaves if it has ended.
+  // A page shown again from the back/forward cache re-checks the session and leaves if it has ended. A page that is loaded needs no check
+  // here: without a session the server sends the log-in page, and the page's own script asks who is logged in.
   async function recheck() {
     try {
       const response = await fetch('/api/session', { credentials: 'same-origin', cache: 'no-store' });
@@ -91,6 +108,4 @@
     } catch {}
   }
   addEventListener('pageshow', (event) => { if (event.persisted) { closeAll(); recheck(); } });
-  if (document.body?.hasAttribute('data-session-guard')) recheck();
-  else document.addEventListener('DOMContentLoaded', () => { if (document.body.hasAttribute('data-session-guard')) recheck(); });
 })();

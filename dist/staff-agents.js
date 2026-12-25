@@ -51,6 +51,13 @@ function refreshAgents() {
   return loadAgents().catch((error) => tell(feedback, error.message, true));
 }
 
+// Only Scrape Studio makes its own key. A hidden box is empty, or a wrong code in it would block the form without a word.
+const showCode = () => {
+  byId('agent-code').hidden = form.elements.scope.value !== 'scraper';
+  if (byId('agent-code').hidden) form.elements.code.value = '';
+};
+form.elements.scope.addEventListener('change', showCode);
+
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
   const submit = form.querySelector('button[type="submit"]');
@@ -58,8 +65,16 @@ form.addEventListener('submit', async (event) => {
   submit.disabled = true;
   feedback.hidden = true;
   try {
-    const { key, agent } = await api('/api/staff/agents', { method: 'POST', data: { name, scope: form.elements.scope.value } });
+    const code = form.elements.code.value.trim();
+    const { key, agent } = await api('/api/staff/agents', { method: 'POST', data: { name, scope: form.elements.scope.value, ...(code ? { code } : {}) } });
     form.reset();
+    showCode();
+    if (!key) { // Scrape Studio has its key already, so there is nothing to copy
+      reveal.hidden = true;
+      await loadAgents();
+      tell(feedback, name + ' is added. It connects by itself within a few minutes.');
+      return;
+    }
     byId('agent-key-name').textContent = name;
     byId('agent-key-where').textContent = WHERE[agent.scope];
     keyField.value = key;

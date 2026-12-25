@@ -319,7 +319,10 @@ const workflow = await readFile(new URL('.github/workflows/checks.yml', root), '
 const applyjetWorkflow = await readFile(new URL('.github/workflows/applyjet.yml', root), 'utf8');
 for (const [, action] of (workflow + applyjetWorkflow).matchAll(/uses:\s*(\S+)/g)) assert.match(action, /^[\w.-]+\/[\w.-]+@[0-9a-f]{40}$/, action + ' is pinned to a commit');
 for (const text of [workflow, applyjetWorkflow]) assert.match(text, /persist-credentials: false/);
-assert.match(workflow, /node server\/check-security\.mjs/);
+// GitHub runs every check by its name (server/check-*.mjs), this one too, and no step may fail in silence.
+assert.match(workflow, /^ +run: sh scripts\/run-checks\.sh \.\r?$/m);
+assert.match(await readFile(new URL('scripts/run-checks.sh', root), 'utf8'), /^ls server\/check-\*\.mjs > /m);
+for (const text of [workflow, applyjetWorkflow]) assert.doesNotMatch(text, /continue-on-error|\|\| true/);
 
 console.warn = realWarn;
 console.log('Security checks passed.');

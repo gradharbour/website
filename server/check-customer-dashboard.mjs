@@ -256,6 +256,8 @@ write(`INSERT INTO delegated_work (id, candidate_id, vacancy_key, vacancy_json, 
   VALUES ('j-1', 'ada', 'key-j-1', '{"company":"Company j-1","role":"Data Analyst"}', 'submitted', '', 1, ?, 'Dear team, …', ?, ?)`, iso(1), iso(-20).slice(0, 10), iso(-20));
 write("INSERT INTO job_mail_events (work_id, provider_id, category, received_at, subject, meeting_json) VALUES ('j-1', 'mail-1', 'interview', ?, 'Interview with us', ?)", iso(-5),
   JSON.stringify({ start: iso(4), end: iso(4.05), timeZone: 'Europe/Dublin', format: 'Video call', location: '', link: 'https://meet.example.com/x', deadline: null }));
+// The employer moved it the same day: news of its own, while the invitation stays one line.
+write("INSERT INTO job_mail_events (work_id, provider_id, category, received_at, subject) VALUES ('j-1', 'mail-2', 'interview-rescheduled', ?, 'New time')", iso(-5));
 // The same invitation again: our team wrote it down, and set the status.
 write(`INSERT INTO application_updates (id, application_id, candidate_id, source, category, subject, received_at, added_by, created_at)
   VALUES ('u-1', 'j-1', 'ada', 'team', 'interview', 'Interview with us', ?, 'owner@example.com', ?)`, iso(-5), iso(-5));
@@ -447,7 +449,7 @@ try {
     const sheet = await page.text('.d-sheet');
     for (const words of ['Company j-1 · Dublin', 'The CV we sent', 'The cover letter we sent', 'Job advert', 'History', 'Role found', 'Applied', 'Interview']) assert.ok(sheet.includes(words), words + ' in ' + sheet);
     assert.doesNotMatch(sheet, /TEAM-|88|score|approved/i);
-    assert.deepEqual(await values(page, '.d-sheet .d-timeline li > span'), ['Role found', 'Applied', 'Interview invitation'], 'one invitation is one line, although three records tell of it');
+    assert.deepEqual(await values(page, '.d-sheet .d-timeline li > span'), ['Role found', 'Applied', 'Interview rescheduled', 'Interview invitation'], 'one invitation is one line, although three records tell of it');
     assert.deepEqual(await page.run(`Promise.all([...document.querySelectorAll('.d-sheet a[href^="/api/"]')].map(async (link) => (await fetch(link.href)).status))`), [200, 200, 200, 200], 'calendar, preparation, CV and letter open');
     await page.press('Escape');
     await page.gone('.d-sheet');
@@ -602,6 +604,87 @@ try {
     console.log('Passed a server that does not answer: said in words, with a way to try again.');
   }
 
+  // ---------- Something new while the page is used (dist/live.js) ----------
+  // Nothing that comes by itself takes away what somebody opened, marked, loaded or stands on.
+  {
+    const page = await show('ada', '/dashboard#support');
+    const news = `dispatchEvent(new CustomEvent('gh:changed', { detail: { id: 1 } }))`;
+    const asked = (path) => page.requests.filter((line) => line === 'GET ' + path).length;
+    const settle = () => page.run('new Promise((done) => setTimeout(done, 700))');
+    const old = (n, more = {}) => ({ id: 'm-' + n, message: 'Question ' + n, createdAt: new Date(Date.UTC(2026, 10, n)).toISOString(), reply: 'Answer to ' + n, repliedAt: new Date(Date.UTC(2026, 10, n, 5)).toISOString(), replyCount: 1, ...more });
+    browser.answer('ada', 'GET /api/support', 200, { messages: [old(9, { replyCount: 2 }), old(8)], next: { before: 'x' } });
+    browser.answer('ada', 'GET /api/support/m-9/replies', 200, { replies: [{ reply: 'The first answer', createdAt: old(9).createdAt }], next: null });
+    await page.run(news);
+    await page.sees('#more-support');
+    browser.answer('ada', 'GET /api/support', 200, { messages: [old(7), old(6)], next: null });
+    await page.click('#more-support');
+    await page.until(`document.querySelectorAll('#support-history > li').length === 4`, 'the older messages');
+    await page.click('.cp-earlier summary');
+    await page.sees('.cp-earlier', 'The first answer');
+    // An answer to the older question comes in: the rest stays loaded, open and the same.
+    await page.run(`document.querySelector('#support-history > li').marked = true`);
+    browser.answer('ada', 'GET /api/support', 200, { messages: [old(9, { replyCount: 2 }), old(8, { reply: 'A new answer' })], next: { before: 'x' } });
+    await page.run(news);
+    await page.sees('#support-history', 'A new answer');
+    assert.deepEqual(await page.run(`[document.querySelectorAll('#support-history > li').length, document.querySelector('#support-history > li').marked === true, document.querySelector('.cp-earlier').open]`), [4, true, true],
+      'the older messages, the row that did not change and the opened answers stay');
+    // A second answer to the opened one: it stays open and shows both.
+    browser.answer('ada', 'GET /api/support/m-9/replies', 200, { replies: [{ reply: 'The first answer', createdAt: old(9).createdAt }, { reply: 'The third answer', createdAt: old(9).createdAt }], next: null });
+    browser.answer('ada', 'GET /api/support', 200, { messages: [old(9, { replyCount: 3, reply: 'The third answer' }), old(8, { reply: 'A new answer' })], next: { before: 'x' } });
+    await page.run(news);
+    await page.sees('.cp-earlier[open]', 'The third answer');
+    // Marked words, to copy them, wait as well.
+    await page.run(`getSelection().selectAllChildren(document.querySelector('#support-history p'))`);
+    const before = asked('/api/progress');
+    await page.run(news);
+    await settle();
+    assert.equal(asked('/api/progress'), before, 'nothing is asked while words are marked');
+    await page.run(`getSelection().removeAllRanges()`);
+    for (let n = 0; n < 30 && asked('/api/progress') === before; n += 1) await settle();
+    assert.equal(asked('/api/progress'), before + 1);
+    // An answer that is late: somebody types by the time it is there, so it is not drawn and asked for again afterwards.
+    await page.run(`globalThis.real = fetch; globalThis.fetch = async (...asks) => { await new Promise((done) => { globalThis.go = [...(globalThis.go || []), done]; }); return real(...asks); }`);
+    browser.answer('ada', 'GET /api/support', 200, { messages: [old(10), old(9, { replyCount: 3 })], next: null });
+    await page.run(news);
+    await page.until(`globalThis.go?.length >= 3`);
+    await page.run(`document.querySelector('#support-form textarea').focus(); globalThis.fetch = real; for (const run of go) run();`);
+    await settle();
+    assert.equal(await page.run(`document.querySelector('#support-history').textContent.includes('Question 10')`), false, 'nothing moves under somebody who types');
+    await page.run(`document.activeElement.blur()`);
+    await page.sees('#support-history', 'Question 10');
+    // A question that fails is asked again as soon as the server is heard again, and only then.
+    browser.answer('ada', 'GET /api/support', 500, { error: 'Try again.' });
+    await page.run(news);
+    await settle();
+    browser.answer('ada', 'GET /api/support', 200, { messages: [old(11), old(10)], next: null });
+    await page.run(`dispatchEvent(new Event('gh:live'))`);
+    await page.sees('#support-history', 'Question 11');
+    await settle();
+    const calm = asked('/api/progress');
+    await page.run(`dispatchEvent(new Event('gh:live'))`);
+    await settle();
+    assert.equal(asked('/api/progress'), calm);
+    for (const path of ['support', 'support/m-9/replies']) browser.answer('ada', 'GET /api/' + path);
+
+    // The reports: a quiet question that fails leaves the numbers, and one that says the same leaves the rows and the keyboard.
+    await page.click('.c-tabs a[href="#reports"]');
+    await page.sees('#reports-now .cp-now-card');
+    const words = await page.run(`document.querySelector('#reports').innerText`);
+    const reports = () => asked('/api/me/reports');
+    await page.run(`document.querySelector('#reports-now a').focus(); document.querySelector('#reports-now a').marked = true`);
+    for (const status of [200, 500]) {
+      if (status === 500) browser.answer('ada', 'GET /api/me/reports', 500, { error: 'Try again.' });
+      const count = reports();
+      await page.run(news);
+      for (let n = 0; n < 30 && reports() === count; n += 1) await settle();
+      await settle();
+      assert.deepEqual(await page.run(`[document.querySelector('#reports').innerText, document.activeElement.marked === true]`), [words, true], 'the reports after a quiet question: ' + status);
+    }
+    browser.answer('ada', 'GET /api/me/reports');
+    await page.close();
+    console.log('Passed something new on an open page: what is opened, loaded, marked or typed stays.');
+  }
+
   // ---------- 11. The team's look ----------
   {
     const before = JSON.stringify([permission('ada'), one("SELECT COUNT(*) AS n FROM matches WHERE candidate_id = 'ada' AND withdrawn_at IS NOT NULL").n]);
@@ -627,7 +710,7 @@ try {
     assert.deepEqual(page.problems, [], DOWN);
     // Everything it reads is the customer's, through the address that writes down who looked. Nothing is sent.
     const others = page.requests.filter((line) => / \/api\//.test(line) && !line.startsWith('GET /api/staff/candidates/ada/view/'));
-    assert.deepEqual([...new Set(others)], ['GET /api/session']);
+    assert.deepEqual([...new Set(others)], []);
     await page.close();
     console.log("Passed the team's look: the same page and papers, and nothing to change.");
   }

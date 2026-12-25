@@ -8,7 +8,8 @@
 import { api, button, byId, link, refocus } from '/portal-shared.js';
 import { openSheet, closeSheet, clickable } from '/dash-detail.js';
 import { whenStaffReady, el, chip, say, when, dayLabel, dublinDay, shiftDay, openCustomer, openPerson, draggable, dropTarget } from '/staff-crm-kit.js';
-import { cardOf, customerLine, foldFilters, forget, inSight, isOld, oneLine, onScreen, onTabOpen, pause, redraw, sayWhy, shared, shortList, shortWhen, stopLine, timeOf } from '/staff-desk.js';
+import { choiceRow, pick } from '/staff-pick.js';
+import { cardOf, customerLine, customerList, findCustomer, foldFilters, forget, inSight, isOld, oneLine, onNews, onScreen, onTabOpen, pause, redraw, sayWhy, shared, shortList, shortWhen, stopLine, timeOf } from '/staff-desk.js';
 
 const STATUS = [['todo', 'To do'], ['doing', 'In progress'], ['waiting', 'Waiting'], ['done', 'Done']];
 const STATUS_LABEL = Object.fromEntries(STATUS);
@@ -67,7 +68,8 @@ function saveFilters() {
 }
 
 // ---------- Loading and painting ----------
-async function loadTasks() {
+// news: read by itself (onNews). An answer that says the same is not drawn again, none is drawn while somebody is at work, and a failure is not told.
+async function loadTasks({ news = null } = {}) {
   const t = tasks;
   const ticket = ++t.ticket;
   const query = new URLSearchParams();
@@ -85,7 +87,10 @@ async function loadTasks() {
   t.board.setAttribute('aria-busy', 'true');
   try {
     const data = await api('/api/staff/tasks?' + query);
-    if (ticket !== t.ticket) return null;
+    if (ticket !== t.ticket || (news && !news())) return null;
+    const text = JSON.stringify(data);
+    if (news && t.data && text === t.text) return data;
+    t.text = text;
     t.data = data;
     const asked = [t.who.value, t.project.value];
     fillChoices(data);
@@ -101,7 +106,7 @@ async function loadTasks() {
     paint();
     return data;
   } catch (error) {
-    if (ticket !== t.ticket) return null;
+    if (ticket !== t.ticket || news) return null;
     // As in Messages: nothing from the earlier filters stays on screen under filters that did not load.
     t.failed = true;
     t.askedAt = 0;
@@ -377,6 +382,35 @@ function noteLinks(notes) {
   }).filter(Boolean);
 }
 
+// The role a task is about, once its customer is known. Tasks have no field for it, so its link goes into the notes, where it is a button
+// (noteLinks) for everybody who opens the task. Another choice takes the line of this list out again and leaves all other notes alone.
+const ROLE_LINK = /\/staff#apply-queue\?match=([\w-]+)/g;
+function roleOfTask(person, notes) {
+  let roles = [];
+  let asked;
+  const line = (item) => item.role + ', ' + item.company + ': ' + location.origin + '/staff#apply-queue?match=' + encodeURIComponent(item.id);
+  const box = pick('Role', 'role', { empty: 'No role', choices: () => roles.map((item) => ({ value: item.id, label: item.role, more: item.company })) });
+  box.hidden = true;
+  const show = async () => {
+    const mine = asked = {};
+    // Also a customer who is not among the newest that the list shows.
+    const found = await findCustomer({ email: person.value }).then((customer) => customer && shared('/api/staff/candidates/' + encodeURIComponent(customer.id) + '/progress')).catch(() => null);
+    if (asked !== mine) return; // another one was chosen meanwhile
+    roles = found?.applications || [];
+    // The last one: the notes of an Apply Desk task name a role above the line of this list.
+    box.fill([...notes.value.matchAll(ROLE_LINK)].map(([, id]) => id).filter((id) => roles.some((item) => item.id === id)).at(-1));
+    box.hidden = !roles.length;
+  };
+  // Notes without a line this list wrote.
+  const others = () => notes.value.split('\n').filter((text) => !roles.some((item) => text === line(item)));
+  person.addEventListener('change', () => { notes.value = others().join('\n'); roles = []; box.hidden = true; show(); });
+  box.field.addEventListener('change', () => {
+    const chosen = roles.find((item) => item.id === box.field.value);
+    notes.value = [...others(), ...(chosen ? [line(chosen)] : [])].join('\n').replace(/^\n+/, '');
+  });
+  return { box, show };
+}
+
 // The task sheet: a new task (prefill from a message, person or lead) or an existing one with its comments.
 function taskForm(data, task, comments, prefill = {}) {
   const manage = data.canManage;
@@ -390,8 +424,8 @@ function taskForm(data, task, comments, prefill = {}) {
   const title = el('input', { name: 'title', type: 'text', maxlength: '160', required: true, value: value.title });
   const notes = el('textarea', { name: 'notes', rows: '4', maxlength: '4000' });
   notes.value = value.notes || '';
-  const status = select('status', STATUS, value.status);
-  const priority = select('priority', PRIORITY, value.priority);
+  const status = choiceRow('Status', 'status', STATUS, value.status);
+  const priority = choiceRow('Priority', 'priority', PRIORITY, value.priority);
   // A task keeps its project and person even when they are not in today's lists (a teammate whose access was removed),
   // so saving another field never clears them.
   const projects = data.projects.map((item) => [item.id, item.name]);
@@ -402,7 +436,13 @@ function taskForm(data, task, comments, prefill = {}) {
   const assignee = select('assignee', manage ? [['', 'Not assigned'], ...people] : [[data.me, data.me + ' (you)']], value.assignee || '');
   assignee.disabled = !manage;
   const due = el('input', { name: 'dueOn', type: 'date', min: '2020-01-01', max: '2100-12-31', value: value.dueOn || '' });
-  const contact = el('input', { name: 'contactEmail', type: 'email', maxlength: '254', autocomplete: 'off', value: value.contactEmail || '' });
+  // Who it is about: a customer by name, or anybody else by email address. What is saved is the address.
+  let customers = [];
+  const contact = pick('Customer, or another email', 'contactEmail', { value: value.contactEmail || '', own: true, maxlength: '254', empty: 'Nobody',
+    choices: () => customers.map((row) => ({ value: row.email, label: row.name || row.profile?.name || row.email, more: row.name || row.profile?.name ? row.email : '' })) });
+  const ofRole = roleOfTask(contact.field, notes);
+  customerList().then((list) => { customers = list; contact.fill(contact.field.value); });
+  ofRole.show();
 
   // Checklist: on a saved task each change saves at once; on a new task it is saved with the task.
   const items = el('ul', { class: 'crm-checklist' });
@@ -503,9 +543,10 @@ function taskForm(data, task, comments, prefill = {}) {
   }
   const form = el('form', { class: 'portal-form crm-task-form', novalidate: true },
     el('label', {}, 'Title', title),
-    el('div', { class: 'fields-2 is-short' }, el('label', {}, 'Status', status), el('label', {}, 'Priority', priority)),
+    status, priority,
     el('div', { class: 'fields-2' }, el('label', {}, 'Assigned to', assignee), el('label', {}, 'Due date', due)),
-    el('div', { class: 'fields-2' }, el('label', {}, 'Project', project), el('label', {}, 'Person’s email (optional)', contact)),
+    el('div', { class: 'fields-2' }, el('label', {}, 'Project', project), contact),
+    ofRole.box,
     el('label', {}, 'Notes', notes),
     el('fieldset', { class: 'crm-fieldset' }, el('legend', { text: 'Checklist' }), progress, items,
       el('div', { class: 'crm-inline' }, newItem, addItem)),
@@ -518,7 +559,7 @@ function taskForm(data, task, comments, prefill = {}) {
       return false;
     }
     const fields = { title: title.value.trim(), notes: notes.value.trim(), status: status.value, priority: priority.value, dueOn: due.value || null,
-      projectId: project.value || null, contactEmail: contact.value.trim() || null };
+      projectId: project.value || null, contactEmail: contact.field.value.trim() || null };
     if (manage) fields.assignee = assignee.value || null;
     const step = addTyped(); // typed, and "Add item" not pressed yet
     const resume = pause(...[save, quick].filter(Boolean));
@@ -618,7 +659,7 @@ async function openTask(id) {
 
 async function newTaskSheet(prefill = {}) {
   const data = await ensureData();
-  openSheet({ kicker: prefill.contactEmail ? 'New task for ' + prefill.contactEmail : 'New task', title: 'New task', body: taskForm(data, null, [], prefill) });
+  openSheet({ kicker: prefill.contactEmail ? 'For ' + prefill.contactEmail : 'Tasks', title: 'New task', body: taskForm(data, null, [], prefill) });
   document.querySelector('.d-sheet input[name="title"]')?.focus();
 }
 
@@ -729,7 +770,7 @@ function start() {
     });
   }
   let typing = 0;
-  t.search.addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(loadTasks, 350); });
+  t.search.addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(() => loadTasks(), 350); });
   t.filters.addEventListener('submit', (event) => { event.preventDefault(); clearTimeout(typing); loadTasks(); });
   for (const choice of t.views.querySelectorAll('button')) {
     choice.addEventListener('click', () => {
@@ -753,6 +794,8 @@ function start() {
     if (t.data && !t.drawn) paint();
     if (isOld(t.askedAt)) loadTasks();
   });
+  // The number in the menu follows also while another screen is open.
+  onNews(t.board, { key: 'tasks', about: ({ area }) => area === 'tasks', read: (news) => loadTasks({ news }), off: () => loadTasks({ news: () => true }), askedAt: () => t.askedAt });
 }
 
 const ready = () => Boolean(tasks.me?.can.has('tasks') && tasks.started);

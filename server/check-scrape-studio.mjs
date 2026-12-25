@@ -138,6 +138,25 @@ await call('/api/staff/agents', { method: 'POST', data: { name: 'spare', scope: 
 await call('/api/staff/agents/spare', { method: 'DELETE' });
 const spare = (await call('/api/staff/agents', { method: 'POST', data: { name: 'spare' } }, 201)).key;
 await agent('/api/agent/roster', { auth: spare });
+// Scrape Studio may make its key itself. Then only the code of it (its SHA-256) comes here, and no key goes out.
+const ownKey = 'gha_' + 'o'.repeat(43), ownCode = (await import('node:crypto')).createHash('sha256').update(ownKey).digest('hex');
+await agent('/api/agent/scrapes', { auth: ownKey }, 401);
+for (const data of [{ scope: 'scraper', code: ownKey }, { scope: 'scraper', code: ownCode.slice(1) }, { scope: 'all', code: ownCode }, { code: ownCode }]) {
+  await call('/api/staff/agents', { method: 'POST', data: { name: 'own-key', ...data } }, 422);
+}
+assert.deepEqual(Object.keys(await call('/api/staff/agents', { method: 'POST', data: { name: 'own-key', scope: 'scraper', code: ownCode.toUpperCase() } }, 201)), ['agent'], 'no key to show');
+await agent('/api/agent/scrapes', { auth: ownKey });
+await agent('/api/agent/roster', { auth: ownKey }, 403);
+await agent('/api/agent/scrapes', { auth: ownCode }, 401);
+await call('/api/staff/agents', { method: 'POST', data: { name: 'other', scope: 'scraper', code: ownCode } }, 409);
+await call('/api/staff/agents/own-key', { method: 'DELETE' });
+await agent('/api/agent/scrapes', { auth: ownKey }, 401);
+await call('/api/staff/agents', { method: 'POST', data: { name: 'own-key', scope: 'scraper', code: ownCode } }, 409); // a revoked key does not come back
+await agent('/api/agent/scrapes', { auth: ownKey }, 401);
+const nextKey = 'gha_' + 'p'.repeat(43);
+await call('/api/staff/agents', { method: 'POST', data: { name: 'own-key', scope: 'scraper', code: (await import('node:crypto')).createHash('sha256').update(nextKey).digest('hex') } }, 201);
+await agent('/api/agent/scrapes', { auth: nextKey });
+await call('/api/staff/agents/own-key', { method: 'DELETE' });
 
 // 2. Jobs in.
 const post = (body, status) => agent('/api/agent/jobs', { method: 'POST', data: { event: 'jobs', id: 'd1', sent_at: '2026-12-23T10:00:00Z', project: 'gradharbour', part: 1, parts: 1, ...body } }, status);

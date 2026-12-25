@@ -10,7 +10,7 @@ anywhere else.
 |---|---|---|
 | **Code** | Website code, Apply Desk code, tests, docs, the demo client | This repo (GitHub, private) |
 | **Customer** | Anything about a real person: CVs, profile, answers, job lists, applications, emails, sign-ins | The website's database and file store; the Apply Desk computer that works for them |
-| **Secret** | Agent keys, API keys, passwords, tokens | Cloudflare secret settings; `%USERPROFILE%\.gradharbour\` on each agent computer |
+| **Secret** | Agent keys, API keys, passwords, tokens | Cloudflare secret settings; `%USERPROFILE%\.gradharbour\` on each agent computer; only the "Scrape Studio only" key also in the data volume of Scrape Studio at Railway (EU West), which made it |
 
 Customer and Secret data never go in git, in a chat, in an email to the team or in a shared drive.
 

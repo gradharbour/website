@@ -8,7 +8,9 @@ async function servicePrivateRoute(request, env, url, user) {
   if (path === '/api/application-service') return serviceAccount(request,env,user);
   if (path === '/api/application-service/export' && request.method === 'GET') {
     // Everything GradHarbour keeps about this person (their copy of their data). Sign-in secrets (password hash,
-    // session and mailbox tokens) and staff-only notes are left out. Website forms are matched on the account email.
+    // session and mailbox tokens) are left out. The team's notes on their roles and applications are in it. Website forms are matched on the account email.
+    // No setting of the tool and no draft of the facts is in it. The scores and the daily limit that were in it before the link with the tool stay
+    // in it: an evaluation of a person is their data, so only a founder can decide to take one out (24 Dec 2026).
     const email = cleanEmail(user.email || '');
     // All reads below go to the database in one call (gatherReads). One call each made 41, close to the 50 the Free plan allows (QA 23 Dec 2026, H13).
     const reads = gatherReads(db);
@@ -18,19 +20,19 @@ async function servicePrivateRoute(request, env, url, user) {
     const both = (sql) => all(stmt(reads, sql, user.id, email || ''));
     const [profile, cv, cvs, work, permission, permissionEvents, applications, support, supportReplies, searchPreferences, matches,
       decisionEvents, applicationUpdates, jobMail, feedback, availabilityReplies, mailbox, draft, deliverables, sessions, links, services,
-      enquiries, leads, introCalls, jobAccounts, collectLinks, roleSteps, workSettings, applicationSessions, workRuns, setups, inboundMail,
-      contactRecord, activity, checklist, statusEvents, emails, formEntries] = await Promise.all([
+      enquiries, leads, introCalls, jobAccounts, collectLinks, roleSteps, applicationSupport, applicationSessions, workRuns, setups, inboundMail,
+      contactRecord, activity, checklist, statusEvents, emails, formEntries, facts] = await Promise.all([
       getProfile(reads,user.id),getCv(reads,user.id),listTailoredCvs(reads,user.id),
       all(stmt(reads,'SELECT * FROM delegated_work WHERE candidate_id=?',user.id)),
       stmt(reads,'SELECT * FROM application_permissions WHERE candidate_id=?',user.id).first(),
       all(stmt(reads,'SELECT * FROM application_permission_events WHERE candidate_id=? ORDER BY revision',user.id)),
       all(stmt(reads,'SELECT a.* FROM applications a JOIN matches m ON m.id=a.match_id WHERE m.candidate_id=?',user.id)),
-      all(stmt(reads,'SELECT id,message,created_at,reply,replied_at FROM support_messages WHERE candidate_id=?',user.id)),
+      all(stmt(reads,'SELECT id,match_id,message,created_at,reply,replied_at FROM support_messages WHERE candidate_id=?',user.id)),
       mine('SELECT r.message_id,r.reply,r.created_at FROM support_replies r JOIN support_messages s ON s.id=r.message_id WHERE s.candidate_id=? ORDER BY r.created_at'),
       stmt(reads,'SELECT * FROM candidate_search_preferences WHERE candidate_id=?',user.id).first(),
       mine('SELECT id,company,role,location,url,notes,decision,created_at,decided_at FROM matches WHERE candidate_id=? ORDER BY created_at'),
       mine('SELECT match_id,decision,occurred_at FROM match_decision_events WHERE candidate_id=? ORDER BY occurred_at'),
-      mine('SELECT application_id,source,category,sender,subject,received_at,added_by,created_at FROM application_updates WHERE candidate_id=? ORDER BY received_at'),
+      mine('SELECT application_id,source,category,sender,subject,received_at,meeting_json,added_by,created_at FROM application_updates WHERE candidate_id=? ORDER BY received_at'),
       mine('SELECT e.work_id,e.category,e.subject,e.received_at FROM job_mail_events e JOIN delegated_work d ON d.id=e.work_id WHERE d.candidate_id=? ORDER BY e.received_at'),
       mine('SELECT work_id,value,at FROM job_feedback WHERE candidate_id=?'),
       mine('SELECT work_id,address,reply_to,subject,availability,status,created_at FROM availability_replies WHERE candidate_id=?'),
@@ -63,17 +65,23 @@ async function servicePrivateRoute(request, env, url, user) {
         lead_status AS leadStatus,consent,consent_at AS consentAt,do_not_contact AS doNotContact,source,created_at AS createdAt
         FROM crm_people WHERE candidate_id=?1 OR lower(email)=?2`),
       // What the team did on the account (the log names no team member here).
-      mine('SELECT action,actor_kind AS by,occurred_at AS occurredAt FROM staff_activity WHERE candidate_id=?1 OR subject_id=?1 ORDER BY occurred_at LIMIT 5000'),
+      // Not what the team asked the tool for, that it weighed roles or drafted facts, and no change of its settings: how we work with it is ours.
+      mine(`SELECT action,actor_kind AS by,occurred_at AS occurredAt FROM staff_activity WHERE (candidate_id=?1 OR subject_id=?1) AND action NOT LIKE 'Asked the engine:%'
+        AND action NOT LIKE 'Changed the engine settings%' AND action NOT IN ('Took an order back from the engine','Roles evaluated','Facts drafted')
+        ORDER BY occurred_at LIMIT 5000`),
       mine(`SELECT key,value,updated_at AS updatedAt FROM automation_state WHERE substr(key,1,length('details-tick:'||?1||':'))='details-tick:'||?1||':'
         OR key='account-access:'||?1`),
       mine('SELECT e.application_id AS applicationId,e.status,e.occurred_at AS occurredAt FROM application_status_events e JOIN applications a ON a.id=e.application_id JOIN matches m ON m.id=a.match_id WHERE m.candidate_id=? ORDER BY e.occurred_at'),
       mine('SELECT kind,next_at AS queuedFor,sent_at AS sentAt FROM service_mail WHERE candidate_id=? ORDER BY next_at'),
       mine('SELECT match_id AS matchId,step,field,kind,value,created_at AS createdAt FROM applydesk_form_entries WHERE candidate_id=? ORDER BY created_at,step'),
+      // The facts a CV may use, once somebody of the team confirmed them. A draft is a list of what to ask.
+      stmt(reads,'SELECT confirmed_text AS confirmed,confirmed_at AS confirmedAt FROM customer_facts WHERE candidate_id=? AND confirmed_text IS NOT NULL',user.id).first(),
     ]);
     return new Response(JSON.stringify({exportedAt:now(),account:{email,name:user.name||null},profile,searchPreferences,links,permission,
-      permissionEvents,draft,cv,cvs,matches,decisionEvents,work,applications,statusEvents,applicationUpdates,jobMail,feedback,availabilityReplies,mailbox,
-      services,deliverables,sessions,support,supportReplies,emails,forms:{enquiries,leads,introCalls},jobAccounts,collectLinks,roleSteps,workSettings,
-      applicationSessions:applicationSessions.map(row=>({...row,proofScreenshot:Boolean(row.proofScreenshot)})),formEntries,workRuns,setups,checklist,inboundMail,
+      permissionEvents,draft,cv,cvs,matches,decisionEvents,work,applications,statusEvents,
+      applicationUpdates:applicationUpdates.map(({meeting_json,...row})=>({...row,meeting:meeting_json ? JSON.parse(meeting_json) : null})),jobMail,feedback,availabilityReplies,mailbox,
+      services,deliverables,sessions,support,supportReplies,emails,forms:{enquiries,leads,introCalls},jobAccounts,collectLinks,roleSteps,applicationSupport,
+      applicationSessions:applicationSessions.map(row=>({...row,proofScreenshot:Boolean(row.proofScreenshot)})),formEntries,workRuns,setups,checklist,inboundMail,facts,
       contactRecord,activity:activity.map(row=>({...row,action:ourTools(row.action),by:row.by==='agent'?'system':row.by}))},null,2),{headers:{
       'content-type':'application/json','content-disposition':'attachment; filename="GradHarbour-account.json"','cache-control':'private, no-store',
     }});
@@ -94,32 +102,34 @@ async function servicePrivateRoute(request, env, url, user) {
   if(calendar && request.method==='GET') return pilotCalendarRoute(env,user,decodePath(calendar[1]));
   const prep = path.match(/^\/api\/application-service\/([^/]+)\/interview-prep$/);
   if (prep && request.method==='GET') {
-    const row=await stmt(db,"SELECT d.vacancy_json,d.cv_id FROM delegated_work d JOIN applications a ON a.id=d.id WHERE d.id=? AND d.candidate_id=? AND a.first_interview_at IS NOT NULL",decodePath(prep[1]),user.id).first();
+    const row=await stmt(db,"SELECT d.vacancy_json,a.cv_version_id FROM delegated_work d JOIN applications a ON a.id=d.id WHERE d.id=? AND d.candidate_id=? AND a.first_interview_at IS NOT NULL",decodePath(prep[1]),user.id).first();
     if (!row) fail(404,'Interview preparation is not available.');
     const job=JSON.parse(row.vacancy_json);
-    const cv=url.origin+'/api/cv/'+encodeURIComponent(row.cv_id);
     const prompts=(job.required || []).map(requirement=>'- Prepare an example from your CV that shows '+requirement+'. Include what you did and the result.');
-    const body=[job.role+' at '+job.company,'Role listing: '+job.url,'CV sent for this role: '+cv,
-       'Review the exact CV before the interview. Prepare examples that explain your contribution, what you learned, and any results you can verify.',...prompts,
+    const body=[job.role+' at '+job.company,'Role listing: '+job.url,
+       ...(row.cv_version_id ? ['CV sent for this role: '+url.origin+'/api/cv/'+encodeURIComponent(row.cv_version_id),'Review the exact CV before the interview.'] : []),
+       'Prepare examples that explain your contribution, what you learned, and any results you can verify.',...prompts,
        'Confirm the format and time in the original recruiter message. Prepare questions about the role and the team.','','The GradHarbour team'].join('\n');
     return new Response(body,{headers:{'content-type':'text/plain; charset=utf-8','content-disposition':'attachment; filename="GradHarbour-interview-prep.txt"','cache-control':'private, no-store'}});
   }
   const cover = path.match(/^\/api\/application-service\/([^/]+)\/cover$/);
   if (cover && request.method === 'GET') {
-    const row = await stmt(db,'SELECT cover_text FROM delegated_work WHERE id=? AND candidate_id=?',decodePath(cover[1]),user.id).first();
-    if (!row?.cover_text) fail(404,'Cover letter not found.');
-    return new Response(row.cover_text,{headers:{'content-type':'text/plain; charset=utf-8','content-disposition':'attachment; filename="GradHarbour-cover-letter.txt"','cache-control':'private, no-store','x-content-type-options':'nosniff'}});
+    const row = await stmt(db,`SELECT ${sentLetterSql()} AS text FROM matches m LEFT JOIN applications a ON a.match_id=m.id LEFT JOIN delegated_work d ON d.id=m.id AND d.candidate_id=m.candidate_id
+      LEFT JOIN application_cv_versions v ON v.id=${ROLE_CV} WHERE m.id=? AND m.candidate_id=?`,decodePath(cover[1]),user.id).first();
+    if (!row?.text) fail(404,'Cover letter not found.');
+    return new Response(row.text,{headers:{'content-type':'text/plain; charset=utf-8','content-disposition':'attachment; filename="GradHarbour-cover-letter.txt"','cache-control':'private, no-store','x-content-type-options':'nosniff'}});
   }
   fail(404,'This page was not found.');
 }
 
+// The worker gives it a database that sends its reads together (READ_TOGETHER, worker.mjs): one call each made 21.
 async function serviceOperations(env,user,role) {
-  const db = env.DB;
+  const db=env.DB;
   const pilot=controlledPilot(env);
   const pilotFounder=pilot && (await pilotNoticeFounders(env,pilot)).includes(user.email);
   const canReview=role==='owner' || role==='admin' || pilotFounder;
   const pilotCandidate=pilot?.candidate||null;
-  const [customers,work,email,last,issues,deletions,mailboxes,interviews,applicationTiming,files] = await Promise.all([
+  const [customers,work,email,last,issues,deletions,mailboxes,interviews,applicationTiming,files,integrations,unfinished,health,sources,connected,ours] = await Promise.all([
     stmt(db,'SELECT COUNT(*) AS total FROM candidates').first(),
     all(stmt(db,'SELECT state, COUNT(*) AS total FROM delegated_work GROUP BY state')),
     stmt(db,'SELECT COUNT(sent_at) AS accepted, COUNT(*)-COUNT(sent_at) AS pending, COALESCE(SUM(CASE WHEN attempts>0 AND sent_at IS NULL THEN 1 ELSE 0 END),0) AS retrying FROM service_mail').first(),
@@ -144,21 +154,25 @@ async function serviceOperations(env,user,role) {
       FROM sent JOIN consent USING(candidate_id) JOIN candidates c ON c.id=consent.candidate_id
       WHERE sent.first_at>=consent.first_at AND (? IS NULL OR c.email=?)`,pilotCandidate,pilotCandidate).first(),
     stmt(db,FILES_WAITING).first(),
+    jobSwitches(db),
+    stmt(db,"SELECT COUNT(*) AS total FROM candidates c WHERE NOT EXISTS (SELECT 1 FROM application_permissions p WHERE p.candidate_id=c.id AND p.cv_id<>'')").first(),
+    pilotHealth(env),
+    all(stmt(db,"SELECT COALESCE(json_extract(d.vacancy_json,'$.source'),'Provider') AS name,COUNT(*) AS found,SUM(CASE WHEN d.state IN ('submitted','emailed') THEN 1 ELSE 0 END) AS applications,"+`COUNT(${firstReachSql('interview')})`+" AS interviews FROM delegated_work d LEFT JOIN applications a ON a.id=d.id GROUP BY name ORDER BY found DESC")),
+    stmt(db,'SELECT COUNT(*) AS total FROM job_mailboxes WHERE disconnected_at IS NULL').first(),
+    role==='owner' ? forgetOurs(env) : null,
   ]);
   // The other addresses that go with an account (merged in Contacts, or the job mailbox they connected): the owner reads them before the deletion.
-  const reads=gatherReads(db);
-  const ours=deletions.length ? await forgetOurs(env) : [];
   await Promise.all(deletions.map(async request=>{
-    const {emails,goes}=await forgetContacts(reads,request.id,request.email.toLowerCase(),ours);
+    const {emails,goes}=await forgetContacts(db,request.id,request.email.toLowerCase(),ours);
     request.also=emails.filter(email=>email!==request.email.toLowerCase()).map(email=>({email,name:goes.find(row=>row.email===email)?.name||''}));
   }));
-  return json({customers:customers.total,work,email,integrations:await jobSwitches(db),canToggle:role==='owner',mailboxAvailable:jobMailboxEnabled(env),
-    unfinished:(await stmt(db,"SELECT COUNT(*) AS total FROM candidates c WHERE NOT EXISTS (SELECT 1 FROM application_permissions p WHERE p.candidate_id=c.id AND p.cv_id<>'')").first()).total,
-    health:await pilotHealth(env),
+  return json({customers:customers.total,work,email,integrations,canToggle:role==='owner',mailboxAvailable:jobMailboxEnabled(env),
+    unfinished:unfinished.total,
+    health,
     interviews,mailboxes,applicationTiming,
     sourceCapabilities:jobSourceStatus(env),
-    sources:await all(stmt(db,"SELECT COALESCE(json_extract(d.vacancy_json,'$.source'),'Provider') AS name,COUNT(*) AS found,SUM(CASE WHEN d.state IN ('submitted','emailed') THEN 1 ELSE 0 END) AS applications,SUM(CASE WHEN a.first_interview_at IS NOT NULL THEN 1 ELSE 0 END) AS interviews FROM delegated_work d LEFT JOIN applications a ON a.id=d.id GROUP BY name ORDER BY found DESC")),
-    connectedMailboxes:(await stmt(db,"SELECT COUNT(*) AS total FROM job_mailboxes WHERE disconnected_at IS NULL").first()).total,last:last?JSON.parse(last.value):null,
+    sources,
+    connectedMailboxes:connected.total,last:last?JSON.parse(last.value):null,
     pilot:Boolean(pilot),connected:Boolean(env.GRADHARBOUR_SERVICE_RUN_KEY && (pilot || jobGatewayReady(env))),
     // Files of deleted accounts that storage has not removed yet: the owner's "Retry file removal" button shows while there are any (G4).
     pendingFiles:files.pending,
@@ -249,21 +263,23 @@ async function serviceApproveDeletion(request,env,user) {
     stmt(db,`UPDATE staff_activity SET action=trim(replace(replace(' '||CASE WHEN action LIKE 'Signed in to % for %' THEN substr(action,1,instr(action,' for ')-1) ELSE action END||' ',
       COALESCE((SELECT email FROM candidates WHERE id=?1),''),'a deleted customer'),COALESCE(' '||(SELECT NULLIF(trim(name),'') FROM candidate_profiles WHERE candidate_id=?1)||' ',''),' a deleted customer '))
       WHERE candidate_id=?1 OR subject_id=?1`,id),
-    // The activity log keeps what happened and who on the team did it, without this person's identity. A teammate may have a customer
-    // account too: what they did for others is the team's record.
+    // The activity log keeps what happened and who on the team did it, without this person's identity and the numbers of their roles and CVs.
+    // A teammate may have a customer account too: what they did for others is the team's record.
     stmt(db,`UPDATE staff_activity SET actor_id=CASE WHEN actor_id=?1 AND actor_kind IN ('customer','visitor') THEN 'deleted-account' ELSE actor_id END,
       actor_email=CASE WHEN actor_id=?1 AND actor_kind IN ('customer','visitor') THEN 'deleted account' ELSE actor_email END,
-      subject_id=CASE WHEN subject_id=?1 THEN 'deleted-account' ELSE subject_id END, candidate_id=NULL, details=NULL
+      subject_id=CASE WHEN subject_id=?1 OR subject_id IN (SELECT id FROM matches WHERE candidate_id=?1 UNION SELECT id FROM application_cv_versions WHERE candidate_id=?1
+        UNION SELECT a.id FROM applications a JOIN matches m ON m.id=a.match_id WHERE m.candidate_id=?1) THEN 'deleted-account' ELSE subject_id END, candidate_id=NULL, details=NULL
       WHERE (actor_id=?1 AND actor_kind IN ('customer','visitor')) OR candidate_id=?1 OR subject_id=?1`,id),
     stmt(db,'INSERT OR IGNORE INTO service_file_deletions SELECT id,? FROM candidate_cvs WHERE candidate_id=? UNION SELECT id,? FROM application_cv_versions WHERE candidate_id=? UNION SELECT id,? FROM cv_cleanup WHERE candidate_id=?',now(),id,now(),id,now(),id),
-    // Apply Desk's per-customer markers kept in automation_state: checklist ticks, the account-access consent some gave before 23 Dec 2026, ask stamps and each role's open-check and proof.
-    stmt(db,`DELETE FROM automation_state WHERE substr(key,1,length('details-tick:'||?1||':'))='details-tick:'||?1||':' OR key='account-access:'||?1
-      OR substr(key,1,length('details-ask:'||?1||':'))='details-ask:'||?1||':'
-      OR key IN ('deletion-task:'||?1,'applydesk-weekly:'||?1,'applydesk-pause-mail:'||?1,'applydesk-mbox:'||?1,'applydesk-mail:'||?1,'applydesk-mail-cursor:'||?1,'applydesk-run-fail:'||?1)
-      OR substr(key,1,length('applydesk-mbox-task:'||?1||':'))='applydesk-mbox-task:'||?1||':'
-      OR substr(key,1,length('applydesk-mbox-try:'||?1||':'))='applydesk-mbox-try:'||?1||':'
-      OR substr(key,1,length('applydesk-weekly-try:'||?1||':'))='applydesk-weekly-try:'||?1||':'
-      OR key IN (SELECT 'applydesk-open:'||id FROM matches WHERE candidate_id=?1) OR key IN (SELECT 'applydesk-proof:'||id FROM matches WHERE candidate_id=?1)`,id),
+    // Their markers in automation_state. A key is a name, a colon and what it is about: the customer, or one of their roles, applications,
+    // paid services or application sessions, with a time or an item behind it in some. By that rule, so a new marker needs no line here.
+    stmt(db,`WITH ids AS (SELECT id FROM matches WHERE candidate_id=?1 UNION SELECT a.id FROM applications a JOIN matches m ON m.id=a.match_id WHERE m.candidate_id=?1
+        UNION SELECT id FROM customer_services WHERE candidate_id=?1 UNION SELECT id FROM applydesk_cloud_sessions WHERE candidate_id=?1),
+      marks AS (SELECT key,substr(key,instr(key,':')+1)||':' AS about FROM automation_state WHERE instr(key,':')>0)
+      DELETE FROM automation_state WHERE key IN (SELECT key FROM marks WHERE substr(about,1,length(?1)+1)=?1||':' OR substr(about,1,instr(about,':')-1) IN (SELECT id FROM ids))`,id),
+    // The team's tasks stay, without the links to the customer and the role. Older notes held the account's number.
+    stmt(db,`UPDATE staff_tasks SET notes=replace(notes,'customer ID '||?1||')','customer ID deleted)'),candidate_id=NULL,match_id=NULL
+      WHERE candidate_id=?1 OR match_id IN (SELECT id FROM matches WHERE candidate_id=?1) OR instr(notes,'customer ID '||?1||')')>0`,id),
     stmt(db,'DELETE FROM application_updates WHERE candidate_id=?',id),
     stmt(db,'DELETE FROM application_status_events WHERE application_id IN (SELECT a.id FROM applications a JOIN matches m ON m.id=a.match_id WHERE m.candidate_id=?)',id),
     stmt(db,'DELETE FROM applications WHERE match_id IN (SELECT id FROM matches WHERE candidate_id=?)',id),
@@ -272,7 +288,7 @@ async function serviceApproveDeletion(request,env,user) {
     stmt(db,'DELETE FROM application_cv_versions WHERE candidate_id=?',id),
     stmt(db,'DELETE FROM support_replies WHERE message_id IN (SELECT id FROM support_messages WHERE candidate_id=?)',id),
   ];
-  for (const table of ['mail_drafts','recruiter_message_claims','vacancy_send_claims','customer_setups','hiring_contact_sends','applydesk_form_entries','applydesk_cloud_sessions','applydesk_collect_links','applydesk_portal_accounts','applydesk_queue','applydesk_runs','applydesk_autopilot','candidate_links','customer_services','agent_leases','agent_records','agent_records_extra','service_deliverables','job_mailbox_states','job_mailboxes','onboarding_drafts','job_feedback','availability_replies','service_mail','delegated_work','application_permission_events','application_permissions','service_deletion_requests','candidate_search_preferences','candidate_profiles','candidate_cvs','cv_cleanup','support_messages','matches','automation_runs','inbound_mail']) {
+  for (const table of ['engine_orders','engine_runs','engine_settings','customer_facts','mail_drafts','recruiter_message_claims','vacancy_send_claims','customer_setups','hiring_contact_sends','applydesk_form_entries','applydesk_cloud_sessions','applydesk_collect_links','applydesk_portal_accounts','applydesk_queue','applydesk_runs','applydesk_autopilot','candidate_links','customer_services','agent_leases','agent_records','agent_records_extra','service_deliverables','job_mailbox_states','job_mailboxes','onboarding_drafts','job_feedback','availability_replies','service_mail','delegated_work','application_permission_events','application_permissions','service_deletion_requests','candidate_search_preferences','candidate_profiles','candidate_cvs','cv_cleanup','support_messages','matches','automation_runs','inbound_mail']) {
     queries.push(stmt(db,'DELETE FROM '+table+' WHERE candidate_id=?',id));
   }
   queries.push(stmt(db,'DELETE FROM candidates WHERE id=?',id));

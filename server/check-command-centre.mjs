@@ -206,6 +206,20 @@ assert.deepEqual(combined.followUps.map((item) => [item.id, item.dueOn]), [['a-a
 const report = await call('/api/staff/reporting' + range, { headers: owner });
 assert.deepEqual(report.daily, [{day:'2026-06-20',applications:2,interviews:2,offers:0,accounts:0,leads:0,support:1,employerUpdates:1}]);
 assert.deepEqual(report.cohort, { applications: 2, interviews: 2 });
+// An offer that is only in the employer's message counts on the day it came, here and on Today (customer-services.mjs, firstReachSql).
+{
+  match('m-offer-only', 'bob', 'Offer role');
+  insert(`INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at) VALUES ('a-offer-only', 'm-offer-only', 'submitted', '', '', ?, ?)`, fixtureTime, fixtureTime);
+  const before = (await call('/api/staff/overview', { headers: owner })).totals;
+  insert(`INSERT INTO application_updates (id,application_id,candidate_id,source,category,received_at,added_by,created_at) VALUES ('u-offer-only','a-offer-only','bob','email','offer',?,'agent:x',?)`, fixtureTime, fixtureTime);
+  const [day] = (await call('/api/staff/reporting' + range, { headers: owner })).daily;
+  assert.deepEqual([day.applications, day.interviews, day.offers], [3, 3, 1]);
+  // Written down on the day it came: a message can never be dated after that (updateReceivedAt in customer-links.mjs).
+  sql.prepare("UPDATE application_updates SET received_at = ?1, created_at = ?1 WHERE id = 'u-offer-only'").run(at);
+  const after = (await call('/api/staff/overview', { headers: owner })).totals;
+  assert.deepEqual([after.interviews - before.interviews, after.offers - before.offers], [1, 1]);
+  sql.exec("DELETE FROM application_updates WHERE id = 'u-offer-only'; DELETE FROM applications WHERE id = 'a-offer-only'; DELETE FROM matches WHERE id = 'm-offer-only'");
+}
 assert.equal(report.bookingCount, 1);
 assert.equal(report.scheduledInterviews, 1);
 assert.equal(report.snapshot.customers, 2);
@@ -336,7 +350,9 @@ console.log('Passed operations reporting, combined calendar and employer inbox: 
   assert.ok(plan(phones).some((step) => /SEARCH l USING INDEX funnel_leads_email/.test(step)), plan(phones).join('\n'));
   // The replies of an application too: its own rows only, so the count does not read every employer message again for each one.
   const answers = plan(asked.find((statement) => /AS replies/.test(statement.query))).filter((step) => /^(SCAN|SEARCH) [ue] /.test(step));
-  assert.deepEqual(answers.map((step) => step.split(' USING ')[0]), ['SEARCH u', 'SEARCH e'], answers.join('\n'));
+  // The interviews and the offers are counted in the same statement, and it looks everything up as well.
+  assert.deepEqual(answers.slice(0, 2).map((step) => step.split(' USING ')[0]), ['SEARCH u', 'SEARCH e'], answers.join('\n'));
+  assert.ok(answers.every((step) => /^SEARCH . USING .*INDEX/.test(step)), answers.join('\n'));
 
   // One customer's applications, whatever their age: the console asks for them when it filters by customer (H7).
   const cian = await get('/api/staff/overview?customer=cian');
@@ -386,7 +402,7 @@ console.log('Passed operations reporting, combined calendar and employer inbox: 
   asked.length = 0;
   const card = row('cian', await get('/api/staff/progress'));
   assert.deepEqual([card.appliedTotal, card.interviews, card.offers, card.lastUpdate, card.pendingReview, card.appliedThisWeek, card.atsAverage, card.matchAverage, card.deliverablesOpen, card.nextSession],
-    [4, 1, 1, cianLast, 0, 0, 86, 60, 1, null]);
+    [4, 2, 1, cianLast, 0, 0, 86, 60, 1, null], 'an offer counts as an interview too, as on the customer\'s own page');
   const dan = row('dan', await get('/api/staff/progress'));
   assert.deepEqual([dan.appliedTotal, dan.interviews, dan.offers, dan.lastUpdate], [2, 0, 0, at]);
   assert.ok(asked.some((statement) => /FROM candidates c/.test(statement.query)));
@@ -466,11 +482,12 @@ console.log('Passed Today and Customers with real amounts of data: sent dates, r
   pipeline.button('Cian Synthetic', pipeline.rows()[1]).click();
   assert.deepEqual(pipeline.sent, [['gh:open-customer', { id: 'cian', email: 'cian@example.com', tab: 'jobs', job: 'cian-interview' }]]);
 
-  // The customer reads the note, so every label says so (B1).
-  assert.ok(pipeline.all('#cc-pipeline thead th').some((cell) => cell.textContent === 'Note to the customer'));
+  // The team alone reads the note on its screens, so no label says that the customer sees it. The copy of their records that a
+  // customer may download holds it, and the box says that too.
+  assert.ok(pipeline.all('#cc-pipeline thead th').some((cell) => cell.textContent === 'Team note'));
   pipeline.document.querySelector('[data-notes="cian-due"]').click();
-  assert.match(pipeline.document.activeElement.getAttribute('aria-label'), /^Note to the customer for /);
-  assert.match(pipeline.document.getElementById('cc-note-hint').textContent, /^The customer sees this\. Enter saves/);
+  assert.match(pipeline.document.activeElement.getAttribute('aria-label'), /^Team note for /);
+  assert.match(pipeline.document.getElementById('cc-note-hint').textContent, /^The team reads this\. The customer’s data download has it too\. Enter saves/);
 
   // The email that is ready to send greets a customer by first name. Somebody saved under their address has no name to greet (B12).
   const greeting = (id) => {
@@ -596,7 +613,8 @@ console.log('Passed Today and Customers with real amounts of data: sent dates, r
   assert.equal(kind(waits), 'Approval');
   assert.deepEqual(follow(waits), [['gh:apply-queue', { state: 'ready-to-decide' }]]);
   assert.equal(today.address.hash, '#apply-queue');
-  assert.equal(kind(lines()[0]), 'Engine', 'a fault in the engine stands on top, not behind "Show all"');
+  // Only a call that starts within the hour stands above it. The calls of this check are made around the real clock, so just after midnight there is one.
+  assert.equal(kind(lines().find((item) => kind(item) !== 'Call')), 'Engine', 'a fault in the engine stands on top, not behind "Show all"');
   assert.deepEqual(lines().filter((item) => kind(item) === 'Renewal').map((item) => item.textContent.match(/ends in \d days/)?.[0]), ['ends in 2 days', 'ends in 6 days'], 'the service that ends first stands first');
   const [renewal] = action(/Application Support for Nuala Synthetic ends in 6 days/);
   assert.equal(kind(renewal), 'Renewal');
@@ -921,13 +939,13 @@ console.log('Passed Today and Customers with real amounts of data: sent dates, r
     await page.settle();
     status = 500;
     press(page.document, 'r');
-    await page.settle();
+    await page.until(() => text(page, 'cc-stamp') !== 'Refreshing…', 'the answer of the refresh');
     assert.equal(text(page, 'cc-stamp'), 'Not refreshed. Trying again in a minute');
     press(page.document, 'p');
     assert.equal(text(page, 'cc-stamp'), 'Paused · Not refreshed', 'paused: it does not try again by itself');
     status = 401;
     press(page.document, 'r');
-    await page.settle();
+    await page.until(() => text(page, 'cc-stamp') !== 'Refreshing…', 'the answer of the refresh');
     assert.match(text(page, 'cc-stamp'), /Reload the page to log in/);
   });
 
@@ -1004,6 +1022,17 @@ console.log('Passed Today and Customers with real amounts of data: sent dates, r
     job.classList.remove('is-dragging');
     assert.equal(minute(), 1);
     await page.settle();
+
+    // The more applications there are, the more each question reads: with 1,200 of them it is asked every 3 minutes.
+    const many = await command('pipeline', { fetch: async (path, options) => {
+      const answer = await site(path, options);
+      return String(path).includes('/overview') ? Response.json({ ...await answer.json(), pipelineTotal: 1200 }) : answer;
+    } });
+    await many.until(() => many.rows().length, 'the applications');
+    const after = (minutes) => { const now = Date.now; Date.now = () => now() + minutes * 61000; many.document.dispatchEvent(new Event('visibilitychange')); Date.now = now; return many.asked().length; };
+    many.asked();
+    assert.deepEqual([after(1), after(2), after(3)], [0, 0, 1]);
+    await many.settle();
   });
   assert.deepEqual(wrong, []);
 }

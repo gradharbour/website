@@ -283,7 +283,7 @@ const AUTOMATION_RUN_CALLS = 4;
 // never read once three automations were on, and nobody was told).
 const AUTOMATION_WAITING = 'tick_waiting';
 const AUTOMATION_STEPS = { mail: 'Job emails and follow-ups', purge: 'Portal password clean-up', watchdog: 'Apply Desk watchdog', mailboxes: 'Job mailbox check',
-  needs: 'Needs a person digest', cloud: 'Cloud session clean-up', 'customer-mail': 'Customer emails', pause: 'Apply Desk pause emails',
+  needs: 'Needs a person digest', cloud: 'Cloud session clean-up', start: 'Ready customers start by themselves', 'customer-mail': 'Customer emails', pause: 'Apply Desk start and pause emails',
   drafts: 'Email drafts', support: 'Support AI drafts' };
 
 // Wraps env.DB for one tick so every D1 call (a batch counts once) adds to meter.used; fetches are added by the runner.
@@ -343,9 +343,9 @@ const AUTOMATION_SOURCES = {
     GROUP BY a.id ORDER BY ts, a.id LIMIT 100`],
   'reply.received': [['application_updates'], `SELECT id, created_at AS ts, candidate_id AS candidate FROM application_updates
     WHERE created_at >= ?1 ORDER BY created_at, id LIMIT 100`],
-  // Not the notices Apply Desk puts on a customer's dashboard (applydeskAskCustomer): those come from the team.
+  // Not the notices Apply Desk puts on a customer's dashboard (applydeskAskCustomer): those come from the team. Both spellings of its name (applydeskBothNames).
   'support.created': [['support_messages'], `SELECT id, created_at AS ts, candidate_id AS candidate FROM support_messages
-    WHERE created_at >= ?1 AND message NOT LIKE 'Apply Desk:%' ORDER BY created_at, id LIMIT 100`],
+    WHERE created_at >= ?1 AND message NOT LIKE 'Apply Desk:%' AND message NOT LIKE 'ApplyJet:%' ORDER BY created_at, id LIMIT 100`],
   // A WhatsApp chat handed to the team (whatsapp.mjs). A chat handed over again later is a new event.
   'whatsapp.handoff': [['wa_chats'], `SELECT id || '@' || handoff_at AS id, handoff_at AS ts, NULL AS candidate, handoff_reason AS reason FROM wa_chats
     WHERE handoff_at >= ?1 ORDER BY handoff_at, id LIMIT 100`],
@@ -394,10 +394,14 @@ async function automationSourceRows(read, type, cursor) {
   return [{ id: last.at, ts: last.at, candidate: null, result: last.discoveryFailure ? 'failed' : 'ok' }];
 }
 
-// step.stuck: a step whose light turns red since the last scan. The light of every step is kept (state: the scan's own read of
-// automation_state), so a step that stays red fires once.
+// step.stuck: a step whose light turned red since the last look. The light of every step is kept (state: the scan's own read of
+// automation_state), so a step that stays red fires once. It looks once an hour (stuck_at): a step turns red after hours or days, and
+// failed mail has its own event (mail.failed), so a look every few minutes only cost the database.
+const AUTOMATION_STUCK_MS = 3600000;
 async function automationStuck(env, at, writes, state) {
-  const { steps } = await workflowStepData(env);
+  if (state.get('stuck_at') > automationLater(at, -AUTOMATION_STUCK_MS)) return [];
+  writes.push(automationStateSet(env.DB, 'stuck_at', at, at));
+  const { steps } = await workflowStepData(env, null, { lightOnly: true, without: AUTOMATION_NEVER_RED });
   const kept = new Map([...state].filter(([key]) => key.startsWith('light:')).map(([key, value]) => [key.slice(6), value]));
   const events = [];
   for (const step of steps) {
@@ -433,7 +437,8 @@ async function automationScan(env, at) {
   const [ruleRows, tableRows, stateRows] = await Promise.all([
     list('SELECT * FROM automation_rules WHERE enabled = 1'),
     list("SELECT name FROM sqlite_master WHERE type = 'table'"),
-    list("SELECT key, value FROM automation_state WHERE key LIKE 'cursor:%' OR key LIKE 'light:%' OR key = 'scan_next'"),
+    // Ranges, not LIKE: LIKE reads every key of the table (';' is the character after ':').
+    list("SELECT key, value FROM automation_state WHERE (key >= 'cursor:' AND key < 'cursor;') OR (key >= 'light:' AND key < 'light;') OR key IN ('scan_next', 'stuck_at')"),
   ]);
   if (!ruleRows.length) return 0;
   const rules = ruleRows.map(automationRuleOut);
@@ -698,9 +703,13 @@ async function automationTick(env) {
   // is not on the meter), the drafts step up to 12 (one batch per kind of draft), and 3 calls stay free for the clean-up below.
   // A busy tick leaves them to the next one, and the 07:00 run (accessScheduled) sends every queued customer email once a day.
   const left = () => AUTOMATION_TICK_CALLS - 3 - meter.used;
+  // Ready customers start by themselves, one a check and in the support hours only, when an owner turned it on (engineAutoStart,
+  // engine-staff.mjs): at most 8 calls. Before the emails, so the email about the start can go in the same run.
+  await step('start', left() >= 8, 'Start of ready customers', () => engineAutoStart(meter.env, at));
   await step('customer-mail', left() >= 7, 'Customer email step', () => customerMailTick(meter.env, at, { limit: Math.min(4, Math.floor((left() - 3) / 5)) }));
-  // The Apply Desk "paused" email after a pause of 10 minutes (applydesk-autopilot.mjs): one query when there is none.
-  await step('pause', left() >= 6, 'Apply Desk pause emails', () => applydeskPauseMails(meter.env, at, { limit: 1 }));
+  // The Apply Desk "paused" email after a pause of 10 minutes, and "started" when many were started together (applydesk-autopilot.mjs): one
+  // query when there is none, then up to 5 calls for each email.
+  await step('pause', left() >= 6, 'Apply Desk start and pause emails', () => applydeskPauseMails(meter.env, at, { limit: Math.min(4, Math.floor((left() - 1) / 5)) }));
   await step('drafts', left() >= 12, 'Email drafts step', () => mailDraftsTick(meter.env, at));
   // AI draft answers to support@ mail (support-drafts.mjs): one mail a tick, up to 10 calls with its model fetch. Without the
   // model key it makes no call; with the key but the owner's switch off, one.
@@ -723,7 +732,7 @@ async function automationTick(env) {
     await stmt(env.DB, "DELETE FROM automation_runs WHERE status <> 'queued' AND COALESCE(done_at, created_at) < ?",
       automationLater(at, -AUTOMATION_KEEP_DAYS * 86400000)).run();
     // The "asked about once" marks of AI support drafts (support-drafts.mjs) are needed only while a mail is new.
-    await stmt(env.DB, "DELETE FROM automation_state WHERE key LIKE 'support-ai:%' AND updated_at < ?",
+    await stmt(env.DB, "DELETE FROM automation_state WHERE key >= 'support-ai:' AND key < 'support-ai;' AND updated_at < ?",
       automationLater(at, -SUPPORT_AI_KEEP_DAYS * 86400000)).run();
   }
 }

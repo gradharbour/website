@@ -48,7 +48,7 @@ body.staff-page .cd-tools { display: flex; flex-wrap: wrap; align-items: flex-en
 body.staff-page :is(.cd-tools label, .cd-pop label) { display: grid; gap: 4px; min-width: 0; font-size: 13px; font-weight: 600; }
 body.staff-page .cd-tools .cd-search { flex: 1 1 220px; }
 body.staff-page :is(.cd-tools, .cd-pop) :is(select, input) { width: 100%; min-height: 40px; }
-body.staff-page .cd-seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 12px; }
+body.staff-page .cd-seg { display: inline-flex; justify-self: start; gap: 2px; padding: 3px; border-radius: 12px; }
 body.staff-page .cd-seg button { min-height: 34px; padding: 0 14px; border: 0; font: 600 13.5px/1 var(--font); cursor: pointer; }
 body.staff-page .cd-count { margin: 0 0 12px; color: var(--d-ink-2); font-size: 13.5px; }
 body.staff-page .cd-empty { margin: 0; color: var(--d-ink-2); }
@@ -60,15 +60,15 @@ body.staff-page .cd-drop[popovertarget]::after { content: ''; flex: none; width:
 body.staff-page .cd-drop[aria-expanded="true"]::after { margin-top: 3px; transform: rotate(-135deg); }
 body.staff-page .cd-drop.is-quiet { min-height: 34px; padding: 4px 2px; border: 0; background: none; color: var(--g-accent-text, var(--d-accent)); font: 600 13.5px/1.3 var(--font); text-align: left; cursor: pointer; }
 /* Beside its button (--x, --y from staff-customer-kit.js), above it when there is no room under it. */
-body.staff-page .cd-pop { position: fixed; inset: var(--y, 0) auto auto var(--x, 0); width: max-content; min-width: 200px; max-width: min(340px, calc(100vw - 24px)); max-height: min(420px, 70dvh); margin: 0; padding: 8px; border: 1px solid var(--d-line); border-radius: 14px; background: var(--g-solid, var(--d-card)); color: var(--ink); box-shadow: 0 16px 40px -12px rgb(0 0 0 / .35); overflow: auto; }
+body.staff-page .cd-pop { position: fixed; inset: var(--y, 0) auto auto var(--x, 0); width: max-content; min-width: 200px; max-width: min(340px, calc(100vw - 24px)); max-height: min(420px, 70dvh); margin: 0; padding: 6px; overflow: auto; }
 body.staff-page .cd-pop[data-above] { inset: auto auto var(--y, 0) var(--x, 0); }
 body.staff-page .cd-pop:popover-open { display: grid; gap: 4px; }
-body.staff-page .cd-pop-item { display: flex; align-items: center; min-height: 44px; padding: 6px 12px; border: 0; border-radius: 10px; background: none; color: var(--ink); font: 500 15px/1.3 var(--font); text-align: left; text-decoration: none; cursor: pointer; }
+body.staff-page .cd-pop-item { display: flex; align-items: center; min-height: 44px; padding: 6px 12px; border: 0; border-radius: 12px; background: none; color: var(--ink); font: 500 15px/1.3 var(--font); text-align: left; text-decoration: none; cursor: pointer; }
 body.staff-page .cd-pop-list { display: grid; margin: 0 4px 6px; padding: 0; list-style: none; }
 body.staff-page .cd-pop-list li { display: grid; gap: 1px; padding: 8px 4px; border-bottom: 1px solid var(--d-line); font-size: 14px; }
 body.staff-page .cd-pop-list li:last-child { border-bottom: 0; }
 body.staff-page .cd-pop-list span { color: var(--d-ink-2); font-size: 13px; }
-body.staff-page .cd-pop-list [data-tone="warn"] { color: var(--d-warn); font-weight: 600; }
+body.staff-page .cd-pop-list [data-tone="warn"] { color: color-mix(in srgb, var(--d-warn) 80%, var(--ink)); font-weight: 600; } /* the amber alone is 4.1:1 on glass */
 body.staff-page .cd-pop.is-form { gap: 12px; padding: 14px; }
 body.staff-page .cd-pop.is-form:popover-open { gap: 12px; }
 
@@ -131,10 +131,11 @@ body.staff-page #service-access td .gh-small { display: block; }
 /* ---------- A customer's window ---------- */
 html body.customer-page.dash.staff-page .cd-ws { background: var(--g-bg); }
 body.staff-page .cd-ws { width: min(1080px, calc(100vw - 24px)); max-width: none; height: min(94dvh, 1000px); max-height: none; margin: auto; padding: 0; border: 0; border-radius: 20px; color: var(--ink); box-shadow: 0 30px 80px rgb(0 0 0 / .35); overflow: hidden; }
-body.staff-page .cd-ws[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); animation: cd-ws-in .22s ease; }
-body.staff-page .cd-ws::backdrop { background: rgb(0 0 0 / .45); }
+/* The head lies over the body, so what is scrolled goes by under its glass. --top is its height (staff-customer-window.js). */
+body.staff-page .cd-ws[open] { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); animation: cd-ws-in .22s ease; }
+body.staff-page .cd-ws > * { grid-area: 1 / 1; }
 @keyframes cd-ws-in { from { opacity: 0; transform: translateY(12px); } }
-body.staff-page .cd-ws-top { min-width: 0; border-bottom: 1px solid var(--d-line); background: var(--g-card, var(--d-card)); }
+body.staff-page .cd-ws-top { z-index: 2; align-self: start; min-width: 0; }
 body.staff-page .cd-ws-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 16px 20px 10px; }
 body.staff-page .cd-avatar.is-large { width: 48px; height: 48px; font-size: 17px; }
 body.staff-page .cd-ws-who { display: grid; flex: 1 1 280px; gap: 3px; min-width: 0; }
@@ -151,7 +152,7 @@ html body.customer-page.dash.staff-page .cd-ws-tabs button[aria-selected="true"]
 body.staff-page .cd-ws-status { margin: 0; padding: 8px 20px; border-top: 1px solid var(--d-line); color: var(--d-good); font-size: 14px; font-weight: 600; }
 body.staff-page .cd-ws-status:empty { display: none; }
 body.staff-page .cd-ws-status[data-error] { color: var(--d-bad); }
-body.staff-page .cd-ws-body { display: grid; align-content: start; gap: 12px; min-width: 0; min-height: 0; padding: 14px 20px 24px; overflow-y: auto; overscroll-behavior: contain; }
+body.staff-page .cd-ws-body { display: grid; align-content: start; gap: 12px; min-width: 0; min-height: 0; padding: calc(var(--top, 122px) + 14px) 20px 24px; scroll-padding-top: calc(var(--top, 122px) + 14px); overflow-y: auto; overscroll-behavior: contain; }
 body.staff-page .cd-ws-body:focus { outline: none; }
 
 /* What a tab is made of: cards, two beside each other, lines and small forms. */
@@ -199,7 +200,7 @@ body.staff-page :is(.cd-folded, .cd-reports) { display: grid; gap: 10px; min-wid
 body.staff-page .cd-more { justify-self: start; }
 
 body.staff-page .cd-form { display: grid; gap: 12px; min-width: 0; margin: 0; padding: 0; border: 0; background: none; box-shadow: none; }
-body.staff-page .cd-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 12px; align-items: end; }
+body.staff-page .cd-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 12px; align-items: start; }
 body.staff-page .cd-fields > .is-wide { grid-column: 1 / -1; }
 body.staff-page .cd-form label { display: grid; gap: 4px; min-width: 0; font-size: 13.5px; font-weight: 600; }
 body.staff-page .cd-form label small { color: var(--d-ink-2); font-size: 12.5px; font-weight: 400; }
@@ -295,11 +296,115 @@ body.staff-page :is(.cd-kpi, .cd-stat, .cd-pop-item, .cd-name, .cd-drop, .cd-tod
   body.staff-page .cd-ws .button { padding-inline: 14px; }
   body.staff-page .cd-ws-tabs { padding: 0 4px; }
   body.staff-page .cd-ws-status { padding: 8px 14px; }
-  body.staff-page .cd-ws-body { padding: 10px 10px 20px; }
+  body.staff-page .cd-ws-body { padding: calc(var(--top, 191px) + 10px) 10px 20px; scroll-padding-top: calc(var(--top, 191px) + 10px); }
   body.staff-page .cd-facts > div { grid-template-columns: minmax(0, 1fr); }
   body.staff-page .cd-languages > div { grid-template-columns: minmax(0, 1fr) 92px; }
 }
 @media (prefers-reduced-motion: reduce) {
   body.staff-page .cd-ws[open] { animation: none; }
   body.staff-page :is(.cd-meter > span, .cd-kpi, .cd-card, .cd-stat, .cd-today > summary::after, .cd-fold > summary::after) { transition: none; }
+}
+
+/* ---------- The CV with its score (staff-cv-panel.js): Jobs applied, CVs and the Apply queue ---------- */
+body.staff-page .cvp { display: grid; gap: 14px; min-width: 0; container: cvp / inline-size; }
+/* The place it will need, so that little moves when it is there. */
+body.staff-page .cvp[aria-busy]:not(:has(.cvp-body)) { align-content: start; min-height: 560px; }
+body.staff-page .cd-cv-list > li > .cvp { flex: 1 1 100%; padding: 6px 0 8px; }
+body.staff-page .cvp-top { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 16px; min-width: 0; }
+body.staff-page .cvp-pick { display: grid; gap: 4px; min-width: 0; max-width: 100%; font-size: 13px; font-weight: 600; }
+body.staff-page .cvp-pick select { min-width: 0; max-width: 100%; min-height: 40px; padding: 6px 10px; font: 500 14px/1.4 var(--font); }
+body.staff-page .cvp-body { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-items: start; gap: 18px; min-width: 0; }
+body.staff-page .cvp-pages { display: grid; gap: 10px; min-width: 0; }
+/* While a CV loads its place has the height of a page already: the buttons under it do not move away from under a finger. */
+body.staff-page .cvp-pages .cv-view-pages:has(> [role="status"]) { align-content: start; aspect-ratio: 595 / 842; }
+body.staff-page .cvp-pages .cv-view-pages:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+body.staff-page .cvp-side { display: grid; align-content: start; gap: 14px; min-width: 0; }
+body.staff-page .cvp-side h4, body.staff-page .cvp-one h4 { margin: 0; color: var(--ink); font: 600 13.5px/1.35 var(--font); }
+body.staff-page .cvp-score { display: flex; align-items: center; gap: 14px; min-width: 0; }
+body.staff-page .cvp-score > div { display: grid; gap: 2px; min-width: 0; }
+body.staff-page .cvp-score > div > strong { font: 600 16px/1.3 var(--font); }
+body.staff-page .cvp-ring { position: relative; display: grid; flex: none; place-items: center; width: 68px; height: 68px; color: var(--d-ink-2); }
+body.staff-page .cvp-ring[data-tone="good"] { color: var(--d-good); }
+body.staff-page .cvp-ring[data-tone="warn"] { color: var(--d-warn); }
+body.staff-page .cvp-ring[data-tone="bad"] { color: var(--d-bad); }
+body.staff-page .cvp-ring svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
+body.staff-page .cvp-ring circle { fill: none; stroke-width: 3.2; }
+body.staff-page .cvp-track { stroke: color-mix(in srgb, var(--d-ink-2) 24%, transparent); }
+body.staff-page .cvp-fill { stroke: currentColor; stroke-linecap: round; }
+body.staff-page .cvp-ring strong { position: relative; color: var(--ink); font: 700 20px/1 var(--font); font-variant-numeric: tabular-nums; }
+body.staff-page .cvp-parts { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+body.staff-page .cvp-parts li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; font-size: 14px; }
+body.staff-page .cvp-parts li > :nth-child(2) { color: var(--d-ink-2); font-variant-numeric: tabular-nums; }
+body.staff-page .cvp-parts .cd-meter { grid-column: 1 / -1; }
+body.staff-page :is(.cvp-words, .cvp-checks) { display: grid; justify-items: start; gap: 6px; min-width: 0; }
+body.staff-page .cvp-words li { max-width: 100%; overflow-wrap: anywhere; }
+body.staff-page .cvp-open { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 14px; overflow-wrap: anywhere; }
+body.staff-page .cvp-open strong { color: var(--d-warn); }
+body.staff-page .cvp-change { margin: 0; font-size: 14px; }
+body.staff-page .cvp-change strong { font-size: 18px; }
+body.staff-page .cvp-asked { align-self: center; }
+body.staff-page .cvp-place:empty { display: none; }
+body.staff-page .cvp-letter { display: grid; justify-items: start; gap: 8px; }
+body.staff-page .cvp-letter p { width: 100%; max-height: 320px; margin: 0; padding: 14px; overflow: auto; border: 1px solid var(--d-line); border-radius: 12px; font-size: 14px; line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; }
+body.staff-page .cvp-one { display: grid; align-content: start; gap: 6px; min-width: 0; }
+body.staff-page .cvp-seg { display: none; }
+/* Two CVs beside each other need the whole width; what changed stands above them. */
+body.staff-page .cvp[data-compare] .cvp-body { grid-template-columns: minmax(0, 1fr); }
+body.staff-page .cvp[data-compare] .cvp-side { order: -1; }
+body.staff-page .cvp[data-compare] .cvp-pages { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@container cvp (max-width: 620px) {
+  body.staff-page .cvp-body, body.staff-page .cvp[data-compare] .cvp-pages { grid-template-columns: minmax(0, 1fr); }
+  body.staff-page .cvp-side { order: -1; }
+  body.staff-page .cvp-seg { display: inline-flex; }
+  body.staff-page .cvp-pages[data-seen="0"] .cvp-one:nth-of-type(3), body.staff-page .cvp-pages[data-seen="1"] .cvp-one:nth-of-type(2) { display: none; }
+  body.staff-page .cvp-pick, body.staff-page .cvp-pick select { width: 100%; min-height: 44px; }
+}
+
+/* ---------- The Apply queue: filter, order, scores, an opened role, one Decline for many (staff-apply-queue.js) ---------- */
+body.staff-page .aq-toolbar { align-items: end; }
+body.staff-page .aq-toolbar > :is(label, .pick) { display: grid; flex: 0 1 200px; gap: 4px; min-width: 0; }
+body.staff-page .aq-toolbar > label:first-of-type { flex: 1 1 230px; }
+html body.customer-page.dash.staff-page .aq-toolbar > .pick > label { color: var(--d-ink-2); font-size: 13px; font-weight: 650; }
+body.staff-page .aq-toolbar > label > :is(input, select) { width: 100%; min-height: 40px; }
+@media (pointer: fine) { body.staff-page .aq-toolbar .pick-box { min-height: 40px; } }
+body.staff-page .aq-list-wrap[aria-busy] { opacity: .6; }
+body.staff-page .aq-tick { display: inline-grid; flex: none; place-items: center; width: 24px; height: 24px; margin: 0; cursor: pointer; }
+body.staff-page .aq-tick input { width: 18px; height: 18px; margin: 0; accent-color: var(--action); }
+body.staff-page .aq-scores { display: flex; flex-wrap: wrap; gap: 6px; }
+body.staff-page .aq-news { padding: 8px 12px; border-radius: 10px; background: var(--d-warn-soft); color: var(--d-warn); font-size: 14px; font-weight: 600; }
+body.staff-page .aq-inside { display: grid; gap: 14px; min-width: 0; padding-top: 14px; border-top: 1px solid var(--d-line); }
+body.staff-page .aq-pack > :not(summary) { margin-top: 10px; }
+/* A role that is scrolled to stands clear of the top bar and the message line, and of the bar with the chosen roles. While an opened role
+   grows (its pack, its CV), the browser does not hold on to a row below it and push the opened one out of sight. */
+body.staff-page .aq-row { scroll-margin: 52px 0 96px; }
+body.staff-page .aq-row:has(.aq-inside) ~ .aq-row { overflow-anchor: none; }
+body.staff-page .aq-board .aq-scores .d-chip { white-space: normal; }
+/* In a narrow row the Details button stands in one line with the next steps. */
+body.staff-page .aq-board .aq-actions { display: contents; }
+body.staff-page .aq-board .aq-side { gap: 8px; }
+body.staff-page .aq-board .aq-row[aria-busy="true"] .aq-side { opacity: .5; }
+body.staff-page .aq-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 10px; }
+body.staff-page .aq-foot:empty { display: none; }
+body.staff-page .aq-foot .gh-more { margin: 0; }
+/* What is chosen floats over the lower edge while the list scrolls. */
+body.staff-page .aq-bar { position: sticky; bottom: 8px; z-index: 3; display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; margin-top: 12px; padding: 10px 14px 12px; }
+body.staff-page .aq-bar[hidden] { display: none; }
+body.staff-page .aq-bar > strong { align-self: center; min-width: 74px; }
+body.staff-page .aq-bar > label { display: grid; gap: 4px; min-width: 0; margin: 0; font-size: 13px; font-weight: 600; }
+body.staff-page .aq-bar select { min-height: 40px; }
+@media (max-width: 720px) {
+  body.staff-page .aq-toolbar > :is(label, .pick) { flex: 1 1 140px; }
+  body.staff-page .aq-toolbar > label:first-of-type { flex-basis: 100%; }
+  body.staff-page .aq-toolbar > label > :is(input, select) { min-height: 44px; }
+  body.staff-page .aq-row { scroll-margin: 120px 0 200px; }
+  body.staff-page .aq-actions { display: contents; }
+  body.staff-page .aq-side { gap: 8px; }
+  body.staff-page .aq-row[aria-busy="true"] .aq-side { opacity: .5; }
+  body.staff-page .aq-bar { display: grid; grid-template-columns: 1fr auto auto; }
+  body.staff-page .aq-bar > label { grid-area: 2 / 1 / auto / -1; }
+  body.staff-page .aq-bar > .primary { grid-area: 3 / 1 / auto / -1; }
+}
+@media (pointer: coarse) {
+  body.staff-page .aq-tick { width: 44px; height: 44px; margin: -10px 0 -10px -12px; }
+  body.staff-page .aq-bar :is(select, .button) { min-height: 44px; }
 }

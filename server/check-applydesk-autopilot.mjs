@@ -477,7 +477,7 @@ formName('c-queue', 'Riya Test');
 const bundle = new URL('../dist/server/index.js', import.meta.url);
 const probe = new URL('../dist/server/_task5-probe.mjs', import.meta.url);
 await writeFile(probe, (await readFile(bundle, 'utf8')).replace('export default createWorker(',
-  "export const __probe = { taker: typeof applydeskTaker === 'function' ? applydeskTaker : null, reminders: typeof applydeskReminders === 'function' ? applydeskReminders : null };\nexport default createWorker("));
+  "export const __probe = { taker: typeof applydeskTaker === 'function' ? applydeskTaker : null, reminders: typeof applydeskReminders === 'function' ? applydeskReminders : null, teamHours: typeof applydeskTeamHours === 'function' ? applydeskTeamHours : null };\nexport default createWorker("));
 const { __probe: internals } = await import(probe.href);
 await unlink(probe);
 const fetched = [];
@@ -601,54 +601,180 @@ console.error = realError;
 assert.equal(queueRow(failing).state, 'waiting-customer');
 assert.ok(logged.some((line) => /Apply Desk/.test(line)), 'the failed customer email is logged');
 
-// Reminders (applydeskReminders(env, at); each fires once per time in the state).
+// Reminders (applydeskReminders(env, at)). The team gets ONE email for all roles that wait, every 4 hours in the support hours. Until 24 Dec
+// 2026 it was one email for each role: 4 and 24 hours after it needed a person, and 24 hours after it was ready.
 assert.equal(typeof internals.reminders, 'function', 'applydeskReminders exists');
 sql.exec('DELETE FROM applydesk_queue');
 fetched.length = 0; mails.length = 0;
 const remind = () => internals.reminders(env, new Date().toISOString());
-const stamp = (matchId) => { const row = queueRow(matchId); return [Boolean(row.reminded_at), Boolean(row.escalated_at)]; };
-const young = inState('needs-person', { candidateId: 'c-note', ageHours: 3, reason: 'code' });
-await remind();
-assert.equal(teamMails().length, 0, 'nothing before 4 hours');
-const five = inState('needs-person', { candidateId: 'c-note', ageHours: 5, reason: 'code' });
-const heldFive = inState('needs-person', { candidateId: 'c-note', ageHours: 5, reason: 'code' });
-sql.prepare("UPDATE applydesk_queue SET taken_by = 'akshay@example.com', taken_at = ? WHERE match_id = ?").run(new Date().toISOString(), heldFive);
-await remind();
-assert.equal(teamMails().length, 1, 'one reminder; the role someone is working on gets none');
-assert.deepEqual(teamMails()[0].to, ['owner@example.com']);
-assert.match(teamMails()[0].subject, /Acme/);
-assert.ok(!/@/.test(teamMails()[0].text.replace(/\S*owner@example\.com\S*/g, '')), 'no customer email in the reminder');
-assert.deepEqual(stamp(five), [true, false]);
-await remind();
-assert.equal(teamMails().length, 1, 'once');
-// 24 hours: the owner gets the escalation, once; after a missed 4-hour reminder it is one email, not two.
-const day25 = inState('needs-person', { candidateId: 'c-note', ageHours: 25, reason: 'code' });
-const day25b = inState('needs-person', { candidateId: 'c-note', ageHours: 25, reason: 'code' });
-sql.prepare('UPDATE applydesk_queue SET reminded_at = ? WHERE match_id = ?').run(new Date(Date.now() - 20 * 3600000).toISOString(), day25b);
-fetched.length = 0;
-await remind();
-assert.equal(teamMails().length, 2, 'one email for each 24-hour item');
-assert.ok(teamMails().every((letter) => /24 hours/.test(letter.subject + letter.text)));
-assert.deepEqual([stamp(day25), stamp(day25b)], [[true, true], [true, true]]);
-await remind();
-assert.equal(teamMails().length, 2, 'once');
-// Ready to decide and Ready to apply: one reminder to the owner after 24 hours.
-fetched.length = 0;
-const rd = inState('ready-to-decide', { candidateId: 'c-note', ageHours: 25 });
-const ra = inState('ready-to-apply', { candidateId: 'c-note', ageHours: 25 });
-inState('ready-to-apply', { candidateId: 'c-note', ageHours: 23 });
-await remind();
-assert.equal(teamMails().length, 2);
-assert.deepEqual(teamMails().map((letter) => letter.to), [['owner@example.com'], ['owner@example.com']]);
-await remind();
-assert.equal(teamMails().length, 2, 'once');
-assert.deepEqual([stamp(rd), stamp(ra)], [[true, false], [true, false]]);
-// A role that leaves a state and comes back is reminded again (the stamp is older than the new state_at).
-sql.prepare('UPDATE applydesk_queue SET state_at = ? WHERE match_id = ?').run(new Date(Date.now() - 25 * 3600000).toISOString(), ra);
-sql.prepare('UPDATE applydesk_queue SET reminded_at = ? WHERE match_id = ?').run(new Date(Date.now() - 30 * 3600000).toISOString(), ra);
-fetched.length = 0;
-await remind();
-assert.equal(teamMails().length, 1);
+const stamp = (matchId) => Boolean(queueRow(matchId).reminded_at);
+const clean = () => { fetched.length = 0; sql.exec("DELETE FROM automation_state WHERE key LIKE 'applydesk-remind%'"); };
+// The support hours: Monday to Friday 10:00 to 18:00 in Ireland unless the team chose others, and never on a public holiday.
+const weekdays = [1, 2, 3, 4, 5].map((day) => ({ day, start: '10:00', end: '18:00' }));
+for (const [time, open, why] of [['2027-01-05T10:00:00.000Z', true, 'Tuesday 10:00'], ['2027-01-05T09:59:59.000Z', false, 'a second before'], ['2027-01-05T17:59:00.000Z', true, 'the last minute'],
+  ['2027-01-05T18:00:00.000Z', false, 'the end'], ['2027-01-09T12:00:00.000Z', false, 'Saturday'], ['2027-01-01T12:00:00.000Z', false, 'New Year\'s Day, a Friday'],
+  ['2027-07-06T09:00:00.000Z', true, '10:00 in Irish summer time'], ['2027-07-06T17:00:00.000Z', false, '18:00 in Irish summer time']]) assert.equal(internals.teamHours(weekdays, time), open, why);
+// A working day at 11:00, 15:00 and 17:00, and the next one. Ages below are counted from it, so the real clock and the season change nothing.
+const work = (time) => '2027-01-05T' + time + ':00.000Z';
+const waitingSince = (matchId, iso) => sql.prepare('UPDATE applydesk_queue SET state_at = ? WHERE match_id = ?').run(iso, matchId);
+const waitsSince = (state, iso, extra = {}) => { const id = inState(state, { candidateId: 'c-note', ...(state === 'needs-person' ? { reason: 'code' } : {}), ...extra }); waitingSince(id, iso); return id; };
+const live = sql.prepare("UPDATE customer_services SET expires_on = '2027-06-01' WHERE candidate_id = ?");
+live.run('c-note');
+customer('c-owen'); nameOf('c-owen', 'Owen Other'); live.run('c-owen');
+const young = waitsSince('needs-person', work('07:30'));
+await internals.reminders(env, work('11:00'));
+assert.equal(teamMails().length, 0, 'nothing before the oldest role has waited 4 hours');
+waitsSince('ready-to-decide', work('06:00')); waitsSince('ready-to-decide', work('10:55')); waitsSince('ready-to-apply', work('08:00'), { candidateId: 'c-owen' });
+const holding = waitsSince('ready-to-apply', work('05:00'));
+sql.prepare("UPDATE applydesk_queue SET taken_by = 'akshay@example.com', taken_at = ? WHERE match_id = ?").run(work('10:30'), holding);
+await Promise.all([internals.reminders(env, work('11:00')), internals.reminders(env, work('11:00'))]);
+assert.equal(teamMails().length, 1, 'one email for all of them, also when the check runs twice at once');
+const [letter] = teamMails();
+assert.deepEqual(letter.to, ['owner@example.com'], 'to the owner of the queue');
+assert.equal(letter.subject, 'Reminder: 4 roles wait for the team');
+assert.match(letter.text, /^4 roles wait for the team, for 2 customers:\n\n- Nora Notify: 2 to decide, 1 needs a person \(oldest since 5 Jan, 06:00\)\n- Owen Other: 1 to apply for \(oldest since 5 Jan, 08:00\)\n/,
+  'how many wait for whom; the role somebody is working on is not counted');
+assert.ok(letter.text.includes('Open the Apply queue: ' + origin + '/staff#apply-queue\n'), 'and where to go');
+assert.match(letter.text, /every 4 hours, in the support hours only/);
+assert.ok(!/@/.test(letter.text), 'no customer email in the reminder');
+assert.equal(stamp(young), true, 'the roles carry the mark that the Worker before this one looks at (below: going back)');
+assert.equal(mails.length, 0, 'and no customer hears of it');
+await internals.reminders(env, work('11:05')); await internals.reminders(env, work('14:55'));
+assert.equal(teamMails().length, 1, 'never two within 4 hours');
+await internals.reminders(env, work('15:00'));
+assert.equal(teamMails().length, 2, 'the next one after 4 hours');
+await internals.reminders(env, work('19:30')); await internals.reminders(env, '2027-01-06T09:00:00.000Z');
+assert.equal(teamMails().length, 2, 'not at night');
+await internals.reminders(env, '2027-01-06T10:00:00.000Z');
+assert.equal(teamMails().length, 3, 'but when the team is back');
+// The hours and the support hours are the team's settings.
+const setting = (key, value) => sql.prepare("INSERT OR REPLACE INTO crm_settings (key, value, updated_by, updated_at) VALUES (?, ?, 'owner@example.com', ?)").run(key, JSON.stringify(value), at);
+clean(); setting('engine', { customer: {}, team: { remindHours: 8 } });
+await internals.reminders(env, work('11:00')); assert.equal(teamMails().length, 0, 'the oldest waits 5 hours: with 8 chosen nothing goes yet');
+await internals.reminders(env, work('14:00')); assert.equal(teamMails().length, 1); assert.match(teamMails()[0].text, /every 8 hours/);
+clean(); setting('engine', { customer: {}, team: { remindHours: 2 } }); setting('support', { hours: [{ day: 2, start: '12:00', end: '20:00' }], replyTime: 'soon' });
+await internals.reminders(env, work('11:00')); assert.equal(teamMails().length, 0, 'the team starts at 12:00');
+await internals.reminders(env, work('19:30')); assert.equal(teamMails().length, 1);
+sql.exec("DELETE FROM crm_settings WHERE key IN ('engine', 'support')");
+// Customers the team may not act for: paused in either place, stopped, ended, no permission to work. Their roles are neither named nor counted.
+clean(); sql.exec('DELETE FROM applydesk_queue');
+const blockedNote = { paused: () => sql.prepare("INSERT OR REPLACE INTO applydesk_autopilot (candidate_id, running, daily_cap, started_at, version, updated_by, updated_at) VALUES ('c-note', 0, 12, ?1, 2, 'x', ?1)").run(at),
+  'service paused': () => sql.exec("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'c-note'"), stopped: () => sql.exec("UPDATE application_permissions SET mode = 'withdrawn' WHERE candidate_id = 'c-note'"),
+  ended: () => sql.exec("UPDATE customer_services SET purchased_on = '2026-01-01', expires_on = '2026-01-01' WHERE candidate_id = 'c-note'"),
+  'permission to work ended': () => sql.exec("UPDATE application_permissions SET profile_json = json_set(profile_json, '$.visaExpiry', '2026-01-01') WHERE candidate_id = 'c-note'") };
+const free = () => { sql.exec("DELETE FROM applydesk_autopilot WHERE candidate_id = 'c-note'; UPDATE application_permissions SET mode = 'active', profile_json = json_remove(profile_json, '$.visaExpiry') WHERE candidate_id = 'c-note'"); live.run('c-note'); };
+waitsSince('ready-to-decide', work('01:00')); waitsSince('needs-person', work('01:00'));
+const asked = waitsSince('waiting-customer', '2027-01-04T10:00:00.000Z', { reason: 'account' });
+for (const [why, block] of Object.entries(blockedNote)) {
+  clean(); block();
+  await internals.reminders(env, work('11:00'));
+  assert.equal(teamMails().length, 0, why + ': no reminder');
+  if (why !== 'permission to work ended') assert.deepEqual([mails.length, stamp(asked)], [0, false], why + ': nor is the customer asked again');
+  free(); mails.length = 0; sql.prepare('UPDATE applydesk_queue SET reminded_at = NULL WHERE match_id = ?').run(asked);
+}
+const other = waitsSince('ready-to-apply', work('01:00'), { candidateId: 'c-owen' });
+blockedNote.paused();
+await internals.reminders(env, work('11:00'));
+assert.equal(teamMails().length, 0, 'a look that found nothing to say is not done again in every check');
+await internals.reminders(env, work('11:30'));
+assert.match(teamMails()[0].text, /^1 role waits for the team, for 1 customer:\n\n- Owen Other: 1 to apply for \(/, 'the other customer\'s role is still named');
+assert.ok(!teamMails()[0].text.includes('Nora'));
+free(); clean(); mails.length = 0;
+// More than 25 customers: the first 25 by name, the others as a number.
+sql.exec('DELETE FROM applydesk_queue');
+for (let i = 0; i < 27; i += 1) { const id = 'c-crowd' + String(i).padStart(2, '0'); customer(id); live.run(id); nameOf(id, 'Person ' + String(i).padStart(2, '0')); waitsSince('ready-to-decide', work('0' + (i < 10 ? 1 : 2) + ':' + String(i + 10)), { candidateId: id }); }
+await internals.reminders(env, work('11:00'));
+assert.match(teamMails()[0].text, /Person 24[^\n]*\n- 2 more customers: 2 roles\n/); assert.match(teamMails()[0].text, /^27 roles wait for the team, for 27 customers/);
+clean(); mails.length = 0;
+sql.exec('DELETE FROM applydesk_queue; PRAGMA foreign_keys=OFF');
+for (const table of ['application_permissions', 'customer_services', 'candidate_cvs', 'candidate_profiles', 'application_cv_versions', 'match_decision_events', 'matches']) sql.exec(`DELETE FROM ${table} WHERE candidate_id LIKE 'c-crowd%'`);
+sql.exec("DELETE FROM candidates WHERE id LIKE 'c-crowd%'; PRAGMA foreign_keys=ON");
+// Going back to the Worker before this one (main 2396c5a, 24 Dec 2026). It wrote to the owner about each role whose reminded_at or escalated_at was
+// older than its time in the state, up to 4 every 5 minutes. This is its own question, word for word from FROM on (without the joins for
+// the customer's name). Whatever the step of today sent or did not send, that question must find nothing.
+{
+  const oldRule = (clock) => {
+    const [h4, h24, h72, held] = [4, 24, 72, 2].map((hours) => new Date(Date.parse(clock) - hours * 3600000).toISOString());
+    return DB.prepare(`SELECT q.match_id
+      FROM applydesk_queue q LEFT JOIN automation_state tr ON tr.key = 'applydesk-try:' || q.match_id || ':' || q.state_at LEFT JOIN applications sent ON sent.match_id = q.match_id
+      JOIN matches m ON m.id = q.match_id JOIN candidates c ON c.id = q.candidate_id
+      WHERE NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id)
+        AND ((sent.id IS NOT NULL AND q.state IN ('ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer')) OR (sent.id IS NULL AND m.decision <> 'declined' AND m.closed_at IS NULL AND (
+        (q.state = 'needs-person' AND (NOT EXISTS (SELECT 1 FROM staff_tasks t WHERE t.id = q.task_id)
+          OR (q.state_at <= ?1 AND (q.reminded_at IS NULL OR q.reminded_at < q.state_at) AND NOT (q.taken_by IS NOT NULL AND q.taken_at > ?4))
+          OR (q.state_at <= ?2 AND (q.escalated_at IS NULL OR q.escalated_at < q.state_at))))
+        OR (q.state = 'waiting-customer' AND ((COALESCE(q.reason, '') NOT IN ('code', 'captcha') AND q.state_at <= ?2 AND (q.reminded_at IS NULL OR q.reminded_at < q.state_at)) OR q.state_at <= ?3))
+        OR (q.state IN ('ready-to-decide', 'ready-to-apply') AND q.state_at <= ?2 AND (q.reminded_at IS NULL OR q.reminded_at < q.state_at)))))
+      ORDER BY tr.key IS NOT NULL, q.state_at, q.match_id LIMIT ?5`).bind(h4, h24, h72, held, 1000).all().results.map((row) => row.match_id);
+  };
+  const later = (clock, minutes) => new Date(Date.parse(clock) + minutes * 60000).toISOString();
+  const MONTH = 30 * 24 * 60;
+  const changes = () => sql.prepare('SELECT total_changes() AS n').get().n;
+  // The role that needs a person has its task, as it gets one when it comes there: the old question also finds a role without one, to make it.
+  sql.prepare("INSERT INTO staff_tasks (id, title, created_by, created_at, updated_at) VALUES ('going-back', 'Needs a person', 'applydesk', ?1, ?1)").run(at);
+  const threeWait = () => {
+    sql.exec('DELETE FROM applydesk_queue'); clean();
+    const roles = [waitsSince('ready-to-decide', work('01:00')), waitsSince('ready-to-apply', work('02:00')), waitsSince('needs-person', work('03:00'))];
+    sql.prepare("UPDATE applydesk_queue SET task_id = 'going-back' WHERE match_id = ?").run(roles[2]);
+    return roles;
+  };
+  // With an email and in every case without one: nobody gets it, mail is off or refused, a setting or the time of day holds it back, or the team may not act.
+  const quietTimes = {
+    'the reminder goes': [work('11:00'), 1], 'at night': [work('05:00'), 0], 'on a Saturday': ['2027-01-09T12:00:00.000Z', 0], 'on a public holiday': ['2027-03-17T12:00:00.000Z', 0],
+    'nobody gets it': [work('11:00'), 0, () => { delete env.GRADHARBOUR_OWNER_EMAIL; }], 'mail is off': [work('11:00'), 0, () => { delete env.GRADHARBOUR_RESEND_KEY; }],
+    'the mail is refused': [work('11:00'), 1, () => { resendStatus = 500; }], '24 hours are chosen': [work('11:00'), 0, () => setting('engine', { customer: {}, team: { remindHours: 24 } })],
+    'the team answers on another day': [work('11:00'), 0, () => setting('support', { hours: [{ day: 4, start: '10:00', end: '18:00' }], replyTime: 'soon' })],
+    ...Object.fromEntries(Object.entries(blockedNote).map(([why, block]) => ['the customer: ' + why, [work('11:00'), 0, block]])),
+  };
+  for (const [why, [clock, mailed, set]] of Object.entries(quietTimes)) {
+    const roles = threeWait(); set?.();
+    await internals.reminders(env, clock);
+    assert.equal(teamMails().length, mailed, why);
+    assert.deepEqual([1, MONTH].map((minutes) => oldRule(later(clock, minutes))), [[], []], why + ': the old Worker finds nothing to write about');
+    sql.exec('UPDATE applydesk_queue SET reminded_at = NULL, escalated_at = NULL');
+    assert.deepEqual(oldRule(later(clock, MONTH)).sort(), [...roles].sort(), why + ': without the marks it would write about each of them');
+    env.GRADHARBOUR_OWNER_EMAIL = 'owner@example.com'; env.GRADHARBOUR_RESEND_KEY = 're_' + 'a'.repeat(30); resendStatus = 200;
+    sql.exec("DELETE FROM crm_settings WHERE key IN ('engine', 'support')"); free();
+  }
+  // Friday 16:00 to Saturday noon, a check every 5 minutes, a new role every 40: whenever somebody goes back, the first check of the old Worker 5 minutes later finds nothing.
+  sql.exec('DELETE FROM applydesk_queue'); clean();
+  const friday = '2027-01-08T16:00:00.000Z';
+  for (let minutes = 0; minutes <= 20 * 60; minutes += 5) {
+    if (minutes % 40 === 0) waitsSince(['needs-person', 'ready-to-decide', 'ready-to-apply'][(minutes / 40) % 3], later(friday, minutes - 3));
+    await internals.reminders(env, later(friday, minutes));
+    assert.deepEqual(oldRule(later(friday, minutes + 5)), [], minutes + ' minutes after Friday 16:00');
+  }
+  assert.equal(teamMails().length, 0, 'and nobody was written to in that time');
+  // It costs one written row for each role and time in a state, and one for the time of the last look.
+  threeWait();
+  sql.exec("UPDATE applydesk_queue SET state = 'ready-to-apply', reason = NULL");
+  const saturday = '2027-01-09T06:00:00.000Z';
+  const written = async (minutes) => { const before = changes(); await internals.reminders(env, later(saturday, minutes)); return changes() - before; };
+  assert.deepEqual([await written(0), await written(5), await written(175)], [4, 0, 0], 'three roles, then nothing for three hours');
+  const lateRole = waitsSince('ready-to-decide', later(saturday, 176));
+  assert.deepEqual([await written(180), await written(360)], [2, 1], 'then only the new one, and in a quiet time only the time of the look');
+  // Roles that are over but still open here, and those of a customer being deleted, cost nothing: the old question passes over them too.
+  const over = ["UPDATE matches SET decision = 'declined' WHERE id = ?", "UPDATE matches SET closed_at = '2027-01-09T00:00:00.000Z' WHERE id = ?",
+    "INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at) SELECT 'going-back', id, 'submitted', '', '', created_at, created_at FROM matches WHERE id = ?"]
+    .map((query) => { const id = waitsSince('ready-to-decide', later(saturday, 361)); sql.prepare(query).run(id); return id; });
+  over.push(waitsSince('ready-to-decide', later(saturday, 361), { candidateId: 'c-gone' }));
+  assert.equal(await written(545), 1, 'only the time of the look');
+  assert.ok(over.every((id) => !stamp(id) && !queueRow(id).escalated_at));
+  sql.exec(`DELETE FROM applications WHERE id = 'going-back'; DELETE FROM applydesk_queue WHERE match_id IN ('${over.join("', '")}')`);
+  // A role that comes to another state waits anew: the old mark is older than its time there.
+  sql.prepare("UPDATE applydesk_queue SET state = 'needs-person', reason = 'code', state_at = ? WHERE match_id = ?").run(later(saturday, 600), lateRole);
+  assert.ok(oldRule(later(saturday, MONTH)).includes(lateRole));
+  await written(725);
+  assert.deepEqual(oldRule(later(saturday, MONTH)), []);
+  // A role that waits for the customer has no mark from this, also when it had one before: the customer still gets the one reminder.
+  sql.prepare("UPDATE applydesk_queue SET state = 'waiting-customer', reason = 'account', state_at = ? WHERE match_id = ?").run(later(saturday, 800), lateRole);
+  mails.length = 0;
+  await written(905); assert.deepEqual([stamp(lateRole) && queueRow(lateRole).reminded_at < queueRow(lateRole).state_at, mails.length], [true, 0]);
+  await written(800 + 24 * 60); assert.equal(mails.length, 1, 'after a day in which the customer did not answer');
+  sql.exec('DELETE FROM applydesk_queue'); clean();
+  assert.equal(await written(0), 0, 'nothing waits: nothing is written');
+  clean(); mails.length = 0;
+}
 // Waiting on customer: a reminder to the customer after 24 hours, once; after 72 hours the role goes back to the team.
 sql.exec('DELETE FROM applydesk_queue');
 mails.length = 0; fetched.length = 0;
@@ -674,7 +800,7 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action 
 sql.exec('DELETE FROM applydesk_queue');
 const deletingRole = inState('needs-person', { candidateId: 'c-gone', ageHours: 30, reason: 'code' });
 fetched.length = 0; mails.length = 0;
-await remind();
+await remind(); await internals.reminders(env, work('11:00'));
 assert.equal(teamMails().length + mails.length, 0, 'nothing goes out for a customer being deleted');
 assert.equal(queueRow(deletingRole).task_id, null);
 assert.equal(queueRow(deletingRole).reminded_at, null);
@@ -685,6 +811,7 @@ delete env.GRADHARBOUR_RESEND_KEY;
 fetched.length = 0;
 await remind();
 assert.equal(teamMails().length, 0);
+assert.equal(tasksOf(mute).length, 1, 'the missing task is made all the same');
 env.GRADHARBOUR_RESEND_KEY = 're_' + 'a'.repeat(30);
 
 // Run problems: three failed runs in a row make one owner task; not repeated until a clean run happens.
@@ -741,46 +868,57 @@ await move(badNote, 'waiting-customer', { askCustomer: true, customerNote: 5 }, 
 await move(badNote, 'waiting-customer', { askCustomer: true, customerNote: 'Your verification code is 482913, please use it' }, admin, 422);
 assert.equal(sql.prepare('SELECT state FROM applydesk_queue WHERE match_id = ?').get(badNote).state, 'needs-person', 'a refused note moves nothing');
 
-// A reminder that keeps failing does not block the others: failed roles go last, and after 3 tries one is given up with one task.
+// A reminder to a customer that keeps failing does not block the others: failed ones go last, and after 3 tries one is given up with one task.
 sql.exec('DELETE FROM applydesk_queue');
-fetched.length = 0;
-const stuckA = inState('needs-person', { candidateId: 'c-note', ageHours: 40, reason: 'code' });
-const stuckB = inState('needs-person', { candidateId: 'c-note', ageHours: 39, reason: 'code' });
-const freshC = inState('ready-to-apply', { candidateId: 'c-note', ageHours: 25 });
+const failingTasks = () => sql.prepare("SELECT COUNT(*) AS n FROM staff_tasks WHERE title = 'Apply Desk reminders failing'").get().n;
+const stuckA = inState('waiting-customer', { candidateId: 'c-note', ageHours: 40, reason: 'account' });
+const stuckB = inState('waiting-customer', { candidateId: 'c-note', ageHours: 39, reason: 'account' });
+const freshC = inState('waiting-customer', { candidateId: 'c-note', ageHours: 25, reason: 'account' });
 const two = () => internals.reminders(env, new Date().toISOString(), { limit: 2 });
-resendStatus = 500;
+mailFail = true;
 await two();
-assert.deepEqual([stamp(stuckA), stamp(stuckB), stamp(freshC)], [[false, false], [false, false], [false, false]], 'a failed send is not stamped');
-resendStatus = 200;
-fetched.length = 0;
+assert.deepEqual([stamp(stuckA), stamp(stuckB), stamp(freshC)], [false, false, false], 'a failed send is not stamped');
+mailFail = false;
 await two();
-assert.deepEqual(stamp(freshC), [true, false], 'a role that has not failed goes before the ones that did');
-// Always failing: after 3 tries a role is stamped, logged, and one owner task is made (not one per role or tick).
+assert.deepEqual([stamp(freshC), stamp(stuckA)], [true, true], 'a role that has not failed goes before the ones that did');
 sql.exec('DELETE FROM applydesk_queue');
 sql.exec("DELETE FROM automation_state WHERE key LIKE 'applydesk-try:%'");
-const doomed = inState('needs-person', { candidateId: 'c-note', ageHours: 30, reason: 'code' });
-const doomed2 = inState('ready-to-apply', { candidateId: 'c-note', ageHours: 30 });
-resendStatus = 500;
+const doomed = inState('waiting-customer', { candidateId: 'c-note', ageHours: 30, reason: 'account' });
+const doomed2 = inState('waiting-customer', { candidateId: 'c-note', ageHours: 30, reason: 'account' });
+mailFail = true;
 for (let i = 0; i < 5; i += 1) await two();
-resendStatus = 200;
-assert.deepEqual([stamp(doomed)[0], stamp(doomed2)[0]], [true, true], 'given up after 3 tries');
-assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_tasks WHERE title = 'Apply Desk reminders failing'").get().n, 1);
+mailFail = false; mails.length = 0;
+assert.deepEqual([stamp(doomed), stamp(doomed2)], [true, true], 'given up after 3 tries');
+assert.equal(failingTasks(), 1);
 assert.ok(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action LIKE 'Apply Desk: reminder not sent%'").get().n >= 2, 'logged');
-// Team mail carries an idempotency key; mail off is logged.
+// The team's reminder: a send that fails is tried again by the next checks with the same key, so a mail that did go is not sent twice. After 3
+// tries it is left out until the next time is due, and the open task is not made again.
 sql.exec('DELETE FROM applydesk_queue');
-fetched.length = 0;
-const keyed = inState('ready-to-apply', { candidateId: 'c-note', ageHours: 26 });
-await two();
-assert.equal(fetched.find((item) => item.url === 'https://api.resend.com/emails').init.headers['idempotency-key'], 'applydesk-remind:' + keyed + ':' + queueRow(keyed).state_at + ':ready');
+clean();
+const key = () => fetched.filter((item) => item.url === 'https://api.resend.com/emails').map((item) => item.init.headers['idempotency-key']);
+waitsSince('ready-to-apply', work('01:00'));
+resendStatus = 500;
+for (const time of ['11:00', '11:05', '11:10', '11:15', '11:20']) await internals.reminders(env, work(time));
+assert.deepEqual(key(), Array(3).fill('applydesk-remind:first'), 'three tries');
+assert.equal(failingTasks(), 1, 'one task, not one more');
+resendStatus = 200;
+await internals.reminders(env, work('15:05')); assert.equal(key().length, 3);
+await internals.reminders(env, work('15:10')); assert.equal(key().length, 4, '4 hours after the last try');
+assert.equal(key()[3], 'applydesk-remind:' + work('11:10'), 'each reminder has its own key');
+clean();
+resendStatus = 500; await internals.reminders(env, work('11:00')); resendStatus = 200; await internals.reminders(env, work('11:05'));
+assert.equal(key().length, 2, 'a failed one goes with the next check');
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM automation_state WHERE key = 'applydesk-remind-try'").get().n, 0, 'and its count is forgotten');
+clean();
 delete env.GRADHARBOUR_RESEND_KEY;
-const offMailRole = inState('ready-to-decide', { candidateId: 'c-note', ageHours: 26 });
 const offLogs = () => sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action LIKE 'Apply Desk: reminder not sent (mail is off)%'").get().n;
 const offBefore = offLogs();
-await two();
-assert.ok(offLogs() > offBefore, 'a reminder skipped because mail is off is logged');
+await internals.reminders(env, work('11:00')); await internals.reminders(env, work('11:05'));
+assert.equal(offLogs(), offBefore + 1, 'a reminder skipped because mail is off is logged, once');
 env.GRADHARBOUR_RESEND_KEY = 're_' + 'a'.repeat(30);
+clean();
 
-// ---------- Task 6: email tracking and the 7-day follow-up ----------
+// ---------- Task 6: email tracking and the follow-up ----------
 const probe6 = new URL('../dist/server/_task6-probe.mjs', import.meta.url);
 await writeFile(probe6, (await readFile(bundle, 'utf8')).replace('export default createWorker(',
   "export const __probe = { mailTick: typeof applydeskMailTick === 'function' ? applydeskMailTick : null, encrypt: jobEncrypt, mailCalls: typeof APPLYDESK_MAIL_CALLS === 'number' ? APPLYDESK_MAIL_CALLS : null, followCalls: typeof APPLYDESK_FOLLOW_CALLS === 'number' ? APPLYDESK_FOLLOW_CALLS : null, tickCalls: AUTOMATION_TICK_CALLS, followItems: APPLYDESK_FOLLOW_ITEMS };\nexport default createWorker("));
@@ -1666,8 +1804,8 @@ for (const [index, url] of ['https://www.linkedin.com/jobs/view/77', 'https://ie
   sql.prepare('UPDATE matches SET url = ? WHERE id = ?').run(url, boardRole);
   if (index === 1) sql.prepare("UPDATE applydesk_queue SET route = 'https://apply.example.com/x' WHERE match_id = ?").run(boardRole);
   assert.equal((await take(boardRole, admin)).item.takenBy, 'akshay@example.com', url);
-  assert.equal((await call(QUEUE, { headers: admin })).items.find((item) => item.matchId === boardRole).blocked, null, url);
-  assert.equal((await call(QUEUE, { headers: admin })).items.find((item) => item.matchId === boardRole).route, 'job-board');
+  assert.equal((await call(QUEUE + '/' + boardRole, { headers: admin })).item.blocked, null, url);
+  assert.equal((await call(QUEUE + '/' + boardRole, { headers: admin })).item.route, 'job-board');
   await move(boardRole, 'applied', { confirmation: 'JB-' + index + '-1234' }, admin);
   assert.equal(sql.prepare('SELECT state FROM applydesk_queue WHERE match_id = ?').get(boardRole).state, 'applied', url);
 }
@@ -1700,7 +1838,7 @@ const t19Tasks = (like) => sql.prepare("SELECT * FROM staff_tasks WHERE title LI
 const t19Min = (minutes) => new Date(Date.now() + minutes * 60000).toISOString();
 const t19Start = async (id) => { const path = customer(id); await put(path, { action: 'start', version: 0 }); return path; };
 
-// Watchdog: no cloud run summary for 6 hours while a customer is running makes one owner task, one open at a time.
+// Watchdog: no sign of the tool for 6 hours while a customer is running makes one owner task, one open at a time.
 const WATCH = 'Apply Desk cloud run has stopped';
 await t19Start('c-w19');
 await t19.watchdog(env, t19Min(60));
@@ -1716,6 +1854,38 @@ await t19.watchdog(env, t19Min(8 * 60 + 30));
 assert.equal(t19Tasks(WATCH).length, 1, 'a fresh run summary keeps the watchdog quiet');
 await t19.watchdog(env, t19Min(8 * 60 + 361));
 assert.equal(t19Tasks(WATCH).length, 2, 'silent for 6 hours again: a new task once the old one is done');
+sql.exec("UPDATE staff_tasks SET status = 'done'");
+// A sign of life is more than a finished run (24 Dec 2026): a long run that beats, and any call of a key that has sent a beat.
+const t19Quiet = async (minutes, why) => { await t19.watchdog(env, t19Min(minutes)); assert.equal(t19Tasks(WATCH).length, 2, why); };
+sql.prepare("INSERT INTO engine_runs (id, candidate_id, agent, started_at, beat_at) VALUES ('run-w19-long', 'c-w19', 'tool', ?, ?)").run(t19Min(8 * 60), t19Min(20 * 60));
+await t19Quiet(25 * 60, 'a run that still beats is a sign of life');
+sql.exec("DELETE FROM engine_runs WHERE id = 'run-w19-long'");
+sql.prepare("INSERT INTO agent_keys (name, scope, key_hash, created_by, created_at, last_seen_at) VALUES ('tool-w19', 'all', ?, 'owner@example.com', ?, ?)").run('w'.repeat(64), t19Min(0), t19Min(20 * 60));
+sql.prepare("UPDATE agent_keys SET app_version = '1.0', next_run_at = ? WHERE name = 'tool-w19'").run(t19Min(32 * 60));
+await t19Quiet(25 * 60, 'nor is a tool that called 5 hours ago missed');
+await t19Quiet(32 * 60 + 50, 'it said when it starts again: a night off is no alarm');
+sql.prepare("UPDATE agent_keys SET revoked_at = ? WHERE name = 'tool-w19'").run(t19Min(0));
+await t19.watchdog(env, t19Min(21 * 60));
+assert.equal(t19Tasks(WATCH).length, 3, 'a key that was taken away counts no more');
+sql.exec("UPDATE agent_keys SET revoked_at = NULL WHERE name = 'tool-w19'");
+// A task under the new name of the tool is the same task.
+sql.prepare("UPDATE staff_tasks SET title = 'ApplyJet cloud run has stopped' WHERE title = ? AND status <> 'done'").run(WATCH);
+await t19Quiet(33 * 60 + 1, 'both spellings of the name count as the open task');
+sql.exec("DELETE FROM staff_tasks WHERE title = 'ApplyJet cloud run has stopped'");
+await t19.watchdog(env, t19Min(33 * 60 + 1));
+assert.equal(t19Tasks(WATCH).length, 3, 'an hour after the time it gave, it is missed');
+assert.match(t19Tasks(WATCH).at(-1).notes, /last heard of on \d{4}-\d\d-\d\d \d\d:\d\d UTC, and 1 customer waits for it\. Check that the computer/);
+sql.exec("DELETE FROM staff_tasks WHERE title LIKE 'Apply Desk cloud%' AND status <> 'done'");
+sql.prepare("UPDATE agent_keys SET next_run_at = ? WHERE name = 'tool-w19'").run(t19Min(900 * 60));
+await t19Quiet(44 * 60, 'a far date holds for a day at most');
+await t19.watchdog(env, t19Min(45 * 60 + 1));
+assert.equal(t19Tasks(WATCH).length, 3, 'and then it is missed all the same');
+sql.exec("DELETE FROM agent_keys WHERE name = 'tool-w19'");
+sql.exec("DELETE FROM staff_tasks WHERE title LIKE 'Apply Desk cloud%' AND status <> 'done'");
+// Nobody may work for a customer whose permission or service has ended: they wait for nothing.
+sql.exec("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'c-w19'");
+await t19Quiet(30 * 60, 'a stopped customer keeps nobody waiting');
+sql.exec("UPDATE application_permissions SET mode = 'active' WHERE candidate_id = 'c-w19'");
 sql.exec("UPDATE staff_tasks SET status = 'done'");
 sql.exec("UPDATE applydesk_autopilot SET running = 0");
 await t19.watchdog(env, t19Min(40 * 60));
@@ -1881,6 +2051,18 @@ assert.equal(swMails().length, 2, 'a refused change sends nothing');
 await put(swPath, { action: 'start', version: 5 });
 assert.equal(swMails().length, 3, 'a start after a pause the customer was told of is told');
 assert.equal(swMails()[2].subject, 'Application Support has started for you');
+// Many customers started together (Control, engine-staff.mjs): the emails go out with the scheduled job, a few each time, each once.
+const many19 = ['c-together1', 'c-together2', 'c-together3'];
+for (const id of many19) customer(id);
+const manyMails = () => mails.filter((letter) => many19.some((id) => letter.to === id + '@example.com')).map((letter) => letter.to + ' ' + letter.subject).sort();
+const started19 = (id) => id + '@example.com Application Support has started for you';
+await call('/api/staff/engine/bulk', { method: 'POST', headers: admin, data: { customers: many19.map((id) => ({ id, version: '0.0' })), change: { running: true } } });
+assert.deepEqual(manyMails(), [], 'the request itself sends nothing');
+for (let index = 0; index < 4 && manyMails().length < 3; index += 1) await t19.tick(env);
+assert.deepEqual(manyMails(), many19.map(started19));
+await t19.tick(env);
+assert.equal(manyMails().length, 3, 'and only once');
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM automation_state WHERE key LIKE 'applydesk-start-mail:%'").get().n, 0);
 
 // A customer can stop a role before it is applied: "Stop this application" closes it.
 customer('c-nf19');
@@ -1969,6 +2151,11 @@ delete env.GRADHARBOUR_RESEND_KEY;
   const { step, shown } = new Function('applying', 'return { step: ' + rule('engineStep') + ', shown: ' + rule('engineShown') + ' }')((row) => row.services.includes('application-support'));
   for (const state of ['missing-cv', 'service-off', 'service-ended', 'no-facts', 'running', 'paused', 'ready']) assert.deepEqual([step({ running: true, state }).action, step({ running: true, state }).can], ['pause', true], 'pause while running, whatever the state word: ' + state);
   assert.deepEqual(['ready', 'paused', 'missing-cv', 'service-off', 'service-ended', 'no-facts'].map((state) => [step({ running: false, state }).action, step({ running: false, state }).can]), [['start', true], ['start', true], ['start', false], ['start', false], ['start', false], ['start', false]]);
+  // The one status of a customer. "Applications are off" is a switch, not a missing detail.
+  const [names, status] = [/const ENGINE = [\s\S]+?\};/, /function applyStatus[\s\S]+?\r?\n\}/].map((part) => part.exec(kit)[0]);
+  const applyStatus = new Function('paying', 'applying', names + ' ' + status + ' return applyStatus;')(() => true, () => true);
+  assert.deepEqual(['service-off', 'no-facts', 'missing-cv', 'paused', 'ready'].map((state) => applyStatus({ behind: [], autopilotState: { state } })[0]),
+    ['Applications are off', 'Details missing', 'CV missing', 'Paused by us', 'Ready to start']);
   const row = (autopilotState, services = [], more = {}) => shown({ autopilotState, services, team: false, deleting: false, ...more });
   assert.deepEqual([row({ running: true }), row({ state: 'service-ended' }), row({ state: 'ready' }), row({ state: 'ready' }, ['application-support'])], [true, true, false, true], 'the control also shows for running or ended-service customers');
   assert.deepEqual([row({ running: true }, [], { team: true }), row({ running: true }, [], { deleting: true })], [false, false], 'never for a team account or one that is being deleted');
@@ -1992,7 +2179,7 @@ delete env.GRADHARBOUR_RESEND_KEY;
   assert.match(entry, /import '\/staff-apply-queue\.js'/, 'staff.js loads the view');
   assert.match(css, /\.s-count\.is-red/, 'red count style');
   assert.doesNotThrow(() => new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(page)));
-  assert.match(page, /import \{ cvView \} from '\/staff-cv-view\.js'/, 'CVs open through cvView');
+  assert.match(page, /import \{ cvPanel \} from '\/staff-cv-panel\.js'/, 'a CV opens with its score (cvView until part 6)');
   assert.match(page, /\/api\/staff\/apply-queue/, 'reads the queue');
   for (const verb of ['take', 'release', 'open', 'move', 'decide']) assert.match(page, new RegExp("act\\(item, '" + verb + "'"), 'calls ' + verb);
   for (const label of ['Approve', 'Decline', 'Take', 'Open portal', 'Mark needs a person', 'Ask the customer', 'Mark applied', 'Close']) assert.ok(page.includes("'" + label + "'"), 'button ' + label);
@@ -2221,7 +2408,7 @@ delete env.GRADHARBOUR_RESEND_KEY;
     await addByHand('c-hand', 'Otherco', 'https://jobs.otherco.example/1', { headers: bookings, status: 403 });
     customer('c-handpause'); running('c-handpause', 0);
     const id = (await addByHand('c-handpause', 'Pauseco', 'https://jobs.pauseco.example/1')).match.id;
-    const item = (await call(QUEUE, { headers: admin })).items.find((entry) => entry.matchId === id);
+    const item = (await call(QUEUE + '/' + id, { headers: admin })).item;
     assert.equal(item?.blocked, REASON.paused, 'in the queue, and it says why it cannot be decided yet');
   });
   // Second round: a person chose this role, so the rule never closes it. It waits for the decision and the note says what it looks like.
@@ -2437,6 +2624,53 @@ delete env.GRADHARBOUR_RESEND_KEY;
     await call('/api/staff/applications', { method: 'POST', headers: admin, data: { matchId: id, cvVersionId: 'v-' + id, followUpOn: '1900-01-01' } }, 422);
   });
 
+  // Saved without a follow-up date, an application gets the one of the customer's setting; the reminder task comes on that date (24 Dec 2026).
+  await qa('the follow-up date follows the setting of the customer', async () => {
+    const set = (value) => sql.prepare("INSERT INTO crm_settings (key, value, updated_by, updated_at) VALUES ('engine', ?1, 'x', ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify({ customer: { 'gh.follow_days': value } }), at);
+    const own = (id, value) => sql.prepare('INSERT INTO engine_settings (candidate_id, settings_json, version, updated_by, updated_at) VALUES (?1, ?2, 1, ?3, ?4) ON CONFLICT(candidate_id) DO UPDATE SET settings_json = excluded.settings_json').run(id, JSON.stringify({ 'gh.follow_days': value }), 'x', at);
+    const day = (add) => new Date(Date.parse(dublinToday + 'T12:00:00Z') + add * 86400000).toISOString().slice(0, 10);
+    customer('c-days');
+    const save = async (more = {}) => {
+      const id = inState('ready-to-apply', { candidateId: 'c-days' });
+      const { application } = await call('/api/staff/applications', { method: 'POST', headers: admin, data: { matchId: id, cvVersionId: 'v-' + id, ...more } }, 201);
+      return application.followUpOn;
+    };
+    assert.equal(await save(), day(7), 'the standard');
+    assert.equal(await save({ followUpOn: '' }), day(7), 'an empty box is no date');
+    set(10);
+    assert.equal(await save(), day(10), 'for everybody');
+    own('c-days', 5);
+    assert.equal(await save(), day(5), 'the own value goes first');
+    assert.equal(await save({ submittedOn: day(-3) }), day(2), 'counted from the day it was sent');
+    assert.equal(await save({ submittedOn: day(-5) }), day(0), 'today is not past');
+    assert.equal(await save({ submittedOn: day(-6) }), null, 'a day that has passed is not filled in');
+    assert.equal(await save({ followUpOn: day(1) }), day(1), 'a date somebody chose stays');
+    own('c-days', 'never');
+    assert.equal(await save(), null, 'never');
+    assert.equal(await save({ followUpOn: day(1) }), day(1), 'also under never');
+    // Through the queue, where most applications are saved.
+    own('c-days', 14);
+    const moved = inState('ready-to-apply', { candidateId: 'c-days' });
+    await call(QUEUE + '/' + moved + '/take', { method: 'POST', headers: admin, data: {} });
+    await call(QUEUE + '/' + moved + '/move', { method: 'POST', headers: admin, data: { to: 'applied', confirmation: 'ABC-123' } });
+    assert.equal(sql.prepare('SELECT follow_up_on AS day FROM applications WHERE match_id = ?').get(moved)?.day, day(14));
+
+    // The task: on the date when there is one, else the setting's days after the application.
+    sql.exec("DELETE FROM staff_tasks WHERE title LIKE 'Follow up: Days%'");
+    const followed = () => taskTitles('Follow up: Days%').map((task) => task.title.replace('Follow up: Days ', ''));
+    const chase = async () => { sql.exec("DELETE FROM automation_state WHERE key = 'applydesk_mail_at'"); await mailProbe.mailTick(env, later(0)); return followed(); };
+    const role = (id, name, ageDays, on = null) => { const made = appliedRole(id, { company: 'Days ' + name, ageHours: ageDays * 24 + 1 }); sql.prepare('UPDATE applications SET follow_up_on = ? WHERE id = ?').run(on, made.applicationId); };
+    for (const [id, value] of [['c-days5', 5], ['c-days14', 14], ['c-daysno', 'never'], ['c-days0', null]]) { customer(id); if (value) own(id, value); }
+    role('c-days5', 'five', 5); role('c-days5', 'four', 4); role('c-days14', 'thirteen', 13); role('c-daysno', 'never', 30); role('c-days0', 'nine', 9);
+    role('c-days5', 'later', 9, day(1)); role('c-daysno', 'chosen', 2, day(0)); role('c-days5', 'old', 91);
+    assert.deepEqual(await chase(), ['chosen', 'five'], 'everybody has 10 days here, so nine days are too few');
+    set(7);
+    assert.deepEqual(await chase(), ['chosen', 'five', 'nine']);
+    assert.match(sql.prepare("SELECT notes FROM staff_tasks WHERE title = 'Follow up: Days nine'").get().notes, / 9 days ago and the employer has not replied/);
+    sql.exec("DELETE FROM crm_settings WHERE key = 'engine'");
+    sql.exec("DELETE FROM engine_settings WHERE candidate_id LIKE 'c-days%'");
+  });
+
   // D8: the "needs a person" task is done when the role leaves that state, whichever way it leaves.
   await qa('D8 the task closes with the state', async () => {
     customer('c-task8');
@@ -2531,28 +2765,33 @@ delete env.GRADHARBOUR_RESEND_KEY;
     const add = sql.prepare("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, created_at) VALUES (?, 'c-pile', 'Pile', 'Analyst', 'Dublin', ?, '', ?)");
     const queueUp = sql.prepare("INSERT INTO applydesk_queue (match_id, candidate_id, state, state_at, updated_at) VALUES (?, 'c-pile', ?, ?, ?)");
     sql.exec('BEGIN');
-    for (let i = 0; i < 560; i += 1) {
-      const when = new Date(Date.now() - (700 - i) * 86400000).toISOString();
+    for (let i = 0; i < 660; i += 1) {
+      const when = new Date(Date.now() - (800 - i) * 86400000).toISOString();
       add.run('pile-' + i, 'https://pile.example/' + i, when);
       queueUp.run('pile-' + i, ['closed', 'applied', 'reply'][i % 3], when, when);
     }
     sql.exec('COMMIT');
     const { items, counts } = await call(QUEUE, { headers: admin });
-    assert.equal(items.length, 500);
+    // Until part 6 the answer was 500 roles in all; now every state has its own 200, so none of them can take the place of another.
+    assert.equal(counts.closed > 200 && items.filter((item) => item.state === 'closed').length, 200);
     for (const state of ['ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer']) {
-      assert.equal(items.filter((item) => item.state === state).length, counts[state], state + ': the list holds what the chip counts');
+      assert.equal(items.filter((item) => item.state === state).length, Math.min(200, counts[state]), state + ': the list holds what the chip counts');
     }
     const finished = items.filter((item) => item.matchId.startsWith('pile-')).map((item) => Number(item.matchId.slice(5)));
-    assert.ok(finished.includes(559) && !finished.includes(0), 'the newest finished roles are kept');
+    assert.ok(finished.includes(659) && !finished.includes(0), 'the newest finished roles are kept');
     const waits = (states) => items.filter((item) => states.includes(item.state)).map((item) => item.waitedHours);
-    const open = waits(['ready-to-decide', 'ready-to-apply', 'waiting-customer']);
-    assert.deepEqual(open, [...open].sort((a, b) => b - a), 'open work: the longest waiting first');
+    for (const state of ['ready-to-decide', 'ready-to-apply', 'waiting-customer']) {
+      const open = waits([state]);
+      assert.deepEqual(open, [...open].sort((a, b) => b - a), state + ': the longest waiting first');
+    }
     // The page shows the first rows of a state and folds the rest, so what was finished last must not be at the end (24 Dec 2026).
-    const over = waits(['applied', 'reply', 'closed']);
-    assert.deepEqual(over, [...over].sort((a, b) => a - b), 'finished roles: the newest first');
+    for (const state of ['applied', 'reply', 'closed']) {
+      const over = waits([state]);
+      assert.deepEqual(over, [...over].sort((a, b) => a - b), state + ': the newest first');
+    }
     const closed = await call(QUEUE + '?state=closed', { headers: admin });
     assert.ok(closed.items.every((item) => item.state === 'closed'));
-    assert.deepEqual(closed.items.map((item) => item.matchId).filter((id) => id.startsWith('pile-')).slice(0, 2), ['pile-558', 'pile-555'], 'also when one state is read on its own');
+    assert.deepEqual(closed.items.map((item) => item.matchId).filter((id) => id.startsWith('pile-')).slice(0, 2), ['pile-657', 'pile-654'], 'also when one state is read on its own');
     sql.exec("DELETE FROM applydesk_queue WHERE candidate_id = 'c-pile'; DELETE FROM matches WHERE candidate_id = 'c-pile'");
   });
 
@@ -2580,7 +2819,7 @@ delete env.GRADHARBOUR_RESEND_KEY;
   // I5: the team reads the true reason a customer is blocked.
   await qa('I5 paused, stopped and never turned on are three reasons', async () => {
     const why = async (id, mode) => { customer(id, { mode }); const one = inState('ready-to-apply', { candidateId: id });
-      const text = (await call(QUEUE, { headers: admin })).items.find((item) => item.matchId === one).blocked;
+      const text = (await call(QUEUE + '/' + one, { headers: admin })).item.blocked;
       assert.equal(msg(await take(one, admin, 409)), text); return text; };
     assert.equal(await why('c-why-paused', 'paused'), 'The customer\'s applications are paused.');
     assert.equal(await why('c-why-withdrawn', 'withdrawn'), 'Application Support is stopped for this customer.');
@@ -2652,7 +2891,7 @@ delete env.GRADHARBOUR_RESEND_KEY;
       sql.prepare(`INSERT INTO job_finds (link, studio_id, title, company, url, fresh_on, title_words, more_words, status, closed_at, sent_by, received_at, updated_at)
         VALUES (?1, ?1, 'Analyst', 'Acme', ?1, '2026-12-01', ' analyst ', ' acme ', ?2, ?3, 'studio', ?4, ?4)`).run(link, status, closedAt, hour(99));
     };
-    const flagged = async (id) => (await call(QUEUE, { headers: admin })).items.find((item) => item.matchId === id).advertClosedAt;
+    const flagged = async (id) => (await call(QUEUE + '/' + id, { headers: admin })).item.advertClosedAt;
     const roles = Object.fromEntries(['ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer', 'applied', 'closed'].map((state) => [state, inState(state, { candidateId: 'c-advert', open: false })]));
     for (const [state, id] of Object.entries(roles)) advert(id, 'https://jobs.advert.example/' + state, 'closed', hour(5));
     for (const state of ['ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer']) assert.equal(await flagged(roles[state]), sql.prepare('SELECT closed_at FROM job_finds WHERE link LIKE ?').get('%/' + state).closed_at, state);
@@ -2716,7 +2955,7 @@ delete env.GRADHARBOUR_RESEND_KEY;
       for (const one of [declineHeld, closeHeld, work]) heldBy(one, 'akshay@example.com');
       heldBy(late, 'akshay@example.com', 3);
       block(id);
-      const why = (await call(QUEUE, { headers: admin })).items.find((item) => item.matchId === free).blocked;
+      const why = (await call(QUEUE + '/' + free, { headers: admin })).item.blocked;
       assert.ok(why && why === (REASON[name] || why), 'the queue says why'); // the words of the other two are checked in I5
       for (const who of [admin, owner]) assert.equal(msg(await decide(declineHeld, 'approve', who, 409)), why, 'approve stays refused');
       assert.equal(msg(await decide(declineHeld, 'decline', ben, 409)), why, 'not by somebody who does not hold it');
@@ -2753,6 +2992,12 @@ delete env.GRADHARBOUR_RESEND_KEY;
 
   // A recorded application ends its role, also where the queue row did not follow: ten rows of 17 Dec 2026 stood under Ready to apply for a
   // week, and the team was reminded about each of them (24 Dec 2026).
+  // The team's reminder at a time the team works, with email on.
+  const atWork = async () => {
+    sql.exec("DELETE FROM automation_state WHERE key = 'applydesk-remind-at'"); t19Resend.length = 0;
+    env.GRADHARBOUR_RESEND_KEY = 're_' + 'a'.repeat(30);
+    try { await internals.reminders(env, work('11:00'), { limit: 200 }); } finally { delete env.GRADHARBOUR_RESEND_KEY; }
+  };
   await qa('a role whose application is recorded moves to Applied by itself', async () => {
     customer('c-done');
     const sent = '2026-12-17T13:18:00.000Z';
@@ -2772,15 +3017,20 @@ delete env.GRADHARBOUR_RESEND_KEY;
     const all = [toApply, toDecide, waiting, advertGone, answered];
     const seen = () => all.map((id) => { const row = queueRow(id); return [row.state, row.state_at, row.taken_by, row.reminded_at]; });
     const logged = () => sql.prepare("SELECT subject_id AS id FROM staff_activity WHERE instr(action, 'the application was already recorded') > 0").all().map((row) => row.id).filter((id) => all.includes(id)).sort();
-    await internals.reminders(env, new Date().toISOString(), { limit: 200 });
+    live.run('c-done'); nameOf('c-done', 'Dana Done'); waitingSince(open, '2026-01-05T09:00:00.000Z');
+    await atWork();
+    assert.match(t19Resend[0].text, /\n- Dana Done: 1 to apply for \(/, 'the reminder counts only the role without an application');
+    // The rows follow in the hourly part of the check; until 24 Dec 2026 every check read all applications for it.
+    const hourly = () => { sql.exec("DELETE FROM automation_state WHERE key = 'applydesk_mail_at'"); return mailProbe.mailTick(env, new Date().toISOString(), { limit: 0 }); };
+    await hourly();
     assert.deepEqual(seen(), [...Array(4).fill(['applied', sent, null, null]), ['reply', sent, null, null]], 'under Applied on the day it was sent, and nobody is reminded');
     assert.equal(sql.prepare("SELECT status FROM staff_tasks WHERE id = 'done-task'").get().status, 'done', 'its task is finished with it');
     assert.deepEqual(logged(), [...all].sort(), 'one line in the activity log for each');
-    assert.deepEqual([queueRow(open).state, Boolean(queueRow(open).reminded_at)], ['ready-to-apply', true], 'a role without an application is reminded about as before');
+    assert.equal(queueRow(open).state, 'ready-to-apply');
     const { counts } = await call('/api/staff/apply-queue', { headers: owner });
     assert.equal(counts['ready-to-apply'], sql.prepare(`SELECT COUNT(*) AS n FROM applydesk_queue q WHERE state = 'ready-to-apply' AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = q.match_id)
       AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id)`).get().n, 'the number counts work that is still to do');
-    await internals.reminders(env, new Date().toISOString(), { limit: 200 });
+    await hourly();
     assert.equal(logged().length, all.length, 'once');
   });
 
@@ -2796,17 +3046,18 @@ delete env.GRADHARBOUR_RESEND_KEY;
     const ids = [stopped('ready-to-decide', 30), stopped('ready-to-apply', 30), stopped('needs-person', 30), stopped('waiting-customer', 30), stopped('waiting-customer', 80), stopped('needs-person', 30, 'team')];
     const gone = [waiting('waiting-customer', 80), waiting('ready-to-decide', 30)]; // the employer closed these two jobs
     for (const id of gone) sql.prepare('UPDATE matches SET closed_at = ? WHERE id = ?').run(at, id);
-    const live = [waiting('ready-to-decide', 30), waiting('waiting-customer', 80)];
+    const alive = [waiting('ready-to-decide', 30), waiting('waiting-customer', 80)];
+    nameOf('c-oldstop', 'Olaf Oldstop'); live.run('c-oldstop'); for (const id of [...ids, ...gone, alive[0]]) waitingSince(id, '2026-01-04T09:00:00.000Z');
     const rows = () => [...ids, ...gone].map((id) => ({ ...queueRow(id) }));
     const before = rows();
-    await internals.reminders(env, new Date().toISOString(), { limit: 200 });
+    await atWork();
     assert.deepEqual(rows(), before, 'nothing is stamped, moved or given a task');
     for (const id of [...ids, ...gone]) assert.equal(tasksOf(id).length, 0, 'no task');
-    assert.ok(queueRow(live[0]).reminded_at, 'a role that is still alive is reminded about');
-    assert.equal(queueRow(live[1]).state, 'needs-person', 'and still comes back to the team');
+    assert.match(t19Resend[0].text, /\n- Olaf Oldstop: 1 to decide, 1 needs a person \(/, 'only the roles that are still alive are named');
+    assert.equal(queueRow(alive[1]).state, 'needs-person', 'and still comes back to the team');
     // The hourly email about roles that need a person names only the one that is still alive.
     for (const id of ids) sql.prepare("UPDATE matches SET company = 'Stoppedco' WHERE id = ?").run(id);
-    sql.prepare("UPDATE matches SET company = 'Liveco' WHERE id = ?").run(live[1]);
+    sql.prepare("UPDATE matches SET company = 'Liveco' WHERE id = ?").run(alive[1]);
     for (const id of [ids[2], ids[5]]) sql.prepare('UPDATE applydesk_queue SET needs_person_at = ? WHERE match_id = ?').run(new Date().toISOString(), id);
     sql.exec("DELETE FROM automation_state WHERE key = 'applydesk-digest-at'");
     sql.prepare("INSERT OR REPLACE INTO automation_state (key, value, updated_at) VALUES ('applydesk-digest-seen', ?1, ?1)").run(since);
@@ -2828,13 +3079,192 @@ delete env.GRADHARBOUR_RESEND_KEY;
     for (const id of ids) assert.deepEqual([queueRow(id).state, matchRow(id).decision, matchRow(id).decided_at], ['closed', 'declined', at], 'closed, and the day it was stopped is kept');
     assert.ok(matchRow(ids[0]).withdrawn_at && !matchRow(ids[5]).withdrawn_at, 'who stopped it is kept too');
     // Nobody can approve or decline a role whose job closed, so it is cleared the same way and the list says why.
-    const why = (id) => call(QUEUE, { headers: owner }).then(({ items }) => items.find((item) => item.matchId === id).blocked);
+    const why = (id) => call(QUEUE + '/' + id, { headers: owner }).then(({ item }) => item.blocked);
     for (const id of gone) {
       assert.equal(await why(id), 'This job was closed.');
       const { decision } = matchRow(id);
       await move(id, 'closed', {}, owner);
       assert.deepEqual([queueRow(id).state, matchRow(id).decision, matchRow(id).closed_at], ['closed', decision, at], 'the job stays closed by the employer, not declined by us');
     }
+  });
+  assert.deepEqual(failed, [], failed.join('\n'));
+}
+
+// ---------- The queue for 200 customers (part 6, 25 Dec 2026): a filter, an order, both scores, a few rows at a time, one No for many ----------
+{
+  const failed = [];
+  const qa = async (name, test) => { try { await test(); } catch (error) { failed.push(name + ': ' + String(error.message || error).split('\n').slice(0, 7).join(' ')); } };
+  sql.exec("DELETE FROM applydesk_queue");
+  const read = async (query = '') => call(QUEUE + (query ? '?' + query : ''), { headers: admin });
+  const ids = (answer, state = 'ready-to-decide') => answer.items.filter((item) => item.state === state).map((item) => item.matchId);
+  const score = (id, fit, cv, kind = 'ats-hound') => {
+    sql.prepare('UPDATE matches SET fit_json = ? WHERE id = ?').run(fit === null ? null : JSON.stringify({ score: fit, verdict: 'Good', flags: [] }), id);
+    sql.prepare('UPDATE application_cv_versions SET ats_score = ?, ats_kind = ? WHERE id = ?').run(cv, cv === null ? null : kind, 'v-' + id);
+  };
+  customer('c-ann'); customer('c-bo');
+  sql.prepare("UPDATE application_permissions SET profile_json = json_set(profile_json, '$.name', CASE candidate_id WHEN 'c-ann' THEN 'Órla Ann' ELSE 'Bo Brook' END) WHERE candidate_id IN ('c-ann', 'c-bo')").run();
+  const [one, two, three, four] = [[1, 'c-ann'], [9, 'c-bo'], [5, 'c-ann'], [3, 'c-bo']].map(([ageHours, candidateId]) => inState('ready-to-decide', { ageHours, candidateId }));
+  score(one, 91, 70); score(two, 40, 88); score(three, null, 99, 'requirements'); score(four, 77, null);
+  const held = inState('needs-person', { candidateId: 'c-ann', reason: 'sign-in' });
+  const free = inState('ready-to-apply', { candidateId: 'c-bo' });
+  await take(held, ben);
+
+  await qa('both scores stand in the row, and a role without one says nothing', async () => {
+    const by = new Map((await read()).items.map((item) => [item.matchId, item]));
+    assert.deepEqual([by.get(one).fitScore, by.get(one).atsScore, by.get(one).atsKind], [91, 70, 'ats-hound']);
+    assert.deepEqual([by.get(three).fitScore, by.get(three).atsScore, by.get(three).atsKind], [null, 99, 'requirements']);
+    assert.deepEqual([by.get(four).fitScore, by.get(four).atsScore, by.get(four).atsKind], [77, null, null], 'never a zero');
+    sql.prepare("UPDATE matches SET fit_json = 'not json' WHERE id = ?").run(four);
+    assert.equal((await read()).items.find((item) => item.matchId === four).fitScore, null, 'a broken answer of a run does not stop the queue');
+    score(four, 77, null);
+  });
+  await qa('longest waiting, fit or CV score', async () => {
+    assert.deepEqual(ids(await read()), [two, three, four, one], 'the longest waiting first');
+    assert.deepEqual(ids(await read('sort=fit')), [one, four, two, three], 'without a fit: last');
+    // The two scorers are never compared with each other: a share of the advert's words is no ATS Hound score.
+    assert.deepEqual(ids(await read('sort=cv')), [two, one, three, four]);
+    await call(QUEUE + '?sort=luck', { headers: admin }, 422);
+  });
+  await qa('one customer: their roles, and the numbers of them', async () => {
+    const all = await read();
+    assert.deepEqual(all.customers.map(({ id, name, open }) => [id, name, open]), [['c-bo', 'Bo Brook', 3], ['c-ann', 'Órla Ann', 3]]);
+    const mine = await read('customer=c-ann');
+    assert.deepEqual([ids(mine), mine.counts['ready-to-decide'], mine.counts['needs-person'], mine.counts['ready-to-apply']], [[three, one], 2, 1, 0]);
+    assert.equal(mine.hands, 5, 'the number in the menu is of all customers');
+    assert.deepEqual((await read('customer=nobody')).items, []);
+  });
+  await qa('the search is done by the server, with or without the marks on the letters', async () => {
+    for (const typed of ['orla', 'Órla', 'ORLA ANN']) assert.deepEqual(ids(await read('search=' + encodeURIComponent(typed))), [three, one], typed);
+    sql.prepare("UPDATE matches SET company = 'Zebra Shipping' WHERE id = ?").run(two);
+    const found = await read('search=zebra');
+    assert.deepEqual([found.items.map((item) => item.matchId), found.counts['ready-to-decide'], found.counts['needs-person']], [[two], 1, 0]);
+    assert.deepEqual((await read('search=ben%40example')).items.map((item) => item.matchId), [held], 'the person who holds it');
+    assert.deepEqual((await read('search=zebra&customer=c-ann')).items, []);
+    assert.deepEqual((await read('search=nothing-like-this')).counts['ready-to-decide'], 0);
+  });
+  await qa('a few rows of every state, and then the next ones', async () => {
+    const start = await read('limit=2');
+    assert.deepEqual([ids(start), ids(start, 'needs-person'), start.counts['ready-to-decide']], [[two, three], [held], 4]);
+    const next = await read('state=ready-to-decide&limit=2&from=2');
+    assert.deepEqual([ids(next), next.customers], [[four, one], undefined], 'the list of customers comes with the first rows alone');
+    for (const wrong of ['limit=0', 'limit=201', 'limit=x', 'from=-1']) await call(QUEUE + '?' + wrong, { headers: admin }, 422);
+  });
+  await qa('the number in the menu is counted: work that nobody holds and nothing stops', async () => {
+    const hands = async () => (await call(QUEUE + '/count', { headers: admin })).hands;
+    assert.equal(await hands(), 5);
+    assert.equal((await read()).hands, 5);
+    await take(free);
+    assert.equal(await hands(), 4, 'a held role waits for nobody');
+    sql.prepare("UPDATE matches SET closed_at = ? WHERE id = ?").run(at, one);
+    assert.equal(await hands(), 3, 'nor does one whose job closed');
+    sql.prepare("UPDATE matches SET closed_at = NULL WHERE id = ?").run(one);
+    sql.prepare("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'c-bo'").run();
+    assert.equal(await hands(), 2, 'nor those of a customer who is paused');
+    sql.prepare("UPDATE application_permissions SET mode = 'active' WHERE candidate_id = 'c-bo'").run();
+    await release(free);
+    await call(QUEUE + '/count', { headers: bookings }, 403);
+  });
+  await qa('one role by its id, as the list shows it', async () => {
+    const { item } = await call(QUEUE + '/' + held, { headers: admin });
+    assert.deepEqual(item, (await read()).items.find((entry) => entry.matchId === held));
+    await call(QUEUE + '/nobody', { headers: admin }, 404);
+    await call(QUEUE + '/' + held, { headers: bookings }, 403);
+  });
+
+  // ---------- One No for many ----------
+  const declineMany = (roles, reason = 'level', headers = admin, status = 200) => call(QUEUE + '/decline', { method: 'POST', headers, data: { roles, reason } }, status);
+  const decisionOf = (id) => sql.prepare('SELECT m.decision, m.decline_reason AS reason, m.decided_at IS NOT NULL AS decided, q.state, q.decided_by AS by FROM matches m JOIN applydesk_queue q ON q.match_id = m.id WHERE m.id = ?').get(id);
+  await qa('many roles are declined at once with one reason, each with its own line in the log', async () => {
+    const roles = [inState('ready-to-decide', { candidateId: 'c-ann' }), inState('ready-to-decide', { candidateId: 'c-bo', cv: false })];
+    assert.deepEqual(await declineMany(roles, 'location'), { declined: roles, refused: [] });
+    for (const id of roles) assert.deepEqual({ ...decisionOf(id) }, { decision: 'declined', reason: 'location', decided: 1, state: 'closed', by: 'akshay@example.com' });
+    const lines = sql.prepare("SELECT subject_id AS id, candidate_id AS who, actor_email AS actor, tracking_id AS track FROM staff_activity WHERE action = 'Apply Desk team declined a role' AND subject_id IN (?, ?) ORDER BY candidate_id").all(...roles);
+    assert.deepEqual(lines.map((line) => [line.id, line.who, line.actor]), [[roles[0], 'c-ann', 'akshay@example.com'], [roles[1], 'c-bo', 'akshay@example.com']]);
+    assert.equal(new Set(lines.map((line) => line.track)).size, 2);
+  });
+  await qa('what cannot be declined stays, and says why', async () => {
+    const good = inState('ready-to-decide', { candidateId: 'c-ann' });
+    const mates = inState('ready-to-decide', { candidateId: 'c-ann' }); await take(mates, ben);
+    const own = inState('ready-to-decide', { candidateId: 'c-ann' }); await take(own);
+    const gone = inState('ready-to-decide', { candidateId: 'c-ann' }); sql.prepare('UPDATE matches SET closed_at = ? WHERE id = ?').run(at, gone);
+    const answer = await declineMany([good, mates, own, held, gone, 'nobody', good]);
+    assert.deepEqual(answer.declined, [good, own]);
+    assert.deepEqual(answer.refused.map(({ matchId, why }) => [matchId, why]), [[mates, 'ben@example.com is working on this role.'], [held, 'This role is already Needs a person.'],
+      [gone, 'This job was closed.'], ['nobody', 'This role is not in the Apply queue.']]);
+    assert.equal(decisionOf(mates).decision, 'pending');
+    assert.equal(decisionOf(held).decision, 'approved');
+  });
+  await qa('what somebody else did to a role between the read and the write stays, and the answer says what it was', async () => {
+    const meantime = async (change) => {
+      const id = inState('ready-to-decide', { candidateId: 'c-ann' }), usual = DB.batch;
+      DB.batch = (queries) => { DB.batch = usual; sql.prepare(change).run(id); return usual(queries); };
+      const answer = await declineMany([id]);
+      DB.batch = usual;
+      return [answer.declined, answer.refused[0]?.why, decisionOf(id).decision, decisionOf(id).state];
+    };
+    assert.deepEqual(await meantime(`UPDATE applydesk_queue SET taken_by = 'ben@example.com', taken_at = '${new Date().toISOString()}' WHERE match_id = ?`), [[], 'ben@example.com is working on this role.', 'pending', 'ready-to-decide']);
+    assert.deepEqual(await meantime("UPDATE applydesk_queue SET state = 'needs-person' WHERE match_id = ?"), [[], 'This role is already Needs a person.', 'pending', 'needs-person']);
+    assert.deepEqual(await meantime(`UPDATE matches SET closed_at = '${at}' WHERE id = ?`), [[], 'This job was closed.', 'pending', 'ready-to-decide']);
+    assert.deepEqual(await meantime(`UPDATE matches SET decision = 'declined', decided_at = '${at}' WHERE id = ?`), [[], 'The team declined this role.', 'declined', 'ready-to-decide']);
+  });
+  await qa('nobody declines for a customer who is paused, stopped, over or being deleted', async () => {
+    const why = { paused: 'The customer\'s applications are paused.', stopped: 'Application Support is stopped for this customer.', over: 'This customer\'s service has ended.',
+      desk: 'Apply Desk is paused for this customer.', deleting: 'This role is not in the Apply queue.' };
+    const roles = Object.fromEntries(Object.keys(why).map((name) => { customer('c-off-' + name); return [name, inState('ready-to-decide', { candidateId: 'c-off-' + name })]; }));
+    sql.exec(`UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'c-off-paused'; UPDATE application_permissions SET mode = 'withdrawn' WHERE candidate_id = 'c-off-stopped';
+      UPDATE customer_services SET expires_on = '${day(-1)}' WHERE candidate_id = 'c-off-over'; INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES ('c-off-deleting', '${at}');
+      INSERT INTO applydesk_autopilot (candidate_id, running, daily_cap, started_at, version, updated_by, updated_at) VALUES ('c-off-desk', 0, 8, '${at}', 1, 'owner@example.com', '${at}')`);
+    const names = Object.keys(why);
+    const { declined, refused } = await declineMany(names.map((name) => roles[name]));
+    assert.deepEqual(declined, []);
+    assert.deepEqual(refused.map((one) => one.why), names.map((name) => why[name]));
+    // The same words for the one role that is approved and taken.
+    for (const name of names) await call(QUEUE + '/' + roles[name] + '/decide', { method: 'POST', headers: admin, data: { decision: 'approve', take: true } }, 409);
+    for (const name of names) assert.equal(decisionOf(roles[name]).decision, 'pending', name);
+    // An owner may still clear them away, as with one role (mayClearBlocked), but nobody touches a customer who is being deleted.
+    const cleared = await declineMany(names.map((name) => roles[name]), 'other', owner);
+    assert.deepEqual([cleared.declined, cleared.refused.map((one) => one.why)], [names.slice(0, 4).map((name) => roles[name]), [why.deleting]]);
+    assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE subject_id = ? AND action = 'Apply Desk declined a role after the block: ' || ?").get(roles.paused, why.paused).n, 1);
+  });
+  await qa('a list that is no list, and too many, are refused', async () => {
+    const id = inState('ready-to-decide', { candidateId: 'c-ann' });
+    for (const roles of [undefined, [], 'all', [5], Array.from({ length: 101 }, (_, i) => 'r' + i)]) await declineMany(roles, 'level', admin, 422);
+    await declineMany([id], 'because', admin, 422);
+    await declineMany([id], 'level', bookings, 403);
+    await call(QUEUE + '/decline', { headers: admin }, 405);
+    assert.equal(decisionOf(id).decision, 'pending');
+  });
+
+  // ---------- Approve and take ----------
+  const approveTake = (id, headers = admin, status = 200) => call(QUEUE + '/' + id + '/decide', { method: 'POST', headers, data: { decision: 'approve', take: true } }, status);
+  await qa('approve and take: one step, when the advert was seen open in the last 24 hours', async () => {
+    const id = inState('ready-to-decide', { candidateId: 'c-ann' });
+    const { item, match } = await approveTake(id);
+    assert.deepEqual([match.decision, item.state, item.takenBy], ['approved', 'ready-to-apply', 'akshay@example.com']);
+    assert.deepEqual(sql.prepare("SELECT action FROM staff_activity WHERE candidate_id = 'c-ann' ORDER BY rowid DESC LIMIT 2").all().map((line) => line.action).reverse(), ['Apply Desk team approved a role', 'Apply Desk took a role']);
+    const old = inState('ready-to-decide', { candidateId: 'c-ann', open: false });
+    assert.equal(msg(await approveTake(old, admin, 409)), 'Check the posting is still open first.');
+    assert.equal(decisionOf(old).decision, 'pending', 'and nothing was approved');
+    const mates = inState('ready-to-decide', { candidateId: 'c-ann' }); await take(mates, ben);
+    assert.equal(msg(await approveTake(mates, admin, 409)), 'ben@example.com is working on this role.');
+    assert.equal(decisionOf(mates).decision, 'pending');
+    const bare = inState('ready-to-decide', { candidateId: 'c-ann', cv: false });
+    assert.equal(msg(await approveTake(bare, admin, 409)), 'This role has no tailored CV to review yet.');
+    // A role that is applied for already is not worked on again: the same answer as Take gives.
+    const sent = inState('ready-to-decide', { candidateId: 'c-ann' });
+    sql.prepare("INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at) VALUES ('sent-before', ?, 'submitted', '', '', ?, ?)").run(sent, at, at);
+    assert.equal(msg(await approveTake(sent, admin, 409)), 'This role already has an application recorded.');
+    assert.equal(decisionOf(sent).decision, 'pending');
+  });
+  await qa('every decision answers with the row as it is now', async () => {
+    const [yes, no] = [inState('ready-to-decide', { candidateId: 'c-ann' }), inState('ready-to-decide', { candidateId: 'c-ann' })];
+    const said = await decide(yes, 'approve');
+    assert.deepEqual([said.item.state, said.item.takenBy], ['ready-to-apply', null]);
+    assert.equal((await decide(no, 'decline')).item.state, 'closed');
+    const again = await decide(yes, 'approve', ben);
+    assert.deepEqual([again.already, again.item.state], [true, 'ready-to-apply']);
+    // The second person to approve does not take the role away from the first.
+    assert.equal((await approveTake(yes, ben)).item.takenBy, null);
   });
   assert.deepEqual(failed, [], failed.join('\n'));
 }

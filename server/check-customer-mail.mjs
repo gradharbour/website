@@ -173,6 +173,8 @@ const draftOf = (kind, start = '') => drafts().find((row) => row.kind === kind &
 assert.match(draftOf('employer-update', 'Update on').body, /^Hi Aoife,\n\nAcme has told us they are not moving forward/);
 assert.match(draftOf('employer-update', 'Update on').body, /We are sorry\./);
 assert.match(draftOf('employer-update', 'Job offer').body, /Congratulations\./);
+// Interview notes exist only for some roles, so the email promises what every customer has: a 1-on-1.
+assert.match(draftOf('employer-update', 'Interview invitation').body, /\n\nOur team will help you prepare\. Book a 1-on-1 in your dashboard\.\n\n/);
 assert.match(draftOf('ending-soon').body, /Reply to this email and we will send you a renewal quote\./);
 assert.doesNotMatch(draftOf('ending-soon').body, /, in \d+ days?/, 'the draft can wait, so it counts no days');
 assert.match(draftOf('ending-soon').body, /ask for a refund within 14 days after it ends\. How to ask: https:\/\/gradharbour\.example\/refunds#interview-refund/);

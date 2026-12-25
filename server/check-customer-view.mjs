@@ -85,7 +85,7 @@ function seed(id, tag) {
     VALUES (?, ?, ?, ?, 9, ?, 88, ?, ?, 'ats-hound')`, tag + '-v1', id, tag + '-m1', tag + '-bank-cv.pdf', at(-45), JSON.stringify([tag + ' Power BI']), 'a'.repeat(64));
   files.set('candidate-cvs/' + tag + '-v1', new TextEncoder().encode('%PDF-' + tag + '-tailored'));
   put(`INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at, cv_version_id, submitted_on, first_interview_at)
-    VALUES (?, ?, 'interview', '', ?, ?, ?, ?, ?, ?)`, tag + '-a1', tag + '-m1', 'https://proof.example/' + tag, at(-44), at(-40), tag + '-v1', at(-44).slice(0, 10), at(-40));
+    VALUES (?, ?, 'interview', '', ?, ?, ?, ?, ?, ?)`, tag + '-m1', tag + '-m1', 'https://proof.example/' + tag, at(-44), at(-40), tag + '-v1', at(-44).slice(0, 10), at(-40));
   put("INSERT INTO applydesk_queue (match_id, candidate_id, state, reason, note, state_at, updated_at) VALUES (?, ?, 'needs-person', 'code', 'PRIVATE TEAM NOTE', ?, ?)", tag + '-m2', id, at(-39), at(-39));
   put('INSERT INTO support_messages (id, candidate_id, message, created_at, reply, replied_at) VALUES (?, ?, ?, ?, ?, ?)', tag + '-s1', id, tag + ' needs help', at(-38), 'We are on it, ' + tag, at(-37));
   for (const text of ['First reply', 'We are on it, ' + tag]) put('INSERT INTO support_replies (message_id, reply, created_at, actor_email) VALUES (?, ?, ?, ?)', tag + '-s1', text, at(-37), 'team-private@example.com');
@@ -97,11 +97,11 @@ function seed(id, tag) {
   put(`INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, note, granted_by, granted_at, updated_by, updated_at)
     VALUES (?, ?, 'application-support', '2026-12-01', '2027-03-01', 'PRIVATE TEAM NOTE', 'team-private@example.com', ?, 'team-private@example.com', ?)`, tag + '-svc', id, at(-32), at(-32));
   put(`INSERT INTO delegated_work (id, candidate_id, vacancy_key, vacancy_json, state, reason, permission_revision, next_at, cv_id, cover_text)
-    VALUES (?, ?, ?, ?, 'submitted', '', 1, ?, ?, ?)`, tag + '-a1', id, tag + '-key', JSON.stringify({ company: tag + ' Bank', role: 'Data Analyst', url: 'https://jobs.example/' + tag + '/1' }), at(-31), tag + '-v1', 'Dear ' + tag + ' Bank');
+    VALUES (?, ?, ?, ?, 'submitted', '', 1, ?, ?, ?)`, tag + '-m1', id, tag + '-key', JSON.stringify({ company: tag + ' Bank', role: 'Data Analyst', url: 'https://jobs.example/' + tag + '/1' }), at(-31), tag + '-v1', 'Dear ' + tag + ' Bank');
   const meeting = { start: at(3000), end: at(3060), timeZone: 'Europe/Dublin', format: 'Video call', location: '',
     link: 'https://meet.example/' + tag, deadline: null };
   put(`INSERT INTO job_mail_events (work_id, provider_id, category, received_at, subject, meeting_json)
-    VALUES (?, ?, 'interview', ?, 'Your interview', ?)`, tag + '-a1', tag + '-e1', at(-30), JSON.stringify(meeting));
+    VALUES (?, ?, 'interview', ?, 'Your interview', ?)`, tag + '-m1', tag + '-e1', at(-30), JSON.stringify(meeting));
   put("INSERT INTO job_mailboxes (candidate_id, address, encrypted_token, connected_at) VALUES (?, ?, 'SEALED-TOKEN', ?)", id, tag.toLowerCase() + '.jobs@mail.example', at(-30));
 }
 seed(alice, 'Alice');
@@ -113,8 +113,8 @@ const view = (id, path) => '/api/staff/candidates/' + encodeURIComponent(id) + '
 
 // Every address the customer's dashboard reads. The list is made from the page's own scripts below, so a new one cannot be forgotten.
 const reads = (tag) => ['progress', 'me/details', 'cv/' + tag + '-cv', 'cv/' + tag + '-v1', 'me/reports', 'report/weekly',
-  'report/weekly?week=' + at(-10080).slice(0, 10), 'report/monthly', 'sessions/slots', 'support', 'support/' + tag + '-s1/replies',
-  ...['cover', 'interview-prep', 'interview.ics'].map((paper) => 'application-service/' + tag + '-a1/' + paper)];
+  'report/weekly?week=' + at(-10080).slice(0, 10), 'report/monthly', 'sessions/slots', 'changes', 'support', 'support/' + tag + '-s1/replies',
+  ...['cover', 'interview-prep', 'interview.ics'].map((paper) => 'application-service/' + tag + '-m1/' + paper)];
 // Everything stored, table by table, except the activity log (checked on its own).
 const tables = rows("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> 'staff_activity'").map((row) => row.name);
 const stored = () => Object.fromEntries(tables.map((name) => [name, rows('SELECT * FROM "' + name + '"')]));
@@ -180,10 +180,10 @@ for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
   }
 }
 for (const path of ['application-service/export', 'application-service/deletion', 'application-service/mailbox', 'application-service/mailbox/connect',
-  'application-service/feedback/Alice-a1', 'me/applydesk/code', 'me/details/tick', 'account', 'staff/overview', 'staff/candidates', 'agent/desk',
+  'application-service/feedback/Alice-m1', 'me/applydesk/code', 'me/details/tick', 'account', 'staff/overview', 'staff/candidates', 'agent/desk',
   'version', '', 'session/', 'progress/', 'cv/', 'cv/a/b', '%2e%2e/staff/overview', 'cv/%2e%2e%2fstaff', 'report', 'unknown',
   // The addresses that tell the customer "Reload this page" (410, customer-dashboard.mjs): a look does not open them either.
-  'profile', 'cv', 'cv-versions', 'matches', 'applications', 'applications/Alice-a1/history', 'overview', 'services', 'deliverables', 'linkedin',
+  'profile', 'cv', 'cv-versions', 'matches', 'applications', 'applications/Alice-m1/history', 'overview', 'services', 'deliverables', 'linkedin',
   'search-preferences', 'sessions', 'application-service', 'application-service/draft', 'application-service/linkedin-copy', 'me/details-checklist',
   'me/job-accounts']) {
   const response = await call(view(alice, path), { cookie: cookies.owner });

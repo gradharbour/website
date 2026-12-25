@@ -279,7 +279,7 @@ const RESULTS_DAYS = 90;
 async function applydeskResults(env, user) {
   const db = env.DB;
   const since = new Date(Date.now() - RESULTS_DAYS * 86400000).toISOString();
-  const rows = await all(stmt(db, `SELECT m.url, m.source, m.decision, m.decline_reason AS declineReason, a.status AS status, a.first_interview_at AS interviewAt, a.first_offer_at AS offerAt
+  const rows = await all(stmt(db, `SELECT m.url, m.source, m.decision, m.decline_reason AS declineReason, a.status AS status, ${firstReachSql('interview')} AS interviewAt, ${firstReachSql('offer')} AS offerAt
     FROM matches m LEFT JOIN applications a ON a.match_id = m.id WHERE m.created_at >= ? ORDER BY m.created_at DESC LIMIT 20000`, since));
   const tally = (keyOf) => {
     const groups = new Map();
@@ -291,10 +291,9 @@ async function applydeskResults(env, user) {
       if (row.decision === 'declined') g.declined++;
       if (row.status) g.applied++;
       // Counted by whether it was ever reached: an interview that became an offer or a no was still an interview (QA 23 Dec 2026).
-      // An offer counts as an interview too, with or without an interview date: the same rule as Today and Reporting.
-      const offer = row.offerAt || row.status === 'offer';
-      if (offer || row.interviewAt || row.status === 'interview') g.interviews++;
-      if (offer) g.offers++;
+      // An offer counts as an interview too, and so does an employer's message: the same rule as Today and Reporting (firstReachSql).
+      if (row.interviewAt) g.interviews++;
+      if (row.offerAt) g.offers++;
       if (row.status === 'rejected') g.rejected++;
       groups.set(name, g);
     }

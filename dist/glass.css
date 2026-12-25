@@ -11,7 +11,13 @@ body.customer-page.dash {
   --g-card: #ffffff;          /* secondarySystemGroupedBackground */
   --g-card-2: #f2f2f7;        /* a row inside a card */
   --g-fill: rgb(118 118 128 / .12);  /* segmented track, quiet controls */
-  --g-material: rgb(249 249 251 / .78);
+  --g-material: rgb(249 249 251 / .84);  /* bars */
+  --g-thick: rgb(250 250 252 / .86);     /* menus, toasts, heads of sheets */
+  --g-rim: rgb(255 255 255 / .65);       /* light along the top edge */
+  --g-hair: rgb(60 60 67 / .14);         /* outline */
+  --g-float: 0 10px 36px -12px rgb(0 0 0 / .22), 0 1px 2px rgb(0 0 0 / .06);
+  --g-scrim: rgb(0 0 0 / .28);           /* the page behind a sheet or a window */
+  --g-small: #48484a;                    /* small grey words on glass: 5.7:1 at worst */
   --g-edge: rgb(0 0 0 / .06);
   --g-shadow: 0 1px 2px rgb(0 0 0 / .04), 0 10px 28px -18px rgb(0 0 0 / .22);
   --g-blur: blur(30px) saturate(180%);
@@ -85,7 +91,13 @@ body.customer-page.dash {
   --g-card: #1c1c1e;
   --g-card-2: #2c2c2e;
   --g-fill: rgb(118 118 128 / .24);
-  --g-material: rgb(28 28 30 / .76);
+  --g-material: rgb(28 28 30 / .84);
+  --g-thick: rgb(30 30 32 / .86);
+  --g-rim: rgb(255 255 255 / .08);
+  --g-hair: rgb(255 255 255 / .1);
+  --g-float: 0 10px 36px -12px rgb(0 0 0 / .8), 0 0 0 .5px rgb(255 255 255 / .08);
+  --g-scrim: rgb(0 0 0 / .52);
+  --g-small: #c7c7cc;                    /* 5.1:1 at worst */
   --g-edge: rgb(255 255 255 / .08);
   --g-shadow: none;
   --g-accent: #0071e3;
@@ -167,7 +179,8 @@ html body.customer-page.dash :is(.button.secondary, button.secondary) {
   border: 0; border-radius: 999px; background: var(--g-fill); color: var(--g-accent-text); box-shadow: none;
   -webkit-backdrop-filter: none; backdrop-filter: none;
 }
-html body.customer-page.dash :is(.button.secondary, button.secondary):hover { background: var(--g-accent-tint); }
+/* Only for a pointer that can hover: on a phone the tint stayed on the button after a tap. */
+@media (hover: hover) { html body.customer-page.dash :is(.button.secondary, button.secondary):hover { background: var(--g-accent-tint); } }
 html body.customer-page.dash :is(.button, button):active { transform: scale(.98); }
 
 /* ---------- Header: a frosted bar; brand mark and avatar ---------- */
@@ -246,12 +259,43 @@ html body.customer-page.dash .d-chart .bar { fill: rgb(var(--p-teal) / .3); }
 html body.customer-page.dash .d-chart .bar.is-current { fill: var(--d-accent); filter: none; }
 
 /* ---------- Menus, dialogs and fields ---------- */
-html body.customer-page.dash :is(.c-menu, dialog, [role="dialog"], [role="menu"], select, input, textarea) { background-color: var(--g-solid); color: var(--ink); }
+html body.customer-page.dash :is(dialog, [role="dialog"], select, input, textarea) { background-color: var(--g-solid); color: var(--ink); }
 html body.customer-page.dash :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select, textarea) { border: 1px solid var(--control-line); border-radius: 10px; }
 html body.customer-page.dash :is(input, select, textarea):focus-visible { border-color: var(--focus); outline: 3px solid color-mix(in srgb, var(--focus) 35%, transparent); outline-offset: 0; }
-html body.customer-page.dash .c-top .c-menu { --glass-bg: var(--g-solid); }
-/* A side sheet carries text to read: a thick material, so what is behind it does not show between the lines. */
+/* A side sheet carries text to read: it is solid, so what is behind it does not show between the lines. Only its head is glass. */
 html body.customer-page.dash .d-sheet { --glass-bg: var(--g-card); }
+
+/* ---------- Liquid Glass: one material for everything that floats ---------- */
+/* Menus, lists that drop down, the search, the bar of what is chosen, messages and tips, and a new one takes the class g-float. Cards,
+   tables, forms, the body of a sheet and pages with text are never glass. Small words on it are --g-small and links are ink: the blue has
+   3.9:1 in the worst case, enough for a mark or an icon and too little for words (check-dashboard-look.mjs has the numbers). */
+html body.customer-page.dash :is(.g-float, .c-menu, .s-menu, .cd-pop, .d-palette, .d-bulk, .ct-bulk, .d-toast, .d-tip, .wf-tip, .c-pull) {
+  --muted: var(--g-small); --d-ink-2: var(--g-small); --g-accent-text: var(--ink); --glass-bg: var(--g-thick); --glass-solid: var(--g-solid);
+  border: 1px solid var(--g-hair); background: var(--g-thick); color: var(--ink);
+  box-shadow: inset 0 1px 0 var(--g-rim), var(--g-float); -webkit-backdrop-filter: var(--g-blur); backdrop-filter: var(--g-blur);
+}
+html body.customer-page.dash :is(.g-float, .c-menu, .s-menu, .cd-pop, .d-palette, .ct-bulk, .d-toast) { border-radius: 18px; }
+/* A change that was not saved has a red edge. */
+html body.customer-page.dash .d-toast.is-error { box-shadow: inset 4px 0 0 var(--d-bad), var(--g-float); }
+/* A drop-down that is a small form is a form. */
+html body.customer-page.dash .cd-pop.is-form { background: var(--g-solid); -webkit-backdrop-filter: none; backdrop-filter: none; }
+/* The bars: their small grey words are as dark as on the menus. */
+html body.customer-page.dash :is(.c-top, .c-tabs, .cp-bar, .s-side) { --muted: var(--g-small); --d-ink-2: var(--g-small); }
+/* The head of a sheet stays while its text goes by under it. */
+html body.customer-page.dash .d-sheet { border-radius: 24px; scroll-padding-top: 90px; }
+html body.customer-page.dash .d-sheet:focus-visible { outline: none; } /* the whole sheet gets the keyboard when it opens; its first press goes to what can be used */
+html body.customer-page.dash :is(.d-sheet-head, .cd-ws-top) {
+  --muted: var(--g-small); --d-ink-2: var(--g-small); --g-accent-text: var(--ink);
+  background: var(--g-thick); box-shadow: 0 .5px 0 var(--g-hair); -webkit-backdrop-filter: var(--g-blur); backdrop-filter: var(--g-blur);
+}
+html body.customer-page.dash :is(.d-sheet-head, .cd-ws-top) .gh-link-button { color: var(--ink); } /* its line says that it is a link */
+html body.customer-page.dash .d-sheet-head {
+  position: sticky; z-index: 2; top: calc(-1 * var(--space-6, 24px)); margin: calc(-1 * var(--space-6, 24px)) calc(-1 * var(--space-6, 24px)) 14px; padding: 18px var(--space-6, 24px) 14px;
+}
+@media (max-width: 640px) { html body.customer-page.dash .d-sheet { border-radius: 24px 24px 0 0; } }
+/* What lies behind a sheet, a window or the search is darker, not blurred as well: one blur is enough, and the page stays the page. */
+html body.customer-page.dash .d-sheet-scrim { background: var(--g-scrim); -webkit-backdrop-filter: none; backdrop-filter: none; }
+html body.customer-page.dash dialog::backdrop { background: var(--g-scrim, rgb(0 0 0 / .4)); }
 
 /* ---------- Motion: in-place page change ---------- */
 @keyframes g-enter { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
@@ -260,8 +304,23 @@ html body.customer-page.dash :is(.s-view:not([hidden]), .customer-content > sect
 @media (prefers-reduced-motion: reduce) {
   html body.customer-page.dash * { animation: none !important; transition: none !important; }
 }
-@media (prefers-reduced-transparency: reduce) {
-  html body.customer-page.dash :is(.c-top, .c-tabs, .s-side, .s-side .s-tabs, .c-icons, .c-user, .c-round, .c-top .wordmark) {
-    background: var(--g-solid) !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+/* The solid versions. A new part of glass joins these three lists. */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  html body.customer-page.dash :is(.c-top, .c-tabs, .cp-bar, .s-side, .s-side .s-tabs, .c-icons, .c-user, .c-round, .c-top .wordmark, .d-sheet-head, .cd-ws-top,
+    .g-float, .c-menu, .s-menu, .cd-pop, .d-palette, .d-bulk, .ct-bulk, .d-toast, .d-tip, .wf-tip, .c-pull) {
+    --g-hair: var(--control-line); background: var(--g-solid) !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+  }
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  html body.customer-page.dash :is(.c-top, .c-tabs, .cp-bar, .s-side .s-tabs, .c-icons, .c-user, .c-round, .c-top .wordmark, .d-sheet-head, .cd-ws-top,
+    .g-float, .c-menu, .s-menu, .cd-pop, .d-palette, .d-bulk, .ct-bulk, .d-toast, .d-tip, .wf-tip, .c-pull) {
+    --g-hair: var(--control-line); background: var(--g-solid) !important;
+  }
+}
+/* Colours chosen in the system: the system paints, and an outline says where a part ends. */
+@media (forced-colors: active) {
+  html body.customer-page.dash :is(.c-top, .c-tabs, .cp-bar, .s-side .s-tabs, .d-sheet-head, .cd-ws-top,
+    .g-float, .c-menu, .s-menu, .cd-pop, .d-palette, .d-bulk, .ct-bulk, .d-toast, .d-tip, .wf-tip, .c-pull) {
+    border: 1px solid CanvasText; background: Canvas !important; color: CanvasText; -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
   }
 }
