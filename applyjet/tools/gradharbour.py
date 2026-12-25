@@ -543,7 +543,7 @@ def off_list(link, store, cid, g, save_it):
 
 
 # ------------------------------------------------------------------ pull -----------
-VISA = {"eu-eea-uk": "EU, EEA or UK citizen", "stamp-4": "Stamp 4", "stamp-1g": "Stamp 1G", "stamp-2": "Stamp 2",
+VISA = {"citizen": "Citizen or permanent resident where they want to work", "eu-eea-uk": "EU, EEA or UK citizen", "stamp-4": "Stamp 4", "stamp-1g": "Stamp 1G", "stamp-2": "Stamp 2",
         "critical-skills": "Critical Skills Employment Permit", "general-employment": "General Employment Permit"}
 NOTICE = {"immediate": "None, can start at once", "1-week": "1 week", "2-weeks": "2 weeks", "1-month": "1 month", "2-months": "2 months",
           "3-months": "3 months"}

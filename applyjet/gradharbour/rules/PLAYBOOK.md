@@ -117,7 +117,7 @@ Leave it out and write why:
 
 ## F. The form (person)
 Take it from GradHarbour's Apply queue: a "Not for me" of the customer shows only there.
-1. Use the saved answers exactly: name, email, phone, address, pay, notice, first day, permission, diversity.
+1. Use the saved answers exactly: name, email, phone, address, pay, notice, first day, permission, diversity. "How did you hear about this job": the place where the role was found, or "Company website" or "Online job board" when the form does not name it. Diversity: "Prefer not to say", unless the customer wants to answer it.
 2. **Every answer is true.** "No" when the customer does not have it. Years are the real number. Never "Yes" to pass a filter. The job title is the plain real one.
 3. A question that no saved answer covers and only the customer can answer (an opinion, "how have you used AI", convictions, anything personal): stop, and ask them (U).
 4. **Long text** comes from the confirmed facts, as the customer speaks, 220 to 300 words for a letter. Put it into the field at once, not key by key: LinkedIn loses letters. Read it back.

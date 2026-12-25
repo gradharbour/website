@@ -108,6 +108,7 @@ class Permission(unittest.TestCase):
         self.assertTrue(ok("You sell software to shops.", visaType="stamp-1g", sponsorship="needs")["ok"])       # it says nothing about it
         self.assertFalse(ok(none, authorised="no", sponsorship="needs")["ok"])
         self.assertEqual(gh.rights({"visaType": "stamp-4"}), None)                                               # nothing said, nothing noted
+        self.assertEqual(gh.permission({"visaType": "citizen"}, {}), "Citizen or permanent resident where they want to work")
         self.assertNotIn("citizen", json.dumps(gh.rights({"authorised": "yes", "visaType": "citizen"})))         # the form also means a permanent resident
 
 
