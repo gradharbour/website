@@ -4,11 +4,11 @@
 // Apply queue, and each role links to it.
 import { api, applicationLabels, dateLabel, plainText } from '/portal-shared.js';
 import { dublinDay } from '/staff-crm-kit.js';
-import { cvView } from '/staff-cv-view.js';
+import { cvPanel } from '/staff-cv-panel.js';
 import { PLACES } from '/staff-lists.js';
 import { pick } from '/staff-pick.js';
 import { addedText } from '/staff-apply-queue-rules.js';
-import { act, chip, el, facts, fold, labelled, later, line, miniForm, note, outLink, part, person, reached, scoreChip, scoreText, shortList, stageChip, STAGE, when, words } from '/staff-customer-kit.js';
+import { act, chip, el, facts, fold, labelled, later, line, miniForm, note, outLink, part, reached, scoreChip, shortList, stageChip, STAGE, when, words } from '/staff-customer-kit.js';
 
 const LIMIT = 10;
 const ENDED = ['declined', 'closed', 'withdrawn'];
@@ -84,8 +84,6 @@ function jobs(pane, { applications }) {
   }
 
   function body(item) {
-    const ats = item.atsDetail || {};
-    const share = (name, label) => (Number.isFinite(ats[name]?.pct) ? label + ' ' + ats[name].pct + '%' : '');
     const sent = Boolean(item.applicationId);
     const canCv = !sent && !['declined', 'closed'].includes(item.stage) && !item.unconfirmed;
     const place = el('div', { class: 'cd-role-form' });
@@ -96,10 +94,17 @@ function jobs(pane, { applications }) {
       form.querySelector('input:not([type=hidden]), select, textarea')?.focus();
     }, more); return button; };
     return [el('div', { class: 'cd-role-body' },
+      // The buttons stand above what is loaded: nothing moves them away from under a finger.
+      el('div', { class: 'cd-ws-actions' },
+        QUEUE[item.queue] ? queueLink(item, item.stage === 'shortlisted' ? 'Decide in the Apply queue' : 'Open in the Apply queue') : null,
+        sent ? opens('Change', (close) => changeForm(item, close), { 'aria-label': 'Change the application for ' + item.role }) : null,
+        sent ? opens('Add an employer email', (close) => emailForm(item, close)) : null,
+        item.stage === 'approved' && !sent ? opens('Record as sent', (close) => sentForm(item, close)) : null,
+        canCv ? opens(item.cvVersionId ? 'Put another CV on it' : 'Put a CV on it', (close) => cvForm(item, close)) : null), place,
+      // Asking for a new CV can take an approval back: then the row says so.
+      item.cvVersionId ? cvPanel(item.cvVersionId, { asked: (takenBack) => { if (takenBack) saved(item, 'A new CV is asked for. The approval is taken back.').catch(() => {}); } }) : null,
       facts([
-        ['CV', item.cvVersionId ? cvView(person(pane.id, 'cv/' + encodeURIComponent(item.cvVersionId)), item.cvFilename || 'CV.pdf') : 'None on this role yet'],
-        ['Score', Number.isFinite(item.atsScore) ? [scoreText(item.atsScore, item.atsKind), share('technical', 'skills'), share('abilities', 'abilities'), share('other', 'other keywords')].filter(Boolean).join(' · ') : ''],
-        ['Keywords it lacks', item.atsMissing?.length ? item.atsMissing.join(', ') : ''],
+        ['CV', item.cvVersionId ? '' : 'None on this role yet'],
         ['Fit with their wishes', item.fit ? item.fit.score + ' of 100' + (item.fit.verdict ? ' · ' + item.fit.verdict : '') + (item.fit.flags?.length ? ' · ' + item.fit.flags.join(' · ') : '') : ''],
         ['Apply queue', QUEUE[item.queue] || (item.stage === 'shortlisted' ? el('span', { class: 'cd-ws-inline' }, 'Not in it yet: roles go there when applying is started.',
           act('Overview', () => pane.go('overview'), { class: 'gh-link-button', 'aria-label': 'Go to Overview to start applying' })) : '')],
@@ -108,17 +113,11 @@ function jobs(pane, { applications }) {
         ['Follow up on', item.followUpOn ? dateLabel(item.followUpOn) : '', item.followUpOn && item.followUpOn <= dublinDay() ? 'warn' : ''],
         ['Team note', item.notes],
         ['Closed', item.closedAt ? dateLabel(item.closedAt) + (item.closedReason ? ' · ' + item.closedReason : '') : ''],
-        ['Links', item.url || item.evidenceUrl ? el('span', { class: 'cd-ws-inline' }, item.url ? outLink(item.url, 'Job advert') : null, item.evidenceUrl ? outLink(item.evidenceUrl, 'Proof of sending') : null) : ''],
+        ['Links', (item.url && !item.cvVersionId) || item.evidenceUrl ? el('span', { class: 'cd-ws-inline' }, item.url && !item.cvVersionId ? outLink(item.url, 'Job advert') : null, item.evidenceUrl ? outLink(item.evidenceUrl, 'Proof of sending') : null) : ''],
         ['Steps', el('ol', { class: 'cd-steps' }, item.timeline.map((step) => el('li', {}, el('span', { text: STEP[step.stage] || STAGE[step.stage]?.[0] || words(step.stage) }),
           el('small', { text: [step.date ? dateLabel(step.date) : '', step.note].filter(Boolean).join(' · ') }))))],
       ]),
-      sent ? emails(item) : null,
-      el('div', { class: 'cd-ws-actions' },
-        QUEUE[item.queue] ? queueLink(item, item.stage === 'shortlisted' ? 'Decide in the Apply queue' : 'Open in the Apply queue') : null,
-        sent ? opens('Change', (close) => changeForm(item, close), { 'aria-label': 'Change the application for ' + item.role }) : null,
-        sent ? opens('Add an employer email', (close) => emailForm(item, close)) : null,
-        item.stage === 'approved' && !sent ? opens('Record as sent', (close) => sentForm(item, close)) : null,
-        canCv ? opens(item.cvVersionId ? 'Put another CV on it' : 'Put a CV on it', (close) => cvForm(item, close)) : null), place)];
+      sent ? emails(item) : null)];
   }
 
   function emails(item) {
