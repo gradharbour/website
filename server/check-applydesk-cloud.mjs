@@ -163,6 +163,8 @@ assert.equal(fill1.cv.id, 'v-m1');
 assert.deepEqual(fill1.cv, { id: 'v-m1', filename: 'tailored.pdf', sha256: null }, 'no Word copy: the PDF goes, exactly as before');
 const given = Object.fromEntries(fill1.fields.map((f) => [f.key, f.value]));
 assert.deepEqual([given['full-name'], given['first-name'], given['last-name'], given.email], ['Riya Test', 'Riya', 'Test', 'c-a@example.com'], 'name and email go to the form');
+// The address they made for applications is the one in forms, from the next start on.
+sql.prepare("INSERT INTO customer_addresses (candidate_id, jobs_email, jobs_at, jobs_by) VALUES ('c-a', 'riya.jobs@example.com', '2026-12-01T00:00:00.000Z', 'customer')").run();
 assert.ok(!JSON.stringify(fill1).match(/password|passcode|code/i), 'no password or code is ever sent to the form');
 assert.equal(ops('submit').length, 0, 'no submit before approval');
 assert.equal(log.filter((entry) => entry.op === 'signIn').length, 0, 'software never signs in');
@@ -290,6 +292,7 @@ role('m22', 'c-a', 'Kappa', 'https://jobs.kappa.example/apply');
 sql.prepare("UPDATE application_cv_versions SET cover_letter_text = 'Dear team, I would like to apply for the Analyst role.' WHERE id = 'v-m22'").run();
 reset(); await start('m22');
 assert.equal(ops('fill')[0].input.coverLetter, 'Dear team, I would like to apply for the Analyst role.');
+assert.equal(ops('fill')[0].input.fields.find((field) => field.key === 'email').value, 'riya.jobs@example.com');
 await call('/api/staff/apply-queue/m22/cloud/close', { method: 'POST', headers: owner, data: {} });
 role('m23', 'c-a', 'Kappa Two', 'https://jobs.kappa2.example/apply');
 reset(); await start('m23');
