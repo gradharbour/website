@@ -50,6 +50,7 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor, wait
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.append(os.path.join(os.path.dirname(sys.path[0]), "gradharbour"))
 import ats_hound  # noqa: E402
 import batch  # noqa: E402
 import clients  # noqa: E402
@@ -61,6 +62,7 @@ import pagecount  # noqa: E402
 import profile  # noqa: E402  tools/profile.py
 import resume_audit  # noqa: E402
 import run_schedule  # noqa: E402
+import truth  # noqa: E402  gradharbour/truth.py
 import world  # noqa: E402
 import ws  # noqa: E402
 
@@ -1122,18 +1124,26 @@ class Job:
             lowest, own = max(ATS_LOWEST, self.run.set.get("resume.limits.ats") or 0), self.run.set.get("gh.audit") or 0
             if (score or 0) < lowest:
                 raise Waits(f"the CV scores {score or 'nothing yet'} on ATS Hound and needs {lowest}")
-            if report and report["audit"]["score"] < own:
-                raise Waits(f"our own check of the CV gives {report['audit']['score']} and it needs {own}: python tools/resume_audit.py")
         if score is None and new:
             raise Waits("the CV has no ATS score yet: python tools/applyjet.py gates")
         self.checked(docx)
         if new and not self.past:
+            mark = self.kept(source)
+            if not mark:
+                raise Waits("this file has not been through our own checks: python tools/applyjet.py gates")
+            if not truth.enough(mark["score"], mark["asks"], own):
+                raise Waits(f"our own check of the CV gives {mark['score']} and it needs {own}: python tools/applyjet.py gates")
             if t["id"] not in self.run.ordered:                  # what the team asked for does not count
                 if self.run.room <= 0:
                     raise Waits(f"the limit of {self.run.cap} CVs a day is reached. The rest goes tomorrow")
                 self.run.room -= 1
         text = f"{docx.stem}, " + (f"ATS {score}" if new else "nothing new") + ("".join(f", {n}" for k, n in (("docx", "Word copy"), ("letter", "cover letter")) if k in need))
         return {"text": text, "need": need, "docx": docx, "source": source, "score": score, "report": report, "letter": letter}
+
+    def kept(self, source):
+        """What our own checks found in exactly this Word file (gradharbour/truth.py), {} when they have not seen it."""
+        mark = ws.read_json(ws.path("data", "checks", f"{self.id}.json", cid=self.run.cid)) or {}
+        return mark if mark.get("docx") == source else {}
 
     def ats(self, docx):
         """(score, breakdown) of exactly this file against the job ad, as the gates do it. Without the ad: the score in the tracker."""
@@ -1147,9 +1157,12 @@ class Job:
         return r["overall"], self.report(docx, ad, r)
 
     def report(self, docx, ad, r):
-        """What the team sees beside a CV: the score with its parts, what is in the CV and what is missing, our own checks, pages and wording."""
+        """What the team sees beside a CV: the score with its parts, what is in the CV and what is missing, our own checks, pages and wording.
+        The audit is our scorecard of exactly this file. An application from before GradHarbour has none, and then it is the general one."""
+        mark = self.kept(sha(docx.read_bytes()))
         words = [(term, have) for term, have, _ in sorted((row for k in ("technical", "abilities") for row in r[k]["rows"]), key=lambda row: -row[2])]
-        audit = resume_audit.audit(str(docx), ad, self.d.get("role") or "", ws.path("profile", "facts.md", cid=self.run.cid))
+        notes = mark.get("notes") or {}
+        audit = {"score": mark["score"], "verdict": mark["verdict"], "red_flags": []} if mark else resume_audit.audit(str(docx), ad, self.d.get("role") or "", ws.path("profile", "facts.md", cid=self.run.cid))
         old_rule = [x for x in audit["red_flags"] if x.startswith("None of the official job titles appear")]        # as `applyjet.py gates` counts it
         flags, own = [x for x in audit["red_flags"] if x not in old_rule], min(100, audit["score"] + 5 * bool(old_rule))
         out = {"overall": r["overall"], **{k: {x: r[k][x] for x in ("pct", "got", "total")} for k in ("technical", "abilities", "other")},
@@ -1157,7 +1170,7 @@ class Job:
                "goal": self.run.set.get("resume.limits.aim"), "rules": plain(self.run.ctx.get("settingsRev"), 64), "audit": {"score": own, "verdict": plain(audit["verdict"], 40)},
                "keywords": {"found": sum(bool(have) for _, have in words), "total": len(words)}, "missing": [plain(term, 80) for term, have in words if not have][:20],
                "matched": [plain(term, 40) for term, have in words if have][:40],
-               "checks": [{"name": plain(k, 24), "ok": v == "PASS", "note": plain("; ".join(flags), 80) if k in ("audit", "red_flags") and v != "PASS" else ""}
+               "checks": [{"name": plain(k, 24), "ok": v == "PASS", "note": plain(notes.get(k) or (not mark and k in ("audit", "red_flags") and "; ".join(flags)) or "", 80) if v != "PASS" or k == "audit" else ""}
                           for k, v in (self.d.get("gates") or {}).items() if v != "SKIP"][:20]}
         with contextlib.suppress(Waits, OSError):
             out["humanize"] = len(humanize_check.check(self.file("resume_md", MOST_DOCX, (".md",)).read_text(encoding="utf-8-sig")))
@@ -1195,7 +1208,7 @@ class Job:
         return text
 
     def pdf(self, docx):
-        """The PDF beside the Word file, made with LibreOffice when it is missing or older."""
+        """The PDF beside the Word file, made with LibreOffice when it is missing or older. Its details name nobody but the customer."""
         pdf = docx.with_suffix(".pdf")
         if not pdf.is_file() or pdf.stat().st_mtime < docx.stat().st_mtime:
             with OFFICE, tempfile.TemporaryDirectory() as tmp:
@@ -1205,6 +1218,13 @@ class Job:
                     shutil.copyfile(os.path.join(tmp, pdf.name), pdf)
                 except (SystemExit, OSError, subprocess.SubprocessError) as e:
                     raise Waits(f"LibreOffice could not make the PDF of {docx.name} ({plain(e, 120)})") from None
+        if not self.past:                                        # what an employer got before stays as it was
+            with ws.acting(self.run.cid):
+                try:
+                    if truth.details(str(pdf)):
+                        truth.tidy(str(pdf))
+                except Exception as e:                           # pypdf has many kinds of errors for a broken file
+                    raise Waits(f"{pdf.name} can't be read ({plain(e, 120)}): delete it, and it is made again") from None
         data = pdf.read_bytes()
         if not data.startswith(b"%PDF-") or len(data) > MOST_PDF:
             raise Waits(f"{pdf.name} is not a PDF of at most {MOST_PDF // 1048576} MB")

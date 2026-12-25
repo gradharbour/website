@@ -32,6 +32,8 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import config as C  # noqa: E402
 import docstyle  # noqa: E402
+sys.path.append(os.path.join(os.path.dirname(HERE), "gradharbour"))
+import progress  # noqa: E402  gradharbour/progress.py
 
 BLACK = RGBColor(0, 0, 0)
 GREY = RGBColor(0x33, 0x33, 0x33)
@@ -121,6 +123,9 @@ def build(md_name, role_name, company="", role="", page=None, relocate=False):
     need_profile()
     with open(C.home('resumes_md', md_name + '.md'), encoding='utf-8') as f:
         sections = docstyle.arrange(read(f))
+    ours = progress.rules()
+    if ours:
+        sections = ours.layout(sections, role)
     S = docstyle.spec('resume', page)
     d = docx.Document()
     s = d.sections[0]
@@ -152,6 +157,8 @@ def build(md_name, role_name, company="", role="", page=None, relocate=False):
         return p
 
     add('name', C.display_name(), bold=True)
+    if ours and ours.headline(sections):
+        add('contact', ours.headline(sections), bold=True)
     add('contact', docstyle.contact_line(relocate))
     for title, lines in sections:
         p = add('h', title.upper() if S.caps else title, RGBColor.from_string(S.color), bold=True)
@@ -166,6 +173,8 @@ def build(md_name, role_name, company="", role="", page=None, relocate=False):
     modern(d)
     d.save(out)
     import docmeta; docmeta.clean(out, kind="Resume")
+    if ours:
+        ours.tidy(out)
     return out, '\n'.join(x.text for x in d.paragraphs)
 
 

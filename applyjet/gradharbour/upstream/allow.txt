@@ -13,6 +13,7 @@ own docs/gradharbour.md
 own tests/test_folder.py
 own tests/test_gradharbour.py
 own tests/test_gradharbour_run.py
+own tests/test_truth.py
 own tests/gradharbour/
 own tests/demo_papers.py
 own CLAUDE.md

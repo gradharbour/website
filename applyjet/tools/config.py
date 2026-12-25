@@ -1112,6 +1112,11 @@ def main(argv=None):
         x = item(a.cmd, a.id)
         if not x:
             raise ConfigError(f"There is no {a.cmd} '{a.id}'. There are: {', '.join(i['id'] for i in items(a.cmd))}.")
+        if a.cmd == "prompt":
+            sys.path.append(os.path.join(ROOT, "gradharbour"))
+            import progress  # gradharbour/progress.py
+            ours = progress.rules()
+            x = {**x, "text": x["text"] + (ours.writer(x["id"]) if ours else "")}
         if a.json:
             return show(x)
         if not x["on"]:

@@ -1,0 +1,514 @@
+"""Tests of gradharbour/truth.py: the checks that GradHarbour adds to the gates, the settings they obey, and what the writer is told.
+
+  python tests/test_truth.py [-v]
+
+The customer is made up. No network. The tests that need the pages of a CV are left out where LibreOffice is not installed. Many cases come from
+the tests of the older toolkit (apply-desk/tests/test_cv_truth_and_score.py and test_human_cv.py), so that nothing of them is lost.
+"""
+import datetime as dt
+import json
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+from unittest import mock
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "gradharbour")]
+_HOME = tempfile.mkdtemp(prefix="aj-truth-")
+os.environ.update(APPLYJET_CLIENTS=os.path.join(_HOME, "clients"), APPLYJET_DB=os.path.join(_HOME, "applyjet.db"))
+os.environ.pop("APPLYJET_CLIENT", None)
+import docx  # noqa: E402
+import pagecount  # noqa: E402
+import progress  # noqa: E402
+import truth  # noqa: E402
+import ws  # noqa: E402
+
+ME, OTHER, JOB = "nora-byrne", "omar-haddad", "fernway-digital-marketing-executive"
+OFFICE = pagecount.office()
+KNOWS = "SEO, paid search, email campaigns, email marketing, content marketing, A/B testing, copywriting, landing pages, content calendar, CRM, " \
+        "campaign performance, social media, attention to detail, communication skills, "
+
+CV = """## Professional Summary
+
+Digital Marketing Executive with 3+ years in food and retail marketing. Runs email marketing for 9,500 subscribers, writes SEO content and reports on campaign performance in Google Analytics.
+
+## Key Skills
+
+- **Email and content marketing:** Mailchimp, email campaigns, A/B testing, copywriting, blog posts, content calendar
+- **Search and social media:** SEO, keyword research, Google Ads, paid search, landing pages, LinkedIn
+- **Reporting and ways of working:** Google Analytics, WordPress, HubSpot, CRM, Canva, communication skills, attention to detail
+
+## Professional Experience
+
+**Digital Marketing Executive**
+Harbourline Foods | Cork, Ireland | March 2024 \u2013 Present
+
+- Raised the open rate of the newsletters from 21% to 31% in one year by testing subject lines and send times in Mailchimp.
+- Cut the cost per lead by 22% on a Google Ads budget of \u20ac3,000 a month. Weak keywords were paused and the ads written again.
+- Plans 5 social media posts a week, and Instagram followers grew 40% in 2025.
+- Writes the weekly campaign report from Google Analytics for the marketing manager and the sales team, with what to do next.
+- Keeps the WordPress website of 60+ pages up to date and briefs the design agency.
+
+**Marketing Assistant**
+Quillstone Media | Cork, Ireland | September 2022 \u2013 February 2024
+
+- Wrote 120+ blog posts and web pages. Keyword research in Semrush lifted the organic traffic of three clients by 35% in 12 months.
+- Scheduled campaigns for 8 client accounts in Hootsuite.
+- Organised 6 client events with up to 80 guests, from the invitation emails to the follow-up.
+
+**Sales Assistant**
+Brookfield Books | Cork, Ireland | June 2020 \u2013 August 2022
+
+- Started the Instagram page of the shop and grew it to 1,500 followers.
+
+## Education
+
+- BSc in Marketing | Lee Valley University | September 2018 \u2013 June 2022
+
+## Key Optimizations Summary
+
+Missing from the customer: nothing
+"""
+FACTS = """# Candidate facts: Aoife Example
+
+## Official titles
+
+| Company | Official title | Dates |
+|---|---|---|
+| Example Software Ltd | Customer Success Associate | Jan 2022 - Mar 2024 |
+| Corner Shop Example | Sales Assistant | Jun 2019 - Dec 2021 |
+
+## Work rights (forms only, never on the resume)
+
+- Stamp 4 until 2029.
+
+## Experience
+
+### Customer Success Associate | Example Software Ltd, Dublin | Jan 2022 - Mar 2024
+- Answered 60 customer tickets a day in Zendesk and kept account notes in Salesforce.
+- Built weekly churn reports in Excel for the account team.
+
+### Sales Assistant | Corner Shop Example, Dublin | Jun 2019 - Dec 2021
+- Served customers and cashed up the till.
+
+## Education
+
+- BEng in Electronic Engineering, Example Institute of Technology, 2021 (Level 8)
+
+## Proof I can use
+
+- Tableau dashboards for the team (not confirmed)
+- Ran the Friday training.
+
+What she wrote about herself, NOT confirmed:
+- Kubernetes certification
+
+## From their own CV (to be confirmed)
+
+> Python scripts for the team
+"""
+TRUE = """## Summary
+Customer Success Associate who answers 60 customer tickets a day.
+## Key Skills
+- Tools: Zendesk, Salesforce, Excel
+## Experience
+**Customer Success Associate**
+Example Software Ltd | Dublin | Jan 2022 - Mar 2024
+- Answered 60 customer tickets a day in Zendesk and kept account notes in Salesforce.
+- Built weekly churn reports in Excel for the account team.
+**Sales Assistant**
+Corner Shop Example | Dublin | Jun 2019 - Dec 2021
+- Served customers and cashed up the till.
+## Education
+- BEng in Electronic Engineering | Example Institute of Technology | 2021
+"""
+
+
+def customer(cid, name="Nora Byrne", email="nora.byrne@example.com"):
+    """A customer of GradHarbour with the papers of the example client."""
+    home = pathlib.Path(os.environ["APPLYJET_CLIENTS"], cid)
+    shutil.rmtree(home, ignore_errors=True)
+    shutil.copytree(ROOT / "clients" / "demo-nora", home)
+    for path in home.rglob("*"):
+        if path.suffix in (".md", ".json", ".txt"):
+            path.write_text(path.read_text(encoding="utf-8").replace("demo-nora", cid).replace("Nora Byrne", name).replace("nora.byrne@example.com", email), encoding="utf-8", newline="\n")
+    facts = home / "profile" / "facts.md"
+    facts.write_text(facts.read_text(encoding="utf-8").replace("Mailchimp, Google Analytics, Google Ads, WordPress", KNOWS + "Mailchimp, Google Analytics, Google Ads, WordPress", 1),
+                     encoding="utf-8", newline="\n")
+    shutil.copyfile(ROOT / "profile.template" / "projects_certs.md", home / "profile" / "projects_certs.md")     # what a new customer has
+    (home / "resumes_md" / "Fernway.md").write_text(CV, encoding="utf-8", newline="\n")
+    team(cid)
+    return home
+
+
+def team(cid=ME, **settings):
+    """What the team set for this customer."""
+    ws.save_json(str(pathlib.Path(os.environ["APPLYJET_CLIENTS"], cid, "data", "settings", "gradharbour.json")),
+                 {"rev": "r1", "settings": {**truth.STANDARD, **{k.replace("gh_", "gh.").replace("__", "."): v for k, v in settings.items()}}})
+
+
+class Words(unittest.TestCase):
+    """The parts that need no files."""
+
+    def setUp(self):
+        self.rec = truth.record(FACTS)
+
+    def test_facts(self):
+        """a true CV passes; an employer, a date, a degree, a number or a place that the facts do not have is found"""
+        self.assertEqual(truth.unsupported(TRUE, self.rec, "Account Manager", "Brightwater Example"), [])
+        cv = TRUE.replace("Jun 2019", "Feb 2018").replace("BEng", "MSc").replace("Corner Shop Example", "Acme Retail Group").replace("60 customer", "90 customer").replace("| Dublin | Jan", "| Lisbon | Jan")
+        self.assertLessEqual({"Feb 2018", "MSc", "Acme Retail Group", "90", "Lisbon"}, set(truth.unsupported(cv, self.rec)))
+        self.assertIn("Brightwater Example", truth.unsupported(TRUE.replace("who answers", "who worked at Brightwater Example and answers"), self.rec, company="Brightwater Example"))
+        self.assertEqual(truth.unsupported(TRUE, truth.record("")), ["the customer has no confirmed facts"])
+
+    def test_not_confirmed(self):
+        """a line that says it is not confirmed, a list under such a line, the customer's own CV and work permission are no facts"""
+        self.assertNotRegex(self.rec.raw, "Kubernetes|Tableau|Python|Stamp")
+        self.assertIn("Ran the Friday training.", self.rec.raw)
+        for skill in ("Kubernetes", "Tableau", "Python"):
+            self.assertIn(skill, truth.unsupported(TRUE + f"- Used {skill} for reports.\n", self.rec))
+
+    def test_tools(self):
+        """a tool that the facts do not name is found, by either of its names. An everyday word is no tool"""
+        for tool in ("Kubernetes", "Power BI", "HubSpot", "React", "Go", "Tableau", "PostgreSQL", "Jira", "C++", "Node.js", "Figma", "SAP", "AWS", "Snowflake", "Docker"):
+            with self.subTest(tool=tool):
+                self.assertIn(tool, truth.unsupported(TRUE.replace("- Built weekly", f"- Used {tool} for the team.\n- Built weekly"), self.rec))
+        for line in ("Go live support for the shop.", "Excel at calm answers.", "Built reports with the go-to-market team.", "Reported to the lead each week.", "Kept the slack in the rota low."):
+            with self.subTest(line=line):
+                self.assertEqual(truth.unsupported(TRUE.replace("- Built weekly", f"- {line}\n- Built weekly"), self.rec), [])
+        two = truth.record(FACTS.replace("Zendesk", "Zendesk, Postgres, Google Analytics"))
+        self.assertEqual(truth.unsupported(TRUE.replace("Zendesk, Sales", "Zendesk, PostgreSQL, GA4, Sales"), two), [])
+
+    def test_degrees(self):
+        """the name of a degree only when it is the customer's own"""
+        self.assertEqual(truth.degrees(TRUE + "Level 8", self.rec), [])
+        for name in ("BSc", "BComm", "MSc", "Level 9", "Bachelor of Arts", "PhD", "MBA"):
+            self.assertTrue(truth.degrees(TRUE + f"\n- {name}", self.rec), name)
+
+    def test_words_of_the_advert(self):
+        """skills of the advert: not proven but written, proven but left out. The benefits of the employer are no skills"""
+        jd = "We need Salesforce, Zendesk, Python and Tableau.\nBenefits:\nFree Kubernetes courses\n"
+        self.assertEqual(truth.unproven(TRUE + "Python", jd, self.rec), ["python"])
+        self.assertEqual(truth.missing(TRUE.replace("Zendesk", ""), jd, self.rec), ["zendesk"])
+        self.assertEqual(truth.missing(TRUE, jd, self.rec), [])
+        self.assertEqual(truth.proven("Salesforce, Python, churn reports, Kubernetes", self.rec), "Salesforce,churn reports")
+        self.assertNotIn("Kubernetes", truth.clean_advert(jd))
+        self.assertIn("Phone and email support", truth.clean_advert("Phone and email support for customers.\nWe are an equal opportunities employer."))
+        self.assertNotIn("equal", truth.clean_advert("Phone and email support for customers.\nWe are an equal opportunities employer."))
+
+    def test_titles(self):
+        """the official title; with a bracket only when the team allows one, in proven words and without a rank"""
+        check = lambda heading, mode="official": truth.titles(truth.sections_of(TRUE.replace("**Customer Success Associate**", f"**{heading}**")), self.rec, mode)
+        self.assertEqual(check("Customer Success Associate"), [])
+        for bad in ("Senior Customer Success Associate", "Customer Success Manager", "Account Associate", "Customer Success Associate (Churn reports)"):
+            self.assertTrue(check(bad), bad)
+        self.assertEqual(check("Customer Success Associate (Churn reports)", "official-fit"), [])
+        for bad in ("Customer Success Associate (Lead)", "Customer Success Associate (Cloud security)", "Account Associate (Churn reports)"):
+            self.assertTrue(check(bad, "official-fit"), bad)
+        self.assertTrue(truth.titles(truth.sections_of(TRUE.replace("Customer Success Associate who", "Senior associate who")), self.rec))
+        self.assertIn("no table of official titles", truth.titles(truth.sections_of(TRUE), truth.record("## Proof I can use\n\n- Example Software Ltd"))[0])
+
+    def test_years(self):
+        """years come from the dates of the jobs; months with two jobs count once"""
+        self.assertAlmostEqual(self.rec.years, 58 / 12)
+        jobs = [{"start": (2020, 1), "end": (2020, 12)}, {"start": (2020, 6), "end": (2021, 6)}, {"start": (2024, 1), "end": "now"}]
+        self.assertEqual(truth.years_of(jobs, dt.date(2024, 6, 1)), 2)
+
+    def test_form(self):
+        """summary, skill groups and bullets are what the team set"""
+        s = truth.sections_of(CV)
+        nora = truth.record((ROOT / "clients" / "demo-nora" / "profile" / "facts.md").read_text(encoding="utf-8"))
+        self.assertEqual(truth.form(s, nora), [])
+        self.assertIn("3 skill groups, and 4 are set", truth.form(s, nora, groups=4))
+        long = truth.sections_of(CV.replace("Runs email", "Works with people in shops, at events and in the office every week of the year to make good things happen. Runs email"))
+        self.assertIn("at most 40 are set", " ".join(truth.form(long, nora)))
+        self.assertEqual(truth.form(long, nora, words=50), [])
+        self.assertIn("10 skills in one group", " ".join(truth.form(truth.sections_of(CV.replace("Canva,", "Canva, a, b, c,")), nora)))
+        many = CV.replace("- Scheduled", "- One more.\n- Two more.\n- And three.\n- Scheduled")
+        self.assertIn("6 bullets for Marketing Assistant, at most 5", truth.form(truth.sections_of(many), nora))
+        self.assertEqual([m for *_, m in truth.bullets_allowed(s, nora, "short")], [5, 5, 2])
+        self.assertEqual([m for *_, m in truth.bullets_allowed(s, nora, "full", dt.date(2036, 1, 1))], [6, 1, 1])
+
+    def test_length(self):
+        """one page up to five years of work, then two; or what the team set. Page two is never only education"""
+        old = truth.record(FACTS.replace("Jun 2019", "Jun 2009"))
+        self.assertEqual([truth.pages_allowed(r, x) for r, x in ((self.rec, "by-experience"), (old, "by-experience"), (self.rec, "2"), (old, "1"))], [1, 2, 2, 1])
+        s = truth.sections_of(TRUE)
+        self.assertEqual(truth.page_problems(["all"], s, self.rec), [])
+        self.assertIn("2 pages, and 1 is right", truth.page_problems(["one", "Served customers and cashed up the till. BEng"], s, self.rec)[0])
+        self.assertEqual(truth.page_problems(["one", "Served customers and cashed\nup the till. BEng"], s, old), [])
+        self.assertIn("only education", truth.page_problems(["one", "Education BEng in Electronic Engineering"], s, old)[0])
+
+    def test_order(self):
+        """the order goes by the field and the level, or is what the team set"""
+        self.assertEqual(truth.order_for("Senior Account Manager", self.rec), "experienced")
+        self.assertEqual(truth.order_for("Graduate Analyst", self.rec), "graduate")
+        self.assertEqual(truth.order_for("Account Manager", self.rec), "standard")
+        self.assertEqual(truth.order_for("Account Manager", truth.record("## Proof I can use\n\n- Wrote a thesis")), "graduate")
+        self.assertEqual(truth.order_for("Senior Nurse", truth.record(FACTS + "\n## Licences\n\n- NMBI registration")), "regulated")
+        self.assertEqual(truth.order_for("Graduate Analyst", self.rec, "experienced"), "experienced")
+
+    def test_wording(self):
+        """what reads as if a machine wrote it"""
+        people = ["Answered 60 tickets a day.", "Built weekly churn reports in Excel, which the account team used to plan its calls for the next month.", "Wrote notes."]
+        self.assertEqual(truth.wording(people), [])
+        for line, said in (("Spearheaded the new rota.", "spearhead"), ("Adept at calm answers.", "adept"), ("Responsible for the till.", "responsible for"),
+                           ("It is not a till, it's a promise.", "not this, but that"), ("Moved the rota online, improving the shifts, raising the mood.", "-ing in one line")):
+            with self.subTest(line=line):
+                self.assertIn(said, " ".join(truth.wording([line])))
+        self.assertEqual(truth.wording(["Kept a robust process."], ["robust design"]), [])
+        threes = ["Took calls, emails and chats all day.", "Planned, ran and reviewed the shifts."]
+        self.assertEqual(truth.wording(threes[:1]), [])
+        self.assertIn("lists of three in 2 lines", truth.wording(threes)[0])
+        self.assertIn("begin with \"built\"", truth.wording(["Built a list.", "Built a much longer list of names for the team."])[0])
+        self.assertIn("end with the result", " ".join(truth.wording([f"{a} the list of names, {b} it later." for a, b in (("Kept", "checking"), ("Took", "sorting"), ("Wrote", "reading"))])))
+        self.assertIn("as long as each other", " ".join(truth.wording([f"{w} the list of names for all teams." for w in ("Kept", "Took", "Wrote", "Read", "Sent", "Made")])))
+
+    def test_banned_words(self):
+        """the list is a file that people add to, and has every word that CV-RULES.md names"""
+        words = truth.tells()
+        for said in ("spearheaded", "leveraged", "utilised", "orchestrated", "seamless", "robust", "cutting-edge", "dynamic", "synergy", "passionate", "results-driven", "proven track record",
+                     "meticulous", "adept", "pivotal", "instrumental", "holistic", "streamlined", "innovative", "game-changer", "delve", "foster", "empower", "elevate", "in today's fast-paced"):
+            self.assertTrue(any(w in said for w in words), said)
+        old = ROOT.parent / "apply-desk" / "applydesk" / "vendor" / "ai_tells.txt"
+        if old.exists():                                         # as long as the older toolkit is there: nothing of its list is lost
+            self.assertEqual([w for w in (x.strip().lower() for x in old.read_text(encoding="utf-8").splitlines()) if w and not w.startswith("#") and w not in words], [])
+
+    def test_letter(self):
+        """a letter names the role and the company and says only what the facts prove. "I" is right"""
+        good = "Dear Hiring Team,\n\nI would like to join Brightwater Example as Account Manager. In my last job at Example Software Ltd I answered 60 customer tickets a day in Zendesk.\n\n" \
+               "I have not managed a budget yet.\n\nKind regards,\nAoife Example"
+        self.assertEqual(truth.letter(good, "Account Manager", "Brightwater Example", self.rec), [])
+        for bad, said in ((good.replace("Account Manager", "colleague"), "name the role"), (good.replace("Brightwater Example", "your team"), "name the company"), (good.replace("60", "90"), "90"),
+                          (good.replace("Zendesk", "Tableau"), "Tableau"), (good.replace("I have not", "I am passionate and have not"), "passionate"), (good.replace("yet", "yet, but I have an MBA"), "MBA")):
+            with self.subTest(said=said):
+                self.assertIn(said, " ".join(truth.letter(bad, "Account Manager", "Brightwater Example", self.rec)))
+
+    def test_enough(self):
+        """under the lowest score only with something that we ask the customer for, and never under 70"""
+        self.assertEqual([truth.enough(*x) for x in ((80, "", 80), (79, "", 80), (79, "a date", 80), (69, "a date", 80), (74, "a date", 85), (75, "a date", 85))], [True, False, True, False, False, True])
+        self.assertEqual(truth.asked_for(CV), "")
+        self.assertEqual(truth.asked_for(CV.replace("customer: nothing", "customer: the size of the budget")), "the size of the budget")
+        self.assertEqual(truth.asked_for("Missing from the customer: a date"), "")
+
+    def test_prompts_never_ask_to_invent(self):
+        """no text here tells anybody to make a fact up, to guess one or to add a number that nobody gave"""
+        for path in [*(ROOT / "gradharbour").rglob("*.md"), *(ROOT / ".claude" / "agents").glob("*.md"), *(ROOT / "prompts").glob("*.md")]:
+            for line in path.read_text(encoding="utf-8").splitlines():
+                if re.search(r"\b(?:invent|make up|estimate|guess|assume)\b[^.]{0,40}\b(?:number|metric|figure|fact|date|title|percentage)", line, re.I):
+                    self.assertRegex(line, re.compile(r"\b(?:never|not|no|don't|nothing|without|nobody|wrong|refuse)\b|\bbad\b", re.I), f"{path.name}: {line}")
+
+
+class Files(unittest.TestCase):
+    """The commands, with a customer, a role and Word files."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.home = customer(ME)
+        shutil.copytree(ROOT / "clients" / "demo-nora", cls.home.parent / "demo-nora")
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(_HOME, ignore_errors=True)
+
+    def setUp(self):
+        team()
+        shutil.rmtree(self.home / "data" / "checks", ignore_errors=True)
+        (self.home / "resumes_md" / "Fernway.md").write_text(CV, encoding="utf-8", newline="\n")
+        self.job(status="shortlisted", handoff=None, gates=None, gates_passed=None, resume=None, resume_md=None, letter=None, eval_score=4.5, eval_verdict="build",
+                 open_check="open", open_checked=ws.today(), keywords="email marketing, SEO, Google Analytics, Salesforce, procurement, budget")
+
+    def job(self, **new):
+        path = self.home / "data" / "applications.json"
+        d = json.loads(path.read_text(encoding="utf-8"))
+        d[JOB].update(new)
+        d[JOB] = {k: v for k, v in d[JOB].items() if v is not None}
+        path.write_text(json.dumps(d), encoding="utf-8")
+        return d[JOB]
+
+    def do(self, *args, tool="tools/applyjet.py", code=0, cid=ME):
+        r = subprocess.run([sys.executable, str(ROOT / tool), *args, "--client", cid], capture_output=True, text=True, encoding="utf-8", env={**os.environ, "PYTHONIOENCODING": "utf-8"}, timeout=300)
+        if code is not None:
+            self.assertEqual(r.returncode, code, r.stdout + r.stderr)
+        return r.stdout
+
+    def build(self):
+        self.do("build", "Fernway", "FER", "--id", JOB)
+        return self.home / self.job()["resume"]
+
+    def gates(self, code=0):
+        rows = json.loads(self.do("gates", "resumes_md/Fernway.md", "jobs/jd_FernwaySoftware.txt", str(self.build()), "--id", JOB, "--json", code=code))["gates"]
+        return {r["gate"]: r for r in rows}
+
+    def text(self, path):
+        return [p.text for p in docx.Document(path).paragraphs]
+
+    def test_word_file(self):
+        """the builder sets the order, prints the real present title under the name, and leaves nothing about the program in the file"""
+        lines = self.text(self.build())
+        self.assertEqual(lines[1], "Digital Marketing Executive")
+        heads = [x for x in lines if x.isupper()]
+        self.assertEqual(heads[1:], ["PROFESSIONAL SUMMARY", "KEY SKILLS", "PROFESSIONAL EXPERIENCE", "EDUCATION"])
+        team(gh_order="graduate", gh_headline="none")
+        path = self.build()
+        lines = self.text(path)
+        self.assertIn("@", lines[1])
+        self.assertLess(lines.index("EDUCATION"), lines.index("PROFESSIONAL EXPERIENCE"))
+        with ws.acting(ME):
+            self.assertEqual(truth.details(str(path)), [])
+            self.assertEqual(truth.details(str(path), "Somebody Else"), ["the author of the Word file is not the customer"] * 2)
+        with zipfile.ZipFile(path) as z:
+            self.assertNotIn("docProps/app.xml", z.namelist())
+
+    def test_headline(self):
+        """the line under the name is the present title; with the bracket of its heading only when the team allows that"""
+        fit = truth.sections_of(CV.replace("**Digital Marketing Executive**", "**Digital Marketing Executive (Email campaigns)**"))
+        with ws.acting(ME):
+            for mode, line in (("official", "Digital Marketing Executive"), ("official-fit", "Digital Marketing Executive (Email campaigns)"), ("none", "")):
+                team(gh_headline=mode)
+                self.assertEqual(truth.headline(fit), line)
+
+    def test_details(self):
+        """what a program writes into a file is found, and taken out"""
+        d = docx.Document()
+        d.add_paragraph("Uses the OpenAI API")
+        path = str(self.home / "tmp.docx")
+        d.save(path)
+        with ws.acting(ME):
+            self.assertTrue(any("python-docx" in x for x in truth.details(path)))
+            d.core_properties.author = d.core_properties.last_modified_by = "Nora Byrne"
+            d.core_properties.comments = ""
+            d.core_properties.created = d.core_properties.modified = dt.datetime(2026, 12, 1)
+            d.save(path)
+            truth.tidy(path)
+            self.assertEqual(truth.details(path), [])
+            self.assertEqual(self.text(path), ["Uses the OpenAI API"])
+            from pypdf import PdfWriter
+            w = PdfWriter()
+            w.add_blank_page(100, 100)
+            w.add_metadata({"/Creator": "Writer", "/Producer": "LibreOffice 7.6"})
+            pdf = str(self.home / "tmp.pdf")
+            w.write(pdf)
+            self.assertIn("the PDF names libreoffice", truth.details(pdf))
+            truth.tidy(pdf)
+            self.assertEqual(truth.details(pdf), [])
+
+    def test_read_back(self):
+        """name, email, phone, headings and every line are there when the Word file is read back, and no note of ours"""
+        path = self.build()
+        with ws.acting(ME):
+            s = truth.sections_of(CV)
+            self.assertEqual(truth.read_back(str(path), s), [])
+            more = truth.sections_of(CV.replace("- Scheduled", "- A line that got lost.\n- Scheduled"))
+            self.assertEqual(truth.read_back(str(path), more), ["missing: A line that got lost."])
+            d = docx.Document(path)
+            d.add_paragraph("Key Optimizations Summary")
+            d.save(path)
+            self.assertIn("a note of ours", truth.read_back(str(path), s)[0])
+
+    def test_twins(self):
+        """a line that stands in another customer's CV is found, and nobody is named"""
+        customer(OTHER, "Omar Haddad", "omar.haddad@example.com")
+        self.addCleanup(shutil.rmtree, self.home.parent / OTHER, True)
+        with ws.acting(ME):
+            self.assertGreater(truth.twins(truth.sections_of(CV)), 5)
+            self.assertEqual(truth.twins(truth.sections_of(CV.replace("- ", "- Later "))[2:]), 0)
+
+    def test_prompt(self):
+        """the writer hears the values of this customer after the prompt, and for everybody else the prompt stays as it is"""
+        mine = self.do("prompt", "resume", tool="tools/config.py")
+        self.assertIn("Section 6 (new designations) does not count", mine)
+        self.assertIn("40 words at most", mine)
+        team(gh_titles="official-fit", gh_summary=50, gh_skills=4, gh_bullets="short", gh_length="1", gh_note="She likes short sentences")
+        other = self.do("prompt", "resume", tool="tools/config.py")
+        for said in ("one bracket behind it", "50 words at most", "exactly 4 groups", "3 to 5", "Length: one page", "She likes short sentences"):
+            self.assertIn(said, other)
+        team(gh_letter="never")
+        self.assertIn("do not write one", self.do("prompt", "cover_letter", tool="tools/config.py"))
+        plain = self.do("prompt", "resume", tool="tools/config.py", cid="demo-nora")
+        self.assertNotIn("GradHarbour", plain)
+        self.assertTrue(mine.startswith(plain.rstrip()))
+
+    def test_brief(self):
+        """before the first line the writer sees which words of the advert count"""
+        said = self.do("brief", JOB, tool="gradharbour/truth.py")
+        good, bad = said.split("do not prove.")
+        self.assertIn("SEO", good)
+        self.assertRegex(bad, "Salesforce")
+        self.assertRegex(bad, "procurement")
+        self.assertIn("Digital Marketing Executive (Harbourline Foods)", good)
+
+    def test_letter_command(self):
+        """a letter with something that nobody confirmed is not built"""
+        text = ("Nora Byrne\nCork, Ireland | nora.byrne@example.com\n\nDear Hiring Team,\n\n"
+                + (ROOT / "clients" / "demo-nora" / "resumes_md" / "FernwaySoftware_DigitalMarketing_CoverLetter.md").read_text(encoding="utf-8").split("Dear", 1)[1].split("\n\n", 1)[1])
+        path = self.home / "resumes_md" / "L_CoverLetter.md"
+        path.write_text(text + "\n\nI know Marketo well.", encoding="utf-8")
+        path.write_text(text.replace("Best regards", "I also know Marketo and Salesforce well.\n\nBest regards"), encoding="utf-8")
+        self.assertIn("Marketo", self.do("letter", str(path), "FER", "--id", JOB, code=1))
+
+    @unittest.skipUnless(OFFICE, "LibreOffice is not installed")
+    def test_gates(self):
+        """a good CV passes every gate. Our scorecard stands in the place of the audit, and the PDF is there and clean"""
+        rows = self.gates()
+        self.assertEqual({k: r["status"] for k, r in rows.items() if r["required"] and r["status"] != "PASS"}, {})
+        self.assertIn("100", rows["keywords"]["detail"])         # Salesforce and procurement are not proven, so they do not count
+        self.assertLessEqual({"facts", "titles", "words", "read_back", "wording", "format", "length", "details", "audit"}, set(rows))
+        with ws.acting(ME):
+            found = truth.kept(JOB)
+            pdf = (self.home / self.job()["resume"]).with_suffix(".pdf")
+            self.assertEqual((found["docx"], found["verdict"], found["tries"]), (truth.sha(self.home / self.job()["resume"]), "passed", []))
+            self.assertGreaterEqual(found["score"], 80)
+            self.assertEqual(truth.details(str(pdf)), [])
+        self.assertEqual(self.job()["status"], "tailored")
+
+    @unittest.skipUnless(OFFICE, "LibreOffice is not installed")
+    def test_blocked(self):
+        """one invented fact: the CV has no points and does not pass. After three versions a person takes it, and then it counts anew"""
+        for n, tool in enumerate(("Marketo", "Salesforce", "Tableau"), 1):
+            (self.home / "resumes_md" / "Fernway.md").write_text(CV.replace("Canva,", f"Canva, {tool},"), encoding="utf-8")
+            rows = self.gates(code=1)
+            self.assertEqual((rows["facts"]["status"], rows["audit"]["status"]), ("FAIL", "FAIL"))
+            self.assertIn(tool, rows["facts"]["detail"])
+            self.assertTrue(rows["audit"]["detail"].startswith("0/100"))
+            self.assertEqual("handoff" in self.job(), n == 3)
+        self.assertRegex(self.job()["handoff"], "The CV failed our checks 3 times: facts, Tableau")
+        with ws.acting(ME):
+            self.assertIn("Tableau", truth.kept(JOB)["notes"]["facts"])
+            import tracker
+            self.assertIsNone(tracker.stage_of(self.job(), JOB)[1])
+        self.job(handoff=None)
+        (self.home / "resumes_md" / "Fernway.md").write_text(CV.replace("Canva,", "Canva, Jira,"), encoding="utf-8")
+        self.gates(code=1)
+        self.assertNotIn("handoff", self.job())
+
+    @unittest.skipUnless(OFFICE, "LibreOffice is not installed")
+    def test_settings_count(self):
+        """the same CV passes or not as the team set it"""
+        team(gh_summary=20, gh_skills=4, gh_length="1", gh_titles="official-fit")
+        (self.home / "resumes_md" / "Fernway.md").write_text(CV.replace("**Marketing Assistant**", "**Marketing Assistant (Blog posts)**"), encoding="utf-8")
+        rows = self.gates(code=1)
+        self.assertRegex(rows["format"]["detail"], "at most 20 are set; 3 skill groups, and 4 are set")
+        self.assertEqual((rows["titles"]["status"], rows["red_flags"]["status"]), ("PASS", "PASS"))
+        team()
+        rows = self.gates(code=1)
+        self.assertEqual((rows["titles"]["status"], rows["format"]["status"]), ("FAIL", "PASS"))
+
+    def test_nobody_else(self):
+        """the example client and the owner of the computer have the tools of ApplyJet as they are"""
+        self.assertIsNone(progress.rules())
+        with ws.acting(ME):
+            self.assertIs(progress.rules(), truth)
+            with mock.patch.object(progress, "setting", lambda key: None):
+                self.assertEqual((truth.setting("gh.summary"), truth.setting("gh.audit")), (40, 80))
+        self.assertIn("customers of GradHarbour", self.do("rules", tool="gradharbour/truth.py", cid="demo-nora", code=1))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)

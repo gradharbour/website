@@ -129,14 +129,16 @@ class Repairs(Engine):
     def test_report(self):
         """the CV goes with all we know about it: score and its parts, our own check, gates, pages, wording, words found and missing, the run"""
         self.customers("p-nora")
-        job = self.job("p-nora", "Acme Foods", gates={"pages": "PASS", "audit": "WARN", "red_flags": "PASS", "people": "SKIP"})
+        job = self.job("p-nora", "Acme Foods", gates={"pages": "PASS", "audit": "PASS", "facts": "PASS", "red_flags": "PASS", "people": "SKIP"})
+        self.checked("p-nora", job, 78, "one date is missing", {"audit": "missing: one date"})
         gh.set_run(self.store, "nora-byrne", lambda run: run.update(id="aj-test-0001"))
         self.push()
         cv, = self.there("p-nora")["cvs"]
         report = json.loads(cv["detail"])
         self.assertEqual((report["scorer"], report["pages"], report["goal"], cv["runId"]), ("ATS Hound", 1, 85, "aj-test-0001"))
-        self.assertGreaterEqual(report["audit"]["score"], 80)
-        self.assertEqual([(c["name"], c["ok"]) for c in report["checks"]], [("pages", True), ("audit", False), ("red_flags", True)])
+        self.assertEqual(report["audit"], {"score": 78, "verdict": "passed"})        # under 80, and the team sees why it may go
+        self.assertEqual([(c["name"], c["ok"], c["note"] or "") for c in report["checks"]],
+                         [("pages", True, ""), ("audit", True, "missing: one date"), ("facts", True, ""), ("red_flags", True, "")])
         gone = report["keywords"]["total"] - report["keywords"]["found"]
         self.assertEqual(min(gone, 20), len(json.loads(cv["missing"] or "[]")))
         self.assertTrue(report["matched"] and report["technical"]["total"] and report["rules"])
@@ -152,8 +154,12 @@ class Repairs(Engine):
             self.op("settings", id="p-nora", settings={"resume.limits.ats": 65})
             self.assertIn("the CV scores 64 on ATS Hound and needs 65", self.push()[1])
             self.op("settings", id="p-nora", settings={"resume.limits.ats": 60})
-            with unittest.mock.patch.object(gh.resume_audit, "audit", lambda *_, real=gh.resume_audit.audit: {**real(*_), "score": 79}):
-                self.assertIn("our own check of the CV gives 79 and it needs 80: python tools/resume_audit.py", self.push()[1])
+            self.checked("p-nora", job, 79)
+            self.assertIn("our own check of the CV gives 79 and it needs 80: python tools/applyjet.py gates", self.push()[1])
+            path = self.home / "clients" / "nora-byrne" / "data" / "checks" / f"{job}.json"
+            path.write_text(path.read_text(encoding="utf-8").replace('"docx": "', '"docx": "0'), encoding="utf-8")      # another file was checked
+            self.assertIn("this file has not been through our own checks: python tools/applyjet.py gates", self.push()[1])
+            self.checked("p-nora", job, 79, "one date is missing")
             self.assertEqual(self.push()[0], {("cv", job): "created"})
         self.assertEqual(self.there("p-nora")["cvs"][0]["ats"], 64)
 
@@ -197,6 +203,7 @@ class Repairs(Engine):
         self.assertEqual(self.there("p-nora")["cvs"], [])
         path = self.home / "clients" / "nora-byrne" / "resumes" / "CV-acme-foods.docx"
         path.write_bytes(base.word(path.read_bytes(), "p-nora", "a newer version"))
+        self.checked("p-nora", job)
         self.assertEqual(self.push()[0], {("cv", job): "created"})
         second = self.job("p-nora", "Globex")
         self.op("fault", path="/api/agent/cv", status=409, error="The team paused the daily work for this person. Do no new work for them until it is started again.")
@@ -323,6 +330,7 @@ class Hour(Engine):
             (folder / "resumes_md" / f"{code}_v8.md").write_text("# CV", encoding="utf-8")
             self.edit(cid, job, status="tailored", resume=f"resumes/resume-{code}.docx", letter=f"resumes/letter-{code}.docx", resume_md=f"resumes_md/{code}_v8.md", keywords="email",
                       gates_passed=True, gates={"pages": "PASS"}, gated_at=f"{TODAY}T10:00:00", ats_score=91)
+            self.checked(id, job, docx=f"resumes/resume-{code}.docx")
             with contextlib.closing(db.Store()) as store:
                 progress.note(gh, store, cid, "check", job, True)
 

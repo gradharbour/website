@@ -482,12 +482,135 @@ import world  # noqa: E402
 >>>>
 
 === tools/applyjet.py
-why: our own check of the CV blocks when the team set its lowest score
+why: for a customer of GradHarbour the checks of gradharbour/truth.py count too, with the team's settings
 <<<<
-            add("audit", "PASS" if score >= AUDIT_GATE else "FAIL", f"{score}/100 (aim {AUDIT_GATE}){note}", required=False)
+    # 1 humanise
 ====
-            least = progress.setting("gh.audit")
-            add("audit", "PASS" if score >= (least or AUDIT_GATE) else "FAIL", f"{score}/100 ({'needs' if least else 'aim'} {least or AUDIT_GATE}){note}", required=bool(least))
+    ours = progress.rules()
+    # 1 humanise
+>>>>
+
+=== tools/applyjet.py
+why: the share of keywords counts only over the words that the confirmed facts prove
+<<<<
+    # 2 keywords (95% of the 25 JD keywords, a setting). A tracked job (--id) must have them recorded.
+====
+    # 2 keywords (95% of the 25 JD keywords, a setting). A tracked job (--id) must have them recorded.
+    every = kws
+    if ours and kws:
+        kws = ours.proven(kws) or kws
+>>>>
+
+=== tools/applyjet.py
+why: the team may allow the official title with one bracket. gradharbour/truth.py checks what stands in it
+<<<<
+                score, note = score + 5, " (official-title flag ignored: v8 designations rule)"
+====
+                score, note = score + 5, " (official-title flag ignored: v8 designations rule)"
+            if ours and ours.setting("gh.titles") == "official-fit":
+                flags_ = [f for f in flags_ if " has brackets: " not in f]
+>>>>
+
+=== tools/applyjet.py
+why: for a customer of GradHarbour the checks of gradharbour/truth.py count too, with the team's settings
+<<<<
+        add("people", status, detail)
+
+====
+        add("people", status, detail)
+    # 11 the rules of GradHarbour, and its scorecard in the place of the audit
+    found = ours.gates(rows, md, jd_p, dx, title, (rec or {}).get("company") or "", every) if ours else None
+
+>>>>
+
+=== tools/applyjet.py
+why: after three versions that fail a person takes the CV over
+<<<<
+    if args.id:
+        data["recorded"] = record(args.id, ok, gates={r["gate"]: r["status"] for r in rows}, gates_passed=ok, approved=approved if ok else None,
+====
+    if args.id:
+        stop = ours.keep(args.id, found, rows, ok, dx, md) if ours else None
+        data["recorded"] = record(args.id, ok, gates={r["gate"]: r["status"] for r in rows}, gates_passed=ok, approved=approved if ok else None, **({"handoff": stop} if stop else {}),
+>>>>
+
+=== tools/applyjet.py
+why: a letter too says only what the confirmed facts prove
+<<<<
+    if private_words(text):
+        problems.append("words about work permission, such as visa or work permit (never in a letter)")
+====
+    if private_words(text):
+        problems.append("words about work permission, such as visa or work permit (never in a letter)")
+    ours, job = progress.rules(), (tracker.load().get(args.id) or {}) if args.id else {}
+    if ours:
+        problems += ours.letter(text, job.get("role") or "", job.get("company") or "", allowed=str(job.get("keywords") or "").split(","))
+>>>>
+
+=== tools/md2docx_v7.py
+why: for a customer of GradHarbour the team sets the order of the sections and the line under the name
+<<<<
+        sections = docstyle.arrange(read(f))
+====
+        sections = docstyle.arrange(read(f))
+    ours = progress.rules()
+    if ours:
+        sections = ours.layout(sections, role)
+>>>>
+
+=== tools/md2docx_v7.py
+why: for a customer of GradHarbour the team sets the order of the sections and the line under the name
+<<<<
+import docstyle  # noqa: E402
+
+====
+import docstyle  # noqa: E402
+sys.path.append(os.path.join(os.path.dirname(HERE), "gradharbour"))
+import progress  # noqa: E402  gradharbour/progress.py
+
+>>>>
+
+=== tools/md2docx_v7.py
+why: for a customer of GradHarbour the team sets the order of the sections and the line under the name
+<<<<
+    add('name', C.display_name(), bold=True)
+====
+    add('name', C.display_name(), bold=True)
+    if ours and ours.headline(sections):
+        add('contact', ours.headline(sections), bold=True)
+>>>>
+
+=== tools/md2docx_v7.py
+why: the details of a file say nothing about the program that made it
+<<<<
+    import docmeta; docmeta.clean(out, kind="Resume")
+====
+    import docmeta; docmeta.clean(out, kind="Resume")
+    if ours:
+        ours.tidy(out)
+>>>>
+
+=== tools/applyjet.py
+why: the details of a file say nothing about the program that made it
+<<<<
+    status, detail = gate_people([md, final], args.id)
+====
+    if ours:
+        ours.tidy(final)
+    status, detail = gate_people([md, final], args.id)
+>>>>
+
+=== tools/config.py
+why: the rules of GradHarbour for this customer stand after the prompt and win
+<<<<
+            raise ConfigError(f"There is no {a.cmd} '{a.id}'. There are: {', '.join(i['id'] for i in items(a.cmd))}.")
+====
+            raise ConfigError(f"There is no {a.cmd} '{a.id}'. There are: {', '.join(i['id'] for i in items(a.cmd))}.")
+        if a.cmd == "prompt":
+            sys.path.append(os.path.join(ROOT, "gradharbour"))
+            import progress  # gradharbour/progress.py
+            ours = progress.rules()
+            x = {**x, "text": x["text"] + (ours.writer(x["id"]) if ours else "")}
 >>>>
 
 === tools/applyjet.py

@@ -38,6 +38,15 @@ def setting(key):
     return ((ws.read_json(ws.path("data", "settings", "gradharbour.json")) or {}).get("settings") or {}).get(key)
 
 
+def rules():
+    """gradharbour/truth.py, the checks and the rules of GradHarbour, when the data of one of its customers is open. None for everybody else: then
+    the tools do what ApplyJet does."""
+    if ws.client() == ws.ME or not os.path.isfile(ws.path("data", "settings", "gradharbour.json")):
+        return None
+    import truth
+    return truth
+
+
 def worth(d, score):
     """Is a role with this score (1 to 5) worth a CV for the customer whose data is open: True, False, or None when the team set nothing.
     A CV that the team asked for is written whatever the score is."""

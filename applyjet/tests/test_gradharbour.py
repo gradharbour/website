@@ -201,7 +201,16 @@ class World(unittest.TestCase):
                "link": f"https://jobs.example.com/{code}/1?utm_source=mail", "fit": 84, "gates_passed": True, "gated_at": f"{TODAY}T10:00:00", **names, **fields}
         doc, state = self.store.add(cid, "applications", doc)
         self.assertEqual(state, "created")
+        if doc.get("resume"):
+            self.checked(id, doc["id"], docx=doc["resume"])
         return doc["id"]
+
+    def checked(self, id, job, score=88, asks="", notes=None, docx=None):
+        """Our own checks have seen the Word file of this job as it is now (gradharbour/truth.py writes this in `applyjet.py gates`)."""
+        home = self.home / "clients" / PEOPLE[id][1]
+        path = home / "data" / "checks" / f"{job}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"docx": sha((home / (docx or self.get(id, job)["resume"])).read_bytes()), "score": score, "verdict": "passed", "asks": asks, "notes": notes or {}, "tries": []}), encoding="utf-8")
 
     def missing(self, cid):
         """What python tools/clients.py check says about this client."""

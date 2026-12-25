@@ -483,6 +483,9 @@ def letter(args):
         problems.append("humanise check: " + "; ".join(issues)[:300])
     if private_words(text):
         problems.append("words about work permission, such as visa or work permit (never in a letter)")
+    ours, job = progress.rules(), (tracker.load().get(args.id) or {}) if args.id else {}
+    if ours:
+        problems += ours.letter(text, job.get("role") or "", job.get("company") or "", allowed=str(job.get("keywords") or "").split(","))
     if problems:
         out(args, dict(ok=False, words=n, problems=problems), "LETTER NOT BUILT: " + "; ".join(problems))
         return 1
@@ -491,6 +494,8 @@ def letter(args):
     if not final or not os.path.exists(final):
         out(args, dict(ok=False, error=se.strip()[-300:]), "LETTER FAILED: " + se.strip()[-300:])
         return 1
+    if ours:
+        ours.tidy(final)
     status, detail = gate_people([md, final], args.id)
     if status == "FAIL":
         out(args, dict(ok=False, words=n, docx=rel(final), problems=[detail]), f"LETTER NOT READY: {rel(final)}: {detail}")
@@ -619,10 +624,14 @@ def gates(args):
     kws = args.keywords or (rec or {}).get("keywords") or ""
     title = args.title or ((rec or {}).get("role") or "")
 
+    ours = progress.rules()
     # 1 humanise
     code, so, _ = tool("humanize_check.py", md, *([kws] if kws else []))
     add("humanise", "PASS" if code == 0 else "FAIL", " ".join(l.strip(" -") for l in so.strip().splitlines())[:160])
     # 2 keywords (95% of the 25 JD keywords, a setting). A tracked job (--id) must have them recorded.
+    every = kws
+    if ours and kws:
+        kws = ours.proven(kws) or kws
     if kws:
         code, so, _ = tool("keyword_score.py", "score", md, kws)
         m = re.search(r"score (\d+)%", so)
@@ -688,12 +697,13 @@ def gates(args):
             if old_title:
                 flags_ = [f for f in flags_ if f not in old_title]
                 score, note = score + 5, " (official-title flag ignored: v8 designations rule)"
+            if ours and ours.setting("gh.titles") == "official-fit":
+                flags_ = [f for f in flags_ if " has brackets: " not in f]
             # red flags (raised seniority, a dropped Intern, bracket headings, unconfirmed numbers, personal data,
             # first person) are hard rules: a required gate. Only the score is optional (WARN).
             add("red_flags", "FAIL" if flags_ else "PASS", "; ".join(flags_)[:300] if flags_ else
                 "no seniority, title, truth or personal-data red flags", required=True)
-            least = progress.setting("gh.audit")
-            add("audit", "PASS" if score >= (least or AUDIT_GATE) else "FAIL", f"{score}/100 ({'needs' if least else 'aim'} {least or AUDIT_GATE}){note}", required=bool(least))
+            add("audit", "PASS" if score >= AUDIT_GATE else "FAIL", f"{score}/100 (aim {AUDIT_GATE}){note}", required=False)
         except (ValueError, KeyError):
             add("red_flags", "FAIL", "audit did not run: " + (se or so).strip()[-160:], required=True)
             add("audit", "FAIL", (se or so).strip()[-160:], required=False)
@@ -717,6 +727,8 @@ def gates(args):
     status, detail = gate_people([md, dx] + [absp(p) for p in [(rec or {}).get("letter")] if p and os.path.exists(absp(p))], args.id)
     if status != "SKIP":
         add("people", status, detail)
+    # 11 the rules of GradHarbour, and its scorecard in the place of the audit
+    found = ours.gates(rows, md, jd_p, dx, title, (rec or {}).get("company") or "", every) if ours else None
 
     # Optional gates (page_fill, audit) never block: a FAIL there is shown as WARN, to read and fix where true facts
     # allow. Only required gates decide GATES: PASS (AGENTS.md section 7).
@@ -726,7 +738,8 @@ def gates(args):
     ok = all(r["status"] == "PASS" or (not r["required"] and r["status"] in ("SKIP", "WARN")) for r in rows)
     data = dict(ok=ok, md=rel(md), jd=rel(jd_p), docx=rel(dx), ats_score=ats, limits=lim, gates=rows)
     if args.id:
-        data["recorded"] = record(args.id, ok, gates={r["gate"]: r["status"] for r in rows}, gates_passed=ok, approved=approved if ok else None,
+        stop = ours.keep(args.id, found, rows, ok, dx, md) if ours else None
+        data["recorded"] = record(args.id, ok, gates={r["gate"]: r["status"] for r in rows}, gates_passed=ok, approved=approved if ok else None, **({"handoff": stop} if stop else {}),
                                   gated_at=dt.datetime.now().astimezone().replace(microsecond=0).isoformat(),
                                   ats_score=int(ats) if ats is not None else None,
                                   resume_md=rel(md), jd_file=rel(jd_p), resume=rel(dx))
