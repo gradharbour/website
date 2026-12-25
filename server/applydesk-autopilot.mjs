@@ -14,7 +14,7 @@
 //   GET  /api/staff/apply-queue/results          results by source and job-site system, recent roles (RESULTS_DAYS, applydesk-forms.mjs)
 //   GET  /api/staff/apply-queue?state=&customer=&search=&sort=&from=&limit=  the first rows of every state, or the next ones of one state
 //        -> { items: [{ matchId, candidateId, customer, company, role, state, reason, route, note, cvId, fitScore, atsScore, atsKind, atsLimits, waitedHours, takenBy, jobUrl?, advertClosedAt }], counts, hands, customers? };
-//        jobUrl only while the role is still to do; counts follow the filter, hands (see below) does not; customers (for the filter) come without a state
+//        jobUrl only while the role is still to do; counts follow the filter (finished roles up to 1001, QUEUE_COUNTED), hands (see below) does not; customers (for the filter) come without a state
 //   GET  /api/staff/apply-queue/count           -> { hands }: the roles that wait for a person and nobody holds, the number in the menu
 //   GET  /api/staff/apply-queue/:matchId        one row, as the list shows it -> { item }
 //   POST /api/staff/apply-queue/:matchId/take    a take lasts 2 hours; one holder at a time -> { item }
@@ -509,21 +509,25 @@ async function queueShown(db, items, others = []) {
 }
 
 // The queue as the page reads it: the first rows of every state in one call, or the next ones of one state. With 2,000 roles waiting nobody
-// reads them all, so the filter, the order and the search are done here. Work to do comes with the longest waiting first, finished roles with
-// the newest first (QA 23 and 24 Dec 2026). The two scorers of a CV are never compared: ATS Hound first, then the share of the advert's words.
+// reads them all, so the filter, the order and the search are done here. Work to do comes with the longest waiting first or as it is asked for,
+// finished roles always with the newest first (QA 23 and 24 Dec 2026). The two scorers of a CV are never compared: ATS Hound first, then the share
+// of the advert's words. Finished roles only ever become more, so they are never all read (an index holds them in order) and they are counted up to
+// QUEUE_COUNTED: 1001 means more than 1,000. The roles still to do, and a search, are read whole.
 const QUEUE_ROWS = 200; // the most rows of a state in one answer, and what comes when the caller does not say
+const QUEUE_COUNTED = 1000;
 const QUEUE_SORTS = { wait: '', fit: 'fitScore IS NULL, fitScore DESC,', cv: "atsScore IS NULL, atsKind <> 'ats-hound', atsScore DESC," };
 const QUEUE_READ_ORDER = ['needs-person', ...QUEUE_STATES.filter((state) => state !== 'needs-person')]; // a person needed: before all the rest
 
-// Who the roles belong to, and how many still wait for a person while nobody holds them and nothing stops them (hands). A customer who cannot be
-// worked for now counts for nothing, as needsHands in dist/staff-apply-queue-rules.js has it.
-const QUEUE_WAITING = `SELECT q.candidate_id AS id, COUNT(*) AS n FROM applydesk_queue q JOIN matches m ON m.id = q.match_id
-  WHERE q.state IN ('ready-to-decide', 'ready-to-apply', 'needs-person') AND (q.taken_by IS NULL OR q.taken_at <= ?1)
-    AND m.closed_at IS NULL AND m.withdrawn_at IS NULL AND m.decision <> 'declined' AND ${QUEUE_SHOWN} GROUP BY q.candidate_id`;
-const handsOf = (waiting, eligible) => waiting.reduce((sum, row) => sum + (eligible.get(row.id)?.ok ? row.n : 0), 0);
+// The roles still to do, for each customer and state: how many there are (n), and how many of them wait for a person while nobody holds them and
+// nothing stops them (hands). A customer who cannot be worked for now counts for nothing in hands, as needsHands in dist/staff-apply-queue-rules.js has it.
+const QUEUE_TODO = `SELECT q.candidate_id AS id, q.state, COUNT(*) AS n, SUM(q.state <> 'waiting-customer' AND (q.taken_by IS NULL OR q.taken_at <= ?1)
+    AND m.closed_at IS NULL AND m.withdrawn_at IS NULL AND m.decision <> 'declined') AS hands
+  FROM applydesk_queue q JOIN matches m ON m.id = q.match_id WHERE q.state IN ('ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer') AND ${QUEUE_SHOWN} GROUP BY q.candidate_id, q.state`;
+const waitingFor = (todo) => todo.filter((row) => row.hands).map((row) => row.id);
+const handsOf = (todo, eligible) => todo.reduce((sum, row) => sum + (row.hands && eligible.get(row.id)?.ok ? row.hands : 0), 0);
 async function applydeskQueueHands(db) {
-  const waiting = await all(stmt(db, QUEUE_WAITING, takeCutoff()));
-  return handsOf(waiting, await applydeskEligibleFor(db, waiting.map((row) => row.id)));
+  const todo = await all(stmt(db, QUEUE_TODO, takeCutoff()));
+  return handsOf(todo, await applydeskEligibleFor(db, waitingFor(todo)));
 }
 
 async function applydeskQueueList(db, asked) {
@@ -545,19 +549,21 @@ async function applydeskQueueList(db, asked) {
   const values = [customer, found].filter(Boolean);
 
   const { list } = readTogether(db);
-  const [counted, waiting, customers, ...rows] = await Promise.all([
-    list(`SELECT q.state, COUNT(*) AS n FROM applydesk_queue q WHERE ${QUEUE_SHOWN}${only(1)} GROUP BY q.state`, ...values),
-    list(QUEUE_WAITING, takeCutoff()),
-    state ? null : list(`SELECT q.id, COALESCE(${CUSTOMER_NAME}, c.email) AS name, q.open
-      FROM (SELECT candidate_id AS id, SUM(state IN ('ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer')) AS open FROM applydesk_queue GROUP BY candidate_id) q
-      JOIN candidates c ON c.id = q.id ${CUSTOMER_NAME_JOINS} WHERE NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.id)`),
+  const [todo, counted, customers, ...rows] = await Promise.all([
+    list(QUEUE_TODO, takeCutoff()),
+    values.length ? list(`SELECT q.state, COUNT(*) AS n FROM applydesk_queue q WHERE ${QUEUE_SHOWN}${only(1)} GROUP BY q.state`, ...values)
+      : Promise.all(QUEUE_STATES.filter((name) => !QUEUE_OPEN.includes(name)).map(async (name) => ({ state: name,
+        n: (await list(`SELECT COUNT(*) AS n FROM (SELECT 1 FROM applydesk_queue q WHERE q.state = ?1 AND ${QUEUE_SHOWN} LIMIT ?2)`, name, QUEUE_COUNTED + 1))[0].n }))),
+    state ? null : list(`SELECT c.id, COALESCE(${CUSTOMER_NAME}, c.email) AS name FROM candidates c ${CUSTOMER_NAME_JOINS}
+      WHERE EXISTS (SELECT 1 FROM applydesk_queue q WHERE q.candidate_id = c.id) AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = c.id)`),
     ...(state ? [state] : QUEUE_READ_ORDER).map((name) => list(`${QUEUE_ITEM} AND q.state = ?2${only(5)}
-      ORDER BY ${QUEUE_SORTS[sort]} q.state_at${QUEUE_OPEN.includes(name) ? '' : ' DESC'}, q.match_id LIMIT ?3 OFFSET ?4`, takeCutoff(), name, limit, from, ...values)),
+      ORDER BY ${QUEUE_OPEN.includes(name) ? QUEUE_SORTS[sort] + ' q.state_at' : 'q.state_at DESC'}, q.match_id LIMIT ?3 OFFSET ?4`, takeCutoff(), name, limit, from, ...values)),
   ]);
-  const counts = Object.fromEntries(QUEUE_STATES.map((name) => [name, 0]));
-  for (const row of counted) counts[row.state] = row.n;
-  const { items, eligible } = await queueShown(db, rows.flat().map(queueItem), waiting.map((row) => row.id));
-  return { items, counts, hands: handsOf(waiting, eligible), ...(customers ? { customers: customers.sort((a, b) => a.name.localeCompare(b.name, 'en')) } : {}) };
+  const counts = Object.fromEntries(QUEUE_STATES.map((name) => [name, 0])), open = new Map();
+  for (const row of values.length ? counted : [...todo, ...counted]) counts[row.state] += row.n;
+  for (const row of todo) open.set(row.id, (open.get(row.id) || 0) + row.n);
+  const { items, eligible } = await queueShown(db, rows.flat().map(queueItem), waitingFor(todo));
+  return { items, counts, hands: handsOf(todo, eligible), ...(customers ? { customers: customers.map((one) => ({ ...one, open: open.get(one.id) || 0 })).sort((a, b) => a.name.localeCompare(b.name, 'en')) } : {}) };
 }
 
 async function applydeskQueueOne(db, matchId) {

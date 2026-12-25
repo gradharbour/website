@@ -193,13 +193,28 @@ sql.exec(`DELETE FROM applydesk_queue; WITH RECURSIVE n(i) AS (SELECT 0 UNION AL
   INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, granted_by, granted_at, updated_by, updated_at) SELECT 'svc-' || id, id, 'application-support', '2025-01-01', '2099-12-31', 'x', '2026-01-01', 'x', '2026-01-01' FROM candidates WHERE id LIKE 'busy%';
   WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 1999) INSERT INTO matches (id, candidate_id, company, role, location, notes, url, decision, created_at, fit_json)
     SELECT 'r' || i, 'busy' || (i % 200), 'Company ' || i, 'Analyst', 'Dublin', '', 'https://jobs.example.com/r/' || i, 'pending', '2026-01-01', json_object('score', i % 101) FROM n;
-  INSERT INTO applydesk_queue (match_id, candidate_id, state, state_at, updated_at) SELECT id, candidate_id, 'ready-to-decide', '2026-01-01', '2026-01-01' FROM matches WHERE id LIKE 'r%' AND candidate_id LIKE 'busy%'`);
+  INSERT INTO applydesk_queue (match_id, candidate_id, state, state_at, updated_at) SELECT id, candidate_id, 'ready-to-decide', '2026-01-01', '2026-01-01' FROM matches WHERE id LIKE 'r%' AND candidate_id LIKE 'busy%';
+  WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 1499) INSERT INTO matches (id, candidate_id, company, role, location, notes, url, decision, created_at, fit_json)
+    SELECT 'done' || i, 'busy' || (i % 200), 'Past ' || i, 'Analyst', 'Dublin', '', '', 'declined', '2026-01-01', json_object('score', i % 101) FROM n;
+  INSERT INTO applydesk_queue (match_id, candidate_id, state, state_at, updated_at) SELECT id, candidate_id, 'closed', strftime('%Y-%m-%dT%H:%M:%fZ', '2026-01-01', '+' || substr(id, 5) || ' minutes'), '2026-01-01' FROM matches WHERE id LIKE 'done%'`);
 for (const [query, rows] of [['?limit=11', 11], ['?limit=11&sort=fit', 11], ['?limit=11&sort=cv', 11], ['?limit=11&customer=busy7', 10], ['?limit=11&search=Company+1234', 1], ['?state=ready-to-decide&from=8&limit=53', 53]]) {
   const answer = await call(QUEUE + query);
-  assert.equal(answer.items.length, rows, query + ' reads only the rows it shows');
+  assert.equal(answer.items.filter((item) => item.state !== 'closed').length, rows, query + ' answers with only the rows it shows');
   assert.ok(asked.length <= 6, query + ' asked the database ' + asked.length + ' times');
   assert.ok(JSON.stringify(answer).length < 80000, query + ' is a small answer: ' + JSON.stringify(answer).length);
+  if (query.includes('search')) continue; // a search looks at every role
+  // The finished roles only ever become more. Opening the queue, or reading it again, never reads them all: they are found by an index, newest first.
+  const steps = asked.flatMap((batch) => batch.split('\n;\n')).filter((one) => /applydesk_queue|FROM candidates/.test(one)).map((one) => [one, sql.prepare('EXPLAIN QUERY PLAN ' + one).all().map((step) => step.detail)]);
+  for (const [one, plan] of steps) {
+    assert.ok(!plan.some((step) => /^SCAN (q|applydesk_queue)\b/.test(step)), query + ' reads the whole queue: ' + one);
+    if (/state_at DESC/.test(one)) assert.ok(!plan.some((step) => /USE TEMP B-TREE FOR ORDER BY/.test(step)), query + ' sorts all the finished roles: ' + plan.join('; '));
+  }
 }
+const start = await call(QUEUE + '?limit=2&sort=fit');
+assert.deepEqual([start.counts['ready-to-decide'], start.counts.closed, start.items.filter((item) => item.state === 'closed').map((item) => item.matchId)], [2000, 1001, ['done1499', 'done1498']],
+  'finished roles are counted up to 1,000 and stand newest first, whatever the order of the open ones is');
+assert.deepEqual(start.customers.find((one) => one.id === 'busy7'), { id: 'busy7', name: 'Busy busy7', open: 10 });
+assert.equal((await call(QUEUE + '?customer=busy7')).counts.closed, 8, 'the numbers of one customer are whole');
 assert.ok((await call(QUEUE + '/count')).hands >= 2000);
 assert.ok(asked.length <= 4, 'the number on the tab is a count, not a list');
 const many = Array.from({ length: 100 }, (_, i) => 'r' + i);
