@@ -348,7 +348,7 @@ work();
   assert.deepEqual([first.settings.roleDays, first.settings.messageDays, first.settings.daysOff, first.version], [2, 1, [0, 6], iso()]);
   const again = await call(olga, '/api/staff/work/settings', { method: 'PATCH', data: { version: '', roleLimit: 8 }, status: 409 });
   assert.deepEqual([again.current.settings.roleDays, again.current.settings.roleLimit], [2, 0]);
-  for (const data of [{ roleDays: 9 }, { daysOff: [0, 1, 2, 3, 4, 5, 6] }, { daysOff: [1, 1] }, { roleLimit: 4 }, { mailHour: 7 }, { needsMail: 1 }, { speed: 1 }, {}]) await call(olga, '/api/staff/work/settings', { method: 'PATCH', data: { version: iso(), ...data }, status: 422 });
+  for (const data of [{ roleDays: 9 }, { daysOff: [0, 1, 2, 3, 4, 5, 6] }, { daysOff: [1, 1] }, { roleLimit: 4 }, { mailHour: 7 }, { needsMail: 1 }, { speed: 1 }, { toString: 1 }, JSON.parse('{"__proto__":{}}'), {}]) await call(olga, '/api/staff/work/settings', { method: 'PATCH', data: { version: iso(), ...data }, status: 422 });
   assert.deepEqual(one("SELECT action, subject_id FROM staff_activity ORDER BY id DESC"), { action: 'Team work settings changed', subject_id: 'work' });
 }
 
@@ -405,7 +405,7 @@ const logged = () => many('SELECT actor_email AS who, action, subject_id AS subj
   assert.deepEqual(no.refused.map(({ id, why }) => [id, why]), [['r6', 'This role is no longer open.'], ['r7', 'This role is over.'], ['nothing', 'This was not found.'], ['s3', 'This message is answered.'], ['w3', 'This message is answered or closed.'], ['w4', 'This message is answered or closed.'], ['k3', 'This call is over.'], ['t4', 'This task is done.']]);
   assert.deepEqual([no.changed.map(({ id, person }) => [id, person]), no.undo, logged().length], [[['r5', 'ben@example.com']], [], count], 'what is so already is told as done');
   for (const [data, status] of [[{}, 422], [{ items: [] }, 422], [{ items: [given('role', 'r1', null, 'bea')] }, 422], [{ items: [given('call', 'k1', null, 'bea')] }, 422], [{ items: [given('role', 'r1', null, 'nobody')] }, 422], [{ items: [given('role', 'r1', null, 'ben', { due: '2026-12-28' })] }, 422],
-    [{ items: [given('support', 's1', null, 'ben', { due: '2026-12-30' })] }, 422], [{ items: [given('role', 'r1', null, 'ben'), given('role', 'r1', null, 'anna')] }, 422], [{ items: [given('chat', 'c1', null, 'ben')] }, 422], [{ items: [given('role', 'none', null, 'ben')] }, 404],
+    [{ items: [given('support', 's1', null, 'ben', { due: '2026-12-30' })] }, 422], [{ items: [given('role', 'r1', null, 'ben'), given('role', 'r1', null, 'anna')] }, 422], [{ items: [given('chat', 'c1', null, 'ben')] }, 422], [{ items: [given('constructor', 'c1', null, 'ben')] }, 422], [{ items: [given('__proto__', 'c1', null, 'ben')] }, 422], [{ items: [given('role', 'none', null, 'ben')] }, 404],
     [{ items: Array.from({ length: 501 }, (_, n) => given('role', 'x' + n, null, 'ben')) }, 422]]) await call(anna, '/api/staff/work/assign', { data, status });
   // Paused: refused with the reason. Being deleted: not there.
   put('applydesk_autopilot', { candidate_id: 'cust2', running: 0, started_at: iso(99), daily_cap: 12, version: 1, updated_by: 'x', updated_at: iso(1) });

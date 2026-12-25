@@ -394,7 +394,7 @@ const workReceiver = (team, to, need) => !team.people.has(to) ? 'Choose somebody
 async function workAssignRoute(request, env, user, can) {
   const { items } = await readJson(request, WORK_BODY), total = can.includes('tasks-all'), full = can.includes('ops');
   if (!Array.isArray(items) || !items.length || items.length > 500) fail(422, 'Choose 1 to 500 items.');
-  if (items.some((item) => !item || typeof item !== 'object' || !WORK_GIVE[item.kind] || !workId(item.id))) fail(422, 'Choose roles, messages, calls or tasks.');
+  if (items.some((item) => !item || typeof item !== 'object' || !Object.hasOwn(WORK_GIVE, item.kind) || !workId(item.id))) fail(422, 'Choose roles, messages, calls or tasks.');
   if (new Set(items.map(({ kind, id }) => kind + ' ' + id)).size !== items.length) fail(422, 'Send each item once.');
   const team = await workTeam(env, items.some(({ kind }) => kind === 'role') || null), clean = items.map(({ kind, id, was = null, to = null, due, undo }) => {
     if (was !== null && typeof was !== 'string') fail(422, 'Send who had the item when you saw it.');
@@ -689,7 +689,7 @@ async function workSettingsRoute(request, env, user) {
   const { version, ...input } = await readJson(request, 2048), keys = Object.keys(input);
   if (typeof version !== 'string') fail(422, 'Send the version you last saw.');
   if (!keys.length) fail(422, 'Nothing to change.');
-  for (const key of keys) if (!WORK_CHOICES[key]?.(input[key])) fail(422, WORK_CHOICE_TEXTS[key] || 'Choose a listed setting.');
+  for (const key of keys) if (!Object.hasOwn(WORK_CHOICES, key) || !WORK_CHOICES[key](input[key])) fail(422, Object.hasOwn(WORK_CHOICE_TEXTS, key) ? WORK_CHOICE_TEXTS[key] : 'Choose a listed setting.');
   if (input.daysOff) input.daysOff.sort((a, b) => a - b);
   const old = await read(), next = { ...old.settings, ...input }, at = now(), stale = (current) => json({ error: WORK_STALE, current }, 409);
   if (old.version !== version) return stale(old);
