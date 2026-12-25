@@ -150,7 +150,14 @@ function jobs(pane, { applications, cvLimits }) {
         try { await api('/api/staff/application-updates/' + encodeURIComponent(mail.id), { method: 'DELETE' }); await saved(item, 'Employer email deleted.'); }
         catch (error) { remove.disabled = false; pane.say('Not deleted: ' + error.message, true); }
       }, { class: 'gh-link-button', 'aria-label': 'Delete the email ' + (mail.subject || mail.label) });
-      return line(mail.subject || mail.label, [[mail.sender, when(mail.receivedAt)].filter(Boolean).join(' · '), mail.interview && interviewWords(mail.interview)], chip(mail.label, EMAIL_TONE[mail.category] || 'info'), edit, pane.can.has('delete') ? remove : null);
+      // The mailbox reader took it for this. Taken back, the role is where it was before (server/employer-mail.mjs).
+      const wrong = mail.source === 'email' ? act('This was wrong', async () => {
+        if (!window.confirm('Take this answer back? The role goes back to where it was, and so does the customer’s page.')) return;
+        wrong.disabled = true;
+        try { await api('/api/staff/employer-emails/undo', { method: 'POST', data: { update: mail.id } }); await saved(item, 'Taken back. This email changes nothing by itself any more.'); }
+        catch (error) { wrong.disabled = false; pane.say('Not taken back: ' + error.message, true); }
+      }, { class: 'gh-link-button', 'aria-label': 'This was wrong: ' + (mail.subject || mail.label) }) : null;
+      return line(mail.subject || mail.label, [[mail.sender, when(mail.receivedAt)].filter(Boolean).join(' · '), mail.interview && interviewWords(mail.interview)], chip(mail.label, EMAIL_TONE[mail.category] || 'info'), edit, wrong, pane.can.has('delete') ? remove : null);
     }), '', 3));
   }
 

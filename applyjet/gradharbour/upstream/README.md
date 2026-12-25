@@ -37,7 +37,7 @@ Three files in `applyjet/gradharbour/upstream/` say what the folder is:
 | What | Why |
 |---|---|
 | `apply_form.py` | It presses Submit and ticks consent boxes. A named person of the team sends every application |
-| `gmail_scan.py` | It reads a mailbox. The website reads job mail by itself |
+| `gmail_scan.py` | It reads a mailbox. The website reads job mail by itself, with the same rules (see below) |
 | `connect.py`, `crm_presets.json`, `ai.py` | They send data to other apps and other AI services |
 | `api.py`, `dash_queue.py`, `web/` | A server and a dashboard of their own. There is one dashboard, the one of the website |
 | `migrate_tracker.py`, `md2docx.py` | For older lists and an older look |
@@ -47,6 +47,18 @@ Three files in `applyjet/gradharbour/upstream/` say what the folder is:
 Code that used one of these was changed through `changes.txt`. The command `apply` is still there and only refuses: it says how to hand
 the job over. The agents `apply-assistant`, `inbox-monitor` and `outreach-drafter` are off (`on: no` in their file).
 `tests/test_folder.py` fails when a later version brings any of this back.
+
+## The rules for an employer's email
+
+What an employer's email says, and which application it is about, is decided by the same rules on both sides. ApplyJet's `mail_rules.py`
+stays the only place where their words are written. `python scripts/mail-rules.py <the clone>` takes them out and writes
+`server/mail-words.mjs`, which the website reads, and `server/mail-rules-cases.json`: 2,000 made-up emails and every question of ApplyJet's
+own tests, each with ApplyJet's answer. `server/mail-rules.mjs` is the procedure around the words, and `check-mail-rules.mjs` compares every
+answer word for word. Run the script again after each new ApplyJet. It stops when ApplyJet changed the procedure and not only the words:
+then `server/mail-rules.mjs` has to follow by hand, and the script says which function it is.
+A clear no acts by itself on the website, so the website asks once more whether it is sure (`mailSureNo`): only a sentence of the usual kinds
+closes a role, and any other no waits for a person. An invitation or a receipt that takes itself back (`mailInDoubt`), and an interview that is
+moved or cancelled, wait for a person too. ApplyJet has none of these steps.
 
 ## Where customers' files live
 

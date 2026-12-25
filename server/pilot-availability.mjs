@@ -7,7 +7,7 @@ async function pilotQueueAvailability(env,row,event) {
   const profile=JSON.parse(permission?.profile_json||'{}');
   if (permission?.mode!=='active' || profile.availabilityReplies!==true || !profile.availability?.trim()) return;
   // Only a general request for availability can use the standing answer.
-  if (!/^(?:re:\s*)?(?:your availability|availability request)(?:\s+for .+)?$/i.test(event.subject)) return;
+  if (!JOB_AVAILABILITY.test(event.subject)) return;
   if(/\b(?:tomorrow|today|this week|next week|am|pm)\b|\d{1,2}[/:.-]\d{1,2}/i.test(event.subject)) return;
   const id=await serviceHex(jobEncoder.encode(row.id+':'+event.id));
   await run(stmt(db,"INSERT OR IGNORE INTO availability_replies(id,work_id,candidate_id,revision,address,reply_to,subject,availability,created_at,status,source_thread) VALUES (?,?,?,?,?,?,?,?,?,'pending',?)",

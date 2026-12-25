@@ -219,7 +219,7 @@ await section('The name opens the customer window on their emails; the dashboard
 });
 
 // ---------- What is asked from the server, and when (QA 23 Dec 2026) ----------
-const DESK = ['staff-crm.js', 'staff-support.js', 'staff-inbox.js', 'staff-mail-drafts.js', 'staff-whatsapp.js', 'staff-contacts.js', 'staff-tasks.js', 'staff-hiring-contacts.js'];
+const DESK = ['staff-crm.js', 'staff-support.js', 'staff-inbox.js', 'staff-mail-drafts.js', 'staff-mail.js', 'staff-whatsapp.js', 'staff-contacts.js', 'staff-tasks.js', 'staff-hiring-contacts.js'];
 const VIEWS = ['contacts', 'hiring-contacts', 'messages', 'tasks', 'whatsapp', 'growth'];
 // Every desk tab as the page has it, signed in as this teammate, with none of them open. staff.js shows what the role may use and then
 // says that the page is ready.
@@ -290,7 +290,7 @@ await section('At the start only the two menu numbers are read; a tab asks when 
     await page.settle();
     assert.deepEqual(page.asked(), wanted, view);
   };
-  await opens('messages', ['/api/staff/candidates', '/api/staff/employer-inbox', '/api/staff/mail-drafts', '/api/staff/support', '/api/staff/whatsapp']);
+  await opens('messages', ['/api/staff/candidates', '/api/staff/employer-emails', '/api/staff/employer-inbox', '/api/staff/mail-drafts', '/api/staff/support', '/api/staff/whatsapp']);
   await opens('whatsapp', []); // "All in one" read the chats a moment ago
   await opens('growth', ['/api/staff/crm/channels', '/api/staff/crm/templates', '/api/staff/leads']);
   await opens('contacts', ['/api/staff/crm/lists', '/api/staff/crm/meta', '/api/staff/crm/people']);
@@ -359,12 +359,12 @@ await section('A bookings teammate asks only for what the role may see.', async 
   assert.equal(page.panel(), 'unified-inbox', 'a list the role may not see is not opened');
 });
 
-// ---------- Messages: one switch, four lists (QA 23 Dec 2026) ----------
+// ---------- Messages: one switch, five lists (QA 23 Dec 2026) ----------
 await section('Each address of Messages opens its own list; #messages keeps the one on screen.', async () => {
   const page = await deskPage();
   page.go('#messages');
   assert.equal(page.panel(), 'unified-inbox', 'the first time');
-  for (const id of ['enquiries', 'inbox', 'mail-drafts', 'unified-inbox']) {
+  for (const id of ['enquiries', 'inbox', 'mail-drafts', 'employer-emails', 'unified-inbox']) {
     page.go('#' + id);
     assert.equal(page.panel(), id);
     assert.equal(page.document.querySelector('#message-switch [aria-pressed="true"]').dataset.panel, id);
@@ -378,7 +378,7 @@ await section('Each address of Messages opens its own list; #messages keeps the 
 
 await section('Operations opened at an address of Messages shows that list, also when the switch loads after the rest of the page.', async () => {
   for (const late of [[], ['staff-inbox.js']]) {
-    for (const id of ['enquiries', 'inbox', 'mail-drafts', 'unified-inbox']) {
+    for (const id of ['enquiries', 'inbox', 'mail-drafts', 'employer-emails', 'unified-inbox']) {
       const page = await deskPage(OWNER, {}, { at: '#' + id, late });
       assert.equal(page.panel(), id, id + (late.length ? ', the switch loads last' : ''));
     }
@@ -388,10 +388,10 @@ await section('Operations opened at an address of Messages shows that list, also
 await section('The switch shows what waits in each list, and the address follows it.', async () => {
   const page = await deskPage();
   page.go('#messages');
-  await page.until(() => page.choices().join().includes('approve'), 'the switch');
+  await page.until(() => /Support \d.*approve \d/.test(page.choices().join()), 'the numbers on the switch');
   await page.settle();
   const waiting = one("SELECT COUNT(*) AS n FROM support_messages WHERE reply IS NULL").n;
-  assert.deepEqual(page.choices(), ['All in one', 'Website 2', 'Support ' + waiting, 'Emails to approve 2']);
+  assert.deepEqual(page.choices(), ['All in one', 'Website 2', 'Support ' + waiting, 'Emails to approve 2', 'Employer emails']);
   page.document.querySelector('#message-switch [data-panel="inbox"]').click();
   assert.equal(page.panel(), 'inbox');
   assert.equal(location.hash, '#inbox', 'reloading the page opens the same list');
@@ -710,6 +710,59 @@ await section('Refresh on WhatsApp asks once for each press, and leaves the numb
   await page.until(() => /555 ?5555/.test(number.value), 'the number of the other owner');
 });
 
+// ---------- Employer emails (staff-mail.js, server/employer-mail.mjs) ----------
+await section('An employer email that is not clear: one press answers it, "This was wrong" takes it back, and a task of it opens the same box.', async () => {
+  const mail = (number, why, roles, meeting = null) => {
+    const id = String(number).repeat(32);
+    run(`INSERT INTO employer_mails (id, candidate_id, message_id, application_id, choices_json, sender, subject, received_at, said, label, why, meeting_json, created_at) VALUES (?, 'aoife', ?, ?, ?, 'jobs@northwind.example', ?, ?, 'We decided about your application.', 'rejection', ?, ?, ?)`,
+      id, 'gmail-' + number, roles.length === 1 ? 'a-' + roles[0] : null, JSON.stringify(roles.map((role) => 'a-' + role)), 'Email ' + number, ago(number), why, meeting && JSON.stringify(meeting), ago(number));
+    return id;
+  };
+  for (const [id, role] of [['em-one', 'Data Analyst'], ['em-two', 'Account Manager']]) {
+    run("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at) VALUES (?, 'aoife', 'Northwind', ?, 'Dublin', ?, '', 'approved', ?)", id, role, 'https://northwind.example/' + id, ago(200));
+    run("INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at) VALUES (?, ?, 'submitted', '', '', ?, ?)", 'a-' + id, id, ago(190), ago(190));
+  }
+  const first = mail(3, 'sender', ['em-one']), second = mail(4, 'which', ['em-one', 'em-two']);
+  const status = (id) => one('SELECT status FROM applications WHERE id = ?', 'a-' + id).status;
+  const page = await deskPage();
+  window.confirm = () => true;
+  page.go('#employer-emails');
+  const card = (id) => page.document.querySelectorAll('.em-card').find((item) => item.dataset.id === id);
+  await page.until(() => card(first), 'the emails');
+  assert.equal(page.choices().at(-1), 'Employer emails 2');
+  assert.match(card(first).textContent, /Northwind, Data Analyst.*Sender not proven.*We decided about your application\..*Gmail could not prove who sent it\. It reads like a no\./);
+  assert.deepEqual(card(first).querySelectorAll('.em-answers button').map((item) => item.textContent), ['No', 'Interview', 'Test', 'Offer', 'They need something', 'Only a receipt', 'Nothing']);
+  page.button('No', card(first)).click();
+  await page.until(() => card(first)?.textContent.includes('The role is closed.'), 'the answer');
+  assert.equal(status('em-one'), 'rejected');
+  assert.ok(page.document.activeElement === card(first), 'the keyboard stays at the email');
+  await page.until(() => page.choices().at(-1) === 'Employer emails 1', 'the number on the switch');
+  page.button('This was wrong', card(first)).click();
+  await page.until(() => card(first)?.textContent.includes('took it back'), 'the way back');
+  assert.equal(status('em-one'), 'submitted');
+  page.button('Say what it says', card(first)).click();
+  assert.ok(page.button('Offer', card(first)), 'and it can be answered again');
+  // Which application: nothing is sent before one is chosen.
+  page.requests.length = 0;
+  page.button('Interview', card(second)).click();
+  assert.match(card(second).textContent, /Choose which application it is about\./);
+  assert.deepEqual(page.requests.filter((line) => line.startsWith('POST')), []);
+  card(second).querySelector('select').value = 'a-em-two';
+  page.button('Interview', card(second)).click();
+  await page.until(() => card(second)?.textContent.includes('Nobody has written down the day yet.'), 'the interview');
+  assert.deepEqual([status('em-one'), status('em-two')], ['submitted', 'interview']);
+  page.button('Write down the day', card(second)).click();
+  assert.ok(card(second).querySelector('[name="interviewDay"]'), 'the form of part 8b');
+  // From My work or the Tasks tab.
+  const third = mail(5, 'unclear', ['em-one']);
+  page.document.dispatchEvent(new CustomEvent('gh:open-task', { detail: { id: 'mail-' + third } }));
+  const sheet = await page.until(() => page.document.querySelectorAll('.d-sheet').find((item) => !item.hidden && item.textContent.includes('What does this email say?')), 'the box');
+  page.button('Nothing', sheet).click();
+  await page.until(() => sheet.textContent.includes('Nothing changed.'), 'the answer in the box');
+  run("DELETE FROM staff_tasks WHERE id LIKE 'mail-%'"); // the boards below count their own
+  assert.equal(status('em-one'), 'submitted');
+});
+
 // ---------- Emails to approve ----------
 const draftRow = (page, words) => page.document.querySelectorAll('#mail-drafts-list .crm-draft').find((item) => item.textContent.includes(words));
 await section('A refresh, or a decision about another email, keeps what is typed in an email that waits.', async () => {
@@ -740,7 +793,7 @@ await section('An email that cannot be sent says why without opening it, and can
   await page.until(() => /Draft discarded\./.test(page.document.getElementById('draft-feedback').textContent), 'the confirmation');
   await page.until(() => !draftRow(page, 'Your job search this week'), 'the row to go');
   assert.ok(page.document.activeElement === page.document.getElementById('draft-feedback'), 'the focus is on what happened');
-  assert.deepEqual(page.choices().at(-1), 'Emails to approve 1');
+  assert.deepEqual(page.choices().at(-2), 'Emails to approve 1');
   assert.match(page.document.getElementById('drafts-done').textContent, /Your job search this week/);
 });
 

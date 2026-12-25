@@ -110,13 +110,17 @@ async function addApplicationUpdate(db, actor, application, data, { source, key 
   const subject = field(data.subject, 'Subject', 200) || null;
   const receivedAt = updateReceivedAt(data.receivedOn ?? data.receivedAt);
   const id = crypto.randomUUID();
-  const at = now();
+  const at = now(), answer = ['interview', 'offer', 'rejection', 'assessment'].includes(category);
+  // The day to follow up follows the employer: an answer ends it, any other word of them moves it on. Only when the update is new.
+  const follow = `date(?1, '+' || ${engineFollowDays('?2')} || ' days')`;
   const [inserted] = await batch(db, [
     stmt(db, `INSERT INTO application_updates (id, application_id, candidate_id, source, category, sender, subject, received_at, record_key, added_by, created_at, meeting_json)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(record_key) DO NOTHING RETURNING id`,
     id, application.id, application.candidateId, source, category, sender, subject, receivedAt, key, actor.isAgent ? 'agent:' + actor.name : actor.email, at, meeting),
     trackActivity(db, actor.isAgent ? 'agent' : 'staff', actor, 'Employer update recorded: ' + UPDATE_CATEGORIES.get(category).toLowerCase(),
       application.id, at, { candidateId: application.candidateId, afterWrite: true }),
+    answer ? stmt(db, 'UPDATE applications SET follow_up_on = NULL WHERE id = ?1 AND EXISTS (SELECT 1 FROM application_updates WHERE id = ?2)', application.id, id)
+      : stmt(db, `UPDATE applications SET follow_up_on = ${follow} WHERE id = ?3 AND follow_up_on < ${follow} AND EXISTS (SELECT 1 FROM application_updates WHERE id = ?4)`, receivedAt, application.candidateId, application.id, id),
   ]);
   return inserted.results?.length ? id : null;
 }

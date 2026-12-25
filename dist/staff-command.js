@@ -534,7 +534,7 @@ const tiles = (t) => [
   kpi('Applications', t.applicationsWeek, 'this week, ' + t.applicationsToday + ' today', '', { tip: 'Applications sent: ' + t.applicationsToday + ' today, ' + t.applicationsWeek + ' this week (since Monday), ' + t.applicationsMonth
     + ' in the last 30 days. Opens the Pipeline.', open: () => setFilters({}, true), action: 'Open the Pipeline' }),
   kpi('Reply rate', t.replyRate == null ? '–' : t.replyRate + '%', 'last 30 days', '', { tip: (t.replyRate == null ? 'No applications were sent in the last 30 days.' : t.replies + ' of the ' + plural(t.applicationsMonth, 'application')
-    + ' sent in the last 30 days got a reply from the employer.') + ' Opens the applications that wait for one.', open: () => setFilters({ status: 'submitted' }, true), action: 'Open the applications that wait for a reply' }),
+    + ' sent in the last 30 days got a reply from the employer' + (t.replyDays == null ? '' : ', on average after ' + plural(t.replyDays, 'day')) + (t.noes ? '; ' + t.noes + ' of them said no' : '') + '.') + ' Opens the applications that wait for one.', open: () => setFilters({ status: 'submitted' }, true), action: 'Open the applications that wait for a reply' }),
   kpi('Interviews', t.interviews, 'last 30 days', '', { tip: plural(t.interviews, 'application') + ' reached an interview in the last 30 days. Opens the applications that are at Interview now.', open: () => setFilters({ status: 'interview' }, true),
     action: 'Open the applications at Interview' }),
   kpi('Offers', t.offers || 0, 'last 30 days', '', { tip: plural(t.offers || 0, 'offer') + ' in the last 30 days. Opens the applications that are at Offer now.', open: () => setFilters({ status: 'offer' }, true), action: 'Open the applications at Offer' }),

@@ -137,11 +137,13 @@ globalThis.fetch=async (url,options)=>{
       if(emailFail==='accepted') throw Error('Gmail accepted the message but the HTTP response timed out');
       return Response.json({id:'sent-1',threadId:'thread-123'});
     }
-    if(parsedUrl.pathname.endsWith('/threads/thread-123')) return Response.json({messages:gmailReply?[{
+    // A thread comes without the text of its messages; each one is read whole on its own.
+    const threadMessages=gmailReply?[{
       id:'reply-1',internalDate:String(Date.now()),labelIds:['INBOX'],payload:{headers:[{name:'From',value:'Recruiter <careers@example.org>'},{name:'Subject',value:'Interview invitation'},{name:'Authentication-Results',value:'mx.google.com; dmarc=pass header.from=example.org'}]}
     },...Array.from({length:availabilityIncoming},(_,index)=>({id:'availability-'+(index+1),internalDate:String(Date.now()),labelIds:['INBOX'],payload:{headers:[
       {name:'From',value:'Recruiter <careers@example.org>'},{name:'Subject',value:'Your availability'},
-      {name:'Message-ID',value:'<availability@example.org>'},{name:'Authentication-Results',value:'mx.google.com; dmarc=pass header.from=example.org'}]}}))]:[]});
+      {name:'Message-ID',value:'<availability@example.org>'},{name:'Authentication-Results',value:'mx.google.com; dmarc=pass header.from=example.org'}]}}))]:[];
+    if(parsedUrl.pathname.endsWith('/threads/thread-123')) return Response.json({messages:threadMessages});
     if(parsedUrl.pathname.endsWith('/messages')) {
       const query=parsedUrl.searchParams.get('q');
       if(query.startsWith('in:sent ')) {
@@ -153,6 +155,8 @@ globalThis.fetch=async (url,options)=>{
     }
     const match=parsedUrl.pathname.match(/\/messages\/([a-z0-9-]+)$/);
     if(match && foundMessages.has(match[1])) return Response.json(foundMessages.get(match[1]));
+    const threadMessage=match && threadMessages.find(({id})=>id===match[1]);
+    if(threadMessage) return Response.json({...threadMessage,threadId:'thread-123'});
     throw Error('Unexpected Gmail route');
   }
   assert.equal(parsedUrl.hostname,'mock.invalid');
@@ -762,6 +766,8 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
       meeting_json:JSON.stringify({start:later,with:'Interviewer of '+tag,state:'confirmed'})});
     put('role_notes',{id:'note-'+tag,match_id:m,candidate_id:c,kind:'application',body:'They rang about '+name,written_by:'mate@example.com',created_at:at});
     put('role_adverts',{match_id:m,body:'The advert for '+name,read_at:at});
+    put('employer_mails',{id:tag.padStart(32,'0'),candidate_id:c,message_id:'gmail-'+tag,application_id:a,choices_json:JSON.stringify([a]),sender:'hr@employer.example',subject:'Answer for '+name,said:'Dear '+name+', we decided',
+      label:'unclear',why:'unclear',before_json:'{"status":"submitted"}',update_id:'upd-'+tag,task_id:'mail-task',decided_by:'owner@example.com'});
     put('applydesk_autopilot',{candidate_id:c,running:1,daily_cap:17,team_decides:1,team_consent_at:at,team_consent_channel:'email',team_confirmed_at:at,started_at:at});
     put('applydesk_queue',{match_id:m,candidate_id:c,state:'reply'});
     put('applydesk_runs',{id:'report-'+tag,candidate_id:c,found:3,built:2,avg_ats:72});
@@ -817,7 +823,7 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
     put('staff_task_comments',{id:team,task_id:team,body:note});
     put('staff_activity',{actor_id:c,actor_email:email,actor_kind:'customer',action:'Signed in',subject_id:c,candidate_id:c});
     for (const action of ['Match added','Apply Desk daily cap set to 17','ApplyJet daily cap set to 17','Changed the engine settings','Changed the engine settings to the shared values',
-      'Changed the engine settings to those of another customer','Asked the engine: CV','Took an order back from the engine','Roles evaluated','Facts drafted','Facts confirmed']) {
+      'Changed the engine settings to those of another customer','Asked the engine: CV','Took an order back from the engine','Roles evaluated','Facts drafted','Facts confirmed','Employer email waits for a person','Employer email taken back: no']) {
       put('staff_activity',{actor_id:'staff',actor_email:'owner@example.com',actor_kind:'staff',action,subject_id:m,candidate_id:c});
     }
     for (const prefix of stateKeys) for (const about of [c,m,a,service,session]) for (const more of ['',':'+at]) {
@@ -859,6 +865,8 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
   const {updatedAt,...service}=copy.applicationSupport;
   assert.deepEqual(service,{running:1,dailyCap:17,teamDecides:1,teamConsentAt:at,teamConsentChannel:'email',teamConfirmedAt:at,startedAt:at});
   assert.deepEqual([copy.applicationUpdates[0].meeting.with,copy.support[0].match_id],['Interviewer of 91c7e2',gone.match]);
+  // The sentences of an employer's email are about them; what the team made of it is not in their copy.
+  assert.deepEqual(copy.employerEmails.map(({receivedAt,...row})=>row),[{sender:'hr@employer.example',subject:'Answer for Zenobia Quillfeather',said:'Dear Zenobia Quillfeather, we decided'}]);
   assert.equal(copy.support[0].message,'Ask Zenobia Quillfeather about it');
   assert.equal(text.split('Ask Zenobia Quillfeather about it').length-1,2,'only in the question and on the form they sent themselves');
   assert.doesNotMatch(text,/44b0d8|Thistlewood|ApplyJet|Apply Desk|Scrape Studio|gh\.|run-91c7e2/);

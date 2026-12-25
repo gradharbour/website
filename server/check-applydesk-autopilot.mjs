@@ -957,7 +957,11 @@ globalThis.fetch = async (input, init = {}) => {
       const page = hits.slice(start, start + size);
       return Response.json({ messages: page.map((m) => ({ id: m.id, threadId: m.threadId })), ...(start + size < hits.length ? { nextPageToken: String(start + size) } : {}) });
     }
-    return Response.json(list.find((m) => m.id === path) || {}, { status: list.some((m) => m.id === path) ? 200 : 404 });
+    const mail = list.find((m) => m.id === path);
+    if (!mail) return Response.json({}, { status: 404 });
+    const full = new URL(url).searchParams.get('format') === 'full';
+    // The text stands in the mail itself; a preview is only its first words.
+    return Response.json(full ? { ...mail, payload: { mimeType: 'text/plain', body: { data: Buffer.from(mail.body ?? mail.snippet ?? '').toString('base64url') }, ...mail.payload } } : { ...mail, body: undefined, payload: { headers: mail.payload.headers } });
   }
   return plainFetch(input, init);
 };
@@ -986,6 +990,7 @@ function appliedRole(candidateId, { company = 'Acme', host = 'careers.acme.examp
   sql.prepare("UPDATE applydesk_queue SET state = 'applied', state_at = ? WHERE match_id = ?").run(created, matchId);
   return { matchId, applicationId };
 }
+const waiting = (candidateId) => sql.prepare("SELECT * FROM employer_mails WHERE candidate_id = ? AND state = 'ask' ORDER BY received_at").all(candidateId);
 const updatesOf = (applicationId) => sql.prepare('SELECT * FROM application_updates WHERE application_id = ? ORDER BY created_at').all(applicationId);
 const later = (minutes) => new Date(Date.now() + minutes * 60000).toISOString();
 const taskTitles = (like) => sql.prepare('SELECT title, due_on FROM staff_tasks WHERE title LIKE ? ORDER BY title').all(like);
@@ -1004,29 +1009,30 @@ assert.equal(firstTick.read, 1, 'one mailbox read');
 assert.equal(queueRow(ivRole.matchId).state, 'reply', 'interview reply -> Reply');
 const ivUpdates = updatesOf(ivRole.applicationId);
 assert.deepEqual(ivUpdates.map((u) => [u.source, u.category, u.sender]), [['email', 'interview', 'hr@acme.example']], 'one email update; unverified and other-employer mail ignored');
-const replyTasks = taskTitles('Reply needed:%');
-assert.deepEqual(replyTasks.map((t) => t.title), ['Reply needed: Acme']);
-const inFourHours = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Dublin' }).format(new Date(Date.now() + 4 * 3600000));
-assert.equal(replyTasks[0].due_on, inFourHours, 'due 4 hours from now');
+// The email names no day, so the task asks for it (until December: "Reply needed" for every answer, whatever it was).
+const replyTasks = taskTitles('Write down when:%');
+assert.deepEqual(replyTasks.map((t) => t.title), ['Write down when: interview at Acme']);
+assert.equal(replyTasks[0].due_on, dublinToday, 'due today');
 assert.ok(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action LIKE 'Employer update recorded:%' AND subject_id = ?").get(ivRole.applicationId).n >= 1, 'update audited');
 assert.ok(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'ApplyJet moved a role to Reply'").get().n >= 1, 'move audited');
 // Reading the same mail again (an hour later) adds nothing.
 await mailProbe.mailTick(env, later(61));
 assert.equal(updatesOf(ivRole.applicationId).length, 1, 'same message is recorded once');
-assert.equal(taskTitles('Reply needed:%').length, 1, 'one task');
+assert.equal(taskTitles('Write down when:%').length, 1, 'one task');
 
 // An information request (documents) also moves to Reply; a receipt only records.
 customer('c-info');
 await connect('c-info');
 const infoRole = appliedRole('c-info', { company: 'Globex', host: 'globex.example' });
 const rec = appliedRole('c-info', { company: 'Initech', host: 'initech.example' });
-mailIn('c-info', 'm-docs', 'talent@globex.example', 'Documents requested');
+// Two words in a subject are no request that a machine may act on any more; the mail says what it wants.
+mailIn('c-info', 'm-docs', 'talent@globex.example', 'Documents requested', { snippet: 'Please provide a copy of your degree and two references.' });
 mailIn('c-info', 'm-receipt', 'no-reply@initech.example', 'Application received');
 await mailProbe.mailTick(env, later(0));
 assert.equal(queueRow(infoRole.matchId).state, 'reply');
 assert.equal(updatesOf(infoRole.applicationId)[0].category, 'info');
 assert.deepEqual([queueRow(rec.matchId).state, updatesOf(rec.applicationId)[0].category], ['applied', 'received'], 'a receipt is recorded but the role stays Applied');
-assert.deepEqual(taskTitles('Reply needed:%').map((t) => t.title), ['Reply needed: Acme', 'Reply needed: Globex']);
+assert.deepEqual(taskTitles('Answer needed:%').map((t) => t.title), ['Answer needed: Globex']);
 
 // A mailbox is read once per 60 minutes.
 sql.exec("DELETE FROM automation_state WHERE key LIKE 'applydesk-mail:%' OR key = 'applydesk_mail_at'");
@@ -1122,16 +1128,17 @@ console.error = () => {};
 await mailProbe.mailTick(env, later(0));
 console.error = errors;
 sql.exec('DROP TRIGGER t6_fail');
-assert.equal(updatesOf(retryRole.applicationId).length, 1, 'recorded');
-assert.equal(taskTitles('Reply needed: Retryco').length, 0, 'no task yet');
+// Everything an email does is one batch now: without the task there is no half of it either.
+assert.equal(updatesOf(retryRole.applicationId).length, 0, 'nothing was half done');
+assert.equal(queueRow(retryRole.matchId).state, 'applied');
 await mailProbe.mailTick(env, later(61));
 console.error = errors;
 assert.equal(queueRow(retryRole.matchId).state, 'reply');
-assert.equal(taskTitles('Reply needed: Retryco').length, 1, 'the next hour makes the task');
+assert.equal(taskTitles('Write down when: interview at Retryco').length, 1, 'the next hour makes the task');
 assert.equal(updatesOf(retryRole.applicationId).length, 1, 'still one update');
 await mailProbe.mailTick(env, later(122));
-assert.equal(taskTitles('Reply needed: Retryco').length, 1, 'and only one');
-// No owner: logged, nothing lost; with an owner again the task appears.
+assert.equal(taskTitles('Write down when: interview at Retryco').length, 1, 'and only one');
+// No owner: nothing waits for one.
 customer('c-noowner');
 await connect('c-noowner');
 const noOwnerRole = appliedRole('c-noowner', { company: 'Ownerless', host: 'ownerless.example' });
@@ -1139,11 +1146,10 @@ mailIn('c-noowner', 'm-noowner', 'hr@ownerless.example', 'Invitation to intervie
 const ownerEmail = env.GRADHARBOUR_OWNER_EMAIL;
 delete env.GRADHARBOUR_OWNER_EMAIL;
 await mailProbe.mailTick(env, later(200));
-assert.equal(taskTitles('Reply needed: Ownerless').length, 0);
-assert.ok(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action LIKE 'ApplyJet: reply task not made%' AND subject_id = ?").get(noOwnerRole.matchId).n >= 1, 'logged when there is no owner');
 env.GRADHARBOUR_OWNER_EMAIL = ownerEmail;
-await mailProbe.mailTick(env, later(262));
-assert.equal(taskTitles('Reply needed: Ownerless').length, 1, 'task made once an owner exists');
+// It used to wait for an owner and the role with it. Now the task is there for the team, and nobody has it yet.
+assert.equal(queueRow(noOwnerRole.matchId).state, 'reply');
+assert.deepEqual(sql.prepare("SELECT assignee_email AS who FROM staff_tasks WHERE title = 'Write down when: interview at Ownerless'").all().map((t) => t.who), [null]);
 
 // An employer on a job-board host and eight newer unrelated mails: the reply is still found (from: filter keeps the company name).
 customer('c-board');
@@ -1185,7 +1191,9 @@ const meter6 = { used: 0 };
 const countStmt = (st) => ({ _st: st, bind: (...a) => countStmt(st.bind(...a)), first: () => { meter6.used += 1; return st.first(); }, all: () => { meter6.used += 1; return st.all(); }, run: () => { meter6.used += 1; return st.run(); } });
 const env6 = { ...env, DB: { prepare: (q) => countStmt(DB.prepare(q)), batch: (list) => { meter6.used += 1; return DB.batch(list.map((item) => item._st || item)); } } };
 const cap6 = mailProbe.tickCalls - 20;
-const budget = await mailProbe.mailTick(env6, later(0), { meter: meter6, cap: cap6 });
+let budget = await mailProbe.mailTick(env6, later(0), { meter: meter6, cap: cap6 });
+// Every second run does the follow-ups first, so one of two runs that follow each other reads a mailbox.
+if (!budget.read) { assert.ok(budget.followUps >= 1); assert.ok(meter6.used <= cap6); meter6.used = 0; budget = await mailProbe.mailTick(env6, later(5), { meter: meter6, cap: cap6 }); }
 assert.ok(budget.read >= 1, 'it read at least one mailbox');
 assert.ok(meter6.used > 0, 'calls were counted (D1 and Gmail)');
 assert.ok(meter6.used <= mailProbe.tickCalls - 4, 'inside the tick budget: ' + meter6.used);
@@ -1209,13 +1217,27 @@ mailIn('c-ats', 'm-wd-reject', 'jobs@greenhouse-mail.io', 'Your application to Z
 await mailProbe.mailTick(env, later(0));
 assert.deepEqual(updatesOf(atsAcme.applicationId).map((u) => u.category), ['interview'], 'Workday mail naming Acme -> Acme role');
 assert.equal(queueRow(atsAcme.matchId).state, 'reply', 'and the Reply move');
-assert.equal(taskTitles('Reply needed: Acme').length, 1);
+assert.equal(taskTitles('Write down when: interview at Acme').length, 1);
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM application_updates WHERE sender = 'donotreply@myworkday.com'").get().n, 1, 'Workday mail naming another company records nothing');
 assert.deepEqual(updatesOf(atsOther.applicationId).map((u) => u.category), ['rejection'], 'a rejection is recorded as an update');
 // Audit 16 Dec 2026, item 49: a rejection closes the role for the team (no Reply task).
 assert.equal(queueRow(atsOther.matchId).state, 'closed', 'and closes the role');
-assert.match(sql.prepare('SELECT note FROM applydesk_queue WHERE match_id = ?').get(atsOther.matchId).note || '', /rejection/);
-assert.equal(taskTitles('Reply needed: Zenith%').length, 0);
+assert.match(sql.prepare('SELECT note FROM applydesk_queue WHERE match_id = ?').get(atsOther.matchId).note || '', /^Employer email: no \(/);
+assert.equal(taskTitles('%Zenith%').length, 0);
+assert.equal(sql.prepare('SELECT status FROM applications WHERE id = ?').get(atsOther.applicationId).status, 'rejected', 'and the application says so too, so every number counts it');
+
+// The whole mail counts, not its preview: the answer may stand far below the first words. A mail too large to take over waits for a person.
+sql.exec("DELETE FROM automation_state WHERE key LIKE 'applydesk-mail:%'");
+inbox.clear();
+const deepRole = appliedRole('c-ats', { company: 'Deepco', host: 'deepco.example' });
+const hugeRole = appliedRole('c-ats', { company: 'Hugeco', host: 'hugeco.example' });
+mailIn('c-ats', 'm-deep', 'talent@deepco.example', 'Your application', { snippet: 'Thank you for applying to Deepco.' });
+inbox.get('c-ats').at(-1).body = 'Thank you for applying to Deepco. ' + 'We read every application with care. '.repeat(40) + 'Unfortunately, you have not been selected for this role.';
+mailIn('c-ats', 'm-huge', 'talent@hugeco.example', 'Your application', { snippet: 'We would like to invite you to an interview.' });
+inbox.get('c-ats').at(-1).body = 'x'.repeat(1100000);
+await mailProbe.mailTick(env, later(0));
+assert.deepEqual([updatesOf(deepRole.applicationId), updatesOf(hugeRole.applicationId)].map((list) => list.map((u) => u.category)), [['rejection'], []]);
+assert.deepEqual(waiting('c-ats').filter((mail) => mail.why === 'long').map((mail) => [mail.application_id, mail.answer]), [[hugeRole.applicationId, null]], 'nobody read all of it, so a person does');
 
 // Item 41: every open role is matched, not only the newest 20. 24 newer roles, then mail from the oldest (5 days old).
 // Same customer as above (the staff list check later counts customers).
@@ -1227,7 +1249,7 @@ mailIn('c-ats', 'm-oldest', 'hr@oldest-firm.example', 'Next steps for your appli
 await mailProbe.mailTick(env, later(0));
 assert.deepEqual(updatesOf(oldest.applicationId).map((u) => u.category), ['interview'], 'mail for a role older than the newest 20 is matched');
 assert.equal(queueRow(oldest.matchId).state, 'reply');
-assert.equal(taskTitles('Reply needed: Oldest Firm').length, 1);
+assert.equal(taskTitles('Write down when: interview at Oldest Firm').length, 1);
 
 // Item 49: phone screens and calendar invites are interviews; offers and online tests make a Reply task.
 // Same customer as above (the staff list check later counts customers).
@@ -1244,7 +1266,7 @@ mailIn('c-ats', 'm-test', 'talent@testco.example', 'Online assessment', { snippe
 await mailProbe.mailTick(env, later(0));
 for (const [role, name] of [[phoneRole, 'Phoneco'], [calRole, 'Calco'], [offerRole, 'Offerco'], [testRole, 'Testco']]) {
   assert.equal(queueRow(role.matchId).state, 'reply', name + ' moves to Reply');
-  assert.equal(taskTitles('Reply needed: ' + name).length, 1, name + ' makes one Reply task');
+  assert.equal(taskTitles('%' + name + '%').length, 1, name + ' makes one task');
 }
 assert.deepEqual(updatesOf(phoneRole.applicationId).map((u) => u.category), ['interview']);
 assert.deepEqual(updatesOf(calRole.applicationId).map((u) => u.category), ['interview']);
@@ -1267,6 +1289,8 @@ const unread = () => sql.prepare('SELECT COUNT(*) AS n FROM delegated_work WHERE
 meter6.used = 0;
 await mailProbe.mailTick(env6, later(0), { meter: meter6, cap: cap6 });
 assert.ok(meter6.used <= cap6, 'rows of delegated_work stay inside the cap: ' + meter6.used + ' > ' + cap6);
+// Every second run does the follow-ups first (see above); when this one was such a run, the run 5 minutes later must read rows.
+if (unread() === 8) { meter6.used = 0; await mailProbe.mailTick(env6, later(5), { meter: meter6, cap: cap6 }); assert.ok(meter6.used <= cap6, 'the run after it stays inside the cap: ' + meter6.used); }
 assert.ok(unread() > 0 && unread() < 8, 'some rows waited for a later tick: ' + unread() + ' unread');
 for (let i = 1; i <= 12 && unread() > 0; i += 1) { meter6.used = 0; await mailProbe.mailTick(env6, later(61 * i), { meter: meter6, cap: cap6 }); assert.ok(meter6.used <= cap6, 'cap on tick ' + i + ': ' + meter6.used); }
 assert.equal(unread(), 0, 'every row read on a later tick');
@@ -1300,18 +1324,19 @@ customer('c-busy');
 await connect('c-busy');
 const busyRole = appliedRole('c-busy', { company: 'Busyco', host: 'busyco.example', ageHours: 30 });
 for (let i = 0; i < 12; i += 1) mailIn('c-busy', 'm-busy' + i, 'hr@busyco.example', 'Update number ' + i, { minutesAgo: 10 + i });
-for (let i = 1; i <= 30 && updatesOf(busyRole.applicationId).length < 12; i += 1) {
+// An email without an answer in it no longer changes the application: it waits for a person, once each.
+for (let i = 1; i <= 30 && waiting('c-busy').length < 12; i += 1) {
   meter6.used = 0;
   await mailProbe.mailTick(env6, later(61 * i), { meter: meter6, cap: cap6 });
   assert.ok(meter6.used <= cap6, 'busy inbox tick ' + i + ' within the cap: ' + meter6.used);
 }
-assert.equal(updatesOf(busyRole.applicationId).length, 12, 'all 12 employer mails recorded');
-assert.equal(new Set(updatesOf(busyRole.applicationId).map((u) => u.subject)).size, 12, 'each once');
+assert.equal(new Set(waiting('c-busy').map((mail) => mail.subject)).size, 12, 'all 12 employer mails recorded, each once');
+assert.deepEqual([updatesOf(busyRole.applicationId).length, queueRow(busyRole.matchId).state], [0, 'applied']);
 // New mail after that is picked up with the read point (nothing repeats).
 mailIn('c-busy', 'm-busy-new', 'hr@busyco.example', 'Update number 99', { minutesAgo: 1 });
-meter6.used = 0;
-await mailProbe.mailTick(env6, later(61 * 40), { meter: meter6, cap: cap6 });
-assert.equal(updatesOf(busyRole.applicationId).length, 13);
+// Two runs, because every second one does the follow-ups first.
+for (const minutes of [61 * 40, 61 * 40 + 5]) { meter6.used = 0; await mailProbe.mailTick(env6, later(minutes), { meter: meter6, cap: cap6 }); }
+assert.equal(waiting('c-busy').length, 13);
 
 // The 5-minute tick runs it inside its call budget, and logs when it has no room.
 sql.exec("DELETE FROM automation_state WHERE key LIKE 'applydesk-mail:%' OR key = 'applydesk_mail_at'");

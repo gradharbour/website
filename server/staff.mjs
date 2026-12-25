@@ -71,6 +71,8 @@ function staffNeed(pathname, method) {
   if (pathname === '/api/staff/applydesk/settings') return method === 'GET' ? 'ops' : 'settings';
   // Control (engine-staff.mjs): everyone with 'ops' reads the values for everybody, only owners change them. Its other routes, CVs and jobs that fit are 'ops'.
   if (pathname === '/api/staff/engine/defaults') return method === 'GET' ? 'ops' : 'settings';
+  // Employers' emails and what they say (employer-mail.mjs): 'ops', as every decision on a role.
+  if (pathname === '/api/staff/employer-emails' || pathname.startsWith('/api/staff/employer-emails/')) return 'ops';
   // Who does what (team-work.mjs): everyone reads and gives back their own work, the handler looks at each kind and person again. Work of
   // others is 'tasks-all', the lead of a customer 'ops', the values for everybody 'settings'.
   if (pathname === '/api/staff/work/team' || pathname === '/api/staff/work/share') return 'tasks-all';
@@ -421,7 +423,7 @@ async function updateApplication(request, db, user, id) {
     // Before the application changes: who saves what stands there already did not write it, and a new note with the same words is a note again.
     roleNoteKept(db, 'application', "?2 <> '' AND a.id = ?5 AND a.updated_at = ?6 AND (?7 OR a.notes IS NOT ?2)", notes, user, at, id, previous, Number('note' in data)),
     // The queue goes back from Reply to Applied when an outcome is corrected to Submitted, unless the employer really wrote (a recorded
-    // update, or the reply task of the mail tick). It runs first, while the application still has the status being corrected.
+    // update, or the reply task that the mail tick made before 25 Dec 2026). It runs first, while the application still has the status being corrected.
     stmt(db, `UPDATE applydesk_queue SET state = 'applied', state_at = ?1, updated_at = ?1 WHERE ?2 = 'submitted' AND state = 'reply'
       AND match_id = (SELECT match_id FROM applications WHERE id = ?3 AND updated_at = ?4 AND status IN ('interview', 'offer', 'rejected'))
       AND NOT EXISTS (SELECT 1 FROM application_updates WHERE application_id = ?3)
@@ -619,7 +621,7 @@ async function staffRoute(request, env, url, user) {
   if (hiringContactsResponse) return hiringContactsResponse;
   const studioResponse = await scrapeStudioStaffRoute(request, env, url, user);
   if (studioResponse) return studioResponse;
-  const engineResponse = await engineStaffRoute(request, env, url, user) || await cvPanelRoute(request, env, url, user) || await jobFitsRoute(request, env, url, user) || await liveStaffRoute(request, env, url, user) || await workRoute(request, env, url, user) || await roleTimelineRoute(request, env, url, user);
+  const engineResponse = await engineStaffRoute(request, env, url, user) || await cvPanelRoute(request, env, url, user) || await jobFitsRoute(request, env, url, user) || await liveStaffRoute(request, env, url, user) || await workRoute(request, env, url, user) || await roleTimelineRoute(request, env, url, user) || await employerMailRoute(request, env, url, user);
   if (engineResponse) return engineResponse;
   const detailsResponse = await detailsStaffRoute(request, env, url, user) || await staffWeeklyGoal(request, env, url, user) || await staffDetails(request, env, url, user);
   if (detailsResponse) return detailsResponse;

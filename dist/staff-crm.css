@@ -79,6 +79,21 @@ body.staff-page .crm-msg .portal-actions > [hidden] { display: none; }
 body.staff-page .crm-more[aria-expanded="true"] { background: var(--hover-surface); }
 body.staff-page .crm-msg.is-spam .crm-why { background: var(--d-bad-soft); }
 body.staff-page .crm-msg .portal-actions { margin-top: 6px; }
+/* An employer's email and the seven answers (staff-mail.js). */
+/* minmax(0, ...): a long job title in the select must not make the card wider than a phone. */
+body.staff-page .em-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+body.staff-page .em-card:focus { outline: none; }
+body.staff-page .em-card[aria-busy="true"] { opacity: .6; }
+body.staff-page .em-card > :is(p, blockquote, .portal-actions) { margin: 0; }
+body.staff-page .em-subject { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+body.staff-page .em-said { padding: 2px 0 2px 12px; border-left: 3px solid var(--line); font-size: 15px; overflow-wrap: anywhere; }
+body.staff-page .em-which { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; max-width: 460px; font-size: 13.5px; font-weight: 600; }
+body.staff-page .em-card .crm-msg-head > h3 { margin: 0; }
+body.staff-page .em-foot { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 8px 16px; margin-top: 4px; }
+body.staff-page .em-answers { display: grid; gap: 6px; min-width: 0; }
+body.staff-page .em-answers > :is(p, .portal-actions) { margin: 0; }
+body.staff-page .em-ask { font-size: 13.5px; font-weight: 600; }
+body.staff-page .em-day:empty { display: none; }
 /* Folded messages: the title is the button that opens the answers and actions; a new message has a blue edge. */
 body.staff-page .crm-msg-head > h3 { flex: 1 1 260px; font-size: 15px; }
 body.staff-page .crm-msg-toggle {
@@ -425,7 +440,7 @@ body.staff-page #utm-link { flex: 1 1 260px; font: 13px/1.4 ui-monospace, SFMono
   body.staff-page .crm-toolbar > .crm-seg button { flex: 1 1 auto; min-height: 44px; }
   body.staff-page .crm-toolbar > .crm-check { grid-column: 1 / -1; min-height: 44px; }
   /* The switch of Messages: the whole width, short words. */
-  body.staff-page .crm-switch { display: flex; justify-self: stretch; }
+  body.staff-page .crm-switch { display: flex; justify-self: stretch; min-width: 0; overflow-x: auto; scrollbar-width: none; } /* five lists are wider than a phone: the row scrolls */
   body.staff-page .crm-switch button { flex: 1 1 auto; min-height: 44px; padding: 4px 8px; font-size: 14px; }
   body.staff-page .crm-switch .crm-long { display: none; }
   body.staff-page .crm-switch .crm-short { display: inline; }

@@ -42,32 +42,35 @@ async function jobEmailLookup(env,row) {
 function jobHeader(message,name) {
   return message.payload?.headers?.find(item=>item.name.toLowerCase()===name.toLowerCase())?.value || '';
 }
+// What Google found out about the sender. Quoted words and comments in it repeat what the sender chose, such as an address with "dmarc=pass" in it: they prove nothing.
+function jobSenderChecks(message) {
+  const checks=jobHeader(message,'Authentication-Results').replace(/"(?:\\.|[^"\\])*"/g,' ').replace(/\([^()]*\)/g,' ').replace(/\([^()]*\)/g,' ').trim();
+  return checks.toLowerCase().startsWith('mx.google.com;') && !/["()]/.test(checks) ? checks : '';
+}
 function jobVerifiedSender(message,sender) {
   if (!sender) return false;
   const domain=sender.split('@')[1];
-  const auth=jobHeader(message,'Authentication-Results');
-  return auth.trim().toLowerCase().startsWith('mx.google.com;') &&
-    auth.split(';').some(part=>/\bdmarc=pass\b/i.test(part) &&
+  return jobSenderChecks(message).split(';').some(part=>/\bdmarc=pass\b/i.test(part) &&
       part.toLowerCase().match(/\bheader\.from=([a-z0-9.-]+)/)?.[1]===domain);
 }
-function jobReplyType(subject) {
-  const value = subject.replace(/^(?:(?:re|fw|fwd):\s*)+/i,'').trim().toLowerCase();
-  if (/\binterview\b.*\b(cancelled|canceled)\b|\b(cancelled|canceled)\b.*\binterview\b/.test(value)) return 'interview-cancelled';
-  if (/\binterview\b.*\b(rescheduled|new time)\b|\b(rescheduled|new time)\b.*\binterview\b/.test(value)) return 'interview-rescheduled';
-  if (/\b(invitation to interview|interview invitation|interview confirmed)\b/.test(value)) return 'interview';
-  if (/\b(assessment invitation|online assessment)\b/.test(value)) return 'assessment';
-  if (/\b(your availability|availability request)\b/.test(value)) return 'availability';
-  if (/\b(documents requested|request for documents)\b/.test(value)) return 'documents';
-  if (/\b(application unsuccessful|application rejection|unsuccessful application)\b/.test(value)) return 'rejected';
-  if (/\b(offer of employment|job offer)\b/.test(value)) return 'offer';
-  if (/\b(application received|application confirmation)\b/.test(value)) return 'receipt';
-  return 'review';
+// What an answer to an application that we sent by email says, by the rules of every employer's email (mail-rules.mjs). What is not clear is 'review': a person reads it.
+// A no and an offer have to pass what they pass there, before they act by themselves (employerMailDecide).
+const JOB_REPLY = { rejection: 'rejected', interview: 'interview', assessment: 'assessment', offer: 'offer', acknowledgement: 'receipt', action: 'documents' };
+const JOB_AVAILABILITY = /^(?:re:\s*)?(?:your availability|availability request)(?:\s+for .+)?$/i;
+function jobReplyKind({ id, company, role }, sender, subject, body) {
+  if (JOB_AVAILABILITY.test(subject)) return 'availability';
+  // An interview that moves or is cancelled says so in its subject.
+  if (/\binterview\b/i.test(subject) && EMPLOYER_MAIL_MOVED.test(subject)) return /cancel/i.test(subject) ? 'interview-cancelled' : 'interview-rescheduled';
+  const read = mailRead({ sender, subject, body }, { [id]: { company, role, status: 'applied', date: '' } }, [id]), kind = JOB_REPLY[read.label] || 'review';
+  if (mailToProgram(subject + '\n' + read.own) || mailInDoubt(read) || (kind === 'rejected' && !mailSureNo(read)) || (kind === 'interview' && mailSaysMoved(read.own, EMPLOYER_MAIL_MOVED)) || (kind === 'offer' && !/(?:^|; )offer:/.test(read.signs))) return 'review';
+  return kind;
 }
 
-async function jobEvent(db,row,event) {
+// isNew: whoever calls has looked whether this message is here already.
+async function jobEvent(db,row,event,isNew=false) {
   const at=now();
   const id=await serviceHex(jobEncoder.encode(row.id+':'+event.id));
-  if (await stmt(db,'SELECT provider_id FROM job_mail_events WHERE work_id=? AND provider_id=?',row.id,event.id).first()) return;
+  if (!isNew && await stmt(db,'SELECT provider_id FROM job_mail_events WHERE work_id=? AND provider_id=?',row.id,event.id).first()) return;
   const meeting=event.meeting||null;
   const mailPayload=JSON.stringify({category:event.category,subject:event.subject,date:event.date,details:event.details || '',link:event.link || '',meeting});
   const queries=[stmt(db,'INSERT OR IGNORE INTO job_mail_events(work_id,provider_id,category,received_at,subject,meeting_json,source_thread) VALUES (?,?,?,?,?,?,?)',row.id,event.id,event.category,event.date,event.subject,meeting?JSON.stringify(meeting):null,event.sourceThread||null),
@@ -125,57 +128,71 @@ async function jobEmployerMessage(env,row,account,recruiter,message,sourceThread
   // headers and an exact reference can attach a previously unknown thread.
   if(requireReference && (!verified || !exact)) return;
   const db=env.DB;
-  if(await stmt(db,'SELECT provider_id FROM job_mail_events WHERE work_id=? AND provider_id=?',row.id,message.id).first()) return;
-  await run(stmt(db,'INSERT OR IGNORE INTO recruiter_message_claims VALUES (?,?,?)',row.candidate_id,message.id,row.id));
-  const owner=await stmt(db,'SELECT work_id FROM recruiter_message_claims WHERE candidate_id=? AND message_id=?',row.candidate_id,message.id).first();
-  if(owner?.work_id!==row.id) return;
-  const category=verified ? jobReplyType(subject) : 'review';
+  const [,owner]=await batch(db,[stmt(db,'INSERT OR IGNORE INTO recruiter_message_claims VALUES (?,?,?)',row.candidate_id,message.id,row.id),
+    stmt(db,'SELECT work_id FROM recruiter_message_claims WHERE candidate_id=? AND message_id=?',row.candidate_id,message.id)]);
+  if(owner.results[0]?.work_id!==row.id) return;
+  const job=JSON.parse(row.vacancy_json);
+  const category=verified ? jobReplyKind({id:row.id,company:job.company || '',role:job.role || ''},author,subject,mailOpen(message.whole ? message : await applydeskWholeMail(env,row.candidate_id,account,message.id)).body) : 'review';
   const date=new Date(millis).toISOString();
   if(row.state==='emailed' && ['receipt','interview','rejected','offer'].includes(category)) {
-    const simulated=Boolean(JSON.parse(row.vacancy_json).pilotBoard);
+    const simulated=Boolean(job.pilotBoard);
     await serviceRecordSubmission(db,row,{confirmation:(simulated?'Simulated recruiter email ':'Employer email ')+message.id,cvHash:row.cv_hash,coverHash:row.cover_hash});
     row.state='submitted';
   }
-  await jobEvent(db,row,{id:message.id,category,subject,date,sourceThread});
+  await jobEvent(db,row,{id:message.id,category,subject,date,sourceThread},true);
+  // What nobody understood is not ours any more: the reader of all employer emails asks the person who has the customer (employer-mail.mjs).
+  if(category==='review' && row.state==='submitted') await run(stmt(db,'DELETE FROM recruiter_message_claims WHERE candidate_id=? AND message_id=? AND work_id=?',row.candidate_id,message.id,row.id));
   const replyTo=jobHeader(message,'Reply-To');
   if(!controlledPilotMode(env) && category==='availability' && (!replyTo || cleanEmail(replyTo)===sender))
     await pilotQueueAvailability(env,row,{id:message.id,sender,subject,date,sourceThread,replyTo:jobHeader(message,'Message-ID')});
 }
 
+// Which of these messages are new for this application: not read before, and no answer to another one.
+async function jobNewMessages(db,row,messages) {
+  if(!messages.length) return [];
+  const known=new Set((await all(stmt(db,`SELECT provider_id AS id FROM job_mail_events WHERE work_id=?1 AND provider_id IN (SELECT value FROM json_each(?3))
+    UNION SELECT message_id FROM recruiter_message_claims WHERE candidate_id=?2 AND work_id<>?1 AND message_id IN (SELECT value FROM json_each(?3))`,row.id,row.candidate_id,JSON.stringify(messages.map(({id})=>id))))).map(({id})=>id));
+  return messages.filter(({id})=>/^[\w-]{3,200}$/.test(id||'') && !known.has(id));
+}
+
 // maxRows: most delegated_work rows read in this call (oldest first); the rest wait for the next call.
-// budget ({room(),row}): stop before a row when room() is below one row's worst case; unread rows keep their due time.
+// budget ({room(),row}): no row is begun when room() is below row, and no message below JOB_MESSAGE_CALLS: a row that was not read to its end stays due.
 // Returns true when the budget stopped it.
+const JOB_MESSAGE_CALLS=8; // the claim, the whole email, the application it proves, the event, an answer about free times
 async function jobReadReplies(env,candidateEmail=null,maxRows=8,budget=null) {
   const db=env.DB;
   const rows=await all(stmt(db,"SELECT w.* FROM delegated_work w JOIN candidates c ON c.id=w.candidate_id WHERE (? IS NULL OR c.email=?) AND state IN ('emailed','submitted') AND (delivery_thread IS NOT NULL OR provider_recruiter IS NOT NULL OR json_extract(vacancy_json,'$.recruiter')<>'') AND COALESCE(reply_next_at,'1970-01-01')<=? ORDER BY COALESCE(reply_next_at,'1970-01-01') LIMIT ?",candidateEmail,candidateEmail,now(),Math.max(0,Math.min(8,maxRows))));
-  let stopped=false;
+  const fits=(calls)=>!budget || budget.room()>=calls;
   for(const row of rows) {
-    if(budget && budget.room()<budget.row) { stopped=true; break; }
+    if(!fits(budget?.row)) return true;
+    let whole=true;
     try {
       const account=await jobMailboxAccess(env,row.candidate_id);
       if(!account || account.address!==row.delivery_address) continue;
       const job=JSON.parse(row.vacancy_json);
       const recruiter=job.email || row.provider_recruiter || job.recruiter;
-      const params=jobMessageMetadata();
       if(row.delivery_thread) {
-        const thread=await jobMailCall(env,row.candidate_id,account,'threads/'+encodeURIComponent(row.delivery_thread)+'?'+params);
+        const thread=await jobMailCall(env,row.candidate_id,account,'threads/'+encodeURIComponent(row.delivery_thread)+'?'+jobMessageMetadata());
         const messages=(thread.messages||[]).slice().sort((a,b)=>Number(a.internalDate)-Number(b.internalDate));
-        for(const message of messages) await jobEmployerMessage(env,row,account,recruiter,message,row.delivery_thread,false);
+        for(const message of await jobNewMessages(db,row,messages)) {
+          if(!(whole=fits(JOB_MESSAGE_CALLS+1))) break;
+          await jobEmployerMessage(env,row,account,recruiter,message,row.delivery_thread,false);
+        }
       }
-      if(!recruiter) continue;
+      if(!recruiter || !whole || !(whole=fits(3))) continue;
       const after=Math.max(Math.floor(Date.parse(row.send_started_at||row.sent_at||'1970-01-01')/1000)-1,
         Math.floor(Date.now()/1000)-30*86400);
       const query=new URLSearchParams({q:'-in:sent from:'+recruiter+' after:'+after+' "GH-'+row.id+'"',maxResults:'10'});
       const found=await jobMailCall(env,row.candidate_id,account,'messages?'+query);
-      for(const stub of (found.messages||[]).slice().reverse()) {
-        if(!/^[\w-]{3,200}$/.test(stub.id||'') || !/^[\w-]{3,200}$/.test(stub.threadId||'') || stub.threadId===row.delivery_thread) continue;
-        const owner=await stmt(db,'SELECT work_id FROM recruiter_message_claims WHERE candidate_id=? AND message_id=?',row.candidate_id,stub.id).first();
-        if(owner && owner.work_id!==row.id) continue;
-        const message=await jobMailCall(env,row.candidate_id,account,'messages/'+encodeURIComponent(stub.id)+'?'+params);
-        if(message.id===stub.id && message.threadId===stub.threadId) await jobEmployerMessage(env,row,account,recruiter,message,stub.threadId,true);
+      for(const stub of (await jobNewMessages(db,row,found.messages||[])).reverse()) {
+        if(!/^[\w-]{3,200}$/.test(stub.threadId||'') || stub.threadId===row.delivery_thread) continue;
+        if(!(whole=fits(JOB_MESSAGE_CALLS+1))) break;
+        const message=await applydeskWholeMail(env,row.candidate_id,account,stub.id);
+        if(message.id===stub.id && message.threadId===stub.threadId) await jobEmployerMessage(env,row,account,recruiter,{...message,whole:true},stub.threadId,true);
       }
     } catch { /* Leave this customer's thread for retry; continue with others. */ }
-    finally { await run(stmt(db,'UPDATE delegated_work SET reply_next_at=? WHERE id=?',serviceFuture(15),row.id)); }
+    finally { if(whole) await run(stmt(db,'UPDATE delegated_work SET reply_next_at=? WHERE id=?',serviceFuture(15),row.id)); }
+    if(!whole) return true;
   }
-  return stopped;
+  return false;
 }

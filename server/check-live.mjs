@@ -67,6 +67,7 @@ const VALUES = {
   "applydesk-connections.mjs connectionLabelOf(link) + ' login received from the customer'": lines(sites.map((site) => site + ' login received from the customer')),
   "customer-mail.mjs label + ' turned ' + (data[name] ? 'on' : 'off')": lines([...sources.get('customer-mail.mjs').matchAll(/_SWITCH, '([^']+)'\]/g)].map((match) => match[1] + ' turned on')),
   'customer-file.mjs FILE_OPENED': lines(['Customer file opened']), 'customer-view.mjs VIEW_OPENED': lines(['Customer dashboard viewed']), 'customer-file.mjs action': [], // trackAccountEvent itself
+  'employer-mail.mjs action': [], // its own log, read below
   'team-work.mjs action': [], 'team-work.mjs WORK_GIVEN[kind]': lines(made.WORK_ACTIONS), // workLog itself, and one line for each kind of work
   'details-checklist.mjs action': lines([...made.DETAILS_STAFF_TICKS.values()].flatMap((text) => ['Marked ' + text, 'Cleared ' + text]).concat([...made.DETAILS_CUSTOMER_TICKS.values()].flatMap((text) => ['Customer marked ' + text, 'Customer cleared ' + text]))),
   'service-access.mjs': lines([...made.SERVICE_ACCESS.values()].flatMap((name) => ['Gave ' + name + ' access (bought', 'Changed ' + name + ' access (bought', 'Removed ' + name + ' access'])),
@@ -96,7 +97,7 @@ for (const [name, text] of sources) {
   }
 }
 for (const args of calls(sources.get('customer-setup.mjs'), 'setupActivity')) add([['Customer set-up: ' + (starts(args[2])?.[0][0] ?? ''), true]], 'customer-setup.mjs');
-for (const args of calls(sources.get('applydesk-autopilot.mjs'), 'log')) add(starts(args[0]) || [], 'applydesk-autopilot.mjs');
+for (const name of ['applydesk-autopilot.mjs', 'employer-mail.mjs']) for (const args of calls(sources.get(name), 'log')) add(starts(args[0]) || [], name);
 add(lines(['Granted admin access', 'Granted booking access', 'Removed admin access', 'Removed booking access']), 'staff.mjs, straight into the table');
 add([['Asked the engine: ', true], ['ApplyJet started', false], ['ApplyJet paused', false], ['ApplyJet daily cap set to ', true], ['Set the weekly goal to ', true], ['Removed the weekly goal', false], ['Changed the engine settings', false]], 'engine-staff.mjs, straight into the table');
 assert.deepEqual(unread, [], 'log lines whose words this check can not read: list them in VALUES');
@@ -530,9 +531,9 @@ assert.deepEqual(await news(zero), { id: zero, all: false, changes: [], runs: []
 // Every tab with a list of its own listens. A list that nobody told about news stays as old as the moment it was opened.
 {
   const read = async (name) => readFile(new URL('../dist/' + name, import.meta.url), 'utf8');
-  const listens = (await Promise.all(['staff-crm.js', 'staff-support.js', 'staff-inbox.js', 'staff-whatsapp.js', 'staff-mail-drafts.js', 'staff-tasks.js'].map(read)))
+  const listens = (await Promise.all(['staff-crm.js', 'staff-support.js', 'staff-inbox.js', 'staff-whatsapp.js', 'staff-mail-drafts.js', 'staff-mail.js', 'staff-tasks.js'].map(read)))
     .flatMap((text) => [...text.matchAll(/onNews\([\s\S]*?key: '([\w-]+)'/g)].map((match) => match[1]));
-  assert.deepEqual(listens.sort(), ['all-in-one', 'leads', 'mail-drafts', 'support', 'tasks', 'website', 'whatsapp']);
+  assert.deepEqual(listens.sort(), ['all-in-one', 'employer-emails', 'leads', 'mail-drafts', 'support', 'tasks', 'website', 'whatsapp']);
   // Today, Pipeline and the older engine in Control: which areas make which answer old. The log lines are those that change the answer.
   const about = /const ABOUT = \{(.*?)\};/.exec(await read('staff-command.js'))[1];
   const areas = (name) => [...new RegExp('\\[' + name + '\\]: \\[([^\\]]*)\\]').exec(about)[1].matchAll(/'(\w+)'/g)].map((match) => match[1]);
