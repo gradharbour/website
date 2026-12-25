@@ -82,11 +82,11 @@ Actors: ApplyJet (`applyjet/`), the Worker, the customer, the team. Server: `age
 ```mermaid
 flowchart TD
   R["GET /api/agent/roster"] --> L["POST /api/agent/leases, stage find"]
-  L --> F["find_jobs.py, screen against eligibility and 90-day employer rule"]
+  L --> F["ApplyJet finds roles, screen against eligibility and 90-day employer rule"]
   F --> M["POST /api/agent/sync, kind match"]
   M --> Q1["applydesk_queue: ready-to-decide, or closed if duplicate"]
   H["Team member adds a role: POST /api/staff/matches"] --> Q3["applydesk_queue: ready-to-decide, with a note if it looks like a duplicate"]
-  Q1 --> T["tailor.py: audit 85+, ATS Hound 80+; PUT /api/agent/cv; sync deliverable"]
+  Q1 --> T["ApplyJet writes and checks the CV; PUT /api/agent/cv; sync deliverable"]
   Q3 --> T
   T --> D{"Our team decides: POST /api/staff/apply-queue/:matchId/decide"}
   D -->|"approve"| Q2["ready-to-apply, or needs-person if the row has a reason"]
@@ -140,16 +140,12 @@ The autopilot is a scheduled run that does steps 1 to 6 of workflow (c) for many
 
 ```mermaid
 flowchart TD
-  CRON["Claude Code cloud routine, cron 0 */2 * * *, repo gradharbour/website"] --> ROSTER["python autopilot.py roster: GET /api/agent/roster"]
-  ROSTER --> WORKERS["autopilot.py workers: up to parallel (default 4, max 8), each customer in its own temp folder"]
-  WORKERS --> PREP["autopilot.py prepare: base CV, answers, details"]
-  PREP --> AG["coordinator agent runs scout, screener, resume-writer, resume-qa, ats-hound, cover-letter-writer"]
-  AG --> ROUTE["autopilot.py route: captcha, sign-in, account, code, unreadable, job-board"]
-  ROUTE --> GUARD["autopilot.py guard: scheme and key checks, fails closed"]
-  GUARD --> SYNC["PUT /api/agent/cv, POST /api/agent/sync, POST /api/agent/runs"]
+  CRON["Claude Code cloud routine or a team computer, every hour"] --> ROSTER["ApplyJet start: GET /api/agent/roster"]
+  ROSTER --> AG["for each customer and role: find, screen, write the CV, check it"]
+  AG --> SYNC["PUT /api/agent/cv, POST /api/agent/sync, POST /api/agent/runs"]
   SYNC --> QUEUE["applydesk_queue: ready-to-decide"]
   QUEUE --> PEOPLE["Team decides, then workflow (c) step 9"]
-  AG --> CLEAN["autopilot.py cleanup: wipe folder, release lease"]
+  AG --> CLEAN["finish: give the customers back, in the cloud delete their files"]
 ```
 
 Control:

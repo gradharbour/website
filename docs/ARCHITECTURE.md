@@ -41,7 +41,7 @@ Who uses it:
 
 Hard rules that shape the design (from `AGENTS.md`, `docs/RELEASE.md`, `docs/SECURITY.md`):
 
-- Real submissions to employers are on since a founder's written OK of 15 December 2026: `GRADHARBOUR_SUBMISSIONS_ENABLED` is `true` in `wrangler.jsonc`. Each send still needs its own gate: the owner's cloud applying switch and, for a cloud session, a named person's **Approve and submit**.
+- Real submissions to employers are off since 22 December 2026: `GRADHARBOUR_SUBMISSIONS_ENABLED` is `false` in `wrangler.jsonc` (it was on from 15 December). Turning it on needs a founder's written OK, and each send then still needs its own gate: the owner's cloud applying switch and, for a cloud session, a named person's **Approve and submit**.
 - Software never solves a CAPTCHA, never types a one-time code, never creates an account and never presses a final Submit unaided. A person does those steps. Passwords: the agents never type one. The cloud apply session on a LinkedIn or Indeed role pauses for sign-in and a person signs in inside the live view (see WORKFLOWS (e)).
 - Public wording never says applications are automated, and prices stay off the site.
 
@@ -319,7 +319,7 @@ Names only. Never put a value in the repository or in chat. Secrets are set with
 | --- | --- |
 | `GRADHARBOUR_ACCOUNT_SIGN_IN` | `google` in production. `headers` is test mode only. |
 | `GRADHARBOUR_ACCOUNT_ORIGIN` | The site's public address; sign-in redirects and cookies are built from it |
-| `GRADHARBOUR_SUBMISSIONS_ENABLED` | `true` since a founder's written OK of 15 December 2026. The real-submission switch. Changing it needs a founder's written OK (AGENTS.md). |
+| `GRADHARBOUR_SUBMISSIONS_ENABLED` | `false` since 22 December 2026. The real-submission switch. Changing it needs a founder's written OK (AGENTS.md). |
 | `GRADHARBOUR_EMAIL_DNS_CHECK` | `on`: check the domain of a submitted email address |
 | `GRADHARBOUR_WHATSAPP_NUMBER` | Fallback company WhatsApp number when none is saved in settings |
 
@@ -405,7 +405,7 @@ Set outside the Worker:
 
 | Switch | Where it lives | Default | Effect |
 | --- | --- | --- | --- |
-| `GRADHARBOUR_SUBMISSIONS_ENABLED` | Worker variable | Off when not set; `true` in `wrangler.jsonc` | Real submissions to employers. Cloud apply "Approve and submit" also needs it (409 otherwise). |
+| `GRADHARBOUR_SUBMISSIONS_ENABLED` | Worker variable | Off when not set; `false` in `wrangler.jsonc` | Real submissions to employers. Cloud apply "Approve and submit" also needs it (409 otherwise). |
 | `accountAccessLive` | same row | `false` | Shows the job-board items on the details checklist. Since 15 Dec 2026 it no longer gates takes, Applied, cloud start or the vault reveal (founder decision: no consent record) |
 | `cloudLive` | same row | `false` | Cloud apply sessions |
 | `parallel` | same row | 4 (range 1 to 8) | Workers at once in the routine |
