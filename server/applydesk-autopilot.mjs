@@ -837,13 +837,14 @@ async function applydeskPack(db, user, matchId) {
       now(), matchId, user.email, takeCutoff()).first();
     if (!renewed) fail(409, 'Take this role first.');
   }
-  const [match, version, permission, accounts, checklist] = await Promise.all([
+  const [match, version, permission, accounts, checklist, person] = await Promise.all([
     stmt(db, 'SELECT company, role, url, review_cv_id AS cvId FROM matches WHERE id = ?', matchId).first(),
     stmt(db, `SELECT v.id, v.filename, v.ats_score AS atsScore, v.sha256, v.ats_missing_json AS missing, v.cover_letter_text AS coverLetter
       FROM application_cv_versions v JOIN matches m ON m.review_cv_id = v.id WHERE m.id = ?`, matchId).first(),
     stmt(db, 'SELECT profile_json FROM application_permissions WHERE candidate_id = ?', row.candidate_id).first(),
     all(stmt(db, 'SELECT * FROM applydesk_portal_accounts WHERE candidate_id = ? ORDER BY host', row.candidate_id)),
     detailsChecklist(db, row.candidate_id),
+    stmt(db, `SELECT ${applicationEmailSql('c')} AS email FROM candidates c WHERE c.id = ?`, row.candidate_id).first(),
   ]);
   let profile = {};
   try { profile = JSON.parse(permission?.profile_json || '{}') || {}; } catch { profile = {}; }
@@ -852,6 +853,8 @@ async function applydeskPack(db, user, matchId) {
   const known = checklist.answers || profile;
   const answers = checklist.items.filter((item) => item.status === 'done' && APPLYDESK_PACK_ANSWERS[item.key] && String(known[APPLYDESK_PACK_ANSWERS[item.key]] ?? '') !== '')
     .map((item) => ({ key: item.key, label: item.label, group: item.group, value: text(known[APPLYDESK_PACK_ANSWERS[item.key]]) }));
+  // The address on the CV: the one they made for applications, else the one of their account.
+  if (person?.email) answers.unshift({ key: 'email', label: 'Email', group: 'Contact', value: person.email });
   const jobHost = applydeskHostOf(match.url);
   let claims = [];
   try { const parsed = JSON.parse(version?.missing || '[]'); claims = Array.isArray(parsed) ? parsed.filter((term) => typeof term === 'string') : []; } catch { claims = []; }
@@ -1617,6 +1620,7 @@ async function applydeskFollowUps(env, db, at, limit = APPLYDESK_FOLLOW_ITEMS) {
   return { made, more: rows.length >= limit && made > 0 };
 }
 
+const MAILBOX_SILENT_HOUR = '07'; // UTC, so that the task is there when the day begins in Ireland
 // Returns { read, followUps }: mailboxes read this tick and follow-up tasks made. meter ({ used }) and cap: the call budget (see above).
 async function applydeskMailTick(env, at = now(), { limit = APPLYDESK_MAIL_BOXES, meter = null, cap = Infinity } = {}) {
   const db = env.DB;

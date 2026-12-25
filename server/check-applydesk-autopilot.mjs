@@ -1703,6 +1703,12 @@ assert.ok('coverLetter' in pack, 'the cover letter slot is in the pack');
 assert.deepEqual(pack.claims, ['Kubernetes', 'SQL Server'], 'terms the posting wants that are not in the customer\'s facts');
 const answerOf = (key) => pack.answers.find((a) => a.key === key);
 assert.deepEqual([answerOf('phone').value, answerOf('city').value, answerOf('visa-type').value, answerOf('notice-period').value], ['+353 85 000 0000', 'Cork', 'stamp-4', '2-weeks']);
+// The address for the form: the one they made for applications, else the one of the account.
+const accountEmail = sql.prepare("SELECT email FROM candidates WHERE id = 'c-t18'").get().email;
+assert.equal(answerOf('email')?.value, accountEmail);
+sql.prepare("INSERT INTO customer_addresses (candidate_id, jobs_email, jobs_at, jobs_by) VALUES ('c-t18', 'riya.jobs@mail.example', ?, 'customer')").run(new Date().toISOString());
+assert.equal((await packOf(packRole)).pack.answers.find((a) => a.key === 'email').value, 'riya.jobs@mail.example');
+sql.prepare("DELETE FROM customer_addresses WHERE candidate_id = 'c-t18'").run();
 assert.ok(!pack.answers.some((a) => a.key === 'minimum-pay'), 'only answered items are listed');
 assert.ok(Array.isArray(pack.answersMissing));
 assert.deepEqual(pack.accounts.map((a) => [a.host, a.loginEmail]), [['careers.pack.example', 'riya@mail.example']], 'the account row for this portal only');
