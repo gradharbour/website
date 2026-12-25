@@ -284,7 +284,7 @@ def untrue(lines, who):
     text = "\n\n".join(p for x in lines for p in re.split(r"\s*\|\s*", x))              # "a | b" is a line of LinkedIn, not a job of a CV
     for x in sorted(who["targets"], key=len, reverse=True):
         text = re.sub(r"(?<!\w)" + re.escape(x) + r"(?!\w)", "", text, flags=re.I)
-    return truth.unsupported("## Professional Summary\n\n" + text, who["rec"])
+    return truth.unsupported("## Professional Summary\n\n" + text, who["rec"], letter=True)      # a profile speaks to its reader, as a letter does
 
 
 def problems_of(headline, about, more, who):

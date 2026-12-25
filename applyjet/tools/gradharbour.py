@@ -62,6 +62,7 @@ import pagecount  # noqa: E402
 import profile  # noqa: E402  tools/profile.py
 import resume_audit  # noqa: E402
 import run_schedule  # noqa: E402
+import own_words  # noqa: E402  gradharbour/own_words.py
 import same_words  # noqa: E402  gradharbour/same_words.py
 import truth  # noqa: E402  gradharbour/truth.py
 import world  # noqa: E402
@@ -140,7 +141,7 @@ def settings(agent=None):
     path = pathlib.Path(env.get("USERPROFILE") or os.path.expanduser("~"), ".gradharbour", *(["agents", f"{agent}.env"] if agent else ["agent.env"]))
     if not path.is_file():
         raise LinkError(f"There is no agent key on this computer yet. The owner makes one at GradHarbour (Operations > Team > Apply Desk agents) "
-                        f"and saves it themselves in {path}. See docs/gradharbour.md.")
+                        f"and saves it themselves in {path}. See ../docs/APPLYJET.md.")
     if path.resolve().is_relative_to(pathlib.Path(ws.CODE).resolve()):
         raise LinkError(f"{path} is inside this repo. Keep the key outside every repo.")
     saved = {}
@@ -691,37 +692,45 @@ def write_profile(store, cid, ctx):
 
 
 def facts_draft(ctx, cv=None):
-    """profile/facts.md for a new customer: what they typed on GradHarbour's forms, under the headings of clients/demo-nora/profile/facts.md, and
-    the lines of their own CV. Nothing is added or worked out, all of it still has to be confirmed, and work permission is left out."""
+    """profile/facts.md for a new customer: what they typed on GradHarbour's forms and the lines of their own CV, under the headings that the
+    checks read (gradharbour/own_words.py). Nothing is added or worked out, and work permission is left out. Each part has one mark "to be
+    confirmed": the person who takes it out has read the part, and until then no tool uses a line of it."""
     p, form, theirs = ctx["person"], ctx.get("form") or {}, ctx.get("profile") or {}
 
     def line(label, *values):
         text = ", ".join(plain(v, 1500) for v in values if v not in EMPTY)
-        return [f"- {label}: {text} ({UNSURE})"] if text else []
-    claims = [f"- {plain(x, 2000)}" for x in str(form.get("facts") or "").splitlines() if x.strip()]
+        return [f"- {label}: {text}"] if text else []
+    typed = [plain(x, 2000) for x in str(form.get("facts") or "").splitlines() if x.strip()]
+    sure = {plain(x).casefold() for x in (form.get("name"), p.get("name"), form.get("phone"), p["email"]) if x}
+    bare = lambda text: re.sub(r"\W+", " ", text).casefold().strip()
+    cv, both = own_words.whole(cv or []), lambda text, lines: f" {bare(text)} " in f" {bare(' '.join(lines))} "
+    if typed and all(both(x, typed) for x in cv):                 # the form has their CV as text: nobody has to read it twice
+        cv = []
+    typed = [x for x in typed if not both(x, cv)]
+    lines = [x for x in [*cv, *(["Profile"] if cv and typed else []), *typed] if plain(x).casefold() not in sure and p["email"].casefold() not in x.casefold()]
+    theirs_now = own_words.sort_out(lines)
+    jobs = any(x.startswith("### ") for x in theirs_now["experience"])
     parts = {
         "Identity and contact": line("Name", form.get("name") or p.get("name")) + line("Location", form.get("city") or theirs.get("location"))
         + line("Phone", form.get("phone")) + line("Email", p["email"]) + line("LinkedIn", form.get("linkedin") or p.get("linkedin"))
         + line("Website", form.get("portfolio")) + line("Languages", languages(form)),
-        "Work rights (forms only, never on the resume)": ["- Left out on purpose: see the client's record and their saved answers."],
         "Targets": line("Roles", form.get("roles") or theirs.get("targetRoles")) + line("Level", form.get("seniority"))
         + line("Location", form.get("locations")) + line("Kind of work", form.get("workModes"), form.get("employmentTypes"))
-        + line("Start", NOTICE.get(form.get("noticePeriod")), form.get("startDate")),
-        "Official titles (source of the real level word in resume designations)": line("Now", form.get("currentTitle"), form.get("currentEmployer"))
-        + ["- Missing: a table with every employer, the official title and the dates. Ask the customer."],
-        "Experience (real facts per job; keep titles and dates exactly)": line("In their own words", form.get("experience")),
-        "Education (always fill in on every portal)": line("Highest", DEGREE.get(form.get("educationLevel")) or theirs.get("educationLevel"),
-                                                           form.get("educationSubject"), form.get("educationSchool"), form.get("educationYear")),
-        "Tools really used": line("Skills they named", form.get("skills") or theirs.get("skills")),
-        "Proof I can use (official record; read by tools/resume_audit.py)": claims and ["What they wrote about themselves, NOT confirmed:", *claims],
-        f"From their own CV ({UNSURE})": cv and [
-            "Copied from the CV they gave GradHarbour (the file is not kept here: that is GradHarbour's rule). Move what is true into the parts above, "
-            "ask about the rest, then delete this part.", "", *(f"> {x}" for x in cv)],
+        + line("Notice", NOTICE.get(form.get("noticePeriod"))) + line("Earliest start", form.get("startDate")),
+        "Experience": line("In their own words", form.get("experience")) + (["", *theirs_now["experience"]] if theirs_now["experience"] else [])
+        + ([] if jobs else ["", "- Missing: one line for each job, written like this, and under it what they did there. The checks read the titles, employers and dates from it:",
+                            "  ### " + " | ".join((plain(form.get("currentTitle")) or "Title", plain(form.get("currentEmployer")) or "Company, City", "Jan 2024 - Present"))]),
+        "Education": line("Highest", DEGREE.get(form.get("educationLevel")) or theirs.get("educationLevel"), form.get("educationSubject"), form.get("educationSchool"),
+                          form.get("educationYear")) + theirs_now["education"],
+        "Projects": theirs_now["projects"],
+        "Tools really used": line("Skills they named", form.get("skills") or theirs.get("skills")) + theirs_now["tools"],
+        "What else they wrote": theirs_now["other"],
     }
-    head = (f"# Candidate facts: {plain(form.get('name') or p.get('name'))}\n\n**DRAFT, {UNSURE}.** The customer typed this on GradHarbour's forms. Nobody "
-            f"has checked it and nothing was added. Go through it with them: correct it, fill in what is missing, take out every \"({UNSURE})\" and "
-            "this paragraph. Until then no resume of theirs goes out.")
-    body = "".join(f"\n\n## {h}\n\n" + "\n".join(lines or ["- Nothing yet. Ask the customer."]) for h, lines in parts.items()) + "\n"
+    head = (f"# Candidate facts: {plain(form.get('name') or p.get('name'))}\n\n**DRAFT, {UNSURE}.** From the customer's form and their own CV. Nobody has checked it and "
+            f"nothing was added. Read each part and correct it, then take out its \"({UNSURE})\", and this paragraph at the end. Until then no CV goes out. A job "
+            "is one line: ### Title | Company, City | Jan 2024 - Present. Work permission is left out on purpose: it is never on a CV.")
+    body = "".join(f"\n\n## {h} ({UNSURE})\n\n" + "\n".join(lines or ["- Nothing yet. Ask the customer."]) for h, lines in parts.items()
+                   if lines or h not in ("Projects", "What else they wrote")) + "\n"
     return f"{head} [draft {sha(head + body)[:12]}]{body}"
 
 
@@ -1053,8 +1062,8 @@ class Job:
 
     def match(self):
         d = self.d
-        if self.t or self.ours in ENDED:
-            return None
+        if self.t or self.ours in ENDED and not (self.ours == "skipped" and self.fit() is not None and not self.past and employer(d["company"]) not in self.run.never):
+            return None                                          # one that was read and left out goes too, and is closed at once: no other computer reads it again
         if self.twin:
             raise Waits(f"the same job as {self.twin}: keep one of them (python tools/db.py check)")
         if self.known:
@@ -1079,7 +1088,7 @@ class Job:
     def evaluation(self):
         """Why the role fits, for the team only. It goes when the role was scored, and again when the score changed."""
         t, d = self.t, self.d
-        if not t or t["sent"] or t["decision"] != "pending" or t["status"] in ENDED or not d.get("eval_score") or self.ours not in ("shortlisted", "tailored"):
+        if not t or t["sent"] or t["decision"] != "pending" or t["status"] in ENDED or not d.get("eval_score") or self.ours not in ("shortlisted", "tailored", "skipped"):
             return None
         try:
             more = read_eval(self.file("eval_file", MOST_DOCX, (".md", ".txt")).read_text(encoding="utf-8-sig", errors="replace")) if d.get("eval_file") else {}
@@ -1153,6 +1162,8 @@ class Job:
             mark = self.kept(source)
             if not mark:
                 raise Waits("this file has not been through our own checks: python tools/applyjet.py gates")
+            if mark.get("verdict") != "passed":                  # "gates_passed" of the job can be set by hand, this can not
+                raise Waits("this CV has not passed our own checks: python tools/applyjet.py gates")
             if not truth.enough(mark["score"], mark["asks"], own):
                 raise Waits(f"our own check of the CV gives {mark['score']} and it needs {own}: python tools/applyjet.py gates")
             if t["id"] not in self.run.ordered:                  # what the team asked for does not count
@@ -1785,9 +1796,9 @@ def command(a):
         out = check(link, store)
         lines = [f"GradHarbour at {out['address']}: the key {out['key']}.",
                  f"{out['customers']} customers with a live service for job work, {len(out['clients_here'])} of them are clients here.",
-                 out["not_here_yet"] and f"Not here yet: {', '.join(out['not_here_yet'])}. Next: roster --save",
-                 out["autopilot_off"] and f"Paused at GradHarbour, so they get no new work: {', '.join(out['autopilot_off'])}.",
-                 *(f"{x}." for x in out["busy"]), "" if out["libreoffice"] else "LibreOffice was not found: it makes the PDF of a CV."]
+                 out["not_here_yet"] and f"Not here yet: {', '.join(out['not_here_yet'])}. The next `python gradharbour/run.py start` brings them.",
+                 out["autopilot_off"] and f"Not started, or paused by the team, so they get no new work: {', '.join(out['autopilot_off'])}. The button Start is in Operations > Control.",
+                 *(f"{x}." for x in out["busy"]), "LibreOffice is here." if out["libreoffice"] else "PROBLEM: LibreOffice was not found. Without it no CV gets its PDF, and none reaches the team."]
         print(json.dumps({"ok": True, **out}, ensure_ascii=False, indent=1) if a.json else "\n".join(filter(None, lines)))
         return 0
     if a.cmd == "roster":

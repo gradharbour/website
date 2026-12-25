@@ -12,10 +12,10 @@ Code: `server/scrape-studio.mjs` (the contract, the list, the requests), `server
 
 | Part | Does | Never does |
 | --- | --- | --- |
-| Scrape Studio (its own server, or a team computer) | Finds jobs and hiring contacts, checks them, sends them here, fetches the team's requests | Sees a customer, writes to anybody, applies for a job |
+| Scrape Studio (its own server in the cloud, day and night) | Finds jobs and hiring contacts, checks them, sends them here, fetches the team's requests | Sees a customer, writes to anybody, applies for a job |
 | Operations | Keeps the list, suggests jobs for each customer to the team, takes requests | Scrapes, sends anything about a customer back, decides a role |
 | The team | Decides which job goes to which customer | |
-| The agent that prepares applications | Reads the same list (`GET /api/agent/jobs`) and prepares roles that fit a customer | Applies on LinkedIn, Indeed or Glassdoor |
+| The agent that prepares applications | Prepares the roles on a customer's list. A found job is there when a teammate or the setting "Add" put it there | Applies on LinkedIn, Indeed or Glassdoor |
 
 Nobody can call Scrape Studio from outside. So it always makes the call: it brings jobs, takes the team's requests along in the
 answer, and looks for new requests in between.
@@ -211,13 +211,13 @@ sent (**Hiring contacts** has the drafts).
 
 ## Jobs out: `GET /api/agent/jobs`
 
-For the agent that prepares applications. `?status=open|closed|dropped|all` (open when left out), `&since=<ISO time>`, `&after=<id>`,
+To read the list from outside. The agent that prepares applications does not: it takes the roles from each customer's list, so the stops below and
+the setting "Jobs found" count for every job. `?status=open|closed|dropped|all` (open when left out), `&since=<ISO time>`, `&after=<id>`,
 `&limit=1..300`. The answer is `{"jobs": [...], "next": {"since": "...", "after": 123} | null}`, oldest change first. To follow the
 list, keep the last `next` or the `updatedAt` of the last job, and ask with `status=all`: a closed or dropped job comes again with its
 new status. `byHand` is true for adverts on LinkedIn, Indeed and Glassdoor: only a person applies there.
 
-A job here is a line in a list, not a match. It becomes a customer's role when the agent syncs it as a `match` for that person, with
-the rules of [AGENT-LINK.md](AGENT-LINK.md), or when a team member adds it.
+A job here is a line in a list, not a match. It becomes a customer's role when a team member adds it, or by itself with the setting "Add".
 
 ## Jobs for a customer
 
@@ -271,7 +271,7 @@ after a big change, or on the first days, the last customers wait until the next
 | What you see | What it is | What to do |
 | --- | --- | --- |
 | "No key" on the page | No live key of the kind "Scrape Studio only" | An owner makes one and pastes it in Scrape Studio |
-| Alert "Scrape Studio has not sent anything since ..." | Three days without a post | Open Scrape Studio on the team computer and look at its GradHarbour connection |
+| Alert "Scrape Studio has not sent anything since ..." | Three days without a post | Look at its server at Railway, then at its GradHarbour connection |
 | "Scrape Studio has 1,400" beside our number | The two lists differ | Requests: **Read every employer again** |
 | A request stays "Waiting" | Scrape Studio has not looked since | Start it, or look at its connection |
 | A request stays "Being done" with no news | It stopped in the middle | After 24 hours it is asked for again by itself. Sooner: **Cancel**, then ask again |

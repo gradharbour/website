@@ -77,7 +77,7 @@ Never use (checked): spearheaded, leveraged, utilised, orchestrated, seamless, r
 
 ## 5. The checks before a CV is used
 
-`python tools/applyjet.py gates <md> <jd> <docx> --id <id> --client <id>` does all of this and stops the CV when one fails:
+`python tools/applyjet.py gates <md> <jd> <docx> --id <id> --client <id>` does all of this and stops the CV when one fails. In the hourly run `python gradharbour/run.py check <client> <id>` builds the CV and calls it:
 
 1. Every fact is confirmed. Titles, dates and degree are the official ones.
 2. The words of the advert that the facts prove are in the CV, and none of the others. Share: 95% (setting: `resume.limits.keywords`), counted only over the words that the facts prove. Nobody has to write something untrue for a number.
@@ -86,9 +86,9 @@ Never use (checked): spearheaded, leveraged, utilised, orchestrated, seamless, r
 5. ATS score at least 60 (setting: `resume.limits.ats`, never under 60), aim 85 (`resume.limits.aim`).
 6. The scorecard below at least 80 (setting: `gh.audit`).
 
-`python gradharbour/truth.py brief <id> --client <id>` says before the first line which words count, which do not, how many pages, and in which order. **After three versions that fail, a person takes the CV.**
+`python gradharbour/truth.py brief <id> --client <id>` says before the first line which words count, which do not, how many pages, and in which order (the hourly run prints it with `fit`). **After three versions that fail, a person takes the CV.**
 
-What a tool cannot see, `resume-qa` reads: is the field right (part 1), and does it sound like this person? The checks compare words and numbers with the facts, they do not understand them. A true number behind the wrong job or for another thing ("sales up 21%" when the open rate was 21%), two true words put together to a skill that nobody has, and a wrong sector pass. Read every number and every skill beside the line of the facts that it comes from.
+What a tool cannot see, `resume-qa` reads: is the field right (part 1), and does it sound like this person? The checks compare words and numbers with the facts, they do not understand them. They do find a better rank or language level, a moved date, a degree that is not finished, a number whose line in the facts is about something else, and a bullet of which the facts know next to nothing. These still pass: a true number behind the wrong job, or for another thing with the same words ("sales up 21%" when the sales emails were opened by 21%), two true words put together to a skill that nobody has, a wrong sector, and an unknown name as the first word of a sentence. Read every number and every skill beside the line of the facts that it comes from.
 
 ## 6. The scorecard, 100 points
 
@@ -119,4 +119,4 @@ The gates score every CV with these fixed rules, and the team sees the score and
 A founder or Akash says "change the CV rule about X". The rule is changed on a branch, with a pull request, and merged when the checks pass. Add a line here. A number that is a setting is changed in Operations, not here. A rule that is checked has its test in `tests/test_truth.py`: change both.
 
 - 2026-12-23: First version, after the founder's look at the first real CVs (60 to 74 points). Then: for every profession, numbers only when given.
-- 2026-12-25: Moved here from `apply-desk/CV-RULES.md`. The gates check the rules now, and the numbers are settings. A letter has 220 to 300 words (before: 150 to 300). Years of work only when the facts say them, because every number is checked. What the checks cannot see stands in part 5.
+- 2026-12-25: Moved here from `apply-desk/CV-RULES.md`. The gates check the rules now, and the numbers are settings. A letter has 220 to 300 words (before: 150 to 300). Years of work only when the facts say them, because every number is checked. What the checks cannot see stands in part 5. Later that day, after a try with a nurse: the checks compare language levels, dates of certificates, unfinished degrees and ranks inside a sentence too.

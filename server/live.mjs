@@ -44,6 +44,8 @@ function liveTable() {
   return liveWords ??= [...LIVE_AREAS, { area: 'other', page: [...[...SERVICE_ACCESS.values()].flatMap((name) => ['Gave ', 'Changed ', 'Removed '].map((verb) => verb + name + ' access')),
     ...[...DELIVERABLES.values()].map((name) => 'Updated ' + name + ' to')] }]
     .flatMap(({ area, need = 'ops', words = [], page = [] }) => [...words, ...page].map((start) => ({ start, area, need, page: page.includes(start) })))
+    // The tool is called ApplyJet soon and older lines keep Apply Desk: both names stand for the same area.
+    .flatMap((entry) => entry.start.includes('Apply Desk') ? [entry, { ...entry, start: entry.start.replace('Apply Desk', 'ApplyJet') }] : [entry])
     .sort((a, b) => b.start.length - a.start.length);
 }
 // "*" stands for the name of a job site. An action nobody listed is news for the team and none for the customer.

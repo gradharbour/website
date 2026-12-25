@@ -23,7 +23,7 @@ Details of a customer never go into this file.
 
 Look at **every** source below, newest first, for the roles of the customer, with several sets of words. For a tester: `QA`, `tester`, `test engineer`, `test automation`, `SDET`, `test analyst`, `quality assurance`, and tools such as `Selenium`, `Playwright`, `Cypress`, `REST Assured`, `API testing`. Report every source that was asked, how many new jobs it gave, and which one was blocked. "Only LinkedIn" is not a finished search.
 
-**The hourly command reads by itself:** Jobs found at GradHarbour, the boards of B5, and the employers' own lists on Workable, Personio and, when the team switches it on, Workday (`gradharbour/sources_ie.py`). A site that the team switched off for a customer is not used for them. **A person or the scout looks at the rest.** Read politely: obey robots.txt, no log-in, no proxy, no trick around a protection.
+**The hourly command reads by itself:** the boards of B5, and the employers' own lists on Workable, Personio and, when the team switches it on, Workday (`gradharbour/sources_ie.py`). A site that the team switched off for a customer is not used for them. What Scrape Studio found is with the customer's list already, when the team or GradHarbour's own check put it there: never copy a job from the page Jobs found. **A person or the scout looks at the rest.** Read politely: obey robots.txt, no log-in, no proxy, no trick around a protection.
 
 Status: **tested** in a real run, or **to test**: write down what happens.
 
@@ -109,10 +109,10 @@ Leave it out and write why:
 
 ## E. The CV, truthful only
 `CV-RULES.md` counts for every CV and letter. At least:
-1. Save the advert (`python tools/applyjet.py jd`), then read `python gradharbour/truth.py brief <id> --client <id>`.
+1. Read the advert and the confirmed facts beside each other (`python gradharbour/run.py next <client>` prints both), and judge the role first. `run.py fit` prints the words of the advert that the facts prove, and those that they do not.
 2. Write only from the confirmed facts: real work, in the words of the advert. Never a tool, number, employer, title, date or degree that is not there.
-3. Build it and run the gates. The lowest scores are settings: ATS 60 (`resume.limits.ats`), the scorecard 80 (`gh.audit`). A gap that the customer truly has stays a gap. Never lift a score with something untrue.
-4. It reads as if a person wrote it: plain verbs, no buzzwords, no em dash, two pages at most.
+3. Build it and run the checks (`python gradharbour/run.py check <client> <id>`). The lowest scores are settings: ATS 60 (`resume.limits.ats`), the scorecard 80 (`gh.audit`). A gap that the customer truly has stays a gap. Never lift a score with something untrue.
+4. It reads as if a person wrote it: plain verbs, no buzzwords, no em dash, as many pages as the team set (one up to 5 years of work, else two at most).
 5. LinkedIn Easy Apply uses the CV on the customer's LinkedIn. Choose the newest right one.
 
 ## F. The form (person)

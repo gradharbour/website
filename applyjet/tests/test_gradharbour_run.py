@@ -7,11 +7,13 @@ settings of its own, so without the real code every test here is skipped, and th
 made-up customers, and every folder and database is a temporary one.
 """
 import contextlib
+import datetime as dt
 import io
 import json
 import os
 import pathlib
 import sys
+import time
 import unittest
 import unittest.mock
 
@@ -162,6 +164,9 @@ class Repairs(Engine):
             path = self.home / "clients" / "nora-byrne" / "data" / "checks" / f"{job}.json"
             path.write_text(path.read_text(encoding="utf-8").replace('"docx": "', '"docx": "0'), encoding="utf-8")      # another file was checked
             self.assertIn("this file has not been through our own checks: python tools/applyjet.py gates", self.push()[1])
+            self.checked("p-nora", job, 90)                      # "gates_passed" can be set by hand (tools/applyjet.py set). What the checks wrote down counts
+            path.write_text(path.read_text(encoding="utf-8").replace('"passed"', '"not passed"'), encoding="utf-8")
+            self.assertIn("this CV has not passed our own checks: python tools/applyjet.py gates", self.push()[1])
             self.checked("p-nora", job, 79, "one date is missing")
             self.assertEqual(self.push()[0], {("cv", job): "created"})
         self.assertEqual(self.there("p-nora")["cvs"][0]["ats"], 64)
@@ -297,8 +302,8 @@ class Repairs(Engine):
         self.assertIn("Nothing was done", go("--send", code=1))           # and from then on we know it ourselves
 
 
-class Hour(Engine):
-    """The hour of work: gradharbour/run.py with the real server, and an agent that does what the plan says."""
+class Agent(Engine):
+    """An hour of work: gradharbour/run.py with the real server, and an agent that does what the plan says."""
 
     def setUp(self):
         super().setUp()
@@ -307,8 +312,8 @@ class Hour(Engine):
         def boards():
             self.asked += 1
             yield from self.board
-        self.lists = []                                          # what was asked of the employers' own lists
-        for where, name, fake in ((run, "boards", boards), (run.sources_ie, "scan", lambda days, sites: self.lists.append(list(sites)) or [])):
+        self.lists, self.days = [], []                           # what was asked of the employers' own lists
+        for where, name, fake in ((run, "boards", boards), (run.sources_ie, "scan", lambda days, sites: self.days.append(days) or self.lists.append(list(sites)) or [])):
             patch = unittest.mock.patch.object(where, name, fake)
             patch.start()
             self.addCleanup(patch.stop)
@@ -383,11 +388,21 @@ class Hour(Engine):
             patch.start()
             self.addCleanup(patch.stop)
 
+    def ad(self, cid):
+        path = self.home / "clients" / cid / "tmp" / "ad.md"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(AD, encoding="utf-8")
+        return str(path)
+
+    def a_minute(self):
+        progress.keep(gh, self.store, at=0)
+
+
+class Hour(Agent):
     def test_whole_hour(self):
         """two customers from the settings to the report, twice: one search for both, each role where it belongs, and nothing stays taken"""
-        self.op("settings", id=self.customers("p-nora", "p-omar") and "p-omar", settings={"sources.sites.greenhouse.on": False})
-        link = gh.Link(self.url, self.key)
-        link.call("POST", "/api/agent/jobs", {"event": "jobs", "id": "d1", "sent_at": db.now(), "project": "gradharbour", "part": 1, "parts": 1, "jobs": [FOUND]})
+        self.op("settings", id=self.customers("p-nora", "p-omar") and "p-omar", settings={"sources.sites.greenhouse.on": False, "gh.jobs": "add"})
+        self.found(FOUND)
         for hour, company in enumerate(("Acme Foods", "Hooli"), 1):
             if hour == 2:
                 self.another_hour()
@@ -400,12 +415,13 @@ class Hour(Engine):
                 names = {c: {r["company"] for r in p["roles"]} for c, p in by.items()}
                 self.assertIn(company, names["nora-byrne"])
                 self.assertNotIn("Initech", names["nora-byrne"])
-                self.assertEqual(names["omar-haddad"], {"Umbra Foods"} if hour == 1 else {"Hooli"})      # his Greenhouse is off
+                self.assertEqual(names["omar-haddad"], {"Umbra Foods"} if hour == 1 else {"Hooli"})      # his Greenhouse is off, and the first one came from Jobs found
                 self.assertEqual([p["cvs"] for p in plan["plan"]], [1, 1])
                 pool = (self.home / "gradharbour-jobs.json").read_text(encoding="utf-8")
                 self.assertEqual([x for x in ("Nora", "Omar", "@example.com", "p-nora", "p-omar", "+353") if x in pool], [])
                 state = self.op("state")
-                self.assertEqual({(x["who"], x["stage"]) for x in state["leases"]}, {(p, s) for p in ("p-nora", "p-omar") for s in ("find", "tailor")})
+                self.assertEqual({(x["who"], x["stage"]) for x in state["leases"]}, {(p, s) for p in ("p-nora", "p-omar") for s in ("find", "tailor")} - ({("p-omar", "find")} if hour == 1 else set()),
+                                 "his only role is on the list already: no lease to find is needed")
                 self.assertEqual([state["people"][p]["working"][-1]["state"] for p in ("p-nora", "p-omar")], ["working", "working"])
             for id in ("p-nora", "p-omar"):
                 cid = PEOPLE[id][1]
@@ -417,17 +433,85 @@ class Hour(Engine):
                 self.assertEqual(self.go("next", cid)["roles"], [])
                 done = self.go("finish", cid)["clients"][0]
                 self.assertEqual((done["problems"], done["report"]["built"]), ([], 1))
-                self.assertEqual({x["kind"] for x in done["sent"]} - {"close"}, {"match", "evaluation", "cv"})
+                self.assertEqual({x["kind"] for x in done["sent"]} - {"close"}, {"evaluation", "cv"} | ({"match"} if (id, hour) != ("p-omar", 1) else set()))
             state = self.op("state")
             self.assertEqual((state["leases"], self.store.leases()), ([], []))
             for id in ("p-nora", "p-omar"):
                 there = state["people"][id]
-                self.assertEqual((len(there["cvs"]), len(there["matches"]), len(there["runs"]), len(there["working"])), (hour,) * 4)
+                roles = [m for m in there["matches"] if not m["closedAt"]]
+                self.assertEqual((len(there["cvs"]), len(roles), len(there["runs"]), len(there["working"])), (hour,) * 4)
+                self.assertEqual({m["fit"]["score"] for m in there["matches"] if m["closedAt"]} - {50}, set(), "read and left out: there, with its fit, and closed")
                 last = there["working"][-1]
                 self.assertEqual((last["state"], last["done"] > 0, last["id"]), ("done", True, there["runs"][-1]["runId"]))
                 self.assertTrue({"find", "read", "evaluate", "push"} <= {x["step"] for x in last["steps"]}, last["steps"])
-                self.assertEqual((there["cvs"][-1]["runId"], there["matches"][-1]["fit"]["score"]), (last["id"], 84))
-        self.assertEqual({x["company"] for x in self.there("p-omar")["matches"]}, {"Umbra Foods", "Hooli"})
+                self.assertEqual((there["cvs"][-1]["runId"], roles[-1]["fit"]["score"]), (last["id"], 84))
+        self.assertEqual({x["company"] for x in self.there("p-omar")["matches"] if not x["closedAt"]}, {"Umbra Foods", "Hooli"})
+
+    def found(self, *jobs):
+        """Scrape Studio sends these jobs to GradHarbour, whose own check then compares them with every customer. Returns {customer: {company: state}}."""
+        gh.Link(self.url, self.key).call("POST", "/api/agent/jobs", {"event": "jobs", "id": db.now(), "sent_at": db.now(), "project": "gradharbour", "part": 1, "parts": 1, "jobs": list(jobs)})
+        fits = {}
+        for x in self.op("check"):
+            fits.setdefault(x["who"], {})[x["company"]] = x["state"]
+        return fits
+
+    def test_jobs_found_is_the_servers(self):
+        """a job of the page Jobs found comes from the customer's list only: Suggest waits for a person, Add goes on to the CV, Off is nothing"""
+        self.customers("p-nora", "p-omar", "p-mei")
+        for id, jobs in (("p-nora", "suggest"), ("p-omar", "add"), ("p-mei", "off")):
+            self.op("settings", id=id, settings={"gh.jobs": jobs})
+        self.board.clear()
+        german = {**FOUND, "id": "site:wayne:1", "company": "Wayne Foods", "domain": "wayne.ie", "url": "https://careers.wayne.ie/jobs/1", "apply_url": "https://careers.wayne.ie/jobs/1", "needs_language": "de"}
+        self.assertEqual(self.found(FOUND, german), {"p-nora": {"Umbra Foods": "suggested"}, "p-omar": {"Umbra Foods": "added"}}, "the server's own rules")
+        calls = []
+        with unittest.mock.patch.object(gh.Link, "call", lambda link, method, path, *a, real=gh.Link.call, **k: (calls.append(path), real(link, method, path, *a, **k))[1]):
+            plan = self.go("start")
+        self.assertEqual([x for x in calls if x.startswith("/api/agent/jobs")], [], "the tool never reads the page itself")
+        has = lambda: {c: [d["company"] for d in self.folder(c).values()] for c in ("nora-byrne", "omar-haddad", "mei-lin")}
+        self.assertEqual(has(), {"nora-byrne": [], "omar-haddad": ["Umbra Foods"], "mei-lin": []})
+        role = plan["plan"][0]["roles"][0]
+        self.assertEqual((plan["plan"][0]["client"], role["company"], role["step"]), ("omar-haddad", "Umbra Foods", "open-check"))
+        self.work("p-omar", role)
+        self.assertEqual(self.go("finish", "omar-haddad")["clients"][0]["problems"], [])
+        role, = self.there("p-omar")["matches"]
+        self.assertEqual((role["fit"]["score"], len(self.there("p-omar")["cvs"]), self.op("state")["queue"][role["id"]]["state"]), (84, 1, "ready-to-decide"))
+
+        self.op("addFound", id="p-nora", company="Umbra Foods")          # a person of the team presses Add
+        plan = self.go("start")
+        self.assertEqual([(p["client"], [r["company"] for r in p["roles"]]) for p in plan["plan"]], [("nora-byrne", ["Umbra Foods"])])
+        self.work("p-nora", plan["plan"][0]["roles"][0])
+        self.assertEqual(self.go("finish", "--all")["clients"][0]["problems"], [])
+        self.assertEqual((len(self.there("p-nora")["matches"]), len(self.there("p-nora")["cvs"]), has()["mei-lin"]), (1, 1, []))
+
+    def test_found_and_on_a_board(self):
+        """a job that a board lists and Scrape Studio found too is one role on both sides, whichever came first"""
+        self.customers("p-nora", "p-omar")
+        self.op("settings", id="p-nora", settings={"gh.jobs": "add"})
+        self.board[:] = [self.advert("Umbra Foods", title=FOUND["title"], url="https://job-boards.greenhouse.io/umbra/jobs/1")]
+        self.found(FOUND)                                        # hers is there before the board is read
+        self.go("start")
+        self.go("finish", "--all")
+        self.op("settings", id="p-omar", settings={"gh.jobs": "add"})
+        self.found()                                             # his comes after
+        self.another_hour()
+        plan = {p["client"]: p for p in self.go("start")["plan"]}
+        for id in ("p-nora", "p-omar"):
+            cid = PEOPLE[id][1]
+            self.assertEqual([d["company"] for d in self.folder(cid).values()], ["Umbra Foods"], id)
+            self.work(id, plan[cid]["roles"][0])
+        self.go("finish", "--all")
+        for id in ("p-nora", "p-omar"):
+            self.assertEqual((len(self.there(id)["matches"]), len(self.there(id)["cvs"])), (1, 1), id)
+
+    def test_newest_first(self):
+        """the jobs of the last 30 days, and the newest come on the list and into the plan first (rules/PLAYBOOK.md, C 4)"""
+        cid, = self.customers("p-nora")
+        day = lambda n: (dt.date.fromisoformat(TODAY) - dt.timedelta(days=n)).isoformat()
+        self.board[:] = [self.advert(f"Firm {n}", posted=day(n)) for n in range(16)[::-1]] + [self.advert("Firm 25", posted=day(25))]
+        plan, = self.go("start")["plan"]
+        self.assertEqual([r["company"] for r in plan["roles"]], [f"Firm {n}" for n in range(15)])
+        self.go("finish", cid)
+        self.assertEqual((run.POOL_DAYS, self.days), (30, [30]))
 
     def test_never_apply_there(self):
         """an employer on the customer's never list gets no work at all, and a role in a language they do not speak is counted as that"""
@@ -555,9 +639,6 @@ class Hour(Engine):
         self.go("finish", "--all")
         self.assertEqual(len(self.there("p-nora")["cvs"]), 1)    # what was ready before the pause
 
-    def a_minute(self):
-        progress.keep(gh, self.store, at=0)
-
     def test_beat(self):
         """one beat a minute for all customers together, sent by the commands themselves; a beat that fails stops nothing"""
         self.customers("p-nora")
@@ -625,12 +706,6 @@ class Hour(Engine):
                 self.assertEqual(run.tracker.stage_of(built, role["id"])[1], step)
         self.go("finish", cid)
 
-    def ad(self, cid):
-        path = self.home / "clients" / cid / "tmp" / "ad.md"
-        path.parent.mkdir(exist_ok=True)
-        path.write_text(AD, encoding="utf-8")
-        return str(path)
-
     def test_agent_died(self):
         """an agent that stopped without a word: what it made goes out, the run is told as failed, and the customer is free again"""
         self.customers("p-nora")
@@ -642,6 +717,21 @@ class Hour(Engine):
         there = self.there("p-nora")
         self.assertEqual((there["working"][0]["state"], len(there["cvs"]), self.op("state")["leases"]), ("failed", 1, []))
         self.assertIn("stopped without a word", there["runs"][0]["errors"])
+
+    def test_computer_died(self):
+        """after a power cut nobody says finish, and `start` comes every hour: an hour after the last step the customer is free. The beat of a `start`
+        or of `watch` is no sign of the agent, it kept her for ever"""
+        self.customers("p-nora")
+        plan = self.go("start")["plan"][0]
+        gh.set_run(self.store, "nora-byrne", lambda r: r.update(last=time.time() - 30 * 60))
+        progress.beat(gh.Link(*gh.settings(None)), self.store, force=True)
+        lease, = [x for x in self.store.leases() if x["step"] == batch.WORK]
+        self.assertLess(lease["until"], db.stamp(dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=31)))    # half an hour is left, and not an hour from now
+        self.store.renew("nora-byrne", batch.WORK, plan["run"], 1)
+        gh.set_run(self.store, "nora-byrne", lambda r: r.update(last=time.time() - 61 * 60))
+        time.sleep(1.2)
+        self.assertEqual(self.go("start", code=run.NOTHING)["at_work"], [])
+        self.assertIn("stopped without a word", self.there("p-nora")["runs"][0]["errors"])
 
     def test_cloud_with_papers_that_wait(self):
         """a CV that GradHarbour does not have yet is not deleted with the rest: the run is told, and it says what to do first"""
@@ -658,14 +748,6 @@ class Hour(Engine):
         self.assertEqual((len(self.there("p-nora")["runs"]), self.op("state")["leases"], self.store.leases()), (1, [], []))
         self.assertIn(("cv", role["id"]), self.push("nora-byrne")[0])
 
-    def test_jobs_found_does_not_answer(self):
-        """a list that was read only in part is not kept for two hours: the next run asks again"""
-        self.customers("p-nora")
-        self.op("fault", path="/api/agent/jobs", status=503, times=8)
-        self.assertIn("Jobs found", " ".join(self.go("start")["problems"]))
-        self.assertFalse((self.home / "gradharbour-jobs.json").exists())
-        self.go("finish", "nora-byrne")
-
     def test_cloud(self):
         """after a run in the cloud nothing of the customer is left on that computer, and the next run there finds everything again"""
         self.customers("p-nora")
@@ -678,28 +760,58 @@ class Hour(Engine):
             self.assertEqual(len(self.there("p-nora")["cvs"]), hour)
 
     def test_watch(self):
-        """watch hears an order, starts the command once, and tells GradHarbour that somebody listens"""
+        """watch asks for work first and starts the agent once, only when there is some, and tells GradHarbour that somebody listens"""
         self.customers("p-nora")
         self.op("order", customers=["p-nora"], kind="find")
-        started, waits = [], []
+        started, waits, asked, answer = [], [], [], [0]
 
         class Child:
+            returncode = 1
+
             def __init__(self, command, **_):
                 started.append(command)
 
             def poll(self):
                 return None if len(waits) < 3 else 0
 
+        def here(a, *words):
+            asked.append(words)
+            return answer[0]
+
         def wait(seconds):
             waits.append(seconds)
             return len(waits) > 4
         out = io.StringIO()
-        with unittest.mock.patch.object(run.subprocess, "Popen", Child), unittest.mock.patch.object(gh.STOP, "wait", wait), contextlib.redirect_stdout(out):
+        with unittest.mock.patch.object(run.subprocess, "Popen", Child), unittest.mock.patch.object(gh.STOP, "wait", wait), unittest.mock.patch.object(run, "here", here), \
+                contextlib.redirect_stdout(out):
             self.assertEqual(run.main(["watch", "--run", "an-agent start"]), 0)
-        self.assertEqual((started, waits), (["an-agent start"], [0, 60, 60, 60, 60]))
+            self.assertEqual((started, asked, waits), (["an-agent start"], [("start",)], [0, 60, 60, 60, 60]))
+            waits[:], answer[0] = [], run.NOTHING
+            self.assertEqual(run.main(["watch", "--run", "an-agent start"]), 0)
+        self.assertEqual((started, asked), (["an-agent start"], [("start",)] * 2), "nothing to do for a model: no agent")
         self.assertEqual(self.op("state")["orders"][0]["state"], "taken")
         self.go("start")
-        self.assertEqual(self.go("next", "nora-byrne")["cvs"], 1)
+        got = self.go("next")                                 # without a name: whoever has work left
+        self.assertEqual((got["client"], got["cvs"]), ("nora-byrne", 1))
+        waits[:], answer[0], asked[:] = [], 0, []
+        with unittest.mock.patch.object(run.subprocess, "Popen", Child), unittest.mock.patch.object(gh.STOP, "wait", wait), unittest.mock.patch.object(run, "here", here), \
+                contextlib.redirect_stdout(out):
+            run.main(["watch", "--run", "an-agent start"])
+        self.assertEqual(asked, [("start",), ("finish", "--all", "--failed", "The agent ended without finish (code 1)")])
+        store = db.Store()                                    # an agent that hangs: it is stopped, and nobody is held any longer
+        gh.set_run(store, "nora-byrne", lambda r: r.update(last=r["last"] - 2 * run.HOUR))
+        store.close()
+        waits[:], asked[:], killed, clock = [], [], [], [time.time()]
+        Child.poll = lambda self: None
+
+        def later(seconds):
+            clock[0] += 30 * 60
+            return wait(seconds)
+        with unittest.mock.patch.object(run.subprocess, "Popen", Child), unittest.mock.patch.object(gh.STOP, "wait", later), unittest.mock.patch.object(run, "here", here), \
+                unittest.mock.patch.object(run, "kill", killed.append), unittest.mock.patch.object(run.time, "time", lambda: clock[0]), contextlib.redirect_stdout(out):
+            run.main(["watch", "--run", "an-agent start"])
+        self.assertEqual((len(killed), asked[:2]), (1, [("start",), ("finish", "--all", "--failed", "The agent gave no sign for an hour")]))
+        self.assertIn("The agent gave no sign for an hour, so it was stopped.", out.getvalue())
         self.go("finish", "nora-byrne")
         self.assertEqual(self.op("state")["orders"][0]["state"], "done")
 

@@ -164,12 +164,14 @@ def beat(link, store, take=5, force=False):
             return None, []
         keep(gh, store, at=time.time())
     people, runs = gh.linked(store), []
+    time_left = lambda run: round(WORK_TIME - (time.time() - run.get("last", 0)))       # this beat is no sign of the agent: a run whose computer was switched off ends
     for cid, who in people.items():
         run = gh.run_now(store, cid)
         if run.get("id") and not run.get("ended"):
             runs.append((cid, who, run))
-            with contextlib.suppress(gh.db.DbError):             # still at work: the customer stays ours here
-                store.renew(cid, gh.batch.WORK, run["id"], WORK_TIME)
+            if time_left(run) > 0:
+                with contextlib.suppress(gh.db.DbError):         # still at work: the customer stays ours here
+                    store.renew(cid, gh.batch.WORK, run["id"], time_left(run))
     ends = mark.get("ends") or []
     known = {o["id"] for o in mark.get("orders") or []}
     answer = link.call("POST", "/api/agent/beat", {
@@ -180,7 +182,7 @@ def beat(link, store, take=5, force=False):
     keep(gh, store, since=answer.get("since"), orders=answer.get("orders") or [], ends=[x for x in kept(gh, store).get("ends") or [] if x not in ends])
     lines = obey(gh, store, answer, {who["id"]: cid for cid, who in people.items()}, known)
     for cid, who, run in runs:                                   # a long run keeps its steps at GradHarbour
-        if run.get("leases") and time.time() - run.get("leased", 0) > LEASE_AGAIN and not gh.run_now(store, cid).get("stop"):
+        if run.get("leases") and time_left(run) > 0 and time.time() - run.get("leased", 0) > LEASE_AGAIN and not gh.run_now(store, cid).get("stop"):
             for stage in run["leases"]:
                 link.call("POST", "/api/agent/leases", {"candidateId": who["id"], "email": who["email"], "stage": stage, "seconds": WORK_TIME}, waits=(), timeout=20)
             gh.set_run(store, cid, lambda r: r.update(leased=time.time()))
@@ -221,7 +223,8 @@ def obey(gh, store, answer, here, known=()):
             lines.append(f"STOP: {stop}. Do nothing more for {cid}. Next: {RUN} finish {cid}" if stop else
                          f"The team took an order for {cid} back: leave out {', '.join(o.get('job') or o['kind'] for o in gone)}")
         if cid in changed and not run.get("stop"):
-            lines.append(f"The team changed something for {cid}: python tools/gradharbour.py pull --client {cid}")
+            gh.set_run(store, cid, lambda r: r.update(changed=True))         # run.py reads it before the next page
+            lines.append(f"The team changed something for {cid}: the next page has it.")
     new = [o for o in answer.get("orders") or [] if o["id"] not in busy and o["id"] not in known and here.get(o["candidateId"])]
     if new:
         lines.append(f"The team asks for something for {', '.join(sorted({here[o['candidateId']] for o in new}))}. After the customer you are at: {RUN} start")

@@ -149,6 +149,18 @@ const OPS = {
   async update({ application, category, from, subject, receivedOn }) {
     await site('POST', `/api/staff/applications/${application}/updates`, owner, { category, from, subject, receivedOn });
   },
+  // The page Jobs found: the check that runs every 5 minutes compares what came with every customer, and the team puts a job on a list.
+  async check() {
+    sql.prepare('UPDATE job_finds SET updated_at = ?').run(new Date(Date.now() - 120000).toISOString()); // a job is looked at when it is a minute old
+    const jobs = [];
+    await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: Date.now() }, env, { waitUntil: (promise) => jobs.push(promise) });
+    await Promise.allSettled(jobs);
+    return rows('SELECT f.candidate_id AS who, j.company, f.state FROM job_fits f JOIN job_finds j ON j.id = f.job_id ORDER BY f.candidate_id, j.company');
+  },
+  async addFound({ id, company }) {
+    const [{ job }] = rows('SELECT id AS job FROM job_finds WHERE company = ?', company);
+    return site('POST', '/api/staff/job-fits', owner, { customer: id, action: 'add', jobs: [job] });
+  },
   // A bad day: the next `times` calls to a path that starts with `path` (after letting `after` through) answer `status`, or are
   // done but their answer is lost (lose: true).
   fault({ path = '/api/agent/', times = 1, after = 0, status = 500, error = 'Something went wrong.', lose = false, headers = {} }) {

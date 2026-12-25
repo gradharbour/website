@@ -111,9 +111,16 @@ const table = liveTable();
 const knows = ({ words, open }) => !liveArea(words).unknown || (open && table.some(({ start }) => start.startsWith(words)));
 assert.deepEqual([...expected.values()].filter((item) => !knows(item)).map((item) => item.words + ' (' + item.where + ')'), [], 'actions without an area in LIVE_AREAS (server/live.mjs)');
 assert(expected.size > 150, 'the actions were read: ' + expected.size);
+// The tool changes its name from Apply Desk to ApplyJet. The log keeps its old lines, so both names lead to the same area.
+const named = [...expected.values()].map(({ words }) => words).filter((words) => words.includes('Apply Desk'));
+assert(named.length > 15, 'lines with the name of the tool: ' + named.length);
+for (const words of named) {
+  const { area, need, page } = liveArea(words), other = liveArea(words.replace('Apply Desk', 'ApplyJet'));
+  assert.deepEqual([other.area, other.need, other.page, Boolean(other.unknown)], [area, need, page, false], words + ' with the name ApplyJet');
+}
 // And the other way round: no words that nobody writes, except the general ones.
 const general = /^(POST|PUT|PATCH|DELETE) \/|^Apply Desk$|^\*/;
-const unused = table.filter(({ start }) => !general.test(start) && ![...expected.values()].some(({ words }) => words.startsWith(start) || start.startsWith(words)));
+const unused = table.filter(({ start }) => !general.test(start) && !start.includes('ApplyJet') && ![...expected.values()].some(({ words }) => words.startsWith(start) || start.startsWith(words)));
 assert.deepEqual(unused.map(({ start }) => start), [], 'words in LIVE_AREAS that no action starts with');
 assert.equal(new Set(table.map(({ start }) => start)).size, table.length, 'each beginning stands in one area');
 assert(LIVE_AREAS.every(({ area }) => ['queue', 'engine', 'jobs', 'messages', 'tasks', 'work', 'other', null].includes(area)));

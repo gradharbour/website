@@ -15,48 +15,37 @@ ApplyJet does the job work for all customers of GradHarbour at the same time: it
  "Last run" on the customer's page    <- run-report -   found, built, average score, problems
 ```
 
-## Set it up in 5 steps
+## Set it up
 
-1. **The key.** An owner opens Operations > Team > Apply Desk agents at GradHarbour, makes the agent `applyjet`, and saves the key themselves in `%USERPROFILE%\.gradharbour\agents\applyjet.env`. It is shown once and works for 90 days. Never paste it into a chat.
+`../docs/APPLYJET.md` has every step: the computer, the key, the first customer, the hourly run, how to stop it and what it costs. Four things to know behind it:
 
-   ```
-   GRADHARBOUR_URL=https://gradharbour.com
-   GRADHARBOUR_AGENT_KEY=gha_...
-   ```
-
-   Use an agent of its own, not the key of Apply Desk. Then GradHarbour shows who did what.
-2. **A place outside every repo** for the customers' files (GradHarbour's rule). Then open a new terminal:
-
-   ```
-   setx GRADHARBOUR_AGENT applyjet
-   setx APPLYJET_CLIENTS C:\ApplyJet\clients
-   setx APPLYJET_DB C:\ApplyJet\applyjet.db
-   ```
-
-   Is there a `data/applyjet.db` already? Move it there first.
-3. **Look, then save.** `python tools/gradharbour.py check` says what works. `roster` shows who would become a client, `roster --save` does it.
-4. **Each new customer, once.** `start` (below) fetches what she told GradHarbour. It writes a draft of her facts from her form and her own CV, and sends the draft to the team. They read it, correct it and confirm it on her page in Operations. Only the confirmed text comes back, no CV goes out before that, and the work for her starts by itself. `python tools/clients.py check nora-byrne` says what is missing.
-5. **One worker for each job.** The daily work must be on for her at GradHarbour (Operations > Customers > her page), because ApplyJet stops for everybody who is paused there. But switch off Apply Desk's own cloud run, which starts every 2 hours: it would do the same work a second time.
+1. **One key for each computer** (`applyjet-office`, `applyjet-cloud`), in `%USERPROFILE%\.gradharbour\agents\<name>.env`, saved by the owner and never pasted into a chat. A new run with the same key takes the place of the older one, so two computers must not share a key. And GradHarbour shows who did what.
+2. **A place outside every repo** for the customers' files (`APPLYJET_CLIENTS`, `APPLYJET_DB`). Is there a `data/applyjet.db` already? Move it there first.
+3. **Each new customer, once.** `start` (below) fetches what she told GradHarbour. It writes a draft of her facts from her form and her own CV, and sends the draft to the team. They read it, correct it and confirm it on her page in Operations. Only the confirmed text comes back, no CV goes out before that, and the work for her starts by itself. `python tools/clients.py check nora-byrne` says what is missing.
+4. **One worker for each job.** The daily work must be on for her at GradHarbour (Operations > Customers > her page), because ApplyJet stops for everybody who is paused there. But switch off Apply Desk's own cloud run, which starts every 2 hours: it would do the same work a second time.
 
 ## Every hour, for all of them: one command
 
 ```bash
-python gradharbour/run.py start                  # prints the plan: which customer, which role, which step
-python gradharbour/run.py next nora-byrne        # after each step: what comes next for her
-python gradharbour/run.py finish nora-byrne      # sends everything, reports the run and gives her back
+python gradharbour/run.py start                  # finds the jobs and prints the plan
+python gradharbour/run.py next                   # one role to read: the advert, the facts, the questions
+python gradharbour/run.py fit nora-byrne <role>  # takes the judgement, prints what to write
+python gradharbour/run.py check nora-byrne <role> # builds the CV, runs every check, then the next role
+python gradharbour/run.py finish --all           # sends everything, reports the runs and gives the customers back
 ```
 
-An agent (Claude Code, Codex or a person) starts the first one once an hour, does what the plan says, customer after customer, and ends each of them with `finish`.
+An agent (Claude Code, Codex or a person) does that once an hour. `gradharbour/rules/RUN.md` is all it reads before it begins: 1 page. How to start it on a computer or in the cloud, and what it costs: `../docs/APPLYJET.md`.
 
-- **`start` needs no model.** It reads GradHarbour's list, does what the team asked for first, sends what a lost network left behind, looks once for everybody at the page Jobs found, the open job boards and the lists that employers in Ireland publish on Workable, Personio and, when the team switched it on for somebody, Workday (`gradharbour/sources_ie.py`), and puts the best jobs on each customer's list. No word about a customer goes into a question to a board. It does not ask LinkedIn, Indeed, IrishJobs or the feeds of `tools/find_jobs.py`: `gradharbour/rules/PLAYBOOK.md` says who looks there.
-- **Nothing to do?** Then it says so, reports the run and ends with exit code 3. No model is needed, and nobody is held at GradHarbour. Exit code 1 is a real problem, with the reason.
+- **`start` needs no model.** It reads GradHarbour's list, does what the team asked for first, sends what a lost network left behind, looks once for everybody at the open job boards and the lists that employers in Ireland publish on Workable, Personio and, when the team switched it on for somebody, Workday (`gradharbour/sources_ie.py`), and puts the best jobs on each customer's list. No word about a customer goes into a question to a board. It does not ask LinkedIn, Indeed, IrishJobs or the feeds of `tools/find_jobs.py`: `gradharbour/rules/PLAYBOOK.md` says who looks there. The jobs of the page Jobs found come with GradHarbour's list: its own check compares them with each customer. With Suggest a person of the team adds one, with Add the best ones are on the list by themselves, and with Off there is nothing. From there a role goes on like every other one.
+- **Nothing to do?** Then it says so and why, and ends with exit code 3. No model is needed, and nobody is held at GradHarbour. So `watch` calls `start` first and the model only after exit code 0. Exit code 1 is a real problem, with the reason.
 - **The team hears every step.** Each command of `tools/applyjet.py` tells GradHarbour how far the work is, at most once a minute for all customers together. The work goes on when that call fails.
+- **One role is two commands and two short pages.** The facts and the rules are printed with the first role of a customer, not again with the next one. A check that fails prints only what is wrong. `next` prints the page again, whole. Roles like one that the team declined come last, with the reason.
 - **`STOP` means stop.** When the team pauses a customer, ends the service or closes the run, the next command for them refuses. Do nothing more for them, run `finish`, go on with the next customer. Papers that were ready stay here and go when the team switches the work on again.
 - **The team's settings count, not the numbers in the guides.** The lowest fit, the lowest ATS score, our own check of the CV, titles, length, order, the note for the writer: `pull` writes them into the customer's folder, the tools use them, and the plan names them. The team changes them in Operations.
 - **An order from the team** ("write this CV again", "find jobs now", "a letter", "look at the adverts") is marked in the plan and comes first. A CV the team asked for is written whatever its score is.
-- **`finish --failed "what went wrong"`** when it did not work. An agent that stops without a word is found by the next `start`, once its hour is over.
+- **`finish --failed "what went wrong"`** when it did not work. An agent that stops without a word is found by the first `start` that comes an hour after its last step.
 - **On a computer that is thrown away** (a cloud run): `finish nora-byrne --cloud` deletes her folder and her data there, after GradHarbour has everything. When a paper still waits, it deletes nothing and says what to do.
-- **On a computer that stays on:** `python gradharbour/run.py watch --run "<the command that starts your agent>"` listens to the team and starts the agent for an order. Without `--run` it only listens.
+- **On a computer that stays on:** `python gradharbour/run.py watch --run "<the command that starts your agent>"` runs `start` every hour and at once for an order of the team, and starts the agent only when there is work for a model. An agent that ends without `finish`, or that calls no command for an hour: what it made is sent, and its customers are given back. Without `--run` it only listens.
 
 ## The CV: what is checked, and what the team sees
 
@@ -89,7 +78,7 @@ python tools/gradharbour.py push --all           # shows what would go, what wai
 
 | `roster` says | What it means |
 |---|---|
-| `new` | a client now, paused until step 4 is done |
+| `new` | a client now, paused until step 3 above is done |
 | `paused` | the team paused Apply Desk for them at GradHarbour, so they are paused here too. `back`: it is on again |
 | `left` | no live service for search or applications. Paused here, nothing is deleted |
 | `DELETE NOW` | they asked GradHarbour to delete their data: delete them here the same day with the command it prints |
@@ -118,12 +107,13 @@ The key, the clients' folders, the database with its copies and exports, and rea
 
 ## Not tested: the live website
 
-All of this ran on one computer with GradHarbour's real code and made-up people, never with gradharbour.com. So begin with one customer: `check`, `roster`, `pull` and `push` without `--send`, then with it, and compare with her page in Operations. The test:
+All of this ran on one computer with GradHarbour's real code and made-up people, never with gradharbour.com. So begin with one customer, and compare what `start`, `next` and `finish` say with her page in Operations. The test:
 
 ```bash
 export GRADHARBOUR_CODE=/path/to/a/copy/of/the/website     # there once: node server/build.mjs
 python tests/test_gradharbour.py                           # without GRADHARBOUR_CODE: a small stand-in
 python tests/test_gradharbour_run.py                       # the hour. Without GRADHARBOUR_CODE it is skipped
+python tests/test_gradharbour_day.py                       # the pages of a role, and the parts of a whole day
 python tests/test_truth.py                                 # the checks of a CV
 python tests/test_sources_ie.py                            # the lists of employers in Ireland
 python tests/test_linkedin_profile.py                      # the profile check

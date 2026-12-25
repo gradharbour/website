@@ -454,8 +454,8 @@ class OneCustomer(World):
         self.assertIn("nobody has confirmed the customer's facts", " ".join(x["why"] for x in row["waits"]))
         path = self.home / "clients" / "nora-byrne" / "profile" / "facts.md"
         draft = path.read_text(encoding="utf-8")
-        for text in ("**DRAFT, to be confirmed.**", "- Name: Nora Byrne (to be confirmed)", "- Now: Marketing Assistant, Quillstone Media (to be confirmed)", "Missing: a table",
-                     "## From their own CV (to be confirmed)", "\n> Quillstone Media, 2022 to 2025\n"):
+        for text in ("**DRAFT, to be confirmed.**", "## Identity and contact (to be confirmed)\n\n- Name: Nora Byrne\n", "- Missing: one line for each job", "### Marketing Assistant | Quillstone Media | Jan 2024 - Present",
+                     "## What else they wrote (to be confirmed)", "\n- Quillstone Media, 2022 to 2025\n"):
             self.assertIn(text, draft)
         self.assertNotIn("Stamp", draft)                         # the permission itself is only in the record
         theirs_now = self.op("readFacts", id="p-nora")
@@ -501,15 +501,18 @@ class OneCustomer(World):
         self.assertEqual(theirs_now["confirmed"]["text"].strip(), good.strip())
 
     def test_closed_and_skipped(self):
-        """closed jobs: sent as closed when the role was there, never sent when it was not; closed or taken back there is so here"""
+        """closed jobs: one that was there or that we read and left out is closed there, any other never goes; closed or taken back there is so here"""
         self.customers("p-nora")
-        gone, never, theirs_first = self.job("p-nora", "Acme Foods"), self.job("p-nora", "Globex", status="skipped"), self.job("p-nora", "Initech")
-        self.push()
+        gone, never, theirs_first = self.job("p-nora", "Acme Foods"), self.job("p-nora", "Globex", status="skipped", fit=None), self.job("p-nora", "Initech")
+        left_out, unwanted = self.job("p-nora", "Wayne Foods", status="skipped", fit=48), self.job("p-nora", "Umbrella", status="skipped", fit=48)
+        did, waits, _ = self.push()
+        self.assertEqual((did[("match", left_out)], ("match", unwanted) in did, waits), ("created", False, []), "an employer they never want: no word about it")
         self.set("p-nora", gone, status="closed", open_reason="The page says: this job is filled")
         self.assertEqual(self.push(), ({("close", gone): "updated"}, [], []))
         there = {m["company"]: m for m in self.there("p-nora")["matches"]}
         self.assertEqual(there["Acme Foods"]["closedReason"], "The advert is closed: The page says: this job is filled")
         self.assertNotIn("Globex", there)
+        self.assertEqual((there["Wayne Foods"]["closedReason"], there["Wayne Foods"]["fit"]["score"]), ("Left out by ApplyJet", 48))
         desk = gh.Person(gh.Link(self.url, self.op("agent", name="apply-desk")["key"]), "p-nora", "nora.byrne@example.com")
         url = there["Initech"]["url"]                            # Apply Desk saw that this one is closed
         desk.sync("close", [{"key": gh.record_key("p-nora", "close", url), "url": url, "reason": "No longer listed"}])

@@ -661,6 +661,8 @@ def gates(args):
     # 5 page count (LibreOffice) and 6 page fill (Word, Windows only)
     pages_ok = None
     if soffice():
+        if ours:
+            ours.pdf_first(dx)
         code, so, se = tool("pagecount.py", dx, timeout=300)
         n = re.search(r"(\d+) page\(s\)", so)  # its exit code only knows the usual limit of 2 pages
         pages_ok = int(n.group(1)) <= lim["pages"] if n else None
@@ -697,7 +699,7 @@ def gates(args):
             if old_title:
                 flags_ = [f for f in flags_ if f not in old_title]
                 score, note = score + 5, " (official-title flag ignored: v8 designations rule)"
-            if ours and ours.setting("gh.titles") == "official-fit":
+            if ours:
                 flags_ = [f for f in flags_ if " has brackets: " not in f]
             # red flags (raised seniority, a dropped Intern, bracket headings, unconfirmed numbers, personal data,
             # first person) are hard rules: a required gate. Only the score is optional (WARN).

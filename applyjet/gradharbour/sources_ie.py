@@ -119,6 +119,26 @@ def advert(url, **how):
     return (get if progress.rules() else requests.get)(url, **how)
 
 
+ADVERT = re.compile(r"\b(?:experience|requirements?|responsibilit\w+|salary|qualifications?|about you|you will|you need|your (?:role|tasks|profile)|duties|years?|degree)\b", re.I)
+
+
+def text_of(page, plain):
+    """The text of an advert from its page, None when there is none in it. Many career pages show nothing without a browser and still have the whole
+    advert in the record that they write for search engines (schema.org JobPosting): that comes first. plain: makes text of HTML."""
+    for found in re.findall(r"<script[^>]*application/ld\+json[^>]*>(.*?)</script>", page, re.S | re.I):
+        try:
+            rows = json.loads(html.unescape(found) if "&quot;" in found else found, strict=False)
+        except ValueError:
+            continue
+        rows = rows if isinstance(rows, list) else rows.get("@graph") or [rows] if isinstance(rows, dict) else []
+        for x in rows:
+            if isinstance(x, dict) and "JobPosting" in str(x.get("@type")) and len(str(x.get("description") or "")) > 200:
+                return plain(f"{x.get('title') or ''}<br><br>{html.unescape(str(x['description']))}")
+    page = re.sub(r"<title\b.*?</title>", " ", page, flags=re.S | re.I)                 # it stands in the text once more
+    text = plain(re.sub(r"<(script|style|nav|footer|header|noscript)\b[^>]*>.*?</\1>", " ", page, flags=re.S | re.I))
+    return text if len(text) > 800 or len(text) > 350 and len(set(x.lower() for x in ADVERT.findall(text))) > 1 else None
+
+
 def allowed(url):
     """What robots.txt of the site says. No such file: no rules. Any other answer that is not the file: we stay out."""
     p = urllib.parse.urlsplit(url)
