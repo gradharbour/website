@@ -72,7 +72,7 @@ function outreachReadOwn({ subject = '', body = '', ours = '', ourSubject = '', 
 async function outreachArrived(env, box, mail, { at, seen }) {
   const db = env.DB, { headers, sender, subject } = mail, header = (name) => String(headers.first(name) || '').slice(0, 4000), robot = /^(?:mailer-daemon|postmaster|mail-daemon)@/i.test(sender || '');
   if (!sender || [box.email, box.jobsEmail].some((own) => sameMailbox(own, sender))) return false;
-  const wrote = await all(stmt(db, `SELECT m.id, m.parent_id AS parent, m.step, m.email, m.company, m.site, m.company_key AS key, m.contact_id AS contact, m.subject, m.body, m.rfc_id AS rfc, m.kind, m.match_id AS matchId, m.state, m.answer, m.sent_at AS sentAt, m.token
+  const wrote = await all(stmt(db, `SELECT m.id, m.parent_id AS parent, m.step, m.email, m.company, m.site, m.company_key AS key, m.contact_id AS contact, m.subject, m.rfc_id AS rfc, m.kind, m.match_id AS matchId, m.state, m.answer, m.sent_at AS sentAt, m.token
     FROM outreach_mails m WHERE m.candidate_id = ?1 AND m.taken_at >= ?2 AND m.state IN ('sent', 'sending', 'unsure', 'bounced') ORDER BY m.taken_at DESC LIMIT 300`, box.id, outreachDaysAgo(at, OUTREACH_HEARD_DAYS)));
   if (!wrote.length) return false;
   const names = (header('in-reply-to') + ' ' + header('references')).toLowerCase(), named = wrote.find((one) => one.rfc && names.includes(one.rfc.toLowerCase())), report = robot || /multipart\/report/i.test(header('content-type'));
@@ -100,7 +100,9 @@ async function outreachArrived(env, box, mail, { at, seen }) {
   }
   if (!hit) return false;
   const state = {}, { body } = mailOpen({ payload: mailboxPart(headers, mail.rest, state, !mail.whole) }), root = hit.step === 2 || hit.step > 2 ? wrote.find((one) => one.id === hit.parent) || hit : hit;
-  read = outreachRead({ subject, body, ours: wrote.filter((one) => one.email === hit.email).map((one) => one.body).join('\n'), ourSubject: hit.subject, auto: machine, sender: mail.author });
+  // The texts themselves only of this person: a mailbox has up to 300 emails, and every mail that arrives comes through here.
+  const ours = await all(stmt(db, 'SELECT body FROM outreach_mails WHERE candidate_id = ?1 AND email = ?2 AND taken_at IS NOT NULL ORDER BY taken_at DESC LIMIT 10', box.id, hit.email));
+  read = outreachRead({ subject, body, ours: ours.map((one) => one.body).join('\n'), ourSubject: hit.subject, auto: machine, sender: mail.author });
   if (by === 'site') {
     // Somebody at a company with an application of this customer writes about that application, as a rule. Only a clear "no" counts for us then.
     const own = (await all(stmt(db, OUTREACH_APPS_SQL, JSON.stringify([box.id])))).some((app) => outreachAppSite(app) === site || hcCompanyKey(app.company) === hit.key);

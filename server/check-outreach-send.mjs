@@ -365,6 +365,10 @@ write("UPDATE hiring_contacts SET email = 'ann+x@acme.ie'"); assert.equal((await
 await fresh(); { const ids = [contact('Acme', { country: null }), contact('Firma', { country: null })]; write("UPDATE hiring_contacts SET email = 'nora@firma.de', company_domain = 'firma.de' WHERE company = 'Firma'");
   const filled = await call('/api/staff/outreach/people', { method: 'PATCH', data: { ids, country: 'Ireland', tag: 'spring' }, headers: admin });
   assert.deepEqual([filled.changed, filled.abroad, list('SELECT country, tag FROM hiring_contacts ORDER BY company').map((row) => [row.country, row.tag])], [2, 1, [['IE', 'spring'], [null, 'spring']]]); }
+// Two people change one text at the same moment: the second one hears it, and the first text stays.
+mail = await begin(); minutes(1); { const row = one('SELECT id, updated_at AS version, body FROM outreach_mails WHERE step = 2'), own = row.body.slice(0, row.body.lastIndexOf('\n\n--\n')), change = (words) => ({ method: 'PATCH', data: { act: 'text', version: row.version, subject: 'A question', body: own + words }, headers: admin });
+  const both = await Promise.all([' Thank you.', ' Many thanks.'].map((words) => call('/api/staff/outreach/mails/' + row.id, change(words)).then(() => true, () => false)));
+  assert.equal(both.filter(Boolean).length, 1, 'one of the two hears that it changed'); }
 // ---------- Nothing left the Worker by itself ----------
 assert.deepEqual(outside, []);
 assert.deepEqual(sql.prepare('PRAGMA foreign_key_check').all().map((row) => row.table), []);

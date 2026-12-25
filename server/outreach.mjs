@@ -446,8 +446,8 @@ async function outreachMailAct(request, env, user, id) {
     const wrong = outreachCheck({ subject, body }, { step: mail.step, last, lines: [customer.result, role?.role, mail.company, outreachDay(role?.day), customer.name, mail.step === 2 ? mail.body.slice(0, cut) : ''], names: [outreachRole(role?.role), mail.company], mailbox: customer.mailbox, links: [role?.url, last.match(/https?:\/\/\S+/)?.[0]], others: outreachNames(names.filter((one) => one.id !== customer.id).map((one) => one.name)), file: mail.cv_id });
     if (wrong.length) fail(422, wrong.join('. ') + '.');
     // An email without a round is only ever sent by hand: it stays held.
-    await stmt(db, 'UPDATE outreach_mails SET subject = ?2, body = ?3, state = ?4, why = NULL, changed_by = ?5, updated_at = ?6 WHERE id = ?1 AND state IN (\'planned\', \'held\') AND updated_at = ?7', id, subject, body, round || mail.step > 2 ? 'planned' : 'held', user.email, at, mail.updated_at).run();
-    return view();
+    const kept = await stmt(db, 'UPDATE outreach_mails SET subject = ?2, body = ?3, state = ?4, why = NULL, changed_by = ?5, updated_at = ?6 WHERE id = ?1 AND state IN (\'planned\', \'held\') AND updated_at = ?7 RETURNING id', id, subject, body, round || mail.step > 2 ? 'planned' : 'held', user.email, at, mail.updated_at).first();
+    return kept ? view() : fail(409, lost);
   }
   if (act === 'by-hand') {
     if (!open) fail(409, lost);

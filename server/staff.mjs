@@ -111,11 +111,11 @@ function staffNeed(pathname, method) {
   if (pathname === '/api/staff/applydesk/settings') return method === 'GET' ? 'ops' : 'settings';
   // Control (engine-staff.mjs): everyone with 'ops' reads the values for everybody, only owners change them. Its other routes, CVs and jobs that fit are 'ops'.
   if (pathname === '/api/staff/engine/defaults') return method === 'GET' ? 'ops' : 'settings';
-  // Employers' emails and what they say (employer-mail.mjs): 'ops', as every decision on a role.
   // HR emails (outreach.mjs): owners and admins plan and start rounds; only owners change the settings, allow sending, ask for a test and take somebody off the list of never.
   if (pathname === '/api/staff/outreach/never' && method === 'DELETE') return 'settings';
   if (['settings', 'allow', 'test'].some((name) => pathname === '/api/staff/outreach/' + name)) return 'settings';
   if (pathname === '/api/staff/outreach' || pathname.startsWith('/api/staff/outreach/')) return 'ops';
+  // Employers' emails and what they say (employer-mail.mjs): 'ops', as every decision on a role.
   if (pathname === '/api/staff/employer-emails' || pathname.startsWith('/api/staff/employer-emails/')) return 'ops';
   // The page to prepare an interview (interview-pages.mjs): owners and admins.
   if (/^\/api\/staff\/roles\/[^/]+\/interview-page$/.test(pathname)) return 'ops';
