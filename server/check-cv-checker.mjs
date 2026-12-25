@@ -141,6 +141,7 @@ assert.deepEqual([scoreText(88, 'ats-hound'), scoreText(72, 'requirements'), sco
 assert.deepEqual([scoreTone(90, null), scoreWord(90, null)], ['muted', ''], 'a score without a scorer is not judged');
 assert.equal(scoreTip(72, 'ats-hound'), 'Below the goal: ATS Hound score out of 100, the goal is 85, a new CV needs 60 or more');
 assert.equal(scoreTip(72, 'requirements'), 'Below the goal: share of the advert\u2019s listed requirements found in the CV, the goal is 80%');
+assert.equal(scoreTip(72, 'ats-hound', { goal: 70, lowest: 65 }), 'Good: ATS Hound score out of 100, the goal is 70, a new CV needs 65 or more', 'the tip names the limits it is judged by');
 // Two versions beside each other: a word counts as won only when the new CV is known to have it. The server keeps the first 20 missing words, so
 // with a full list a word that is not on it can be missing all the same.
 assert.equal(KEPT_MISSING, await inFile('server/agents.mjs', /report\.missing\.map\(.*\.slice\(0, (\d+)\)/m), 'the page and the server hold the same length of the list');

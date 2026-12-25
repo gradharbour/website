@@ -41,8 +41,10 @@ const el = (tag, attrs = {}, ...kids) => {
   return element;
 };
 const chip = (key, map = STATUS) => { const [label, tone] = map[key] || [key, 'muted']; return el('span', { class: 'd-chip', 'data-tone': tone, text: label }); };
-const scoreChip = (score, kind) => Number.isFinite(score)
-  ? el('span', { class: 'd-chip', 'data-tone': scoreTone(score, kind), 'data-tip': scoreTip(score, kind), text: scoreText(score, kind) }) : null;
+// The score of an application's CV, judged by the goal and the lowest score of its customer (row.atsLimits; none = the usual ones).
+const toneOf = (row) => scoreTone(row.atsScore, row.atsKind, row.atsLimits || {}), tipOf = (row) => scoreTip(row.atsScore, row.atsKind, row.atsLimits || {});
+const scoreChip = (row) => Number.isFinite(row.atsScore)
+  ? el('span', { class: 'd-chip', 'data-tone': toneOf(row), 'data-tip': tipOf(row), text: scoreText(row.atsScore, row.atsKind) }) : null;
 const coverText = (value) => value === 1 ? 'Sent' : value === 0 ? 'Not sent' : 'Not recorded';
 const head = (id, title, extra) => el('div', { class: 'd-card-head' }, el('h2', { id, text: title }), extra || null);
 const card = (id, title, extra, ...body) => el('section', { class: 'd-card', id: 'cc-' + id.replace('-title', ''), 'aria-labelledby': id, tabindex: '-1' }, head(id, title, extra), ...body);
@@ -922,8 +924,8 @@ function pipelineCard() {
     if (!row.cvVersionId) return el('span', { class: 'd-sub', tabindex: '0', 'data-tip': 'No tailored CV is recorded for this application', text: 'No CV' });
     const scored = Number.isFinite(row.atsScore);
     const text = scored ? scoreText(row.atsScore, row.atsKind) : 'CV';
-    const tip = [row.cvFilename, scored ? scoreTip(row.atsScore, row.atsKind) : '', row.atsMissing?.length ? 'Missing: ' + row.atsMissing.join(', ') : '', 'Cover letter: ' + coverText(row.coverLetter).toLowerCase(), 'Opening it is logged'];
-    const open = el('a', { class: 'd-chip', 'data-tone': scored ? scoreTone(row.atsScore, row.atsKind) : 'muted', 'data-part': 'cv', href: cvPath(row), ...inNewTab, 'aria-label': text + ': open the CV', 'data-tip': tip.filter(Boolean).join(' · '), text: scored ? points(row.atsScore, row.atsKind) : 'CV' });
+    const tip = [row.cvFilename, scored ? tipOf(row) : '', row.atsMissing?.length ? 'Missing: ' + row.atsMissing.join(', ') : '', 'Cover letter: ' + coverText(row.coverLetter).toLowerCase(), 'Opening it is logged'];
+    const open = el('a', { class: 'd-chip', 'data-tone': scored ? toneOf(row) : 'muted', 'data-part': 'cv', href: cvPath(row), ...inNewTab, 'aria-label': text + ': open the CV', 'data-tip': tip.filter(Boolean).join(' · '), text: scored ? points(row.atsScore, row.atsKind) : 'CV' });
     return scored ? [open, el('span', { class: 'd-sub', text: scorer(row.atsKind) })] : open;
   }
 
@@ -996,7 +998,7 @@ function pipelineCard() {
     const item = el('li', { class: 'harbour-job s-job', tabindex: '-1', 'data-id': row.id },
       el('button', { class: 'd-linkish', type: 'button', 'data-part': 'who', 'aria-label': row.role + ': open ' + nameOf(row), text: row.role, onclick: () => openRow(row) }), moreButton(row),
       el('p', { text: row.company + ' · ' + nameOf(row) }),
-      row.followUpOn || Number.isFinite(row.atsScore) ? el('p', { class: 's-job-foot' }, isDue(row) ? el('span', { class: 'd-chip', 'data-tone': 'warn', text: 'Follow-up due' }) : row.followUpOn ? el('span', { text: 'Follow-up ' + shortDay(row.followUpOn) }) : null, scoreChip(row.atsScore, row.atsKind)) : null);
+      row.followUpOn || Number.isFinite(row.atsScore) ? el('p', { class: 's-job-foot' }, isDue(row) ? el('span', { class: 'd-chip', 'data-tone': 'warn', text: 'Follow-up due' }) : row.followUpOn ? el('span', { text: 'Follow-up ' + shortDay(row.followUpOn) }) : null, scoreChip(row)) : null);
     draggable(item, 'application:' + row.id);
     return item;
   }

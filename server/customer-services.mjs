@@ -530,14 +530,21 @@ async function founderProgress(db, reading) {
 async function pipelineRows(read, pick, ...params) {
   const rows = await read(`SELECT a.id, a.status, a.submitted_on AS submittedOn, a.follow_up_on AS followUpOn, a.updated_at AS updatedAt,
       a.notes, a.cv_version_id AS cvVersionId, v.filename AS cvFilename, v.ats_score AS atsScore, ${cvAtsKind('v')} AS atsKind,
-      v.ats_missing_json AS atsMissing, ${letterSentSql()} AS coverLetter, a.evidence_url AS evidenceUrl, m.url,
+      v.ats_missing_json AS atsMissing, json_extract(v.ats_detail_json, '$.goal') AS measuredGoal, ${letterSentSql()} AS coverLetter, a.evidence_url AS evidenceUrl, m.url,
       m.company, m.role, c.id AS candidateId, c.email, ${CUSTOMER_NAME} AS name,
       (SELECT l.phone FROM funnel_leads l WHERE l.email = lower(c.email) AND l.phone IS NOT NULL AND l.phone <> ''
         ORDER BY l.created_at DESC LIMIT 1) AS phone
     FROM (${pick}) chosen JOIN applications a ON a.id = chosen.id JOIN matches m ON m.id = a.match_id JOIN candidates c ON c.id = m.candidate_id
       ${CUSTOMER_NAME_JOINS} LEFT JOIN application_cv_versions v ON v.id = a.cv_version_id
     ORDER BY a.updated_at DESC, a.id`, ...params);
-  return rows.map(({ atsMissing, ...row }) => ({ ...row, atsMissing: jsonOr(atsMissing, []) }));
+  // atsLimits: what an ATS Hound score is judged by, as in the customer's list of CVs (cvChip in dist/staff-customer-kit.js): the goal it was
+  // measured against, else the customer's own of today, and the customer's lowest score.
+  const scored = rows.filter((row) => row.atsKind === 'ats-hound').map((row) => row.candidateId);
+  const limits = scored.length ? await cvLimitsFor(read, scored) : new Map();
+  return rows.map(({ atsMissing, measuredGoal, ...row }) => {
+    const own = row.atsKind === 'ats-hound' ? limits.get(row.candidateId) : null;
+    return { ...row, atsMissing: jsonOr(atsMissing, []), atsLimits: own ? { goal: measuredGoal ?? own.goal, lowest: own.lowest } : null };
+  });
 }
 
 // GET /api/staff/overview?customer=<id>: one customer's applications, newest first, for the pipeline's customer filter.
