@@ -62,16 +62,19 @@ async function agentFromRequest(request, env) {
   const header = request.headers.get('Authorization') || '';
   const key = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
   if (!AGENT_KEY.test(key)) fail(401, 'Send a valid agent key.');
-  const agent = await stmt(env.DB, 'SELECT name, scope, last_seen_at AS lastSeenAt, created_at AS createdAt FROM agent_keys WHERE key_hash = ? AND revoked_at IS NULL',
-    await serviceHex(jobEncoder.encode(key))).first();
+  const agent = await stmt(env.DB, `SELECT k.name, k.scope, k.last_seen_at AS lastSeenAt, k.created_at AS createdAt, k.key_hash AS keyHash, k.holder, k.label, k.system, k.works, a.enabled, a.role, a.access
+    FROM agent_keys k LEFT JOIN booking_access a ON a.email = k.holder WHERE k.key_hash = ? AND k.revoked_at IS NULL`, await serviceHex(jobEncoder.encode(key))).first();
   if (!agent) fail(401, 'Send a valid agent key.');
+  // The computer of a teammate (computers.mjs) works as long as that person is an owner or an admin, whatever else went wrong.
+  if (agent.holder && !computerHolderMay(env, agent.holder, agent)) fail(401, 'The person of this computer is no longer on the team.');
   // A key works for AGENT_KEY_DAYS (ops-alerts.mjs) from when it was made; the owners get an alert 14 days before it ends.
   if (agentKeyEnds(agent.createdAt) <= now()) fail(401, 'This agent key has expired. An owner can make a new one in Operations > Team.');
   const at = now();
   if (!agent.lastSeenAt || Date.parse(at) - Date.parse(agent.lastSeenAt) > 60000) {
     await run(stmt(env.DB, 'UPDATE agent_keys SET last_seen_at = ? WHERE name = ?', at, agent.name));
   }
-  return { id: 'agent:' + agent.name, email: 'agent:' + agent.name, name: agent.name, scope: agent.scope, isOwner: false, isAgent: true };
+  return { id: 'agent:' + agent.name, email: 'agent:' + agent.name, name: agent.name, scope: agent.scope, isOwner: false, isAgent: true,
+    keyHash: agent.keyHash, holder: agent.holder, label: agent.label, system: agent.system, works: agent.works, createdAt: agent.createdAt };
 }
 
 // A job link without tracking parameters (stored and shown), and its comparison key, which also ignores case, www.,
@@ -888,7 +891,7 @@ async function agentRoster(env) {
   const weekStart = agentWeekStart();
   const at = now();
   const [people, roles, leases, autopilots, built, bulk, settings, services, shared, newest, version] = await Promise.all([
-    all(stmt(db, `SELECT c.id AS candidateId, c.email, ${applicationEmailSql('c')} AS applicationEmail, p.name, sp.weekly_goal AS weeklyGoal, ${AGENT_PAUSED} AS paused, ${ENGINE_REV}
+    all(stmt(db, `SELECT c.id AS candidateId, c.email, ${applicationEmailSql('c')} AS applicationEmail, p.name, sp.weekly_goal AS weeklyGoal, ${AGENT_PAUSED} AS paused, ${ENGINE_REV}, ${ENGINE_LOOKED} AS lookedAt
       FROM application_permissions s JOIN candidates c ON c.id = s.candidate_id
       LEFT JOIN candidate_profiles p ON p.candidate_id = c.id
       LEFT JOIN candidate_search_preferences sp ON sp.candidate_id = c.id
@@ -915,11 +918,12 @@ async function agentRoster(env) {
   // autopilot: the switch is on for this person; paused: it was on once and the team turned it off; dailyCap: the most
   // applications a day; builtToday: tailored CVs synced for them today, without those the team asked for one by one.
   // settingsRev, jobsRev: the tool reads the person's file again when one of them is not the one it has.
-  const working = people.map(({ candidateId, email, applicationEmail, name, weeklyGoal, paused, ...parts }) => {
+  // lookedAt: when a run of any computer that ended well looked for roles for them, so a fresh computer does not search again. null: not in the last days.
+  const working = people.map(({ candidateId, email, applicationEmail, name, weeklyGoal, paused, lookedAt, ...parts }) => {
     const live = services.get(candidateId) || [];
     return { candidateId, email, applicationEmail, name, weeklyGoal, appliedThisWeek: jobs.get(candidateId)?.appliedThisWeek || 0, services: live.filter((item) => AGENT_ANY_SERVICE.includes(item.service)),
       autopilot: autopilot.get(candidateId)?.running === 1, paused: paused === 1, dailyCap: autopilot.get(candidateId)?.dailyCap ?? AUTOPILOT_DEFAULT_CAP,
-      builtToday: builtToday.get(candidateId) || 0, settingsRev: engineRev(parts, live, shared?.updatedAt), jobsRev: jobs.get(candidateId)?.jobsRev || null };
+      builtToday: builtToday.get(candidateId) || 0, settingsRev: engineRev(parts, live, shared?.updatedAt), jobsRev: jobs.get(candidateId)?.jobsRev || null, lookedAt };
   }).filter((person) => person.services.length);
   return json({ weekStart, parallel: settings.parallel, people: working, leases, knowledgeVersion: version,
     logId: newest, sameJob: engineTeamValues(engineShared(shared?.value)).sameJob });
@@ -935,7 +939,7 @@ async function agentContext(request, env, candidateId, since = null) {
   const summary = { candidateId: person.candidateId, email: person.email, name: person.name || '', mode: person.mode || 'off', deleting: Boolean(person.deleting),
     joinedOn: person.joinedOn, services: person.services };
   if (person.deleting) return json({ person: summary, knowledgeVersion: await knowledgeVersion({ ...env, DB: db }) });
-  const [version, roles, tools, parts, own, shared, facts, newest, profile, preferences, matches, versions, applications, deliverables, linkedin, updates, permission, declines] = await Promise.all([
+  const [version, roles, tools, parts, own, shared, facts, newest, profile, preferences, matches, versions, applications, deliverables, linkedin, updates, permission, declines, waits] = await Promise.all([
     knowledgeVersion({ ...env, DB: db }),
     all(stmt(db, `SELECT m.id, q.state AS queue, ${AGENT_ROLE_CHANGED} AS changedAt FROM ${AGENT_ROLES} WHERE m.candidate_id = ?`, person.candidateId)),
     all(stmt(db, "SELECT result_id AS id FROM agent_records WHERE candidate_id = ? AND kind = 'match'", person.candidateId)),
@@ -950,7 +954,11 @@ async function agentContext(request, env, candidateId, since = null) {
     listDeliverables(db, person.candidateId), linkedinFor(db, person.candidateId), updatesFor(db, person.candidateId),
     stmt(db, 'SELECT profile_json FROM application_permissions WHERE candidate_id = ?', person.candidateId).first(),
     all(stmt(db, "SELECT id, decline_reason AS reason FROM matches WHERE candidate_id = ? AND decision = 'declined' AND decline_reason IS NOT NULL", person.candidateId)),
+    all(stmt(db, `SELECT w.value ->> 'matchId' AS id, w.value ->> 'text' AS text FROM engine_runs e, json_each(COALESCE(e.waits_json, '[]')) w
+      WHERE e.candidate_id = ? AND e.state <> 'working' AND w.value ->> 'kind' IN ('form', 'login') ORDER BY e.started_at DESC LIMIT 200`, person.candidateId)),
   ]);
+  // waitsFor: why the last run left a role without a CV to a person. A computer that keeps nothing reads it here, and does not begin the role again.
+  const stands = new Map(waits.reverse().map((row) => [row.id, row.text]));
   // declineReason: why the team declined a role (audit item 56), so the run ranks similar roles lower. Team-only: never on a customer page.
   const declined = new Map(declines.map((row) => [row.id, row.reason]));
   // form: the answers the customer gave on the service form (city, right to work, visa, sponsorship, phone, notice, pay, roles,
@@ -972,7 +980,7 @@ async function agentContext(request, env, candidateId, since = null) {
       .map(({ category, sender, subject, receivedAt, source }) => ({ category, sender, subject, receivedAt, source })) })),
     // queue: where the role stands in the team's queue, or null. addedBy: 'tool' for a role an agent brought, else 'team'.
     matches: matches.filter((match) => fresh(match.id)).map((match) => ({ ...match, reviewCvSha256: cvs.get(match.reviewCvId)?.sha256 || null, reviewCvAtsScore: cvs.get(match.reviewCvId)?.atsScore ?? null,
-      queue: role.get(match.id)?.queue || null, addedBy: byTool.has(match.id) ? 'tool' : 'team',
+      queue: role.get(match.id)?.queue || null, addedBy: byTool.has(match.id) ? 'tool' : 'team', ...(!match.reviewCvId && stands.has(match.id) ? { waitsFor: stands.get(match.id) } : {}),
       ...(declined.has(match.id) ? { declineReason: declined.get(match.id) } : {}) })) });
 }
 
@@ -985,6 +993,11 @@ async function agentLease(request, env, agent, release) {
   if (release) {
     await run(stmt(db, 'DELETE FROM agent_leases WHERE candidate_id = ? AND stage = ? AND agent = ?', person.candidateId, data.stage, agent.name));
     return json({ released: true });
+  }
+  // Finished papers of a paused computer still arrive (sync, cv). It begins nothing new.
+  if (agent.works === 'paused' && ['find', 'tailor'].includes(data.stage)) {
+    const held = await stmt(db, 'SELECT 1 AS yes FROM agent_leases WHERE candidate_id = ? AND stage = ? AND agent = ? AND expires_at > ?', person.candidateId, data.stage, agent.name, now()).first();
+    if (!held) fail(409, 'This computer is paused on the Team page.');
   }
   agentAllowed(person, kind, AGENT_STAGE_SERVICES[data.stage]);
   const seconds = data.seconds ?? 900;
@@ -1013,6 +1026,8 @@ async function agentLease(request, env, agent, release) {
 }
 
 async function agentRoute(request, env, url) {
+  // A computer that is being added has no key yet, only the ticket of its line (computers.mjs).
+  if (url.pathname.startsWith('/api/agent/join/')) return computerJoinRoute(request, env, url);
   const agent = await agentFromRequest(request, env);
   const { pathname } = url;
   const method = request.method;
@@ -1024,6 +1039,8 @@ async function agentRoute(request, env, url) {
   if (contactsResponse) return contactsResponse;
   // Everything below is about customers. A Scrape Studio key stops here, whatever it asks for.
   if (agent.scope !== 'all') fail(403, 'This key is for Scrape Studio. It opens jobs, scrape requests and hiring contacts only.');
+  const computerResponse = await computerAgentRoute(request, env, url, agent);
+  if (computerResponse) return computerResponse;
   const linkResponse = engineLinkRoute(request, env, url, agent);
   if (linkResponse) return linkResponse;
   if (pathname === '/api/agent/roster' && method === 'GET') return agentRoster(env);
@@ -1064,7 +1081,7 @@ async function staffAgentsRoute(request, env, url, user) {
         (SELECT COUNT(*) FROM agent_records r WHERE r.agent = k.name AND r.created_at >= ?1)
           + (SELECT COUNT(*) FROM agent_records_extra r WHERE r.agent = k.name AND r.created_at >= ?1) AS recordsThisWeek,
         (SELECT COUNT(*) FROM agent_leases l WHERE l.agent = k.name AND l.expires_at > ?2) AS activeLeases
-      FROM agent_keys k ORDER BY k.revoked_at IS NOT NULL, k.name`, new Date(Date.parse(at) - 7 * 86400000).toISOString(), at));
+      FROM agent_keys k WHERE k.holder IS NULL ORDER BY k.revoked_at IS NOT NULL, k.name`, new Date(Date.parse(at) - 7 * 86400000).toISOString(), at));
     return json({ agents: agents.map((agent) => ({ ...agent, expiresAt: agentKeyEnds(agent.createdAt), expired: agentKeyEnds(agent.createdAt) <= at })) });
   }
   if (url.pathname === '/api/staff/agents' && method === 'POST') {
@@ -1084,7 +1101,7 @@ async function staffAgentsRoute(request, env, url, user) {
       stmt(db, `INSERT INTO agent_keys (name, key_hash, scope, created_by, created_at) VALUES (?, ?, ?, ?, ?)
         ON CONFLICT(name) DO UPDATE SET key_hash = excluded.key_hash, scope = excluded.scope, created_by = excluded.created_by, created_at = excluded.created_at,
           revoked_at = NULL, last_seen_at = NULL
-        WHERE agent_keys.revoked_at IS NOT NULL RETURNING name`, name, code || await serviceHex(jobEncoder.encode(key)), scope, user.email, at),
+        WHERE agent_keys.revoked_at IS NOT NULL AND agent_keys.holder IS NULL RETURNING name`, name, code || await serviceHex(jobEncoder.encode(key)), scope, user.email, at),
       auditStaff(db, user, 'Agent key created', name, at, true),
     ]);
     if (!saved.results?.length) fail(409, 'This agent already has an active key. Revoke it first.');
@@ -1095,9 +1112,9 @@ async function staffAgentsRoute(request, env, url, user) {
     const name = decodePath(one[1]);
     const at = now();
     const [revoked] = await batch(db, [
-      stmt(db, 'UPDATE agent_keys SET revoked_at = ? WHERE name = ? AND revoked_at IS NULL RETURNING name', at, name),
+      stmt(db, 'UPDATE agent_keys SET revoked_at = ? WHERE name = ? AND holder IS NULL AND revoked_at IS NULL RETURNING name', at, name),
       auditStaff(db, user, 'Agent key revoked', name, at, true),
-      stmt(db, 'DELETE FROM agent_leases WHERE agent = ?', name),
+      stmt(db, 'DELETE FROM agent_leases WHERE agent = ? AND NOT EXISTS (SELECT 1 FROM agent_keys WHERE name = agent_leases.agent AND holder IS NOT NULL)', name),
     ]);
     if (!revoked.results?.length) fail(404, 'No agent with an active key has this name.');
     return json({ revoked: true });

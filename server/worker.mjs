@@ -232,6 +232,7 @@ function siteAddressRedirect(request, env, url) {
 }
 
 export function createWorker(assets) {
+  computerFiles = assets; // the program for the team's computers is one of them (computers.mjs)
   const site = {
     async answer(request, env, url) {
       const bad = securityBadAddress(request, url);

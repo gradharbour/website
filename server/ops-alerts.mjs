@@ -103,13 +103,13 @@ async function opsProblems(env, at) {
   const add = (key, level, title, detail = '') => problems.push({ key, level, title: title.slice(0, 200), detail: detail.slice(0, 1000) });
   const day = (iso) => String(iso).slice(0, 10);
   const service = typeof env.GRADHARBOUR_SERVICE_RUN_KEY === 'string' && env.GRADHARBOUR_SERVICE_RUN_KEY;
-  const [latest, automationFails, errors, deletions, keys, pendingFiles, mailFails, heartbeat, firstCheck, stepRuns, customerFails, waiting, bridge, stepWaits, studio, health, spend, life] = await Promise.all([
+  const [latest, automationFails, errors, deletions, keys, pendingFiles, mailFails, heartbeat, firstCheck, stepRuns, customerFails, waiting, bridge, stepWaits, studio, health, spend, life, computers] = await Promise.all([
     all(stmt(db, `SELECT r.job, r.status, r.started_at AS startedAt, r.detail FROM ops_runs r
       WHERE r.job NOT IN ('self-check', 'automations', 'automation-steps') AND r.started_at = (SELECT MAX(x.started_at) FROM ops_runs x WHERE x.job = r.job)`)),
     stmt(db, "SELECT COUNT(*) AS n FROM ops_runs WHERE job = 'automations' AND status = 'failed' AND started_at >= ?", opsHoursAgo(at, 24)).first(),
     all(stmt(db, 'SELECT route, SUM(total) AS n FROM ops_error_counts WHERE last_at >= ? GROUP BY route ORDER BY n DESC', opsHoursAgo(at, 24))),
     stmt(db, 'SELECT COUNT(*) AS n, MIN(requested_at) AS oldest FROM service_deletion_requests WHERE requested_at <= ?', opsHoursAgo(at, RETENTION.deletionAlertDays * 24)).first(),
-    all(stmt(db, 'SELECT name, scope, created_at AS createdAt FROM agent_keys WHERE revoked_at IS NULL')),
+    all(stmt(db, 'SELECT name, scope, created_at AS createdAt, holder FROM agent_keys WHERE revoked_at IS NULL')),
     stmt(db, 'SELECT COUNT(*) AS n FROM service_file_deletions WHERE requested_at < ?', opsHoursAgo(at, 24)).first(),
     stmt(db, 'SELECT COUNT(*) AS n FROM crm_jobs WHERE error IS NOT NULL AND done_at >= ?', opsHoursAgo(at, 24)).first(),
     stmt(db, 'SELECT updated_at AS at FROM automation_state WHERE key = ?', AUTOMATION_HEARTBEAT).first(),
@@ -130,7 +130,9 @@ async function opsProblems(env, at) {
     service ? pilotHealth({ DB: db }) : null,
     spendProblems({ DB: db }, at),
     engineLife(db, at),
+    all(stmt(db, 'SELECT id, holder, label FROM agent_invites WHERE used_at IS NOT NULL AND allowed IS NULL AND expires_at > ?', at)),
   ]);
+  for (const row of computers) add('computer:' + row.id, 'amber', workName(row.holder) + ' wants to add a computer: ' + row.label, 'Allow or refuse it in Operations > Team > Computers (' + automationOrigin(env) + '/staff#team).');
   const ran = new Set(latest.map((row) => row.job));
   for (const row of latest) {
     const [label, lateHours] = OPS_JOBS[row.job] || [row.job, 30];
@@ -214,6 +216,7 @@ async function opsProblems(env, at) {
   for (const key of keys) {
     const ends = agentKeyEnds(key.createdAt);
     if (ends > opsHoursAgo(at, -AGENT_KEY_WARN_DAYS * 24)) continue;
+    if (key.holder) continue; // a teammate's computer renews its key by itself in the last 30 days (computers.mjs). One that was off all that time is added again
     add('agent-key:' + key.name, 'amber', 'Agent key "' + key.name + '" ' + (ends <= at ? 'has ended' : 'ends on ' + day(ends)),
       'Make a new key in Operations > Team > Keys for ApplyJet and Scrape Studio (revoke, then create) and give it to the agent.');
   }

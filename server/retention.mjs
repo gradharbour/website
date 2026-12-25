@@ -76,6 +76,7 @@ async function retentionRun(env, at = now()) {
     stmt(db, 'DELETE FROM engine_runs WHERE COALESCE(finished_at, beat_at) < ?', before(RETENTION.opsDays)),
     stmt(db, 'DELETE FROM job_inbox_ids WHERE heard_at < ?', before(RETENTION.mailIdDays)),
     stmt(db, 'DELETE FROM staff_notices WHERE created_at < ?', before(RETENTION.noticeDays)),
+    stmt(db, 'DELETE FROM agent_invites WHERE expires_at < ?', before(RETENTION.opsDays)),
     stmt(db, `SELECT id, proof_key AS proofKey FROM applydesk_cloud_sessions WHERE proof_key IS NOT NULL
       AND COALESCE(closed_at, updated_at) < ? ORDER BY COALESCE(closed_at, updated_at) LIMIT ?`, before(RETENTION.proofDays), RETENTION_PROOFS_PER_RUN),
     // Job-site logins of customers who never had a paid service (applydeskVaultPurge covers those whose service ended).

@@ -142,6 +142,18 @@ const OPS = {
   async orderBack({ id }) { await site('DELETE', '/api/staff/engine/orders/' + id, owner); },
   async runs({ limit }) { await site('PUT', '/api/staff/crm/settings', owner, { key: 'spend', value: { whatsappAi: 0, cloudRuns: limit, digest: false } }); },
   async agent({ name }) { return { key: (await site('POST', '/api/staff/agents', owner, { name })).key }; },
+  // Operations > Team > Computers (tests/test_gradharbour_pc.py): the line of a teammate, the list, an owner's yes, a change, taking away.
+  async line({ person = 'owner' } = {}) {
+    const who = as(person, person + '@example.com');
+    if (person !== 'owner') await site('PUT', '/api/staff/access', owner, { email: person + '@example.com', role: 'admin', enabled: true });
+    return { ticket: (await site('POST', '/api/staff/computers/invites', who, { system: 'windows' })).line.match(/join\/([^/]+)\//)[1] };
+  },
+  async computers() { return site('GET', '/api/staff/computers', owner); },
+  async allow({ allow = true } = {}) { for (const row of (await OPS.computers()).requests) await site('POST', '/api/staff/computers/requests/' + row.id, owner, { allow }); },
+  async computer({ name, ...change }) { await site('PATCH', '/api/staff/computers/' + name, owner, change); },
+  async takeAway({ name }) { await site('DELETE', '/api/staff/computers/' + name, owner); },
+  // Nothing was heard of a run and its steps for longer than they are kept.
+  lapse() { sql.exec("UPDATE agent_leases SET expires_at = '2020-01-01T00:00:00.000Z'; UPDATE engine_runs SET beat_at = '2020-01-01T00:00:00.000Z' WHERE state = 'working'"); },
   async revoke({ name }) { await site('DELETE', '/api/staff/agents/' + name, owner); },
   // The GradHarbour team in Operations: approve or decline a role, record an application they sent by hand, change a stage, note an employer email.
   async decide({ match, decision, reason }) { await site('POST', `/api/staff/apply-queue/${match}/decide`, owner, { decision, reason }); },

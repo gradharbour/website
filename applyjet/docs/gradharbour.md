@@ -24,6 +24,8 @@ ApplyJet does the job work for all customers of GradHarbour at the same time: it
 3. **Each new customer, once.** `start` (below) fetches what she told GradHarbour. It writes a draft of her facts from her form and her own CV, and sends the draft to the team. They read it, correct it and confirm it on her page in Operations. Only the confirmed text comes back, no CV goes out before that, and the work for her starts by itself. `python tools/clients.py check nora-byrne` says what is missing.
 4. **One worker for each job.** The daily work must be on for her at GradHarbour (Operations > Customers > her page), because ApplyJet stops for everybody who is paused there. But switch off the older run's own cloud run, which starts every 2 hours: it would do the same work a second time.
 
+**A teammate's own computer needs none of this:** `gradharbour/pc.py` does all of it, from one line in Operations > Team > Computers (`../docs/COMPUTERS.md`). It asks Claude without tools and calls `run.py` for the rest.
+
 ## Every hour, for all of them: one command
 
 ```bash

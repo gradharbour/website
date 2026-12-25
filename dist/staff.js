@@ -40,6 +40,12 @@ async function openAudit() {
   }
 }
 
+// The computers of the team, read the same way (staff-computers.js).
+function openTeamComputers() {
+  whenViewOpens(byId('computers'), () => import('/staff-computers.js').then(({ openComputers }) => openComputers())
+    .catch(() => tell(byId('computer-feedback'), 'The computers did not open. Reload the page.', true)));
+}
+
 const accessForm = byId('booking-access-form');
 const accessFeedback = byId('access-feedback');
 const membersList = byId('booking-members');
@@ -95,7 +101,7 @@ function memberRow(person, levels) {
     if (next === now) { close(); return; }
     closeChoice = close;
     const save = button('Save', async () => {
-      const leaving = now !== 'none' && next !== 'admin' ? await askLeaving(save, { email, role, next }) : null;
+      const leaving = now !== 'none' && next !== 'admin' ? await askLeaving(save, { email, role, next, computers: person.computers }) : null;
       if (now === 'none' || next === 'admin' || leaving) await saveStaffAccess(email, next, now, leaving);
     }, true);
     save.classList.add('compact');
@@ -138,9 +144,9 @@ async function saveStaffAccess(email, next, was, leaving = null) {
   for (const control of controls) control.disabled = true;
   accessFeedback.hidden = true;
   try {
-    const { member, given } = await api('/api/staff/access', { method: 'PUT', data: { email, role, enabled, was, ...(leaving?.giveTo ? { giveTo: leaving.giveTo } : {}) } });
+    const { member, given, computers } = await api('/api/staff/access', { method: 'PUT', data: { email, role, enabled, was, ...(leaving?.giveTo ? { giveTo: leaving.giveTo } : {}) } });
     accessForm.reset();
-    tell(accessFeedback, (member.enabled ? ROLE_LABEL[member.role] + ' access for ' + member.email + '.' : 'Access removed for ' + member.email + '.') + (leaving ? whoHasIt(leaving, given) : ''));
+    tell(accessFeedback, (member.enabled ? ROLE_LABEL[member.role] + ' access for ' + member.email + '.' : 'Access removed for ' + member.email + '.') + (leaving ? whoHasIt(leaving, given) : '') + (computers ? ' ' + (computers === 1 ? 'Their computer stops' : 'Their ' + computers + ' computers stop') + ' now.' : ''));
     teamChanged();
     if (leaving) customerChanged(null, { live: true, all: true }); // the lead of many customers can be another one now: every list asks again when it is seen
     await renderStaffAccess().catch(() => {
@@ -162,7 +168,7 @@ accessForm.addEventListener('submit', async (event) => {
   const email = accessForm.elements.email.value.trim(), next = accessForm.elements.role.value, known = teammates.find((person) => person.email === email.toLowerCase()), now = accessOf(known);
   // Somebody who is on the team and gets less here is asked about like in the list.
   const less = now !== 'none' && next !== 'admin' && next !== now;
-  const leaving = less ? await askLeaving(accessForm.querySelector('[type=submit]'), { email: known.email, role: known.role, next }) : null;
+  const leaving = less ? await askLeaving(accessForm.querySelector('[type=submit]'), { email: known.email, role: known.role, next, computers: known.computers }) : null;
   if (!less || leaving) saveStaffAccess(email, next, now, leaving);
 });
 
@@ -249,7 +255,7 @@ async function init() {
   // Who has access and the activity log are only on the Team tab, so they are read when it opens.
   whenViewOpens(byId('access'), () => {
     if (can.has('team')) openStaffAccess();
-    if (can.has('audit')) openAudit();
+    if (can.has('audit')) { openAudit(); openTeamComputers(); }
   });
 }
 

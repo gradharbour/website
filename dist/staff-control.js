@@ -149,8 +149,9 @@ function paintStrip() {
 }
 function paintTool() {
   const { agents, reads, runsToday, runsMost } = s.tool, tool = agents.find((one) => one.version) || agents[0];
-  const words = !tool ? ['No tool is connected yet. Make its key under Team.'] : [[tool.name, tool.version].filter(Boolean).join(' '), tool.lastSeenAt ? 'last seen ' + shortWhen(tool.lastSeenAt) : 'never seen', tool.nextRunAt && Date.parse(tool.nextRunAt) > Date.now() ? 'next run ' + shortWhen(tool.nextRunAt) : '',
-    reads ? '' : 'it does not read these settings yet', runsToday ? runsToday + ' of ' + plural(runsMost, 'cloud run') + ' today' : ''];
+  const on = agents.filter((one) => Date.now() - Date.parse(one.lastSeenAt || 0) < 5 * 60000 || Date.parse(one.nextRunAt || 0) > Date.now()).length;
+  const words = !tool ? ['No tool is connected yet. Add a computer under Team.'] : [[tool.name, tool.version].filter(Boolean).join(' '), tool.lastSeenAt ? 'last seen ' + shortWhen(tool.lastSeenAt) : 'never seen', tool.nextRunAt && Date.parse(tool.nextRunAt) > Date.now() ? 'next run ' + shortWhen(tool.nextRunAt) : '',
+    reads ? '' : 'it does not read these settings yet', runsToday ? runsToday + ' of ' + plural(runsMost, 'cloud run') + ' today' : '', on > 1 ? on + ' computers are on' : on ? '' : 'no computer is on, an order waits up to 24 hours'];
   // More than fit in one question: first those who can be asked for now and were not asked for yet, so the next press takes the rest.
   const running = s.rows.filter((row) => row.running), free = running.length > MOST ? running.filter((row) => row.state === 'running' && !row.now && !row.orders.length) : [], next = free.length ? free : running;
   keepFocus(part.tool, () => part.tool.replaceChildren(el('p', { class: 'cd-ws-sub', text: words.filter(Boolean).join(' · ') }),

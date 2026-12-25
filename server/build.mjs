@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { joinScripts, packComputers } from './pack-computers.mjs';
 
 // Options: --site-origin=<https URL> does the same as GRADHARBOUR_SITE_ORIGIN.
 // --external-assets=<folder inside dist/server/> makes a split build for a host with its own file store (Cloudflare's
@@ -137,10 +138,16 @@ for (const { name, type, bytes, binary, content, hash } of files) {
   }
   assets.push([`/${name}`, { type, content: binary ? bytes.toString('base64') : content, binary, hash, ...(teamFiles.has(name) ? { team: true } : {}) }]);
 }
+// The program that the team's computers load (computers.mjs). It belongs to the team: for a visitor it is not there.
+const computerApp = packComputers();
+if (computerApp) {
+  if (externalFolder) await writeFile(join(externalFolder, computerApp.about.path.slice(1)), computerApp.zip);
+  assets.push([computerApp.about.path, { type: mime.get('.zip'), binary: true, hash: computerApp.about.version, team: true, ...(externalFolder ? { external: true } : { content: computerApp.zip.toString('base64') }) }]);
+}
 if (!assets.some(([path]) => path === '/index.html')) throw new Error('Missing site homepage');
 
 // Keep the source separated by purpose, with one self-contained deploy entry.
-const modules = ['common', 'facts', 'copy-rules', 'candidates', 'tracking', 'search-preferences', 'support-history', 'cvs', 'public', 'funnel', 'staff', 'mail', 'application-service', 'application-jobs', 'application-admin', 'forget', 'job-mailbox', 'job-inbox', 'mailbox-helper', 'job-messages', 'job-updates', 'public-job-sources', 'mail-words', 'mail-rules', 'mail-text', 'pilot-operations', 'pilot-availability', 'pilot-identity', 'pilot-controlled', 'pilot-notices', 'account-auth', 'account-email', 'stage-access', 'security', 'customer-services', 'customer-reports', 'customer-links', 'interviews', 'service-access', 'customer-setup', 'funnel-emails', 'customer-mail', 'support-drafts', 'applydesk-autopilot', 'applydesk-vault', 'applydesk-connections', 'applydesk-browser', 'applydesk-forms', 'applydesk-cloud', 'applydesk-contacts', 'scrape-studio', 'engine-settings', 'engine-link', 'live', 'cv-panel', 'cv-papers', 'job-fits', 'team-work', 'engine-papers', 'interview-pages', 'employer-mail', 'apply-level', 'notices', 'engine-staff', 'details-checklist', 'customer-dashboard', 'support-inbox', 'whatsapp', 'funnel-growth', 'form-details', 'crm', 'crm-booking', 'crm-export', 'crm-tasks', 'crm-records', 'operations-views', 'launch', 'agents', 'activity', 'customer-file', 'role-timeline', 'customer-view', 'knowledge-seed', 'knowledge', 'automations', 'automation-api', 'workflow', 'retention', 'backup', 'ops-alerts', 'founder-ops', 'worker'];
+const modules = ['common', 'facts', 'copy-rules', 'candidates', 'tracking', 'search-preferences', 'support-history', 'cvs', 'public', 'funnel', 'staff', 'mail', 'application-service', 'application-jobs', 'application-admin', 'forget', 'job-mailbox', 'job-inbox', 'mailbox-helper', 'job-messages', 'job-updates', 'public-job-sources', 'mail-words', 'mail-rules', 'mail-text', 'pilot-operations', 'pilot-availability', 'pilot-identity', 'pilot-controlled', 'pilot-notices', 'account-auth', 'account-email', 'stage-access', 'security', 'customer-services', 'customer-reports', 'customer-links', 'interviews', 'service-access', 'customer-setup', 'funnel-emails', 'customer-mail', 'support-drafts', 'applydesk-autopilot', 'applydesk-vault', 'applydesk-connections', 'applydesk-browser', 'applydesk-forms', 'applydesk-cloud', 'applydesk-contacts', 'scrape-studio', 'engine-settings', 'engine-link', 'live', 'cv-panel', 'cv-papers', 'job-fits', 'team-work', 'engine-papers', 'interview-pages', 'employer-mail', 'apply-level', 'notices', 'engine-staff', 'details-checklist', 'customer-dashboard', 'support-inbox', 'whatsapp', 'funnel-growth', 'form-details', 'crm', 'crm-booking', 'crm-export', 'crm-tasks', 'crm-records', 'operations-views', 'launch', 'agents', 'computers', 'activity', 'customer-file', 'role-timeline', 'customer-view', 'knowledge-seed', 'knowledge', 'automations', 'automation-api', 'workflow', 'retention', 'backup', 'ops-alerts', 'founder-ops', 'worker'];
 const source = await Promise.all(modules.map((name) => readFile(new URL(`./${name}.mjs`, import.meta.url), 'utf8')));
 // funnel-emails.mjs is also imported by its own check, so it keeps its exports; here it gets its own scope (its helper
 // names stay private) and gives the worker FUNNEL_EMAILS and renderFunnelEmail.
@@ -163,6 +170,7 @@ await writeFile(new URL('server/index.js', output), [
   `const SITE_BUILD = Object.freeze(${JSON.stringify(build)});\n`,
   // The helper a teammate copies into a job mailbox (job-inbox.mjs).
   `const MAILBOX_SCRIPT = ${JSON.stringify((await readFile(new URL('../scripts/job-mailbox.gs.txt', import.meta.url), 'utf8')).replaceAll('\r\n', '\n').split(HOME_ORIGIN).join(SITE_ORIGIN))};\n`,
+  `const AGENT_APP = ${JSON.stringify(computerApp?.about || null)}, COMPUTER_SCRIPTS = ${JSON.stringify(joinScripts())};\n`,
   ...source,
   `export default createWorker(new Map(${JSON.stringify(assets)}));\n`,
 ].join('\n'));

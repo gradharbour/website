@@ -415,3 +415,15 @@ body.staff-page .s-ops .d-kpi .d-num { font-variant-numeric: tabular-nums; white
 }
 body.staff-page .s-hero .d-kpi .d-split { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 5px; }
 body.staff-page .s-hero .d-kpi .d-split b { font-size: clamp(.95rem, 2.2vw, 1.35rem); font-variant-numeric: tabular-nums; }
+/* The computers of the team (staff-computers.js): the state beside the name, the sentence under it, and the line to paste in full. */
+body.staff-page #computers .portal-actions select { width: auto; min-height: 38px; padding-block: 4px; font-size: 14px; }
+body.staff-page #computers .s-member h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; overflow-wrap: anywhere; }
+body.staff-page #computers .s-member p { overflow-wrap: anywhere; }
+body.staff-page #computer-add { margin-top: 10px; }
+body.staff-page .cd-form .cp-code { min-height: 0; font: 13px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; overflow-wrap: anywhere; resize: none; }
+body.staff-page .cp-line { display: grid; gap: 12px; }
+body.staff-page .cp-line:empty { display: none; }
+body.staff-page .cp-steps { display: grid; gap: 6px; margin: 0; padding-inline-start: 1.3em; font-size: 14.5px; }
+html body.customer-page.dash .cd-form .button[aria-pressed="true"] { border-color: var(--d-accent); color: var(--d-accent); }
+@media (pointer: coarse), (max-width: 699px) { body.staff-page #computers .portal-actions select { min-height: 44px; } }
+@media (max-width: 699px) { body.staff-page #computers .portal-actions select { flex: 1 0 100%; } }

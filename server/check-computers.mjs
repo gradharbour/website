@@ -1,0 +1,235 @@
+import assert from 'node:assert/strict';
+import { readFile, readdir } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
+import { createHash } from 'node:crypto';
+import worker from '../dist/server/index.js';
+
+// The team's computers (computers.mjs, docs/COMPUTERS.md): a line that is good once, one key per computer that belongs to a person, an owner
+// who allows the computer of an admin, pause and problems, taking away, and nobody else who sees or gets anything of it.
+
+const sql = new DatabaseSync(':memory:');
+sql.limits.compoundSelect = 5;
+sql.exec('PRAGMA foreign_keys=ON');
+const migrations = new URL('../drizzle/', import.meta.url);
+for (const name of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) sql.exec(await readFile(new URL(name, migrations), 'utf8'));
+class Statement {
+  constructor(query, args = []) { this.query = query; this.args = args; }
+  bind(...args) {
+    const indexed = [];
+    const query = this.query.replace(/\?(\d+)/g, (_, index) => { indexed.push(args[Number(index) - 1]); return '?'; });
+    return new Statement(query, indexed.length ? indexed : args);
+  }
+  exec() {
+    const prepared = sql.prepare(this.query);
+    if (prepared.columns().length) return { success: true, results: prepared.all(...this.args) };
+    return { success: true, results: [], meta: prepared.run(...this.args) };
+  }
+  async first() { return this.exec().results[0] || null; }
+  async all() { return this.exec(); }
+  async run() { return this.exec(); }
+}
+const DB = { prepare: (query) => new Statement(query), async batch(queries) {
+  sql.exec('BEGIN');
+  try { const result = queries.map((query) => query.exec()); sql.exec('COMMIT'); return result; }
+  catch (error) { sql.exec('ROLLBACK'); throw error; }
+} };
+const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', BUCKET: { get: () => null, put() {}, delete() {} }, GRADHARBOUR_OWNER_EMAIL: 'owner@example.com', GRADHARBOUR_CONTACT_KEY: 'c'.repeat(32), GRADHARBOUR_PUBLIC_EMAIL: 'gradharbour@example.com' };
+const origin = 'https://gradharbour.example';
+const as = (id) => ({ origin, 'oai-authenticated-user-id': id, 'oai-authenticated-user-email': id + '@example.com' });
+const [owner, mate, other, desk, booker, customer] = ['owner', 'mate', 'other', 'desk', 'booker', 'aoife'].map(as);
+let ip = 0;
+async function raw(path, { method = 'GET', data, headers = {} } = {}) {
+  return worker.fetch(new Request(origin + path, { method, headers: { ...headers, 'CF-Connecting-IP': '192.0.2.' + (ip++ % 250 + 1), ...(data ? { 'content-type': 'application/json' } : {}) }, body: data ? JSON.stringify(data) : undefined }), env);
+}
+async function call(path, options = {}, status = 200) {
+  const response = await raw(path, options), text = await response.text();
+  assert.equal(response.status, status, (options.method || 'GET') + ' ' + path + ' ' + text.slice(0, 300));
+  return text ? JSON.parse(text) : {};
+}
+const post = (path, headers, data, status) => call(path, { method: 'POST', headers, data }, status);
+const agent = (path, key, { method = 'GET', data } = {}, status) => call('/api/agent/' + path, { method, data, headers: { authorization: 'Bearer ' + key } }, status);
+const get = (query, ...args) => sql.prepare(query).get(...args);
+const put = (query, ...args) => sql.prepare(query).run(...args);
+const minutes = (count) => new Date(Date.now() + count * 60000).toISOString();
+const sha = (text) => createHash('sha256').update(text).digest('hex');
+let made = 0;
+const newKey = () => 'gha_' + String(++made).padStart(43, 'k');
+
+for (const [id, name] of [['aoife', 'Aoife'], ['brian', 'Brian']]) {
+  await post('/api/account', as(id));
+  await call('/api/me/details', { method: 'PUT', headers: as(id), data: { values: { name, locations: 'Dublin', educationLevel: 'master', roles: 'Analyst', skills: 'SQL' } } });
+  put("INSERT INTO application_permissions (candidate_id, mode, revision, cv_id, profile_json, updated_at) VALUES (?, 'active', 1, 'cv', '{}', ?)", id, minutes(-900));
+  put("INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, granted_by, granted_at, updated_by, updated_at) VALUES (?, ?, 'application-support', '2025-01-01', '2099-12-31', 'owner@example.com', ?, 'owner@example.com', ?)", id + '-s', id, minutes(-900), minutes(-900));
+  put("INSERT INTO applydesk_autopilot (candidate_id, running, daily_cap, started_at, updated_by, updated_at) VALUES (?, 1, 4, ?, 'owner@example.com', ?)", id, minutes(-900), minutes(-900));
+}
+const access = (email, role, enabled = true) => call('/api/staff/access', { method: 'PUT', headers: owner, data: { email: email + '@example.com', role, enabled } });
+for (const [email, role] of [['mate', 'admin'], ['other', 'admin'], ['desk', 'applications'], ['booker', 'bookings']]) await access(email, role);
+
+// ---------- The line ----------
+const LIST = '/api/staff/computers';
+const line = async (who, system = 'windows', status = 201) => { const answer = await post(LIST + '/invites', who, { system }, status); return { ...answer, ticket: answer.line?.match(/join\/([A-Za-z0-9_-]{43})\//)[1] }; };
+const join = (ticket, key, label, status = 201) => call('/api/agent/join/' + ticket, { method: 'POST', data: { code: sha(key), label, app: 'v1' } }, status);
+for (const who of [desk, booker, customer]) {
+  await call(LIST, { headers: who }, 403);
+  await line(who, 'windows', 403);
+}
+const first = await line(owner);
+assert.equal(first.line, 'irm ' + origin + '/api/agent/join/' + first.ticket + '/windows | iex');
+assert.match((await line(owner, 'mac')).line, /^curl -fsSL https:\/\/\S+\/mac \| bash$/);
+await line(owner, 'linux', 422);
+assert(!JSON.stringify(sql.prepare('SELECT * FROM agent_invites').all()).includes(first.ticket), 'the ticket is not stored');
+const script = await raw('/api/agent/join/' + first.ticket + '/windows');
+assert.equal(script.headers.get('cache-control'), 'no-store');
+const text = await script.text();
+assert(text.includes(first.ticket) && text.includes(origin) && !text.includes('{{'), 'the program has the address and the ticket');
+assert.match(await (await raw('/api/agent/join/' + 'x'.repeat(43) + '/windows')).text(), /^Write-Host "This line was used already/);
+await call('/api/agent/join/' + 'x'.repeat(43), {}, 404);
+assert.equal((await call('/api/agent/join/' + first.ticket)).state, 'open');
+
+// ---------- An owner's computer counts at once, one line makes one computer ----------
+const key1 = newKey();
+assert.deepEqual(await join(first.ticket, key1, 'Desk PC'), { name: 'owner-desk-pc', state: 'allowed' });
+assert.deepEqual(await join(first.ticket, key1, 'Desk PC', 200), { name: 'owner-desk-pc', state: 'allowed' }, 'the same code again gets the same answer');
+await join(first.ticket, newKey(), 'Thief', 409);
+assert.match(await (await raw('/api/agent/join/' + first.ticket + '/windows')).text(), /was used already/);
+const me = await agent('me', key1);
+assert.deepEqual([me.holder, me.label, me.works, me.system], ['owner@example.com', 'Desk PC', 'auto', 'windows']);
+const twin = newKey();
+assert.equal((await join((await line(owner)).ticket, twin, 'Desk PC')).name, 'owner-desk-pc-2');
+const race = await line(owner), raceKeys = [newKey(), newKey()];
+const raced = await Promise.all(raceKeys.map((key) => raw('/api/agent/join/' + race.ticket, { method: 'POST', data: { code: sha(key), label: 'Race' } })));
+assert.deepEqual(raced.map((answer) => answer.status).sort(), [201, 409], 'two computers with one line: one comes in');
+const late = await line(owner);
+put('UPDATE agent_invites SET expires_at = ? WHERE id = ?', minutes(-1), late.id);
+await join(late.ticket, newKey(), 'Late', 404);
+
+// ---------- The program: the team's alone ----------
+const zip = await raw('/api/agent/app', { headers: { authorization: 'Bearer ' + key1 } });
+const bytes = Buffer.from(await zip.arrayBuffer());
+assert.equal(sha(bytes), me.app.sha256);
+assert.equal((await raw('/api/agent/app', { headers: { authorization: 'Bearer ' + key1, 'if-none-match': zip.headers.get('etag') } })).status, 304);
+assert.equal((await raw('/api/agent/app')).status, 401);
+for (const [who, status] of [[{}, 404], [customer, 404], [booker, 200]]) assert.equal((await raw('/staff-computer.zip', { headers: who })).status, status);
+assert(bytes.length < 3e6 && !/clients\/demo|\/tests\/|gradharbour\/join|\.env|confirmations/.test(bytes.toString('latin1')), 'no made-up people, no tests, no keys');
+
+// ---------- An admin's computer waits for an owner ----------
+const asked = await line(mate, 'mac'), key2 = newKey();
+assert.deepEqual(await join(asked.ticket, key2, 'MacBook von Mate'), { name: 'mate-macbook-von-mate', state: 'waiting' });
+await agent('me', key2, {}, 401);
+assert.equal((await call('/api/agent/join/' + asked.ticket)).state, 'waiting');
+const ownersList = await call(LIST, { headers: owner });
+assert.deepEqual(ownersList.requests.map((row) => [row.holder, row.label, row.mine]), [['mate@example.com', 'MacBook von Mate', false]]);
+assert(ownersList.mayAllow && !(await call(LIST, { headers: other })).requests.length, 'another admin does not see the request');
+assert(JSON.stringify(await post('/api/staff/alerts', owner)).includes('wants to add a computer: MacBook von Mate'), 'the owners hear of it with the hourly look at the site');
+const request = LIST + '/requests/' + ownersList.requests[0].id;
+await post(request, mate, { allow: true }, 403);
+await post(request, owner, {}, 422);
+await post(request, owner, { allow: true });
+await post(request, owner, { allow: false }, 404);
+assert.equal((await call('/api/agent/join/' + asked.ticket)).state, 'allowed');
+assert.equal((await agent('me', key2)).holder, 'mate@example.com');
+const no = await line(mate), noKey = newKey();
+await join(no.ticket, noKey, 'Second');
+await post(LIST + '/requests/' + get('SELECT id FROM agent_invites WHERE allowed IS NULL AND used_at IS NOT NULL').id, owner, { allow: false });
+assert.equal((await call('/api/agent/join/' + no.ticket)).state, 'refused');
+await agent('me', noKey, {}, 401);
+for (let n = 0; n < 8; n += 1) await line(mate);
+await line(mate, 'windows', 429);
+
+// ---------- Work: orders, pause, problems, two computers and one customer ----------
+const beat = (key, data = {}) => agent('beat', key, { method: 'POST', data: { schema: 'gradharbour.applyjet.beat.v1', ...data } });
+const lease = (key, id, stage, status) => agent('leases', key, { method: 'POST', data: { candidateId: id, email: id + '@example.com', stage, seconds: 3600 } }, status);
+const order = async (id) => { put("INSERT INTO engine_orders (id, candidate_id, kind, note, state, asked_by, asked_at, expires_at) VALUES (?, ?, 'run', '', 'waiting', 'owner@example.com', ?, ?)", Number(id.slice(1)), id === 'o1' ? 'aoife' : 'brian', minutes(0), minutes(1440)); };
+await order('o1');
+const heard = await beat(key1, { app: 'v0', take: 1 });
+assert.deepEqual([heard.orders.length, heard.works, heard.app.version], [1, 'auto', me.app.version]);
+assert.equal((await beat(key2, { take: 5 })).orders.length, 0, 'an order goes to one computer');
+await lease(key1, 'aoife', 'tailor');
+await lease(key2, 'aoife', 'tailor', 409);
+assert.equal((await agent('roster', key2)).people.find((person) => person.candidateId === 'aoife').lookedAt, null);
+const steps = JSON.stringify([{ step: 'find', at: minutes(-9), seconds: 60, count: 1 }]);
+put("INSERT INTO engine_runs (id, candidate_id, agent, state, steps_json, started_at, beat_at, finished_at) VALUES ('run-0001', 'brian', 'owner-desk-pc', 'done', ?, ?, ?, ?)", steps, minutes(-10), minutes(-5), minutes(-5));
+assert(get("SELECT finished_at AS at FROM engine_runs WHERE id = 'run-0001'").at === (await agent('roster', key2)).people.find((person) => person.candidateId === 'brian').lookedAt, 'a fresh computer sees when anybody looked last');
+const limit = { code: 'claude-limit', until: minutes(90) };
+assert.equal((await beat(key1, { take: 5, problem: limit })).orders.length, 0);
+assert.equal(get("SELECT state FROM engine_orders WHERE id = 1").state, 'waiting', 'a computer that can not work gives its order back');
+const row = async (name, who = owner) => (await call(LIST, { headers: who })).computers.find((one) => one.name === name);
+assert.deepEqual([(await row('owner-desk-pc')).problem.stops, (await row('owner-desk-pc')).problem.until], [true, limit.until]);
+await beat(key1); // an older tool says nothing about problems, and nothing changes
+assert((await row('owner-desk-pc')).problem);
+await agent('beat', key1, { method: 'POST', data: { schema: 'gradharbour.applyjet.beat.v1', problem: { code: 'nonsense' } } }, 422);
+await beat(key1, { problem: null });
+assert.equal((await row('owner-desk-pc')).problem, null);
+await call(LIST + '/owner-desk-pc', { method: 'PATCH', headers: other, data: { works: 'paused' } }, 403);
+await call(LIST + '/owner-desk-pc', { method: 'PATCH', headers: owner, data: { works: 'sometimes' } }, 422);
+await call(LIST + '/owner-desk-pc', { method: 'PATCH', headers: owner, data: { works: 'paused', label: 'Office' } });
+assert.deepEqual([(await beat(key1, { take: 5 })).orders.length, (await row('owner-desk-pc')).label, (await row('owner-desk-pc')).works], [0, 'Office', 'paused']);
+await lease(key1, 'brian', 'find', 409);
+await lease(key1, 'aoife', 'tailor'); // what it has it finishes
+put("INSERT INTO engine_runs (id, candidate_id, agent, state, step, note, steps_json, started_at, beat_at) VALUES ('run-0002', 'aoife', 'mate-macbook-von-mate', 'working', 'write', 'Acme, Analyst', '[]', ?, ?)", minutes(-3), minutes(-1));
+const busy = await row('mate-macbook-von-mate', mate);
+assert.deepEqual([busy.now.name, busy.now.step, busy.on, busy.mine, busy.may], ['Aoife', 'write', true, true, true]);
+assert.equal((await row('mate-macbook-von-mate', other)).may, false);
+
+// ---------- The key renews itself ----------
+const renewed = newKey();
+await agent('me/key', key1, { method: 'POST', data: { code: sha(renewed) } });
+await agent('me', key1, {}, 401);
+assert.equal((await agent('me', renewed)).name, 'owner-desk-pc');
+await agent('me/key', renewed, { method: 'POST', data: { code: sha(renewed) } });
+const old = (await post('/api/staff/agents', owner, { name: 'desk-old' }, 201)).key;
+await agent('me/key', old, { method: 'POST', data: { code: sha(newKey()) } }, 403);
+const before = await call('/api/staff/agents', { headers: owner });
+assert.deepEqual(before.agents.map((one) => one.name), ['desk-old'], 'the list of keys has no computers');
+await call('/api/staff/agents/owner-desk-pc', { method: 'DELETE', headers: owner }, 404);
+await agent('me', renewed);
+assert.equal(JSON.stringify(sql.prepare('SELECT * FROM agent_keys').all()).includes('gha_'), false);
+
+// ---------- Taken away, and an access that ends ----------
+await call(LIST + '/mate-macbook-von-mate', { method: 'DELETE', headers: other }, 403);
+await call(LIST + '/owner-desk-pc-2', { method: 'DELETE', headers: owner });
+await agent('me', twin, {}, 401);
+await order('o2');
+await beat(key2, { take: 5 });
+await lease(key2, 'brian', 'tailor');
+assert(get("SELECT COUNT(*) AS n FROM engine_orders WHERE taken_by = 'mate-macbook-von-mate' AND state = 'taken'").n >= 1);
+const open = await line(other);
+assert.equal((await call('/api/staff/access', { headers: owner })).members.find((one) => one.email === 'mate@example.com').computers, 1);
+const answer = await access('mate', 'applications');
+assert.deepEqual([answer.computers, answer.member.role], [1, 'applications']);
+await agent('me', key2, {}, 401);
+assert.deepEqual({ ...get("SELECT (SELECT COUNT(*) FROM agent_leases WHERE agent = 'mate-macbook-von-mate') AS leases, (SELECT COUNT(*) FROM engine_orders WHERE state = 'taken') AS orders, (SELECT COUNT(*) FROM engine_runs WHERE state = 'working') AS runs, (SELECT COUNT(*) FROM agent_invites WHERE holder = 'mate@example.com' AND used_at IS NULL) AS invites") }, { leases: 0, orders: 0, runs: 0, invites: 0 });
+assert.equal((await call('/api/staff/access', { headers: owner })).members.find((one) => one.email === 'other@example.com').computers, undefined);
+await access('other', 'admin', false);
+await call('/api/agent/join/' + open.ticket, {}, 404);
+// Even a key that nobody took away opens nothing when its person is gone from the list in another way.
+put("INSERT INTO agent_keys (name, key_hash, scope, created_by, created_at, holder, label, system) VALUES ('ghost', ?, 'all', 'x', ?, 'other@example.com', 'Ghost', 'mac')", sha('gha_' + 'g'.repeat(43)), minutes(0));
+assert.match((await agent('roster', 'gha_' + 'g'.repeat(43), {}, 401)).error, /no longer on the team/);
+await agent('me', renewed, { method: 'DELETE' });
+await agent('me', renewed, {}, 401);
+const words = sql.prepare("SELECT DISTINCT action FROM staff_activity WHERE action LIKE 'Computer%' ORDER BY action").all().map((one) => one.action);
+assert.deepEqual(words, ['Computer added', 'Computer allowed', 'Computer asks to be added', 'Computer changed', 'Computer line made', 'Computer refused', 'Computer renewed its key', 'Computer taken away']);
+
+// ---------- The panel under Team, with clicks ----------
+const { openPage } = await import('../scripts/page-probe.mjs');
+globalThis.setInterval = () => 0; // the look once a minute would keep this check from ending
+const page = await openPage({ html: ['team'], modules: ['staff-computers.js'], session: { role: 'owner', email: 'owner@example.com', can: ['ops', 'team', 'audit'] },
+  fetch: (path, init) => raw(path, { method: init?.method, data: init?.body && JSON.parse(init.body), headers: owner }) });
+const at$ = (id) => page.document.getElementById(id);
+at$('computers').hidden = false;
+page.show('team');
+await page.modules.staffComputers.openComputers();
+await page.until(() => at$('computer-now').textContent.startsWith('No computer is on'), 'the words when nothing works');
+page.button('Add a computer', at$('computers')).click();
+await page.until(() => page.button('Windows'), 'the window');
+page.button('Windows').click();
+await page.until(() => page.document.querySelector('.cp-code'), 'the line');
+const shown = page.document.querySelector('.cp-code').value;
+assert.match(shown, /^irm https:\/\/gradharbour\.example\/api\/agent\/join\/[^/]+\/windows \| iex$/);
+await join(shown.match(/join\/([^/]+)/)[1], newKey(), 'Office');
+await new Promise((resolve) => setTimeout(resolve, 3500)); // the window looks every four seconds
+await page.until(() => /Office is added/.test(page.document.body.textContent), 'the window says that the computer is there');
+assert.match(at$('computer-list').textContent, /Office.*Not seen yet.*Yours · Windows/s);
+page.button('Remove', at$('computer-list').children.find((row) => row.textContent.startsWith('Office'))).click();
+await page.until(() => at$('computer-feedback').textContent === 'Office is removed.', 'it is taken away');
+console.log('Passed the computers of the team: the line, the requests, orders and pause, the key, taking away, and who sees nothing of it.');

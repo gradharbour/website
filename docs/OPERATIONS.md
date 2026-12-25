@@ -210,6 +210,10 @@ Open a customer and go to **Account**. **Add** a site's login (the password box 
 - A customer who was asked for a detail gets one reminder after 24 hours, unless their service is paused, stopped or over. A reminder that fails is tried three times, then one owner task "ApplyJet reminders failing". Three failed runs in a row for a customer make an owner task, and so does a tool that is missed (Alerts, below). A disconnected job mailbox is reported to the customer.
 - Each customer gets one weekly email on Monday and one monthly email on the 1st, whether ApplyJet or a person sent the applications. The 08:00 UTC run on Monday makes the first 20 weekly reports, the hourly run makes the rest and the monthly ones, 20 a run, and the 5-minute job sends four at a time. `docs/CRM.md` ("Customers: weekly and monthly reports") says who gets one. ApplyJet has no weekly email of its own any more.
 
+### Computers of the team
+
+Team > Computers shows which computers work, for whom, and what stops one. Each owner and admin adds their own with one line; an owner allows those of the admins ([COMPUTERS.md](COMPUTERS.md)).
+
 ### Cloud run
 
 A Claude Code cloud routine can start ApplyJet every hour (`docs/APPLYJET.md`, `applyjet/gradharbour/rules/RUN.md`). It finishes with counts and short reasons only. Run summaries show in the customer's window.

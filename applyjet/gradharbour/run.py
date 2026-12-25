@@ -36,6 +36,7 @@ import batch  # noqa: E402
 import clients  # noqa: E402
 import companies  # noqa: E402
 import db  # noqa: E402
+import few  # noqa: E402
 import gradharbour as gh  # noqa: E402  tools/gradharbour.py
 import one_role  # noqa: E402
 import progress  # noqa: E402
@@ -363,12 +364,15 @@ def start(a):
         raise gh.LinkError(f"This run works for {ws.client()} only, and start is about everybody.")
     link, store, problems, left = gh.Link(*gh.settings(a.agent)), db.Store(), [], []
     with contextlib.closing(store), gh.claimed(store, ws.ME) as alive:
-        data = gh.on_roster(link)
+        data, answer = gh.on_roster(link), None
+        if few.most() is not None:                               # a computer of the team reads only whom it is going to work for
+            answer, _ = progress.beat(link, store, take=1, force=True)
+            data["people"] = few.picked(gh, store, data, answer.get("orders") or [])
         for r in gh.roster(link, store, True, data):
             if r["state"] in ("delete", "unsure"):
                 problems.append(f"{r['client'] or r['name']}: {r['why']}")
         progress.keep(gh, store, next=progress.clock(HOUR))
-        answer, _ = progress.beat(link, store, force=True)
+        answer = answer or progress.beat(link, store, force=True)[0]
         people = {p["candidateId"]: p for p in data["people"]}
         here = {cid: people[g["id"]] for cid, g in gh.linked(store).items() if g["id"] in people}
         for cid in here:                                         # what broke off, and what waited for the network
@@ -406,11 +410,13 @@ def start(a):
                 x["why"] = "we looked for them less than two hours ago"
             if cid in unsent:
                 x["why"] = "their last run is not at GradHarbour yet: the next start sends it"
+        few.looked(rows, here)
         busy = [cid for cid, x in rows.items() if x["worker"]]
         for cid in [c for c in orders if rows[c]["hard"] and c not in busy and c not in unsent]:
             for o in orders.pop(cid):
                 progress.end_order(gh, store, o["id"], "failed", f"No work for this customer now: {rows[cid]['why']}")
-        due = [c for c in rows if c not in busy and c not in unsent and not rows[c]["hard"] and (c in orders or {"find", "tailor"} & set(rows[c]["for"]))]
+        due = [c for c in rows if c not in busy and c not in unsent and not rows[c]["hard"] and (c in orders or answer.get("works", "auto") == "auto" and {"find", "tailor"} & set(rows[c]["for"]))]
+        due = [] if answer.get("works") == "paused" else due       # the team paused this computer (Operations > Team > Computers)
         due.sort(key=lambda c: c not in orders)                  # what the team asked for comes first, else the order of tools/batch.py
         free = min(batch.places(list(rows.values()), a.customers), data.get("parallel") or 8)
         ready = []
@@ -614,8 +620,9 @@ def finish_one(link, store, cid, failed=None, cloud=False):
     gh.set_run(store, cid, None)
     held = [x["job"] for x in out["waits"] if x["kind"] == "cv" and x["job"] in (run.get("ready") or [])]
     if held:
-        store.set_remote(cid, gh.CONN, "agent_runs", "held", None, "", {"jobs": held})
-    papers = [x for x in out["waits"] if x["kind"] != "match"]   # a role that nobody has read is found again
+        store.set_remote(cid, gh.CONN, "agent_runs", "held", None, "", {"jobs": held, "at": time.time()})
+    papers = [x for x in out["waits"] if x["kind"] != "match" and not re.match(gh.NEWER, x["why"])]     # a role that nobody has read is found again, and
+                                                                 # a CV that came too late, after another one or an approval, is thrown away
     if cloud and papers:
         out["problems"].append(f"{cid}: not deleted, because GradHarbour does not have everything yet ({papers[0]['job']}: {papers[0]['why']}). Settle that, then: "
                                f"python tools/gradharbour.py push {cid} --send, and python tools/clients.py delete {cid} --yes")

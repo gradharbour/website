@@ -73,7 +73,7 @@ const GOES = [['role', 'roles'], ['support', 'messages'], ['website', 'messages'
 const LEVEL = { applications: 'Applications', bookings: 'Bookings' };
 const STAYS = { admin: { applications: 'Roles and tasks stay', bookings: 'Website messages, chats and tasks stay' } };
 const OPENS = { applications: 'Applications can not open customers and messages.', bookings: 'Bookings can not open customers and roles.' };
-export async function askLeaving(button, { email, role, next }) {
+export async function askLeaving(button, { email, role, next, computers = 0 }) {
   const name = workName(email), leaves = next === 'none', gone = GOES.filter(([kind]) => mayHave(role, kind) && !mayHave(next, kind));
   let team = null;
   button.setAttribute('aria-busy', 'true');
@@ -92,7 +92,7 @@ export async function askLeaving(button, { email, role, next }) {
     ...team.people.filter(may).map((person) => [person.email, workName(person.email) + you(person.email) + (person.away ? ', away' : '')]).sort((a, b) => a[1].localeCompare(b[1]))] }) : null;
   return new Promise((done) => {
     const form = el('form', { class: 'cd-form sh-form' }, el('p', { class: 'ws-has', text: words }),
-      el('p', { class: 'cd-ws-sub', text: leaves ? 'Access ends on their next click. What they did stays in the log.' : OPENS[next] + ' ' + (STAYS[role]?.[next] || 'Tasks stay') + ' with ' + name + '.' }),
+      el('p', { class: 'cd-ws-sub', text: leaves ? 'Access ends on their next click. What they did stays in the log.' : OPENS[next] + ' ' + (STAYS[role]?.[next] || 'Tasks stay') + ' with ' + name + '.' + (computers ? ' ' + (computers === 1 ? 'Their computer stops' : 'Their ' + computers + ' computers stop') + ' at once.' : '') }),
       to, el('div', { class: 'cd-actions' }, el('button', { type: 'submit', class: 'button primary compact', text: leaves ? 'Remove access' : 'Make ' + LEVEL[next] })));
     form.addEventListener('submit', (event) => { event.preventDefault(); done({ giveTo: to?.querySelector('select').value || null, shared: Boolean(any) || !team }); closeSheet(); });
     openSheet({ title: leaves ? 'Remove the access of ' + name : 'Give ' + name + ' the access ' + LEVEL[next], kicker: email, body: form, opener: button, closed: () => done(null) });

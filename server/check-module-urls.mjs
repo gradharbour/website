@@ -76,10 +76,10 @@ const startOf = (page) => {
 };
 const [customerStart, staffStart] = ['dashboard.html', 'staff.html'].map(startOf);
 assert.ok(customerStart.has('portal-shared.js') && ![...customerStart].some((name) => name.startsWith('staff-')), 'no script of the team on the page of the customer');
-const LATER = ['staff-contacts.js', 'staff-settings.js', 'staff-canvas.js', 'staff-canvas-model.js', 'staff-workflow.js', 'staff-automations.js', 'staff-control.js', 'staff-control-runs.js', 'staff-engine-sheet.js', 'staff-activity.js'];
+const LATER = ['staff-contacts.js', 'staff-settings.js', 'staff-canvas.js', 'staff-canvas-model.js', 'staff-workflow.js', 'staff-automations.js', 'staff-control.js', 'staff-control-runs.js', 'staff-engine-sheet.js', 'staff-activity.js', 'staff-computers.js'];
 for (const name of LATER) assert.ok(assets.has('/' + name) && !staffStart.has(name), name + ' is read when its tab is opened');
 assert.deepEqual([...text(assets.get('/staff.js')).matchAll(/\bimport\('\/([\w-]+\.js)\?v=/g)].map((match) => match[1]).sort(),
-  ['staff-activity.js', 'staff-automations.js', 'staff-contacts.js', 'staff-control.js', 'staff-settings.js', 'staff-workflow.js']);
+  ['staff-activity.js', 'staff-automations.js', 'staff-computers.js', 'staff-contacts.js', 'staff-control.js', 'staff-settings.js', 'staff-workflow.js']);
 
 // The hash in an import is the hash of the file as served, so the year-long cache rule in the worker applies to it.
 // (The team's own scripts are for the team alone: check-team-only.mjs.)

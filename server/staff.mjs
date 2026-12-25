@@ -62,6 +62,8 @@ function roleCan(role) {
 function staffNeed(pathname, method) {
   if (pathname === '/api/staff/access') return 'team';
   if (pathname === '/api/staff/activity') return 'audit';
+  // The team's computers (computers.mjs): owners and admins see and add them, the handler looks whose it is. Allowing the one of an admin is for owners.
+  if (pathname.startsWith('/api/staff/computers/requests/')) return 'team';
   if (pathname === '/api/staff/agents' || pathname.startsWith('/api/staff/agents/')) return method === 'GET' ? 'audit' : 'team';
   if (pathname === '/api/staff/application-service') return method === 'GET' ? 'service' : 'service-control';
   if (pathname.startsWith('/api/staff/application-service/') || pathname === '/api/staff/cv-cleanup') return 'service-control';
@@ -168,8 +170,9 @@ async function operationsRole(env, user) {
 
 async function listStaffAccess(env, owner) {
   const members = new Map(legacyBookingAccounts(env).map((email) => [email, { email, role: 'bookings', enabled: true, source: 'settings', grantedBy: null, updatedAt: null }]));
-  const rows = await all(stmt(env.DB, 'SELECT email, enabled, role, access, granted_by AS grantedBy, updated_at AS updatedAt FROM booking_access'));
-  for (const row of rows) members.set(row.email, { email: row.email, role: staffLevel(row), enabled: row.enabled === 1, source: 'team', grantedBy: row.grantedBy, updatedAt: row.updatedAt });
+  const rows = await all(stmt(env.DB, `SELECT email, enabled, role, access, granted_by AS grantedBy, updated_at AS updatedAt,
+    (SELECT COUNT(*) FROM agent_keys k WHERE k.holder = booking_access.email AND k.revoked_at IS NULL) AS computers FROM booking_access`));
+  for (const row of rows) members.set(row.email, { email: row.email, role: staffLevel(row), enabled: row.enabled === 1, source: 'team', grantedBy: row.grantedBy, updatedAt: row.updatedAt, ...(row.computers ? { computers: row.computers } : {}) });
   members.delete(owner.email);
   for (const email of ownerEmails(env)) members.delete(email);
   // The owners stand in the list for the screen, beside the members and never among them: nobody changes them here.
@@ -214,6 +217,8 @@ async function updateStaffAccess(request, env, owner) {
     over = workHandOver(db, owner, team, email, to, lost, !input.enabled, at);
   }
   owner.tracked = true; // The batch below writes its own activity row, only when access really changes.
+  // Their computers stop at once (computers.mjs). Only an owner or an admin has one.
+  const computers = left.includes('ops') ? [] : computersEnd(db, { holder: email }, at);
   let results;
   try {
     // The first statement fails, and with it the whole batch, when the row is not the one read above any more: two owners never mix.
@@ -234,6 +239,7 @@ async function updateStaffAccess(request, env, owner) {
     ...(left.includes('apply') ? [] : applyLetGo(db, owner, email, at)),
     // Somebody who left gets no line of the bell any more (notices.mjs), and starts with an empty one when they come back.
     ...(input.enabled && level !== 'none' ? [] : [stmt(db, 'DELETE FROM staff_notices WHERE email = ?', email)]),
+    ...computers,
     accessRow(db, email),
     ]);
   } catch (error) {
@@ -242,7 +248,8 @@ async function updateStaffAccess(request, env, owner) {
     throw error;
   }
   const [saved] = results.at(-1).results;
-  return json({ saved: true, member: { email, role: staffLevel(saved), enabled: saved.enabled === 1 }, ...(over ? { given: over.given(results.slice(2)) } : {}) });
+  const stopped = computers.length ? results.at(-1 - computers.length).results.length : 0;
+  return json({ saved: true, ...(stopped ? { computers: stopped } : {}), member: { email, role: staffLevel(saved), enabled: saved.enabled === 1 }, ...(over ? { given: over.given(results.slice(2)) } : {}) });
 }
 
 const ENQUIRY_STATES = new Map([
@@ -656,6 +663,7 @@ async function staffRoute(request, env, url, user) {
   if (crmResponse) return crmResponse;
   const launchResponse = await launchRoute(request, env, url, user);
   if (launchResponse) return launchResponse;
+  if (pathname === '/api/staff/computers' || pathname.startsWith('/api/staff/computers/')) return staffComputersRoute(request, env, url, user);
   const alertsResponse = await opsAlertsRoute(request, env, url);
   if (alertsResponse) return alertsResponse;
   if (method === 'GET') {

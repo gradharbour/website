@@ -85,6 +85,7 @@ STOP = threading.Event()             # Ctrl+C: every customer ends the current c
 OFFICE = threading.Lock()            # LibreOffice needs a lot of memory: one PDF at a time
 
 SENT = ("applied", "interview", "offer", "rejected")        # our statuses that mean: an application went out
+NEWER = "GradHarbour has another CV for this role already|the team approved this role with"      # what cv() says when ours came too late
 ENDED = ("closed", "skipped", "dropped")                    # ... and: no more work on this job
 THEIRS = {"applied": "submitted", "interview": "interview", "offer": "offer", "rejected": "rejected", "dropped": "withdrawn"}
 OURS = {v: k for k, v in THEIRS.items()}
@@ -933,7 +934,7 @@ def old_job(store, cid, d, t, base, out, part):
 def new_job(store, cid, t, out, part):
     """A job that somebody else put on the customer's list at GradHarbour."""
     new = {**{k: v for k, v in t["says"].items() if v not in EMPTY}, **news({}, t), "status": t["status"], "source": "GradHarbour",
-           "external": {CONN: t["info"]}, "activity": [event("created", None, t["status"])], **({"handoff": WITH_TEAM} if t["status"] == part else {})}
+           "external": {CONN: t["info"]}, "activity": [event("created", None, t["status"])], **({"handoff": WITH_TEAM} if t["status"] == part else {"handoff": plain(t["waits"], 200)} if t.get("waits") and t["status"] not in ENDED else {})}       # a person has it since a run on another computer
     d, state = store.add(cid, "applications", new, ACTOR)
     if state == "duplicate":                                     # a second opening with the same company and role
         d = store.put(cid, "applications", {"id": f"{d['id'][:100]}-{t['id'][:8]}", **new}, ACTOR)[0]
@@ -970,7 +971,7 @@ def jobs_there(ctx):
                 "cv": m.get("reviewCvFilename"), "notes": a.get("notes"), "updates": updates}
         out.append({
             "id": m["id"], "url": m["url"], "status": status, "sent": done, "application": a.get("id"), "decision": m.get("decision"),
-            "cv": m.get("reviewCvSha256"), "cv_id": m.get("reviewCvId"), "news": updates, "info": {k: v for k, v in info.items() if v not in EMPTY},
+            "cv": m.get("reviewCvSha256"), "cv_id": m.get("reviewCvId"), "waits": m.get("waitsFor"), "news": updates, "info": {k: v for k, v in info.items() if v not in EMPTY},
             "says": {"company": m["company"], "role": m["role"], "location": m["location"] if m["location"] != NO_PLACE else None, "link": m["url"],
                      "date": a.get("submittedOn"), "follow_up": a.get("followUpOn"), "confirmation": a.get("evidenceUrl"),
                      "ats_score": (m.get("reviewCvAtsScore") if hound else None)}})

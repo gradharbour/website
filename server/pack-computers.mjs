@@ -1,0 +1,57 @@
+// The program for the team's computers (docs/COMPUTERS.md), packed by the build from applyjet/: only files that git knows, so no data of a customer
+// that lies in the folder can come with it. The same files give the same zip, whatever computer builds it: line ends, order and times are fixed.
+import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { crc32, deflateRawSync } from 'node:zlib';
+
+const ROOT = fileURLToPath(new URL('../', import.meta.url));
+// What a computer needs to work: the tools, our part, the lists and the empty profile. Not the tests, the papers about it, or the agents of the repository.
+const PACKED = /^(?:LICENSE|THIRD_PARTY\.md|requirements\.txt|tools\/(?!.*_test\.py)|gradharbour\/(?!upstream\/|join\/)|config\/|db\/(?!README)|data\/(?!confirmations|settings)|profile\.template\/|prompts\/|clients\/README\.md|\.claude\/skills\/)/;
+const TEXT = /\.(?:py|pyw|md|txt|json|toml|csv|html|css|js|sh|ps1)$|(?:^|\/)LICENSE$/;
+
+export function zipOf(files) {
+  const parts = [], central = [];
+  let at = 0;
+  for (const [name, bytes] of files) {
+    const packed = deflateRawSync(bytes, { level: 9 }), path = Buffer.from(name), head = Buffer.alloc(30), entry = Buffer.alloc(46);
+    head.writeUInt32LE(0x04034b50, 0); head.writeUInt16LE(20, 4); head.writeUInt16LE(0x0800, 6); head.writeUInt16LE(8, 8);
+    head.writeUInt16LE(0, 10); head.writeUInt16LE(0x5c21, 12); // midnight, 1 January 2026
+    head.writeUInt32LE(crc32(bytes), 14); head.writeUInt32LE(packed.length, 18); head.writeUInt32LE(bytes.length, 22); head.writeUInt16LE(path.length, 26);
+    entry.writeUInt32LE(0x02014b50, 0); entry.writeUInt16LE(20, 4); head.copy(entry, 6, 4, 30); entry.writeUInt32LE(at, 42);
+    parts.push(head, path, packed);
+    central.push(entry, path);
+    at += 30 + path.length + packed.length;
+  }
+  const list = Buffer.concat(central), end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(files.length, 8); end.writeUInt16LE(files.length, 10); end.writeUInt32LE(list.length, 12); end.writeUInt32LE(at, 16);
+  return Buffer.concat([...parts, list, end]);
+}
+
+// { version, sha256, bytes } and the zip. null where git is not there: such a site gives out no program.
+export function packComputers() {
+  let names;
+  try {
+    names = execFileSync('git', ['ls-files', '-z', 'applyjet'], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).split('\0');
+  } catch {
+    return null;
+  }
+  names = names.map((name) => name.slice('applyjet/'.length)).filter((name) => PACKED.test(name) && existsSync(join(ROOT, 'applyjet', name))).sort();
+  if (!names.includes('gradharbour/pc.py')) return null;
+  const files = names.map((name) => {
+    const bytes = readFileSync(join(ROOT, 'applyjet', name));
+    return [name, TEXT.test(name) ? Buffer.from(bytes.toString('utf8').replaceAll('\r\n', '\n')) : bytes];
+  });
+  const hash = createHash('sha256');
+  for (const [name, bytes] of files) hash.update(name + '\0' + bytes.length + '\0').update(bytes);
+  const version = hash.digest('hex').slice(0, 12), zip = zipOf([...files, ['VERSION', Buffer.from(version + '\n')]]);
+  return { zip, about: { path: '/staff-computer.zip', version, sha256: createHash('sha256').update(zip).digest('hex'), bytes: zip.length } };
+}
+
+// The two short programs that a line starts. The server puts the address and the ticket in (computers.mjs).
+export const joinScripts = () => Object.fromEntries([['windows', 'windows.ps1', '\r\n'], ['mac', 'mac.sh', '\n']].map(([system, name, end]) => {
+  const path = join(ROOT, 'applyjet', 'gradharbour', 'join', name);
+  return [system, existsSync(path) ? readFileSync(path, 'utf8').replace(/\r?\n/g, end) : ''];
+}));

@@ -55,6 +55,8 @@ def worth(d, score):
 
 
 def version():
+    with contextlib.suppress(OSError), open(os.path.join(ROOT, "VERSION"), encoding="utf-8") as f:       # packed for the team's computers
+        return f.read().strip()
     up = ws.read_json(os.path.join(ROOT, "gradharbour", "upstream", "UPSTREAM.json")) or {}
     return f"{str(up.get('date'))[:10].replace('-', '.')}+{str(up.get('commit'))[:7]}"
 
