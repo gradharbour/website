@@ -43,7 +43,8 @@ import world  # noqa: E402
 import ws  # noqa: E402
 
 HOUR = 3600
-POOL_TIME, POOL_DAYS, POOL_TEXT = 2 * HOUR, 7, 8000      # the jobs of all boards are read again after two hours; an advert is cut to so many characters
+POOL_TIME, POOL_DAYS, POOL_TEXT = 110 * 60, 7, 8000      # the jobs of all boards are read again with every second hourly run; an advert is cut to so many characters
+batch.FIND_AGAIN = 1.5                                   # hours after a run until we search again for this customer: with the next reading of the boards
 MOST_ROLES = 15                                          # roles for one customer in one plan
 OTHERS = ("followup", "apply", "ready_to_submit", "close", "skip")    # steps of tools/tracker.py that no agent does here: the team does them, or clean_up()
 CV_STEPS = ("keywords", "write", "build", "gates", "fix-resume")
@@ -97,7 +98,7 @@ def jobs_found(link):
 
 
 def pool(link, store, problems):
-    """Every job that is open somewhere, read once in two hours for everybody. The file is beside the database and holds nothing about a customer."""
+    """Every job that is open somewhere, read once in about two hours for everybody. The file is beside the database and holds nothing about a customer."""
     path = os.path.join(os.path.dirname(os.path.abspath(ws.db_path())), "gradharbour-jobs.json")
     kept = ws.read_json(path) or {}
     if 0 <= time.time() - kept.get("at", 0) < POOL_TIME:
@@ -276,6 +277,8 @@ def start(a):
         for cid, x in rows.items():
             if x["why"] == "paused":
                 x["why"] = not_started(store, cid) if here[cid].get("autopilot") else "the team has not started them, or paused them: Operations > Control, Start"
+            if x["why"] == "the last search brought nothing more":
+                x["why"] = "we looked for them less than two hours ago"
             if cid in unsent:
                 x["why"] = "their last run is not at GradHarbour yet: the next start sends it"
         busy = [cid for cid, x in rows.items() if x["worker"]]
