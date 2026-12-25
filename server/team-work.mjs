@@ -731,7 +731,7 @@ async function workMenuRoute(request, env, user) {
     ON CONFLICT(email) DO UPDATE SET menu = excluded.menu`, user.email, pages && pages.join(), now()).run();
   return json({ menu: pages });
 }
-const workMenuOf = async (env, user) => (await stmt(env.DB, 'SELECT menu FROM staff_people WHERE email = ?1', user.email).first())?.menu?.split(',') ?? null;
+const workMenuOf = async (env, user) => (await accountStanding.of(env, user)).menu?.split(',') ?? null; // read with the log-in (account-auth.mjs)
 
 const WORK_CHOICE_TEXTS = { roleDays: 'A role is due the same day or after 1, 2 or 3 working days.', messageDays: 'A message is due the same day or after 1 or 2 working days.', daysOff: 'Choose the days off, and leave at least one working day.',
   roleLimit: 'Roles a day: no limit, or 5 to 30.', mail: 'The morning email is on or off.', mailHour: 'The morning email goes at 8, 9 or 10 in the morning.', needsMail: 'The email for roles that need a person is on or off.' };

@@ -6,7 +6,7 @@
 (() => {
   'use strict';
 
-  const CHOICE = 'gh-staff-side', PLACE = 'gh-menu-button'; // "open", "min" or "float"; "right 0.86": the side, and how far down
+  const CHOICE = 'gh-staff-side', PLACE = 'gh-menu-button'; // "open", "min" or "float"; "right 0.97": the side, and how far down
   const root = document.documentElement;
   const narrow = matchMedia('(max-width: 1023px)');
   const small = matchMedia('(max-width: 720px), (max-height: 560px)');
@@ -18,7 +18,7 @@
     const away = small.matches || choice === 'float';
     root.classList.toggle('s-side-off', away);
     root.classList.toggle('s-side-min', !away && (choice === 'min' || (choice !== 'open' && narrow.matches)));
-    const [side, down] = (place || 'right 0.86').split(' ');
+    const [side, down] = (place || 'right 0.97').split(' ');
     root.classList.toggle('s-menu-left', side === 'left');
     root.style.setProperty('--menu-at', String(Math.min(1, Math.max(0, Number(down) || 0))));
     show();
@@ -33,7 +33,13 @@
       menu.classList.toggle('g-float', away);
       setTimeout(() => dispatchEvent(new Event('resize')), 260); // the mark under the open page measures again (dash-premium.js)
     }
-    document.querySelector('#staff-side-toggle .s-tab-name').textContent = root.classList.contains('s-side-min') ? 'Expand menu' : 'Collapse menu';
+    const min = root.classList.contains('s-side-min');
+    document.querySelector('#staff-side-toggle .s-tab-name').textContent = min ? 'Expand menu' : 'Collapse menu';
+    // Icons alone say their name beside them (dash-detail.js). It stands outside the menu, which cuts off what is wider than it is.
+    for (const entry of menu.querySelectorAll('.s-tabs > a, .s-side-toggle')) {
+      if (min) entry.setAttribute('data-tip', entry.querySelector('.s-tab-name').textContent.trim()); else entry.removeAttribute('data-tip');
+      entry.toggleAttribute('data-tip-side', min);
+    }
   }
   apply();
   narrow.addEventListener('change', apply);

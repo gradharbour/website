@@ -50,7 +50,7 @@ html:not(.s-side-off) body.staff-page .s-side {
 html:not(.s-side-off) body.staff-page .s-side .s-tabs {
   --row: clamp(30px, calc((100dvh - var(--s-top-h, 64px) - 100px) / 16), 44px);
   flex: 0 1 auto; flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: 1px; min-height: 0; max-width: none; padding: 6px; border-radius: 20px;
-  overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none;
+  overflow: hidden auto; scrollbar-width: none;
 }
 @media (pointer: coarse) { html:not(.s-side-off) body.staff-page .s-side .s-tabs { --row: 44px; } }
 html:not(.s-side-off) body.staff-page .s-side .s-tabs > a { flex: none; gap: 12px; height: var(--row); min-height: 0; padding: 0 12px; border-radius: 14px; font-size: 14px; }
@@ -73,16 +73,12 @@ body.staff-page :is(.s-side-toggle, .s-side-arrange):focus-visible { outline: 2p
 body.staff-page .s-side-toggle .s-chev { transform-box: fill-box; transform-origin: center; }
 html:not(.s-side-off) body.staff-page .s-side-foot { display: none; }
 
-/* Minimized: icons only. A tab's name shows beside it on hover or keyboard focus, and screen readers still read it. */
+/* Minimized: icons only. A page's name shows beside it on hover or keyboard focus (data-tip, staff-side.js), and screen readers still read it. */
 html.s-side-min body.staff-page .s-side { padding-inline: 10px 8px; }
 html.s-side-min body.staff-page :is(.s-side .s-tabs > a, .s-side-toggle) { justify-content: center; padding: 0; }
 html.s-side-min body.staff-page .s-side-arrange { display: none; }
 html.s-side-min body.staff-page .s-side-toggle .s-chev { transform: scaleX(-1); }
-html.s-side-min body.staff-page .s-side .s-tab-name {
-  position: absolute; top: 50%; left: calc(100% + 12px); z-index: 5; padding: 6px 10px; border-radius: 8px; background: var(--ink); color: var(--canvas);
-  font: 600 13px/1.2 var(--font); white-space: nowrap; transform: translateY(-50%); opacity: 0; pointer-events: none; transition: opacity .12s ease;
-}
-html.s-side-min body.staff-page :is(.s-side .s-tabs > a, .s-side-toggle):is(:hover, :focus-visible) .s-tab-name { opacity: 1; }
+html.s-side-min body.staff-page .s-side .s-tab-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 html.s-side-min body.staff-page .s-side-toggle { position: relative; }
 html.s-side-min body.staff-page .s-side .s-tabs .s-count {
   position: absolute; top: 3px; right: 5px; min-width: 16px; margin: 0; padding: 0 4px; font-size: 10px; line-height: 16px;
@@ -95,7 +91,7 @@ html.s-side-min body.staff-page .s-side .s-tabs .s-count {
 /* Behind the round button. --menu-at says how far down it stands: 0 under the top bar, 1 at the lower edge. It is dragged there, or moved with
    the arrow keys, and html.s-menu-left has it at the left. Sheets, windows and the bar of what is ticked lie over it. */
 body.staff-page .s-fab {
-  position: fixed; z-index: 28; top: calc(var(--s-top-h, 60px) + 8px + var(--menu-at, .86) * (100dvh - var(--s-top-h, 60px) - 72px)); right: 12px;
+  position: fixed; z-index: 28; top: calc(var(--s-top-h, 60px) + 8px + var(--menu-at, .97) * (100dvh - var(--s-top-h, 60px) - 72px)); right: 12px;
   display: none; place-items: center; width: 56px; height: 56px; padding: 0; cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
 }
 html body.customer-page.dash.staff-page .s-fab { border-radius: 50%; }
@@ -128,7 +124,7 @@ body.staff-page .s-side-foot { display: flex; flex: none; flex-wrap: wrap; align
 body.staff-page .s-side-foot p { flex: 1 1 160px; margin: 0; }
 @media (max-height: 560px) { html.s-side-off body.staff-page .s-side:popover-open { width: min(680px, calc(100vw - 24px)); } }
 /* The last line of a page can be scrolled out from under the button. */
-html.s-side-off body.staff-page .shell.portal-main { padding-bottom: 96px; }
+html.s-side-off body.staff-page .shell.portal-main { padding-bottom: 112px; }
 
 /* The list "Arrange the menu". */
 body.staff-page .s-arrange { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 14px; }
@@ -471,7 +467,7 @@ body.staff-page .s-agent-key input { flex: 1 1 260px; min-width: 0; font: 13px/1
 body.staff-page .s-log code { font: 600 12.5px/1 ui-monospace, SFMono-Regular, Consolas, monospace; letter-spacing: .02em; user-select: all; }
 body.staff-page #more-activity { margin-top: 8px; }
 /* The log scrolls in its own box so 50 rows never stretch the page. Wide screens: one line per event. */
-body.staff-page #staff-activity { max-height: 420px; overflow-y: auto; overscroll-behavior: contain; border-block: 1px solid var(--d-line); }
+body.staff-page #staff-activity { max-height: 420px; overflow-y: auto; border-block: 1px solid var(--d-line); }
 @media (min-width: 700px) {
   body.staff-page #staff-activity > li { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 12px; padding: 6px 0; }
   body.staff-page #staff-activity p { margin: 0; }

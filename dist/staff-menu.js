@@ -5,7 +5,7 @@
 // The round button, which a phone always has and a computer when the person wants it: it is dragged to where it is out of the way, and opens all
 // pages in its place. Where it stands is kept on this device (staff-side.js).
 import { api } from '/portal-shared.js';
-import { openSheet } from '/dash-detail.js';
+import { bindTips, hideTip, openSheet } from '/dash-detail.js';
 import { el } from '/staff-crm-kit.js';
 import { workToast } from '/staff-give.js';
 
@@ -83,6 +83,7 @@ function follow(down, target, { from, move, end }) {
       held = true;
       target.setPointerCapture(down.pointerId);
       target.classList.add('is-dragging');
+      hideTip();
       from?.();
     }
     move(event);
@@ -140,6 +141,7 @@ function carry(down, entry, handle, entries, done) {
   });
 }
 
+bindTips(); // the names beside the icons of a minimized menu
 // At the side: the mouse takes a page where it stands. A finger scrolls there, and uses the list.
 nav.addEventListener('dragstart', (event) => event.preventDefault());
 nav.addEventListener('pointerdown', (event) => {
@@ -154,7 +156,7 @@ nav.addEventListener('pointerdown', (event) => {
 // ---------- The list "Arrange the menu" ----------
 const UP = 'm6 14.5 6-6 6 6', DOWN = 'm6 9.5 6 6 6-6', GRIP = 'M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01';
 const PLACES = { 'right high': 'Right, at the top', 'right middle': 'Right, in the middle', 'right low': 'Right, at the bottom', 'left high': 'Left, at the top', 'left middle': 'Left, in the middle', 'left low': 'Left, at the bottom' };
-const HEIGHTS = { high: 0.05, middle: 0.5, low: 0.86 };
+const HEIGHTS = { high: 0.05, middle: 0.5, low: 0.97 };
 const standsAt = () => [root.classList.contains('s-menu-left') ? 'left' : 'right', Number(getComputedStyle(root).getPropertyValue('--menu-at'))];
 function openArrange(event) {
   const said = el('p', { class: 'c-sr', role: 'status' }), rows = el('ol', { class: 's-order' });

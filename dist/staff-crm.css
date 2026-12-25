@@ -117,6 +117,13 @@ body.staff-page .crm-chats .wa-chat:focus-visible { outline-offset: -2px; }
 body.staff-page .crm-chats .wa-chat-top { flex-wrap: nowrap; align-items: baseline; }
 body.staff-page .crm-chats .wa-chat-top > strong { min-width: 0; overflow: hidden; font-size: 15px; text-overflow: ellipsis; white-space: nowrap; }
 body.staff-page .crm-chat-about { flex: 1 1 0; min-width: 0; overflow: hidden; color: var(--d-ink-2); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+/* In a narrow list the channel stands on a line of its own: beside a long name nothing of it was left. */
+body.staff-page .crm-chats { container: chats / inline-size; }
+@container chats (max-width: 420px) {
+  body.staff-page .crm-chats .wa-chat-top { flex-wrap: wrap; gap: 0 8px; }
+  body.staff-page .crm-chats .wa-chat-top > strong { flex: 1 1 0; }
+  body.staff-page .crm-chat-about:not(:empty) { order: 1; flex-basis: 100%; }
+}
 body.staff-page .crm-chats time { flex: none; color: var(--d-ink-2); font-size: 13px; }
 body.staff-page .crm-chat-words { display: flex; align-items: center; gap: 8px; min-height: 26px; }
 body.staff-page .crm-chat-words > .wa-chat-last { flex: 1 1 0; min-width: 0; color: var(--d-ink-2); font-size: 14px; }
@@ -722,6 +729,9 @@ body.staff-page .ct-people .ct-state .crm-chips { gap: 4px; }
 body.staff-page .ct-people .ct-wide { width: 25%; }
 body.staff-page .ct-people .ct-owner { width: 104px; }
 body.staff-page .ct-people .ct-when { width: 106px; }
+/* Between a phone and a laptop the name keeps its place. Who looks after the person, and the company, stand in the sheet. */
+@media (max-width: 1100px) { body.staff-page .ct-people .ct-owner { display: none; } }
+@media (max-width: 900px) { body.staff-page .ct-people .ct-wide { display: none; } }
 body.staff-page .ct-companies .ct-name { width: 28%; }
 body.staff-page .ct-companies .ct-people-count { width: 80px; }
 body.staff-page .ct-import-list .ct-name { width: 26%; }

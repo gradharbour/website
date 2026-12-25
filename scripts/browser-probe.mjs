@@ -8,6 +8,7 @@
 //   await page.until('document.title', 'a title');    waits until the expression is true, and returns its value
 //   await page.quiet();                               every answer the page asked for is here and drawn
 //   await page.drag('.c-tabs a', 'Jobs', 0, 90);      takes hold of it and lets it go 90 px further down: a finger on a phone, the mouse on a computer
+//   await page.wheel(30, 400, 300);                   turns the wheel of the mouse 300 px down, with the mouse at 30, 400
 //   page.problems                                     script errors, refused requests, whatever the console shows in red
 //   page.dialogs                                      questions of the browser itself ("beforeunload"), each answered with yes
 //   page.requests                                     what the page asked its server for: "GET /api/progress"
@@ -190,13 +191,17 @@ export async function openBrowser(check, { worker, env, people }) {
       if (phone) await ask('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
       else await ask('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x + across, y: y + down, button: 'left', clickCount: 1 });
     }
+    async function wheel(x, y, down) {
+      await ask('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+      await ask('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY: down });
+    }
     async function press(key) {
       const code = { key, code: key, windowsVirtualKeyCode: KEYS[key] };
       await ask('Input.dispatchKeyEvent', { type: 'keyDown', ...code, ...({ Enter: { text: '\r' }, ' ': { text: ' ' } }[key]) });
       await ask('Input.dispatchKeyEvent', { type: 'keyUp', ...code });
     }
     const page = {
-      problems, dialogs, requests, run, until, click, drag, press,
+      problems, dialogs, requests, run, until, click, drag, wheel, press,
       sees: (css, text) => until(`Boolean(sight(${quote(css, text)}))`, css + (text === undefined ? '' : ' "' + text + '"')),
       async quiet() {
         for (const end = performance.now() + PATIENCE; ; await sleep(30)) {

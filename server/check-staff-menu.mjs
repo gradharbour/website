@@ -122,6 +122,18 @@ try {
   await page.sees('#today #cc-firm');
   assert.deepEqual(await order(page), moved('today', 0, moved('customers', 1)), 'after the page was loaded again');
   await fits(page, 'a computer');
+  // Folded to icons: the name of a page stands beside its icon, whole, and no neighbour is hidden under it.
+  await page.click('#staff-side-toggle', 'Collapse menu');
+  await page.until("document.documentElement.classList.contains('s-side-min')", 'the menu folded');
+  await page.run(`document.querySelector('${LINK}[href="#hiring-contacts"]').focus()`);
+  await page.sees('.d-tip', 'Hiring contacts');
+  const [tip, icon] = [await box(page, '.d-tip'), await box(page, LINK + '[href="#hiring-contacts"]')];
+  assert.ok(tip.left >= icon.right && tip.right <= 1280 && tip.top < icon.bottom && tip.bottom > icon.top, JSON.stringify([tip, icon]));
+  assert.equal(await page.run(`document.querySelector('${LINK}[href="#hiring-contacts"]').hasAttribute('aria-describedby')`), false, 'a screen reader has the name already');
+  await page.click('#staff-side-toggle');
+  await page.until("!document.documentElement.classList.contains('s-side-min')", 'the menu with its names');
+  await page.run(`document.querySelector('${LINK}[href="#pipeline"]').focus()`);
+  await page.gone('.d-tip');
   // An order from before a page existed, and from before one was taken away.
   sql.prepare("UPDATE staff_people SET menu = 'tasks,gone,my-work,today,customers' WHERE email = 'olga@example.com'").run();
   await page.goto('/staff');

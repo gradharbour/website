@@ -25,6 +25,12 @@ function place(owner) {
   const box = owner.getBoundingClientRect();
   const tip = ensureTip();
   const width = tip.offsetWidth, height = tip.offsetHeight, gap = 8;
+  // Beside it, for a column of icons (data-tip-side): above or below it would lie on the next one.
+  if (owner.hasAttribute('data-tip-side')) {
+    tip.style.translate = `${Math.round(box.right + gap)}px ${Math.round(Math.max(8, Math.min(innerHeight - height - 8, box.top + (box.height - height) / 2)))}px`;
+    tip.style.transformOrigin = '0 50%';
+    return;
+  }
   let top = box.top - height - gap;
   const below = top < 8;
   if (below) top = box.bottom + gap;
@@ -47,7 +53,8 @@ export function showTip(owner, instant = false) {
   tip.toggleAttribute('data-instant', instant);
   tip.hidden = false;
   const described = (owner.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean);
-  if (!described.includes('d-tip')) owner.setAttribute('aria-describedby', [...described, 'd-tip'].join(' '));
+  if (!described.includes('d-tip') && !owner.textContent.includes(text)) // what a screen reader reads anyway is not read twice
+    owner.setAttribute('aria-describedby', [...described, 'd-tip'].join(' '));
   place(owner);
 }
 

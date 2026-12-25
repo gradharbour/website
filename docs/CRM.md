@@ -6,7 +6,7 @@ The bridge is optional. Without it, Operations, the spam checks, the leads board
 
 ## Views and who sees them
 
-The menu on the left opens with names or folds to icons; the choice is kept on each device. The server checks the role on every request, so a hidden button is never the only protection.
+The server checks the role on every request, so a hidden page or button is never the only protection. The first page of the menu is the one that opens first; until somebody arranges it, that is My work.
 
 | View | What it holds | Owner | Admin | Bookings |
 | --- | --- | --- | --- | --- |
@@ -23,6 +23,14 @@ The menu on the left opens with names or folds to icons; the choice is kept on e
 | Control | Every customer the applying tool works for: start, pause and set up one or up to 100 at once, its runs, the values for everybody (only owners change these), and the older engine folded as the last row | Yes | Yes | Only the older engine |
 
 Only an owner deletes tasks or projects, exports data or changes settings. Admins see every customer's profile, CVs and applications, so Operations asks before granting that role.
+
+### The menu
+
+The pages stand at the left, with their names or folded to icons (Collapse menu), or behind a round button. That choice is kept on each device. Phones and very low screens have no room at the side, so there it is always the button.
+
+- **The button** goes where the thumb is: drag it. It stays at the side where it was let go and at that height, also after a reload. The arrow keys move it too.
+- **The order of the pages** is each person's own. Drag a page in the menu with the mouse, or open **Arrange the menu** and drag it there, or press its arrows. It is kept with the account (`staff_people.menu`, `PUT /api/staff/work/menu`), so it is the same on every device. **Back to the standard order** undoes it. A page that is new stands behind the one it follows in the standard order.
+- `check-staff-menu` does all of this in a real browser. `check-staff-scroll` opens every page of the menu on a computer, a low laptop, a tablet and two phones and stops when a page is wider than the screen, a text is cut off, or something that scrolls does not reach its end.
 
 ## Messages
 
