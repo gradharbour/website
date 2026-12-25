@@ -21,6 +21,7 @@ const refused = (work, pattern) => assert.throws(work, (error) => error.status =
     assert(list.ENGINE_GROUPS.some((group) => group.id === entry.group), entry.key + ' has a group');
     assert(entry.label && !/[\u2014!]/.test(entry.label + (entry.hint || '')), entry.key + ' has a plain label');
     assert(['ops', 'settings'].includes(entry.who) && entry.home, entry.key + ' says who and where');
+    assert(['server', 'tool', 'both'].includes(entry.by), entry.key + ' says who acts on it');
   }
   // What ApplyJet's own files know (config/schema.json, and settings/schedule in db/schema.json of version b2d7988, 24 Dec 2026). A fixed copy,
   // because the tool is not in this repository yet. Every value of the list was also set once through its own config.put: none was refused.
@@ -677,6 +678,7 @@ for (const [path, method] of [[E, 'POST'], [E + '/bulk', 'GET'], [E + '/orders',
 {
   const first = await staff(E + '/defaults');
   assert(calls <= 4, 'defaults: ' + calls);
+  assert.deepEqual([first.own, first.odd, first.toolReads, first.desk, first.spend.version, first.spend.value.cloudRuns], [{}, {}, true, { version: '', team: ['owner@example.com', 'mate@example.com'], cloudLive: false, accountAccessLive: false }, '', 50]);
   assert.deepEqual([first.version, first.changed, first.customer], ['', null, {}]);
   assert.deepEqual(first.team, { autoStart: false, autoClose: false, studioOpen: true, remindHours: 4, sameJob: 2, owner: null, parallel: 4, cloudRuns: 50 });
   assert.equal(first.catalogue.length, list.ENGINE_CATALOGUE.length);
@@ -701,6 +703,11 @@ for (const [path, method] of [[E, 'POST'], [E + '/bulk', 'GET'], [E + '/orders',
   const third = await save(second.version, { customer: { 'schedule.min_fit': null, 'gh.jobs': 'add' } });
   assert.deepEqual(third.customer, { 'gh.jobs': 'add' });
   assert.equal((await beat({ take: 0, since })).changed, null);
+  // How many customers have a value of their own, for each setting. A name nobody knows and a customer who is being deleted are left out.
+  for (const [id, values] of [['cara', '{"schedule.min_fit":90,"gh.skills":4}'], ['aoife', '{"schedule.min_fit":60,"gone":1}'], ['dan', '{"schedule.min_fit":60}']]) put("INSERT INTO engine_settings (candidate_id, settings_json, version, updated_by, updated_at) VALUES (?, ?, 1, 'o', ?)", id, values, minutes(0));
+  put("INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES ('dan', ?)", minutes(0));
+  assert.deepEqual((await staff(E + '/defaults', { who: mate })).own, { 'schedule.min_fit': 2, 'gh.skills': 1 });
+  put('DELETE FROM service_deletion_requests'); put('DELETE FROM engine_settings');
 }
 
 // Start, pause, limit, goal and settings: for one and for many the same way.
@@ -711,7 +718,16 @@ for (const [path, method] of [[E, 'POST'], [E + '/bulk', 'GET'], [E + '/orders',
   assert.deepEqual([...names].sort(), ['aoife', 'brian', 'cara', 'dan']);
   assert.deepEqual([names.indexOf('cara') > 1, before.totals.ready, before.totals.running], [true, 2, 2]);
   const cara = before.customers.find((row) => row.id === 'cara');
-  assert.deepEqual([cara.version, cara.state, cara.running, cara.dailyCap, cara.goal, cara.facts, cara.ownSettings, cara.jobs, cara.minFit], ['0.0', 'ready', false, 12, null, 'none', 0, { mode: 'add', mostToday: 12 }, 70]);
+  assert.deepEqual([cara.version, cara.state, cara.running, cara.dailyCap, cara.goal, cara.facts, cara.ownSettings, cara.jobs, cara.minFit], ['0.0', 'ready', false, 12, null, 'none', 0, { mode: 'add', mostToday: 12, waiting: 0 }, 70]);
+  // What the grid says beside the numbers: the customer's own limits for a score, how many jobs wait, and what ended when. Of nobody else.
+  assert.deepEqual([cara.cvLimits, cara.visaEnded, cara.endedOn, before.tool.reads], [{ goal: 85, lowest: 60 }, false, null, true]);
+  put("INSERT INTO job_finds (id, link, studio_id, title, company, url, fresh_on, title_words, more_words, sent_by, received_at, updated_at) SELECT 900 + value, 'found.example.com/' || value, 'st-' || value, 'Analyst', 'Company', 'https://found.example.com/' || value, '2026-12-24', ' analyst ', ' company ', 'studio', ?1, ?1 FROM json_each('[1,2,3]')", minutes(-9));
+  put("INSERT INTO job_fits (candidate_id, job_id, score, state, changed_by, created_at, updated_at) SELECT CASE value WHEN 3 THEN 'dan' ELSE 'cara' END, 900 + value, 80, CASE value WHEN 2 THEN 'skipped' ELSE 'suggested' END, 'system', ?1, ?1 FROM json_each('[1,2,3]')", minutes(-9));
+  put("UPDATE customer_services SET expires_on = '2026-12-20' WHERE candidate_id = 'dan'");
+  put("INSERT INTO engine_settings (candidate_id, settings_json, version, updated_by, updated_at) VALUES ('dan', '{\"resume.limits.aim\":90}', 1, 'o', ?)", minutes(0));
+  const [one, two] = [await grid('cara'), await grid('dan')];
+  assert.deepEqual([one.jobs.waiting, two.jobs.waiting, two.state, two.endedOn, two.cvLimits], [1, 1, 'service-ended', '2026-12-20', { goal: 90, lowest: 60 }]);
+  put('DELETE FROM job_fits'); put('DELETE FROM job_finds'); put("DELETE FROM engine_settings WHERE candidate_id = 'dan'"); put("UPDATE customer_services SET expires_on = '2099-12-31' WHERE candidate_id = 'dan'");
   assert.deepEqual(before.tool.agents.map((item) => item.name).sort(), ['desk-1', 'desk-2'], 'the scraper is not the tool');
   await staff(E + '?customer=nobody', {}, 404);
 
@@ -722,6 +738,7 @@ for (const [path, method] of [[E, 'POST'], [E + '/bulk', 'GET'], [E + '/orders',
   const look = await bulk(asked, { running: true }, { preview: true });
   assert.deepEqual([look.preview, look.changed, look.customers], [true, 1, ['cara']]);
   assert.deepEqual(look.refused.map((item) => [item.id, item.code]), [['dan', 'visa'], ['nobody', 'unknown'], ['aoife', 'same']]);
+  assert.equal((await grid('dan')).visaEnded, true, 'the grid says it before anybody presses Start');
   assert.equal(get('SELECT MAX(id) AS id FROM staff_activity').id, line);
   assert.equal(get("SELECT 1 AS n FROM applydesk_autopilot WHERE candidate_id = 'cara'"), undefined);
   // Roles that came before the start go into the queue, those of each customer to that customer. A twin is dropped.
@@ -832,6 +849,18 @@ for (const [path, method] of [[E, 'POST'], [E + '/bulk', 'GET'], [E + '/orders',
   await staff(own('dan'), { method: 'PUT', data: { version: '3.5', change: { running: false } } });
   const no = await staff(own('dan'), { method: 'PUT', data: { version: '4.5', change: { running: true } } }, 409);
   assert.deepEqual([no.code, no.error], ['missing-cv', "The customer's CV is not uploaded."]);
+  // A value that is no choice any more counts as not saved, and the sheet still says what it was. Not by the way of a name nobody knows.
+  put("UPDATE engine_settings SET settings_json = '{\"schedule.min_fit\":75,\"gh.skills\":4,\"gone\":1}' WHERE candidate_id = 'cara'");
+  const older = await staff(own('cara'));
+  assert.deepEqual([older.own, older.odd, older.settings['schedule.min_fit']], [{ 'gh.skills': 4 }, { 'schedule.min_fit': 75 }, 70]);
+  // Since when the tool works with exactly this: from the first run that began with it. Another customer's run says nothing.
+  assert.deepEqual([older.toolReads, older.usedSince], [true, null]);
+  for (const [id, who, ago] of [['r-rev-0002', 'cara', -5], ['r-rev-0001', 'cara', -9], ['r-rev-0003', 'dan', -30]]) put("INSERT INTO engine_runs (id, candidate_id, agent, state, settings_rev, started_at, beat_at) VALUES (?, ?, 'desk-1', 'done', ?, ?, ?)", id, who, older.settingsRev, minutes(ago), minutes(ago));
+  const since = (await staff(own('cara'))).usedSince;
+  assert.equal(since, get("SELECT started_at AS at FROM engine_runs WHERE id = 'r-rev-0001'").at);
+  const next = await staff(own('cara'), { method: 'PUT', data: { version: older.version, change: { settings: { 'schedule.min_fit': 70 } } } });
+  assert.deepEqual([next.usedSince, next.odd], [null, {}], 'a change is not in use before a run begins with it');
+  put("DELETE FROM engine_runs WHERE id LIKE 'r-rev-%'");
   // The tool sees the same values as the sheet.
   const seen = await file({ candidateId: 'cara', email: 'cara@example.com' });
   const sheet = await staff(own('cara'));
@@ -870,7 +899,13 @@ for (const [path, method] of [[E, 'POST'], [E + '/bulk', 'GET'], [E + '/orders',
 // Orders from the team.
 {
   const ask = (data, status) => staff(E + '/orders', { method: 'POST', who: mate, data }, status);
+  // A look beforehand says exactly what will happen, and asks for nothing.
+  const newest = get('SELECT MAX(id) AS id FROM staff_activity').id;
+  const look = await ask({ customers: ['aoife', 'cara', 'dan', 'nobody'], kind: 'run', preview: true });
+  assert.deepEqual([get('SELECT COUNT(*) AS n FROM engine_orders').n, get('SELECT MAX(id) AS id FROM staff_activity').id], [0, newest]);
+  await ask({ customers: ['aoife'], kind: 'run', preview: 1 }, 422);
   const first = await ask({ customers: ['aoife', 'cara', 'dan', 'nobody'], kind: 'run' }, 201);
+  assert.deepEqual([look.preview, look.asked.map((item) => item.customer).sort(), look.refused], [true, first.asked.map((item) => item.customer).sort(), first.refused]);
   assert(calls <= 5, 'asking: ' + calls);
   assert.deepEqual([first.asked.map((item) => item.customer).sort(), first.refused.map((item) => [item.customer, item.code])], [['aoife', 'cara'], [['dan', 'paused'], ['nobody', 'unknown']]]);
   // Pressed twice: the open one is told, and there is still one.
@@ -977,6 +1012,9 @@ for (const [path, method] of [[E, 'POST'], [E + '/bulk', 'GET'], [E + '/orders',
   assert.deepEqual((await staff(E + '/runs?state=failed')).runs.map((item) => item.id), ['r-cara-0001']);
   assert((await staff(E + '/runs?customer=brian&state=done')).runs.every((item) => item.customer === 'brian'));
   await staff(E + '/runs?state=odd', {}, 422);
+  // A report of the older tool opens too: its numbers, and nothing it never kept.
+  const older = await staff(E + '/runs/old-01');
+  assert.deepEqual([older.older, older.run.customer, older.run.found, older.run.steps, older.roles, older.cvs, older.order], [true, 'aoife', 3, [], [], [], null]);
   await staff(E + '/runs?before=yesterday', {}, 422);
   const row = await grid('cara');
   assert.deepEqual([row.now, row.lastRun.state, row.lastRun.id], [null, 'failed', 'r-cara-0001']);
