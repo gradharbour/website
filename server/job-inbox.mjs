@@ -189,6 +189,8 @@ const reportCopyJoin = (alias) => `LEFT JOIN customer_addresses copies ON copies
 const REPORT_COPY = 'copies.personal_email AS copyTo, copies.personal_proven_at AS copySince';
 async function reportCopy(env, row) {
   if (!row.copyTo || !['weekly', 'monthly'].includes(row.kind)) return null;
+  // One mail goes to both. When it was refused twice, the second address may be the reason: the customer's own report goes without the copy then.
+  if (row.attempts >= 2) return null;
   const sign = await personalStopSign(env, row.candidate_id, row.copySince);
   if (!sign) return null; // Without a key there is no link to stop them, so no copy goes out.
   return { cc: row.copyTo, line: '\n\nA copy goes to a second address. Stop these copies: ' + automationOrigin(env) + '/api/personal-email?stop=' + encodeURIComponent(row.candidate_id) + '&t=' + encodeURIComponent(sign) };

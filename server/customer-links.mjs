@@ -330,7 +330,8 @@ async function deliverWeekly(env, origin, onlyId = null, { limit = 50 } = {}) {
     const [subject, body] = jobMailCopy(row, origin);
     try {
       const copy = await reportCopy(env, row);
-      await serviceMailSend(env, { idempotencyKey: row.id, to: serviceMailTo(row), cc: copy?.cc, subject, body: body + (copy?.line || '') + customerSignOff() });
+      // Without its copy it is another mail: the sender (Resend) refuses the same key with another content.
+      await serviceMailSend(env, { idempotencyKey: row.copyTo && !copy ? row.id + '-alone' : row.id, to: serviceMailTo(row), cc: copy?.cc, subject, body: body + (copy?.line || '') + customerSignOff() });
       const at = now();
       await batch(db, [stmt(db, 'UPDATE service_mail SET sent_at = ? WHERE id = ? AND sent_at IS NULL', at, row.id), mailActivity(db, row, at)]);
       sent += 1;
