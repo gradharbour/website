@@ -72,6 +72,7 @@ function customerRole(item, row) {
   // cancelled: for a page that was open before the interview had a state.
   if (item.interview) mine.interview = { ...item.interview, ...(item.interview.state === 'cancelled' ? { cancelled: true } : {}) };
   if (row.applicationId === row.id && row.interviewAt) mine.prep = true; // /api/application-service/:id/interview-prep has a page for it
+  if (row.prepared) mine.prepared = row.prepared; // the team shows a page to prepare this interview, at the same address
   return mine;
 }
 

@@ -46,11 +46,11 @@ globalThis.MutationObserver = class { constructor(run) { this.run = run; } obser
 const openTab = () => { view.classList.add('is-active'); for (const one of [...watching]) one.run(); };
 const menu = new Node('a');
 const page = new Node('window');
-page.dispatchEvent = (event) => page.fire(event.type, { detail: event.detail });
+page.dispatchEvent = (event) => { for (const run of page.on.get(event.type) || []) run({ target: page, currentTarget: page, preventDefault() {}, detail: event.detail }); }; // every listener at once, as a browser does
 const place = { hash: '', origin: 'https://queue.invalid', href: 'https://queue.invalid/staff' };
 let said = [];
 let yes = true;
-Object.assign(globalThis, { document: { createElement: (tag) => new Node(tag), getElementById: (id) => (id === 'aq-root' ? root : null), querySelector: (selector) => (selector.includes('#staff-tabs') ? menu : null), body: new Node('body'), addEventListener() {} },
+Object.assign(globalThis, { document: { createElement: (tag) => new Node(tag), getElementById: (id) => (id === 'aq-root' ? root : null), querySelector: (selector) => (selector.includes('#staff-tabs') ? menu : null), querySelectorAll: (selector) => root.querySelectorAll(selector), body: new Node('body'), addEventListener() {} },
   window: Object.assign(page, { confirm: () => yes, location: place }), location: place, addEventListener: page.addEventListener.bind(page) });
 const timers = [];
 const realTimeout = globalThis.setTimeout;

@@ -103,6 +103,10 @@ access gate (they check their own key).
 | `POST /api/agent/cv/:id/cover-letter` | `{candidateId,email,text}`, `text` 1 to 6000 characters | `201 {state:"created",id}` or `200 {state:"duplicate",id}` for the same text. The cover letter the run wrote for that tailored CV (audit item 42); the cloud apply fills it into the form's cover letter box. Only for a version this agent uploaded for this person, under the tailor lease. `422` for empty or too long text, `404` for a version that is not this agent's for this person, `409` once the job's application is recorded. The person sees it on their page once it was sent: the application has `coverLetter: true`, or the letter was typed into a form that was submitted. |
 | `PUT /api/agent/roles/:matchId/advert` | the text of the advert, raw body in UTF-8, `Content-Type: text/plain`, 1 to 60,000 characters, headers `X-Candidate-Id`, `X-Candidate-Email` | `201 {state:"created",id}` or `200 {state:"duplicate",id}` for the same text. Send it once, when the CV of the role is made, so an interview can be prepared after the advert has closed. `matchId` is the `id` the `match` record got. No lease is needed. A new text takes the place of the old one. Plain text only: it is kept and shown as text, to the team only. `404` for a role that is not this person's, `403` when no paid service covers it any more, `409` while the person is paused, stopped or being deleted, `415` for another type, `422` when it is empty or longer. Do not try again after any of these |
 | `POST /api/agent/cv/:id/docx` | the Word (.docx) copy of that CV version, raw body, `Content-Type: application/vnd.openxmlformats-officedocument.wordprocessingml.document`, headers `X-Candidate-Id`, `X-Candidate-Email`, `X-Content-SHA256`, optional `X-Filename` | `201 {state:"created",id,sha256,filename}` or `200 {state:"duplicate",...}` for the same file again. Founder rule (15 Dec 2026): application forms get the tailored Word CV; the cloud apply sends it in place of the PDF. Only for a version this agent uploaded for this person, under the tailor lease and the same service rules as the CV. Up to 2 MB, a zip whose central directory lists `word/document.xml`, matching the SHA-256 (`415`, `413`, `422` otherwise). `409` for a different Word file on the same version (upload a new tailored CV instead) or once the job's application is recorded; `404` for a version that is not this agent's for this person. Stored as `candidate-cv-docx/<id>`, apart from the PDF. |
+| `POST /api/agent/cv/:id/letter` | the cover letter of that CV as a file, raw body, `Content-Type` of Word (as above) or `application/pdf`, the same headers as the Word copy | `201 {state:"created",id,sha256,filename}` or `200 {state:"duplicate",...}` for the same file. One Word file and one PDF for each CV, up to 2 MB each. The text comes first: `409` without it, and a new text takes the files of the older one away. `404`, `409`, `413`, `415` or `422` as for the Word copy; the tool does not send a refused one again. |
+| `PUT /api/agent/cv/:id/words` | `{candidateId,email,source?,gains,weak}`: the words of the CV line by line (up to 30,000 characters), up to 5 `{what,points,kind}` with `kind` skill, ability, word, title or degree, and up to 12 `{line,tip}` | `200 {state:"saved",id}`. What stands beside the score in the window of a CV. The same again changes nothing, a call without `source` keeps the older one. `404` for a CV of another agent or person, `409` once the application is recorded. No line in the activity log |
+| `GET /api/agent/orders/:id?candidateId=` + header `X-Candidate-Email` | | `{order:{id,kind,matchId,note},ask}`: what an order says beyond its note (Orders with papers). Only while this key holds it, else `404`. |
+| `POST /api/agent/orders/:id/answer` | `{candidateId,email,kind,state,message?,answer?}`, `state` `done` or `failed` (then with a `message`) | `201 {state:"saved",id}`, or `200 {state:"duplicate",id}` for the same again. Ends the order. `404` for an order this key does not hold, for another person or of another kind, `409` when it has ended or the answer is about another link. |
 | `POST /api/agent/contacts` | `{contacts:[{email,full_name,title,company,company_domain,kind,verification,source,do_not_contact,opted_out_at,company_size?}]}`, at most 200 | `{results:[{email,state,reason?,removed?}],counts}`. Hiring contacts from the DSM Ops Console or Scrape Studio, only one of them at a time (server/applydesk-contacts.mjs). `kind`: hr, talent, hiring-manager, inbox, other; `verification`: printed, vendor, pattern, unknown. Refused, never stored: personal webmail, an address not at the company's own domain, a one-person firm, an address on the do-not-contact list, the address of anybody who was deleted here or erased in Contacts, unless `kind` is inbox: that is the company's, so it is stored without `full_name` and `title` (the last two answer `opted-out`, with `removed` when an older copy was stored). A record with `do_not_contact` true or an `opted_out_at` puts the address on the do-not-contact list for good and removes any copy. One audit entry a batch, counts only. |
 | `GET /api/agent/contacts/optouts?since=<ISO time>` | | `{optouts:[{email,opted_out_at,source}],next}`, 500 a page, oldest first: the do-not-contact list, for the sender to honour. |
 | `GET /api/agent/jobs?status=&since=&after=&limit=` | | `{jobs:[...],next}`: the jobs Scrape Studio found, oldest change first ([SCRAPE-STUDIO.md](SCRAPE-STUDIO.md)). No customer data. For Scrape Studio's own look at what arrived: ApplyJet does not ask it. GradHarbour compares each job with each customer and puts it on their list itself, or a teammate does. |
@@ -126,7 +130,7 @@ https). A `match` may carry `runId`, the run that found it.
 
 | kind | lease | fields |
 | --- | --- | --- |
-| `match` | find | `company`, `role`, `location` (required), `notes` (the person reads them), `source` (where the run found it, up to 40 characters: `Greenhouse`, `Ashby`, `Lever`, `Workday`, `Workable`, `Personio`, `LinkedIn`, `Indeed`, `Firecrawl`, `Career page`; another name is kept as `Other`; for the team's results by source, audit item 56), `fit`, `route` (https link where the application is made), `needsPerson` (`captcha`, `sign-in`, `account`, `code` or `unreadable`: why an agent cannot finish applying). For a person whose `autopilot` is true, a new match also gets a row in the Apply queue, state `ready-to-decide`, holding `needsPerson` as its reason and `route`. A wrong `needsPerson` or a `route` that is not https is `422`. A job already matched (`duplicate`) changes nothing. |
+| `match` | find | `company`, `role`, `location` (required), `notes` (the person reads them), `source` (where the run found it, up to 40 characters: `Greenhouse`, `Ashby`, `Lever`, `Workday`, `Workable`, `Personio`, `LinkedIn`, `Indeed`, `Firecrawl`, `Career page`; another name is kept as `Other`; for the team's results by source, audit item 56), `fit`, `route` (https link where the application is made), `needsPerson` (`captcha`, `sign-in`, `account`, `code` or `unreadable`: why an agent cannot finish applying), `needsNote` (the same in one sentence of up to 300 characters, for the team only). For a person whose `autopilot` is true, a new match also gets a row in the Apply queue, state `ready-to-decide`, holding `needsPerson` as its reason, `needsNote` as its note and `route`. A row that waits undecided without a reason learns both from a later record. A wrong `needsPerson` or a `route` that is not https is `422`. A job already matched (`duplicate`) changes nothing. |
 | `application` | apply | `cvSha256` (required), `submittedOn` (YYYY-MM-DD, default today), `evidenceUrl` (https), `notes`, `followUpOn` (left out: the customer's `gh.follow_days` after `submittedOn`, none for "Never" or when that day has passed), `coverLetter` (`true` or `false`; left out means not recorded) |
 | `application` with `past: true` | apply | A past application (data rule 9). `submittedOn` (required, from 2020-01-01 to the person's `joinedOn`), `status` (default `submitted`), `statusOn` (required with any other status: the date of that outcome, from `submittedOn` to today), `cvSha256` (required when a CV was uploaded for the job, and must be that CV; left out when none was kept), `evidenceUrl`, `notes`, `coverLetter`. `409` when the job was declined or closed. Answers `created`, or `duplicate` when the job already has an application. |
 | `application` with `appliedBy: "customer"` | apply | The person applied to this job on their own (QA G14, such as the Accenture case). Needs the match, but no team approval and no tailored CV. `submittedOn` (required, from 2020-01-01 to today), `cvSha256` (optional: only when they used the CV uploaded for this job, and must be that CV), `evidenceUrl`, `notes`. The role counts as decided, its Apply queue row moves to Applied, and the person sees "Applied by you", the team "Applied by the customer" (`appliedBy` on applications: `customer` or `team`). `409` when the job was declined or closed; `422` with `past`. Answers `created`, or `duplicate` when the job already has an application. `autopilot.py self-applied` sends it, and in `applyjet/`: `tools/applyjet.py log <job> applied --self`. |
@@ -151,7 +155,7 @@ synced as a match for that person), `X-Content-SHA256` (of the exact file), `X-A
 
 The server enforces the run's rules (audit item 47):
 - A new tailored CV must score 60 or more on ATS Hound (`422`). 60 is the lowest for everybody. A person's own lowest score (`resume.limits.ats`) and the goal (`resume.limits.aim`, 85 when nobody chose another) are in their settings: the tool keeps to them. `X-Past-Application: true` marks the CV that was really sent for a past application; it skips the floor and the cap. Any other value is `422`.
-- At most the person's daily cap of tailored CVs a day (Irish date; `dailyCap` on the roster, default 12). One more is `429`. A CV for an order of the team (`engine_orders`, taken by this key) is always let through and not counted.
+- At most the person's daily cap of tailored CVs a day (Irish date; `dailyCap` on the roster, default 12). One more is `429`. A CV for an order of the team (`engine_orders`, taken by this key) is always let through and not counted. The CVs of "Write all waiting CVs again" are counted, from the moment they are asked for (`builtToday` on the roster).
 - A job the team already approved keeps its CV (`409`, audit item 40). A new CV would undo the team's decision.
 - A new (not past) `application` record whose CV scores under 60 on ATS Hound is `409`.
 
@@ -219,10 +223,37 @@ What comes back:
 | `orders` | every order this key holds: `[{id, candidateId, kind, matchId, note, leaseUntil}]`. An order that is not there any more was taken back |
 | `runsLeftToday` | new runs left today (Control > Defaults > Runs a day) |
 
-An order is held for 15 minutes and every beat makes that longer. One that lapses goes back to waiting and fails after the third
+Orders for one role come before those of "Write all waiting CVs again". An order is held for 15 minutes and every beat makes that longer. One that lapses goes back to waiting and fails after the third
 time; one that nobody takes within 24 hours expires. One run works for each person. A run that does not beat for 20 minutes gives
-way to a new one. Kinds: `run` (a full run), `find`, `cv` and `letter` (for the role `matchId`) and `open-check`. No order can
-apply, log in, send an email or approve.
+way to a new one. Kinds: `run` (a full run), `find`, `cv` and `letter` (for the role `matchId`), `open-check`, `score`
+(a link), `edit` (changed words of a CV) and `prepare` (a page to prepare an interview), see below. No order can apply, log in, send an email or approve.
+
+### Orders with papers
+
+server/engine-papers.mjs. Some orders say more than a note, and some answers are more than a sentence. Both are JSON in
+`engine_order_papers`, one row for an order. The tool reads what is asked with `GET /api/agent/orders/:id` and ends the order with
+`POST /api/agent/orders/:id/answer`, not with the beat. An answer comes once, only from the key that holds the order, and never after a
+teammate took the order back. When the beat or the report of a run calls such an order `done` and no answer came, it ends as `failed`: the
+tool on that computer is older and does not know the order.
+
+| Kind | What is asked (`ask`) | What is answered (`answer`) |
+| --- | --- | --- |
+| `score` | `{link}`: an https address of a public page. `matchId` is a mark made from the link, so the same link is open once for a customer | `{link,score,title,company,location,titleFits,fits,facts,missing}`: the score of the customer's own CV, 0 to 100, the words of the advert that stand in it, the words only their facts have, and the words that are nowhere. Nothing is put on a list |
+| `edit` | `{cvId,text,lines}`: the newest CV of the role, its whole text with the changed words, and only the changed lines `{n,text}` | First the new version comes with `PUT /api/agent/cv`, then `done`. When a check does not pass: `failed` with a `message` and `{lines:[{line,why}],checks:[{name,note}]}`, the lines that stand in no fact and the checks that failed |
+| `prepare` | `{role,company,link,cv,version}`: the role, the text of the CV that was sent, and the version of the page the team saw | `{questions,examples,ask,know}`: four texts, one point in a line. The page is a draft: the customer sees it when a teammate shows it |
+
+`GET /api/agent/orders/:id` also says `made` for an `edit`: true when the new version arrived already, for a tool that lost the answer.
+`done` without a new version is refused (`409`), and so is a CV for an `edit` when the role got a newer version in the meantime. `cv`
+and `edit` are one place: a role has one of them open at a time. A changed CV is made without a model and does not count in the CVs of
+the day. The tool changes nothing in the words. It builds the files, runs every check of facts and score, and keeps nothing when one
+of them does not pass. The older version always stays.
+
+A `prepare` order needs an application that is at the interview, and is made without a model and without a run: questions from the words
+the advert asks for, examples only from lines the confirmed facts prove, and general questions to ask back. An advert that is gone only
+makes the page shorter. When a teammate changed the page after the order, that page stays and the answer is not used.
+
+An advert is text from somebody else. The tool counts its words and follows nothing that stands in it. It opens only public addresses,
+looks at every address on the way, and stops at a file, at a page that is too big and at a log-in page (applyjet/gradharbour/alone.py).
 
 ## Settings
 
@@ -245,17 +276,37 @@ is one line in the activity log, which says that there is a note for the writer 
 | `GET /api/staff/engine/runs/:id` | `{run,order,roles,cvs}`: its steps and waits, the order it answers, the roles it found and the CVs it wrote with their score reports. A report of the older tool has `older: true` and only its numbers |
 | `GET /api/staff/cvs/:id` | one CV for the team: `{cv,customer,role,score,versions,own,contacts,improve}`. A part that was never sent is null or left out, never 0. `404` for a customer who is being deleted |
 | `GET /api/staff/cvs/:id/word` | its Word copy |
+| `GET /api/staff/cvs/:id/letter.docx`, `/letter.pdf` | its cover letter as a file, `404` when there is none. Each download is a line in the activity log |
+| `GET /api/staff/cvs/:id/words` | the words of a CV line by line: `{lines:[{n,part,kind,group,text}],tried:[{n,text}],most}`. Only lines of `kind` `words` can be changed; `title` and `place` come from the facts. `tried` is what was typed the last time when it did not pass |
+| `POST /api/staff/cvs/:id/edit` | `{lines:[{n,text}],takeBack?}`: the order `edit` for the newest version of a role. An empty text takes the line out, and no line can be added. Answers like an order below |
+| `GET /api/staff/roles/:id/interview-page` | the page to prepare the interview of a role: `{page,version,writtenAt,updatedBy,updatedAt,shownBy,shownAt,order,failed,no,most}`. `no` says why nothing can be written now |
+| `POST /api/staff/roles/:id/interview-page` | the order `prepare`. Answers like an order below; `409` while the page is shown |
+| `PUT /api/staff/roles/:id/interview-page` | `{version,page?,shown?}`. `shown: true` shows it to the customer, with the page as it was read; `shown: false` takes it back and needs no page. A change of a shown page is there for the customer at once. At most 6,000 characters, and never a name of our tools |
 | `GET`, `PUT /api/staff/engine/defaults` | the values for everybody: `{catalogue,groups,customer,team,odd,own,toolReads,desk,spend,version,changed}`. `own` says how many customers have a value of their own. Save `{version, change:{customer?,team?}}`; null takes a value away. `owner`, `parallel` and `cloudRuns` are only shown here and are saved where they were (`route` in the list), with the versions in `desk` and `spend` |
 | `POST /api/staff/engine/bulk` | `{preview?, customers:[{id,version}], change}` for 1 to 100 customers. `change` is one of `{running}`, `{dailyCap}`, `{goal}`, `{settings:{key:value}}`, `{clear:"all"}` or `{clear:[keys]}` and `{copyFrom:id}` (without the note for the writer). Answer `{preview,changed,customers,refused:[{id,code,why}]}`. A refusal is for one customer only. With `preview: true` nothing is written |
 | `GET`, `PUT /api/staff/candidates/:id/engine` | one customer: `{customer,catalogue,groups,version,state,missing,running,visaEnded,deleting,dailyCap,goal,own,odd,shared,settings,settingsRev,toolReads,usedSince,facts,changed}`. `odd` holds saved values that are no choice any more; they do not count. `usedSince` is the start of the first run that worked with exactly this. Save `{version, change}` with the same `change` |
 | `GET`, `PUT /api/staff/candidates/:id/facts` | `{state,version,cv,open,draft,confirmed}`. Save `{version,text}` for a new draft, with `confirm: true` for the text a CV may use; `422` while a line says "to be confirmed" |
-| `POST /api/staff/engine/orders` | `{preview?,customers,kind,matchId?,note?,takeBack?}` for 1 to 100 customers. With `preview: true` nothing is asked for. Answer `{asked:[{id,customer}],refused:[{customer,code,why,orderId?}]}`, `201` when something was asked. An order that is open already is refused with its number. `cv` for an approved role is refused with `approved` until `takeBack: true` says that the approval goes back |
+| `POST /api/staff/engine/orders` | `{preview?,customers,kind,matchId?,link?,note?,takeBack?}` for 1 to 100 customers. `score` needs one customer and a `link`. With `preview: true` nothing is asked for. Answer `{asked:[{id,customer}],refused:[{customer,code,why,orderId?}]}`, `201` when something was asked. An order that is open already is refused with its number. `cv` for an approved role is refused with `approved` until `takeBack: true` says that the approval goes back |
+| `POST /api/staff/engine/rewrite` | `{customer,preview?,approved?,fresh?}`: every waiting CV of one customer again. `{waiting,now,room,dailyCap,left:{taken,asked,hand,approved,fresh},asked}`: how many wait, how many of them today, and how many are left out. Never one that is sent, closed, declined, held by a person, asked for already or uploaded by a person. `approved` also takes the approved ones (the approval goes back), `fresh` those written after the last change of facts or settings. The orders are marked (`bulk`): each counts in the daily cap, so only as many are placed as there is room, the oldest CV first. `409` when they changed since the look |
+| `GET /api/staff/engine/scores` | `{scores:[{id,customer,name,state,message,askedBy,askedAt,matchId,link,answer}]}`: the ten links that were scored last. `matchId` is the role when the link is on the list of that customer |
 | `DELETE /api/staff/engine/orders/:id` | takes a waiting or taken order back; `409` when it has ended |
 
 A version is the switch's, a dot and that of the settings, such as `4.3`. Refusal codes of a bulk change: `missing-cv`, `service-off`,
 `service-ended`, `no-facts`, `visa`, `deleting`, `unknown`, `changed`, `same`, `scores`. Of an order: `unknown`, `deleting`, `stopped`,
-`off`, `ended`, `paused`, `not-started`, `open`, `unknown-role`, `sent`, `closed`, `declined`, `taken`, `approved`. When customers are started here,
+`off`, `ended`, `paused`, `not-started`, `open`, `unknown-role`, `sent`, `closed`, `declined`, `taken`, `approved`, `no-interview`. When customers are started here,
 the email that says so goes out with the 5-minute job, and not at all when they are paused again before it went.
+
+## The window of a CV
+
+server/cv-papers.mjs, for the team only. What stands beside a tailored CV is one row in `cv_papers`.
+
+**The cover letter as files.** The tool sends the letter it made as a Word file and as a PDF, with the same look as the CV, after the text of the
+letter. The text stays the one that is read and copied. The window of the CV and the Apply pack have both files as links. The tool checks a letter
+before it goes: one that does not name this role and this company, or says something that is not in the facts, stays with the tool.
+
+**What would raise the score.** The scorer itself works out what each missing word would bring, and the five biggest stand under the score with their
+points. They are no order: a word goes in only when it is true for the customer. Below them are the lines the scorer finds weak, each with its hint.
+A CV from before has neither, and says nothing about it. The words of the CV line by line come with them, so that the team can correct a line.
 
 ## The hourly run
 

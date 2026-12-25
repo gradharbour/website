@@ -248,6 +248,7 @@ async function customerProgress(db, candidateId, { staff = false, mine = false, 
       v.id AS cvVersionId, v.filename AS cvFilename, v.ats_score AS atsScore, ${cvAtsKind('v')} AS atsKind, v.ats_missing_json AS atsMissing,
       v.ats_detail_json AS atsDetail,
       CASE WHEN a.id IS NULL THEN NULL WHEN ${mailSelfApplied('m.id')} THEN 'customer' ELSE 'team' END AS appliedBy
+      ${mine ? `, (SELECT p.version FROM interview_pages p WHERE ${INTERVIEW_SHOWN}) AS prepared` : ''}
       ${staff ? ', q.state AS queue, q.note AS queueNote, q.state_at AS queueAt, q.assignee_email AS own' : ''}
     FROM matches m ${staff ? 'LEFT JOIN applydesk_queue q ON q.match_id = m.id' : ''} LEFT JOIN applications a ON a.match_id = m.id
     LEFT JOIN delegated_work d ON d.id = m.id AND d.candidate_id = m.candidate_id

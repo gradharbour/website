@@ -41,6 +41,11 @@ body.staff-page .jf-bar .crm-check { min-height: 44px; margin-right: auto; }
 body.staff-page .jf-last { display: flex; align-items: center; justify-content: space-between; gap: 4px 12px; margin: 0; padding: 4px 6px 4px 14px; border-radius: 12px; background: var(--d-neutral-soft); color: var(--ink); font-size: 14px; }
 body.staff-page .jf-closed { padding: 2px 16px; }
 body.staff-page .jf-closed > summary h3 { flex: 0 1 auto; }
+/* A pasted link: the score, the words that fit and that are missing, and the form that puts it on the list. */
+body.staff-page .jf-grid > label.jf-wide { grid-column: span 2; }
+body.staff-page .jf-main .jf-words { margin-top: 8px; font-size: 13.5px; line-height: 1.45; }
+body.staff-page .jf-put { grid-column: 1 / -1; margin: 6px 0; }
+body.staff-page .jf-put[hidden] { display: none; }
 /* Asking Scrape Studio: the boxes in even columns, then what is sent. */
 body.staff-page .jf-ask { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 body.staff-page .jf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr)); align-items: start; gap: 12px; }
@@ -73,12 +78,13 @@ body.staff-page .jf-far progress { flex: 0 1 240px; height: 6px; accent-color: v
   body.staff-page .jf-who > .cd-seg { justify-self: stretch; }
   body.staff-page .jf-who > .cd-seg button { flex: 1 0 auto; min-height: 44px; padding: 0 6px; font-size: 13px; }
   body.staff-page .jf-who > .cd-seg .jf-count { margin-left: 4px; padding: 0 4px; min-width: 0; }
+  body.staff-page .jf-long { display: none; }
   body.staff-page .jf-bar { gap: 4px 8px; padding: 6px 10px; }
   body.staff-page .jf-bar .button { flex: 1 1 auto; padding: 0 12px; white-space: nowrap; }
   body.staff-page .jf-bar .crm-check { font-size: 14px; white-space: nowrap; }
   body.staff-page .jf-bar .crm-check { flex: 0 1 auto; }
-  body.staff-page .jf-grid > .pick.is-wide { grid-column: auto; }
-  body.staff-page .jf-list > li:is(.jf-job, .jf-request):not(.empty) { grid-template-columns: minmax(0, 1fr); }
+  body.staff-page .jf-grid > :is(.pick.is-wide, label.jf-wide) { grid-column: auto; }
+  body.staff-page .jf-list > li:is(.jf-job, .jf-request, .jf-scored):not(.empty) { grid-template-columns: minmax(0, 1fr); }
   body.staff-page .jf-job > .button { width: 100%; }
   body.staff-page #jf-search > .button { grid-column: 1 / -1; }
   body.staff-page .jf-part .crm-toolbar input { min-height: 44px; }

@@ -132,6 +132,13 @@ const OPS = {
   },
   async readFacts({ id }) { return site('GET', `/api/staff/candidates/${encodeURIComponent(id)}/facts`, owner); },
   async order(order) { return site('POST', '/api/staff/engine/orders', owner, order); },
+  // Words of a CV that somebody of the team changed in its window: { cv, lines: [{ n, text }], takeBack }.
+  async edit({ cv, ...data }) { return site('POST', `/api/staff/cvs/${cv}/edit`, owner, data); },
+  async window({ cv }) { return { ...await site('GET', `/api/staff/cvs/${cv}`, owner), words: (await site('GET', `/api/staff/cvs/${cv}/words`, owner)).lines }; },
+  // The page to prepare an interview: { match, page } saves it, { match, ask: true } asks the tool for it, { match } reads it.
+  async interviewPage({ match, ask, page, version, shown }) {
+    return site(ask ? 'POST' : page ? 'PUT' : 'GET', `/api/staff/roles/${match}/interview-page`, owner, page && { page, version, shown });
+  },
   async orderBack({ id }) { await site('DELETE', '/api/staff/engine/orders/' + id, owner); },
   async runs({ limit }) { await site('PUT', '/api/staff/crm/settings', owner, { key: 'spend', value: { whatsappAi: 0, cloudRuns: limit, digest: false } }); },
   async agent({ name }) { return { key: (await site('POST', '/api/staff/agents', owner, { name })).key }; },
@@ -166,13 +173,15 @@ const OPS = {
   fault({ path = '/api/agent/', times = 1, after = 0, status = 500, error = 'Something went wrong.', lose = false, headers = {} }) {
     faults.push({ path, times, after, status, error, lose, headers });
   },
+  noFaults() { faults.length = 0; },
   // Everything kept about each person, for the tests to compare.
   state() {
     const people = Object.fromEntries(rows('SELECT id, email FROM candidates').map(({ id, email }) => [id, { email, matches: [], cvs: [], applications: [], updates: [], runs: [], working: [], deliverables: [] }]));
     for (const row of rows(`SELECT id, candidate_id AS who, company, role, location, url, notes, source, decision, decline_reason AS declineReason, run_id AS runId,
       closed_at AS closedAt, closed_reason AS closedReason, fit_json AS fit, eval_json AS eval FROM matches ORDER BY created_at, id`)) people[row.who].matches.push({ ...row, fit: JSON.parse(row.fit || 'null'), eval: JSON.parse(row.eval || 'null') });
-    for (const row of rows(`SELECT id, candidate_id AS who, match_id AS matchId, filename, sha256, ats_score AS ats, ats_detail_json AS detail, ats_missing_json AS missing, run_id AS runId,
-      docx_sha256 AS docx, cover_letter_text AS letter FROM application_cv_versions ORDER BY created_at, id`)) people[row.who].cvs.push({ ...row, stored: files.has('candidate-cvs/' + row.id) });
+    for (const row of rows(`SELECT v.id, v.candidate_id AS who, match_id AS matchId, filename, sha256, ats_score AS ats, ats_detail_json AS detail, ats_missing_json AS missing, run_id AS runId,
+      docx_sha256 AS docx, cover_letter_text AS letter, letter_docx_sha256 AS letterDocx, letter_pdf_sha256 AS letterPdf, source_text AS source, gains_json AS gains, weak_json AS weak
+      FROM application_cv_versions v LEFT JOIN cv_papers p ON p.version_id = v.id ORDER BY created_at, v.id`)) people[row.who].cvs.push({ ...row, stored: files.has('candidate-cvs/' + row.id) });
     for (const row of rows(`SELECT a.id, m.candidate_id AS who, a.match_id AS matchId, m.url, a.status, a.submitted_on AS submittedOn, a.notes, a.evidence_url AS evidenceUrl,
       a.follow_up_on AS followUpOn, a.cover_letter AS coverLetter, v.sha256 AS cvSha256 FROM applications a JOIN matches m ON m.id = a.match_id
       LEFT JOIN application_cv_versions v ON v.id = a.cv_version_id ORDER BY a.created_at, a.id`)) people[row.who].applications.push(row);
@@ -181,8 +190,8 @@ const OPS = {
     for (const row of rows(`SELECT id, candidate_id AS who, agent, state, step, done, total, note, steps_json AS steps, waits_json AS waits, order_id AS orderId, settings_rev AS rev
       FROM engine_runs ORDER BY started_at, id`)) people[row.who].working.push({ ...row, steps: JSON.parse(row.steps), waits: JSON.parse(row.waits) });
     for (const row of rows('SELECT * FROM service_deliverables')) people[row.candidate_id].deliverables.push(row);
-    const queue = Object.fromEntries(rows('SELECT match_id AS id, state, reason, route FROM applydesk_queue').map(({ id, ...row }) => [id, row]));
-    return { people, queue, orders: rows('SELECT id, candidate_id AS who, kind, state, message, run_id AS runId FROM engine_orders ORDER BY id'), leases: rows('SELECT candidate_id AS who, stage, agent FROM agent_leases WHERE expires_at > ?', now()) };
+    const queue = Object.fromEntries(rows('SELECT match_id AS id, state, reason, route, note FROM applydesk_queue').map(({ id, ...row }) => [id, row]));
+    return { people, queue, orders: rows('SELECT id, o.candidate_id AS who, kind, state, message, run_id AS runId, answer_json AS answer FROM engine_orders o LEFT JOIN engine_order_papers p ON p.order_id = o.id ORDER BY id').map((row) => ({ ...row, answer: JSON.parse(row.answer || 'null') })), leases: rows('SELECT candidate_id AS who, stage, agent FROM agent_leases WHERE expires_at > ?', now()) };
   },
   // What the customer's own pages get, to prove that nothing internal is in it.
   async view({ id, email }) { return { progress: await site('GET', '/api/progress', as(id, email)), details: await site('GET', '/api/me/details', as(id, email)) }; },

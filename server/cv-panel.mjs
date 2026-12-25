@@ -24,6 +24,8 @@ async function cvLimitsFor(list, ids) {
 // ---------- One tailored CV and everything around it ----------
 //   GET /api/staff/cvs/:id        the CV, its role, its score with the parts, the other versions and what stops a new one (dist/staff-cv-panel.js)
 //   GET /api/staff/cvs/:id/word   its Word copy
+//   GET /api/staff/cvs/:id/letter.docx, /letter.pdf   the cover letter as a file (cv-papers.mjs)
+//   GET /api/staff/cvs/:id/words, POST .../edit       its words, and a new version with changed words (cv-papers.mjs)
 // Whoever may work on its role ('apply', staffNeed in staff.mjs and applyGate in apply-level.mjs). A CV of a customer whose data is being deleted is not there any more.
 const CV_PANEL_PARTS = [['technical', 'Technical skills'], ['abilities', 'Abilities'], ['other', 'Other words']];
 const CV_PANEL_KEPT = 'NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = v.candidate_id)';
@@ -52,15 +54,16 @@ function cvPanelNo(row, person) {
 async function cvPanel(env, id, some = false) {
   const { one, list } = readTogether(env.DB);
   const mine = '(SELECT candidate_id FROM application_cv_versions WHERE id = ?1)', role = '(SELECT match_id FROM application_cv_versions WHERE id = ?1)';
-  const [row, versions, own, order, person, contacts, shared, settings] = await Promise.all([
-    one(`SELECT v.id, v.filename, v.created_at AS createdAt, v.bytes, v.docx_filename AS wordName, v.docx_bytes AS wordBytes, v.cover_letter_text AS letter, v.run_id AS runId, v.candidate_id AS candidateId,
+  const [row, versions, own, order, failed, person, contacts, shared, settings] = await Promise.all([
+    one(`SELECT v.id, v.filename, v.created_at AS createdAt, v.bytes, v.docx_filename AS wordName, v.docx_bytes AS wordBytes, v.cover_letter_text AS letter, ${LETTER_FILES}, papers.gains_json AS gains, papers.weak_json AS weak, papers.source_text IS NOT NULL AS hasWords, m.review_cv_id = v.id AS newest, v.run_id AS runId, v.candidate_id AS candidateId,
         v.ats_score AS atsScore, ${cvAtsKind('v')} AS atsKind, v.ats_detail_json AS detail, v.ats_missing_json AS missing, COALESCE(${CUSTOMER_NAME}, c.email) AS customerName,
         m.id AS matchId, m.company, m.role, m.url, m.decision, m.closed_at AS closedAt, q.state AS queue, q.taken_by, q.taken_at, EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id) AS sent
       FROM application_cv_versions v JOIN matches m ON m.id = v.match_id AND m.candidate_id = v.candidate_id JOIN candidates c ON c.id = v.candidate_id ${CUSTOMER_NAME_JOINS}
-        LEFT JOIN applydesk_queue q ON q.match_id = m.id WHERE v.id = ?1 AND ${CV_PANEL_KEPT}`, id),
+        LEFT JOIN applydesk_queue q ON q.match_id = m.id LEFT JOIN cv_papers papers ON papers.version_id = v.id WHERE v.id = ?1 AND ${CV_PANEL_KEPT}`, id),
     list(`SELECT v.id, v.created_at AS createdAt, v.ats_score AS value, ${cvAtsKind('v')} AS kind FROM application_cv_versions v WHERE v.match_id = ${role} AND v.candidate_id = ${mine} ORDER BY v.created_at DESC, v.id LIMIT 50`, id),
     one(`SELECT id FROM candidate_cvs WHERE candidate_id = ${mine}`, id),
-    one(`SELECT id, asked_by AS askedBy, asked_at AS askedAt, note, state FROM engine_orders WHERE kind = 'cv' AND match_id = ${role} AND candidate_id = ${mine} AND state IN ('waiting', 'taken') AND expires_at > ?2 ORDER BY id DESC`, id, now()),
+    one(`SELECT id, kind, asked_by AS askedBy, asked_at AS askedAt, note, state FROM engine_orders WHERE kind IN ('cv', 'edit') AND match_id = ${role} AND candidate_id = ${mine} AND state IN ('waiting', 'taken') AND expires_at > ?2 ORDER BY id DESC`, id, now()),
+    one(CV_NOT_KEPT, id, now()),
     one(enginePeopleSql('SELECT candidate_id FROM application_cv_versions WHERE id = ?2'), todayInDublin(), id),
     // The contacts that can be this employer's: hcRoleContacts then decides, as it does on the page of the HR contacts.
     list(`SELECT h.email, h.company, h.company_domain AS companyDomain, h.kind, h.job_function AS jobFunction, h.verification FROM matches m JOIN hiring_contacts h
@@ -72,15 +75,17 @@ async function cvPanel(env, id, some = false) {
   const parts = cvPanelScore(row.atsScore, row.detail, row.missing), detail = jsonOr(row.detail, null);
   const limits = row.atsKind === 'ats-hound' ? cvLimits(engineShared(shared?.value), settings?.settingsJson) : {};
   const answer = {
-    cv: { id: row.id, filename: row.filename, createdAt: row.createdAt, bytes: row.bytes, word: row.wordName ? { filename: row.wordName, bytes: row.wordBytes } : null, letter: row.letter, runId: row.runId, rules: parts.rules },
+    cv: { id: row.id, filename: row.filename, createdAt: row.createdAt, bytes: row.bytes, word: row.wordName ? { filename: row.wordName, bytes: row.wordBytes } : null, letter: row.letter, letterFiles: letterFiles(row), runId: row.runId, rules: parts.rules },
     customer: { id: row.candidateId, name: row.customerName },
     role: { id: row.matchId, company: row.company, role: row.role, jobUrl: row.url, decision: row.decision, queue: row.queue },
     // The goal it was measured against when the tool said so, else the customer's of today. The other scorer has fixed limits (dist/staff-scores.js).
     score: { kind: row.atsKind, scorer: parts.scorer, value: parts.score, goal: parts.goal ?? limits.goal ?? null, lowest: limits.lowest ?? null,
       parts: CV_PANEL_PARTS.filter(([key]) => Number.isInteger(detail?.[key]?.pct)).map(([key, name]) => ({ name, ...detail[key] })),
-      keywords: parts.keywords, matched: parts.matched, missing: parts.missing, checks: cvPanelChecks(detail), audit: detail?.audit ?? null, pages: parts.pages },
+      keywords: parts.keywords, matched: parts.matched, missing: parts.missing, checks: cvPanelChecks(detail), audit: detail?.audit ?? null, pages: parts.pages, gains: jsonOr(row.gains, null), weak: jsonOr(row.weak, null) },
     versions, own: own?.id ?? null, contacts: hcRoleContacts(row, contacts).length,
     improve: { order: order && { ...order, said: 'Asked ' + engineWhen(order.askedAt) }, no: order ? null : cvPanelNo(row, enginePersonOf(person)), takeBack: row.decision === 'approved' },
+    // Only the newest version is changed. older: one from before the words were kept.
+    edit: { newest: Boolean(row.newest), older: !row.hasWords, failed: order ? null : cvNotKept(failed) },
   };
   return json(some ? applyCvPanel(answer) : answer);
 }
@@ -95,9 +100,13 @@ async function cvPanelWord(env, user, id) {
 
 // null: no such page.
 async function cvPanelRoute(request, env, url, user) {
-  const found = url.pathname.match(/^\/api\/staff\/cvs\/([^/]+)(\/word)?$/);
+  const found = url.pathname.match(/^\/api\/staff\/cvs\/([^/]+)(?:\/(word|words|edit|letter\.docx|letter\.pdf))?$/);
   if (!found) return null;
-  if (request.method !== 'GET') fail(405, 'Use GET here.');
+  const method = found[2] === 'edit' ? 'POST' : 'GET';
+  if (request.method !== method) fail(405, 'Use ' + method + ' here.');
   const id = decodePath(found[1]);
-  return found[2] ? cvPanelWord(env, user, id) : cvPanel(env, id, applyOnly(roleCan(await operationsRole(env, user))));
+  if (!found[2]) return cvPanel(env, id, applyOnly(roleCan(await operationsRole(env, user))));
+  if (found[2] === 'words') return cvWords(env, id);
+  if (found[2] === 'edit') return cvEdit(request, env, user, id);
+  return found[2] === 'word' ? cvPanelWord(env, user, id) : staffLetterFile(env, user, id, found[2].split('.')[1]);
 }

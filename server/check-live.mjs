@@ -106,7 +106,7 @@ assert.deepEqual(unread, [], 'log lines whose words this check can not read: lis
 const many = /INSERT INTO staff_activity/.test(sources.get('applydesk-autopilot.mjs')) ? ['applydesk-autopilot.mjs'] : [];
 if (many.length) add(lines(['ApplyJet team declined a role', 'ApplyJet declined a role after the block: ']), 'applydesk-autopilot.mjs, many at once');
 // Lines written without one of the helpers. A new place belongs in the list above.
-assert.deepEqual([...sources].flatMap(([name, text]) => [...text.matchAll(/INSERT INTO staff_activity/g)].map(() => name)).sort(), [...many, 'common.mjs', 'customer-view.mjs', 'engine-staff.mjs', 'engine-staff.mjs', 'staff.mjs', 'team-work.mjs']);
+assert.deepEqual([...sources].flatMap(([name, text]) => [...text.matchAll(/INSERT INTO staff_activity/g)].map(() => name)).sort(), [...many, 'common.mjs', 'customer-view.mjs', 'engine-staff.mjs', 'engine-staff.mjs', 'engine-staff.mjs', 'staff.mjs', 'team-work.mjs']);
 const engineLabels = /const label = \{([\s\S]*?)\}\[kind\]/.exec(sources.get('engine-staff.mjs'))?.[1] || '';
 for (const [, words] of engineLabels.matchAll(/'([A-Z][^']*)'/g)) assert(!liveArea(words).unknown, 'engine-staff.mjs writes "' + words + '"');
 const table = liveTable();

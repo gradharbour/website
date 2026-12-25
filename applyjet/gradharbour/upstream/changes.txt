@@ -12,8 +12,9 @@ why: nothing here sends an application; a named person of the team does. the web
                                          a file that this app can import: every application, or those of a period
   apply <id> [--submit] [--headed] [--wait-human 300] [--worker w1]
                                          fill a Greenhouse / Lever / Ashby form (tools/apply_form.py, Playwright)
-  gmail [--days 3] [--messages inbox.json] [--apply]
-                                         classify employer replies and record them (tools/gmail_scan.py)
+  gmail [--days 3] [--messages inbox.json] [--apply] [--is <key>=rejection[:<job id>]]
+                                         show the new replies of employers with a key each (tools/gmail_scan.py), and record what you
+                                         read in them: --is <key>=<rejection, interview, assessment, offer, acknowledgement, action or other>
   due                                    applied jobs whose follow-up date has come
 
 The settings of the dashboard (limits, format, sites, stages, agents, prompts) are read through tools/config.py:
@@ -30,18 +31,18 @@ The settings (limits, format, sites, stages, agents, prompts) are read through t
 why: nothing here sends an application; a named person of the team does. the website reads job mail, not this folder
 <<<<
         "A browser for portals the form filler does not cover (Workday, LinkedIn Easy Apply, Indeed Apply, company "
-        "sites) and to read pages `python tools/applyjet.py jd` cannot fetch (then `python tools/applyjet.py jd <url> --from-file tmp/page.md`).",
+        "sites) and to read pages `python tools/applyjet.py jd` cannot fetch (then `python tools/applyjet.py jd <url> --from-file tmp/page.md`, the whole text).",
         "Gmail read access through its own connector when no IMAP app password is set: save the messages as JSON and "
         "run `python tools/applyjet.py gmail --messages inbox.json --apply`.",
 ====
         "A browser or a page reader for postings that `python tools/applyjet.py jd` cannot fetch "
-        "(then `python tools/applyjet.py jd <url> --from-file tmp/page.md`).",
+        "(then `python tools/applyjet.py jd <url> --from-file tmp/page.md`, the whole text).",
 >>>>
 
 === tools/applyjet.py
 why: tools that stay out
 <<<<
-                  "gmail_scan.py", "resume_audit.py", "run_schedule.py", "config.py", "docstyle.py", "world.py"]
+                  "gmail_scan.py", "mail_rules.py", "resume_audit.py", "run_schedule.py", "config.py", "docstyle.py", "world.py"]
 OPTIONAL_TOOLS = ["page_fill.py", "letter2docx.py", "apply_form.py", "firecrawl.py", "export_crm.py", "connect.py", "ai.py",
                   "remote_feeds.py"]
 ====
@@ -118,10 +119,12 @@ why: the website reads job mail, not this folder; the dashboard is the one of th
 why: the website reads job mail, not this folder
 <<<<
                     hint="nothing to do: `python tools/applyjet.py find` then `python tools/applyjet.py shortlist`, or `python tools/applyjet.py gmail` for replies")
-        out(args, data, "NEXT: nothing waiting. Run `python tools/applyjet.py find` then `python tools/applyjet.py shortlist`; `python tools/applyjet.py gmail` for replies."
+        out(args, data, "NEXT: nothing waiting among these jobs. `python tools/applyjet.py next` shows the others." + hand_txt + out_txt if only_these else
+            "NEXT: nothing waiting. Run `python tools/applyjet.py find` then `python tools/applyjet.py shortlist`; `python tools/applyjet.py gmail` for replies."
 ====
                     hint="nothing to do: `python tools/applyjet.py find` then `python tools/applyjet.py shortlist`")
-        out(args, data, "NEXT: nothing waiting. Run `python tools/applyjet.py find` then `python tools/applyjet.py shortlist`."
+        out(args, data, "NEXT: nothing waiting among these jobs. `python tools/applyjet.py next` shows the others." + hand_txt + out_txt if only_these else
+            "NEXT: nothing waiting. Run `python tools/applyjet.py find` then `python tools/applyjet.py shortlist`."
 >>>>
 
 === tools/applyjet.py
@@ -145,7 +148,7 @@ def apply_cmd(args):
 
 def gmail(args):
     a = ["--days", str(args.days)] + (["--messages", args.messages] if args.messages else []) + \
-        (["--apply"] if args.apply else []) + (["--json"] if args.json else [])
+        (["--apply"] if args.apply else []) + (["--json"] if args.json else []) + [x for w in args.told for x in ("--is", w)]
     code, so, se = tool("gmail_scan.py", *a, timeout=600)
     if se.strip():
         sys.stderr.write(se)
@@ -200,6 +203,7 @@ why: nothing here sends an application; a named person of the team does. the web
     p.add_argument("--worker", metavar="NAME", help="for a client: the name of your claim (tools/batch.py claim; default: APPLYJET_WORKER)")
     p = sp("gmail", gmail, "classify and record employer replies"); p.add_argument("--days", type=int, default=3)
     p.add_argument("--messages"); p.add_argument("--apply", action="store_true")
+    p.add_argument("--is", dest="told", action="append", default=[], metavar="KEY=LABEL[:JOB]", help="what a mail under READ YOURSELF says, and for a mail with ? its job")
 ====
     p = sp("apply", apply_cmd, "says how to hand the job over; nothing here sends it"); p.add_argument("id")
     p.add_argument("--submit", action="store_true", help="is refused too")
@@ -837,7 +841,7 @@ Roles (Scout, Screener, Resume Writer and so on) are plain instructions too: `py
 === AGENTS.md
 why: the website reads job mail, not this folder
 <<<<
-3. `python tools/applyjet.py gmail --days 3 --apply` to record employer replies first (without IMAP: see "Replies" below), then `python tools/applyjet.py due` to list follow-ups that are due.
+3. `python tools/applyjet.py gmail --days 3 --apply` to read the replies of employers first and to say what each one is (see "Replies" below), then `python tools/applyjet.py due` to list follow-ups that are due.
 ====
 3. `python tools/applyjet.py due` to list follow-ups that are due.
 >>>>
@@ -856,7 +860,7 @@ why: nothing here sends an application; a named person of the team does
 === AGENTS.md
 why: the website reads job mail, not this folder
 <<<<
-Replies: `python tools/applyjet.py gmail --days 3 --apply` reads Gmail over IMAP when `GMAIL_ADDRESS` and `GMAIL_APP_PASSWORD` are set. Otherwise read the inbox with your own Gmail connector (read-only), save the messages as JSON (format in `tests/fixtures/inbox.json`) and run `python tools/applyjet.py gmail --messages inbox.json --apply`.
+Replies: `python tools/applyjet.py gmail --days 3 --apply` reads Gmail over IMAP when `GMAIL_ADDRESS` and `GMAIL_APP_PASSWORD` are set. Otherwise read the inbox with your own Gmail connector (read-only), save its answers as they are, or the messages as JSON (format in `tests/fixtures/inbox.json`), and run `python tools/applyjet.py gmail --messages inbox.json --apply`. `READ YOURSELF` shows each new mail about an application with its text, the job that it seems to mean and what it looks like. Nothing is written before you say what it is. Read each text to its end and run the same command again with `--is <key>=<what it says>` for each: `rejection`, `interview`, `assessment`, `offer`, `acknowledgement` (a receipt, or news without a result), `action` (something to do) or `other` (not about an application); several at once: `--is <key>,<key>=acknowledgement`. Look at the job too: is it another one, or `?`, add it: `--is <key>=rejection:<job id>`. The suggestion is often wrong ("we are unable to invite all applicants" stands in a receipt), so never pass it on unread; a mail that leaves it open is an `acknowledgement`, which moves nothing.
 
 ====
 >>>>
@@ -880,7 +884,7 @@ why: names only files that are here
 === AGENTS.md
 why: the dashboard is the one of the website
 <<<<
-If you can write the dashboard, copy what changed to it (`CLAUDE.md`). Everything together, for the owner and all clients: `python tools/db.py pull`, `python tools/batch.py run --step sync` and `python tools/db.py push` (`docs/database.md`, part "The dashboard").
+If you can write the dashboard, copy what changed to it before step 17 (`CLAUDE.md`). Everything together, for the owner and all clients: `python tools/batch.py run --step sync`, `python tools/db.py push`, the writes, and only when all of them were taken `python tools/db.py push --done` (`docs/database.md`, part "The dashboard"). When the lists were not read at the start of the run, first save them and `python tools/db.py pull <folder>`.
 
 ====
 >>>>
@@ -989,7 +993,7 @@ Only a person does these: sign-ins, account creation, passwords, CAPTCHAs, conse
 === docs/workflow.md
 why: no other apps and no other AI services
 <<<<
-`build --id` and `gates --id` have recorded the resume, scores and results already, and `gates --id` sets the status to `tailored` when every required gate has passed. Note the apply route and any sign-in: `python tools/applyjet.py set <id> "notes=<...>"`. Copy the application to the dashboard when there is one (`docs/data_model.md`). Connected apps get it at the end of the run (`AGENTS.md` step 18).
+`build --id` and `gates --id` have recorded the resume, scores and results already, and `gates --id` sets the status to `tailored` when every required gate has passed. Note the apply route and any sign-in: `python tools/applyjet.py set <id> "notes=<...>"`. The dashboard gets it with everything else at the end of the run (`CLAUDE.md`, "The results"). Connected apps get it at the end of the run (`AGENTS.md` step 18).
 ====
 `build --id` and `gates --id` have recorded the resume, scores and results already, and `gates --id` sets the status to `tailored` when every required gate has passed. Note the apply route and any sign-in: `python tools/applyjet.py set <id> "notes=<...>"`.
 >>>>
@@ -1025,7 +1029,7 @@ why: the website reads job mail, not this folder
 <<<<
 ## 15. Monitor Gmail
 
-A read-only Gmail connector, or `python tools/gmail_scan.py --days 3` (IMAP, needs an app password) when there is no connector. Update status (`interview`, `rejected`, `offer`) with `log`, and `email_summary`, `email_tone`, `email_date`, `email_url` on the dashboard. Notify the candidate only for interviews, offers, assessments or anything needing action. Never relay one-time codes.
+A read-only Gmail connector, or `python tools/gmail_scan.py --days 3` (IMAP, needs an app password) when there is no connector. `python tools/applyjet.py gmail --apply` shows each new mail about an application with a key and its text. Read it and say what it is: `--is <key>=<what it says>`. Only that sets the status (`interview`, `rejected`, `offer`) and `email_summary`, `email_tone`, `email_date`, `email_url` in the tracker. Notify the candidate only for interviews, offers, assessments or anything needing action. Never relay one-time codes.
 ====
 ## 15. Replies
 
@@ -1084,7 +1088,7 @@ What a run does with `requests`, `resumes`, `outreach`, `workflow`, `cloud_runs`
 === docs/data_model.md
 why: names only files that are here
 <<<<
-| `cloud_control`, `cloud` | the switches of the cloud runner, and its last sign of life: `docs/architecture.md`, "When the cloud runner starts" |
+| `cloud_control`, `cloud` | the switches of the cloud runner, and what it said last (`running_since`: a run is at work; `last_mail`: when the mail was read last): `docs/architecture.md`, "When the cloud runner starts" |
 ====
 | `cloud_control`, `cloud` | the switches of the cloud runner, and its last sign of life. Not used here |
 >>>>
@@ -1342,7 +1346,7 @@ why: the dashboard is the one of the website
 <<<<
 
 ## Dashboard writes
-Use ArtifactData when your runtime has it (Claude: load it with ToolSearch). If it is missing, blocked or asks for approval, never skip the write: queue it with `python tools/dash_queue.py add <collection> <doc_id> '<json fields>'` (it also updates data/applications.json at once) and say "QUEUED for dashboard" in your final message.
+Use ArtifactData when your runtime has it (Claude: load it with ToolSearch). Not for `applications`: change those only with the tools (`applyjet log`, `applyjet set`). They go to the dashboard all together at the end of the run (CLAUDE.md, "The results"). If the database tool is missing, blocked or asks for approval, never skip a write to another list: queue it with `python tools/dash_queue.py add <collection> <doc_id> '<json fields>'` and say "QUEUED for dashboard" in your final message.
 ====
 >>>>
 
@@ -1572,7 +1576,7 @@ why: the website reads job mail, not this folder
 === .claude/agents/coordinator.md
 why: the dashboard is the one of the website
 <<<<
-6. End the run as AGENTS.md steps 16 to 19 say: report, connected apps, reports. Mark each request done or failed with a one-sentence result. Bring the results to the dashboard and write the heartbeat `settings/cloud` last (CLAUDE.md); set `ok` false with the reason when any step failed.
+6. Bring the results to the dashboard (CLAUDE.md, "The results"), then end the run as AGENTS.md steps 16 to 19 say: report, connected apps, reports. Mark each request done or failed with a one-sentence result. Write the heartbeat `settings/cloud` last; set `ok` false with the reason when any step failed.
 ====
 6. End the run as AGENTS.md steps 16 to 19 say: report, reports.
 >>>>
@@ -1607,14 +1611,6 @@ why: the dashboard is the one of the website
 - **You hand over:** One tracker row per job (dashboard and `data/applications.json`), never duplicates; a LOGGED line. The Outreach Drafter goes next.
 ====
 - **You hand over:** One tracker row per job (`data/applications.json`), never duplicates; a LOGGED line.
->>>>
-
-=== .claude/agents/tracker.md
-why: the dashboard is the one of the website
-<<<<
-- New rows come from `python tools/applyjet.py shortlist`, or `python tools/tracker.py add --company "<Company>" --role "<Role>" --link "<url>" --status shortlisted` (it refuses a duplicate). Dashboard writes go through the dashboard tool or `python tools/dash_queue.py add`; the row in `data/scores.csv` is written by `gates --id`, never by hand.
-====
-- New rows come from `python tools/applyjet.py shortlist`, or `python tools/tracker.py add --company "<Company>" --role "<Role>" --link "<url>" --status shortlisted` (it refuses a duplicate). The row in `data/scores.csv` is written by `gates --id`, never by hand.
 >>>>
 
 === .claude/agents/tracker.md
@@ -1669,7 +1665,7 @@ This skill never signs in, sends anything or invents facts, and it does not subm
 === .gitignore
 why: this repository never takes personal files
 <<<<
-# (Only in a PRIVATE repository of your own may you take lines out of this part, see docs/model_adapters.md, "Runs in the cloud".)
+# (Only in a PRIVATE repository of your own may you change this part, and only as docs/model_adapters.md, "Runs in the cloud", says.)
 ====
 >>>>
 
@@ -1709,7 +1705,7 @@ why: says where the files come from
 === docs/data_model.md
 why: the website reads job mail, not this folder
 <<<<
-| `email_summary`, `email_tone`, `email_date`, `email_url` | `gmail --apply`, `tracker.py email` | the newest email of the employer. `positive`: offer, interview, test. `negative`: rejection. `neutral`: receipt, a question. An older email never replaces a newer one |
+| `email_summary`, `email_tone`, `email_date`, `email_url` | `gmail --apply --is ...`, `tracker.py email` | the newest email of the employer. `positive`: offer, interview, test. `negative`: rejection. `neutral`: receipt, a question. An older email never replaces a newer one |
 ====
 | `email_summary`, `email_tone`, `email_date`, `email_url` | `tracker.py email` | the newest email of the employer. `positive`: offer, interview, test. `negative`: rejection. `neutral`: receipt, a question. An older email never replaces a newer one |
 >>>>
@@ -1769,7 +1765,7 @@ why: tests of tools that stay out
 # ------------------------------------------------------------------ gmail --
 def test_gmail():
 [...]
-    check("gmail --apply: rejected and negative", apps["oc"]["status"] == "rejected" and apps["oc"]["email_tone"] == "negative", apps["oc"])
+    check("gmail: a mail of a company in the tracker about an offer is not left out", [r["application"] for r in gmail_scan.process([m], apps)] == ["g"])
 
 
 ====
@@ -1854,14 +1850,15 @@ why: the dashboard stays out
 === tests/run_tests.py
 why: tests of tools that stay out
 <<<<
-    tests = [test_open_check, test_tracker, test_state_machine, test_gmail, test_find_import, test_projects,
-             test_apply_form, test_small, test_audit_and_migrate, test_profile_codes, test_designations, test_gates_rules,
+    tests = [test_open_check, test_tracker, test_state_machine, test_gmail, test_gmail_reader, test_find_import, test_projects,
+             test_apply_form, test_small, test_one_advert_file_for_each_job, test_two_adverts_at_the_same_moment, test_audit_and_migrate,
+             test_profile_codes, test_designations, test_gates_rules,
              test_schedule, test_clock, test_kinds, test_export, test_project_pool_guard, test_same_time, test_sending]
     if "--skip-browser" not in sys.argv:
         tests.append(test_browser)
 ====
     tests = [test_open_check, test_tracker, test_state_machine, test_find_import, test_projects,
-             test_small, test_audit_and_migrate, test_profile_codes, test_designations, test_gates_rules,
+             test_small, test_one_advert_file_for_each_job, test_two_adverts_at_the_same_moment, test_audit_and_migrate, test_profile_codes, test_designations, test_gates_rules,
              test_schedule, test_clock, test_kinds, test_export, test_project_pool_guard, test_same_time]
 >>>>
 
@@ -1915,15 +1912,18 @@ why: tests of tools that stay out
 === tests/test_clients.py
 why: tests of tools that stay out
 <<<<
-        write(os.path.join(self.dir, "mail.json"), json.dumps([{"from": "Tidewell Analytics <jobs@tidewell.example.com>", "subject": "Your application for Email Marketing Specialist",
-              "date": "2026-12-22", "snippet": "We would like to invite you to an interview next week."}]))
+        mail = {"from": "Tidewell Analytics <jobs@tidewell.example.com>", "subject": "Your application for Email Marketing Specialist",
+                "date": "2026-12-22", "snippet": "We would like to invite you to an interview next week."}
+        write(os.path.join(self.dir, "mail.json"), json.dumps([mail]))
+        import gmail_scan
 ====
 >>>>
 
 === tests/test_clients.py
 why: tests of tools that stay out
 <<<<
-        lines = [("agent_log.py", "event", "client-worker", "warn", "a test"), ("gmail_scan.py", "--messages", os.path.join(self.dir, "mail.json"), "--apply"),
+        lines = [("agent_log.py", "event", "client-worker", "warn", "a test"), ("gmail_scan.py", "--messages", os.path.join(self.dir, "mail.json"), "--apply",
+                                                                                             "--is", f"{gmail_scan.key_of(mail)}=interview"),
                  ("dash_queue.py", "add", "requests", "x-1", '{"text": "a test"}'), ("find_jobs.py", "--import", os.path.join(self.dir, "rows.json"), "--offline"),
                  ("profile.py", "--json"), ("pick_projects.py", "jobs/jd_FernwaySoftware.txt")]
 ====
@@ -1935,7 +1935,8 @@ why: tests of tools that stay out
 why: tests of tools that stay out
 <<<<
         self.assertEqual([c for c, _ in done], [0] * 6, done)
-        self.assertEqual(changed(before, tree(self.dir)), [f"clients/omar/{x}" for x in ("data/agent_log.jsonl", "data/applications.json", "data/dashboard_queue.jsonl", "jobs/candidates.json")])
+        self.assertEqual(changed(before, tree(self.dir)), [f"clients/omar/{x}" for x in ("data/agent_log.jsonl", "data/applications.json", "data/dashboard_queue.jsonl", "data/mail_read.json",
+                                                                                                     "jobs/candidates.json")])
         self.assertEqual([self.apps(c)["tidewell-email-marketing-specialist"]["status"] for c in ("omar", "nora", "me")], ["interview", "applied", "applied"])
         self.assertIn("Omar Haddad", done[4][1])
         self.assertIn("Omar Bus Delay Tracker", done[5][1])
@@ -2028,17 +2029,9 @@ why: there is no .env.example and no list of apps
 === tests/test_config.py
 why: there is no .env.example
 <<<<
-        for name in (*out, *ours, ".env.example", "requirements.txt"):
+        go, out = (".env.example", "requirements.txt"), (*out, "data/mail_read.json", "data/applications.json", "data/last_sync.json")
 ====
-        for name in (*out, *ours, "requirements.txt"):
->>>>
-
-=== tests/test_config.py
-why: there is no .env.example
-<<<<
-        self.assertEqual([n for n in (".env.example", "requirements.txt") if f"'{n}'" not in got], [])
-====
-        self.assertEqual([n for n in ("requirements.txt",) if f"'{n}'" not in got], [])
+        go, out = ("requirements.txt",), (*out, "data/mail_read.json", "data/applications.json", "data/last_sync.json")
 >>>>
 
 === tests/test_config.py
@@ -2168,19 +2161,52 @@ why: a link comes from outside, so for our customers it may lead to a public add
         r = sources_ie.advert(url, headers=H, timeout=timeout, allow_redirects=allow_redirects)
 >>>>
 
+=== tools/applyjet.py
+why: a person of the team reads what stands on a page that is not the advert (gradharbour/run.py)
+<<<<
+                error=None if ok else (se.strip().splitlines() or ["fetch failed"])[-1])
+====
+                error=None if ok else (se.strip().splitlines() or ["fetch failed"])[-1],
+                wall=None if ok else next((x.partition(' says "')[2].rstrip('"') for x in se.splitlines() if ': the page says "' in x), None))
+>>>>
+
+=== tools/ats_boards.py
+why: Lever keeps what the job asks for beside the description, so the description alone is half an advert
+<<<<
+                   url=j.get("hostedUrl", ""), posted=posted, source="Lever", text=j.get("descriptionPlain", "") or "")
+====
+                   url=j.get("hostedUrl", ""), posted=posted, source="Lever", text="\n\n".join(filter(None, [
+                       j.get("descriptionPlain"), *(f"{x.get('text') or ''}\n{_plain(x.get('content'))}" for x in j.get("lists") or []), j.get("additionalPlain")])))
+>>>>
+
+=== AGENTS.md
+why: the website reads job mail, not this folder
+<<<<
+| `data/applications.json` | The tracker. `data/applyjet.db` has the same for all clients; both are defined in `db/schema.json`. `data/last_sync.json`: what the dashboard had the last time, and `data/mail_read.json`: which mails were read, both written only by the tools. |
+====
+| `data/applications.json` | The tracker. `data/applyjet.db` has the same for all clients; both are defined in `db/schema.json`. `data/last_sync.json`: what the dashboard had the last time, written only by the tools. |
+>>>>
+
+=== docs/data_model.md
+why: the website reads job mail, not this folder
+<<<<
+| `data/mail_read.json` | which mails were read and answered with `gmail --is`: a key for each (no name, no text) and its day, for 90 days. Only the tool writes it | yes, a client's never |
+====
+>>>>
+
 === tools/jd_fetch.py
 why: the same for the text of an advert, and the page is read by our own text_of(): the job record in it first, and a short advert counts too
 <<<<
     r = requests.get(url, headers=H, timeout=30)
     if r.ok and len(r.text) > 2000:
-        txt = plain(re.sub(r"<(script|style|nav|footer|header)[^>]*>.*?</\1>", " ", r.text, flags=re.S | re.I))
+        txt = page_words(r.text)
         return txt if len(txt) > 800 else None
     return None
 ====
     sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "gradharbour"))
     import sources_ie
     r = sources_ie.advert(url, headers=H, timeout=30)
-    return sources_ie.text_of(r.text, plain) if r.ok else None
+    return sources_ie.text_of(r.text, plain, page_words) if r.ok else None
 >>>>
 
 === tools/ats_boards.py
@@ -2338,4 +2364,20 @@ def to_pdf(docx_path, out_dir):
     ready, out = os.path.splitext(docx_path)[0] + ".pdf", os.path.join(out_dir, os.path.splitext(os.path.basename(docx_path))[0] + ".pdf")
     if os.path.isfile(ready) and ready != out and os.path.getmtime(ready) >= os.path.getmtime(docx_path):
         return shutil.copyfile(ready, out)
+>>>>
+
+=== AGENTS.md
+why: what is about a customer never goes into git, without an exception
+<<<<
+17. Never commit or push what a run made. Profile, resumes, letters, postings, lists and clients are personal; `.gitignore` keeps them out of git. Exception: a private repository of your own that a cloud service works in (`docs/model_adapters.md`, "Runs in the cloud").
+====
+17. Never commit or push what a run made. Profile, resumes, letters, postings, lists and clients are personal; `.gitignore` keeps them out of git.
+>>>>
+
+=== .claude/agents/tracker.md
+why: what is about a customer never goes into git, without an exception
+<<<<
+2. Never commit or push what a run made: resumes, letters, postings and lists are personal, and `.gitignore` keeps them out of git. Exception: a private repository of your own that a cloud service works in (`docs/model_adapters.md`, "Runs in the cloud").
+====
+2. Never commit or push what a run made: resumes, letters, postings and lists are personal, and `.gitignore` keeps them out of git.
 >>>>

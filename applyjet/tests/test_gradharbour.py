@@ -195,8 +195,8 @@ class World(unittest.TestCase):
             path = self.home / "clients" / cid / name
             data = (DEMO / demo[field]).read_bytes()
             path.write_bytes(word(data, id, company) if name.endswith(".docx") else data)
-            if field == "resume":
-                path.with_suffix(".pdf").write_bytes(pdf(f"{id} {company}"))
+            if field != "jd_file":
+                path.with_suffix(".pdf").write_bytes(pdf(f"{id} {company}" + " letter" * (field == "letter")))
         doc = {"company": company, "role": "Digital Marketing Executive", "location": "Cork, Ireland", "source": "Greenhouse", "status": status, "ats_score": 91,
                "link": f"https://jobs.example.com/{code}/1?utm_source=mail", "fit": 84, "gates_passed": True, "gated_at": f"{TODAY}T10:00:00", **names, **fields}
         doc, state = self.store.add(cid, "applications", doc)
@@ -272,6 +272,7 @@ class OneCustomer(World):
                          (sha((folder / "CV-acme-foods.pdf").read_bytes()), sha((folder / "CV-acme-foods.docx").read_bytes()), 94, role["id"], True))
         self.assertEqual(json.loads(cv["detail"])["technical"], {"pct": 93, "got": 43, "total": 46})
         self.assertTrue(cv["letter"].startswith("Dear Hiring Team,\n\n") and cv["letter"].endswith("Best regards,\nNora Byrne"), cv["letter"])
+        self.assertEqual((cv["letterDocx"], cv["letterPdf"]), tuple(sha((folder / f"Letter-acme-foods.{x}").read_bytes()) for x in ("docx", "pdf")))
         self.assertEqual(self.push(), ({}, [], []))              # nothing goes twice
         kept = json.loads((self.home / "clients" / "nora-byrne" / "data" / "applications.json").read_text(encoding="utf-8"))
         self.assertEqual(kept[job]["handoff"], gh.WITH_TEAM)     # so that no worker opens the form, and tools/batch.py counts it as ready
@@ -741,7 +742,58 @@ class Limits(World):
                 self.assertEqual(did, {("match", job): "created"})
                 self.assertIn(reason, " ".join(waits))
                 letter.write_bytes(good)
+                letter.with_suffix(".pdf").write_bytes(pdf(company))
                 self.assertEqual(self.push("nora-byrne", "--job", job)[0], {("cv", job): "created"})
+
+    def test_letter_files(self):
+        """the letter goes as Word and PDF beside its text. A website that does not know them yet, or a computer without LibreOffice, never holds the CV back"""
+        self.customers("p-nora")
+        job = self.job("p-nora", "Acme Foods")
+        folder = self.home / "clients" / "nora-byrne" / "resumes"
+        self.op("fault", path="/api/agent/cv/", after=2, times=1, status=404)     # after the Word copy and the text of the letter
+        self.assertEqual(self.push(), ({("match", job): "created", ("cv", job): "created"}, [], []))
+        cv, = self.there("p-nora")["cvs"]
+        self.assertEqual((bool(cv["letter"]), cv["letterDocx"], cv["letterPdf"]), (True, None, None))
+        self.assertEqual(self.push(), ({}, [], []))              # and is not asked every hour
+
+        other = self.job("p-nora", "Globex")
+        (folder / "Letter-globex.pdf").unlink()
+        did, waits, problems = self.push()
+        self.assertEqual((did, problems), ({("match", other): "created"}, []))
+        self.assertIn("LibreOffice could not make the PDF of Letter-globex.docx", waits[0])
+        cv = self.there("p-nora")["cvs"][1]
+        self.assertEqual((bool(cv["letter"]), cv["letterDocx"], cv["letterPdf"]), (True, sha((folder / "Letter-globex.docx").read_bytes()), None))
+        (folder / "Letter-globex.pdf").write_bytes(pdf("p-nora Globex letter"))
+        self.assertEqual(self.push(), ({("cv", other): "updated"}, [], []))
+        self.assertEqual(self.there("p-nora")["cvs"][1]["letterPdf"], sha((folder / "Letter-globex.pdf").read_bytes()))
+
+    def test_words(self):
+        """the words of a CV go with it, what would raise its score, and its weak lines. A page that was changed after the Word file was made does not"""
+        self.customers("p-nora")
+        folder = self.home / "clients" / "nora-byrne"
+        page = folder / "resumes_md" / "acme_v8.md"
+        page.parent.mkdir(exist_ok=True)
+        page.write_text("## Professional Summary\nMarketing executive.\n\n## Professional Experience\n**Marketing Assistant**\n- Responsible for the newsletter\n- Grew the list by 31% with weekly tests\n\n"
+                        "## Key Optimizations Summary\nMissing from the customer: nothing", encoding="utf-8")
+        job = self.job("p-nora", "Acme Foods", resume_md="resumes_md/acme_v8.md")
+        advert = folder / self.get("p-nora", job)["jd_file"]
+        advert.write_text(advert.read_text(encoding="utf-8") + "\nTableau, Tableau, Tableau and Salesforce.", encoding="utf-8")
+        self.assertEqual(self.push(), ({("match", job): "created", ("cv", job): "created"}, [], []))
+        cv, = self.there("p-nora")["cvs"]
+        self.assertTrue(cv["source"].startswith("## Professional Summary") and "Key Optimizations" not in cv["source"], cv["source"])
+        self.assertEqual([x["line"] for x in json.loads(cv["weak"])], ["Responsible for the newsletter"])
+        got = json.loads(cv["gains"])
+        self.assertEqual((got[0]["what"].lower(), len(got) <= 5, all(x["points"] > 0 for x in got)), ("tableau", True, True), got)
+        self.assertEqual(got, sorted(got, key=lambda x: -x["points"]))
+        self.assertEqual(self.push(), ({}, [], []))
+
+        other = self.job("p-nora", "Globex", resume_md="resumes_md/globex_v8.md")
+        late = page.with_name("globex_v8.md")
+        late.write_text("## Professional Summary\nThe next version.", encoding="utf-8")
+        os.utime(late, (time.time() + 600, time.time() + 600))
+        self.push()
+        self.assertEqual(self.there("p-nora")["cvs"][1]["source"], None)
+        self.assertEqual(self.push(), ({}, [], []))
 
     def test_job_search_only(self):
         """a customer who bought only the search for jobs: the role goes, no CV goes, and nobody here goes on with it"""

@@ -1,5 +1,6 @@
 // Operations > Jobs found (server/scrape-studio.mjs, server/job-fits.mjs, docs/SCRAPE-STUDIO.md). Team only. What Scrape Studio brought in:
-// open jobs from employers' own sites and the hiring contacts of those employers; what the team asks it for is in staff-jobs-ask.js.
+// open jobs from employers' own sites and the hiring contacts of those employers; what the team asks it for is in staff-jobs-ask.js,
+// and the score of a pasted link in staff-jobs-score.js.
 // For one customer it shows the jobs that suit them, with the reasons in short words. The team ticks what goes on their list; from there a job
 // is a normal role in the Apply queue. The notes of that role stay empty, because the customer can read them.
 // Nothing is asked for before the tab opens, and an employer's contacts only when their job is opened.
@@ -7,6 +8,7 @@ import { api, byId } from '/portal-shared.js';
 import { PLACES } from '/staff-lists.js';
 import { pick } from '/staff-pick.js';
 import { LEVELS, jobRequests } from '/staff-jobs-ask.js';
+import { linkScores } from '/staff-jobs-score.js';
 import { onNews } from '/staff-desk.js';
 import { chip, copy, customerChanged, dayLabel, dublinDay, el, openCustomer, realName, roleAddress, say, when, whenStaffReady, whenViewOpens } from '/staff-crm-kit.js';
 
@@ -451,17 +453,20 @@ function start(session) {
     }));
   }
 
-  // ---------- The three parts ----------
-  let peopleAsked = false;
+  // ---------- The four parts ----------
+  const links = linkScores({ customers: () => customers.map((customer) => ({ value: customer.id, label: customer.name })) });
+  let peopleAsked = false, linksAsked = false;
   const parts = {
     jobs: ['Jobs', el('div', { id: 'jf-jobs' }, el('div', { class: 'crm-toolbar jf-who' }, forWhom, seg), jobForm, found, lastAdded, jobs, more, bar, closedBox)],
     people: ['HR emails', el('div', { id: 'jf-people', hidden: true }, peopleForm, peopleFound, people, peopleMore)],
     requests: [['Requests', asks.count], asks.box],
+    links: [['Score', el('span', { class: 'jf-long', text: ' a link' })], links.box],
   };
   function open(name) {
     for (const button of tabs.children) button.setAttribute('aria-pressed', String(button.id === 'jf-tab-' + name));
     for (const [other, [, box]] of Object.entries(parts)) box.hidden = other !== name;
     if (name === 'people' && !peopleAsked) { peopleAsked = true; loadPeople(); }
+    if (name === 'links' && !linksAsked) { linksAsked = true; if (forWhom.field.value) links.choose(forWhom.field.value); links.read(); }
   }
   const tabs = el('div', { class: 'cd-seg', role: 'group', 'aria-label': 'What to look at' });
   for (const [name, [label, box]] of Object.entries(parts)) {
@@ -469,7 +474,7 @@ function start(session) {
     box.className = 'jf-part';
   }
   more.hidden = peopleMore.hidden = true;
-  const refresh = action('Refresh', () => (parts.people[1].hidden ? (who() && part !== 'all' ? loadFits() : loadJobs()) : loadPeople()));
+  const refresh = action('Refresh', () => (!links.box.hidden ? links.read() : parts.people[1].hidden ? (who() && part !== 'all' ? loadFits() : loadJobs()) : loadPeople()));
   root.replaceChildren(el('h2', { text: 'Jobs found' }), status, refresh, tabs, feedback, ...Object.values(parts).map(([, box]) => box));
   // What a colleague, the check or Scrape Studio changed: the part that is on screen is read again, when nobody is at work in it.
   onNews(root, { key: 'jobs-found', drawn: jobs, read: (free) => (parts.jobs[1].hidden || !who() || part === 'all' || jobs.querySelector('details[open]') ? null : loadFits(false, free)),

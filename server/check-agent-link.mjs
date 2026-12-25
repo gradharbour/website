@@ -1071,6 +1071,15 @@ const queueRow = (matchId) => sql.prepare('SELECT * FROM applydesk_queue WHERE m
   assert.equal((await sync([{ key: hex(307), kind: 'match', ...G, ...job, url: ginaJob, needsPerson: 'code' }]))[0].state, 'duplicate');
   assert.equal(queueRow(withReason.id).reason, 'captcha');
   assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM applydesk_queue').get().n, 2);
+  // needsNote says it in one sentence, for the team only. A role that waits undecided without a reason learns it later; a note of the team stays.
+  const half = 'The page shows only the first part of the advert. Open it in a browser';
+  assert.deepEqual((await sync([{ key: hex(2340), kind: 'match', ...G, ...job, url: 'https://jobs.example.com/careers/gina-2', needsPerson: 'unreadable', needsNote: 'x'.repeat(301) },
+    { key: hex(2341), kind: 'match', ...G, ...job, url: 'https://jobs.example.com/careers/gina-2', needsPerson: 'unreadable', needsNote: 7 }])).map((item) => item.status), [422, 422]);
+  assert.equal((await sync([{ key: hex(2342), kind: 'match', ...G, ...job, url: 'https://jobs.example.com/careers/gina-2', needsPerson: 'unreadable', needsNote: half }]))[0].state, 'duplicate');
+  assert.deepEqual([queueRow(plain.id).state, queueRow(plain.id).reason, queueRow(plain.id).note], ['ready-to-decide', 'unreadable', half]);
+  await sync([{ key: hex(2343), kind: 'match', ...G, ...job, url: 'https://jobs.example.com/careers/gina-2', needsPerson: 'captcha', needsNote: 'Another one.' }]);
+  assert.deepEqual([queueRow(plain.id).reason, queueRow(plain.id).note], ['unreadable', half], 'the first reason stays');
+  sql.prepare("DELETE FROM agent_records WHERE key >= ? AND key <= ?").run(hex(2340), hex(2343));
   // A queue row lost after the match was saved comes back when the record is sent again (new key, or the same key when
   // the first try never reached the ledger); nothing else changes.
   const state = () => [sql.prepare('SELECT COUNT(*) AS n FROM matches').get().n, sql.prepare('SELECT COUNT(*) AS n FROM agent_records').get().n];

@@ -31,6 +31,7 @@ import uuid
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [os.path.join(ROOT, "tools"), os.path.join(ROOT, "gradharbour")]
+import alone  # noqa: E402
 import batch  # noqa: E402
 import clients  # noqa: E402
 import companies  # noqa: E402
@@ -45,14 +46,16 @@ import world  # noqa: E402
 import ws  # noqa: E402
 
 HOUR = 3600
-POOL_TIME, POOL_DAYS, POOL_TEXT = 110 * 60, 30, 8000      # the jobs of all boards are read again with every second hourly run; an advert is cut to so many characters
+POOL_TIME, POOL_DAYS = 110 * 60, 30                      # the jobs of all boards are read again with every second hourly run
 batch.FIND_AGAIN = 1.5                                   # hours after a run until we search again for this customer: with the next reading of the boards
 MOST_ROLES = 15                                          # roles for one customer in one plan
 OTHERS = ("followup", "apply", "ready_to_submit", "close", "skip")    # steps of tools/tracker.py that no agent does here: the team does them, or clean_up()
 CV_STEPS = ("keywords", "write", "build", "gates", "fix-resume")
 NOW = {"evaluate": "evaluate", "letter": "letter"}        # what the team sees while the model works at a page. Everything else is the CV
 NO_MODEL = ("open-check", "open-check-manual", "jd")      # steps that need no model: go_on() does them
-UNREADABLE = "unreadable: a program can't read the page of this advert. Open it in a browser"
+UNREADABLE = "unreadable: a program can't read the page of this advert. Open it in a browser"      # a role with this word at the start waits for a person
+LEAST = 60                                               # words: a page with fewer has no advert on it
+CUT = re.compile(r"(?:\.{3}|\u2026)\s*(?:\W{0,3}(?:read|show|see|view) (?:more|full|the full)\b|$)", re.I)      # half an advert says so itself
 NOTHING = 3                                              # exit code of start: no model is needed
 SITES = {"greenhouse": r"greenhouse\.io", "ashby": r"ashbyhq\.com", "lever": r"lever\.co", "linkedin": r"linkedin\.com", "indeed": r"indeed\.",
          "workday": r"myworkday(jobs|site)\.com", "irishjobs": r"irishjobs\.ie", "jobsie": r"(//|\.)jobs\.ie",
@@ -84,6 +87,12 @@ def employers(store):
     yield from sources_ie.scan(POOL_DAYS, [s for s in sources_ie.LISTS if any(x.get(f"sources.sites.{s}.on", s != "workday") for x in team)])
 
 
+def whole(text):
+    """The text that a board gives with a job, "" when it is more than one advert can be: then the page itself is read. Never a part of it."""
+    text = str(text or "")
+    return text if len(text) <= one_role.MOST else ""
+
+
 def pool(store):
     """Every job of the open boards, read once in about two hours for everybody. The file is beside the database and holds nothing about a customer.
     What Scrape Studio found is not read here: GradHarbour compares it with each customer and puts it on their list itself (server/job-fits.mjs)."""
@@ -96,7 +105,7 @@ def pool(store):
         key = db.job_link(j.get("url"))
         if j.get("company") and j.get("title") and key and key not in seen:
             seen.add(key)
-            rows.append({**{k: j.get(k) or "" for k in ("company", "title", "location", "url", "posted", "source")}, "text": str(j.get("text") or "")[:POOL_TEXT]})
+            rows.append({**{k: j.get(k) or "" for k in ("company", "title", "location", "url", "posted", "source")}, "text": whole(j.get("text"))})
     if rows:
         ws.save_json(path, {"at": time.time(), "jobs": rows})
     return rows
@@ -188,16 +197,33 @@ def sent_cv(store, cid, job):
     return ((store.remote(cid, gh.CONN, "applications", job) or {}).get("base") or {}).get("cv") or {}
 
 
+def on_list(store, cid, order):
+    """The role on the customer's list that an order is about, or None."""
+    return next((d for d in store.list(cid, "applications") if (store.remote(cid, gh.CONN, "applications", d["id"]) or {}).get("remote_id") == order["matchId"]), None)
+
+
+def role_of(store, cid, order):
+    """The same for work on it. Waits when there is none, or when it is over."""
+    job = on_list(store, cid, order)
+    if not job:
+        raise gh.Waits("This role is not on the customer's list here.")
+    if job["status"] in gh.SENT or job["status"] in gh.ENDED:
+        raise gh.Waits(f"This role is {job['status']} already.")
+    return job
+
+
+def advert_of(store, cid, order):
+    """The advert of a role as it is on this computer, "" when it is not. An employer often takes it down before the interview."""
+    with ws.acting(cid):
+        return one_role.read((on_list(store, cid, order) or {}).get("jd_file") or "")
+
+
 def take_order(store, cid, order):
     """Put an order of the team into the customer's list. Returns the order as the run keeps it. An order that can't be done raises Waits."""
     out = {k: order.get(k) for k in ("id", "kind", "matchId", "note")}
     if not order.get("matchId"):
         return out
-    job = next((d for d in store.list(cid, "applications") if (store.remote(cid, gh.CONN, "applications", d["id"]) or {}).get("remote_id") == order["matchId"]), None)
-    if not job:
-        raise gh.Waits("This role is not on the customer's list here.")
-    if job["status"] in gh.SENT or job["status"] in gh.ENDED:
-        raise gh.Waits(f"This role is {job['status']} already.")
+    job = role_of(store, cid, order)
     note, had = gh.plain(order.get("note")), sent_cv(store, cid, job["id"])
     change = {}
     if order["kind"] == "cv":                                    # a CV that is there already is written again
@@ -228,6 +254,103 @@ def end_orders(store, cid, run, rows):
         progress.end_order(gh, store, o["id"], "done" if good else "failed", (f"{what} is with the role." if what else f"The advert: {d.get('open_check')}.") if good else
                            f"{what} is ready and goes out with a later run: {(run.get('stop') or said[0]).rstrip('.')}." if what and (run.get("stop") or said) and o["job"] in (run.get("ready") or []) else
                            f"{what} was not made: " + (run.get("stop") or run.get("failed") or next(iter(said), None) or d.get("handoff") or "no version passed our checks"), run["id"])
+
+
+# ------------------------------------------------------------------ words that the team changed --
+def edited(link, store, cid, row, who, order):
+    """Somebody of the team changed words of a CV: the file is made from exactly these words, without a model, and every check runs again. What does
+    not pass is not kept: the version before stays, here and at GradHarbour, and the answer says which line does not stand in the facts."""
+    ask = alone.asked(link, who, order)
+    if ask["order"].get("made"):                                 # it arrived, and only our answer was lost
+        return {}
+    x = next(iter(batch.plan(store, cid)), {})
+    if x.get("hard"):
+        raise gh.Waits(f"No work for this customer now: {x['why']}.")
+    id, me = role_of(store, cid, order)["id"], new_id()
+    store.claim(cid, batch.WORK, me, 1800)
+    try:
+        clients.sync(store, cid)
+        path = ws.path("data", "applications.json", cid=cid)
+        with ws.acting(cid):
+            d = tracker.load(path)[id]
+            files = one_role.names(d)
+            stem = os.path.splitext(d.get("resume") or "")[0]
+            kept = {ws.path(p): None for p in (files["cv"], d.get("resume_md"), stem and f"{stem}.docx", stem and f"{stem}.pdf", f"data/checks/{id}.json") if p}
+            for p in kept:
+                with contextlib.suppress(OSError), open(p, "rb") as f:
+                    kept[p] = f.read()
+            papers = lambda: {os.path.join(ws.path(part), x) for part in ("resumes", "resumes_md") if os.path.isdir(ws.path(part)) for x in os.listdir(ws.path(part))}
+            there = papers()
+
+        def back():
+            """The version before is the one that counts again."""
+            with ws.acting(cid):
+                for p in (papers() - there) | {p for p, data in kept.items() if data is None and os.path.isfile(p)}:
+                    os.remove(p)
+                for p, data in kept.items():
+                    if data is not None:
+                        with open(p, "wb") as f:
+                            f.write(data)
+                apps = tracker.load(path)
+                apps[id] = d
+                tracker.save(apps, path)
+            clients.sync(store, cid)
+        try:
+            built(store, cid, id, d, files, ask["ask"]["text"])
+            clients.sync(store, cid)
+            store.release(cid, batch.WORK, me)                   # push() takes them itself
+            rows = push(link, store, cid, row, id, order["matchId"])
+            if rows["error"]:                                    # GradHarbour has it or not: the next start asks again
+                raise gh.LinkError(rows["error"])
+            if not any(x["kind"] == "cv" and x["job"] == id and x["state"] in ("created", "updated", "duplicate") for x in rows["did"]):
+                why = [x["why"] for x in rows["waits"] if x["job"] in (id, cid)] + [x["text"] for x in rows["did"] if x["state"] in ("rejected", "ignored")]
+                raise gh.Waits(f"The new version passed every check and could not be stored: {(why or ['GradHarbour did not take it'])[0].rstrip('.')}.")
+        except BaseException as e:
+            if not isinstance(e, gh.LinkError):
+                back()
+            raise
+        return {}
+    finally:
+        store.release(cid, batch.WORK, me)
+
+
+def built(store, cid, id, d, files, text):
+    """Make the CV of a role from these words and check it. Waits when it did not pass. Nothing is sent."""
+    with ws.acting(cid):
+        path, had = ws.path(files["cv"]), one_role.read(d.get("resume_md") or files["cv"])
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            notes = re.search(r"^## key optimi[sz]ations.*", had, re.I | re.M | re.S)
+            f.write(text.strip() + "\n" + (f"\n{notes.group()}" if notes else ""))
+        code = d.get("resume_code") or one_role.code(d, [x for k, x in clients.rows(cid, store).items() if k != id])
+        advert = one_role.read(d.get("jd_file") or "")
+    if not advert:                                               # written on another computer: the advert is read again
+        read_advert(cid, {**d, "step": "jd"}, id, "")
+        now = clients.rows(cid, store)[id]
+        with ws.acting(cid):
+            advert = one_role.read(now.get("jd_file") or "")
+        if not advert:
+            raise gh.Waits("The advert can't be read any more, so the score can't be checked again. Ask for a new CV instead.")
+        d = now
+    if d.get("handoff"):                                         # it was about the version before
+        tool(cid, "applyjet.py", "set", id, "handoff=")
+    if not d.get("keywords"):
+        tool(cid, "applyjet.py", "set", id, f"keywords={','.join(list(one_role.truth.terms(advert))[:25])}")
+    out, words = tool(cid, "applyjet.py", "build", os.path.basename(files["cv"]), code, "--id", id)
+    if out:
+        raise gh.Waits(f"The file could not be made: {gh.plain(words.strip()[-200:]).rstrip('.')}.")
+    now = clients.rows(cid, store)[id]
+    out, words = tool(cid, "applyjet.py", "gates", files["cv"], d["jd_file"], now["resume"], "--id", id, "--json", timeout=600)
+    try:
+        got = json.loads(words)
+    except ValueError:
+        raise gh.Waits("The checks did not run on this computer.") from None
+    if not got["ok"]:
+        bad = [r for r in got["gates"] if r["status"] == "FAIL" and r["required"] or r["status"] == "SKIP" and r["required"]]
+        with ws.acting(cid):
+            lines = one_role.not_in_facts({**now, "resume_md": files["cv"]})
+        rest = [{"name": r["gate"], "note": gh.plain(r["detail"], 200)} for r in bad if r["gate"] != "facts" or not lines]
+        raise alone.Not(f"{db.count(len(lines), 'line')} {'does' if len(lines) == 1 else 'do'} not stand in the facts." if lines else f"The changed CV did not pass {db.count(len(rest), 'check')}.", {"lines": lines, "checks": rest[:8]})
 
 
 # ------------------------------------------------------------------ start ----------
@@ -265,6 +388,16 @@ def start(a):
                 orders.setdefault(cid, []).append(o)
             else:
                 progress.end_order(gh, store, o["id"], "failed", "This customer is not on the list of the tool.")
+        for cid, mine in list(orders.items()):                   # what the program answers by itself: nobody has to be free for it
+            for o in [o for o in mine if o["kind"] in alone.KINDS]:
+                if o["kind"] == "edit" and gh.run_now(store, cid).get("id"):       # an agent is at their files now: with a later start
+                    continue
+                alive()
+                mine.remove(o)
+                work = {"edit": lambda *x, cid=cid: edited(x[0], store, cid, here[cid], *x[2:]), "prepare": lambda *x, cid=cid: alone.prepare(*x, advert_of(store, cid, x[3]))}.get(o["kind"], alone.score)
+                problems += filter(None, [alone.do(link, cid, {"candidateId": o["candidateId"], "email": here[cid]["email"]}, o, work)])
+            if not mine:
+                del orders[cid]
         rows = {x["client"]: x for x in batch.plan(store) if x["client"] in here}
         for cid, x in rows.items():
             if x["why"] == "paused":
@@ -336,8 +469,13 @@ def pull_changed(link, store, here):
     return [f"{r['client']}: {r['error']}" for r in rows if r["error"]]
 
 
-def push(link, store, cid, row):
-    rows, = gh.each(store, [cid], lambda _, said, alive: gh.Push(link, store, cid, said, alive, True, set(), row).run(), 1)
+def push(link, store, cid, row, job=None, match=None):
+    """Everything of a customer goes to GradHarbour. job: of this role only, because the team asked for it (match: its name there)."""
+    def work(_, said, alive):
+        p = gh.Push(link, store, cid, said, alive, True, {job} if job else set(), row)
+        p.ordered |= {match} - {None}
+        p.run()
+    rows, = gh.each(store, [cid], work, 1)
     return rows
 
 
@@ -512,7 +650,7 @@ def finish(a):
 def read_advert(cid, d, id, text):
     """What no model is needed for: is the advert open, its text into our folder, and does it fit what the customer said on the form. text: the
     advert as the list had it where we found it, at most two hours ago. It is used when no program can read the page."""
-    link = d.get("link") or ""
+    link, hand = d.get("link") or "", lambda why: tool(cid, "applyjet.py", "set", id, f"handoff={why}")
     if d["step"] != "jd":
         said = tool(cid, "applyjet.py", "open-check", link, "--id", id)[1]
         if said.startswith("STOP") or re.match(r"closed\b", said, re.I):
@@ -520,22 +658,48 @@ def read_advert(cid, d, id, text):
         if not re.match(r"open\b", said, re.I) and text:
             tool(cid, "applyjet.py", "log", id, "open")
         elif not re.match(r"open\b", said, re.I):
-            return tool(cid, "applyjet.py", "set", id, f"handoff={UNREADABLE}")
-    save = ("applyjet.py", "jd", link, "--id", id, "--role", one_role.short(d.get("role")))
+            return hand(UNREADABLE)
+    save = ("applyjet.py", "jd", link, "--id", id, "--json")
     code, said = tool(cid, *save)
+    first = said
     if code and text:
         path = ws.path("tmp", f"{id}.txt", cid=cid)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8") as f:
-            f.write(text)
-        code, said = tool(cid, *save, "--from-file", path)
+            f.write(f"{d.get('role')}\n\n{text}")
+        code, said = tool(cid, *save, "--from-file", path, "--whole")      # it comes from the employer's own list, so it is whole however short it is
         os.remove(path)
-    if code:
-        return None if said.startswith("STOP") else tool(cid, "applyjet.py", "set", id, f"handoff={UNREADABLE}")
+    if said.startswith("STOP"):
+        return
+    why = not_whole(cid, d, said, first)
+    if why:                                                  # and no CV is written from it, also not by an order: the file is forgotten
+        return tool(cid, "applyjet.py", "set", id, "jd_file=", f"handoff={why}")
     code, said = tool(cid, "world.py", "check", "--id", id)
     why = re.match(r"LEFT OUT:?\s*(.+)", said)
     if code == 1 and why:
         tool(cid, "applyjet.py", "log", id, "skipped", "--note", gh.plain(why[1], 200))
+
+
+def not_whole(cid, d, said, first):
+    """Why the text that was read is not the whole advert of this role, for a person of the team. None: it is. said: what the tool answered, first:
+    what it answered when it read the page itself."""
+    try:
+        got, page = json.loads(said), json.loads(first)
+    except ValueError:
+        return UNREADABLE
+    if not got.get("ok"):
+        wall = gh.plain(page.get("wall"), 120)
+        return f'unreadable: the page is not the advert, it says "{wall}". Open it in a browser' if wall else UNREADABLE
+    with ws.acting(cid):
+        text = one_role.read(got.get("file") or "")
+    if len(text) > one_role.MOST:
+        return f"unreadable: the page has {len(text):,} characters, so it is more than this one advert. Open it in a browser"
+    if any(x.startswith("NOT SURE") for x in got.get("left_out") or []):
+        return f"unreadable: the page does not name \"{gh.plain(d.get('role'), 80)}\", so it can be the advert of another job. Open it in a browser"
+    if got.get("words", 0) < LEAST:
+        return f"unreadable: the page has only {db.count(got.get('words', 0), 'word')}, so the advert is not all there. Open it in a browser"
+    if CUT.search(text.strip()):
+        return "unreadable: the page shows only the first part of the advert. Open it in a browser"
 
 
 def renew(store, cid):

@@ -10,6 +10,7 @@ import { whenStaffReady, whenViewOpens, firstLoad, openCustomer, customerChanged
 import { plural, scoreChip } from '/staff-customer-kit.js';
 import { cvPanel } from '/staff-cv-panel.js';
 import { roleStory } from '/staff-timeline.js';
+import { letterLinks } from '/staff-cv-view.js';
 import { pick } from '/staff-pick.js';
 import { givesWork, keepNext, nextRoles, openDue, openGive, whose as whoseName, workName } from '/staff-give.js';
 import { REASONS, canCloseBlocked, recordsBlocked, needsHands, firstState, asksPosting, readsCode, asksCustomer, answerText, wantsPack, canTick, takesAtOnce, newsOf, cloudLive, cloudControls, showLiveView } from '/staff-apply-queue-rules.js';
@@ -130,10 +131,10 @@ function packPanel(item) {
     missing.length ? line('Missing answers', missing.join(', ')) : null,
     claims.length ? line('Never claim these, the customer did not confirm them', claims.join(', ')) : null,
     pack.coverLetter ? labelled('Cover letter', el('textarea', { rows: '10', readonly: true, value: pack.coverLetter })) : line('Cover letter', 'none for this CV.'),
-    pack.coverLetter ? el('button', { type: 'button', class: 'button secondary compact', text: 'Copy the letter', onclick: async () => {
+    pack.coverLetter ? el('div', { class: 'cd-ws-actions' }, el('button', { type: 'button', class: 'button secondary compact', text: 'Copy the letter', onclick: async () => {
       if (await copy(pack.coverLetter)) tell('Cover letter copied.');
       else tell('This browser does not let the page copy. Select the letter and copy it.', true);
-    } }) : null);
+    } }), letterLinks(pack.cv?.id, pack.coverLetterFiles)) : null);
   panel.addEventListener('toggle', () => { if (panel.open) foldedPacks.delete(item.matchId); else foldedPacks.add(item.matchId); });
   return panel;
 }

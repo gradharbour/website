@@ -342,7 +342,8 @@ class Agent(Engine):
             got = run.main([*args, "--json"])
         gh.STOP.clear()
         self.said += [out.getvalue(), err.getvalue()]
-        self.assertEqual(got, code, out.getvalue() + err.getvalue())
+        if code is not None:                                     # None: whatever it is
+            self.assertEqual(got, code, out.getvalue() + err.getvalue())
         return json.loads(out.getvalue())
 
     def do(self, cid, *words, code=0):
@@ -355,14 +356,14 @@ class Agent(Engine):
         """What the agent does for one role of the plan, up to the finished CV."""
         cid, job, folder = PEOPLE[id][1], role["id"], self.home / "clients" / PEOPLE[id][1]
         self.do(cid, "log", job, "open")
-        self.do(cid, "jd", role["link"], "--id", job, "--from-file", self.ad(cid))
+        self.do(cid, "jd", role["link"], "--id", job, "--whole", "--from-file", self.ad(cid))
         self.do(cid, "log", job, "evaluated", "--score", score)
         d, code = self.folder(cid)[job], db.slug(role["company"])
         if d["eval_verdict"] == "build":
             for name in ("resume", "letter"):
                 demo = base.DEMO / json.loads((base.DEMO / "data" / "applications.json").read_text(encoding="utf-8"))["fernway-digital-marketing-executive"][name]
                 (folder / "resumes" / f"{name}-{code}.docx").write_bytes(base.word(demo.read_bytes(), id, role["company"], ("Digital Marketing Executive", d["role"])))
-            (folder / "resumes" / f"resume-{code}.pdf").write_bytes(base.pdf(f"{id} {code} {role.get('step')}"))
+                (folder / "resumes" / f"{name}-{code}.pdf").write_bytes(base.pdf(f"{id} {code} {role.get('step')} {name}"))
             (folder / "resumes_md" / f"{code}_v8.md").write_text("# CV", encoding="utf-8")
             self.edit(cid, job, status="tailored", resume=f"resumes/resume-{code}.docx", letter=f"resumes/letter-{code}.docx", resume_md=f"resumes_md/{code}_v8.md", keywords="email",
                       gates_passed=True, gates={"pages": "PASS"}, gated_at=f"{TODAY}T10:00:00", ats_score=91)
@@ -393,6 +394,14 @@ class Agent(Engine):
         path.parent.mkdir(exist_ok=True)
         path.write_text(AD, encoding="utf-8")
         return str(path)
+
+    def found(self, *jobs):
+        """Scrape Studio sends these jobs to GradHarbour, whose own check then compares them with every customer. Returns {customer: {company: state}}."""
+        gh.Link(self.url, self.key).call("POST", "/api/agent/jobs", {"event": "jobs", "id": db.now(), "sent_at": db.now(), "project": "gradharbour", "part": 1, "parts": 1, "jobs": list(jobs)})
+        fits = {}
+        for x in self.op("check"):
+            fits.setdefault(x["who"], {})[x["company"]] = x["state"]
+        return fits
 
     def a_minute(self):
         progress.keep(gh, self.store, at=0)
@@ -446,14 +455,6 @@ class Hour(Agent):
                 self.assertTrue({"find", "read", "evaluate", "push"} <= {x["step"] for x in last["steps"]}, last["steps"])
                 self.assertEqual((there["cvs"][-1]["runId"], roles[-1]["fit"]["score"]), (last["id"], 84))
         self.assertEqual({x["company"] for x in self.there("p-omar")["matches"] if not x["closedAt"]}, {"Umbra Foods", "Hooli"})
-
-    def found(self, *jobs):
-        """Scrape Studio sends these jobs to GradHarbour, whose own check then compares them with every customer. Returns {customer: {company: state}}."""
-        gh.Link(self.url, self.key).call("POST", "/api/agent/jobs", {"event": "jobs", "id": db.now(), "sent_at": db.now(), "project": "gradharbour", "part": 1, "parts": 1, "jobs": list(jobs)})
-        fits = {}
-        for x in self.op("check"):
-            fits.setdefault(x["who"], {})[x["company"]] = x["state"]
-        return fits
 
     def test_jobs_found_is_the_servers(self):
         """a job of the page Jobs found comes from the customer's list only: Suggest waits for a person, Add goes on to the CV, Off is nothing"""
@@ -688,7 +689,7 @@ class Hour(Agent):
                 job = self.job("p-nora", f"Acme {score}", status="shortlisted", gates_passed=None, resume=None, resume_md=None, letter=None, ats_score=None)
                 self.set("p-nora", job, open_check="open", open_checked=TODAY)
                 run.clients.sync(self.store, cid)
-                self.do(cid, "jd", "https://example.com/ad", "--id", job, "--from-file", self.ad(cid))
+                self.do(cid, "jd", "https://example.com/ad", "--id", job, "--whole", "--from-file", self.ad(cid))
                 self.do(cid, "log", job, "evaluated", "--score", score)
                 with ws.acting(cid):
                     self.assertEqual(run.tracker.stage_of(self.folder(cid)[job], job)[1], stage)
@@ -745,6 +746,7 @@ class Hour(Agent):
         self.assertEqual((said.get("deleted"), letter.exists(), self.there("p-nora")["cvs"]), (None, True, []))
         self.assertIn("not deleted", " ".join(said["problems"]))
         letter.write_bytes(good)
+        letter.with_suffix(".pdf").write_bytes(base.pdf("the letter"))
         self.assertEqual((len(self.there("p-nora")["runs"]), self.op("state")["leases"], self.store.leases()), (1, [], []))
         self.assertIn(("cv", role["id"]), self.push("nora-byrne")[0])
 

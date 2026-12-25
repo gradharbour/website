@@ -16,6 +16,7 @@ own tests/test_gradharbour_run.py
 own tests/test_gradharbour_day.py
 own tests/test_truth.py
 own tests/test_sources_ie.py
+own tests/test_gradharbour_window.py
 own tests/test_linkedin_profile.py
 own tests/test_carried_over.py
 own tests/gradharbour/
@@ -28,6 +29,7 @@ own .claude/agents/quality-auditor.md
 # --- What stays out: nothing here may send, sign in, or read a mailbox, and there is one dashboard, the one of the website
 out tools/apply_form.py it presses Submit and ticks boxes; a named person of the team does that
 out tools/gmail_scan.py it reads a mailbox; the website reads job mail by itself
+out tools/mail_rules.py the words by which gmail_scan.py knows a mail
 out tools/api.py a server of its own
 out tools/connect.py it sends data to other apps
 out config/crm_presets.json belongs to connect.py
@@ -53,6 +55,7 @@ out docs/portal_playbook.md how to fill in and send forms
 out clients/demo-nora/profile/*.docx Word files are not kept in git; tests/demo_papers.py builds them
 out clients/demo-nora/resumes/*.docx the same
 out tests/test_api.py belongs to api.py
+out tests/test_cloud.py about the cloud runner, the mail and the dashboard
 out tests/test_ai.py belongs to ai.py
 out tests/test_connect.py belongs to connect.py
 out tests/fixtures/forms/ belongs to apply_form.py

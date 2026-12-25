@@ -42,6 +42,7 @@ LIST_PAUSE, PAGE_PAUSE = 1.5, 1.0       # seconds between two employers, and bet
 PAGES = 25                              # adverts read for one employer on Workday
 LIST = 100                              # rows of a Workday list
 HOPS = 5                                # how often a link may send us on
+MOST, LONGEST = 5 * 2 ** 20, 60         # bytes and seconds: more is a file or a trap, and no page of a job
 
 # Employers whose public list had jobs in Ireland on 16 December 2026. A name that is gone is named by the run: take it out then.
 # Workday: "<tenant>.<wdN>/<site>" of the address https://<tenant>.<wdN>.myworkdayjobs.com/<site>.
@@ -101,15 +102,45 @@ def public(url):
         raise NotPublic(f"{host} is inside this network")
 
 
+PAIRS = (*((b"<" + x, b"</" + x + b">") for x in (b"script", b"style", b"nav", b"footer", b"header", b"noscript", b"title")), (b"<!--", b"-->"), (b"<", b">"))
+OPENED, HEADERS = 50, 500               # more open ends, or more headers, than any page of a job has
+
+
+def endless(page):
+    """A page that opens the same tag again and again and never closes it. Whoever looks for each end (text_of, jd_fetch.page_words) is at work for hours,
+    and with it the run of every customer."""
+    low = page.lower()
+    return low.count(b"<header") > HEADERS or any(low.count(start, low.rfind(end) + 1) > OPENED for start, end in PAIRS)
+
+
+def page_only(r):
+    """The answer with its page, read in parts: a file, an endless page and one that comes too slowly are left."""
+    kind = r.headers.get("Content-Type", "").partition(";")[0].strip().lower()
+    if kind and not re.search(r"^text/|json$|xml$", kind):
+        r.close()
+        raise NotPublic(f"the link leads to a file ({kind[:40]}), not to a page")
+    data, until = b"", time.monotonic() + LONGEST
+    for part in r.iter_content(65536):
+        data += part
+        if len(data) > MOST or time.monotonic() > until:
+            r.close()
+            raise NotPublic("the page is too big or too slow for the page of a job")
+    if not re.search(r"json$|xml$", kind) and endless(data):
+        raise NotPublic("the page is broken: its tags have no end")
+    r._content = data
+    return r
+
+
 def get(url, **how):
     """requests.get for a link that comes from outside: every address on the way is looked at before we go there."""
     follow = how.pop("allow_redirects", True)
     for _ in range(HOPS + 1):
         public(url)
-        r = requests.get(url, allow_redirects=False, **how)
+        r = requests.get(url, allow_redirects=False, stream=True, **how)
         to = r.headers.get("Location")
         if not (follow and to and 300 <= r.status_code < 400):
-            return r
+            return page_only(r)
+        r.close()
         url = urllib.parse.urljoin(url, to)
     raise NotPublic("the link sends us on too often")
 
@@ -122,10 +153,11 @@ def advert(url, **how):
 ADVERT = re.compile(r"\b(?:experience|requirements?|responsibilit\w+|salary|qualifications?|about you|you will|you need|your (?:role|tasks|profile)|duties|years?|degree)\b", re.I)
 
 
-def text_of(page, plain):
+def text_of(page, plain, words=None):
     """The text of an advert from its page, None when there is none in it. Many career pages show nothing without a browser and still have the whole
-    advert in the record that they write for search engines (schema.org JobPosting): that comes first. plain: makes text of HTML."""
-    for found in re.findall(r"<script[^>]*application/ld\+json[^>]*>(.*?)</script>", page, re.S | re.I):
+    advert in the record that they write for search engines (schema.org JobPosting): that comes first. plain: makes text of HTML, words: of a
+    whole page, without its menus."""
+    for found in re.findall(r"<script[^<>]*application/ld\+json[^<>]*>(.*?)</script>", page, re.S | re.I):
         try:
             rows = json.loads(html.unescape(found) if "&quot;" in found else found, strict=False)
         except ValueError:
@@ -135,7 +167,7 @@ def text_of(page, plain):
             if isinstance(x, dict) and "JobPosting" in str(x.get("@type")) and len(str(x.get("description") or "")) > 200:
                 return plain(f"{x.get('title') or ''}<br><br>{html.unescape(str(x['description']))}")
     page = re.sub(r"<title\b.*?</title>", " ", page, flags=re.S | re.I)                 # it stands in the text once more
-    text = plain(re.sub(r"<(script|style|nav|footer|header|noscript)\b[^>]*>.*?</\1>", " ", page, flags=re.S | re.I))
+    text = (words or plain)(re.sub(r"<(script|style|nav|footer|noscript)\b[^>]*>.*?</\1>", " ", page, flags=re.S | re.I))
     return text if len(text) > 800 or len(text) > 350 and len(set(x.lower() for x in ADVERT.findall(text))) > 1 else None
 
 

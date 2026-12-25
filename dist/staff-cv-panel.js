@@ -1,10 +1,12 @@
 // One tailored CV as the team judges it, the same in Jobs applied, CVs and the Apply queue: its real pages, its score with the parts, the words
-// of the advert it has and lacks, what was checked, the other versions, a comparison, the files, and "Improve CV", which asks for a new one.
+// of the advert it has and lacks, what was checked, the other versions, a comparison, the files, "Edit" for its words (staff-cv-edit.js), and "Improve CV",
+// which asks for a new one.
 //   cvPanel(cvId, { asked, story })   the panel, which loads itself (GET /api/staff/cvs/:id). asked(): a new CV was asked for. story: false where
 //   the page shows what happened with the role itself (staff-timeline.js).
 // The limits and the words of a score are those of staff-scores.js. What was never measured is left out and never shown as a zero.
 import { api } from '/portal-shared.js';
-import { cvPages, cvText, openLarge } from '/staff-cv-view.js';
+import { editForm, notKept } from '/staff-cv-edit.js';
+import { cvPages, cvText, letterLinks, openLarge } from '/staff-cv-view.js';
 import { act, copyButton, el, fold, labelled, meter, miniForm, note, outLink, person, plural, when } from '/staff-customer-kit.js';
 import { roleStory } from '/staff-timeline.js';
 import { KEPT_MISSING, limitsOf, points, scorer, scoreTone, scoreWord, wordsGained } from '/staff-scores.js';
@@ -48,6 +50,27 @@ function wordList(title, words, empty = '') {
   return el('div', { class: 'cvp-words' }, el('h4', { text: title }), list, words.length > WORDS + 1 ? more : null);
 }
 
+// What would raise the score, with its points, and the lines that could say more. Both only help the reader: nobody writes what is not true.
+const GAINS = { title: 'The job title', degree: 'Degree' };
+function gainList(gains) {
+  if (!gains?.length) return null;
+  return el('div', { class: 'cvp-words' }, el('h4', { text: 'What would raise the score' }), note('Add a word only when it is true for this customer.'),
+    el('ul', { class: 'cvp-gains' }, gains.map((gain) => el('li', {}, el('span', { text: (Object.hasOwn(GAINS, gain.kind) ? GAINS[gain.kind] + ': ' : '') + gain.what }), el('span', { text: '+' + gain.points })))));
+}
+const WEAK = 3; // lines shown before "Show all N"
+function weakList(weak) {
+  if (!weak?.length) return null;
+  const items = weak.map((item) => el('li', {}, el('span', { text: item.line }), el('span', { class: 'cd-ws-sub', text: item.tip.charAt(0).toUpperCase() + item.tip.slice(1) + '.' })));
+  const list = el('ul', { class: 'cvp-weak' }, items.slice(0, WEAK));
+  const more = weak.length > WEAK ? el('button', { type: 'button', class: 'gh-link-button', 'aria-expanded': 'false', text: 'Show all ' + weak.length, onclick: () => {
+    const all = more.getAttribute('aria-expanded') !== 'true';
+    more.setAttribute('aria-expanded', String(all));
+    more.textContent = all ? 'Show fewer' : 'Show all ' + weak.length;
+    list.replaceChildren(...(all ? items : items.slice(0, WEAK)));
+  } }) : null;
+  return el('div', { class: 'cvp-words' }, el('h4', { text: 'Lines that could say more' }), list, more);
+}
+
 const checkName = (check) => (Object.hasOwn(CHECKS, check.name) ? CHECKS[check.name] : check.name);
 function checkList(checks) {
   if (!checks.length) return null;
@@ -57,11 +80,11 @@ function checkList(checks) {
     passed.length ? note((open.length ? 'Passed: ' : '') + passed.map((check) => checkName(check) + (check.note ? ' (' + check.note + ')' : '')).join(', ')) : null);
 }
 
-function details({ parts, keywords, matched, missing, checks, audit, pages }) {
+function details({ parts, keywords, matched, missing, checks, audit, pages, gains, weak }) {
   const kept = [parts.length && el('ul', { class: 'cvp-parts' }, parts.map((part) => el('li', {}, el('span', { text: part.name }),
     el('span', { text: part.total === null || part.got === null ? part.pct + '%' : part.got + ' of ' + part.total }), meter(part.pct / 100, part.name)))),
   keywords?.total && note(keywords.found + ' of ' + keywords.total + ' words of the advert are in this CV.'),
-  wordList('In the advert, not in this CV', missing, 'Nothing is missing.'), wordList('In both', matched), checkList(checks),
+  gainList(gains), wordList('In the advert, not in this CV', missing, 'Nothing is missing.'), wordList('In both', matched), weakList(weak), checkList(checks),
   (Number.isFinite(audit?.score) || audit?.verdict) && note(['Audit' + (Number.isFinite(audit.score) ? ' ' + audit.score + ' of 100' : ''), audit.verdict].filter(Boolean).join(': ')),
   Number.isFinite(pages) && note(plural(pages, 'page'))].filter(Boolean);
   // An older CV has its number and at most the words it lacks.
@@ -95,9 +118,25 @@ async function comparison(cv, other, names) {
 }
 
 // ---------- The panel ----------
+// A new version or a reason comes while the page is open (dist/live.js): a panel that waits for one asks again.
+const waits = new WeakMap();
+window.addEventListener('gh:customer-changed', ({ detail }) => { if (detail.live) document.querySelectorAll('.cvp').forEach((root) => waits.get(root)?.(detail)); });
+
 export function cvPanel(first, { asked = () => {}, story = true } = {}) {
   const root = el('section', { class: 'cvp', 'aria-label': 'The CV and its score' });
   let turn = 0; // an answer that comes after somebody chose another version is dropped
+  let shown = null, waiting = false;
+  waits.set(root, (detail) => { if (waiting && shown && (detail.all || detail.id === shown.customer.id)) look(shown.cv.id); });
+  // It is drawn again only when the new version or the reason is there: until then somebody may read the letter or compare in it.
+  async function look(id) {
+    const mine = turn;
+    let cv;
+    try { cv = await api('/api/staff/cvs/' + encodeURIComponent(id)); } catch { return; } // the next news asks again
+    if (mine !== turn) return;
+    const newest = cv.versions[0]?.id;
+    if (newest !== shown.versions[0]?.id) load(newest);
+    else if (!cv.improve?.order) load(id);
+  }
   const load = async (id, focus = '') => {
     const mine = ++turn;
     if (!root.childElementCount) root.replaceChildren(note('Loading the CV and its score…'));
@@ -105,6 +144,7 @@ export function cvPanel(first, { asked = () => {}, story = true } = {}) {
     try {
       const cv = await api('/api/staff/cvs/' + encodeURIComponent(id));
       if (mine !== turn) return;
+      [shown, waiting] = [cv, Boolean(cv.improve?.order)];
       root.replaceChildren(...paint(cv));
       if (focus) root.querySelector(focus)?.focus({ preventScroll: true });
     } catch (error) {
@@ -154,22 +194,40 @@ export function cvPanel(first, { asked = () => {}, story = true } = {}) {
       button.setAttribute('aria-expanded', String(!same));
       place.querySelector('textarea')?.focus();
     }, { 'aria-expanded': 'false', ...more }); return button; };
-    const letter = cv.cv.letter && opens('Letter', () => el('div', { class: 'cvp-letter' }, el('p', { text: cv.cv.letter }), copyButton('Copy the letter', cv.cv.letter)));
-    const row = el('div', { class: 'cd-ws-actions' },
+    const letter = cv.cv.letter && opens('Letter', () => el('div', { class: 'cvp-letter' }, el('p', { text: cv.cv.letter }),
+      el('div', { class: 'cd-ws-actions' }, copyButton('Copy the letter', cv.cv.letter), letterLinks(cv.cv.id, cv.cv.letterFiles))));
+    const row = el('div', { class: 'cd-ws-actions cvp-row' },
       el('a', { class: 'button secondary compact', href, download: cv.cv.filename, text: 'PDF', 'aria-label': 'Download the CV as a PDF' }),
       cv.cv.word ? el('a', { class: 'button secondary compact', href: '/api/staff/cvs/' + encodeURIComponent(cv.cv.id) + '/word', download: cv.cv.word.filename, text: 'Word', 'aria-label': 'Download the CV as a Word file' }) : null,
-      act('Open large', () => openLarge(href, cv.cv.filename)), letter, cv.improve && improve(cv, opens, place)); // null: this person may not ask for a new one
+      act('Open large', () => openLarge(href, cv.cv.filename)), letter, cv.improve && change(cv, opens, place), cv.improve && improve(cv, opens, place)); // null: this person may not ask for a new one
     const links = [cv.cv.runId && el('a', { class: 'd-link', href: '#control?run=' + encodeURIComponent(cv.cv.runId), text: 'The run that wrote it' }), cv.role.jobUrl && outLink(cv.role.jobUrl, 'Job advert'),
       cv.contacts && el('a', { class: 'd-link', href: '#hiring-contacts?role=' + encodeURIComponent(cv.role.id), text: plural(cv.contacts, 'HR contact') })].filter(Boolean);
-    return [el('div', { class: 'cvp-top' }, versions, compare), el('div', { class: 'cvp-body' }, pages, side), row, cv.improve?.no ? note('No new CV can be asked for now. ' + cv.improve.no) : null, place,
+    return [el('div', { class: 'cvp-top' }, versions, compare), el('div', { class: 'cvp-body' }, pages, side), row, cv.improve?.no ? note('No new CV can be asked for now. ' + cv.improve.no) : null, notKept(cv.edit.failed, checkName), place,
       el('div', { class: 'cd-ws-inline' }, el('span', { class: 'cd-ws-sub', text: cv.cv.filename }), links), story && fold('What happened with this role', '', () => roleStory(cv.role.id))].filter(Boolean);
+  }
+
+  const done = (text) => el('span', { class: 'cd-ws-sub cvp-asked', role: 'status', tabindex: '-1', text });
+  // A new version was asked for: what it said stands where "Edit" and "Improve CV" were, and the panel waits for the answer.
+  function wrote(text, place, takenBack) {
+    const said = done(text);
+    waiting = true;
+    place.replaceChildren();
+    root.querySelectorAll('[data-write]').forEach((button) => button.remove());
+    root.querySelector('.cvp-row').append(said);
+    said.focus();
+    asked(takenBack);
+  }
+  // "Edit": the words of the newest version, line by line. While a new version is asked for there is nothing to change.
+  function change(cv, opens, place) {
+    if (cv.improve.order || cv.improve.no || !cv.edit.newest) return null;
+    if (cv.edit.older) return done('The words of this CV can be changed from its next version on.');
+    return opens('Edit', (button) => editForm(cv, { button, place, sent: (text) => { root.querySelector('.cvp-failed')?.remove(); wrote(text, place, cv.improve.takeBack); } }), { 'data-write': '', 'aria-label': 'Edit the words of this CV' });
   }
 
   // "Improve CV" asks for a new version with a note for the writer. The team decides about the new one as about every CV.
   function improve(cv, opens, place) {
     const { order, no, takeBack } = cv.improve;
-    const done = (text) => el('span', { class: 'cd-ws-sub cvp-asked', role: 'status', tabindex: '-1', text });
-    if (order) return done(order.said + (order.askedBy ? ' by ' + order.askedBy : ''));
+    if (order) return done((order.kind === 'edit' ? 'Changed words are being checked. ' : '') + order.said + (order.askedBy ? ' by ' + order.askedBy : ''));
     if (no) return null;
     return opens('Improve CV', (button) => {
       const cancel = () => { place.replaceChildren(); button.setAttribute('aria-expanded', 'false'); button.focus(); };
@@ -177,16 +235,12 @@ export function cvPanel(first, { asked = () => {}, story = true } = {}) {
         labelled('What should be better', 'note', { kind: 'textarea', rows: '3', maxlength: '500', hint: 'A note for the writer. It can stay empty.' })].filter(Boolean), takeBack ? 'Take the approval back and ask' : 'Ask for a new CV', async (form) => {
         const { asked: [made], refused: [refused] } = await api('/api/staff/engine/orders', { method: 'POST', data: { kind: 'cv', customers: [cv.customer.id], matchId: cv.role.id, note: form.elements.note.value.trim(), ...(takeBack ? { takeBack: true } : {}) } });
         if (!made && refused?.code !== 'open') throw new Error(refused?.why || 'Not asked.');
-        const said = done(made ? 'Asked just now. The new version comes here when it is written.' : refused.why);
-        place.replaceChildren();
-        button.replaceWith(said);
-        said.focus();
-        asked(takeBack);
+        wrote(made ? 'Asked just now. The new version comes here when it is written.' : refused.why, place, takeBack);
       }, { onCancel: cancel });
       // Escape closes the form alone, not the window or the role around it.
       form.addEventListener('keydown', (event) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); cancel(); } });
       return form;
-    });
+    }, { 'data-write': '' });
   }
 
   load(first);

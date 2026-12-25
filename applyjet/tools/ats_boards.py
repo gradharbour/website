@@ -65,7 +65,8 @@ def lever(slug, name):
         posted = dt.datetime.fromtimestamp(ts / 1000, dt.timezone.utc).strftime("%Y-%m-%d") if ts else ""
         c = j.get("categories") or {}
         yield dict(company=name, title=j.get("text", ""), location=_where(j.get("workplaceType"), [c.get("location"), *(c.get("allLocations") or [])], j.get("country")),
-                   url=j.get("hostedUrl", ""), posted=posted, source="Lever", text=j.get("descriptionPlain", "") or "")
+                   url=j.get("hostedUrl", ""), posted=posted, source="Lever", text="\n\n".join(filter(None, [
+                       j.get("descriptionPlain"), *(f"{x.get('text') or ''}\n{_plain(x.get('content'))}" for x in j.get("lists") or []), j.get("additionalPlain")])))
 
 
 def scan(days=7, all_roles=False):

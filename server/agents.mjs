@@ -279,20 +279,28 @@ const agentInternal = (data) => new Request('https://agent.internal/', { method:
 
 // Why a person must help with this job (the apply route cannot be finished by an agent), and the link to apply at.
 const AGENT_NEEDS_PERSON = ['captcha', 'sign-in', 'account', 'code', 'unreadable'];
+// needsNote: the same in one sentence. It is the note on the role in the Apply queue, for the team only.
+function agentNeedsNote(record) {
+  if (record.needsNote == null || record.needsPerson == null) return null;
+  if (typeof record.needsNote !== 'string' || record.needsNote.length > 300) fail(422, 'needsNote is a text of up to 300 characters.');
+  return record.needsNote.trim() || null;
+}
 
-// Customers whose autopilot runs get a row in the Apply queue, waiting for the decision. An existing row is never changed.
+// Customers whose autopilot runs get a row in the Apply queue, waiting for the decision. An existing row is never changed, except that
+// an undecided one without a reason learns why a person is needed (the run read the advert only later).
 // pendingOnly: only for a job that is still undecided, open and without an application (a re-sent record).
 // A role at an employer the customer applied to in the last 90 days is dropped on arrival (closed, with the reason in its note) and the team sees why.
 // Returns the statements: agentSyncRecord writes them together with the record's key.
 async function agentQueueRow(db, agent, person, matchId, record, route, pendingOnly) {
   const at = now();
   const duplicate = await applydeskDuplicateOf(gatherReads(db), person.candidateId, matchId, at);
-  const note = duplicate ? applydeskDuplicateNote(duplicate) : null;
+  const note = duplicate ? applydeskDuplicateNote(duplicate) : agentNeedsNote(record);
   return [stmt(db, `INSERT INTO applydesk_queue (match_id, candidate_id, state, reason, route, note, state_at, updated_at)
     SELECT ?1, ?2, ?7, ?3, ?4, ?8, ?5, ?5 WHERE EXISTS (SELECT 1 FROM applydesk_autopilot WHERE candidate_id = ?2 AND running = 1)
       AND (?6 = 0 OR EXISTS (SELECT 1 FROM matches m WHERE m.id = ?1 AND m.decision = 'pending' AND m.closed_at IS NULL
         AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id)))
-    ON CONFLICT(match_id) DO NOTHING RETURNING match_id`, matchId, person.candidateId, duplicate ? null : record.needsPerson ?? null, route || null, at, pendingOnly ? 1 : 0,
+    ON CONFLICT(match_id) DO UPDATE SET reason = excluded.reason, note = COALESCE(applydesk_queue.note, excluded.note), updated_at = excluded.updated_at
+      WHERE excluded.reason IS NOT NULL AND applydesk_queue.reason IS NULL AND applydesk_queue.state = 'ready-to-decide' RETURNING match_id`, matchId, person.candidateId, duplicate ? null : record.needsPerson ?? null, route || null, at, pendingOnly ? 1 : 0,
   duplicate ? 'closed' : 'ready-to-decide', note),
   ...(duplicate ? [trackActivity(db, 'agent', agent, 'ApplyJet dropped a role: duplicate', matchId, at, { candidateId: person.candidateId, afterWrite: true })] : [])];
 }
@@ -303,6 +311,7 @@ async function agentSyncMatch(db, agent, person, record, url, urlKey, cache) {
   const source = applydeskSourceName(record.source);
   const runId = engineRunId(record.runId);
   if (record.needsPerson != null && !AGENT_NEEDS_PERSON.includes(record.needsPerson)) fail(422, 'Choose needsPerson: ' + AGENT_NEEDS_PERSON.join(', ') + '.');
+  agentNeedsNote(record);
   const asked = record.route == null ? '' : record.route === 'job-board' ? 'job-board' : httpsUrl(record.route, 'Route');
   // LinkedIn and Indeed roles are job-board roles, decided here from the job link (or the apply link); a client link cannot downgrade one.
   const route = applydeskIsBoard(url, asked) ? 'job-board' : asked;
@@ -631,8 +640,10 @@ async function agentSync(request, env, agent) {
   return json({ schema: data.schema, results });
 }
 
-// The tailored CVs synced since ?1, which is the start of the Irish day. A CV the team asked for (order_id) is not part of the daily work.
-const AGENT_BUILT = `FROM agent_records r LEFT JOIN application_cv_versions v ON v.id = r.result_id WHERE r.kind = 'cv' AND r.created_at >= ?1 AND v.order_id IS NULL`;
+// The tailored CVs synced since ?1, which is the start of the Irish day. A CV the team asked for by itself (order_id) is not part of the
+// daily work. One of many that were asked for in one step (bulk, engineRewrite) is.
+const AGENT_BUILT = `FROM agent_records r LEFT JOIN application_cv_versions v ON v.id = r.result_id WHERE r.kind = 'cv' AND r.created_at >= ?1
+  AND (v.order_id IS NULL OR EXISTS (SELECT 1 FROM engine_orders o WHERE o.id = v.order_id AND o.bulk = 1))`;
 
 async function agentCv(request, env, agent) {
   const db = env.DB;
@@ -660,17 +671,19 @@ async function agentCv(request, env, agent) {
   const runId = engineRunId(header('X-Run-Id'));
   const reads = gatherReads(db);
   const [decided, order, cap, built] = await Promise.all([
-    stmt(reads, 'SELECT decision FROM matches WHERE id = ?', matchId).first(),
+    stmt(reads, 'SELECT decision, review_cv_id AS newest FROM matches WHERE id = ?', matchId).first(),
     // The order this CV answers, when the team asked for it (engine-link.mjs).
-    stmt(reads, "SELECT id FROM engine_orders WHERE candidate_id = ?1 AND kind = 'cv' AND match_id = ?2 AND state = 'taken' AND taken_by = ?3", person.candidateId, matchId, agent.name).first(),
+    stmt(reads, "SELECT o.id, o.bulk, o.kind, p.ask_json ->> 'cvId' AS changes FROM engine_orders o LEFT JOIN engine_order_papers p ON p.order_id = o.id WHERE o.candidate_id = ?1 AND o.kind IN ('cv', 'edit') AND o.match_id = ?2 AND o.state = 'taken' AND o.taken_by = ?3", person.candidateId, matchId, agent.name).first(),
     stmt(reads, 'SELECT daily_cap AS dailyCap FROM applydesk_autopilot WHERE candidate_id = ?', person.candidateId).first(),
     stmt(reads, `SELECT COUNT(*) AS n ${AGENT_BUILT} AND r.candidate_id = ?2`, agentDayStart(), person.candidateId).first(),
     engineRunIsOurs(reads, agent, runId, person.candidateId),
   ]);
   // A role the team already approved keeps the CV it approved: a new one would put the decision back to pending (audit item 40).
   if (decided?.decision === 'approved') fail(409, 'The team already approved this role with its CV. Keep that CV; a new one would undo the decision.');
-  // The daily cap (ApplyJet > daily cap, else the default). A CV the team asked for is always let through.
-  if (!past && !order) {
+  // Words that a person changed belong to the version they saw. One that came in the meantime is not written over.
+  if (order?.kind === 'edit' && decided?.newest !== order.changes) fail(409, 'A newer version of this CV came in the meantime, so the changed words were not used.');
+  // The daily cap (ApplyJet > daily cap, else the default). A CV the team asked for by itself is always let through.
+  if (!past && (!order || order.bulk)) {
     const dailyCap = cap?.dailyCap ?? AUTOPILOT_DEFAULT_CAP;
     if ((built?.n || 0) >= dailyCap) fail(429, 'This person\'s daily cap of ' + dailyCap + ' tailored CVs is reached for today. Try again tomorrow.');
   }
@@ -714,9 +727,11 @@ async function agentCvCoverLetter(request, env, agent, versionId) {
   if (!text || text.length > AGENT_COVER_MAX) fail(422, 'Send the cover letter as text of up to ' + AGENT_COVER_MAX + ' characters.');
   if (version.text === text) return json({ state: 'duplicate', id: version.id });
   if (version.locked) fail(409, 'The application for this CV is recorded, so its cover letter is locked.');
-  const saved = await stmt(db, `UPDATE application_cv_versions SET cover_letter_text = ? WHERE id = ?
-    AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = application_cv_versions.match_id) RETURNING id`, text, version.id).first();
-  if (!saved) fail(409, 'The application for this CV is recorded, so its cover letter is locked.');
+  // The files of the older text go with it (cv-papers.mjs).
+  const [saved] = await batch(db, [stmt(db, `UPDATE application_cv_versions SET cover_letter_text = ? WHERE id = ?
+    AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = application_cv_versions.match_id) RETURNING id`, text, version.id),
+  stmt(db, `UPDATE cv_papers SET ${LETTER_GONE} WHERE version_id = ?1 AND EXISTS (SELECT 1 FROM application_cv_versions v WHERE v.id = ?1 AND v.cover_letter_text = ?2 AND ${NOT_SENT})`, version.id, text)]);
+  if (!saved.results?.length) fail(409, 'The application for this CV is recorded, so its cover letter is locked.');
   await run(auditStaff(db, agent, 'Cover letter added', version.id, now()));
   return json({ state: 'created', id: version.id }, 201);
 }
@@ -872,7 +887,7 @@ async function agentRoster(env) {
   const db = gatherReads(env.DB); // every read below goes to the database in one call
   const weekStart = agentWeekStart();
   const at = now();
-  const [people, roles, leases, autopilots, built, settings, services, shared, newest, version] = await Promise.all([
+  const [people, roles, leases, autopilots, built, bulk, settings, services, shared, newest, version] = await Promise.all([
     all(stmt(db, `SELECT c.id AS candidateId, c.email, ${applicationEmailSql('c')} AS applicationEmail, p.name, sp.weekly_goal AS weeklyGoal, ${AGENT_PAUSED} AS paused, ${ENGINE_REV}
       FROM application_permissions s JOIN candidates c ON c.id = s.candidate_id
       LEFT JOIN candidate_profiles p ON p.candidate_id = c.id
@@ -884,6 +899,7 @@ async function agentRoster(env) {
     all(stmt(db, 'SELECT candidate_id AS candidateId, stage, agent, expires_at AS expiresAt FROM agent_leases WHERE expires_at > ? ORDER BY candidate_id, stage', at)),
     all(stmt(db, 'SELECT candidate_id AS candidateId, running, daily_cap AS dailyCap FROM applydesk_autopilot')),
     all(stmt(db, `SELECT r.candidate_id AS candidateId, COUNT(*) AS built ${AGENT_BUILT} GROUP BY r.candidate_id`, agentDayStart())),
+    all(stmt(db, `SELECT c.id AS candidateId, (${ENGINE_BULK_OPEN}) AS n FROM candidates c WHERE c.id IN (SELECT candidate_id FROM engine_orders WHERE bulk = 1 AND state IN ('waiting', 'taken'))`)),
     applydeskSettings(db),
     liveAccessByCustomer(db, todayInDublin()),
     engineSharedRow(db),
@@ -891,11 +907,13 @@ async function agentRoster(env) {
     knowledgeVersion({ ...env, DB: db }),
   ]);
   const autopilot = new Map(autopilots.map((row) => [row.candidateId, row]));
+  // Many CVs that were asked for in one step count from the moment they were asked for, so the run leaves room for them.
   const builtToday = new Map(built.map((row) => [row.candidateId, row.built]));
+  for (const { candidateId, n } of bulk) builtToday.set(candidateId, (builtToday.get(candidateId) || 0) + n);
   const jobs = new Map(roles.map((row) => [row.candidateId, row]));
   // Only people with a live paid service are on the roster, each with their services and the day each one ends.
   // autopilot: the switch is on for this person; paused: it was on once and the team turned it off; dailyCap: the most
-  // applications a day; builtToday: tailored CVs synced for them today, without those the team asked for.
+  // applications a day; builtToday: tailored CVs synced for them today, without those the team asked for one by one.
   // settingsRev, jobsRev: the tool reads the person's file again when one of them is not the one it has.
   const working = people.map(({ candidateId, email, applicationEmail, name, weeklyGoal, paused, ...parts }) => {
     const live = services.get(candidateId) || [];
@@ -1028,6 +1046,10 @@ async function agentRoute(request, env, url) {
   if (cvDocx && method === 'POST') return agentCvDocx(request, env, agent, decodePath(cvDocx[1]));
   const cvCover = pathname.match(/^\/api\/agent\/cv\/([^/]+)\/cover-letter$/);
   if (cvCover && method === 'POST') return agentCvCoverLetter(request, env, agent, decodePath(cvCover[1]));
+  const cvLetter = pathname.match(/^\/api\/agent\/cv\/([^/]+)\/letter$/);
+  const cvWords = pathname.match(/^\/api\/agent\/cv\/([^/]+)\/words$/);
+  if (cvWords && method === 'PUT') return agentCvWords(request, env, agent, decodePath(cvWords[1]));
+  if (cvLetter && method === 'POST') return agentLetterFile(request, env, agent, decodePath(cvLetter[1]));
   fail(404, 'This agent route was not found.');
 }
 

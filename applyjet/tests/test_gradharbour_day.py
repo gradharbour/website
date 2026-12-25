@@ -261,6 +261,78 @@ class Day(hours.Agent):
         self.go("start", code=run.NOTHING)                       # nothing else to do, and still the CV goes out
         self.assertEqual(len(self.there("p-nora")["cvs"]), 2)
 
+    def test_whole_adverts_only(self):
+        """no CV from half an advert, a log-in page or the advert of another job: the role waits for a person with the sentence why, nothing is written, and
+        the text of a whole one, however long, goes to the team once"""
+        cid, = self.customers("p-nora", settings={"schedule.max_per_run": 10})
+        long = hours.AD + "\n" + "We are what we are and you are who you are. " * 500 + "\nThis is the last line of the advert."
+        self.assertGreater(len(long), 20000)
+        pages = {"half": hours.AD + "\nWe also expect that you ... Read more", "log-in": None, "other": "Warehouse Operative\n\n" + "You load the vans and check the stock at night. " * 60,
+                 "tiny": "Digital Marketing Executive. " + "Apply today or tomorrow. " * 11, "huge": hours.AD + "One more line about another job. " * 2000, "whole": long}
+        self.board[:] = [self.advert(f"{name.title()} Foods", url=f"https://careers.{name}.example/jobs/1", text="") for name in pages]
+        fake, sent = run.tool, []
+
+        def tool(c, name, *words, **how):
+            if words[0] == "jd":
+                page = pages[words[1].split(".")[1]]
+                if page is None:
+                    return 1, json.dumps({"ok": False, "wall": "Sign in to continue", "error": "Could not fetch the JD."})
+                file = self.home / "clients" / c / "tmp" / "page.txt"
+                file.parent.mkdir(exist_ok=True)
+                file.write_text(page, encoding="utf-8")
+                return fake(c, name, *words, "--from-file", str(file), "--whole", **how)
+            return fake(c, name, *words, **how)
+        with unittest.mock.patch.object(run, "tool", tool):
+            self.go("start")
+            page = self.go("next", cid)
+            left = {d["company"].split()[0].lower(): d for d in self.folder(cid).values()}
+            self.assertEqual([k for k, d in left.items() if not d.get("handoff")], ["whole"], left)
+            self.assertIn("the last line of the advert", page["page"])
+            for name, words in (("half", "only the first part"), ("log-in", 'it says "Sign in to continue"'), ("other", "advert of another job"), ("tiny", "only 49 words"), ("huge", "more than this one advert")):
+                self.assertRegex(left[name]["handoff"], rf"^unreadable: .*{words}")
+                self.assertFalse(left[name].get("jd_file"), name)
+            self.cv(cid, page)
+            real = gh.Link.call
+
+            def call(link, method, path, *a, **how):
+                if path.endswith("/advert"):                     # the website that is live today does not have this place yet
+                    sent.append((method, path, how["data"].decode(), how["headers"]["X-Candidate-Id"]))
+                    if len(sent) == 1:
+                        raise gh.LinkError("gone for a moment", 500)
+                    raise gh.LinkError("Not found", 404)
+                return real(link, method, path, *a, **how)
+            with unittest.mock.patch.object(gh.Link, "call", call):
+                self.go("finish", cid, code=1)
+                self.assertEqual((len(sent), len(self.there("p-nora")["cvs"])), (1, 1))            # the CV is there, and only the text waits
+                self.go("start", code=run.NOTHING)
+                self.go("start", code=run.NOTHING)
+        there = self.there("p-nora")["matches"]
+        self.assertEqual((len(sent), len(self.there("p-nora")["cvs"])), (2, 1))
+        self.assertIn("the last line of the advert", sent[1][2])
+        self.assertEqual(sent[1][:2], ("PUT", f"/api/agent/roles/{next(m['id'] for m in there if 'whole' in m['url'])}/advert"))
+        queue = self.op("state")["queue"]
+        rows = {m["url"].split(".")[1]: queue[m["id"]] for m in there}
+        self.assertEqual(([rows[k]["reason"] for k in ("half", "log-in", "other", "tiny", "huge", "whole")], rows["whole"]["note"]), (["unreadable"] * 5 + [None], None))
+        self.assertEqual(rows["half"]["note"], "The page shows only the first part of the advert. Open it in a browser")
+
+    def test_unread_on_the_list(self):
+        """a role that the team has on its list already, and its page asks for a log-in: they hear why, once"""
+        cid, = self.customers("p-nora", settings={"gh.jobs": "add"})
+        self.board[:] = []
+        self.found(hours.FOUND)
+        fake = run.tool
+
+        def tool(c, name, *words, **how):
+            return (1, json.dumps({"ok": False, "wall": "Sign in to continue"})) if words[0] == "jd" else fake(c, name, *words, **how)
+        with unittest.mock.patch.object(run, "tool", tool):
+            self.go("start")
+            self.assertEqual(self.go("next", cid)["roles"], [])
+            sent = {(x["kind"], x["state"]) for x in self.go("finish", cid)["clients"][0]["sent"]}
+        row, = self.op("state")["queue"].values()
+        self.assertEqual((sent, row["state"], row["reason"], row["note"]), ({("match", "duplicate")}, "ready-to-decide", "unreadable",
+                                                                          'The page is not the advert, it says "Sign in to continue". Open it in a browser'))
+        self.assertEqual(self.push(cid)[0], {})
+
     def test_network_away(self):
         """the network is away for two starts: nothing new begins before the last run has arrived"""
         cid, = self.customers("p-nora")

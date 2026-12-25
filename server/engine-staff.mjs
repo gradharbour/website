@@ -2,7 +2,7 @@
 //   - Owners and admins change a customer. Only owners change the values for everybody (staffNeed, staff.mjs).
 //   - A version guards every change: whoever saves second gets 409 with who changed it, when, and the new values.
 //   - A change for one customer and for a hundred goes the same way (engineApply). Everything is read once and written as sets in one batch.
-//   - The team asks with orders. Only the five kinds of engine-link.mjs exist: none can apply, log in, send an email or approve.
+//   - The team asks with orders. Only the kinds of engine-link.mjs exist: none can apply, log in, send an email or approve.
 //   - Every change is one line in the activity log. The tool sees such lines through its beat (engineBeat) and reads that customer again.
 //
 // Routes:
@@ -11,7 +11,9 @@
 //   GET    /api/staff/engine/runs/:id                one run: its steps, what waits, its order, its roles and CVs
 //   GET, PUT /api/staff/engine/defaults              the values for everybody
 //   POST   /api/staff/engine/bulk                    { preview?, customers: [{ id, version }], change }
-//   POST   /api/staff/engine/orders                  { preview?, customers, kind, matchId?, note?, takeBack? }
+//   POST   /api/staff/engine/orders                  { preview?, customers, kind, matchId?, link?, note?, takeBack? }
+//   POST   /api/staff/engine/rewrite                 { preview?, customer, approved?, fresh? }: every waiting CV of a customer again
+//   GET    /api/staff/engine/scores                  the links that were scored last (engine-papers.mjs)
 //   DELETE /api/staff/engine/orders/:id
 //   GET, PUT /api/staff/candidates/:id/engine        one customer's settings: { version, change }
 //   GET, PUT /api/staff/candidates/:id/facts         the facts a CV may use: { version, text, confirm? }
@@ -399,24 +401,29 @@ async function engineFactsSave(request, env, user, id) {
 
 // ---------- Orders ----------
 const ENGINE_NO = { deleting: BLOCK_DELETING, stopped: BLOCK_SERVICE_STOPPED, paused: BLOCK_PAUSED, off: BLOCK_SERVICE_OFF, ended: BLOCK_ENDED };
-async function engineOrder(request, env, user) {
+// given, paper: an order from the window of a CV (cv-papers.mjs), which says more than the page Control can.
+async function engineOrder(request, env, user, given = null, paper = null) {
   const db = env.DB;
-  const data = await readJson(request, 65536);
+  const data = given || await readJson(request, 65536);
   const kind = Object.hasOwn(ENGINE_ORDER_KINDS, data.kind) ? ENGINE_ORDER_KINDS[data.kind] : null;
   if (!kind) fail(422, 'Choose what to ask for: ' + Object.keys(ENGINE_ORDER_KINDS).join(', ') + '.');
   if (!Array.isArray(data.customers) || !data.customers.length || data.customers.length > ENGINE_BULK || data.customers.some((id) => typeof id !== 'string' || !id || id.length > 200)) fail(422, 'Choose 1 to ' + ENGINE_BULK + ' customers.');
+  if (kind.paper && !paper) fail(422, '"' + kind.label + '" is asked for in the window of the role.');
   const ids = [...new Set(data.customers)];
-  const matchId = field(data.matchId, 'Role', 100);
-  if (kind.role ? !matchId || ids.length !== 1 : matchId) fail(422, kind.role ? '"' + kind.label + '" needs one customer and one role.' : '"' + kind.label + '" is for a customer, not for one role.');
+  const link = kind.link ? engineScoreLink(env, data.link) : null;
+  const matchId = link ? await engineLinkMark(link) : field(data.matchId, 'Role', 100);
+  if (kind.role || link ? !matchId || ids.length !== 1 : matchId) fail(422, link ? 'Choose one customer.' : kind.role ? '"' + kind.label + '" needs one customer and one role.' : '"' + kind.label + '" is for a customer, not for one role.');
+  const ask = link || paper ? JSON.stringify(paper || { link }) : null;
+  const writes = ['cv', 'edit'].includes(data.kind); // both bring a new version, so only one of them is open for a role
   const note = field(data.note, 'Note', 500) || null;
   if (data.takeBack !== undefined && typeof data.takeBack !== 'boolean') fail(422, 'Send takeBack as true or false.');
   if (data.preview !== undefined && typeof data.preview !== 'boolean') fail(422, 'Send preview as true or false.');
   const at = now(), asked = JSON.stringify(ids);
   const [, open, people, started, [role]] = (await batch(db, [engineTidyOrders(db, at),
-    stmt(db, `SELECT id, candidate_id AS customer, asked_at AS askedAt FROM engine_orders WHERE state IN ('waiting', 'taken') AND kind = ?2 AND match_id = ?3 AND candidate_id IN (SELECT value FROM json_each(?1))`, asked, data.kind, matchId),
+    stmt(db, `SELECT id, candidate_id AS customer, asked_at AS askedAt FROM engine_orders WHERE state IN ('waiting', 'taken') AND kind IN (SELECT value FROM json_each(?2)) AND match_id = ?3 AND candidate_id IN (SELECT value FROM json_each(?1))`, asked, JSON.stringify(writes ? ['cv', 'edit'] : [data.kind]), matchId),
     stmt(db, enginePeopleSql('SELECT value FROM json_each(?2)'), todayInDublin(), asked),
     stmt(db, `SELECT candidate_id AS id FROM applydesk_autopilot WHERE ${CUSTOMERS_ASKED} AND running = 1`, asked),
-    stmt(db, `SELECT m.id, m.decision, m.closed_at AS closedAt, q.state, q.taken_by, q.taken_at, EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id) AS sent
+    stmt(db, `SELECT m.id, m.decision, m.closed_at AS closedAt, q.state, q.taken_by, q.taken_at, EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id) AS sent, (SELECT a.status FROM applications a WHERE a.match_id = m.id) AS status
       FROM matches m LEFT JOIN applydesk_queue q ON q.match_id = m.id WHERE m.id = ?1 AND m.candidate_id = ?2`, matchId, ids[0])])).map((result) => result.results || []);
   const byId = new Map(people.map((row) => [row.candidateId, enginePersonOf(row)]));
   const running = new Set(started.map((row) => row.id)), openBy = new Map(open.map((row) => [row.customer, row]));
@@ -432,10 +439,11 @@ async function engineOrder(request, env, user) {
     // Looking for roles is the daily work, which Start begins. A CV or a letter for one role can be asked for at any time.
     if (!kind.role) return running.has(id) || no('not-started', 'Press Start for this customer first.');
     if (!role) return no('unknown-role', 'This role is not one of this customer\'s.');
+    if (kind.interview) return role.status === 'interview' || no('no-interview', INTERVIEW_OVER);
     if (role.sent) return no('sent', 'This role is already applied for. What was sent stays as it is.');
     if (role.closedAt || role.state === 'closed') return no('closed', 'This job is closed.');
     if (role.decision === 'declined') return no('declined', 'The team declined this role.');
-    if (data.kind === 'cv' && role.decision === 'approved') {
+    if (writes && role.decision === 'approved') {
       if (holds(role)) return no('taken', role.taken_by + ' is working on this role now.');
       if (!data.takeBack) return no('approved', 'This role is approved. A new CV takes the approval back, and the team decides again.');
     }
@@ -443,12 +451,15 @@ async function engineOrder(request, env, user) {
   });
   user.tracked = true; // each order writes its own line, a look beforehand and a refusal none
   if (data.preview) return json({ preview: true, asked: good.map((customer) => ({ customer })), refused });
-  const takeBack = data.kind === 'cv' && good.length && role.decision === 'approved';
-  const mine = 'EXISTS (SELECT 1 FROM engine_orders o WHERE o.candidate_id = ?2 AND o.kind = \'cv\' AND o.match_id = ?1 AND o.asked_at = ?3 AND o.asked_by = ?4)';
+  const takeBack = writes && good.length && role.decision === 'approved';
+  const mine = 'EXISTS (SELECT 1 FROM engine_orders o WHERE o.candidate_id = ?2 AND o.kind IN (\'cv\', \'edit\') AND o.match_id = ?1 AND o.asked_at = ?3 AND o.asked_by = ?4)';
   const [saved] = good.length ? await batch(db, [
-    stmt(db, `INSERT INTO engine_orders (candidate_id, kind, match_id, note, asked_by, asked_at, expires_at) SELECT c.id, ?2, ?3, ?4, ?5, ?6, ?7 FROM json_each(?1) j JOIN candidates c ON c.id = j.value WHERE true
+    stmt(db, `INSERT INTO engine_orders (candidate_id, kind, match_id, note, asked_by, asked_at, expires_at) SELECT c.id, ?2, ?3, ?4, ?5, ?6, ?7 FROM json_each(?1) j JOIN candidates c ON c.id = j.value
+      WHERE ?2 NOT IN ('cv', 'edit') OR NOT EXISTS (SELECT 1 FROM engine_orders o WHERE o.candidate_id = c.id AND o.kind IN ('cv', 'edit') AND o.match_id = ?3 AND o.state IN ('waiting', 'taken'))
       ON CONFLICT(candidate_id, kind, match_id) WHERE state IN ('waiting', 'taken') DO NOTHING RETURNING id, candidate_id AS customer`, JSON.stringify(good), data.kind, matchId, note, user.email, at, engineLater(at, ENGINE_ORDER_HOURS * 60)),
     // As a new CV does (saveTailoredCv): the approval goes, and the role is back in Ready to decide, also when it had no place in the queue.
+    ...(ask ? [stmt(db, `INSERT INTO engine_order_papers (order_id, candidate_id, ask_json) SELECT o.id, o.candidate_id, ?6 FROM engine_orders o WHERE o.candidate_id = ?1 AND o.kind = ?2 AND o.match_id = ?3 AND o.state = 'waiting'
+        AND o.asked_at = ?4 AND o.asked_by = ?5 ON CONFLICT(order_id) DO NOTHING`, good[0], data.kind, matchId, at, user.email, ask)] : []),
     ...(takeBack ? [
       stmt(db, `UPDATE matches SET decision = 'pending', decided_at = NULL WHERE id = ?1 AND candidate_id = ?2 AND decision = 'approved' AND NOT EXISTS (SELECT 1 FROM applications WHERE match_id = ?1) AND ${mine}`, matchId, good[0], at, user.email),
       stmt(db, `UPDATE applydesk_queue SET state = 'ready-to-decide', taken_by = NULL, taken_at = NULL, state_at = ?3, updated_at = ?3 WHERE match_id = ?1 AND candidate_id = ?2 AND state IN ('ready-to-apply', 'needs-person', 'waiting-customer')
@@ -462,9 +473,64 @@ async function engineOrder(request, env, user) {
     JSON.stringify(good.map((id) => ({ id, tracking: trackingId(at) }))), user.id, user.email, 'Asked the engine: ' + kind.label + (takeBack ? ', approval taken back' : ''), at, JSON.stringify({ kind: data.kind, note: Boolean(note) }), data.kind, matchId),
   ]) : [{ results: [] }];
   const made = new Set(saved.results.map((row) => row.customer));
-  // Pressed twice in the same moment: the unique index let one through, and the other hears about it.
+  // Pressed twice in the same moment, or "Edit" and "Improve CV": one was let through, and the other hears about it.
   for (const id of good) if (!made.has(id)) refused.push(already({ customer: id, id: null, askedAt: at }));
   return json({ asked: saved.results, refused }, saved.results.length ? 201 : 200);
+}
+
+// Every waiting CV of one customer again, after a change of their facts or settings. A CV waits as long as nothing was sent and the job is open.
+// Left out, with how many: those a person works on, those somebody asked for already, those a person uploaded, and, unless the team ticks them,
+// the approved ones (their approval goes back) and those written after the last change. The oldest CV comes first. All of it counts in the limit
+// of the day (bulk = 1, AGENT_BUILT): only as many are asked for as there is room today, and the rest another day.
+const ENGINE_BULK_OPEN = `SELECT COUNT(*) FROM engine_orders o WHERE o.candidate_id = c.id AND o.bulk = 1 AND o.state IN ('waiting', 'taken')
+  AND NOT EXISTS (SELECT 1 FROM application_cv_versions v WHERE v.match_id = o.match_id AND v.order_id = o.id)`;
+async function engineRewrite(request, env, user) {
+  const db = env.DB, data = await readJson(request, 2048), id = field(data.customer, 'Customer', 200, true);
+  for (const name of ['preview', 'approved', 'fresh']) if (data[name] !== undefined && typeof data[name] !== 'boolean') fail(422, 'Send ' + name + ' as true or false.');
+  const at = now();
+  const [, [person], roles, [day]] = (await batch(db, [engineTidyOrders(db, at), stmt(db, enginePeopleSql('?2'), todayInDublin(), id),
+    stmt(db, `SELECT m.id, m.decision, q.taken_by, q.taken_at, v.created_at AS writtenAt, v.ats_kind AS kind,
+        EXISTS (SELECT 1 FROM engine_orders o WHERE o.candidate_id = m.candidate_id AND o.match_id = m.id AND o.kind IN ('cv', 'edit') AND o.state IN ('waiting', 'taken')) AS asked
+      FROM matches m JOIN application_cv_versions v ON v.id = m.review_cv_id LEFT JOIN applydesk_queue q ON q.match_id = m.id
+      WHERE m.candidate_id = ?1 AND m.decision <> 'declined' AND m.closed_at IS NULL AND COALESCE(q.state, '') NOT IN ('applied', 'reply', 'closed') AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id)
+      ORDER BY v.created_at, m.id LIMIT 500`, id),
+    stmt(db, `SELECT COALESCE((SELECT daily_cap FROM applydesk_autopilot WHERE candidate_id = c.id), ${AUTOPILOT_DEFAULT_CAP}) AS dailyCap, (SELECT COUNT(*) ${AGENT_BUILT} AND r.candidate_id = c.id) AS built, (${ENGINE_BULK_OPEN}) AS open,
+        MAX(COALESCE((SELECT confirmed_at FROM customer_facts WHERE candidate_id = c.id), ''), COALESCE((SELECT updated_at FROM engine_settings WHERE candidate_id = c.id), ''), COALESCE((SELECT updated_at FROM crm_settings WHERE key = 'engine'), '')) AS changedAt
+      FROM candidates c WHERE c.id = ?2`, agentDayStart(), id)])).map((result) => result.results || []);
+  if (!person) fail(404, 'No customer has this ID.');
+  const stop = engineStop(enginePersonOf(person));
+  if (stop) fail(409, ENGINE_NO[stop]);
+  const left = { taken: 0, asked: 0, hand: 0, approved: 0, fresh: 0 }, skip = (why) => { left[why] += 1; return false; };
+  const waiting = roles.filter((role) => (holds(role) ? skip('taken') : role.asked ? skip('asked') : role.kind !== 'ats-hound' ? skip('hand')
+    : role.decision === 'approved' && !data.approved ? skip('approved') : day.changedAt && role.writtenAt > day.changedAt && !data.fresh ? skip('fresh') : true));
+  const room = Math.max(0, day.dailyCap - day.built - day.open), chosen = waiting.slice(0, Math.min(room, ENGINE_BULK));
+  const answer = { waiting: waiting.length, now: chosen.length, dailyCap: day.dailyCap, room, left };
+  user.tracked = true; // each order writes its own line, a look beforehand none
+  if (data.preview || !chosen.length) return json({ preview: data.preview === true, ...answer, asked: 0 });
+  const mine = "SELECT match_id FROM engine_orders WHERE candidate_id = ?1 AND kind = 'cv' AND bulk = 1 AND asked_at = ?2 AND asked_by = ?3", back = chosen.some((role) => role.decision === 'approved');
+  // Everything is looked at once more while it is written: a role that somebody took, sent or decided in the meantime stays as it is, and of two
+  // who press in the same moment only one asks.
+  const [saved] = await batch(db, [
+    stmt(db, `INSERT INTO engine_orders (candidate_id, kind, match_id, asked_by, asked_at, expires_at, bulk) SELECT m.candidate_id, 'cv', m.id, ?3, ?2, ?5, 1 FROM json_each(?4) j JOIN matches m ON m.id = j.value ->> 'id' AND m.candidate_id = ?1
+        LEFT JOIN applydesk_queue q ON q.match_id = m.id
+      WHERE m.decision = j.value ->> 'decision' AND m.closed_at IS NULL AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id) AND NOT (q.taken_by IS NOT NULL AND q.taken_at > ?6)
+        AND NOT EXISTS (SELECT 1 FROM engine_orders e WHERE e.candidate_id = ?1 AND e.kind = 'edit' AND e.match_id = m.id AND e.state IN ('waiting', 'taken'))
+        AND (SELECT (${ENGINE_BULK_OPEN}) FROM candidates c WHERE c.id = ?1) = ?7 AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = ?1)
+      ON CONFLICT(candidate_id, kind, match_id) WHERE state IN ('waiting', 'taken') DO NOTHING RETURNING id`, id, at, user.email, JSON.stringify(chosen.map(({ id: match, decision }) => ({ id: match, decision }))), engineLater(at, ENGINE_ORDER_HOURS * 60), takeCutoff(), day.open),
+    // As with one CV (engineOrder): the approval goes, and the role is back in Ready to decide.
+    ...(back ? [
+      stmt(db, `UPDATE matches SET decision = 'pending', decided_at = NULL WHERE candidate_id = ?1 AND decision = 'approved' AND id IN (${mine})`, id, at, user.email),
+      stmt(db, `UPDATE applydesk_queue SET state = 'ready-to-decide', taken_by = NULL, taken_at = NULL, state_at = ?2, updated_at = ?2 WHERE candidate_id = ?1 AND state IN ('ready-to-apply', 'needs-person', 'waiting-customer') AND match_id IN (${mine})
+        AND EXISTS (SELECT 1 FROM matches m WHERE m.id = match_id AND m.decision = 'pending')`, id, at, user.email),
+      stmt(db, `INSERT INTO applydesk_queue (match_id, candidate_id, state, state_at, updated_at) SELECT id, candidate_id, 'ready-to-decide', ?2, ?2 FROM matches WHERE candidate_id = ?1 AND decision = 'pending' AND id IN (${mine}) ON CONFLICT(match_id) DO NOTHING`, id, at, user.email),
+      stmt(db, `UPDATE staff_tasks SET status = 'done', done_at = ?2, updated_at = ?2 WHERE status <> 'done' AND id IN (SELECT task_id FROM applydesk_queue WHERE state <> 'needs-person' AND match_id IN (${mine}))`, id, at, user.email)] : []),
+    stmt(db, `INSERT INTO staff_activity (tracking_id, actor_kind, actor_id, actor_email, action, subject_id, occurred_at, candidate_id, details)
+      SELECT j.value ->> 'tracking', 'staff', ?4, ?3, 'Asked the engine: Write the CV, with all waiting ones', o.match_id, ?2, ?1, ?6 FROM json_each(?5) j
+        JOIN engine_orders o ON o.candidate_id = ?1 AND o.kind = 'cv' AND o.bulk = 1 AND o.match_id = j.value ->> 'id' AND o.asked_at = ?2 AND o.asked_by = ?3`,
+    id, at, user.email, user.id, JSON.stringify(chosen.map((role) => ({ id: role.id, tracking: trackingId(at) }))), JSON.stringify({ kind: 'cv', bulk: true })),
+  ]);
+  if (!saved.results.length) fail(409, 'These CVs changed in the meantime. Look again how many wait.');
+  return json({ preview: false, ...answer, now: saved.results.length, asked: saved.results.length }, 201);
 }
 
 async function engineOrderCancel(env, user, id) {
@@ -495,6 +561,8 @@ async function engineStaffRoute(request, env, url, user) {
   if (part === '/runs') { only('GET'); return engineRuns(env, searchParams); }
   if (part === '/bulk') { only('POST'); return engineBulk(request, env, user); }
   if (part === '/orders') { only('POST'); return engineOrder(request, env, user); }
+  if (part === '/rewrite') { only('POST'); return engineRewrite(request, env, user); }
+  if (part === '/scores') { only('GET'); return engineScores(env); }
   const run = part.match(/^\/runs\/([^/]+)$/);
   if (run) { only('GET'); return engineRunOne(env, decodePath(run[1])); }
   const order = part.match(/^\/orders\/([^/]+)$/);

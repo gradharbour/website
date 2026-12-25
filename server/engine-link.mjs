@@ -18,7 +18,8 @@ const ENGINE_RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{7,63}$/;
 const ENGINE_STEPS = ['find', 'shortlist', 'open-check', 'read', 'evaluate', 'write', 'build', 'check', 'letter', 'push'];
 const ENGINE_WAITS = ['fact', 'form', 'cv', 'status', 'login', 'other']; // what a run waits for a person for
 const ENGINE_ORDER_KINDS = { run: { label: 'Full run' }, find: { label: 'Look for jobs' }, cv: { label: 'Write the CV', role: true }, letter: { label: 'Write the letter', role: true },
-  'open-check': { label: 'Look again whether the adverts are open' } };
+  'open-check': { label: 'Look again whether the adverts are open' }, score: { label: 'Score a link', link: true }, edit: { label: 'Check the changed CV', role: true, paper: true },
+  prepare: { label: 'Prepare the interview', role: true, paper: true, interview: true } };
 const ENGINE_LEASE_MINUTES = 15;
 const ENGINE_SILENT_MINUTES = 20;
 const ENGINE_ORDER_HOURS = 24;
@@ -129,8 +130,13 @@ const engineTidyOrders = (db, at) => stmt(db, `UPDATE engine_orders SET
     message = CASE WHEN state = 'taken' AND tries >= ${ENGINE_TRIES} THEN 'Taken ${ENGINE_TRIES} times and never finished.' WHEN expires_at <= ?1 THEN 'Nobody took it within ${ENGINE_ORDER_HOURS} hours.' END,
     done_at = CASE WHEN (state = 'taken' AND tries >= ${ENGINE_TRIES}) OR expires_at <= ?1 THEN ?1 END, lease_until = NULL
   WHERE (state = 'waiting' AND expires_at <= ?1) OR (state = 'taken' AND lease_until <= ?1)`, at);
+// "score", "edit" and "prepare" end with their answer (agentOrderAnswer, engine-papers.mjs). A tool that says "done" without one is older than these
+// orders and did something else, so the team hears that and not a "done" with nothing in it. state, message: SQL for what the tool said.
+const ENGINE_ANSWERED = Object.keys(ENGINE_ORDER_KINDS).filter((kind) => ENGINE_ORDER_KINDS[kind].link || ENGINE_ORDER_KINDS[kind].paper).map((kind) => `'${kind}'`).join(', ');
+const engineEnded = (state, message) => `state = CASE WHEN ${state} = 'done' AND engine_orders.kind IN (${ENGINE_ANSWERED}) THEN 'failed' ELSE ${state} END,
+    message = CASE WHEN ${state} = 'done' AND engine_orders.kind IN (${ENGINE_ANSWERED}) THEN 'ApplyJet on that computer is older and does not know this order. Update it there and ask again.' ELSE ${message} END`;
 // An order the tool says it finished. Also one that lapsed or ran out in the meantime, as long as this key was the last to hold it.
-const engineEndOrders = (db, agent, ends, at) => stmt(db, `UPDATE engine_orders SET state = e.value ->> 'state', message = e.value ->> 'message', run_id = COALESCE(e.value ->> 'runId', run_id), done_at = ?3, lease_until = NULL
+const engineEndOrders = (db, agent, ends, at) => stmt(db, `UPDATE engine_orders SET ${engineEnded("e.value ->> 'state'", "e.value ->> 'message'")}, run_id = COALESCE(e.value ->> 'runId', run_id), done_at = ?3, lease_until = NULL
   FROM json_each(?1) e WHERE engine_orders.id = e.value ->> 'id' AND engine_orders.taken_by = ?2 AND engine_orders.state NOT IN ('done', 'cancelled')`, JSON.stringify(ends), agent.name, at);
 
 function engineBeatOrder(order) {
@@ -167,7 +173,7 @@ async function engineBeat(request, env, agent) {
     // what (team-work.mjs) is no news either, else one share-out would make the tool read every customer again.
     since === null ? [] : list(`SELECT candidate_id AS id, actor_email AS who, subject_id AS subject FROM staff_activity WHERE id > ?1 AND action NOT IN (${workActions()}) ORDER BY staff_activity.id LIMIT ` + (ENGINE_CHANGES + 1), since),
     list(enginePeopleSql(`SELECT value FROM json_each(?2) UNION SELECT candidate_id FROM engine_orders WHERE state IN ('waiting', 'taken')`), todayInDublin(), JSON.stringify(sent.map((run) => run.candidateId))),
-    list("SELECT id, candidate_id AS candidateId FROM engine_orders WHERE state = 'waiting' OR (state = 'taken' AND lease_until <= ?1) ORDER BY id LIMIT 200", at),
+    list("SELECT id, candidate_id AS candidateId FROM engine_orders WHERE state = 'waiting' OR (state = 'taken' AND lease_until <= ?1) ORDER BY bulk, id LIMIT 200", at),
     list("SELECT id, candidate_id AS candidateId, agent, beat_at AS beatAt FROM engine_runs WHERE state = 'working'"),
     one("SELECT value FROM crm_settings WHERE key = 'spend'"),
     one("SELECT used FROM ops_usage WHERE day = ?1 AND kind = 'cloud-run'", founderDay(at)),
@@ -197,7 +203,7 @@ async function engineBeat(request, env, agent) {
     stmt(db, "UPDATE engine_orders SET lease_until = ?1 WHERE state = 'taken' AND taken_by = ?2 AND candidate_id NOT IN (SELECT value FROM json_each(?3))", engineLater(at, ENGINE_LEASE_MINUTES), agent.name, JSON.stringify([...barred])),
     ...(open.length && take ? [stmt(db, `UPDATE engine_orders SET state = 'taken', taken_by = ?2, taken_at = ?3, lease_until = ?4, tries = tries + 1, message = NULL WHERE state = 'waiting' AND id IN (
         SELECT o.id FROM engine_orders o WHERE o.state = 'waiting' AND o.id IN (SELECT value FROM json_each(?1))
-        ORDER BY o.id LIMIT max(0, ?5 - (SELECT COUNT(*) FROM engine_orders h WHERE h.state = 'taken' AND h.taken_by = ?2)))`, JSON.stringify(open), agent.name, at, engineLater(at, ENGINE_LEASE_MINUTES), take)] : []),
+        ORDER BY o.bulk, o.id LIMIT max(0, ?5 - (SELECT COUNT(*) FROM engine_orders h WHERE h.state = 'taken' AND h.taken_by = ?2)))`, JSON.stringify(open), agent.name, at, engineLater(at, ENGINE_LEASE_MINUTES), take)] : []),
     ...(known.length ? [
       // A new run takes the place of an older one of the same key, and of any that has been silent. A late beat of an older run does not.
       stmt(db, `UPDATE engine_runs SET state = 'stopped', finished_at = ?2 WHERE state = 'working' AND EXISTS (SELECT 1 FROM json_each(?1) r WHERE r.value ->> 'candidateId' = engine_runs.candidate_id
@@ -238,7 +244,7 @@ function engineRunEnds(db, agent, { runId, candidateId, orderId, rev, failed, re
       ON CONFLICT(id) DO UPDATE SET state = excluded.state, order_id = COALESCE(excluded.order_id, engine_runs.order_id), settings_rev = COALESCE(excluded.settings_rev, engine_runs.settings_rev),
         beat_at = excluded.beat_at, finished_at = excluded.finished_at
       WHERE engine_runs.candidate_id = excluded.candidate_id AND engine_runs.agent = excluded.agent`, runId, candidateId, agent.name, orderId, failed ? 'failed' : 'done', rev, startedAt, finishedAt, at),
-  ...(orderId ? [stmt(db, `UPDATE engine_orders SET state = ?1, message = COALESCE(?2, message), run_id = ?3, done_at = ?4, lease_until = NULL
+  ...(orderId ? [stmt(db, `UPDATE engine_orders SET ${engineEnded('?1', 'COALESCE(?2, message)')}, run_id = ?3, done_at = ?4, lease_until = NULL
       WHERE id = ?5 AND candidate_id = ?6 AND taken_by = ?7 AND state NOT IN ('done', 'cancelled')`, failed ? 'failed' : 'done', engineLine(reason, 300) || null, runId, at, orderId, candidateId, agent.name)] : [])];
 }
 
@@ -346,6 +352,8 @@ function engineMeeting(value) {
 }
 
 function engineLinkRoute(request, env, url, agent) {
+  const paper = url.pathname.match(/^\/api\/agent\/orders\/([^/]+)(\/answer)?$/);
+  if (paper && request.method === (paper[2] ? 'POST' : 'GET')) return paper[2] ? agentOrderAnswer(request, env, agent, decodePath(paper[1])) : agentOrderAsk(request, env, url, agent, decodePath(paper[1]));
   if (request.method !== 'POST') return null;
   if (url.pathname === '/api/agent/beat') return engineBeat(request, env, agent);
   if (url.pathname === '/api/agent/evals') return engineEvals(request, env, agent);

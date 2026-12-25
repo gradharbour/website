@@ -29,7 +29,7 @@ async function applyRole(env, user, { match = null, cv = null, customer = null }
 async function applyGate(env, url, user) {
   const path = url.pathname.slice('/api/staff/'.length), part = (pattern) => path.match(pattern)?.slice(1).map((text) => text && decodePath(text));
   if (path === 'apply-queue' || path === 'apply-queue/count') return;
-  const [match] = part(/^(?:apply-queue|roles)\/([^/]+)(?:\/[a-z]+)?$/) || [], [cv] = part(/^cvs\/([^/]+)(?:\/word)?$/) || [], [customer, file] = part(/^candidates\/([^/]+)\/cv\/([^/]+)$/) || [];
+  const [match] = part(/^(?:apply-queue|roles)\/([^/]+)(?:\/[a-z]+)?$/) || [], [cv] = part(/^cvs\/([^/]+)(?:\/(?:word|letter\.docx|letter\.pdf))?$/) || [], [customer, file] = part(/^candidates\/([^/]+)\/cv\/([^/]+)$/) || [];
   const found = match || cv || file ? await applyRole(env, user, match ? { match } : { cv: cv || file, customer: customer || null }) : null;
   if (!found) fail(404, APPLY_NOT_YOURS);
   // The queue says itself why nobody may work for a customer now. A CV, the timeline and the notes stay shut as well.
@@ -45,8 +45,8 @@ async function applyMayReveal(env, user, customer, host) {
   return rows.some(({ url }) => applySiteFits(applydeskHostOf(url), host));
 }
 
-// The panel of a CV without what belongs to the customer and not to the role: their own CV, the run behind it, the hiring contacts, and asking for a new one.
-const applyCvPanel = (answer) => ({ ...answer, cv: { ...answer.cv, runId: null }, own: null, contacts: 0, improve: null });
+// The panel of a CV without what belongs to the customer and not to the role: their own CV, the run behind it, the hiring contacts, changing its words, and asking for a new one.
+const applyCvPanel = (answer) => ({ ...answer, cv: { ...answer.cv, runId: null }, own: null, contacts: 0, improve: null, edit: { newest: false, older: false, failed: null } });
 // One role without the ways to other pages, and of its timeline only what is about applying.
 const APPLY_TOPICS = ['jobs', 'cvs', 'applications'];
 const applyEntries = ({ entries, ...page }) => ({ ...page, entries: entries.filter(({ topic, note, next }) => !next && (note || APPLY_TOPICS.some((name) => TIMELINE_TOPICS[name] === topic))).map(({ note: _, ...entry }) => ({ ...entry, ref: null })) });

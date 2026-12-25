@@ -11,7 +11,7 @@ const RUNS = '/api/staff/engine/runs';
 const STEPS = { find: 'Finds jobs', shortlist: 'Picks jobs', 'open-check': 'Checks the adverts', read: 'Reads the adverts', evaluate: 'Rates the fit', write: 'Writes CVs', build: 'Makes the files', check: 'Checks the CVs', letter: 'Writes letters', push: 'Hands them to us' };
 const LEFT = { fit: 'fit too low', ats: 'CV score too low', closed: 'advert closed', 'job-board': 'only on a job board', duplicate: 'already known', language: 'language', 'right-to-work': 'right to work' };
 const WAITS = { fact: 'A fact to confirm', form: 'A form to fill in', cv: 'A CV to look at', status: 'A status to set', login: 'A log-in', other: 'Something else' };
-const ORDERS = { run: 'Full run', find: 'Look for jobs', cv: 'Write the CV', letter: 'Write the letter', 'open-check': 'Check the adverts again' };
+const ORDERS = { run: 'Full run', find: 'Look for jobs', cv: 'Write the CV', letter: 'Write the letter', 'open-check': 'Check the adverts again', score: 'Score a link', edit: 'Check the changed CV', prepare: 'Prepare the interview' };
 const STATES = [['', 'All results'], ['working', 'Working'], ['done', 'Done'], ['failed', 'Failed'], ['stopped', 'Stopped']];
 export const orderName = (kind) => ORDERS[kind] || kind;
 
