@@ -1,7 +1,7 @@
 // The helper inside a job mailbox (scripts/job-mailbox.gs.txt, a Google Apps Script that belongs to that mailbox). It sends what GradHarbour hands it, from the customer's own
 // address, and once a day it brings the mails of the last two days that never arrived by forwarding. GradHarbour holds nothing that opens the mailbox: the helper asks, we answer.
 // Its key works for this one mailbox and these three routes, and the team can take it back.
-//   POST /api/mailbox/hello   { code, address, version } -> { key }. The code is good once and for 30 minutes, the address must be the customer's address for applications
+//   POST /api/mailbox/hello   { code, address, version } -> { key }. The code is good once and for half an hour, the address must be the customer's address for applications
 //   POST /api/mailbox/next    { address, version } -> { askAgainAt }, with { mail } or { look } when there is something to send or to look for
 //   POST /api/mailbox/report  { results: [...] } what it did; { seen: [Message-IDs] } -> { missing: [...] }; or one missing mail as it is (message/rfc822)
 // A key that is not known any more, or whose customer was deleted, gets 410, and the helper stops itself.

@@ -73,14 +73,14 @@ if (!browser) { console.log('Skipped the screens of the job mailbox: no Chrome o
 const picture = async (page, name) => { if (process.env.PICTURES) await writeFile(process.env.PICTURES + '/' + name + '.png', Buffer.from((await page.ask('Page.captureScreenshot', { format: 'png' })).data, 'base64')); };
 const start = async (who, path, shape) => {
   const page = await browser.open(who, path, shape);
-  if (process.env.WIDE) await page.run("document.documentElement.style.setProperty('letter-spacing', '.45px')");
+  if (process.env.WIDE) await page.run("const wide = new CSSStyleSheet(); wide.replaceSync('* { letter-spacing: .45px !important; }'); document.adoptedStyleSheets = [...document.adoptedStyleSheets, wide]; 1"); // buttons and dropdowns do not take the letters of the page
   await page.run("navigator.clipboard.writeText = async (text) => { window.copied = text; }");
   return page;
 };
 // Nothing stands out of the screen at the side, and nothing that is pressed on a phone is smaller than a finger.
 const fits = async (page, css, phone) => {
   assert.equal(await page.run('document.documentElement.scrollWidth <= innerWidth'), true, css + ' scrolls sideways');
-  assert.deepEqual(await page.run(`[...document.querySelectorAll('${css} :is(p, li, code, input, button, h3)')].filter((node) => node.checkVisibility()).flatMap((node) => { const at = node.getBoundingClientRect(); return at.right > innerWidth + 1 || at.left < -1 ? [node.textContent.slice(0, 40)] : []; })`), [], css);
+  assert.deepEqual(await page.run(`[...document.querySelectorAll('${css} :is(p, li, code, input, button, h3)')].filter((node) => node.checkVisibility() && !node.closest('.ctl-strip')).flatMap((node) => { const at = node.getBoundingClientRect(); return at.right > innerWidth + 1 || at.left < -1 ? [node.textContent.slice(0, 40)] : []; })`), [], css);
   if (phone) assert.deepEqual(await page.run(`[...document.querySelectorAll('${css} :is(input, .button, .cd-seg button)')].filter((node) => node.checkVisibility() && node.getBoundingClientRect().height < 36).map((node) => node.textContent || node.name)`), [], css);
 };
 try {

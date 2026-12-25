@@ -43,6 +43,12 @@ body.staff-page .ctl-mail .crm-link { min-height: 32px; max-width: 108px; font-s
 body.staff-page .ctl-mail .crm-link:not([data-tone]) { color: var(--d-ink-2); }
 body.staff-page .ctl-mail [data-tone="warn"] { color: color-mix(in srgb, var(--d-warn) 80%, var(--ink)); }
 body.staff-page .ctl-more { width: 1%; white-space: nowrap; }
+@media (min-width: 901px) and (max-width: 1400px) { /* twelve columns beside the menu: less air, so the table also fits with wider letters */
+  body.staff-page .ctl-table :is(th, td) { padding: 7px 3px; }
+  body.staff-page .ctl-table select { padding: 4px 3px; }
+  body.staff-page .ctl-who { min-width: 118px; }
+  body.staff-page .ctl-mail .crm-link { max-width: 92px; }
+}
 body.staff-page .ctl-set { display: none; }
 body.staff-page .ctl-customers > .button { justify-self: start; }
 

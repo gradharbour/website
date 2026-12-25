@@ -854,7 +854,7 @@ async function applydeskPack(db, user, matchId) {
   const answers = checklist.items.filter((item) => item.status === 'done' && APPLYDESK_PACK_ANSWERS[item.key] && String(known[APPLYDESK_PACK_ANSWERS[item.key]] ?? '') !== '')
     .map((item) => ({ key: item.key, label: item.label, group: item.group, value: text(known[APPLYDESK_PACK_ANSWERS[item.key]]) }));
   // The address on the CV: the one they made for applications, else the one of their account.
-  if (person?.email) answers.unshift({ key: 'email', label: 'Email', group: 'Contact', value: person.email });
+  if (person?.email) answers.unshift({ key: 'email', group: 'Contact', value: person.email, label: 'Email' });
   const jobHost = applydeskHostOf(match.url);
   let claims = [];
   try { const parsed = JSON.parse(version?.missing || '[]'); claims = Array.isArray(parsed) ? parsed.filter((term) => typeof term === 'string') : []; } catch { claims = []; }
