@@ -631,12 +631,14 @@ def tidy(path, author=None):
     author = author or config.author()
     if path.lower().endswith(".pdf"):
         from pypdf import PdfReader, PdfWriter
-        from pypdf.generic import DictionaryObject, NameObject, TextStringObject
+        from pypdf.generic import NameObject
         writer = PdfWriter()
         for page in PdfReader(path).pages:
             writer.add_page(page)
-        writer.metadata = None                                   # pypdf puts its own name there
-        writer._info = writer._add_object(DictionaryObject({NameObject("/Title"): TextStringObject(f"Resume - {author}"), NameObject("/Author"): TextStringObject(author)}))
+        # Written so that it works with the pypdf of requirements.txt and with later ones: only those can set writer.metadata.
+        writer.add_metadata({"/Title": f"Resume - {author}", "/Author": author})
+        for key in [k for k in writer._info if k not in ("/Title", "/Author")]:
+            del writer._info[key]                                # pypdf puts its own name there
         for key in ("/Metadata", "/PieceInfo"):
             writer._root_object.pop(NameObject(key), None)
         return _swap(path, writer.write)
