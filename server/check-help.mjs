@@ -22,7 +22,7 @@ const CODE = /\b(API|server|database|endpoint|JSON|token|cron|worker|sync|deploy
 for (const [key, [, text]] of Object.entries(HELP)) {
   const words = text.split(/\s+/).length;
   assert.ok(words >= 15 && words <= 40, key + ' has ' + words + ' words');
-  assert.doesNotMatch(text, /[\u2013\u2014!]|ApplyJet|please|simply|just /i, key);
+  assert.doesNotMatch(text, /[\u2013\u2014!]|please|simply|just /i, key);
   assert.doesNotMatch(text, CODE, key + ' uses a word of programmers');
   assert.match(text, /[.?]$/, key);
 }

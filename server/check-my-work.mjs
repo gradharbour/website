@@ -69,6 +69,15 @@ const ids = (page) => page.run(`[...document.querySelectorAll('${LINE}')].map((n
 const here = (page) => page.run("document.activeElement.closest('.wk-line')?.dataset.id ?? document.activeElement.textContent.trim()");
 const asksForWork = (page) => page.requests.filter((text) => text.startsWith('GET /api/staff/work')).map((text) => text.slice('GET /api/staff/work'.length));
 const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+// "More" of a role. The list can be drawn again between the press and the release of the mouse, and then the press is lost, as for a person, who presses again.
+const more = async (page, row) => {
+  const open = () => page.run(`document.querySelector('${row} button[aria-expanded="true"]') !== null`);
+  for (let turn = 0; turn < 5; turn += 1) {
+    await page.click(row + ' button', 'More');
+    for (const end = Date.now() + 1500; Date.now() < end; await wait(50)) if (await open()) return;
+  }
+  assert.fail('"More" does not open at ' + row);
+};
 // News comes with the next question of an open page: after 15 seconds at most while somebody uses it.
 const arrives = async (page, expression, what) => {
   const end = Date.now() + 20000;
@@ -312,7 +321,7 @@ try {
   await calm.sees(queued('n-1'));
   // The order was left here on the day the second one was due later: what is due later is asked today again.
   await calm.run("(() => { const order = JSON.parse(sessionStorage.getItem('gh-work-next')); order.find(({ id }) => id === 'n-2').when = 'later'; sessionStorage.setItem('gh-work-next', JSON.stringify(order)); })()");
-  await calm.click(queued('n-1') + ' button', 'More');
+  await more(calm, queued('n-1'));
   await calm.click(queued('n-1') + ' button', 'Give to');
   await calm.click(option, 'Anna');
   await calm.sees('.aq-next', 'Next: Analyst at Company n-2');
@@ -324,7 +333,7 @@ try {
   await calm.run("location.hash = '#my-work'");
   await calm.sees('[data-part="shared"] .wk-line[data-id="role free"]');
   await calm.run("location.hash = '#apply-queue?match=free'");
-  await calm.click(queued('free') + ' button', 'More');
+  await more(calm, queued('free'));
   await calm.click(queued('free') + ' button', 'Due day');
   browser.answer('olga', 'GET /api/staff/work', 500, { error: 'Not now.' });
   await calm.click(option, 'Next working day');
@@ -338,7 +347,7 @@ try {
   browser.late('olga', 'GET /api/staff/work/team', 3500);
   browser.late('olga', 'GET /api/staff/apply-queue/free/cloud', 2000);
   const slow = await browser.open('olga', '/staff#apply-queue?match=free');
-  await slow.click(queued('free') + ' button', 'More');
+  await more(slow, queued('free'));
   await slow.click(queued('free') + ' button', 'Give to');
   await slow.click(option, 'Anna');
   await slow.sees('.wk-toast', 'now with Anna');
@@ -348,7 +357,7 @@ try {
   await slow.sees('.wk-toast', 'Undone.');
   // Two older answers: of the whole queue, and of the list of customers.
   await oldAnswer(slow, '#apply-queue h2 ~ .button', 'GET /api/staff/apply-queue', async () => {
-    await slow.click(queued('free') + ' button', 'More');
+    await more(slow, queued('free'));
     await slow.click(queued('free') + ' button', 'Give to');
     await slow.click(option, 'Anna');
     await slow.sees('.wk-toast', 'now with Anna');
