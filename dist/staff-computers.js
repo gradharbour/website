@@ -20,7 +20,7 @@ let answer = null;
 
 // One sentence for what a computer does now. What stops it comes first, then its work.
 function stateOf(row) {
-  if (row.problem?.stops) return [chip('Needs you', 'bad'), row.problem.text.replace(/\.?$/, '.') + (row.problem.until ? ' It goes on by itself ' + clock(row.problem.until) + '.' : '')];
+  if (row.problem?.stops) return [row.problem.code === 'claude-limit' ? chip('Waits for Claude', 'warn') : chip('Needs you', 'bad'), row.problem.text.replace(/\.?$/, '.') + (row.problem.until ? ' It goes on by itself ' + clock(row.problem.until) + '.' : '')];
   if (row.works === 'paused') return [chip('Paused', 'muted'), 'It takes no work until somebody changes that.'];
   if (row.now && row.on) return [chip('At work', 'info'), ['For ', el('button', { type: 'button', class: 'crm-link', text: row.now.name, onclick: () => openCustomer({ id: row.now.customer }) }), ': ' + stepText(row.now).replace(/^./, (first) => first.toLowerCase()) + '.']];
   if (!row.lastSeenAt) return [chip('Not seen yet', 'muted'), 'It shows here as soon as it looks for the first time.'];

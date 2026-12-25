@@ -246,5 +246,5 @@ await page.until(() => at$('computer-feedback').textContent === 'Office is remov
 put("UPDATE agent_keys SET last_seen_at = ?, problem_json = ? WHERE name = 'owner-desk-pc-2'", minutes(0), JSON.stringify(limit));
 put("UPDATE agent_keys SET revoked_at = NULL WHERE name = 'owner-desk-pc-2'");
 await page.modules.staffComputers.openComputers();
-assert.match(at$('computer-list').textContent, /limit is reached\. It goes on by itself (at|on) /);
+assert.match(at$('computer-list').textContent, /Waits for Claude.*limit is reached\. It goes on by itself (at|on) /s);
 console.log('Passed the computers of the team: the line, the requests, orders and pause, the key, taking away, and who sees nothing of it.');

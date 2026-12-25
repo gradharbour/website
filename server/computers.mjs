@@ -229,7 +229,7 @@ async function computersList(env, user, at) {
     computers: [...seen.values()].map(({ problem, createdAt, step, note, customer, customerName, ...row }) => {
       const wrong = jsonOr(problem, null), stops = computerStopped(wrong, at);
       return { ...row, on: Boolean(row.lastSeenAt && row.lastSeenAt > engineLater(at, -COMPUTER_ON_MINUTES)), mine: row.holder === user.email, may: row.holder === user.email || Boolean(user.isOwner), keyEnds: agentKeyEnds(createdAt),
-        problem: wrong && (stops || !wrong.until) ? { text: computerSentence(wrong), until: wrong.until, stops } : null, now: customer ? { customer, name: customerName || 'a customer', step, note } : null };
+        problem: wrong && (stops || !wrong.until) ? { code: wrong.code, text: computerSentence(wrong), until: wrong.until, stops } : null, now: customer ? { customer, name: customerName || 'a customer', step, note } : null };
     }),
     requests: requests.filter((row) => user.isOwner || row.holder === user.email).map((row) => ({ ...row, mine: row.holder === user.email })) });
 }

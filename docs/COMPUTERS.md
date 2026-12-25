@@ -24,7 +24,8 @@ without a yes.
 | --- | --- |
 | On | It waits for work, and says when it looks again |
 | At work | For which customer, and what it does |
-| Needs you | Something stops it, in one sentence. A limit of Claude ends by itself, and the panel says when |
+| Needs you | Something stops it, in one sentence |
+| Waits for Claude | The limit of that Claude account is reached. Nothing to do: the panel says when it goes on |
 | Off | No sign for 5 minutes. Its orders go back to the others after 15 minutes |
 | Paused | Somebody paused it here |
 
