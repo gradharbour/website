@@ -47,14 +47,17 @@ const mailNoContact = (email) => `EXISTS (SELECT 1 FROM crm_people q LEFT JOIN c
 // The customer applied on their own (kept by the agent sync), so "we sent your application" is not true.
 const mailSelfApplied = (match) => `EXISTS (SELECT 1 FROM automation_state sa WHERE sa.key = 'applydesk-self-applied:' || ${match})`;
 // A draft can wait for days (QA 23 Dec 2026, E4). These are no longer true, so they cannot be sent: an application that is gone,
-// withdrawn or the customer's own, an employer update that was removed, a service that no longer ends on that day (moved,
+// withdrawn or the customer's own, an employer update that was removed (its key is 'update:' and its id, with ':' and a time behind it for an
+// email about a change) or whose interview a newer message moved or cancelled, a service that no longer ends on that day (moved,
 // removed, passed or bought again), and any of the three for an account being deleted. An answer to a person's own message is
 // never blocked: they may still need it while their account is deleted. today: an Irish day, "2026-12-23".
 const mailOutOfDate = (today) => `CASE WHEN d.kind NOT IN ('application-sent', 'employer-update', 'ending-soon') THEN 0
   WHEN EXISTS (SELECT 1 FROM service_deletion_requests r WHERE r.candidate_id = d.candidate_id) THEN 1
   WHEN substr(d.source_key, 1, 9) = 'app-sent:' THEN NOT EXISTS (SELECT 1 FROM applications a WHERE a.id = substr(d.source_key, 10)
     AND a.status <> 'withdrawn' AND NOT ${mailSelfApplied('a.match_id')})
-  WHEN substr(d.source_key, 1, 7) = 'update:' THEN NOT EXISTS (SELECT 1 FROM application_updates u WHERE u.id = substr(d.source_key, 8))
+  WHEN substr(d.source_key, 1, 7) = 'update:' THEN NOT EXISTS (SELECT 1 FROM application_updates u WHERE u.id = substr(d.source_key, 8, instr(substr(d.source_key, 8) || ':', ':') - 1)
+    AND NOT (u.category IN ('interview', 'info') AND EXISTS (SELECT 1 FROM application_updates n WHERE n.application_id = u.application_id AND n.id <> u.id AND n.meeting_json IS NOT NULL
+      AND (n.received_at, n.created_at) > (u.received_at, u.created_at))))
   WHEN substr(d.source_key, 1, 7) = 'ending:' THEN NOT EXISTS (SELECT 1 FROM customer_services x WHERE 'ending:' || x.id || ':' || x.expires_on = d.source_key
     AND x.candidate_id = d.candidate_id AND x.removed_at IS NULL AND x.expires_on >= '${today}'
     AND NOT EXISTS (SELECT 1 FROM customer_services o WHERE o.candidate_id = x.candidate_id AND o.service = x.service AND o.removed_at IS NULL AND o.expires_on > x.expires_on))
@@ -109,6 +112,42 @@ function mailEndingSoonCopy(row, origin) {
     + '\n\nSee your services: ' + origin + '/dashboard#services' + customerSignOff()];
 }
 
+// The drafts about messages from employers. rows: MAIL_UPDATE_ROWS; key: the name of the draft, one for each message. An interview is said as
+// interviews.mjs knows it, with every message about it, so the email names the time the customer's page names. An interview that was written
+// down after its time gets none.
+const MAIL_UPDATE_ROWS = `SELECT u.id, u.category, u.meeting_json AS meeting, m.id AS roleId, c.id AS candidate_id, c.email, ${CUSTOMER_NAME} AS name, m.company, m.role FROM application_updates u
+      JOIN applications a ON a.id = u.application_id JOIN matches m ON m.id = a.match_id JOIN candidates c ON c.id = u.candidate_id ${CUSTOMER_NAME_JOINS}
+      WHERE NOT EXISTS (SELECT 1 FROM service_deletion_requests r WHERE r.candidate_id = c.id)
+        AND COALESCE(json_extract(u.meeting_json, '$.start') > strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 1)`;
+const MAIL_INTERVIEW = { moved: 'interview-rescheduled', cancelled: 'interview-cancelled' };
+async function mailUpdateDrafts(db, at, origin, rows, key = (row) => 'update:' + row.id) {
+  const about = rows.filter((row) => INTERVIEW_KINDS.includes(row.category));
+  const interviews = await interviewsOf(gatherReads(db), [...new Set(about.map((row) => row.roleId))]);
+  return rows.map((row) => {
+    const said = about.includes(row) ? jsonOr(row.meeting, null) : null;
+    const interview = about.includes(row) ? interviews.get(row.roleId) : null;
+    const kind = MAIL_INTERVIEW[said?.state] || (row.category === 'info' ? 'interview-details' : row.category);
+    const [subject, opening] = employerUpdateCopy(kind, row.role, row.company, mailGreeting(row));
+    const time = interview && interview.state !== 'cancelled' && kind !== 'interview-cancelled'
+      ? '\n\n' + interviewLines(interview) + '\n\nAdd it to your calendar (log in first): ' + origin + '/api/application-service/' + encodeURIComponent(row.roleId) + '/interview.ics' : '';
+    return mailDraftInsert(db, at, { sourceKey: key(row), kind: 'employer-update', candidateId: row.candidate_id, to: row.email, subject,
+      body: opening.replace(' The details are below and in your job-search email.', ' Our team will be in touch about it.') + time
+        + (/^interview(?!-cancelled)/.test(kind) ? '\n\nOur team will help you prepare. Book a 1-on-1 in your dashboard.' : '')
+        + '\n\nView your application: ' + origin + '/dashboard' + customerRolePlace(row.roleId) + customerSignOff() });
+  });
+}
+// The interview of a message changed (staffInterviewRoute). An email that waits for a teammate is written again with the new words. One that
+// was sent, or that a teammate threw away, is followed by a new one for them to look at.
+async function mailUpdateAgain(env, updateId) {
+  const db = env.DB;
+  const key = 'update:' + updateId;
+  const [row, past] = await Promise.all([stmt(db, MAIL_UPDATE_ROWS + ' AND u.id = ?', updateId).first(),
+    stmt(db, "SELECT COUNT(*) AS total FROM mail_drafts WHERE (source_key = ?1 OR substr(source_key, 1, length(?1) + 1) = ?1 || ':') AND state IN ('sending', 'sent', 'discarded')", key).first()]);
+  if (!row || (past.total && !row.meeting) || (row.category === 'info' && !row.meeting)) return run(mailUpdateDrop(db, updateId));
+  await batch(db, [mailUpdateDrop(db, updateId), ...await mailUpdateDrafts(db, now(), automationOrigin(env), [row], () => (past.total ? key + ':' + now() : key))]);
+}
+const mailUpdateDrop = (db, updateId) => stmt(db, "DELETE FROM mail_drafts WHERE (source_key = ?1 OR substr(source_key, 1, length(?1) + 1) = ?1 || ':') AND state IN ('draft', 'failed')", 'update:' + updateId);
+
 // The customer drafts of one tick: applications sent, employer updates and services that end soon.
 async function mailCustomerDrafts(env, at, limit) {
   const db = env.DB;
@@ -117,7 +156,7 @@ async function mailCustomerDrafts(env, at, limit) {
   const person = `JOIN candidates c ON c.id = %s ${CUSTOMER_NAME_JOINS}`;
   const live = `AND NOT EXISTS (SELECT 1 FROM service_deletion_requests r WHERE r.candidate_id = c.id)`;
   const queries = [];
-  for (const row of await all(stmt(db, `SELECT a.id, c.id AS candidate_id, c.email, ${CUSTOMER_NAME} AS name, m.company, m.role FROM applications a
+  for (const row of await all(stmt(db, `SELECT a.id, m.id AS roleId, c.id AS candidate_id, c.email, ${CUSTOMER_NAME} AS name, m.company, m.role FROM applications a
       JOIN matches m ON m.id = a.match_id ${person.replace('%s', 'm.candidate_id')}
     WHERE a.created_at >= ? AND a.status <> 'withdrawn' ${live} AND NOT ${mailSelfApplied('a.match_id')}
       AND NOT EXISTS (SELECT 1 FROM mail_drafts d WHERE d.source_key = 'app-sent:' || a.id)
@@ -126,18 +165,11 @@ async function mailCustomerDrafts(env, at, limit) {
       subject: 'Application sent: ' + row.role + ' at ' + row.company,
       body: mailGreeting(row) + 'We sent your application for the ' + row.role + ' role at ' + row.company + '. A named team member checked the role and your CV first.\n\n'
         + 'Many employers take a few weeks to answer. We will tell you when ' + row.company + ' replies, and you can follow the role in your dashboard: '
-        + origin + '/dashboard' + customerSignOff() }));
+        + origin + '/dashboard' + customerRolePlace(row.roleId) + customerSignOff() }));
   }
-  for (const row of await all(stmt(db, `SELECT u.id, u.category, c.id AS candidate_id, c.email, ${CUSTOMER_NAME} AS name, m.company, m.role FROM application_updates u
-      JOIN applications a ON a.id = u.application_id JOIN matches m ON m.id = a.match_id ${person.replace('%s', 'u.candidate_id')}
-    WHERE u.created_at >= ? AND u.category IN ('interview', 'offer', 'rejection', 'assessment') ${live}
-      AND NOT EXISTS (SELECT 1 FROM mail_drafts d WHERE d.source_key = 'update:' || u.id) ORDER BY u.created_at LIMIT ?`, since, limit))) {
-    const [subject, opening] = employerUpdateCopy(row.category, row.role, row.company, mailGreeting(row));
-    queries.push(mailDraftInsert(db, at, { sourceKey: 'update:' + row.id, kind: 'employer-update', candidateId: row.candidate_id, to: row.email, subject,
-      body: opening.replace(' The details are below and in your job-search email.', ' Our team will be in touch about it.')
-        + (row.category === 'interview' ? '\n\nOur team will help you prepare. Book a 1-on-1 in your dashboard.' : '')
-        + '\n\nView your dashboard: ' + origin + '/dashboard' + customerSignOff() }));
-  }
+  const updates = await all(stmt(db, `${MAIL_UPDATE_ROWS} AND u.created_at >= ? AND (u.category IN ('interview', 'offer', 'rejection', 'assessment') OR (u.category = 'info' AND u.meeting_json IS NOT NULL))
+      AND NOT EXISTS (SELECT 1 FROM mail_drafts d WHERE d.source_key = 'update:' || u.id) ORDER BY u.created_at LIMIT ?`, since, limit));
+  if (updates.length) queries.push(...await mailUpdateDrafts(db, at, origin, updates));
   const today = todayInDublin();
   for (const row of await all(stmt(db, `SELECT x.id, x.service, x.expires_on, c.id AS candidate_id, c.email, ${CUSTOMER_NAME} AS name FROM customer_services x
       ${person.replace('%s', 'x.candidate_id')}

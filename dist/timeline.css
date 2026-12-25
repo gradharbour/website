@@ -1,0 +1,51 @@
+/* The strip and the list of timeline.js, for every page that draws them. The colours are the tokens of glass.css. No glass here: a timeline is
+   something to read. */
+.tl-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* ---------- The strip ----------
+   Every step is as wide as the others, and wider only where its word needs it: a word is never broken, whatever letters a phone brings. That is
+   why each step draws its own half of the line to the step before it and after it. Where even that is too narrow, the last steps go on below. */
+.tl-strip { display: flex; flex-wrap: wrap; row-gap: 10px; margin: 0; padding: 0; list-style: none; font: 500 13px/1.3 var(--font); }
+.tl-strip > li { position: relative; display: grid; flex: 1 1 0; align-content: start; justify-items: center; gap: 6px; min-width: min-content; max-width: 120px; margin: 0; padding: 0 2px; color: var(--d-ink-2); text-align: center; }
+.tl-strip > li + li::before, .tl-strip > li:not(:last-child)::after { content: ''; position: absolute; top: 9px; right: 0; left: 0; height: 2px; background: var(--d-line); }
+.tl-strip > li + li::before { right: calc(50% + 14px); border-radius: 0 1px 1px 0; }
+.tl-strip > li:not(:last-child)::after { left: calc(50% + 14px); border-radius: 1px 0 0 1px; }
+.tl-strip > li + li:is([data-state="done"], [data-state="now"])::before, .tl-strip > li:has(+ li:is([data-state="done"], [data-state="now"]))::after { background: var(--d-accent); }
+.tl-strip .tl-mark { position: relative; display: block; box-sizing: border-box; width: 20px; height: 20px; border: 2px solid var(--d-line); border-radius: 50%; }
+.tl-strip [data-state="done"] .tl-mark { border-color: var(--d-accent); background: var(--d-accent); }
+.tl-strip [data-state="done"] .tl-mark::after { content: ''; position: absolute; top: 2px; left: 5px; width: 4px; height: 8px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.tl-strip [data-state="now"] .tl-mark { border-color: var(--d-accent); }
+.tl-strip [data-state="now"] .tl-mark::after { content: ''; position: absolute; inset: 3px; border-radius: 50%; background: var(--d-accent); }
+.tl-strip [data-state="end"] .tl-mark { border-color: var(--d-ink-2); }
+.tl-strip [data-state="end"] .tl-mark::before, .tl-strip [data-state="end"] .tl-mark::after { content: ''; position: absolute; top: 7px; left: 3px; width: 10px; height: 2px; border-radius: 1px; background: var(--d-ink-2); transform: rotate(45deg); }
+.tl-strip [data-state="end"] .tl-mark::after { transform: rotate(-45deg); }
+.tl-strip :is([data-state="now"], [data-state="end"]) .tl-name { color: var(--ink); font-weight: 650; }
+.tl-strip time { font-size: 12px; font-variant-numeric: tabular-nums; }
+/* Five steps on the smallest phone. */
+@media (max-width: 359px) { .tl-strip { font-size: 12px; } }
+
+/* ---------- The list ---------- */
+.tl-list { display: grid; margin: 0; padding: 0; list-style: none; }
+.tl-list > li { position: relative; display: grid; grid-template-columns: 12px minmax(0, 1fr); gap: 12px; margin: 0; padding: 7px 0; border: 0; }
+.tl-list > li:focus { outline: none; }
+.tl-list > li:not(:last-child)::before { content: ''; position: absolute; top: 26px; bottom: -10px; left: 5px; width: 2px; border-radius: 1px; background: var(--d-line); }
+.tl-list .tl-mark { box-sizing: border-box; width: 10px; height: 10px; margin: 5px 1px 0; border: 2px solid var(--d-ink-2); border-radius: 50%; background: var(--d-ink-2); }
+.tl-list [data-kind="good"] .tl-mark { border-color: var(--d-good); background: var(--d-good); }
+.tl-list [data-kind="warn"] .tl-mark { border-color: var(--d-warn); background: var(--d-warn); }
+.tl-list [data-kind="bad"] .tl-mark { border-color: var(--d-bad); background: var(--d-bad); }
+.tl-list > [data-next] .tl-mark { border-color: var(--d-accent); background: transparent; }
+.tl-list > [data-late] .tl-mark { border-color: var(--d-bad); background: transparent; }
+.tl-body { display: grid; gap: 2px; min-width: 0; }
+.tl-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; min-width: 0; }
+.tl-title { min-width: 0; color: var(--ink); font: 600 15px/1.35 var(--font); letter-spacing: -.01em; overflow-wrap: anywhere; }
+a.tl-title { color: var(--g-accent-text); text-decoration: none; }
+a.tl-title:hover { text-decoration: underline; text-underline-offset: 3px; }
+.tl-head time { flex: none; color: var(--d-ink-2); font-size: 13px; font-variant-numeric: tabular-nums; }
+.tl :is(.tl-text, .tl-small, .tl-empty) { margin: 0; color: var(--d-ink-2); font: 400 14px/1.45 var(--font); overflow-wrap: anywhere; white-space: pre-line; }
+.tl .tl-small { font-size: 13px; }
+.tl-list > [data-late] .tl-small { color: var(--d-bad); }
+.tl-link { justify-self: start; min-height: 44px; margin: -8px 0; padding: 0; border: 0; background: none; color: var(--g-accent-text); font: 600 14px/1.3 var(--font); text-align: left; cursor: pointer; }
+.tl-link.tl-more { margin: 0 0 0 24px; }
+.tl-link:focus-visible, a.tl-title:focus-visible { border-radius: 6px; outline: 3px solid var(--focus); outline-offset: 2px; }
+@media (hover: hover) and (pointer: fine) { .tl-link:hover { text-decoration: underline; text-underline-offset: 3px; } }
+@media (forced-colors: active) { .tl-mark { forced-color-adjust: none; border-color: CanvasText !important; } }

@@ -16,6 +16,7 @@
   <link rel="stylesheet" href="/customer-v2.css">
   <link rel="stylesheet" href="/dash-premium.css">
   <link rel="stylesheet" href="/dash-polish.css">
+  <link rel="stylesheet" href="/timeline.css">
   <link rel="stylesheet" href="/customer-page.css">
   <link rel="stylesheet" href="/harbour.css">
   <link rel="stylesheet" href="/glass.css">
@@ -44,7 +45,6 @@
   </nav>
   <div class="nav-actions c-top-actions">
     <div class="c-icons" role="group" aria-label="Quick actions">
-      <button type="button" class="c-icon-btn" data-theme-toggle data-tip="Light or dark"><span class="theme-icon" aria-hidden="true"></span><span class="theme-label c-sr">Dark</span></button>
       <button type="button" class="c-icon-btn" id="c-refresh-quick" aria-label="Refresh" data-tip="Refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></button>
     </div>
     <div class="c-account">
@@ -58,7 +58,6 @@
         <div class="c-menu-head" aria-hidden="true"><strong data-menu-name></strong><span data-menu-email></span></div>
         <a role="menuitem" href="#profile"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>Your details</a>
         <button role="menuitem" type="button" data-theme-toggle><span class="theme-icon" aria-hidden="true"></span><span><span class="theme-label">Dark</span> mode</span></button>
-        <button role="menuitem" type="button" id="c-refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>Refresh</button>
         <a role="menuitem" id="staff-link" href="/staff" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>Operations</a>
         <a role="menuitem" href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11 12 4l8 7"/><path d="M6 10v10h12V10"/></svg>Back to website</a>
         <hr role="separator">
@@ -99,7 +98,7 @@
     <section id="overview" data-view aria-labelledby="home-title">
       <div class="c-home is-loading" id="customer-home">
         <header class="d-head c-greet">
-          <div class="c-greet-text"><h2 class="c-title" id="home-title" tabindex="-1">Overview</h2><p class="c-greet-sub" id="home-sub">Loading…</p></div>
+          <div class="c-greet-text"><h2 class="c-title" id="home-title" tabindex="-1">Overview</h2><p class="c-greet-sub" id="home-sub">Loading…</p><p class="cp-week" id="home-week"></p></div>
           <div class="c-range" id="home-range" role="group" aria-label="Show numbers for"></div>
         </header>
         <div id="home-problem"></div>
@@ -138,7 +137,10 @@
     <section id="reports" data-view hidden aria-labelledby="reports-title">
       <header class="cp-head">
         <h2 class="c-title" id="reports-title" tabindex="-1">Reports</h2>
-        <div class="c-range" id="reports-filter" role="group" aria-label="Show" hidden></div>
+        <div class="cp-head-tools">
+          <label class="cp-pick" id="reports-pick" hidden>Period<select id="reports-period"></select></label>
+          <div class="c-range" id="reports-filter" role="group" aria-label="Show" hidden></div>
+        </div>
       </header>
       <p class="cp-intro">While your applications are running, you get a report every Monday and at the start of each month. We email it to you, and it stays here.</p>
       <p class="portal-feedback" id="reports-feedback" role="status" hidden></p>
@@ -279,6 +281,7 @@
         <section class="d-card cp-talk" aria-labelledby="talk-title">
           <h2 id="talk-title">Ask our team</h2>
           <form id="support-form" class="cp-compose">
+            <label hidden>About<select name="matchId"></select></label>
             <label>Your message<textarea name="message" rows="3" maxlength="2000" required></textarea></label>
             <button type="submit" class="button primary">Send</button>
           </form>
@@ -293,6 +296,7 @@
             <p class="cp-small" id="session-facts"></p>
             <fieldset><legend>Day</legend><div id="session-days"></div></fieldset>
             <fieldset><legend>Time (Irish time)</legend><div id="session-times"></div></fieldset>
+            <label hidden>About<select name="matchId"></select></label>
             <label>What you want to cover <small>optional</small><textarea name="note" maxlength="500" rows="2"></textarea></label>
             <button type="submit" class="button primary">Book this session</button>
           </form>

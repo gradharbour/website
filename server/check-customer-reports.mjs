@@ -200,7 +200,9 @@ assert.match(mail.text, /1 of these applications went by email and waits for the
 assert.match(mail.text, /Of the 6 roles applied for in December, 1 has a reply so far \(17%\) and 1 an interview \(17%\)\. Many employers take weeks to answer, so this can still change\./);
 // Every counted application is in the list, the one by email too, newest first.
 assert.match(mail.text, /\nApplications sent in December:\n- Data Analyst at Eta · submitted\n- Data Analyst at Zeta · submitted\n- Data Analyst at Theta · sent by email\n- Data Analyst at Epsilon · applied by you · submitted\n- Data Analyst at Delta <script> · interview\n- Data Analyst at Gamma · submitted\n/);
-assert.match(mail.text, /\nAnswers from employers:\n- Data Analyst at Alpha · unsuccessful\n- Data Analyst at Delta <script> · interview invitation\n/);
+// Each answer opens its application.
+const placeOf = (id) => '/dashboard#applications?job=' + encodeURIComponent(id);
+assert.ok(mail.text.includes('\nAnswers from employers:\n- Data Analyst at Alpha · unsuccessful\n  ' + origin + placeOf(november) + '\n- Data Analyst at Delta <script> · interview invitation\n  ' + origin + placeOf(interview) + '\n'), mail.text);
 assert.match(mail.text, /\nFinished for you in December:\n- CV Rewrite\n/);
 assert.match(mail.text, /\nWhat happens next:\n- We are working on your LinkedIn Profile Optimisation\.\n/);
 assert.ok(mail.text.includes('Open this report (log in first): ' + origin + '/api/report/monthly?month=2026-12\nAll your reports: ' + origin + '/dashboard#reports'));
@@ -279,6 +281,9 @@ console.log('Passed older reports: their week comes from their day, two emails f
   assert.match(text, /Data Analyst Alpha Unsuccessful/);
   assert.match(text, /CV Rewrite/);
   assert.match(html, /href="\/dashboard#reports"/);
+  // Every application and every answer on the page opens the application it speaks about.
+  assert.equal(html.match(/<a class="r-role"/g).length, html.match(/<time /g).length);
+  for (const id of [november, interview]) assert.ok(html.includes('<a class="r-role" href="' + placeOf(id) + '">'), id);
   assert.match(html, /href="\?month=2026-11"/, 'the month before');
   assert.match(html, /href="\?month=2027-01"/, 'the month after');
   assert.doesNotMatch(html, /\sstyle=|<script>|onclick=|ATS score/i, 'the Content-Security-Policy allows no inline code');
@@ -317,7 +322,7 @@ console.log('Passed the report page: numbers against the period before, week by 
 }
 
 // ---------- 8. A link in an email, opened while logged out ----------
-for (const [path, place] of [['/api/report/monthly?month=2026-12', '#reports'], ['/api/report/weekly', '#reports'], ['/api/cv/some-file', '#cv'], ['/api/application-service/some-work/interview-prep', '#applications']]) {
+for (const [path, place] of [['/api/report/monthly?month=2026-12', '#reports'], ['/api/report/weekly', '#reports'], ['/api/cv/some-file', '#cv'], ['/api/application-service/some-work/interview-prep', '#applications?job=some-work']]) {
   const response = await request(path, { headers: { accept: 'text/html,application/xhtml+xml,*/*;q=0.8' } });
   assert.deepEqual([response.status, response.headers.get('Location')], [303, '/dashboard' + place], path + ': the browser goes to the log-in, not to a line of code');
   assert.equal((await request(path)).status, 401, path + ': a script still gets 401');
@@ -339,6 +344,7 @@ console.log('Passed the links in emails: logged out, they lead to the log-in and
   assert.equal(mine.send, undefined, 'only for the team');
   assert.match(words(await page('/api/staff/candidates/ada/monthly?month=2026-12', owner)), /Applications sent 6/);
   assert.match(await page('/api/staff/candidates/ada/monthly?month=2026-12', owner), /href="\/dashboard\?customer=ada#reports"/, 'back to that customer’s dashboard');
+  assert.ok((await page('/api/staff/candidates/ada/monthly?month=2026-12', owner)).includes('href="/dashboard?customer=ada#applications?job=' + encodeURIComponent(interview) + '"'), 'and an application opens there too');
   // The read-only look at the customer's dashboard has the same tab.
   assert.deepEqual(await call('/api/staff/candidates/ada/view/me/reports', { headers: owner }), mine);
   assert.match(await page('/api/staff/candidates/ada/view/report/monthly?month=2026-12', owner), /href="\/dashboard\?customer=ada#reports"/);
@@ -429,7 +435,7 @@ console.log('Passed many customers and many applications: 20 reports a run, the 
   assert.equal(html.match(/<a href="#reports"/g).length, 2, 'in the tabs and in the icon rail');
   assert.match(html, /<section id="reports" data-view hidden aria-labelledby="reports-title">/);
   const { openPage } = await import('../scripts/page-probe.mjs');
-  const tab = (who, answer) => openPage({ views: { reports: ['reports-feedback', 'reports-now', 'reports-filter', ['reports-list', 'ul']] }, modules: ['customer-reports.js'],
+  const tab = (who, answer) => openPage({ views: { reports: ['reports-feedback', 'reports-now', 'reports-filter', 'reports-pick', ['reports-period', 'select'], ['reports-list', 'ul']] }, modules: ['customer-reports.js'],
     fetch: (path, init) => (answer ? answer(path) : request(path, { ...init, headers: who })) });
   const text = (element) => element.textContent.replace(/\s+/g, ' ').trim();
   let view = await tab(ada);

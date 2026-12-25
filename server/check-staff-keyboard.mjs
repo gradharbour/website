@@ -191,6 +191,12 @@ await qa('a sheet with typing in it asks before the person closes it, however th
   press(document.querySelector('.d-sheet-scrim')); assert.equal(sheetIsOpen(), true, 'a press beside it');
   stay = false; press(close);
   assert.deepEqual([sheetIsOpen(), gone], [false, 1]);
+  // The second click of a double click on a row lands beside the sheet that the first one opened.
+  openSheet({ title: 'Test', body: [new Node('p')] });
+  const scrim = document.querySelector('.d-sheet-scrim');
+  scrim.dispatchEvent(event('click', { target: scrim, currentTarget: scrim, detail: 2 }));
+  assert.equal(sheetIsOpen(), true, 'a double click opens it');
+  press(scrim); assert.equal(sheetIsOpen(), false, 'one press beside it closes it');
   // The next sheet does not ask for the last one, and the page's own code never asks.
   openSheet({ title: 'Test', body: [new Node('p')] }); key('Escape'); assert.equal(sheetIsOpen(), false);
   openSheet({ title: 'Test', body: [new Node('p')], leave: () => false }); closeSheet(); assert.equal(sheetIsOpen(), false);

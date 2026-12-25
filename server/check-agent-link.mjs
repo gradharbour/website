@@ -372,10 +372,10 @@ assert.match((await sync([email(hex(47))]))[0].error, /Application Support is st
 sql.prepare("UPDATE application_permissions SET mode = 'active' WHERE candidate_id = 'alice'").run();
 const mailRow = sql.prepare('SELECT source, category, sender, record_key AS recordKey, added_by AS addedBy, application_id AS applicationId FROM application_updates WHERE id = ?').get(mailed.id);
 assert.deepEqual({ ...mailRow }, { source: 'email', category: 'interview', sender: 'careers@example.com', recordKey: hex(45), addedBy: 'agent:desk-1', applicationId: applied.id });
-// The person's own page: the newest email of the role, and every email as a step with its date. Bob's page has nothing of it.
+// The person's own page: every email of the role is a step with its date, its sender and its subject. Bob's page has nothing of it.
 const aliceRole = progressOf(await rolesOf(alice), made.id);
-assert.deepEqual(aliceRole.update, { label: 'Interview invitation', category: 'interview', sender: 'careers@example.com', subject: 'Interview: Data Analyst',
-  receivedAt: today + 'T12:00:00.000Z' });
+const invited = aliceRole.timeline.filter((step) => step.subject).map(({ note, sender, subject, date }) => ({ note, sender, subject, date }));
+assert.deepEqual(invited, [{ note: 'Interview invitation', sender: 'careers@example.com', subject: 'Interview: Data Analyst', date: today + 'T12:00:00.000Z' }]);
 for (const [label, sent] of [['Application received', twoDaysAgo], ['Interview invitation', today]]) {
   assert(aliceRole.timeline.some((step) => step.note === label && step.date.slice(0, 10) === sent), label);
 }

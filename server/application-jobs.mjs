@@ -269,7 +269,7 @@ async function serviceDeliver(env, origin) {
     const profile = JSON.parse(row.profile_json || '{}');
     const job = JSON.parse(row.vacancy_json || '{}');
     const role = job.role + ' at ' + job.company;
-    const link = origin + '/dashboard#applications';
+    const link = origin + '/dashboard' + customerRolePlace(row.work_id);
     let subject = 'Welcome to GradHarbour';
     let body = 'Welcome to GradHarbour. Open your dashboard to upload your CV and set up your applications.\n\n' + origin + '/dashboard#cv';
     if (row.kind === 'application') {
@@ -294,7 +294,7 @@ async function serviceDeliver(env, origin) {
     if (specialized) [subject,body]=specialized;
     if (row.kind === 'action') {
       subject = 'An application needs your input: ' + role;
-      body = 'Your application for ' + role + ' needs your input. ' + row.reason + '\n\nOpen the form: ' + row.action_url + '\n\nDownload your CV: ' + (row.cv_id ? origin + '/api/cv/' + encodeURIComponent(row.cv_id) : link) + '\n\nApplication dashboard: ' + link;
+      body = 'Your application for ' + role + ' needs your input. ' + row.reason + '\n\nOpen the form: ' + row.action_url + '\n\nDownload your CV: ' + (row.cv_id ? origin + '/api/cv/' + encodeURIComponent(row.cv_id) : link) + '\n\nView your application: ' + link;
     }
     try {
       const company=cleanEmail(env.GRADHARBOUR_PUBLIC_EMAIL) || COMPANY_EMAIL_DEFAULT;
@@ -314,11 +314,11 @@ async function serviceDeliver(env, origin) {
   for (const [key,group] of digestGroups) {
     const lines = group.map(row => {
       const job = JSON.parse(row.vacancy_json);
-      return job.role + ' at ' + job.company + '\nCV: ' + origin + '/api/cv/' + encodeURIComponent(row.cv_id);
+      return job.role + ' at ' + job.company + '\nView it: ' + origin + '/dashboard' + customerRolePlace(row.work_id) + '\nCV: ' + origin + '/api/cv/' + encodeURIComponent(row.cv_id);
     });
     try {
       const receipt = await serviceGateway(env,'email',{idempotencyKey:'digest-'+key+'-'+group[0].id,to:group[0].email,
-        subject:'Your GradHarbour application digest',body:'The GradHarbour team submitted these applications:\n\n'+lines.join('\n\n')+'\n\nView your applications: '+origin+'/dashboard#applications\n\nThanks,\nThe GradHarbour team'});
+        subject:'Your GradHarbour application digest',body:'The GradHarbour team submitted these applications:\n\n'+lines.join('\n\n')+'\n\nAll your applications: '+origin+'/dashboard'+customerRolePlace()+'\n\nThanks,\nThe GradHarbour team'});
       if (receipt.state !== 'accepted') throw new Error('Mail not accepted');
       const sentAt=now();
       await batch(db,[...group.map(row=>stmt(db,'UPDATE service_mail SET sent_at=? WHERE id=?',sentAt,row.id)),

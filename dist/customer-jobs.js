@@ -1,14 +1,13 @@
 // Jobs: every role we applied for, and the ones in preparation. One line for each role; the line opens everything about it (customer-job.js).
 import { byId, plainText } from '/portal-shared.js';
-import { el, have, plural, problem, use } from '/customer-kit.js';
-import { STAGE, applied, jobRow, jobSheet, lastDate, stageOf } from '/customer-job.js';
+import { el, have, plural, problem, toast, use } from '/customer-kit.js';
+import { STAGE, applied, closeRole, jobRow, jobSheet, lastDate, roleInAddress, roleIsOpen, stageOf } from '/customer-job.js';
 
 const list = byId('job-list');
 const kinds = [...byId('matches').children];
 const tools = byId('job-tools');
 const SEARCH_FROM = 6; // a shorter list needs no search
 let chosen = null; // Applied or In preparation, once the customer picks one or an address asks for it
-let opened = ''; // the role that the address asked for, so a refresh does not open it again
 
 const label = (item) => (STAGE[stageOf(item)] || [item.stage])[0];
 
@@ -53,16 +52,20 @@ for (const button of kinds) button.addEventListener('click', () => {
 tools.addEventListener('input', paint);
 tools.addEventListener('submit', (event) => event.preventDefault());
 
-// #matches opens In preparation; #applications?job=<id> opens that role.
+// #matches opens In preparation; #applications?job=<id> opens that role, and an address without a role closes the one that is open.
 function follow() {
-  const [name, query] = location.hash.slice(1).split('?');
-  if (!have('progress') || !['matches', 'applications'].includes(name)) { opened = ''; return; }
-  if (name === 'matches' && chosen !== 'preparing') { chosen = 'preparing'; paint(); }
-  const id = new URLSearchParams(query).get('job') || '';
-  if (!id || id === opened) return;
-  opened = id;
+  if (!have('progress')) return;
+  if (location.hash === '#matches' && chosen !== 'preparing') { chosen = 'preparing'; paint(); }
+  const id = roleInAddress();
+  if (!id) { closeRole(); return; }
+  if (roleIsOpen(id)) return; // its row was pressed, which wrote the address
   const item = have('progress').applications.find((role) => role.id === id);
-  if (!item) return;
+  if (!item) {
+    history.replaceState(null, '', '#applications');
+    closeRole();
+    toast('This role is not in your list any more.');
+    return;
+  }
   chosen = applied(item) ? 'applied' : 'preparing';
   paint();
   jobSheet(item, { opener: [...list.querySelectorAll('[data-job]')].find((row) => row.dataset.job === id) });

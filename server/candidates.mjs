@@ -104,11 +104,12 @@ async function saveSupport(request, db, user, env = null) {
   const data = await readJson(request);
   const message = field(data.message, 'Message', 2000, true);
   if (applydeskLooksLikeCode(message)) fail(422, APPLYDESK_NO_CODES_IN_MESSAGES);
+  const about=await customerAbout(db,user,data.matchId);
   const id=crypto.randomUUID();
   const at=now();
   const reply=await jobRoutineSupport(db,user.id,message);
-  const writes=[ensureCandidate(db,user),stmt(db,'INSERT INTO support_messages(id,candidate_id,message,created_at,reply,replied_at) VALUES (?,?,?,?,?,?)',
-    id,user.id,message,at,reply,reply?at:null)];
+  const writes=[ensureCandidate(db,user),stmt(db,'INSERT INTO support_messages(id,candidate_id,message,created_at,reply,replied_at,match_id) VALUES (?,?,?,?,?,?,?)',
+    id,user.id,about?'About '+about.name+'\n'+message:message,at,reply,reply?at:null,about?.id??null)];
   if (reply) writes.push(stmt(db,'INSERT INTO support_replies(message_id,reply,created_at) VALUES (?,?,?)',id,reply,at));
   const alert = !reply && env ? await crmSupportAlertJob(env, id, at) : null;
   if (alert) writes.push(alert);

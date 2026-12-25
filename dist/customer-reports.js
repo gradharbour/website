@@ -12,6 +12,12 @@ const count = (number, word, many = word + 's') => number + ' ' + (number === 1 
 const dayOf = (moment) => new Intl.DateTimeFormat('en-IE', { timeZone: 'Europe/Dublin', day: 'numeric', month: 'long' }).format(new Date(moment));
 let reports = [];
 let chosen = 'all';
+const PERIODS_FROM = 13; // a shorter list needs no dropdown
+const period = byId('reports-period');
+const pick = byId('reports-pick'); // the box with its label
+const monthOf = ({ from }) => from.slice(0, 7);
+const monthName = (month) => new Date(month + '-15T12:00:00Z').toLocaleDateString('en-IE', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+period.addEventListener('change', () => paint());
 let loaded = false;
 
 // "2 replies · 1 interview". A zero is left out, and so is a number that an older report did not count.
@@ -61,8 +67,18 @@ function paint() {
     });
     return option;
   }));
-  const rows = reports.filter((item) => chosen === 'all' || item.kind === chosen);
-  list.replaceChildren(...(rows.length ? rows.map(reportRow) : [node('li', 'Your first report comes on the Monday after your applications start.', 'empty')]));
+  // The months in which these reports begin, the newest first.
+  const months = [...new Set(reports.map(monthOf))].sort().reverse();
+  const picked = months.includes(period.value) ? period.value : '';
+  period.replaceChildren(...[['', 'All'], ...months.map((month) => [month, monthName(month)])].map(([value, label]) => {
+    const option = node('option', label);
+    option.value = value;
+    return option;
+  }));
+  period.value = picked;
+  pick.hidden = reports.length < PERIODS_FROM;
+  const rows = reports.filter((item) => (chosen === 'all' || item.kind === chosen) && (!picked || pick.hidden || monthOf(item) === picked));
+  list.replaceChildren(...(rows.length ? rows.map(reportRow) : [node('li', reports.length ? 'No report of this kind in this month.' : 'Your first report comes on the Monday after your applications start.', 'empty')]));
 }
 
 // free: the page asks by itself because something is new (portal.js). Then nothing is said, an answer that says the same is not drawn again,

@@ -6,11 +6,16 @@
 //   const page = await browser.open('ada', '/dashboard', { width: 390, height: 844 });
 //   await page.click('.c-tabs a', 'Jobs');            as a person does it: the element is in sight, stands still and nothing covers it
 //   await page.until('document.title', 'a title');    waits until the expression is true, and returns its value
+//   await page.quiet();                               every answer the page asked for is here and drawn
 //   page.problems                                     script errors, refused requests, whatever the console shows in red
 //   page.dialogs                                      questions of the browser itself ("beforeunload"), each answered with yes
 //   page.requests                                     what the page asked its server for: "GET /api/progress"
 //   browser.answer('ada', 'GET /api/progress', 500, { error: 'Try again.' });   an answer in place of the Worker's; with no status, the Worker's again
+//   browser.late('ada', 'GET /api/progress', 700);    the answer comes 700 ms later; with no time, at once again
 //   await browser.close();
+//
+//   SLOW=300 node server/check-….mjs                  every answer of /api/ comes 300 ms later, as on a slow computer: a check that reads too early fails
+//   SLOW=400,20 node server/check-….mjs               one late, one early: a later answer overtakes an earlier one
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -22,6 +27,7 @@ const PLACES = [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/Applica
   '/usr/bin/chromium', '/usr/bin/chromium-browser', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'];
 const KEYS = { Backspace: 8, Tab: 9, Enter: 13, Escape: 27, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 };
 const PATIENCE = 10000; // a slow computer gets this long for each step, by performance.now(): some checks stop Date.now()
+const SLOW = (process.env.SLOW || '').split(',').map(Number).filter(Boolean);
 const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 const quote = (...values) => values.filter((value) => value !== undefined).map((value) => JSON.stringify(value)).join(', ');
 
@@ -38,17 +44,22 @@ export async function openBrowser(check, { worker, env, people }) {
 
   // ---------- The site, once for each person ----------
   const given = new Map(); // answers in place of the Worker's
+  const waits = new Map(); // answers that come later
   const servers = {};
   let ip = 0;
+  let turn = 0;
   for (const [who, identity] of Object.entries(people)) {
     const server = createServer(async (request, response) => {
       try {
         const chunks = [];
         for await (const chunk of request) chunks.push(chunk);
         const origin = 'http://127.0.0.1:' + server.address().port;
-        const instead = given.get(who + ' ' + request.method + ' ' + request.url.split('?')[0]);
+        const name = who + ' ' + request.method + ' ' + request.url.split('?')[0];
+        const instead = given.get(name);
         const answer = instead ? Response.json(instead.data, { status: instead.status }) : await worker.fetch(new Request(origin + request.url, { method: request.method,
           headers: { ...request.headers, ...identity, 'CF-Connecting-IP': '192.0.2.' + (ip++ % 250 + 1) }, body: ['GET', 'HEAD'].includes(request.method) ? undefined : Buffer.concat(chunks) }), env);
+        const wait = (waits.get(name) || 0) + (SLOW.length && request.url.startsWith('/api/') ? SLOW[turn++ % SLOW.length] : 0);
+        if (wait) await sleep(wait);
         response.writeHead(answer.status, Object.fromEntries(answer.headers));
         response.end(Buffer.from(await answer.arrayBuffer()));
       } catch (error) {
@@ -112,11 +123,14 @@ export async function openBrowser(check, { worker, env, people }) {
     const problems = [];
     const dialogs = [];
     const requests = [];
+    const open = new Map(); // questions to /api/ without an answer yet
     listeners.set(sessionId, (method, params) => {
       if (method === 'Runtime.exceptionThrown') problems.push(params.exceptionDetails.exception?.description || params.exceptionDetails.text);
       if (method === 'Runtime.consoleAPICalled' && params.type === 'error') problems.push(params.args.map((arg) => arg.description || arg.value).join(' '));
       if (method === 'Log.entryAdded' && params.entry.level === 'error') problems.push(params.entry.text + ' ' + (params.entry.url || '').replace(base(who), ''));
       if (method === 'Network.requestWillBeSent' && params.request.url.startsWith(base(who))) requests.push(params.request.method + ' ' + params.request.url.slice(base(who).length));
+      if (method === 'Network.requestWillBeSent' && params.request.url.startsWith(base(who) + '/api/')) open.set(params.requestId, params.request.method + ' ' + params.request.url.slice(base(who).length));
+      if (/^Network\.(responseReceived|loadingFinished|loadingFailed)$/.test(method)) open.delete(params.requestId); // a body nobody reads never finishes
       if (method === 'Page.javascriptDialogOpening') { dialogs.push(params.type); ask('Page.handleJavaScriptDialog', { accept: true }); } // "Leave this page?" and the like: yes
     });
     for (const domain of ['Page', 'Runtime', 'Log', 'DOM', 'Network']) await ask(domain + '.enable');
@@ -167,6 +181,12 @@ export async function openBrowser(check, { worker, env, people }) {
     const page = {
       problems, dialogs, requests, run, until, click, press,
       sees: (css, text) => until(`Boolean(sight(${quote(css, text)}))`, css + (text === undefined ? '' : ' "' + text + '"')),
+      async quiet() {
+        for (const end = performance.now() + PATIENCE; ; await sleep(30)) {
+          if (!open.size) { await run('new Promise((done) => { setTimeout(done, 60); })'); if (!open.size) return; } // the page reads and draws it
+          if (performance.now() > end) throw new Error(who + ': no answer to ' + [...open.values()].join(', '));
+        }
+      },
       gone: (css, text) => until(`!sight(${quote(css, text)})`, css + (text === undefined ? '' : ' "' + text + '"') + ' to go'),
       text: (css) => run(`(sight(${quote(css)})?.innerText ?? '').replace(/\\s+/g, ' ').trim()`),
       // In place of what a box holds.
@@ -206,5 +226,6 @@ export async function openBrowser(check, { worker, env, people }) {
     return page;
   }
   const answer = (who, request, status, data = {}) => { if (status) given.set(who + ' ' + request, { status, data }); else given.delete(who + ' ' + request); };
-  return { open, answer, base, close };
+  const late = (who, request, ms = 0) => { waits.set(who + ' ' + request, ms); };
+  return { open, answer, late, base, close };
 }

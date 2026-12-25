@@ -1,6 +1,7 @@
 // Support: messages to our team with their answers, and booking a 1-on-1.
 import { api, byId, dateLabel, run, tell } from '/portal-shared.js';
 import { chip, el, me, moment, problem, read, use, zone } from '/customer-kit.js';
+import { lastDate } from '/customer-job.js';
 
 // ---------- Messages ----------
 const list = byId('support-history');
@@ -8,6 +9,38 @@ const more = byId('more-support');
 const form = byId('support-form');
 const said = byId('support-said');
 let older = null; // where the next page of older messages starts
+
+// ---------- About ----------
+// What a message or a 1-on-1 is about: something general, or one of the roles, the newest first. #support?job=<id> and #book?job=<id> choose
+// the role (the links in the sheet of a role), once: what the customer chooses after that stays.
+const abouts = ['support-form', 'session-form'].map((id) => byId(id).elements.matchId);
+let asked = '';
+function wanted() {
+  const [name, query] = location.hash.slice(1).split('?');
+  return ['support', 'book'].includes(name) ? new URLSearchParams(query).get('job') || '' : '';
+}
+function choose() {
+  const id = wanted();
+  if (!id) { asked = ''; return; }
+  const [select] = abouts.filter((one) => one.form.id === (location.hash.startsWith('#book') ? 'session-form' : 'support-form'));
+  if (asked === location.hash || ![...select.options].some((option) => option.value === id)) return;
+  asked = location.hash;
+  select.value = id;
+  if (select.form === form && !me.fixed) form.elements.message.focus();
+}
+use('progress', ({ applications }) => {
+  const roles = [...applications].sort((a, b) => (lastDate(a) < lastDate(b) ? 1 : -1));
+  const text = JSON.stringify(roles.map(({ id, role, company }) => [id, role, company]));
+  for (const select of abouts) {
+    if (select.dataset.roles === text) continue;
+    select.dataset.roles = text;
+    const { value } = select;
+    select.replaceChildren(el('option', { value: '', text: 'General' }), ...roles.map(({ id, role, company }) => el('option', { value: id, text: role + ' at ' + company })));
+    select.value = roles.some(({ id }) => id === value) ? value : '';
+    select.parentElement.hidden = !roles.length;
+  }
+  choose();
+});
 
 const bubble = (who, date, text) => el('div', { class: 'cp-msg is-' + (who === 'You' ? 'me' : 'team') }, el('h3', { text: who + ' · ' + dateLabel(date) }), el('p', { text }));
 
@@ -78,7 +111,7 @@ more.addEventListener('click', async () => {
 form.addEventListener('submit', (event) => {
   event.preventDefault();
   run(form, said, async () => {
-    const { answered, refund } = await api('/api/support', { method: 'POST', data: { message: form.elements.message.value } });
+    const { answered, refund } = await api('/api/support', { method: 'POST', data: { message: form.elements.message.value, matchId: form.elements.matchId.value || undefined } });
     form.reset();
     // Who answers: an answer from our library shows at once, anything else goes to the team.
     tell(said, answered ? 'Answered below.'
@@ -135,6 +168,7 @@ use('progress', ({ sessions }) => {
   open();
 });
 use('details', () => { if (me.fixed) for (const control of form.elements) control.disabled = true; });
+addEventListener('hashchange', choose);
 
 slots.addEventListener('submit', async (event) => {
   event.preventDefault();
@@ -143,7 +177,7 @@ slots.addEventListener('submit', async (event) => {
   let taken = false;
   await run(slots, bookSaid, async () => {
     try {
-      const { confirmation } = await api('/api/sessions', { method: 'POST', data: { startsAt: chosen, note: slots.elements.note.value.trim() } });
+      const { confirmation } = await api('/api/sessions', { method: 'POST', data: { startsAt: chosen, note: slots.elements.note.value.trim(), matchId: slots.elements.matchId.value || undefined } });
       slots.reset();
       slot = '';
       loaded = false;

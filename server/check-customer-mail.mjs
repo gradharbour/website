@@ -175,6 +175,12 @@ assert.match(draftOf('employer-update', 'Update on').body, /We are sorry\./);
 assert.match(draftOf('employer-update', 'Job offer').body, /Congratulations\./);
 // Interview notes exist only for some roles, so the email promises what every customer has: a 1-on-1.
 assert.match(draftOf('employer-update', 'Interview invitation').body, /\n\nOur team will help you prepare\. Book a 1-on-1 in your dashboard\.\n\n/);
+// Each of them opens the application it speaks about, not only the page.
+const applicationPlace = (row) => row.body.match(/https:\/\/gradharbour\.example\/dashboard#applications\?job=(\S+)\n/)?.[1];
+for (const row of drafts().filter((one) => ['application-sent', 'employer-update'].includes(one.kind))) {
+  const role = sql.prepare('SELECT role, company FROM matches WHERE id = ?').get(decodeURIComponent(applicationPlace(row)));
+  assert.ok(row.subject.includes(role.role), row.subject + ' leads to ' + role.role);
+}
 assert.match(draftOf('ending-soon').body, /Reply to this email and we will send you a renewal quote\./);
 assert.doesNotMatch(draftOf('ending-soon').body, /, in \d+ days?/, 'the draft can wait, so it counts no days');
 assert.match(draftOf('ending-soon').body, /ask for a refund within 14 days after it ends\. How to ask: https:\/\/gradharbour\.example\/refunds#interview-refund/);

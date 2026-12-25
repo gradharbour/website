@@ -214,6 +214,8 @@ export function pick(label, name, { value = '', choices = [], many = false, own 
   });
   // Another part of the page fills the box in: root.fill('Dublin').
   root.fill = (text) => { field.value = text ?? ''; box.classList.remove('is-missing'); paint(); };
+  // The choices are known now, or are others: an open list shows them, and what is typed and the line of the keyboard stay.
+  root.again = () => { paint(); if (pop.matches?.(':popover-open')) draw(lines[at]?.value ?? null); };
   root.field = field;
   root.opener = opener;
   paint();

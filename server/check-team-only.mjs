@@ -168,7 +168,7 @@ for (const path of reads) {
 }
 assert.equal(read, reads.length, 'the customer could read each of these');
 const answered = (await (await ask('/api/progress', { headers: cara })).json()).applications.find((item) => item.id === 'm5');
-assert.equal(answered.update.subject, 'Thank you for applying with our team', 'the subject of an employer email');
+assert.deepEqual(answered.timeline.map((step) => step.subject).filter(Boolean), ['Thank you for applying with our team'], 'the subject of an employer email');
 const oldAsk = (await (await ask('/api/support', { headers: cara })).json()).messages.find((message) => message.id === 'old-ask');
 assert.equal(oldAsk.message, 'Please update your details for our team');
 assert.equal(oldAsk.reply, 'Our team needs your phone number.\nOur team starts after that. Ask our team.');

@@ -170,16 +170,15 @@ for (const [data, why] of [[{ category: 'hired', receivedOn: today }, 'category'
 await add('missing', { category: 'info', receivedOn: today }, owner, 404);
 await add('a-a', { category: 'info', receivedOn: today }, bookings, 403);
 await add('a-a', { category: 'info', receivedOn: today }, alice, 403);
-// The person sees the newest one on the job, and every one among its dated steps: found and sent first, then what came back, in the
-// order of its dates. Nobody sees another person's.
+// The person sees every one among the dated steps of the job, with who sent it and its subject: found and sent first, then what came back, in
+// the order of its dates. Nobody sees another person's.
 const [aliceRow, ...others] = (await call('/api/progress', { headers: alice })).applications;
 assert.deepEqual([aliceRow.id, others], ['m-a', []]);
-assert.deepEqual(aliceRow.update, { category: 'interview', label: 'Interview invitation', sender: 'talent@bank.example.com',
-  subject: 'Interview <b>invite</b>', receivedAt: at });
 assert.deepEqual(aliceRow.timeline, [{ stage: 'shortlisted', date: at }, { stage: 'submitted', date: today },
-  { stage: 'submitted', date: yesterday + 'T12:00:00.000Z', note: 'Application received' }, { stage: 'interview', date: at, note: 'Interview invitation' }]);
+  { stage: 'submitted', date: yesterday + 'T12:00:00.000Z', note: 'Application received', kind: 'received', sender: 'noreply@bank.example.com', subject: 'Thanks for applying' },
+  { stage: 'interview', date: at, note: 'Interview invitation', kind: 'interview', sender: 'talent@bank.example.com', subject: 'Interview <b>invite</b>' }]);
 const bobRows = (await call('/api/progress', { headers: bob })).applications;
-assert.deepEqual(bobRows.map((row) => [row.id, row.update]), [['m-b', undefined]]);
+assert.deepEqual(bobRows.map((row) => [row.id, row.timeline.filter((step) => step.kind)]), [['m-b', []]]);
 await call('/api/staff/candidates/alice/progress', { headers: bob }, 403);
 // The team has each one with its sender and subject, and the score of the CV that was sent.
 const team = (await call('/api/staff/candidates/alice/progress', { headers: owner })).applications.find((row) => row.applicationId === 'a-a');
@@ -293,7 +292,7 @@ assert.equal((await call('/api/staff/candidates/hugo/weekly-email', { method: 'P
 const hugoMail = sent.filter((m) => m.to === 'hugo@example.com').at(-1).text;
 assert.match(hugoMail, /\nApplications sent: 1\nEmployer replies: 2\nInterviews: 1\n/);
 assert.match(hugoMail, /Of the 2 roles applied for in the 30 days to \d+ \w+, 1 has a reply so far \(50%\) and 1 an interview \(50%\)\./);
-assert.match(hugoMail, /\nAnswers from employers:\n(?:- .*\n)*- Analyst at Firm 2 · unsuccessful\n/, 'an answer this week to an application of 40 days ago');
+assert.match(hugoMail, /\nAnswers from employers:\n(?:- .*\n {2}https:.*\n)*- Analyst at Firm 2 · unsuccessful\n {2}https:\/\/\S+\/dashboard#applications\?job=\S+\n/, 'an answer this week to an application of 40 days ago');
 // QA 23 Dec 2026 (B14): no weekly report once the paid service that covers applying has ended. The last paid week is still reported,
 // and a customer with no service on record is not one whose service ended (everyone above).
 const service = (id, name, expires, removed = null) => insert(`INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, granted_by, granted_at, updated_by, updated_at, removed_at, removed_by)
