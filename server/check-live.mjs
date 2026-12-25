@@ -211,19 +211,26 @@ assert.deepEqual(await news(zero), { id: zero, all: false, changes: [], runs: []
   const much = await news(start);
   assert.deepEqual([much.id, much.all, much.changes], [end, true, []]);
   assert.equal((await news(end + 5)).all, true, 'a number from before a restored copy');
+  // The line of a deleted account names nobody any more, so the lists are read as a whole.
+  const gone = log('Account data deletion approved', { subject: 'request-1' });
+  assert.equal((await news(gone - 1)).all, true, 'a deleted customer leaves the open lists');
 }
 
 // ---------- The customer ----------
 {
   await call('/api/changes', null, 401);
   await call('/api/changes', cara, 405, 'POST', {});
-  const about = log('Application updated', { customer: 'cara', subject: 'a-1' });
-  assert.deepEqual(await call('/api/changes', cara), { id: about }, 'a number and nothing else');
+  const line = log('Application updated', { customer: 'cara', subject: 'a-1' });
+  const answer = await call('/api/changes', cara);
+  const about = answer.id;
+  assert.deepEqual([Object.keys(answer), Number.isSafeInteger(about), about > 0], [['id'], true, true], 'a number and nothing else');
+  // The number of the log would tell a customer how much is done for everybody: 40 more today, 900 more this week.
+  assert.notEqual(about, line, 'not the number of the log');
   assert(dbCalls <= 3, 'three database calls at the most: ' + dbCalls);
   assert.deepEqual(await call('/api/changes', dan), { id: 0 }, 'the facts of dan are not on his page');
   // What the team does behind the page does not move the number, nor does anything about somebody else.
   for (const action of ['Apply Desk took a role', 'Apply Desk paused', 'Asked the engine: search', 'Run summary', 'Roles evaluated', 'Facts changed', 'Customer file opened', 'Customer dashboard viewed', 'Email sent: welcome', 'Portal password viewed',
-    'LinkedIn login received from the customer', 'Hiring contacts synced', 'Asked the customer to update their details (2 items)', 'Base CV read']) log(action, { customer: 'cara', subject: 'cara' });
+    'LinkedIn login received from the customer', 'Hiring contacts synced', 'Email draft approved and sent: reminder', 'Base CV read']) log(action, { customer: 'cara', subject: 'cara' });
   log('Application updated', { customer: 'dan', subject: 'a-2' });
   assert.deepEqual(await call('/api/changes', cara), { id: about });
   for (let n = 0; n < 45; n += 1) log('Apply Desk took a role', { customer: 'cara', subject: 'm-1' });
@@ -231,15 +238,16 @@ assert.deepEqual(await news(zero), { id: zero, all: false, changes: [], runs: []
   assert(dbCalls <= 3, 'three database calls at the most: ' + dbCalls);
   const page = ['CV uploaded', 'Support reply sent', 'Job closed', 'Set the weekly goal to 20 applications', 'Removed the weekly goal', 'Employer update recorded: interview', 'Employer update: rejected', 'Tailored CV added', 'Weekly report sent',
     'Gave Application Support access (bought 2026-12-01, expires 2027-01-01)', 'Updated CV Rewrite to delivered', 'Application service paused', 'Job mailbox disconnected', 'LinkedIn link saved', 'Customer set-up: form saved', 'POST /api/support/:id/replies',
-    'Apply Desk team declined a role'];
-  for (const action of page) { const id = log(action, { customer: 'cara', subject: 'cara' }); assert.deepEqual(await call('/api/changes', cara), { id }, action); }
+    'Apply Desk team declined a role', 'Asked the customer to update their details (2 items)', 'Email draft approved and sent: support-answer', 'Support mail receipt sent'];
+  let last = about;
+  for (const action of page) { log(action, { customer: 'cara', subject: 'cara' }); const { id } = await call('/api/changes', cara); assert.notEqual(id, last, action); last = id; }
   // The team's look at this customer's page gets the same number, and a booking teammate gets none.
   assert.deepEqual(await call('/api/staff/candidates/cara/view/changes', mate), await call('/api/changes', cara));
   await call('/api/staff/candidates/cara/view/changes', desk, 403);
   // A real request of the customer moves it.
   const before = (await call('/api/changes', dan)).id;
   await call('/api/support', dan, 201, 'POST', { message: 'When do you start?' });
-  assert((await call('/api/changes', dan)).id > before);
+  assert.notEqual((await call('/api/changes', dan)).id, before);
 }
 // ---------- The page that asks (dist/live.js) ----------
 // Its clock, its page and its server are played here, so two hours pass in a moment.

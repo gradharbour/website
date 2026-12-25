@@ -1,7 +1,7 @@
 // What is new, told by the numbers of the activity log (staff_activity.id), which only grow. The tool compares the newest number today
 // (the roster and the beat). Open pages ask here whether something changed, and read only that again (dist/live.js):
 //   GET /api/staff/changes?since=<id>   { id, all, changes: [{ area, customer, subject, own }], runs: [{ customer, id, step, done, total, at }] }
-//   GET /api/changes                    { id }: the newest line about something the customer's own page shows
+//   GET /api/changes                    { id }: a number that is another one after something the customer's own page shows changed
 // Answers hold ids only: no name, no email, no text of the log. own: this person's own change, so the screen that made it can skip it.
 const LIVE_LAST = 'SELECT MAX(id) AS id FROM staff_activity';
 const liveLastNumber = async (db) => (await stmt(db, LIVE_LAST).first())?.id || 0;
@@ -19,10 +19,10 @@ const LIVE_AREAS = [
   { area: 'jobs', words: ['Jobs received from Scrape Studio', 'Scrape Studio answered a request', 'Asked Scrape Studio', 'Cancelled a Scrape Studio request'] },
   { area: 'messages', need: 'bookings', words: ['Website message', 'Reopened website message', 'Closed website message', 'Marked website message', 'Deleted website message', 'Booking enquiry received', 'Fit check received',
     'CV check request received', 'Intro call booked', 'Replied on WhatsApp', 'Took a WhatsApp chat', 'Gave a WhatsApp chat', 'Handed a WhatsApp chat', 'Closed a WhatsApp chat'] },
-  { area: 'messages', words: ['Email draft'], page: ['Support message sent', 'Support reply sent', 'POST /api/support/'] },
+  { area: 'messages', words: ['Email draft'], page: ['Support message sent', 'Support reply sent', 'POST /api/support/', 'Support mail receipt', 'Asked the customer to update', 'Email draft approved and sent: support-answer'] },
   { area: 'tasks', need: 'tasks', words: ['Created task', 'Updated task', 'Deleted task', 'Commented on task', 'Task moved to', 'Created project', 'Updated project', 'Deleted project', 'Automation: created task', 'Apply Desk: created'] },
-  { area: 'other', words: ['Account opened', 'Application service email sent', 'Service email sent', 'Account set-up email sent', 'Email sent', 'Email not sent', 'Email closed unsent', 'Booking email closed unsent', 'Support mail receipt',
-    'Early access sign-up', 'POST /', 'PUT /', 'PATCH /', 'DELETE /', 'Lead status changed', 'Marked fit check lead', 'Reopened fit check lead', 'Closed fit check lead', 'Call outcome', 'Quote sent', 'Asked the customer to update',
+  { area: 'other', words: ['Account opened', 'Application service email sent', 'Service email sent', 'Account set-up email sent', 'Email sent', 'Email not sent', 'Email closed unsent', 'Booking email closed unsent',
+    'Early access sign-up', 'POST /', 'PUT /', 'PATCH /', 'DELETE /', 'Lead status changed', 'Marked fit check lead', 'Reopened fit check lead', 'Closed fit check lead', 'Call outcome', 'Quote sent',
     'Login collect link', 'Portal password saved', 'Portal password deleted', '* login received from the customer', '* account marked', 'Automation key', 'Automation rule', 'Automation test run', 'Starter automation',
     'Added a person to Contacts', 'Added a company to Contacts', 'Changed a person in Contacts', 'Changed people in Contacts', 'Changed a company in Contacts', 'Merged two people in Contacts', 'Erased a person from Contacts',
     'Removed a timeline entry', 'Removed a company from Contacts', 'Removed a deal from Contacts', 'Removed a Contacts list', 'Opened a deal', 'Moved a deal to', 'Changed a deal', 'Saved a Contacts list', 'Imported people into Contacts',
@@ -59,8 +59,8 @@ async function liveStaffRoute(request, env, url, user) {
     can.includes('ops') ? list("SELECT candidate_id AS customer, id, step, done, total, beat_at AS at FROM engine_runs WHERE state = 'working' ORDER BY candidate_id LIMIT 200") : [],
   ]);
   const id = newest?.id || 0;
-  // A number from before a restored copy of the database says nothing any more.
-  if (since !== null && (since > id || lines.length > LIVE_LINES)) return json({ id, all: true, changes: [], runs });
+  // A number from before a restored copy of the database says nothing any more, and the line of a deleted account no longer says whose it was.
+  if (since !== null && (since > id || lines.length > LIVE_LINES || lines.some(({ action }) => action === 'Account data deletion approved'))) return json({ id, all: true, changes: [], runs });
   const changes = new Map();
   for (const line of lines) {
     const { area, need } = liveArea(line.action);
@@ -75,15 +75,17 @@ async function liveStaffRoute(request, env, url, user) {
 }
 
 // The customer gets a number and nothing else. It moves only with a line about something their own page shows, so what our team does behind
-// it is not to be seen here either. Two reads at the most: the newest lines, and further back when none of them counts.
+// it is not to be seen here either. It is made of the line's random code: the number of the log itself would tell by its jumps how much is
+// done for everybody. Two reads at the most: the newest lines, and further back when none of them counts.
+const liveNumber = ({ id, code }) => [...String(code || id)].reduce((sum, letter) => Math.imul(sum ^ letter.charCodeAt(0), 16777619) >>> 0, 2166136261) || 1;
 async function liveCustomerRoute(request, env, url, user) {
   if (url.pathname !== '/api/changes') return null;
   if (request.method !== 'GET') fail(405, 'Use GET to ask what is new.');
   let before = Number.MAX_SAFE_INTEGER;
   for (const most of [40, 400]) {
-    const lines = await all(stmt(env.DB, 'SELECT id, action FROM staff_activity WHERE candidate_id = ?1 AND id < ?2 ORDER BY id DESC LIMIT ?3', user.id, before, most));
+    const lines = await all(stmt(env.DB, 'SELECT id, action, tracking_id AS code FROM staff_activity WHERE candidate_id = ?1 AND id < ?2 ORDER BY id DESC LIMIT ?3', user.id, before, most));
     const found = lines.find((line) => liveArea(line.action).page);
-    if (found) return json({ id: found.id });
+    if (found) return json({ id: liveNumber(found) });
     if (lines.length < most) break;
     before = lines.at(-1).id;
   }
