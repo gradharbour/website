@@ -194,6 +194,7 @@ try {
   }
   assert.match(page.querySelector('#bridge-summary').textContent, /^Not set up/);
   assert.match(section('switches').querySelector('.crm-summary').textContent, /^Task emails off, Google Sheet (on|off)\.$/);
+  assert.match(section('switches').textContent, /Email a teammate when someone gives them a task or a chat/, 'the switch counts for a WhatsApp chat too (whatsappAssign)');
 
   // Typed and not saved: the row says so, a refresh asks first, and the open row stays open.
   const mark = (id) => section(id).querySelector('.set-edited');
