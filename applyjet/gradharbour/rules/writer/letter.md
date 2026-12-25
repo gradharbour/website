@@ -1,0 +1,2 @@
+- A letter: {letter_mode}. {letter_words} words, as the customer speaks, and "I" is fine.
+- Name the role and the company. Two or three real facts that answer the advert, and one honest line about a must-have that they do not have. Never tell a story around a fact: what went wrong, why, and what somebody saw or felt only as the facts say it.

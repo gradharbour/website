@@ -94,7 +94,7 @@ access gate (they check their own key).
 | `GET /api/agent/knowledge` | | `{knowledgeVersion, entries:[{id,kind,topic,service,title,question,answer,short,publishedAt}]}`. The published library entries that have **Agents** ticked, with live values filled in. `service` is a catalogue id or null. An entry with a value the site cannot fill is left out. No customer data. |
 | `POST /api/agent/leases` | `{candidateId,email,stage,seconds?}` | `{lease:{candidateId,stage,agent,acquiredAt,expiresAt}}`, or `409` naming the holder and expiry. A new `find` lease starts one customer run and counts against the owner's daily cloud run limit (Operations > Settings > AI spend caps, 50 by default, per Irish day); a renewal does not count. Past the limit: `429` with the reason, and no lease. |
 | `POST /api/agent/leases/release` | `{candidateId,email,stage}` | `{released:true}` (only your own lease is removed). |
-| `POST /api/agent/beat` | `{schema:"gradharbour.applyjet.beat.v1", app?, nextRunAt?, since?, take?, runs?, orders?}` | `{at,everySeconds,since,changed,stop,orders,runsLeftToday}`. Says how far each run is and brings back what the team wants: see The beat below. |
+| `POST /api/agent/beat` | `{schema:"gradharbour.applyjet.beat.v1", app?, nextRunAt?, settings?, since?, take?, runs?, orders?}` | `{at,everySeconds,since,changed,stop,orders,runsLeftToday}`. Says how far each run is and brings back what the team wants: see The beat below. |
 | `GET /api/agent/join/:ticket`, `.../windows`, `.../mac`, `.../app` | | The line that adds a teammate's computer, without a key: `{state}` (`open`, `waiting`, `allowed`, `refused`), the script for that system, and the program. A ticket that is wrong or over is `404`, and so is the program once the line was used. |
 | `POST /api/agent/join/:ticket` | `{code,label,app}`, `code` = SHA-256 of the key the computer made | `201 {name,state}`. Good once; the same call again answers the same. A computer that is on the team already and comes with a new line keeps its name and key (`200`). `waiting` until an owner allows it. |
 | `GET /api/agent/me` | | `{name,label,holder,system,works,expiresAt,app:{version,sha256,bytes}}`, for every key. |
@@ -180,6 +180,7 @@ The server enforces the run's rules (audit item 47):
 | `pages` | the CV's page count (0 to 50) |
 | `humanize` | how many phrases the audit asks to rewrite (0 to 1000) |
 | `missing` | up to 40 advert keywords the CV lacks, each up to 80 characters; the first 20 distinct ones are kept |
+| `writer` | `{cv,words,letter}`: the numbers of the writer's rules it was written with (see Writer's rules below), 0 for the standard. The numbers of the moment when the writer read them, not of the upload |
 | `scorer`, `rules`, `goal` | who scored it (up to 40 characters), the `settingsRev` it was written by (up to 64), and the goal it was measured against (0 to 100) |
 | `keywords` | `{found, total}` |
 | `matched` | up to 40 advert keywords the CV has, each up to 40 characters |
@@ -217,6 +218,7 @@ What the tool sends:
 | --- | --- |
 | `app`, `nextRunAt` | the tool's version (60 characters) and when it starts again by itself, or null |
 | `problem` | what stops this computer: `{code, text?, until?}`, or `null` when all is well again. Codes: `claude-missing`, `claude-signed-out`, `claude-limit`, `office-missing`, `update`, `other`. Left out: nothing changes |
+| `settings` | with the first and the last beat of a run: `{unknown, more}`, what only one side knows. `unknown`: keys of our list this version does not know (it is older and works without them). `more`: `[{key, name}]`, settings of the tool that are not in our list (it is newer). At most 20 of each. Left out: nothing changes. Control shows the plain names with "New" |
 | `since` | the `since` of the last answer, or the `logId` of the roster |
 | `take` | how many orders it wants to hold, 0 to 5 (5 when left out) |
 | `runs` | up to 8, one for each person: `{runId, candidateId, email, orderId?, settingsRev?, startedAt?, step, done, total, note, steps, waits}`. `runId` is made by the tool, 8 to 64 of letters, digits, `.`, `_` and `-`, the same on every repeat. `step`: `find`, `shortlist`, `open-check`, `read`, `evaluate`, `write`, `build`, `check`, `letter`, `push`. `note` up to 200 characters. `steps` `[{step,at,seconds,count}]`, the last 40 are kept. `waits` `[{kind,matchId,text}]`, up to 20, `kind` `fact`, `form`, `cv`, `status`, `login` or `other` |
@@ -273,6 +275,38 @@ for everybody, then the person's own. The tool gets the finished list in `settin
 that is missing there was never chosen and stays as the tool's look has it. An unknown key, a value outside the choices, a lowest ATS
 score under 60 and a goal under the lowest score are refused (`422`).
 
+A setting does what its name says, or it is not there. The boards under "Where to look" are the ones the search reads. The four switches under
+"Links of these sites" (LinkedIn, Indeed, IrishJobs, Jobs.ie) are read by the server: when one is off, a job that Scrape Studio found with a
+link to that site is not put forward. The look of a CV has limits (body text 9.5 to 12 pt, margins 1.2 to 2.5 cm, dark colours, names of
+sections that an employer's system knows), so every value gives a CV that passes the layout check. `gh.sections` holds the order of the
+sections, each name once; it counts before `gh.order`.
+
+**At one employer at most** (`gh.at_employer`: 1, 2, 3 or `none`, 2 unless the team says otherwise). Open at an employer is an application that is not
+over, or a role whose CV waits for a decision or to be sent. While enough are open, `PUT /api/agent/cv` answers `409` for the first CV of one more
+role there. The role is not declined: it stays on the list with the reason, for example "2 are open at this employer", and comes by itself when one
+closes. An order of the team for this CV, and a new version of a CV that is there, always pass. Employers are compared without "Ltd" and the like
+(`applydeskCompanyKey`; `employer` in the tool), and an employer without a name is never counted. The lease `tailor` lets one computer at a time
+write for a customer, so two of them cannot both take the last place.
+
+## Writer's rules
+
+Four texts tell the writer how to work: reading an advert (`advert`), the CV (`cv`), the letter (`letter`) and human wording (`words`). The standard has
+one source, `applyjet/gradharbour/rules/writer/`; the build puts it into the website, and `check-writer-rules.mjs` fails when the two differ. In
+Operations > Control > Writer's rules an admin saves a draft and an owner publishes it. `GET /api/agent/people/:id` carries what is published as
+`writer: {cv:{number,text}}`; a text that is not there is the standard. A word in `{ }` is filled in from the customer's settings by the tool.
+
+Behind every text the tool puts the three rules of `locked.md`: only confirmed facts, the official titles and dates, and nothing about a visa, an age, a
+photo or software. The checks of a CV and the lowest score stand in `truth.py` and `config.py`, not in a text, so a text that tells the writer to go
+round them changes nothing: such a CV does not pass (`test_no_way_round`, five attempts). The server refuses a text over 8,000 characters, with a key,
+an email address, a customer's name, a link, code or a command.
+
+| Route | What it does |
+| --- | --- |
+| `GET /api/staff/writer-rules` | the texts with their drafts and the last 20 versions, the locked rules. Owners and admins |
+| `GET /api/staff/writer-rules/:kind/:number` | the text of one version |
+| `PUT /api/staff/writer-rules/:kind` | `{version,text}` saves the draft; `text: null` throws it away. Owners and admins |
+| `POST /api/staff/writer-rules/:kind/publish`, `/again` | `{version,note}` publishes the draft, `{version,number}` uses an earlier version again (0: the standard). Owners |
+
 ## Control (Operations)
 
 server/engine-staff.mjs, for owners and admins. Only owners change the values for everybody. Every change names the version it saw and
@@ -280,7 +314,7 @@ is one line in the activity log, which says that there is a note for the writer 
 
 | Route | What it does |
 | --- | --- |
-| `GET /api/staff/engine?customer=` | `{at,logId,catalogue,groups,customers,more,tool}`: every customer with a live service or a switch, or one. `tool` is `{agents:[{name,lastSeenAt,version,nextRunAt}],reads,runsToday,runsMost}`; `reads` is true when one of them sends a beat, so the settings are read. A customer: `{id,name,email,version,state,missing,running,deleting,now,lastRun,orders,toDecide,toApply,needsPerson,appliedThisWeek,goal,builtToday,dailyCap,minFit,jobs,ownSettings,cvScore,cvLimits,visaEnded,endedOn,facts,changed}`. `jobs` is `{mode,mostToday,waiting}`: `waiting` stops counting at 100. `endedOn` is the last day of the services once all have ended. `now` is the run of this moment, with `silent` true when its last beat is older than 20 minutes |
+| `GET /api/staff/engine?customer=` | `{at,logId,catalogue,groups,customers,more,tool}`: every customer with a live service or a switch, or one. `tool` is `{agents:[{name,lastSeenAt,version,nextRunAt}],reads,runsToday,runsMost,news:{unknown:[{label,tools}],more:[name]}}`; an entry of `catalogue` that a computer does not know yet also has `unknownTo: [names of the computers]`; `reads` is true when one of them sends a beat, so the settings are read. A customer: `{id,name,email,version,state,missing,running,deleting,now,lastRun,orders,toDecide,toApply,needsPerson,appliedThisWeek,goal,builtToday,dailyCap,minFit,jobs,ownSettings,cvScore,cvLimits,visaEnded,endedOn,facts,changed}`. `jobs` is `{mode,mostToday,waiting}`: `waiting` stops counting at 100. `endedOn` is the last day of the services once all have ended. `now` is the run of this moment, with `silent` true when its last beat is older than 20 minutes |
 | `GET /api/staff/engine/runs?customer=&state=&before=` | `{runs,nextBefore}`: 50 runs, newest first, those of the older tool too |
 | `GET /api/staff/engine/runs/:id` | `{run,order,roles,cvs}`: its steps and waits, the order it answers, the roles it found and the CVs it wrote with their score reports. A report of the older tool has `older: true` and only its numbers |
 | `GET /api/staff/cvs/:id` | one CV for the team: `{cv,customer,role,score,versions,own,contacts,improve}`. A part that was never sent is null or left out, never 0. `404` for a customer who is being deleted |

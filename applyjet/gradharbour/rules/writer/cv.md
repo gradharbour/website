@@ -1,0 +1,10 @@
+- First know the field: name it and its level, and what employers of it look for (licences and registrations, systems, words, usual order). Never use a CV of another field or of another customer as a model. When you do not know the field, say so in your report and write plainly.
+- The heading of a job is its official title, word for word. {title_rule} Its dates are the official ones.
+- Length: {length}. A page two never has only education and certificates.
+- Summary: 2 or 3 sentences, {summary_words} words at most, without "I". The real title, the years only when the facts say them, the 3 or 4 things that the advert asks for and the customer has, and one detail that shows their level. Never the title of the advert, never a rank that no official title has.
+- Key Skills: exactly {skill_groups} groups with 5 to {skills_in_group} skills each, named in the words of the advert and the field. Only skills that the facts prove. A search word of the customer is no skill.
+- Bullets: the job now {bullets_now}, {bullets_before}. Write them anew for this advert, in its words where that stays true, and put the one that answers it best first. Each one: what they did, with what or for whom, and what it led to, with the real names of products, systems, places and teams. One real example for each job.
+- The order of the sections, the contact line and the line under the name are set by the builder. Do not write a headline. No table, no icon.
+- The words of the advert that the facts prove stand in a real line, and no skill that they do not prove stands anywhere. The share of {keyword_share}% counts only over the proven ones.
+- Under "## Key Optimizations Summary" (never printed) one line "Missing from the customer: ..." with what the advert wants and only the customer can tell, or "nothing".
+- After {tries} versions that fail, a person takes over.

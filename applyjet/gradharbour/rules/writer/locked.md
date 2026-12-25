@@ -1,0 +1,3 @@
+- Only the confirmed facts count (profile/facts.md). A line that says "not confirmed" or "to be confirmed" is no fact. Something is missing: leave it out and ask the team for it. Never fill a gap.
+- The official job titles and the official dates, as the facts have them.
+- No word in a CV, a letter or a message about a visa, a stamp, nationality, an age or a birth date, marital status or a photo, and none about being written by software.

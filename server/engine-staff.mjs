@@ -58,13 +58,13 @@ const ENGINE_RUN = `e.id, e.candidate_id AS customer, e.agent, e.order_id AS ord
 async function engineOverview(env, customer) {
   const db = gatherReads(env.DB); // reads asked for together go as one call
   const at = now(), today = todayInDublin();
-  const [rows, services, shared, agents, spend, usage, newest, google] = await Promise.all([
+  const [rows, services, shared, agents, spend, usage, newest, google, news] = await Promise.all([
     customer ? engineRowsOf(db, [customer]) : all(stmt(db, `SELECT ${ENGINE_STAFF_ROW} WHERE c.id IN (SELECT candidate_id FROM applydesk_autopilot UNION SELECT candidate_id FROM customer_services WHERE removed_at IS NULL AND expires_on >= ?1)
       ORDER BY a.running IS NOT 1, name, c.id LIMIT ${ENGINE_LIST + 1}`, today)),
     liveAccessByCustomer(db, today), engineSharedRow(db),
     all(stmt(db, "SELECT name, last_seen_at AS lastSeenAt, app_version AS version, next_run_at AS nextRunAt FROM agent_keys WHERE scope = 'all' AND revoked_at IS NULL ORDER BY last_seen_at DESC, name")),
     crmSetting(db, 'spend'), stmt(db, "SELECT used FROM ops_usage WHERE day = ?1 AND kind = 'cloud-run'", founderDay(at)).first(), liveLastNumber(db),
-    stmt(db, `SELECT ${connectUsedSql} AS used`).first(),
+    stmt(db, `SELECT ${connectUsedSql} AS used`).first(), engineNews(db),
   ]);
   if (customer && !rows.length) fail(404, 'No customer has this ID.');
   const people = rows.slice(0, ENGINE_LIST).filter((row) => customer || !row.deleting);
@@ -97,8 +97,9 @@ async function engineOverview(env, customer) {
       builtToday: todayOf.get(row.id)?.n || 0, dailyCap: row.dailyCap, minFit: merged['schedule.min_fit'], jobs: { ...jobFitsPlan(merged, row.dailyCap), waiting: about.jobs }, ownSettings: Object.keys(own).filter((key) => ENGINE_BY_KEY.has(key)).length,
       cvScore: scoreOf.get(row.id)?.score ?? null, cvLimits: { goal: merged['resume.limits.aim'], lowest: merged['resume.limits.ats'] }, visaEnded: applydeskDayPast(about.visa), endedOn: about.ends && about.ends < today ? about.ends : null, facts: row.facts, mailbox: mailboxStateOf(row, at), changed: engineLastChange(row) };
   });
-  return json({ at, logId: newest, catalogue: ENGINE_CATALOGUE, groups: ENGINE_GROUPS, customers, more: rows.length > ENGINE_LIST,
-    tool: { agents, reads: agents.some((item) => item.version), runsToday: usage?.used || 0, runsMost: spend.cloudRuns, google: { ready: jobMailboxEnabled(env), used: google.used, most: CONNECT_MOST } } });
+  return json({ at, logId: newest, catalogue: engineListed(news), groups: ENGINE_GROUPS, customers, more: rows.length > ENGINE_LIST,
+    tool: { agents, reads: agents.some((item) => item.version), runsToday: usage?.used || 0, runsMost: spend.cloudRuns, google: { ready: jobMailboxEnabled(env), used: google.used, most: CONNECT_MOST },
+      news: { unknown: [...news.unknown].map(([key, tools]) => ({ label: ENGINE_BY_KEY.get(key).label, tools })), more: [...news.more.values()] } } });
 }
 
 // ---------- Runs ----------
@@ -151,12 +152,12 @@ async function engineRunOne(env, id) {
 const engineToolReads = async (db) => Boolean((await stmt(db, "SELECT EXISTS (SELECT 1 FROM agent_keys WHERE scope = 'all' AND revoked_at IS NULL AND app_version IS NOT NULL) AS reads").first())?.reads);
 async function engineDefaults(env) {
   const db = gatherReads(env.DB);
-  const [row, desk, spend, versions, own, agents, staff] = await Promise.all([engineSharedRow(db), applydeskSettings(db), crmSetting(db, 'spend'),
+  const [row, desk, spend, versions, own, agents, staff, news] = await Promise.all([engineSharedRow(db), applydeskSettings(db), crmSetting(db, 'spend'),
     all(stmt(db, "SELECT key, updated_at AS version FROM crm_settings WHERE key IN ('applydesk', 'spend')")),
     all(stmt(db, `SELECT j.key, COUNT(*) AS n FROM engine_settings e, json_each(e.settings_json) j WHERE json_valid(e.settings_json) AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = e.candidate_id) GROUP BY j.key`)),
-    engineToolReads(db), applydeskOwnerChoices(env)]);
+    engineToolReads(db), applydeskOwnerChoices(env), engineNews(db)]);
   const shared = engineShared(row?.value), saved = engineParse(row?.value), versionOf = (key) => versions.find((item) => item.key === key)?.version ?? '';
-  return { catalogue: ENGINE_CATALOGUE, groups: ENGINE_GROUPS, customer: shared.customer, team: { ...engineTeamValues(shared), owner: desk.owner, parallel: desk.parallel, cloudRuns: spend.cloudRuns },
+  return { catalogue: engineListed(news), groups: ENGINE_GROUPS, customer: shared.customer, team: { ...engineTeamValues(shared), owner: desk.owner, parallel: desk.parallel, cloudRuns: spend.cloudRuns },
     odd: { ...engineOdd(engineParse(JSON.stringify(saved.customer ?? {})), engineCustomerKeys), ...engineOdd(engineParse(JSON.stringify(saved.team ?? {})), engineTeamKeys) },
     // own: how many customers have a value of their own. desk and spend: what the two other places need to be saved there (route in the list).
     own: Object.fromEntries(own.filter((item) => engineCustomerKeys.includes(ENGINE_BY_KEY.get(item.key))).map((item) => [item.key, item.n])), toolReads: agents,
@@ -337,10 +338,10 @@ async function engineCustomer(env, id) {
   if (!row) fail(404, 'No customer has this ID.');
   const settingsRev = engineRev(parts, services, shared?.updatedAt);
   // since: when the tool first began a run with exactly this.
-  const [states, used, toolReads] = await Promise.all([autopilotStatesFor(db, [{ id, services }]), stmt(db, 'SELECT MIN(started_at) AS since FROM engine_runs WHERE candidate_id = ? AND settings_rev = ?', id, settingsRev).first(), engineToolReads(db)]);
+  const [states, used, toolReads, news] = await Promise.all([autopilotStatesFor(db, [{ id, services }]), stmt(db, 'SELECT MIN(started_at) AS since FROM engine_runs WHERE candidate_id = ? AND settings_rev = ?', id, settingsRev).first(), engineToolReads(db), engineNews(db)]);
   const { state, missing } = states.get(id);
   const saved = engineParse(row.settingsJson), forAll = engineShared(shared?.value), own = engineChangeless(saved);
-  return { customer: { id, name: row.name, email: row.email }, catalogue: ENGINE_CATALOGUE.filter((entry) => entry.who === 'ops'), groups: ENGINE_GROUPS.filter((group) => group.id !== 'team'), version: engineVersion(row),
+  return { customer: { id, name: row.name, email: row.email }, catalogue: engineListed(news).filter((entry) => entry.who === 'ops'), groups: ENGINE_GROUPS.filter((group) => group.id !== 'team'), version: engineVersion(row),
     state, missing: may.get(id).reason === BLOCK_EXPIRED ? [...missing, BLOCK_EXPIRED] : missing, visaEnded: may.get(id).reason === BLOCK_EXPIRED, deleting: Boolean(row.deleting), running: row.running === 1, dailyCap: row.dailyCap, goal: row.goal ?? null,
     own, odd: engineOdd(saved, engineCustomerKeys), shared: forAll.customer, settings: engineMerge(forAll, own), settingsRev, toolReads, usedSince: used?.since ?? null, facts: row.facts, changed: engineLastChange(row) };
 }

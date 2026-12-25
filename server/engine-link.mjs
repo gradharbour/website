@@ -148,6 +148,36 @@ function engineBeatOrder(order) {
   return { id, state: order.state, message: engineLine(order.message, 300) || null, runId: engineRunId(order.runId) };
 }
 
+// ---------- Settings that only one side knows ----------
+// The tool says with the first and the last beat of a run which settings of our list it does not know (it is older than the website), and which it has that are
+// not in our list (it is newer). Nothing stops for it: Control shows the plain name and "new". One small row for each key in automation_state.
+const ENGINE_NEWS = 'engine-settings:';
+function engineBeatNews(value) {
+  if (value === undefined || value === null) return undefined; // an older tool, or a beat in the middle of a run
+  const key = (name) => typeof name === 'string' && /^[a-z]\w{0,20}(?:\.[\w-]{1,24}){1,4}$/.test(name);
+  if (!engineObject(value) || !Array.isArray(value.unknown) || !Array.isArray(value.more)) fail(422, 'Send settings as { unknown, more }.');
+  const news = { unknown: [], more: [] }, fits = () => JSON.stringify(news).length <= 400;
+  for (const name of value.unknown.slice(0, 20)) if (key(name)) { news.unknown.push(name); if (!fits()) news.unknown.pop(); }
+  for (const one of value.more.slice(0, 20)) if (key(one?.key)) { news.more.push([one.key, engineLine(one.name, 40) || one.key]); if (!fits()) news.more.pop(); }
+  return news.unknown.length || news.more.length ? JSON.stringify(news) : '';
+}
+const engineNewsSaved = (db, agent, news, at) => stmt(db, `INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?3)
+  ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at WHERE automation_state.value <> excluded.value`, ENGINE_NEWS + agent.name, news, at);
+// { unknown: Map of a key to the tools that do not know it, more: Map of a key to its name }. What only the website reads is no news, nor what is in our list by now.
+async function engineNews(db) {
+  const rows = await all(stmt(db, `SELECT k.name, s.value FROM automation_state s JOIN agent_keys k ON k.name = substr(s.key, ${ENGINE_NEWS.length + 1}) AND k.scope = 'all' AND k.revoked_at IS NULL
+    WHERE s.key > '${ENGINE_NEWS}' AND s.key < '${ENGINE_NEWS}~' AND s.value <> '' ORDER BY k.name LIMIT 50`));
+  const unknown = new Map(), more = new Map();
+  for (const { name, value } of rows) {
+    const said = jsonOr(value, {});
+    for (const key of said.unknown || []) if (ENGINE_BY_KEY.has(key) && ENGINE_BY_KEY.get(key).by !== 'server') unknown.set(key, [...(unknown.get(key) || []), name]);
+    for (const [key, label] of said.more || []) if (!ENGINE_BY_KEY.has(key)) more.set(key, label);
+  }
+  return { unknown, more };
+}
+// Our list with the tools that do not know a setting yet beside it.
+const engineListed = (news, list = ENGINE_CATALOGUE) => (news.unknown.size ? list.map((entry) => (news.unknown.has(entry.key) ? { ...entry, unknownTo: news.unknown.get(entry.key) } : entry)) : list);
+
 // ---------- POST /api/agent/beat ----------
 // Two calls besides the key: one batch reads what is known now, one puts everything in place and reads back what holds.
 async function engineBeat(request, env, agent) {
@@ -167,7 +197,7 @@ async function engineBeat(request, env, agent) {
   let take = data.take ?? ENGINE_TAKE;
   if (!Number.isInteger(take) || take < 0 || take > ENGINE_TAKE) fail(422, 'Send take as a whole number from 0 to ' + ENGINE_TAKE + '.');
 
-  const problem = computerProblem(data.problem, at);
+  const problem = computerProblem(data.problem, at), news = engineBeatNews(data.settings);
 
   const { one, list } = readTogether(db);
   const [newest, lines, people, waiting, working, spend, usage] = await Promise.all([
@@ -226,6 +256,7 @@ async function engineBeat(request, env, agent) {
           waits_json = excluded.waits_json, settings_rev = excluded.settings_rev, beat_at = excluded.beat_at
         WHERE engine_runs.state = 'working' AND engine_runs.agent = excluded.agent AND engine_runs.candidate_id = excluded.candidate_id`, rows, agent.name, at)] : []),
     ...(app || nextRunAt ? [stmt(db, 'UPDATE agent_keys SET app_version = COALESCE(?2, app_version), next_run_at = ?3 WHERE name = ?1 AND (app_version IS NOT COALESCE(?2, app_version) OR next_run_at IS NOT ?3)', agent.name, app, nextRunAt)] : []),
+    ...(news === undefined ? [] : [engineNewsSaved(db, agent, news, at)]),
     // Only when it changes: the same problem with every beat is one write. undefined (an older tool) changes nothing.
     ...(problem === undefined ? [] : [stmt(db, `UPDATE agent_keys SET problem_json = ?2 WHERE name = ?1 AND (problem_json IS NULL) + (?2 IS NULL) <> 2 AND (problem_json IS NULL OR ?2 IS NULL OR problem_json ->> 'code' IS NOT ?2 ->> 'code'
       OR problem_json ->> 'text' IS NOT ?2 ->> 'text' OR problem_json ->> 'until' IS NOT ?2 ->> 'until')`, agent.name, problem && JSON.stringify(problem))]),

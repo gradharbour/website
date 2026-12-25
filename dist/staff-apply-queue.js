@@ -552,7 +552,7 @@ function rowFor(item) {
   const [bar, more] = actionParts(item);
   const open = opened === item.matchId;
   const details = el('button', { type: 'button', class: 'button secondary compact aq-details', 'aria-expanded': String(open), 'aria-label': 'Details of ' + about, text: 'Details', onclick: () => toggleRole(item) });
-  const side = el('div', { class: 'aq-side' }, item.state === 'ready-to-decide' && !item.cvId ? el('span', { class: 'cd-ws-sub', text: 'No tailored CV yet' }) : null, details, bar);
+  const side = el('div', { class: 'aq-side' }, item.state === 'ready-to-decide' && !item.cvId ? el('span', { class: 'cd-ws-sub', text: 'No tailored CV yet' + (item.employerFull ? ': ' + item.employerFull : '') }) : null, details, bar);
   for (const part of [side, more, kept.forms.get(kept.form), newsLine(item.matchId), codeLine(item), cloudPanel(item), open ? insideOf(item) : null]) if (part) row.append(part);
   if (busy.has(item.matchId)) row.setAttribute('aria-busy', 'true');
   return row;

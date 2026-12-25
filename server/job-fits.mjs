@@ -349,7 +349,12 @@ const fitFor = (customer) => `EXISTS (SELECT 1 FROM application_permissions g WH
       AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = ${customer})`;
 // What a customer is compared by. When it changes, what was suggested goes and they start again from the first open job. ?4 and ?5: the lowest fit
 // and "Jobs found" for everybody.
-const FIT_REV = `s.revision || '.' || COALESCE(e.settings_json ->> '$."schedule.min_fit"', ?4) || '.' || COALESCE(e.settings_json ->> '$."gh.jobs"', ?5)`;
+// Whose links the team switched off for a customer (sources.sites.<id>.on): a job that was found there is left out.
+const FIT_LINK_SITES = { 'sources.sites.linkedin.on': /(?:^|\.)linkedin\.com$/, 'sources.sites.indeed.on': /(?:^|\.)indeed\.[a-z.]+$/, 'sources.sites.irishjobs.on': /(?:^|\.)irishjobs\.ie$/,
+  'sources.sites.jobsie.on': /(?:^|\.)jobs\.ie$/ };
+const fitSitesOff = (settings) => Object.entries(FIT_LINK_SITES).filter(([key]) => settings[key] === false).map(([, host]) => host);
+const FIT_SITES_REV = Object.keys(FIT_LINK_SITES).map((key) => `COALESCE(e.settings_json ->> '$."${key}"', '')`).join(' || ');
+const FIT_REV = `s.revision || '.' || COALESCE(e.settings_json ->> '$."schedule.min_fit"', ?4) || '.' || COALESCE(e.settings_json ->> '$."gh.jobs"', ?5) || ${FIT_SITES_REV} || ?8`;
 
 const fitRows = (text) => { try { return JSON.parse(text || '{}') || {}; } catch { return {}; } };
 const fitSave = (db, key, value, at) => stmt(db, `INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?3)
@@ -393,7 +398,8 @@ async function jobsFillTick(env, at = now()) {
     stmt(reads, "SELECT MAX(id) AS id FROM staff_activity WHERE id >= COALESCE((SELECT value ->> 'log' FROM automation_state WHERE key = ?), 0)", FIT_MARK).first().then((row) => row?.id || 0), engineSharedRow(reads)]);
   if (!newest) return null;
   const last = fitRows(mark?.value), forAll = engineShared(shared?.value), everybody = engineMerge(forAll, {}), { sameJob } = engineTeamValues(forAll);
-  const seen = { job: newest.at + '|' + newest.id, values: everybody['schedule.min_fit'] + '.' + everybody['gh.jobs'], day: today, log };
+  const sitesOff = fitSitesOff(everybody).map(String).join('');
+  const seen = { job: newest.at + '|' + newest.id, values: everybody['schedule.min_fit'] + '.' + everybody['gh.jobs'] + sitesOff, day: today, log };
   // Every customer is looked at when there is a new job, a new day or a new value for all, or when somebody is left from the last run. Else only
   // those that a line of the activity log is about: every change of a customer writes one.
   const everyone = Boolean(last.more) || ['job', 'values', 'day'].some((key) => last[key] !== seen[key]);
@@ -407,7 +413,7 @@ async function jobsFillTick(env, at = now()) {
       AND (k.value IS NULL OR k.value ->> 'rev' <> ${FIT_REV} OR (k.value ->> 'since', k.value ->> 'after') < (?2, ?3)
         OR (COALESCE(e.settings_json ->> '$."gh.jobs"', ?5) = 'add' AND k.value ->> 'day' <> ?6))
       AND ${fitFor('s.candidate_id')} AND COALESCE(NULLIF(substr(s.profile_json ->> 'visaExpiry', 1, 10), ''), '9999') >= ?6
-    ORDER BY COALESCE(k.updated_at, ''), s.candidate_id LIMIT ${FIT_CUSTOMERS + 1}`, everyone ? 1 : 0, newest.at, newest.id, String(everybody['schedule.min_fit']), everybody['gh.jobs'], today, last.log || 0)]);
+    ORDER BY COALESCE(k.updated_at, ''), s.candidate_id LIMIT ${FIT_CUSTOMERS + 1}`, everyone ? 1 : 0, newest.at, newest.id, String(everybody['schedule.min_fit']), everybody['gh.jobs'], today, last.log || 0, sitesOff)]);
   const chosen = waiting.slice(0, FIT_CUSTOMERS);
   // An advert whose last day has passed is no suggestion any more: looked for once a day. A closed one is taken out when that is said (jfReceive).
   const tidy = last.day === today ? [] : [stmt(db, "DELETE FROM job_fits WHERE state = 'suggested' AND job_id IN (SELECT id FROM job_finds WHERE status = 'open' AND valid_until < ?1)", today)];
@@ -428,7 +434,8 @@ async function jobsFillTick(env, at = now()) {
     Object.defineProperty(person, 'declined', { get: () => keys ??= fitDeclinedKeys(declined) }); // only when a job gets as far as that
     row.more = jobs.length === most; // the next run goes on where this one stops
     row.last = jobs.at(-1);
-    row.good = jobs.map((job) => ({ job, ...fitJob(job, person) })).filter((fit) => !fit.stop && fit.score >= row.minFit).sort((a, b) => b.score - a.score);
+    const off = fitSitesOff(settings);
+    row.good = jobs.filter((job) => !off.some((host) => host.test(applydeskHostOf(job.url)))).map((job) => ({ job, ...fitJob(job, person) })).filter((fit) => !fit.stop && fit.score >= row.minFit).sort((a, b) => b.score - a.score);
   }));
   const some = chosen.filter((row) => row.good?.length);
   if (some.length) {

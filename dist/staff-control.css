@@ -12,7 +12,9 @@ body.staff-page .ctl-strip strong { color: var(--ink); font-variant-numeric: tab
 body.staff-page .ctl-strip button[aria-pressed="true"] { background: var(--g-accent-tint); color: var(--g-accent-text, var(--d-accent)); }
 body.staff-page .ctl-strip button[aria-pressed="true"] strong { color: inherit; }
 body.staff-page .ctl :is(.ctl-strip button, .ctl-box input, .crm-link, select):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-body.staff-page .ctl-tool { display: flex; align-items: center; justify-content: space-between; gap: 6px 12px; }
+body.staff-page .ctl-tool { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+body.staff-page .ctl-tool > p { flex: 1; }
+body.staff-page .ctl-tool > .ctl-new { flex: 1 0 100%; order: 1; }
 body.staff-page .ctl-tool > .button { flex: none; white-space: nowrap; }
 body.staff-page .ctl-tool > p:first-child { flex: 1 1 0; min-width: 0; }
 body.staff-page .ctl-tool:has(.ctl-google) { flex-wrap: wrap; }
@@ -103,7 +105,27 @@ body.staff-page .es-ticks > div { display: grid; grid-template-columns: repeat(a
 body.staff-page .es-ticks .crm-check { display: flex; align-items: center; gap: 8px; min-height: 36px; margin: 0; font-size: 14px; font-weight: 500; }
 body.staff-page .es-ticks .crm-check small { display: inline; }
 body.staff-page .es-ticks > .es-hours { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+body.staff-page .es-order { display: grid; max-width: 420px; margin: 0; padding: 0; list-style: none; counter-reset: place; }
+body.staff-page .es-order li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; font-size: 14px; font-weight: 500; }
 body.staff-page .es-hours label { display: grid; gap: 4px; margin: 0; font-size: 13px; font-weight: 500; }
+/* Writer's rules */
+body.staff-page .wr { display: grid; gap: 14px; max-width: 860px; }
+body.staff-page .customer-content .wr :is(h3, p, ul, ol) { margin: 0; }
+body.staff-page .wr h3 { font-size: 15px; }
+body.staff-page .wr-which { max-width: 320px; }
+body.staff-page .wr-now { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+body.staff-page .wr-locked { display: grid; gap: 6px; padding: 12px 14px; border-radius: 12px; background: var(--g-fill); font-size: 14px; }
+body.staff-page .wr-locked ul, body.staff-page .wr-lines { display: grid; gap: 6px; padding-left: 18px; font-size: 14px; line-height: 1.45; }
+body.staff-page .wr-lines li { overflow-wrap: anywhere; }
+body.staff-page .wr textarea { min-height: 260px; resize: vertical; }
+body.staff-page .wr-words code { font-size: 13px; overflow-wrap: anywhere; }
+body.staff-page :is(.wr-draft, .wr-versions) { display: grid; gap: 10px; justify-items: start; padding-top: 14px; border-top: 1px solid var(--line); }
+body.staff-page .wr-draft > .es-field { width: 100%; max-width: 520px; }
+body.staff-page .wr-versions ol { display: grid; width: 100%; padding: 0; list-style: none; }
+body.staff-page .wr-versions li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; min-height: 52px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+body.staff-page .wr-versions li > div { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; font-size: 14px; }
+body.staff-page .wr-versions small { flex-basis: 100%; color: var(--d-ink-2); font-size: 13px; }
+body.staff-page .wr-do { flex: none; }
 body.staff-page .es-under { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 body.staff-page .es-under small:last-child { margin-left: auto; }
 body.staff-page .es-defaults { display: grid; gap: 8px; }
@@ -160,7 +182,7 @@ html body.customer-page.dash.staff-page .ctl-older > .portal-panel { margin: 0; 
   body.staff-page .ctl-bulk .ct-bulk-count { order: -2; }
   body.staff-page .ctl-bulk .ctl-clear { order: -1; }
   body.staff-page .ctl-bulk-row { flex: 1 1 100%; }
-  body.staff-page :is(.es-sheet, .es-defaults, .ctl-older, .d-sheet) :is(.gh-link-button, .crm-check, .es-field select, .es-field input, .es-hours select) { min-height: 44px; }
+  body.staff-page :is(.es-sheet, .es-defaults, .wr, .ctl-older, .d-sheet) :is(.gh-link-button, .button, .crm-check, .es-field select, .es-field input, .es-hours select) { min-height: 44px; }
 }
 
 /* ---------- The facts a CV may use, in the customer's window ---------- */

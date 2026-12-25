@@ -94,7 +94,7 @@ class Pages(unittest.TestCase):
         self.assertEqual(like("level"), ["Senior Data Analyst at Acme Foods (wrong level)"])
         self.assertEqual([like("level", "Accountant"), like("employer"), like("location"), like(None)], [[]] * 4)
         self.assertTrue(like("employer", "Accountant", "Acme Foods") and like("other", company="Acme Foods") and like("location", place="cork"))
-        self.assertIn("The team declined roles like this one: X at Y (pay too low).", one_role.to_read("b", {"role": "X"}, 70, "asked", "saoirse", True, ["X at Y (pay too low)"]))
+        self.assertIn("The team declined roles like this one: X at Y (pay too low).", one_role.to_read("b", {"role": "X"}, 70, "saoirse", True, ["X at Y (pay too low)"]))
 
 
 class Day(hours.Agent):

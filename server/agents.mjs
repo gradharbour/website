@@ -236,6 +236,9 @@ function agentAtsReport(header, score) {
   // Who scored it, by which settings, the goal it was measured against, and what the tool checked before it sent the CV.
   const scorer = words(report.scorer, 40), rules = words(report.rules, 64), goal = whole(report.goal, 100), keywords = part(report.keywords);
   if (scorer) detail.scorer = scorer;
+  // The numbers of the writer's rules it was written with (writer-rules.mjs), 0 is the standard.
+  const writer = part(report.writer);
+  if (writer) detail.writer = Object.fromEntries(['cv', 'words', 'letter'].filter((name) => given(writer[name])).map((name) => [name, whole(writer[name], 1000000)]));
   if (rules) detail.rules = rules;
   if (goal !== null) detail.goal = goal;
   if (keywords) detail.keywords = { found: whole(keywords.found, 1000), total: whole(keywords.total, 1000) };
@@ -674,7 +677,7 @@ async function agentCv(request, env, agent) {
   const runId = engineRunId(header('X-Run-Id'));
   const reads = gatherReads(db);
   const [decided, order, cap, built] = await Promise.all([
-    stmt(reads, 'SELECT decision, review_cv_id AS newest FROM matches WHERE id = ?', matchId).first(),
+    stmt(reads, 'SELECT decision, review_cv_id AS newest, company FROM matches WHERE id = ?', matchId).first(),
     // The order this CV answers, when the team asked for it (engine-link.mjs).
     stmt(reads, "SELECT o.id, o.bulk, o.kind, p.ask_json ->> 'cvId' AS changes FROM engine_orders o LEFT JOIN engine_order_papers p ON p.order_id = o.id WHERE o.candidate_id = ?1 AND o.kind IN ('cv', 'edit') AND o.match_id = ?2 AND o.state = 'taken' AND o.taken_by = ?3", person.candidateId, matchId, agent.name).first(),
     stmt(reads, 'SELECT daily_cap AS dailyCap FROM applydesk_autopilot WHERE candidate_id = ?', person.candidateId).first(),
@@ -689,6 +692,13 @@ async function agentCv(request, env, agent) {
   if (!past && (!order || order.bulk)) {
     const dailyCap = cap?.dailyCap ?? AUTOPILOT_DEFAULT_CAP;
     if ((built?.n || 0) >= dailyCap) fail(429, 'This person\'s daily cap of ' + dailyCap + ' tailored CVs is reached for today. Try again tomorrow.');
+  }
+  // A first CV for one more role at an employer waits while enough are open there, unless a person asked for it. The lease above lets only one
+  // computer at a time do this for a customer. The tool reads "for them": the CV waits there and is not given up (ABOUT_THEM in gradharbour.py).
+  if (!past && !order && !decided?.newest) {
+    const { list } = readTogether(db);
+    const full = (await employerFull(list, [{ matchId, candidateId: person.candidateId, company: decided?.company }])).get(matchId);
+    if (full) fail(409, full + ' for them. Please wait until one closes, or let the team ask for this CV.');
   }
   const saved = await saveTailoredCv(request, env, agent, matchId,
     { sha256, atsScore: Number(score), atsKind: 'ats-hound', atsDetail: report.detail, atsMissing: report.missing, runId, orderId: order?.id });
@@ -939,7 +949,7 @@ async function agentContext(request, env, candidateId, since = null) {
   const summary = { candidateId: person.candidateId, email: person.email, name: person.name || '', mode: person.mode || 'off', deleting: Boolean(person.deleting),
     joinedOn: person.joinedOn, services: person.services };
   if (person.deleting) return json({ person: summary, knowledgeVersion: await knowledgeVersion({ ...env, DB: db }) });
-  const [version, roles, tools, parts, own, shared, facts, newest, profile, preferences, matches, versions, applications, deliverables, linkedin, updates, permission, declines, waits] = await Promise.all([
+  const [version, roles, tools, parts, own, shared, facts, newest, profile, preferences, matches, versions, applications, deliverables, linkedin, updates, permission, declines, waits, rules] = await Promise.all([
     knowledgeVersion({ ...env, DB: db }),
     all(stmt(db, `SELECT m.id, q.state AS queue, ${AGENT_ROLE_CHANGED} AS changedAt FROM ${AGENT_ROLES} WHERE m.candidate_id = ?`, person.candidateId)),
     all(stmt(db, "SELECT result_id AS id FROM agent_records WHERE candidate_id = ? AND kind = 'match'", person.candidateId)),
@@ -956,6 +966,7 @@ async function agentContext(request, env, candidateId, since = null) {
     all(stmt(db, "SELECT id, decline_reason AS reason FROM matches WHERE candidate_id = ? AND decision = 'declined' AND decline_reason IS NOT NULL", person.candidateId)),
     all(stmt(db, `SELECT w.value ->> 'matchId' AS id, w.value ->> 'text' AS text FROM engine_runs e, json_each(COALESCE(e.waits_json, '[]')) w
       WHERE e.candidate_id = ? AND e.state <> 'working' AND w.value ->> 'kind' IN ('form', 'login') ORDER BY e.started_at DESC LIMIT 200`, person.candidateId)),
+    all(stmt(db, WRITER_RULES_SQL)),
   ]);
   // waitsFor: why the last run left a role without a CV to a person. A computer that keeps nothing reads it here, and does not begin the role again.
   const stands = new Map(waits.reverse().map((row) => [row.id, row.text]));
@@ -973,7 +984,7 @@ async function agentContext(request, env, candidateId, since = null) {
   // A role that came in between these reads has no row here yet: it is sent, and the next jobsRev is newer.
   const fresh = (matchId) => since === null || !role.has(matchId) || role.get(matchId).changedAt >= since;
   return json({ knowledgeVersion: version, settingsRev: engineRev(parts, person.services, shared?.updatedAt), jobsRev: roles.map((row) => row.changedAt).sort().at(-1) || null, logId: newest,
-    settings: engineMerge(engineShared(shared?.value), engineParse(own?.settingsJson)), facts: engineFactsView(facts),
+    settings: engineMerge(engineShared(shared?.value), engineParse(own?.settingsJson)), writer: writerRulesOf(rules), facts: engineFactsView(facts),
     // applicationEmail: the address for the CV and the forms. email stays the one that names the person in every call.
     person: { ...summary, applicationEmail: parts?.applicationEmail || person.email, linkedin: linkedin.url }, profile: profile || null, form, preferences, deliverables,
     applications: applications.filter((application) => fresh(application.matchId)).map((application) => ({ ...application, updates: (byApplication.get(application.id) || [])

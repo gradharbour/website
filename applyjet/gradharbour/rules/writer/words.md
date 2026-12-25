@@ -1,0 +1,3 @@
+- A number only when the facts have it, and only for the thing that they count. Without one: what, with whom, which system, and what it led to.
+- A list of three ("A, B and C") in one line at most, no em dash, no "not this, but that", no two endings with -ing in one sentence. Begin with different plain verbs, and mix short and long sentences.
+- Never these words, also not as a part of another word: {never_words}. An exception: the advert itself uses the word.

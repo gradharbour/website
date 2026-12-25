@@ -365,6 +365,17 @@ setting('c2', { 'gh.jobs': 'off' });
 await tick();
 assert.deepEqual([suggested('c2'), suggested('c3').length > 90], [[], true]);
 
+// The switches of the sites we only take links of: off, a job that was found there is left out, also one that was suggested before. On again, it is back.
+const linked = find('Data Analyst', { company: 'Linked', url: 'https://ie.linkedin.com/jobs/view/77' }), near = find('Data Analyst', { company: 'Near', url: 'https://jobs.notlinkedin.com/78' });
+const links = () => rows("SELECT job_id AS id FROM job_fits WHERE candidate_id = 'c3' AND state = 'suggested' AND job_id IN (?, ?)", linked, near).map((row) => row.id);
+for (let i = 0; i < 5; i++) await tick();
+assert.deepEqual(links(), [linked, near]);
+for (const [off, left] of [[false, [near]], [true, [linked, near]]]) {
+  setting('c3', { 'sources.sites.linkedin.on': off });
+  for (let i = 0; i < 5; i++) await tick();
+  assert.deepEqual(links(), left, 'LinkedIn ' + (off ? 'on' : 'off'));
+}
+
 // An advert whose last day is over leaves the suggestions the next day.
 const short = find('Data Analyst', { company: 'Short', until: irish(clock) });
 for (let i = 0; i < 5; i++) await tick();

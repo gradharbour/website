@@ -501,6 +501,18 @@ try {
     await many.sees('.ctl-choose select');
     assert.deepEqual(await many.run("[...sight('.ctl-choose select').options].slice(0, 3).map((item) => item.text)"), ['Choose', 'The shared value', 'Calibri']);
     await many.press('Escape');
+    // A setting that only one side knows: named by its plain name, in the list and beside the tool. No key of a setting is shown.
+    put("INSERT INTO agent_keys (name, key_hash, created_by, created_at, app_version, last_seen_at) VALUES ('desk-old', ?1, 'owner', ?2, '1.0', ?2)", 'e'.repeat(64), new Date().toISOString());
+    put("INSERT INTO automation_state (key, value, updated_at) VALUES ('engine-settings:desk-old', ?1, ?2)", JSON.stringify({ unknown: ['resume.color'], more: [['resume.photo', 'Photo']] }), new Date().toISOString());
+    const old = await browser.open('owner', '/staff#control?settings=c001');
+    await old.sees('.ctl-tool', 'New here: Colour of the headings. desk-old is older and works without it until it has the new version.');
+    await old.sees('.ctl-tool', 'New in ApplyJet: Photo. It is not in these settings yet, so the tool uses its own standard.');
+    await old.sees('.es-rows');
+    await old.click('.d-sheet .cd-seg button', 'Look');
+    await old.sees('.es-rows', 'New: desk-old does not know it yet');
+    assert.deepEqual(old.problems, []);
+    await old.close();
+    put("DELETE FROM automation_state WHERE key = 'engine-settings:desk-old'"); put("DELETE FROM agent_keys WHERE name = 'desk-old'");
     assert.deepEqual(many.problems, []);
     await many.close();
     console.log('Passed two people and a bad connection: nothing is drawn under a finger, nothing typed is lost, what changed after the look is refused, and a silent tool is told by itself.');

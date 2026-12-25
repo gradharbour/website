@@ -300,6 +300,16 @@ def employer(name):
     return re.sub(r"[^a-z0-9]", "", COMPANY_WORDS.sub(" ", str(name or "").lower().replace("&", " and ")))
 
 
+def full(apps, job, most):
+    """True while so many other roles of the customer are open at the employer of this one that its first CV waits (gh.at_employer). Open is
+    one that was applied for and is not over, or one whose CV is ready. The same count as employerFull in GradHarbour's server."""
+    at = employer(apps[job].get("company"))
+    if not at or most == "none" or apps[job].get("gates_passed"):
+        return False
+    return sum(employer(d.get("company")) == at and (d.get("status") in SENT and d["status"] != "rejected" or d.get("status") not in SENT + ENDED and bool(d.get("gates_passed")))
+               for id, d in apps.items() if id != job) >= most
+
+
 def irish_day(time_text):
     return db.moment(time_text).astimezone(run_schedule.tz()).date().isoformat()
 
@@ -790,17 +800,55 @@ RHYTHM = ("min_fit", "days", "slots", "max_per_run")             # the parts of 
 OUR_SITES = {"sources.sites.workable.on", "sources.sites.personio.on"}      # switches that only our own search reads (gradharbour/run.py)
 
 
+# The settings that our own code reads (gradharbour/), and those that only the website reads. A new one is added here with the code that uses it.
+OUR_SETTINGS = {"gh." + k for k in ("at_employer", "titles", "headline", "length", "order", "summary", "skills", "bullets", "audit", "letter", "note", "sections",
+                                    "jobs", "jobs_most", "follow_days")} | {f"schedule.{k}" for k in RHYTHM} | OUR_SITES
+# The settings of ApplyJet that GradHarbour has, or leaves out on purpose. Every other one is new (it does not send those without a value).
+SEEN = re.compile(r"resume\.(template|font|size\.\w+|page|margin\.\w+|space|name_align|heading_caps|heading_line|color|sections\.(summary|skills|experience|projects|education|certifications)\.\w+"
+                  r"|contact|contact_sep|file_name|letter_name|limits\.(pages|ats|aim|keywords))|sources\.sites\.(indeed|linkedin|greenhouse|ashby|lever|workday|irishjobs|jobsie|himalayas|jobicy|weworkremotely)\.on")
+
+
+def only_one_side(cid):
+    """The settings that only GradHarbour's list has (unknown: this tool is older), and those that only ours has (more). Neither stops anything."""
+    there = engine(cid)
+
+    def here(key):
+        with contextlib.suppress(config.ConfigError):
+            config.get(key)
+            return True
+        return False
+
+    def names(node, at, name=""):
+        if isinstance(node, list) and node and all(isinstance(x, dict) and (x.get("id") or x.get("k")) for x in node):
+            node = {x.get("id") or x["k"]: {k: v for k, v in x.items() if k in ("on", "l")} for x in node}
+        if isinstance(node, dict) and node:
+            for k, v in node.items():
+                if not (k == "l" and at.startswith("sources.")):
+                    yield from names(v, f"{at}.{k}", (node.get("l") or "") if k in ("on", "l") else str(k).replace("_", " ").capitalize())
+        else:
+            yield at, name
+
+    if not there:
+        return None
+    with ws.acting(cid):
+        ours = [x for part in ("resume", "sources") for x in names(config.cfg(part), part)]
+        unknown = [k for k in there if k not in OUR_SETTINGS and not (k.startswith(("resume.", "sources.")) and here(k))]
+    return {"unknown": sorted(unknown)[:20], "more": [{"key": k, "name": plain(name, 60)} for k, name in ours if k not in there and not SEEN.fullmatch(k)][:20]}
+
+
 def engine(cid):
     """The team's settings for this customer (Operations > Control) as GradHarbour sent them last: {key: value}."""
     return (ws.read_json(ws.path("data", "settings", "gradharbour.json", cid=cid)) or {}).get("settings") or {}
 
 
-def apply_settings(store, cid, new, rev, out):
+def apply_settings(store, cid, new, rev, out, writer=None):
     """The team's settings become the settings of our tools. GradHarbour's list is complete and always wins: a copy is never the master.
-    A key that no tool here knows is kept, and shown to the writer with the others."""
+    A key that no tool here knows is kept, and shown to the writer with the others. writer: the texts that an owner published for the writer
+    (gradharbour/truth.py, lines_of). Without one our own text counts."""
     path = ws.path("data", "settings", "gradharbour.json", cid=cid)
     old = ws.read_json(path) or {}
-    if old.get("rev") == rev and old.get("settings") == new:
+    writer = {k: v for k, v in writer.items() if isinstance(v, dict)} if isinstance(writer, dict) else {}
+    if old.get("rev") == rev and old.get("settings") == new and (old.get("writer") or {}) == writer:
         return
     if old.get("settings") != new:
         with ws.acting(cid):
@@ -812,13 +860,15 @@ def apply_settings(store, cid, new, rev, out):
                 if value is not None:
                     try:
                         config.put(key, value)
-                    except config.ConfigError as e:
-                        wait_for(out, "settings", cid, f"{key} is not a setting of ApplyJet: {e}")
+                    except config.ConfigError as e:              # a setting that is newer than this tool, or a value of it: the work goes on without it
+                        say(out, "settings", cid, "new", f"this ApplyJet does not know {key} yet, so it is not used here: {plain(e, 160)}")
         plan = {k: new[f"schedule.{k}"] for k in RHYTHM if new.get(f"schedule.{k}") is not None}
         store.put(cid, "settings", {"id": "schedule", "enabled": True, "timezone": "Europe/Dublin", **plan, "mode": "prepare"}, ACTOR)
         changed = [k for k in sorted({*new, *(old.get("settings") or {})}) if new.get(k) != (old.get("settings") or {}).get(k)]
         say(out, "settings", cid, "updated", f"{len(changed)}: {', '.join(changed[:8])}{', ...' if changed[8:] else ''}")
-    ws.save_json(path, {"rev": rev, "settings": new})
+    if (old.get("writer") or {}) != writer:
+        say(out, "settings", cid, "updated", "the writer's rules: " + (", ".join(f"{k} {v.get('number')}" for k, v in sorted(writer.items())) or "our own text"))
+    ws.save_json(path, {"rev": rev, "settings": new, **({"writer": writer} if writer else {})})
 
 
 def letters(store, cid):
@@ -865,7 +915,7 @@ def pull(link, store, cid, out, row):
         if changed:
             say(out, "schedule", cid, "updated", names(changed))
         pull_jobs(store, cid, ctx, out)
-    apply_settings(store, cid, ctx.get("settings") or {}, ctx.get("settingsRev"), out)
+    apply_settings(store, cid, ctx.get("settings") or {}, ctx.get("settingsRev"), out, ctx.get("writer"))
     letters(store, cid)
     changed = write_profile(store, cid, ctx)
     if changed:
@@ -1245,6 +1295,8 @@ class Job:
                "matched": [plain(term, 40) for term, have in words if have][:40],
                "checks": [{"name": plain(k, 24), "ok": v == "PASS", "note": plain(notes.get(k) or (not mark and k in ("audit", "red_flags") and "; ".join(flags)) or "", 80) if v != "PASS" or k == "audit" else ""}
                           for k, v in (self.d.get("gates") or {}).items() if v != "SKIP"][:20]}
+        with ws.acting(self.run.cid):
+            out["writer"] = truth.written_with(self.id)          # by which texts of the writer's rules it was written, 0 is our own text
         with contextlib.suppress(Waits, OSError):
             out["humanize"] = len(humanize_check.check(self.file("resume_md", MOST_DOCX, (".md",)).read_text(encoding="utf-8-sig")))
         return {k: v for k, v in out.items() if v is not None}

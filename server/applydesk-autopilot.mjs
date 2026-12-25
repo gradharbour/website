@@ -511,13 +511,15 @@ async function queueAdvertsClosed(list, items) {
 // atsLimits: the goal and the lowest score an ATS Hound score is judged by here, the same as in the panel of the CV (cvPanel, cv-panel.mjs).
 async function queueShown(db, items, others = []) {
   const { list } = readTogether(db), scored = items.filter((item) => item.atsKind === 'ats-hound').map((item) => item.candidateId);
-  const [eligible, adverts, limits, days] = await Promise.all([applydeskEligibleFor(db, [...items.map((item) => item.candidateId), ...others]), queueAdvertsClosed(list, items), scored.length ? cvLimitsFor(list, scored) : null,
+  const [eligible, adverts, limits, full, days] = await Promise.all([applydeskEligibleFor(db, [...items.map((item) => item.candidateId), ...others]), queueAdvertsClosed(list, items), scored.length ? cvLimitsFor(list, scored) : null,
+    employerFull(list, items.filter((item) => item.state === 'ready-to-decide' && !item.cvId)),
     roleDays(list, items.filter((item) => ['applied', 'reply'].includes(item.state)).map((item) => item.matchId))]);
   // A role still open in the queue although it was stopped (rows from before QA 23 Dec 2026) says so; its holder or an owner can close it.
   for (const item of items) {
     const own = item.atsKind === 'ats-hound' && limits.get(item.candidateId);
     item.advertClosedAt = adverts.get(item.matchId) ?? null;
     Object.assign(item, days.get(item.matchId));
+    item.employerFull = full.get(item.matchId); // why its CV is not written yet
     item.atsLimits = own ? { goal: item.atsGoal ?? own.goal, lowest: own.lowest } : null;
     item.blocked = (QUEUE_OPEN.includes(item.state) && APPLYDESK_STOPPED[item.stoppedBy]) || (eligible.get(item.candidateId)?.reason ?? null);
     item.stoppedBy = item.atsGoal = undefined;
@@ -879,6 +881,23 @@ async function applydeskPack(db, user, matchId) {
 const APPLYDESK_DUPLICATE_DAYS = 90;
 const APPLYDESK_COMPANY_NOISE = /\b(?:the|ltd|limited|plc|inc|incorporated|llc|llp|gmbh|corp|corporation|company|co|group|ireland|irl|dac|uc)\b/g;
 const applydeskCompanyKey = (name) => String(name || '').toLowerCase().replace(/&/g, ' and ').replace(APPLYDESK_COMPANY_NOISE, ' ').replace(/[^a-z0-9]/g, '');
+// "At one employer at most" (gh.at_employer): how many roles of a customer are open at the employer of each of these roles. Open is one that was
+// applied for and is not over, or one whose CV waits for a decision or to be sent. Closed in the queue is over too: its application
+// keeps the last status. Counted fresh each time, so a role comes by itself when one closes. An employer without a name is never compared. Answer: match id -> "2 are open at this employer", only for a role that has to wait.
+async function employerFull(list, roles) {
+  const ids = [...new Set(roles.map((role) => role.candidateId))];
+  if (!ids.length) return new Map();
+  const [most, rows] = await Promise.all([engineSavedFor(list, ids, (shared, own) => engineMerge(shared, engineParse(own))['gh.at_employer']),
+    list(`SELECT m.candidate_id AS candidateId, m.id, m.company FROM matches m LEFT JOIN applications a ON a.match_id = m.id LEFT JOIN applydesk_queue q ON q.match_id = m.id
+      WHERE m.candidate_id IN (SELECT value FROM json_each(?1)) AND COALESCE(q.state, '') <> 'closed' AND CASE WHEN a.id IS NULL
+        THEN m.review_cv_id IS NOT NULL AND m.closed_at IS NULL AND m.withdrawn_at IS NULL AND m.decision <> 'declined' ELSE a.status IN ('submitted', 'interview', 'offer') END`, JSON.stringify(ids))]);
+  const open = new Map(), at = (row) => row.candidateId + ' ' + applydeskCompanyKey(row.company);
+  for (const row of rows) open.set(at(row), [...(open.get(at(row)) || []), row.id]);
+  return new Map(roles.flatMap((role) => {
+    const n = (applydeskCompanyKey(role.company) && open.get(at(role)) || []).filter((id) => id !== role.matchId).length;
+    return n >= most.get(role.candidateId) ? [[role.matchId, n + (n === 1 ? ' is' : ' are') + ' open at this employer']] : [];
+  }));
+}
 // A job title's comparison key: the same short forms as apply-desk fit.py (SDR is Sales Development Representative, Sr is Senior),
 // each word once, plurals folded. Two titles with the same key are the same job.
 const APPLYDESK_ROLE_PHRASES = [[/\b(?:sales|business) development (?:representative|rep|associate|executive)s?\b|\b[sb]drs?\b/g, ' sdr '],

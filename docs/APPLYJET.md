@@ -95,4 +95,5 @@ account after the first day, and set "CVs a day" by that.
 
 Not tried yet: the real website, a routine in the cloud, and step 4 with a real model (a stand-in did its part).
 
-For who changes the tool, brings in a later version or runs its tests: `applyjet/gradharbour/upstream/README.md`.
+A later version of ApplyJet or Scrape Studio: [NEW-VERSIONS.md](NEW-VERSIONS.md). For who changes the tool or runs its tests:
+`applyjet/gradharbour/upstream/README.md`.

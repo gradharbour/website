@@ -74,6 +74,9 @@ the tool's own files pass. More about where data lives: `../docs/DATA-STORAGE.md
 
 ## Bring in a later version
 
+The short way in five steps: `../docs/NEW-VERSIONS.md`. `python scripts/update-applyjet.py --newest` fetches the version and prints a page about it.
+What follows says what each stop means.
+
 1. Clone ApplyJet to a place outside this repository and check out the version you want.
 2. In this repository, on a branch: `node server/build.mjs`, then
    `python scripts/update-applyjet.py <the clone> --check`. It does everything in a temporary folder and changes nothing here.

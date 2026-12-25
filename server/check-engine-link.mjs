@@ -26,7 +26,7 @@ const refused = (work, pattern) => assert.throws(work, (error) => error.status =
   // What ApplyJet's own files know (config/schema.json, and settings/schedule in db/schema.json of version b2d7988, 24 Dec 2026). A fixed copy,
   // because the tool is not in this repository yet. Every value of the list was also set once through its own config.put: none was refused.
   const template = /^([^{}/\\:*?"<>|]|\{(name|code|company|role|date)\})+$/;
-  const sites = ['indeed', 'linkedin', 'greenhouse', 'ashby', 'lever', 'workday', 'irishjobs', 'jobsie', 'himalayas', 'jobicy', 'weworkremotely', 'workable', 'personio'];
+  const sites = ['indeed', 'linkedin', 'greenhouse', 'ashby', 'lever', 'workday', 'irishjobs', 'jobsie', 'workable', 'personio'];
   const sections = ['summary', 'skills', 'experience', 'projects', 'education', 'certifications'];
   const percent = (value) => Number.isInteger(value) && value >= 0 && value <= 100;
   const knows = {
@@ -36,6 +36,11 @@ const refused = (work, pattern) => assert.throws(work, (error) => error.status =
     'resume.name_align': (value) => ['left', 'center'].includes(value), 'resume.heading_caps': (value) => typeof value === 'boolean', 'resume.heading_line': (value) => typeof value === 'boolean',
     // A name must hold the company or the code, and may not be the name of the letter.
     'resume.file_name': (value) => template.test(value) && value.length <= 120 && /\{(company|code)\}/.test(value) && value !== '{name}-Letter-{code}',
+    'resume.letter_name': (value) => template.test(value) && value.length <= 120 && /\{(company|code)\}/.test(value) && !value.includes('-CV-'),
+    'resume.color': (value) => /^[0-9A-F]{6}$/.test(value) && [0, 2, 4].every((at) => parseInt(value.slice(at, at + 2), 16) <= 0x70), 'resume.contact_sep': (value) => value.length >= 1 && value.length <= 10,
+    ...Object.fromEntries([['name', 12, 36], ['contact', 7, 14], ['heading', 8, 20], ['job', 8, 18], ['company', 7, 16], ['body', 9.5, 12]].map(([id, least, most]) => ['resume.size.' + id, (value) => value >= least && value <= most])),
+    ...Object.fromEntries(['top', 'side'].map((id) => ['resume.margin.' + id, (value) => value >= 1.2 && value <= 2.5])),
+    ...Object.fromEntries(sections.map((id) => ['resume.sections.' + id + '.l', (value) => value.length >= 1 && value.length <= 60])),
     'resume.contact': (value) => value.length <= 12 && value.every((id) => ['city', 'phone', 'email', 'linkedin', 'website'].includes(id)),
     'resume.limits.ats': percent, 'resume.limits.aim': percent, 'resume.limits.keywords': percent, 'schedule.min_fit': percent, 'schedule.max_per_run': percent,
     'schedule.days': (value) => value.every((day) => ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].includes(day)),
@@ -49,6 +54,9 @@ const refused = (work, pattern) => assert.throws(work, (error) => error.status =
     const values = entry.kind === 'switch' ? [true, false] : entry.kind === 'choice' ? entry.choices.map((choice) => choice.value) : entry.kind === 'list' ? [entry.choices.map((choice) => choice.value)] : [entry.standard];
     for (const value of entry.standard === null ? values : [...values, entry.standard]) assert(knows[entry.key](value), entry.key + ' takes ' + JSON.stringify(value));
   }
+  // A switch that does nothing is not there: the three lists that the search does not read, and a site we only take links of says so in one line.
+  for (const id of ['himalayas', 'jobicy', 'weworkremotely']) assert(!own.some((entry) => entry.key.includes(id)), id + ' has no switch, because nothing reads it');
+  for (const id of ['linkedin', 'indeed', 'irishjobs', 'jobsie']) assert.match(own.find((entry) => entry.key === 'sources.sites.' + id + '.on').partHint, /left out\. Software never applies on these sites\.$/);
   // The run of the tool reads the same names, and takes the two that came last as on, like the list (applyjet/gradharbour/run.py).
   {
     const run = await readFile(new URL('../applyjet/gradharbour/run.py', import.meta.url), 'utf8');
@@ -82,6 +90,12 @@ const refused = (work, pattern) => assert.throws(work, (error) => error.status =
   refused(() => change({ 'schedule.days': [] }), /at least one/);
   refused(() => change({ 'schedule.days': ['mon', 'someday'] }), /at least one/);
   for (const slots of [[], [{ start: '10:00', end: '09:00' }], [{ start: '8', end: '9' }], [{ start: '08:00', end: '12:00' }, { start: '13:00', end: '14:00' }], 'x']) refused(() => change({ 'schedule.slots': slots }), /one start and one end/);
+  const order = ['summary', 'experience', 'skills', 'projects', 'education', 'certifications'];
+  assert.deepEqual(change({ 'gh.sections': order })['gh.sections'], order, 'an order stays as it was sent');
+  for (const wrong of [order.slice(1), [...order, 'summary'], ['summary', 'summary', ...order.slice(2)], [...order.slice(1), 'photo'], 'summary', {}]) refused(() => change({ 'gh.sections': wrong }), /names each of these once/);
+  for (const [key, wrong] of [['resume.size.body', 9], ['resume.size.body', 12.5], ['resume.margin.side', 1], ['resume.margin.top', 3], ['resume.color', 'FFFFFF'], ['resume.sections.skills.l', 'What I love'], ['resume.contact_sep', '<b>']]) refused(() => change({ [key]: wrong }), /is one of/);
+  // Every setting chosen at once still fits into one customer's row.
+  assert(JSON.stringify(Object.fromEntries(own.map((entry) => [entry.key, entry.kind === 'text' ? 'n'.repeat(entry.max) : entry.kind === 'list' || entry.kind === 'order' ? entry.choices.map((one) => one.value) : entry.kind === 'choice' ? entry.choices.map((one) => one.value).sort((a, b) => String(b).length - String(a).length)[0] : entry.standard]))).length < 6000);
   refused(() => change({ dailyCap: 5 }), /not changed here/);
   refused(() => change({ sameJob: 5 }), /not changed here/);
   for (const nothing of [null, [], {}, 'x']) refused(() => change(nothing), /Send the settings/);
@@ -262,6 +276,23 @@ const work = (who, runId, more = {}) => ({ runId, ...who, startedAt: minutes(-5)
   assert.equal(get('SELECT MAX(id) AS id FROM staff_activity').id, log);
   assert.deepEqual({ ...get("SELECT app_version AS app, next_run_at AS next FROM agent_keys WHERE name = 'desk-1'") }, { app: '2026.12.24+b2d7988', next: '2026-12-24T15:00:00.000Z' });
   await beat({ app: '2026.12.24+b2d7988' });
+  // Settings that only one side knows. An older tool names those of our list it does not know, a newer one those that we do not have. Nothing stops for it.
+  {
+    const told = async () => { const { tool, catalogue } = await call('/api/staff/engine', { headers: owner }); return { ...tool.news, marked: catalogue.filter((entry) => entry.unknownTo).map((entry) => [entry.key, entry.unknownTo]) }; };
+    const none = { unknown: [], more: [], marked: [] };
+    assert.deepEqual(await told(), none, 'a tool that says nothing about it is no news');
+    for (const settings of ['x', {}, { unknown: 'gh.length', more: [] }]) await beat({ settings }, {}, 422);
+    // gh.jobs is read by the website only, "gh.nothing" is in no list, and names that are none are left out.
+    await beat({ settings: { unknown: ['gh.sections', 'resume.color', 'gh.jobs', 'gh.nothing', '<b>', 7], more: [{ key: 'resume.photo_size', name: 'Photo size' }, { key: 'resume.font', name: 'Font' }, { key: 'x y', name: 'Odd' }, null] } });
+    assert.deepEqual(await told(), { unknown: [{ label: 'Own order', tools: ['desk-1'] }, { label: 'Colour of the headings', tools: ['desk-1'] }], more: ['Photo size'], marked: [['resume.color', ['desk-1']], ['gh.sections', ['desk-1']]] });
+    assert.ok((await call('/api/staff/engine/defaults', { headers: owner })).catalogue.find((entry) => entry.key === 'gh.sections').unknownTo);
+    await beat({});
+    assert.equal((await told()).more.length, 1, 'a beat in the middle of a run says nothing about it and changes nothing');
+    await beat({ settings: { unknown: Array.from({ length: 5000 }, (_, i) => 'gh.k' + i), more: Array.from({ length: 300 }, (_, i) => ({ key: 'resume.k' + i, name: 'n'.repeat(500) })) } });
+    assert.ok(get("SELECT length(value) AS n FROM automation_state WHERE key = 'engine-settings:desk-1'").n <= 400, 'a tool gone wrong fills nothing');
+    await beat({ settings: { unknown: [], more: [] } });
+    assert.deepEqual(await told(), none, 'after its update it knows all of them');
+  }
   assert.equal(get("SELECT next_run_at AS next FROM agent_keys WHERE name = 'desk-1'").next, null, 'no next start said: none is shown');
 
   // The first beat makes the row, the same beat again changes nothing else.
