@@ -262,6 +262,7 @@ console.log('Passed the reasons: they come with one opened role and with no list
   assert.deepEqual(days((await call('/api/staff/overview?customer=alice')).pipeline, 'id'), both('a-r2', 'a-r3'));
   assert.deepEqual(days((await call('/api/staff/overview')).pipeline, 'id'), both('a-r2', 'a-r3'));
   assert.ok(!/25 days of holiday|offerUntil|interviewOn/.test(JSON.stringify(await call('/api/progress', { headers: alice }))), 'the customer reads none of it');
+  assert.ok(!/25 days of holiday|offer_until|offer_terms/.test(JSON.stringify(await call('/api/application-service/export', { headers: alice }))), 'nor in the copy of their data');
   await save('r3', { status: 'offer', offerUntil: '' });
   assert.deepEqual([task().status, task().done, await next()], ['done', true, []], 'answered: the day is taken out');
   await save('r3', { status: 'offer', offerUntil: day(6) });
