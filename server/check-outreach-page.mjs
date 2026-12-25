@@ -12,7 +12,7 @@ if (!browser) { console.log('Skipped the screens of the HR emails: no Chrome on 
 const picture = async (page, name) => { if (process.env.PICTURES) await writeFile(process.env.PICTURES + '/' + name + '.png', Buffer.from((await page.ask('Page.captureScreenshot', { format: 'png' })).data, 'base64')); };
 const start = async (who, path, shape) => {
   const page = await browser.open(who, path, shape);
-  if (process.env.WIDE) await page.run("document.documentElement.style.setProperty('letter-spacing', '.45px')");
+  if (process.env.WIDE) await page.run("const wide = new CSSStyleSheet(); wide.replaceSync('* { letter-spacing: .45px !important; }'); document.adoptedStyleSheets = [...document.adoptedStyleSheets, wide]; 1"); // buttons and dropdowns do not take the letters of the page
   await page.run("navigator.clipboard.writeText = async (text) => { window.copied = text; }");
   await page.quiet();
   return page;

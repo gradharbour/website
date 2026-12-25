@@ -201,7 +201,7 @@ const outreachHtml = (text) => String(text ?? '').replace(/[&<>"']/g, (one) => '
 async function outreachLinkPage(request, env, url) {
   const token = /^\/w\/([a-z0-9]{20,60})$/.exec(url.pathname)?.[1], db = env.DB, page = (status, title, ...lines) => mailLinkPage(request, status, title, lines);
   if (!['GET', 'HEAD', 'POST'].includes(request.method)) return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD, POST' } });
-  const contact = 'Write to <a href="mailto:support@gradharbour.com">support@gradharbour.com</a>';
+  const contact = 'Write to <a href="mailto:' + COMPANY_EMAIL_DEFAULT + '">' + COMPANY_EMAIL_DEFAULT + '</a>';
   const mail = token && await stmt(db, 'SELECT m.id, m.email, m.site, m.step, m.sent_at AS sentAt, h.source_url AS sourceUrl, h.source_on AS sourceOn, h.created_at AS since, EXISTS (SELECT 1 FROM hiring_contact_optouts o WHERE o.email = m.email) AS off FROM outreach_mails m LEFT JOIN hiring_contacts h ON h.email = m.email WHERE m.token = ?', token).first();
   if (!mail) return page(404, 'We hold nothing for this link', '<p>There is no work contact behind this link any more. ' + contact + ' when you have a question about your data.</p>');
   const settings = await outreachSettings(db), firm = outreachHtml([settings.firm, settings.legal, settings.address].filter(Boolean).join(', ') || 'GradHarbour');
