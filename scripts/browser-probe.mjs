@@ -25,7 +25,7 @@ import { join } from 'node:path';
 
 const PLACES = [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable',
   '/usr/bin/chromium', '/usr/bin/chromium-browser', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'];
-const KEYS = { Backspace: 8, Tab: 9, Enter: 13, Escape: 27, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 };
+const KEYS = { ' ': 32, Backspace: 8, Tab: 9, Enter: 13, Escape: 27, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 };
 const PATIENCE = 10000; // a slow computer gets this long for each step, by performance.now(): some checks stop Date.now()
 const SLOW = (process.env.SLOW || '').split(',').map(Number).filter(Boolean);
 const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
@@ -175,7 +175,7 @@ export async function openBrowser(check, { worker, env, people }) {
     }
     async function press(key) {
       const code = { key, code: key, windowsVirtualKeyCode: KEYS[key] };
-      await ask('Input.dispatchKeyEvent', { type: 'keyDown', ...code, ...(key === 'Enter' ? { text: '\r' } : {}) });
+      await ask('Input.dispatchKeyEvent', { type: 'keyDown', ...code, ...({ Enter: { text: '\r' }, ' ': { text: ' ' } }[key]) });
       await ask('Input.dispatchKeyEvent', { type: 'keyUp', ...code });
     }
     const page = {

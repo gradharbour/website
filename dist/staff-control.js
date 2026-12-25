@@ -41,6 +41,16 @@ const seen = () => {
 const rowOf = (id) => s.rows?.find((row) => row.id === id);
 const entryOf = (key) => s.catalogue.find((entry) => entry.key === key);
 const go = (row, tab, more = {}) => openCustomer({ id: row.id, email: row.email, tab, ...more });
+// A menu in a line. Its button has a name of its own, so the keyboard finds it again when the line is drawn anew.
+const menu = (id, label, kids, name) => { const box = drop(label, kids, { quiet: true, name }); box.firstChild.dataset.id = id; return box; };
+// Where a sheet was opened from: the button, or the button of the menu it stood in. When the sheet closes the keyboard goes back there, also
+// when the line was drawn anew meanwhile. Is it gone (the bar for many), the keyboard stands at the top of the page.
+const startedFrom = () => { const on = document.activeElement; return (on?.closest('.cd-pop')?.previousElementSibling ?? on)?.dataset?.id; };
+const giveBack = (id) => setTimeout(() => {
+  if (document.activeElement !== document.body && document.activeElement?.checkVisibility()) return;
+  const place = id && [...root.querySelectorAll('[data-id]')].find((one) => one.dataset.id === id && one.checkVisibility());
+  (place || byId('control-views').querySelector('[aria-pressed="true"]'))?.focus({ preventScroll: true });
+});
 const item = (text, run, more = {}) => el('button', { type: 'button', class: 'cd-pop-item', text, onclick: run, ...more });
 
 // A setting in the list: the browser's own list, saved as soon as it is chosen.
@@ -58,20 +68,20 @@ function cell(row, key, value, change) {
 
 function stateCell(row) {
   const problem = problemOf(row);
-  return drop(stateChip(row), () => [
+  return menu(row.id + ':state', stateChip(row), () => [
     row.missing.length ? el('ul', { class: 'cd-pop-list' }, row.missing.map((text) => el('li', { text }))) : null,
     row.running ? item('Pause', () => saveOne(row.id, { running: false }, 'Paused')) : startable(row) ? item('Start', () => saveOne(row.id, { running: true }, 'Started')) : null,
     problem ? item(problem[0] + ': go there', () => go(row, problem[1], { part: problem[2] })) : null,
-  ], { quiet: true, name: stateChip(row).textContent + '. Start or pause ' + row.name });
+  ], stateChip(row).textContent + '. Start or pause ' + row.name);
 }
 
 function nowCell(row) {
   const run = row.now, order = row.orders[0], last = row.lastRun;
   const open = (id, text, tone = '') => el('button', { type: 'button', class: 'crm-link', 'data-id': row.id + ':now', 'data-tone': tone || null, text, 'aria-label': text + '. Open the run of ' + row.name, onclick: ({ currentTarget }) => openRun(id, currentTarget) });
   if (run) return open(run.id, run.silent ? 'No sign since ' + shortWhen(run.beatAt) : stepText(run), run.silent ? 'warn' : '');
-  if (order) return drop((order.state === 'taken' ? 'Taken ' : 'Asked ') + shortWhen(order.askedAt), () => [
+  if (order) return menu(row.id + ':now', (order.state === 'taken' ? 'Taken ' : 'Asked ') + shortWhen(order.askedAt), () => [
     el('ul', { class: 'cd-pop-list' }, row.orders.map((one) => el('li', {}, el('strong', { text: orderName(one.kind) }), el('span', { text: 'Asked by ' + one.askedBy })))),
-    item('Take it back', () => takeBack(row, order.id))], { quiet: true, name: 'Asked ' + shortWhen(order.askedAt) + ' for ' + row.name });
+    item('Take it back', () => takeBack(row, order.id))], 'Asked ' + shortWhen(order.askedAt) + ' for ' + row.name);
   if (last) return failed(row) ? open(last.id, 'Failed ' + shortWhen(last.finishedAt), 'bad') : open(last.id, 'Last run ' + shortWhen(last.finishedAt));
   return el('span', { class: 'crm-meta', text: 'No run yet' });
 }
@@ -94,9 +104,9 @@ function tr(row) {
     td('jobs', 'Jobs found', cell(row, 'gh.jobs', row.jobs.mode, 'Jobs found saved'), row.jobs.waiting ? el('button', { type: 'button', class: 'crm-link', 'data-id': row.id + ':found', text: '+' + (row.jobs.waiting > 99 ? '99' : row.jobs.waiting), 'aria-label': plural(row.jobs.waiting, 'found job') + ' of ' + who + ' to look at', onclick: () => found(row) }) : null),
     td('score', 'CV score', Number.isFinite(score) ? el('span', { class: 'ctl-score', 'data-tone': tone, 'data-tip': 'ATS Hound, the average of the CVs of the last 30 days. ' + scoreWord(score, 'ats-hound', row.cvLimits) + ': goal ' + row.cvLimits.goal + ', lowest ' + row.cvLimits.lowest + '.', tabindex: '0', text: String(score) }) : el('span', { text: '-', 'aria-label': 'None yet' })),
     td('more', '', el('button', { type: 'button', class: 'button secondary compact ctl-set', 'data-id': row.id + ':settings', text: 'Settings', 'aria-label': 'Settings of ' + who, onclick: settings }),
-      drop('More', () => [item('Settings', settings, { class: 'cd-pop-item ctl-wide' }), row.running ? item('Run now', () => askMany('run', [row.id])) : null, item('Overview', () => go(row, 'overview')), item('Details', () => go(row, 'details')), item('Jobs applied', () => go(row, 'jobs')), item('CVs', () => go(row, 'resume')), item('Reports and emails', () => go(row, 'emails')),
+      menu(row.id + ':more', 'More', () => [item('Settings', settings, { class: 'cd-pop-item ctl-wide' }), row.running ? item('Run now', () => askMany('run', [row.id])) : null, item('Overview', () => go(row, 'overview')), item('Details', () => go(row, 'details')), item('Jobs applied', () => go(row, 'jobs')), item('CVs', () => go(row, 'resume')), item('Reports and emails', () => go(row, 'emails')),
         item('Messages', () => document.dispatchEvent(new CustomEvent('gh:open-message', { detail: { name: row.email } }))), item('Their runs', () => setView('runs', { customer: row.id })), item('Jobs found', () => found(row)),
-        s.me.can.has('audit') ? el('a', { class: 'cd-pop-item', href: customerDashboard(row.id), target: '_blank', rel: 'noopener', text: 'Their page as they see it' }) : null], { quiet: true, name: 'More for ' + who })));
+        s.me.can.has('audit') ? el('a', { class: 'cd-pop-item', href: customerDashboard(row.id), target: '_blank', rel: 'noopener', text: 'Their page as they see it' }) : null], 'More for ' + who)));
 }
 const found = (row) => window.dispatchEvent(new CustomEvent('gh:jobs-for', { detail: { id: row.id } }));
 
@@ -297,7 +307,8 @@ function askMany(kind, ids) {
   const words = MANY[kind], names = new Map(s.rows.map((row) => [row.id, row.name]));
   const choose = el('div', { class: 'es-sheet ctl-choose' }), out = el('div', { class: 'ctl-outcome', role: 'status', tabindex: '-1' });
   let ticket = 0;
-  openSheet({ kicker: plural(ids.length, 'customer') + ' chosen', title: words.title, body: [choose, out] });
+  const from = startedFrom();
+  openSheet({ kicker: plural(ids.length, 'customer') + ' chosen', title: words.title, body: [choose, out], closed: () => giveBack(from) });
   const why = (refused) => { const list = refused.filter((one) => one.code !== 'same'); return list.length ? shortList(list.map((one) => el('li', {}, el('div', { class: 'cd-cv-main' }, el('strong', { text: names.get(one.id) || one.id }), el('span', { class: 'cd-ws-sub', text: one.why })))), '') : null; };
   const failedWith = (error, again) => out.replaceChildren(el('p', { class: 'cd-said', role: 'alert', 'data-error': true, text: error.message }), act('Try again', again));
 
@@ -373,14 +384,14 @@ const write = (how, more) => { const next = address(more); read = next.split('?'
 const stay = (more) => { if (/^#(control|engine)\b/.test(location.hash)) write('replaceState', more); };
 const inAddress = () => { const { customer, state } = Object.fromEntries(new URLSearchParams(location.hash.split('?')[1] || '')); return { customer, state }; };
 function openRun(id, opener = null) {
-  const now = s.view === 'runs' ? inAddress() : {};
+  const now = s.view === 'runs' ? inAddress() : {}, from = startedFrom();
   stay({ ...now, run: id });
-  runSheet(id, { opener, closed: () => stay(now) });
+  runSheet(id, { opener, closed: () => { stay(now); giveBack(from); } });
 }
 function showSettings(id) {
-  const row = rowOf(id);
+  const row = rowOf(id), from = startedFrom();
   stay({ settings: id });
-  openSettings({ id, name: row?.name, closed: () => stay() });
+  openSettings({ id, name: row?.name, closed: () => { stay(); giveBack(from); } });
 }
 function setView(view, more = {}) {
   s.view = view;
