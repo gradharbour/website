@@ -454,6 +454,41 @@ try {
     await facts.sees('.cd-fact-text', 'Written by a person');
     assert.equal(one("SELECT draft_text AS t FROM customer_facts WHERE candidate_id = 'c085'").t, 'Written by a person');
     await facts.close();
+
+    // More customers run than fit in one question: the first 100, with the rest named, and the next press takes those.
+    sql.exec(`INSERT OR IGNORE INTO candidate_cvs (candidate_id, id, filename, bytes, created_at) SELECT id, 'cv-' || id, 'cv.pdf', 10, created_at FROM candidates WHERE id LIKE 'c%';
+      UPDATE application_permissions SET mode = 'active', profile_json = json_remove((SELECT x.profile_json FROM application_permissions x WHERE x.candidate_id = 'c084'), '$.visaExpiry', '$.visaType');
+      UPDATE application_permissions SET profile_json = json_set(profile_json, '$.visaType', 'citizen');
+      UPDATE applydesk_autopilot SET running = 1; DELETE FROM engine_orders`);
+    const many = await browser.open('owner', '/staff#control');
+    await many.sees('.ctl-strip', '103 running');
+    await many.click('.ctl-tool button', 'Run now');
+    await many.sees('.ctl-outcome', '3 more are running');
+    await many.click('.ctl-outcome .button.primary', 'for 100 customers');
+    await many.sees('.ctl-sentence', 'Asked for 100 customers.');
+    await many.press('Escape');
+    await many.gone('.ctl-sentence');
+    await many.click('.ctl-tool button', 'Run now');
+    await many.click('.ctl-outcome .button.primary', 'for 3 customers');
+    await many.sees('.ctl-sentence', 'Asked for 3 customers.');
+    assert.equal(one("SELECT COUNT(DISTINCT candidate_id) AS n FROM engine_orders WHERE state = 'waiting'").n, 103);
+    await many.press('Escape');
+    await many.gone('.ctl-sentence');
+    // What the same person changes in another window after that shows here too.
+    await news(many);
+    const { version } = await call(owner, '/api/staff/candidates/c001/engine');
+    await call(owner, '/api/staff/candidates/c001/engine', { method: 'PUT', data: { version, change: { dailyCap: 20 } } });
+    await news(many);
+    await many.until(`document.querySelector('${line('c001')} ${at('dailyCap')}').selectedOptions[0].text === '20'`, 'the value of the other window');
+    // A setting without a value for everybody: taking the own value away says what counts then.
+    await many.click('.ctl-table thead .ctl-box');
+    await many.click('.ctl-bulk button', 'Change');
+    await many.run("(() => { const field = document.querySelector('.ctl-choose .pick-value'); field.value = 'resume.font'; field.dispatchEvent(new Event('change', { bubbles: true })); })()");
+    await many.sees('.ctl-choose select');
+    assert.deepEqual(await many.run("[...sight('.ctl-choose select').options].slice(0, 3).map((item) => item.text)"), ['Choose', 'The shared value', 'Calibri']);
+    await many.press('Escape');
+    assert.deepEqual(many.problems, []);
+    await many.close();
     console.log('Passed two people and a bad connection: nothing is drawn under a finger, nothing typed is lost, what changed after the look is refused, and a silent tool is told by itself.');
   }
 

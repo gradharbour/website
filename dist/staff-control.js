@@ -146,9 +146,10 @@ function paintTool() {
   const { agents, reads, runsToday, runsMost } = s.tool, tool = agents.find((one) => one.version) || agents[0];
   const words = !tool ? ['No tool is connected yet. Make its key in Settings.'] : [[tool.name, tool.version].filter(Boolean).join(' '), tool.lastSeenAt ? 'last seen ' + shortWhen(tool.lastSeenAt) : 'never seen', tool.nextRunAt && Date.parse(tool.nextRunAt) > Date.now() ? 'next run ' + shortWhen(tool.nextRunAt) : '',
     reads ? '' : 'it does not read these settings yet', runsToday ? runsToday + ' of ' + plural(runsMost, 'cloud run') + ' today' : ''];
-  const running = s.rows.filter((row) => row.running);
+  // More than fit in one question: first those who can be asked for now and were not asked for yet, so the next press takes the rest.
+  const running = s.rows.filter((row) => row.running), free = running.length > MOST ? running.filter((row) => row.state === 'running' && !row.now && !row.orders.length) : [], next = free.length ? free : running;
   keepFocus(part.tool, () => part.tool.replaceChildren(el('p', { class: 'cd-ws-sub', text: words.filter(Boolean).join(' · ') }),
-    el('button', { type: 'button', class: 'button secondary compact', 'data-id': 'run-now', text: 'Run now', disabled: !running.length, 'aria-label': 'Run now for the running customers', onclick: () => askMany('run', running.slice(0, MOST).map((row) => row.id)) })));
+    el('button', { type: 'button', class: 'button secondary compact', 'data-id': 'run-now', text: 'Run now', disabled: !running.length, 'aria-label': 'Run now for the running customers', onclick: () => askMany('run', next.slice(0, MOST).map((row) => row.id), next.length - MOST) })));
 }
 function paintRows() {
   const rows = seen();
@@ -224,7 +225,7 @@ function follow() {
 const drawWhenFree = () => whenFree('control-draw', () => { if (s.choosing) setTimeout(drawWhenFree, 1000); else paint(); });
 function hear({ detail }) {
   if (!s.rows) return;
-  if (detail.all) s.all = true;
+  if (detail.all) { s.all = true; s.mine.clear(); } // too much to name: what this page changed is not told again either
   for (const { area, customer, own } of detail.changes) {
     if (!['engine', 'queue', 'jobs', 'other'].includes(area)) continue;
     if (own && s.mine.delete(customer)) continue; // a change for many, which this list has read already
@@ -315,7 +316,8 @@ async function askServer(kind, ids, change, preview) {
   return { changed: customers, refused };
 }
 
-function askMany(kind, ids) {
+// rest: how many more there are than fit in one question.
+function askMany(kind, ids, rest = 0) {
   const words = MANY[kind], names = new Map(s.rows.map((row) => [row.id, row.name]));
   const choose = el('div', { class: 'es-sheet ctl-choose' }), out = el('div', { class: 'ctl-outcome', role: 'status', tabindex: '-1' });
   let ticket = 0;
@@ -331,7 +333,7 @@ function askMany(kind, ids) {
       const { changed, refused } = await askServer(kind, ids, change, true);
       if (mine !== ticket || !out.isConnected) return;
       const press = el('button', { type: 'button', class: 'button primary', text: words.button + (changed.length ? ' for ' + plural(changed.length, 'customer') : ''), onclick: () => commit(change, press) });
-      out.replaceChildren(el('p', { class: 'ctl-sentence', text: sentence(kind, changed.length, refused) }), ...[why(refused), changed.length && words.more ? note(words.more) : null, changed.length ? el('div', { class: 'cd-ws-actions' }, press) : null].filter(Boolean));
+      out.replaceChildren(el('p', { class: 'ctl-sentence', text: sentence(kind, changed.length, refused) }), ...[why(refused), changed.length && words.more ? note(words.more) : null, rest > 0 ? note(rest + (rest === 1 ? ' more is' : ' more are') + ' running. Press "' + words.title + '" again for them.') : null, changed.length ? el('div', { class: 'cd-ws-actions' }, press) : null].filter(Boolean));
       if (!choose.childElementCount) press.focus({ preventScroll: true });
     } catch (error) { if (mine === ticket) failedWith(error, () => look(change)); }
   }
@@ -359,7 +361,7 @@ function askMany(kind, ids) {
       ticket += 1;
       out.replaceChildren();
       const whole = ['list', 'hours'].includes(entry.kind);
-      slot.replaceChildren(settingBox(entry, { value: whole ? entry.standard : undefined, blank: true, none: entry.standard === null ? valueText(entry, null) : '', change: (value) => look(changeOf(entry, value)) }));
+      slot.replaceChildren(settingBox(entry, { value: whole ? entry.standard : undefined, blank: true, none: entry.standard !== null ? '' : entry.home === 'engine_settings' ? 'The shared value' : valueText(entry, null), change: (value) => look(changeOf(entry, value)) }));
       if (whole) look(changeOf(entry, entry.standard));
     });
     choose.append(which, slot);
