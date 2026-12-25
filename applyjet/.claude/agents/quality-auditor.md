@@ -34,6 +34,6 @@ The first line: `DONE: <n> problems found (<n> serious)` or `FAILED: <reason>`. 
 Never end a run without the end line; never leave status `running`.
 
 ## Hard limits (the full list is in AGENTS.md)
-- Never submit, approve, edit a CV, or send anything to GradHarbour.
+- Never submit an application and never tick a consent box. Never approve or edit a CV, and never send anything to GradHarbour.
 - Never solve, skip or pass on a CAPTCHA. Never type a password or a one-time code, never sign in, never make an account.
 - Never print a key, contact details of a customer or the text of a CV. Quote only the few words that prove the point.
