@@ -99,8 +99,11 @@ for (const args of calls(sources.get('applydesk-autopilot.mjs'), 'log')) add(sta
 add(lines(['Granted admin access', 'Granted booking access', 'Removed admin access', 'Removed booking access']), 'staff.mjs, straight into the table');
 add([['Asked the engine: ', true], ['Apply Desk started', false], ['Apply Desk paused', false], ['Apply Desk daily cap set to ', true], ['Set the weekly goal to ', true], ['Removed the weekly goal', false], ['Changed the engine settings', false]], 'engine-staff.mjs, straight into the table');
 assert.deepEqual(unread, [], 'log lines whose words this check can not read: list them in VALUES');
+// "Decline for many" in the Apply queue (feat/cv-panel) writes all its lines in one statement. So this holds before and after that merge.
+const many = /INSERT INTO staff_activity/.test(sources.get('applydesk-autopilot.mjs')) ? ['applydesk-autopilot.mjs'] : [];
+if (many.length) add(lines(['Apply Desk team declined a role', 'Apply Desk declined a role after the block: ']), 'applydesk-autopilot.mjs, many at once');
 // Lines written without one of the helpers. A new place belongs in the list above.
-assert.deepEqual([...sources].flatMap(([name, text]) => [...text.matchAll(/INSERT INTO staff_activity/g)].map(() => name)).sort(), ['common.mjs', 'customer-view.mjs', 'engine-staff.mjs', 'engine-staff.mjs', 'staff.mjs']);
+assert.deepEqual([...sources].flatMap(([name, text]) => [...text.matchAll(/INSERT INTO staff_activity/g)].map(() => name)).sort(), [...many, 'common.mjs', 'customer-view.mjs', 'engine-staff.mjs', 'engine-staff.mjs', 'staff.mjs']);
 const engineLabels = /const label = \{([\s\S]*?)\}\[kind\]/.exec(sources.get('engine-staff.mjs'))?.[1] || '';
 for (const [, words] of engineLabels.matchAll(/'([A-Z][^']*)'/g)) assert(!liveArea(words).unknown, 'engine-staff.mjs writes "' + words + '"');
 const table = liveTable();
