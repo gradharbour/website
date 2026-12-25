@@ -158,6 +158,18 @@ const count = () => one("SELECT COUNT(*) AS n FROM staff_activity WHERE action L
 const before = count();
 await put(invite.id, { ...typed, time: '15:00' }, 200, mate);
 assert.equal(count(), before, 'the same interview again is no change');
+// Two people have the form open. The second one to save is told, and nothing of the first one is lost.
+{
+  const stands = () => JSON.parse(one('SELECT meeting_json AS text FROM application_updates WHERE id = ?', invite.id).text).start;
+  const form = async (data, status, headers) => call('/api/staff/application-updates/' + invite.id + '/interview', { method: 'PUT', headers, data }, status);
+  const was = (await put(invite.id, { ...typed, time: '15:00' })).update.interview;
+  await form({ interview: { ...typed, time: '16:00' }, was }, 200, mate);
+  const kept = stands();
+  assert.match((await form({ interview: { ...typed, time: '17:00' }, was }, 409, owner)).error, /^A teammate just changed this interview/);
+  await form({ interview: null, was }, 409, owner);
+  assert.equal(stands(), kept);
+  await form({ interview: { ...typed, time: '15:00' }, was: { ...was, time: '16:00' } }, 200, owner);
+}
 const news = async () => (await call('/api/changes', { headers: alice })).id;
 const number = await news();
 await put(invite.id, { ...typed, time: '15:15' });

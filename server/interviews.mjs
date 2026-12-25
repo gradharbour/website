@@ -173,6 +173,9 @@ async function staffInterviewRoute(request, env, user, updateId) {
   const wanted = data.interview === null ? null : JSON.parse(interviewText(data.interview, before));
   const plain = (meeting) => JSON.stringify(interviewForm(meeting && JSON.stringify(meeting)));
   if (plain(before) !== plain(wanted)) {
+    // was: the interview as the form was opened with. A form that stood open while a teammate saved does not write over their words.
+    const parts = (form) => JSON.stringify(Object.entries(form || {}).sort());
+    if ('was' in data && parts(data.was) !== parts(JSON.parse(plain(before)))) fail(409, 'A teammate just changed this interview. Load it again and check it.');
     const at = now();
     const [saved] = await batch(db, [
       // Only over what was read here: two people who correct it at once do not lose each other's words.
