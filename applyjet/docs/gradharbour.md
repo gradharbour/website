@@ -17,7 +17,7 @@ ApplyJet does the job work for all customers of GradHarbour at the same time: it
 
 ## Set it up
 
-`../docs/APPLYJET.md` has every step: the computer, the key, the first customer, the hourly run, how to stop it and what it costs. Three things to know behind it:
+`../docs/APPLYJET.md` has every step: the computer, the key, the first customer, the hourly run, how to stop it and what it costs. Four things to know behind it:
 
 1. **One key for each computer** (`applyjet-office`, `applyjet-cloud`), in `%USERPROFILE%\.gradharbour\agents\<name>.env`, saved by the owner and never pasted into a chat. A new run with the same key takes the place of the older one, so two computers must not share a key. And GradHarbour shows who did what.
 2. **A place outside every repo** for the customers' files (`APPLYJET_CLIENTS`, `APPLYJET_DB`). Is there a `data/applyjet.db` already? Move it there first.
@@ -43,7 +43,7 @@ An agent (Claude Code, Codex or a person) does that once an hour. `gradharbour/r
 - **`STOP` means stop.** When the team pauses a customer, ends the service or closes the run, the next command for them refuses. Do nothing more for them, run `finish`, go on with the next customer. Papers that were ready stay here and go when the team switches the work on again.
 - **The team's settings count, not the numbers in the guides.** The lowest fit, the lowest ATS score, our own check of the CV, titles, length, order, the note for the writer: `pull` writes them into the customer's folder, the tools use them, and the plan names them. The team changes them in Operations.
 - **An order from the team** ("write this CV again", "find jobs now", "a letter", "look at the adverts") is marked in the plan and comes first. A CV the team asked for is written whatever its score is.
-- **`finish --failed "what went wrong"`** when it did not work. An agent that stops without a word is found by the next `start`, once its hour is over.
+- **`finish --failed "what went wrong"`** when it did not work. An agent that stops without a word is found by the first `start` that comes an hour after its last step.
 - **On a computer that is thrown away** (a cloud run): `finish nora-byrne --cloud` deletes her folder and her data there, after GradHarbour has everything. When a paper still waits, it deletes nothing and says what to do.
 - **On a computer that stays on:** `python gradharbour/run.py watch --run "<the command that starts your agent>"` runs `start` every hour and at once for an order of the team, and starts the agent only when there is work for a model. An agent that ends without `finish`, or that calls no command for an hour: what it made is sent, and its customers are given back. Without `--run` it only listens.
 
@@ -113,6 +113,7 @@ All of this ran on one computer with GradHarbour's real code and made-up people,
 export GRADHARBOUR_CODE=/path/to/a/copy/of/the/website     # there once: node server/build.mjs
 python tests/test_gradharbour.py                           # without GRADHARBOUR_CODE: a small stand-in
 python tests/test_gradharbour_run.py                       # the hour. Without GRADHARBOUR_CODE it is skipped
+python tests/test_gradharbour_day.py                       # the pages of a role, and the parts of a whole day
 python tests/test_truth.py                                 # the checks of a CV
 python tests/test_sources_ie.py                            # the lists of employers in Ireland
 python tests/test_linkedin_profile.py                      # the profile check

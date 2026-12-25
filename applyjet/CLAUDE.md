@@ -4,7 +4,7 @@
 
 For every other work here `AGENTS.md` says how it is done, and this page says what is different. Where the two differ, this page wins.
 
-- **What this is:** the tool that finds jobs and writes papers for customers of GradHarbour. Only the team and the tool read these files. Where they come from and how a new version comes in: `../docs/APPLYJET.md`.
+- **What this is:** the tool that finds jobs and writes papers for customers of GradHarbour. Only the team and the tool read these files. How to start and stop it: `../docs/APPLYJET.md`. Where the files come from and how a new version comes in: `gradharbour/upstream/README.md`.
 - **Nothing here sends.** No application, no email, no message. No consent box is ticked, nobody signs in, no account is made. A named person of the team sends every application. The mode is always `prepare`.
 - **Three roles are off:** `apply-assistant`, `inbox-monitor` and `outreach-drafter`. Nobody does their step.
 - **The work begins and ends with one command:** `python gradharbour/run.py start`, `next <client>`, `fit` and `check` for each role, and `finish <client>`. It claims the customer, keeps them and gives them back, so nobody uses `tools/batch.py` for that. When a command says STOP, do nothing more for this customer and run `finish`.
