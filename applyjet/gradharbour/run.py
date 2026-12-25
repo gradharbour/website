@@ -19,6 +19,7 @@ to anybody. A customer whom the team paused gets no work: the next command for t
 """
 import argparse
 import contextlib
+import itertools
 import json
 import os
 import re
@@ -83,39 +84,20 @@ def employers(store):
     yield from sources_ie.scan(POOL_DAYS, [s for s in sources_ie.LISTS if any(x.get(f"sources.sites.{s}.on", s != "workday") for x in team)])
 
 
-def jobs_found(link):
-    """The open jobs of GradHarbour's page Jobs found."""
-    after = {"since": "", "after": ""}
-    for _ in range(40):
-        page = link.call("GET", "/api/agent/jobs?status=open&limit=300" + (f"&since={gh.urllib.parse.quote(after['since'])}&after={after['after']}" if after["since"] else ""))
-        for j in page.get("jobs") or []:
-            place = j.get("place") or ""
-            mode = {"onsite": "On-site", "hybrid": "Hybrid", "remote": "Remote"}.get(re.sub(r"\W", "", str(j.get("mode") or "")).lower(), "")
-            yield {"company": j.get("company"), "title": j.get("title"), "url": j.get("url"), "posted": (j.get("postedOn") or j.get("posted") or "")[:10],
-                   "location": f"{mode}, {place}" if mode and mode.lower() not in place.lower() else place, "source": "Jobs found", "text": j.get("text") or ""}
-        after = page.get("next")
-        if not after:
-            return
-
-
-def pool(link, store, problems):
-    """Every job that is open somewhere, read once in about two hours for everybody. The file is beside the database and holds nothing about a customer."""
+def pool(store):
+    """Every job of the open boards, read once in about two hours for everybody. The file is beside the database and holds nothing about a customer.
+    What Scrape Studio found is not read here: GradHarbour compares it with each customer and puts it on their list itself (server/job-fits.mjs)."""
     path = os.path.join(os.path.dirname(os.path.abspath(ws.db_path())), "gradharbour-jobs.json")
     kept = ws.read_json(path) or {}
     if 0 <= time.time() - kept.get("at", 0) < POOL_TIME:
         return kept["jobs"]
-    rows, seen, whole = [], set(), True
-    for name, read in (("Jobs found", lambda: jobs_found(link)), ("the job boards", boards), ("the lists of employers", lambda: employers(store))):        # Jobs found first: a person looked at those
-        try:
-            for j in read():
-                key = db.job_link(j.get("url"))
-                if j.get("company") and j.get("title") and key and key not in seen:
-                    seen.add(key)
-                    rows.append({**{k: j.get(k) or "" for k in ("company", "title", "location", "url", "posted", "source")}, "text": str(j.get("text") or "")[:POOL_TEXT]})
-        except gh.LinkError as e:
-            problems.append(f"{name}: {e}")
-            whole = False
-    if rows and whole:                                           # read only in part: the next run asks again
+    rows, seen = [], set()
+    for j in itertools.chain(boards(), employers(store)):
+        key = db.job_link(j.get("url"))
+        if j.get("company") and j.get("title") and key and key not in seen:
+            seen.add(key)
+            rows.append({**{k: j.get(k) or "" for k in ("company", "title", "location", "url", "posted", "source")}, "text": str(j.get("text") or "")[:POOL_TEXT]})
+    if rows:
         ws.save_json(path, {"at": time.time(), "jobs": rows})
     return rows
 
@@ -127,8 +109,13 @@ def wanted(store, cid, rows):
     team = gh.engine(cid)
     off = [rx for site, rx in SITES.items() if team.get(f"sources.sites.{site}.on") is False]
     with ws.acting(cid):
-        return [j for j in rows if not any(re.search(rx, j["url"], re.I) for rx in off) and not (j["source"] == "Jobs found" and team.get("gh.jobs") == "off")
-                and gh.employer(j["company"]) not in never and companies.wanted(j["title"], None, None)]
+        return [j for j in rows if not any(re.search(rx, j["url"], re.I) for rx in off) and gh.employer(j["company"]) not in never and companies.wanted(j["title"], None, None)]
+
+
+def day_of(text):
+    """The first day in a text as a number, 20261225. 0: it names none."""
+    day = re.search(r"\d{4}-\d\d-\d\d", text or "")
+    return int(day.group().replace("-", "")) if day else 0
 
 
 def search(store, cid, rows, most):
@@ -382,7 +369,7 @@ def begin(link, store, cid, row, orders, person, problems):
         cvs=min(most, room, row["need"] or (most if "run" in kinds else 0)) if new else 0, only_orders=bool(kept) and not new))
     clients.sync(store, cid)
     if kinds & {"run", "find"} or row["for"].get("find"):
-        dropped = search(store, cid, wanted_pool(link, store, problems), max(5, min(MOST_ROLES, 3 * (row["need"] or most))))
+        dropped = search(store, cid, wanted_pool(store), max(5, min(MOST_ROLES, 3 * (row["need"] or most))))
         gh.set_run(store, cid, lambda run: run.update(dropped=dropped))
     for o in [o for o in kept if o["kind"] == "open-check"]:
         for k, d in clients.rows(cid, store).items():
@@ -416,9 +403,9 @@ def begin(link, store, cid, row, orders, person, problems):
 POOL = []                                                # the pool of this process, read when the first customer needs it
 
 
-def wanted_pool(link, store, problems):
+def wanted_pool(store):
     if not POOL:
-        POOL.append(pool(link, store, problems))
+        POOL.append(pool(store))
     return POOL[0]
 
 

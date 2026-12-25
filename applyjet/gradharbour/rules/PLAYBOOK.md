@@ -23,7 +23,7 @@ Details of a customer never go into this file.
 
 Look at **every** source below, newest first, for the roles of the customer, with several sets of words. For a tester: `QA`, `tester`, `test engineer`, `test automation`, `SDET`, `test analyst`, `quality assurance`, and tools such as `Selenium`, `Playwright`, `Cypress`, `REST Assured`, `API testing`. Report every source that was asked, how many new jobs it gave, and which one was blocked. "Only LinkedIn" is not a finished search.
 
-**The hourly command reads by itself:** Jobs found at GradHarbour, the boards of B5, and the employers' own lists on Workable, Personio and, when the team switches it on, Workday (`gradharbour/sources_ie.py`). A site that the team switched off for a customer is not used for them. **A person or the scout looks at the rest.** Read politely: obey robots.txt, no log-in, no proxy, no trick around a protection.
+**The hourly command reads by itself:** the boards of B5, and the employers' own lists on Workable, Personio and, when the team switches it on, Workday (`gradharbour/sources_ie.py`). A site that the team switched off for a customer is not used for them. What Scrape Studio found is with the customer's list already, when the team or GradHarbour's own check put it there: never copy a job from the page Jobs found. **A person or the scout looks at the rest.** Read politely: obey robots.txt, no log-in, no proxy, no trick around a protection.
 
 Status: **tested** in a real run, or **to test**: write down what happens.
 
