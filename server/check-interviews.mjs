@@ -215,6 +215,9 @@ assert.match(drafts(first.id)[0].body, /16:00 to 16:45/);
 write("UPDATE mail_drafts SET state = 'sent', sent_at = ? WHERE id = ?", iso(0), drafts(first.id)[0].id);
 await put(first.id, { ...typed, state: 'moved', time: '17:00' });
 assert.deepEqual(drafts(first.id).map((row) => [row.state, row.subject]), [['sent', 'Interview invitation: Analyst at Company r4'], ['draft', 'Interview time changed: Analyst at Company r4']]);
+// Both can be sent: the second one is about a message that is still there.
+const waiting = async () => (await call('/api/staff/mail-drafts')).drafts;
+assert.equal((await waiting()).find((row) => row.id === drafts(first.id)[1].id).blocked, null);
 await put(first.id, { state: 'cancelled' });
 assert.deepEqual(drafts(first.id).map((row) => row.subject), ['Interview invitation: Analyst at Company r4', 'Interview cancelled: Analyst at Company r4']);
 assert.doesNotMatch(drafts(first.id)[1].body, /17:00|calendar|help you prepare/);
@@ -223,6 +226,22 @@ assert.equal(drafts(first.id).length, 2, 'the run every five minutes adds nothin
 // A message that was wrong takes its waiting email with it.
 await call('/api/staff/application-updates/' + first.id, { method: 'DELETE' }, 204);
 assert.deepEqual(drafts(first.id).map((row) => row.state), ['sent']);
+// The employer moves it in another message before anybody sent the first email. That one names a time that is over, so it cannot be sent.
+role('r8');
+const early = await note('r8', { category: 'interview', receivedOn: day(-1), interview: typed });
+await tick();
+const newer = await note('r8', { category: 'info', receivedOn: day(0), interview: { ...typed, state: 'moved', time: '18:00' } });
+await tick();
+assert.deepEqual((await waiting()).filter((row) => / r8$/.test(row.subject)).map((row) => [row.subject, row.blocked, row.body.match(/, (\d\d:\d\d) to/)[1]]),
+  [['Interview time changed: Analyst at Company r8', null, '18:00'], ['Interview invitation: Analyst at Company r8', 'This is out of date. Discard it.', '14:30']]);
+await call('/api/staff/mail-drafts/' + drafts(early.id)[0].id, { method: 'POST', data: { action: 'send' } }, 409);
+await call('/api/staff/mail-drafts/' + drafts(newer.id)[0].id, { method: 'POST', data: { action: 'send' } });
+// Written down after it took place: no email congratulates on it or offers it for the calendar.
+role('r9');
+const past = await note('r9', { category: 'interview', receivedOn: day(-20) });
+write('UPDATE application_updates SET created_at = ? WHERE id = ?', iso(-20), past.id);
+await put(past.id, { ...typed, day: day(-10) });
+assert.deepEqual(drafts(past.id), []);
 console.log('Passed the emails: the time of the page, written again when it is corrected, and a new one after a change.');
 
 // ---------- 6. The report ----------

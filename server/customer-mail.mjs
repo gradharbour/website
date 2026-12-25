@@ -47,14 +47,17 @@ const mailNoContact = (email) => `EXISTS (SELECT 1 FROM crm_people q LEFT JOIN c
 // The customer applied on their own (kept by the agent sync), so "we sent your application" is not true.
 const mailSelfApplied = (match) => `EXISTS (SELECT 1 FROM automation_state sa WHERE sa.key = 'applydesk-self-applied:' || ${match})`;
 // A draft can wait for days (QA 23 Dec 2026, E4). These are no longer true, so they cannot be sent: an application that is gone,
-// withdrawn or the customer's own, an employer update that was removed, a service that no longer ends on that day (moved,
+// withdrawn or the customer's own, an employer update that was removed (its key is 'update:' and its id, with ':' and a time behind it for an
+// email about a change) or whose interview a newer message moved or cancelled, a service that no longer ends on that day (moved,
 // removed, passed or bought again), and any of the three for an account being deleted. An answer to a person's own message is
 // never blocked: they may still need it while their account is deleted. today: an Irish day, "2026-12-23".
 const mailOutOfDate = (today) => `CASE WHEN d.kind NOT IN ('application-sent', 'employer-update', 'ending-soon') THEN 0
   WHEN EXISTS (SELECT 1 FROM service_deletion_requests r WHERE r.candidate_id = d.candidate_id) THEN 1
   WHEN substr(d.source_key, 1, 9) = 'app-sent:' THEN NOT EXISTS (SELECT 1 FROM applications a WHERE a.id = substr(d.source_key, 10)
     AND a.status <> 'withdrawn' AND NOT ${mailSelfApplied('a.match_id')})
-  WHEN substr(d.source_key, 1, 7) = 'update:' THEN NOT EXISTS (SELECT 1 FROM application_updates u WHERE u.id = substr(d.source_key, 8))
+  WHEN substr(d.source_key, 1, 7) = 'update:' THEN NOT EXISTS (SELECT 1 FROM application_updates u WHERE u.id = substr(d.source_key, 8, instr(substr(d.source_key, 8) || ':', ':') - 1)
+    AND NOT (u.category IN ('interview', 'info') AND EXISTS (SELECT 1 FROM application_updates n WHERE n.application_id = u.application_id AND n.id <> u.id AND n.meeting_json IS NOT NULL
+      AND (n.received_at, n.created_at) > (u.received_at, u.created_at))))
   WHEN substr(d.source_key, 1, 7) = 'ending:' THEN NOT EXISTS (SELECT 1 FROM customer_services x WHERE 'ending:' || x.id || ':' || x.expires_on = d.source_key
     AND x.candidate_id = d.candidate_id AND x.removed_at IS NULL AND x.expires_on >= '${today}'
     AND NOT EXISTS (SELECT 1 FROM customer_services o WHERE o.candidate_id = x.candidate_id AND o.service = x.service AND o.removed_at IS NULL AND o.expires_on > x.expires_on))
@@ -110,10 +113,12 @@ function mailEndingSoonCopy(row, origin) {
 }
 
 // The drafts about messages from employers. rows: MAIL_UPDATE_ROWS; key: the name of the draft, one for each message. An interview is said as
-// interviews.mjs knows it, with every message about it, so the email names the time the customer's page names.
+// interviews.mjs knows it, with every message about it, so the email names the time the customer's page names. An interview that was written
+// down after its time gets none.
 const MAIL_UPDATE_ROWS = `SELECT u.id, u.category, u.meeting_json AS meeting, m.id AS roleId, c.id AS candidate_id, c.email, ${CUSTOMER_NAME} AS name, m.company, m.role FROM application_updates u
       JOIN applications a ON a.id = u.application_id JOIN matches m ON m.id = a.match_id JOIN candidates c ON c.id = u.candidate_id ${CUSTOMER_NAME_JOINS}
-      WHERE NOT EXISTS (SELECT 1 FROM service_deletion_requests r WHERE r.candidate_id = c.id)`;
+      WHERE NOT EXISTS (SELECT 1 FROM service_deletion_requests r WHERE r.candidate_id = c.id)
+        AND COALESCE(json_extract(u.meeting_json, '$.start') > strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 1)`;
 const MAIL_INTERVIEW = { moved: 'interview-rescheduled', cancelled: 'interview-cancelled' };
 async function mailUpdateDrafts(db, at, origin, rows, key = (row) => 'update:' + row.id) {
   const about = rows.filter((row) => INTERVIEW_KINDS.includes(row.category));
