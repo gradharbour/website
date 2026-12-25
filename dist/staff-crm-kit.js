@@ -61,6 +61,7 @@ export const teamChanged = () => window.dispatchEvent(new CustomEvent('gh:work-c
 // The customer's own dashboard as they see it, read only (server/customer-view.mjs; owners and admins).
 // A role in the window of its customer.
 export const roleAddress = (customer, role) => '#customers?' + new URLSearchParams({ customer, tab: 'jobs', job: role });
+// The customer's own dashboard as they see it, read only (server/customer-view.mjs; owners and admins).
 export const customerDashboard = (id, part = '') => '/dashboard?customer=' + encodeURIComponent(id) + (part ? '#' + part : '');
 
 // ---------- DOM ----------

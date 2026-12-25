@@ -141,13 +141,13 @@ async function timelineEntries(base, { customer, role = null, before = null, top
   for (const row of replies) add('messages', row, 'Reply to the customer', { text: row.text, who: timelineWho(row.who), ref: messagesTab });
   const callName = (kind) => (kind === 'session' ? 'Session' : 'Call');
   for (const row of calls) if (row.at < moment) add('messages', row, callName(row.kind) + (row.status === 'cancelled' ? ' cancelled' : row.status === 'no_show' || row.status === 'no-show' ? ': the customer did not come' : ''), { who: timelineWho(row.who), text: row.minutes + ' minutes', kind: row.status === 'cancelled' ? 'bad' : '' });
-  for (const row of tasks) add('team', row, (row.done ? 'Task done: ' : 'Task: ') + row.title, { who: timelineWho(row.who), kind: row.done ? 'good' : '', ref: '#tasks?task=' + encodeURIComponent(row.id) });
+  for (const row of tasks) add('team', row, (row.done ? 'Task done: ' : 'Task made: ') + row.title, { who: timelineWho(row.who), kind: row.done ? 'good' : '', ref: '#tasks?task=' + encodeURIComponent(row.id) });
   for (const row of services) if (row.at < at) add('service', row, 'Service ended: ' + (SERVICE_ACCESS.get(row.service) || row.service), { kind: 'warn' });
   for (const line of log) {
     // Who decided, or what changed, stands with the record of that moment already.
     if ((line.action.startsWith(TIMELINE_DECIDED) || line.action === 'Application updated') && told.has(line.at)) continue;
     const more = jsonOr(line.details, null) || {}; // from where somebody logged in, or why a role needs a person
-    add(line.topic, line, named(timelineWords(line.action), line), { who: timelineActor(line), kind: TIMELINE_ALERTS.has(line.action) ? 'bad' : '', text: line.topic === 'account' ? [more.device, timelineCountry(more.country)].filter(Boolean).join(', ') : (APPLYDESK_REASON_TEXT[more.reason] || '').replace(/^t/, 'T') });
+    add(line.topic, line, named(timelineWords(line.action), line), { who: timelineActor(line), kind: TIMELINE_ALERTS.has(line.action) ? 'bad' : '', text: line.topic === 'account' ? [more.device, timelineCountry(more.country)].filter(Boolean).join(', ') : (APPLYDESK_REASON_TEXT[more.reason] || '').replace(/^t/, 'T').replace('sign-in', 'log-in') });
   }
 
   // Everything up to the latest place where a table was cut off. The order of the answer: the oldest first, as timeline.js wants it.
@@ -279,7 +279,7 @@ async function roleTimelineRoute(request, env, url, user) {
 // ---------- Notes ----------
 // Every note stays (role_notes). The newest one also stands where it always stood: with the application, or in the Apply queue while there is no
 // application. A note that is written over is kept by the triggers of migration 0053, whoever writes over it.
-const roleNoteWriter = (user) => (user.isAgent ? 'agent:' + user.name : user.email);
+const roleNoteWriter = (user) => (user.isAgent ? 'agent:' + (user.name || 'system') : user.email);
 // For the batch that saves the note itself, after the statement that saves it. where: SQL on a (applications), q (applydesk_queue), m (matches).
 const roleNoteKept = (db, kind, where, body, user, at, ...params) => stmt(db, `INSERT INTO role_notes (id, match_id, candidate_id, kind, body, written_by, created_at)
   SELECT ?1, m.id, m.candidate_id, '${kind}', ?2, ?3, ?4 FROM matches m ${kind === 'queue' ? 'JOIN applydesk_queue q ON q.match_id = m.id' : 'JOIN applications a ON a.match_id = m.id'} WHERE ${where} RETURNING id`,

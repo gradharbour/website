@@ -154,6 +154,7 @@ const next = (await call('/api/staff/candidates/alice/timeline')).entries.filter
 assert.deepEqual(next.map(({ title, late, ref }) => [title, late, ref]), [['Follow up: Analyst at Company r2', true, '#customers?customer=alice&tab=jobs&job=r2'], ['Task: Ask for a reference', false, '#tasks?task=t-1'],
   ['Interview: Analyst at Company r1', false, '#customers?customer=alice&tab=jobs&job=r1'], ['Service ends: Application Support', false, null], ['Work permission ends', false, null]], 'the soonest first, and what is late says so');
 assert.deepEqual(titles((await roleOf('r1')).entries.filter((item) => item.next)), ['Task: Ask for a reference', 'Interview'], 'only what is about the role');
+assert.ok(titles((await roleOf('r1')).entries.filter((item) => !item.next)).includes('Task made: Ask for a reference'), 'the day it was made does not read like the day it is due');
 write("UPDATE application_updates SET meeting_json = ? WHERE id = 'u-1'", JSON.stringify({ start: new Date(Date.now() - 30 * 60000).toISOString(), noEnd: true, end: null, timeZone: 'Europe/Dublin' }));
 assert.ok(titles((await roleOf('r1')).entries.filter((item) => item.next)).includes('Interview'), 'half an hour after its start it is still to come');
 write("UPDATE application_updates SET meeting_json = ? WHERE id = 'u-1'", JSON.stringify({ start: new Date(Date.now() - 61 * 60000).toISOString(), noEnd: true, end: null, timeZone: 'Europe/Dublin' }));
@@ -192,6 +193,10 @@ table('applydesk_queue', { match_id: 'f-1', candidate_id: 'alice', state: 'needs
 await call('/api/staff/roles/f-1/notes', { method: 'POST', data: { note: 'Asked the customer' } }, 201);
 assert.deepEqual((await notes('f-1')).map((row) => row[0]), ['A password is needed', 'Asked the customer'], 'a role without an application keeps its notes in the queue');
 assert.equal(one("SELECT note FROM applydesk_queue WHERE match_id = 'f-1'").note, 'Asked the customer');
+table('applydesk_queue', { match_id: 'f-2', candidate_id: 'alice', state: 'ready-to-apply', note: null, state_at: at(-1), updated_at: at(-1) });
+await call('/api/staff/apply-queue/f-2/move', { method: 'POST', data: { to: 'needs-person', reason: 'sign-in', note: 'No account there yet' } });
+await call('/api/staff/apply-queue/f-2/move', { method: 'POST', data: { to: 'closed', note: 'They want five years' } });
+assert.deepEqual((await notes('f-2')).map((row) => row.slice(0, 2)), [['No account there yet', 'owner@example.com'], ['They want five years', 'owner@example.com']], 'a note written with a step in the queue has its writer too');
 await call('/api/staff/roles/r3/notes', { method: 'POST', data: { note: ' ' } }, 422);
 await call('/api/staff/roles/r3/notes', { method: 'POST', data: { note: 'x'.repeat(1001) } }, 422);
 console.log('Passed the notes: every one stays with its name and day, the newest stands where it stood, and one can be taken away.');

@@ -41,8 +41,8 @@ const el = (tag, attrs = {}, ...kids) => {
   return element;
 };
 const chip = (key, map = STATUS) => { const [label, tone] = map[key] || [key, 'muted']; return el('span', { class: 'd-chip', 'data-tone': tone, text: label }); };
-// The score of an application's CV, judged by the goal and the lowest score of its customer (row.atsLimits; none = the usual ones).
 const dayChips = (row) => daysAhead(row).map(([text, tone]) => el('span', { class: 'd-chip', 'data-tone': tone, text }));
+// The score of an application's CV, judged by the goal and the lowest score of its customer (row.atsLimits; none = the usual ones).
 const toneOf = (row) => scoreTone(row.atsScore, row.atsKind, row.atsLimits || {}), tipOf = (row) => scoreTip(row.atsScore, row.atsKind, row.atsLimits || {});
 const scoreChip = (row) => Number.isFinite(row.atsScore)
   ? el('span', { class: 'd-chip', 'data-tone': toneOf(row), 'data-tip': tipOf(row), text: scoreText(row.atsScore, row.atsKind) }) : null;

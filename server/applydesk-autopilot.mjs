@@ -734,6 +734,7 @@ async function applydeskMove(db, env, user, matchId, to, extra = {}) {
         AND NOT EXISTS (SELECT 1 FROM applications WHERE match_id = ?2)
         AND EXISTS (SELECT 1 FROM applydesk_queue WHERE match_id = ?2 AND state = 'closed' AND state_at = ?1)`, at, matchId)] : []),
       applydeskTaskDone(db, matchId, at),
+      ...(note ? [roleNoteKept(db, 'queue', 'm.id = ?5 AND q.state_at = ?4 AND q.note = ?2', note, user, at, matchId)] : []),
     ]);
     if (!moved.results?.length) {
       moveRefusal(await queueRowLive(db, matchId), to, user, Boolean(closedBlocked));
