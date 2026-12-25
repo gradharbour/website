@@ -644,6 +644,7 @@ const access = (data, more = {}) => call(olga, '/api/staff/access', { method: 'P
   assert.deepEqual([await morning('2026-12-30T07:15:00.000Z'), await morning('2026-12-30T08:15:00.000Z'), await morning('2026-12-30T09:15:00.000Z')], [[], ['anna', 'ben'], ['anna', 'ben']]);
   answer = 200;
   assert.deepEqual([await morning('2026-12-30T10:15:00.000Z'), await morning('2026-12-30T11:15:00.000Z')], [['anna', 'ben'], []]);
+  assert.deepEqual(many("SELECT key, value FROM automation_state WHERE key LIKE 'work-day:%' ORDER BY key"), ['anna', 'ben'].map((name) => ({ key: 'work-day:2026-12-30:' + mail(name), value: 'sent' })), 'the marks of the day before are gone');
   // Weekend, a public holiday (1 January), somebody away, somebody who has it off, everybody off, another hour.
   assert.deepEqual([await morning('2027-01-01T08:15:00.000Z'), await morning('2027-01-02T08:15:00.000Z')], [[], []]);
   put('staff_people', { email: 'anna@example.com', away_from: '2027-01-04', away_until: '2027-01-04', cover_email: 'ben@example.com', updated_by: 'x', updated_at: iso() }); put('staff_people', { email: 'olga@example.com', daily_mail: 0, updated_by: 'x', updated_at: iso() }); own('call', 'k2', 'olga');

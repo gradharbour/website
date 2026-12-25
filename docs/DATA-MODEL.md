@@ -258,7 +258,8 @@ Apply Desk (`applydesk-autopilot.mjs`, `details-checklist.mjs`):
 | `applydesk-reply:<applicationId>` | A reply task already created | Yes |
 | `applydesk-follow:<applicationId>` | The follow-up task already created | Yes |
 | `applydesk-code-ask:<matchId>:<state_at>` | Old rows: the email asking the customer for a code was sent. Nothing writes them since 23 Dec 2026 | Yes |
-| `applydesk-digest-at`, `applydesk-digest-seen` | When the hourly needs-a-person digest last went and what it listed | No (no customer data) |
+| `applydesk-digest-at`, `applydesk-digest-seen` | When the hourly needs-a-person digest last went and what it listed. With `WORK_MAIL` on (`team-work.mjs`) one of each for every person, with `:<staff email>` at the end | No (no customer data) |
+| `work-day:<Irish date>:<staff email>` | The morning email of that day for this teammate: the number of tries, then `sent`. Only with `WORK_MAIL` on | No (no customer data) |
 | `applydesk_mail_at` | Global key: when the last hourly follow-up run finished (the follow-up task for Applied roles with no update, on their follow-up date) | No |
 
 Names that look like keys but are not stored here: `applydesk-switch:`, `applydesk-ask:`, `applydesk-ask-reminder:`, `applydesk-remind:`, `applydesk-digest:` and `applydesk-cloud:` are idempotency keys passed to the mail sender (`serviceMailSend`, `applydeskTeamMail`). Where the mail sender stores them is unclear.

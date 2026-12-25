@@ -79,7 +79,7 @@ Tasks sit on a board (To do, In progress, Waiting, Done) or in a list. Drag a ca
 - Filters: assigned to, due (overdue, today, the next 7 days, this month, no due date, or custom dates), project and search.
 - The task sheet edits the title, notes, project, assignee, due date, priority (Low, Normal, High, Urgent), status, a checklist, and the person it is about, and holds the comments. For a customer it also offers their roles; the chosen one is kept as a link in the notes.
 - Projects group tasks and show how far each one has got.
-- Owners and admins manage every task and project. Bookings teammates see their own tasks, add tasks for themselves and update them. Only an owner deletes.
+- Owners and admins manage every task and project. Bookings teammates see their own tasks, add tasks for themselves and update them. Only an owner deletes. A task with the email address of a customer on it is about that customer, and without a person of its own it is with their lead (`docs/OPERATIONS.md`, Team work).
 - With the bridge on, a teammate gets an email when someone gives them a task (Settings > Task emails).
 
 ## Calls and the private link
@@ -106,7 +106,7 @@ Two owners can have Settings open at once. Each save carries the version the pag
 | Reply templates | Email and WhatsApp templates. A published library entry with the same id is used in its place, and an archived one removes the template (`docs/OPERATIONS.md`, Knowledge library). `{first_name}`, `{name}`, `{email}`, `{booking_link}`, `{fit_check_link}`, `{site}` and the social pages are filled in when a teammate uses one. `{email}` is for email templates only: a WhatsApp chat has no email address, so a WhatsApp template that holds it is refused, here and in the library |
 | Company social pages | LinkedIn, Facebook, Instagram, YouTube and X addresses, used for tracked links and templates |
 | Task emails and Google Sheet | Email a teammate when someone gives them a task; keep a Google Sheet of every form up to date |
-| Apply Desk | The owner of the queue (gets a task when a role needs a person; with nobody chosen, the first site owner does) and how many customers one cloud run works on at a time (1 to 8). Shows whether Cloud applying and Account access wording are on, and cannot change them |
+| Apply Desk | The owner of the queue (gets a task when a role needs a person and its customer has no lead; with nobody chosen, the first site owner does) and how many customers one cloud run works on at a time (1 to 8). Shows whether Cloud applying and Account access wording are on, and cannot change them |
 | Old CV files | A button that deletes CV files no customer and no application uses: files left when a delete did not work or an upload did not finish. It asks first, takes up to 25 files a press, and is in the activity log as "CV cleanup run" |
 | Export data | One Excel workbook, or one sheet as CSV, for the chosen dates, with or without spam |
 

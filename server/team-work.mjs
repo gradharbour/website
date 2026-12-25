@@ -595,7 +595,9 @@ async function workMorning(env, at) {
     WHERE automation_state.value IN ('1', '2') AND automation_state.updated_at < excluded.updated_at RETURNING key`, JSON.stringify(to.map(key)), at))).map((row) => row.key));
   const sent = [];
   for (const email of to.filter((one) => claimed.has(key(one)))) if (await applydeskTeamMail(env, email, ...workMorningMail(env, columns.get(email)), key(email)) !== 'failed') sent.push(key(email));
-  if (sent.length) await run(stmt(db, `UPDATE automation_state SET value = 'sent', updated_at = ?2 WHERE key IN (SELECT value FROM json_each(?1))`, JSON.stringify(sent), at));
+  // The marks of earlier days go at the same time.
+  if (sent.length) await batch(db, [stmt(db, `UPDATE automation_state SET value = 'sent', updated_at = ?2 WHERE key IN (SELECT value FROM json_each(?1))`, JSON.stringify(sent), at),
+    stmt(db, "DELETE FROM automation_state WHERE key > 'work-day:' AND key < ?", 'work-day:' + today)]);
   return sent.length;
 }
 
