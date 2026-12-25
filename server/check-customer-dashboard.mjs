@@ -870,6 +870,12 @@ try {
       assert.equal((await values(page, '.d-sheet .cp-box h3'))[0] || null, title, name);
       assert.equal((await page.text('.d-sheet')).includes('Open the call link'), title === 'Your interview', name + ': the way into the call stays while it runs');
     }
+    // Two people of the employer write on one day, without a subject: two messages. The same message without its sender is one.
+    const wrote = (sender) => ({ stage: 'reply', date: iso(-2), note: 'Employer update', kind: 'info', ...(sender ? { sender } : {}) });
+    browser.answer('ada', 'GET /api/progress', 200, { ...real, applications: [{ ...role, stage: 'reply', timeline: [found, sent, wrote('Anna'), wrote('Ben'), wrote('')] }] });
+    await page.reload();
+    await page.sees('.d-sheet', 'History');
+    assert.deepEqual(await values(page, '.d-sheet .tl-small'), ['Ben', 'Anna']);
     browser.answer('ada', 'GET /api/progress');
     assert.deepEqual(page.problems, [], DOWN);
     await page.close();

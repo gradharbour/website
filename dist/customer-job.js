@@ -47,11 +47,12 @@ export function stepText(item, step) {
 const SAID = { interview: 'Interview invitation', offer: 'Offer', rejected: 'Not progressing' };
 export function stepsOf(item) {
   const told = item.timeline.map((step) => ({ step, text: stepText(item, step), day: dublinDay(step.date) }));
-  // Only the bare step goes: "Interview rescheduled" is news of its own. Two messages with the same name are two when their subjects differ;
+  // Only the bare step goes: "Interview rescheduled" is news of its own. Two messages with the same name are two when their subjects or senders differ;
   // of two that are one, the line that says more stays.
   const bare = (one) => one.text === STAGE[one.step.stage]?.[0];
   const words = ({ step }) => (step.subject ? 2 : 0) + (step.sender ? 1 : 0);
-  const covers = (other, at, one, index) => (!one.step.subject || one.step.subject === other.step.subject) && (words(other) === words(one) ? at < index : words(other) > words(one));
+  const same = (other, one, key) => !one.step[key] || one.step[key] === other.step[key];
+  const covers = (other, at, one, index) => same(other, one, 'subject') && same(other, one, 'sender') && (words(other) === words(one) ? at < index : words(other) > words(one));
   return told.filter((one, index) => !told.some((other, at) => other.day === one.day && (other.text === one.text ? covers(other, at, one, index) : bare(one) && other.text === SAID[one.step.stage])))
     .map(({ step }) => step);
 }

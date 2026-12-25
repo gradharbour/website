@@ -76,6 +76,11 @@ assert.deepEqual([titles(box).length, more.hidden], [32, true]);
 // Drawn again with the same state: what the reader opened stays open.
 const again = timeline([...many, entry('new', '2026-12-24T10:00:00Z'), entry('follow up', '2026-12-20T10:00:00Z', { next: true, late: true, text: long })], { state, now });
 assert.deepEqual([titles(again).length, titles(again).slice(0, 2), again.all('tl-text')[0].textContent], [32, ['follow up', 'new'], long]);
+// Two messages of one day with the same name: one is unfolded, the other stays as it is, also when the list is drawn again.
+const both = listState();
+const pair = ['One. ' + long, 'Two. ' + long].map((words) => entry('Employer update', '2026-12-20T12:00:00Z', { text: words }));
+timeline(pair, { state: both, now }).all('tl-link')[0].click();
+assert.deepEqual(timeline(pair, { state: both, now }).all('tl-link').slice(0, 2).map((button) => button.textContent), ['Show less', 'Show all']);
 // Few entries need no button, and none at all says so.
 assert.equal(timeline(many.slice(0, 6), { now }).all('tl-more')[0].hidden, true);
 assert.equal(timeline([], { empty: 'No steps yet.' }).textContent, 'No steps yet.');

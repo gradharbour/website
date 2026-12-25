@@ -78,7 +78,7 @@ export function arrange(entries) {
   return [...next, ...past];
 }
 
-const keyOf = (entry) => [entry.at, entry.title, entry.next ? 'next' : ''].join('|');
+const keyOf = (entry) => [entry.at, entry.title, entry.text, entry.next ? 'next' : ''].join('|');
 
 function words(entry, state) {
   const { text } = entry;
