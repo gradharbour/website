@@ -187,19 +187,12 @@ async function serviceOperations(env,user,role) {
     })});
 }
 
-function serviceInterviewQueue(db,pilot) {
-  return all(stmt(db,`WITH latest AS (
-    SELECT c.email,d.id,d.vacancy_json,e.category,e.received_at,e.meeting_json,
-      json_extract(e.meeting_json,'$.deadline') AS deadline,
-      ROW_NUMBER() OVER (PARTITION BY d.id ORDER BY e.received_at DESC,
-        CASE e.category WHEN 'interview-cancelled' THEN 3 WHEN 'interview-rescheduled' THEN 2 ELSE 1 END DESC,e.provider_id DESC) AS position
-    FROM job_mail_events e JOIN delegated_work d ON d.id=e.work_id JOIN candidates c ON c.id=d.candidate_id
-    JOIN applications a ON a.id=d.id
-    WHERE a.status='interview' AND e.category IN ('interview','interview-rescheduled','interview-cancelled')
-      AND (? IS NULL OR (c.email=? AND json_extract(d.vacancy_json,'$.pilotBoard')=?))
-  ) SELECT email,id,vacancy_json,category,received_at,meeting_json,deadline
-    FROM latest WHERE position=1 AND category<>'interview-cancelled'
-    ORDER BY deadline IS NULL,deadline,received_at DESC,id LIMIT 25`,pilot?.candidate||null,pilot?.candidate||null,pilot?.board||null));
+// The invitations that are open: what everybody else reads of them (interviewRoles, interviews.mjs), without the ones that are over.
+async function serviceInterviewQueue(db,pilot) {
+  const due=({deadline})=>Date.parse(deadline)||Infinity;
+  return (await interviewRoles(db,{pilot})).filter(({interview})=>!interview||interviewAhead(interview))
+    .map(({matchId,candidateId,email,company,role,board,interview})=>({id:matchId,candidateId,email,company,role,simulated:Boolean(board),startsAt:interview?.start||null,timeZone:interview?.timeZone||null,deadline:interview?.deadline||null}))
+    .sort((a,b)=>due(a)-due(b)||(Date.parse(a.startsAt)||Infinity)-(Date.parse(b.startsAt)||Infinity)||0).slice(0,25);
 }
 
 // Removes the waiting files of deleted accounts from storage, up to 100 a run, and returns how many still wait. A file leaves the ledger

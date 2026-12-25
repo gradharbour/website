@@ -56,7 +56,38 @@ async function interviewsOf(db, roleIds) {
   return new Map([...of].map(([id, list]) => [id, interviewFrom(list)]));
 }
 
+// The interviews that stand, for the lists of the team (operations-views.mjs, application-admin.mjs): what the customer's page says of them, so
+// a cancelled one is none, and neither is one of a role whose employer said no after it. range: { start, end } keeps the ones that start in that
+// time. Without it the roles that wait for a time are in it too (interview: null). pilot: only the roles of the controlled pilot.
+// customer, role: only theirs.
+// Rows: { id (applications.id), matchId, candidateId, email, customer, company, role, board, interview }.
+async function interviewRoles(base, { range = null, pilot = null, customer = null, role = null } = {}) {
+  const db = gatherReads(base);
+  const about = (table, cause) => `SELECT ${cause} AS matchId FROM ${table} WHERE x.meeting_json IS NOT NULL
+      AND (?1 IS NULL OR (julianday(json_extract(x.meeting_json, '$.start')) >= julianday(?1) AND julianday(json_extract(x.meeting_json, '$.start')) < julianday(?2)))`;
+  const rows = await all(stmt(db, `SELECT a.id, m.id AS matchId, m.candidate_id AS candidateId, c.email, m.company, m.role, COALESCE(${CUSTOMER_NAME}, c.email) AS customer,
+      json_extract(dw.vacancy_json, '$.pilotBoard') AS board
+    FROM (${about('application_updates x JOIN applications b ON b.id = x.application_id', 'b.match_id')} UNION ${about('job_mail_events x', 'x.work_id')}
+      ${range ? '' : "UNION SELECT match_id FROM applications WHERE status = 'interview'"}) w
+    JOIN matches m ON m.id = w.matchId JOIN applications a ON a.match_id = m.id JOIN candidates c ON c.id = m.candidate_id ${CUSTOMER_NAME_JOINS}
+    LEFT JOIN delegated_work dw ON dw.id = m.id
+    WHERE a.status NOT IN ('rejected', 'withdrawn') AND (?5 IS NULL OR m.candidate_id = ?5) AND (?6 IS NULL OR m.id = ?6) AND (?3 IS NULL OR (c.email = ?3 AND json_extract(dw.vacancy_json, '$.pilotBoard') = ?4))
+      AND COALESCE((SELECT y.category FROM (SELECT category, received_at AS at, 1 AS place FROM application_updates WHERE application_id = a.id
+        UNION ALL SELECT category, received_at, 0 FROM job_mail_events WHERE work_id = m.id AND category NOT IN ('receipt', 'review')) y
+        ORDER BY y.at DESC, y.place DESC LIMIT 1), '') <> 'rejection'
+    ORDER BY a.updated_at DESC, a.id LIMIT 500`, range?.start || null, range?.end || null, pilot?.candidate || null, pilot?.board || null, customer, role));
+  const found = await interviewsOf(db, rows.map((row) => row.matchId));
+  return rows.map((row) => ({ ...row, interview: found.get(row.matchId) })).filter(({ interview }) => {
+    if (!interview) return !range;
+    const start = Date.parse(interview.start);
+    return interview.state !== 'cancelled' && (!range || (start >= Date.parse(range.start) && start < Date.parse(range.end)));
+  });
+}
+
 // ---------- In words ----------
+// Still to come: until it ends, or an hour after its start when nobody said how long it takes.
+const interviewAhead = (interview, at = now()) => Boolean(interview?.start) && interview.state !== 'cancelled'
+  && (interview.end ? Date.parse(interview.end) : Date.parse(interview.start) + INTERVIEW_MINUTES * 60000) > Date.parse(at);
 const interviewZone = (zone) => (zone === 'Europe/Dublin' ? 'Irish time' : zone === 'UTC' ? 'UTC' : zone.split('/').at(-1).replaceAll('_', ' ') + ' time');
 // "Tuesday 5 January 2027, 14:00 (Irish time)": in the zone the employer used, as the customer's page says it.
 function interviewWhen({ start, timeZone }) {

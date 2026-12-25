@@ -283,16 +283,16 @@ assert.equal(take().length, 0);
   const put = (table, row) => sql.prepare(`INSERT INTO ${table} (${Object.keys(row).join(', ')}) VALUES (${Object.keys(row).map(() => '?').join(', ')})`).run(...Object.values(row));
   // A role with an interview invitation and a follow-up date today, and a role that waits for the team's decision.
   put('matches', { id: 'mia-sent', candidate_id: id, company: 'Acme', role: 'Analyst', location: 'Dublin', url: 'https://jobs.example.com/mia-1', notes: '', decision: 'approved', created_at: at, decided_at: at });
-  put('applications', { id: 'mia-app', match_id: 'mia-sent', status: 'interview', notes: '', evidence_url: '', created_at: at, updated_at: at, submitted_on: irishToday, follow_up_on: irishToday });
-  put('delegated_work', { id: 'mia-app', candidate_id: id, vacancy_key: 'mia-1', vacancy_json: '{}', state: 'submitted', reason: '', permission_revision: 1, next_at: at });
-  put('job_mail_events', { work_id: 'mia-app', provider_id: 'mia-mail', category: 'interview', received_at: at, subject: 'Invite', meeting_json: JSON.stringify({ start: noon, end: noon }) });
+  put('applications', { id: 'mia-sent', match_id: 'mia-sent', status: 'interview', notes: '', evidence_url: '', created_at: at, updated_at: at, submitted_on: irishToday, follow_up_on: irishToday });
+  put('delegated_work', { id: 'mia-sent', candidate_id: id, vacancy_key: 'mia-1', vacancy_json: '{}', state: 'submitted', reason: '', permission_revision: 1, next_at: at });
+  put('job_mail_events', { work_id: 'mia-sent', provider_id: 'mia-mail', category: 'interview', received_at: at, subject: 'Invite', meeting_json: JSON.stringify({ start: noon, end: noon }) });
   await call('/api/staff/matches', { method: 'POST', headers: admin, data: { candidateId: id, company: 'Globex', role: 'Analyst', location: 'Dublin', url: 'https://jobs.example.com/mia-2' } }, 201);
   const ends = new Date(Date.parse(irishToday) + 30 * 86400000).toISOString().slice(0, 10);
   await call(`/api/staff/candidates/${id}/services`, { method: 'POST', headers: owner, data: { service: 'cv-rewrite', purchasedOn: irishToday, expiresOn: ends } }, 201);
   assert.match(take()[0].text, /^Hi Mia,\n\nThank you for choosing GradHarbour\./, 'the greeting of a service email');
 
   const get = (path) => call('/api/staff/' + path, { headers: owner });
-  const mine = (rows) => rows.find((row) => [row.id, row.candidateId].includes(id) || ['mia-app', 'mia-sent'].includes(row.id) || row.applicationId === 'mia-app') || {};
+  const mine = (rows) => rows.find((row) => [row.id, row.candidateId].includes(id) || ['mia-sent', 'mia-sent'].includes(row.id) || row.applicationId === 'mia-sent') || {};
   const calendar = await get(`calendar?from=${irishToday}&to=${irishToday}`);
   const sheet = async (name) => { const { columns, rows } = (await get('crm/export?sheet=' + encodeURIComponent(name))).sheets[0];
     return rows.find((row) => row.includes('mia@example.com'))?.[columns.findIndex((column) => column.label === 'Customer')]; };

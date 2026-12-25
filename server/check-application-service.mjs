@@ -945,10 +945,10 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
   assert.deepEqual(asks('someone@example.com'),[{id:'c1',email:'someone@example.com'}]);
   answer.issues=[{id:'w1',email:'work@example.com',company:'Openco',role:'Analyst',state:'checking',reason:'No receipt yet.',recovery:'Check it.'}];
   answer.mailboxes=[{address:'box@example.com',email:'mail@example.com'}];
-  answer.interviews=[{id:'w2',email:'meet@example.com',vacancy_json:'{"company":"Openco","role":"Analyst"}',meeting_json:null,deadline:null}];
+  answer.interviews=[{id:'w2',email:'meet@example.com',candidateId:'c3',company:'Openco',role:'Analyst',startsAt:null,deadline:null}];
   open();await settle();
   assert.deepEqual(['work@example.com','mail@example.com','meet@example.com'].flatMap(asks),
-    [{email:'work@example.com',tab:'jobs'},{email:'mail@example.com'},{email:'meet@example.com',tab:'jobs'}]);
+    [{email:'work@example.com',tab:'jobs'},{email:'mail@example.com'},{id:'c3',email:'meet@example.com',tab:'jobs',job:'w2'}]);
   Object.assign(answer,{issues:[],mailboxes:[],interviews:[]});
   answer.deletions[0].requestedAt='2027-01-31T10:00:00.000Z';
   open();await settle();

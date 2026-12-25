@@ -567,6 +567,70 @@ try {
     await page.click('.cd-role-mail button[aria-label="Delete the email Our offer to you"]');
     await page.gone('.cd-role[open] .cd-role-mail', 'Our offer to you');
     assert.deepEqual([page.dialogs, one("SELECT COUNT(*) AS n FROM application_updates WHERE subject = 'Our offer to you'").n], [['confirm'], 0]);
+    // The interview is written on the message that announced it, with the clock of the employer, and the role says it (25 Dec 2026).
+    const meeting = () => JSON.parse(one("SELECT meeting_json AS text FROM application_updates WHERE id = 'u1'").text);
+    await page.click('.cd-role-mail button', 'Add the interview');
+    await page.pick('.cd-role-form [name="interviewDay"]', day(5));
+    // A day without its time is asked for before anything is sent.
+    await page.click('.cd-role-form button', 'Save the interview');
+    await page.until(`document.activeElement?.name === 'interviewTime'`, 'the time that is missing');
+    assert.equal(meeting(), null);
+    await page.pick('.cd-role-form [name="interviewTime"]', '14:30');
+    await choose(page, '.cd-role-form .pick:has([name="interviewZone"])', 'America/New York');
+    await choose(page, '.cd-role-form .pick:has([name="interviewFormat"])', 'Video call');
+    await page.pick('.cd-role-form [name="interviewMinutes"]', '45');
+    await page.click('.cd-role-form button', 'Save the interview');
+    await page.sees('.cd-ws-status', 'Interview saved. The customer sees it on their page.');
+    await page.sees('.cd-role[open] .cd-facts', '14:30 (America/New York) · 45 min · Video call');
+    assert.deepEqual([meeting().timeZone, meeting().state, Date.parse(meeting().end) - Date.parse(meeting().start)], ['America/New_York', 'confirmed', 45 * 60000]);
+    // Corrected: the boxes hold what was saved. A teammate was faster: their words stay and the form says so.
+    await page.click('.cd-role-mail button', 'Correct the interview');
+    assert.deepEqual(await page.run(`['Day', 'Time', 'Zone', 'Minutes', 'Format'].map((name) => document.querySelector('.cd-role-form [name="interview' + name + '"]').value)`), [day(5), '14:30', 'America/New_York', '45', 'Video call']);
+    const theirs = JSON.stringify({ ...meeting(), location: 'Room 4' });
+    put("UPDATE application_updates SET meeting_json = ? WHERE id = 'u1'", theirs);
+    await page.pick('.cd-role-form [name="interviewTime"]', '15:00');
+    await page.click('.cd-role-form button', 'Save the interview');
+    await page.sees('.cd-role-form .cd-said', 'A teammate just changed this interview.');
+    assert.equal(meeting().location, 'Room 4');
+    page.problems.splice(0, page.problems.length, ...page.problems.filter((item) => !/409/.test(item)));
+    await page.click('.cd-role-form button', 'Cancel');
+    await tab(page, 'Overview');
+    await page.press('Escape');
+    await page.gone('.cd-ws');
+    await page.run(`dispatchEvent(new CustomEvent('gh:open-customer', { detail: { id: 'ada', tab: 'jobs', job: '${acme}' } }))`);
+    await page.sees('.cd-role[open] .cd-facts', 'Room 4');
+    await page.click('.cd-role-mail button', 'Correct the interview');
+    await page.pick('.cd-role-form [name="interviewState"]', 'cancelled');
+    assert.equal(await page.run(`document.querySelector('.cd-role-form [name="interviewDay"]').offsetParent`), null, 'a cancelled interview needs no boxes');
+    await page.click('.cd-role-form button', 'Save the interview');
+    await page.sees('.cd-role[open] .cd-facts', 'Cancelled: ');
+    await page.click('.cd-role-mail button', 'Correct the interview');
+    await page.click('.cd-role-form button', 'Take it off this message');
+    await page.sees('.cd-ws-status', 'This message has no interview any more.');
+    assert.equal(meeting(), null);
+    // Known from the older mailbox reader alone: its message is not changed, so the correction is written down as a new one.
+    put("INSERT OR IGNORE INTO delegated_work (id, candidate_id, vacancy_key, vacancy_json, state, reason, permission_revision, next_at) VALUES (?, 'ada', 'acme-old', '{}', 'submitted', '', 1, ?)", acme, at(0));
+    put("INSERT INTO job_mail_events (work_id, provider_id, category, received_at, subject, meeting_json) VALUES (?, 'old-mail', 'interview', ?, 'Invite', ?)", acme, at(-1),
+      JSON.stringify({ start: day(6) + 'T10:00:00.000Z', end: day(6) + 'T10:30:00.000Z', timeZone: 'UTC', location: 'Main office' }));
+    await page.press('Escape');
+    await page.gone('.cd-ws');
+    await page.run(`dispatchEvent(new CustomEvent('gh:open-customer', { detail: { id: 'ada', tab: 'jobs', job: '${acme}' } }))`);
+    await page.click('.cd-role[open] .cd-role-mail > .cd-ws-actions button', 'Correct the interview');
+    assert.equal(await page.run(`document.querySelector('.cd-role-form [name="interviewPlace"]').value`), 'Main office');
+    await page.pick('.cd-role-form [name="interviewTime"]', '11:15');
+    await page.pick('.cd-role-form [name="subject"]', 'They called');
+    await page.pick('.cd-role-form [name="receivedOn"]', day(0));
+    await page.click('.cd-role-form button', 'Add');
+    await page.sees('.cd-role[open] .cd-role-mail', 'Interview time changed');
+    await page.sees('.cd-role[open] .cd-facts', '11:15 (UTC) · 30 min · Main office');
+    assert.equal(one("SELECT COUNT(*) AS n FROM job_mail_events WHERE provider_id = 'old-mail' AND meeting_json LIKE '%10:00%'").n, 1);
+    put("DELETE FROM job_mail_events WHERE provider_id = 'old-mail'");
+    put("DELETE FROM application_updates WHERE subject = 'They called'");
+    put("DELETE FROM delegated_work WHERE vacancy_key = 'acme-old'");
+    await page.press('Escape');
+    await page.gone('.cd-ws');
+    await page.run(`dispatchEvent(new CustomEvent('gh:open-customer', { detail: { id: 'ada', tab: 'jobs', job: '${acme}' } }))`);
+    await page.sees('.cd-role[open]', 'Acme-GmbH-CV.pdf');
     // An approved role: another CV on it, then recorded as sent with that CV.
     await page.pick('.cd-ws-tools select', 'approved');
     await page.click('.cd-role summary', 'Dune GmbH');

@@ -6,6 +6,7 @@ import { api, applicationLabels, dateLabel, plainText } from '/portal-shared.js'
 import { dublinDay } from '/staff-crm-kit.js';
 import { cvPanel } from '/staff-cv-panel.js';
 import { workBadge, workMenu } from '/staff-give.js';
+import { boxesOf, canCarry, correctInterviewForm, employerMessageForm, interviewWords } from '/staff-interview.js';
 import { PLACES } from '/staff-lists.js';
 import { pick } from '/staff-pick.js';
 import { addedText } from '/staff-apply-queue-rules.js';
@@ -103,7 +104,7 @@ function jobs(pane, { applications, cvLimits }) {
         QUEUE[item.queue] ? queueLink(item, item.stage === 'shortlisted' ? 'Decide in the Apply queue' : 'Open in the Apply queue') : null,
         work && workMenu(work),
         sent ? opens('Change', (close) => changeForm(item, close), { 'aria-label': 'Change the application for ' + item.role }) : null,
-        sent ? opens('Add an employer email', (close) => emailForm(item, close)) : null,
+        sent ? opens('Add an employer email', (close) => messageForm(item, close)) : null,
         item.stage === 'approved' && !sent ? opens('Record as sent', (close) => sentForm(item, close)) : null,
         canCv ? opens(item.cvVersionId ? 'Put another CV on it' : 'Put a CV on it', (close) => cvForm(item, close)) : null), place,
       // Asking for a new CV can take an approval back: then the row says so.
@@ -116,25 +117,30 @@ function jobs(pane, { applications, cvLimits }) {
         ['Cover letter', sent ? (item.coverLetter === 1 ? 'Sent' : item.coverLetter === 0 ? 'Not sent' : 'Not written down') : ''],
         ['Applied by', item.appliedBy === 'customer' ? 'The customer' : ''],
         ['Follow up on', item.followUpOn ? dateLabel(item.followUpOn) : '', item.followUpOn && item.followUpOn <= dublinDay() ? 'warn' : ''],
+        ['Interview', item.interview ? interviewWords(boxesOf(item.interview)) : ''],
         ['Team note', item.notes],
         ['Closed', item.closedAt ? dateLabel(item.closedAt) + (item.closedReason ? ' · ' + item.closedReason : '') : ''],
         ['Links', (item.url && !item.cvVersionId) || item.evidenceUrl ? el('span', { class: 'cd-ws-inline' }, item.url && !item.cvVersionId ? outLink(item.url, 'Job advert') : null, item.evidenceUrl ? outLink(item.evidenceUrl, 'Proof of sending') : null) : ''],
         ['Steps', el('ol', { class: 'cd-steps' }, item.timeline.map((step) => el('li', {}, el('span', { text: STEP[step.stage] || STAGE[step.stage]?.[0] || words(step.stage) }),
           el('small', { text: [step.date ? dateLabel(step.date) : '', step.note].filter(Boolean).join(' · ') }))))],
       ]),
-      sent ? emails(item) : null)];
+      sent ? emails(item, opens) : null)];
   }
 
-  function emails(item) {
-    if (!item.updates.length) return null;
-    return el('div', { class: 'cd-role-mail' }, el('h4', { text: 'Employer emails' }), shortList(item.updates.map((mail) => {
+  function emails(item, opens) {
+    // The interview is known from the older mailbox reader alone: a correction is written down as a new message.
+    const read = item.interview && !item.updates.some((mail) => mail.interview?.day) ? opens('Correct the interview', (close) => messageForm(item, close, boxesOf(item.interview))) : null;
+    if (!item.updates.length) return read && el('div', { class: 'cd-ws-actions' }, read);
+    return el('div', { class: 'cd-role-mail' }, el('h4', { text: 'Employer emails' }), read && el('div', { class: 'cd-ws-actions' }, read), shortList(item.updates.map((mail) => {
+      const edit = canCarry(mail.category) && (mail.interview || (mail.category === 'interview' && !read))
+        ? opens(mail.interview ? 'Correct the interview' : 'Add the interview', (close) => correctInterviewForm(mail, { saved: (text) => saved(item, text), onCancel: close }), { class: 'gh-link-button', 'aria-label': (mail.interview ? 'Correct the interview of ' : 'Add the interview of ') + (mail.subject || mail.label) }) : null;
       const remove = act('Delete', async () => {
         if (!window.confirm('Delete this employer email from the record? The customer no longer sees it.')) return;
         remove.disabled = true;
         try { await api('/api/staff/application-updates/' + encodeURIComponent(mail.id), { method: 'DELETE' }); await saved(item, 'Employer email deleted.'); }
         catch (error) { remove.disabled = false; pane.say('Not deleted: ' + error.message, true); }
       }, { class: 'gh-link-button', 'aria-label': 'Delete the email ' + (mail.subject || mail.label) });
-      return line(mail.subject || mail.label, [mail.sender, when(mail.receivedAt)].filter(Boolean).join(' · '), chip(mail.label, EMAIL_TONE[mail.category] || 'info'), pane.can.has('delete') ? remove : null);
+      return line(mail.subject || mail.label, [[mail.sender, when(mail.receivedAt)].filter(Boolean).join(' · '), mail.interview && interviewWords(mail.interview)], chip(mail.label, EMAIL_TONE[mail.category] || 'info'), edit, pane.can.has('delete') ? remove : null);
     }), '', 3));
   }
 
@@ -145,12 +151,7 @@ function jobs(pane, { applications, cvLimits }) {
     await saved(item, 'Application for ' + item.role + ' saved.');
   }, { onCancel });
 
-  const emailForm = (item, onCancel) => miniForm('An employer email about ' + item.role, el('div', { class: 'cd-fields' },
-    labelled('What it says', 'category', { options: EMAIL, value: 'interview' }), labelled('Arrived on', 'receivedOn', { kind: 'date', required: true, max: dublinDay(), value: dublinDay() }),
-    labelled('From', 'sender', { maxlength: '200' }), labelled('Subject', 'subject', { maxlength: '200' })), 'Add', async (form) => {
-    await api('/api/staff/applications/' + encodeURIComponent(item.applicationId) + '/updates', { method: 'POST', data: Object.fromEntries(new FormData(form)) });
-    await saved(item, 'Employer email added. The customer sees it with this application.');
-  }, { onCancel });
+  const messageForm = (item, onCancel, known = null) => employerMessageForm(item, EMAIL, { known, onCancel, saved: (text) => saved(item, text) });
 
   const sentForm = (item, onCancel) => miniForm('Record ' + item.role + ' as sent', [note(item.cvFilename ? 'CV used: ' + item.cvFilename : 'No CV on this role: put the one you sent on it first, or go on without.'), el('div', { class: 'cd-fields' },
     labelled('Sent on', 'submittedOn', { kind: 'date', required: true, max: dublinDay(), value: dublinDay() }), labelled('Follow up on', 'followUpOn', { kind: 'date' }),
