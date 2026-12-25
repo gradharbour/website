@@ -173,4 +173,25 @@ for (const id of ['nothing', 'aoife-own', '%27', 'm1']) { await call('/api/staff
 put("INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES ('aoife', ?)", minutes(-1));
 for (const path of ['/api/staff/cvs/new', '/api/staff/cvs/old', '/api/staff/cvs/new/word']) await call(path, {}, 404);
 await call('/api/staff/cvs/brians');
-console.log('CV panel checks passed: the whole answer in one call, older CVs without zeros, unknown checks, goals, orders, the Word copy, and who may not look.');
+
+// ---------- 200 customers and 2,000 waiting roles: the Apply queue opens with a few rows and a few calls to the database ----------
+const QUEUE = '/api/staff/apply-queue';
+sql.exec(`DELETE FROM applydesk_queue; WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 199) INSERT INTO candidates (id, email, created_at) SELECT 'busy' || i, 'busy' || i || '@example.com', '2026-01-01' FROM n;
+  INSERT INTO candidate_profiles (candidate_id, name, location, education_level, target_roles, skills, employment_preferences, updated_at) SELECT id, 'Busy ' || id, 'Dublin', '', '', '', '', '2026-01-01' FROM candidates WHERE id LIKE 'busy%';
+  INSERT INTO application_permissions (candidate_id, mode, revision, cv_id, profile_json, updated_at) SELECT id, 'active', 1, 'cv', '{}', '2026-01-01' FROM candidates WHERE id LIKE 'busy%';
+  INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, granted_by, granted_at, updated_by, updated_at) SELECT 'svc-' || id, id, 'application-support', '2025-01-01', '2099-12-31', 'x', '2026-01-01', 'x', '2026-01-01' FROM candidates WHERE id LIKE 'busy%';
+  WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 1999) INSERT INTO matches (id, candidate_id, company, role, location, notes, url, decision, created_at, fit_json)
+    SELECT 'r' || i, 'busy' || (i % 200), 'Company ' || i, 'Analyst', 'Dublin', '', 'https://jobs.example.com/r/' || i, 'pending', '2026-01-01', json_object('score', i % 101) FROM n;
+  INSERT INTO applydesk_queue (match_id, candidate_id, state, state_at, updated_at) SELECT id, candidate_id, 'ready-to-decide', '2026-01-01', '2026-01-01' FROM matches WHERE id LIKE 'r%' AND candidate_id LIKE 'busy%'`);
+for (const [query, rows] of [['?limit=11', 11], ['?limit=11&sort=fit', 11], ['?limit=11&sort=cv', 11], ['?limit=11&customer=busy7', 10], ['?limit=11&search=Company+1234', 1], ['?state=ready-to-decide&from=8&limit=53', 53]]) {
+  const answer = await call(QUEUE + query);
+  assert.equal(answer.items.length, rows, query + ' reads only the rows it shows');
+  assert.ok(asked.length <= 6, query + ' asked the database ' + asked.length + ' times');
+  assert.ok(JSON.stringify(answer).length < 80000, query + ' is a small answer: ' + JSON.stringify(answer).length);
+}
+assert.ok((await call(QUEUE + '/count')).hands >= 2000);
+assert.ok(asked.length <= 4, 'the number on the tab is a count, not a list');
+const many = Array.from({ length: 100 }, (_, i) => 'r' + i);
+assert.equal((await call(QUEUE + '/decline', { method: 'POST', data: { roles: many, reason: 'level' } })).declined.length, 100);
+assert.ok(asked.length <= 6, 'one Decline for 100 roles asked the database ' + asked.length + ' times, not once per role');
+console.log('CV panel checks passed: the whole answer in one call, older CVs without zeros, unknown checks, goals, orders, the Word copy, who may not look, and the Apply queue with 2,000 waiting roles.');
