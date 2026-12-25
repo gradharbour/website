@@ -133,7 +133,7 @@ assert.deepEqual(blockedFor('c0'), [null]);
 assert.deepEqual(blockedFor('c1'), ['Application Support is stopped for this customer.']);
 assert.deepEqual(blockedFor('c2'), ['The customer\'s permission to work has expired. Ask them to update it.']);
 assert.deepEqual(blockedFor('c3'), ['This customer\'s service has ended.']);
-assert.deepEqual(blockedFor('c4'), ['Apply Desk is paused for this customer.']);
+assert.deepEqual(blockedFor('c4'), ['ApplyJet is paused for this customer.']);
 assert.equal(queue.items.filter((item) => item.blocked).length, 8);
 
 // ---------- Searches take a long text (a pasted company or job title), and names with marks on their letters ----------

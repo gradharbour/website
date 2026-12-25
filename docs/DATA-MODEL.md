@@ -4,7 +4,7 @@ Every D1 table, with what it is for, who writes and reads it, whether it holds p
 
 Sources: the migrations `drizzle/0000` to `drizzle/0053` and a search of `server/*.mjs` for each table name. "Written by" and "read by" name the module (file `server/<name>.mjs`) that has an `INSERT`, `UPDATE` or `DELETE` (write) or a `FROM` or `JOIN` (read) on the table. A module list ending in "and others" is shortened. Column lists show the key columns, not every column. `agent_records` and `agent_records_extra` are written with a table name built in code, so the search shows no writer; their writer is `agents.mjs`.
 
-State: 99 tables with `0052`, which adds only one column, the order of the menu of a teammate. All of them are on the live database (25 December 2026). The 80 tables up to `0034` are described first here, later ones where they belong. Migrations `0033` (`inbound_mail`) and `0034` (`applydesk_cloud_sessions`) are on the branch `apply-desk-autopilot-design` and not applied to the live database. All other tables are live (migration `0032` applied with PR 46). The Apply Desk autopilot (Tasks 1 to 10 and 13 to 20) is built and reviewed on the branch and adds no table after `0034`; the cloud run writes one `applydesk_runs` row per customer through `POST /api/agent/runs`.
+State: 99 tables with `0052`, which adds only one column, the order of the menu of a teammate. All of them are on the live database (25 December 2026). The 80 tables up to `0034` are described first here, later ones where they belong. Migrations `0033` (`inbound_mail`) and `0034` (`applydesk_cloud_sessions`) are on the branch `apply-desk-autopilot-design` and not applied to the live database. All other tables are live (migration `0032` applied with PR 46). The ApplyJet autopilot (Tasks 1 to 10 and 13 to 20) is built and reviewed on the branch and adds no table after `0034`; the cloud run writes one `applydesk_runs` row per customer through `POST /api/agent/runs`.
 
 Migrations `0044` to `0046` were never used.
 
@@ -182,7 +182,7 @@ These are the tables of the original application service (`application-service.m
 
 Columns `0048` adds to older tables: `run_id` on `applydesk_runs`, `matches` and `application_cv_versions` (the run that wrote the row), `order_id` on `application_cv_versions` (a CV the team asked for, not counted against the daily limit), `eval_json` on `matches` (why a role fits, for the team only), `meeting_json` on `application_updates` (the interview an employer's message announces: `start`, `end`, `noEnd` when nobody said how long it takes, `timeZone`, `format`, `location`, `link`, `with`, `deadline`, and `state` as `confirmed`, `moved` or `cancelled`; `server/interviews.mjs` is the only place that says what the messages of an application mean together), and for the parts to come `candidate_id` and `match_id` on `staff_tasks` and `match_id` on `support_messages`. They are all empty for older rows.
 
-## 9. Apply Desk autopilot
+## 9. ApplyJet autopilot
 
 | Table | Purpose | Key columns | Written by | Read by | Personal data | Retention and deletion |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -241,7 +241,7 @@ Automations engine (`automations.mjs`, `automation-api.mjs`):
 | `light:<stepId>` | Last status light (`step.light`) the Workflow view saw for each step, kept by `automations.mjs` |
 | `record:<keyId>:<recordKey>` | Idempotency for `/api/automation/*` records |
 
-Apply Desk (`applydesk-autopilot.mjs`, `details-checklist.mjs`):
+ApplyJet (`applydesk-autopilot.mjs`, `details-checklist.mjs`):
 
 | Key | Use | Removed on account deletion |
 | --- | --- | --- |
@@ -256,7 +256,7 @@ Apply Desk (`applydesk-autopilot.mjs`, `details-checklist.mjs`):
 | `applydesk-mail:<candidateId>` | Mail tick state for the customer's mailbox | Yes |
 | `applydesk-mail-cursor:<candidateId>` | Mail tick cursor | Yes |
 | `applydesk-mbox:<candidateId>`, `applydesk-mbox-try:<candidateId>:<...>`, `applydesk-mbox-task:<candidateId>:<...>` | Mailbox health markers | Yes |
-| `applydesk-weekly:<candidateId>`, `applydesk-weekly-try:<candidateId>:<...>` | Markers of the Apply Desk weekly email, which was removed on 23 Dec 2026. Nothing writes them any more | Yes |
+| `applydesk-weekly:<candidateId>`, `applydesk-weekly-try:<candidateId>:<...>` | Markers of the ApplyJet weekly email, which was removed on 23 Dec 2026. Nothing writes them any more | Yes |
 | `applydesk-pause-mail:<candidateId>` | The email "paused" waits: it goes out when the pause has lasted 10 minutes | Yes |
 | `applydesk-start-mail:<candidateId>` | The email "started" waits after a start in Control: the 5-minute job sends it | Yes |
 | `applydesk-seen:<hash>` | A mail message already handled (hash of candidate and message id) | No (hash only) |
@@ -315,7 +315,7 @@ Both use `server/forget.mjs`, which decides what is this person's and what may b
 | `0018` | Agent link: `agent_keys`, `agent_leases`, `agent_records`; unique email on `candidates` |
 | `0019` | Activity log columns |
 | `0022` | Operations CRM: `crm_settings`, `crm_jobs`, `crm_daily_counts`, `staff_projects`, `staff_tasks`, `staff_task_comments` |
-| `0023` | Apply Desk detail: `agent_records_extra` |
+| `0023` | ApplyJet detail: `agent_records_extra` |
 | `0024` | `candidate_links`, `application_updates` |
 | `0025` | `customer_services` |
 | `0026`, `0027` | Knowledge base; automations |
@@ -324,7 +324,7 @@ Both use `server/forget.mjs`, which decides what is this person's and what may b
 | `0033` | `inbound_mail` (branch only) |
 | `0034` | `applydesk_cloud_sessions` (branch only) |
 | `0035` | Word copy of a tailored CV: `docx_key`, `docx_filename`, `docx_bytes`, `docx_sha256` on `application_cv_versions` (add-only) |
-| `0036` | Apply Desk Connections: `site`, `status`, `attention_*`, `last_revealed_by`, `received_at` on `applydesk_portal_accounts`; new `applydesk_collect_links` (add-only) |
+| `0036` | ApplyJet Connections: `site`, `status`, `attention_*`, `last_revealed_by`, `received_at` on `applydesk_portal_accounts`; new `applydesk_collect_links` (add-only) |
 | `0037` | Operations alerts and backups: `ops_alerts`, `ops_runs`, `ops_error_counts`, `ops_backup_files` |
 | `0038` | Cover letter text per tailored CV: `cover_letter_text` on `application_cv_versions` (add-only) |
 | `0039` | New `mail_drafts` (add-only): customer emails waiting for a team member's approval |

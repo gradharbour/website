@@ -1,4 +1,4 @@
-// Operations > Apply queue: every role the Apply Desk hands to the team, by state. The page only presents and sends the
+// Operations > Apply queue: every role ApplyJet hands to the team, by state. The page only presents and sends the
 // person's choice; the server (server/applydesk-autopilot.mjs) checks the role, the take, whether the customer's applications are on, and every move.
 // The note on a role is for the team: it stands on the row and never reaches the customer. The message for the customer has its own box,
 // under "Ask the customer".
@@ -534,7 +534,7 @@ function rowFor(item) {
       item.reason && !DONE.includes(item.state) ? chip(REASONS[item.reason] || item.reason, item.state === 'needs-person' ? 'warn' : 'muted') : null,
       item.advertClosedAt ? chip('Advert closed', 'warn') : null,
       daysAhead(item).map((mark) => chip(...mark)),
-      // A role the customer applied to on their own (recorded by Apply Desk) says so.
+      // A role the customer applied to on their own (recorded by ApplyJet) says so.
       item.appliedBy === 'customer' ? chip('Applied by the customer', 'muted') : null,
       me.dashboards ? el('a', { class: 'aq-dash', href: customerDashboard(item.candidateId, 'applications?job=' + encodeURIComponent(item.matchId)), target: '_blank', rel: 'noopener',
         'aria-label': 'Dashboard of ' + item.customer + ', opens in a new tab', text: 'Dashboard' }) : null),
@@ -1002,7 +1002,7 @@ whenStaffReady((session) => {
   readCount(true).catch(() => {});
   const started = new Promise((resolve) => whenViewOpens(root, resolve)).then(async () => {
     const refresh = () => { tell(''); return reload().catch((error) => tell(error.message, true)); };
-    root.replaceChildren(el('h2', { text: 'Apply queue' }), el('p', { text: 'Roles the Apply Desk hands to the team. Take a role to work on it; the take lasts 2 hours.' }),
+    root.replaceChildren(el('h2', { text: 'Apply queue' }), el('p', { text: 'Roles ApplyJet hands to the team. Take a role to work on it; the take lasts 2 hours.' }),
       el('button', { type: 'button', class: 'button secondary', text: 'Refresh queue', onclick: refresh }), frame(), resultsPanel());
     try {
       const gone = linkedRole() ? await show({ match: linkedRole() }) : false;

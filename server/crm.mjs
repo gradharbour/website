@@ -40,7 +40,7 @@ const CRM_DEFAULTS = {
   tasks: { assignMail: false }, // what is due comes in the morning email (team-work.mjs)
   channels: { linkedin: '', facebook: '', instagram: '', youtube: '', x: '' },
   sheet: { enabled: false },
-  // Apply Desk autopilot (applydesk-autopilot.mjs): who is the owner of the queue, whether the team may decide for customers who gave the
+  // ApplyJet autopilot (applydesk-autopilot.mjs): who is the owner of the queue, whether the team may decide for customers who gave the
   // standing OK, and how many customers one cloud run works on at once (1 to 8). accountAccessLive: the new
   // wording for the customer's consent to use their LinkedIn or Indeed account is public (details-checklist.mjs).
   applydesk: { owner: null, accountAccessLive: false, parallel: 4 },

@@ -1,4 +1,4 @@
-# Apply Desk cloud browser (Task 20)
+# ApplyJet cloud browser (Task 20)
 
 Apply from a hosted browser, so no team PC is needed, and approve from a phone. Code: `server/applydesk-cloud.mjs`; checks: `server/check-applydesk-cloud.mjs`; migration `0034_applydesk_cloud.sql`.
 
@@ -28,7 +28,7 @@ The customer dashboard has no list of these accounts (23 Dec 2026): the team con
 
 ## Switching it on (owner only, nothing is on by default)
 
-- Apply Desk settings: `cloudLive` (default off) and `ownerWhatsapp` (the owner's own number; alerts go there). Without WhatsApp connected only the email and task go.
+- ApplyJet settings: `cloudLive` (default off) and `ownerWhatsapp` (the owner's own number; alerts go there). Without WhatsApp connected only the email and task go.
 - A browser provider must be connected: an object at `env.APPLYDESK_BROWSER` with `open({contextId, url, idleMs}) → {sessionId}` (idleMs is the provider's own limit for a session nobody types in: 2 hours), `look(sessionId) → {text, flags, atReview}` (flags: `captcha`, `password-field`, `code-field`), `fill(sessionId, {fields, cv, coverLetter, bank}) → {typed, unanswered}`, `liveView(sessionId) → url`, `submit(sessionId) → {screenshot}`, `close(sessionId)` (must wipe the context). The adapter for Cloudflare Browser Run is `server/applydesk-browser.mjs` (added 15 Dec 2026). It is used whenever the `BROWSER` binding in `wrangler.jsonc` is present. Without the binding, start answers 503 "The cloud browser is not connected yet." Check: `server/check-applydesk-browser.mjs` drives a real local Chrome against test forms. The adapter clears cookie banners on its own (reject first; accept or close only inside a cookie/consent box; never Submit or any other button) and, when an employer page opened with `?gh_jid=` has no form but embeds a Greenhouse board, opens the board's own job page. Only a visible CAPTCHA pauses a role; Google's invisible reCAPTCHA badge is ignored, and software never solves a CAPTCHA.
 
 Final approval rechecks both `cloudLive` and `GRADHARBOUR_SUBMISSIONS_ENABLED`. If either is off or missing, approval returns 409 without submitting. Keep real submissions disabled. The live view and the phone controls are in the Apply queue (issue #63): see "Apply queue" in `docs/OPERATIONS.md`.

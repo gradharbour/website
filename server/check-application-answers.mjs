@@ -249,7 +249,7 @@ await call(SETTINGS, { method: 'PUT', headers: admin, data: { owner: null, teamD
 const version = (await call(SETTINGS, { headers: owner })).version;
 settings = await call(SETTINGS, { method: 'PUT', headers: owner, data: { owner: null, teamDecidesLive: false, parallel: 4, accountAccessLive: true, version } });
 assert.equal(settings.settings.accountAccessLive, true);
-{ const change = JSON.parse(sql.prepare("SELECT details FROM staff_activity WHERE action = 'Changed Apply Desk settings' ORDER BY id DESC LIMIT 1").get().details);
+{ const change = JSON.parse(sql.prepare("SELECT details FROM staff_activity WHERE action = 'Changed ApplyJet settings' ORDER BY id DESC LIMIT 1").get().details);
   assert.deepEqual([change.before.accountAccessLive, change.after.accountAccessLive], [false, true], 'accountAccessLive before and after are audited'); }
 await call(SETTINGS, { method: 'PUT', headers: owner, data: { owner: null, teamDecidesLive: false, parallel: 4, accountAccessLive: 'yes' } }, 422);
 list = await mine('c-gate');

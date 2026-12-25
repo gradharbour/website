@@ -83,7 +83,7 @@ async function api(request, env, url) {
   // Public health for an outside uptime monitor: states only, no data (ops-alerts.mjs, docs/OPERATIONS.md).
   if (pathname === '/api/health') return opsHealthRoute(request, env);
   if (pathname === '/api/background/application-service') return serviceTick(request, env, url);
-  // Apply Desk agents sign each call with their own key and never use a person's session (agents.mjs).
+  // ApplyJet agents sign each call with their own key and never use a person's session (agents.mjs).
   if (pathname.startsWith('/api/agent/')) return agentRoute(request, env, url);
   // Outside tools (Zapier, Make) sign each call with an owner-made automation key (automation-api.mjs).
   if (pathname.startsWith('/api/automation/')) return automationApiRoute(request, env, url);

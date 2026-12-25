@@ -193,7 +193,7 @@ DB.prepare = (query) => (/SET decline_reason/.test(query) ? Object.assign(new St
 try { await decide(w, { decision: 'decline', reason: 'pay' }, owner, 503); } finally { DB.prepare = working; }
 assert.equal(sql.prepare('SELECT decision FROM matches WHERE id = ?').get(w).decision, 'pending', 'no reason saved: not declined either');
 assert.equal(sql.prepare('SELECT state FROM applydesk_queue WHERE match_id = ?').get(w).state, 'ready-to-decide');
-const declinedInLog = () => sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Apply Desk team declined a role'").get().n;
+const declinedInLog = () => sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'ApplyJet team declined a role'").get().n;
 assert.equal(declinedInLog(), 0, 'and nothing in the log');
 await decide(w, { decision: 'decline', reason: 'pay' });
 assert.deepEqual({ ...sql.prepare('SELECT decision, decline_reason FROM matches WHERE id = ?').get(w) }, { decision: 'declined', decline_reason: 'pay' });
@@ -307,7 +307,7 @@ const chromePath = [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/App
   .find((path) => path && existsSync(path));
 if (!chromePath) {
   if (process.env.CI) throw new Error('No Chrome found for the forms check: set CHROME_PATH.');
-  console.log('Apply Desk forms check: parts 1 and 2 passed; no local Chrome, so the form part was skipped.');
+  console.log('ApplyJet forms check: parts 1 and 2 passed; no local Chrome, so the form part was skipped.');
   process.exit(0);
 }
 const QUESTIONS = `<label for="sp">Will you now or in the future require visa sponsorship? *</label>
@@ -413,7 +413,7 @@ try {
   assert.equal(await peek(signIn.sessionId, 'location.pathname'), '/sign-in-next', 'Continue is never pressed on a page with a password box');
   assert.equal(await peek(signIn.sessionId, "document.querySelector('[name=password]').value"), '', 'and the password box stays empty');
   await provider.close('local');
-  console.log('Apply Desk forms check passed: answer plan, decline reasons, results by source, paused questions with a task, typed answers, real forms with Next.');
+  console.log('ApplyJet forms check passed: answer plan, decline reasons, results by source, paused questions with a task, typed answers, real forms with Next.');
 } finally {
   chrome.kill();
   server.close();

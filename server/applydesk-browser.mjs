@@ -1,8 +1,8 @@
-// Apply Desk cloud browser provider on Cloudflare Browser Run (the BROWSER binding in wrangler.jsonc). It is the object
+// ApplyJet cloud browser provider on Cloudflare Browser Run (the BROWSER binding in wrangler.jsonc). It is the object
 // applydesk-cloud.mjs calls env.APPLYDESK_BROWSER: open, look, fill, liveView, submit, close (docs/APPLYDESK-CLOUD.md).
 // It speaks the Chrome DevTools Protocol over the binding's WebSocket, the same endpoints @cloudflare/puppeteer 2.x uses
 // (POST /v1/devtools/browser?keep_alive= to start a browser, GET /v1/devtools/browser/<id> with Upgrade: websocket to drive
-// it), so the site needs no npm package. Each Apply Desk session is its own remote browser: nothing is shared between roles.
+// it), so the site needs no npm package. Each ApplyJet session is its own remote browser: nothing is shared between roles.
 // What it never does: type a password or a one-time code, solve or skip a CAPTCHA, or press Submit on its own. submit() runs
 // only from applydeskCloudApprove, after a named person approved the filled page.
 // Limits (Browser Run, checked 15 Dec 2026): a browser closes after keep_alive with no connection, at most 20 minutes; the
@@ -289,7 +289,7 @@ const BROWSER_GREENHOUSE = (openedUrl) => `(() => {${BROWSER_HELPERS}
   return null;
 })()`;
 // The provider. transport: { acquire(keepAliveMs) -> browser id, connect(browser id) -> WebSocket-like } so the checks can
-// drive a local Chrome (and an optional mapUrl(url) -> url to send the Greenhouse board address to a local page); readCv(cv) -> Uint8Array | null reads the tailored CV from the file store. The session id Apply Desk
+// drive a local Chrome (and an optional mapUrl(url) -> url to send the Greenhouse board address to a local page); readCv(cv) -> Uint8Array | null reads the tailored CV from the file store. The session id ApplyJet
 // stores is "<browser id>|<tab id>": every later step works in the tab open() used, never a popup that opened since.
 function applydeskBrowserProvider(transport, readCv) {
   const split = (sessionId) => { const [browser, target] = String(sessionId).split('|'); return { browser, target: target || null }; };

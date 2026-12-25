@@ -20,7 +20,7 @@ Related documents:
 | Where data lives | [DATA-STORAGE.md](DATA-STORAGE.md) |
 | Operations (CRM, team screens, automations) | [CRM.md](CRM.md), [OPERATIONS.md](OPERATIONS.md), [BOOKINGS.md](BOOKINGS.md), [FUNNEL.md](FUNNEL.md), [WHATSAPP.md](WHATSAPP.md) |
 | Application engine and agent link | [APPLICATION-SERVICE.md](APPLICATION-SERVICE.md), [AGENT-LINK.md](AGENT-LINK.md) |
-| Apply Desk autopilot | [superpowers/HANDOFF-apply-desk-autopilot.md](superpowers/HANDOFF-apply-desk-autopilot.md), [superpowers/TESTING-GUIDE-apply-desk.md](superpowers/TESTING-GUIDE-apply-desk.md), [APPLYDESK-CLOUD.md](APPLYDESK-CLOUD.md) |
+| ApplyJet autopilot | [superpowers/HANDOFF-apply-desk-autopilot.md](superpowers/HANDOFF-apply-desk-autopilot.md), [superpowers/TESTING-GUIDE-apply-desk.md](superpowers/TESTING-GUIDE-apply-desk.md), [APPLYDESK-CLOUD.md](APPLYDESK-CLOUD.md) |
 
 ## 1. What GradHarbour is
 
@@ -141,7 +141,7 @@ There are no `import` statements and no npm packages. `server/build.mjs` concate
 | Application engine (older path) | `application-service.mjs`, `application-jobs.mjs`, `application-admin.mjs` (also customer export and deletion), `forget.mjs` (what deleting a customer and Erase in Contacts share: what is this person's, and what stays because it may be somebody else's), `job-mailbox.mjs`, `job-messages.mjs`, `job-updates.mjs`, `public-job-sources.mjs` |
 | Pilot controls (older path) | `pilot-availability.mjs`, `pilot-controlled.mjs`, `pilot-identity.mjs`, `pilot-notices.mjs`, `pilot-operations.mjs` |
 | Agent link | `agents.mjs`, `engine-link.mjs` (beats, orders, evaluations, facts), `engine-settings.mjs` (the one list of settings), `engine-staff.mjs` (Control, the team's side), `live.mjs`, `cv-panel.mjs`, `job-fits.mjs` and `team-work.mjs` (small parts that later pages build on), `applydesk-contacts.mjs` (hiring contacts), `scrape-studio.mjs` (jobs from the team's own scraper, and the team's requests to it: `docs/SCRAPE-STUDIO.md`) |
-| Apply Desk autopilot | `applydesk-autopilot.mjs` (live), `applydesk-vault.mjs` (live), `applydesk-connections.mjs` (on the branch, not live), `applydesk-cloud.mjs` (on the branch, not live), `support-inbox.mjs` (on the branch, not live), `details-checklist.mjs` (on the branch, not live) |
+| ApplyJet autopilot | `applydesk-autopilot.mjs` (live), `applydesk-vault.mjs` (live), `applydesk-connections.mjs` (on the branch, not live), `applydesk-cloud.mjs` (on the branch, not live), `support-inbox.mjs` (on the branch, not live), `details-checklist.mjs` (on the branch, not live) |
 | WhatsApp | `whatsapp.mjs` |
 | Tests | 33 `check-*.mjs` scripts |
 
@@ -219,7 +219,7 @@ Details, in the order the code runs them:
    - `/api/bridge/*` (key `GRADHARBOUR_BRIDGE_KEY`).
    - `/api/feed/*` (key `GRADHARBOUR_FEED_KEY`).
    - Public forms: `/api/signup`, `/api/contact`, `/api/book`, `/api/fit-check`, `/api/cv-check-lead`, `/api/funnel-event`, `/api/intro-call*`. Each accepted submission adds an activity row without copying the form text.
-   - Collect-login (Apply Desk Connections, on the branch): `POST /api/collect-login/check` and `POST /api/collect-login`, plus the page `/collect-login` (`no-store`, `noindex`). The one-use token is the only key; 10 tries per 15 minutes per address, and the `RATE_LIMIT_FORMS` binding. The customer's own page has no list of these accounts.
+   - Collect-login (ApplyJet Connections, on the branch): `POST /api/collect-login/check` and `POST /api/collect-login`, plus the page `/collect-login` (`no-store`, `noindex`). The one-use token is the only key; 10 tries per 15 minutes per address, and the `RATE_LIMIT_FORMS` binding. The customer's own page has no list of these accounts.
    - `/api/background/health` (key `GRADHARBOUR_HEALTH_KEY`) and `/api/background/application-service` (POST with Bearer `GRADHARBOUR_SERVICE_RUN_KEY`).
    - `/api/agent/*` (agent bearer key).
    - `/api/automation/*` (`gau_` keys).
@@ -304,7 +304,7 @@ The full list is `staffNeed` in `server/staff.mjs`. `server/check-staff-roles.mj
 | --- | --- |
 | `0 8 * * *` | `publicCleanup` (old website records, see DATA-MODEL). On Mondays also the weekly customer reports (`customerScheduled`). |
 | `0 7 * * *` | `accessScheduled`: service-access emails |
-| `*/5 * * * *` | `automationTick`: the automation rules queue. It also drives Apply Desk reminders, the mail tick, vault purge and reseal, the watchdog, mailbox health, the needs-a-person digest and the cloud session sweep. |
+| `*/5 * * * *` | `automationTick`: the automation rules queue. It also drives ApplyJet reminders, the mail tick, vault purge and reseal, the watchdog, mailbox health, the needs-a-person digest and the cloud session sweep. |
 | `15 * * * *` | `opsHourly` (`server/ops-alerts.mjs`): the self-check that emails the owners about open alerts. At 03:15 UTC it first runs the daily backup, the retention limits and the deletion reminders. It sends the morning emails of the team (`workMorning`). It carries on a Monday run that has more reports to make, and from 09:00 UTC on the 1st it makes the monthly reports (`customerMonthlyDue`). |
 
 The scheduled handlers also depend on the Apps Script bridge for outgoing company mail (section 9).
@@ -463,7 +463,7 @@ The record of 15 December 2026, from `docs/superpowers/HANDOFF-apply-desk-autopi
 | 7 | Customers tab control | Built and reviewed on the branch, not released |
 | 8 | Apply queue view in Operations | Built and reviewed on the branch, not released. Issue #63 (the cloud controls in the queue: Start in the cloud, Open live view, Done, continue, Approve and submit, Close) is fixed on the branch |
 | 11 | Public wording draft | In Akshay's PR #61, which waits for the founder's written OK. Nothing public changes before then. |
-| 12 | Docs and full verification | Done on the branch (docs commit "docs: Apply Desk autopilot operations") |
+| 12 | Docs and full verification | Done on the branch (docs commit "docs: ApplyJet autopilot operations") |
 
 Migrations `0033` and `0034` are not applied to the live database. Files absent on `main`: `server/applydesk-cloud.mjs`, `server/support-inbox.mjs`, `server/details-checklist.mjs`, `dist/staff-apply-queue.js`.
 

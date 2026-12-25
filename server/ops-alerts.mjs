@@ -115,9 +115,9 @@ async function opsProblems(env, at) {
     stmt(db, 'SELECT updated_at AS at FROM automation_state WHERE key = ?', AUTOMATION_HEARTBEAT).first(),
     stmt(db, "SELECT MIN(started_at) AS at FROM ops_runs WHERE job = 'self-check'").first(),
     all(stmt(db, "SELECT detail FROM ops_runs WHERE job = 'automation-steps' AND started_at >= ? LIMIT 500", opsHoursAgo(at, 24))),
-    // Customer emails a sender refused (customer-links.mjs and the Apply Desk customer emails), by their activity rows.
+    // Customer emails a sender refused (customer-links.mjs and the ApplyJet customer emails), by their activity rows.
     stmt(db, `SELECT COUNT(*) AS n FROM staff_activity WHERE actor_kind = 'system' AND occurred_at >= ?
-      AND (action LIKE 'Email not sent:%' OR action IN (?, ?))`, opsHoursAgo(at, 24), ...applydeskBothNames('Apply Desk: customer email not sent')).first(),
+      AND (action LIKE 'Email not sent:%' OR action IN (?, ?))`, opsHoursAgo(at, 24), ...applydeskBothNames('ApplyJet: customer email not sent')).first(),
     // Customer emails that should have gone by now, by the sender's own rules (serviceMailDue): nothing goes to an account that is being
     // deleted, except the team's answer to a message that person wrote.
     stmt(db, `SELECT COUNT(*) AS n, MIN(next_at) AS oldest FROM service_mail WHERE kind IN (${CUSTOMER_MAIL_KINDS}) AND sent_at IS NULL
@@ -155,7 +155,7 @@ async function opsProblems(env, at) {
   const heartbeatLate = opsHoursAgo(at, OPS_HEARTBEAT_MINUTES / 60);
   if (heartbeat?.at ? heartbeat.at < heartbeatLate : Boolean(firstCheck?.at && firstCheck.at < heartbeatLate)) {
     add('heartbeat:automations', 'red', 'The 5-minute job has ' + (heartbeat?.at ? 'not finished since ' + heartbeat.at.slice(0, 16).replace('T', ' ') + ' UTC' : 'never finished'),
-      'Customer emails, Apply Desk reminders and automations wait until it runs again. Check the */5 cron trigger in Cloudflare and Workers Logs.');
+      'Customer emails, ApplyJet reminders and automations wait until it runs again. Check the */5 cron trigger in Cloudflare and Workers Logs.');
   }
   let waitingSince = {};
   try { waitingSince = JSON.parse(stepWaits?.value || '{}'); } catch { waitingSince = {}; }
@@ -215,7 +215,7 @@ async function opsProblems(env, at) {
     const ends = agentKeyEnds(key.createdAt);
     if (ends > opsHoursAgo(at, -AGENT_KEY_WARN_DAYS * 24)) continue;
     add('agent-key:' + key.name, 'amber', 'Agent key "' + key.name + '" ' + (ends <= at ? 'has ended' : 'ends on ' + day(ends)),
-      'Make a new key in Operations > Team > Apply Desk agents (revoke, then create) and give it to the agent.');
+      'Make a new key in Operations > Team > Keys for ApplyJet and Scrape Studio (revoke, then create) and give it to the agent.');
   }
   if (pendingFiles.n) add('files:pending', 'amber', pendingFiles.n + ' deleted CV file(s) are still in storage', 'Use "Retry file removal" in ' + DELETION_PLACE + ' (' + automationOrigin(env) + '/staff#service-operations).');
   if (mailFails.n) add('mail:failed', 'amber', mailFails.n + ' email(s) through the Gmail bridge failed in 24 hours', 'Operations > Settings > Gmail bridge lists them.');

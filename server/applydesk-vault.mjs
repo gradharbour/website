@@ -1,4 +1,4 @@
-// Apply Desk portal accounts vault (spec 2026-12-13-apply-desk-autopilot-design.md, "Portal accounts"): the passwords of the
+// ApplyJet portal accounts vault (spec 2026-12-13-apply-desk-autopilot-design.md, "Portal accounts"): the passwords of the
 // accounts the team makes on employers' portals for a customer, kept encrypted, one row per customer and host.
 // Routes (a person on the team; the password is never listed, logged, put in an error or in the activity text):
 //   GET    /api/staff/candidates/:id/portal-accounts                       'ops'  -> { accounts: [{ id, host, loginEmail, createdAt, updatedAt, lastRevealedAt }] }

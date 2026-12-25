@@ -2,7 +2,7 @@
 // which follows section 5.2 of the WhatsApp agent design). One place for what we tell customers: FAQ answers, facts,
 // policies, services and reply templates. Admins and owners save drafts; only owners publish, archive, roll back or load
 // the starter library (staffNeed in staff.mjs). Readers use only the published snapshot: the WhatsApp assistant
-// (whatsapp.mjs), the reply templates in Messages (knowledgeTemplates) and Apply Desk (agentKnowledge). The public pages
+// (whatsapp.mjs), the reply templates in Messages (knowledgeTemplates) and ApplyJet (agentKnowledge). The public pages
 // do not read it yet.
 // Every save checks the version it started from, so two people editing one entry never overwrite each other (409).
 // Every publish, archive and rollback adds a kb_versions row, raises the library version and writes an activity row that

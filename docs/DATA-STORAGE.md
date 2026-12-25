@@ -20,10 +20,10 @@ Customer and Secret data never go in git, in a chat, in an email to the team or 
 |---|---|---|---|
 | Website code, `server/`, `dist/`, `docs/` | Code | This repo | Team with repo access |
 | ApplyJet code and its demo client: `applyjet/` | Code (made-up people only) | This repo | Team with repo access |
-| Accounts, profiles, services, matches, applications, statuses, activity log | Customer | Cloudflare D1 database `DB` | The customer (their own), owners and admins in Operations, Apply Desk agents (by candidate id and email) |
+| Accounts, profiles, services, matches, applications, statuses, activity log | Customer | Cloudflare D1 database `DB` | The customer (their own), owners and admins in Operations, ApplyJet agents (by candidate id and email) |
 | Uploaded and tailored CVs (PDF) | Customer | Cloudflare R2 bucket `gradharbour-uploads` | Same as above; downloads are attachments, never public links |
 | ApplyJet's client folders and database | Customer | Only on the agent computer, outside the repo, where `APPLYJET_CLIENTS` and `APPLYJET_DB` point (`docs/APPLYJET.md`) | The team member at that computer |
-| Apply Desk agent key (`gha_` + 43 characters) | Secret | `%USERPROFILE%\.gradharbour\agent.env`, or `agents\<name>.env` for several agents on one computer | That computer's user. The website keeps only a hash |
+| ApplyJet agent key (`gha_` + 43 characters) | Secret | `%USERPROFILE%\.gradharbour\agent.env`, or `agents\<name>.env` for several agents on one computer | That computer's user. The website keeps only a hash |
 | Website secrets and settings (mail, Google, Resend, owner emails) | Secret | Cloudflare secrets and variables | Owners with Cloudflare access |
 
 ## Guards

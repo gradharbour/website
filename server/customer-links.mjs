@@ -1,7 +1,7 @@
 // LinkedIn profile links, employer updates about applications and the weekly update email (migration 0024).
-// - A person's LinkedIn link is saved by the person (Details), the team (Operations) or an Apply Desk agent (with the
+// - A person's LinkedIn link is saved by the person (Details), the team (Operations) or an ApplyJet agent (with the
 //   LinkedIn deliverable). Until someone saves one, the link the person gave with their application service is shown.
-// - Employer updates are emails about an application: an Apply Desk agent reads them in the person's job-search
+// - Employer updates are emails about an application: an ApplyJet agent reads them in the person's job-search
 //   mailbox (record kind "email", docs/AGENT-LINK.md) or the team records them. The person sees each one, dated, under
 //   the application. A change of stage is sent apart as a status, so the stage history keeps one source.
 // - Customer email goes through the service gateway when one is set, else Cloudflare Email Sending (binding MAIL) from

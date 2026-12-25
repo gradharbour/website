@@ -1,4 +1,4 @@
-// Apply Desk forms, declines and results (audit items 45 and 56).
+// ApplyJet forms, declines and results (audit items 45 and 56).
 //   Form questions (45): the cloud browser lists the questions on an employer's form (dropdowns, radio buttons, check boxes, text
 //   boxes), applydeskFormPlan answers each one from the customer's saved answers and the answer bank only, and the browser sets those
 //   answers. A required question with no saved answer is never guessed: the session pauses and the role goes to Needs a person with

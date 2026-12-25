@@ -11,7 +11,7 @@ const APPLICATION_COLUMNS = `a.id, a.match_id AS matchId, m.company, m.role, m.l
   a.cv_version_id AS cvVersionId, v.filename AS cvFilename, v.ats_score AS atsScore, ${cvAtsKind('v')} AS atsKind,
   a.cover_letter AS coverLetter,
   CASE WHEN EXISTS (SELECT 1 FROM automation_state sa WHERE sa.key = 'applydesk-self-applied:' || a.match_id) THEN 'customer' ELSE 'team' END AS appliedBy`;
-// appliedBy: 'customer' when the person applied on their own and Apply Desk recorded it (agents.mjs, QA G14), else 'team'.
+// appliedBy: 'customer' when the person applied on their own and ApplyJet recorded it (agents.mjs, QA G14), else 'team'.
 const APPLICATION_SOURCE = 'FROM applications a JOIN matches m ON a.match_id = m.id LEFT JOIN application_cv_versions v ON v.id = a.cv_version_id';
 const APPLICATION_STATUSES = new Set(['submitted', 'interview', 'offer', 'rejected', 'withdrawn']);
 
@@ -25,7 +25,7 @@ const getApplication = (db, id) => stmt(db, `SELECT ${APPLICATION_COLUMNS} ${APP
 
 const candidateExists = (db, id) => stmt(db, 'SELECT id FROM candidates WHERE id = ?', id).first();
 
-// The one rule for approving or declining a role (the Apply Desk team, applydeskTeamDecide): the CV version must be the one
+// The one rule for approving or declining a role (the ApplyJet team, applydeskTeamDecide): the CV version must be the one
 // under review, the job must still be open, and only the first decision counts. won is false when the same decision
 // was already recorded (nothing changed); a different earlier decision, a stale CV or a closed job fail.
 // audit: (at) -> the audit statements, each written only when the one before it was, and after them anything else to save with the decision.

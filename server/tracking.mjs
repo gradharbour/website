@@ -52,7 +52,7 @@ async function applicationPage(db, candidateId, params) {
   }
 
   const applications = page.slice(0, TRACKER_PAGE_SIZE);
-  // The newest employer update of each application (an email Apply Desk read, or one the team recorded).
+  // The newest employer update of each application (an email ApplyJet read, or one the team recorded).
   const latest = await latestUpdates(db, candidateId, applications.map((row) => row.id));
   for (const row of applications) {
     const update = latest.get(row.id);

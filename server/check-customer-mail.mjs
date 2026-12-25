@@ -140,7 +140,7 @@ const weekly = internals.jobMailCopy({ kind: 'weekly', name: 'Aoife Byrne', payl
 assert.equal(weekly[0], 'Your GradHarbour weekly report');
 assert.match(weekly[1], /^Hi Aoife,\n\nHere is your weekly report\.\n\nApplications sent: 2\n/);
 assert.match(weekly[1], /Of the 8 roles applied for in the last 30 days, 3 have a reply so far \(38%\) and 1 an interview \(13%\)\./);
-assert.doesNotMatch(weekly[1], /Apply Desk/);
+assert.doesNotMatch(weekly[1], /Apply Desk|ApplyJet/);
 
 // ---------- 5. Drafts: made on the tick, never sent until a team member presses Send (items 32-35) ----------
 sql.prepare("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, created_at) VALUES ('m-1', 'aoife', 'Acme', 'Data Analyst', 'Dublin', 'https://example.com/1', '', ?)").run(iso(1));
@@ -185,7 +185,7 @@ assert.match(draftOf('ending-soon').body, /Reply to this email and we will send 
 assert.doesNotMatch(draftOf('ending-soon').body, /, in \d+ days?/, 'the draft can wait, so it counts no days');
 assert.match(draftOf('ending-soon').body, /ask for a refund within 14 days after it ends\. How to ask: https:\/\/gradharbour\.example\/refunds#interview-refund/);
 for (const row of drafts()) {
-  assert.doesNotMatch(row.subject + row.body, /!|€|£|\$|guarantee|Apply Desk|sign in/i, row.kind + ' follows the email copy rules');
+  assert.doesNotMatch(row.subject + row.body, /!|€|£|\$|guarantee|Apply Desk|ApplyJet|sign in/i, row.kind + ' follows the email copy rules');
   assert.match(row.body, /Thanks,\nThe GradHarbour team$/);
 }
 

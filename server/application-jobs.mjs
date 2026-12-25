@@ -119,7 +119,7 @@ async function serviceSaveDocument(env, row, job, profile) {
     stmt(db, 'UPDATE delegated_work SET cv_id=?,cv_hash=?,cover_text=?,cover_hash=? WHERE id=?',cvId,hash,cover,coverHash,row.id),
     stmt(db, 'DELETE FROM cv_cleanup WHERE id=?',cvId),
   ]);
-  // The Word copy forms get (audit item 66), kept with the version like an Apply Desk upload.
+  // The Word copy forms get (audit item 66), kept with the version like an ApplyJet upload.
   await env.BUCKET.put(cvDocxKey(cvId),docx,{ httpMetadata:{ contentType:DOCX_TYPE } });
   await run(stmt(db, 'UPDATE application_cv_versions SET docx_key=?,docx_filename=?,docx_bytes=?,docx_sha256=? WHERE id=? AND docx_sha256 IS NULL',
     cvDocxKey(cvId),docxFilename,docx.byteLength,await serviceHex(docx),cvId));
@@ -377,7 +377,7 @@ async function serviceTick(request,env,url) {
   try {
     const switches=await jobSwitches(db);
     if (!switches.discovery) discovery='paused';
-    // The old second engine is retired (company audit 16 Dec 2026, item 55): Apply Desk finds and applies now. It finds no new jobs and
+    // The old second engine is retired (company audit 16 Dec 2026, item 55): ApplyJet finds and applies now. It finds no new jobs and
     // starts no new work unless GRADHARBOUR_OLD_ENGINE is 'on'. Work already sent (checking) is still confirmed, and replies and
     // customer updates for it still run, so nothing in flight is lost.
     else if (env.GRADHARBOUR_OLD_ENGINE !== 'on') discovery='retired';

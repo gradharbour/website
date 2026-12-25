@@ -207,7 +207,7 @@ assert.match(mail.text, /\nFinished for you in December:\n- CV Rewrite\n/);
 assert.match(mail.text, /\nWhat happens next:\n- We are working on your LinkedIn Profile Optimisation\.\n/);
 assert.ok(mail.text.includes('Open this report (log in first): ' + origin + '/api/report/monthly?month=2026-12\nAll your reports: ' + origin + '/dashboard#reports'));
 assert.match(mail.text, /The GradHarbour team$/);
-assert.doesNotMatch(mail.text, /<b>|guarantee|automated|ATS score|Apply Desk|undefined|null|NaN/i);
+assert.doesNotMatch(mail.text, /<b>|guarantee|automated|ATS score|Apply Desk|ApplyJet|undefined|null|NaN/i);
 const quietMail = sent.find((message) => message.to === 'hana@example.com');
 assert.match(quietMail.text, /^Hi,\n\nHere is your monthly report, for December 2026\.\n\nNo applications went out in December\.\n/);
 assert.doesNotMatch(quietMail.text, /Of the 0 roles|undefined|null|NaN/);

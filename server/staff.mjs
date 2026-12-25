@@ -50,7 +50,7 @@ function staffNeed(pathname, method) {
   if (/^\/api\/staff\/application-updates\/[^/]+$/.test(pathname)) return 'delete';
   // A customer's paid services (service-access.mjs): the team sees them; only owners give, change or remove them.
   if (/^\/api\/staff\/candidates\/[^/]+\/services(\/[^/]+)?$/.test(pathname)) return method === 'GET' ? 'ops' : 'service-access';
-  // Apply Desk autopilot Start / Pause (applydesk-autopilot.mjs): owners and admins.
+  // ApplyJet autopilot Start / Pause (applydesk-autopilot.mjs): owners and admins.
   if (/^\/api\/staff\/candidates\/[^/]+\/autopilot$/.test(pathname)) return 'ops';
   // Details checklist (details-checklist.mjs): read it, ask the customer to update, tick the LinkedIn item: 'ops'.
   if (/^\/api\/staff\/candidates\/[^/]+\/details-checklist(\/(ask|tick))?$/.test(pathname)) return 'ops';
@@ -67,7 +67,7 @@ function staffNeed(pathname, method) {
   if (/^\/api\/staff\/apply-queue\/[^/]+\/cloud(\/(start|continue|approve|close))?$/.test(pathname)) return 'bookings';
   // Apply queue (list, take, release, move, decide): 'ops'.
   if (pathname === '/api/staff/apply-queue' || pathname.startsWith('/api/staff/apply-queue/')) return 'ops';
-  // Apply Desk settings: everyone with 'ops' reads them, only owners change them. The team's approval of a queued role is 'ops'.
+  // ApplyJet settings: everyone with 'ops' reads them, only owners change them. The team's approval of a queued role is 'ops'.
   if (pathname === '/api/staff/applydesk/settings') return method === 'GET' ? 'ops' : 'settings';
   // Control (engine-staff.mjs): everyone with 'ops' reads the values for everybody, only owners change them. Its other routes, CVs and jobs that fit are 'ops'.
   if (pathname === '/api/staff/engine/defaults') return method === 'GET' ? 'ops' : 'settings';
@@ -291,7 +291,7 @@ async function staffCandidate(db, id) {
   } : null } });
 }
 
-// A role a team member adds by hand joins the Apply queue in the same batch, waiting for the decision, whether or not Apply Desk runs
+// A role a team member adds by hand joins the Apply queue in the same batch, waiting for the decision, whether or not ApplyJet runs
 // for the customer: the queue is the only place a role can be decided, so without a row it could never be applied for (QA 23 Dec 2026).
 // The duplicate rule never closes it, because a person chose it: the note and the answer say what it looks like, and the team decides.
 // An agent's role gets its row from agentQueueRow (agents.mjs), with the run's reason and route; there a duplicate is closed.
@@ -328,7 +328,7 @@ function followUpDay(value, wrong = '') {
   if (value < '2020-01-01' || value > '2100-12-31') fail(422, wrong || 'Choose a follow-up date from 2020 to 2100.');
 }
 
-// link (Apply Desk, applydeskMove): { guard: [sql, ...params] only inserts while the queue row is still as expected, after(timestamp) -> statements run in the same batch }.
+// link (ApplyJet, applydeskMove): { guard: [sql, ...params] only inserts while the queue row is still as expected, after(timestamp) -> statements run in the same batch }.
 // Without link (the customer record, the agent link) the queue row follows the application here, so the two never disagree.
 async function recordApplication(request, db, user, link = null) {
   const data = await readJson(request);

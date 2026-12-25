@@ -74,7 +74,7 @@ function deliverableDetail(value) {
   }) });
 }
 
-// The team saves a status, note and file link; Apply Desk agents also send scores. A note or file link left out of the
+// The team saves a status, note and file link; ApplyJet agents also send scores. A note or file link left out of the
 // request keeps the saved one, and a score left out keeps the saved score.
 async function saveDeliverable(request, db, user, candidateId) {
   const input = await readJson(request, 8192);
@@ -148,7 +148,7 @@ function progressFirstReach(item, stage) {
   const dates = item.timeline.filter((step) => PROGRESS_REACH.indexOf(step.stage) >= index && step.date).map((step) => Date.parse(step.date)).filter(Number.isFinite);
   return dates.length ? Math.min(...dates) : null;
 }
-// What a message from an employer means, wherever it came in: an update that the team or Apply Desk recorded (application_updates) or a
+// What a message from an employer means, wherever it came in: an update that the team or ApplyJet recorded (application_updates) or a
 // message the engine read in the mailbox (job_mail_events). A receipt is no answer, and 'review' is not sorted yet. Every other kind is a
 // reply. The customer's page, the reports, the team's lists and the refund check all ask here (employerStep, or firstReachSql in a query),
 // so an invitation counts as an interview also when nobody changed the status of the application.
@@ -204,7 +204,7 @@ const SENT_DAY = 'COALESCE(a.submitted_on, substr(a.created_at, 1, 10))';
 // Progress timeline per shortlisted job, using the existing matches, decisions, delegated work, status events and tracked replies.
 const PROGRESS_ORDER = ['shortlisted', 'approved', 'declined', 'closed', 'submitted', 'reply', 'interview', 'offer', 'rejected', 'withdrawn'];
 
-// One row per shortlisted job. The team's view (staff) adds the CV file, the ATS breakdown, Apply Desk's fit, the cover letter, the
+// One row per shortlisted job. The team's view (staff) adds the CV file, the ATS breakdown, ApplyJet's fit, the cover letter, the
 // evidence link, why a job closed, where it stands in the Apply queue, and what the edit form of an application needs (note, follow-up day,
 // last change), so one answer fills the whole Jobs tab of the customer's window. The customer's own page (mine) has the roles of CUSTOMER_ROLES, each as customerRole
 // leaves it, without any of that (customer-dashboard.mjs).
@@ -291,7 +291,7 @@ async function customerProgress(db, candidateId, { staff = false, mine = false, 
     }
     const stage = timeline.reduce((best, item) => PROGRESS_ORDER.indexOf(item.stage) > PROGRESS_ORDER.indexOf(best) ? item.stage : best, 'shortlisted');
     const item = { id: row.id, company: row.company, role: row.role, location: row.location, stage, timeline };
-    // appliedBy: 'customer' only when the person applied on their own and Apply Desk recorded it (QA G14).
+    // appliedBy: 'customer' only when the person applied on their own and ApplyJet recorded it (QA G14).
     if (row.appliedBy === 'customer') item.appliedBy = 'customer';
     // Sent as an email, and the employer has not confirmed it yet.
     if (!row.applicationId && row.workState === 'emailed') item.unconfirmed = true;
@@ -422,7 +422,7 @@ async function bookSession(request, env, user) {
 const FOUNDER_ACCOUNTS = 200;
 // Active on Overview (the tile and its list): a role found in the last 30 days, Irish time.
 const activeSince = (today) => dublinMidnight(accessAddDays(today, -29));
-// What a row of the list is made from; customerRows adds the counts, scores, services and Apply Desk's state to it.
+// What a row of the list is made from; customerRows adds the counts, scores, services and ApplyJet's state to it.
 const customerRowQuery = (rest) => `SELECT c.id, c.email, c.lead_email AS lead, c.created_at AS joinedAt, ${CUSTOMER_NAME} AS name, s.weekly_goal AS weeklyGoal, s.permission_type AS type, s.permission_end AS endDate,
         json_extract(ap.profile_json, '$.visaType') AS visaType, json_extract(ap.profile_json, '$.visaExpiry') AS visaExpiry,
         ap.mode AS serviceMode, l.linkedin_url AS linkedinSaved, l.updated_at AS linkedinSavedAt, json_extract(ap.profile_json, '$.linkedin') AS linkedinGiven,
@@ -589,7 +589,7 @@ async function founderOverview(db) {
   const [own, engine, customers, leads, calls, pipeline, bookings, weekly] = await Promise.all([
     // replies: of the applications sent in the last 30 days, the ones that got a reply, so the rate next to it never passes 100%. A
     // reply that comes now to an older application is not in it (QA 23 Dec 2026). It is the customer's own rule (progressFirstReach):
-    // a message in the engine's mailbox or one that Apply Desk read or the team recorded, but never a receipt; an interview or an
+    // a message in the engine's mailbox or one that ApplyJet read or the team recorded, but never a receipt; an interview or an
     // offer counts too; and one application counts once.
     // Everything about the applications is counted on one way through them (own), and what the engine sent by email in engine.
     one(`SELECT COUNT(*) AS total, COUNT(CASE WHEN ${SENT_DAY} >= ?1 THEN 1 END) AS today, COUNT(CASE WHEN ${SENT_DAY} >= ?2 THEN 1 END) AS week, COUNT(CASE WHEN ${SENT_DAY} >= ?3 THEN 1 END) AS month,

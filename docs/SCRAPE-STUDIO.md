@@ -22,7 +22,7 @@ answer, and looks for new requests in between.
 
 ## The key
 
-An owner makes it in **Operations > Team > Apply Desk agents**: any name, and **What it opens** = **Scrape Studio only**. The key is
+An owner makes it in **Operations > Team > Keys for ApplyJet and Scrape Studio**: any name, and **What it opens** = **Scrape Studio only**. The key is
 shown once. Paste it in Scrape Studio under Connections, GradHarbour, Agent key. It works for 90 days; the owners get an alert 14
 days before it ends.
 

@@ -1,4 +1,4 @@
-// Operations > Team > Apply Desk agents. The owner creates one key per agent (shown once) and revokes keys; admins see
+// Operations > Team > Keys for ApplyJet and Scrape Studio. The owner creates one key per agent (shown once) and revokes keys; admins see
 // the list. Presentation only: the server checks the role on every request (server/agents.mjs).
 import { api, node, button, byId, tell, showList, refocus } from '/portal-shared.js';
 import { whenViewOpens } from '/staff-crm-kit.js';

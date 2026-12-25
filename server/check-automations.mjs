@@ -497,7 +497,7 @@ assert(loopTask, 'the task is made');
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM crm_jobs WHERE topic = 'task-assigned' AND ref_id = ?").get(loopTask.id).n, 0);
 loopR = await edit(loopR, { enabled: false });
 delete env.GRADHARBOUR_BRIDGE_KEY;
-// P. Apply Desk needs a person: an event with a reason filter, and the reminders run by the same 5-minute tick.
+// P. ApplyJet needs a person: an event with a reason filter, and the reminders run by the same 5-minute tick.
 sql.prepare("INSERT INTO candidates (id, email, created_at) VALUES ('c-ap', 'ap.customer@example.com', ?)").run(minutesAgo(10));
 let apSeq = 0;
 function apRole(state, reason, ageHours = 0) {
@@ -508,7 +508,7 @@ function apRole(state, reason, ageHours = 0) {
   return id;
 }
 const needsEvent = (await list()).events['applydesk.needs_person'];
-assert.deepEqual(needsEvent, { step: 'applications', fields: ['reason'], label: 'Apply Desk needs a person' });
+assert.deepEqual(needsEvent, { step: 'applications', fields: ['reason'], label: 'ApplyJet needs a person' });
 let apRule = (await create({ name: 'Captcha watch', step: 'applications', event: 'applydesk.needs_person', filterField: 'reason', filterValue: 'captcha', action: 'task',
   config: { title: 'Captcha {id}', assignee: 'owner@example.com' }, enabled: true, test: false })).rule;
 await tick();
@@ -544,7 +544,7 @@ assert.equal(apMail.length, 1, 'the tick sends the reminder once');
 assert.deepEqual(apMail[0].to, ['ap.customer@example.com']);
 sql.exec('DELETE FROM applydesk_queue');
 
-// Q. A busy tick (a rule on every event type) still runs the Apply Desk reminders, within the call limit.
+// Q. A busy tick (a rule on every event type) still runs the ApplyJet reminders, within the call limit.
 let busy = [];
 for (const rule of (await list()).rules.filter((item) => item.name.startsWith('Every '))) busy.push(await edit(rule, { enabled: true }));
 apRole('waiting-customer', 'account', 26);

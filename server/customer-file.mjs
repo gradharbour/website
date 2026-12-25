@@ -1,6 +1,6 @@
 // Customer file (Operations > Customers): everything GradHarbour holds about one customer on one page, for owners and
 // admins (the 'audit' permission). One read gathers the account and sign-in record, the profile, services, job work,
-// emails, support, calls, what the person sent before they had an account, Apply Desk work and the activity counts; the
+// emails, support, calls, what the person sent before they had an account, ApplyJet work and the activity counts; the
 // timeline (role-timeline.mjs) puts the records and the activity rows filed under the customer in one list. Secrets never leave the database: no password,
 // session, code or mailbox token hash, and no IP address (none is stored).
 //

@@ -1,4 +1,4 @@
-// Apply Desk Connections (spec 2026-12-15-apply-desk-connections-design.md, approved by the founder): the team connects and runs every one of a
+// ApplyJet Connections (spec 2026-12-15-apply-desk-connections-design.md, approved by the founder): the team connects and runs every one of a
 // customer's job accounts (job Gmail, LinkedIn, Indeed, Glassdoor, IrishJobs, Jobs.ie, any employer portal); the customer never signs in.
 // Passwords live in the encrypted vault (applydesk-vault.mjs) and are write-only: no list, log, error, audit, email or WhatsApp text has one.
 // Routes:

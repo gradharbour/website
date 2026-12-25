@@ -98,11 +98,11 @@ for (const [name, text] of sources) {
 for (const args of calls(sources.get('customer-setup.mjs'), 'setupActivity')) add([['Customer set-up: ' + (starts(args[2])?.[0][0] ?? ''), true]], 'customer-setup.mjs');
 for (const args of calls(sources.get('applydesk-autopilot.mjs'), 'log')) add(starts(args[0]) || [], 'applydesk-autopilot.mjs');
 add(lines(['Granted admin access', 'Granted booking access', 'Removed admin access', 'Removed booking access']), 'staff.mjs, straight into the table');
-add([['Asked the engine: ', true], ['Apply Desk started', false], ['Apply Desk paused', false], ['Apply Desk daily cap set to ', true], ['Set the weekly goal to ', true], ['Removed the weekly goal', false], ['Changed the engine settings', false]], 'engine-staff.mjs, straight into the table');
+add([['Asked the engine: ', true], ['ApplyJet started', false], ['ApplyJet paused', false], ['ApplyJet daily cap set to ', true], ['Set the weekly goal to ', true], ['Removed the weekly goal', false], ['Changed the engine settings', false]], 'engine-staff.mjs, straight into the table');
 assert.deepEqual(unread, [], 'log lines whose words this check can not read: list them in VALUES');
 // "Decline for many" in the Apply queue (feat/cv-panel) writes all its lines in one statement. So this holds before and after that merge.
 const many = /INSERT INTO staff_activity/.test(sources.get('applydesk-autopilot.mjs')) ? ['applydesk-autopilot.mjs'] : [];
-if (many.length) add(lines(['Apply Desk team declined a role', 'Apply Desk declined a role after the block: ']), 'applydesk-autopilot.mjs, many at once');
+if (many.length) add(lines(['ApplyJet team declined a role', 'ApplyJet declined a role after the block: ']), 'applydesk-autopilot.mjs, many at once');
 // Lines written without one of the helpers. A new place belongs in the list above.
 assert.deepEqual([...sources].flatMap(([name, text]) => [...text.matchAll(/INSERT INTO staff_activity/g)].map(() => name)).sort(), [...many, 'common.mjs', 'customer-view.mjs', 'engine-staff.mjs', 'engine-staff.mjs', 'staff.mjs', 'team-work.mjs']);
 const engineLabels = /const label = \{([\s\S]*?)\}\[kind\]/.exec(sources.get('engine-staff.mjs'))?.[1] || '';
@@ -111,16 +111,16 @@ const table = liveTable();
 const knows = ({ words, open }) => !liveArea(words).unknown || (open && table.some(({ start }) => start.startsWith(words)));
 assert.deepEqual([...expected.values()].filter((item) => !knows(item)).map((item) => item.words + ' (' + item.where + ')'), [], 'actions without an area in LIVE_AREAS (server/live.mjs)');
 assert(expected.size > 150, 'the actions were read: ' + expected.size);
-// The tool changes its name from Apply Desk to ApplyJet. The log keeps its old lines, so both names lead to the same area.
-const named = [...expected.values()].map(({ words }) => words).filter((words) => words.includes('Apply Desk'));
+// The tool is called ApplyJet and was called Apply Desk. The log keeps its older lines, so both names lead to the same area.
+const named = [...expected.values()].map(({ words }) => words).filter((words) => words.includes('ApplyJet'));
 assert(named.length > 15, 'lines with the name of the tool: ' + named.length);
 for (const words of named) {
-  const { area, need, page } = liveArea(words), other = liveArea(words.replace('Apply Desk', 'ApplyJet'));
-  assert.deepEqual([other.area, other.need, other.page, Boolean(other.unknown)], [area, need, page, false], words + ' with the name ApplyJet');
+  const { area, need, page } = liveArea(words), other = liveArea(words.replace('ApplyJet', 'Apply Desk'));
+  assert.deepEqual([other.area, other.need, other.page, Boolean(other.unknown)], [area, need, page, false], words + ' with the old name');
 }
 // And the other way round: no words that nobody writes, except the general ones.
-const general = /^(POST|PUT|PATCH|DELETE) \/|^Apply Desk$|^\*/;
-const unused = table.filter(({ start }) => !general.test(start) && !start.includes('ApplyJet') && ![...expected.values()].some(({ words }) => words.startsWith(start) || start.startsWith(words)));
+const general = /^(POST|PUT|PATCH|DELETE) \/|^(Apply Desk|ApplyJet)$|^\*/;
+const unused = table.filter(({ start }) => !general.test(start) && !start.includes('Apply Desk') && ![...expected.values()].some(({ words }) => words.startsWith(start) || start.startsWith(words)));
 assert.deepEqual(unused.map(({ start }) => start), [], 'words in LIVE_AREAS that no action starts with');
 assert.equal(new Set(table.map(({ start }) => start)).size, table.length, 'each beginning stands in one area');
 assert(LIVE_AREAS.every(({ area }) => ['queue', 'engine', 'jobs', 'messages', 'tasks', 'work', 'other', null].includes(area)));
@@ -189,8 +189,8 @@ const zero = log('Signed in', { subject: 'mate' });
 assert.deepEqual(await call('/api/staff/changes', owner), { id: zero, all: false, changes: [], runs: [] }, 'the first question gives the number only');
 assert.deepEqual(await news(zero), { id: zero, all: false, changes: [], runs: [] });
 {
-  log('Apply Desk moved a role to Ready to apply', { customer: 'cara', subject: 'm-1' });
-  log('Apply Desk moved a role to Ready to apply', { customer: 'cara', subject: 'm-1' });
+  log('ApplyJet moved a role to Ready to apply', { customer: 'cara', subject: 'm-1' });
+  log('ApplyJet moved a role to Ready to apply', { customer: 'cara', subject: 'm-1' });
   log('Facts confirmed', { customer: 'dan', subject: 'dan', who: 'owner' });
   log('Website message updated', { subject: 'e-1' });
   log('Task moved to Done', { subject: 't-1' });
@@ -251,18 +251,18 @@ assert.deepEqual(await news(zero), { id: zero, all: false, changes: [], runs: []
   assert(dbCalls <= 3, 'three database calls at the most: ' + dbCalls);
   assert.deepEqual(await call('/api/changes', dan), { id: 0 }, 'the facts of dan are not on his page');
   // What the team does behind the page does not move the number, nor does anything about somebody else.
-  for (const action of ['Apply Desk took a role', 'Apply Desk paused', 'Asked the engine: search', 'Run summary', 'Roles evaluated', 'Facts changed', 'Customer file opened', 'Customer dashboard viewed', 'Email sent: welcome', 'Portal password viewed',
+  for (const action of ['ApplyJet took a role', 'ApplyJet paused', 'Asked the engine: search', 'Run summary', 'Roles evaluated', 'Facts changed', 'Customer file opened', 'Customer dashboard viewed', 'Email sent: welcome', 'Portal password viewed',
     'LinkedIn login received from the customer', 'Hiring contacts synced', 'Email draft approved and sent: reminder', 'Base CV read']) log(action, { customer: 'cara', subject: 'cara' });
   log('Application updated', { customer: 'dan', subject: 'a-2' });
   assert.deepEqual(await call('/api/changes', cara), { id: about });
   for (const action of made.WORK_ACTIONS) log(action, { customer: 'cara', subject: 'cara' });
   assert.deepEqual(await call('/api/changes', cara), { id: about }, 'who of the team does what is not told to a customer');
-  for (let n = 0; n < 45; n += 1) log('Apply Desk took a role', { customer: 'cara', subject: 'm-1' });
+  for (let n = 0; n < 45; n += 1) log('ApplyJet took a role', { customer: 'cara', subject: 'm-1' });
   assert.deepEqual(await call('/api/changes', cara), { id: about }, 'also when many of them came since');
   assert(dbCalls <= 3, 'three database calls at the most: ' + dbCalls);
   const page = ['CV uploaded', 'Support reply sent', 'Job closed', 'Set the weekly goal to 20 applications', 'Removed the weekly goal', 'Employer update recorded: interview', 'Employer update: rejected', 'Tailored CV added', 'Weekly report sent',
     'Gave Application Support access (bought 2026-12-01, expires 2027-01-01)', 'Updated CV Rewrite to delivered', 'Application service paused', 'Job mailbox disconnected', 'LinkedIn link saved', 'Customer set-up: form saved', 'POST /api/support/:id/replies',
-    'Apply Desk team declined a role', 'Asked the customer to update their details (2 items)', 'Email draft approved and sent: support-answer', 'Support mail receipt sent'];
+    'ApplyJet team declined a role', 'Asked the customer to update their details (2 items)', 'Email draft approved and sent: support-answer', 'Support mail receipt sent'];
   let last = about;
   for (const action of page) { log(action, { customer: 'cara', subject: 'cara' }); const { id } = await call('/api/changes', cara); assert.notEqual(id, last, action); last = id; }
   // The team's look at this customer's page gets the same number, and a booking teammate gets none.
@@ -536,8 +536,8 @@ assert.deepEqual(await news(zero), { id: zero, all: false, changes: [], runs: []
   // Today, Pipeline and the older engine in Control: which areas make which answer old. The log lines are those that change the answer.
   const about = /const ABOUT = \{(.*?)\};/.exec(await read('staff-command.js'))[1];
   const areas = (name) => [...new RegExp('\\[' + name + '\\]: \\[([^\\]]*)\\]').exec(about)[1].matchAll(/'(\w+)'/g)].map((match) => match[1]);
-  for (const [name, actions] of Object.entries({ OVERVIEW: ['Application updated', 'Support message sent', 'Weekly report sent'], PROGRESS: ['Match added', 'Apply Desk started', 'Apply Desk paused', 'Apply Desk daily cap set to 6', 'Set the weekly goal to 10'],
-    FUNNEL: ['Fit check received', 'Lead status changed'], ENGINE: ['Apply Desk paused', 'Account opened', 'Data deletion requested', 'Email not sent: welcome', 'Jobs received from Scrape Studio: 3'] })) {
+  for (const [name, actions] of Object.entries({ OVERVIEW: ['Application updated', 'Support message sent', 'Weekly report sent'], PROGRESS: ['Match added', 'ApplyJet started', 'ApplyJet paused', 'ApplyJet daily cap set to 6', 'Set the weekly goal to 10'],
+    FUNNEL: ['Fit check received', 'Lead status changed'], ENGINE: ['ApplyJet paused', 'Account opened', 'Data deletion requested', 'Email not sent: welcome', 'Jobs received from Scrape Studio: 3'] })) {
     for (const action of actions) assert(areas(name).includes(liveArea(action).area), name + ' is old after "' + action + '"');
   }
 }

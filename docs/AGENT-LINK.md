@@ -54,7 +54,7 @@ GradHarbour through `/api/agent/*` (server/agents.mjs). Every change by anyone i
 10. **Closed jobs.** A job the employer closed before anyone applied is sent as `close`. The person then sees it as
    closed for 14 days, with nothing to do. Nobody can approve or decline it, upload a CV for it or record an
    application for it. A job that already has an application stays open: send its outcome as a status.
-11. **Team-only detail.** Apply Desk's fit, the ATS breakdown, the cover-letter flag and the reason a job closed are
+11. **Team-only detail.** ApplyJet's fit, the ATS breakdown, the cover-letter flag and the reason a job closed are
    shown to the team only (the Operations pipeline, the person's drill-down and the CRM export). The person's own page
    has the job, its steps, the CV and the cover letter that were sent and the evidence link, never a score, a missing
    keyword or a note. The `notes` of a match and of an application are not on that page, but they are in the copy of
@@ -64,7 +64,7 @@ GradHarbour through `/api/agent/*` (server/agents.mjs). Every change by anyone i
 
 ## Keys
 
-The owner creates a key in **Operations > Team > Apply Desk agents** (name: 2 to 40 of `a-z 0-9 -`, starting with a
+The owner creates a key in **Operations > Team > Keys for ApplyJet and Scrape Studio** (name: 2 to 40 of `a-z 0-9 -`, starting with a
 letter). The key (`gha_` + 43 characters) is shown once; only its SHA-256 is stored. Revoking stops it at once and
 frees its leases. Admins can see the list; only the owner creates or revokes.
 
@@ -133,7 +133,7 @@ https). A `match` may carry `runId`, the run that found it.
 | `close` | track | `reason` (up to 200 characters, for the team). Answers `updated`, or `duplicate` when the job is already closed; `404` without a match, `409` when the job has an application. |
 | `deliverable` | tailor | `service` (`cv`, `linkedin`, `cover-letter`, `interview`), `status` (`not_started`, `in_progress`, `delivered`), `score` and `scoreBefore` (whole numbers, 0 to 100), `detail`, `note` (up to 1000 characters), `fileUrl` (https), `profileUrl` (`linkedin` only: the person's LinkedIn profile link, such as `https://www.linkedin.com/in/name`; saved as their link, which the person and the team see). No `url`. Answers `updated` with id `<candidateId>:<service>`. |
 
-`fit` is Apply Desk's own view of a match, for the team: `{score, verdict, flags}`, with `score` a whole number from 0
+`fit` is ApplyJet's own view of a match, for the team: `{score, verdict, flags}`, with `score` a whole number from 0
 to 100, `verdict` up to 40 characters and `flags` up to 10 strings of up to 160 characters.
 
 `detail` holds the points of each part of a rubric, such as the 12 parts of the LinkedIn profile score:

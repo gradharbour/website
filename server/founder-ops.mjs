@@ -1,5 +1,5 @@
 // Founder ops (audit 16 Dec 2026, items 89, 90 and 94; docs/OPERATIONS.md "Founder digest, spend caps and refund checks").
-// - AI spend caps (item 90): the most WhatsApp AI answers and the most customer runs the Apply Desk cloud run may start in
+// - AI spend caps (item 90): the most WhatsApp AI answers and the most customer runs the ApplyJet cloud run may start in
 //   one Irish day. Owners set the first in Operations > Settings > AI spend caps and the second in Control > Defaults (crm_settings 'spend', defaults 100 and 50; 0
 //   stops them). Each is counted in ops_usage when it is let through. Past the cap a WhatsApp message goes to a person
 //   (handoff reason "Daily AI answer limit reached") and a new cloud run lease is refused (429) with the reason; the first

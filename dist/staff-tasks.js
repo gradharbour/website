@@ -393,7 +393,7 @@ async function ensureData() {
   return tasks.data || { tasks: [], projects: [], team: [], me: tasks.me.email, canManage: false, canDelete: false };
 }
 
-// The links in a task's notes, as buttons: an Apply Desk task names the role that waits ("…/staff#apply-queue?match=…",
+// The links in a task's notes, as buttons: an ApplyJet task names the role that waits ("…/staff#apply-queue?match=…",
 // applydeskNeedsTask in server/applydesk-autopilot.mjs), and in a text box nobody can press it. A link to this console closes the sheet
 // and goes there; anything else opens in a new tab.
 function noteLinks(notes) {
@@ -422,7 +422,7 @@ function roleOfTask(person, notes) {
     const found = await findCustomer({ email: person.value }).then((customer) => customer && shared('/api/staff/candidates/' + encodeURIComponent(customer.id) + '/progress')).catch(() => null);
     if (asked !== mine) return; // another one was chosen meanwhile
     roles = found?.applications || [];
-    // The last one: the notes of an Apply Desk task name a role above the line of this list.
+    // The last one: the notes of an ApplyJet task name a role above the line of this list.
     box.fill([...notes.value.matchAll(ROLE_LINK)].map(([, id]) => id).filter((id) => roles.some((item) => item.id === id)).at(-1));
     box.hidden = !roles.length;
   };

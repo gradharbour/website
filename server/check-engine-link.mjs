@@ -750,8 +750,8 @@ for (const [path, method] of [[E, 'POST'], [E + '/bulk', 'GET'], [E + '/orders',
   assert(calls <= 9, 'a bulk start: ' + calls + ' calls with the check of the role');
   assert.deepEqual([done.changed, [...done.customers].sort(), done.refused.map((item) => item.code)], [2, ['cara', 'dan'], ['unknown', 'same']]);
   assert.deepEqual(rowsOf("SELECT match_id AS id, candidate_id AS who, state FROM applydesk_queue WHERE match_id LIKE 'w-%' ORDER BY match_id"), [{ id: 'w-c', who: 'cara', state: 'ready-to-decide' }, { id: 'w-c-twin', who: 'cara', state: 'closed' }, { id: 'w-d', who: 'dan', state: 'ready-to-decide' }]);
-  assert.deepEqual([logOf('cara', 'Apply Desk started').length, logOf('dan', 'Apply Desk started').length, logOf('aoife', 'Apply Desk started').length], [1, 1, 0]);
-  assert.notEqual(logOf('cara', 'Apply Desk started')[0].tracking, logOf('dan', 'Apply Desk started')[0].tracking);
+  assert.deepEqual([logOf('cara', 'ApplyJet started').length, logOf('dan', 'ApplyJet started').length, logOf('aoife', 'ApplyJet started').length], [1, 1, 0]);
+  assert.notEqual(logOf('cara', 'ApplyJet started')[0].tracking, logOf('dan', 'ApplyJet started')[0].tracking);
   assert.deepEqual(mailKeys(), ['applydesk-start-mail:cara', 'applydesk-start-mail:dan'], 'the emails wait for the scheduled job');
   // Pressed twice, or with the version of before.
   assert.deepEqual((await bulk([['cara', '0.0'], ['dan', '1.0']], { running: true })).refused.map((item) => item.code), ['changed', 'same']);
@@ -780,7 +780,7 @@ for (const [path, method] of [[E, 'POST'], [E + '/bulk', 'GET'], [E + '/orders',
   between = () => put("UPDATE applydesk_autopilot SET version = 9, updated_by = 'other@example.com' WHERE candidate_id = 'cara'");
   const race = await bulk([['cara', '8.0'], ['dan', '2.0']], { dailyCap: 7 });
   assert.deepEqual([race.customers, race.refused.map((item) => [item.id, item.code])], [['dan'], [['cara', 'changed']]]);
-  assert.equal(logOf('cara', 'Apply Desk daily cap set to 7').length, 0);
+  assert.equal(logOf('cara', 'ApplyJet daily cap set to 7').length, 0);
   assert.equal(get("SELECT daily_cap AS cap FROM applydesk_autopilot WHERE candidate_id = 'cara'").cap, 6);
 
   // The goal of the week raises the version of the settings, so the second person is told.
@@ -1116,12 +1116,12 @@ for (const [path, method] of [[E, 'POST'], [E + '/bulk', 'GET'], [E + '/orders',
   assert(used - quiet <= 8, 'a start by itself takes ' + (used - quiet) + ' calls more than a check without one');
   assert.deepEqual(news().filter((row) => row.running).map((row) => [row.id, row.version, row.who]), [['new-last', 1, 'applydesk@system']], 'one a check, the newest service first; expired, ended, incomplete, paused and leaving customers never');
   assert.equal(get("SELECT state FROM applydesk_queue WHERE match_id = 'new-role'").state, 'ready-to-decide', 'the same Start as the button: the waiting roles go into the queue');
-  assert.deepEqual(rowsOf("SELECT actor_kind AS kind, actor_email AS who FROM staff_activity WHERE action = 'Apply Desk started' AND candidate_id = 'new-last'"), [{ kind: 'system', who: 'applydesk@system' }]);
+  assert.deepEqual(rowsOf("SELECT actor_kind AS kind, actor_email AS who FROM staff_activity WHERE action = 'ApplyJet started' AND candidate_id = 'new-last'"), [{ kind: 'system', who: 'applydesk@system' }]);
   assert.equal(get("SELECT COUNT(*) AS n FROM automation_state WHERE key IN ('applydesk-start-mail:new-last', 'applydesk-pause-mail-try:new-last')").n > 0, true, 'the email about the start waits or was tried');
   // Two checks at once start the next one once.
   await at(OPEN, () => Promise.all([job(), job()]));
   assert.deepEqual(news().filter((row) => row.running).map((row) => [row.id, row.version]).sort(), [['new-last', 1], ['new-old', 2]]);
-  assert.equal(get("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Apply Desk started' AND candidate_id = 'new-old'").n, 1);
+  assert.equal(get("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'ApplyJet started' AND candidate_id = 'new-old'").n, 1);
   assert.equal(get("SELECT daily_cap AS cap FROM applydesk_autopilot WHERE candidate_id = 'new-old'").cap, 5, 'the daily limit somebody chose stays');
   await check();
   assert.equal(news().filter((row) => row.running).length, 2, 'nobody else is ready');
@@ -1144,7 +1144,7 @@ for (const path of ['/api/progress', '/api/me/details']) {
   const copy = await call('/api/application-service/export', { headers: as('cara', 'cara@example.com') });
   const actions = copy.activity.map((row) => row.action);
   assert(logOf('cara', 'Asked the engine: Full run').length && logOf('cara', 'Took an order back from the engine').length, 'the team did ask');
-  assert(logOf('cara', 'Changed the engine settings').length && logOf('cara', 'Apply Desk daily cap set to 6').length, 'and changed settings');
+  assert(logOf('cara', 'Changed the engine settings').length && logOf('cara', 'ApplyJet daily cap set to 6').length, 'and changed settings');
   for (const action of ['Job applications started', 'Job applications daily cap set to 6']) assert(actions.includes(action), actions.join('; '));
   assert.doesNotMatch(actions.join('; '), /engine|evaluated|order|settings|drafted/i);
 }

@@ -69,7 +69,7 @@ function serviceAnswersProfile(data, draft, minimumPay) {
     portfolio: httpsUrl(data.portfolio, 'Portfolio or website'), diversity };
 }
 
-// The required application answers a profile still lacks, as customer labels. Apply Desk does not start until the list is empty.
+// The required application answers a profile still lacks, as customer labels. ApplyJet does not start until the list is empty.
 function serviceAnswersMissing(profile) {
   const p = profile || {};
   const blank = (key) => p[key] == null || String(p[key]).trim() === '';
@@ -166,7 +166,7 @@ async function serviceSettingSave(env, user, origin, { previous, mode, cvId, pro
   const db = env.DB;
   const changed = previous ? previous.mode !== mode : mode === 'active';
   const notice = changed ? 'mode-' + user.id + '-' + mode + '-' + at : null;
-  // QA 17 Dec 2026 (G12, as the Apply Desk pause): the "paused" or "stopped" email waits SERVICE_OFF_MAIL_MINUTES, and the
+  // QA 17 Dec 2026 (G12, as the ApplyJet pause): the "paused" or "stopped" email waits SERVICE_OFF_MAIL_MINUTES, and the
   // 5-minute tick sends it then. Switching back on in that time drops it and sends no "started" email either: the customer
   // was never told it was off. A later switch-off replaces an earlier one that has not gone yet.
   // "It is on" goes only to somebody whose Application Support runs: the details can be complete before the service starts.
