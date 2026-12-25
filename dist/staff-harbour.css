@@ -122,7 +122,7 @@ body.staff-page .s-access-form > label:first-child { flex: 1 1 300px; }
 body.staff-page .s-agent-key { margin-bottom: 10px; }
 body.staff-page .s-agent-key input { min-height: 40px; padding: 0 12px; }
 /* What is above the log looks like the filters of every other list. */
-html body.customer-page.dash.staff-page .s-activity-form > .pick > label { color: inherit; font: inherit; }
+html body.customer-page.dash.staff-page .s-activity-form > .pick > label { color: var(--d-ink-2); font-size: 13px; font-weight: 650; }
 body.staff-page .s-activity-form > :is(label, .pick) { gap: 4px; color: var(--d-ink-2); font-size: 13px; }
 body.staff-page .s-activity-form :is(input, select) { color: var(--ink); font-size: 14px; font-weight: 500; }
 body.staff-page #staff-activity { margin-top: 8px; }

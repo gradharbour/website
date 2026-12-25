@@ -975,6 +975,7 @@ try {
     assert.ok(log.requests.at(-1).endsWith('/api/staff/activity?person=owner%40example.com&customer=ada'), log.requests.at(-1));
     // An entry about a role leads to it, and Back leads to the log.
     await log.pick('#activity-search [name="topic"]', 'applications');
+    await log.quiet();
     await log.click('#staff-activity a.tl-title', 'Data Analyst');
     await log.sees('.cd-ws .cd-role[open]');
     await log.run('history.back()');
@@ -990,12 +991,14 @@ try {
     for (const most of [35, 50, 70]) { await log.click('#staff-activity .tl-more'); await log.until(`document.querySelectorAll('#staff-activity .tl li:not(.tl-day)').length === ${most}`, most + ' entries'); }
     assert.ok((await rows()).every((text) => text.startsWith('Filler')));
     // The newest search stands, also when an older one is answered after it.
+    const read = "performance.getEntriesByType('resource').filter((item) => item.name.includes('/api/staff/activity')).length";
+    const answered = await log.run(read);
     browser.late('owner', 'GET /api/staff/activity', 700);
     await log.pick('#activity-search [name="kind"]', 'staff');
     browser.late('owner', 'GET /api/staff/activity');
     await log.click('#activity-search button', 'Search');
     await log.sees('#staff-activity .tl-empty', 'Nothing recorded for this search.');
-    await log.quiet();
+    await log.until(read + ' === ' + (answered + 2), 'both answers');
     await log.sees('#staff-activity .tl-empty', 'Nothing recorded for this search.');
     await log.type('#activity-search [name="q"]', 'filler');
     await log.press('Enter');
