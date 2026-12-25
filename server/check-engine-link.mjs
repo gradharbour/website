@@ -656,9 +656,8 @@ for (const [path, method, data] of [[E], [E + '/runs'], [E + '/runs/r-1'], [E + 
 }
 await staff(E + '/defaults', { who: mate });
 await staff(E + '/defaults', { who: mate, method: 'PUT', data: { version: '', change: { customer: { 'schedule.min_fit': 80 } } } }, 403);
-// The addresses of the parts to come do not exist yet, and no wrong method answers.
-for (const path of [E + '/nothing', '/api/staff/cvs/x', '/api/staff/job-fits', '/api/staff/changes']) await staff(path, {}, 404);
-await call('/api/changes', { headers: aoife }, 404);
+// The addresses of the parts to come do not exist yet, and no wrong method answers. (What is new came with part 2: check-live.mjs.)
+for (const path of [E + '/nothing', '/api/staff/cvs/x', '/api/staff/job-fits']) await staff(path, {}, 404);
 for (const [path, method] of [[E, 'POST'], [E + '/bulk', 'GET'], [E + '/orders', 'GET'], [E + '/orders/1', 'GET'], [E + '/runs', 'DELETE'], [own('aoife'), 'DELETE']]) await staff(path, { method, data: method === 'GET' ? undefined : {} }, 405);
 
 // The values for everybody.
