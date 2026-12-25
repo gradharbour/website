@@ -3,6 +3,7 @@
 // works stays with the team: scores, missing keywords, notes, reminders, file names, and the roles it skipped or has not prepared yet
 // (Deepak, 23 Dec 2026: "only which are important and mandatory, most access and features remain with our backend team only").
 //   GET  /api/progress               Overview and Jobs: the roles, the paid services and the work on them, the sessions, the weekly goal
+//   GET, PUT /api/me/addresses       the email for applications and the personal email (POST /again sends its link once more; job-inbox.mjs)
 //   GET  /api/me/details             Details: the answers, what is still missing, the CV, the setting, the job-search mailbox
 //   PUT  /api/me/details             body { values: { <answer>: … } }: one part of the form or all of it. An answer that is not sent stays as it is
 //   POST /api/me/details/tick        body { item, done }: the ticks of the checklist that are the customer's (details-checklist.mjs)
@@ -322,6 +323,11 @@ async function customerDashboardRoute(request, env, url, user) {
     only('GET', 'PUT');
     return method === 'PUT' ? detailsSave(request, env, user) : json(await customerDetails(env, user));
   }
+  if (pathname === '/api/me/addresses') {
+    only('GET', 'PUT');
+    return method === 'PUT' ? addressesSave(request, env, user.id, { kind: 'customer', user }) : json(addressesView(await customerAddresses(env.DB, user.id)));
+  }
+  if (pathname === '/api/me/addresses/again') { only('POST'); return personalProofAgain(env, user.id, { kind: 'customer', user }); }
   if (pathname === '/api/me/details/tick') {
     only('POST');
     await detailsTick(request, env, user, user.id, false);

@@ -39,7 +39,16 @@ body.staff-page span.ctl-score { font-weight: 650; }
 body.staff-page span.ctl-score[data-tone="good"] { color: var(--d-good); }
 body.staff-page span.ctl-score[data-tone="warn"] { color: color-mix(in srgb, var(--d-warn) 80%, var(--ink)); }
 body.staff-page span.ctl-score[data-tone="bad"] { color: var(--d-bad); }
+body.staff-page .ctl-mail .crm-link { min-height: 32px; max-width: 108px; font-size: 13.5px; line-height: 1.3; text-align: left; }
+body.staff-page .ctl-mail .crm-link:not([data-tone]) { color: var(--d-ink-2); }
+body.staff-page .ctl-mail [data-tone="warn"] { color: color-mix(in srgb, var(--d-warn) 80%, var(--ink)); }
 body.staff-page .ctl-more { width: 1%; white-space: nowrap; }
+@media (min-width: 901px) and (max-width: 1400px) { /* twelve columns beside the menu: less air, so the table also fits with wider letters */
+  body.staff-page .ctl-table :is(th, td) { padding: 7px 3px; }
+  body.staff-page .ctl-table select { padding: 4px 3px; }
+  body.staff-page .ctl-who { min-width: 118px; }
+  body.staff-page .ctl-mail .crm-link { max-width: 92px; }
+}
 body.staff-page .ctl-set { display: none; }
 body.staff-page .ctl-customers > .button { justify-self: start; }
 
@@ -128,7 +137,10 @@ html body.customer-page.dash.staff-page .ctl-older > .portal-panel { margin: 0; 
   body.staff-page .ctl-table td.ctl-decide { grid-area: 3 / 2; }
   body.staff-page .ctl-table td.ctl-week { grid-area: 3 / 3; }
   body.staff-page .ctl-table td.ctl-score { grid-area: 3 / 4; }
-  body.staff-page .ctl-table td.ctl-more { display: flex; grid-area: 4 / 2 / auto / span 3; align-items: center; justify-content: space-between; width: auto; }
+  body.staff-page .ctl-table td.ctl-mail { display: flex; grid-area: 4 / 2 / auto / span 3; align-items: center; gap: 8px; }
+  body.staff-page .ctl-table td.ctl-mail::before { content: attr(data-label); color: var(--d-ink-2); font-size: 12.5px; }
+  body.staff-page .ctl-mail .crm-link { max-width: none; }
+  body.staff-page .ctl-table td.ctl-more { display: flex; grid-area: 5 / 2 / auto / span 3; align-items: center; justify-content: space-between; width: auto; }
   body.staff-page .ctl-set { display: inline-flex; }
   body.staff-page .ctl :is(.ctl-strip button, .cd-drop, .crm-link, .cd-name, .ctl-problem, .button) { min-height: 44px; }
   body.staff-page .ctl-wide { display: none; }

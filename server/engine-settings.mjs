@@ -186,11 +186,12 @@ const ENGINE_REV = `(SELECT revision FROM application_permissions WHERE candidat
   (SELECT version FROM engine_settings WHERE candidate_id = c.id) AS revSettings,
   (SELECT weekly_goal FROM candidate_search_preferences WHERE candidate_id = c.id) AS revGoal,
   (SELECT substr(id, 1, 8) FROM candidate_cvs WHERE candidate_id = c.id) AS revCv,
-  (SELECT version FROM customer_facts WHERE candidate_id = c.id) AS revFacts`;
+  (SELECT version FROM customer_facts WHERE candidate_id = c.id) AS revFacts,
+  (SELECT jobs_at FROM customer_addresses WHERE candidate_id = c.id) AS revAddress`;
 function engineRev(parts, services, sharedAt) {
   const last = services.map((live) => live.expiresOn).sort().at(-1) || '';
   return ['p' + (parts.revPermission ?? 0), 'a' + (parts.revSwitch ?? 0), 'e' + (parts.revSettings ?? 0), 'g' + (parts.revGoal ?? 0), 'c' + (parts.revCv || 0),
-    's' + services.length + (last && '-' + last.replaceAll('-', '')), 'f' + (parts.revFacts ?? 0), 'd' + (Date.parse(sharedAt || '') || 0).toString(36)].join('.').slice(0, 64);
+    's' + services.length + (last && '-' + last.replaceAll('-', '')), 'f' + (parts.revFacts ?? 0), ...(parts.revAddress ? ['m' + Math.floor(Date.parse(parts.revAddress) / 1000).toString(36)] : []), 'd' + (Date.parse(sharedAt || '') || 0).toString(36)].join('.').slice(0, 64);
 }
 
 // After how many days without an answer the team follows up with an employer (gh.follow_days), as SQL: the customer's own value, else the

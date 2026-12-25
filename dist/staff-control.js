@@ -27,8 +27,10 @@ const part = {}; // the places of the customers' view
 // Counted here from the lines, so they follow each change.
 const failed = (row) => row.lastRun?.state === 'failed' && !row.now;
 const TESTS = { running: (row) => place(row) === 'running', paused: (row) => place(row) === 'paused', ready: (row) => place(row) === 'ready', blocked: (row) => place(row) === 'blocked',
-  failed, silent: (row) => Boolean(row.now?.silent), check: (row) => row.facts === 'check' };
-const FILTERS = [['', 'All states'], ['running', 'Running'], ['paused', 'Paused'], ['ready', 'Ready to start'], ['blocked', 'Blocked'], ['failed', 'Last run failed'], ['silent', 'No sign from the tool'], ['check', 'Facts to check']];
+  failed, silent: (row) => Boolean(row.now?.silent), check: (row) => row.facts === 'check',
+  // Not connected: no mail of theirs ever reached us.
+  mailbox: (row) => !['connected', 'silent'].includes(row.mailbox.state), 'mailbox-silent': (row) => row.mailbox.state === 'silent' };
+const FILTERS = [['', 'All states'], ['running', 'Running'], ['paused', 'Paused'], ['ready', 'Ready to start'], ['blocked', 'Blocked'], ['failed', 'Last run failed'], ['silent', 'No sign from the tool'], ['check', 'Facts to check'], ['mailbox', 'Mailbox not connected'], ['mailbox-silent', 'Mailbox silent']];
 const sum = (name) => s.rows.reduce((total, row) => total + row[name], 0);
 const queue = (state) => { window.dispatchEvent(new CustomEvent('gh:apply-queue', { detail: { state } })); location.hash = '#apply-queue'; };
 const startable = (row) => !row.running && ['ready', 'paused'].includes(row.state) && !row.visaEnded && !row.deleting;
@@ -109,6 +111,7 @@ function tr(row) {
     td('fit', 'Lowest fit', cell(row, 'schedule.min_fit', row.minFit, 'Lowest fit saved')),
     td('jobs', 'Jobs found', cell(row, 'gh.jobs', row.jobs.mode, 'Jobs found saved'), row.jobs.waiting ? el('button', { type: 'button', class: 'crm-link', 'data-id': row.id + ':found', text: '+' + (row.jobs.waiting > 99 ? '99' : row.jobs.waiting), 'aria-label': plural(row.jobs.waiting, 'found job') + ' of ' + who + ' to look at', onclick: () => found(row) }) : null),
     td('score', 'CV score', Number.isFinite(score) ? el('span', { class: 'ctl-score', 'data-tone': tone, 'data-tip': 'ATS Hound, the average of the CVs of the last 30 days. ' + scoreWord(score, 'ats-hound', row.cvLimits) + ': goal ' + row.cvLimits.goal + ', lowest ' + row.cvLimits.lowest + '.', tabindex: '0', text: String(score) }) : el('span', { text: '-', 'aria-label': 'None yet' })),
+    td('mail', 'Mailbox', el('button', { type: 'button', class: 'crm-link', 'data-id': row.id + ':mailbox', 'data-tone': ['silent', 'check'].includes(row.mailbox.state) ? 'warn' : null, text: row.mailbox.word, 'aria-label': 'Mailbox of ' + who + ': ' + row.mailbox.word, onclick: () => go(row, 'account', { part: 'Job mailbox' }) })),
     td('more', '', el('button', { type: 'button', class: 'button secondary compact ctl-set', 'data-id': row.id + ':settings', text: 'Settings', 'aria-label': 'Settings of ' + who, onclick: settings }),
       menu(row.id + ':more', 'More', () => [item('Settings', settings, { class: 'cd-pop-item ctl-wide' }), row.running ? item('Run now', () => askMany('run', [row.id])) : null, item('Overview', () => go(row, 'overview')), item('Details', () => go(row, 'details')), item('Jobs applied', () => go(row, 'jobs')), item('CVs', () => go(row, 'resume')), item('Reports and emails', () => go(row, 'emails')),
         item('Messages', () => document.dispatchEvent(new CustomEvent('gh:open-message', { detail: { name: row.email } }))), item('Their runs', () => setView('runs', { customer: row.id })), item('Jobs found', () => found(row)),
@@ -117,7 +120,7 @@ function tr(row) {
 const found = (row) => window.dispatchEvent(new CustomEvent('gh:jobs-for', { detail: { id: row.id } }));
 
 // ---------- Drawing ----------
-const HEADS = ['Customer', 'State', 'Lead', 'Now', 'To decide', 'Week', 'A day', 'Fit', 'Jobs found', 'CVs', ''];
+const HEADS = ['Customer', 'State', 'Lead', 'Now', 'To decide', 'Week', 'A day', 'Fit', 'Jobs found', 'CVs', 'Mailbox', ''];
 function buildCustomers() {
   part.strip = el('div', { class: 'ctl-strip', role: 'group', 'aria-label': 'What stands where' });
   part.tool = el('div', { class: 'ctl-tool' });
@@ -140,7 +143,7 @@ function paintStrip() {
   const filter = (test, words) => ({ n: count(test), words, pressed: s.state === test, run: () => setFilter(s.state === test ? '' : test) });
   const items = [filter('running', 'running'), filter('paused', 'paused'), filter('ready', 'ready to start'), filter('blocked', 'blocked'),
     { n: sum('toDecide'), words: 'to decide', run: () => queue('ready-to-decide') }, { n: sum('needsPerson'), words: sum('needsPerson') === 1 ? 'needs a person' : 'need a person', run: () => queue('needs-person') },
-    filter('failed', 'failed'), filter('silent', 'without a sign'), filter('check', 'with facts to check')];
+    filter('failed', 'failed'), filter('silent', 'without a sign'), filter('check', 'with facts to check'), filter('mailbox-silent', 'with a silent mailbox')];
   keepFocus(part.strip, () => part.strip.replaceChildren(...items.filter((one, index) => one.n || !index || one.pressed).map(({ n, words, pressed, run }) =>
     el('button', { type: 'button', 'data-id': 'strip:' + words, 'aria-pressed': pressed === undefined ? null : String(pressed), onclick: run }, el('strong', { text: String(n) }), ' ' + words))));
 }

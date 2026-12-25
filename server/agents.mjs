@@ -873,7 +873,7 @@ async function agentRoster(env) {
   const weekStart = agentWeekStart();
   const at = now();
   const [people, roles, leases, autopilots, built, settings, services, shared, newest, version] = await Promise.all([
-    all(stmt(db, `SELECT c.id AS candidateId, c.email, p.name, sp.weekly_goal AS weeklyGoal, ${AGENT_PAUSED} AS paused, ${ENGINE_REV}
+    all(stmt(db, `SELECT c.id AS candidateId, c.email, ${applicationEmailSql('c')} AS applicationEmail, p.name, sp.weekly_goal AS weeklyGoal, ${AGENT_PAUSED} AS paused, ${ENGINE_REV}
       FROM application_permissions s JOIN candidates c ON c.id = s.candidate_id
       LEFT JOIN candidate_profiles p ON p.candidate_id = c.id
       LEFT JOIN candidate_search_preferences sp ON sp.candidate_id = c.id
@@ -897,9 +897,9 @@ async function agentRoster(env) {
   // autopilot: the switch is on for this person; paused: it was on once and the team turned it off; dailyCap: the most
   // applications a day; builtToday: tailored CVs synced for them today, without those the team asked for.
   // settingsRev, jobsRev: the tool reads the person's file again when one of them is not the one it has.
-  const working = people.map(({ candidateId, email, name, weeklyGoal, paused, ...parts }) => {
+  const working = people.map(({ candidateId, email, applicationEmail, name, weeklyGoal, paused, ...parts }) => {
     const live = services.get(candidateId) || [];
-    return { candidateId, email, name, weeklyGoal, appliedThisWeek: jobs.get(candidateId)?.appliedThisWeek || 0, services: live.filter((item) => AGENT_ANY_SERVICE.includes(item.service)),
+    return { candidateId, email, applicationEmail, name, weeklyGoal, appliedThisWeek: jobs.get(candidateId)?.appliedThisWeek || 0, services: live.filter((item) => AGENT_ANY_SERVICE.includes(item.service)),
       autopilot: autopilot.get(candidateId)?.running === 1, paused: paused === 1, dailyCap: autopilot.get(candidateId)?.dailyCap ?? AUTOPILOT_DEFAULT_CAP,
       builtToday: builtToday.get(candidateId) || 0, settingsRev: engineRev(parts, live, shared?.updatedAt), jobsRev: jobs.get(candidateId)?.jobsRev || null };
   }).filter((person) => person.services.length);
@@ -921,7 +921,7 @@ async function agentContext(request, env, candidateId, since = null) {
     knowledgeVersion({ ...env, DB: db }),
     all(stmt(db, `SELECT m.id, q.state AS queue, ${AGENT_ROLE_CHANGED} AS changedAt FROM ${AGENT_ROLES} WHERE m.candidate_id = ?`, person.candidateId)),
     all(stmt(db, "SELECT result_id AS id FROM agent_records WHERE candidate_id = ? AND kind = 'match'", person.candidateId)),
-    stmt(db, `SELECT ${ENGINE_REV} FROM candidates c WHERE c.id = ?`, person.candidateId).first(),
+    stmt(db, `SELECT ${ENGINE_REV}, ${applicationEmailSql('c')} AS applicationEmail FROM candidates c WHERE c.id = ?`, person.candidateId).first(),
     engineOwnRow(db, person.candidateId), engineSharedRow(db),
     stmt(db, `SELECT ${ENGINE_FACTS_SENT} FROM customer_facts WHERE candidate_id = ?`, person.candidateId).first(),
     liveLastNumber(db),
@@ -948,7 +948,8 @@ async function agentContext(request, env, candidateId, since = null) {
   const fresh = (matchId) => since === null || !role.has(matchId) || role.get(matchId).changedAt >= since;
   return json({ knowledgeVersion: version, settingsRev: engineRev(parts, person.services, shared?.updatedAt), jobsRev: roles.map((row) => row.changedAt).sort().at(-1) || null, logId: newest,
     settings: engineMerge(engineShared(shared?.value), engineParse(own?.settingsJson)), facts: engineFactsView(facts),
-    person: { ...summary, linkedin: linkedin.url }, profile: profile || null, form, preferences, deliverables,
+    // applicationEmail: the address for the CV and the forms. email stays the one that names the person in every call.
+    person: { ...summary, applicationEmail: parts?.applicationEmail || person.email, linkedin: linkedin.url }, profile: profile || null, form, preferences, deliverables,
     applications: applications.filter((application) => fresh(application.matchId)).map((application) => ({ ...application, updates: (byApplication.get(application.id) || [])
       .map(({ category, sender, subject, receivedAt, source }) => ({ category, sender, subject, receivedAt, source })) })),
     // queue: where the role stands in the team's queue, or null. addedBy: 'tool' for a role an agent brought, else 'team'.

@@ -14,14 +14,15 @@ async function forgetOurs(env) {
   return new Set([...(await crmTeam(env)).map((person) => person.email), cleanEmail(env.GRADHARBOUR_PUBLIC_EMAIL) || COMPANY_EMAIL_DEFAULT, INBOUND_ADDRESS]);
 }
 
-// What belongs to a customer account: { emails, goes, apart }. emails: the address they sign in with, the job mailbox they connected (not
+// What belongs to a customer account: { emails, goes, apart }. emails: the address they sign in with, the job mailbox they connected, their address for applications and their confirmed personal one (not
 // one that is ours, has another account, or is in Contacts for somebody with another account, as when two people share it), and the
 // addresses of goes. goes: the records in Contacts of these addresses, the ones the team merged into them, and the older one they were
 // merged into. A record whose address has another account belongs to somebody the team keeps. It stays (apart) and stands on its own again.
 async function forgetContacts(db, id, email, ours) {
-  const found = await all(stmt(db, `WITH mine AS (SELECT ?2 AS email UNION SELECT lower(m.address) FROM job_mailboxes m WHERE m.candidate_id = ?1
-        AND lower(m.address) NOT IN (SELECT value FROM json_each(?3)) AND NOT EXISTS (SELECT 1 FROM candidates c WHERE lower(c.email) = lower(m.address) AND c.id <> ?1)
-        AND NOT EXISTS (SELECT 1 FROM crm_people p JOIN crm_people o ON o.id = COALESCE(p.merged_into, p.id) OR o.merged_into = COALESCE(p.merged_into, p.id) WHERE p.email = lower(m.address)
+  const found = await all(stmt(db, `WITH theirs AS (SELECT lower(address) AS address FROM job_mailboxes WHERE candidate_id = ?1 UNION SELECT lower(jobs_email) FROM customer_addresses WHERE candidate_id = ?1 AND jobs_email IS NOT NULL
+        UNION SELECT lower(personal_email) FROM customer_addresses WHERE candidate_id = ?1 AND personal_proven_at IS NOT NULL),
+      mine AS (SELECT ?2 AS email UNION SELECT m.address FROM theirs m WHERE m.address NOT IN (SELECT value FROM json_each(?3)) AND NOT EXISTS (SELECT 1 FROM candidates c WHERE lower(c.email) = m.address AND c.id <> ?1)
+        AND NOT EXISTS (SELECT 1 FROM crm_people p JOIN crm_people o ON o.id = COALESCE(p.merged_into, p.id) OR o.merged_into = COALESCE(p.merged_into, p.id) WHERE p.email = m.address
           AND (o.candidate_id <> ?1 OR EXISTS (SELECT 1 FROM candidates c WHERE lower(c.email) = lower(o.email) AND c.id <> ?1)))),
       root AS (SELECT id FROM crm_people WHERE candidate_id = ?1 OR email IN (SELECT email FROM mine)
         OR (candidate_id IS NULL AND id IN (SELECT merged_into FROM crm_people WHERE email IN (SELECT email FROM mine))))

@@ -623,7 +623,7 @@ async function staffRoute(request, env, url, user) {
   if (studioResponse) return studioResponse;
   const engineResponse = await engineStaffRoute(request, env, url, user) || await cvPanelRoute(request, env, url, user) || await jobFitsRoute(request, env, url, user) || await liveStaffRoute(request, env, url, user) || await workRoute(request, env, url, user) || await roleTimelineRoute(request, env, url, user) || await employerMailRoute(request, env, url, user);
   if (engineResponse) return engineResponse;
-  const detailsResponse = await detailsStaffRoute(request, env, url, user) || await staffWeeklyGoal(request, env, url, user) || await staffDetails(request, env, url, user);
+  const detailsResponse = await detailsStaffRoute(request, env, url, user) || await staffWeeklyGoal(request, env, url, user) || await staffDetails(request, env, url, user) || await mailboxStaffRoute(request, env, url, user);
   if (detailsResponse) return detailsResponse;
   const whatsappResponse = await whatsappStaffRoute(request, env, url, user);
   if (whatsappResponse) return whatsappResponse;

@@ -1,4 +1,4 @@
-// The Account tab of a customer's window (staff-customer-window.js): the job accounts the team keeps for this customer, how they log in to
+// The Account tab of a customer's window (staff-customer-window.js): the job mailbox (staff-customer-mailbox.js), the job accounts the team keeps for this customer, how they log in to
 // GradHarbour and whether something is wrong there, and the history of their applications setting.
 // A saved password can be written and, on purpose, shown for half a minute; each time somebody looks is on record
 // (server/applydesk-connections.mjs, server/applydesk-vault.mjs). Data: /connections and /file of the customer.
@@ -6,6 +6,7 @@ import { api } from '/portal-shared.js';
 import { ACCOUNT_TROUBLE } from '/staff-lists.js';
 import { pick } from '/staff-pick.js';
 import { act, chip, copyButton, drop, el, facts, fold, labelled, later, line, miniForm, note, part, person, plural, shortList, when, words } from '/staff-customer-kit.js';
+import { mailboxPart } from '/staff-customer-mailbox.js';
 
 const METHOD = { google: 'Google', password: 'Email and password', email: 'Emailed code', platform: 'Hosting log-in' };
 const regions = typeof Intl.DisplayNames === 'function' ? new Intl.DisplayNames(['en'], { type: 'region' }) : null;
@@ -13,6 +14,7 @@ const where = (details) => [details?.method ? METHOD[details.method] || details.
 
 export function accountTab(pane) {
   return [
+    mailboxPart(pane),
     later(() => pane.ask('connections'), (data) => connections(pane, data), 'the job accounts'),
     later(() => pane.ask('file'), (file) => [logins(file), switches(file)], 'the log-ins'),
   ];
@@ -73,7 +75,7 @@ function connections(pane, data) {
       }
     }
     const row = line(item.label, [[item.loginEmail, item.lastUsedAt ? 'used ' + when(item.lastUsedAt) : ''].filter(Boolean).join(' · '), item.attentionReason, item.receivedAt ? 'From the customer, ' + when(item.receivedAt) : '',
-      item.lastRevealedBy ? 'Password shown to ' + item.lastRevealedBy + ', ' + when(item.lastRevealedAt) : '', item.site === 'job-email' && item.status !== 'connected' ? 'The customer connects it on their dashboard, under Details, logged in to their job Gmail.' : ''], chip(...(STATUS[item.status] || STATUS['not-set-up'])));
+      item.lastRevealedBy ? 'Password shown to ' + item.lastRevealedBy + ', ' + when(item.lastRevealedAt) : '', item.site === 'job-email' && item.status !== 'connected' ? 'Connect it above, under Job mailbox.' : ''], chip(...(STATUS[item.status] || STATUS['not-set-up'])));
     row.setAttribute('data-site', item.site);
     if (buttons.length) row.append(el('div', { class: 'cd-ws-actions' }, buttons));
     row.append(place);

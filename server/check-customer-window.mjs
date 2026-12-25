@@ -297,7 +297,7 @@ try {
     await own.close();
     const page = await browser.open('owner', '/staff#customers?customer=ada&tab=details');
     await page.until(loaded, "ada's details");
-    const groups = ['Contact', 'Right to work', 'Job wanted', 'Experience and education', 'More answers', 'Only for our team'];
+    const groups = ['Contact', 'Right to work', 'Job wanted', 'Experience and education', 'More answers', 'Only for our team', 'Email addresses'];
     // One after the other: the form of a group moves the groups below it.
     for (const [n, name] of groups.entries()) {
       await page.click('.cd-ws .cd-fold > summary', name);

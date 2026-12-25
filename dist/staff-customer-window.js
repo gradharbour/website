@@ -27,7 +27,7 @@ import { timelineTab } from '/staff-timeline.js';
 // Each tab: its name in an address, its label, its module, and the answers it needs first.
 const TABS = [['overview', 'Overview', overviewTab, ['progress', 'file']], ['jobs', 'Jobs applied', jobsTab, ['progress']], ['timeline', 'Timeline', timelineTab, ['timeline']], ['details', 'Details', detailsTab, ['details-checklist', 'application-service']],
   ['services', 'Services', servicesTab, ['services', 'progress']], ['resume', 'CVs', cvsTab, ['file', 'progress']], ['emails', 'Emails & reports', mailTab, ['file']],
-  ['account', 'Account', accountTab, ['connections', 'file']]];
+  ['account', 'Account', accountTab, ['connections', 'file', 'job-mailbox']]];
 const PLACE = '#customers?';
 // These answers have the record inside a key of the same name.
 const INSIDE = new Set(['file', 'autopilot']);

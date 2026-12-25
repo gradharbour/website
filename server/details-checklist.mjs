@@ -111,7 +111,7 @@ async function detailsChecklist(db, candidateId) {
   const [permission, cv, mailbox, settings, ticks] = await Promise.all([
     stmt(db, 'SELECT mode, profile_json, updated_at FROM application_permissions WHERE candidate_id = ?', candidateId).first(),
     getCv(db, candidateId),
-    jobMailboxRow(db, candidateId),
+    jobAddressRow(db, candidateId),
     applydeskSettings(db),
     // A plain prefix match (live 17 Dec 2026: the LIKE ... ESCAPE form failed on D1 on every load, so the checklist answered 503).
     all(stmt(db, 'SELECT key FROM automation_state WHERE substr(key, 1, length(?1)) = ?1', 'details-tick:' + candidateId + ':')),
@@ -146,7 +146,8 @@ async function detailsChecklist(db, candidateId) {
   else if (detailsDaysSince(cv.createdAt) >= DETAILS_CV_DAYS) add('CV', 'cv', 'CV uploaded', 'out-of-date', 'Your CV is over ' + DETAILS_CV_DAYS + ' days old. Upload a fresh one if anything changed.', true);
   else add('CV', 'cv', 'CV uploaded', 'done', '', true);
 
-  add('Job email', 'job-email', 'Job email connected', mailbox && !mailbox.disconnected_at ? 'done' : 'missing', 'Connect a separate job-search Gmail under Details.', false);
+  add('Job email', 'application-email', 'Email for applications', mailbox?.jobsEmail ? 'done' : 'missing', 'Optional. A new address that you use only for applications. Our team reads the answers of employers there.', false);
+  add('Job email', 'job-email', 'Job email connected', mailbox?.heard ? 'done' : 'missing', 'Our team connects it with you, once you have given the address.', false);
   // The LinkedIn and Indeed items show only while the owner has them on (Settings, accountAccessLive). They are never required.
   if (settings.accountAccessLive) {
     const tick = (item, label, why) => add('Job email', item, label, ticked.has(item) ? 'done' : 'missing', why, false);

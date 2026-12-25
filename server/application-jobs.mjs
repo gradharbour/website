@@ -162,7 +162,7 @@ async function serviceProcess(env, row, fresh) {
     await run(stmt(db,"UPDATE delegated_work SET state='matched',vacancy_json=?,reason='The vacancy changed and will be checked again.',cv_id=NULL,cv_hash=NULL,cover_text=NULL,cover_hash=NULL,next_at=? WHERE id=?",JSON.stringify(current),now(),row.id));
     return;
   }
-  const account = await stmt(db, "SELECT p.*, c.email FROM application_permissions p JOIN candidates c ON c.id=p.candidate_id JOIN candidate_cvs v ON v.candidate_id=p.candidate_id AND v.id=p.cv_id WHERE p.candidate_id=? AND p.mode='active'",row.candidate_id).first();
+  const account = await stmt(db, "SELECT p.*, c.email, (SELECT x.jobs_email FROM customer_addresses x WHERE x.candidate_id=c.id) AS jobs_email FROM application_permissions p JOIN candidates c ON c.id=p.candidate_id JOIN candidate_cvs v ON v.candidate_id=p.candidate_id AND v.id=p.cv_id WHERE p.candidate_id=? AND p.mode='active'",row.candidate_id).first();
   if (!account || account.revision !== row.permission_revision || isRetiredOperator(env, account.email)) {
     return serviceSetState(db,row.id,'matched','Applications are paused or stopped, or your details changed. This role is checked again.');
   }
@@ -175,7 +175,7 @@ async function serviceProcess(env, row, fresh) {
   if (issue) return serviceSetState(db,row.id,'skipped',issue);
 
   if (!row.cv_id) {
-    const doc = await serviceSaveDocument(env,row,job,{...p,email:account.email});
+    const doc = await serviceSaveDocument(env,row,job,{...p,email:account.jobs_email || account.email});
     row.cv_id = doc.cvId;
     row.cv_hash = doc.hash;
     row.cover_text = doc.cover;

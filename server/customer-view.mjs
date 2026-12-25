@@ -8,7 +8,7 @@
 const VIEW_OPENED = 'Customer dashboard viewed';
 const customerLook = (id) => '/dashboard?customer=' + encodeURIComponent(id);
 const VIEW_READS = [
-  /^(?:progress|changes|me\/(?:details|reports)|report\/(?:weekly|monthly)|sessions\/slots|support|support\/[^/]+\/replies|cv\/[^/]+)$/,
+  /^(?:progress|changes|me\/(?:details|addresses|reports)|report\/(?:weekly|monthly)|sessions\/slots|support|support\/[^/]+\/replies|cv\/[^/]+)$/,
   /^application-service\/[^/]+\/(?:cover|interview-prep|interview\.ics)$/,
 ];
 

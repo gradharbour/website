@@ -130,8 +130,8 @@ async function applydeskCloudInput(db, row) {
   const known = checklist.answers || profile;
   const fields = checklist.items.filter((item) => item.status === 'done' && APPLYDESK_PACK_ANSWERS[item.key] && String(known[APPLYDESK_PACK_ANSWERS[item.key]] ?? '') !== '')
     .map((item) => ({ key: item.key, label: item.label, value: text(known[APPLYDESK_PACK_ANSWERS[item.key]]) }));
-  // Name and email come from the customer's own record: the same ones the team uses on any application.
-  const person = await stmt(db, 'SELECT p.name, c.email FROM candidates c LEFT JOIN candidate_profiles p ON p.candidate_id = c.id WHERE c.id = ?', row.candidate_id).first();
+  // Name and email come from the customer's own record: the same ones the team uses on any application. The email is the one on the CV.
+  const person = await stmt(db, `SELECT p.name, ${applicationEmailSql('c')} AS email FROM candidates c LEFT JOIN candidate_profiles p ON p.candidate_id = c.id WHERE c.id = ?`, row.candidate_id).first();
   const name = String(person?.name || profile.name || '').trim().replace(/\s+/g, ' ');
   if (name) {
     const parts = name.split(' ');

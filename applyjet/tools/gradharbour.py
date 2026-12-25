@@ -463,7 +463,7 @@ def roster(link, store, save_it, data=None):
     people, out = ws.records(), []
     for row in rows:
         cid = known.get(row["candidateId"])
-        same = [] if cid else [c for c, r in people.items() if str(r.get("email")).strip().lower() == row["email"].lower()]
+        same = [] if cid else [c for c, r in people.items() if str(r.get("email")).strip().lower() in {row["email"].lower(), apply_from(row).lower()}]
         if ws.ME in same:
             out.append({"client": ws.ME, "name": row["name"] or row["email"], "state": "you", "why": "the owner is not made a client"})
         elif same and (len(same) > 1 or same[0] in here or not same_name(people[same[0]].get("name"), row["name"])):
@@ -476,6 +476,12 @@ def roster(link, store, save_it, data=None):
                 out.append({"client": cid, "name": row["name"] or row["email"], "state": "unsure", "why": str(e)})
     there = {row["candidateId"] for row in rows}
     return out + [off_list(link, store, cid, g, save_it) for cid, g in here.items() if cid != ws.ME and g["id"] not in there]
+
+
+def apply_from(person):
+    """The address on the CV and in forms: the one the customer made only for applications, else their account's. The account's address stays
+    the one that names the person in every call."""
+    return person.get("applicationEmail") or person["email"]
 
 
 def same_name(a, b):
@@ -513,7 +519,7 @@ def on_list(link, store, cid, row, save_it):
             clients.save(store, cid, **change)
         else:
             cid = new_client(link, store, row, name, new)
-        if save(store, cid, "clients", cid, {"name": name, "email": row["email"]}) + save_schedule(store, cid, limits) and state == "same":
+        if save(store, cid, "clients", cid, {"name": name, "email": apply_from(row)}) + save_schedule(store, cid, limits) and state == "same":
             state = "changed"
         settle(store, cid)
     return {"client": cid, "name": name, "state": state,
@@ -523,7 +529,7 @@ def on_list(link, store, cid, row, save_it):
 
 def new_client(link, store, row, name, new):
     """Record and folder. Paused at first: wake() starts the work once the team has confirmed their facts and nothing is missing."""
-    known = {**record_of(Person(link, row["candidateId"], row["email"]).read()), "name": name, "email": row["email"]}
+    known = {**record_of(Person(link, row["candidateId"], row["email"]).read()), "name": name, "email": apply_from(row)}
     cid = clients.new_id(store, name.partition("@")[0])          # without a name there, theirs is the email address for now
     clients.add(store, cid, **known, **new)
     remember(store, cid, "clients", cid, cid, known)
@@ -701,7 +707,7 @@ def facts_draft(ctx, cv=None):
         text = ", ".join(plain(v, 1500) for v in values if v not in EMPTY)
         return [f"- {label}: {text}"] if text else []
     typed = [plain(x, 2000) for x in str(form.get("facts") or "").splitlines() if x.strip()]
-    sure = {plain(x).casefold() for x in (form.get("name"), p.get("name"), form.get("phone"), p["email"]) if x}
+    sure = {plain(x).casefold() for x in (form.get("name"), p.get("name"), form.get("phone"), p["email"], apply_from(p)) if x}
     bare = lambda text: re.sub(r"\W+", " ", text).casefold().strip()
     cv, both = own_words.whole(cv or []), lambda text, lines: f" {bare(text)} " in f" {bare(' '.join(lines))} "
     if typed and all(both(x, typed) for x in cv):                 # the form has their CV as text: nobody has to read it twice
@@ -712,7 +718,7 @@ def facts_draft(ctx, cv=None):
     jobs = any(x.startswith("### ") for x in theirs_now["experience"])
     parts = {
         "Identity and contact": line("Name", form.get("name") or p.get("name")) + line("Location", form.get("city") or theirs.get("location"))
-        + line("Phone", form.get("phone")) + line("Email", p["email"]) + line("LinkedIn", form.get("linkedin") or p.get("linkedin"))
+        + line("Phone", form.get("phone")) + line("Email", apply_from(p)) + line("LinkedIn", form.get("linkedin") or p.get("linkedin"))
         + line("Website", form.get("portfolio")) + line("Languages", languages(form)),
         "Targets": line("Roles", form.get("roles") or theirs.get("targetRoles")) + line("Level", form.get("seniority"))
         + line("Location", form.get("locations")) + line("Kind of work", form.get("workModes"), form.get("employmentTypes"))

@@ -238,6 +238,10 @@ No binding or secret is needed to receive mail.
 
 **AI draft answers (off by default).** An owner can switch on "Make AI draft answers to support@ mail" in Operations > Messages > Emails to approve. Then the 5-minute check asks Claude (`ANTHROPIC_API_KEY`, model `WHATSAPP_AI_MODEL` or the default; both already used by WhatsApp) to answer a support@ mail from the last 48 hours using only published FAQ, fact, policy and service entries of the knowledge library. The answer becomes a draft marked "Support answer (AI draft)" with a note naming the entries it used, and is never sent until a team member checks every word and presses Send; a sent answer to a customer is added to their support thread, and the website message of anyone else is marked Replied. Mail about visas, permits, refunds, complaints, legal matters or deletion is left for a person, and an answer with a price, a promise, visa words, a link to another site, an entry the library does not have or anything the email rules refuse is dropped. Each mail is asked about once; at most 30 drafts a day and one per check. Without `ANTHROPIC_API_KEY` no AI draft is made and the receipt still goes.
 
+## Job mailboxes
+
+`docs/JOB-MAILBOX.md` is the one page: the two settings a founder makes once in Cloudflare, how a mailbox is connected, and what to do when one goes quiet. In short: each customer can have an email for applications (on the CV and in forms) and a personal one that gets a copy of the reports. The mailbox of the first one forwards to a secret address `jobs+...@gradharbour.com`; the Worker reads each mail with the rules of the employer emails and moves the role. Owners and admins see and change it under the customer, Account, "Job mailbox". Control has the column "Mailbox". The task "Job mailbox is silent" comes once, after 2 days without a mail while applications wait.
+
 ## Alerts, backups and retention
 
 `server/ops-alerts.mjs`, `server/backup.mjs` and `server/retention.mjs` (audit items 80, 81, 84, 85 and 88). They run on the hourly cron `15 * * * *` in `wrangler.jsonc`, which uses the existing `scheduled()` handler in `server/worker.mjs`.

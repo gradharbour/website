@@ -38,7 +38,7 @@ const engineAskedVersion = (value) => {
 const ENGINE_STAFF_ROW = `c.id, c.email, c.lead_email AS lead, COALESCE(${CUSTOMER_NAME}, c.email) AS name, a.version AS switchVersion, a.updated_by AS switchBy, a.updated_at AS switchAt, a.running, a.started_at AS startedAt,
   COALESCE(a.daily_cap, ${AUTOPILOT_DEFAULT_CAP}) AS dailyCap, sp.weekly_goal AS goal, e.settings_json AS settingsJson, e.version AS settingsVersion, e.updated_by AS settingsBy, e.updated_at AS settingsAt,
   CASE WHEN f.draft_at IS NOT NULL AND (f.confirmed_at IS NULL OR f.draft_at > f.confirmed_at) AND f.draft_text IS NOT f.confirmed_text THEN 'check' WHEN f.confirmed_text IS NOT NULL THEN 'confirmed' ELSE 'none' END AS facts,
-  EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = c.id) AS deleting
+  EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = c.id) AS deleting, ${mailboxStateSql('c')}
   FROM candidates c ${CUSTOMER_NAME_JOINS} LEFT JOIN applydesk_autopilot a ON a.candidate_id = c.id LEFT JOIN candidate_search_preferences sp ON sp.candidate_id = c.id
   LEFT JOIN engine_settings e ON e.candidate_id = c.id LEFT JOIN customer_facts f ON f.candidate_id = c.id`;
 const engineRowsOf = (db, ids) => all(stmt(db, `SELECT ${ENGINE_STAFF_ROW} WHERE c.id IN (SELECT value FROM json_each(?))`, JSON.stringify(ids)));
@@ -92,7 +92,7 @@ async function engineOverview(env, customer) {
       now: running ? engineRunView(running) : null, lastRun: report ? engineRunView(report) : null, orders: ordersOf.get(row.id) || [],
       toDecide: counts['ready-to-decide'] || 0, toApply: counts['ready-to-apply'] || 0, needsPerson: counts['needs-person'] || 0, appliedThisWeek: weekOf.get(row.id)?.n || 0, goal: row.goal ?? null,
       builtToday: todayOf.get(row.id)?.n || 0, dailyCap: row.dailyCap, minFit: merged['schedule.min_fit'], jobs: { ...jobFitsPlan(merged, row.dailyCap), waiting: about.jobs }, ownSettings: Object.keys(own).filter((key) => ENGINE_BY_KEY.has(key)).length,
-      cvScore: scoreOf.get(row.id)?.score ?? null, cvLimits: { goal: merged['resume.limits.aim'], lowest: merged['resume.limits.ats'] }, visaEnded: applydeskDayPast(about.visa), endedOn: about.ends && about.ends < today ? about.ends : null, facts: row.facts, changed: engineLastChange(row) };
+      cvScore: scoreOf.get(row.id)?.score ?? null, cvLimits: { goal: merged['resume.limits.aim'], lowest: merged['resume.limits.ats'] }, visaEnded: applydeskDayPast(about.visa), endedOn: about.ends && about.ends < today ? about.ends : null, facts: row.facts, mailbox: mailboxStateOf(row, at), changed: engineLastChange(row) };
   });
   return json({ at, logId: newest, catalogue: ENGINE_CATALOGUE, groups: ENGINE_GROUPS, customers, more: rows.length > ENGINE_LIST,
     tool: { agents, reads: agents.some((item) => item.version), runsToday: usage?.used || 0, runsMost: spend.cloudRuns } });

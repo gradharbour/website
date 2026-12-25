@@ -17,7 +17,11 @@ function inboundDecode(bytes, charset) {
   return '';
 }
 
-const inboundBytes = (binary) => Uint8Array.from(binary, (char) => char.charCodeAt(0) & 255);
+function inboundBytes(binary) {
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+  return bytes;
+}
 
 // A "binary string" holds one byte per character, so the transfer encodings work before the charset is applied.
 function inboundTransfer(binary, encoding) {
@@ -115,7 +119,8 @@ function inboundWalk(headers, binary, state, depth) {
 // Headers first, so cheap rejections happen before the body is touched.
 function inboundParse(bytes) {
   let binary = '';
-  for (let index = 0; index < bytes.length; index += 8192) binary += String.fromCharCode(...bytes.subarray(index, index + 8192));
+  // apply, not "...": six times as fast, and half a megabyte has to fit into the 10 ms of the free plan.
+  for (let index = 0; index < bytes.length; index += 8192) binary += String.fromCharCode.apply(null, bytes.subarray(index, index + 8192));
   const [head, rest] = inboundSplit(binary);
   return { headers: inboundHeaders(head), rest };
 }
