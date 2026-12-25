@@ -9,6 +9,7 @@
 //   await page.quiet();                               every answer the page asked for is here and drawn
 //   await page.drag('.c-tabs a', 'Jobs', 0, 90);      takes hold of it and lets it go 90 px further down: a finger on a phone, the mouse on a computer
 //   await page.wheel(30, 400, 300);                   turns the wheel of the mouse 300 px down, with the mouse at 30, 400
+//   await page.ask('Input.dispatchTouchEvent', …);    a command of the DevTools protocol itself, for what has no name here
 //   page.problems                                     script errors, refused requests, whatever the console shows in red
 //   page.dialogs                                      questions of the browser itself ("beforeunload"), each answered with yes
 //   page.requests                                     what the page asked its server for: "GET /api/progress"
@@ -132,6 +133,7 @@ export async function openBrowser(check, { worker, env, people }) {
       if (method === 'Log.entryAdded' && params.entry.level === 'error') problems.push(params.entry.text + ' ' + (params.entry.url || '').replace(base(who), ''));
       if (method === 'Network.requestWillBeSent' && params.request.url.startsWith(base(who))) requests.push(params.request.method + ' ' + params.request.url.slice(base(who).length));
       if (method === 'Network.requestWillBeSent' && params.request.url.startsWith(base(who) + '/api/')) open.set(params.requestId, params.request.method + ' ' + params.request.url.slice(base(who).length));
+      if (method === 'Page.frameNavigated' && !params.frame.parentId) open.clear(); // another page: Chrome says nothing more about what the one before had asked
       if (/^Network\.(responseReceived|loadingFinished|loadingFailed)$/.test(method)) open.delete(params.requestId); // a body nobody reads never finishes
       if (method === 'Page.javascriptDialogOpening') { dialogs.push(params.type); ask('Page.handleJavaScriptDialog', { accept: true }); } // "Leave this page?" and the like: yes
     });
@@ -201,12 +203,13 @@ export async function openBrowser(check, { worker, env, people }) {
       await ask('Input.dispatchKeyEvent', { type: 'keyUp', ...code });
     }
     const page = {
-      problems, dialogs, requests, run, until, click, drag, wheel, press,
+      problems, dialogs, requests, ask, run, until, click, drag, wheel, press,
       sees: (css, text) => until(`Boolean(sight(${quote(css, text)}))`, css + (text === undefined ? '' : ' "' + text + '"')),
       async quiet() {
-        for (const end = performance.now() + PATIENCE; ; await sleep(30)) {
+        // Counted in steps, not by the clock: when the whole computer stands still for a while, an answer that is here is not read yet.
+        for (let left = PATIENCE / 30; ; left -= 1, await sleep(30)) {
           if (!open.size) { await run('new Promise((done) => { setTimeout(done, 60); })'); if (!open.size) return; } // the page reads and draws it
-          if (performance.now() > end) throw new Error(who + ': no answer to ' + [...open.values()].join(', '));
+          if (left < 0) throw new Error(who + ': no answer to ' + [...open.values()].join(', '));
         }
       },
       gone: (css, text) => until(`!sight(${quote(css, text)})`, css + (text === undefined ? '' : ' "' + text + '"') + ' to go'),
