@@ -31,6 +31,8 @@ const nameOf = (who) => (who === NONE ? 'Without a person' : workName(who) + (wh
 const mayDoRoles = ({ role }) => role !== 'bookings';
 const columns = () => [{ email: NONE, ...team.none }, ...[...team.people].sort((a, b) => workName(a.email).localeCompare(workName(b.email)))];
 const columnOf = (who) => (who === NONE ? team.none : team.people.find(({ email }) => email === who));
+// Who does the roles of this person today: they, who covers, or nobody.
+const doing = (email) => { const person = columnOf(email); return !person || !mayDoRoles(person) ? null : person.away ? person.away.cover : email; };
 
 // ---------- Reading ----------
 // An answer is drawn over columns that stand here only when nobody is at work in them by then, whoever asked for it.
@@ -73,17 +75,17 @@ async function move(button, from, customer, to) {
   try { roles = await rolesOf(from, customer.id); } catch (error) { workToast(error.message, { bad: true }); return false; } finally { button.removeAttribute('aria-busy'); }
   if (!roles.length) { workToast(customer.name + ' has no roles here any more.', { bad: true }); read(); return false; }
   if (!button.isConnected) return false;
-  const lead = roles[0].lead ?? null, own = roles.filter((item) => item.own), these = roles.length === 1 ? 'This role' : 'These ' + roles.length + ' roles';
+  // staying: given to one person, and done in this column because of that, so another lead does not move them. What was given to somebody who left goes along.
+  const lead = roles[0].lead ?? null, staying = roles.filter(({ own }) => own && doing(own) === from), these = roles.length === 1 ? 'This role' : 'These ' + roles.length + ' roles', all = staying.length === roles.length;
   const choices = [];
-  // Without a lead, what was given to one person goes back to the shared list. With one it would go to the lead, which is another column.
-  if (target ? true : own.length === roles.length && !lead) choices.push({ value: 'roles', label: these, more: target ? 'only what is open now' : 'back to the shared list' });
-  if (target !== lead) choices.push({ value: 'lead', label: 'The customer for good', more: (target ? workName(target) + ' is the lead: messages, calls and new roles too' : 'no lead: the work goes to the shared list') + (own.length ? '. ' + (own.length === roles.length ? these : own.length + ' of these roles') + ' stay' + (own.length === 1 ? 's' : '') + ' with ' + workName(own[0].own) : '') });
-  if (!choices.length) { workToast(customer.name + ' has a lead. Give the customer to somebody else for good, or these roles.', { bad: true }); return false; }
+  // To nobody: what was given to one person goes back to the lead, or to the shared list when there is none. What is there because of the lead can only lose the lead.
+  if (target || all || !lead) choices.push({ value: 'roles', label: these, more: target ? 'only what is open now' : lead ? 'back to ' + workName(lead) + ', the lead' : 'back to the shared list' });
+  if (target ? target !== lead : lead && !all) choices.push({ value: 'lead', label: 'The customer for good', more: (target ? workName(target) + ' is the lead: messages, calls and new roles too' : 'no lead: the work goes to the shared list') + (staying.length ? '. ' + (all ? these : staying.length + ' of these roles') + ' stay' + (staying.length === 1 ? 's' : '') + ' with ' + workName(staying[0].own) : '') });
   const what = await chooseAt(button, customer.name + ' to ' + nameOf(to), choices);
   if (!what) return false;
   const answer = what === 'roles' ? await giveItems(roles, target) : await giveLeads([{ id: customer.id, name: customer.name, lead }], target);
   if (!answer) return false;
-  const gone = what === 'roles' ? new Map(answer.changed.map(({ id, person }) => [id, person])) : new Map(answer.changed.length ? roles.filter((item) => !item.own).map(({ id }) => [id, answer.changed[0].person]) : []);
+  const gone = what === 'roles' ? new Map(answer.changed.map(({ id, person }) => [id, person])) : new Map(answer.changed.length ? roles.filter((item) => !staying.includes(item)).map(({ id }) => [id, answer.changed[0].person]) : []);
   for (const item of roles) if (gone.has(item.id)) shift(from, gone.get(item.id) || NONE, customer, item);
   if (team) paint();
   return gone.size > 0;
@@ -110,7 +112,7 @@ async function chooseColumn(button, from, customer) {
 // The card lies where it was dropped while the question is open, and goes back when there is no answer.
 async function dropped(id, to) {
   const { from, customer } = JSON.parse(id), card = [...parts.board.querySelectorAll('.tw-card')].find((one) => one.dataset.id === from + ' ' + customer.id);
-  if (!card || from === to) return;
+  if (!card || from === to || card.querySelector('[aria-busy]')) return; // the last one: it was dropped a moment ago, and its question is on the way
   const [list, next, target] = [card.parentElement, card.nextElementSibling, [...parts.board.children].find(({ dataset }) => dataset.who === to).querySelector('.crm-cards')];
   target.prepend(card);
   if (await move(card.querySelector('.tw-move'), from, customer, to) || !card.isConnected || card.parentElement !== target) return;

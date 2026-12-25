@@ -195,6 +195,8 @@ async function giveChats(chats, to) {
   }
   return answer;
 }
+// Somebody who is away gets it too, and the one who covers does it. person: who does the work of `to` today.
+const standIn = (to, person) => (person === to ? '' : person ? ' (' + workName(person) + ' covers)' : ' (away)');
 // to: an address, null for nobody (back to the lead), or undefined when only the due day changes.
 export async function giveItems(items, to, { due } = {}) {
   const dated = due !== undefined, chosen = items.filter(dated ? hasDue : canGive), chats = chosen.filter(({ kind }) => kind === 'chat');
@@ -211,8 +213,7 @@ export async function giveItems(items, to, { due } = {}) {
   for (const row of answer.changed) if (!dated) change(known_.get(keyOf(row)).person, row.person);
   tellPage({ changed: answer.changed, refused: answer.refused });
   const done = answer.changed.map((row) => known_.get(keyOf(row))), people = [...new Set(answer.changed.map(({ person }) => person))];
-  // Somebody who is away gets it too, and the one who covers does it.
-  const who = to ? workName(to) + (people.length > 1 || people[0] === to ? '' : people[0] ? ' (' + workName(people[0]) + ' covers)' : ' (away)') : people.length > 1 ? 'their leads' : people[0] ? workName(people[0]) : 'nobody';
+  const who = to ? workName(to) + (people.length > 1 ? '' : standIn(to, people[0])) : people.length > 1 ? 'their leads' : people[0] ? workName(people[0]) : 'nobody';
   const where = dated ? due ? ', now due ' + dayLabel(due) : ', the due day is the usual one again' : ', now with ' + who;
   const back = answer.undo.length || more.undo.length ? async () => {
     const again = await inParts(answer.undo, 500, (some) => post('assign', { items: some }));
@@ -234,7 +235,7 @@ export async function giveLeads(customers, to) {
   known = null; // all open work of these customers moved
   tellPage({ leads: answer.changed, refused: answer.refused.map((row) => ({ kind: 'customer', ...row })) });
   const n = answer.changed.length, what = n === 1 ? names.get(answer.changed[0].id) || 'One customer' : count(n, 'customer');
-  workToast((n ? what + (to ? ', lead: ' + workName(to) : ', no lead now') + '.' : 'Nothing was changed.') + whyNot(answer.refused, customers.length), { bad: !n, undo: answer.undo.length ? async () => {
+  workToast((n ? what + (to ? ', lead: ' + workName(to) + standIn(to, answer.changed[0].person) : ', no lead now') + '.' : 'Nothing was changed.') + whyNot(answer.refused, customers.length), { bad: !n, undo: answer.undo.length ? async () => {
     const again = await inParts(answer.undo, 200, (some) => send({ customers: some }));
     known = null;
     tellPage({ leads: again.changed, refused: again.refused.map((row) => ({ kind: 'customer', ...row })) });

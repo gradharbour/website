@@ -186,6 +186,50 @@ try {
   await olga.sees('.wk-toast', 'Gus Demo, no lead now.');
   await olga.sees(card('none', 'gus'));
   assert.equal(leadOf('gus'), null);
+  await olga.quiet();
+  // To somebody who is away: the message says who does it, and the card is with them.
+  await olga.click(card('none', 'gus') + ' button', 'Move to');
+  await olga.click(option, 'Cleo');
+  await olga.click(option, 'The customer for good');
+  await olga.sees('.wk-toast', 'Gus Demo, lead: Cleo (Anna covers).');
+  await olga.sees(card('anna', 'gus'));
+  await olga.click('.wk-undo');
+  await olga.sees(card('none', 'gus'));
+  await olga.quiet();
+  // Given once to somebody who left the team: nobody does it because of that, so it goes with the customer, and nothing says that it stays with Dan.
+  sql.exec("UPDATE applydesk_queue SET assignee_email = 'dan@example.com' WHERE candidate_id = 'gus'");
+  await olga.click(card('none', 'gus') + ' button', 'Move to');
+  await olga.click(option, 'Ben');
+  await olga.sees(option, 'The customer for good');
+  assert.doesNotMatch(await olga.run(`[...document.querySelectorAll('${option}')].map((line) => line.textContent).join()`), /Dan|stay/);
+  await olga.click(option, 'The customer for good');
+  await olga.sees(card('ben', 'gus'));
+  await olga.quiet();
+  await olga.sees(card('ben', 'gus'));
+  await olga.click('.wk-undo');
+  await olga.sees(card('none', 'gus'));
+  await olga.quiet();
+  sql.exec("UPDATE applydesk_queue SET assignee_email = NULL WHERE candidate_id = 'gus'");
+  // What was given to Ben, away from him: back to the lead. It does not cost the customer their lead. Before the question is there the card is dropped again: that counts once.
+  await olga.click(card('anna', 'ada') + ' button', 'Move to');
+  await olga.click(option, 'Ben');
+  await olga.click(option, 'These 3 roles');
+  await olga.sees(card('ben', 'ada'));
+  await olga.quiet();
+  browser.late('olga', 'GET /api/staff/work', 500);
+  await drag(olga, card('ben', 'ada'), column('none') + ' .crm-cards');
+  await drag(olga, card('none', 'ada'), column('olga') + ' .crm-cards');
+  await olga.sees(option, 'These 3 roles');
+  browser.late('olga', 'GET /api/staff/work');
+  assert.deepEqual(await olga.run(`[...document.querySelectorAll('${option}')].map((line) => line.textContent)`), ['These 3 rolesback to Anna, the lead']);
+  await olga.press('Escape');
+  await olga.gone(option);
+  await olga.sees(card('ben', 'ada'));
+  await drag(olga, card('ben', 'ada'), column('none') + ' .crm-cards');
+  await olga.click(option, 'These 3 roles');
+  await olga.sees(card('anna', 'ada'));
+  assert.deepEqual([who('ada'), leadOf('ada')], ['a-1 -, a-2 -, a-3 -', 'anna@example.com']);
+  await olga.quiet();
   // Somebody else was faster: nothing is taken from them, and the page shows who has it.
   await olga.quiet();
   await olga.click(card('anna', 'ada') + ' button', 'Move to');
