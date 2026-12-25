@@ -10,9 +10,10 @@ The menu on the left opens with names or folds to icons; the choice is kept on e
 
 | View | What it holds | Owner | Admin | Bookings |
 | --- | --- | --- | --- | --- |
-| Today | Numbers for the day, today's actions, who is behind, recent activity and bookings | Yes | Yes | No |
+| My work | The first page: everything one person has to do, late first, and the shared list of what nobody has. "Bookings" sees website messages, chats and own tasks | Yes | Yes | Yes |
+| Overview (its address stays `#today`) | The numbers, what belongs to the firm and not to one person ("For the firm"), who is behind, the calls of the next 7 days, alerts and recent activity | Yes | Yes | No |
 | Pipeline | Applications across customers, with the CV each one used and its score | Yes | Yes | No |
-| Customers | Customer progress with LinkedIn links, service access (owners give and remove paid services), the customer’s window (jobs, CVs and scores, employer emails, weekly and monthly reports) | Yes | Yes | No |
+| Customers | Customer progress with the lead of each customer and LinkedIn links, service access (owners give and remove paid services), the customer’s window (jobs, CVs and scores, employer emails, weekly and monthly reports) | Yes | Yes | No |
 | Contacts | Everyone GradHarbour knows in segments, companies, deals, imports and the scraper feed | Yes | Yes | No |
 | Messages | Every website form, the person sheet, reply templates; the support inbox for owners and admins | Yes | Yes | Yes |
 | Tasks | Task board and list, projects with progress | All tasks | All tasks | Own tasks |
@@ -72,15 +73,26 @@ Growth > Tracked links builds a link for each social page with the right tags. P
 
 Fit check and CV check leads sit on a board: New, Contacted, Call booked, Customer and Closed. Drag a card to change its stage. Every open lead shows its next step. When a guest cancels their only booked call, the lead goes back to Contacted, unless the team already moved it on.
 
+## My work and giving work
+
+The rules are in `docs/OPERATIONS.md`, Team work. On the screen:
+
+- **My work** (`staff-my-work.js`) lists roles, messages, calls, chats, tasks, follow-ups, emails to approve and service work under Within the hour, Late, Today and Later, with the roles of one customer together. The title opens the place where the work is done, the button does the next step. After an answer in the Apply queue, **Next** opens the next role of the own list; a role that was decided, paused, closed or given away in the meantime is passed over.
+- **Give to**, **Due day** and **Give back** (`staff-give.js`) are the same menu everywhere: My work, Apply queue, Messages, Tasks, Customers and the customer's window. Each acts at once and can be undone. Several lines are ticked first.
+- Every screen says who has something: "Anna", or "Anna (lead)" when it comes with the customer. **Mine** in Messages and **Whose** in the Apply queue show one person's work.
+- **Lead** on the Customers page and in a customer's window chooses the teammate responsible for the customer.
+- With the keyboard: up and down move, Enter opens, Space ticks, G opens Give to, Escape closes and then clears the ticks.
+
 ## Tasks and projects
 
 Tasks sit on a board (To do, In progress, Waiting, Done) or in a list. Drag a card to change its status.
 
 - Filters: assigned to, due (overdue, today, the next 7 days, this month, no due date, or custom dates), project and search.
 - The task sheet edits the title, notes, project, assignee, due date, priority (Low, Normal, High, Urgent), status, a checklist, and the person it is about, and holds the comments. For a customer it also offers their roles; the chosen one is kept as a link in the notes.
+- In the list several open tasks can be ticked and given to somebody or moved to another day together.
 - Projects group tasks and show how far each one has got.
 - Owners and admins manage every task and project. Bookings teammates see their own tasks, add tasks for themselves and update them. Only an owner deletes. A task with the email address of a customer on it is about that customer, and without a person of its own it is with their lead (`docs/OPERATIONS.md`, Team work).
-- With the bridge on, a teammate gets an email when someone gives them a task (Settings > Task emails).
+- What is due comes in one email each morning. With the bridge on, a teammate also gets an email for each task someone gives them when an owner turns that on (Settings > Task emails, off as standard).
 
 ## Calls and the private link
 
@@ -105,7 +117,7 @@ Two owners can have Settings open at once. Each save carries the version the pag
 | Support hours | The days and times the team answers messages, and the reply time customers read, chosen from a list ("within two working days"). Library answers and templates use them as `{support_hours}` and `{reply_time}`. The website pages and customer emails still have their own text for the reply time: change them too |
 | Reply templates | Email and WhatsApp templates. A published library entry with the same id is used in its place, and an archived one removes the template (`docs/OPERATIONS.md`, Knowledge library). `{first_name}`, `{name}`, `{email}`, `{booking_link}`, `{fit_check_link}`, `{site}` and the social pages are filled in when a teammate uses one. `{email}` is for email templates only: a WhatsApp chat has no email address, so a WhatsApp template that holds it is refused, here and in the library |
 | Company social pages | LinkedIn, Facebook, Instagram, YouTube and X addresses, used for tracked links and templates |
-| Task emails and Google Sheet | Email a teammate when someone gives them a task; keep a Google Sheet of every form up to date |
+| Task emails and Google Sheet | Email a teammate when someone gives them a task or a chat (off as standard); keep a Google Sheet of every form up to date |
 | Applying | A link. The owner of the queue (gets a task when a role needs a person and its customer has no lead; with nobody chosen, the first site owner does), how many customers one run works on at a time (1 to 8) and the runs a day are values of the applying tool, and stand with its other values in Control > Defaults. The two switches Cloud applying and Account access wording are shown there and cannot be changed on a page |
 | Old CV files | A button that deletes CV files no customer and no application uses: files left when a delete did not work or an upload did not finish. It asks first, takes up to 25 files a press, and is in the activity log as "CV cleanup run" |
 | Export data | One Excel workbook, or one sheet as CSV, for the chosen dates, with or without spam |
@@ -145,9 +157,9 @@ What the bridge does on each run:
 
 To stop it, run `stopBridge`. The website keeps the jobs: emails wait up to 2 days, then count as failed in Settings. To run without the calendar, set the Script property `CALENDAR` to `off`. To change the key, set the new value in both places, then run `startBridge` again. Apps Script > Executions shows each run and any error; the key is never logged.
 
-A free Google account may run a project's triggers about 90 minutes a day. When that runs out, Google stops the trigger until the next day and every email waits. Script version 2 keeps runs short. The website raises an alert (Operations > Today) when the bridge has not asked for work for an hour, when its script is older than version 2, and when a customer email has waited over 6 hours. After changing `docs/crm-bridge.gs`, paste it into the Apps Script project again (step 4) and save; the trigger keeps running.
+A free Google account may run a project's triggers about 90 minutes a day. When that runs out, Google stops the trigger until the next day and every email waits. Script version 2 keeps runs short. The website raises an alert (Operations > Overview) when the bridge has not asked for work for an hour, when its script is older than version 2, and when a customer email has waited over 6 hours. After changing `docs/crm-bridge.gs`, paste it into the Apps Script project again (step 4) and save; the trigger keeps running.
 
-Gmail limits how many emails a free account sends a day. The bridge reports what is left and Settings shows it. The website keeps 5 sends spare, and when fewer than 15 are left it drops form alerts and task emails so booking emails still go out.
+Gmail limits how many emails a free account sends a day. The bridge reports what is left and Settings shows it. The website keeps 5 sends spare, and when fewer than 15 are left it drops form alerts, task emails and the team's morning emails so booking emails still go out.
 
 ## Data and checks
 

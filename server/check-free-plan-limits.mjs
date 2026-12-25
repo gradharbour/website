@@ -97,7 +97,7 @@ const READS = ['/api/session', '/api/staff/changes', '/api/staff/changes?since=1
   '/api/staff/crm/deals', '/api/staff/crm/lists', '/api/staff/crm/imports', '/api/staff/crm/settings', '/api/staff/crm/templates', `/api/staff/crm/channels?from=${from}&to=${today}`, '/api/staff/crm/person?email=customer0@example.net',
   '/api/staff/crm/export', '/api/staff/crm/export?sheet=People', '/api/staff/contact', '/api/staff/support', '/api/staff/employer-inbox', '/api/staff/whatsapp', '/api/staff/mail-drafts', '/api/staff/tasks', `/api/staff/calendar?from=${today}&to=${to}`,
   '/api/staff/workflow', '/api/staff/workflow?customer=c0', '/api/staff/workflow/customers', '/api/staff/workflow/layout', '/api/staff/automations', '/api/staff/automation-keys', '/api/staff/knowledge', '/api/staff/knowledge/export',
-  '/api/staff/jobs-found', '/api/staff/jobs-found?customer=c0', '/api/staff/jobs-found/contacts', '/api/staff/job-fits?customer=c0', '/api/staff/scrapes', '/api/staff/access', '/api/staff/agents', '/api/staff/launch', '/api/staff/company',
+  '/api/staff/jobs-found', '/api/staff/jobs-found?customer=c0', '/api/staff/jobs-found/contacts', '/api/staff/job-fits?customer=c0', '/api/staff/scrapes', '/api/staff/access', '/api/staff/agents', '/api/staff/work', '/api/staff/work?person=shared', '/api/staff/work/team', '/api/staff/work/settings', '/api/staff/launch', '/api/staff/company',
   '/api/staff/engine', '/api/staff/engine?customer=c0', '/api/staff/engine/runs', '/api/staff/engine/runs?customer=c0&state=done', '/api/staff/engine/runs/r-limits-0000', '/api/staff/engine/defaults', '/api/staff/candidates/c0/engine', '/api/staff/candidates/c0/facts'];
 const heavy = [];
 for (const path of READS) {
@@ -106,18 +106,23 @@ for (const path of READS) {
 }
 assert.deepEqual(heavy, [], 'staff pages over the Free plan budget');
 
-// Opening Operations as an owner: what the browser asks when Today opens (counted in a real browser, 25 December 2026: 79 calls before, 25 or
-// fewer now). A question that is added here, or that asks its lists one by one again, is seen.
+// Opening Operations as an owner: what the browser asks when My work opens, when the Overview opens first (its address was kept), and when
+// Control does. Counted in a real browser, 25 December 2026: 20, 25 and 23 calls. A question that is added here, or that asks its lists one by
+// one again, is seen.
 {
-  const OPENING = ['/api/session', '/api/staff/changes', '/api/staff/apply-queue', '/api/staff/contact?status=all&form=all&spam=hide', '/api/staff/tasks', '/api/staff/funnel', '/api/staff/progress',
-    '/api/staff/alerts', '/api/staff/overview', '/api/staff/application-service'];
+  const ALWAYS = ['/api/session', '/api/staff/changes', '/api/staff/apply-queue/count', '/api/staff/contact?status=all&form=all&spam=hide', '/api/staff/tasks', '/api/staff/funnel', '/api/staff/progress'];
+  const OPENING = { 'My work': ['/api/staff/work'], Overview: ['/api/staff/overview', '/api/staff/alerts', '/api/staff/application-service'], Control: ['/api/staff/engine', '/api/staff/application-service'] };
   put('INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES (?, ?)', 'c9', iso(1)); // the owner also reads what goes with an account
-  const each = [];
-  for (const path of OPENING) { await call(path); each.push(calls); }
+  for (const [name, own] of Object.entries(OPENING)) {
+    const each = [];
+    for (const path of [...ALWAYS, ...own]) { await call(path); each.push(path + ' ' + calls); }
+    const total = each.reduce((sum, line) => sum + Number(line.split(' ').at(-1)), 0);
+    assert.ok(total <= 25, 'Opening Operations at ' + name + ' used ' + total + ' database calls, the budget is 25: ' + each.join(', '));
+    // The team and who is away are read with the tasks, not after them: one call for the role, one for the rest.
+    assert.ok(each.includes('/api/staff/tasks 2'), 'the tasks and the team are read together: ' + each.join(', '));
+    measured.push('Opening Operations at ' + name + ' ' + total);
+  }
   sql.exec("DELETE FROM service_deletion_requests WHERE candidate_id = 'c9'");
-  const total = each.reduce((sum, n) => sum + n, 0);
-  assert.ok(total <= 25, 'Opening Operations used ' + total + ' database calls, the budget is 25: ' + OPENING.map((path, i) => path + ' ' + each[i]).join(', '));
-  measured.push('Opening Operations ' + total);
 }
 
 // The Apply queue still says why each customer is blocked, and only for that customer.
@@ -570,8 +575,9 @@ calls = 0;
 const shared = gatherReads(DB);
 const { one, list } = readTogether(shared);
 const readBoth = await Promise.all([one('SELECT COUNT(*) AS n FROM candidates'), list('SELECT id FROM candidates WHERE id IN (?, ?) ORDER BY id', 'c0', 'c1'),
-  batch(shared, [stmt(shared, 'SELECT id FROM candidates WHERE id = ?', 'c2')]), stmt(shared, 'SELECT id FROM candidates WHERE id = ?', 'c3').first()]);
-assert.deepEqual([readBoth[0].n > 0, readBoth[1].map((row) => row.id), readBoth[2][0].results[0].id, readBoth[3].id], [true, ['c0', 'c1'], 'c2', 'c3']);
+  batch(shared, [stmt(shared, 'SELECT id FROM candidates WHERE id = ?', 'c2')]), stmt(shared, 'SELECT id FROM candidates WHERE id = ?', 'c3').first(),
+  stmt(gatherReads(shared), 'SELECT id FROM candidates WHERE id = ?', 'c4').first()]);
+assert.deepEqual([readBoth[0].n > 0, readBoth[1].map((row) => row.id), readBoth[2][0].results[0].id, readBoth[3].id, readBoth[4].id], [true, ['c0', 'c1'], 'c2', 'c3', 'c4']);
 assert.equal(calls, 1, 'one database call for all of them');
 
 console.log('Database calls: ' + measured.join('; ') + '.');

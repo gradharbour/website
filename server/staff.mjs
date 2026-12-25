@@ -171,7 +171,19 @@ const ENQUIRY_SPAM_VIEWS = ['hide', 'only', 'all'];
 // Website messages for Operations, newest first, 50 a page. Filters: status, whole Irish days (from, to), spam (hide:
 // clean and possible spam, only: spam, all), form type, and a search over name, email and message text. Each message
 // carries its form's own answers (fit check, CV check or booking), where the person came from and their phone.
-async function listEnquiries(db, query) {
+// Who has a message: how its rows say it for ?whose= (workWhose, team-work.mjs).
+const WORK_WEBSITE_ROWS = { kind: 'website', own: 'e.assignee_email', lead: '(SELECT c.lead_email FROM candidates c WHERE c.email = e.reply_email COLLATE NOCASE)' };
+const WORK_SUPPORT_ROWS = { kind: 'support', own: 's.assignee_email', lead: 'c.lead_email' };
+
+// One list of Messages, with who has each message today. Somebody who may not open customers gets no lead by name, and can not find out by
+// asking for the messages of a teammate either: for them a person has only what was given to that person.
+async function messagesOf(env, user, query, list, how, rows) {
+  const asked = query.get('whose'), full = roleCan(await operationsRole(env, user)).includes('ops'), team = asked ? await workTeam(env) : workTeam(env);
+  return json(await workNamed(env, list(env.DB, query, asked && workWhose(team, asked, user, full || asked === 'none' ? how : { ...how, lead: 'NULL' })), team, { kind: how.kind, rows, full }));
+}
+
+// whose: only the messages of one person, or those nobody has.
+async function listEnquiries(db, query, whose = null) {
   const state = query.get('status') || 'all';
   const afterDate = query.get('before');
   const afterId = query.get('after');
@@ -187,15 +199,15 @@ async function listEnquiries(db, query) {
        !afterId || !/^[0-9a-f-]{36}$/i.test(afterId))) fail(422, 'Choose a valid message page.');
   // Every filter but the spam view, in two parts, as the search comes last. The hidden-spam count uses these, so it counts only the spam the other filters let through.
   const others = `(?1 = 'all' OR e.workflow_status = ?1) AND (?2 IS NULL OR e.created_at >= ?2) AND (?3 IS NULL OR e.created_at < ?3)
-    AND (?5 = 'all' OR ${CRM_FORM_KIND} = ?5)`;
+    AND (?5 = 'all' OR ${CRM_FORM_KIND} = ?5) AND ${whose ? whose[0].replaceAll('??', '?7') : '?7 IS NULL'}`;
   const found = `(?6 IS NULL OR ${searchIn("concat_ws(' ', e.customer_name, e.reply_email, e.message)", '?6')})`;
   const shown = "(?4 = 'all' OR (?4 = 'only' AND e.spam_status = 'spam') OR (?4 = 'hide' AND e.spam_status <> 'spam'))";
-  const params = [state, range.start, range.end, spam, form, search];
+  const params = [state, range.start, range.end, spam, form, search, whose && whose[1]];
   const [rows, counts, blocked, held] = await Promise.all([
-    all(stmt(db, `SELECT ${CRM_ENQUIRY_FIELDS}, ${CRM_FORM_KIND} AS form,
+    all(stmt(db, `SELECT ${CRM_ENQUIRY_FIELDS}, ${CRM_FORM_KIND} AS form, ${WORK_WEBSITE_ROWS.own} AS own, ${WORK_WEBSITE_ROWS.lead} AS lead,
       (SELECT thread_id FROM booking_mail b WHERE b.enquiry_id = e.id AND b.kind = 'customer') AS replyThread
-      FROM public_enquiries e WHERE ${others} AND ${shown} AND (?7 IS NULL OR e.created_at < ?7 OR (e.created_at = ?7 AND e.id > ?8)) AND ${found}
-      ORDER BY e.created_at DESC, e.id LIMIT ?9`, ...params, afterDate, afterId, ENQUIRY_PAGE_SIZE + 1)),
+      FROM public_enquiries e WHERE ${others} AND ${shown} AND (?8 IS NULL OR e.created_at < ?8 OR (e.created_at = ?8 AND e.id > ?9)) AND ${found}
+      ORDER BY e.created_at DESC, e.id LIMIT ?10`, ...params, afterDate, afterId, ENQUIRY_PAGE_SIZE + 1)),
     stmt(db, `SELECT COALESCE(SUM(${shown}), 0) AS total, COALESCE(SUM(e.spam_status = 'spam'), 0) AS spam,
       (SELECT COUNT(*) FROM public_enquiries WHERE workflow_status = 'new' AND spam_status <> 'spam') AS waiting
       FROM public_enquiries e WHERE ${others} AND ${found}`, ...params).first(),
@@ -214,10 +226,10 @@ async function listEnquiries(db, query) {
       phone, whatsapp: crmWhatsApp(phone), callId: call?.id || null };
   });
   const last = enquiries.at(-1);
-  return json({ enquiries, total: counts?.total || 0, waiting: counts?.waiting || 0, spam: counts?.spam || 0,
+  return { enquiries, total: counts?.total || 0, waiting: counts?.waiting || 0, spam: counts?.spam || 0,
     blocked: Object.fromEntries(blocked.map((row) => [row.name, row.total])), held: Object.fromEntries(held.map((row) => [row.name, row.total])),
     from: range.from, to: range.to,
-    next: rows.length > ENQUIRY_PAGE_SIZE ? { before: last.createdAt, after: last.id } : null });
+    next: rows.length > ENQUIRY_PAGE_SIZE ? { before: last.createdAt, after: last.id } : null };
 }
 
 async function changeEnquiryState(request, db, user, id) {
@@ -415,18 +427,18 @@ const STAFF_SUPPORT_PAGE_SIZE = 50;
 
 // byEmail: it came to support@ by email, so the reply is emailed in full. cut: the email was longer than the thread keeps.
 // attachments: files that came with it and are not kept here (the copy in the owner's mailbox has them).
-async function staffSupport(db, query) {
+async function staffSupport(db, query, whose = null) {
   const before = query.get('before');
   const after = query.get('after');
   if ((before !== null || after !== null) && (!before || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(before) ||
       !after || after.length > 200)) fail(422, 'Choose a valid support message page.');
   const rows = await all(stmt(db, `SELECT s.id, s.candidate_id AS candidateId, c.email, s.message,
-      s.created_at AS createdAt, s.reply, s.replied_at AS repliedAt, i.id IS NOT NULL AS byEmail,
+      s.created_at AS createdAt, s.reply, s.replied_at AS repliedAt, s.assignee_email AS own, c.lead_email AS lead, i.id IS NOT NULL AS byEmail,
       COALESCE(length(COALESCE(i.subject || char(10) || char(10), '') || COALESCE(i.body, '')) > ${INBOUND_MAX_THREAD}, 0) AS cut, COALESCE(i.attachments, 0) AS attachments
     FROM support_messages s JOIN candidates c ON c.id = s.candidate_id
       LEFT JOIN inbound_mail i ON i.candidate_id = s.candidate_id AND i.support_message_id = s.id AND i.status = 'accepted'
-    WHERE (?1 IS NULL OR s.created_at < ?1 OR (s.created_at = ?1 AND s.id > ?2))
-    ORDER BY s.created_at DESC, s.id LIMIT ?3`, before, after, STAFF_SUPPORT_PAGE_SIZE + 1));
+    WHERE (?1 IS NULL OR s.created_at < ?1 OR (s.created_at = ?1 AND s.id > ?2)) AND ${whose ? whose[0].replaceAll('??', '?4') : '?4 IS NULL'}
+    ORDER BY s.created_at DESC, s.id LIMIT ?3`, before, after, STAFF_SUPPORT_PAGE_SIZE + 1, whose && whose[1]));
   const messages = rows.slice(0, STAFF_SUPPORT_PAGE_SIZE).map(row=>{
     const message = { ...row, byEmail: Boolean(row.byEmail), cut: Boolean(row.cut) };
     if(message.reply) return message;
@@ -437,7 +449,7 @@ async function staffSupport(db, query) {
         : 'Thanks for getting in touch. The GradHarbour team will look into your request and follow up here.'};
   });
   const last = messages.at(-1);
-  return json({ messages, next: rows.length > STAFF_SUPPORT_PAGE_SIZE ? { before: last.createdAt, after: last.id } : null });
+  return { messages, next: rows.length > STAFF_SUPPORT_PAGE_SIZE ? { before: last.createdAt, after: last.id } : null };
 }
 
 async function staffSupportReplies(db, id, query) {
@@ -584,7 +596,7 @@ async function staffRoute(request, env, url, user) {
   if (whatsappResponse) return whatsappResponse;
   const candidate = pathname.match(/^\/api\/staff\/candidates\/([^/]+)$/);
   if (candidate && method === 'GET') return staffCandidate(DB, decodePath(candidate[1]));
-  if (pathname === '/api/staff/contact' && method === 'GET') return listEnquiries(DB, searchParams);
+  if (pathname === '/api/staff/contact' && method === 'GET') return messagesOf(env, user, searchParams, listEnquiries, WORK_WEBSITE_ROWS, 'enquiries');
   const enquiry = pathname.match(/^\/api\/staff\/contact\/([^/]+)$/);
   if (enquiry && method === 'PATCH') return changeEnquiryState(request, DB, user, decodePath(enquiry[1]));
   if (enquiry && method === 'DELETE') {
@@ -606,7 +618,7 @@ async function staffRoute(request, env, url, user) {
   const lead = pathname.match(/^\/api\/staff\/leads\/([^/]+)$/);
   if (lead && method === 'PATCH') return changeLeadStatus(request, DB, user, decodePath(lead[1]));
   if (pathname === '/api/staff/cv-cleanup' && method === 'POST') return json(await flushCvCleanup(env));
-  if (pathname === '/api/staff/support' && method === 'GET') return staffSupport(DB, searchParams);
+  if (pathname === '/api/staff/support' && method === 'GET') return messagesOf(env, user, searchParams, staffSupport, WORK_SUPPORT_ROWS, 'messages');
   if (pathname === '/api/staff/activity' && method === 'GET') return staffActivity(DB, searchParams);
   if (pathname === '/api/staff/agents' || pathname.startsWith('/api/staff/agents/')) return staffAgentsRoute(request, env, url, user);
   if (pathname === '/api/staff/matches' && method === 'POST') return addMatch(request, DB, user);

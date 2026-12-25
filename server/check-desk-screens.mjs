@@ -1638,6 +1638,8 @@ await section('A task that is saved late leaves the task that was opened meanwhi
   };
   await late('PATCH', (sheet) => { page.field('Title', sheet).value = 'Slow one, renamed'; page.button('Save changes', sheet).closest('form').submit(); });
   await page.until(() => one("SELECT title FROM staff_tasks WHERE id = 'Slow one'").title === 'Slow one, renamed', 'the save');
+  // While the list is still read again, Refresh does nothing: the old card would be taken for the new one.
+  await page.until(() => page.card('Slow one, renamed'), 'the new title on the board');
   await page.settle();
   assert.equal(title(), 'Next one');
   run("UPDATE staff_tasks SET title = 'Slow one' WHERE id = 'Slow one'");

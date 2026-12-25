@@ -1,4 +1,4 @@
-// Operations command centre (owner and admins): Today (what to do first, the numbers, who is behind, the next calls), the
+// Operations command centre (owner and admins): Overview (what belongs to the firm, the numbers, who is behind, the next calls), the
 // Pipeline (applications across customers) and the engine cards. Each tab asks only for what it shows, when it is opened.
 // A customer's name opens the customer window over whatever tab is open (openCustomer in staff-crm-kit.js).
 // Convenience layer: command palette (Ctrl/Cmd+K), keyboard shortcuts with a "?" window, saved views, inline edits, bulk
@@ -6,7 +6,7 @@
 // Every write goes through existing owner-guarded routes; the server checks access on every call.
 import { api, byId, dateLabel, plainText as plain } from '/portal-shared.js';
 import { bindTips, clickable, openSheet, closeSheet, hideTip, sheetIsOpen } from '/dash-detail.js';
-import { customerChanged, customerDashboard, dayLabel, draggable, dropTarget, dublinDay, firstLoad, openCustomer, openPerson, realName, shiftDay, whatsappLink, whatsappText, whenStaffReady } from '/staff-crm-kit.js';
+import { customerChanged, customerDashboard, dayLabel, draggable, dropTarget, dublinDay, firstLoad, newTask, openCustomer, openPerson, realName, shiftDay, whatsappLink, whatsappText, whenStaffReady } from '/staff-crm-kit.js';
 import { inUse, whenFree } from '/staff-desk.js';
 import { showViewFor } from '/staff-views.js';
 import { SCORERS, points, scorer, scoreText, scoreTip, scoreTone } from '/staff-scores.js';
@@ -412,28 +412,23 @@ function kpi(label, value, base, cls = '', opts = {}) {
   return tile;
 }
 
-// The sheets of Today: a list of people, a booking. What one of them holds, while it is the sheet on screen.
+// The sheets of Overview: a list of people, a booking. What one of them holds, while it is the sheet on screen.
 let ownSheet = null;
 const showSheet = (options) => { ownSheet = openSheet(options); };
 const closeOwnSheet = () => { if (ownSheet?.isConnected) closeSheet(); };
 
 // ---------- Lists of lines ----------
 // One line: a chip or a time, what it is, what can be done at once, and links. Pressing the line opens the place where the
-// work is done. links: [text, what it runs or its address, how many] about one thing (about); a narrow list has them in a
-// menu, and so do the ones after the third. A long name ends in dots: the words of the line keep their room.
+// work is done. links: [text, what it runs or its address] about one thing (about); a narrow list has them in a menu. A
+// long name ends in dots: the words of the line keep their room.
 function line({ lead, text, sub, tip, run, actions, about, links = [] }) {
-  const full = ([name, , many]) => name + (many ? ' (' + many + ')' : '');
   const open = (event) => openMenu(event.currentTarget, 'More: ' + about, el('p', { class: 's-menu-head', text: about }),
-    links.map((link) => (typeof link[1] === 'string' ? menuLink(full(link), link[1], inNewTab) : menuItem(full(link), link[1]))));
+    links.map((link) => (typeof link[1] === 'string' ? menuLink(...link, inNewTab) : menuItem(...link))));
   return el('li', {}, lead || null,
     el('div', { class: 's-line' }, el('button', { class: 'd-action-link', type: 'button', text, 'data-tip': tip, onclick: once(run) }), sub ? el('span', { class: 'd-sub', text: sub }) : null),
     actions || links.length ? el('div', { class: 's-line-side' }, actions || null,
-      links.slice(0, 3).map((link) => {
-        const [name, go, many] = link;
-        return typeof go === 'string' ? el('a', { class: 'd-link', href: go, ...inNewTab, 'aria-label': name + ', ' + about + ' (opens in a new tab)', text: name })
-          : el('button', { class: 'd-linkish', type: 'button', 'aria-label': full(link) + ', ' + about, 'data-tip': name.length > 18 ? name : null, onclick: go }, el('span', { class: 's-name', text: name }), many ? ' (' + many + ')' : null);
-      }),
-      links.length > 3 ? el('button', { class: 'd-linkish', type: 'button', 'aria-expanded': 'false', 'aria-label': links.length - 3 + ' more: ' + about, text: '+' + (links.length - 3), onclick: open }) : null,
+      links.map(([name, go]) => (typeof go === 'string' ? el('a', { class: 'd-link', href: go, ...inNewTab, 'aria-label': name + ', ' + about + ' (opens in a new tab)', text: name })
+        : el('button', { class: 'd-linkish', type: 'button', 'aria-label': name + ', ' + about, onclick: go }, el('span', { class: 's-name', text: name })))),
       links.length ? el('button', { class: 's-dots', type: 'button', 'aria-expanded': 'false', 'aria-label': 'More: ' + about, onclick: open }, el('span', { 'aria-hidden': 'true', text: '•••' })) : null) : null);
 }
 // The two places people look for next to a customer's name.
@@ -462,7 +457,7 @@ function lines(items, { name, limit = Infinity, lead = '' } = {}) {
   return [list, more];
 }
 
-// ---------- Today ----------
+// ---------- Overview (its address stays #today) ----------
 const refresh = () => show(openView(), { again: true });
 let today = null; // the parts of the tab that are drawn again
 function setStamp() {
@@ -501,9 +496,9 @@ function drawEngine() {
   redraw(engineRoot, engineCard(data.engine), data.overview ? weeklyCard(data.overview) : null);
 }
 
-// The tab from top to bottom: what to do first, the numbers, who is behind and the next calls, and the activity log, folded.
+// The tab from top to bottom: what belongs to the firm, the numbers, who is behind and the next calls, and the activity log, folded.
 function todayParts() {
-  const more = el('button', { class: 'button secondary compact s-caret', id: 'cc-today-more', type: 'button', 'aria-expanded': 'false', text: 'More', onclick: () => openMenu(more, 'More for Today',
+  const more = el('button', { class: 'button secondary compact s-caret', id: 'cc-today-more', type: 'button', 'aria-expanded': 'false', text: 'More', onclick: () => openMenu(more, 'More for Overview',
     menuItem(paused ? 'Resume auto-refresh' : 'Pause auto-refresh', togglePause), menuItem('Founder report', () => goTo('operations-reporting')), onTouch() ? null : menuItem('Keyboard shortcuts', openHelp)) });
   const log = el('div');
   const feed = el('details', { class: 'd-card s-fold', id: 'cc-feed' }, el('summary', {}, el('h2', { text: 'Recent activity' })), log);
@@ -514,7 +509,7 @@ function todayParts() {
   });
   const parts = { day: el('span', { class: 'd-sub' }), stamp: el('span', { class: 'd-sub', id: 'cc-stamp' }), first: el('div'),
     tiles: el('dl', { class: 's-band', 'aria-label': 'The numbers' }), cards: el('div', { class: 'f-row' }), log };
-  root.replaceChildren(el('div', { class: 'd-card-head f-cc-head' }, el('h2', { id: 'cc-title', class: 'f-tools-title' }, 'Today ', parts.day),
+  root.replaceChildren(el('div', { class: 'd-card-head f-cc-head' }, el('h2', { id: 'cc-title', class: 'f-tools-title' }, 'Overview ', parts.day),
     el('div', { class: 'd-actions' }, parts.stamp, el('button', { class: 'button secondary compact', id: 'cc-refresh', type: 'button', text: 'Refresh', 'data-tip': onTouch() ? null : 'Refresh (r)', onclick: refresh }), more)),
   parts.first, parts.tiles, parts.cards, ...(canAudit ? [feed] : []));
   return parts;
@@ -526,7 +521,7 @@ function drawToday() {
   root.removeAttribute('aria-busy');
   today ||= todayParts();
   today.day.textContent = new Date(overview.today + 'T12:00:00Z').toLocaleDateString('en-IE', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
-  redraw(today.first, firstCard());
+  redraw(today.first, firmCard());
   redraw(today.tiles, ...tiles(overview.totals));
   redraw(today.cards, behindCard(progress), callsCard(overview));
   redraw(today.log, ...recentActivity());
@@ -560,7 +555,7 @@ async function customersSheet(opener) {
     : quiet(data.progress ? 'No customer has a new role yet.' : 'The list did not load. Close this and press Refresh.') });
 }
 
-// ----- What to do first -----
+// ----- For the firm -----
 // The Apply queue at the roles the team has to decide: the only screen where a role is decided (QA 23 Dec 2026, A6).
 function openQueue() {
   window.dispatchEvent(new CustomEvent('gh:apply-queue', { detail: { state: 'ready-to-decide' } }));
@@ -577,53 +572,14 @@ const callName = (item) => (item.kind === 'session' ? '1-on-1 session' : 'Intro 
 const isOver = (item) => Date.parse(item.startsAt) + (item.durationMin || 30) * MINUTE <= Date.now();
 const nextCalls = (overview) => overview.bookings.filter((item) => item.status === 'booked' && !isOver(item)).sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt));
 
-// Did they come? Saved here, with undo. A no-show then comes back as a person to offer a new time.
-const answered = new Set(); // calls whose outcome was just chosen
-function setOutcome(call, status, words) {
-  withUndo(nameOf(call) + ': ' + words, {
-    apply: () => { answered.add(call.id); drawToday(); },
-    revert: () => { answered.delete(call.id); drawToday(); },
-    save: async () => {
-      await api('/api/staff/intro-calls/' + encodeURIComponent(call.id), { method: 'PATCH', keepalive: true, data: { status } });
-      ask(FUNNEL).then(drawToday);
-    },
-  });
-}
-
-// Everything that waits for somebody, the most urgent first. Applications, leads and calls come from the lists on this
-// page; what the server words itself (work in progress, a service that ends) is read from its list of actions.
-function toDo() {
-  const { overview, progress, funnel, engine } = data;
+// What belongs to the firm and not to one person: the engine, new leads, services that end, quotes and missed calls. "Make a task" gives a line to
+// somebody. Everything else that waits stands in My work, with the person who does it.
+function forTheFirm() {
+  const { progress, funnel, engine } = data;
   const items = [];
-  const add = (kind, tone, text, run, more = {}) => items.push(line({ lead: chip(kind, { [kind]: [kind, tone] }), text, run, ...more }));
-  const forCustomer = (email, tab) => { const person = personOf(email); return [nameOf(person), () => openCustomer({ id: person.id, email, tab }), { about: nameOf(person), links: customerLinks(person) }]; };
-
-  for (const item of nextCalls(overview)) {
-    const minutes = Math.round((Date.parse(item.startsAt) - Date.now()) / MINUTE);
-    if (minutes <= 60) add('Call', 'warn', callName(item) + ' with ' + nameOf(item) + ' at ' + clock(item.startsAt), () => bookingSheet(item), { sub: minutes > 0 ? 'Starts in ' + plural(minutes, 'minute') : 'On now', tip: 'Opens the booking: their phone number and their note' });
-  }
+  const add = (kind, tone, text, run, { email = '', ...more } = {}) => items.push(line({ lead: chip(kind, { [kind]: [kind, tone] }), text, run, ...more,
+    actions: [el('button', { class: 'button secondary compact', type: 'button', text: 'Make a task', 'aria-label': 'Make a task: ' + text, onclick: () => newTask({ title: text, contactEmail: email }) })] }));
   if (engine?.health.issues.length) add('Engine', 'bad', 'The older engine needs attention', () => goTo('service-operations'), { sub: engine.health.issues.join(' '), tip: 'Opens the older engine in Control' });
-
-  const waits = (progress?.customers || []).filter((row) => row.pendingReview).sort((a, b) => b.pendingReview - a.pendingReview);
-  const roles = waits.reduce((sum, row) => sum + row.pendingReview, 0);
-  if (roles) add('Approval', 'warn', plural(roles, 'role') + (roles === 1 ? ' waits' : ' wait') + ' for the team to decide', openQueue, { tip: 'Opens the Apply queue at Ready to decide. The team decides, and a named person checks each application',
-    about: 'Jobs applied', links: waits.map((row) => [nameOf(row), customerLinks(row)[0][1], row.pendingReview]) });
-
-  // Follow-ups that are due, by customer. The list on this page holds the latest applications; the server also names the
-  // ones on older applications, which show when the customer is chosen.
-  const latest = answers.get(OVERVIEW).rows;
-  const due = latest.filter(isDue);
-  const listed = new Set(latest.map((row) => 'Follow up ' + row.role + ' at ' + row.company + ' for ' + row.email));
-  const older = (progress?.actions || []).filter((text) => /^Follow up /.test(text) && !listed.has(text)).map((text) => text.split(' ').at(-1));
-  const byCustomer = new Map();
-  for (const email of [...due.map((row) => row.email), ...older]) byCustomer.set(email, (byCustomer.get(email) || 0) + 1);
-  if (byCustomer.size) {
-    const dueOf = (email) => () => setFilters({ due: '1', customer: personOf(email).id || '' }, true);
-    const first = due.map((row) => row.followUpOn).sort()[0];
-    add('Follow-up', 'warn', plural(due.length + older.length, 'follow-up') + (due.length + older.length === 1 ? ' is' : ' are') + ' due', due.length ? () => setFilters({ due: '1' }, true) : dueOf(older[0]), {
-      sub: [first < isoDay() ? 'The oldest was due ' + shortDay(first) : '', older.length ? older.length + ' on older applications: choose the customer' : ''].filter(Boolean).join('. '),
-      tip: 'Opens the Pipeline at the follow-ups that are due', about: 'Follow-ups due', links: [...byCustomer].sort((a, b) => b[1] - a[1]).map(([email, count]) => [nameOf(personOf(email)), dueOf(email), count]) });
-  }
 
   const leads = Number((progress?.actions || []).map((text) => text.match(/^Contact (\d+) new lead/)?.[1]).find(Boolean) || 0);
   const people = (reason) => (funnel?.followUps || []).filter((item) => reason.test(item.reason));
@@ -632,55 +588,40 @@ function toDo() {
     add('Lead', 'info', 'Contact ' + plural(leads, 'new lead'), () => leadsFrom('all'), { sub: unfinished.length ? 'Did not finish booking a call: ' + someNames(unfinished) : '', tip: 'Opens the leads board' });
   }
 
-  for (const call of funnel?.callsAwaitingOutcome || []) {
-    // A call that is still going on has no outcome yet.
-    if (answered.has(call.id) || !isOver({ ...call, ...overview.bookings.find((item) => item.id === call.id) })) continue;
-    const answer = (status, text) => el('button', { class: 'button secondary compact', type: 'button', text, 'aria-label': text + ', ' + nameOf(call), onclick: once(() => setOutcome(call, status, text.toLowerCase())) });
-    add('Outcome', 'info', 'How did the ' + (call.kind === 'session' ? 'session' : 'call') + ' with ' + nameOf(call) + ' go?', () => openPerson(call.email), { sub: dayAndTime(call.startsAt), tip: 'Opens this person and their history',
-      actions: [answer('done', 'Showed up'), answer('no_show', 'No-show')] });
-  }
-
-  const work = new Map(); // email: the services in progress
   const [ending, rest] = [[], []];
   for (const text of progress?.actions || []) {
-    const [, service, email] = text.match(/^Finish (.+) for (\S+@\S+)$/) || [];
     const [, plan, owner, end] = text.match(/^(.+) for (\S+@\S+) ends (today|in \d+ days?)$/) || [];
-    if (service) work.set(email, [...(work.get(email) || []), service]);
-    else if (plan) ending.push({ days: Number(end.match(/\d+/)?.[0] || 0), plan, owner, end });
-    else if (!/^(Follow up |Contact \d|Session with|Intro call with)/.test(text)) rest.push(text);
+    if (plan) ending.push({ days: Number(end.match(/\d+/)?.[0] || 0), plan, owner, end });
+    else if (!/^(Follow up |Finish |Contact \d|Session with|Intro call with)/.test(text)) rest.push(text);
   }
   for (const { days, plan, owner, end } of ending.sort((a, b) => a.days - b.days)) {
-    const [name, run, more] = forCustomer(owner, 'services');
-    add('Renewal', days <= 2 ? 'warn' : 'info', plan + ' for ' + name + ' ends ' + end, run, { ...more, tip: 'Opens the customer at Services, where it is renewed' });
+    const person = personOf(owner), name = nameOf(person);
+    add('Renewal', days <= 2 ? 'warn' : 'info', plan + ' for ' + name + ' ends ' + end, () => openCustomer({ id: person.id, email: owner, tab: 'services' }), { email: owner, about: name, links: customerLinks(person), tip: 'Opens the customer at Services, where it is renewed' });
   }
 
   // Several people for the same reason are one line, which opens their names.
   const groupOf = (kind, found, one, many, title, sub) => {
-    if (found.length === 1) add(kind, 'info', one(nameOf(found[0])), () => openPerson(found[0].email), { sub: sub + ' ' + shortDay(found[0].since), tip: 'Opens this person, with their history and email templates' });
+    if (found.length === 1) add(kind, 'info', one(nameOf(found[0])), () => openPerson(found[0].email), { email: found[0].email, sub: sub + ' ' + shortDay(found[0].since), tip: 'Opens this person, with their history and email templates' });
     else if (found.length) add(kind, 'info', many(found.length), (event) => peopleSheet(title, found, sub, event.currentTarget), { sub: someNames(found), tip: 'Opens the list' });
   };
   groupOf('No-show', people(/^No-show/), (name) => 'Offer ' + name + ' a new time', (count) => 'Offer ' + count + ' people a new time', 'Missed their call', 'Missed the call on');
   groupOf('Quote', people(/^Quote/), (name) => 'Follow up the quote for ' + name, (count) => 'Follow up ' + count + ' quotes', 'Quotes with no answer', 'Sent');
 
-  for (const [email, services] of work) {
-    const [name, run, more] = forCustomer(email, 'services');
-    add('Delivery', 'muted', 'Finish ' + new Intl.ListFormat('en-IE').format(services) + ' for ' + name, run, { ...more, tip: 'Opens the customer at Services' });
-  }
   for (const text of rest) add('To do', 'muted', text, () => goTo('customers'));
   return items;
 }
 function peopleSheet(title, people, sub, opener) {
   showSheet({ opener, kicker: plural(people.length, 'person', 'people'), title, body: lines(people.map((person) => line({ text: nameOf(person), sub: sub + ' ' + shortDay(person.since), run: () => { closeSheet(); openPerson(person.email); } }))) });
 }
-function firstCard() {
-  const items = toDo();
+function firmCard() {
+  const items = forTheFirm();
   // The list is made from these too. It is whole when all are here: before that it says that it is loading, or what is missing.
   const rest = [PROGRESS, FUNNEL, ENGINE].filter((path) => !known(path));
   const missing = rest.filter((path) => answers.get(path)?.error);
   const loading = rest.length > missing.length;
   const count = loading ? 'Loading…' : missing.length ? '' : items.length + ' open';
-  return card('actions-title', 'What to do first', items.length && count ? el('span', { class: 'd-sub', text: count }) : null,
-    items.length ? lines(items, { name: 'first', limit: 6, lead: 'chip' }) : loading ? quiet('Loading…') : missing.length ? null : quiet('Nothing is waiting.'),
+  return card('firm-title', 'For the firm', items.length && count ? el('span', { class: 'd-sub', text: count }) : null,
+    items.length ? lines(items, { name: 'firm', limit: 6, lead: 'chip' }) : loading ? quiet('Loading…') : missing.length ? null : quiet('Nothing is waiting.'),
     missing.length ? failure('Part of this list did not load.', missing[0]) : null);
 }
 
@@ -1194,7 +1135,7 @@ function weeklyCard(overview) {
 // ---------- Navigation ----------
 // Opens the tab that holds the target, then scrolls to it. The address names the open tab, so a reload opens the same one,
 // its tab in the menu works, and Back returns to the tab before (QA 23 Dec 2026, A10).
-const TARGETS = { behind: 'cc-behind', bookings: 'cc-bookings', actions: 'cc-actions' };
+const TARGETS = { behind: 'cc-behind', bookings: 'cc-bookings', firm: 'cc-firm' };
 // The leads board keeps its own date filter (staff-crm.js). A jump to leads first sets the days the click is about, so
 // the board shows what was counted: the last 7 days for the New leads tile, every date for one lead's action.
 function leadsFrom(choice) {
@@ -1208,7 +1149,7 @@ function leadsFrom(choice) {
 
 async function goTo(key) {
   const id = TARGETS[key] || key;
-  // Today draws its cards when it is opened: its tab first, and on to the card when it is here, if the tab is still open.
+  // Overview draws its cards when it is opened: its tab first, and on to the card when it is here, if the tab is still open.
   if (id.startsWith('cc-') && !byId(id)) {
     jump(viewOf('today'));
     await show('today');
@@ -1268,7 +1209,7 @@ function commands(typed) {
 
   for (const link of document.querySelectorAll('#staff-tabs a:not([hidden])')) add(rest, 'Page', (link.querySelector('.s-tab-name') || link).textContent.trim(), '', () => link.click());
   if (typed) {
-    for (const [label, key] of [['What to do first', 'actions'], ['Behind on their plan', 'behind'], ['Calls, next 7 days', 'bookings']]) add(rest, 'Page', label, 'Today', () => goTo(key));
+    for (const [label, key] of [['For the firm', 'firm'], ['Behind on their plan', 'behind'], ['Calls, next 7 days', 'bookings']]) add(rest, 'Page', label, 'Overview', () => goTo(key));
     add(rest, 'Page', 'Leads board', '', () => leadsFrom('all'));
   }
   for (const view of [...PRESET_VIEWS, ...savedViews()]) add(rest, 'View', view.name, 'Pipeline', () => setFilters(view.filters, true));
@@ -1345,8 +1286,8 @@ palette.addEventListener('click', (event) => { if (event.target === palette) pal
 
 // ---------- Shortcut help ----------
 const SHORTCUTS = [
-  ['On every tab', [['Ctrl K or ⌘ K', 'Search customers, leads and pages, or run an action'], ['/', 'Search the Pipeline'], ['a', 'Roles the team has to decide, in the Apply queue'], ['g then c', 'Who is behind on their plan'],
-    ['g then b', 'Calls, next 7 days'], ['g then l', 'Leads board'], ['g then a', 'Pipeline'], ['r', 'Refresh Today, Pipeline or the older engine'], ['p', 'Pause or resume auto-refresh'], ['?', 'This list'], ['Esc', 'Close what is open']]],
+  ['On every tab', [['Ctrl K or ⌘ K', 'Search customers, leads and pages, or run an action'], ['/', 'Search the Pipeline'], ['a', 'Roles the team has to decide, in the Apply queue'], ['g then w', 'My work'], ['g then c', 'Who is behind on their plan'],
+    ['g then b', 'Calls, next 7 days'], ['g then l', 'Leads board'], ['g then a', 'Pipeline'], ['r', 'Refresh Overview, Pipeline or the older engine'], ['p', 'Pause or resume auto-refresh'], ['?', 'This list'], ['Esc', 'Close what is open']]],
   ['In the Pipeline', [['j / k', 'Next or previous application'], ['x', 'Select it, or clear it'], ['s', 'Change its status'], ['n', 'Write the team note'], ['f', 'Mark followed up: next check in 7 days'],
     ['z', 'Snooze the follow-up to tomorrow'], ['e', 'Email the customer about it'], ['o or Enter', 'Open the customer at this job']]],
 ];
@@ -1369,7 +1310,7 @@ document.addEventListener('keydown', (event) => {
   if (event.repeat && !'jk'.includes(key)) return;
   if (Date.now() - goPending < 1500) {
     goPending = 0;
-    const where = { c: 'behind', l: 'leads', a: 'pipeline', b: 'bookings' }[key];
+    const where = { w: 'my-work', c: 'behind', l: 'leads', a: 'pipeline', b: 'bookings' }[key];
     if (where) { event.preventDefault(); goTo(where); }
     return;
   }

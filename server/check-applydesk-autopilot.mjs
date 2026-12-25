@@ -825,6 +825,7 @@ runAt(100, null); runAt(50, '["SECRET-ERR form missing"]'); runAt(40, '["SECRET-
 await remind();
 assert.equal(runTasks().length, 0, 'a clean run among the latest three: no task');
 runAt(30, '["SECRET-ERR no CV text"]');
+setting('tasks', { assignMail: true }); // off as standard: what is due comes in the morning email
 await remind();
 assert.equal(runTasks().length, 1);
 assert.equal(runTasks()[0].assignee_email, 'owner@example.com');
@@ -1813,8 +1814,8 @@ for (const [index, url] of ['https://www.linkedin.com/jobs/view/77', 'https://ie
 // ---------- Task 19: watchdog, mailbox health, digests and honest numbers ----------
 const probe19 = new URL('../dist/server/_task19-probe.mjs', import.meta.url);
 await writeFile(probe19, (await readFile(bundle, 'utf8')).replace('export default createWorker(',
-  "const __fn = (name) => ({ applydeskWatchdog: typeof applydeskWatchdog === 'function' ? applydeskWatchdog : null, applydeskMailboxHealth: typeof applydeskMailboxHealth === 'function' ? applydeskMailboxHealth : null, applydeskNeedsDigest: typeof applydeskNeedsDigest === 'function' ? applydeskNeedsDigest : null, applydeskReminders, automationTick }[name]);\n"
-  + "export const __probe = { watchdog: __fn('applydeskWatchdog'), health: __fn('applydeskMailboxHealth'), digest: __fn('applydeskNeedsDigest'), reminders: __fn('applydeskReminders'), tick: __fn('automationTick') };\nexport default createWorker("));
+  "const __fn = (name) => ({ applydeskWatchdog: typeof applydeskWatchdog === 'function' ? applydeskWatchdog : null, applydeskMailboxHealth: typeof applydeskMailboxHealth === 'function' ? applydeskMailboxHealth : null, workNeedsDigest: typeof workNeedsDigest === 'function' ? workNeedsDigest : null, applydeskReminders, automationTick }[name]);\n"
+  + "export const __probe = { watchdog: __fn('applydeskWatchdog'), health: __fn('applydeskMailboxHealth'), digest: __fn('workNeedsDigest'), reminders: __fn('applydeskReminders'), tick: __fn('automationTick') };\nexport default createWorker("));
 const { __probe: t19 } = await import(probe19.href);
 await unlink(probe19);
 for (const name of ['watchdog', 'health', 'digest']) assert.equal(typeof t19[name], 'function', 'Task 19 ' + name + ' exists');
@@ -1968,7 +1969,7 @@ const t19Np = async (reason, company) => {
   await move(id, 'needs-person', { reason });
   return id;
 };
-sql.exec("DELETE FROM automation_state WHERE key = 'applydesk-digest-at'");
+sql.exec("DELETE FROM automation_state WHERE key LIKE 'applydesk-digest-%'");
 t19Resend.length = 0;
 const dgA = await t19Np('captcha', 'Alphaco');
 const dgB = await t19Np('code', 'Betaco');
@@ -2190,7 +2191,9 @@ delete env.GRADHARBOUR_RESEND_KEY;
   assert.doesNotMatch(page, /\bnote: customer/, 'the internal note is not the customer note');
   assert.match(page, /item\.blocked/, 'blocked customers get no buttons');
   assert.doesNotMatch(page, /teamDecides|The customer decides/, 'Approve and Decline for every Ready to decide role, no customer-decides text');
-  for (const reason of ['captcha', 'sign-in', 'account', 'code', 'unreadable']) assert.match(page, new RegExp("[ {,]'?" + reason + "'?: '"), 'reason ' + reason);
+  // The words are shared with My work, so they stand in the file with the rules.
+  const words = await readFile(new URL('../dist/staff-apply-queue-rules.js', import.meta.url), 'utf8');
+  for (const reason of ['captcha', 'sign-in', 'account', 'code', 'unreadable']) assert.match(words, new RegExp("[ {,]'?" + reason + "'?: '"), 'reason ' + reason);
   assert.doesNotMatch(page, /placeholder/, 'form boxes carry a label only');
   assert.match(page, /confirmation/, 'Mark applied sends proof');
   assert.match(page, /screenSeen/, 'Mark applied can tick the confirmation screen');
@@ -2655,7 +2658,7 @@ delete env.GRADHARBOUR_RESEND_KEY;
     await call(QUEUE + '/' + moved + '/move', { method: 'POST', headers: admin, data: { to: 'applied', confirmation: 'ABC-123' } });
     assert.equal(sql.prepare('SELECT follow_up_on AS day FROM applications WHERE match_id = ?').get(moved)?.day, day(14));
 
-    // The task: on the date when there is one, else the setting's days after the application.
+    // The task: the setting's days after the application.
     sql.exec("DELETE FROM staff_tasks WHERE title LIKE 'Follow up: Days%'");
     const followed = () => taskTitles('Follow up: Days%').map((task) => task.title.replace('Follow up: Days ', ''));
     const chase = async () => { sql.exec("DELETE FROM automation_state WHERE key = 'applydesk_mail_at'"); await mailProbe.mailTick(env, later(0)); return followed(); };
@@ -2663,9 +2666,9 @@ delete env.GRADHARBOUR_RESEND_KEY;
     for (const [id, value] of [['c-days5', 5], ['c-days14', 14], ['c-daysno', 'never'], ['c-days0', null]]) { customer(id); if (value) own(id, value); }
     role('c-days5', 'five', 5); role('c-days5', 'four', 4); role('c-days14', 'thirteen', 13); role('c-daysno', 'never', 30); role('c-days0', 'nine', 9);
     role('c-days5', 'later', 9, day(1)); role('c-daysno', 'chosen', 2, day(0)); role('c-days5', 'old', 91);
-    assert.deepEqual(await chase(), ['chosen', 'five'], 'everybody has 10 days here, so nine days are too few');
+    assert.deepEqual(await chase(), ['five'], 'everybody has 10 days here, so nine days are too few; one with a day of its own stands in My work and gets no task (24 Dec 2026)');
     set(7);
-    assert.deepEqual(await chase(), ['chosen', 'five', 'nine']);
+    assert.deepEqual(await chase(), ['five', 'nine']);
     assert.match(sql.prepare("SELECT notes FROM staff_tasks WHERE title = 'Follow up: Days nine'").get().notes, / 9 days ago and the employer has not replied/);
     sql.exec("DELETE FROM crm_settings WHERE key = 'engine'");
     sql.exec("DELETE FROM engine_settings WHERE candidate_id LIKE 'c-days%'");
@@ -3059,7 +3062,7 @@ delete env.GRADHARBOUR_RESEND_KEY;
     for (const id of ids) sql.prepare("UPDATE matches SET company = 'Stoppedco' WHERE id = ?").run(id);
     sql.prepare("UPDATE matches SET company = 'Liveco' WHERE id = ?").run(alive[1]);
     for (const id of [ids[2], ids[5]]) sql.prepare('UPDATE applydesk_queue SET needs_person_at = ? WHERE match_id = ?').run(new Date().toISOString(), id);
-    sql.exec("DELETE FROM automation_state WHERE key = 'applydesk-digest-at'");
+    sql.exec("DELETE FROM automation_state WHERE key LIKE 'applydesk-digest-%'");
     sql.prepare("INSERT OR REPLACE INTO automation_state (key, value, updated_at) VALUES ('applydesk-digest-seen', ?1, ?1)").run(since);
     t19Resend.length = 0;
     env.GRADHARBOUR_RESEND_KEY = 're_' + 'a'.repeat(30);

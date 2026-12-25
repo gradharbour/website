@@ -273,11 +273,11 @@ const mailDraftOut = ({ opt_in, out_of_date, answered, no_contact, ...row }, stu
 async function mailDraftsList(env) {
   const db = env.DB;
   const [open, recent] = await Promise.all([
-    all(stmt(db, `SELECT ${MAIL_DRAFT_COLUMNS}, ${mailDraftChecks()} FROM mail_drafts d ${mailDraftJoin} WHERE d.state IN ('draft', 'sending', 'failed') ORDER BY d.created_at DESC LIMIT 100`)),
+    all(stmt(db, `SELECT ${MAIL_DRAFT_COLUMNS}, (SELECT c.lead_email FROM candidates c WHERE c.id = d.candidate_id) AS lead, ${mailDraftChecks()} FROM mail_drafts d ${mailDraftJoin} WHERE d.state IN ('draft', 'sending', 'failed') ORDER BY d.created_at DESC LIMIT 100`)),
     all(stmt(db, `SELECT ${MAIL_DRAFT_COLUMNS} FROM mail_drafts d WHERE d.state IN ('sent', 'discarded') ORDER BY COALESCE(d.sent_at, d.decided_at) DESC LIMIT 20`)),
   ]);
-  return json({ drafts: open.map((row) => mailDraftOut(row, mailDraftStuckBefore(now()))), recent: recent.map((row) => mailDraftOut(row)), funnel: await mailFunnelOn(db), supportAi: await supportAiOn(db),
-    aiReady: waAiReady(env), senderReady: Boolean(mailDraftSender(env)) });
+  return json(await workNamed(env, { drafts: open.map((row) => mailDraftOut(row, mailDraftStuckBefore(now()))), recent: recent.map((row) => mailDraftOut(row)), funnel: await mailFunnelOn(db), supportAi: await supportAiOn(db),
+    aiReady: waAiReady(env), senderReady: Boolean(mailDraftSender(env)) }, workTeam(env), { kind: 'draft', rows: 'drafts' }));
 }
 
 // Send or discard one draft. A send claims the draft first (state 'sending'), so two clicks send one email. The team

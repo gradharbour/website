@@ -108,7 +108,7 @@ async function bookingMailExpire(env, at = now(), { limit = 20 } = {}) {
   if (late) {
     await serviceMailProblem(env, BOOKING_MAIL_LATE, late + ' booking email' + (late === 1 ? '' : 's') + ' (a booking confirmation, a session request or an'
       + ' enquiry receipt) passed the time to send and will not be sent. The enquiries are still in Operations: answer those people by hand.'
-      + ' This usually means the booking mailbox script stopped: check it (docs/booking-mail.gs) and Operations > Today > Alerts, then close this task.');
+      + ' This usually means the booking mailbox script stopped: check it (docs/booking-mail.gs) and Operations > Overview > Alerts, then close this task.');
   }
   return { closed: rows.length, late };
 }

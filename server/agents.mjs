@@ -76,16 +76,23 @@ async function agentFromRequest(request, env) {
 
 // A job link without tracking parameters (stored and shown), and its comparison key, which also ignores case, www.,
 // parameter order and a trailing slash. Fragments are dropped unless they are app routes (#/ or #!).
-function agentCleanUrl(href) {
+// A plain link (no port, no user, nothing written in another alphabet) says its host and its path without being parsed.
+const PLAIN_LINK = /^https?:\/\/((?!(?:[^/?#]*\.)?xn--)(?:[a-z0-9-]+\.)+[a-z]{2,})(?=[/?#]|$)/i;
+const PLAIN_PATH = /^(?:\/(?!\.)[a-z0-9._~-]*)*$/i;
+function agentTidyUrl(href) {
   const url = new URL(href);
   for (const name of [...url.searchParams.keys()]) if (AGENT_TRACKING.test(name)) url.searchParams.delete(name);
   if (!/^#[!/]/.test(url.hash)) url.hash = '';
-  return url.href;
+  return url;
 }
+const agentCleanUrl = (href) => agentTidyUrl(href).href;
 
 function agentUrlKey(href) {
+  // The queue compares up to 1,600 adverts in one answer: a plain link without a query comes out the same without the parsing.
+  const plain = PLAIN_LINK.exec(href), path = plain && href.slice(plain[0].length);
+  if (plain && PLAIN_PATH.test(path)) return (plain[0].replace(/^(https?:\/\/)www\./i, '$1') + (path.replace(/\/+$/, '') || '/')).toLowerCase();
   let url;
-  try { url = new URL(agentCleanUrl(href)); } catch { return ''; }
+  try { url = agentTidyUrl(href); } catch { return ''; }
   url.searchParams.sort();
   url.hostname = url.hostname.replace(/^www\./, '');
   url.pathname = url.pathname.replace(/\/+$/, '');

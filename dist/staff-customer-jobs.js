@@ -5,6 +5,7 @@
 import { api, applicationLabels, dateLabel, plainText } from '/portal-shared.js';
 import { dublinDay } from '/staff-crm-kit.js';
 import { cvPanel } from '/staff-cv-panel.js';
+import { workBadge, workMenu } from '/staff-give.js';
 import { PLACES } from '/staff-lists.js';
 import { pick } from '/staff-pick.js';
 import { addedText } from '/staff-apply-queue-rules.js';
@@ -21,6 +22,8 @@ const EMAIL_TONE = { interview: 'good', offer: 'good', rejection: 'bad' };
 const STEP = { shortlisted: 'Found', approved: 'Approved' };
 // Where a role stands in the Apply queue while there is something left to do. A role that came while the engine was off is not in it yet.
 const QUEUE = { 'ready-to-decide': 'Ready to decide', 'ready-to-apply': 'Ready to apply', 'needs-person': 'Needs a person', 'waiting-customer': 'Waiting on customer' };
+// Who has it, while it is work of the team. The badge of the row and the button in it share it.
+const workOf = (item, pane) => (QUEUE[item.queue] && item.queue !== 'waiting-customer' ? { kind: 'role', id: item.id, own: item.own, lead: item.lead, person: item.person, title: item.role + ' at ' + item.company, customer: { id: pane.id, name: pane.row.name || pane.row.email } } : null);
 const queueLink = (item, text) => el('a', { class: 'button secondary compact', href: '#apply-queue?match=' + encodeURIComponent(item.id), text });
 const pdf = (file) => {
   if (!file || !/\.pdf$/i.test(file.name) || file.size > 5 * 1024 * 1024) throw new Error('Choose a PDF up to 5 MB.');
@@ -74,16 +77,17 @@ function jobs(pane, { applications, cvLimits }) {
 
   function role(item) {
     const last = reached(item).submitted ? (item.submittedOn ? 'Applied ' + dateLabel(item.submittedOn) : 'Sent by email') : 'Found ' + dateLabel(item.timeline[0].date);
+    const work = workOf(item, pane);
     const box = el('details', { class: 'cd-role', 'data-role': item.id, open: open.has(item.id) },
       el('summary', {}, el('span', { class: 'cd-role-what' }, el('strong', { text: item.role }), el('span', { text: item.company + (item.location ? ' · ' + item.location : '') })),
-        el('span', { class: 'cd-role-now' }, el('time', { text: last }), cvChip(item, cvLimits), stageChip(item))));
-    const fill = () => { if (box.children.length === 1) box.append(...body(item)); };
+        el('span', { class: 'cd-role-now' }, el('time', { text: last }), cvChip(item, cvLimits), work && workBadge(work), stageChip(item))));
+    const fill = () => { if (box.children.length === 1) box.append(...body(item, work)); };
     box.addEventListener('toggle', () => { if (box.open) { open.add(item.id); fill(); } else open.delete(item.id); });
     if (box.open) fill();
     return box;
   }
 
-  function body(item) {
+  function body(item, work) {
     const sent = Boolean(item.applicationId);
     const canCv = !sent && !['declined', 'closed'].includes(item.stage) && !item.unconfirmed;
     const place = el('div', { class: 'cd-role-form' });
@@ -97,6 +101,7 @@ function jobs(pane, { applications, cvLimits }) {
       // The buttons stand above what is loaded: nothing moves them away from under a finger.
       el('div', { class: 'cd-ws-actions' },
         QUEUE[item.queue] ? queueLink(item, item.stage === 'shortlisted' ? 'Decide in the Apply queue' : 'Open in the Apply queue') : null,
+        work && workMenu(work),
         sent ? opens('Change', (close) => changeForm(item, close), { 'aria-label': 'Change the application for ' + item.role }) : null,
         sent ? opens('Add an employer email', (close) => emailForm(item, close)) : null,
         item.stage === 'approved' && !sent ? opens('Record as sent', (close) => sentForm(item, close)) : null,

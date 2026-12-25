@@ -428,7 +428,7 @@ async function serviceMailExpire(env, at = now(), { limit = 20 } = {}) {
     const kinds = [...new Set(late)].map((kind) => kind.replace(/-/g, ' ')).join(', ');
     await serviceMailProblem(env, SERVICE_MAIL_LATE, late.length + ' customer email' + (late.length === 1 ? '' : 's') + ' (' + kinds + ') passed the time to send'
       + ' and will not be sent. Each one shows "Not sent" in the customer\'s file, under Emails. This usually means the email sender was down:'
-      + ' check the sender (Operations > Settings, Gmail bridge) and Operations > Today > Alerts, then close this task.');
+      + ' check the sender (Operations > Settings, Gmail bridge) and Operations > Overview > Alerts, then close this task.');
   }
   return { closed: rows.length, late: late.length };
 }

@@ -6,7 +6,7 @@
 <meta name="robots" content="noindex"><meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <title>GradHarbour operations</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png"><script src="theme.js"></script><script src="/staff-side.js"></script>
 <link rel="stylesheet" href="hirebridge.css"><link rel="stylesheet" href="portal.css"><link rel="stylesheet" href="/funnel.css"><link rel="stylesheet" href="/dash.css"><link rel="stylesheet" href="/customer-v2.css"><link rel="stylesheet" href="/dash-premium.css"><link rel="stylesheet" href="/dash-polish.css"><link rel="stylesheet" href="/staff-premium.css"><link rel="stylesheet" href="/staff-crm.css">
-<link rel="stylesheet" href="/staff-customers.css"><link rel="stylesheet" href="/staff-jobs-found.css"><link rel="stylesheet" href="/staff-control.css">
+<link rel="stylesheet" href="/staff-customers.css"><link rel="stylesheet" href="/staff-jobs-found.css"><link rel="stylesheet" href="/staff-control.css"><link rel="stylesheet" href="/staff-work.css">
 <script defer src="/account-menu.js"></script>
 <script type="module" src="/live.js"></script>
 <script type="module" src="staff.js"></script>
@@ -61,7 +61,8 @@
 <div class="s-frame">
 <aside class="s-side" id="staff-side" aria-label="Operations menu">
   <nav class="c-tabs s-tabs" id="staff-tabs" aria-label="Operations" hidden>
-    <a href="#today" data-need="ops" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M8 3v4M16 3v4M3.5 10h17"/><path d="M8 14h3v3H8z"/></svg><span class="s-tab-name">Today</span></a>
+    <a href="#my-work" data-need="tasks" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 6.5 1.4 1.4L8 5.2M4 12.3l1.4 1.4L8 11M4 18.1l1.4 1.4 2.6-2.7"/><path d="M11.5 6.5H20M11.5 12.3H20M11.5 18.1H20"/></svg><span class="s-tab-name">My work</span></a>
+    <a href="#today" data-need="ops" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M8 3v4M16 3v4M3.5 10h17"/><path d="M8 14h3v3H8z"/></svg><span class="s-tab-name">Overview</span></a>
     <a href="#pipeline" data-need="ops" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="4.5" height="16" rx="1.5"/><rect x="9.75" y="4" width="4.5" height="12" rx="1.5"/><rect x="16" y="4" width="4.5" height="8" rx="1.5"/></svg><span class="s-tab-name">Pipeline</span></a>
     <a href="#customers" data-need="ops" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2.5 9.5 9.5-4.5 9.5 4.5-9.5 4.5z"/><path d="M6.5 11.5v4.2c1.6 1.5 3.4 2.3 5.5 2.3s3.9-.8 5.5-2.3v-4.2"/><path d="M21.5 9.5v5"/></svg><span class="s-tab-name">Customers</span></a>
     <a href="#contacts" data-need="ops" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3.5" width="16" height="17" rx="3"/><circle cx="12" cy="10" r="2.8"/><path d="M7.5 17.5c.8-2.2 2.4-3.4 4.5-3.4s3.7 1.2 4.5 3.4"/></svg><span class="s-tab-name">Contacts</span></a>
@@ -89,6 +90,11 @@
 </section>
 <p id="staff-loading" class="portal-feedback" role="status">Checking workspace access…</p>
 <div id="staff-workspace" class="customer-content" hidden>
+<div class="s-view" id="my-work" data-need="tasks" hidden>
+<section class="portal-panel wk" id="my-work-list" aria-labelledby="my-work-title"></section>
+<!-- The team view comes here: the switch in #my-work-switch shows one of the two. -->
+<section class="portal-panel wk" id="team-work" aria-label="Team" hidden></section>
+</div>
 <div class="s-view" id="today" data-need="ops" hidden>
 <section class="f-cc" id="command-centre" aria-labelledby="cc-title" hidden></section>
 <section class="portal-panel" id="ops-alerts" data-need="settings" hidden aria-labelledby="ops-alerts-title"></section>
@@ -104,23 +110,23 @@
   <div id="cd-new"></div>
   <p id="progress-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <div class="cd-kpis" id="cd-kpis" role="group" aria-label="Customer totals"></div>
-  <details class="cd-today"><summary><h3>Today</h3><span class="cd-today-count" id="cd-today-count"></span></summary>
-    <ul id="founder-actions" class="cd-today-list"></ul></details>
   <form class="cd-tools" id="cd-tools" role="search" aria-label="Find and sort customers">
     <label class="cd-search">Search<input type="search" id="cd-search" maxlength="120" autocomplete="off"></label>
     <label>Show<select id="cd-show"></select></label>
     <span class="cd-drop-box"><button type="button" class="button secondary cd-drop" id="cd-filters-open" popovertarget="cd-filters">Filters <span class="cd-badge" id="cd-filters-count"></span></button>
       <span class="cd-pop is-form" id="cd-filters" popover><label>Service<select id="cd-service"><option value="">Any service</option></select></label>
-        <label>Applications<select id="cd-mode"><option value="">Any</option><option value="active">On</option><option value="paused">Paused</option><option value="withdrawn">Stopped</option><option value="off">Not started</option></select></label></span></span>
+        <label>Applications<select id="cd-mode"><option value="">Any</option><option value="active">On</option><option value="paused">Paused</option><option value="withdrawn">Stopped</option><option value="off">Not started</option></select></label>
+        <label>Lead<select id="cd-lead"><option value="">Anybody</option></select></label></span></span>
     <label>Sort<select id="cd-sort"></select></label>
     <div class="cd-seg cd-view" role="group" aria-label="View"><button type="button" id="cd-view-cards" aria-pressed="true">Cards</button><button type="button" id="cd-view-table" aria-pressed="false">Table</button></div>
   </form>
   <p class="cd-count"><span id="cd-count" aria-live="polite"></span> <button class="gh-link-button" id="cd-clear" type="button" hidden>Show all customers</button></p>
   <div id="cd-cards-box"><div class="cd-groups" id="cd-cards"></div></div>
   <div id="cd-table-box" hidden><div class="gh-table-scroll"><table class="gh-founder-table cd-table">
-    <thead><tr><th scope="col">Customer</th><th scope="col">Status</th><th scope="col">Services</th><th scope="col">This week</th><th scope="col">To decide</th>
+    <thead><tr><th scope="col">Customer</th><th scope="col">Status</th><th scope="col">Lead</th><th scope="col">Services</th><th scope="col">This week</th><th scope="col">To decide</th>
       <th scope="col">Applied</th><th scope="col">Interviews · offers</th><th scope="col">CV score</th><th scope="col" aria-label="Open"></th></tr></thead>
     <tbody id="founder-customers" data-compact="12"></tbody></table></div></div>
+  <div class="wk-bar g-float" id="cd-bar" role="group" aria-label="The chosen customers" hidden></div>
   <div id="cd-others"></div>
 </section>
 <details class="portal-panel cd-fold" id="service-access" data-need="ops" hidden>
@@ -167,6 +173,7 @@
       <option value="session">1-on-1 sessions</option>
     </select></label>
     <label>Spam<select id="enquiry-spam"><option value="hide">Hide spam</option><option value="only">Only spam</option><option value="all">Show everything</option></select></label>
+    <label>Whose<select id="enquiry-whose"><option value="">Everybody</option><option value="mine">Mine</option><option value="none">Without a person</option></select></label>
   </form>
   <p id="enquiry-counts" class="crm-counts"></p>
   <p id="enquiry-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
@@ -189,6 +196,7 @@
 <section class="portal-panel is-off" id="inbox" data-need="ops" hidden aria-labelledby="support-title">
   <h2 id="support-title">Support</h2><p>Customers wrote these in their dashboard or by email to support@gradharbour.com.</p>
   <button class="button secondary" id="refresh-support" type="button">Refresh</button>
+  <div class="crm-seg" id="support-whose" role="group" aria-label="Whose messages"><button type="button" data-whose="" aria-pressed="true">Everybody</button><button type="button" data-whose="mine" aria-pressed="false">Mine</button></div>
   <p id="inbox-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <ul id="staff-support" class="portal-list" data-compact="6" data-compact-pager="more-support"></ul>
   <details class="s-fold crm-done" id="support-done" hidden><summary>Answered <span class="crm-col-count"></span></summary><ul id="staff-support-done" class="portal-list" data-compact="6"></ul></details>
@@ -214,6 +222,7 @@
   <div class="gh-table-scroll" id="task-table" hidden><table class="gh-founder-table">
     <thead><tr><th scope="col">Task</th><th scope="col">Project</th><th scope="col">Assigned to</th><th scope="col">Due</th><th scope="col">Priority</th><th scope="col">Status</th></tr></thead>
     <tbody id="task-rows" data-compact="15"></tbody></table></div>
+  <div class="wk-bar g-float" id="task-bar" role="group" aria-label="The chosen tasks" hidden></div>
 </section>
 <section class="portal-panel" id="projects">
   <h2>Projects</h2><p>Tasks that belong together.</p>

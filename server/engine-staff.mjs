@@ -94,7 +94,7 @@ async function engineOverview(env, customer) {
       builtToday: todayOf.get(row.id)?.n || 0, dailyCap: row.dailyCap, minFit: merged['schedule.min_fit'], jobs: { ...jobFitsPlan(merged, row.dailyCap), waiting: about.jobs }, ownSettings: Object.keys(own).filter((key) => ENGINE_BY_KEY.has(key)).length,
       cvScore: scoreOf.get(row.id)?.score ?? null, cvLimits: { goal: merged['resume.limits.aim'], lowest: merged['resume.limits.ats'] }, visaEnded: applydeskDayPast(about.visa), endedOn: about.ends && about.ends < today ? about.ends : null, facts: row.facts, changed: engineLastChange(row) };
   });
-  return json({ at, logId: newest, catalogue: ENGINE_CATALOGUE, groups: ENGINE_GROUPS, totals: teamWorkTotals(customers), customers, more: rows.length > ENGINE_LIST,
+  return json({ at, logId: newest, catalogue: ENGINE_CATALOGUE, groups: ENGINE_GROUPS, customers, more: rows.length > ENGINE_LIST,
     tool: { agents, reads: agents.some((item) => item.version), runsToday: usage?.used || 0, runsMost: spend.cloudRuns } });
 }
 

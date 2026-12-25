@@ -22,7 +22,7 @@ export function keepUp({ team, ask = api, page = document, win = window, now = D
   let fails = 0;
   let timer = 0;
   let [asking, over, soon, runs] = [false, false, true, ''];
-  // What this page saved itself, with the time: customers by their id, and the messages. The screen shows that already, so it is left out when
+  // What this page saved itself, with the time: customers by their id, the messages, and who does what. The screen shows that already, so it is left out when
   // it comes back. A change of a colleague to the same customer is never left out: the server says whose line it is.
   const mine = new Map();
   const saved = (key) => mine.set(key, now());
@@ -58,7 +58,7 @@ export function keepUp({ team, ask = api, page = document, win = window, now = D
     const send = (name, detail) => win.dispatchEvent(new CustomEvent(name, { detail }));
     if (!team) { if (moved) send('gh:changed', answer); return; }
     const all = answer.all || late;
-    const news = answer.changes.filter((change) => !(change.own && mine.has(change.customer)));
+    const news = answer.changes.filter((change) => !(change.own && (mine.has(change.customer) || (change.area === 'work' && mine.has('work')))));
     const rest = news.filter((change) => !(change.own && change.area === 'messages' && mine.has('messages')));
     // Saved after this question was asked: its line can still be on its way.
     for (const [key, when] of mine) if (when <= at) mine.delete(key);
@@ -87,6 +87,7 @@ export function keepUp({ team, ask = api, page = document, win = window, now = D
   for (const name of ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart', 'focus']) win.addEventListener(name, use, { passive: true, capture: true });
   win.addEventListener('gh:customer-changed', ({ detail }) => { if (detail?.id && !detail.live) saved(detail.id); });
   page.addEventListener('gh:inbox-changed', () => saved('messages'));
+  win.addEventListener('gh:work-changed', () => saved('work'));
   plan();
 }
 

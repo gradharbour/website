@@ -9,16 +9,13 @@ const migrations = new URL('../drizzle/', import.meta.url);
 const files = await Promise.all((await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort().map((name) => readFile(new URL(name, migrations), 'utf8')));
 // The Worker with a few of its own functions to be seen from here.
 const built = await readFile(new URL('../dist/server/index.js', import.meta.url), 'utf8'), wrote = (text) => text.replace('export default createWorker(',
-  'export const __probe = { workDays, workDue, workMorning, applydeskNeedsDigest, applydeskFollowUps, applydeskReminders, applydeskOwnerTask, applydeskNotifyNeedsPerson, crmRenderTaskMail, applydeskQueueRow: (db, id) => stmt(db, "SELECT * FROM applydesk_queue WHERE match_id = ?", id).first() };\nexport default createWorker(');
+  'export const __probe = { applydeskIsBoard, connectionBoardHost, agentUrlKey, workDays, workDue, workMorning, workRenderMorning, workNeedsDigest, crmJobLabel, applydeskFollowUps, applydeskReminders, applydeskOwnerTask, applydeskNotifyNeedsPerson, crmRenderTaskMail, applydeskQueueRow: (db, id) => stmt(db, "SELECT * FROM applydesk_queue WHERE match_id = ?", id).first() };\nexport default createWorker(');
 async function load(text) {
   const probe = new URL('../dist/server/_team-work-probe-' + randomBytes(4).toString('hex') + '.mjs', import.meta.url);
   await writeFile(probe, text);
   return import(probe.href).finally(() => unlink(probe));
 }
 const { __probe: made, default: worker } = await load(wrote(built));
-// The same with the emails about work on. They are off until My work is there.
-assert.equal(built.split('const WORK_MAIL = false;').length, 2, 'the emails about work are switched off');
-const { __probe: mailing, default: mailWorker } = await load(wrote(built.replace('const WORK_MAIL = false;', 'const WORK_MAIL = true;')));
 
 // ---------- A small copy of the site ----------
 let sql, remote = null, dbCalls = 0, dbRows = 0; // remote: the database of the real D1 engine on this PC, when the last part has one
@@ -90,6 +87,19 @@ function customer(id, more = {}) {
   put('candidate_profiles', { candidate_id: id, name: 'Name of ' + id, location: 'Dublin', education_level: 'x', target_roles: 'x', skills: 'x', employment_preferences: 'x', updated_at: iso(900) });
   put('application_permissions', { candidate_id: id, mode: 'active', revision: 1, cv_id: 'cv-' + id, profile_json: '{"visaExpiry":"2028-01-01"}', updated_at: iso(900) });
   put('customer_services', { id: 'service-' + id, candidate_id: id, service: 'application-support', purchased_on: '2026-10-01', expires_on: '2027-10-01', granted_by: 'olga@example.com', granted_at: iso(900), updated_by: 'olga@example.com', updated_at: iso(900) });
+}
+
+// ---------- A plain link is read without parsing it: the answers stay the same ----------
+{
+  const board = (link) => { try { return made.connectionBoardHost(new URL(link).hostname.toLowerCase()); } catch { return false; } };
+  const key = (link) => { let url; try { url = new URL(link); } catch { return ''; } for (const name of [...url.searchParams.keys()]) if (/^utm_/.test(name)) url.searchParams.delete(name); if (!/^#[!/]/.test(url.hash)) url.hash = '';
+    url.searchParams.sort(); url.hostname = url.hostname.replace(/^www\./, ''); url.pathname = url.pathname.replace(/\/+$/, ''); return url.href.toLowerCase(); };
+  for (const host of ['www.LinkedIn.com', 'ie.indeed.com', 'glassdoor.top', 'linkedin.com.evil.com', 'linkedin.com.', 'linkedin.com:8443', 'user@linkedin.com', 'jobs.example', 'a..example', 'xn--linkedin.com', 'jobs.xn--abc.com', 'linkedin%2ecom', '127.0.0.1', 'localhost', 'www.www.ie', 'e.0xf', 'linkedın.com', '-'])
+    for (const path of ['', '/', '//', '/Jobs/View/1', '/jobs/1/', '/jobs//1//', '/a/../b', '/./a', '/a b', '/é', '/%C3%A9', '/x?b=2&a=1&utm_source=z', '?a=1', '#top', '/x#/route', '\\x', '/x\n']) for (const scheme of ['https://', 'HTTP://', 'https:', 'ftp://']) {
+      const link = scheme + host + path;
+      assert.deepEqual([made.applydeskIsBoard(link), made.agentUrlKey(link)], [board(link), key(link)], link);
+    }
+  assert.deepEqual([made.applydeskIsBoard(null, undefined, ''), made.applydeskIsBoard('x', 'job-board'), made.agentUrlKey(undefined)], [false, true, '']);
 }
 
 // ---------- Who sent an application ----------
@@ -217,6 +227,7 @@ work();
   const roles = ['role r1', 'role r2', 'role r3'];
   await places(EVERY.filter((item) => !roles.includes(item)));
   assert.equal((await call(anna, '/api/staff/work')).counts.stopped, 3, 'two paused roles and one that is over');
+  assert.deepEqual((await call(anna, '/api/staff/work?customers=cust1')).waits, { cust1: 3 }, 'and whose they are, for a screen that is open');
   put('service_deletion_requests', { candidate_id: 'cust1', requested_at: iso(1) });
   await places(EVERY.filter((item) => ![...roles, 'follow-up f1', 'draft d1', 'service cust1:cv'].includes(item)));
   assert.equal((await call(anna, '/api/staff/work')).counts.stopped, 0);
@@ -272,12 +283,19 @@ work();
   assert.deepEqual(his.counts, before.counts);
   assert.deepEqual([his.items.find((item) => item.id === 'r1').why, hers.items.find((item) => item.id === 'r1').held], ['held', { by: 'ben@example.com', until: iso(-1) }]);
   assert.deepEqual(ids(await call(ben, '/api/staff/work?customers=cust1')), ['role r1']);
-  assert.deepEqual([his.me, his.person], [{ email: 'ben@example.com', away: null, next: null, covers: [], limit: null, rolesToday: 0 }, 'ben@example.com']);
+  assert.deepEqual([his.me, his.person], [{ email: 'ben@example.com', mail: true, away: null, next: null, covers: [], limit: null }, 'ben@example.com']);
   // What each finished today.
   put('support_replies', { message_id: 's3', reply: 'Done', actor_email: 'anna@example.com', created_at: iso(1) });
   add.followUp('f9', 'cust1', null, { created_at: iso(2), recorded_by: 'anna@example.com' });
   sql.prepare("UPDATE public_enquiries SET replied_by = 'ben@example.com', replied_at = ? WHERE id = 'w3'").run(iso(1));
-  assert.deepEqual([(await call(anna, '/api/staff/work')).counts.done, (await call(anna, '/api/staff/work')).me.rolesToday, (await call(ben, '/api/staff/work')).counts.done], [3, 1, 1]);
+  assert.deepEqual([(await call(anna, '/api/staff/work')).counts.done, (await call(anna, '/api/staff/work')).counts.sent, (await call(ben, '/api/staff/work')).counts.done], [3, 1, 1]);
+  const again = (await call(anna, '/api/staff/work?customers=cust1')).counts;
+  assert.deepEqual([again.done, again.sent], [3, 1], 'what is done today comes with a small answer too');
+  // A task without an own person was the lead's, so it is what the lead finished.
+  add.task('led', { candidate_id: 'cust1', status: 'done', done_at: iso(1) });
+  assert.equal((await call(anna, '/api/staff/work')).counts.done, 4, 'a finished task of a customer she leads');
+  sql.exec("DELETE FROM staff_tasks WHERE id = 'led'");
+  assert.match((await call(olga, '/api/staff/work/team')).nextWorkday, /^\d{4}-\d\d-\d\d$/);
   assert.deepEqual((await call(anna, '/api/staff/work/team')).people.map((person) => [person.email, person.done, person.rolesToday, person.customers]).sort(), [['anna@example.com', 3, 1, 1], ['bea@example.com', 0, 0, 0], ['ben@example.com', 1, 0, 1], ['olga@example.com', 0, 0, 0]]);
 
   // "bookings": website messages, chats and own tasks. Nothing names a customer, a role or a lead, and asking for more is refused.
@@ -301,6 +319,7 @@ work();
   for (let n = 0; n < 20; n += 1) add.role('new' + n, 'cust1');
   let answer = await call(anna, '/api/staff/work');
   assert.deepEqual([answer.items.length, answer.counts.open, answer.counts.stopped, answer.more], [20, 20, 400, []]);
+  assert.equal(answer.waits, undefined, 'not all of the 400 are in the answer, so it does not say whose they are');
   sql.exec('DELETE FROM applydesk_autopilot');
   answer = await call(anna, '/api/staff/work');
   assert.deepEqual([answer.items.length, answer.counts.open, answer.counts.late, answer.more], [300, 420, 400, ['role']], 'at most 300 are sent, all are counted, and the answer says that some are missing');
@@ -423,11 +442,14 @@ const logged = () => many('SELECT actor_email AS who, action, subject_id AS subj
   await call(bea, '/api/staff/work/share', { data: { preview: true, what: 'roles', from: 'shared', people: ['bea@example.com'] }, status: 403 });
   await call(anna, '/api/staff/work/assign', { status: 405 }); await call(person('cust1'), '/api/staff/work/assign', { data: { items: [given('website', 'w1', null, null)] }, status: 403 });
   // A given task tells its new person by email as today, when that is on: once, not oneself, and not on an undo.
-  const mailing = { ...env, GRADHARBOUR_BRIDGE_KEY: 'k'.repeat(40) };
+  const mailing = { ...env, GRADHARBOUR_BRIDGE_KEY: 'k'.repeat(40) }, taskMail = (on) => sql.prepare("INSERT OR REPLACE INTO crm_settings (key, value, updated_by, updated_at) VALUES ('tasks', ?, 'x', 'x')").run(JSON.stringify({ assignMail: on }));
+  await give(olga, [given('task', 't2', null, 'bea')], { on: mailing }); await give(olga, [given('task', 't2', 'bea', null)], { on: mailing });
+  assert.equal(one('SELECT COUNT(*) AS n FROM crm_jobs').n, 0, 'no email for each task until somebody switches it on');
+  taskMail(true);
   const tasks = await give(olga, [given('task', 't2', null, 'bea', { due: '2026-12-30' }), given('task', 't1', 'bea', 'bea', { due: '2026-12-30' }), given('task', 't3', null, 'olga')], { on: mailing });
   assert.deepEqual(many('SELECT topic, ref_id, recipient FROM crm_jobs'), [{ topic: 'task-assigned', ref_id: 't2', recipient: 'bea@example.com' }]);
   await call(olga, '/api/staff/work/assign', { data: { items: tasks.undo }, on: mailing });
-  put('crm_settings', { key: 'tasks', value: '{"assignMail":false}', updated_by: 'x', updated_at: iso() }); await give(olga, [given('task', 't2', null, 'ben')], { on: mailing });
+  taskMail(false); await give(olga, [given('task', 't2', null, 'ben')], { on: mailing });
   assert.equal(one('SELECT COUNT(*) AS n FROM crm_jobs').n, 1);
 }
 
@@ -598,15 +620,19 @@ const access = (data, more = {}) => call(olga, '/api/staff/access', { method: 'P
   assert.deepEqual([task('Anna leads'), task('About no customer')], [{ own: null, customer: 'cust1', role: null }, { own: 'olga@example.com', customer: null, role: null }]);
   const at = await places([...EVERY, ...many("SELECT 'task ' || id AS id FROM staff_tasks WHERE created_by = 'applydesk'").map(({ id }) => id)]);
   assert.equal(at['task ' + one("SELECT id FROM staff_tasks WHERE title = 'Anna leads'").id], 'anna');
-  // The email about a new task goes as before while the emails about work are off: to the owner of the queue, also when the task is with a lead.
+  // An email about a new task goes only when that is on, and only when the task has a person of its own: nothing is queued for one that is with a lead.
   const bridge = { ...env, GRADHARBOUR_BRIDGE_KEY: 'k'.repeat(40) }, site = { origin, email: 'gradharbour@example.com' };
-  await made.applydeskOwnerTask(bridge, DB, iso(), 'Reply needed', '', { dedupe: false, customer: 'cust1', role: 'r1' });
+  const reply = (customer) => made.applydeskOwnerTask(bridge, DB, iso(), 'Reply needed', '', { dedupe: false, customer });
+  await reply('cust2'); assert.equal(one('SELECT COUNT(*) AS n FROM crm_jobs').n, 0, 'off as standard');
+  put('crm_settings', { key: 'tasks', value: '{"assignMail":true}', updated_by: 'x', updated_at: iso() });
+  await reply('cust1'); assert.equal(one('SELECT COUNT(*) AS n FROM crm_jobs').n, 0, 'with the lead: nothing is queued, so nothing stands as skipped');
+  await reply('cust2');
   const job = one('SELECT ref_id AS refId, recipient FROM crm_jobs');
-  assert.deepEqual([(await made.crmRenderTaskMail(bridge, job, site)).payload?.to, (await mailing.crmRenderTaskMail(bridge, job, site)).skip], [['olga@example.com'], 'the task was given to someone else']);
+  assert.deepEqual((await made.crmRenderTaskMail(bridge, job, site)).payload?.to, ['olga@example.com']);
   own('task', job.refId, 'ben'); assert.equal((await made.crmRenderTaskMail(bridge, job, site)).skip, 'the task was given to someone else', 'given on before the email went');
   own('task', job.refId, 'olga'); assert.deepEqual((await made.crmRenderTaskMail(bridge, job, site)).payload.to, ['olga@example.com']);
   own('task', 't2', null); assert.equal((await made.crmRenderTaskMail(bridge, { refId: 't2', recipient: 'olga@example.com' }, site)).skip, 'the task was given to someone else', 'a task by hand that nobody has');
-  sql.prepare('DELETE FROM staff_tasks WHERE id = ?').run(job.refId);
+  sql.exec("DELETE FROM staff_tasks WHERE title = 'Reply needed'");
   // A role that needs a person: its task knows the customer and the role, and the role stands for it.
   sql.exec("UPDATE applydesk_queue SET state = 'needs-person', reason = 'captcha', needs_person_at = state_at WHERE match_id = 'r2'");
   await made.applydeskNotifyNeedsPerson(DB, env, await made.applydeskQueueRow(DB, 'r2'), true);
@@ -621,7 +647,50 @@ const access = (data, more = {}) => call(olga, '/api/staff/access', { method: 'P
   const rows = Object.fromEntries((await call(anna, '/api/staff/apply-queue')).items.map((item) => [item.matchId, [item.own, item.lead, item.person]]));
   assert.deepEqual([rows.r1, rows.r4, rows.r5], [[null, 'anna@example.com', 'anna@example.com'], ['ben@example.com', 'olga@example.com', 'ben@example.com'], [null, 'olga@example.com', 'olga@example.com']]);
   assert.equal((await call(ben, '/api/staff/apply-queue/r4')).item.person, 'ben@example.com');
+  // The Apply queue of one person holds the same roles as the rows say, with the numbers of those roles. Cover and access count as everywhere.
+  own('role', 'r3', 'anna'); customer('cust3'); add.role('free', 'cust3');
+  const whose = async (name) => { const { items, counts } = await call(anna, '/api/staff/apply-queue?whose=' + name); assert.equal(items.length, Object.values(counts).reduce((sum, n) => sum + n, 0), name); return items.map(({ matchId }) => matchId).sort(); };
+  const all_ = async () => (await call(anna, '/api/staff/apply-queue')).items, same = async () => { const rows_ = await all_(); for (const name of ['anna', 'ben', 'olga']) assert.deepEqual(await whose(mail(name)), rows_.filter(({ person: p }) => p === mail(name)).map(({ matchId }) => matchId).sort(), name); assert.deepEqual(await whose('none'), rows_.filter(({ person: p }) => !p).map(({ matchId }) => matchId).sort()); };
+  await same(); assert.deepEqual([await whose('none'), await whose('mine'), await whose(mail('ben'))], [['free'], await whose(mail('anna')), ['r4']]);
+  assert.deepEqual((await call(anna, '/api/staff/apply-queue?whose=mine&customer=cust1&search=Company r3&state=needs-person')).items.map(({ matchId }) => matchId), ['r3']);
+  put('staff_people', { email: 'ben@example.com', away_from: '2026-12-28', away_until: '2026-12-31', cover_email: 'anna@example.com', updated_by: 'x', updated_at: iso() }); await same(); assert.ok((await whose('mine')).includes('r4'), 'covered');
+  sql.exec('DELETE FROM staff_people'); sql.exec("UPDATE booking_access SET enabled = 0 WHERE email = 'ben@example.com'");
+  assert.deepEqual((await whose(mail('olga'))).includes('r4'), true, 'back to the lead'); sql.exec("UPDATE booking_access SET enabled = 1");
+  await call(anna, '/api/staff/apply-queue?whose=gone@example.com', { status: 422 });
+  // A task that is with the lead of its customer names who has it, on the page of the tasks, in the customer's window and for the person.
+  await call(anna, '/api/staff/tasks', { status: 201, data: { title: 'For the lead', contactEmail: 'cust2@example.com' } });
+  const lines = (await call(anna, '/api/staff/tasks')).tasks, his = lines.find(({ title }) => title === 'For the lead');
+  assert.deepEqual([his.assignee, his.lead, his.person], [null, 'olga@example.com', 'olga@example.com']);
+  assert.deepEqual((({ lead: l, person: p }) => [l, p])(lines.find(({ id }) => id === 't1')), [null, 'bea@example.com']);
+  assert.ok((await call(anna, '/api/staff/tasks?assignee=olga@example.com')).tasks.some(({ title }) => title === 'For the lead'), 'the filter finds what the line says');
+  assert.equal((await call(olga, '/api/staff/tasks/' + his.id, { method: 'PATCH', data: { title: 'For the lead now' } })).person, 'olga@example.com');
+  assert.deepEqual([...new Set((await call(bea, '/api/staff/tasks')).tasks.map(({ assignee, lead: l, person: p }) => [assignee, l, p].join()))], ['bea@example.com,,bea@example.com'], 'bookings hears of no lead');
+  await call(anna, '/api/staff/tasks', { status: 201, data: { title: 'For Bea', contactEmail: 'cust2@example.com', assignee: 'bea@example.com' } });
+  const hers = async (who) => (await call(who, '/api/staff/tasks')).tasks.find(({ title }) => title === 'For Bea');
+  assert.deepEqual([(await hers(anna)).lead, (await hers(anna)).person, (await hers(bea)).lead, (await call(bea, '/api/staff/tasks/' + (await hers(bea)).id)).task.lead], ['olga@example.com', 'bea@example.com', null, null], 'the menu knows who gets it back, bookings hears of no lead');
+  assert.deepEqual((await call(anna, '/api/staff/candidates/cust2/file')).file.tasks.filter(({ title }) => title.startsWith('For ')).map(({ title, person: p }) => [title, p]).sort(), [['For Bea', 'bea@example.com'], ['For the lead now', 'olga@example.com']]);
+  // The roles in a customer's window say who does them, by the same rule as the Apply queue.
+  const roles_ = (await call(anna, '/api/staff/candidates/cust1/progress')).applications, queue_ = (await call(anna, '/api/staff/apply-queue?customer=cust1')).items;
+  assert.ok(queue_.length > 1); for (const { matchId, own: o, lead: l, person: p } of queue_) assert.deepEqual((({ own: a, lead: b, person: c }) => [a, b, c])(roles_.find(({ id }) => id === matchId)), [o, l, p], matchId);
+  assert.equal((await call(anna, '/api/staff/candidates/cust2/file')).file.tasks.find(({ title }) => title === 'For the lead now').lead, 'olga@example.com');
+  assert.match(JSON.stringify(await call(anna, '/api/staff/crm/person?email=cust2@example.com')), /For olga@example.com \(lead\)/);
   assert.equal((await call(anna, '/api/staff/progress')).customers.find(({ id }) => id === 'cust1').lead, 'anna@example.com');
+  // The lists of Messages say who has each message, find those of one person, and name no lead to "bookings".
+  own('website', 'w1', 'bea'); own('website', 'w2', null); own('support', 's1', 'ben'); own('support', 's2', null);
+  for (const [path, list, all, mine, free] of [['support', 'messages', { s1: 'ben', s2: 'olga', s3: 'anna' }, ['s3'], []], ['contact', 'enquiries', { w1: 'bea', w2: 'anna', w3: null, w5: null }, ['w2'], ['w3', 'w5']]]) {
+    const read = async (query = '', who = anna) => (await call(who, '/api/staff/' + path + '?' + query))[list], names = (items) => items.map(({ id }) => id).filter((id) => id in all).sort();
+    assert.deepEqual(Object.fromEntries((await read()).filter(({ id }) => id in all).map(({ id, person: p }) => [id, p && p.split('@')[0]]).sort()), all, path);
+    assert.deepEqual([names(await read('whose=mine')), names(await read('whose=none'))], [mine, free], path);
+  }
+  const seen = (await call(bea, '/api/staff/contact')).enquiries;
+  assert.ok(seen.every((item) => !('lead' in item)) && !JSON.stringify(seen).includes('anna@example.com'), 'bookings hears of no lead');
+  assert.deepEqual((await call(bea, '/api/staff/contact?whose=mine')).enquiries.map(({ id }) => id), ['w1']);
+  // Asking for the messages of a lead would tell whose customers they are: bookings finds by the own person only, as its lines say it.
+  assert.deepEqual((await call(bea, '/api/staff/contact?whose=anna@example.com')).enquiries, [], 'bookings can not ask for the messages of a lead');
+  assert.deepEqual((await call(bea, '/api/staff/contact?whose=none')).enquiries.map(({ id }) => id).filter((id) => ['w1', 'w2', 'w3', 'w5'].includes(id)).sort(), ['w3', 'w5'], 'what a lead has is not offered as free, or two people would answer it');
+  assert.equal((await call(anna, '/api/staff/contact?whose=mine')).total, 1, 'the number follows the filter');
+  await call(anna, '/api/staff/support?whose=gone@example.com', { status: 422 });
+  assert.equal((await call(anna, '/api/staff/mail-drafts')).drafts.find(({ id }) => id === 'd1').person, 'anna@example.com');
 }
 
 // ---------- To follow up: once ----------
@@ -630,19 +699,18 @@ const access = (data, more = {}) => call(olga, '/api/staff/access', { method: 'P
   const titles = () => many("SELECT title FROM staff_tasks WHERE created_by = 'applydesk' ORDER BY title").map(({ title }) => title);
   start();
   await made.applydeskFollowUps(env, DB, iso());
-  assert.deepEqual(titles(), ['Follow up: Company f1', 'Follow up: Company f2'], 'as before while the emails are off');
+  assert.deepEqual(titles(), ['Follow up: Company f2'], 'no task for one with a follow-up day');
+  // A task from before leads and own persons is still there.
+  await made.applydeskOwnerTask(env, DB, iso(), 'Follow up: Company f1', '', { dedupe: false, customer: 'cust1', role: 'm-f1' });
   const items = [...(await call(olga, '/api/staff/work?person=shared')).items, ...(await call(olga, '/api/staff/work')).items].map(({ kind, title, id }) => kind === 'follow-up' ? kind + ' ' + id : title);
   assert.deepEqual(['follow-up f1', 'Follow up: Company f1', 'Follow up: Company f2'].map((item) => items.includes(item)), [true, false, true], 'the application with a follow-up day stands there once');
   // The follow-up stands for the task only while there is one: an application that is over shows its task, or nobody would see it.
   sql.exec("UPDATE applications SET status = 'rejected' WHERE id = 'f1'");
   const over = [...(await call(olga, '/api/staff/work?person=shared')).items, ...(await call(olga, '/api/staff/work')).items];
   assert.deepEqual([over.some(({ id }) => id === 'f1'), over.filter(({ title }) => title === 'Follow up: Company f1').length], [false, 1]);
-  start();
-  await mailing.applydeskFollowUps(env, DB, iso());
-  assert.deepEqual(titles(), ['Follow up: Company f2'], 'no task for one with a follow-up day');
 }
 
-// ---------- The emails: written, and off ----------
+// ---------- The emails ----------
 {
   const site = { ...env, GRADHARBOUR_RESEND_KEY: 're_' + 'k'.repeat(24) }, sent = [];
   let answer = 200;
@@ -652,19 +720,17 @@ const access = (data, more = {}) => call(olga, '/api/staff/access', { method: 'P
   work(); lead('cust1', 'anna'); lead('cust2', 'ben'); own('task', 't1', 'ben'); own('chat', 'c2', 'ben');
   add.call('k9', 'cust1', { starts_at: '2026-12-29T14:00:00.000Z' }); sql.exec("UPDATE applydesk_queue SET due_on = '2026-12-28' WHERE match_id IN ('r1', 'r2')"); sql.exec("UPDATE applydesk_queue SET due_on = '2026-12-29' WHERE match_id = 'r3'");
   clock = RealDate.parse('2026-12-29T08:15:00.000Z');
-  assert.equal(await made.workMorning(site, iso()), 0);
-  assert.deepEqual([sent.length, one("SELECT COUNT(*) AS n FROM automation_state WHERE key LIKE 'work-day:%'").n], [0, 0], 'switched off');
   dbCalls = 0;
-  await Promise.all([mailing.workMorning(site, iso()), mailing.workMorning(site, iso())]);
+  await Promise.all([made.workMorning(site, iso()), made.workMorning(site, iso())]);
   const first = sent.find((one_) => one_.to === 'anna@example.com'), counts = (await call(anna, '/api/staff/work')).counts;
   assert.deepEqual(to(), ['anna', 'ben'], 'one each, though it ran twice at once; nothing to do, no email');
   assert.ok(first.text.startsWith('You have ' + (counts.late + counts.today) + ' things for today: '), first.text);
   assert.match(first.text, /: 3 roles, 1 call at 14:00, 1 follow-up\. 2 are late\./); assert.doesNotMatch(first.text + first.subject, /cust1|Name of|Company/, 'no customer is named');
   const numbers = [...first.text.split('.')[0].split(': ')[1].matchAll(/(\d+) [a-zA-Z-]+/g)].reduce((sum, [, n]) => sum + Number(n), 0);
   assert.equal(numbers, counts.late + counts.today, 'the parts add up: ' + first.text);
-  clock += 3600000; await mailing.workMorning(site, iso()); assert.deepEqual(to(), [], 'once a day');
+  clock += 3600000; await made.workMorning(site, iso()); assert.deepEqual(to(), [], 'once a day');
   // The next day the service for emails is down: three tries, an hour apart, and no more. When it is back in time, it goes.
-  const morning = async (at) => { clock = RealDate.parse(at); await mailing.workMorning(site, iso()); return to(); };
+  const morning = async (at) => { clock = RealDate.parse(at); await made.workMorning(site, iso()); return to(); };
   answer = 500;
   assert.deepEqual([await morning('2026-12-30T07:15:00.000Z'), await morning('2026-12-30T08:15:00.000Z'), await morning('2026-12-30T09:15:00.000Z')], [[], ['anna', 'ben'], ['anna', 'ben']]);
   answer = 200;
@@ -684,40 +750,61 @@ const access = (data, more = {}) => call(olga, '/api/staff/access', { method: 'P
   work(); lead('cust1', 'anna'); sql.exec('DELETE FROM applydesk_queue');
   const needs = (id, who, ago, more = {}) => add.role(id, who, { state: 'needs-person', reason: 'captcha', needs_person_at: iso(ago), state_at: iso(ago), ...more });
   needs('n1', 'cust1', 2); needs('n2', 'cust2', 2); needs('n3', 'cust1', 1, { assignee_email: 'ben@example.com' }); needs('n4', 'cust1', 1, {}); needs('n5', 'cust1', 30);
-  assert.equal(await mailing.applydeskNeedsDigest(site, iso()), 4);
+  assert.equal(await made.workNeedsDigest(site, iso()), 4);
   assert.deepEqual(sent.map((one_) => [one_.to, one_.subject, ['n1', 'n2', 'n3', 'n4', 'n5'].filter((id) => one_.text.includes('Company ' + id))]).sort(), [['anna@example.com', 'Apply Desk: 2 items need a person', ['n1', 'n4']], ['ben@example.com', 'Apply Desk: 1 item needs a person', ['n3']], ['olga@example.com', 'Apply Desk: 1 item needs a person', ['n2']]]);
   to(); needs('n6', 'cust1', 0.01); clock += 1800000;
-  await mailing.applydeskNeedsDigest(site, iso()); assert.deepEqual(to(), [], 'at most one an hour');
+  await made.workNeedsDigest(site, iso()); assert.deepEqual(to(), [], 'at most one an hour');
   clock += 1900000;
-  await mailing.applydeskNeedsDigest(site, iso()); assert.deepEqual([sent[0].text.includes('Company n6'), sent[0].text.includes('Company n1'), to()], [true, false, ['anna']], 'each role once');
+  await made.workNeedsDigest(site, iso()); assert.deepEqual([sent[0].text.includes('Company n6'), sent[0].text.includes('Company n1'), to()], [true, false, ['anna']], 'each role once');
   clock += 7200000; needs('n7', 'cust1', 0.1);
   put('applydesk_autopilot', { candidate_id: 'cust1', running: 0, started_at: iso(99), daily_cap: 12, version: 1, updated_by: 'x', updated_at: iso(1) });
-  await mailing.applydeskNeedsDigest(site, iso()); assert.deepEqual(to(), [], 'paused');
+  await made.workNeedsDigest(site, iso()); assert.deepEqual(to(), [], 'paused');
   sql.exec('DELETE FROM applydesk_autopilot'); setting({ needsMail: false });
-  await mailing.applydeskNeedsDigest(site, iso()); assert.deepEqual(to(), [], 'off in the settings');
+  await made.workNeedsDigest(site, iso()); assert.deepEqual(to(), [], 'off in the settings');
   sql.exec('DELETE FROM crm_settings');
-  await made.applydeskNeedsDigest(site, iso()); assert.deepEqual(to(), ['olga'], 'as before while the emails are off: all to the owner of the queue');
   // More than three people: the rest comes with the next pass, five minutes later.
   sql.exec('DELETE FROM applydesk_queue'); sql.exec("DELETE FROM automation_state WHERE key LIKE 'applydesk-digest%'"); sql.exec("INSERT INTO booking_access (email, enabled, role, updated_at) VALUES ('cara@example.com', 1, 'admin', 'x')");
   for (const [n, who] of ['anna', 'ben', 'olga', 'cara'].entries()) needs('p' + n, 'cust2', 1 + n / 10, { assignee_email: who + '@example.com' });
-  await mailing.applydeskNeedsDigest(site, iso()); assert.equal(to().length, 3);
-  clock += 300000; await mailing.applydeskNeedsDigest(site, iso()); assert.equal(to().length, 1);
+  await made.workNeedsDigest(site, iso()); assert.equal(to().length, 3);
+  clock += 300000; await made.workNeedsDigest(site, iso()); assert.equal(to().length, 1);
 
   // The reminder every few hours counts only what nobody has.
   clock = RealDate.parse('2026-12-29T11:00:00.000Z');
-  const remind = async (who) => { sql.exec("DELETE FROM automation_state WHERE key LIKE 'applydesk-remind%'"); await who.applydeskReminders(site, iso()); return sent.splice(0).filter(({ subject }) => subject.endsWith('for the team')).map(({ to: name, subject }) => [name, subject]); };
+  const remind = async () => { sql.exec("DELETE FROM automation_state WHERE key LIKE 'applydesk-remind%'"); await made.applydeskReminders(site, iso()); return sent.splice(0).filter(({ subject }) => subject.endsWith('for the team')).map(({ to: name, subject }) => [name, subject]); };
   work(); sql.prepare('UPDATE applydesk_queue SET state_at = ?').run(iso(30)); lead('cust1', 'anna'); own('role', 'r4', 'ben');
-  assert.deepEqual(await remind(made), [['olga@example.com', 'Reminder: 5 roles wait for the team']]);
-  assert.deepEqual(await remind(mailing), [['olga@example.com', 'Reminder: 1 role waits for the team']], 'r5 only');
+  assert.deepEqual(await remind(), [['olga@example.com', 'Reminder: 1 role waits for the team']], 'r5 only');
   own('role', 'r5', 'ben');
-  assert.deepEqual(await remind(mailing), []);
+  assert.deepEqual(await remind(), []);
   sql.exec("UPDATE booking_access SET enabled = 0 WHERE email = 'ben@example.com'");
-  assert.deepEqual(await remind(mailing), [['olga@example.com', 'Reminder: 2 roles wait for the team']], 'Ben left');
+  assert.deepEqual(await remind(), [['olga@example.com', 'Reminder: 2 roles wait for the team']], 'Ben left');
+
+  // Nobody leads and nothing is given: all as before, to the owner of the queue.
+  work(); sql.prepare('UPDATE applydesk_queue SET state_at = ?').run(iso(30));
+  assert.deepEqual(await remind(), [['olga@example.com', 'Reminder: 5 roles wait for the team']]);
+
+  // Resend is not set or takes nothing: the company Gmail sends the morning email, one job for each person, written when the bridge takes it.
+  for (const [way, status] of [['no Resend key', 200], ['Resend is down', 500]]) {
+    work(); lead('cust1', 'anna'); lead('cust2', 'ben'); own('task', 't1', 'ben'); own('chat', 'c2', 'ben'); sql.exec("UPDATE applydesk_queue SET due_on = '2026-12-29' WHERE match_id = 'r1'"); sent.length = 0; answer = status; clock = RealDate.parse('2026-12-29T08:15:00.000Z');
+    const gmail = { ...site, GRADHARBOUR_BRIDGE_KEY: 'k'.repeat(40), ...(status === 200 ? { GRADHARBOUR_RESEND_KEY: '' } : {}) }, home = () => ({ origin, email: 'gradharbour@example.com' });
+    await made.workMorning(gmail, iso()); clock += 3600000; await made.workMorning(gmail, iso());
+    const jobs = many('SELECT topic, ref_id AS refId, recipient, dedupe FROM crm_jobs ORDER BY recipient');
+    assert.deepEqual(jobs.map(({ topic, recipient, dedupe }) => [topic, recipient, made.crmJobLabel(topic, dedupe)]), ['anna@example.com', 'ben@example.com'].map((email) => ['form-alert', email, 'Morning email']), way);
+    const round = home(); dbCalls = 0;
+    const [hers, his] = [await made.workRenderMorning(gmail, jobs[0], round), await made.workRenderMorning(gmail, jobs[1], round)];
+    assert.ok(dbCalls <= 3, 'counted once for all: ' + dbCalls);
+    assert.deepEqual([hers.payload.to, his.payload.to, hers.payload.text.includes('/staff#my-work')], [['anna@example.com'], ['ben@example.com'], true]); assert.match(hers.payload.subject, /^Your work today: /);
+    put('staff_people', { email: 'ben@example.com', daily_mail: 0, updated_by: 'x', updated_at: iso() });
+    assert.equal((await made.workRenderMorning(gmail, jobs[1], home())).skip, 'the morning email is off');
+    lead('cust1', 'ben'); own('chat', 'c2', 'anna'); sql.exec("UPDATE wa_chats SET state = 'closed'");
+    assert.equal((await made.workRenderMorning(gmail, jobs[0], home())).skip, 'nothing is due any more');
+    clock += 86400000; assert.equal((await made.workRenderMorning(gmail, jobs[0], home())).skip, 'the day is over');
+  }
+  answer = 200; sent.length = 0;
 
   // The hourly run holds the morning email.
   work(); own('role', 'r1', 'anna'); clock = RealDate.parse('2026-12-29T08:15:00.000Z');
   const later = [];
-  await mailWorker.scheduled({ cron: '15 * * * *', scheduledTime: clock }, site, { waitUntil: (job) => later.push(job) }); await Promise.all(later);
+  await worker.scheduled({ cron: '15 * * * *', scheduledTime: clock }, site, { waitUntil: (job) => later.push(job) }); await Promise.all(later);
   assert.ok(sent.some(({ subject }) => /^Your work today: 1 thing/.test(subject)), 'sent by the hourly run: ' + sent.map(({ subject }) => subject));
   globalThis.fetch = async (url) => assert.fail('No outside service is called: ' + url);
   clock = RealDate.parse('2026-12-29T10:00:00.000Z');
@@ -776,7 +863,7 @@ const access = (data, more = {}) => call(olga, '/api/staff/access', { method: 'P
   };
   const LOGIN = 1;
   const mine = await measure('My work with a colleague covered', LOGIN + 2, 12000, first, '/api/staff/work', { on: site });
-  assert(mine.counts.kinds.role > 250 && mine.me.covers.includes(TEAM[3]), 'a full list: ' + JSON.stringify(mine.counts));
+  assert(mine.counts.kinds.role > 250 && mine.me.covers.some(({ email, until }) => email === TEAM[3] && until), 'a full list: ' + JSON.stringify(mine.counts));
   await measure('The shared list', LOGIN + 2, 14000, first, '/api/staff/work?person=shared', { on: site });
   await measure('One customer again', LOGIN + 2, 1600, first, '/api/staff/work?customers=c_001', { on: site });
   await measure('Work without a customer again', LOGIN + 2, 1700, first, '/api/staff/work?kinds=website,call,chat,task', { on: site });

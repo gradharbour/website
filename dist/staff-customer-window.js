@@ -2,6 +2,7 @@
 // screen is open. Every name in Operations opens it (openCustomer in staff-crm-kit.js), and so does an address, which the window keeps while it
 // is open: /staff#customers?customer=<id or email>&tab=jobs&job=<match or application>. Each tab is a module of its own and gets a `pane`:
 //   id, row, can, options   the customer, their line of the list (GET /api/staff/progress), what the teammate may do, how the tab was opened
+//   given                   what the open tab does when a role or the customer got another person
 //   ask(part), again(part)  one answer about the customer, asked for once, or anew: 'progress', 'file', 'services', 'autopilot', …
 //   go(tab, options)        another tab
 //   say(text, error)        the line under the tabs
@@ -11,6 +12,7 @@ import { api } from '/portal-shared.js';
 import { customerDashboard, whenStaffReady } from '/staff-crm-kit.js';
 import { act, applyStatus, chip, copyButton, customerChanged, el, initials, nameOf, note, person, servicesDrop, when } from '/staff-customer-kit.js';
 import { customerRow, rowOnItsWay } from '/staff-desk.js';
+import { moveWork } from '/staff-give.js';
 import { overviewTab } from '/staff-customer-overview.js';
 import { jobsTab } from '/staff-customer-jobs.js';
 import { detailsTab } from '/staff-customer-setup.js';
@@ -41,6 +43,7 @@ function makePane(id, row) {
       }
       return answers.get(part);
     },
+    known: (part) => answers.get(part)?.catch(() => null), // only when it was asked for
     again(part) { answers.delete(part); return pane.ask(part); },
     forget: () => answers.clear(),
     go: (tab, options) => { if (win.pane === pane) go(tab, options, true); },
@@ -152,6 +155,7 @@ function go(tab, options = {}, focus = false) {
   paintBody();
 }
 function paintBody() {
+  win.pane.given = null;
   at('body').replaceChildren(...TABS.find(([id]) => id === win.tab)[2](win.pane).flat().filter(Boolean));
   at('body').scrollTop = 0;
   win.used = false;
@@ -235,6 +239,17 @@ function showNews() {
   at('status').append(' ', act('Show it', () => { say(''); paintBody(); at('body').focus({ preventScroll: true }); }, { class: 'button secondary compact' }));
 }
 window.addEventListener('gh:customer-changed', (event) => follow(event));
+// A role or the customer was given to somebody on this page: the answers that are here say it from now on, and nothing is asked for again.
+window.addEventListener('gh:work-changed', async ({ detail }) => {
+  const { pane } = win;
+  if (!pane?.row) return;
+  const lead = detail.leads.find((one) => one.id === pane.id);
+  if (lead) pane.row = { ...pane.row, lead: lead.lead };
+  const [progress, file] = await Promise.all([pane.known('progress'), pane.known('file')]);
+  for (const role of progress?.applications || []) moveWork(role, detail, 'role', pane.id);
+  if (lead) for (const task of file?.tasks || []) Object.assign(task, { lead: lead.lead }, task.assignee ? {} : { person: lead.person });
+  pane.given?.();
+});
 
 function fromAddress() {
   if (location.hash.startsWith(PLACE)) {

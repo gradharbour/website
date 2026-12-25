@@ -1,4 +1,4 @@
-// Operations > Today: the founder report. One folded row at the end of the page; the numbers are read when it is opened (QA 23 Dec 2026).
+// Operations > Overview: the founder report. One folded row at the end of the page; the numbers are read when it is opened (QA 23 Dec 2026).
 import { api, byId } from '/portal-shared.js';
 import { dayLabel, dublinDay, el, whenStaffReady } from '/staff-crm-kit.js';
 
@@ -127,7 +127,7 @@ function start(session) {
     loaded = true;
     load();
   });
-  // Today's menu puts the focus on this panel, and a link names it: both want to read the report, not a closed row.
+  // The menu of Overview puts the focus on this panel, and a link names it: both want to read the report, not a closed row.
   const reveal = () => { fold.open = true; };
   const named = () => { if (location.hash === '#' + root.id) reveal(); };
   root.addEventListener('focus', reveal);

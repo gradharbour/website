@@ -45,7 +45,7 @@ async function loadFunnel(ask = api) {
 byId('refresh-funnel')?.addEventListener('click', () => loadFunnel().catch((error) => tell(funnelFeedback, error.message, true)));
 
 // The funnel is for owners and admins (the 'ops' permission). Booking staff never ask for it, so their console shows no
-// 403 errors (QA 17 Dec H15); it stays hidden, and the server refuses the request anyway. Today asks the same at the start.
+// 403 errors (QA 17 Dec H15); it stays hidden, and the server refuses the request anyway. Overview asks the same at the start.
 whenStaffReady((staff) => {
   if (staff.can.has('ops')) loadFunnel(firstLoad).catch((error) => tell(funnelFeedback, error.message, true));
 });

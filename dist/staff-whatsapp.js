@@ -315,6 +315,13 @@ whenStaffReady((session) => {
   byId('wa-settings-form').addEventListener('submit', saveSettings);
   onTabOpen(byId('wa-inbox'), () => { if (isOld(wa.askedAt, CHATS_SECONDS)) load({ fresh: false }); });
   onNews(byId('wa-inbox'), { key: 'whatsapp', about: (change) => change.area === 'messages' && !change.customer, read: followNews, off: () => { wa.askedAt = 0; }, askedAt: () => wa.askedAt, drawn: byId('wa-chats') });
+  document.addEventListener('gh:open-line', async ({ detail }) => {
+    if (detail.kind !== 'chat') return;
+    if (!wa.data) await load({ fresh: false });
+    if (wa.data) openChat(detail.id);
+  });
+  // Given to somebody from My work.
+  window.addEventListener('gh:work-changed', ({ detail }) => { if (detail.changed.some(({ kind }) => kind === 'chat')) { if (onScreen(byId('wa-inbox'))) load(); else wa.askedAt = 0; } });
   // A chat was answered in "All in one" (staff-inbox.js): this list asks again when it is opened.
   document.addEventListener('gh:inbox-changed', ({ detail }) => { if (detail === 'whatsapp' && !onScreen(byId('wa-inbox'))) wa.askedAt = 0; });
 });

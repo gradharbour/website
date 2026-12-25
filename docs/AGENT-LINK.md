@@ -214,7 +214,7 @@ What comes back:
 | `changed` | the ids of people something changed for since `since`, not counting what this key did. `null`: read everybody again |
 | `stop` | `[{candidateId, why}]`: stop working for this person at once. `deleting`, `stopped`, `off`, `paused` or `ended`; `unknown` (wrong id or email); `busy` (another run works for them); `over` (this run was already closed) |
 | `orders` | every order this key holds: `[{id, candidateId, kind, matchId, note, leaseUntil}]`. An order that is not there any more was taken back |
-| `runsLeftToday` | new runs left today (Operations > Settings > Runs a day) |
+| `runsLeftToday` | new runs left today (Control > Defaults > Runs a day) |
 
 An order is held for 15 minutes and every beat makes that longer. One that lapses goes back to waiting and fails after the third
 time; one that nobody takes within 24 hours expires. One run works for each person. A run that does not beat for 20 minutes gives
@@ -237,7 +237,7 @@ is one line in the activity log, which says that there is a note for the writer 
 
 | Route | What it does |
 | --- | --- |
-| `GET /api/staff/engine?customer=` | `{at,logId,catalogue,groups,totals,customers,more,tool}`: every customer with a live service or a switch, or one. `tool` is `{agents:[{name,lastSeenAt,version,nextRunAt}],reads,runsToday,runsMost}`; `reads` is true when one of them sends a beat, so the settings are read. A customer: `{id,name,email,version,state,missing,running,deleting,now,lastRun,orders,toDecide,toApply,needsPerson,appliedThisWeek,goal,builtToday,dailyCap,minFit,jobs,ownSettings,cvScore,cvLimits,visaEnded,endedOn,facts,changed}`. `jobs` is `{mode,mostToday,waiting}`: `waiting` stops counting at 100. `endedOn` is the last day of the services once all have ended. `now` is the run of this moment, with `silent` true when its last beat is older than 20 minutes |
+| `GET /api/staff/engine?customer=` | `{at,logId,catalogue,groups,customers,more,tool}`: every customer with a live service or a switch, or one. `tool` is `{agents:[{name,lastSeenAt,version,nextRunAt}],reads,runsToday,runsMost}`; `reads` is true when one of them sends a beat, so the settings are read. A customer: `{id,name,email,version,state,missing,running,deleting,now,lastRun,orders,toDecide,toApply,needsPerson,appliedThisWeek,goal,builtToday,dailyCap,minFit,jobs,ownSettings,cvScore,cvLimits,visaEnded,endedOn,facts,changed}`. `jobs` is `{mode,mostToday,waiting}`: `waiting` stops counting at 100. `endedOn` is the last day of the services once all have ended. `now` is the run of this moment, with `silent` true when its last beat is older than 20 minutes |
 | `GET /api/staff/engine/runs?customer=&state=&before=` | `{runs,nextBefore}`: 50 runs, newest first, those of the older tool too |
 | `GET /api/staff/engine/runs/:id` | `{run,order,roles,cvs}`: its steps and waits, the order it answers, the roles it found and the CVs it wrote with their score reports. A report of the older tool has `older: true` and only its numbers |
 | `GET /api/staff/cvs/:id` | one CV for the team: `{cv,customer,role,score,versions,own,contacts,improve}`. A part that was never sent is null or left out, never 0. `404` for a customer who is being deleted |

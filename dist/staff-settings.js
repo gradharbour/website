@@ -472,7 +472,7 @@ function switchesSummary() {
 }
 function switchesPanel() {
   const feedback = status();
-  const assign = toggle('Email a teammate when someone gives them a task', s.data.settings.tasks.assignMail);
+  const assign = toggle('Email a teammate when someone gives them a task or a chat', s.data.settings.tasks.assignMail);
   const sheet = toggle('Keep a Google Sheet of every form up to date', s.data.settings.sheet.enabled);
   const wire = ({ input }, key, value) => input.addEventListener('change', async () => {
     input.disabled = true;

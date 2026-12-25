@@ -51,7 +51,7 @@ const place = { hash: '', origin: 'https://queue.invalid', href: 'https://queue.
 let said = [];
 let yes = true;
 Object.assign(globalThis, { document: { createElement: (tag) => new Node(tag), getElementById: (id) => (id === 'aq-root' ? root : null), querySelector: (selector) => (selector.includes('#staff-tabs') ? menu : null), body: new Node('body'), addEventListener() {} },
-  window: Object.assign(page, { confirm: () => yes, location: place }), location: place });
+  window: Object.assign(page, { confirm: () => yes, location: place }), location: place, addEventListener: page.addEventListener.bind(page) });
 const timers = [];
 const realTimeout = globalThis.setTimeout;
 globalThis.setTimeout = (run, ms, ...args) => { if (ms >= 60000) { timers.push({ run, ms }); return { unref() {} }; } return realTimeout(run, ms, ...args); };
@@ -488,7 +488,7 @@ await qa('the queue of one customer, and another order', async () => {
   assert.deepEqual(sentToServer, ['GET /api/staff/apply-queue?customer=c-2&limit=11']);
   assert.deepEqual([rows(), chipFor('needs-person').textContent], [['hers', 'hers-too'], 'Needs a person 2']);
   assert.equal(menu.querySelector('.s-count').textContent, '4', 'the number in the menu stays that of all customers');
-  const order = root.querySelector('select');
+  const order = root.querySelector('select[name="aq-sort"]');
   assert.deepEqual(order.querySelectorAll('option').map((one) => one.textContent), ['Longest waiting', 'Fit', 'CV score']);
   order.value = 'fit'; await order.fire('change'); await settle();
   assert.deepEqual(rows(), ['hers-too', 'hers']);

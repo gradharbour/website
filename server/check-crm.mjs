@@ -134,7 +134,7 @@ await call('/api/staff/access', { method: 'PUT', data: { email: 'mate@example.co
 const view = await call('/api/staff/crm/settings', { headers: owner });
 assert.deepEqual(view.settings.alerts, { ...alertsOn, dailyCap: 40 });
 assert.deepEqual(view.settings.booking, bookingDefaults);
-assert.deepEqual(view.settings.tasks, { assignMail: true });
+assert.deepEqual(view.settings.tasks, { assignMail: false }, 'what is due comes in the morning email (team work, 24 Dec 2026)');
 assert.deepEqual(view.settings.support, { hours: [1, 2, 3, 4, 5].map((day) => ({ day, start: '10:00', end: '18:00' })), replyTime: 'within two working days' });
 assert.deepEqual(view.settings.sheet, { enabled: false });
 assert.deepEqual(view.owners, ['owner@example.com', 'akshay@example.com']);
@@ -867,6 +867,7 @@ for (const [data, pattern] of [[{ name: '' }, /Project name is required/], [{ na
   await refusedWith('/api/staff/projects', { method: 'POST', data, headers: owner }, 422, pattern);
 }
 clearJobs();
+await put('tasks', { assignMail: true }); // off as standard: what is due comes in the morning email
 const guestMessage = message('guest@example.com').id;
 const task = await call('/api/staff/tasks', { method: 'POST', data: { title: 'Call Guest back', projectId: project.id, assignee: 'mate@example.com',
   dueOn: yesterday, priority: 'high', checklist: [{ text: 'Read the fit check' }, { text: 'Book a call', done: true }], enquiryId: guestMessage,

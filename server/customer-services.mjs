@@ -197,7 +197,7 @@ function customerNameJoins(id) {
     LEFT JOIN application_permissions ap ON ap.candidate_id = ${id} LEFT JOIN onboarding_drafts d ON d.candidate_id = ${id}`;
 }
 
-// The day an application was sent, for "Applications sent" on Today, the weekly goal and the customer's own numbers: not the
+// The day an application was sent, for "Applications sent" on Overview, the weekly goal and the customer's own numbers: not the
 // day somebody typed it in (QA 23 Dec 2026, A7). Founder reporting counts "Applications recorded", by the day of the record.
 const SENT_DAY = 'COALESCE(a.submitted_on, substr(a.created_at, 1, 10))';
 
@@ -242,7 +242,7 @@ async function customerProgress(db, candidateId, { staff = false, mine = false, 
       v.id AS cvVersionId, v.filename AS cvFilename, v.ats_score AS atsScore, ${cvAtsKind('v')} AS atsKind, v.ats_missing_json AS atsMissing,
       v.ats_detail_json AS atsDetail,
       CASE WHEN a.id IS NULL THEN NULL WHEN ${mailSelfApplied('m.id')} THEN 'customer' ELSE 'team' END AS appliedBy
-      ${staff ? ', q.state AS queue, q.note AS queueNote, q.state_at AS queueAt' : ''}
+      ${staff ? ', q.state AS queue, q.note AS queueNote, q.state_at AS queueAt, q.assignee_email AS own' : ''}
     FROM matches m ${staff ? 'LEFT JOIN applydesk_queue q ON q.match_id = m.id' : ''} LEFT JOIN applications a ON a.match_id = m.id
     LEFT JOIN delegated_work d ON d.id = m.id AND d.candidate_id = m.candidate_id
     LEFT JOIN application_cv_versions v ON v.id = ${ROLE_CV}
@@ -304,7 +304,7 @@ async function customerProgress(db, candidateId, { staff = false, mine = false, 
     const missing = jsonOr(row.atsMissing, []);
     return { ...item, atsScore: row.atsScore, atsKind: row.atsKind, atsMissing: Array.isArray(missing) ? missing : [], url: row.url, applicationId: row.applicationId, cvVersionId: row.cvVersionId, cvFilename: row.cvFilename,
       atsDetail: jsonOr(row.atsDetail, null), fit: jsonOr(row.fit, null), coverLetter: row.coverLetter, evidenceUrl: row.evidenceUrl || null,
-      queue: row.queue, closedAt: row.closedAt || (dropped ? row.queueAt : null), closedReason: row.closedReason || (dropped ? row.queueNote : null), status: row.status || null, submittedOn: row.applicationId ? row.submittedOn : null,
+      queue: row.queue, own: row.own, closedAt: row.closedAt || (dropped ? row.queueAt : null), closedReason: row.closedReason || (dropped ? row.queueNote : null), status: row.status || null, submittedOn: row.applicationId ? row.submittedOn : null,
       notes: row.notes || '', followUpOn: row.followUpOn || null, updatedAt: row.updatedAt || null,
       updates: updates.map(updateView).map(({ id, category, label, sender, subject, receivedAt, source, addedBy, interview }) => ({ id, category, label, sender, subject, receivedAt, source, addedBy, ...(interview ? { interview } : {}) })) };
   });
@@ -334,10 +334,14 @@ async function customerPermission(db, candidateId) {
 }
 
 // One customer for the team. The customer's own page is customerHome (customer-dashboard.mjs).
-async function progressFor(db, candidateId) {
-  const [applications, deliverables, sessions, permission, services, limits] = await Promise.all([
+async function progressFor(env, candidateId) {
+  const db = env.DB, { one, list } = readTogether(db);
+  const [applications, deliverables, sessions, permission, services, limits, who, team] = await Promise.all([
     customerProgress(db, candidateId, { staff: true }), listDeliverables(db, candidateId), customerSessions(db, candidateId), customerPermission(db, candidateId),
-    serviceAccessFor(db, candidateId, { staff: true }), cvLimitsFor(readTogether(db).list, [candidateId])]);
+    serviceAccessFor(db, candidateId, { staff: true }), cvLimitsFor(list, [candidateId]),
+    one('SELECT lead_email AS lead FROM candidates WHERE id = ?', candidateId), workTeam(env)]);
+  // Who does each role today (team-work.mjs).
+  for (const role of applications) Object.assign(role, { lead: who?.lead ?? null, person: workPerson(role.own, who?.lead, 'role', team) });
   // week: this week as the dashboard's Week view counts it (customerWeek), Monday 00:00 Irish time to the next Monday.
   const { start, end } = customerWeek(todayInDublin());
   // cvLimits: the goal and the lowest ATS Hound score of this customer, for the scores of their CVs.
@@ -404,7 +408,7 @@ async function bookSession(request, env, user) {
 // Founder view across customers: who is behind and what needs doing today.
 // team: emails of owners and teammates. Their own accounts (made at a Google sign-in) are marked team, so the Customers
 // dashboard can leave them out of its counts.
-// "This week" is customerWeek: from Monday 00:00 Irish time, the same week Today's "Applications sent" counts (QA 17 Dec
+// "This week" is customerWeek: from Monday 00:00 Irish time, the same week Overview's "Applications sent" counts (QA 17 Dec
 // H15: Today counted the last 7 days and Customers counted from Monday, so the two showed different numbers).
 // onPlan: a paying customer, not a teammate, with a live service (the Customers tab's "Paying customers"). Only they can
 // be behind plan, so "Behind plan N of M" counts them alone (QA 17 Dec H15: new accounts with no service were counted).
@@ -412,7 +416,7 @@ async function bookSession(request, env, user) {
 // anyone with the application service (QA 23 Dec 2026, A4 and B6: 200 newer free accounts hid a paying customer).
 // totalAccounts says how many there are, so the page can say when some are left out.
 const FOUNDER_ACCOUNTS = 200;
-// Active on Today (the tile and its list): a role found in the last 30 days, Irish time.
+// Active on Overview (the tile and its list): a role found in the last 30 days, Irish time.
 const activeSince = (today) => dublinMidnight(accessAddDays(today, -29));
 // What a row of the list is made from; customerRows adds the counts, scores, services and Apply Desk's state to it.
 const customerRowQuery = (rest) => `SELECT c.id, c.email, c.lead_email AS lead, c.created_at AS joinedAt, ${CUSTOMER_NAME} AS name, s.weekly_goal AS weeklyGoal, s.permission_type AS type, s.permission_end AS endDate,
@@ -502,7 +506,7 @@ async function founderProgress(db, reading) {
         ap.candidate_id IS NOT NULL DESC, c.created_at DESC, c.id LIMIT ${FOUNDER_ACCOUNTS}`), today),
     one('SELECT COUNT(*) AS total FROM candidates'),
     list(`SELECT kind, name, email, starts_at AS startsAt FROM intro_calls WHERE status = 'booked' AND starts_at >= ? AND starts_at <= ? ORDER BY starts_at`, dayStart, dayEnd),
-    // Due today or overdue, oldest first: the same rule as the "due" filter on Today.
+    // Due today or overdue, oldest first: the same rule as the "due" filter of the Pipeline.
     list(`SELECT c.email, m.role, m.company FROM applications a JOIN matches m ON m.id = a.match_id JOIN candidates c ON c.id = m.candidate_id
       WHERE a.follow_up_on <= ? AND a.status IN ('submitted', 'interview') ORDER BY a.follow_up_on, a.id LIMIT 50`, today),
     list("SELECT c.email, x.service FROM service_deliverables x JOIN candidates c ON c.id = x.candidate_id WHERE x.status = 'in_progress' ORDER BY x.updated_at, c.email, x.service LIMIT 50"),
@@ -524,7 +528,7 @@ async function founderProgress(db, reading) {
   return json({ today, weekStart: customerWeek(today).startDay, customers: rows, totalAccounts: accounts.total, onPlan: onPlan.length, behind: onPlan.filter((row) => row.behind.length).length, actions });
 }
 
-// The rows of the pipeline on Today. pick chooses the applications by id first, so the names, CVs and phone numbers are
+// The rows of the Pipeline. pick chooses the applications by id first, so the names, CVs and phone numbers are
 // looked up only for the ones shown. The addresses in funnel_leads are saved in small letters (cleanEmail), so the lead
 // is found through its index: lower() around the column read every lead for every application (QA 23 Dec 2026, H4).
 async function pipelineRows(read, pick, ...params) {
@@ -660,7 +664,7 @@ async function staffServicesRoute(request, env, url, user) {
   if (!match) return null;
   const id = decodePath(match[1]);
   if (!await candidateExists(env.DB, id)) fail(404, 'This customer was not found.');
-  if (match[2] === 'progress' && method === 'GET') return json(await progressFor(env.DB, id));
+  if (match[2] === 'progress' && method === 'GET') return json(await progressFor(env, id));
   if (match[2] === 'deliverables' && method === 'PUT') return saveDeliverable(request, env.DB, user, id);
   return null;
 }

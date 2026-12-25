@@ -342,7 +342,7 @@ try {
     await page.press('Escape');
     await page.click('#cd-clear');
     await page.click('#cd-view-table');
-    assert.deepEqual(await texts(page, '.cd-table thead th'), ['Customer', 'Status', 'Services', 'This week', 'To decide', 'Applied', 'Interviews · offers', 'CV score', '']);
+    assert.deepEqual(await texts(page, '.cd-table thead th'), ['Customer', 'Status', 'Lead', 'Services', 'This week', 'To decide', 'Applied', 'Interviews · offers', 'CV score', '']);
     await page.click('tr' + card('ada') + ' button', '1');
     await page.sees('.cd-ws .cd-role', 'Elm GmbH');
     await place(page, '#customers?customer=ada&tab=jobs');

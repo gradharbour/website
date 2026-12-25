@@ -2,6 +2,7 @@
 // team, the switch of the applying tool, how to reach the customer, the team's tasks, and what they sent before they had an account.
 import { dateLabel } from '/portal-shared.js';
 import { newTask, whatsappLink } from '/staff-crm-kit.js';
+import { givesWork, openLeads, whose, workName } from '/staff-give.js';
 import { scorer, scoreText } from '/staff-scores.js';
 import { act, applyStatus, average, chip, copyButton, el, engineSave, engineShown, engineStep, facts, fold, later, line, linkedinControl, meter, note, outLink, part, paying, person,
   plural, reached, shortList, when, words } from '/staff-customer-kit.js';
@@ -28,6 +29,26 @@ async function settings(pane, tab) {
   // First the window gives the keyboard back to where it was opened, then the sheet takes it.
   await new Promise((done) => { box.addEventListener('close', done, { once: true }); box.close(); });
   openSettings({ id: pane.id, name: row.name || row.email, tab });
+}
+
+// Who is the lead, and whose the open roles are.
+const OPEN = ['ready-to-decide', 'ready-to-apply', 'needs-person'];
+function lead(pane) {
+  if (pane.row.team) return null;
+  const change = el('button', { type: 'button', class: 'button secondary compact cd-drop', 'aria-haspopup': 'listbox', disabled: !givesWork(), onclick: () => openLeads(change, [{ id: pane.id, name: pane.row.name || pane.row.email, lead: pane.row.lead }]) });
+  const print = el('p', { class: 'cd-ws-sub', role: 'status' });
+  const show = async () => {
+    const { row } = pane;
+    change.textContent = workName(row.lead);
+    change.setAttribute('aria-label', 'Lead: ' + workName(row.lead) + '. Change');
+    const roles = (await pane.ask('progress')).applications.filter((item) => OPEN.includes(item.queue));
+    const others = new Map();
+    for (const { person } of roles) if (person !== row.lead) others.set(person, (others.get(person) || 0) + 1);
+    print.textContent = roles.length ? plural(roles.length, 'open role') + [...others].map(([person, count]) => ', ' + (count === roles.length ? 'all' : count) + (count === 1 ? ' is' : ' are') + (person ? ' with ' + workName(person) : ' with nobody')).join('') : 'No open role now.';
+  };
+  pane.given = () => show().catch(() => {});
+  show().catch(() => {}); // why it did not load stands under the numbers
+  return el('div', { class: 'cd-ws-lead' }, el('span', { class: 'cd-ws-lead-name', text: 'Lead' }), change, print);
 }
 
 function week(pane) {
@@ -115,7 +136,7 @@ function contact(pane, { customer, linkedin }) {
 const TASK = { done: 'good', blocked: 'bad' };
 function tasks(pane, list) {
   const open = list.filter((item) => !item.doneAt);
-  const rows = [...open, ...list.filter((item) => item.doneAt)].map((item) => line(item.title, [item.assignee, item.doneAt ? 'done ' + when(item.doneAt) : item.dueOn ? 'due ' + dateLabel(item.dueOn) : ''].filter(Boolean).join(' · '), chip(words(item.status), TASK[item.status] || 'muted')));
+  const rows = [...open, ...list.filter((item) => item.doneAt)].map((item) => line(item.title, [item.doneAt ? item.assignee && workName(item.assignee) : item.person && whose(item), item.doneAt ? 'done ' + when(item.doneAt) : item.dueOn ? 'due ' + dateLabel(item.dueOn) : ''].filter(Boolean).join(' · '), chip(words(item.status), TASK[item.status] || 'muted')));
   // The form for a task opens beside the page, so this window makes room for it.
   const add = act('New task', () => { document.querySelector('.cd-ws').close(); newTask({ contactEmail: pane.row.email }); });
   return fold('Team tasks', open.length ? plural(open.length, 'open task') : 'None open', () => [shortList(rows, 'No task about this customer.'), el('div', { class: 'cd-ws-actions' }, add)]);
@@ -134,6 +155,7 @@ function before({ earlyAccessAt, leads, enquiries }) {
 export function overviewTab(pane) {
   const { row } = pane;
   return [
+    lead(pane),
     later(() => pane.ask('progress'), (detail) => path(pane, detail), 'the numbers'),
     el('div', { class: 'cd-ws-grid' }, week(pane), todo(pane)),
     el('div', { class: 'cd-ws-grid' }, engineShown(row) ? later(() => pane.ask('autopilot'), (auto) => engine(pane, auto), 'the switch') : null, later(() => pane.ask('file'), (file) => contact(pane, file), 'the contact details')),

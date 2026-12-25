@@ -22,6 +22,10 @@ const VAULT_UNSET = 'The portal vault is not set up yet.';
 function applydeskIsBoard(...values) {
   return values.some((value) => {
     if (value === 'job-board') return true;
+    if (!value) return false;
+    // A plain address is not parsed: the queue asks this for up to 1,600 roles in one answer, and parsing was most of its computing time.
+    const plain = PLAIN_LINK.exec(value);
+    if (plain) return CONNECTION_BOARD_NAME.test(plain[1]) && connectionBoardHost(plain[1]);
     let host = '';
     try { host = new URL(String(value)).hostname.toLowerCase(); } catch { return false; }
     return connectionBoardHost(host);

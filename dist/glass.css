@@ -299,7 +299,7 @@ html body.customer-page.dash dialog::backdrop { background: var(--g-scrim, rgb(0
 
 /* ---------- Motion: in-place page change ---------- */
 @keyframes g-enter { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
-html body.customer-page.dash :is(.s-view:not([hidden]), .customer-content > section:not([hidden])) { animation: g-enter .22s cubic-bezier(.2, .75, .25, 1) both; }
+html body.customer-page.dash :is(.s-view:not([hidden]), .customer-content > section:not([hidden])) { animation: g-enter .22s cubic-bezier(.2, .75, .25, 1) backwards; } /* not "both": a transform that stays would hold what is fixed to the window inside the view */
 
 @media (prefers-reduced-motion: reduce) {
   html body.customer-page.dash * { animation: none !important; transition: none !important; }

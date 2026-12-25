@@ -24,7 +24,7 @@ some() { xargs -P "$1" -I{} sh -c "$run" sh "$logs" {}; }
   # This one waits for pages for a minute and a half, so it runs beside the others, also when they run one at a time.
   grep applydesk-browser "$logs/list" | some 1 &
   # Of the others, those that open a browser take longest, so they start first.
-  { grep -E -- '-look|-forms' "$logs/list"; grep -vE -- '-look|-forms|applydesk-browser|static-assets' "$logs/list"; } | some $((JOBS > 1 ? JOBS - 1 : 1))
+  { grep -E -- '-look|-forms|-my-work' "$logs/list"; grep -vE -- '-look|-forms|-my-work|applydesk-browser|static-assets' "$logs/list"; } | some $((JOBS > 1 ? JOBS - 1 : 1))
   wait
   # This one builds the worker in another shape and back, so it runs alone, after the others.
   grep static-assets "$logs/list" | some 1

@@ -37,7 +37,7 @@ const CRM_DEFAULTS = {
   // When a person answers messages (Irish time, one row per open day, 0 is Sunday; closed on Irish public holidays) and the
   // reply promise on the site. They fill {support_hours} and {reply_time} in the knowledge library.
   support: { hours: [1, 2, 3, 4, 5].map((day) => ({ day, start: '10:00', end: '18:00' })), replyTime: 'within two working days' },
-  tasks: { assignMail: true },
+  tasks: { assignMail: false }, // what is due comes in the morning email (team-work.mjs)
   channels: { linkedin: '', facebook: '', instagram: '', youtube: '', x: '' },
   sheet: { enabled: false },
   // Apply Desk autopilot (applydesk-autopilot.mjs): who is the owner of the queue, whether the team may decide for customers who gave the
@@ -248,6 +248,7 @@ function crmJobLabel(topic, dedupe = '') {
   if (dedupe.startsWith(WA_HANDOFF_ALERT)) return 'WhatsApp handoff alert';
   if (dedupe.startsWith(OPS_ALERT_MAIL)) return 'Site alert';
   if (dedupe.startsWith(FOUNDER_MAIL)) return 'Founder digest';
+  if (dedupe.startsWith(WORK_MORNING)) return 'Morning email';
   if (topic.startsWith('calendar-')) return 'Calendar event';
   return { 'form-alert': 'New form alert', 'booking-confirmation': 'Booking confirmation', 'booking-reminder': 'Booking reminder',
     'booking-moved': 'Booking moved email', 'booking-cancelled': 'Booking cancelled email', 'task-assigned': 'Task email' }[topic] || 'Email';
@@ -692,7 +693,7 @@ async function crmPersonData(env, user, email) {
       enquiry_id AS enquiryId FROM intro_calls WHERE email = ? ORDER BY starts_at DESC LIMIT 50`, email),
     can.includes('ops') ? list(`SELECT id, source, name, score, cv_score AS cvScore, status, target_role AS targetRole, phone, created_at AS at,
       enquiry_id AS enquiryId FROM funnel_leads WHERE email = ? ORDER BY created_at DESC LIMIT 50`, email) : [],
-    can.includes('tasks') ? list(`SELECT id, title, status, priority, due_on AS dueOn, assignee_email AS assignee, created_at AS at
+    can.includes('tasks') ? list(`SELECT id, title, status, priority, due_on AS dueOn, assignee_email AS assignee, ${crmTaskLead()} AS lead, created_at AS at
       FROM staff_tasks WHERE contact_email = ? AND (? = 1 OR assignee_email = ?) ORDER BY created_at DESC LIMIT 50`,
     email, can.includes('tasks-all') ? 1 : 0, user.email) : [],
     one(`SELECT t.do_not_contact AS dnc, t.dnc_reason AS reason FROM crm_people p JOIN crm_people t ON t.id = COALESCE(p.merged_into, p.id)
@@ -722,7 +723,7 @@ async function crmPersonData(env, user, email) {
     ...callItems,
     ...leadItems,
     ...tasks.map((row) => ({ at: row.at, type: 'task', id: row.id, title: row.title, status: row.status,
-      detail: [row.assignee && 'For ' + row.assignee, row.dueOn && 'due ' + formDate(row.dueOn)].filter(Boolean).join(', ') })),
+      detail: [row.assignee ? 'For ' + row.assignee : row.lead && 'For ' + row.lead + ' (lead)', row.dueOn && 'due ' + formDate(row.dueOn)].filter(Boolean).join(', ') })),
   ].sort((a, b) => String(b.at).localeCompare(String(a.at)));
   const phone = [...calls, ...leads].find((row) => row.phone)?.phone || null;
   return { email, name: [...messages, ...calls, ...leads].find((row) => row.name)?.name || null, phone, whatsapp: crmWhatsApp(phone),
@@ -812,7 +813,7 @@ async function crmBridgeClaim(env, data) {
   }
   if (quota < 15) {
     statements.push(stmt(db, `UPDATE crm_jobs SET done_at = ?, error = 'Skipped: the Gmail daily limit was nearly reached', lease_id = NULL
-      WHERE done_at IS NULL AND topic IN ('form-alert', 'task-assigned') AND (topic = 'task-assigned' OR recipient IS NULL) AND (lease_until IS NULL OR lease_until < ?)`, at, at));
+      WHERE done_at IS NULL AND topic IN ('form-alert', 'task-assigned') AND (topic = 'task-assigned' OR recipient IS NULL OR dedupe LIKE '${WORK_MORNING}%') AND (lease_until IS NULL OR lease_until < ?)`, at, at));
   }
   if (calendar) {
     statements.push(stmt(db, `UPDATE crm_jobs SET lease_id = ?, lease_until = ?, attempts = attempts + 1
@@ -949,6 +950,7 @@ async function crmRenderJob(env, job, site) {
   if (job.topic === 'form-alert' && job.dedupe?.startsWith(WA_HANDOFF_ALERT)) return waRenderHandoff(env, job, site);
   if (job.topic === 'form-alert' && job.dedupe?.startsWith(OPS_ALERT_MAIL)) return opsRenderAlertMail(env, job, site);
   if (job.topic === 'form-alert' && job.dedupe?.startsWith(FOUNDER_MAIL)) return founderRenderMail(env, job, site);
+  if (job.topic === 'form-alert' && job.dedupe?.startsWith(WORK_MORNING)) return workRenderMorning(env, job, site);
   if (job.topic === 'form-alert') return crmRenderAlert(env, job, site);
   if (job.topic.startsWith('booking-')) return crmRenderBookingMail(env, job, site);
   if (job.topic.startsWith('calendar-')) return crmRenderCalendar(env, job, site);

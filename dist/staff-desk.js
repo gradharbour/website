@@ -55,6 +55,12 @@ for (const name of ['pointerup', 'pointercancel', 'dragend']) document.addEventL
 // A list that hangs from its button (staff-pick.js, staff-customer-kit.js) tells when it opens and closes.
 const lists = new Set();
 document.addEventListener('toggle', ({ target, newState }) => { if (target.hasAttribute?.('popover')) newState === 'open' ? lists.add(target) : lists.delete(target); }, true);
+// A list that was asked for at a pressed button and waits for its answer. Nothing is drawn anew meanwhile: the list would have no button to open at.
+let asking = 0;
+export async function beforeList(answer) {
+  asking += 1;
+  try { return await answer; } finally { setTimeout(() => { asking -= 1; }, 50); } // by then the list is open
+}
 const writesIn = (part) => part?.contains(document.activeElement) && document.activeElement.matches('input:not([type=checkbox]):not([type=radio]), textarea, select');
 // Words that somebody marks, to copy them. After a minute they are left over.
 let marked = 0;
@@ -63,7 +69,7 @@ function marksIn(part) {
   const words = !isOld(marked) && globalThis.getSelection?.();
   return words && words.type === 'Range' && (!part || part.contains(words.anchorNode));
 }
-export const inUse = (part = null) => Boolean(document.hidden || held || sheetIsOpen() || document.body.classList.contains('gh-menu-open') || document.querySelector('dialog[open]')
+export const inUse = (part = null) => Boolean(document.hidden || held || asking || sheetIsOpen() || document.body.classList.contains('gh-menu-open') || document.querySelector('dialog[open]')
   || [...lists].some((list) => list.isConnected) || writesIn(part) || marksIn(part));
 
 // Runs run as soon as nobody is at work in part. The same key asked again meanwhile still runs once.
@@ -98,15 +104,21 @@ export function onNews(part, { key, about, read, off = () => {}, askedAt = null,
 }
 // The answers that several lists of Messages share are dropped once, before those lists hear of it: the first one asks, the others share it.
 addEventListener('gh:changed', ({ detail }) => {
-  if (!detail.all && !detail.changes.some((change) => change.area === 'messages')) return;
-  for (const path of ['/api/staff/contact', '/api/staff/support', '/api/staff/whatsapp', '/api/staff/employer-inbox']) forget(path);
+  if (detail.all || detail.changes.some(({ area }) => ['messages', 'work'].includes(area))) forgetMessages();
 });
+addEventListener('gh:work-changed', forgetMessages); // who has a message stands in the same answers
+function forgetMessages() { for (const path of ['/api/staff/contact', '/api/staff/support', '/api/staff/whatsapp', '/api/staff/employer-inbox']) forget(path); }
 
 // One customer's line on the lists. since: when it changed (the time of the event), so the list and the window share one question.
 const customers = new Map();
+// A lead given on this page is newer than an answer that was asked for before: lines asked for at that time say the new one.
+const leads = new Map();
+addEventListener('gh:work-changed', ({ detail }) => { for (const { id, lead } of detail.leads) leads.set(id, { lead, at: performance.now() }); });
+export const withLeads = (rows, asked) => rows.map((row) => (row && leads.get(row.id)?.at >= asked ? { ...row, lead: leads.get(row.id).lead } : row));
 export function customerRow(id, since = performance.now()) {
   if (!(customers.get(id)?.at >= since)) {
-    const asked = { at: performance.now(), answer: api('/api/staff/progress?customer=' + encodeURIComponent(id)).then((answer) => answer.customers[0]), here: false };
+    const at = performance.now();
+    const asked = { at, answer: api('/api/staff/progress?customer=' + encodeURIComponent(id)).then((answer) => withLeads(answer.customers, at)[0]), here: false };
     const come = () => { asked.here = true; };
     asked.answer.then(come, come);
     customers.set(id, asked);
@@ -121,7 +133,7 @@ export const rowOnItsWay = (id) => (customers.get(id)?.here === false ? customer
 // the row that moved up when the first one was sent, the button that took its place, or the window that just opened over it. Before this,
 // a double click on a card opened its sheet and shut it again (QA 23 Dec 2026). Only for clicks that start in a desk tab or in a sheet.
 const CONTROLS = 'a, button, summary, label, li, tr';
-const DESK = '#messages, #contacts, #hiring-contacts, #tasks, #whatsapp, #leads, .d-sheet';
+const DESK = '#my-work, #messages, #contacts, #hiring-contacts, #tasks, #whatsapp, #leads, .d-sheet';
 let pressed = { control: null, desk: false };
 const controlOf = (event) => event.target.closest?.(CONTROLS) || null;
 const astray = (event) => event.detail > 1 && pressed.desk && controlOf(event) !== pressed.control;

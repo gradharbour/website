@@ -9,6 +9,7 @@ import { api, button, byId, link, refocus } from '/portal-shared.js';
 import { openSheet, closeSheet, clickable } from '/dash-detail.js';
 import { whenStaffReady, el, chip, say, when, dayLabel, dublinDay, shiftDay, openCustomer, openPerson, draggable, dropTarget } from '/staff-crm-kit.js';
 import { choiceRow, pick } from '/staff-pick.js';
+import { openDue, openGive, paintWorkBar, whose, workName } from '/staff-give.js';
 import { cardOf, customerLine, customerList, findCustomer, foldFilters, forget, inSight, isOld, oneLine, onNews, onScreen, onTabOpen, pause, redraw, sayWhy, shared, shortList, shortWhen, stopLine, timeOf } from '/staff-desk.js';
 
 const STATUS = [['todo', 'To do'], ['doing', 'In progress'], ['waiting', 'Waiting'], ['done', 'Done']];
@@ -26,12 +27,14 @@ const tasks = {
   addProject: byId('new-project'), filters: byId('task-filters'), who: byId('task-who'), due: byId('task-due'), project: byId('task-project'),
   dueCustom: byId('task-due-custom'), dueFrom: byId('task-due-from'), dueTo: byId('task-due-to'),
   search: byId('task-search'), views: byId('task-views'), tab: document.querySelector('#staff-tabs a[href="#tasks"]'),
-  data: null, view: 'board', ticket: 0, started: false, me: null, askedAt: 0, drawn: false, countFilters: null,
+  bar: byId('task-bar'), ticked: new Set(), data: null, view: 'board', ticket: 0, started: false, me: null, askedAt: 0, drawn: false, countFilters: null,
 };
 
 // created: the confirmation for a new task, so Messages and the leads board can show it when the task was made there.
 const notify = (created = '') => document.dispatchEvent(new CustomEvent('gh:task-saved', { detail: { created } }));
-const nameOf = (email) => !email ? 'Not assigned' : email === tasks.data?.me ? 'You' : email.split('@')[0];
+const nameOf = (email) => !email ? 'Not assigned' : email === tasks.data?.me ? 'You' : workName(email);
+// Who does it: its own person, else the lead of its customer, else who covers one of them. What is done stays with its own person.
+const whoHas = (task) => !task.person || task.status === 'done' ? nameOf(task.assignee) : task.person === tasks.data?.me ? whose(task).replace(workName(task.person), 'You') : whose(task);
 const late = (task) => Boolean(task.dueOn) && task.status !== 'done' && task.dueOn < dublinDay();
 // What is due first stands first, on the same day the most urgent, and what has no date comes last. Done tasks follow, the latest on top.
 // The server's order was the order they were made in, with a moved task at the end of its column (QA 23 Dec 2026).
@@ -170,6 +173,8 @@ function paint() {
   t.drawn = onScreen(t.board);
   if (!t.drawn) return;
   showView();
+  for (const id of t.ticked) if (t.view !== 'list' || !open.some((task) => task.id === id)) t.ticked.delete(id);
+  paintBar();
   if (t.view === 'board') paintBoard(shown);
   else if (t.view === 'calendar') paintCalendar();
   else paintList(shown);
@@ -183,7 +188,7 @@ function taskCard(task) {
   const priority = priorityChip(task);
   const card = el('li', { class: 'crm-card' + (late(task) ? ' is-late' : ''), 'data-id': task.id },
     el('h4', { text: task.title }),
-    oneLine([nameOf(task.assignee), task.projectName, !due && task.dueOn ? 'due ' + dayLabel(task.dueOn) : '', task.priority === 'low' ? 'low priority' : '',
+    oneLine([whoHas(task), task.projectName, !due && task.dueOn ? 'due ' + dayLabel(task.dueOn) : '', task.priority === 'low' ? 'low priority' : '',
       total ? ticked + ' of ' + total + ' done' : '', task.commentCount ? plural(task.commentCount, 'comment') : '']),
     due || priority ? el('div', { class: 'crm-chips' }, due, priority) : null);
   draggable(card, 'task:' + task.id);
@@ -205,12 +210,28 @@ function paintBoard(list) {
   }));
 }
 
+// The ticked tasks of the list, for who gives work to others. What was given is not ticked any more.
+function paintBar() {
+  const t = tasks;
+  const chosen = t.data.tasks.filter((task) => t.ticked.has(task.id)).map((task) => ({ kind: 'task', id: task.id, own: task.assignee, lead: task.lead, person: task.person, due: task.dueOn, title: task.title }));
+  const change = async (menu, button) => { const answer = await menu(button, chosen); for (const { id } of answer?.changed || []) t.ticked.delete(id); showTicks(); };
+  paintWorkBar(t.bar, chosen.length, [['Give to', (button) => change(openGive, button)], ['Due day', (button) => change(openDue, button)],
+    ['Choose all', () => { for (const box of t.rows.querySelectorAll('tr:not([hidden]) .wk-tick input')) t.ticked.add(box.closest('tr').dataset.id); showTicks(); }]],
+  { clear: () => { t.ticked.clear(); showTicks(); }, home: () => t.rows.querySelector('.wk-tick input') || t.refresh });
+}
+function showTicks() {
+  for (const box of tasks.rows.querySelectorAll('.wk-tick input')) box.checked = tasks.ticked.has(box.closest('tr').dataset.id);
+  if (tasks.data) paintBar();
+}
+const tickOf = (task) => (tasks.data.canManage && task.status !== 'done' ? el('label', { class: 'wk-tick' }, el('input', { type: 'checkbox', checked: tasks.ticked.has(task.id), 'aria-label': 'Choose ' + task.title,
+  onchange: ({ target }) => { if (target.checked) tasks.ticked.add(task.id); else tasks.ticked.delete(task.id); paintBar(); } })) : null);
+
 function paintList(list) {
   const t = tasks;
   redraw(t.rows, ...(list.length ? list.map((task) => clickable(el('tr', { class: late(task) ? 'is-late' : null, 'data-id': task.id },
     // data-label names each cell on a phone, where the rows stack as small cards (staff-crm.css).
-    el('th', { scope: 'row', text: task.title }), el('td', { 'data-label': 'Project', text: task.projectName || '' }),
-    el('td', { 'data-label': 'Assigned to', text: nameOf(task.assignee) }), el('td', { 'data-label': 'Due' }, dueChip(task) || dayLabel(task.dueOn)),
+    el('th', { scope: 'row' }, el('div', { class: 'wk-named' }, tickOf(task), el('span', { text: task.title }))), el('td', { 'data-label': 'Project', text: task.projectName || '' }),
+    el('td', { 'data-label': 'Assigned to', text: whoHas(task) }), el('td', { 'data-label': 'Due' }, dueChip(task) || dayLabel(task.dueOn)),
     // Most tasks have the normal priority, so a phone leaves it out.
     el('td', { 'data-label': 'Priority', class: task.priority === 'normal' ? 'is-usual' : null }, priorityChip(task) || PRIORITY_LABEL[task.priority]),
     el('td', { 'data-label': 'Status', text: STATUS_LABEL[task.status] })), () => openTask(task.id), 'Open task ' + task.title))
@@ -274,7 +295,7 @@ const calendarEntry = ({ day, order, kind, id, title, about, state = '', run, hr
     el('p', { class: 'crm-meta', text: about }), state === 'late' ? chip('Overdue', 'bad') : null) });
 
 const taskEntry = (task) => calendarEntry({ day: task.dueOn, order: late(task) ? '1' : task.status === 'done' ? '4' : '2', kind: 'task', id: task.id,
-  title: task.title, about: nameOf(task.assignee) + ' · ' + STATUS_LABEL[task.status].toLowerCase(), state: late(task) ? 'late' : task.status === 'done' ? 'done' : '',
+  title: task.title, about: whoHas(task) + ' · ' + STATUS_LABEL[task.status].toLowerCase(), state: late(task) ? 'late' : task.status === 'done' ? 'done' : '',
   run: () => openTask(task.id) });
 
 function otherEntries({ bookings, interviews, followUps = [] }) {
@@ -433,7 +454,7 @@ function taskForm(data, task, comments, prefill = {}) {
   const project = select('projectId', [['', 'No project'], ...projects], value.projectId || '');
   const people = data.team.map((person) => [person.email, person.email === data.me ? person.email + ' (you)' : person.email]);
   if (value.assignee && !people.some(([email]) => email === value.assignee)) people.push([value.assignee, value.assignee + ' (no access now)']);
-  const assignee = select('assignee', manage ? [['', 'Not assigned'], ...people] : [[data.me, data.me + ' (you)']], value.assignee || '');
+  const assignee = select('assignee', manage ? [['', task?.lead ? 'The lead of the customer: ' + workName(task.lead) : 'Not assigned'], ...people] : [[data.me, data.me + ' (you)']], value.assignee || '');
   assignee.disabled = !manage;
   const due = el('input', { name: 'dueOn', type: 'date', min: '2020-01-01', max: '2100-12-31', value: value.dueOn || '' });
   // Who it is about: a customer by name, or anybody else by email address. What is saved is the address.
@@ -585,7 +606,7 @@ function taskForm(data, task, comments, prefill = {}) {
       } else {
         const made = await api('/api/staff/tasks', { method: 'POST', data: { ...fields, checklist, enquiryId: value.enquiryId || null } });
         close();
-        created = 'Task created: ' + made.title + (made.assignee && made.assignee !== data.me ? '. ' + made.assignee + ' gets an email if task emails are on.' : '.');
+        created = 'Task created: ' + made.title + (made.assignee && made.assignee !== data.me ? '. ' + workName(made.assignee) + ' has it in My work.' : '.');
         say(tasks.feedback, created);
       }
       notify(created);
@@ -795,9 +816,12 @@ function start() {
     if (isOld(t.askedAt)) loadTasks();
   });
   // The number in the menu follows also while another screen is open.
-  onNews(t.board, { key: 'tasks', about: ({ area }) => area === 'tasks', read: (news) => loadTasks({ news }), off: () => loadTasks({ news: () => true }), askedAt: () => t.askedAt });
+  // Another person was given one, or a customer whose tasks are with the lead has another lead.
+  const given = ({ area, customer }) => area === 'work' && (!customer || Boolean(t.data?.tasks.some((task) => task.contactEmail && !task.assignee)));
+  onNews(t.board, { key: 'tasks', about: (change) => change.area === 'tasks' || given(change), read: (news) => loadTasks({ news }), off: () => loadTasks({ news: () => true }), askedAt: () => t.askedAt });
 }
 
+window.addEventListener('gh:work-changed', ({ detail }) => { if (tasks.started && (detail.leads.length || detail.changed.some(({ kind }) => kind === 'task'))) loadTasks(); });
 const ready = () => Boolean(tasks.me?.can.has('tasks') && tasks.started);
 // A call that was cancelled in Messages is off the calendar when Tasks is opened next.
 document.addEventListener('gh:inbox-changed', ({ detail }) => {
