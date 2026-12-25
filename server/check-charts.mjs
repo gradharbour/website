@@ -65,6 +65,8 @@ wrote('three-a', 'ada', 'interview', { start: later(today, 1) + 'T11:00:00.000Z'
 for (const [id, who, more] of [['t1', 'anna', {}], ['t2', 'anna', {}], ['t3', 'olga', {}], ['t4', null, {}], ['t5', 'olga', { status: 'done', done_at: now, done_by: 'anna@example.com' }], ['t6', 'olga', { status: 'done', done_at: now, done_by: 'olga@example.com' }]]) {
   put('staff_tasks', { id, title: 'Task ' + id, status: 'todo', priority: 'normal', assignee_email: who && who + '@example.com', due_on: today, created_by: 'olga@example.com', created_at: now, updated_at: now, ...more });
 }
+// An old message from the website that Anna answers today is on her column Done, so it is in her number too.
+put('public_enquiries', { id: 'e-old', reply_email: 'visitor@example.org', customer_name: 'Vera Visitor', message: 'Do you help with visas?', created_at: later(today, -40) + 'T09:00:00.000Z', workflow_status: 'replied', replied_at: now, replied_by: 'anna@example.com' });
 
 // ---------- 1. What the server counts is what the list holds ----------
 const list = (asked) => get('/api/staff/overview?' + new URLSearchParams(asked));
@@ -87,7 +89,9 @@ for (const who of ['alf', 'bea']) { await get('/api/staff/overview?sent=' + toda
 // The team: "finished today" of a person is their column Done on the board.
 {
   const of = Object.fromEntries((await get('/api/staff/work/team')).people.map(({ email, open, done }) => [email.split('@')[0], [open, done || 0]]));
-  assert.deepEqual([of.anna, of.olga], [[2, 1], [1, 1]], 'who ticked the task finished it, not who had it');
+  assert.deepEqual([of.anna, of.olga], [[2, 2], [1, 1]], 'who ticked the task finished it, not who had it');
+  const board = await get('/api/staff/work/board?person=anna@example.com');
+  assert.deepEqual(board.columns.done.items.map(({ id }) => id).sort(), ['e-old', 't5']);
 }
 console.log('Passed the numbers: every week, every source and every person has the list it counts.');
 
@@ -183,11 +187,11 @@ try {
     await page.click('.wk-switch button', 'Team');
     const T = '#team-work .tw-graph';
     await page.sees(T + ' h3', 'Open and finished work');
-    assert.deepEqual(await page.run(`[...document.querySelectorAll('${T} .ch-plot li')].map((node) => node.innerText.replace(/\\s+/g, ' ').trim())`), ['Without a person 1', 'Anna 2 1', 'Olga (you) 1 1'], 'somebody with nothing is not in it');
+    assert.deepEqual(await page.run(`[...document.querySelectorAll('${T} .ch-plot li')].map((node) => node.innerText.replace(/\\s+/g, ' ').trim())`), ['Without a person 1', 'Anna 2 2', 'Olga (you) 1 1'], 'somebody with nothing is not in it');
     assert.doesNotMatch(await page.text(T), /\b0\b/, 'nobody is told that they did nothing');
     await fits(page, T, phone);
     await page.click(T + ' .ch-plot button[aria-label^="Anna"][aria-label*="finished"]');
-    await page.until("document.querySelector('#work-board .wb-col[data-stage=done] .crm-col-count')?.textContent === '1'", 'the column Done of Anna');
+    await page.until("document.querySelector('#work-board .wb-col[data-stage=done] .crm-col-count')?.textContent === '2'", 'the column Done of Anna');
     await page.sees('#work-board .wb-col[data-stage="done"]', 'Task t5');
     await page.click('.wk-switch button', 'Team');
     await page.click(T + ' .ch-plot button[aria-label^="Anna"][aria-label*="open"]');
