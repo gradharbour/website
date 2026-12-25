@@ -41,7 +41,7 @@ addEventListener('hashchange', () => navigate(!byId('workspace').hidden));
 
 // ---------- The answers ----------
 let registered = false;
-async function load(news = false) {
+async function load(news = null) {
   const asks = ['progress', 'details', 'support'].map((name) => read(name, { fresh: true, news }));
   // A first visit after a Google log-in: this makes the account.
   if (!registered && !me.fixed) asks.push(api('/api/account', { method: 'POST' }).then(() => { registered = true; }));
@@ -64,24 +64,33 @@ for (const button of refreshers) button.addEventListener('click', refresh);
 
 // ---------- Something is new ----------
 // The page hears it by itself (live.js) and reads its answers again without a word. Nothing is drawn under a finger: while a sheet, a menu or
-// a question is open, a box has the keyboard or the finger is down, it waits. What did not load is asked for with the next news, or by Refresh.
+// a question is open, a box has the keyboard, words are marked or the finger is down, it waits. What did not load is asked for with the next
+// news, or by Refresh.
 let held = false;
 addEventListener('pointerdown', () => { held = true; }, true);
 for (const name of ['pointerup', 'pointercancel']) addEventListener(name, () => setTimeout(() => { held = false; }, 50), true);
 const inUse = () => document.hidden || held || refreshing || document.body.classList.contains('gh-menu-open')
   || document.querySelector('.d-sheet:not([hidden]), dialog[open], .c-confirm:not([hidden]), form[aria-busy="true"]')
-  || document.activeElement?.matches('textarea, select, input:not([type=checkbox]):not([type=radio])');
+  || document.activeElement?.matches('textarea, select, input:not([type=checkbox]):not([type=radio])') || marks();
+// Words that somebody marks, to copy them. After a minute they are left over.
+let marked = 0;
+document.addEventListener('selectionchange', () => { marked = Date.now(); });
+const marks = () => Date.now() - marked < 60000 && getSelection()?.type === 'Range';
 let waits = 0;
 async function follow() {
   clearTimeout(waits);
   if (inUse()) { waits = setTimeout(follow, 1000); return; }
-  document.dispatchEvent(new CustomEvent('gh:refresh'));
+  // An answer can take seconds. When somebody is at work by then it is not drawn, and asked for again afterwards.
+  let late = false;
+  const free = () => !inUse() || !(late = true);
+  document.dispatchEvent(new CustomEvent('gh:refresh', { detail: { free: () => !inUse() } }));
   // The keyboard stays on the button it was on, when that is drawn anew.
   const at = document.activeElement;
   const same = (item) => item.tagName === at.tagName && item.className === at.className && item.textContent === at.textContent;
   const place = [...document.querySelectorAll(at.tagName)].filter(same).indexOf(at);
-  await load(true);
+  await load(free);
   if (!at.isConnected && document.activeElement === document.body) [...document.querySelectorAll(at.tagName)].filter(same)[place]?.focus({ preventScroll: true });
+  if (late) follow();
 }
 addEventListener('gh:changed', () => { if (me.user) follow(); });
 

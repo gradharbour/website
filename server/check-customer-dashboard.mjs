@@ -604,6 +604,75 @@ try {
     console.log('Passed a server that does not answer: said in words, with a way to try again.');
   }
 
+  // ---------- Something new while the page is used (dist/live.js) ----------
+  // Nothing that comes by itself takes away what somebody opened, marked, loaded or stands on.
+  {
+    const page = await show('ada', '/dashboard#support');
+    const news = `dispatchEvent(new CustomEvent('gh:changed', { detail: { id: 1 } }))`;
+    const asked = (path) => page.requests.filter((line) => line === 'GET ' + path).length;
+    const settle = () => page.run('new Promise((done) => setTimeout(done, 700))');
+    const old = (n, more = {}) => ({ id: 'm-' + n, message: 'Question ' + n, createdAt: new Date(Date.UTC(2026, 10, n)).toISOString(), reply: 'Answer to ' + n, repliedAt: new Date(Date.UTC(2026, 10, n, 5)).toISOString(), replyCount: 1, ...more });
+    browser.answer('ada', 'GET /api/support', 200, { messages: [old(9, { replyCount: 2 }), old(8)], next: { before: 'x' } });
+    browser.answer('ada', 'GET /api/support/m-9/replies', 200, { replies: [{ reply: 'The first answer', createdAt: old(9).createdAt }], next: null });
+    await page.run(news);
+    await page.sees('#more-support');
+    browser.answer('ada', 'GET /api/support', 200, { messages: [old(7), old(6)], next: null });
+    await page.click('#more-support');
+    await page.until(`document.querySelectorAll('#support-history > li').length === 4`, 'the older messages');
+    await page.click('.cp-earlier summary');
+    await page.sees('.cp-earlier', 'The first answer');
+    // An answer to the older question comes in: the rest stays loaded, open and the same.
+    await page.run(`document.querySelector('#support-history > li').marked = true`);
+    browser.answer('ada', 'GET /api/support', 200, { messages: [old(9, { replyCount: 2 }), old(8, { reply: 'A new answer' })], next: { before: 'x' } });
+    await page.run(news);
+    await page.sees('#support-history', 'A new answer');
+    assert.deepEqual(await page.run(`[document.querySelectorAll('#support-history > li').length, document.querySelector('#support-history > li').marked === true, document.querySelector('.cp-earlier').open]`), [4, true, true],
+      'the older messages, the row that did not change and the opened answers stay');
+    // A second answer to the opened one: it stays open and shows both.
+    browser.answer('ada', 'GET /api/support/m-9/replies', 200, { replies: [{ reply: 'The first answer', createdAt: old(9).createdAt }, { reply: 'The third answer', createdAt: old(9).createdAt }], next: null });
+    browser.answer('ada', 'GET /api/support', 200, { messages: [old(9, { replyCount: 3, reply: 'The third answer' }), old(8, { reply: 'A new answer' })], next: { before: 'x' } });
+    await page.run(news);
+    await page.sees('.cp-earlier[open]', 'The third answer');
+    // Marked words, to copy them, wait as well.
+    await page.run(`getSelection().selectAllChildren(document.querySelector('#support-history p'))`);
+    const before = asked('/api/progress');
+    await page.run(news);
+    await settle();
+    assert.equal(asked('/api/progress'), before, 'nothing is asked while words are marked');
+    await page.run(`getSelection().removeAllRanges()`);
+    for (let n = 0; n < 30 && asked('/api/progress') === before; n += 1) await settle();
+    assert.equal(asked('/api/progress'), before + 1);
+    // An answer that is late: somebody types by the time it is there, so it is not drawn and asked for again afterwards.
+    await page.run(`globalThis.real = fetch; globalThis.fetch = async (...asks) => { await new Promise((done) => { globalThis.go = [...(globalThis.go || []), done]; }); return real(...asks); }`);
+    browser.answer('ada', 'GET /api/support', 200, { messages: [old(10), old(9, { replyCount: 3 })], next: null });
+    await page.run(news);
+    await page.until(`globalThis.go?.length >= 3`);
+    await page.run(`document.querySelector('#support-form textarea').focus(); globalThis.fetch = real; for (const run of go) run();`);
+    await settle();
+    assert.equal(await page.run(`document.querySelector('#support-history').textContent.includes('Question 10')`), false, 'nothing moves under somebody who types');
+    await page.run(`document.activeElement.blur()`);
+    await page.sees('#support-history', 'Question 10');
+    for (const path of ['support', 'support/m-9/replies']) browser.answer('ada', 'GET /api/' + path);
+
+    // The reports: a quiet question that fails leaves the numbers, and one that says the same leaves the rows and the keyboard.
+    await page.click('.c-tabs a[href="#reports"]');
+    await page.sees('#reports-now .cp-now-card');
+    const words = await page.run(`document.querySelector('#reports').innerText`);
+    const reports = () => asked('/api/me/reports');
+    await page.run(`document.querySelector('#reports-now a').focus(); document.querySelector('#reports-now a').marked = true`);
+    for (const status of [200, 500]) {
+      if (status === 500) browser.answer('ada', 'GET /api/me/reports', 500, { error: 'Try again.' });
+      const count = reports();
+      await page.run(news);
+      for (let n = 0; n < 30 && reports() === count; n += 1) await settle();
+      await settle();
+      assert.deepEqual(await page.run(`[document.querySelector('#reports').innerText, document.activeElement.marked === true]`), [words, true], 'the reports after a quiet question: ' + status);
+    }
+    browser.answer('ada', 'GET /api/me/reports');
+    await page.close();
+    console.log('Passed something new on an open page: what is opened, loaded, marked or typed stays.');
+  }
+
   // ---------- 11. The team's look ----------
   {
     const before = JSON.stringify([permission('ada'), one("SELECT COUNT(*) AS n FROM matches WHERE candidate_id = 'ada' AND withdrawn_at IS NOT NULL").n]);
