@@ -181,12 +181,16 @@ function factsFold(pane, known) {
 }
 function factsView(pane, page) {
   const { state, version, cv, open, draft, confirmed } = page, check = state === 'check';
+  // Written here and refused, because the facts changed meanwhile: it stands in the box again, beside the new text.
+  const written = pane.written;
+  pane.written = null;
   const save = async (text, confirm) => {
     let told = confirm ? 'Confirmed. The next CV is written from these facts.' : 'Saved as the draft. Read it, then confirm it.', wrong = false;
     try { await api(person(pane.id, 'facts'), { method: 'PUT', data: { version, text, ...(confirm ? { confirm } : {}) } }); }
     catch (error) {
       if (error.status !== 409) throw error; // the text stays where it is, with the reason under it
-      [told, wrong] = [error.message, true];
+      [told, wrong] = [error.message + (confirm ? '' : ' Yours is still in the box below.'), true];
+      if (!confirm) pane.written = text;
     }
     await pane.again('facts');
     pane.go('details', { part: FACTS });
@@ -198,7 +202,7 @@ function factsView(pane, page) {
     try { await save(draft.text, true); } catch (error) { press.disabled = false; pane.say(error.message, true); }
   }, { class: 'button primary compact', disabled: open.length ? true : null });
   const change = () => {
-    const form = miniForm('The facts', labelled('One fact on each line', 'facts', { kind: 'textarea', rows: '12', maxlength: '60000', required: true, value: (check ? draft : confirmed)?.text || '' }), 'Save as the draft',
+    const form = miniForm('The facts', labelled('One fact on each line', 'facts', { kind: 'textarea', rows: '12', maxlength: '60000', required: true, value: written ?? (check ? draft : confirmed)?.text ?? '' }), 'Save as the draft',
       (sent) => save(sent.elements.facts.value, false), { tone: 'secondary' });
     return form;
   };
@@ -210,7 +214,7 @@ function factsView(pane, page) {
     check && open.length ? [el('p', { class: 'cd-ws-sub', text: 'Clear these lines first. They still say "to be confirmed":' }), el('ul', { class: 'cd-needs' }, open.map((text) => el('li', { text })))] : null,
     check || confirmed ? el('div', { class: 'cd-fact-pair' }, check ? factsText('Draft', draft, confirmed, 'From ' + when(draft.at)) : null, confirmed ? factsText('Confirmed', confirmed, check ? draft : null, when(confirmed.at) + ' by ' + confirmed.by) : null) : null,
     check ? el('div', { class: 'cd-ws-actions' }, press) : null,
-    fold(check || confirmed ? 'Change the text' : 'Write the facts yourself', '', change),
+    fold(check || confirmed ? 'Change the text' : 'Write the facts yourself', '', change, { open: written != null }),
   ].flat().filter(Boolean);
 }
 
