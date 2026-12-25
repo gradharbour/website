@@ -67,8 +67,9 @@ counted as a no.
 `gone` says that a job is over: `how` is `closed` (the employer closed it) or `dropped` (it no longer counts). It is found by its
 `url`. When a customer's role in the Apply queue has the same advert and is still to do, its row says "Advert closed" (only for
 `closed`), until somebody sees the posting open again. A role closes by itself only when an owner turned on "Close a role nobody decided
-when its advert is closed" (`team.autoClose`, off from the start), only for `closed`, and only while nobody has decided it, made an
-application of it or holds it. **Put back** on the page undoes it for 24 hours.
+when its advert is closed" (`team.autoClose`, off from the start), only for `closed` (also when the job was `dropped` before), and only while
+nobody has decided it, made an application of it or holds it. Adverts that share the address to apply at close only the role with their own
+title. **Put back** on the page undoes it for 24 hours, and after that whenever the advert is open again.
 
 `read_since` is the time since when every source has been read. `open` is how many open jobs should be here now, without the refused
 ones. When the two sides differ by more than 2 percent (and more than 5), Operations says so on the page.
@@ -175,11 +176,13 @@ of for 24 hours comes again.
 
 **Again on weekdays.** A search or a full read can repeat: at 06:30, or at 06:30 and 13:00, Irish time, Monday to Friday. A person
 turns that on for one request; it is off from the start. The clock is here: at its time the same request is waiting again, with the same
-number, and Scrape Studio does it like any other. It is not told that it repeats.
+number, and Scrape Studio does it like any other. It is not told that it repeats. Whoever asks for the same thing in between gets it now, and
+the repeat goes on.
 
 **What leaves.** Before a request goes, the team sees it word for word under "This is sent to Scrape Studio". It has what to look for and when it
-was asked, never who asked, for whom, or that it repeats. The form refuses an email address, the name of a customer, and the addresses of LinkedIn,
-Indeed and Glassdoor, which Scrape Studio does not read. Starting a request from a customer fills in only their job titles.
+was asked, never who asked, for whom, or that it repeats. The form refuses an email address, the full name of a customer (however its accents,
+hyphens and apostrophes are written), and the addresses of LinkedIn, Indeed and Glassdoor, which Scrape Studio does not read. It can not
+know a first name alone, so read what is sent. Starting a request from a customer fills in only their job titles.
 
 ## What counts as sponsorship
 
@@ -219,12 +222,17 @@ the rules of [AGENT-LINK.md](AGENT-LINK.md), or when a team member adds it.
 ## Jobs for a customer
 
 The last step of the 5-minute check (`jobs-fill`) compares the open jobs with every customer whose service is running, is not paused and
-finds jobs, and who has target roles. What fits is kept in `job_fits` as a **suggestion for the team**. The customer sees nothing of it.
+finds jobs, whose permission to work has not ended, and who has target roles. What fits is kept in `job_fits` as a **suggestion for the team**. The customer sees nothing of it.
+
+**What they wish for** comes from the form as they wrote it. "Data Analyst / BI Analyst", "Accountant or Auditor" and "Data Analyst (SQL, Python)"
+are read as job titles; "Dublin 2", "Greater Dublin", "All of Ireland" and "UK or Ireland" as places; Sandyford counts as Dublin, and "Dublin, OH" does not.
+A word like "Manager" or "Engineer" alone fits every other job, so it is left out and the page says so. "Graduate Engineer" looks for
+engineers' adverts of that level. Only the first 12 job titles are used.
 
 **First the stops.** A job is never suggested when: the title is another job; the employer is on the customer's list to leave out; it asks
 for, or is written in, a language they do not speak; it refuses sponsorship and they need it; its level is two steps away; it is in
 another place (and they would not move); it is past its date; they had a role with this employer and title in the last 90 days, or it is on
-their list already; or as many customers have it as "Same job for at most" allows (`team.sameJob`, 2).
+their list already (an employer is the same with and without "Ltd" or "Ireland" in its name); or as many customers have it as "Same job for at most" allows (`team.sameJob`, 2).
 
 **Then a score** of 0 to 100: title 50, level 15, place 15, a skill in the title 15, how new it is 5. Something the advert does not say
 costs a few points and is said in words ("Level not stated"). A job that looks like one the team declined loses up to 25. Under the customer's
@@ -250,9 +258,10 @@ after a big change, or on the first days, the last customers wait until the next
   number of suggestions stands beside each name.
   - **Suggested** has their jobs, best first, with the reasons. Tick some, then **Add 4 roles** or **Skip 4**. Nothing is ticked at the start.
     **Undo** takes the last ones off again. A role that somebody decided, holds, or made a CV or an application for stays.
-  - **Added** and **Skipped** show what was done: **Open role**, **Take off**, **Suggest again**.
+    **Next: name, 9 suggested** goes on to the next customer who has some.
+  - **Added** and **Skipped** show what was done: **Open role**, **Take off**, **Suggest again**, and **Put back** when a closed advert is open again.
   - **All jobs** has every open job whose title has all words of one of their target roles, also those the stops hold back. Adding one is the
-    team's decision, and the page says what speaks against it.
+    team's decision. What speaks against it stands beside it ("Against it: level senior") and goes with the role into the Apply queue as a note.
   - **Closed with their advert** lists the roles that closed by themselves in the last 24 hours, with **Put back**.
 - **HR emails:** every hiring contact, people before shared inboxes, with how sure the address is.
 - **Requests:** ask Scrape Studio, read what is sent before it goes, see how far it is, cancel, or stop one that repeats.
@@ -266,7 +275,7 @@ after a big change, or on the first days, the last customers wait until the next
 | "Scrape Studio has 1,400" beside our number | The two lists differ | Requests: **Read every employer again** |
 | A request stays "Waiting" | Scrape Studio has not looked since | Start it, or look at its connection |
 | A request stays "Being done" with no news | It stopped in the middle | After 24 hours it is asked for again by itself. Sooner: **Cancel**, then ask again |
-| A customer has no suggestions | The page says why: paused, no target roles, jobs found is off, or nothing fits yet | Add target roles, or look at **All jobs** |
+| A customer has no suggestions | The page says why: paused, no target roles, target roles that are too general, an ended permission to work, jobs found is off, or nothing fits yet | Repair it in their details, or look at **All jobs** |
 | New jobs came and a customer has no new suggestions | Nothing fits them, or the step has read its rows of the day (it goes on after midnight, Irish time) | **All jobs** shows them at once; the suggestions follow |
 
 ## What is stored
