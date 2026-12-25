@@ -354,8 +354,10 @@ async function jfStaffAsk(request, env, user) {
   if (repeat && !['search', 'project'].includes(ask.kind)) fail(422, 'Only a search and reading every employer can repeat.');
   // The words of a request are looked through for the names of our customers: no request says for whom it is.
   const words = jfWords(...(texts || [ask.value, ask.place])), at = now();
-  const named = await stmt(db, "SELECT 1 AS yes FROM candidate_profiles WHERE instr(trim(name), ' ') > 0 AND instr(?1, ' ' || lower(trim(name)) || ' ') > 0 LIMIT 1", words).first();
-  if (named) fail(422, 'This holds the name of a customer. Enter only job titles, places and employers.');
+  // The database compares the plain ones. One with an accent, a hyphen or an apostrophe is compared here, written the same way as the words.
+  const names = await all(stmt(db, `SELECT name FROM (SELECT name FROM candidate_profiles UNION ALL SELECT profile_json ->> 'name' FROM application_permissions)
+    WHERE instr(trim(name), ' ') > 0 AND (name GLOB '*[^a-zA-Z ]*' OR instr(name, '  ') > 0 OR instr(?1, ' ' || lower(trim(name)) || ' ') > 0)`, words));
+  if (names.some(({ name }) => { const own = jfWords(name); return own.trim().includes(' ') && words.includes(own); })) fail(422, 'This holds the name of a customer. Enter only job titles, places and employers.');
   if (data.preview === true) return json({ leaves: jfAskOut({ kind: ask.kind, value: ask.value, place: ask.place, ask: full }) });
   const same = "kind = ?1 AND value = ?2 AND place = ?3 AND COALESCE(ask_json, '') = COALESCE(?4, '') AND (state IN ('waiting', 'taken') OR repeat IS NOT NULL)";
   const [made, , there, waiting] = await batch(db, [

@@ -348,6 +348,17 @@ sql.exec("DELETE FROM scrape_requests WHERE value LIKE 'Role %'");
     [{ titles: ['Nurse'], employers: ['https://www.linkedin.com/company/x'] }, /not read/], [{ titles: ['Nurse'], skills: ['eva@example.com'] }, /Never a customer/], [{ titles: ['Nurse'], skip: ['Eva Example'] }, /name of a customer/],
     [{ titles: ['Nurse'], places: ['near EVA  EXAMPLE, Dublin'] }, /name of a customer/], [{ titles: Array.from({ length: 60 }, (_, i) => 'x'.repeat(110) + i) }, /too long/]]) assert.match((await ask({ kind: 'search', ask: bad }, 422)).error, words, JSON.stringify(bad).slice(0, 80));
   assert.match((await ask({ kind: 'search', value: 'Eva Example' }, 422)).error, /name of a customer/);
+  // Names as people have them and as a teammate types them, and a name that only their application service knows.
+  const hers = sql.prepare("SELECT name FROM candidate_profiles WHERE candidate_id = 'eva'").get().name;
+  for (const [name, typed] of [['Zoë O’Brien', "zoe o'brien"], ['José García', 'José García'], ['Mary-Ann  Walsh', 'Mary Ann Walsh'], ['Seán Ó Súilleabháin', 'SEÁN Ó SÚILLEABHÁIN'], ['王 小明', '王 小明']]) {
+    sql.prepare("UPDATE candidate_profiles SET name = ? WHERE candidate_id = 'eva'").run(name);
+    assert.match((await ask({ kind: 'search', value: 'CV for ' + typed, preview: true }, 422)).error, /name of a customer/, name);
+    await ask({ kind: 'search', value: 'Brien Analyst', preview: true }, 200);
+  }
+  sql.prepare("UPDATE candidate_profiles SET name = ? WHERE candidate_id = 'eva'").run(hers);
+  put("INSERT INTO application_permissions (candidate_id, mode, revision, cv_id, profile_json, updated_at) VALUES ('liam', 'active', 1, 'cv', '{\"name\":\"Benjamin Okafor\"}', ?)", today);
+  assert.match((await ask({ kind: 'search', ask: { titles: ['Analyst Benjamin Okafor'] }, preview: true }, 422)).error, /name of a customer/);
+  sql.exec("DELETE FROM application_permissions WHERE candidate_id = 'liam'");
   assert.match((await ask({ kind: 'employer', value: 'acme.ie', repeat: 'twice' }, 422)).error, /repeat/);
   assert.match((await ask({ kind: 'search', value: 'Nurse', repeat: 'hourly' }, 422)).error, /weekday/);
   assert.equal((await ask({ kind: 'search', value: 'Nurse', preview: true }, 200)).leaves.ask, undefined, 'the short form stays as it was');
