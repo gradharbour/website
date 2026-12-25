@@ -12,6 +12,7 @@ import json
 import os
 import pathlib
 import sys
+import time
 import unittest
 import unittest.mock
 
@@ -718,6 +719,20 @@ class Hour(Agent):
                 contextlib.redirect_stdout(out):
             run.main(["watch", "--run", "an-agent start"])
         self.assertEqual(asked, [("start",), ("finish", "--all", "--failed", "The agent ended without finish (code 1)")])
+        store = db.Store()                                    # an agent that hangs: it is stopped, and nobody is held any longer
+        gh.set_run(store, "nora-byrne", lambda r: r.update(last=r["last"] - 2 * run.HOUR))
+        store.close()
+        waits[:], asked[:], killed, clock = [], [], [], [time.time()]
+        Child.poll = lambda self: None
+
+        def later(seconds):
+            clock[0] += 30 * 60
+            return wait(seconds)
+        with unittest.mock.patch.object(run.subprocess, "Popen", Child), unittest.mock.patch.object(gh.STOP, "wait", later), unittest.mock.patch.object(run, "here", here), \
+                unittest.mock.patch.object(run, "kill", killed.append), unittest.mock.patch.object(run.time, "time", lambda: clock[0]), contextlib.redirect_stdout(out):
+            run.main(["watch", "--run", "an-agent start"])
+        self.assertEqual((len(killed), asked[:2]), (1, [("start",), ("finish", "--all", "--failed", "The agent gave no sign for an hour")]))
+        self.assertIn("The agent gave no sign for an hour, so it was stopped.", out.getvalue())
         self.go("finish", "nora-byrne")
         self.assertEqual(self.op("state")["orders"][0]["state"], "done")
 

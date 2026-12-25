@@ -22,6 +22,7 @@ import contextlib
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -698,7 +699,17 @@ def check(a):
 def own(a):
     """How the programs that watch starts are started: no window, and the same key."""
     return {"cwd": ROOT, "stdin": subprocess.DEVNULL, "env": {**os.environ, **({"GRADHARBOUR_AGENT": a.agent} if a.agent else {})},
-            **({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {})}
+            **({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {"start_new_session": True})}
+
+
+def kill(child):
+    """End a program that watch started, with everything that it started itself."""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/PID", str(child.pid), "/T", "/F"], capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+    else:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(child.pid, signal.SIGKILL)
+    child.wait()
 
 
 def here(a, *words):
@@ -708,18 +719,25 @@ def here(a, *words):
 
 def watch(a):
     """Until Ctrl+C: `start` every hour and for an order of the team, once for each order within an hour. The command, which starts the agent,
-    only when start leaves something for a model. An agent that ended without finish: what it made is sent, and its customers are given back."""
-    link, command, child, given, told, due = gh.Link(*gh.settings(a.agent)), a.run or os.environ.get("APPLYJET_RUN"), None, {}, None, 0
+    only when start leaves something for a model. An agent that ended without finish, or called no command for an hour: what it made is sent, and
+    its customers are given back."""
+    link, command, child, given, told, due, sign = gh.Link(*gh.settings(a.agent)), a.run or os.environ.get("APPLYJET_RUN"), None, {}, None, 0, 0
     print(f"Listening to {link.url}. " + (f"The agent: {command}" if command else "Orders wait for the next start: there is no command (--run or APPLYJET_RUN)."), flush=True)
     wait = 0
     while not gh.STOP.wait(wait):
         busy, wait = child is not None and child.poll() is None, 120
-        if child is not None and not busy:
+        if child is not None:
             with contextlib.closing(db.Store()) as store:
-                left = any(gh.run_now(store, cid).get("id") for cid in gh.linked(store))
-            if left:
-                here(a, "finish", "--all", "--failed", f"The agent ended without finish (code {child.returncode})")
-            child = None
+                left = [r for r in (gh.run_now(store, cid) for cid in gh.linked(store)) if r.get("id")]
+            sign, why = max([sign, *(r.get("last") or 0 for r in left)]), None
+            if busy and time.time() - sign > HOUR:
+                kill(child)
+                busy, why = False, "The agent gave no sign for an hour"
+                print(f"{why}, so it was stopped.", flush=True)
+            if not busy:
+                if left:
+                    here(a, "finish", "--all", "--failed", why or f"The agent ended without finish (code {child.returncode})")
+                child = None
         try:
             with contextlib.closing(db.Store()) as store:
                 answer, lines = progress.beat(link, store, take=5 if command and not busy else 0, force=True)
@@ -739,7 +757,7 @@ def watch(a):
             due = time.time() + a.every * 60
             print(f"\n{time.strftime('%H:%M')} " + (f"{db.count(len(new), 'order')} of the team." if new else "The hour."), flush=True)
             if here(a, "start") == 0:
-                child = subprocess.Popen(command, shell=True, **own(a))        # the owner of this computer wrote this command
+                child, sign = subprocess.Popen(command, shell=True, **own(a)), time.time()       # the owner of this computer wrote this command
                 print("The agent is started.", flush=True)
     return 0
 
