@@ -2,7 +2,8 @@
 // phone, WhatsApp or email, their CV, and applications on, paused or stopped. It is one record: what the customer changes on their dashboard
 // shows here, and what is saved here shows there. What the team saves counts at once. Labels and choices are those of the customer's page
 // (dashboard.html; check-customer-window.mjs compares them), and the server checks the answers the same way
-// (PUT /api/staff/candidates/:id/details in customer-dashboard.mjs; the switch and the CV in customer-setup.mjs).
+// (PUT /api/staff/candidates/:id/details in customer-dashboard.mjs; the switch and the CV in customer-setup.mjs). The facts a CV may use are
+// only the team's: draft and confirmed text side by side (engine-staff.mjs).
 import { api, dateLabel } from '/portal-shared.js';
 import { cvView } from '/staff-cv-view.js';
 import { EMPLOYMENT, INDUSTRIES, LANGUAGES, PLACES, PROGRAMMES, ROLES, SUBJECTS, TIMES, TOWNS } from '/staff-lists.js';
@@ -44,10 +45,11 @@ const DONE = { account: 'Account set up', profile: 'Details saved', cv: 'CV uplo
 const MODE = { active: ['Applications on', 'good'], paused: ['Paused', 'warn'], withdrawn: ['Stopped', 'bad'] };
 
 export function detailsTab(pane) {
-  return [later(() => Promise.all([pane.ask('details-checklist'), pane.ask('application-service')]), ([list, service]) => details(pane, list, service), 'the details')];
+  // The facts say how they stand on their line. Without them the rest of the tab is here all the same.
+  return [later(() => Promise.all([pane.ask('details-checklist'), pane.ask('application-service'), pane.ask('facts').catch(() => null)]), ([list, service, known]) => details(pane, list, service, known), 'the details')];
 }
 
-function details(pane, list, service) {
+function details(pane, list, service, known) {
   const { answers, items } = list;
   // How the answers came in goes on record with everything that is saved in this tab.
   const channel = el('select', {}, service.channels.map(({ value, label }) => el('option', { value, text: label })));
@@ -117,7 +119,7 @@ function details(pane, list, service) {
         list.items.some((item) => item.status === 'out-of-date' || (item.required && item.status === 'missing')) ? ask : null)),
     part('', el('div', { class: 'cd-ws-row' }, el('h3', { text: 'Their details' }), missing ? chip(missing + ' needed', 'warn') : list.open ? chip('Out of date', 'warn') : chip('Complete', 'good')),
       el('div', { class: 'cd-ws-tools' }, el('label', {}, 'Details came by', channel), el('label', { class: 'cd-ws-find' }, 'Note for the team', remark)),
-      cvFold(pane, cv, needed('CV'), channel, again), groups,
+      cvFold(pane, cv, needed('CV'), channel, again), factsFold(pane, known), groups,
       fold('Job mailbox and log-ins', items.find((item) => item.key === 'job-email')?.status === 'done' ? 'Connected' : 'Not connected', () => el('ul', { class: 'cd-cv-list' }, items.filter((item) => item.group === 'Job email').map((item) => mailboxLine(pane, item)))),
       fold('Set-up history', plural(service.setups.length, 'step'), () => shortList(service.setups.map((item) => line(DONE[item.action] || item.action, [when(item.at) + ' · ' + item.staffEmail + ' · ' + (service.channels.find((one) => one.value === item.channel)?.label || item.channel), item.note])), 'The team did nothing here yet.'))),
   ];
@@ -160,6 +162,56 @@ function cvFold(pane, cv, open, channel, again) {
       await api(person(pane.id, 'cv?channel=' + encodeURIComponent(channel.value)), { method: 'POST', body: file, headers: { 'content-type': 'application/pdf', 'X-Filename': encodeURIComponent(file.name) } });
       await again('CV uploaded. The customer sees it on their dashboard.', 'CV');
     }, { tone: cv ? 'secondary' : 'primary' })], { open: pane.options.part === 'CV' });
+}
+
+// ---------- The facts a CV may use ----------
+// The tool writes a draft from the CV, a person confirms it once, and only the confirmed text is given to the tool (engineFactsPage in
+// server/engine-staff.mjs). Draft and confirmed text stand side by side; a line the other one does not have is marked.
+const FACTS = 'Facts for the CV';
+const lineOf = (text) => text.trim().replace(/\s+/g, ' ');
+function factsText(title, { text }, other, by) {
+  const there = new Set((other?.text ?? text).split('\n').map(lineOf));
+  return el('section', { class: 'cd-fact-text' }, el('h4', { text: title }), note(by),
+    el('div', { class: 'cd-fact-lines', tabindex: '0', role: 'region', 'aria-label': title }, text.split('\n').map((line) => (!lineOf(line) || there.has(lineOf(line)) ? el('p', { text: line })
+      : el('p', {}, el('mark', { text: line }), el('span', { class: 'c-sr', text: ' (only in this text)' }))))));
+}
+function factsFold(pane, known) {
+  const label = !known ? '' : known.state === 'check' ? chip('To check', 'warn') : known.state === 'confirmed' ? 'Confirmed ' + dateLabel(known.confirmed.at) : 'None yet';
+  return fold(FACTS, label, () => later(() => pane.ask('facts'), (page) => factsView(pane, page), 'the facts'), { open: pane.options.part === FACTS });
+}
+function factsView(pane, page) {
+  const { state, version, cv, open, draft, confirmed } = page, check = state === 'check';
+  const save = async (text, confirm) => {
+    let told = confirm ? 'Confirmed. The next CV is written from these facts.' : 'Saved as the draft. Read it, then confirm it.', wrong = false;
+    try { await api(person(pane.id, 'facts'), { method: 'PUT', data: { version, text, ...(confirm ? { confirm } : {}) } }); }
+    catch (error) {
+      if (error.status !== 409) throw error; // the text stays where it is, with the reason under it
+      [told, wrong] = [error.message, true];
+    }
+    await pane.again('facts');
+    pane.go('details', { part: FACTS });
+    pane.say(told, wrong);
+    pane.changed();
+  };
+  const press = act('Confirm', async () => {
+    press.disabled = true;
+    try { await save(draft.text, true); } catch (error) { press.disabled = false; pane.say(error.message, true); }
+  }, { class: 'button primary compact', disabled: open.length ? true : null });
+  const change = () => {
+    const form = miniForm('The facts', labelled('One fact on each line', 'facts', { kind: 'textarea', rows: '12', maxlength: '60000', required: true, value: (check ? draft : confirmed)?.text || '' }), 'Save as the draft',
+      (sent) => save(sent.elements.facts.value, false), { tone: 'secondary' });
+    return form;
+  };
+  return [
+    note(!check && !confirmed ? 'There is no draft yet. The tool makes one from the CV, and a person confirms it here.'
+      : !check ? 'The tool writes CVs from this text only.'
+        : confirmed ? 'If nobody confirms the draft, CVs are written from the confirmed text, as before.' : 'If nobody confirms the draft, the tool writes no CV for this customer.'),
+    check && draft.cvId && cv && draft.cvId !== cv.id ? note('The customer has sent another CV since this draft was made.') : null,
+    check && open.length ? [el('p', { class: 'cd-ws-sub', text: 'Clear these lines first. They still say "to be confirmed":' }), el('ul', { class: 'cd-needs' }, open.map((text) => el('li', { text })))] : null,
+    check || confirmed ? el('div', { class: 'cd-fact-pair' }, check ? factsText('Draft', draft, confirmed, 'From ' + when(draft.at)) : null, confirmed ? factsText('Confirmed', confirmed, check ? draft : null, when(confirmed.at) + ' by ' + confirmed.by) : null) : null,
+    check ? el('div', { class: 'cd-ws-actions' }, press) : null,
+    fold(check || confirmed ? 'Change the text' : 'Write the facts yourself', '', change),
+  ].flat().filter(Boolean);
 }
 
 // The mailbox is connected by the customer (Google asks its owner). The team ticks the one thing it tests itself.

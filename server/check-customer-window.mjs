@@ -486,10 +486,17 @@ try {
     // What went wrong in the last run was saved and shown nowhere, while the task about it sent the owner here (24 Dec 2026).
     await page.click('.cd-ws .cd-fold summary', 'Problems in the last run');
     await page.sees('.cd-ws .cd-fold .cd-needs li', 'No letter for Birch.');
+    // The goal and the daily limit have one place, the settings of the tool (Control): the button opens their sheet in place of the window.
+    assert.equal(await page.run("document.querySelectorAll('.cd-ws input[name=\"weeklyGoal\"], .cd-ws input[name=\"dailyCap\"]').length"), 0);
     await page.click('.cd-ws button', 'Set a weekly goal');
-    await page.type('.cd-ws input[name="weeklyGoal"]', '6');
-    await page.click('.cd-ws .cd-form button', 'Save goal');
-    await page.sees('.cd-ws-status', 'Weekly goal saved.');
+    await page.gone('.cd-ws[open]');
+    await page.sees('.d-sheet .cd-seg [aria-pressed="true"]', 'Rhythm');
+    await page.run(`(() => { const list = document.querySelector('.es-row[data-setting="goal"] select'); list.value = 'other'; list.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await page.type('.es-row[data-setting="goal"] input', '6');
+    await page.press('Tab');
+    await page.sees('.d-sheet .cd-said', 'Saved.');
+    await page.press('Escape');
+    await page.click(card('ada') + ' .cd-name');
     await page.sees('.cd-ws .cd-ws-big', '1 of 6 applied');
     assert.equal(one("SELECT weekly_goal FROM candidate_search_preferences WHERE candidate_id = 'ada'").weekly_goal, 6);
     await page.until(`document.querySelector('${card('ada')} .cd-week strong').textContent === '1 of 6 applied'`, 'the card behind the window');

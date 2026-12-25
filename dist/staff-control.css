@@ -142,3 +142,12 @@ html body.customer-page.dash.staff-page .ctl-older > .portal-panel { margin: 0; 
   body.staff-page .ctl-bulk-row { flex: 1 1 100%; }
   body.staff-page :is(.es-sheet, .es-defaults, .ctl-older, .d-sheet) :is(.gh-link-button, .crm-check, .es-field select, .es-field input, .es-hours select) { min-height: 44px; }
 }
+
+/* ---------- The facts a CV may use, in the customer's window ---------- */
+body.staff-page .cd-fact-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 12px; }
+body.staff-page .cd-fact-text { display: grid; align-content: start; gap: 2px; min-width: 0; }
+body.staff-page .cd-fact-text h4 { margin: 0; font-size: 14px; }
+body.staff-page .cd-fact-lines { max-height: 320px; margin-top: 4px; padding: 8px 12px; overflow: auto; border: 1px solid var(--d-line); border-radius: 12px; background: var(--d-bg); font-size: 14px; overflow-wrap: anywhere; }
+body.staff-page .cd-fact-lines:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+body.staff-page .cd-fact-lines p { min-height: .6em; margin: 0 0 2px; }
+body.staff-page .cd-fact-lines mark { padding: 1px 3px; border-radius: 4px; background: var(--d-warn-soft); color: inherit; }

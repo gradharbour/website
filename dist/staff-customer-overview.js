@@ -1,9 +1,9 @@
 // The Overview tab of a customer's window (staff-customer-window.js): the path from CV to offer, this week against the goal, what waits for the
-// team, the switch of the applying engine, how to reach the customer, the team's tasks, and what they sent before they had an account.
-import { api, dateLabel } from '/portal-shared.js';
+// team, the switch of the applying tool, how to reach the customer, the team's tasks, and what they sent before they had an account.
+import { dateLabel } from '/portal-shared.js';
 import { newTask, whatsappLink } from '/staff-crm-kit.js';
 import { scorer, scoreText } from '/staff-scores.js';
-import { act, average, chip, copyButton, el, engineSave, engineShown, engineStep, facts, fold, labelled, later, line, linkedinControl, meter, miniForm, note, outLink, part, paying, person,
+import { act, applyStatus, average, chip, copyButton, el, engineSave, engineShown, engineStep, facts, fold, later, line, linkedinControl, meter, note, outLink, part, paying, person,
   plural, reached, shortList, when, words } from '/staff-customer-kit.js';
 
 const DELIVERED = { not_started: 'Not started', in_progress: 'In progress', delivered: 'Delivered' };
@@ -21,29 +21,20 @@ function path(pane, detail) {
     el('button', { type: 'button', 'aria-label': label + ': ' + value, onclick: () => pane.go(tab, { filter }) }, el('strong', { text: value }), el('span', { text: label })))));
 }
 
+// The settings of the applying tool have one place, the sheet of Control. It opens beside the page, so this window makes room for it.
+async function settings(pane, tab) {
+  const { openSettings } = await import('/staff-engine-sheet.js');
+  const { row } = pane, box = document.querySelector('.cd-ws');
+  // First the window gives the keyboard back to where it was opened, then the sheet takes it.
+  await new Promise((done) => { box.addEventListener('close', done, { once: true }); box.close(); });
+  openSettings({ id: pane.id, name: row.name || row.email, tab });
+}
+
 function week(pane) {
-  const { row } = pane;
-  const box = part('This week');
-  const show = () => {
-    const goal = row.weeklyGoal || 0;
-    box.replaceChildren(el('h3', { text: 'This week' }), el('p', { class: 'cd-ws-big', text: goal ? row.appliedThisWeek + ' of ' + goal + ' applied' : row.appliedThisWeek + ' applied' }),
-      goal ? meter(row.appliedThisWeek / goal, 'This week toward the goal', row.appliedThisWeek >= goal ? 'good' : '') : note('No weekly goal yet.'),
-      el('div', { class: 'cd-ws-actions' }, act(goal ? 'Change the goal' : 'Set a weekly goal', edit)));
-  };
-  function edit() {
-    const form = miniForm('Weekly goal', labelled('Applications a week', 'weeklyGoal', { kind: 'number', min: '1', max: '250', step: '1', inputmode: 'numeric', required: true, value: row.weeklyGoal || '' }), 'Save goal', async (sent) => {
-      const weeklyGoal = Number(sent.elements.weeklyGoal.value);
-      await api(person(pane.id, 'weekly-goal'), { method: 'PUT', data: { weeklyGoal } });
-      row.weeklyGoal = weeklyGoal;
-      show();
-      pane.say('Weekly goal saved. The customer sees it on their dashboard.');
-      pane.changed();
-    }, { onCancel: () => { show(); box.querySelector('button').focus(); } });
-    box.querySelector('.cd-ws-actions').replaceWith(form);
-    form.elements.weeklyGoal.focus();
-  }
-  show();
-  return box;
+  const { row } = pane, goal = row.weeklyGoal || 0;
+  return part('This week', el('p', { class: 'cd-ws-big', text: goal ? row.appliedThisWeek + ' of ' + goal + ' applied' : row.appliedThisWeek + ' applied' }),
+    goal ? meter(row.appliedThisWeek / goal, 'This week toward the goal', row.appliedThisWeek >= goal ? 'good' : '') : note('No weekly goal yet.'),
+    row.team || row.deleting ? null : el('div', { class: 'cd-ws-actions' }, act(goal ? 'Change the goal' : 'Set a weekly goal', () => settings(pane, 'rhythm'))));
 }
 
 // What waits for the team, each with the place where it is done. The server writes the lines (behind in customer-services.mjs).
@@ -56,7 +47,15 @@ function todo(pane) {
   return part('What waits for the team', row.team ? note('A team account: nothing is counted here.') : items.length ? el('ul', { class: 'cd-cv-list' }, items) : note('Nothing.'));
 }
 
-// ---------- The applying engine ----------
+// ---------- The applying tool ----------
+// Two switches have to be on: the customer's applications (consent, in Details) and the tool (Start and Pause, here and in Control). One
+// sentence says how the two stand and names the one that is off.
+function switches(row, auto) {
+  const agreed = row.serviceMode === 'active';
+  if (agreed && auto.running) return auto.state === 'running' ? 'On: their applications in Details, and the tool here.' : 'Both switches are on, and still nothing is done.';
+  if (agreed) return 'The tool is off here. Their applications are on in Details.';
+  return auto.running ? 'Their applications are off in Details, so nothing is done. The tool is on here.' : 'Their applications are off in Details, and the tool is off here.';
+}
 function engine(pane, first) {
   const { row } = pane;
   const box = part('Applying for them');
@@ -84,14 +83,14 @@ function engine(pane, first) {
       said.focus();
     }, { class: 'button ' + (action === 'pause' ? 'secondary' : 'primary') + ' compact', disabled: can ? null : true });
     const run = auto.lastRun;
-    box.replaceChildren(el('h3', { text: 'Applying for them' }),
+    const [word, tone] = applyStatus(row);
+    box.replaceChildren(el('div', { class: 'cd-ws-row' }, el('h3', { text: 'Applying for them' }), chip(word, tone)), note(switches(row, auto)),
       ...(can || !auto.missing?.length ? [] : [el('ul', { class: 'cd-needs' }, auto.missing.map((text) => el('li', { text })))]),
       facts([['Last run', run ? when(run.finishedAt) + ' · ' + (run.found ?? 0) + ' found · ' + plural(run.built ?? 0, 'CV') + ' made' + (run.avgAts == null ? '' : ' · average ' + scoreText(run.avgAts, 'ats-hound')) : 'None yet'],
         ['Employer emails', auto.mailbox ? 'Read from their job mailbox' : auto.mailboxReconnect ? 'Mailbox has to be connected again' : 'No job mailbox connected', auto.mailboxReconnect ? 'warn' : '']]),
       ...(run?.problems?.length ? [fold('Problems in the last run', String(run.problems.length), () => el('ul', { class: 'cd-needs' }, run.problems.map((text) => el('li', { text }))))] : []),
-      el('div', { class: 'cd-ws-actions' }, press),
-      fold('Daily limit', auto.dailyCap + ' a day', () => miniForm('Daily limit', labelled('Applications a day, 1 to 20', 'dailyCap', { kind: 'number', min: '1', max: '20', step: '1', inputmode: 'numeric', required: true, value: String(auto.dailyCap) }), 'Save limit',
-        (form) => save({ action: 'cap', dailyCap: Number(form.elements.dailyCap.value) }).then(() => { said.textContent = 'Daily limit saved.'; said.removeAttribute('data-error'); }), { tone: 'secondary' })), said);
+      el('div', { class: 'cd-ws-actions' }, press, act('Settings', () => settings(pane, 'search')),
+        row.serviceMode === 'active' ? null : act('Details', () => pane.go('details'))), said);
   };
   show(first);
   return box;
