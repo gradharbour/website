@@ -222,11 +222,12 @@ function mailboxStateOf(row, at = now()) {
   // Its helper asks four times an hour when it has something to ask, and at least every few hours.
   const canSend = Boolean(google?.send || (inbox?.key && inbox.helper > applydeskHoursAgo(at, 24)));
   const say = (state, word) => ({ state, word, heardAt, canSend, by: google ? 'google' : made ? 'forward' : null, asked: inbox?.asked || null });
-  // The email with the button is the first way (connect-link.mjs): as long as nothing else is set up, the state is the one of that email.
+  // The email with the button is the first way (connect-link.mjs): as long as nothing was heard any other way, the state is the one of that email, also when a forwarding address waits.
   const connect = connectStateOf(row.connectJson, at);
   // Google does not let us in any more: the customer took it back, changed the password, or did not use it for half a year.
   if (row.stoppedAt && !google && !inbox?.heard) return say('stopped', 'Stopped');
-  if (!made && !google) return connect && connect.state !== 'connected' ? say(connect.state === 'ended' ? 'none' : 'asked', connect.word) : say('none', 'Not connected');
+  if (!google && !inbox?.heard && !inbox?.asked && connect && connect.state !== 'connected' && !(made && connect.state === 'ended')) return say(connect.state === 'ended' ? 'none' : 'asked', connect.word);
+  if (!made && !google) return say('none', 'Not connected');
   if (!google && !row.inboxOn) return say('off', 'Not switched on yet');
   if (!heardAt && inbox?.asked) return say('check', 'Mail came from another mailbox');
   if (!heardAt) return say('waiting', 'Waiting for the first mail');

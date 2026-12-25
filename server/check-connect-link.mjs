@@ -392,6 +392,38 @@ const LINK = /https:\/\/gradharbour\.example(\/connect-email\/[\w-]{43})/;
   write('DELETE FROM connect_links'); write('DELETE FROM service_mail');
 }
 
+// ---------- The first customer ----------
+// He logs in with a Gmail, has no email for applications, and a forwarding address was made for him that never heard a mail. From the button to the first answer of an employer.
+{
+  const id = 'first', gmail = 'first.customer@gmail.com', block = () => call('/api/staff/candidates/' + id + '/job-mailbox'), row = async () => (await call('/api/staff/engine')).customers.find((one) => one.id === id).mailbox;
+  await customer(id);
+  write('UPDATE candidates SET email = ? WHERE id = ?', gmail, id);
+  const { secret } = await call('/api/staff/candidates/' + id + '/job-mailbox/address', { method: 'POST', data: { again: false } });
+  assert.ok(secret);
+  assert.deepEqual([(await block()).left, (await block()).address], [null, gmail]);
+  sent.length = 0;
+  await call('/api/staff/candidates/' + id + '/connect-email', { method: 'POST' });
+  assert.deepEqual([sent.length, sent[0].to], [1, gmail]);
+  // The team reads how the email stands, also when a forwarding address waits beside it.
+  assert.deepEqual([(await block()).word, (await row()).word], ['Connect email sent', 'Connect email sent']);
+  const token = LINK.exec(sent[0].text)[1].split('/').at(-1);
+  await raw(place(token));
+  assert.equal((await row()).word, 'Opened');
+  // Google does not know our two values, or the Gmail API is not switched on: the team can find that out, and nothing is stored.
+  const goes = async (name) => { const { state, cookie } = await press(token); return (await raw(callback(state, name), { cookie })).text; };
+  logged.length = 0;
+  google.down = 401; assert.match(await goes('jobs'), /<h1>Google did not answer</); google.down = null;
+  assert.ok(logged.some((line) => /Gmail connection failed:.*401/.test(line)), logged.join());
+  assert.match(await goes('unticked'), /<h1>Reading was not allowed</);
+  assert.deepEqual(list("SELECT action FROM staff_activity WHERE candidate_id = 'first' AND action LIKE 'Job mailbox: %' AND actor_id <> 'owner' ORDER BY id").map(({ action }) => action), ['Job mailbox: Google gave no connection', 'Job mailbox: reading was not allowed at Google']);
+  await goes('private');
+  assert.equal((await row()).word, 'Wrong Gmail chosen');
+  google.is.first = { name: 'first', address: gmail };
+  assert.match(await goes('first'), /<h1>Connected<\/h1><p><strong>first\.customer@gmail\.com</);
+  assert.deepEqual([(await block()).word, (await row()).word, (await block()).by, (await block()).canSend], ['Connected', 'Connected', 'google', false]);
+  write('DELETE FROM job_mailboxes'); write('DELETE FROM connect_links'); write('DELETE FROM service_mail');
+}
+
 // ---------- What arrives lands where a forwarded mail lands ----------
 // Three applications of a customer, sent 5 days ago.
 const roles = (id) => { for (const company of ['Northwind', 'Adatum', 'Contoso']) {

@@ -254,6 +254,8 @@ async function connectCallback(request, env, url) {
       await batch(db, [stmt(db, 'UPDATE connect_links SET wrong_at = ?2 WHERE token_hash = ?1', link.hash, now()), trackActivity(db, 'visitor', { ...ACTIVITY_VISITOR }, 'Job mailbox: another Gmail was chosen', link.id, now(), { candidateId: link.id })]);
       return page(200, 'This is another Gmail', 'Nothing was connected, and we kept nothing of it. We need <strong>' + outreachHtml(link.expected) + '</strong>. Choose that address at Google.');
     }
+    // The page tells the customer what to do. The team reads in the activity log that it was tried.
+    if (['unticked', 'failed'].includes(result.is)) await run(trackActivity(db, 'visitor', { ...ACTIVITY_VISITOR }, result.is === 'failed' ? 'Job mailbox: Google gave no connection' : 'Job mailbox: reading was not allowed at Google', link.id, now(), { candidateId: link.id }));
     if (result.is === 'unticked') return page(200, 'Reading was not allowed', 'Nothing was connected. At Google, tick the box that lets us read your email, then continue.');
     if (result.is === 'taken') return page(200, 'This address can not be connected', CONNECT_ASK + ', and we help you.', false);
     if (result.is === 'ended') return connectDead(request, over);

@@ -173,7 +173,11 @@ async function jobMailboxFinish(env,id,{code,verifier,origin}) {
         }
       }
     }
-  } catch { is = is === 'ok' ? is : 'failed'; }
+  } catch (error) {
+    is = is === 'ok' ? is : 'failed';
+    // Only a code: 'invalid_client' is a wrong value of ours, 403 is a Gmail API that is not switched on (docs/JOB-MAILBOX.md).
+    console.error('Gmail connection failed:',error?.oauthCode || '',error?.status || error?.name || 'Error');
+  }
   // Google takes back everything that one account gave us, so a mailbox that is connected and works keeps its permission.
   if (is !== 'ok' && (grant?.refresh_token || grant?.access_token)) {
     try { if (!address || !await mailboxConnected(db,address)) await jobGoogleRevoke(grant.refresh_token || grant.access_token); } catch { /* It can also be taken back in Google. */ }
