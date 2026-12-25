@@ -765,6 +765,7 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
     put('application_updates',{id:'upd-'+tag,application_id:a,candidate_id:c,source:'team',category:'interview',
       meeting_json:JSON.stringify({start:later,with:'Interviewer of '+tag,state:'confirmed'})});
     put('role_notes',{id:'note-'+tag,match_id:m,candidate_id:c,kind:'application',body:'They rang about '+name,written_by:'mate@example.com',created_at:at});
+    put('staff_notices',{email:'mate@example.com',kind:'message',ref_kind:'support',ref_id:'question-'+tag,candidate_id:c});
     put('role_adverts',{match_id:m,body:'The advert for '+name,read_at:at});
     put('customer_addresses',{candidate_id:c,jobs_email:'apply-'+tag+'@mail.example',jobs_at:at,jobs_by:'customer',personal_email:'home-'+tag+'@mail.example',personal_at:at,personal_by:'customer'});
     put('job_inboxes',{candidate_id:c,secret_hash:'hash-'+tag,made_at:at,made_by:'owner@example.com',proven_from:'apply-'+tag+'@mail.example',proven_at:at});
@@ -836,6 +837,7 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
   const {gone,kept}=people;
   // An order and the notes for the writer of another customer may name this one: the text stays, without the person.
   put('engine_orders',{candidate_id:kept.id,kind:'letter',note:'As for Zenobia Quillfeather, person.91c7e2@example.com',message:'Like Zenobia Quillfeather'});
+  put('staff_notices',{email:'',kind:'news',ref_kind:'',title:'Call Zenobia Quillfeather',body:'person.91c7e2@example.com waits'});
   sql.prepare("UPDATE engine_settings SET settings_json=json_set(settings_json,'$.\"gh.note\"','Not like Zenobia Quillfeather: \"short\"') WHERE candidate_id=?").run(kept.id);
   // Where a value of theirs stands: table.column of each hit.
   const traces=({tag,name,phone,digits})=>tables.flatMap(table=>{
@@ -844,7 +846,7 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
       .filter(({value})=>words.some(word=>String(value??'').toLowerCase().includes(word))).map(()=>table+'.'+column));
   });
   // Whose column it is when it is not the customer's.
-  const notTheirs=['booking_access.email','staff_people.email','hiring_contacts.email','hiring_contact_optouts.email','hiring_contact_sends.email','availability_replies.address'];
+  const notTheirs=['booking_access.email','staff_people.email','staff_notices.email','hiring_contacts.email','hiring_contact_optouts.email','hiring_contact_sends.email','availability_replies.address'];
   const holds=tables.flatMap(table=>columns[table].map(column=>table+'.'+column.name))
     .filter(place=>/\.(candidate_id|match_id|application_id|work_id|account_id|email|recipient|address|phone|wa_id|reply_email|to_email|from_address|contact_email|login_email)$/.test(place)&&!notTheirs.includes(place));
   put('service_deletion_requests',{candidate_id:gone.id});

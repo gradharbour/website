@@ -143,7 +143,7 @@ function work() {
   add.website('w1', 'visitor@example.com'); add.website('w2', 'CUST1@example.com'); add.website('w3', 'other@example.com', { workflow_status: 'replied' }); add.website('w4', 'bad@example.com', { spam_status: 'spam' }); add.website('w5', 'odd@example.com', { spam_status: 'suspect' });
   add.call('k1', 'cust1'); add.call('k2', null); add.call('k3', null, { status: 'cancelled' });
   add.chat('c1'); add.chat('c2', { state: 'human', assigned_to: 'bea@example.com' }); add.chat('c3', { state: 'bot' });
-  add.task('t1', { assignee_email: 'bea@example.com' }); add.task('t2'); add.task('t3', { candidate_id: 'cust2' }); add.task('t4', { status: 'done', done_at: iso(1), assignee_email: 'anna@example.com' }); add.task('made', { candidate_id: 'cust1' });
+  add.task('t1', { assignee_email: 'bea@example.com' }); add.task('t2'); add.task('t3', { candidate_id: 'cust2' }); add.task('t4', { status: 'done', done_at: iso(1), assignee_email: 'anna@example.com', done_by: 'anna@example.com' }); add.task('made', { candidate_id: 'cust1' });
   add.followUp('f1', 'cust1', days(0)); add.followUp('f2', 'cust2', days(-3)); add.followUp('f3', 'cust2', days(3)); add.followUp('f4', 'cust2', days(-3), { status: 'rejected' });
   add.draft('d1', 'cust1'); add.draft('d2', null); add.draft('d3', 'cust1', { state: 'sent' });
   add.service('cust1', 'cv'); add.service('cust2', 'linkedin');
@@ -297,10 +297,10 @@ work();
   assert.deepEqual([(await call(anna, '/api/staff/work')).counts.done, (await call(anna, '/api/staff/work')).counts.sent, (await call(ben, '/api/staff/work')).counts.done], [3, 1, 1]);
   const again = (await call(anna, '/api/staff/work?customers=cust1')).counts;
   assert.deepEqual([again.done, again.sent], [3, 1], 'what is done today comes with a small answer too');
-  // A task without an own person was the lead's, so it is what the lead finished.
-  add.task('led', { candidate_id: 'cust1', status: 'done', done_at: iso(1) });
-  assert.equal((await call(anna, '/api/staff/work')).counts.done, 4, 'a finished task of a customer she leads');
-  sql.exec("DELETE FROM staff_tasks WHERE id = 'led'");
+  // A finished task counts for who ticked it, not for who had it, and one the software finished for nobody.
+  add.task('led', { assignee_email: 'anna@example.com', status: 'done', done_at: iso(1), done_by: 'ben@example.com' }); add.task('auto', { assignee_email: 'anna@example.com', status: 'done', done_at: iso(1) });
+  assert.deepEqual([(await call(anna, '/api/staff/work')).counts.done, (await call(ben, '/api/staff/work')).counts.done], [3, 2], 'done belongs to who did it');
+  sql.exec("DELETE FROM staff_tasks WHERE id IN ('led', 'auto')");
   assert.match((await call(olga, '/api/staff/work/team')).nextWorkday, /^\d{4}-\d\d-\d\d$/);
   assert.deepEqual((await call(anna, '/api/staff/work/team')).people.map((person) => [person.email, person.done, person.rolesToday, person.customers]).sort(), [['anna@example.com', 3, 1, 1], ['bea@example.com', 0, 0, 0], ['ben@example.com', 1, 0, 1], ['olga@example.com', 0, 0, 0]]);
 
@@ -400,11 +400,11 @@ const logged = () => many('SELECT actor_email AS who, action, subject_id AS subj
   assert.deepEqual(queue(), before);
   const role = (await call(ben, '/api/staff/work')).items.find((item) => item.id === 'r1');
   assert.deepEqual([role.due, role.own, role.why, role.held.by], ['2026-12-31', 'ben@example.com', 'own', 'anna@example.com']);
-  // One line for each customer whose roles moved, one for each other item. No text names a teammate, the details do.
+  // One line for each customer, person and new day, one for each other item. No text names a teammate, the details do.
   const lines = logged();
-  assert.deepEqual(lines.map(({ action, subject, customer }) => [action, subject, customer]), [['Roles given to a teammate', 'cust1', 'cust1'], ['Roles given to a teammate', 'cust2', 'cust2'], ['Customer message given to a teammate', 's1', 'cust1'],
+  assert.deepEqual(lines.map(({ action, subject, customer }) => [action, subject, customer]), [['Roles given to a teammate', 'cust1', 'cust1'], ['Roles given to a teammate', 'cust1', 'cust1'], ['Roles given to a teammate', 'cust2', 'cust2'], ['Customer message given to a teammate', 's1', 'cust1'],
     ['Website message given to a teammate', 'w1', null], ['Call given to a teammate', 'k2', null], ['Task given to a teammate', 't2', null]]);
-  assert.deepEqual([lines[0].details, lines[2].details], [{ roles: 2, from: [null], to: ['ben@example.com'] }, { from: null, to: 'ben@example.com' }]);
+  assert.deepEqual(lines.slice(0, 4).map(({ details }) => details), [{ roles: 1, from: [null], to: ['ben@example.com'], ids: ['r2'], day: 0, due: null }, { roles: 1, from: [null], to: ['ben@example.com'], ids: ['r1'], day: 1, due: '2026-12-31' }, { roles: 1, from: [null], to: ['anna@example.com'], ids: ['r4'], day: 0, due: null }, { from: null, to: 'ben@example.com' }]);
   assert.equal(one('SELECT COUNT(*) AS n FROM staff_activity WHERE tracking_id IS NULL').n, 0);
   // Undo puts back what nobody changed since, also the due day.
   await give(ben, [given('role', 'r2', 'ben', 'olga')]);

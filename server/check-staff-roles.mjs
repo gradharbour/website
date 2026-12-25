@@ -59,7 +59,7 @@ const OPS_READS = ['/api/staff/overview', '/api/staff/progress', '/api/staff/fun
 // The owner can do everything; a teammate starts with no access.
 const ownerSession = await session(owner);
 assert.equal(ownerSession.role, 'owner');
-assert.deepEqual([...ownerSession.can].sort(), ['audit', 'automations', 'bookings', 'delete', 'export', 'knowledge', 'knowledge-publish', 'ops', 'service', 'service-access', 'service-control', 'settings', 'tasks', 'tasks-all', 'team', 'workflow']);
+assert.deepEqual([...ownerSession.can].sort(), ['apply', 'audit', 'automations', 'bookings', 'delete', 'export', 'knowledge', 'knowledge-publish', 'ops', 'service', 'service-access', 'service-control', 'settings', 'tasks', 'tasks-all', 'team', 'workflow']);
 const before = await session(mate);
 assert.equal(before.role, null);
 assert.equal(before.isStaff, false);
@@ -73,7 +73,7 @@ assert.deepEqual(granted.member, { email: 'mate@example.com', role: 'admin', ena
 const admin = await session(mate);
 assert.equal(admin.role, 'admin');
 assert.equal(admin.isStaff, true);
-assert.deepEqual([...admin.can].sort(), ['audit', 'bookings', 'knowledge', 'ops', 'service', 'tasks', 'tasks-all', 'workflow']);
+assert.deepEqual([...admin.can].sort(), ['apply', 'audit', 'bookings', 'knowledge', 'ops', 'service', 'tasks', 'tasks-all', 'workflow']);
 for (const path of OPS_READS) await call(path, { headers: mate });
 await call('/api/staff/contact', { headers: mate });
 await call('/api/staff/activity', { headers: mate });
@@ -128,7 +128,7 @@ await call('/api/staff/contact', { headers: bookingStaff });
 await grant('bookings@example.com', 'admin');
 await call('/api/staff/overview', { headers: bookingStaff });
 const list = await call('/api/staff/access', { headers: owner });
-assert.deepEqual(list.roles, ['admin', 'bookings']);
+assert.deepEqual(list.roles, ['admin', 'applications', 'bookings']);
 const listed = Object.fromEntries(list.members.map((member) => [member.email, member]));
 assert.equal(listed['bookings@example.com'].role, 'admin');
 assert.equal(listed['bookings@example.com'].source, 'team');
@@ -136,6 +136,24 @@ assert.equal(listed['mate@example.com'].enabled, false);
 assert.equal(listed['mate@example.com'].grantedBy, 'owner@example.com');
 assert.ok(!listed['owner@example.com']);
 assert.ok(list.members[0].enabled, 'members with access are listed first');
+assert.deepEqual(list.owners, [{ email: 'owner@example.com', you: true }], 'owners stand beside the members, for the locked rows');
+
+// Two owners change the same person: who still sees the older access gets the newer one and changes nothing.
+const change = (data, status) => call('/api/staff/access', { method: 'PUT', data, headers: owner }, status);
+const lines = audit().length;
+assert.equal((await change({ email: 'mate@example.com', role: 'admin', enabled: true, was: 'admin' }, 409)).current, 'none');
+assert.equal((await change({ email: 'new@example.com', role: 'admin', enabled: true, was: 'bookings' }, 409)).current, 'none');
+assert.equal(audit().length, lines, 'nothing is written');
+assert.equal((await change({ email: 'mate@example.com', role: 'bookings', enabled: true, was: 'none' })).member.role, 'bookings');
+// The other owner is faster by a moment: the row changes between the read and the write.
+const prepare = DB.prepare;
+let turn = 0;
+DB.prepare = (query) => { if (query.includes('INSERT INTO booking_access') && !turn++) sql.exec("UPDATE booking_access SET role = 'admin' WHERE email = 'mate@example.com'"); return prepare(query); };
+assert.equal((await change({ email: 'mate@example.com', enabled: false, was: 'bookings' }, 409)).current, 'admin');
+DB.prepare = prepare;
+assert.equal(sql.prepare("SELECT enabled FROM booking_access WHERE email = 'mate@example.com'").get().enabled, 1);
+await grant('mate@example.com', 'bookings');
+await grant('mate@example.com', 'bookings', false);
 
 // Bad input never changes access.
 const rows = sql.prepare('SELECT COUNT(*) AS n FROM booking_access').get().n;
@@ -168,7 +186,7 @@ env.GRADHARBOUR_OWNER_EMAIL = 'owner@example.com, Second.Owner@example.com';
 const secondOwner = as('second', 'second.owner@example.com');
 const second = await session(secondOwner);
 assert.equal(second.role, 'owner');
-assert.deepEqual([...second.can].sort(), ['audit', 'automations', 'bookings', 'delete', 'export', 'knowledge', 'knowledge-publish', 'ops', 'service', 'service-access', 'service-control', 'settings', 'tasks', 'tasks-all', 'team', 'workflow']);
+assert.deepEqual([...second.can].sort(), ['apply', 'audit', 'automations', 'bookings', 'delete', 'export', 'knowledge', 'knowledge-publish', 'ops', 'service', 'service-access', 'service-control', 'settings', 'tasks', 'tasks-all', 'team', 'workflow']);
 assert.equal((await session(owner)).role, 'owner');
 await call('/api/staff/overview', { headers: secondOwner });
 await grant('second.owner@example.com', 'admin', true, owner, 422);

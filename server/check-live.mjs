@@ -99,7 +99,7 @@ for (const [name, text] of sources) {
 }
 for (const args of calls(sources.get('customer-setup.mjs'), 'setupActivity')) add([['Customer set-up: ' + (starts(args[2])?.[0][0] ?? ''), true]], 'customer-setup.mjs');
 for (const name of ['applydesk-autopilot.mjs', 'employer-mail.mjs', 'job-inbox.mjs']) for (const args of calls(sources.get(name), 'log')) add(starts(args[0]) || [], name);
-add(lines(['Granted admin access', 'Granted booking access', 'Removed admin access', 'Removed booking access']), 'staff.mjs, straight into the table');
+add(lines(['Granted admin access', 'Granted applications access', 'Granted booking access', 'Removed admin access', 'Removed applications access', 'Removed booking access']), 'staff.mjs, straight into the table');
 add([['Asked the engine: ', true], ['ApplyJet started', false], ['ApplyJet paused', false], ['ApplyJet daily cap set to ', true], ['Set the weekly goal to ', true], ['Removed the weekly goal', false], ['Changed the engine settings', false]], 'engine-staff.mjs, straight into the table');
 assert.deepEqual(unread, [], 'log lines whose words this check can not read: list them in VALUES');
 // "Decline for many" in the Apply queue (feat/cv-panel) writes all its lines in one statement. So this holds before and after that merge.
@@ -188,8 +188,8 @@ await call('/api/staff/changes', owner, 405, 'POST', {});
 await call('/api/staff/changes?since=-1', owner, 422);
 await call('/api/staff/changes?since=x', owner, 422);
 const zero = log('Signed in', { subject: 'mate' });
-assert.deepEqual(await call('/api/staff/changes', owner), { id: zero, all: false, changes: [], runs: [] }, 'the first question gives the number only');
-assert.deepEqual(await news(zero), { id: zero, all: false, changes: [], runs: [] });
+assert.deepEqual(await call('/api/staff/changes', owner), { id: zero, all: false, changes: [], runs: [], fresh: 0 }, 'the first question gives the number only');
+assert.deepEqual(await news(zero), { id: zero, all: false, changes: [], runs: [], fresh: 0 });
 {
   log('ApplyJet moved a role to Ready to apply', { customer: 'cara', subject: 'm-1' });
   log('ApplyJet moved a role to Ready to apply', { customer: 'cara', subject: 'm-1' });
@@ -205,10 +205,10 @@ assert.deepEqual(await news(zero), { id: zero, all: false, changes: [], runs: []
   assert.deepEqual(seen, { id: last, all: false, changes: [
     { area: 'queue', customer: 'cara', subject: 'm-1', own: false }, { area: 'engine', customer: 'dan', subject: 'dan', own: true }, { area: 'messages', customer: null, subject: 'e-1', own: false },
     { area: 'tasks', customer: null, subject: 't-1', own: false }, { area: 'other', customer: null, subject: '', own: false }, { area: 'jobs', customer: null, subject: 'jobs', own: false },
-  ], runs: [{ customer: 'cara', id: 'r-live-0001', step: 'write', done: 3, total: 6, at }] }, 'ids only: no address of a teammate, and an opened file is no news');
+  ], runs: [{ customer: 'cara', id: 'r-live-0001', step: 'write', done: 3, total: 6, at }], fresh: 0 }, 'ids only: no address of a teammate, and an opened file is no news');
   assert(dbCalls <= 3, 'three database calls at the most: ' + dbCalls);
   // The booking role: the messages it answers, and that something about tasks moved. No customer, no role, no run, no job.
-  assert.deepEqual(await news(zero, desk), { id: last, all: false, changes: [{ area: 'messages', customer: null, subject: 'e-1', own: false }, { area: 'tasks', customer: null, subject: '', own: false }], runs: [] });
+  assert.deepEqual(await news(zero, desk), { id: last, all: false, changes: [{ area: 'messages', customer: null, subject: 'e-1', own: false }, { area: 'tasks', customer: null, subject: '', own: false }], runs: [], fresh: 0 });
   // The same line written by this person and by somebody else is not their own.
   const more = log('Support reply sent', { customer: 'cara', subject: 's-1', who: 'owner' });
   assert.equal((await news(more - 1)).changes[0].own, true);

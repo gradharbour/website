@@ -13,7 +13,7 @@ import { REPLY_TIMES } from '/staff-lists.js';
 import { whenStaffReady, whenViewOpens, el, chip, say, showAnswer, answerList, when, dayLabel, dublinDay, teamChanged, dateFilter, templates } from '/staff-crm-kit.js';
 import { buildXlsx, buildCsv, download, XLSX_TYPE } from '/staff-export.js';
 
-const ROLE = { owner: 'Owner', admin: 'Admin', bookings: 'Bookings' };
+const ROLE = { owner: 'Owner', admin: 'Admin', applications: 'Applications', bookings: 'Bookings' };
 const DAYS = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [0, 'Sun']];
 const PAGES = [['linkedin', 'LinkedIn'], ['facebook', 'Facebook'], ['instagram', 'Instagram'], ['youtube', 'YouTube'], ['x', 'X']];
 // Every sheet of the export, in the order of the workbook (server/crm-export.mjs; check-crm.mjs compares the two lists).

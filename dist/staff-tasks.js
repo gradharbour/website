@@ -1,5 +1,5 @@
 // Operations > Tasks (docs/CRM.md), after Asana and Linear: projects with progress, and tasks on a board (drag a card
-// between To do, In progress, Waiting and Done), in a list, or in a calendar next to the calls, interviews and follow-ups. Filters:
+// between To do, Doing, Waiting and Done), in a list, or in a calendar next to the calls, interviews and follow-ups. Filters:
 // assigned to, due (overdue, today, the next 7 days, this month, no due date or custom dates), project and search, remembered on this
 // device. The task sheet edits title, notes, project, assignee, due date, priority, status, checklist and the person it is about, and
 // holds the comments.
@@ -9,10 +9,10 @@ import { api, button, byId, link, refocus } from '/portal-shared.js';
 import { openSheet, closeSheet, clickable } from '/dash-detail.js';
 import { whenStaffReady, el, chip, say, when, dayLabel, dublinDay, shiftDay, openCustomer, openPerson, roleAddress, draggable, dropTarget } from '/staff-crm-kit.js';
 import { choiceRow, pick } from '/staff-pick.js';
-import { openDue, openGive, paintWorkBar, whose, workName } from '/staff-give.js';
+import { openDue, openGive, openStatus, paintWorkBar, whose, workName } from '/staff-give.js';
 import { cardOf, customerLine, customerList, findCustomer, foldFilters, forget, inSight, isOld, oneLine, onNews, onScreen, onTabOpen, pause, redraw, sayWhy, shared, shortList, shortWhen, stopLine, timeOf } from '/staff-desk.js';
 
-const STATUS = [['todo', 'To do'], ['doing', 'In progress'], ['waiting', 'Waiting'], ['done', 'Done']];
+const STATUS = [['todo', 'To do'], ['doing', 'Doing'], ['waiting', 'Waiting'], ['done', 'Done']];
 const STATUS_LABEL = Object.fromEntries(STATUS);
 const PRIORITY = [['low', 'Low'], ['normal', 'Normal'], ['high', 'High'], ['urgent', 'Urgent']];
 const PRIORITY_LABEL = Object.fromEntries(PRIORITY);
@@ -213,9 +213,9 @@ function paintBoard(list) {
 // The ticked tasks of the list, for who gives work to others. What was given is not ticked any more.
 function paintBar() {
   const t = tasks;
-  const chosen = t.data.tasks.filter((task) => t.ticked.has(task.id)).map((task) => ({ kind: 'task', id: task.id, own: task.assignee, lead: task.lead, person: task.person, due: task.dueOn, title: task.title }));
+  const chosen = t.data.tasks.filter((task) => t.ticked.has(task.id)).map((task) => ({ kind: 'task', id: task.id, own: task.assignee, lead: task.lead, person: task.person, due: task.dueOn, title: task.title, version: task.updatedAt }));
   const change = async (menu, button) => { const answer = await menu(button, chosen); for (const { id } of answer?.changed || []) t.ticked.delete(id); showTicks(); };
-  paintWorkBar(t.bar, chosen.length, [['Give to', (button) => change(openGive, button)], ['Due day', (button) => change(openDue, button)],
+  paintWorkBar(t.bar, chosen.length, [['Give to', (button) => change(openGive, button)], ['Due day', (button) => change(openDue, button)], ['Status', (button) => change(openStatus, button)],
     ['Choose all', () => { for (const box of t.rows.querySelectorAll('tr:not([hidden]) .wk-tick input')) t.ticked.add(box.closest('tr').dataset.id); showTicks(); }]],
   { clear: () => { t.ticked.clear(); showTicks(); }, home: () => t.rows.querySelector('.wk-tick input') || t.refresh });
 }
@@ -461,12 +461,13 @@ function taskForm(data, task, comments, prefill = {}) {
   const assignee = select('assignee', manage ? [['', task?.lead ? 'The lead of the customer: ' + workName(task.lead) : 'Not assigned'], ...people] : [[data.me, data.me + ' (you)']], value.assignee || '');
   assignee.disabled = !manage;
   const due = el('input', { name: 'dueOn', type: 'date', min: '2020-01-01', max: '2100-12-31', value: value.dueOn || '' });
-  // Who it is about: a customer by name, or anybody else by email address. What is saved is the address.
+  // Who it is about: a customer by name, or anybody else by email address. What is saved is the address. Somebody who only applies is not told.
+  const knows = tasks.me.can.has('bookings');
   let customers = [];
   const contact = pick('Customer, or another email', 'contactEmail', { value: value.contactEmail || '', own: true, maxlength: '254', empty: 'Nobody',
     choices: () => customers.map((row) => ({ value: row.email, label: row.name || row.profile?.name || row.email, more: row.name || row.profile?.name ? row.email : '' })) });
   const ofRole = roleOfTask(contact.field, notes);
-  customerList().then((list) => { customers = list; contact.fill(contact.field.value); });
+  if (knows) customerList().then((list) => { customers = list; contact.fill(contact.field.value); });
   ofRole.show();
 
   // Checklist: on a saved task each change saves at once; on a new task it is saved with the task.
@@ -571,7 +572,7 @@ function taskForm(data, task, comments, prefill = {}) {
     el('label', {}, 'Title', title),
     status, priority,
     el('div', { class: 'fields-2' }, el('label', {}, 'Assigned to', assignee), el('label', {}, 'Due date', due)),
-    el('div', { class: 'fields-2' }, el('label', {}, 'Project', project), contact),
+    el('div', { class: 'fields-2' }, el('label', {}, 'Project', project), knows ? contact : null),
     ofRole.box,
     el('label', {}, 'Notes', notes),
     el('fieldset', { class: 'crm-fieldset' }, el('legend', { text: 'Checklist' }), progress, items,
@@ -585,7 +586,7 @@ function taskForm(data, task, comments, prefill = {}) {
       return false;
     }
     const fields = { title: title.value.trim(), notes: notes.value.trim(), status: status.value, priority: priority.value, dueOn: due.value || null,
-      projectId: project.value || null, contactEmail: contact.field.value.trim() || null };
+      projectId: project.value || null, ...(knows ? { contactEmail: contact.field.value.trim() || null } : {}) };
     if (manage) fields.assignee = assignee.value || null;
     const step = addTyped(); // typed, and "Add item" not pressed yet
     const resume = pause(...[save, quick].filter(Boolean));
@@ -689,7 +690,7 @@ async function openTask(id) {
     if (!body.isConnected) return;
     document.getElementById('d-sheet-title').textContent = result.task.title;
     const { task } = result;
-    const facts = el('p', { class: 'crm-meta', text: ['Created ' + when(task.createdAt) + ' by ' + nameOf(task.createdBy), task.doneAt ? 'done ' + when(task.doneAt) : ''].filter(Boolean).join(' · ') });
+    const facts = el('p', { class: 'crm-meta', text: ['Created ' + when(task.createdAt) + ' by ' + nameOf(task.createdBy), task.givenBy && task.givenBy !== task.assignee && task.givenBy !== task.createdBy ? 'given by ' + nameOf(task.givenBy) : '', task.doneAt ? 'done ' + when(task.doneAt) + (task.doneBy ? ' by ' + nameOf(task.doneBy) : '') : ''].filter(Boolean).join(' · ') });
     body.replaceChildren(facts, ...taskForm(data, task, result.comments));
   } catch (error) {
     if (body.isConnected) body.replaceChildren(el('p', { class: 'portal-feedback', 'data-error': true, role: 'alert', text: error.status === 404 ? 'This task is not here any more. It was deleted, or it belongs to somebody else.' : error.message }));

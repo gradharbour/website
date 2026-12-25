@@ -5,18 +5,28 @@ import '/staff-views.js';
 import { orderMenu } from '/staff-menu.js';
 import '/staff-my-work.js';
 import '/staff-team-work.js';
+import '/staff-work-board.js';
+import '/staff-bell.js';
 import '/staff-agents.js';
 import '/staff-apply-queue.js';
 import '/staff-crm.js';
 import '/staff-support.js';
 import '/staff-tasks.js';
+import { seeButtons, seenBy } from '/staff-see-as.js';
 import { api, node, button, byId, tell, showList } from './portal-shared.js';
-import { workName } from '/staff-give.js';
+import { mayHave, workName } from '/staff-give.js';
 import { askLeaving, openWorkSettings } from '/staff-work-settings.js';
-import { customerChanged, staffReady, teamChanged, whenViewOpens } from '/staff-crm-kit.js';
+import { customerChanged, el, staffReady, teamChanged, whenViewOpens } from '/staff-crm-kit.js';
 
 let can = new Set();
-const ROLE_LABEL = { owner: 'Owner', admin: 'Admin', bookings: 'Bookings' };
+const ROLE_LABEL = { owner: 'Owner', admin: 'Admin', applications: 'Applications', bookings: 'Bookings', none: 'No access' };
+// What an access means for the person who gets it. It stands under the row before anything is saved.
+const ACCESS_SAYS = {
+  admin: 'They see every customer with profile, CVs, applications and messages. They can not change access or settings, and delete nothing.',
+  applications: 'They apply for the roles they get or take, with the CV, the letter, the answers and the log-in of that job site. They see their own tasks, no list of customers and no messages.',
+  bookings: 'They see website messages, WhatsApp chats and their own tasks. They can not open customers or roles.',
+  none: 'They can not open Operations any more, from their next click on. What they did stays in the log.',
+};
 
 // The activity log is read when the Team page is first opened (staff-activity.js). A change made on another page before that has nothing to refresh.
 let refreshAudit = () => {};
@@ -36,36 +46,65 @@ const membersList = byId('booking-members');
 let accessUpdating = false;
 let teammates = []; // as the list shows them
 
-// Team access (owner only; the server checks it too). One row per teammate: role, change role, remove or give back.
+// Team access (owner only; the server checks it too). One row for each person with one choice, "Access". Choosing saves nothing: a line under the
+// row says what changes, with Save and Cancel. Owners stand first and locked.
+const accessOf = (person) => (person?.enabled ? person.role : 'none');
+let closeChoice = () => {}; // the one row with a choice that is not saved
 async function renderStaffAccess() {
-  const { members } = await api('/api/staff/access');
+  const { roles, opens, owners, members } = await api('/api/staff/access');
   teammates = members;
+  renderOpens(['owner', ...roles], opens);
+  byId('see-as').replaceChildren(...seeButtons(roles));
+  closeChoice = () => {};
   // People who left stand last.
-  showList(membersList, [...members].sort((a, b) => b.enabled - a.enabled).map(({ email, role, enabled, source }) => {
-    const row = node('li', '', 's-member');
-    row.dataset.email = email;
-    const label = ROLE_LABEL[role] || role;
-    row.append(node('h3', email), node('p', enabled ? label + (source === 'settings' ? ' · from site settings' : '') : 'No access · was ' + label));
-    const actions = node('div', '', 'portal-actions');
-    if (enabled) {
-      const other = role === 'admin' ? 'bookings' : 'admin';
-      const work = button('Work', () => openWorkSettings(work, { email, roles: role !== 'bookings' }));
-      work.setAttribute('aria-label', 'Work settings of ' + email);
-      // The question names what this person has and asks who gets it (staff-work-settings.js).
-      const leaving = (text, next, enabled) => {
-        const ask = button(text, async () => {
-          const answer = await askLeaving(ask, { email, role, leaves: !enabled });
-          if (answer) await saveStaffAccess(email, next, enabled, answer);
-        });
-        return ask;
-      };
-      actions.append(work, other === 'admin' ? button('Make Admin', () => saveStaffAccess(email, other, true)) : leaving('Make Bookings', other, true), leaving('Remove access', role, false));
-    } else {
-      actions.append(button('Give ' + label + ' access back', () => saveStaffAccess(email, role, true)));
-    }
-    row.append(actions);
-    return row;
-  }), 'No teammates yet.');
+  showList(membersList, [...owners.map(ownerRow), ...[...members].sort((a, b) => b.enabled - a.enabled).map((person) => memberRow(person, [...roles, 'none']))], 'No teammates yet.');
+}
+// "What each access opens": every line comes from the server's own list of permissions (accessOpens, server/staff.mjs).
+const OPENS = { yes: 'Yes', some: 'Some', no: 'No' };
+function renderOpens(levels, opens) {
+  byId('access-opens-head').replaceChildren(el('th', { scope: 'col', text: 'What it opens' }), ...levels.map((level) => el('th', { scope: 'col', text: ROLE_LABEL[level] || level })));
+  byId('access-opens').replaceChildren(...opens.map(({ name, by, some }) => el('tr', {}, el('th', { scope: 'row' }, name, ...levels.filter((level) => by[level] === 'some').map((level) => el('span', { class: 'gh-small', text: ROLE_LABEL[level] + ': ' + some + '.' }))),
+    ...levels.map((level) => el('td', { 'data-label': ROLE_LABEL[level] || level, class: 'is-' + by[level], text: OPENS[by[level]] })))));
+}
+const accessPick = (email, levels, now) => {
+  const select = el('select', { name: 'access', 'aria-label': 'Access of ' + email }, levels.map((level) => el('option', { value: level, text: ROLE_LABEL[level] || level })));
+  select.value = now;
+  return select;
+};
+function accessLine(email, says, select, work = null) {
+  const row = el('li', { class: 's-member', 'data-email': email }, el('h3', { text: email }), el('p', { text: says }),
+    el('div', { class: 'portal-actions' }, el('label', { class: 's-access-pick' }, el('span', { text: 'Access' }), select), work));
+  return row;
+}
+function ownerRow({ email, you }) {
+  const select = accessPick(email, ['owner'], 'owner');
+  select.disabled = true;
+  return accessLine(email, (you ? 'You. ' : '') + 'Owners are set in the site settings, so nobody can change them here.', select);
+}
+function memberRow(person, levels) {
+  const { email, role, enabled, source } = person, now = accessOf(person), select = accessPick(email, levels, now);
+  const work = enabled ? button('Work', () => openWorkSettings(work, { email, roles: mayHave(role, 'role') })) : null;
+  work?.setAttribute('aria-label', 'Work settings of ' + email);
+  const row = accessLine(email, !enabled ? 'No access. Had ' + (ROLE_LABEL[role] || role) + ' before.' : source === 'settings' ? 'From the site settings.' : 'Given by ' + (person.grantedBy || 'an owner') + '.', select, work);
+  let line = null;
+  const close = () => { line?.remove(); line = null; select.value = now; closeChoice = () => {}; };
+  select.addEventListener('change', () => {
+    const next = select.value;
+    line?.remove();
+    if (!line) closeChoice(); // the choice of another row
+    if (next === now) { close(); return; }
+    closeChoice = close;
+    const save = button('Save', async () => {
+      const leaving = now !== 'none' && next !== 'admin' ? await askLeaving(save, { email, role, next }) : null;
+      if (now === 'none' || next === 'admin' || leaving) await saveStaffAccess(email, next, now, leaving);
+    }, true);
+    save.classList.add('compact');
+    line = el('div', { class: 's-access-change', role: 'group', 'aria-label': 'Change the access of ' + email }, el('p', { role: 'status' }, el('strong', { text: ROLE_LABEL[now] + ' to ' + ROLE_LABEL[next] + '. ' }), ACCESS_SAYS[next]),
+      el('div', { class: 'cd-actions' }, save, el('button', { type: 'button', class: 'button secondary compact', text: 'Cancel', onclick: () => { close(); select.focus(); } })));
+    row.append(line);
+  });
+  row.addEventListener('keydown', (event) => { if (event.key === 'Escape' && line && !event.defaultPrevented) { close(); select.focus(); event.stopPropagation(); } });
+  return row;
 }
 
 // This panel has no Refresh, so a first read that fails can be tried again in its message (QA 23 Dec 2026).
@@ -89,15 +128,17 @@ function whoHasIt({ giveTo, shared }, given = {}) {
   const parts = Object.entries(GIVEN).filter(([key]) => given[key]).map(([key, word]) => given[key] + ' ' + word + (given[key] === 1 ? '' : 's'));
   return parts.length ? ' ' + workName(giveTo) + ' got ' + parts.join(', ') + '.' : ' There was nothing to give to ' + workName(giveTo) + '.';
 }
-async function saveStaffAccess(email, role, enabled, leaving = null) {
+// next: the access to give, or 'none'. was: what this page showed, so a change of another owner is never written over.
+async function saveStaffAccess(email, next, was, leaving = null) {
   if (accessUpdating) return;
+  const enabled = next !== 'none', role = enabled ? next : undefined;
   if (enabled && role === 'admin' && !window.confirm('Give ' + email + ' admin access? They will see every customer’s profile, CVs and applications.')) return;
   accessUpdating = true;
-  const controls = [...accessForm.elements, ...membersList.querySelectorAll('button')];
+  const controls = [...accessForm.elements, ...membersList.querySelectorAll('button, select')].filter((control) => !control.disabled);
   for (const control of controls) control.disabled = true;
   accessFeedback.hidden = true;
   try {
-    const { member, given } = await api('/api/staff/access', { method: 'PUT', data: { email, role, enabled, ...(leaving?.giveTo ? { giveTo: leaving.giveTo } : {}) } });
+    const { member, given } = await api('/api/staff/access', { method: 'PUT', data: { email, role, enabled, was, ...(leaving?.giveTo ? { giveTo: leaving.giveTo } : {}) } });
     accessForm.reset();
     tell(accessFeedback, (member.enabled ? ROLE_LABEL[member.role] + ' access for ' + member.email + '.' : 'Access removed for ' + member.email + '.') + (leaving ? whoHasIt(leaving, given) : ''));
     teamChanged();
@@ -107,6 +148,7 @@ async function saveStaffAccess(email, role, enabled, leaving = null) {
     });
     refreshAudit();
   } catch (error) {
+    if (error.status === 409) await renderStaffAccess().catch(() => {}); // another owner was faster: their choice is shown
     tell(accessFeedback, error.message, true);
   } finally {
     accessUpdating = false;
@@ -117,11 +159,11 @@ async function saveStaffAccess(email, role, enabled, leaving = null) {
 
 accessForm.addEventListener('submit', async (event) => {
   event.preventDefault();
-  const email = accessForm.elements.email.value.trim(), role = accessForm.elements.role.value;
-  // An admin who gets "bookings" here is asked about like in the list.
-  const admin = role === 'bookings' && teammates.find((person) => person.enabled && person.role === 'admin' && person.email === email.toLowerCase());
-  const leaving = admin ? await askLeaving(accessForm.querySelector('[type=submit]'), { email: admin.email, role: 'admin', leaves: false }) : null;
-  if (!admin || leaving) saveStaffAccess(email, role, true, leaving);
+  const email = accessForm.elements.email.value.trim(), next = accessForm.elements.role.value, known = teammates.find((person) => person.email === email.toLowerCase()), now = accessOf(known);
+  // Somebody who is on the team and gets less here is asked about like in the list.
+  const less = now !== 'none' && next !== 'admin' && next !== now;
+  const leaving = less ? await askLeaving(accessForm.querySelector('[type=submit]'), { email: known.email, role: known.role, next }) : null;
+  if (!less || leaving) saveStaffAccess(email, next, now, leaving);
 });
 
 // ---------- Screens that are read when they are opened ----------
@@ -172,6 +214,7 @@ async function tryAgain(name) {
 
 async function init() {
   const { user } = await api('/api/session');
+  seenBy(user?.seeing);
   if (!user) {
     byId('staff-signin').hidden = false;
     byId('staff-loading').hidden = true;

@@ -92,7 +92,7 @@ async function changeIntroCall(request, env, user, id) {
   try {
     await batch(db, [
       stmt(db, `UPDATE intro_calls SET status = ?, cancelled_at = CASE WHEN ? THEN ? ELSE cancelled_at END,
-        cancelled_by = CASE WHEN ? THEN ? ELSE cancelled_by END WHERE id = ?`, status, cancelling ? 1 : 0, at, cancelling ? 1 : 0, user.email, id),
+        cancelled_by = CASE WHEN ? THEN ? ELSE cancelled_by END, done_at = ?, done_by = ? WHERE id = ?`, status, cancelling ? 1 : 0, at, cancelling ? 1 : 0, user.email, ...(status === 'cancelled' ? [null, null] : [at, user.email]), id),
       auditStaff(db, user, 'Call outcome: ' + INTRO_CALL_STATES.get(status), id, at),
       ...(cancelling ? [crmLeadAfterCancel(db, id, at), ...crmCancelJobs(env, id, at)] : []),
     ]);

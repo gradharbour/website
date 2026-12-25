@@ -7,7 +7,7 @@ import { api } from '/portal-shared.js';
 import { draggable, dropTarget, el, openCustomer, whenStaffReady } from '/staff-crm-kit.js';
 import { act, plural } from '/staff-customer-kit.js';
 import { inUse, isOld, keepPlace, onScreen, onTabOpen, pause, shortList, shortWhen, timeOf, whenFree } from '/staff-desk.js';
-import { chooseAt, giveItems, giveLeads, givesWork, load, staffTeam, workName, workToast } from '/staff-give.js';
+import { chooseAt, giveItems, giveLeads, givesWork, load, mayHave, staffTeam, workName, workToast } from '/staff-give.js';
 import { showWork, workSwitch } from '/staff-my-work.js';
 import { openShare } from '/staff-share-out.js';
 
@@ -28,7 +28,7 @@ let parts = null;
 let now = NONE; // the column a phone shows
 
 const nameOf = (who) => (who === NONE ? 'Without a person' : workName(who) + (who === me.email ? ' (you)' : ''));
-const mayDoRoles = ({ role }) => role !== 'bookings';
+const mayDoRoles = ({ role }) => mayHave(role, 'role');
 const columns = () => [{ email: NONE, ...team.none }, ...[...team.people].sort((a, b) => workName(a.email).localeCompare(workName(b.email)))];
 const columnOf = (who) => (who === NONE ? team.none : team.people.find(({ email }) => email === who));
 // Who does the roles of this person today: they, who covers, or nobody.
@@ -80,7 +80,7 @@ async function move(button, from, customer, to) {
   const choices = [];
   // To nobody: what was given to one person goes back to the lead, or to the shared list when there is none. What is there because of the lead can only lose the lead.
   if (target || all || !lead) choices.push({ value: 'roles', label: these, more: target ? 'only what is open now' : lead ? 'back to ' + workName(lead) + ', the lead' : 'back to the shared list' });
-  if (target ? target !== lead : lead && !all) choices.push({ value: 'lead', label: 'The customer for good', more: (target ? workName(target) + ' is the lead: messages, calls and new roles too' : 'no lead: the work goes to the shared list') + (staying.length ? '. ' + (all ? these : staying.length + ' of these roles') + ' stay' + (staying.length === 1 ? 's' : '') + ' with ' + workName(staying[0].own) : '') });
+  if (target ? target !== lead && mayHave(columnOf(target).role, 'lead') : lead && !all) choices.push({ value: 'lead', label: 'The customer for good', more: (target ? workName(target) + ' is the lead: messages, calls and new roles too' : 'no lead: the work goes to the shared list') + (staying.length ? '. ' + (all ? these : staying.length + ' of these roles') + ' stay' + (staying.length === 1 ? 's' : '') + ' with ' + workName(staying[0].own) : '') });
   const what = await chooseAt(button, null, customer.name + ' to ' + nameOf(to), choices);
   if (!what) return false;
   const answer = what === 'roles' ? await giveItems(roles, target) : await giveLeads([{ id: customer.id, name: customer.name, lead }], target);

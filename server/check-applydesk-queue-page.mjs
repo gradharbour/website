@@ -136,7 +136,7 @@ const qa = async (name, test) => { try { await test(); } catch (error) { failed.
 
 await import('/staff-apply-queue.js');
 const kit = await import('/staff-crm-kit.js');
-kit.staffReady({ role: 'admin', email: ME, can: ['ops'] });
+kit.staffReady({ role: 'admin', email: ME, can: ['ops', 'apply'] });
 await settle();
 await qa('before the tab opens nothing but the number is read, and the server counts it', async () => {
   // Until part 6 the whole list was read for it, up to 500 roles for everybody who opened Operations.
@@ -694,7 +694,7 @@ await qa('gh:apply-queue opens a state or a role', async () => {
 for (let i = 1; i <= 14; i += 1) everything.push(make('new-' + i, 'ready-to-decide'));
 place.hash = '';
 sentToServer = [];
-kit.staffReady({ role: 'owner', email: 'boss@example.invalid', can: ['ops', 'audit'] });
+kit.staffReady({ role: 'owner', email: 'boss@example.invalid', can: ['ops', 'apply', 'audit'] });
 await import('/staff-apply-queue.js?owner'); await settle();
 await qa('the dashboard link opens the read-only page in a new tab', async () => {
   const link = row('code').querySelector('.aq-dash');

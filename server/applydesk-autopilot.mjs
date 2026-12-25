@@ -294,8 +294,8 @@ async function applydeskQueueWaiting(db, ids, at) {
   if (dropped.length) await batch(db, dropped.map((row) => trackActivity(db, 'system', applydeskSystem(), 'ApplyJet dropped a role: duplicate', row.id, at, { candidateId: row.customer })));
 }
 
-// The people who can own the Apply queue: a bookings-only person cannot open it, so their tasks and emails would reach nobody who can act.
-const applydeskOwnerChoices = async (env) => (await crmTeam(env)).filter((person) => person.role !== 'bookings').map((person) => person.email);
+// The people who can own the Apply queue: only owners and admins can act on every role, so tasks and emails about any of them go to one of those.
+const applydeskOwnerChoices = async (env) => (await crmTeam(env)).filter((person) => roleCan(person.role).includes('ops')).map((person) => person.email);
 
 // Owner-only ApplyJet settings, saved under crm_settings 'applydesk'. version is the row's updated_at ('' before the first save).
 async function applydeskSettingsView(env) {
@@ -537,18 +537,22 @@ const QUEUE_READ_ORDER = ['needs-person', ...QUEUE_STATES.filter((state) => stat
 
 // The roles still to do, for each customer and state: how many there are (n), and how many of them wait for a person while nobody holds them and
 // nothing stops them (hands). A customer who cannot be worked for now counts for nothing in hands, as needsHands in dist/staff-apply-queue-rules.js has it.
-const QUEUE_TODO = `SELECT q.candidate_id AS id, q.state, COUNT(*) AS n, SUM(q.state <> 'waiting-customer' AND (q.taken_by IS NULL OR q.taken_at <= ?1)
+// within: only these roles, as a condition that begins with AND (applyScope, apply-level.mjs).
+const queueTodo = (within = '') => `SELECT q.candidate_id AS id, q.state, COUNT(*) AS n, SUM(q.state <> 'waiting-customer' AND (q.taken_by IS NULL OR q.taken_at <= ?1)
     AND m.closed_at IS NULL AND m.withdrawn_at IS NULL AND m.decision <> 'declined') AS hands
-  FROM applydesk_queue q JOIN matches m ON m.id = q.match_id WHERE q.state IN ('ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer') AND ${QUEUE_SHOWN} GROUP BY q.candidate_id, q.state`;
+  FROM applydesk_queue q JOIN matches m ON m.id = q.match_id WHERE q.state IN ('ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer') AND ${QUEUE_SHOWN}${within} GROUP BY q.candidate_id, q.state`;
 const waitingFor = (todo) => todo.filter((row) => row.hands).map((row) => row.id);
 const handsOf = (todo, eligible) => todo.reduce((sum, row) => sum + (row.hands && eligible.get(row.id)?.ok ? row.hands : 0), 0);
-async function applydeskQueueHands(db) {
-  const todo = await all(stmt(db, QUEUE_TODO, takeCutoff()));
+const queueWithin = (scope, place) => (scope ? ' AND ' + scope[0].replaceAll('??', '?' + place) : '');
+const queueScope = (scope) => (scope ? [scope[1]] : []);
+async function applydeskQueueHands(db, scope = null) {
+  const todo = await all(stmt(db, queueTodo(queueWithin(scope, 2)), takeCutoff(), ...queueScope(scope)));
   return handsOf(todo, await applydeskEligibleFor(db, waitingFor(todo)));
 }
 
-// whose: only the roles of one person, or those nobody has (workWhose, team-work.mjs).
-async function applydeskQueueList(db, asked, whose = null) {
+// whose: only the roles of one person, or those nobody has (workWhose, team-work.mjs). scope: only the roles this reader may work on, in every number
+// and name of the answer (applyScope, apply-level.mjs).
+async function applydeskQueueList(db, asked, whose = null, scope = null) {
   const wish = (name) => asked.get(name) || null;
   const number = (name, usual, least, most) => {
     const value = Number(wish(name) ?? usual);
@@ -563,18 +567,18 @@ async function applydeskQueueList(db, asked, whose = null) {
   const search = searchWays((wish('search') || '').trim().slice(0, 120));
   const found = search && JSON.stringify((await all(stmt(db, `SELECT q.match_id AS id FROM applydesk_queue q JOIN matches m ON m.id = q.match_id JOIN candidates c ON c.id = q.candidate_id ${CUSTOMER_NAME_JOINS}
     WHERE ${QUEUE_SHOWN} AND ${searchIn(`concat_ws(' ', COALESCE(${CUSTOMER_NAME}, c.email), m.company, m.role, CASE WHEN q.taken_at > ?2 THEN q.taken_by END)`, '?1')}`, search, takeCutoff()))).map((row) => row.id));
-  const narrow = [customer && ['q.candidate_id = ??', customer], found && ['q.match_id IN (SELECT value FROM json_each(??))', found], whose].filter(Boolean);
+  const narrow = [customer && ['q.candidate_id = ??', customer], found && ['q.match_id IN (SELECT value FROM json_each(??))', found], whose, scope].filter(Boolean);
   const only = (first) => narrow.map(([text], i) => ' AND ' + text.replaceAll('??', '?' + (first + i))).join('');
   const values = narrow.map(([, value]) => value);
 
   const { list } = readTogether(db);
   const [todo, counted, customers, ...rows] = await Promise.all([
-    list(QUEUE_TODO, takeCutoff()),
+    list(queueTodo(queueWithin(scope, 2)), takeCutoff(), ...queueScope(scope)),
     values.length ? list(`SELECT q.state, COUNT(*) AS n FROM applydesk_queue q WHERE ${QUEUE_SHOWN}${only(1)} GROUP BY q.state`, ...values)
       : Promise.all(QUEUE_STATES.filter((name) => !QUEUE_OPEN.includes(name)).map(async (name) => ({ state: name,
         n: (await list(`SELECT COUNT(*) AS n FROM (SELECT 1 FROM applydesk_queue q WHERE q.state = ?1 AND ${QUEUE_SHOWN} LIMIT ?2)`, name, QUEUE_COUNTED + 1))[0].n }))),
     state ? null : list(`SELECT c.id, COALESCE(${CUSTOMER_NAME}, c.email) AS name FROM candidates c ${CUSTOMER_NAME_JOINS}
-      WHERE EXISTS (SELECT 1 FROM applydesk_queue q WHERE q.candidate_id = c.id) AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = c.id)`),
+      WHERE EXISTS (SELECT 1 FROM applydesk_queue q WHERE q.candidate_id = c.id${queueWithin(scope, 1)}) AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = c.id)`, ...queueScope(scope)),
     ...(state ? [state] : QUEUE_READ_ORDER).map((name) => list(`${QUEUE_ITEM} AND q.state = ?2${only(5)}
       ORDER BY ${QUEUE_OPEN.includes(name) ? QUEUE_SORTS[sort] + ' q.state_at' : 'q.state_at DESC'}, q.match_id LIMIT ?3 OFFSET ?4`, takeCutoff(), name, limit, from, ...values)),
   ]);
@@ -867,8 +871,7 @@ async function applydeskPack(db, user, matchId) {
     // Terms the posting asks for that are not in the customer's confirmed facts: never claim them on the form.
     claims,
     // Only this customer's accounts, and only the one for this role's site (a Glassdoor role on glassdoor.ie gets the glassdoor.com account).
-    accounts: accounts.filter((account) => jobHost === account.host || jobHost.endsWith('.' + account.host)
-      || (connectionSiteOf(jobHost) !== 'other' && connectionSiteOf(jobHost) === connectionSiteOf(account.host))).map(vaultAccount),
+    accounts: accounts.filter((account) => applySiteFits(jobHost, account.host)).map(vaultAccount),
     takenBy: holds(holderNow) ? holderNow.taken_by : null, takeExpiresAt: holds(holderNow) ? new Date(Date.parse(holderNow.taken_at) + TAKE_MS).toISOString() : null };
 }
 
@@ -1298,15 +1301,17 @@ async function applydeskRunProblems(env, db, rows, at) {
 }
 
 async function applydeskAutopilotRoute(request, env, url, user) {
+  // Somebody with "Applications" gets their own part of the queue, and no lead by name.
+  const named = async (answer) => workNamed(env, answer, undefined, { full: !applyOnly(roleCan(await operationsRole(env, user))) });
   if (url.pathname === '/api/staff/apply-queue') {
     if (request.method !== 'GET') fail(405, 'Use GET to read the Apply queue.');
-    const asked = url.searchParams.get('whose'), team = asked ? await workTeam(env) : workTeam(env);
-    const answer = await workNamed(env, applydeskQueueList(env.DB, url.searchParams, asked && workWhose(team, asked, user)), team);
-    return json({ ...answer, team: workRoleTeam(await team) }); // for the filter "Whose"
+    const some = applyOnly(roleCan(await operationsRole(env, user))), asked = url.searchParams.get('whose'), team = asked || some ? await workTeam(env) : workTeam(env);
+    const answer = await workNamed(env, applydeskQueueList(env.DB, url.searchParams, asked && workWhose(team, asked, user), some ? applyScope(team, user.email) : null), team, { full: !some });
+    return json({ ...answer, team: some ? [] : workRoleTeam(await team) }); // for the filter "Whose"
   }
   if (url.pathname === '/api/staff/apply-queue/count') {
     if (request.method !== 'GET') fail(405, 'Use GET to read the number.');
-    return json({ hands: await applydeskQueueHands(env.DB) });
+    return json({ hands: await applydeskQueueHands(env.DB, await applyScopeOf(env, user)) });
   }
   if (url.pathname === '/api/staff/apply-queue/decline') {
     if (request.method !== 'POST') fail(405, 'Use POST to decline roles.');
@@ -1330,14 +1335,15 @@ async function applydeskAutopilotRoute(request, env, url, user) {
   if (queueAction) {
     if (request.method !== 'POST') fail(405, 'Use POST for this Apply queue action.');
     const matchId = decodePath(queueAction[1]);
-    if (queueAction[2] === 'take') return json({ item: await workNamed(env, applydeskTake(env.DB, user, matchId)) });
-    if (queueAction[2] === 'open') return json({ item: await workNamed(env, applydeskStillOpen(env.DB, user, matchId)) });
+    if (queueAction[2] === 'take') return json({ item: await named(applydeskTake(env.DB, user, matchId)) });
+    if (queueAction[2] === 'open') return json({ item: await named(applydeskStillOpen(env.DB, user, matchId)) });
     if (queueAction[2] === 'gone') return json({ item: await workNamed(env, applydeskJobGone(env.DB, user, matchId)) });
-    if (queueAction[2] === 'release') return json({ item: await workNamed(env, applydeskRelease(env.DB, user, matchId)) });
+    if (queueAction[2] === 'release') return json({ item: await named(applydeskRelease(env.DB, user, matchId)) });
     const data = await readJson(request, 2000);
+    if (['reply', 'closed'].includes(data.to) && applyOnly(roleCan(await operationsRole(env, user)))) fail(403, 'Only an owner or an admin closes a role or records a reply. Write a note on the role and release it.');
     await applydeskMove(env.DB, env, user, matchId, data.to, { reason: data.reason, note: data.note, customerNote: data.customerNote, askCustomer: data.askCustomer === true,
       confirmation: data.confirmation, screenSeen: data.screenSeen });
-    return json({ item: await workNamed(env, applydeskQueueOne(env.DB, matchId)) });
+    return json({ item: await named(applydeskQueueOne(env.DB, matchId)) });
   }
   if (url.pathname === '/api/staff/applydesk/settings') {
     if (request.method === 'GET') return applydeskSettingsView(env);
@@ -1352,7 +1358,7 @@ async function applydeskAutopilotRoute(request, env, url, user) {
   const one = url.pathname.match(/^\/api\/staff\/apply-queue\/([^/]+)$/);
   if (one) {
     if (request.method !== 'GET') fail(405, 'Use GET to read a role.');
-    return json({ item: await workNamed(env, applydeskQueueOne(env.DB, decodePath(one[1]))) ?? fail(404, 'This role is not in the Apply queue.') });
+    return json({ item: await named(applydeskQueueOne(env.DB, decodePath(one[1]))) ?? fail(404, 'This role is not in the Apply queue.') });
   }
   const match = url.pathname.match(/^\/api\/staff\/candidates\/([^/]+)\/autopilot$/);
   if (!match) return null;

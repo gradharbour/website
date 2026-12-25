@@ -8,14 +8,14 @@ import { api } from '/portal-shared.js';
 import { dayLabel, el } from '/staff-crm-kit.js';
 import { labelled, plural } from '/staff-customer-kit.js';
 import { shortWhen } from '/staff-desk.js';
-import { load, shareWork, staffTeam, workName, workToast } from '/staff-give.js';
+import { load, mayHave, shareWork, staffTeam, workName, workToast } from '/staff-give.js';
 
 export async function openShare(button, { chosen = null } = {}) {
   let team;
   button.setAttribute('aria-busy', 'true');
   try { team = await staffTeam(true); } catch (error) { workToast('The team did not load: ' + error.message, { bad: true }); return; } finally { button.removeAttribute('aria-busy'); }
   if (!button.isConnected) return;
-  const people = team.people.filter(({ role }) => role !== 'bookings').sort((a, b) => workName(a.email).localeCompare(workName(b.email)));
+  const people = team.people.filter(({ role }) => mayHave(role, 'role')).sort((a, b) => workName(a.email).localeCompare(workName(b.email)));
   const what = [chosen && ['chosen', chosen.label], team.none.customers && ['leads', 'Customers without a lead (' + team.none.customers + ')'], team.none.kinds.role && ['shared', 'Roles nobody has (' + team.none.kinds.role + ')'],
     ...people.filter(({ kinds }) => kinds.role).map(({ email, kinds }) => ['of:' + email, 'Roles of ' + workName(email) + ' (' + kinds.role + ')'])].filter(Boolean);
   if (!what.length) { workToast('There is nothing to share out.'); return; }
@@ -39,7 +39,7 @@ export async function openShare(button, { chosen = null } = {}) {
     const { what: now, due } = asked(), roles = now === 'roles', on = (roles && due) || team.today;
     day.hidden = !roles;
     date.hidden = !roles || field.day.value !== 'choose';
-    who.replaceChildren(...people.map((person) => {
+    who.replaceChildren(...people.filter(({ role }) => mayHave(role, roles ? 'role' : 'lead')).map((person) => {
       const away = [person.away, person.next].find((days) => days && days.from <= on && on <= days.until);
       return el('label', {}, el('input', { type: 'checkbox', value: person.email, checked: !away && !without.has(person.email), disabled: Boolean(away), onchange: ({ target }) => { target.checked ? without.delete(person.email) : without.add(person.email); look(); } }),
         el('span', {}, workName(person.email), el('small', { text: away ? 'away to ' + shortWhen(away.until) : load({ ...person, away: null }) })));

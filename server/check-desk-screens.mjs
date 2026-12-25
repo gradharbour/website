@@ -93,7 +93,7 @@ const supportPage = async (session = OWNER) => {
   window.addEventListener('gh:open-customer', (event) => page.opened.push(event.detail));
   const inbox = page.document.getElementById('inbox');
   inbox.classList.remove('is-off'); // the list the switch would choose (staff-inbox.js)
-  inbox.hidden = false; // as staff.js does for whoever may see it
+  for (const part of [page.document.getElementById('messages'), inbox]) part.hidden = false; // as staff.js does for whoever may see it
   page.start();
   page.show('messages');
   await page.until(() => page.document.querySelectorAll('#staff-support li').length, 'the support messages');

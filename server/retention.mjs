@@ -38,6 +38,8 @@ const RETENTION = Object.freeze({
   // Ops records: scheduled job runs, server error counts, resolved alerts, and what the team asked the tool that finds roles and its runs
   // (engine_orders, engine_runs), counted from when they ended. The report of a run stays (applydesk_runs).
   opsDays: 90,
+  // The lines of the bell of each teammate (staff_notices): numbers of records, and the news an owner or admin wrote.
+  noticeDays: 60,
   // Deletion requests (GDPR gives one month): a task for the owner at day 21, a red alert from day 28.
   deletionTaskDays: 21,
   deletionAlertDays: 28,
@@ -73,6 +75,7 @@ async function retentionRun(env, at = now()) {
     stmt(db, 'DELETE FROM engine_orders WHERE COALESCE(done_at, expires_at) < ?', before(RETENTION.opsDays)),
     stmt(db, 'DELETE FROM engine_runs WHERE COALESCE(finished_at, beat_at) < ?', before(RETENTION.opsDays)),
     stmt(db, 'DELETE FROM job_inbox_ids WHERE heard_at < ?', before(RETENTION.mailIdDays)),
+    stmt(db, 'DELETE FROM staff_notices WHERE created_at < ?', before(RETENTION.noticeDays)),
     stmt(db, `SELECT id, proof_key AS proofKey FROM applydesk_cloud_sessions WHERE proof_key IS NOT NULL
       AND COALESCE(closed_at, updated_at) < ? ORDER BY COALESCE(closed_at, updated_at) LIMIT ?`, before(RETENTION.proofDays), RETENTION_PROOFS_PER_RUN),
     // Job-site logins of customers who never had a paid service (applydeskVaultPurge covers those whose service ended).
@@ -81,7 +84,7 @@ async function retentionRun(env, at = now()) {
       ORDER BY v.updated_at, v.id LIMIT ?`, before(RETENTION.vaultNoServiceDays), RETENTION_VAULT_PER_RUN),
   ]);
   const [oldProofs, oldLogins] = results.slice(-2).map((result) => result.results || []);
-  const [whatsappMessages, whatsappChats, whatsappOptOuts, activity, imports, inboundRefused, inboundCustomer, hiringContacts, jobsFound, scrapeRequests, opsRuns, opsErrors, opsAlerts, toolOrders, toolRuns, mailIds] = results.map(retentionChanges);
+  const [whatsappMessages, whatsappChats, whatsappOptOuts, activity, imports, inboundRefused, inboundCustomer, hiringContacts, jobsFound, scrapeRequests, opsRuns, opsErrors, opsAlerts, toolOrders, toolRuns, mailIds, notices] = results.map(retentionChanges);
   // Screenshots: the file first, then the key, so a file that can not be removed is tried again tomorrow.
   const removed = [];
   for (const row of oldProofs) {
@@ -99,7 +102,7 @@ async function retentionRun(env, at = now()) {
   if (writes.length) await batch(db, writes);
   return { detail: { whatsappMessages, whatsappChats, whatsappOptOuts, activity, imports, inboundRefused, inboundCustomer, hiringContacts, jobsFound, scrapeRequests,
     proofs: removed.length, logins: oldLogins.length,
-    opsRuns, opsErrors, opsAlerts, toolOrders, toolRuns, mailIds } };
+    opsRuns, opsErrors, opsAlerts, toolOrders, toolRuns, mailIds, notices } };
 }
 
 // Day 21 of a deletion request: one task for the first owner, due at day 28, naming no customer. Made once per request (the

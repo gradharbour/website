@@ -70,10 +70,10 @@ async function accountUser(request,env,url) {
 // as the request: after a second it counts for nothing and is read again, so a role taken away while a request waits for something slow is
 // gone for it too.
 const accountStandingSql=(email,id)=>`(SELECT c.id FROM candidates c WHERE c.email=${email} COLLATE NOCASE AND c.id<>${id} LIMIT 1) AS canonicalId,
-    b.email IS NOT NULL AS granted,b.enabled,b.role,(SELECT p.menu FROM staff_people p WHERE p.email=${email}) AS menu`;
+    b.email IS NOT NULL AS granted,b.enabled,b.role,b.access,(SELECT p.menu FROM staff_people p WHERE p.email=${email}) AS menu`;
 const accountStanding={
   known:new WeakMap(),
-  keep(user,row) { this.known.set(user,{canonicalId:row.canonicalId,grant:row.granted ? {enabled:row.enabled,role:row.role} : null,menu:row.menu,at:Date.now()}); return user; },
+  keep(user,row) { this.known.set(user,{canonicalId:row.canonicalId,grant:row.granted ? {enabled:row.enabled,role:row.role,access:row.access} : null,menu:row.menu,at:Date.now()}); return user; },
   move(from,to) { this.known.set(to,this.known.get(from)); return to; },
   async of(env,user) {
     const row=this.known.get(user);

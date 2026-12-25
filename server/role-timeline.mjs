@@ -91,7 +91,7 @@ async function timelineEntries(base, { customer, role = null, before = null, top
     read(['messages'], `SELECT r.created_at AS at, s.id, r.reply AS text, r.actor_email AS who, s.match_id AS role FROM support_messages s JOIN support_replies r ON r.message_id = s.id WHERE s.candidate_id = ?1 AND (?2 IS NULL OR s.match_id = ?2)`),
     role ? [] : read(['messages'], 'SELECT i.starts_at AS at, i.kind, i.status, i.duration_min AS minutes, i.assignee_email AS who FROM intro_calls i WHERE i.candidate_id = ?1 AND ?2 IS NULL'),
     read(['team'], `SELECT t.created_at AS at, t.id, t.title, t.created_by AS who, 0 AS done FROM staff_tasks t WHERE t.candidate_id = ?1 AND (?2 IS NULL OR t.match_id = ?2)
-      UNION ALL SELECT t.done_at, t.id, t.title, t.assignee_email, 1 FROM staff_tasks t WHERE t.candidate_id = ?1 AND (?2 IS NULL OR t.match_id = ?2) AND t.done_at IS NOT NULL`),
+      UNION ALL SELECT t.done_at, t.id, t.title, COALESCE(t.done_by, ''), 1 FROM staff_tasks t WHERE t.candidate_id = ?1 AND (?2 IS NULL OR t.match_id = ?2) AND t.done_at IS NOT NULL`),
     role ? [] : read(['service'], 'SELECT x.expires_on AS at, x.service FROM customer_services x WHERE x.candidate_id = ?1 AND ?2 IS NULL AND x.removed_at IS NULL'),
     timelineLog(db, { customer, role, before, topic }, ends),
   ]);
@@ -151,7 +151,9 @@ async function timelineEntries(base, { customer, role = null, before = null, top
     // Who decided, or what changed, stands with the record of that moment already.
     if ((timelineDecided(line.action) || line.action === 'Application updated') && told.has(line.at)) continue;
     const more = jsonOr(line.details, null) || {}; // from where somebody logged in, or why a role needs a person
-    add(line.topic, line, named(timelineWords(line.action), line), { who: timelineActor(line), kind: TIMELINE_ALERTS.has(line.action) ? 'bad' : '', text: line.topic === 'account' ? [more.device, timelineCountry(more.country)].filter(Boolean).join(', ') : (APPLYDESK_REASON_TEXT[more.reason] || '').replace(/^t/, 'T').replace('sign-in', 'log-in') });
+    // Many roles given at once are one line, which names them by their numbers.
+    const given = line.action === WORK_GIVEN.role ? workGivenWords(more) : '';
+    add(line.topic, line, given ? !role && more.roles > 1 ? more.roles + ' roles: ' + given : named(given, line) : named(timelineWords(line.action), line), { who: timelineActor(line), kind: TIMELINE_ALERTS.has(line.action) ? 'bad' : '', text: line.topic === 'account' ? [more.device, timelineCountry(more.country)].filter(Boolean).join(', ') : (APPLYDESK_REASON_TEXT[more.reason] || '').replace(/^t/, 'T').replace('sign-in', 'log-in') });
   }
 
   // Everything up to the latest place where a table was cut off. The order of the answer: the oldest first, as timeline.js wants it.
@@ -171,7 +173,7 @@ const timelineStarts = (list) => `EXISTS (SELECT 1 FROM json_each(${list}) w WHE
 const timelineTopicSql = (topic, list) => ({ sql: (topic === 'team' ? 'NOT ' : '') + timelineStarts(list),
   words: JSON.stringify(topic === 'team' ? [...Object.values(TIMELINE_LOG).flat(), ...TIMELINE_DECIDED] : [...(TIMELINE_LOG[topic] || []), ...(topic === 'jobs' ? TIMELINE_DECIDED : [])]) });
 // The role a line of the log is about, by what it names.
-const TIMELINE_LOG_ROLE = `COALESCE(CASE WHEN json_valid(s.details) THEN json_extract(s.details, '$.role') END,
+const TIMELINE_LOG_ROLE = `COALESCE(CASE WHEN json_valid(s.details) THEN COALESCE(json_extract(s.details, '$.role'), CASE WHEN json_array_length(s.details, '$.ids') = 1 THEN json_extract(s.details, '$.ids[0]') END) END,
       (SELECT id FROM matches WHERE id = s.subject_id), (SELECT match_id FROM applications WHERE id = s.subject_id), (SELECT match_id FROM application_cv_versions WHERE id = s.subject_id))`;
 
 // The same, cheaper: a line that names neither the role nor its application or a CV is left out before its words are compared.
@@ -182,7 +184,7 @@ async function timelineLog(db, { customer, role, before, topic }, ends) {
   const most = 2 * TIMELINE_ROWS;
   const about = timelineTopicSql(topic, '?6');
   const rows = await all(stmt(db, `SELECT s.occurred_at AS at, s.action, s.actor_kind AS kind, s.actor_email AS who, s.details, m.id AS role, m.role AS title, m.company
-    FROM staff_activity s LEFT JOIN matches m ON m.id = ${TIMELINE_LOG_ROLE} AND m.candidate_id = s.candidate_id
+    FROM staff_activity s LEFT JOIN matches m ON m.id = CASE WHEN ?2 IS NOT NULL AND s.action = '${WORK_GIVEN.role}' AND EXISTS (SELECT 1 FROM json_each(s.details, '$.ids') WHERE value = ?2) THEN ?2 ELSE ${TIMELINE_LOG_ROLE} END AND m.candidate_id = s.candidate_id
     WHERE s.candidate_id = ?1 AND (?2 IS NULL OR m.id = ?2 AND (${TIMELINE_LOG_NAMES})) AND (?3 IS NULL OR s.occurred_at < ?3) AND NOT ${timelineStarts('?4')}
       AND (?5 = '' OR ${about.sql})
     ORDER BY s.id DESC LIMIT ${most + 1}`, customer, role, before, JSON.stringify(topic === 'account' ? TIMELINE_AGAIN : [...TIMELINE_AGAIN, ...TIMELINE_LOOKS]), topic, about.words));
@@ -268,19 +270,21 @@ async function roleTimelineRoute(request, env, url, user) {
     fail(405, 'Use POST to add a note and DELETE to take one away.');
   }
   if (request.method !== 'GET' || noteId) fail(405, 'Use GET to read this role.');
+  const some = applyOnly(roleCan(await operationsRole(env, user))); // "Applications": what is about applying, and no way to other pages
   if (what === 'advert') {
     const row = await stmt(env.DB, 'SELECT body, read_at AS readAt FROM role_adverts WHERE match_id = ?', id).first();
     if (!row) fail(404, 'The text of this advert was not kept.');
     return json(row);
   }
   const page = await timelineOf(env.DB, { customer: role.customer, role: id, ...timelineAsked(url.searchParams) });
-  if (what === 'timeline') return json(page);
+  if (what === 'timeline') return json(some ? applyEntries(page) : page);
   // Where else this role stands. Its CVs, tasks, messages and interview are in the list itself.
   const links = [role.run && ['Run that found it', '#control?run=' + encodeURIComponent(role.run)], role.queued && ['Apply queue', '#apply-queue?match=' + encodeURIComponent(id)],
     ['submitted', 'interview'].includes(role.status) && !role.withdrawn && ['Hiring contacts', '#hiring-contacts?role=' + encodeURIComponent(id)], role.find && ['Jobs found', '#jobs-found?job=' + role.find]]
     .filter(Boolean).map(([text, ref]) => ({ text, ref }));
-  return json({ links, role: { id, customerId: role.customer, role: role.role, company: role.company }, why: roleWhy(role.seen, role.fit), advert: role.readAt ? { readAt: role.readAt, size: role.size } : null,
-    offer: role.status === 'offer' ? { terms: role.terms || '', until: role.until || '' } : null, ...page });
+  const answer = { links, role: { id, customerId: role.customer, role: role.role, company: role.company }, why: roleWhy(role.seen, role.fit), advert: role.readAt ? { readAt: role.readAt, size: role.size } : null,
+    offer: role.status === 'offer' ? { terms: role.terms || '', until: role.until || '' } : null, ...page };
+  return json(some ? applyRoleStory(answer) : answer);
 }
 
 // ---------- Notes ----------

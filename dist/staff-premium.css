@@ -148,10 +148,16 @@ body.staff-page .s-move:disabled { opacity: .28; cursor: default; }
 body.staff-page .s-move:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 @media (hover: hover) and (pointer: fine) { body.staff-page .s-move:not(:disabled):hover { background: var(--hover-surface); } }
 
-/* On a phone the top bar keeps the search: it finds a customer, their jobs and their dashboard from any tab. */
+/* On a phone the top bar keeps the search, which finds a customer, their jobs and their dashboard from any tab, and the bell. */
 @media (max-width: 600px) {
   html body.customer-page.dash.staff-page.c-in .s-top .c-icons { display: flex; margin-left: auto; padding: 0; background: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
-  body.staff-page .s-top .c-icons > :not(#s-search) { display: none; }
+  body.staff-page .s-top .c-icons > :not(#s-search, #s-bell) { display: none; }
+  /* With the bell beside the search, the bar stays one row. */
+  html body.customer-page.dash.staff-page .s-top .s-badge { display: none; }
+}
+@media (max-width: 370px) {
+  html body.customer-page.dash.staff-page .s-top .c-caret { display: none; }
+  html body.customer-page.dash.staff-page .s-top .c-top-row { gap: 4px; }
 }
 
 /* ---------- Overview ---------- */

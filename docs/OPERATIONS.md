@@ -6,7 +6,7 @@ GradHarbour’s public website links to a private dashboard for each signed-in c
 
 Operations is also the team’s CRM: every website form with spam checks and its channel, the leads board, calls with Google Meet, tasks and projects, form alerts, and Excel, CSV or Google Sheet exports. `docs/CRM.md` explains it and how to connect the company Gmail. `docs/BOOKINGS.md` covers bookings and replies.
 
-Owners sign in with an address listed in the private GRADHARBOUR_OWNER_EMAIL setting: one email, or several separated by commas (for example `gradharbour@gmail.com,shebanideepak@gmail.com`). Every listed owner has the same full access. In Operations, open Team, then Team access, to give a teammate the Admin or Bookings role by individual email, or to remove it. The request that removes it can also give their open work to somebody else (Team work, below). Booking staff read website messages, update their status and work on their own tasks. `docs/CRM.md` lists what each role sees. The primary owner controls account access, candidate records, CV downloads, permanent booking deletion, and the activity log. Existing addresses in HIREBRIDGE_STAFF_EMAILS receive booking access unless explicitly removed in Operations. Addresses in the private GRADHARBOUR_RETIRED_OPERATOR_EMAILS setting are excluded from Operations and pilot enrolment, including legacy staff grants. Site hosting ownership is controlled separately by the hosting account. The company Gmail and the primary owner sign-in serve separate purposes.
+Owners sign in with an address listed in the private GRADHARBOUR_OWNER_EMAIL setting: one email, or several separated by commas (for example `gradharbour@gmail.com,shebanideepak@gmail.com`). Every listed owner has the same full access. In Operations, open Team, then Team access, to give a teammate the access Admin, Applications or Bookings by individual email, or to take it away. The request that removes it can also give their open work to somebody else (Team work, below). Booking staff read website messages, update their status and work on their own tasks. Somebody with Applications works on the Apply queue and their own tasks. `docs/CRM.md` lists what each access opens. The primary owner controls account access, candidate records, CV downloads, permanent booking deletion, and the activity log. Existing addresses in HIREBRIDGE_STAFF_EMAILS receive booking access unless explicitly removed in Operations. Addresses in the private GRADHARBOUR_RETIRED_OPERATOR_EMAILS setting are excluded from Operations and pilot enrolment, including legacy staff grants. Site hosting ownership is controlled separately by the hosting account. The company Gmail and the primary owner sign-in serve separate purposes.
 
 ## Responsibilities
 
@@ -119,19 +119,21 @@ Who does what (`server/team-work.mjs`, migration `0049`). The pages are My work,
 
 **Who may do what.**
 
-| | Owner | Admin | Bookings |
-|---|---|---|---|
-| Own work and the shared list | Yes | Yes | Website messages, chats and own tasks, no customer and no lead |
-| Work of a colleague, Team view | Yes | Yes | No |
-| Give, give back, share out, choose a lead | Yes | Yes | Only take a website message and give their own back |
-| Days away, cover, morning email | Everybody's | Own | Own |
-| Roles a day, the values for everybody | Yes | No | No |
+| | Owner | Admin | Applications | Bookings |
+|---|---|---|---|---|
+| Own work and the shared list, also as a board | Yes | Yes | Roles to apply for and own tasks, no lead | Website messages, chats and own tasks, no customer and no lead |
+| Work of a colleague, Team view | Yes | Yes | No | No |
+| Give, give back, share out, choose a lead | Yes | Yes | No, they take a role in the Apply queue | Only take a website message and give their own back |
+| Days away, cover, morning email | Everybody's | Own | Own | Own |
+| Roles a day, the values for everybody | Yes | No | No | No |
 
-**Two people at once.** Each item is sent with the person it had on the screen. If somebody was faster, that item stays as it is and the answer says who has it now; the others go through. Every change can be undone with the list the answer gives back. Giving never touches a role that somebody has open: it stays open with them.
+**Two people at once.** Each item is sent with the person it had on the screen. If somebody was faster, that item stays as it is and the answer says who has it now; the others go through. Every change can be undone with the list the answer gives back. Giving never touches a role that somebody has open: it stays open with them. A role that waits for a decision goes only to an owner or an admin; when many roles are shared out, those with Applications get the others, and the answer says how many wait for a decision. Only an owner or an admin covers for one.
 
-**Somebody leaves.** "Remove access" and "Make Bookings" in Team access say how many customers and open items this person has and ask who gets them. `PUT /api/staff/access` with `giveTo` gives all their open work to one colleague in the same request: customers they lead, roles, messages, website messages, calls, chats and tasks. With the role "bookings" they keep website messages, chats and tasks. A role that waits for the customer goes too, because it comes back. Without `giveTo` nothing moves and the work shows on the shared list, or with the lead of the customer. The same request again, with `giveTo`, gives it on later.
+**Somebody leaves.** Less access for somebody in Team access (Applications, Bookings, or No access) first says how many customers and open items this person has and asks who gets them. `PUT /api/staff/access` with `giveTo` gives all their open work to one colleague in the same request: customers they lead, roles, messages, website messages, calls, chats and tasks. With Bookings they keep website messages, chats and tasks, with Applications roles and tasks. A role that waits for a decision and was given to somebody with Applications is with its lead or on the shared list until it is decided. A role that waits for the customer goes too, because it comes back. Without `giveTo` nothing moves and the work shows on the shared list, or with the lead of the customer. The same request again, with `giveTo`, gives it on later.
 
 **The activity log** has a line for each item given, each lead changed and each person who left. A customer never sees a name of the team: not on a page, not in their data export, and their page does not even refresh for it.
+
+**The bell.** Its lines (`staff_notices`, `server/notices.mjs`) are written by the triggers `notice_*` of migration `0054`, in the same step as the change they tell. They hold numbers of records, never a customer's name; the words are made when the list is read, and a line shows only while its reader may open the record. The lines of somebody who is removed from the team are deleted with their access. News from an owner or admin is a row without an address with one line for each reader.
 
 **Emails.** Nobody gets an email for each single thing. There is one email on each working day to who has something late or due today (at a quarter past the hour in the settings, 08:15 as standard, tried again in the next two hours; the company Gmail sends it when Resend is not set or refuses). "Needs a person" goes to who has the role, at most one an hour for each person, and to the owner of the queue when nobody has it. The team's reminder counts only what nobody has. An email about each task or chat that is given goes only when an owner turns it on (Settings > Task emails, off as standard), and never for a task that is with the lead of its customer. An application with a follow-up day gets no follow-up task: it stands in My work.
 
@@ -297,6 +299,7 @@ An alert that is no longer found is marked resolved. The owners (`GRADHARBOUR_OW
 - Job-site logins of a customer with no paid service: 30 days after they were last saved.
 - Hiring contacts at employers: 24 months after the record last changed, unless a customer's application record still names them (a "sent by hand" mark, which goes when that customer is deleted). The do-not-contact list is kept for ever.
 - Jobs from Scrape Studio: closed ones 60 days, open ones 180 days after the last change or whole list. Finished requests to it: 90 days.
+- The lines of the bell, and the news for the team: 60 days.
 - Job runs, error counts and resolved alerts: 90 days.
 - What the team asked the tool that finds roles, and its runs: 90 days after they ended (one that never ended: after its last sign of life). The report of a run stays with the customer.
 - Backups: 30 days (above).

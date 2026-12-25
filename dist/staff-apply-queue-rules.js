@@ -16,6 +16,14 @@ export const REASONS = { captcha: 'A CAPTCHA', 'sign-in': 'Log-in', account: 'Ne
 export const needsHands = (item) => !item.blocked && !item.takenBy
   && (item.state === 'needs-person' || item.state === 'ready-to-apply' || item.state === 'ready-to-decide');
 
+// The state the queue opens on: the first one, in this order, with a role this person can work on now, because they hold it or nobody does.
+// Without one, the first that has any role. states: what this person has at all. items: the first rows of each state, counts: how many there are.
+export function firstState(items, counts, me, states) {
+  const order = ['needs-person', 'ready-to-apply', 'ready-to-decide'].filter((state) => states.includes(state));
+  const work = (item) => needsHands(item) || (item.takenBy === me && needsHands({ ...item, takenBy: null }));
+  return order.find((state) => items.some((item) => item.state === state && work(item))) || order.find((state) => counts[state]) || order[0];
+}
+
 // A posting is checked before anything is sent; once applied it is often gone, so nobody is asked. Mirrors applydeskTake. When Scrape
 // Studio saw the advert closed after the last look (advertClosedAt), the question comes again.
 export const asksPosting = (item) => (!item.postingOpen || Boolean(item.advertClosedAt)) && !['applied', 'reply', 'closed'].includes(item.state);

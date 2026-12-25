@@ -163,6 +163,7 @@ async function vaultReveal(env, user, candidateId, accountId) {
   if (role !== 'owner' && role !== 'admin' && !(role && await applydeskTaker(db, user.email, candidateId))) fail(403, 'Only an owner, an admin or the person working on this customer can see a portal password.');
   const row = await stmt(db, 'SELECT * FROM applydesk_portal_accounts WHERE id = ? AND candidate_id = ?', accountId, candidateId).first();
   if (!row) fail(404, 'No portal account has this ID.');
+  if (role === 'applications' && !await applyMayReveal(env, user, candidateId, row.host)) fail(403, 'Only the log-in for the job site of a role you hold opens for you.');
   const site = connectionSiteOf(row.host);
   // The account-access consent gate was removed on 15 Dec 2026 (founder's decision): a job-site password opens on the same rule as any other.
   await applydeskRequireEligible(db, user, candidateId);

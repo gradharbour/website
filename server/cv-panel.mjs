@@ -24,7 +24,7 @@ async function cvLimitsFor(list, ids) {
 // ---------- One tailored CV and everything around it ----------
 //   GET /api/staff/cvs/:id        the CV, its role, its score with the parts, the other versions and what stops a new one (dist/staff-cv-panel.js)
 //   GET /api/staff/cvs/:id/word   its Word copy
-// Owners and admins only (staffNeed, staff.mjs). A CV of a customer whose data is being deleted is not there any more.
+// Whoever may work on its role ('apply', staffNeed in staff.mjs and applyGate in apply-level.mjs). A CV of a customer whose data is being deleted is not there any more.
 const CV_PANEL_PARTS = [['technical', 'Technical skills'], ['abilities', 'Abilities'], ['other', 'Other words']];
 const CV_PANEL_KEPT = 'NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = v.candidate_id)';
 
@@ -49,7 +49,7 @@ function cvPanelNo(row, person) {
   return row.decision === 'approved' && holds(row) ? row.taken_by + ' is working on this role now.' : null;
 }
 
-async function cvPanel(env, id) {
+async function cvPanel(env, id, some = false) {
   const { one, list } = readTogether(env.DB);
   const mine = '(SELECT candidate_id FROM application_cv_versions WHERE id = ?1)', role = '(SELECT match_id FROM application_cv_versions WHERE id = ?1)';
   const [row, versions, own, order, person, contacts, shared, settings] = await Promise.all([
@@ -71,7 +71,7 @@ async function cvPanel(env, id) {
   if (!row) fail(404, 'This CV was not found.');
   const parts = cvPanelScore(row.atsScore, row.detail, row.missing), detail = jsonOr(row.detail, null);
   const limits = row.atsKind === 'ats-hound' ? cvLimits(engineShared(shared?.value), settings?.settingsJson) : {};
-  return json({
+  const answer = {
     cv: { id: row.id, filename: row.filename, createdAt: row.createdAt, bytes: row.bytes, word: row.wordName ? { filename: row.wordName, bytes: row.wordBytes } : null, letter: row.letter, runId: row.runId, rules: parts.rules },
     customer: { id: row.candidateId, name: row.customerName },
     role: { id: row.matchId, company: row.company, role: row.role, jobUrl: row.url, decision: row.decision, queue: row.queue },
@@ -81,7 +81,8 @@ async function cvPanel(env, id) {
       keywords: parts.keywords, matched: parts.matched, missing: parts.missing, checks: cvPanelChecks(detail), audit: detail?.audit ?? null, pages: parts.pages },
     versions, own: own?.id ?? null, contacts: hcRoleContacts(row, contacts).length,
     improve: { order: order && { ...order, said: 'Asked ' + engineWhen(order.askedAt) }, no: order ? null : cvPanelNo(row, enginePersonOf(person)), takeBack: row.decision === 'approved' },
-  });
+  };
+  return json(some ? applyCvPanel(answer) : answer);
 }
 
 async function cvPanelWord(env, user, id) {
@@ -98,5 +99,5 @@ async function cvPanelRoute(request, env, url, user) {
   if (!found) return null;
   if (request.method !== 'GET') fail(405, 'Use GET here.');
   const id = decodePath(found[1]);
-  return found[2] ? cvPanelWord(env, user, id) : cvPanel(env, id);
+  return found[2] ? cvPanelWord(env, user, id) : cvPanel(env, id, applyOnly(roleCan(await operationsRole(env, user))));
 }
