@@ -3,7 +3,7 @@
 import { act, chip, el, fold, later, line, plural, shortList, when, words } from '/staff-customer-kit.js';
 import { reportsPart } from '/staff-customer-reports.js';
 
-const MAIL = { welcome: 'Welcome', onboarding: 'Reminder to finish the set-up', reconnect: 'Connect the mailbox again', 'sent-email': 'Application sent', 'account-setup': 'Account set up by the team',
+const MAIL = { welcome: 'Welcome', onboarding: 'Reminder to finish the set-up', reconnect: 'Connect the mailbox again', connect: 'Connect the job email', 'sent-email': 'Application sent', 'account-setup': 'Account set up by the team',
   'service-mode': 'Applications started, paused or stopped', access: 'Service given or changed' };
 const EMPLOYER_TONE = { interview: 'good', offer: 'good', rejection: 'bad' };
 

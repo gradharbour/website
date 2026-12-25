@@ -273,7 +273,8 @@ const DEAD = /<h1>This link does not work any more<\/h1><p>Is your Gmail connect
   assert.match(text, /<strong>aoife\.jobs@gmail\.com<\/strong>/);
   assert.match(text, /We do not send, change or delete anything in your mailbox/);
   assert.match(text, /People of our team read those emails/);
-  assert.match(text, /Google has not reviewed our app yet, so it shows a warning first\. Choose "Advanced", then "Continue to gradharbour\.com"\./);
+  assert.match(text, /Google has not reviewed our app yet, so it shows a warning first\. Choose "Advanced", then the link below it that goes to GradHarbour\./);
+  assert.match(text, /This link is only for you\. Did somebody else send it to you\? Then close this page\./);
   assert.ok(text.includes('<form method="post" action="' + place(token) + '"><button type="submit">Continue with Google</button></form>'));
   assert.ok(!/<script|https?:|ApplyJet|Apply Desk|software|automatic|\bAI\b/i.test(text), 'no file of anybody else, and nothing about how we work');
   // A scanner opens the link ten times: the first time is kept, and nothing else happens.

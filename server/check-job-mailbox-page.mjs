@@ -241,7 +241,28 @@ try {
     await picture(page, 'connect-wrong-' + size);
     assert.deepEqual(page.problems, []);
     await page.close();
+    // The first customer: a Gmail to log in with, no email for applications, and a forwarding address that never heard a mail.
+    const mia = 'mia' + size, theirs = mia + '@example.com';
+    people[mia] = person(mia);
+    await call('/api/account', { method: 'POST', headers: people[mia] });
+    write(`INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, note, granted_by, granted_at, updated_by, updated_at) VALUES (?, ?, 'application-support', ?, ?, '', 'owner@example.com', ?, 'owner@example.com', ?)`, 's-' + mia, mia, iso(-20).slice(0, 10), iso(60).slice(0, 10), iso(-20), iso(-20));
+    write("INSERT INTO application_permissions (candidate_id, mode, revision, cv_id, profile_json, updated_at) VALUES (?, 'active', 1, '', '{}', ?)", mia, iso(-20));
+    await call(`/api/staff/candidates/${mia}/job-mailbox/address`, { data: { again: false } });
+    page = await start('owner', '/staff#customers?customer=' + mia + '&tab=account', shape);
+    await page.sees(block, 'we only search it for mail about applications');
+    assert.equal(await page.run(`document.querySelector('${block}').textContent.includes('Cloudflare')`), false, 'the settings of the forwarding stay with its steps');
+    await page.click(block + ' .button.primary', 'Send connect email');
+    await page.sees(chip, 'Connect email sent');
+    assert.equal(mails.at(-1).to, theirs);
+    await page.sees(block, 'An email went out in the last 10 minutes.');
+    await page.sees(block, 'we only search it for mail about applications');
+    assert.equal(await page.run(`document.querySelector('${block} .button.primary')?.textContent ?? null`), null, 'the next step is the customer\'s, not the forwarding');
+    await fits(page, block, phone);
+    await picture(page, 'first-' + size);
+    assert.deepEqual(page.problems, []);
+    await page.close();
     for (const name of Object.keys(google)) delete env[name];
+    for (const table of ['service_mail', 'connect_links', 'customer_services']) write('DELETE FROM ' + table + ' WHERE candidate_id = ?', mia); // the counts below are about the others
 
     // ---------- 6. Control ----------
     write('UPDATE job_inboxes SET heard_at = ? WHERE candidate_id = ?', iso(-3), ben);

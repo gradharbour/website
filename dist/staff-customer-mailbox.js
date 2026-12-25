@@ -63,7 +63,7 @@ function block(pane, first) {
   function draw(focus = '') {
     const done = data.state === 'connected' && (data.canSend || data.by === 'google' || kind === 'outlook'), can = data.ready && !data.deleting;
     // The email with the button. One that went out a moment ago, or a customer nobody may work for now: the reason stands here instead.
-    const reads = ['connected', 'silent'].includes(data.state), offer = data.googleSet && !data.left && !data.deleting, mail = data.connect;
+    const reads = ['connected', 'silent'].includes(data.state), offer = data.googleSet && !data.left && !data.deleting, mail = data.connect, asked = ['waiting', 'sent', 'opened', 'wrong'].includes(mail?.state);
     const ask = offer ? press(mail && mail.state !== 'connected' ? 'Send again' : 'Send connect email', 'ask', async () => {
       await api(person(pane.id, 'connect-email'), { method: 'POST', data: {} });
       data = await pane.again('job-mailbox');
@@ -73,7 +73,7 @@ function block(pane, first) {
     const connect = can && (data.secret || !data.secretLost) ? press(open ? 'Close the steps' : done ? 'Show the steps' : data.googleSet ? 'Use forwarding' : 'Connect', 'connect', async () => {
       if (!open && !data.secret) await send('/address', 'POST', { again: false });
       open = !open;
-    }, { class: 'button ' + (open || done || ask ? 'secondary' : 'primary') + ' compact', 'aria-expanded': String(open) }) : null;
+    }, { class: 'button ' + (open || done || ask || asked ? 'secondary' : 'primary') + ' compact', 'aria-expanded': String(open) }) : null;
     const renew = can && (data.secret || data.secretLost) ? press('New secret address', 'renew', async () => {
       if (!window.confirm('Make a new secret address? The old one stops at once, and the forwarding has to be set again in the mailbox.')) return;
       await send('/address', 'POST', { again: true });
@@ -93,7 +93,7 @@ function block(pane, first) {
     box.replaceChildren(...[el('div', { class: 'cd-ws-row' }, heading, chip(data.word, data.state === 'asked' && mail?.state === 'wrong' ? 'warn' : mailboxTone(data.state))),
       facts([['Address', data.address], mail && ['Connect email', mail.word + ', ' + when(mail.at)], ['Last mail heard', data.heardAt ? when(data.heardAt) : 'None yet'], ['Can send', data.canSend ? 'Yes' : 'No'], data.helper && ['Helper last heard', data.helper.heardAt ? when(data.helper.heardAt) : 'Not yet']]),
       data.by === 'google' ? note('Connected with Google\'s permission. No forwarding is needed.' + (data.canSend ? '' : ' We read this mailbox and do not send from it.')) : null,
-      !data.ownAddress && data.by !== 'google' && !data.deleting ? note('There is no email for applications yet. This is the address the customer logs in with, and connecting it brings us all of its mail. Better: a new address first, under Details, "Email addresses".') : null,
+      !data.ownAddress && data.by !== 'google' && !data.deleting ? note('There is no email for applications yet. This is the address the customer logs in with' + (offer || asked ? '. With the button in our email we only search it for mail about applications. Forwarding would bring us all of its mail.' : ', and connecting it brings us all of its mail. Better: a new address first, under Details, "Email addresses".')) : null,
       data.state === 'stopped' ? note('Google does not let us read this Gmail any more. An email asked the customer to connect it again.') : null,
       mail?.state === 'wrong' ? note('The customer chose another Gmail. Nothing was connected. They need ' + data.address + '.') : null,
       data.googleSet && data.left && data.by !== 'google' && !data.deleting ? note('No connect email now: ' + data.left) : null,
@@ -101,7 +101,7 @@ function block(pane, first) {
       data.deleting ? note('This customer asked us to delete the account. Nothing is connected any more.') : !data.ready ? note('The place for secrets is not set up yet, so nothing can be connected here.') : null,
       data.googleSet || data.deleting ? null : note('Google connection is not set up yet. Use forwarding.'),
       data.secretLost && can ? note('The secret address cannot be read any more. Make a new one.') : null,
-      data.asked ? stranger() : null, data.on || data.deleting ? null : switchOn(),
+      data.asked ? stranger() : null, data.on || data.deleting || (data.googleSet && !open) ? null : switchOn(),
       el('div', { class: 'cd-ws-actions' }, ask, connect, renew, back, end), open && data.secret && can ? steps() : null].filter(Boolean));
     if (focus) (box.querySelector('[data-id="' + focus + '"]') || heading).focus({ preventScroll: true });
     return heading;

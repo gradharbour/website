@@ -207,7 +207,9 @@ async function connectLinkPage(request, env, url) {
       '<p>What we do with it:</p><ul><li>We search this mailbox for emails about your job applications: from the employers, and from the sites we apply on.</li>',
       '<li>People of our team read those emails to keep your applications up to date. That includes a code that a job site sends for one of your applications.</li>',
       '<li>We only read. We do not send, change or delete anything in your mailbox.</li><li>You can end it at any time, on your dashboard or in your Google account.</li></ul>',
-      '<p>Google has not reviewed our app yet, so it shows a warning first. Choose "Advanced", then "Continue to gradharbour.com".</p>',
+      '<p>Google has not reviewed our app yet, so it shows a warning first. Choose "Advanced", then the link below it that goes to GradHarbour.</p>',
+      // Anybody can type an address as the one for applications: whoever owns it must not say yes to a link that a stranger sent on.
+      '<p>This link is only for you. Did somebody else send it to you? Then close this page.</p>',
       '<form method="post" action="' + CONNECT_PATH + link.token + '"><button type="submit">Continue with Google</button></form>', '<p><a href="/privacy">How we treat your data</a></p>']);
   } catch (error) {
     // Its own answer, so that the address of this page never reaches the log.

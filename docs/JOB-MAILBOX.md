@@ -26,6 +26,8 @@ The link in the email works for 7 days, for one mailbox, and a new email ends it
 | Stopped | The customer took it back at Google, or changed the password. The customer has a new email and the lead one task, which closes by itself |
 | Connected | Nothing |
 
+When the activity log says "Google gave no connection", the customer read "Google did not answer". Look in the logs of the Worker for "Gmail connection failed": `invalid_client` is a wrong value in step 7 below, 403 a Gmail API that is not switched on (step 2), anything else a Google that was slow or down.
+
 ### Set it up: a founder, once, in Google Cloud (console.cloud.google.com)
 
 1. Make a project "GradHarbour" with the company account.
