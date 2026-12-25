@@ -357,6 +357,15 @@ try {
   await olga.click(SHEET + ' button[type=submit]', 'Save');
   await olga.gone(SHEET);
   assert.deepEqual({ ...kept('ben') }, { off: null, until: null, cover: null, most: 5, mail: null });
+  // A number that is not in the list and a cover who left stay as they are when something else is saved.
+  sql.exec("UPDATE staff_people SET daily_limit = 7, cover_email = 'dan@example.com' WHERE email = 'ben@example.com'");
+  await olga.click(member('ben') + ' button', 'Work');
+  await olga.pick(SHEET + ' select[name=mail]', 'off');
+  assert.deepEqual(await olga.run("['limit', 'cover'].map((name) => document.querySelector('.d-sheet select[name=' + name + ']').selectedOptions[0].text)"), ['7', 'Dan, not possible any more']);
+  await olga.click(SHEET + ' button[type=submit]', 'Save');
+  await olga.gone(SHEET);
+  assert.deepEqual({ ...kept('ben') }, { off: null, until: null, cover: 'dan@example.com', most: 7, mail: 0 });
+  sql.exec("UPDATE staff_people SET daily_limit = 5, cover_email = NULL, daily_mail = NULL WHERE email = 'ben@example.com'");
   // "Bookings" have no roles, so no number of roles.
   await olga.click(member('bea') + ' button', 'Work');
   await olga.sees(SHEET + ' select[name=cover]');

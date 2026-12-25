@@ -34,7 +34,12 @@ export async function openWorkSettings(button, { email, own = false, roles = tru
   const form = el('form', { class: 'cd-form sh-form', novalidate: true }, el('div', { class: 'ws-days' }, day('Away from', 'awayFrom'), day('Away until', 'awayUntil'), none), cover, limit, mail, el('div', { class: 'cd-actions' }, save), said);
   const field = form.elements;
   const fill = () => {
-    for (const name of FIELDS) if (field[name]) field[name].value = shown(was, name);
+    for (const name of FIELDS) if (field[name]) {
+      const value = shown(was, name);
+      // A number that is not in this list, or a colleague who left, stays until somebody chooses something else.
+      if (value && field[name].options && ![...field[name].options].some((line) => line.value === value)) field[name].append(el('option', { value, text: name === 'cover' ? workName(value) + ', not possible any more' : value }));
+      field[name].value = value;
+    }
     for (const name of ['awayFrom', 'awayUntil']) field[name].min = [was[name], dublinDay()].filter(Boolean).sort()[0]; // days that run already may stay
   };
   fill();
