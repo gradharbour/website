@@ -79,7 +79,8 @@ the tool's own files pass. More about where data lives: `docs/DATA-STORAGE.md`.
 
 4. Run it without `--check`. Read the difference with git, above all new lines that send, sign in or call an address.
 5. Lines that start with `SETTING:` name settings that are new, gone or different. The list of settings in Operations has to learn them.
-   Lines that start with `LOOK:` name a file of ApplyJet that changed while ours stands in its place.
+   Lines that start with `LOOK:` name a file of ApplyJet that changed while ours stands in its place, or show a new line about
+   sending, signing in or mail. Nothing here may tell somebody to send: write such a line again through `changes.txt`.
 6. Commit it. The script never does.
 
 Give a list of words with `--words <file>` (or `APPLYJET_WORDS`): names and places that must never appear, one in a line. Keep that file

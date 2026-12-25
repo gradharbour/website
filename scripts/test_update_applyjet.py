@@ -148,6 +148,15 @@ class Update(unittest.TestCase):
         self.assertNotIn("tools/one.py", self.all())
         U.verify(self.folder)
 
+    def test_new_words_about_sending(self):
+        """a later version that tells somebody to send, sign in or read a mailbox comes in only under the eyes of a person: each such line is shown"""
+        self.change({"tools/one.py": THEIRS["tools/one.py"] + "# When all is ready press Submit.\n# A new line about nothing.\n"})
+        self.run_it(check=True)
+        self.assertEqual([x for x in self.said if x.startswith("LOOK: ")], ["LOOK: tools/one.py says now: # When all is ready press Submit."])
+        self.run_it()
+        self.run_it()
+        self.assertEqual([x for x in self.said if x.startswith("LOOK: ")], [])
+
     def test_line_ends_and_customers_do_not_count(self):
         """a checkout with the line ends of Windows is the same file, and an ignored customer's folder is nobody's change"""
         path = os.path.join(self.folder, "tools", "one.py")

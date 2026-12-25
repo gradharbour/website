@@ -313,6 +313,20 @@ def run_tests(folder):
             raise Stop(f"{t} fails:\n" + "\n".join((r.stdout + r.stderr).splitlines()[-30:]))
 
 
+SENDS = re.compile(r"\bsubmit|\bsends?\b|\bsign(?:s|ed)?[ -]?in\b|\blog(?:s|ged)?[ -]in\b|password|captcha|consent|\bmail|smtp|imap|gmail|\bpost\(|auto_submit", re.I)
+
+
+def sending(folder, taken):
+    """The lines of this version about sending, signing in or mail that our copy does not have: [(file, line)]. Tests are left out."""
+    out = []
+    for p, data in sorted(taken.items()):
+        path = os.path.join(folder, p)
+        if not p.startswith("tests/"):
+            had = {x.strip() for x in text(path).splitlines()} if os.path.exists(path) else set()
+            out += [(p, x.strip()) for x in data.decode("utf-8", "replace").splitlines() if SENDS.search(x) and x.strip() not in had]
+    return out
+
+
 # ---------------------------------------------------------------- the runs --
 def own_files(folder, lists):
     out = {}
@@ -374,6 +388,8 @@ def update(source, folder, check=False, words=(), tests=True, say=print):
         write(made, {**everything, LISTS + "UPSTREAM.json": (json.dumps(state, indent=1, ensure_ascii=False) + "\n").encode("utf-8")})
         if tests:
             run_tests(made)
+        for p, line in sending(folder, taken) if last else ():
+            say(f"LOOK: {p} says now: {line[:200]}")
         for line in settings(folder, taken) or ["no setting changed"]:
             say("SETTING: " + line)
         old = last.get("files", {})
