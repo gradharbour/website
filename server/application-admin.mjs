@@ -78,7 +78,9 @@ async function servicePrivateRoute(request, env, url, user) {
       stmt(reads,'SELECT confirmed_text AS confirmed,confirmed_at AS confirmedAt FROM customer_facts WHERE candidate_id=? AND confirmed_text IS NOT NULL',user.id).first(),
     ]);
     return new Response(JSON.stringify({exportedAt:now(),account:{email,name:user.name||null},profile,searchPreferences,links,permission,
-      permissionEvents,draft,cv,cvs,matches,decisionEvents,work,applications,statusEvents,
+      permissionEvents,draft,cv,cvs,matches,decisionEvents,work,
+      // Who of the team recorded an application stays with the team.
+      applications:applications.map(({recorded_by,...row})=>row),statusEvents,
       applicationUpdates:applicationUpdates.map(({meeting_json,...row})=>({...row,meeting:meeting_json ? JSON.parse(meeting_json) : null})),jobMail,feedback,availabilityReplies,mailbox,
       services,deliverables,sessions,support,supportReplies,emails,forms:{enquiries,leads,introCalls},jobAccounts,collectLinks,roleSteps,applicationSupport,
       applicationSessions:applicationSessions.map(row=>({...row,proofScreenshot:Boolean(row.proofScreenshot)})),formEntries,workRuns,setups,checklist,inboundMail,facts,

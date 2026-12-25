@@ -319,16 +319,16 @@ async function recordApplication(request, db, user, link = null) {
   const id = crypto.randomUUID();
   const timestamp = now();
   const [inserted] = await batch(db, [
-    stmt(db, `INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at, submitted_on, cv_version_id, follow_up_on, cover_letter)
+    stmt(db, `INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at, submitted_on, cv_version_id, follow_up_on, cover_letter, recorded_by)
       SELECT ?, m.id, 'submitted', ?, ?, ?, ?, ?, v.id,
-        COALESCE(?, (SELECT CASE WHEN f.day >= ? THEN f.day END FROM (SELECT date(?, '+' || ${engineFollowDays('m.candidate_id')} || ' days') AS day) f)), ? FROM matches m
+        COALESCE(?, (SELECT CASE WHEN f.day >= ? THEN f.day END FROM (SELECT date(?, '+' || ${engineFollowDays('m.candidate_id')} || ' days') AS day) f)), ?, ? FROM matches m
       LEFT JOIN application_cv_versions v ON v.id = m.review_cv_id AND v.match_id = m.id AND v.candidate_id = m.candidate_id
       WHERE m.id = ? AND m.decision = 'approved' AND m.closed_at IS NULL AND COALESCE(m.review_cv_id, '') = ?
         AND (m.review_cv_id IS NULL OR v.id IS NOT NULL)
         AND NOT EXISTS (SELECT 1 FROM applications a JOIN matches existing ON existing.id = a.match_id
           WHERE existing.candidate_id = m.candidate_id AND existing.url = m.url)
         ${link ? 'AND ' + link.guard[0] : ''}
-      ON CONFLICT(match_id) DO NOTHING RETURNING id`, id, notes, evidenceUrl, timestamp, timestamp, submittedOn, followUpOn || null, today, submittedOn, coverLetter, matchId, cvVersionId, ...(link ? link.guard.slice(1) : [])),
+      ON CONFLICT(match_id) DO NOTHING RETURNING id`, id, notes, evidenceUrl, timestamp, timestamp, submittedOn, followUpOn || null, today, submittedOn, coverLetter, user.isAgent ? null : user.email, matchId, cvVersionId, ...(link ? link.guard.slice(1) : [])),
     auditStaff(db, user, 'Application recorded', id, timestamp, true),
     ...(link ? [...link.after(timestamp, id), applydeskTaskDone(db, matchId, timestamp)] : agentQueueFollows(db, matchId, 'applied', null, timestamp)),
   ]);
