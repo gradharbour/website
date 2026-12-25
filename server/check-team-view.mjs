@@ -375,6 +375,46 @@ try {
   assert.equal(kept('bea').mail, 1);
   await fits(bea, 'My work of "bookings"');
   await bea.close();
+
+  // ---------- Somebody leaves or gets "bookings": the question names the work and asks who gets it ----------
+  const access = (email) => one('SELECT enabled, role FROM booking_access WHERE email = ?', email + '@example.com');
+  await olga.run("location.hash = '#team'");
+  await olga.click(member('ben') + ' button', 'Make Bookings');
+  await olga.sees(SHEET + ' h2', 'Give Ben the role Bookings');
+  await olga.sees(SHEET + ' .ws-has', 'Ben is the lead of 2 customers and has 7 open roles, messages and calls.');
+  assert.deepEqual(await choices(olga, 'giveTo'), ['Nobody, all goes to the shared list', 'Anna', 'Cleo, away', 'Olga (you)']);
+  await olga.press('Escape');
+  await olga.gone(SHEET);
+  assert.deepEqual([access('ben').role, leadOf('hal')], ['admin', 'ben@example.com'], 'closing the question changes nothing');
+  await olga.click('#access summary', 'Give someone access');
+  await olga.type('#booking-access-form input[name=email]', 'Ben@example.com');
+  await olga.click('#booking-access-form button', 'Give access');
+  await olga.sees(SHEET + ' .ws-has', 'Ben is the lead of 2 customers');
+  await olga.press('Escape');
+  await olga.gone(SHEET);
+  assert.equal(access('ben').role, 'admin', 'the form asks the same question');
+  await olga.click(member('ben') + ' button', 'Make Bookings');
+  await olga.pick(SHEET + ' select[name=giveTo]', 'anna@example.com');
+  await olga.click(SHEET + ' button[type=submit]', 'Make Bookings');
+  await olga.gone(SHEET);
+  await olga.sees('#access-feedback', 'Bookings access for ben@example.com. Anna got 2 customers.');
+  assert.deepEqual([access('ben').role, leadOf('hal'), leadOf('ivy')], ['bookings', 'anna@example.com', 'anna@example.com']);
+  await olga.sees(member('ben') + ' button', 'Make Admin');
+  // Nothing to give: the question has no list. Without a choice the work shows on the shared list, and the Team view has it at once.
+  await olga.click(member('ben') + ' button', 'Remove access');
+  await olga.sees(SHEET + ' .ws-has', 'Ben has no open work.');
+  assert.equal(await olga.run("document.querySelectorAll('.d-sheet select').length"), 0);
+  await olga.click(SHEET + ' button[type=submit]', 'Remove access');
+  await olga.sees('#access-feedback', 'Access removed for ben@example.com.');
+  assert.equal(access('ben').enabled, 0);
+  await olga.click(member('anna') + ' button', 'Remove access');
+  await olga.sees(SHEET + ' .ws-has', 'Anna is the lead of 3 customers and has ');
+  await olga.click(SHEET + ' button[type=submit]', 'Remove access');
+  await olga.sees('#access-feedback', 'Access removed for anna@example.com. The open work is on the shared list.');
+  await olga.run("location.hash = '#my-work'");
+  await switchTo(olga, 'Team');
+  await olga.sees(card('none', 'hal'));
+  assert.deepEqual(await olga.run(`[...document.querySelectorAll('${TEAM} .tw-col')].map((node) => node.dataset.who.split('@')[0])`), ['none', 'bea', 'cleo', 'olga']);
   await fits(olga, 'the team at the end');
   console.log('Passed the team view in a real browser.');
 } finally { await browser.close(); }

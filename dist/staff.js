@@ -11,8 +11,9 @@ import '/staff-crm.js';
 import '/staff-support.js';
 import '/staff-tasks.js';
 import { api, node, button, byId, tell, showList } from './portal-shared.js';
-import { openWorkSettings } from '/staff-work-settings.js';
-import { staffReady, whenViewOpens } from '/staff-crm-kit.js';
+import { workName } from '/staff-give.js';
+import { askLeaving, openWorkSettings } from '/staff-work-settings.js';
+import { customerChanged, staffReady, teamChanged, whenViewOpens } from '/staff-crm-kit.js';
 
 let can = new Set();
 const ROLE_LABEL = { owner: 'Owner', admin: 'Admin', bookings: 'Bookings' };
@@ -88,10 +89,12 @@ const accessForm = byId('booking-access-form');
 const accessFeedback = byId('access-feedback');
 const membersList = byId('booking-members');
 let accessUpdating = false;
+let teammates = []; // as the list shows them
 
 // Team access (owner only; the server checks it too). One row per teammate: role, change role, remove or give back.
 async function renderStaffAccess() {
   const { members } = await api('/api/staff/access');
+  teammates = members;
   // People who left stand last.
   showList(membersList, [...members].sort((a, b) => b.enabled - a.enabled).map(({ email, role, enabled, source }) => {
     const row = node('li', '', 's-member');
@@ -103,11 +106,15 @@ async function renderStaffAccess() {
       const other = role === 'admin' ? 'bookings' : 'admin';
       const work = button('Work', () => openWorkSettings(work, { email, roles: role !== 'bookings' }));
       work.setAttribute('aria-label', 'Work settings of ' + email);
-      actions.append(work, button('Make ' + ROLE_LABEL[other], () => saveStaffAccess(email, other, true)),
-        button('Remove access', async () => {
-          if (!window.confirm('Remove all access for ' + email + '?')) return;
-          await saveStaffAccess(email, role, false);
-        }));
+      // The question names what this person has and asks who gets it (staff-work-settings.js).
+      const leaving = (text, next, enabled) => {
+        const ask = button(text, async () => {
+          const answer = await askLeaving(ask, { email, role, leaves: !enabled });
+          if (answer) await saveStaffAccess(email, next, enabled, answer);
+        });
+        return ask;
+      };
+      actions.append(work, other === 'admin' ? button('Make Admin', () => saveStaffAccess(email, other, true)) : leaving('Make Bookings', other, true), leaving('Remove access', role, false));
     } else {
       actions.append(button('Give ' + label + ' access back', () => saveStaffAccess(email, role, true)));
     }
@@ -130,7 +137,14 @@ async function openStaffAccess(again = false) {
   }
 }
 
-async function saveStaffAccess(email, role, enabled) {
+// leaving: the answer to the question who gets the work. given: how much went over (updateStaffAccess, server/staff.mjs).
+const GIVEN = { customers: 'customer', roles: 'role', messages: 'message', website: 'website message', calls: 'call', tasks: 'task', chats: 'chat' };
+function whoHasIt({ giveTo, shared }, given = {}) {
+  if (!giveTo) return shared ? ' The open work is on the shared list.' : '';
+  const parts = Object.entries(GIVEN).filter(([key]) => given[key]).map(([key, word]) => given[key] + ' ' + word + (given[key] === 1 ? '' : 's'));
+  return parts.length ? ' ' + workName(giveTo) + ' got ' + parts.join(', ') + '.' : ' There was nothing to give to ' + workName(giveTo) + '.';
+}
+async function saveStaffAccess(email, role, enabled, leaving = null) {
   if (accessUpdating) return;
   if (enabled && role === 'admin' && !window.confirm('Give ' + email + ' admin access? They will see every customer’s profile, CVs and applications.')) return;
   accessUpdating = true;
@@ -138,9 +152,11 @@ async function saveStaffAccess(email, role, enabled) {
   for (const control of controls) control.disabled = true;
   accessFeedback.hidden = true;
   try {
-    const { member } = await api('/api/staff/access', { method: 'PUT', data: { email, role, enabled } });
+    const { member, given } = await api('/api/staff/access', { method: 'PUT', data: { email, role, enabled, ...(leaving?.giveTo ? { giveTo: leaving.giveTo } : {}) } });
     accessForm.reset();
-    tell(accessFeedback, member.enabled ? ROLE_LABEL[member.role] + ' access for ' + member.email + '.' : 'Access removed for ' + member.email + '.');
+    tell(accessFeedback, (member.enabled ? ROLE_LABEL[member.role] + ' access for ' + member.email + '.' : 'Access removed for ' + member.email + '.') + (leaving ? whoHasIt(leaving, given) : ''));
+    teamChanged();
+    if (leaving) customerChanged(null, { live: true, all: true }); // the lead of many customers can be another one now: every list asks again when it is seen
     await renderStaffAccess().catch(() => {
       tell(accessFeedback, 'Access was saved. Reload the page to update this list.');
     });
@@ -154,9 +170,13 @@ async function saveStaffAccess(email, role, enabled) {
   }
 }
 
-accessForm.addEventListener('submit', (event) => {
+accessForm.addEventListener('submit', async (event) => {
   event.preventDefault();
-  saveStaffAccess(accessForm.elements.email.value.trim(), accessForm.elements.role.value, true);
+  const email = accessForm.elements.email.value.trim(), role = accessForm.elements.role.value;
+  // An admin who gets "bookings" here is asked about like in the list.
+  const admin = role === 'bookings' && teammates.find((person) => person.enabled && person.role === 'admin' && person.email === email.toLowerCase());
+  const leaving = admin ? await askLeaving(accessForm.querySelector('[type=submit]'), { email: admin.email, role: 'admin', leaves: false }) : null;
+  if (!admin || leaving) saveStaffAccess(email, role, true, leaving);
 });
 
 // ---------- Screens that are read when they are opened ----------

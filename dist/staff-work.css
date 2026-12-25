@@ -129,6 +129,8 @@ body.staff-page .sh-told { min-height: 48px; padding: 10px 14px; border-radius: 
 body.staff-page .sh-told[aria-busy] { opacity: .6; }
 body.staff-page .sh-lines { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
 body.staff-page .sh-lines + .sh-why { margin: 8px 0 0; }
+/* What somebody has who leaves the team, in the question about it. */
+body.staff-page .ws-has { margin: 0; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
 /* Days away of one teammate: from and until beside each other. */
 body.staff-page .ws-days { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 12px; }
 body.staff-page .ws-days > button { grid-column: 1 / -1; justify-self: start; min-height: 44px; }
