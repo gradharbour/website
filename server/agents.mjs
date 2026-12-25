@@ -1078,6 +1078,6 @@ async function staffAgentsRoute(request, env, url, user) {
 // record that already exists, so one person's data never splits across two ids.
 async function canonicalUser(env, user) {
   if (!user) return user;
-  const existing = await stmt(env.DB, 'SELECT id FROM candidates WHERE email = ? COLLATE NOCASE AND id <> ? LIMIT 1', user.email, user.id).first();
-  return existing ? { ...user, id: existing.id } : user;
+  const { canonicalId } = await accountStanding.of(env, user);
+  return canonicalId ? accountStanding.move(user, { ...user, id: canonicalId }) : user;
 }

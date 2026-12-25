@@ -56,12 +56,31 @@ async function accountUser(request,env,url) {
   if (!accountSignInSettings(env,url)) return null;
   const token=accountCookieToken(request,ACCOUNT_SESSION_COOKIE);
   if (!token) return null;
-  const session=await stmt(env.DB,'SELECT account_id,email,name FROM account_sessions WHERE token_hash=? AND expires_at>?',
+  // The session, the customer record of its email and the team role in one statement: they were three calls on every request.
+  const session=await stmt(env.DB,`SELECT s.account_id,s.email,s.name,${accountStandingSql('s.email','s.account_id')}
+    FROM account_sessions s LEFT JOIN booking_access b ON b.email=s.email WHERE s.token_hash=?1 AND s.expires_at>?2`,
     await serviceHex(jobEncoder.encode(token)),now()).first();
   if (!session) return null;
-  const identity=accountIdentity(env,session.account_id,session.email,session.name);
+  const identity=accountStanding.keep(accountIdentity(env,session.account_id,session.email,session.name),session);
   return await accountPilotAccess(env,identity) ? identity : null;
 }
+
+// What one statement said about this person: the id of the customer record that has their email, and their line in the team list. It stays
+// beside the person's object, never in it, because that object is sent to the page. It is as old as the request: after a second it counts
+// for nothing and is read again, so a role taken away while a request waits for something slow is gone for it too.
+const accountStandingSql=(email,id)=>`(SELECT c.id FROM candidates c WHERE c.email=${email} COLLATE NOCASE AND c.id<>${id} LIMIT 1) AS canonicalId,
+    b.email IS NOT NULL AS granted,b.enabled,b.role`;
+const accountStanding={
+  known:new WeakMap(),
+  keep(user,row) { this.known.set(user,{canonicalId:row.canonicalId,grant:row.granted ? {enabled:row.enabled,role:row.role} : null,at:Date.now()}); return user; },
+  move(from,to) { this.known.set(to,this.known.get(from)); return to; },
+  async of(env,user) {
+    const row=this.known.get(user);
+    if (row && Math.abs(Date.now()-row.at)<1000) return row;
+    this.keep(user,await stmt(env.DB,`SELECT ${accountStandingSql('?1','?2')} FROM (SELECT 1) LEFT JOIN booking_access b ON b.email=?1`,user.email,user.id).first());
+    return this.known.get(user);
+  },
+};
 
 async function accountPilotAccess(env,identity) {
   if (!controlledPilotMode(env)) return true;
