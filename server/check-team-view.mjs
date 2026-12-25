@@ -95,6 +95,19 @@ try {
   assert.doesNotMatch(await olga.text(TEAM), /best|worst|score|rank/i, 'nobody is compared');
   await fits(olga, 'the team at 1280');
 
+  // Somebody who covers and is away too, or has left, covers nobody: the page says what is true.
+  settings('anna', { away_from: day(0), away_until: day(2) });
+  await olga.click(TEAM + ' button', 'Refresh');
+  await olga.sees(column('cleo'), 'Nobody covers · 1 customer');
+  await olga.sees(card('none', 'kim'));
+  sql.exec("DELETE FROM staff_people WHERE email = 'anna@example.com'; UPDATE staff_people SET cover_email = 'dan@example.com' WHERE email = 'cleo@example.com'");
+  await olga.click(TEAM + ' button', 'Refresh');
+  await olga.gone(card('none', 'ada'));
+  await olga.sees(column('cleo'), 'Nobody covers · 1 customer');
+  sql.exec("UPDATE staff_people SET cover_email = 'anna@example.com' WHERE email = 'cleo@example.com'");
+  await olga.click(TEAM + ' button', 'Refresh');
+  await olga.sees(column('cleo'), 'Anna covers');
+
   // ---------- Refresh, and a menu that is opened before the answer is there: nothing is drawn under it ----------
   browser.late('olga', 'GET /api/staff/work/team', 900);
   await olga.click(TEAM + ' button', 'Refresh');
@@ -312,20 +325,21 @@ try {
   await olga.sees(SHEET + ' h2', 'Work settings of Ben');
   assert.deepEqual(await choices(olga, 'limit'), ['As everybody (no limit)', 'No limit', '5', '8', '10', '12', '15', '20', '25', '30']);
   assert.deepEqual(await choices(olga, 'mail'), ['As everybody (on, at 08:15)', 'On', 'Off']);
-  assert.deepEqual(await choices(olga, 'cover'), ['Nobody, the work goes to the shared list', 'Anna', 'Cleo', 'Olga (you)'], 'only who may do the same work');
+  assert.deepEqual((await choices(olga, 'cover')).map((text) => text.replace(/ from .*/, '')), ['Nobody, the work goes to the shared list', 'Anna', 'Cleo, away', 'Olga (you)'], 'only who may do the same work, and who is away herself');
   assert.equal(await olga.run("document.querySelector('.d-sheet select[name=limit]').value"), '5');
   await olga.pick(SHEET + ' input[name=awayFrom]', day(2));
   await olga.click(SHEET + ' button[type=submit]', 'Save');
   await olga.sees(SHEET + ' [role=alert]', 'Choose the first and the last day away.');
   olga.problems.length = 0; // the refused answer
   await olga.pick(SHEET + ' input[name=awayUntil]', day(4));
-  await olga.pick(SHEET + ' select[name=cover]', 'anna@example.com');
+  await olga.pick(SHEET + ' select[name=cover]', 'cleo@example.com');
   await olga.pick(SHEET + ' select[name=limit]', '12');
   await olga.pick(SHEET + ' select[name=mail]', 'off');
   await olga.click(SHEET + ' button[type=submit]', 'Save');
   await olga.gone(SHEET);
   await olga.sees('.wk-toast', 'Saved. Ben is away from ');
-  assert.deepEqual({ ...kept('ben') }, { off: day(2), until: day(4), cover: 'anna@example.com', most: 12, mail: 0 });
+  await olga.sees('.wk-toast', 'Cleo covers, but is away from ');
+  assert.deepEqual({ ...kept('ben') }, { off: day(2), until: day(4), cover: 'cleo@example.com', most: 12, mail: 0 });
   assert.equal(await olga.run('document.activeElement.textContent'), 'Work', 'the keyboard is back at the button');
   // Ben changed something meanwhile: nothing is written over it, and the newer values are shown.
   await olga.click(member('ben') + ' button', 'Work');

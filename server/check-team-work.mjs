@@ -200,10 +200,16 @@ work();
   now = await places();
   assert.deepEqual(['role r1', 'support s1', 'role r4'].map((item) => now[item]), ['anna', 'anna', null], 'without a cover: the lead, else the shared list');
   assert.equal((await call(anna, '/api/staff/work?person=shared')).items.find((item) => item.id === 'r4').nobody, 'Ben is away');
-  // Cover goes one step only, and only to somebody who may do this kind of work.
-  sql.exec("UPDATE staff_people SET cover_email = 'anna@example.com'"); away('anna', 'ben');
+  // Cover goes one step only, and only to somebody who may do this kind of work. The screens name who covers, so an answer names nobody who does not.
+  const covers = async () => [(await call(olga, '/api/staff/work/team')).people.find(({ email }) => email === 'ben@example.com').away.cover, (await call(ben, '/api/staff/work')).me.away.cover];
+  sql.exec("UPDATE staff_people SET cover_email = 'anna@example.com'");
+  assert.deepEqual(await covers(), ['anna@example.com', 'anna@example.com']);
+  away('anna', 'ben');
   now = await places();
   assert.deepEqual(['role r1', 'role r2', 'role r4'].map((item) => now[item]), [null, null, null], 'two who are away and cover each other cover nobody');
+  assert.deepEqual(await covers(), [null, null], 'away as well: she covers nobody');
+  sql.exec("UPDATE staff_people SET cover_email = 'gone@example.com' WHERE email = 'ben@example.com'");
+  assert.deepEqual(await covers(), [null, null], 'who left the team covers nobody');
   sql.exec("DELETE FROM staff_people WHERE email = 'anna@example.com'"); sql.exec("UPDATE staff_people SET cover_email = 'bea@example.com'"); own('website', 'w1', 'ben'); own('task', 't2', 'ben');
   now = await places();
   assert.deepEqual(['role r4', 'website w1', 'task t2'].map((item) => now[item]), [null, 'bea', null], 'bookings may cover a website message, no role and no task of a colleague');
@@ -329,10 +335,11 @@ work();
 {
   fresh(); clock = RealDate.parse('2026-12-29T10:00:00.000Z');
   const path = (who) => '/api/staff/work/people/' + who + '@example.com', seen = await call(anna, path('anna'));
-  assert.deepEqual(seen, { email: 'anna@example.com', version: 0, awayFrom: null, awayUntil: null, cover: null, limit: null, mail: null, everybody: { limit: 0, mail: true, mailHour: 8 }, mayCover: ['olga@example.com', 'ben@example.com'], mayLimit: false });
+  assert.deepEqual(seen, { email: 'anna@example.com', version: 0, awayFrom: null, awayUntil: null, cover: null, limit: null, mail: null, everybody: { limit: 0, mail: true, mailHour: 8 }, mayCover: ['olga@example.com', 'ben@example.com'], coverAway: {}, mayLimit: false });
   const saved = await call(anna, path('anna'), { method: 'PATCH', data: { version: 0, awayFrom: '2026-12-30', awayUntil: '2027-01-02', cover: 'ben@example.com' } });
   assert.deepEqual([saved.version, saved.awayFrom, saved.awayUntil, saved.cover], [1, '2026-12-30', '2027-01-02', 'ben@example.com']);
   assert.deepEqual((await call(anna, '/api/staff/work')).me.next, { from: '2026-12-30', until: '2027-01-02', cover: 'ben@example.com' });
+  assert.deepEqual((await call(ben, path('ben'))).coverAway, { 'anna@example.com': { from: '2026-12-30', until: '2027-01-02' } }, 'who chooses a cover hears that she is away herself');
   // An old copy changes nothing and gets the newer row. The same values again write nothing.
   const lines = () => one('SELECT COUNT(*) AS n FROM staff_activity').n, count = lines();
   const late = await call(anna, path('anna'), { method: 'PATCH', data: { version: 0, mail: false }, status: 409 });

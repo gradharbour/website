@@ -24,7 +24,8 @@ export async function openWorkSettings(button, { email, own = false, roles = tru
   try { was = await api(path); } catch (error) { workToast('These settings did not load: ' + error.message, { bad: true }); return; } finally { button.removeAttribute('aria-busy'); }
   if (!button.isConnected) return;
   const { everybody } = was, day = (label, name) => labelled(label, name, { kind: 'date', max: '2100-12-31' });
-  const cover = labelled('Covered by', 'cover', { hint: 'Gets the work on these days. It comes back by itself.', options: [['', 'Nobody, the work goes to the shared list'], ...was.mayCover.map((who) => [who, workName(who) + you(who)]).sort((a, b) => a[1].localeCompare(b[1]))] });
+  const daysOf = ({ from, until }) => (from === until ? 'on ' + dayLabel(from) : 'from ' + dayLabel(from) + ' to ' + dayLabel(until)), off = was.coverAway;
+  const cover = labelled('Covered by', 'cover', { hint: 'Gets the work on these days. It comes back by itself.', options: [['', 'Nobody, the work goes to the shared list'], ...was.mayCover.map((who) => [who, workName(who) + you(who) + (off[who] ? ', away ' + daysOf(off[who]) : '')]).sort((a, b) => a[1].localeCompare(b[1]))] });
   const limit = roles ? labelled('Roles a day', 'limit', { disabled: !was.mayLimit, hint: was.mayLimit ? 'The Team view says when somebody has more. Nothing is taken away.' : 'An owner changes this.',
     options: [['', 'As everybody (' + (everybody.limit || 'no limit') + ')'], ['0', 'No limit'], ...LIMITS.map((count) => [String(count), String(count)])] }) : null;
   const mail = labelled('Morning email', 'mail', { hint: 'What is late or due today, on working days. No email when there is nothing.', options: [['', 'As everybody (' + (everybody.mail ? 'on, at ' + String(everybody.mailHour).padStart(2, '0') + ':15' : 'off') + ')'], ['on', 'On'], ['off', 'Off']] });
@@ -47,7 +48,9 @@ export async function openWorkSettings(button, { email, own = false, roles = tru
       const now = await api(path, { method: 'PATCH', data: { version: was.version, ...data } });
       if (form.isConnected) closeSheet();
       teamChanged();
-      workToast('Saved.' + (now.awayFrom && now.awayUntil >= dublinDay() ? ' ' + (own ? 'You are' : workName(email) + ' is') + ' away from ' + dayLabel(now.awayFrom) + ' to ' + dayLabel(now.awayUntil) + ', ' + (now.cover ? workName(now.cover) + ' covers.' : 'nobody covers.') : ''));
+      const days = now.coverAway[now.cover], both = days && days.from <= now.awayUntil && now.awayFrom <= days.until;
+      workToast('Saved.' + (now.awayFrom && now.awayUntil >= dublinDay() ? ' ' + (own ? 'You are' : workName(email) + ' is') + ' away ' + daysOf({ from: now.awayFrom, until: now.awayUntil }) + ', '
+        + (now.mayCover.includes(now.cover) ? workName(now.cover) + ' covers' + (both ? ', but is away ' + daysOf(days) + '. Then the work goes to the shared list.' : '.') : 'nobody covers.') : ''));
     } catch (error) {
       if (!form.isConnected) { workToast(error.message, { bad: true }); return; }
       if (error.status === 409 && error.answer?.current) { was = error.answer.current; fill(); }

@@ -74,6 +74,8 @@ function workTeamOf(team, rows, saved, today = todayInDublin()) {
     // A task may be read by its own person and by those who see every task, so only one of them can cover it.
     return [email, cover && !cover.away && roleCan(cover.role).includes(group === 'task' ? 'tasks-all' : need) ? cover.email : null];
   }))]));
+  // The screens name who covers: only somebody who really does this work today, not a colleague who is away as well or who left.
+  for (const { email, role, away } of people.values()) if (away) away.cover = does[roleCan(role).includes('ops') ? 'ops' : 'desk'].get(email) ?? null;
   return { today, settings, people, rows: own, does, assignMail: crmSettingOf('tasks', saved.get('tasks') ?? null).assignMail };
 }
 // The one place that says who has an item: its own person or who covers for them, else the lead of its customer or who covers for the lead,
@@ -675,8 +677,10 @@ async function workNeedsDigest(env, at) {
 
 // Who may cover for somebody: everybody whose role allows the same work.
 const workMayCover = (team, email) => [...team.people.values()].filter((person) => person.email !== email && (roleCan(person.role).includes('ops') || !roleCan(team.people.get(email).role).includes('ops'))).map((person) => person.email);
+// Which of them are away now or later, so nobody is chosen who is not there.
+const workCoverAway = (team, email) => Object.fromEntries(workMayCover(team, email).map((who) => [who, team.people.get(who).away || team.people.get(who).next]).filter(([, days]) => days).map(([who, { from, until }]) => [who, { from, until }]));
 const workPersonView = (row, team, email, can) => ({ email, version: row?.version || 0, awayFrom: row?.away_from ?? null, awayUntil: row?.away_until ?? null, cover: row?.cover_email ?? null, limit: row?.daily_limit ?? null,
-  mail: row && row.daily_mail !== null ? row.daily_mail === 1 : null, everybody: { limit: team.settings.roleLimit, mail: team.settings.mail, mailHour: team.settings.mailHour }, mayCover: workMayCover(team, email), mayLimit: can.includes('settings') });
+  mail: row && row.daily_mail !== null ? row.daily_mail === 1 : null, everybody: { limit: team.settings.roleLimit, mail: team.settings.mail, mailHour: team.settings.mailHour }, mayCover: workMayCover(team, email), coverAway: workCoverAway(team, email), mayLimit: can.includes('settings') });
 const WORK_STALE = 'These settings changed since you opened them. The newer ones are shown now.';
 async function workPersonRoute(request, env, user, can, email) {
   if (email && email !== user.email && !can.includes('settings')) fail(403, 'Only an owner opens the settings of a colleague.');
