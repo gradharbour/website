@@ -90,9 +90,11 @@ export function reached(item) {
   return { shortlisted: true, approved: submitted || has.has('approved'), submitted, reply, interview, offer };
 }
 
-// The score of a CV: who scored it, the points, and what they mean (staff-scores.js holds the limits).
+// The score of a CV: who scored it, the points, and what they mean (staff-scores.js holds the limits; limits here are those of one customer).
 export { scoreText };
-export const scoreChip = (score, kind) => (Number.isFinite(score) ? chip([scoreText(score, kind), scoreWord(score, kind)].filter(Boolean).join(' · '), scoreTone(score, kind)) : null);
+export const scoreChip = (score, kind, limits) => (Number.isFinite(score) ? chip([scoreText(score, kind), scoreWord(score, kind, limits)].filter(Boolean).join(' · '), scoreTone(score, kind, limits)) : null);
+// The same for one CV of a customer: the goal it was measured against, else the customer's own of today (cvLimits of their progress), as in its panel.
+export const cvChip = (cv, limits) => scoreChip(cv.atsScore, cv.atsKind, cv.atsKind === 'ats-hound' ? { ...limits, goal: cv.atsDetail?.goal ?? limits.goal } : {});
 
 // ---------- Small parts ----------
 export function meter(ratio, label, tone = '') {

@@ -40,6 +40,7 @@ function fetchFile(href) {
 }
 
 // Draws the pages into `box` at its width. Returns the number of pages.
+export { drawPages as cvPages };
 async function drawPages(href, box, label) {
   box.replaceChildren(el('p', { class: 'cd-ws-sub', role: 'status', text: 'Loading the CV…' }));
   try {
@@ -70,8 +71,19 @@ async function drawPages(href, box, label) {
   }
 }
 
+// The words of a CV as one text.
+export async function cvText(href) {
+  const [pdf, data] = await Promise.all([loadReader(), fetchFile(href)]);
+  const task = pdf.getDocument({ data: data.slice(), isEvalSupported: false });
+  const doc = await task.promise;
+  const pages = [];
+  for (let n = 1; n <= doc.numPages && n <= MAX_PAGES; n += 1) pages.push((await (await doc.getPage(n)).getTextContent()).items.map((item) => item.str + (item.hasEOL ? '\n' : '')).join(''));
+  task.destroy?.();
+  return pages.join('\n');
+}
+
 let dialog = null;
-function openLarge(href, filename) {
+export function openLarge(href, filename) {
   if (!dialog) {
     dialog = el('dialog', { class: 'cv-view-dialog', 'aria-label': 'CV' });
     dialog.addEventListener('click', (event) => { if (event.target === dialog) dialog.close(); });
