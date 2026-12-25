@@ -460,19 +460,21 @@ async function customerRows(db, team, customers, today) {
 
 // One customer, by id or email: the same row as in the list. The customer's window opens from any screen, also for somebody the
 // list of 200 leaves out, and asks for its own row again after a change (staff-customer-window.js).
-async function founderCustomer(db, team, customer) {
+// reading: the emails of the team, still being read (crmTeam), so that read goes to the database with the first ones here.
+async function founderCustomer(db, reading, customer) {
   const today = todayInDublin();
-  const found = await all(stmt(db, customerRowQuery('WHERE c.id = COALESCE((SELECT id FROM candidates WHERE id = ?1), (SELECT id FROM candidates WHERE email = ?1 COLLATE NOCASE))'), customer));
+  const [team, found] = await Promise.all([reading, all(stmt(db, customerRowQuery('WHERE c.id = COALESCE((SELECT id FROM candidates WHERE id = ?1), (SELECT id FROM candidates WHERE email = ?1 COLLATE NOCASE))'), customer))]);
   if (!found.length) fail(404, 'This customer was not found.');
   return json({ today, customers: await customerRows(db, team, found, today) });
 }
 
-async function founderProgress(db, team = new Set()) {
+async function founderProgress(db, reading) {
   const today = todayInDublin();
   const { one, list } = readTogether(db);
   const dayStart = dublinToUtc(today, 0, 0).toISOString();
   const dayEnd = dublinToUtc(today, 23, 59).toISOString();
-  const [customers, accounts, calls, followUps, deliverables, leads] = await Promise.all([
+  const [team, customers, accounts, calls, followUps, deliverables, leads] = await Promise.all([
+    reading,
     list(customerRowQuery(`ORDER BY c.id IN (SELECT candidate_id FROM customer_services WHERE removed_at IS NULL AND expires_on >= ?1) DESC,
         c.id IN (SELECT m.candidate_id FROM matches m WHERE ${matchWaitingSql('m')}) DESC,
         ap.candidate_id IS NOT NULL DESC, c.created_at DESC, c.id LIMIT ${FOUNDER_ACCOUNTS}`), today),
@@ -530,8 +532,9 @@ async function founderCustomerPipeline(db, candidateId) {
 }
 
 // Founder command centre: totals, the application pipeline across customers, this week's bookings and the weekly mail run.
-// Read-only and reached only through the primary-owner check in worker.mjs.
+// Read-only and reached only through the primary-owner check in worker.mjs. All its reads go in one call.
 async function founderOverview(db) {
+  const { one, list } = readTogether(db);
   const today = todayInDublin();
   const day = Date.parse(today + 'T00:00:00Z');
   // Each window starts at Irish midnight, as the Operations date filters do (in Irish summer time, 23:00 UTC the day before).
@@ -546,31 +549,31 @@ async function founderOverview(db) {
     // reply that comes now to an older application is not in it (QA 23 Dec 2026). It is the customer's own rule (progressFirstReach):
     // a message in the engine's mailbox or one that Apply Desk read or the team recorded, but never a receipt; an interview or an
     // offer counts too; and one application counts once.
-    stmt(db, `SELECT COUNT(CASE WHEN day >= ?1 THEN 1 END) AS today, COUNT(CASE WHEN day >= ?2 THEN 1 END) AS week, COUNT(CASE WHEN day >= ?3 THEN 1 END) AS month,
+    one(`SELECT COUNT(CASE WHEN day >= ?1 THEN 1 END) AS today, COUNT(CASE WHEN day >= ?2 THEN 1 END) AS week, COUNT(CASE WHEN day >= ?3 THEN 1 END) AS month,
         COUNT(CASE WHEN day >= ?3 AND (outcome OR EXISTS (SELECT 1 FROM application_updates u WHERE u.application_id = application AND ${employerSql('u.category', progressFrom('reply'))})
           OR EXISTS (SELECT 1 FROM job_mail_events e WHERE e.work_id = role AND ${employerSql('e.category', progressFrom('reply'))})) THEN 1 END) AS replies
       FROM (SELECT a.id AS application, a.match_id AS role, ${SENT_DAY} AS day, COALESCE(a.first_interview_at, a.first_offer_at) IS NOT NULL AS outcome FROM applications a
         UNION ALL SELECT NULL, id, delivery_day, 0 FROM delegated_work WHERE state = 'emailed')`,
-    today, week.startDay, sinceDay(29)).first(),
-    stmt(db, `SELECT COUNT(*) AS total, COUNT(CASE WHEN ${firstReachSql('interview')} >= ?1 THEN 1 END) AS interviews,
-        COUNT(CASE WHEN ${firstReachSql('offer')} >= ?1 THEN 1 END) AS offers FROM applications a`, since(29)).first(),
-    stmt(db, 'SELECT COUNT(DISTINCT candidate_id) AS total FROM matches WHERE created_at >= ?', activeSince(today)).first(),
+    today, week.startDay, sinceDay(29)),
+    one(`SELECT COUNT(*) AS total, COUNT(CASE WHEN ${firstReachSql('interview')} >= ?1 THEN 1 END) AS interviews,
+        COUNT(CASE WHEN ${firstReachSql('offer')} >= ?1 THEN 1 END) AS offers FROM applications a`, since(29)),
+    one('SELECT COUNT(DISTINCT candidate_id) AS total FROM matches WHERE created_at >= ?', activeSince(today)),
     // New leads leave out spam, as the leads board does (staffLeads in funnel.mjs).
-    stmt(db, `SELECT COUNT(*) AS total FROM funnel_leads l WHERE l.created_at >= ?
-      AND NOT EXISTS (SELECT 1 FROM public_enquiries s WHERE s.id = l.enquiry_id AND s.spam_status = 'spam')`, since(6)).first(),
-    stmt(db, "SELECT COUNT(*) AS total FROM intro_calls WHERE status = 'booked' AND starts_at >= ? AND starts_at < ?",
-      dublinToUtc(today, 0, 0).toISOString(), dublinToUtc(today, 23, 59).toISOString()).first(),
+    one(`SELECT COUNT(*) AS total FROM funnel_leads l WHERE l.created_at >= ?
+      AND NOT EXISTS (SELECT 1 FROM public_enquiries s WHERE s.id = l.enquiry_id AND s.spam_status = 'spam')`, since(6)),
+    one("SELECT COUNT(*) AS total FROM intro_calls WHERE status = 'booked' AND starts_at >= ? AND starts_at < ?",
+      dublinToUtc(today, 0, 0).toISOString(), dublinToUtc(today, 23, 59).toISOString()),
     // 200 applications: every follow-up that is due, the newest interviews and offers, then the newest of the rest. By last
     // change alone, the ones that needed work were the first to drop out (QA 23 Dec 2026, A3, B7 and H7).
-    pipelineRows((query, ...params) => all(stmt(db, query, ...params)), `SELECT a.id FROM applications a
+    pipelineRows(list, `SELECT a.id FROM applications a
       ORDER BY COALESCE(a.follow_up_on <= ? AND a.status IN ('submitted', 'interview'), 0) DESC,
         a.id IN (SELECT id FROM applications WHERE status IN ('interview', 'offer') ORDER BY updated_at DESC, id LIMIT 100) DESC,
         a.updated_at DESC, a.id LIMIT 200`, today),
-    all(stmt(db, `SELECT c.id, c.kind, c.name, c.email, c.starts_at AS startsAt, c.status, c.duration_min AS durationMin, c.created_at AS createdAt,
+    list(`SELECT c.id, c.kind, c.name, c.email, c.starts_at AS startsAt, c.status, c.duration_min AS durationMin, c.created_at AS createdAt,
         l.score AS leadScore, l.target_role AS leadRole, l.phone, e.message
         FROM intro_calls c LEFT JOIN funnel_leads l ON l.id = ${FORM_BOOKING_FIT_CHECK} LEFT JOIN public_enquiries e ON e.id = c.enquiry_id
-        WHERE c.starts_at >= ? AND c.starts_at < ? ORDER BY c.starts_at LIMIT 100`, dublinToUtc(today, 0, 0).toISOString(), weekEnd)),
-    stmt(db, "SELECT MAX(sent_at) AS lastSent, SUM(CASE WHEN sent_at IS NULL THEN 1 ELSE 0 END) AS pending FROM service_mail WHERE kind LIKE 'week%'").first(),
+        WHERE c.starts_at >= ? AND c.starts_at < ? ORDER BY c.starts_at LIMIT 100`, dublinToUtc(today, 0, 0).toISOString(), weekEnd),
+    one("SELECT MAX(sent_at) AS lastSent, SUM(CASE WHEN sent_at IS NULL THEN 1 ELSE 0 END) AS pending FROM service_mail WHERE kind LIKE 'week%'"),
   ]);
   const [month, replies] = [applied?.month || 0, applied?.replies || 0];
   return json({
@@ -608,9 +611,9 @@ async function staffServicesRoute(request, env, url, user) {
   const { pathname } = url;
   const method = request.method;
   if (pathname === '/api/staff/progress' && method === 'GET') {
-    const team = new Set((await crmTeam(env)).map((person) => person.email));
+    const reading = crmTeam(env).then((people) => new Set(people.map((person) => person.email)));
     const customer = url.searchParams.get('customer');
-    return customer ? founderCustomer(env.DB, team, field(customer, 'Customer', 320)) : founderProgress(env.DB, team);
+    return customer ? founderCustomer(env.DB, reading, field(customer, 'Customer', 320)) : founderProgress(env.DB, reading);
   }
   if (pathname === '/api/staff/overview' && method === 'GET') {
     const customer = url.searchParams.get('customer');

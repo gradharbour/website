@@ -629,7 +629,7 @@ try {
     assert.deepEqual(page.problems, [], DOWN);
     // Everything it reads is the customer's, through the address that writes down who looked. Nothing is sent.
     const others = page.requests.filter((line) => / \/api\//.test(line) && !line.startsWith('GET /api/staff/candidates/ada/view/'));
-    assert.deepEqual([...new Set(others)], ['GET /api/session']);
+    assert.deepEqual([...new Set(others)], []);
     await page.close();
     console.log("Passed the team's look: the same page and papers, and nothing to change.");
   }

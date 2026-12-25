@@ -38,6 +38,10 @@ async function candidateRoute(request, env, url, user) {
   fail(404, 'This page was not found.');
 }
 
+// What Operations asks when it opens. These only read, and each asked for its lists one call each, although it needed them at the same
+// time: the database gets them as one batch (gatherReads, job-updates.mjs), one trip instead of four to eleven.
+const READ_TOGETHER = new Set(['contact', 'tasks', 'apply-queue', 'progress', 'alerts', 'application-service', 'whatsapp'].map((name) => '/api/staff/' + name));
+
 async function api(request, env, url) {
   const { pathname } = url;
   await securityRateLimit(request, env, pathname);
@@ -105,10 +109,11 @@ async function api(request, env, url) {
     if (!roleCan(role).includes(need)) {
       fail(403, ['team', 'delete', 'service-control', 'settings', 'export', 'knowledge-publish'].includes(need) ? 'Primary owner access is required.' : 'Your team role does not include this.');
     }
-    const response = pathname === '/api/staff/application-service' && request.method === 'GET' ? await serviceOperations(env, user, role)
+    const answering = request.method === 'GET' && READ_TOGETHER.has(pathname) ? { ...env, DB: gatherReads(env.DB) } : env;
+    const response = pathname === '/api/staff/application-service' && request.method === 'GET' ? await serviceOperations(answering, user, role)
       : pathname === '/api/staff/application-service/deletion' ? await serviceApproveDeletion(request, env, user)
         : pathname === '/api/staff/application-service/integrations' ? await jobToggle(request, env, user)
-          : await staffRoute(request, env, url, user);
+          : await staffRoute(request, answering, url, user);
     await trackRequest(env, 'staff', user, request, pathname, response);
     return response;
   }

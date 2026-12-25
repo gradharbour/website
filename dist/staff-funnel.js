@@ -1,11 +1,11 @@
 import { api, byId, node, tell, showList, dateLabel, button, refocus } from './portal-shared.js';
-import { whenStaffReady } from '/staff-crm-kit.js';
+import { firstLoad, whenStaffReady } from '/staff-crm-kit.js';
 
 // The funnel of the last 30 days in Operations > Growth: the steps from a visit to a customer, where leads come from, whom to follow up, and
 // the calls that still need an answer.
 const funnelFeedback = byId('funnel-feedback');
-async function loadFunnel() {
-  const data = await api('/api/staff/funnel');
+async function loadFunnel(ask = api) {
+  const data = await ask('/api/staff/funnel');
   byId('funnel-steps').replaceChildren(...data.steps.map((step, index) => {
     const before = index ? data.steps[index - 1].total : 0;
     const tr = node('tr');
@@ -45,7 +45,7 @@ async function loadFunnel() {
 byId('refresh-funnel')?.addEventListener('click', () => loadFunnel().catch((error) => tell(funnelFeedback, error.message, true)));
 
 // The funnel is for owners and admins (the 'ops' permission). Booking staff never ask for it, so their console shows no
-// 403 errors (QA 17 Dec H15); it stays hidden, and the server refuses the request anyway.
+// 403 errors (QA 17 Dec H15); it stays hidden, and the server refuses the request anyway. Today asks the same at the start.
 whenStaffReady((staff) => {
-  if (staff.can.has('ops')) loadFunnel().catch((error) => tell(funnelFeedback, error.message, true));
+  if (staff.can.has('ops')) loadFunnel(firstLoad).catch((error) => tell(funnelFeedback, error.message, true));
 });
