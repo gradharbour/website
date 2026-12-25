@@ -138,7 +138,8 @@ export function closeSheet() {
   onClose = null;
   if (back?.isConnected) back.focus({ preventScroll: true });
 }
-scrim.addEventListener('click', leave);
+// Not on the second click of a double click: it was meant for the row under it, which opened this sheet with the first one.
+scrim.addEventListener('click', (event) => { if (!(event.detail > 1)) leave(); });
 sheet.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); leave(); return; }
   if (event.key !== 'Tab') return;
