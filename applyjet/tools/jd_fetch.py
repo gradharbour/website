@@ -85,7 +85,9 @@ def ats(url):
 def direct(url):
     if "linkedin.com" in url:
         return None
-    r = requests.get(url, headers=H, timeout=30)
+    sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "gradharbour"))
+    import sources_ie
+    r = sources_ie.advert(url, headers=H, timeout=30)
     if r.ok and len(r.text) > 2000:
         txt = plain(re.sub(r"<(script|style|nav|footer|header)[^>]*>.*?</\1>", " ", r.text, flags=re.S | re.I))
         return txt if len(txt) > 800 else None

@@ -4,8 +4,8 @@
  "date": "2026-12-24T13:55:06Z",
  "licence": "MIT, the text is in applyjet/LICENSE",
  "lists": {
-  "allow.txt": "883551c64677885ca9f7dfb0da015b5c7cacfccbe747086a15ab01c003c79373",
-  "changes.txt": "0e0f534cc91d5388a7a967b78d0d201f8d863a2b89c829c86c91622257c81f39"
+  "allow.txt": "46f50739b9ce292712749dc5db2c2ec85151962bfd79f62e8d467e4aefa10982",
+  "changes.txt": "87ffaab3f22b68555bd6173095a9c86f7591c8da93ca82d396876d719f861e41"
  },
  "replaced": {
   ".claude/agents/apply-assistant.md": "754dbc385216ef92fa9a631b3a0fe175acbbb003b3393b4659908adb1e93a865",
@@ -140,13 +140,13 @@
   "tools/guard.py": "a8ff7e83cf8037e2875b8d9b552f694ec9a37a44946e3059e7f22b8b00c99ace",
   "tools/humanize_check.py": "6403c95771766e0e93723f9605708df7d1585834817eb8ebd8c9b03cc3a7e183",
   "tools/insights.py": "f3cc5a8c14161f2f29b208bb53c441c0f49fd84f74b5b9d35d1b244422ebe105",
-  "tools/jd_fetch.py": "018b0da609bedc383bb26e391c52e4d07043a1a9c5c1a19cd9540d6dfa8c99d2",
+  "tools/jd_fetch.py": "c7978f3207741cd7d36a198644bbcdb48b3f02ec58f250bb7c757a9651fbfe89",
   "tools/keyword_score.py": "5c211f9b898855f61ea6dc2a493e6afef88e37079964c9c0d6d4c62a87f0fe7c",
   "tools/letter2docx.py": "9394ddea36fed9bc85871437f6bd42135909b19408228441b7f845455602050c",
   "tools/linkedin_scan.py": "655f197a41800b243b421bfb2be7c9b1120ce5a0df766c84a900ce736d262bdd",
   "tools/md2docx_v7.py": "ceb04c223cd6fef699549c0e858941c651e80834615d5b98e42cdf2405980e8f",
   "tools/netcall.py": "45e8e1cbd6d864087cdf81d82f249dddf7b25b478acac01569efb9d8e33e12ae",
-  "tools/open_check.py": "1be1f9ded1aee6969e32fa1d6b0fb0420a3c93502577615f5712d90e46f3536b",
+  "tools/open_check.py": "e1c49d993e2c23555f58032a801e9be09a0426c682c2f0eeba87353ed2ab1ea4",
   "tools/page_fill.py": "65466aa17de3ac075b04049ad31ca20f73ca1420161c641913030aad64883a07",
   "tools/pagecount.py": "91968caaf664d3b45d505878d8c403d1842b2ce718147767abe2df2974e94be4",
   "tools/pick_projects.py": "b567eee787b9074bd66a5e2690be4d1ac93f57542529705095b85e1f6ef9f228",

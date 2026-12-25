@@ -2117,3 +2117,26 @@ why: names only what is here
 ====
 """What the tests of config and format share: a private folder for every setting, and a web server on this computer.
 >>>>
+
+=== tools/open_check.py
+why: a link comes from outside, so for our customers it may lead to a public address only, and so may every address it sends us on to
+<<<<
+        import requests
+        r = requests.get(url, headers=H, timeout=timeout, allow_redirects=allow_redirects)
+====
+        sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "gradharbour"))
+        import sources_ie
+        r = sources_ie.advert(url, headers=H, timeout=timeout, allow_redirects=allow_redirects)
+>>>>
+
+=== tools/jd_fetch.py
+why: the same for the text of an advert
+<<<<
+    r = requests.get(url, headers=H, timeout=30)
+    if r.ok and len(r.text) > 2000:
+====
+    sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "gradharbour"))
+    import sources_ie
+    r = sources_ie.advert(url, headers=H, timeout=30)
+    if r.ok and len(r.text) > 2000:
+>>>>

@@ -126,8 +126,9 @@ def decide_linkedin(code, text):
 def _get(url, timeout, as_json=False, allow_redirects=True):
     """-> (code, body, final_url). Never raises."""
     try:
-        import requests
-        r = requests.get(url, headers=H, timeout=timeout, allow_redirects=allow_redirects)
+        sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "gradharbour"))
+        import sources_ie
+        r = sources_ie.advert(url, headers=H, timeout=timeout, allow_redirects=allow_redirects)
         body = None
         if as_json:
             try:

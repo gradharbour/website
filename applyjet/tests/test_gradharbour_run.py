@@ -23,6 +23,7 @@ import config  # noqa: E402
 
 sys.path.append(str(base.ROOT / "gradharbour"))
 import progress  # noqa: E402
+import linkedin_profile  # noqa: E402
 import run  # noqa: E402
 
 REPORT = """# Acme Foods, Digital Marketing Executive
@@ -267,6 +268,31 @@ class Repairs(Engine):
         self.assertIn("no live", self.tool("deliver", "nora-byrne", "interview", "--status", "delivered", "--send", ok=False)["error"])
         self.assertEqual(self.op("state")["leases"], [])
 
+    def test_linkedin_profile(self):
+        """the profile check in 12 parts: both scores and every part arrive, and nothing goes for a customer whom the team paused"""
+        cid, = self.customers("p-nora", services={"application-support": "2099-12-31", "linkedin": "2099-12-31"})
+        self.tool("pull", cid)
+        folder = self.home / "clients" / cid / "linkedin"
+        folder.mkdir()
+        seen = "\n".join(f"{k}: {v}" for k, v in {"date": "2026-12-10", **dict.fromkeys(linkedin_profile.YES_NO, "no"), **dict.fromkeys(linkedin_profile.COUNTS, 0), "top_skills": "Mailchimp", "last_activity": "none"}.items())
+        (folder / "before.md").write_text(f"# LinkedIn profile\n{seen}\n\n## Headline\nDigital Marketing Executive for food companies | 31% open rate\n", encoding="utf-8")
+
+        def go(*args, code=0):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out), unittest.mock.patch.dict(os.environ, {"APPLYJET_CLIENT": cid}):
+                self.assertEqual(linkedin_profile.main(["start", *args]), code, out.getvalue())
+            self.said.append(out.getvalue())
+            return out.getvalue()
+        self.assertIn("Nothing was sent", go())
+        self.assertEqual(self.there("p-nora")["deliverables"], [])
+        self.assertIn("Before: 10 of 100", go("--send"))
+        row, = self.there("p-nora")["deliverables"]
+        self.assertEqual((row["status"], row["score"], row["score_before"], len(json.loads(row["detail_json"])["parts"])), ("in_progress", None, 10, 12))
+        self.op("desk", id="p-nora", on=False)
+        self.assertIn("paused the daily work", go("--send", code=1))      # GradHarbour says so
+        self.tool("roster", "--save")
+        self.assertIn("Nothing was done", go("--send", code=1))           # and from then on we know it ourselves
+
 
 class Hour(Engine):
     """The hour of work: gradharbour/run.py with the real server, and an agent that does what the plan says."""
@@ -278,9 +304,11 @@ class Hour(Engine):
         def boards():
             self.asked += 1
             yield from self.board
-        patch = unittest.mock.patch.object(run, "boards", boards)
-        patch.start()
-        self.addCleanup(patch.stop)
+        self.lists = []                                          # what was asked of the employers' own lists
+        for where, name, fake in ((run, "boards", boards), (run.sources_ie, "scan", lambda days, sites: self.lists.append(list(sites)) or [])):
+            patch = unittest.mock.patch.object(where, name, fake)
+            patch.start()
+            self.addCleanup(patch.stop)
 
     def advert(self, company, title="Digital Marketing Executive", **more):
         return {"company": company, "title": title, "location": "Hybrid, Cork, Ireland", "url": f"https://job-boards.greenhouse.io/{db.slug(company)}/jobs/1", "posted": TODAY,
@@ -440,6 +468,22 @@ class Hour(Engine):
         order = self.op("state")["orders"][-1]
         self.assertEqual((order["state"], order["message"]), ("failed", "The new CV was not made: The model gave up"))
         self.assertEqual(self.there("p-omar")["working"][-1]["state"], "failed")
+
+    def test_employers_lists(self):
+        """Workday is asked only when somebody has it on, and its jobs go to nobody else"""
+        self.customers("p-nora", "p-omar")
+        self.board.clear()
+        found = [self.advert("Vandelay", location="Cork, Ireland", url="https://vandelay.wd3.myworkdayjobs.com/Careers/job/Cork/Digital-Marketing-Executive_R-204417", source="Workday"),
+                 self.advert("Wonka", location="Cork, Ireland", url="https://apply.workable.com/j/AB12CD34", source="Workable")]
+        with unittest.mock.patch.object(run.sources_ie, "scan", lambda days, sites: self.lists.append(list(sites)) or found):
+            with contextlib.closing(db.Store()) as store:
+                list(run.employers(store))
+            self.assertEqual(self.lists.pop(), ["workable", "personio"])
+            self.op("settings", id="p-omar", settings={"sources.sites.workday.on": True, "schedule.max_per_run": 2})
+            self.go("start")
+        self.assertEqual(self.lists, [["workday", "workable", "personio"]])
+        has = {c: {d["company"] for d in self.folder(c).values()} for c in ("nora-byrne", "omar-haddad")}
+        self.assertEqual(has, {"nora-byrne": {"Wonka"}, "omar-haddad": {"Wonka", "Vandelay"}})
 
     def test_open_check_order(self):
         """an order to look at the adverts needs no model"""

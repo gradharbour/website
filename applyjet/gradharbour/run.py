@@ -33,6 +33,7 @@ import db  # noqa: E402
 import gradharbour as gh  # noqa: E402  tools/gradharbour.py
 import progress  # noqa: E402
 import run_schedule  # noqa: E402
+import sources_ie  # noqa: E402
 import tracker  # noqa: E402
 import world  # noqa: E402
 import ws  # noqa: E402
@@ -44,7 +45,8 @@ OTHERS = ("followup", "apply", "ready_to_submit", "close", "skip")    # steps of
 CV_STEPS = ("keywords", "write", "build", "gates", "fix-resume")
 NOTHING = 3                                              # exit code of start: no model is needed
 SITES = {"greenhouse": r"greenhouse\.io", "ashby": r"ashbyhq\.com", "lever": r"lever\.co", "linkedin": r"linkedin\.com", "indeed": r"indeed\.",
-         "workday": r"myworkday(jobs|site)\.com", "irishjobs": r"irishjobs\.ie", "jobsie": r"(//|\.)jobs\.ie"}
+         "workday": r"myworkday(jobs|site)\.com", "irishjobs": r"irishjobs\.ie", "jobsie": r"(//|\.)jobs\.ie",
+         "workable": r"workable\.com", "personio": r"personio\.(de|com)"}
 
 
 def tool(cid, *words, timeout=300):
@@ -65,6 +67,13 @@ def boards():
     yield from ats_boards.scan(POOL_DAYS, all_roles=True)
 
 
+def employers(store):
+    """The jobs in Ireland that employers list themselves (sources_ie.py). A site that no customer has switched on is not read. Without
+    a word from GradHarbour, Workday is off and the two others are on, as in its list of settings."""
+    team = [gh.engine(cid) for cid in gh.linked(store)]
+    yield from sources_ie.scan(POOL_DAYS, [s for s in sources_ie.LISTS if any(x.get(f"sources.sites.{s}.on", s != "workday") for x in team)])
+
+
 def jobs_found(link):
     """The open jobs of GradHarbour's page Jobs found."""
     after = {"since": "", "after": ""}
@@ -80,14 +89,14 @@ def jobs_found(link):
             return
 
 
-def pool(link, problems):
+def pool(link, store, problems):
     """Every job that is open somewhere, read once in two hours for everybody. The file is beside the database and holds nothing about a customer."""
     path = os.path.join(os.path.dirname(os.path.abspath(ws.db_path())), "gradharbour-jobs.json")
     kept = ws.read_json(path) or {}
     if 0 <= time.time() - kept.get("at", 0) < POOL_TIME:
         return kept["jobs"]
     rows, seen = [], set()
-    for name, read in (("Jobs found", lambda: jobs_found(link)), ("the job boards", boards)):        # Jobs found first: a person looked at those
+    for name, read in (("Jobs found", lambda: jobs_found(link)), ("the job boards", boards), ("the lists of employers", lambda: employers(store))):        # Jobs found first: a person looked at those
         try:
             for j in read():
                 key = db.job_link(j.get("url"))
@@ -323,7 +332,7 @@ def begin(link, store, cid, row, orders, person, problems):
         cvs=min(most, room, row["need"] or (most if "run" in kinds else 0)) if new else 0, only_orders=bool(kept) and not new))
     clients.sync(store, cid)
     if kinds & {"run", "find"} or row["for"].get("find"):
-        dropped = search(store, cid, wanted_pool(link, problems), max(5, min(MOST_ROLES, 3 * (row["need"] or most))))
+        dropped = search(store, cid, wanted_pool(link, store, problems), max(5, min(MOST_ROLES, 3 * (row["need"] or most))))
         gh.set_run(store, cid, lambda run: run.update(dropped=dropped))
     for o in [o for o in kept if o["kind"] == "open-check"]:
         for k, d in clients.rows(cid, store).items():
@@ -357,9 +366,9 @@ def begin(link, store, cid, row, orders, person, problems):
 POOL = []                                                # the pool of this process, read when the first customer needs it
 
 
-def wanted_pool(link, problems):
+def wanted_pool(link, store, problems):
     if not POOL:
-        POOL.append(pool(link, problems))
+        POOL.append(pool(link, store, problems))
     return POOL[0]
 
 
