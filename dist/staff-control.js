@@ -347,6 +347,7 @@ function askMany(kind, ids, rest = 0) {
       out.replaceChildren(...[el('p', { class: 'ctl-sentence', text: sentence(kind, changed.length, refused, true) }), why(refused), el('div', { class: 'cd-ws-actions' }, act('Close', closeSheet))].filter(Boolean));
       out.focus({ preventScroll: true });
       s.picked.clear();
+      paintRows(); // the bar goes now: closed before the list is back, the sheet would give the keyboard to a button that goes a moment later
       await load(); // once, after all of them
     } catch (error) { failedWith(error, () => look(change)); }
   }

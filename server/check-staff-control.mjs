@@ -301,6 +301,8 @@ try {
     await page.press('Enter');
     await page.sees('.ctl-sentence', 'Pause for 1 customer.');
     assert.equal(await on('className'), 'button primary', 'the one button has the keyboard');
+    // The list comes back slowly, and the person is faster: the sheet is closed before it is there.
+    await page.run("(() => { const real = fetch; globalThis.fetch = async (path, more) => { if (String(path).endsWith('/api/staff/engine')) await new Promise((resolve) => setTimeout(resolve, 900)); return real(path, more); }; })()");
     await page.press('Enter');
     await page.sees('.ctl-sentence', 'Paused for 1 customer.');
     await page.press('Escape');
