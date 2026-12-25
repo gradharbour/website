@@ -865,6 +865,17 @@ try {
     await owner.reload();
     const openRule = async (id) => { await owner.until(`document.querySelector('.wf-node[data-id="rule:${id}"]')`, 'the automation'); await owner.run(`document.querySelector('.wf-node[data-id="rule:${id}"]').focus()`); await owner.press('Enter'); await owner.sees('.wf-rule-form'); };
     const save = async () => { await owner.click('.d-sheet .button', 'Save changes'); await owner.sees('.wf-rule-form .portal-feedback', 'Saved.'); await owner.press('Escape'); await owner.gone('.d-sheet .wf-rule-form'); };
+    // The map draws all its cards again whenever something of it is read again. Somebody who is on a card with the keyboard stays on it: before,
+    // the next Enter went nowhere, and since the parts of this screen come later that happened while it was still filling up.
+    await owner.until(`document.querySelector('.wf-node[data-id="rule:${ids[0]}"]')`, 'the automation');
+    assert.deepEqual(await owner.run(`(async () => {
+      const card = () => document.querySelector('.wf-node[data-id="rule:${ids[0]}"]');
+      const old = card();
+      old.focus();
+      document.getElementById('refresh-workflow').click();
+      for (let i = 0; i < 200 && card() === old; i += 1) await new Promise((done) => setTimeout(done, 50));
+      return [card() !== old, document.activeElement === card()];
+    })()`), [true, true], 'the map was drawn again, and the keyboard is still on the same card');
     await openRule(ids[0]);
     assert.equal(await owner.run(`document.querySelector('.wf-rule-form select[name="filterValue"]').selectedOptions[0].text`), 'LinkedIn');
     await owner.pick('.wf-rule-form [name="filterValue"]', 'whatsapp');
