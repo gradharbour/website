@@ -290,10 +290,13 @@ function tellNews({ all, changes }) {
     if (all || changes.some(({ area }) => !areas || areas.includes(area))) outdated.add(path);
   }
 }
+// These two answers go through every application there is, and the free plan of the database counts each row it reads. So one more minute
+// lies between two questions for every 500 applications: 1 minute today, 11 minutes at 5,000. Refresh and the person's own change ask at once.
+const often = () => Math.min(15, 1 + Math.floor((known(OVERVIEW)?.pipelineTotal || 0) / 500));
 // What a tab shows, and how many minutes lie at least between two questions while the tab stays open (0: once is enough).
 const NEEDS = {
-  today: () => [[OVERVIEW, 1], [PROGRESS, 1], [FUNNEL, 5], [ENGINE, 5], ...(folds.has('activity') ? [[ACTIVITY, 1]] : [])],
-  pipeline: () => [[listPath(), 1], [PROGRESS, 0]],
+  today: () => [[OVERVIEW, often()], [PROGRESS, often()], [FUNNEL, 5], [ENGINE, 5], ...(folds.has('activity') ? [[ACTIVITY, 1]] : [])],
+  pipeline: () => [[listPath(), often()], [PROGRESS, 0]],
   engine: () => [[ENGINE, 1], [OVERVIEW, 5]],
 };
 const isOld = ([path, minutes]) => {

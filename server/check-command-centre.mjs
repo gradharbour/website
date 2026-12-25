@@ -214,7 +214,8 @@ assert.deepEqual(report.cohort, { applications: 2, interviews: 2 });
   insert(`INSERT INTO application_updates (id,application_id,candidate_id,source,category,received_at,added_by,created_at) VALUES ('u-offer-only','a-offer-only','bob','email','offer',?,'agent:x',?)`, fixtureTime, fixtureTime);
   const [day] = (await call('/api/staff/reporting' + range, { headers: owner })).daily;
   assert.deepEqual([day.applications, day.interviews, day.offers], [3, 3, 1]);
-  sql.prepare("UPDATE application_updates SET received_at = ? WHERE id = 'u-offer-only'").run(at);
+  // Written down on the day it came: a message can never be dated after that (updateReceivedAt in customer-links.mjs).
+  sql.prepare("UPDATE application_updates SET received_at = ?1, created_at = ?1 WHERE id = 'u-offer-only'").run(at);
   const after = (await call('/api/staff/overview', { headers: owner })).totals;
   assert.deepEqual([after.interviews - before.interviews, after.offers - before.offers], [1, 1]);
   sql.exec("DELETE FROM application_updates WHERE id = 'u-offer-only'; DELETE FROM applications WHERE id = 'a-offer-only'; DELETE FROM matches WHERE id = 'm-offer-only'");
@@ -349,7 +350,9 @@ console.log('Passed operations reporting, combined calendar and employer inbox: 
   assert.ok(plan(phones).some((step) => /SEARCH l USING INDEX funnel_leads_email/.test(step)), plan(phones).join('\n'));
   // The replies of an application too: its own rows only, so the count does not read every employer message again for each one.
   const answers = plan(asked.find((statement) => /AS replies/.test(statement.query))).filter((step) => /^(SCAN|SEARCH) [ue] /.test(step));
-  assert.deepEqual(answers.map((step) => step.split(' USING ')[0]), ['SEARCH u', 'SEARCH e'], answers.join('\n'));
+  // The interviews and the offers are counted in the same statement, and it looks everything up as well.
+  assert.deepEqual(answers.slice(0, 2).map((step) => step.split(' USING ')[0]), ['SEARCH u', 'SEARCH e'], answers.join('\n'));
+  assert.ok(answers.every((step) => /^SEARCH . USING .*INDEX/.test(step)), answers.join('\n'));
 
   // One customer's applications, whatever their age: the console asks for them when it filters by customer (H7).
   const cian = await get('/api/staff/overview?customer=cian');
@@ -1019,6 +1022,17 @@ console.log('Passed Today and Customers with real amounts of data: sent dates, r
     job.classList.remove('is-dragging');
     assert.equal(minute(), 1);
     await page.settle();
+
+    // The more applications there are, the more each question reads: with 1,200 of them it is asked every 3 minutes.
+    const many = await command('pipeline', { fetch: async (path, options) => {
+      const answer = await site(path, options);
+      return String(path).includes('/overview') ? Response.json({ ...await answer.json(), pipelineTotal: 1200 }) : answer;
+    } });
+    await many.until(() => many.rows().length, 'the applications');
+    const after = (minutes) => { const now = Date.now; Date.now = () => now() + minutes * 61000; many.document.dispatchEvent(new Event('visibilitychange')); Date.now = now; return many.asked().length; };
+    many.asked();
+    assert.deepEqual([after(1), after(2), after(3)], [0, 0, 1]);
+    await many.settle();
   });
   assert.deepEqual(wrong, []);
 }
