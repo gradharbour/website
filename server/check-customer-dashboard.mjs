@@ -859,7 +859,7 @@ try {
       browser.answer('ada', 'GET /api/progress', 200, { ...real, sessions: [], applications: [{ ...rest, ...change }] });
       await page.goto('/dashboard');
       await page.reload();
-      await page.sees('.c-next');
+      await page.sees('#next-title'); // the card itself stands there before the answer does
       const steps = (await values(page, '.c-next-item strong')).filter((text) => text.includes('Company j-6'));
       assert.deepEqual(steps, next ? [next, ...(next.startsWith('Interview') ? ['Prepare for Company j-6'] : [])] : [], name + ': next for you');
       if (next) assert.deepEqual(await page.run(`[...document.querySelectorAll('a.c-next-item')].filter((link) => link.textContent.includes('Prepare')).map((link) => link.getAttribute('href'))`), ['#book?job=j-6'], name);
@@ -938,6 +938,28 @@ try {
       assert.deepEqual(await measure('.d-sheet'), { wide: 0, small: [] }, 'one role');
     }
     assert.deepEqual(page.problems, [], DOWN);
+    await page.close();
+  }
+  { // The smallest phone: a step of the strip stays one word. A break inside a word is the only way one word takes two lines.
+    const page = await show('ada', '/dashboard', { width: 320, height: 640, theme: 'light' });
+    await page.click('.cp-bar a[href="#applications"]');
+    const names = await page.run(`(async () => {
+      const found = [];
+      for (const row of document.querySelectorAll('#applications .cp-row')) {
+        row.click();
+        await new Promise((done) => setTimeout(done, 60));
+        for (const node of document.querySelectorAll('.d-sheet .tl-strip .tl-name')) {
+          const range = document.createRange(); range.selectNodeContents(node);
+          found.push({ word: node.textContent, lines: new Set([...range.getClientRects()].map((box) => Math.round(box.top))).size });
+        }
+        document.querySelector('.d-sheet-close').click();
+        await new Promise((done) => setTimeout(done, 60));
+      }
+      return found;
+    })()`);
+    assert.ok(names.some((name) => name.word === 'Interview'), 'a role with an interview has the most steps');
+    assert.deepEqual(names.filter((name) => name.word && !name.word.includes(' ') && name.lines > 1), [], 'no step is broken inside its word');
+    assert.equal(await page.run('document.documentElement.scrollWidth - innerWidth'), 0);
     await page.close();
   }
   console.log('Passed a phone: every tab fits a 390 pixel screen, and every control is large enough for a finger.');

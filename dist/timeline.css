@@ -18,6 +18,8 @@
 .tl-strip :is([data-state="now"], [data-state="end"]) .tl-name { color: var(--ink); font-weight: 650; }
 .tl-strip .tl-name { max-width: 100%; overflow-wrap: anywhere; }
 .tl-strip time { font-size: 12px; font-variant-numeric: tabular-nums; }
+/* Five steps on the smallest phone: the words get smaller before one of them breaks. */
+@media (max-width: 359px) { .tl-strip { font-size: 11.5px; letter-spacing: -.02em; } .tl-strip > li { padding: 0; } }
 
 /* ---------- The list ---------- */
 .tl-list { display: grid; margin: 0; padding: 0; list-style: none; }
