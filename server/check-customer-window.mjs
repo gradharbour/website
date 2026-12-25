@@ -925,6 +925,25 @@ try {
     assert.equal(await page.run(`document.querySelector('.cd-ws-tools select').value`), 'applications');
     await page.press('Escape');
     await page.gone('.cd-ws');
+    // A window that a button opened is one step further: Back closes it and leads to where the person was, not out of Operations.
+    await page.run(`location.hash = '#customers'`);
+    await page.sees(card('ada'), 'Ada');
+    const steps = await page.run('history.length');
+    for (const way of ['the first time', 'and again after it was closed by hand']) {
+      await page.click(card('ada') + ' .cd-name', 'Ada');
+      await page.until(loaded, 'the window ' + way);
+      await page.until(`location.hash.startsWith('#customers?customer=ada')`, 'its address ' + way);
+      await page.run('history.back()');
+      await page.gone('.cd-ws');
+      await place(page, '#customers');
+      await page.until(`document.activeElement?.matches('${card('ada')} .cd-name')`, 'the keyboard on the name ' + way);
+      await page.click(card('ada') + ' .cd-name', 'Ada');
+      await page.until(loaded, 'the window once more');
+      await page.press('Escape');
+      await page.gone('.cd-ws');
+      await place(page, '#customers');
+    }
+    assert.ok(await page.run('history.length') <= steps + 1, 'opening and closing it does not fill the way back');
     assert.deepEqual(page.problems.splice(0).filter((item) => !item.includes('409 (Conflict)')), []);
     console.log('Passed CVs, emails and reports, and the account: a job account saved, shown, marked, handed over and removed, and every recorded step.');
   }

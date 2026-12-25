@@ -91,15 +91,21 @@ function closed() {
   const { address } = win;
   win.address = null;
   if (address === null) return;
-  if (location.hash.startsWith(PLACE)) history.replaceState(history.state, '', location.pathname + location.search + address);
+  // After a window of its own step that is a second step at the same address: the next window opened from here takes it (keepAddress).
+  if (location.hash.startsWith(PLACE)) history.replaceState(win.stepped ? { windowAt: address } : null, '', location.pathname + location.search + address);
   const back = win.opener?.isConnected ? win.opener : document.querySelector('[data-customer="' + CSS.escape(pane?.id || '') + '"] .cd-name');
   back?.focus();
 }
+// A window that a button opened is a step further, so that Back closes it and leads to where the person was. What happens in it, and a window
+// that an address opened, stays the same step.
 function keepAddress() {
   const { pane } = win;
   const query = new URLSearchParams({ customer: pane.id, tab: win.tab });
   for (const name of ['job', 'topic']) if (pane.options[name]) query.set(name, pane.options[name]);
-  history.replaceState(history.state, '', location.pathname + location.search + PLACE + query);
+  const inside = location.hash.startsWith(PLACE);
+  if (!inside) win.stepped = true;
+  const same = inside || (history.state?.windowAt ?? null) === location.hash;
+  history[same ? 'replaceState' : 'pushState'](null, '', location.pathname + location.search + PLACE + query);
 }
 
 function paintHead() {
@@ -184,6 +190,8 @@ async function open({ id = '', email = '', row = null, tab = 'overview', job = '
     win.opener = document.activeElement;
     // An address that opened the window is no place to come back to.
     win.address = location.hash.startsWith(PLACE) ? '#customers' : location.hash;
+    win.scrolled = scrollY;
+    win.stepped = false;
     box.showModal();
   }
   // The answers of the first tab are asked for at the same time as the customer.
@@ -258,10 +266,14 @@ window.addEventListener('gh:work-changed', async ({ detail }) => {
 function fromAddress() {
   if (location.hash.startsWith(PLACE)) {
     const query = new URLSearchParams(location.hash.slice(PLACE.length));
-    if (query.get('customer')) { open({ id: query.get('customer'), tab: query.get('tab') || '', job: query.get('job') || '', topic: query.get('topic') || '' }); return; }
+    if (query.get('customer')) { win.stepped = false; open({ id: query.get('customer'), tab: query.get('tab') || '', job: query.get('job') || '', topic: query.get('topic') || '' }); return; }
   }
-  // A link in the window went to another screen, or the person went back: the window closes and leaves the address alone.
-  if (win.box?.open) { win.address = null; win.box.close(); }
+  // A link in the window went to another screen, or the person went back: the window closes and leaves the address alone. Back where it was
+  // opened, the page stands as far down as before and the keyboard is on what opened it.
+  if (!win.box?.open) return;
+  if (win.address === location.hash) scrollTo({ top: win.scrolled, behavior: 'instant' });
+  else win.address = null;
+  win.box.close();
 }
 
 whenStaffReady((staff) => {
