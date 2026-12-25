@@ -514,8 +514,10 @@ await qa('ticks and one Decline for many, with a reason; what stays says why', a
   bar.querySelector('select').value = 'location';
   yes = false; await bar.fire('submit'); await settle(); yes = true;
   assert.deepEqual(sentToServer, [], 'asked first');
+  button(bar, 'Decline 3 roles').focus();
   await bar.fire('submit'); await settle();
   assert.equal(sentToServer[0], 'POST /api/staff/apply-queue/decline {"roles":["no-1","no-2","no-3"],"reason":"location"}');
+  assert.equal(document.activeElement, button(row('no-3'), 'Details'), 'the bar goes away, and the keyboard goes on in the list');
   assert.equal(status(), 'Declined 2 roles. 1 role stayed. mate@example.invalid is working on this role.');
   assert.deepEqual([rows(), bar.hidden], [['no-3', 'no-4', 'no-5'], true]);
   tick('no-3').checked = true; await tick('no-3').fire('change');

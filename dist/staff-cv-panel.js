@@ -168,16 +168,22 @@ export function cvPanel(first, { asked = () => {} } = {}) {
     const done = (text) => el('span', { class: 'cd-ws-sub cvp-asked', role: 'status', tabindex: '-1', text });
     if (order) return done(order.said + (order.askedBy ? ' by ' + order.askedBy : ''));
     if (no) return null;
-    return opens('Improve CV', (button) => miniForm('Improve this CV', [takeBack ? note('This role is approved. A new CV takes the approval back, and the team decides again.') : null,
-      labelled('What should be better', 'note', { kind: 'textarea', rows: '3', maxlength: '500', hint: 'A note for the writer. It can stay empty.' })].filter(Boolean), takeBack ? 'Take the approval back and ask' : 'Ask for a new CV', async (form) => {
-      const { asked: [made], refused: [refused] } = await api('/api/staff/engine/orders', { method: 'POST', data: { kind: 'cv', customers: [cv.customer.id], matchId: cv.role.id, note: form.elements.note.value.trim(), ...(takeBack ? { takeBack: true } : {}) } });
-      if (!made && refused?.code !== 'open') throw new Error(refused?.why || 'Not asked.');
-      const said = done(made ? 'Asked just now. The new version comes here when it is written.' : refused.why);
-      place.replaceChildren();
-      button.replaceWith(said);
-      said.focus();
-      asked(takeBack);
-    }, { onCancel: () => { place.replaceChildren(); button.setAttribute('aria-expanded', 'false'); button.focus(); } }));
+    return opens('Improve CV', (button) => {
+      const cancel = () => { place.replaceChildren(); button.setAttribute('aria-expanded', 'false'); button.focus(); };
+      const form = miniForm('Improve this CV', [takeBack ? note('This role is approved. A new CV takes the approval back, and the team decides again.') : null,
+        labelled('What should be better', 'note', { kind: 'textarea', rows: '3', maxlength: '500', hint: 'A note for the writer. It can stay empty.' })].filter(Boolean), takeBack ? 'Take the approval back and ask' : 'Ask for a new CV', async (form) => {
+        const { asked: [made], refused: [refused] } = await api('/api/staff/engine/orders', { method: 'POST', data: { kind: 'cv', customers: [cv.customer.id], matchId: cv.role.id, note: form.elements.note.value.trim(), ...(takeBack ? { takeBack: true } : {}) } });
+        if (!made && refused?.code !== 'open') throw new Error(refused?.why || 'Not asked.');
+        const said = done(made ? 'Asked just now. The new version comes here when it is written.' : refused.why);
+        place.replaceChildren();
+        button.replaceWith(said);
+        said.focus();
+        asked(takeBack);
+      }, { onCancel: cancel });
+      // Escape closes the form alone, not the window or the role around it.
+      form.addEventListener('keydown', (event) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); cancel(); } });
+      return form;
+    });
   }
 
   load(first);

@@ -519,6 +519,12 @@ try {
     await page.sees('.cd-role[open] summary', 'Waiting for the team');
     await page.sees('.cd-role[open] .cd-role-body', 'Ready to decide');
     assert.equal(await page.run(`document.querySelector('.cd-role[open] a.button[href^="#"]').getAttribute('href')`), '#apply-queue?match=' + dune);
+    // Escape closes the form of "Improve CV" and nothing else: the window with the role stays, and the keyboard is back on the button.
+    await page.click('.cd-role[open] .cvp .button', 'Improve CV');
+    await page.until(`document.activeElement?.name === 'note'`, 'the keyboard in the note');
+    await page.press('Escape');
+    await page.gone('.cvp-place form');
+    assert.deepEqual(await page.run(`[document.querySelector('.cd-ws').open, document.activeElement.textContent, document.activeElement.getAttribute('aria-expanded')]`), [true, 'Improve CV', 'false']);
     await call('/api/staff/apply-queue/' + dune + '/decide', { method: 'POST', headers: owner, data: { decision: 'approve' } });
     await tab(page, 'Overview');
     await page.click('.cd-path button', 'Roles found');

@@ -379,7 +379,7 @@ function insideOf(item) {
   const inside = el('div', { class: 'aq-inside' }, packPanel(item),
     item.cvId ? cv.panel : el('p', { class: 'cd-ws-sub', text: 'No tailored CV yet, so there is nothing to look at.' }));
   inside.addEventListener('keydown', (event) => {
-    // Escape in a form of the panel closes that form, not the role.
+    // A form in the panel takes its own Escape.
     if (event.key !== 'Escape' || event.defaultPrevented || event.target.closest('form')) return;
     toggleRole(item);
   });
@@ -516,6 +516,7 @@ function declineBar() {
     if (!why.value) { tell('Say why you decline these roles.', true); why.focus(); return; }
     if (send.disabled || !window.confirm('Decline ' + plural(roles.length, 'role') + '? They leave the queue, and nobody can take that back.')) return;
     send.disabled = true;
+    const typed = bar.contains(document.activeElement); // the bar goes away, so the keyboard needs another place
     try {
       const { declined, refused } = await api(BASE + '/decline', { method: 'POST', data: { roles, reason: why.value } });
       for (const id of roles) ticked.delete(id);
@@ -527,6 +528,7 @@ function declineBar() {
       tell('Declined ' + plural(declined.length, 'role') + '.' + (refused.length ? ' ' + plural(refused.length, 'role') + ' stayed. ' + [...reasons].map(([text, n]) => text + (n > 1 ? ' (' + n + ')' : '')).join(' ') : ''), Boolean(refused.length));
       await readQueue();
       paint();
+      if (typed && bar.hidden) (parts.list.querySelector('.aq-details') || parts.box).focus({ preventScroll: true });
     } catch (error) { tell(error.message, true); }
     send.disabled = false;
   });
