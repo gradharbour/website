@@ -448,7 +448,10 @@ async function jobsFillTick(env, at = now()) {
   const again = chosen.filter((row) => row.again).map((row) => row.id);
   const saved = await batch(db, [
     ...tidy, ...(again.length ? [stmt(db, "DELETE FROM job_fits WHERE state = 'suggested' AND candidate_id IN (SELECT value FROM json_each(?1))", JSON.stringify(again))] : []),
-    ...chosen.map((row) => fitSave(db, FIT_MARK + ':' + row.id, { since: row.more ? row.last.updatedAt : newest.at, after: row.more ? row.last.id : newest.id, rev: row.rev, day: today }, at)), markNow(),
+    // How far each of them was compared. Whoever was deleted while this ran is not written about any more.
+    stmt(db, `INSERT INTO automation_state (key, value, updated_at) SELECT '${FIT_MARK}:' || c.id, v.value ->> 'state', ?2 FROM json_each(?1) v JOIN candidates c ON c.id = v.value ->> 'id' WHERE true
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, JSON.stringify(chosen.map((row) => ({ id: row.id,
+      state: { since: row.more ? row.last.updatedAt : newest.at, after: row.more ? row.last.id : newest.id, rev: row.rev, day: today } }))), at), markNow(),
     stmt(db, `INSERT INTO job_fits (candidate_id, job_id, score, why_json, changed_by, created_at, updated_at) SELECT c.id, j.id, v.value ->> 'score', v.value ->> 'why', 'system', ?2, ?2 FROM json_each(?1) v
       JOIN candidates c ON c.id = v.value ->> 'customer' JOIN job_finds j ON j.id = v.value ->> 'job' AND j.status = 'open' WHERE true ON CONFLICT DO NOTHING RETURNING candidate_id`, JSON.stringify(good), at),
     // One line for the run, so that open screens read the numbers again. It names nobody.

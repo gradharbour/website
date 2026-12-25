@@ -340,6 +340,22 @@ said('c1');
 run = await tick();
 assert.deepEqual([suggested('c1'), suggested('c1', 'skipped'), run.result.customers], [['Staff Nurse', 'Junior Nurse'], ['Data Analyst'], 1]);
 assert.ok(suggested('c2').length > 90, 'nobody else changes');
+// Somebody is deleted while a run is on its way: it writes nothing about them any more, also not that they were compared.
+person('cut');
+find('Data Analyst', { company: 'In between' });
+time(5);
+{
+  const batch = DB.batch;
+  let sent = 0;
+  DB.batch = (list) => {
+    if (++sent === 4) for (const query of ["DELETE FROM automation_state WHERE key = 'jobs-fill:cut'", "DELETE FROM applydesk_autopilot WHERE candidate_id = 'cut'", "DELETE FROM customer_services WHERE candidate_id = 'cut'", "DELETE FROM application_permissions WHERE candidate_id = 'cut'", "DELETE FROM candidates WHERE id = 'cut'"]) put(query);
+    return batch(list);
+  };
+  try { await P.tick(env, time(5)); } finally { DB.batch = batch; }
+  assert.ok(sent >= 4);
+}
+assert.deepEqual([suggested('cut'), rows("SELECT key FROM automation_state WHERE key LIKE 'jobs-fill:cut%'")], [[], []], 'nothing of somebody who was deleted in the meantime');
+for (let i = 0; i < 4; i++) await tick();
 // Another lowest fit for one customer, and "Off".
 const setting = (id, values) => { put(`INSERT INTO engine_settings (candidate_id, settings_json, updated_by, updated_at) VALUES (?, ?, 'owner@example.com', ?) ON CONFLICT(candidate_id) DO UPDATE SET settings_json = excluded.settings_json`, id, JSON.stringify(values), time()); said(id); };
 setting('c2', { 'schedule.min_fit': 90 });
