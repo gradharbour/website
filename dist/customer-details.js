@@ -353,7 +353,8 @@ const came = address.searchParams.get('mailbox');
 if (came) {
   address.searchParams.delete('mailbox');
   history.replaceState(null, '', address);
-  tell(boxSaid, came === 'connected' ? 'Your job-search mailbox is connected.' : 'The mailbox is not connected. Please try again with a separate address.', came !== 'connected');
+  tell(boxSaid, { connected: 'Your job-search mailbox is connected.', wrong: 'This is another Gmail than the one we apply with. Please try again and choose that address at Google.',
+    unticked: 'Reading your mail was not allowed at Google. Please try again and tick the box for Gmail.', taken: 'This address can not be connected. Please write to us.', expired: 'That took too long. Please try again.' }[came] || 'The mailbox is not connected. Please try again.', came !== 'connected');
   byId('mailbox').open = true;
 }
 

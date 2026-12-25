@@ -280,6 +280,8 @@ const firstCv=sql.prepare('SELECT filename,docx_filename AS docx,docx_key AS doc
 assert.match(firstCv.filename,/^Test-Candidate-CV-.+\.pdf$/);
 assert.match(firstCv.docx,/^Test-Candidate-CV-.+\.docx$/);
 assert.equal(firstCv.docxKey,'candidate-cv-docx/'+first.find(item=>item.cvId).cvId);
+// The one Gmail a customer may connect is the one they apply with.
+sql.exec("INSERT INTO customer_addresses (candidate_id,jobs_email) VALUES ('candidate','jobsearch@example.com')");
 const auth=await jsonCall('/api/application-service/mailbox/connect',post);
 const google=new URL(auth.url);
 assert.equal(google.origin,'https://accounts.google.com');
@@ -1081,9 +1083,10 @@ async function pilotConnect(expected) {
   assert.equal(url.searchParams.get('scope'),'https://www.googleapis.com/auth/gmail.readonly');
   const result=await request('/api/application-service/mailbox/callback?code=test-code&state='+url.searchParams.get('state'));
   assert.equal(new URL(result.headers.get('location')).searchParams.get('mailbox'),expected);
+  older();
 }
 testGmailProfile='unexpected@example.com';
-await pilotConnect('unconnected');
+await pilotConnect('wrong');
 testGmailProfile=pilotConfig.mailbox;
 await pilotConnect('connected');
 env.GRADHARBOUR_PILOT_DELIVERY_ENABLED='false';

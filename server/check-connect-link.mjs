@@ -65,7 +65,7 @@ async function call(path, options = {}, status = 200) {
   assert.equal(response.status, status, (options.method || '') + ' ' + path + ' ' + text.slice(0, 400));
   return /json/.test(response.headers.get('content-type') || '') ? JSON.parse(text) : text;
 }
-const write = (query, ...args) => sql.prepare(query).run(...args), one = (query, ...args) => sql.prepare(query).get(...args), list = (query, ...args) => sql.prepare(query).all(...args);
+const write = (query, ...args) => sql.prepare(query).run(...args), one = (query, ...args) => sql.prepare(query).get(...args), list = (query, ...args) => sql.prepare(query).all(...args).map((row) => ({ ...row }));
 const iso = (days) => new Date(Date.now() + days * 86400000).toISOString();
 const day = (days) => new Date(Date.now() + days * 86400000).toLocaleDateString('en-CA', { timeZone: 'Europe/Dublin' });
 async function customer(id, { service = true, jobs = '' } = {}) {
@@ -139,4 +139,39 @@ const mailbox = async (id, address, { send = 0, since = iso(-3), token = 'refres
   write('DELETE FROM job_mailboxes');
 }
 
-say('Connecting a Gmail by a link: the key, reading only');
+// ---------- Only the Gmail they apply with ----------
+{
+  // The customer's own button. Answers with what the page says afterwards.
+  const own = async (id, name) => {
+    const { url } = await call('/api/application-service/mailbox/connect', { method: 'POST', headers: person(id) });
+    const back = await raw('/api/application-service/mailbox/callback?code=code-' + name + '&state=' + new URL(url).searchParams.get('state'), { headers: person(id) });
+    return new URL(back.headers.get('location')).searchParams.get('mailbox');
+  };
+  const rows = () => list('SELECT candidate_id AS id, address, disconnected_at AS off, can_send AS send FROM job_mailboxes ORDER BY 1');
+  google.is = { jobs: { name: 'jobs', address: 'aoife.jobs@gmail.com' }, private: { name: 'private', address: 'aoife.private@gmail.com' }, dots: { name: 'dots', address: 'aoifejobs@googlemail.com' }, bob: { name: 'bob', address: 'bob@example.com' },
+    unticked: { name: 'unticked', address: 'aoife.jobs@gmail.com', scope: 'openid' }, team: { name: 'team', address: 'admin@example.com' } };
+  assert.equal(await own('aoife', 'private'), 'wrong');
+  assert.deepEqual([rows(), google.revoked], [[], ['refresh-private']], 'nothing is stored, and Google gets its permission back');
+  assert.equal(await own('aoife', 'unticked'), 'unticked');
+  assert.equal(await own('aoife', 'nobody'), 'unconnected');
+  assert.deepEqual([rows(), google.revoked.splice(0)], [[], ['refresh-private', 'refresh-unticked']]);
+  for (const down of ['never', 500]) { google.down = down; assert.equal(await own('aoife', 'jobs'), 'unconnected'); }
+  google.down = null;
+  // Gmail does not look at the dots, and is called googlemail.com in some countries.
+  assert.equal(await own('aoife', 'dots'), 'connected');
+  assert.deepEqual([rows(), google.revoked], [[{ id: 'aoife', address: 'aoifejobs@googlemail.com', off: null, send: 0 }], []]);
+  assert.ok(!one('SELECT encrypted_token AS t FROM job_mailboxes').t.includes('refresh'));
+  // Without an address of its own it is the one the customer logs in with. It was refused before.
+  assert.equal(await own('bob', 'bob'), 'connected');
+  // An address of the team, of the company or of another customer stays refused, also when it is the expected one.
+  await customer('carol');
+  for (const [address, name] of [['admin@example.com', 'team'], ['aoife.jobs+x@gmail.com', 'jobs']]) {
+    write('INSERT OR REPLACE INTO customer_addresses (candidate_id, jobs_email) VALUES (?, ?)', 'carol', address);
+    assert.equal(await own('carol', name), 'taken', address);
+  }
+  assert.deepEqual([rows().length, google.revoked.splice(0)], [2, ['refresh-team']], 'the mailbox of Aoife is connected and keeps its permission at Google');
+  write("DELETE FROM customer_addresses WHERE candidate_id = 'carol'");
+  write('DELETE FROM job_mailboxes');
+}
+
+say('Connecting a Gmail by a link: the key, reading only, the expected address');

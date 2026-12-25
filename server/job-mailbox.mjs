@@ -125,6 +125,49 @@ async function jobGoogleRevoke(token) {
     clearTimeout(timeout);
   }
 }
+// The one Gmail this customer may connect: the address they apply with, or the one of a controlled pilot.
+async function jobMailboxExpected(env,id) {
+  const row = await customerAddresses(env.DB,id);
+  if (!row) return null;
+  return {...row,expected:controlledPilot(env)?.mailbox || row.jobsEmail || row.email};
+}
+// What Google answered becomes a mailbox, or nothing: { is, address }. is: 'ok', 'wrong' (another Gmail than the one they apply with), 'unticked' (reading was not allowed),
+// 'taken' (the address of another customer, the team or the company), 'ended' (they asked us to delete the account) or 'failed'. What is not kept is given back to Google at once.
+async function jobMailboxFinish(env,id,{code,verifier,origin}) {
+  const db = env.DB;
+  let grant, address = '', is = 'failed';
+  try {
+    grant = await jobOAuthToken(env,{grant_type:'authorization_code',code,code_verifier:verifier,redirect_uri:jobMailboxCallback(origin)});
+    if (!String(grant.scope || '').split(' ').includes(JOB_GMAIL_READ)) is = 'unticked';
+    else if (grant.refresh_token && grant.access_token) {
+      const profile = await jobGoogleJson(JOB_GMAIL_API+'profile',{headers:{authorization:'Bearer '+grant.access_token}});
+      address = cleanEmail(profile.emailAddress);
+      const row = await jobMailboxExpected(env,id), before = await jobMailboxRow(db,id);
+      if (!row || row.deleting) is = 'ended';
+      else if (!address || !sameMailbox(address,row.expected)) is = 'wrong';
+      else if (address === cleanEmail(env.GRADHARBOUR_PUBLIC_EMAIL) || address === COMPANY_EMAIL_DEFAULT || isOwnerEmail(env,address) || await mailboxTaken(env,id,address)) is = 'taken';
+      else {
+        const encrypted = await jobEncrypt(env,id,address,grant.refresh_token), at = now();
+        // Two answers of Google at the same moment: the second one finds a row that is not the one it read, and gives its permission back.
+        const writes = [stmt(db,`INSERT INTO job_mailboxes(candidate_id,address,encrypted_token,connected_at,can_send) SELECT ?1,?2,?3,?4,0 WHERE NOT EXISTS (SELECT 1 FROM service_deletion_requests WHERE candidate_id=?1)
+          ON CONFLICT(candidate_id) DO UPDATE SET address=excluded.address,encrypted_token=excluded.encrypted_token,connected_at=excluded.connected_at,can_send=0,disconnected_at=NULL
+          WHERE job_mailboxes.connected_at=?5 AND job_mailboxes.disconnected_at IS ?6 RETURNING address`,id,address,encrypted,at,before?.connected_at || '',before?.disconnected_at || null)];
+        // Another mailbox than before: it is read from its own beginning.
+        if (before && !sameMailbox(before.address,address)) writes.push(stmt(db,`DELETE FROM automation_state WHERE key IN ('applydesk-mail-cursor:'||?1,'applydesk-mail-pass:'||?1) AND EXISTS (SELECT 1 FROM job_mailboxes WHERE candidate_id=?1 AND connected_at=?2)`,id,at));
+        const [saved] = await batch(db,writes);
+        if (saved.results.length) is = 'ok';
+        if (is === 'ok' && before?.encrypted_token && !before.disconnected_at && !sameMailbox(before.address,address)) {
+          try { await jobGoogleRevoke(await jobDecrypt(env,before)); } catch { /* The new mailbox has taken its place here. */ }
+        }
+      }
+    }
+  } catch { is = is === 'ok' ? is : 'failed'; }
+  // Google takes back everything that one account gave us, so a mailbox that is connected and works keeps its permission.
+  if (is !== 'ok' && (grant?.refresh_token || grant?.access_token)) {
+    try { if (!address || !await mailboxConnected(db,address)) await jobGoogleRevoke(grant.refresh_token || grant.access_token); } catch { /* It can also be taken back in Google. */ }
+  }
+  return {is,address};
+}
 async function jobMailboxRoute(request,env,url,user) {
   const db = env.DB;
   const path = url.pathname;
@@ -172,27 +215,8 @@ async function jobMailboxRoute(request,env,url,user) {
     const [claimed] = await batch(db,[stmt(db,'DELETE FROM job_mailbox_states WHERE state_hash=? AND candidate_id=? AND created_at>=? RETURNING verifier',
       key,user.id,serviceFuture(-15))]);
     if (!claimed.results.length) return jobMailboxReturn(url.origin,'expired');
-    let grant;
-    try {
-      const pilot = controlledPilot(env);
-      grant = await jobOAuthToken(env,{grant_type:'authorization_code',code,code_verifier:claimed.results[0].verifier,redirect_uri:jobMailboxCallback(url.origin)});
-      const scopes = String(grant.scope || '').split(' ');
-      if (!grant.refresh_token || !grant.access_token || !scopes.includes(JOB_GMAIL_READ)) throw new Error('Insufficient grant');
-      const profile = await jobGoogleJson(JOB_GMAIL_API+'profile',{headers:{authorization:'Bearer '+grant.access_token}});
-      const address = cleanEmail(profile.emailAddress);
-      if (!address || address === user.email || address === cleanEmail(env.GRADHARBOUR_PUBLIC_EMAIL) ||
-        address === COMPANY_EMAIL_DEFAULT || isOwnerEmail(env, address) ||
-        (pilot && address!==pilot.mailbox)) throw new Error('Dedicated mailbox required');
-      const encrypted = await jobEncrypt(env,user.id,address,grant.refresh_token);
-      const at = now();
-      const [saved] = await batch(db,[stmt(db,"INSERT INTO job_mailboxes(candidate_id,address,encrypted_token,connected_at,can_send) SELECT ?,?,?,?,0 WHERE NOT EXISTS (SELECT 1 FROM service_deletion_requests WHERE candidate_id=?) ON CONFLICT(candidate_id) DO UPDATE SET address=excluded.address,encrypted_token=excluded.encrypted_token,connected_at=excluded.connected_at,can_send=0,disconnected_at=NULL WHERE job_mailboxes.disconnected_at IS NOT NULL RETURNING address",
-        user.id,address,encrypted,at,user.id)]);
-      if (!saved.results.length) throw new Error('Mailbox connection changed');
-      return jobMailboxReturn(url.origin,'connected');
-    } catch {
-      if (grant?.refresh_token) { try { await jobGoogleRevoke(grant.refresh_token); } catch { /* Consent can also be revoked in Google. */ } }
-      return jobMailboxReturn(url.origin,'unconnected');
-    }
+    const result = await jobMailboxFinish(env,user.id,{code,verifier:claimed.results[0].verifier,origin:url.origin});
+    return jobMailboxReturn(url.origin,{ok:'connected',failed:'unconnected'}[result.is] || result.is);
   }
   fail(405,'This mailbox action is unavailable.');
 }

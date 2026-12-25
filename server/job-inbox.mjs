@@ -68,13 +68,25 @@ function sameMailbox(one, other) {
   return Boolean(one && other) && plain(one) === plain(other);
 }
 
+// The same in SQL, so that jane.doe@gmail.com and janedoe+jobs@googlemail.com are one mailbox there too.
+const PLAIN_MAILBOX = (column) => `(CASE WHEN lower(${column}) LIKE '%@gmail.com' OR lower(${column}) LIKE '%@googlemail.com'
+  THEN replace(substr(lower(${column}), 1, instr(replace(${column}, '+', '@'), '@') - 1), '.', '') || '@gmail.com' ELSE lower(${column}) END)`;
+// Whether the address belongs to another customer, in any of the places where one can stand.
+const mailboxOfOther = (db, id, address) => stmt(db, `SELECT 1 AS yes FROM (SELECT id AS owner, email AS address FROM candidates UNION ALL SELECT candidate_id, jobs_email FROM customer_addresses UNION ALL SELECT candidate_id, personal_email FROM customer_addresses
+    UNION ALL SELECT candidate_id, address FROM job_mailboxes) WHERE owner <> ?1 AND address IS NOT NULL AND ${PLAIN_MAILBOX('address')} = (SELECT ${PLAIN_MAILBOX('mine')} FROM (SELECT ?2 AS mine)) LIMIT 1`, id, address).first();
+async function mailboxTaken(env, id, address) {
+  if (address.endsWith('@' + INBOUND_DOMAIN)) return true;
+  for (const ours of await forgetOurs(env)) if (sameMailbox(ours, address)) return true;
+  return Boolean(await mailboxOfOther(env.DB, id, address));
+}
+const mailboxConnected = (db, address) => stmt(db, `SELECT 1 AS yes FROM job_mailboxes WHERE disconnected_at IS NULL AND ${PLAIN_MAILBOX('address')} = (SELECT ${PLAIN_MAILBOX('mine')} FROM (SELECT ? AS mine)) LIMIT 1`, address).first();
+
 // Why an address can not be the one for applications: words for the team, and one sentence without a reason for a customer, who does not have to
 // learn who else is here.
 async function jobsEmailProblem(env, row, address, staff) {
   if (address === row.email.toLowerCase()) return staff ? 'This is the address of the account. Leave the box empty to use it for applications too.' : 'You log in with this address. Enter a new one, or leave the box empty to use this one for applications too.';
   const ours = address.endsWith('@' + INBOUND_DOMAIN) || (await forgetOurs(env)).has(address);
-  const other = ours ? null : await stmt(env.DB, `SELECT 1 AS yes FROM candidates WHERE email = ?1 COLLATE NOCASE UNION ALL SELECT 1 FROM customer_addresses WHERE candidate_id <> ?2 AND (jobs_email = ?1 OR personal_email = ?1)
-    UNION ALL SELECT 1 FROM job_mailboxes WHERE address = ?1 COLLATE NOCASE AND candidate_id <> ?2 LIMIT 1`, address, row.id).first();
+  const other = ours ? null : await mailboxOfOther(env.DB, row.id, address);
   if (!ours && !other) return null;
   return !staff ? 'This address can not be used. Enter a new one that you made only for applications.' : ours ? 'This address belongs to the team or the company.' : 'This address belongs to another customer.';
 }
