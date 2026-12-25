@@ -131,6 +131,14 @@ async function jobMailboxExpected(env,id) {
   if (!row) return null;
   return {...row,expected:controlledPilot(env)?.mailbox || row.jobsEmail || row.email};
 }
+// The page of Google that asks. login_hint puts the address we expect in front of the customer.
+async function jobMailboxConsent(env,origin,{state,verifier,address}) {
+  const provider = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+  provider.search = new URLSearchParams({client_id:env.GRADHARBOUR_GOOGLE_CLIENT_ID,redirect_uri:jobMailboxCallback(origin),
+    response_type:'code',scope:JOB_MAIL_SCOPE,access_type:'offline',prompt:'consent',login_hint:address,state,code_challenge_method:'S256',
+    code_challenge:jobBase64Url(new Uint8Array(await crypto.subtle.digest('SHA-256',jobEncoder.encode(verifier))))});
+  return provider.href;
+}
 // What Google answered becomes a mailbox, or nothing: { is, address }. is: 'ok', 'wrong' (another Gmail than the one they apply with), 'unticked' (reading was not allowed),
 // 'taken' (the address of another customer, the team or the company), 'ended' (they asked us to delete the account) or 'failed'. What is not kept is given back to Google at once.
 async function jobMailboxFinish(env,id,{code,verifier,origin}) {
@@ -195,17 +203,12 @@ async function jobMailboxRoute(request,env,url,user) {
     const state = jobBase64Url(crypto.getRandomValues(new Uint8Array(32)));
     const verifier = jobBase64Url(crypto.getRandomValues(new Uint8Array(32)));
     const key = await serviceHex(jobEncoder.encode(state));
-    const challenge = jobBase64Url(new Uint8Array(await crypto.subtle.digest('SHA-256',jobEncoder.encode(verifier))));
     await batch(db,[
       ensureCandidate(db,user),
       stmt(db,'DELETE FROM job_mailbox_states WHERE candidate_id=? OR created_at<?',user.id,serviceFuture(-15)),
       stmt(db,'INSERT INTO job_mailbox_states VALUES (?,?,?,?)',key,user.id,verifier,now()),
     ]);
-    const provider = new URL('https://accounts.google.com/o/oauth2/v2/auth');
-    provider.search = new URLSearchParams({client_id:env.GRADHARBOUR_GOOGLE_CLIENT_ID,redirect_uri:jobMailboxCallback(url.origin),
-      response_type:'code',scope:JOB_MAIL_SCOPE,access_type:'offline',prompt:'consent select_account',state,
-      code_challenge_method:'S256',code_challenge:challenge});
-    return json({url:provider.href});
+    return json({url:await jobMailboxConsent(env,url.origin,{state,verifier,address:(await jobMailboxExpected(env,user.id)).expected})});
   }
   if (request.method === 'GET' && path.endsWith('/callback')) {
     const state = url.searchParams.get('state') || '';

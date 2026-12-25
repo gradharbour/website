@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFile, readdir, writeFile, unlink } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -39,7 +40,7 @@ const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', GRADHARBOUR_OWNER_EMAI
   MAIL: { async send(mail) { sent.push(mail); return { messageId: 'm' + sent.length }; } }, GRADHARBOUR_MAIL_FROM: 'updates@gradharbour.example',
   GRADHARBOUR_GOOGLE_CLIENT_ID: 'client-id', GRADHARBOUR_GOOGLE_CLIENT_SECRET: 'client-secret', GRADHARBOUR_PORTAL_VAULT_KEY: 'v'.repeat(40) };
 const bundle = new URL('../dist/server/index.js', import.meta.url), probe = new URL('../dist/server/_connect-link-probe.mjs', import.meta.url);
-await writeFile(probe, (await readFile(bundle, 'utf8')).replace('export default createWorker(', `export const inside = { enabled: jobMailboxEnabled, encrypt: jobEncrypt, decrypt: jobDecrypt, access: jobMailboxAccess, mailCall: jobMailCall };
+await writeFile(probe, (await readFile(bundle, 'utf8')).replace('export default createWorker(', `export const inside = { enabled: jobMailboxEnabled, encrypt: jobEncrypt, decrypt: jobDecrypt, access: jobMailboxAccess, mailCall: jobMailCall, tokens: connectTokens, hash: connectHash };
 export default createWorker(`));
 const { default: worker, inside } = await import(probe.href);
 await unlink(probe);
@@ -174,4 +175,73 @@ const mailbox = async (id, address, { send = 0, since = iso(-3), token = 'refres
   write('DELETE FROM job_mailboxes');
 }
 
-say('Connecting a Gmail by a link: the key, reading only, the expected address');
+// ---------- The link: to Google and back without a log-in ----------
+let links = 0;
+// A link as our email carries it, asked for some days ago.
+async function link(id, { days = 0 } = {}) {
+  const mail = 'connect-' + id + '-' + ++links, [token] = await inside.tokens(env, mail);
+  write('INSERT OR REPLACE INTO connect_links (candidate_id, token_hash, mail_id, asked_at, asked_by) VALUES (?, ?, ?, ?, ?)', id, await inside.hash(token), mail, iso(-days), 'owner@example.com');
+  return token;
+}
+const place = (token) => '/connect-email/' + token;
+const callback = (state, name) => '/api/application-service/mailbox/callback?state=' + state + (name ? '&code=code-' + name : '&error=access_denied');
+// The press on the button: the cookie of this browser, and what Google was asked.
+async function press(token) {
+  const answer = await raw(place(token), { method: 'POST', headers: { origin: 'null' } });
+  assert.equal(answer.status, 303, answer.text);
+  const cookie = answer.headers.get('set-cookie'), asked = new URL(answer.headers.get('location')).searchParams;
+  return { cookie: cookie.split(';')[0], set: cookie, asked, state: asked.get('state') };
+}
+const linkRow = (id) => one('SELECT opened_at AS opened, wrong_at AS wrong, used_at AS used, ended_at AS ended FROM connect_links WHERE candidate_id = ?', id);
+const connected = (id) => one('SELECT address FROM job_mailboxes WHERE candidate_id = ? AND disconnected_at IS NULL', id)?.address;
+const DEAD = /<h1>This link does not work any more<\/h1><p>Ask us for a new one\./;
+{
+  const token = await link('aoife'), first = await press(token);
+  assert.match(first.set, /^__Host-gh-connect=[\w-]{43}\.[\w-]{43}; Path=\/; Max-Age=900; HttpOnly; Secure; SameSite=Lax$/);
+  assert.deepEqual([first.asked.get('login_hint'), first.asked.get('scope'), first.asked.get('code_challenge_method'), first.asked.get('access_type')], ['aoife.jobs@gmail.com', 'https://www.googleapis.com/auth/gmail.readonly', 'S256', 'offline']);
+  assert.ok(!first.asked.toString().includes(token), 'Google does not get our link');
+  assert.ok(!JSON.stringify(list('SELECT * FROM job_mailbox_states')).includes(first.state), 'the state is not stored');
+  // Another browser has another cookie, or none: nothing is connected, and the right browser can still go on.
+  const other = await press(await link('bob'));
+  for (const cookie of ['', other.cookie, first.cookie.slice(0, -3) + 'xyz']) {
+    const { status, text } = await raw(callback(first.state, 'jobs'), { cookie });
+    assert.deepEqual([status, /<h1>Nothing is connected yet<\/h1>/.test(text)], [400, true]);
+  }
+  assert.equal(connected('aoife'), undefined);
+  // Somebody else is logged in here: the mailbox belongs to the customer of the link.
+  const done = await raw(callback(first.state, 'jobs'), { cookie: first.cookie, headers: bob });
+  assert.match(done.text, /<h1>Connected<\/h1><p><strong>aoife\.jobs@gmail\.com<\/strong> is connected/);
+  assert.match(done.headers.get('set-cookie'), /^__Host-gh-connect=; .*Max-Age=0/);
+  assert.equal(createHash('sha256').update(google.verifier).digest('base64url'), first.asked.get('code_challenge'));
+  assert.deepEqual([connected('aoife'), connected('bob'), Boolean(linkRow('aoife').used)], ['aoife.jobs@gmail.com', undefined, true]);
+  // The state counts once, and the link has done its work.
+  assert.match((await raw(callback(first.state, 'jobs'), { cookie: first.cookie })).text, /Nothing is connected yet/);
+  assert.match((await raw(place(token))).text, DEAD);
+  assert.equal((await raw(place(token), { method: 'POST' })).status, 404);
+
+  // What can go wrong at Google: nothing is stored, the link still works, and the page says what to do.
+  write('DELETE FROM job_mailboxes');
+  const again = await link('aoife'), goes = async (name) => { const { state, cookie } = await press(again); return (await raw(callback(state, name), { cookie })).text; };
+  google.revoked.length = 0;
+  const wrong = await goes('private');
+  assert.match(wrong, /<h1>This is another Gmail<\/h1>.*We need <strong>aoife\.jobs@gmail\.com<\/strong>/);
+  assert.ok(wrong.includes('href="' + place(again) + '">Try again</a>') && !wrong.includes('aoife.private'));
+  assert.ok(linkRow('aoife').wrong && !linkRow('aoife').used);
+  assert.match(await goes('unticked'), /<h1>Reading was not allowed<\/h1>/);
+  assert.match(await goes(''), /<h1>Nothing is connected<\/h1>/);
+  for (const down of ['never', 500]) { google.down = down; assert.match(await goes('jobs'), /<h1>Google did not answer<\/h1>/); google.down = null; }
+  assert.deepEqual([connected('aoife'), google.revoked.splice(0)], [undefined, ['refresh-private', 'refresh-unticked']]);
+  assert.ok(!JSON.stringify(list('SELECT * FROM staff_activity')).includes('aoife.private'));
+  // 15 minutes for Google, and a link that ended in between.
+  const slow = await press(again);
+  write('UPDATE job_mailbox_states SET created_at = ?', iso(-16 / 1440));
+  assert.match((await raw(callback(slow.state, 'jobs'), { cookie: slow.cookie })).text, /longer than 15 minutes/);
+  const late = await press(again);
+  write("INSERT INTO service_deletion_requests VALUES ('aoife', ?)", iso(0));
+  assert.match((await raw(callback(late.state, 'jobs'), { cookie: late.cookie })).text, DEAD);
+  write('DELETE FROM service_deletion_requests');
+  assert.equal(connected('aoife'), undefined);
+  write('DELETE FROM connect_links');
+}
+
+say('Connecting a Gmail by a link: the key, reading only, the expected address, to Google and back');
