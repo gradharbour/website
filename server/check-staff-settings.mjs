@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 import worker from '../dist/server/index.js';
 
 // Operations > Settings as an owner uses it: the real dist/staff-settings.js on a small stand-in for the page, with its
-// requests answered by the real Worker on a local database (QA 23 Dec 2026: G2, H11, the Apply Desk and old CV files panels), and after
+// requests answered by the real Worker on a local database (QA 23 Dec 2026: G2, H11, the limits and old CV files panels), and after
 // it dist/staff-launch.js, the two rows above the settings.
 // No browser and no network: layout is not proved here.
 
@@ -178,8 +178,7 @@ try {
   openTab();
   await until(() => /^Not available now\./.test(page.querySelector('#settings-feedback').textContent), 'the first read fails');
   assert.equal(page.querySelector('#bridge-summary').textContent, 'Not loaded.');
-  // The Apply Desk settings failing to load leaves every other panel working.
-  refuse = '/api/staff/applydesk/settings';
+  refuse = null;
   refresh.click();
   await until(() => section('switches'), 'the screen opens');
   assert.deepEqual(root.children.map((item) => item.getAttribute('id').replace('setting-', '')),
@@ -195,10 +194,6 @@ try {
   }
   assert.match(page.querySelector('#bridge-summary').textContent, /^Not set up/);
   assert.match(section('switches').querySelector('.crm-summary').textContent, /^Task emails on, Google Sheet (on|off)\.$/);
-  assert.match(section('applydesk').textContent, /Not available now\./);
-  refuse = null;
-  button(section('applydesk'), 'Try again').click();
-  await until(() => section('applydesk').querySelector('form'), 'the Apply Desk panel comes back');
 
   // Typed and not saved: the row says so, a refresh asks first, and the open row stays open.
   const mark = (id) => section(id).querySelector('.set-edited');
@@ -337,51 +332,34 @@ try {
   // G3: the note says what an owner must still change by hand.
   assert.match(section('support').textContent, /The website pages and customer emails still have their own text for the reply time\. Change them too if you change this\./);
 
-  // The Apply Desk panel: owner and number at once, the switches as facts, and never sent.
-  await other('/api/staff/applydesk/settings', { owner: null, parallel: 4, cloudLive: true, accountAccessLive: false });
+  // The values of the applying tool have one place, Control > Defaults: this row leads there, and a save of the other limit keeps the runs a day.
+  assert.match(section('applydesk').querySelector('.crm-summary').textContent, /^In Control, under Defaults$/);
+  assert.equal(section('applydesk').querySelector('a').getAttribute('href'), '#control?view=defaults');
+  assert.equal(section('applydesk').querySelectorAll('input, select, form').length, 0, 'nothing to change in two places');
+  await other('/api/staff/crm/settings', { key: 'spend', value: { whatsappAi: 100, cloudRuns: 33, digest: true } });
   refresh.click();
-  await until(() => /Cloud applyingOn/.test(section('applydesk')?.textContent || ''), 'the switches show their state');
-  assert.match(section('applydesk').textContent, /Account access wordingOff/);
-  assert.match(section('applydesk').querySelector('.crm-summary').textContent, /^Nobody is chosen, so the first site owner gets the tasks\. One cloud run works on 4 customers at a time\.$/);
-  const desk = () => section('applydesk').querySelector('form').querySelectorAll('select');
-  assert.equal(section('applydesk').querySelectorAll('input').length, 0, 'no switch can be pressed');
-  desk()[0].value = 'second@example.com';
-  desk()[1].value = '2';
+  await until(() => /at most 100 WhatsApp AI answers/.test(section('spend')?.querySelector('.crm-summary').textContent || '') && !root.hasAttribute('aria-busy'), 'the limits are read again');
+  const ai = () => section('spend').querySelector('form').querySelectorAll('input')[0];
+  assert.doesNotMatch(section('spend').querySelector('form').textContent, /[Cc]loud runs/);
+  ai().value = '40';
   await pause();
-  assert.match(await submit('applydesk', /^(Saved|Someone)/), /^Saved at/);
-  assert.deepEqual(Object.keys(lastPut()).sort(), ['owner', 'parallel', 'version']);
-  assert.deepEqual(stored('applydesk'), { owner: 'second@example.com', accountAccessLive: false, parallel: 2, cloudLive: true, ownerWhatsapp: null });
-  assert.match(section('applydesk').querySelector('.crm-summary').textContent, /^second@example\.com gets the tasks\. One cloud run works on 2 customers at a time\.$/);
-  await pause();
-  await other('/api/staff/applydesk/settings', { owner: 'owner@example.com', parallel: 1, cloudLive: false });
-  desk()[1].value = '8';
-  assert.match(await submit('applydesk', /^(Saved|Someone)/), /^Someone else changed the Apply Desk settings\. Reload to see them\. What you typed is kept\. Reload$/);
-  assert.equal(stored('applydesk').parallel, 1);
-  button(section('applydesk'), 'Reload').click();
-  await until(() => section('applydesk').querySelector('.crm-typed'), 'the Apply Desk reload');
-  assert.deepEqual(desk().map((item) => item.value), ['owner@example.com', '1']);
-  assert.equal(section('applydesk').querySelector('.crm-typed').querySelectorAll('select')[1].value, '8');
-  assert.match(section('applydesk').textContent, /Cloud applyingOff/);
-  // That sentence names the tool, and the name changes: the page takes the old name and the new one, and also the words of the new settings
-  // routes (engineChangedBy). It always keeps what was typed and offers Reload, and nothing is overwritten.
-  for (const words of ['Someone else changed the Apply Desk settings. Reload to see them.', 'Someone else changed the ApplyJet settings. Reload to see them.', 'Changed by second@example.com 24 Dec, 10:05.']) {
+  assert.match(await submit('spend', /^(Saved|Someone)/), /^Saved at/);
+  assert.deepEqual(stored('spend'), { whatsappAi: 40, cloudRuns: 33, digest: true });
+  // Whoever saved first, and whatever words the server has for it (the older settings, the tool's new name, the words of Control): what was
+  // typed stays, Reload is offered, and nothing is overwritten. Here somebody changed the runs a day in Control meanwhile.
+  for (const [index, words] of ['Someone else changed the Apply Desk settings. Reload to see them.', 'Someone else changed the ApplyJet settings. Reload to see them.', 'Changed by second@example.com 24 Dec, 10:05.'].entries()) {
     await pause();
-    await other('/api/staff/applydesk/settings', { owner: 'owner@example.com', parallel: 3, cloudLive: false });
-    const row = section('applydesk');
-    desk()[1].value = '8';
+    await other('/api/staff/crm/settings', { key: 'spend', value: { whatsappAi: 50 + index, cloudRuns: 20 + index, digest: true } });
+    const row = section('spend');
+    ai().value = '8';
     otherWords = words;
-    assert.equal(await submit('applydesk', /^(Saved|Someone|Changed)/), words + ' What you typed is kept. Reload');
+    assert.equal(await submit('spend', /^(Saved|Someone|Changed)/), words + ' What you typed is kept. Reload');
     otherWords = null;
-    assert.equal(stored('applydesk').parallel, 3);
+    assert.equal(stored('spend').cloudRuns, 20 + index);
     button(feedback(row), 'Reload').click();
-    await until(() => section('applydesk') !== row && section('applydesk').querySelector('.crm-typed'), 'the reload after: ' + words);
-    assert.deepEqual([desk()[1].value, section('applydesk').querySelector('.crm-typed').querySelectorAll('select')[1].value], ['3', '8'], words);
+    await until(() => section('spend') !== row && section('spend').querySelector('.crm-typed'), 'the reload after: ' + words);
+    assert.deepEqual([ai().value, section('spend').querySelector('.crm-typed').querySelectorAll('input')[0].value], [String(50 + index), '8'], words);
   }
-  // A queue owner whose access was removed is shown as that, not as nobody.
-  sql.prepare("UPDATE crm_settings SET value = json_set(value, '$.owner', 'gone@example.com') WHERE key = 'applydesk'").run();
-  refresh.click();
-  await until(() => /gone@example\.com \(no access now\)/.test(section('applydesk')?.textContent || ''), 'the person who left');
-  assert.equal(desk()[0].value, 'gone@example.com');
 
   // Old CV files: asks first, deletes nothing on No, and says what happened.
   const cleanup = async (wait) => {
@@ -515,4 +493,4 @@ try {
 } finally {
   await rm(folder, { recursive: true, force: true });
 }
-console.log('Passed the Settings screen: a save from an old copy keeps what was typed and offers Reload, Apply Desk, old CV files and exports in parts, the company details of two owners, and the keyboard after each press.');
+console.log('Passed the Settings screen: a save from an old copy keeps what was typed and offers Reload, the way to Control, old CV files and exports in parts, the company details of two owners, and the keyboard after each press.');

@@ -617,7 +617,7 @@ async function recErase(env, user, id) {
   const emails = rows.map((row) => row.email.toLowerCase());
   const list = JSON.stringify(emails);
   if (await stmt(db, 'SELECT 1 FROM candidates WHERE id = ?1 OR lower(email) IN (SELECT value FROM json_each(?2))', person.candidateId || '', list).first()) {
-    fail(409, 'This person has a customer account, so the record goes with the account. The customer asks for it on the dashboard, and the owner completes it in Operations > Engine.');
+    fail(409, 'This person has a customer account, so the record goes with the account. The customer asks for it on the dashboard, and the owner completes it in Operations > Control > Older engine.');
   }
   const ours = await forgetOurs(env);
   const gone = { account: '', emails, outside: emails.filter((email) => !ours.has(email)), people: rows.map((row) => row.id) };

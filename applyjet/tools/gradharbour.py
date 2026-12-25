@@ -770,6 +770,7 @@ def write_facts(store, cid, person, ctx, out):
 
 # ------------------------------------------------------------------ settings -------
 RHYTHM = ("min_fit", "days", "slots", "max_per_run")             # the parts of our schedule that the team sets
+OUR_SITES = {"sources.sites.workable.on", "sources.sites.personio.on"}      # switches that only our own search reads (gradharbour/run.py)
 
 
 def engine(cid):
@@ -788,7 +789,8 @@ def apply_settings(store, cid, new, rev, out):
         with ws.acting(cid):
             config.save("resume", None)                          # what is not in the list is the standard, or the look decides it
             look = [("resume.template", new.get("resume.template"))]     # first: it sets the font, the spacing and the headings
-            rest = [(k, v) for k, v in new.items() if k.startswith(("resume.", "sources.")) and k != "resume.template"]
+            only_ours = OUR_SITES - {f"sources.sites.{s['id']}.on" for s in config.sites(True)}
+            rest = [(k, v) for k, v in new.items() if k.startswith(("resume.", "sources.")) and k != "resume.template" and k not in only_ours]
             for key, value in [*look, *rest, ("resume.limits.pages", 1 if new.get("gh.length") == "1" else 2)]:
                 if value is not None:
                     try:

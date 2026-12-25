@@ -178,14 +178,14 @@ await agent('/api/agent/leases', lease('una'));
 assert.equal(one("SELECT used FROM ops_usage WHERE kind = 'cloud-run' AND day = ?", irishToday).used, 1, 'a renewal and other stages are not counted');
 await agent('/api/agent/leases', lease('ruairi'));
 let refused = await agent('/api/agent/leases', lease('grainne'), 429);
-assert.equal(refused.error, "Today's limit of 2 cloud runs is reached, so no new customer run starts until tomorrow (Irish time). An owner can change it in Operations > Settings > AI spend caps.");
+assert.equal(refused.error, "Today's limit of 2 cloud runs is reached, so no new customer run starts until tomorrow (Irish time). An owner can change it in Operations > Control > Defaults.");
 assert.equal(one("SELECT COUNT(*) AS n FROM agent_leases WHERE candidate_id = 'grainne'").n, 0, 'the refused lease is given back');
 await agent('/api/agent/leases', lease('una'));
 assert.equal(one("SELECT used, refused FROM ops_usage WHERE kind = 'cloud-run' AND day = ?", irishToday).refused, 1, 'a running customer keeps its lease');
 assert.equal(one("SELECT title FROM ops_alerts WHERE key = 'spend:cloud-run' AND resolved_at IS NULL").title, "Cloud runs stopped at today's limit of 2");
 await call('/api/staff/crm/settings', { method: 'PUT', headers: owner, data: { key: 'spend', value: { whatsappAi: 0, cloudRuns: 0, digest: true } } });
 refused = await agent('/api/agent/leases', lease('grainne'), 429);
-assert.equal(refused.error, 'Cloud runs are switched off in Operations > Settings > AI spend caps.');
+assert.equal(refused.error, 'Cloud runs are switched off in Operations > Control > Defaults.');
 // A run summary may report its cost: recorded spend for the weekly report.
 await agent('/api/agent/runs', { candidateId: 'una', startedAt: stamp, finishedAt: stamp, found: 3, built: 1, costCents: 125 }, 201);
 await agent('/api/agent/runs', { candidateId: 'una', startedAt: stamp, finishedAt: stamp, costCents: -5 }, 422);

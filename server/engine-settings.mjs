@@ -10,28 +10,32 @@
 //   - A saved value that is no longer one of the choices counts as not saved.
 // Each entry: key, label, group, kind ('choice' one of the choices, 'switch' on or off, 'list' several of the choices, 'number' min to max,
 // 'text' up to max characters, 'hours' from and to), choices, standard (the default), who may change it ('ops' owners and admins, for one
-// customer; 'settings' owners, for everybody), home, and hint where the label is not enough.
+// customer; 'settings' owners, for everybody), home, hint where the label is not enough, and by: who acts on it. 'server' GradHarbour itself,
+// 'tool' only a tool that reads this list (one that sends a beat), 'both' each its own part. Control says so while no such tool is connected,
+// so no switch looks as if it did something when nothing reads it. check-staff-control.mjs looks for each name where it is said to be read.
 const ENGINE_ATS_LOWEST = 60; // the lowest score any customer may have; the server refuses a CV under it (AGENT_ATS_FLOOR, agents.mjs)
 const ENGINE_JSON_MAX = 8000;
 const engineSteps = (from, to, by, unit = '') => Array.from({ length: Math.floor((to - from) / by) + 1 }, (item, index) => ({ value: from + index * by, label: from + index * by + unit }));
 const engineChoices = (values, unit = '') => values.map((value) => ({ value, label: value + unit }));
-const engineOwn = (group, key, label, kind, standard, more = {}) => ({ key, label, group, kind, standard, who: 'ops', home: 'engine_settings', ...more });
-const engineTeam = (key, label, kind, standard, more = {}) => ({ key, label, group: 'team', kind, standard, who: 'settings', home: 'crm_settings.engine', ...more });
+const engineOwn = (group, key, label, kind, standard, more = {}) => ({ key, label, group, kind, standard, who: 'ops', home: 'engine_settings', by: 'tool', ...more });
+const engineTeam = (key, label, kind, standard, more = {}) => ({ key, label, group: 'team', kind, standard, who: 'settings', home: 'crm_settings.engine', by: 'server', ...more });
 const engineSite = (id, label, on) => engineOwn('search', 'sources.sites.' + id + '.on', label, 'switch', on, { part: 'Where to look' });
 
 const ENGINE_GROUPS = [{ id: 'search', label: 'Search' }, { id: 'rhythm', label: 'Rhythm' }, { id: 'cv', label: 'CV' }, { id: 'letter', label: 'Letter' },
   { id: 'more', label: 'More' }, { id: 'team', label: 'Defaults' }];
 const ENGINE_CATALOGUE = [
-  engineOwn('rhythm', 'running', 'Running', 'switch', false, { home: 'applydesk_autopilot.running' }),
-  engineOwn('search', 'schedule.min_fit', 'Lowest fit', 'choice', 70, { choices: engineChoices([60, 70, 80, 90]), hint: 'A role with a lower fit gets no CV.' }),
-  engineOwn('search', 'gh.jobs', 'Jobs found', 'choice', 'suggest', { choices: [{ value: 'off', label: 'Off' }, { value: 'suggest', label: 'Suggest' }, { value: 'add', label: 'Add' }] }),
-  engineOwn('search', 'gh.jobs_most', 'Most added a day', 'choice', 'same', { choices: [{ value: 'same', label: 'As "CVs a day"' }, ...engineChoices([5, 10, 15, 20])] }),
+  engineOwn('rhythm', 'running', 'Running', 'switch', false, { home: 'applydesk_autopilot.running', by: 'server' }),
+  engineOwn('search', 'schedule.min_fit', 'Lowest fit', 'choice', 70, { choices: engineChoices([60, 70, 80, 90]), hint: 'A role with a lower fit gets no CV.', by: 'both' }),
+  engineOwn('search', 'gh.jobs', 'Jobs found', 'choice', 'suggest', { choices: [{ value: 'off', label: 'Off' }, { value: 'suggest', label: 'Suggest' }, { value: 'add', label: 'Add' }], by: 'server',
+    hint: 'Suggest: a person chooses. Add: they go to the list for a decision by themselves.' }),
+  engineOwn('search', 'gh.jobs_most', 'Most added a day', 'choice', 'same', { choices: [{ value: 'same', label: 'As "CVs a day"' }, ...engineChoices([5, 10, 15, 20])], by: 'server' }),
   engineSite('greenhouse', 'Greenhouse', true), engineSite('ashby', 'Ashby', true), engineSite('lever', 'Lever', true),
   engineSite('linkedin', 'LinkedIn (public lists)', true), engineSite('indeed', 'Indeed (public lists)', true),
+  engineSite('workable', 'Workable', true), engineSite('personio', 'Personio', true),
   engineSite('himalayas', 'Himalayas', true), engineSite('jobicy', 'Jobicy', true), engineSite('weworkremotely', 'We Work Remotely', true),
   engineSite('workday', 'Workday', false), engineSite('irishjobs', 'IrishJobs', false), engineSite('jobsie', 'Jobs.ie', false),
-  engineOwn('rhythm', 'dailyCap', 'CVs a day', 'choice', 12, { choices: engineChoices([5, 8, 10, 12, 15, 20]), home: 'applydesk_autopilot.daily_cap' }),
-  engineOwn('rhythm', 'goal', 'Goal a week', 'number', null, { choices: engineChoices([25, 50, 75, 100]), min: 1, max: 250, home: 'candidate_search_preferences.weekly_goal' }),
+  engineOwn('rhythm', 'dailyCap', 'CVs a day', 'choice', 12, { choices: engineChoices([5, 8, 10, 12, 15, 20]), home: 'applydesk_autopilot.daily_cap', by: 'server' }),
+  engineOwn('rhythm', 'goal', 'Goal a week', 'number', null, { choices: engineChoices([25, 50, 75, 100]), min: 1, max: 250, home: 'candidate_search_preferences.weekly_goal', by: 'server' }),
   engineOwn('rhythm', 'schedule.days', 'Days', 'list', ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], { choices: [{ value: 'mon', label: 'Monday' }, { value: 'tue', label: 'Tuesday' },
     { value: 'wed', label: 'Wednesday' }, { value: 'thu', label: 'Thursday' }, { value: 'fri', label: 'Friday' }, { value: 'sat', label: 'Saturday' }, { value: 'sun', label: 'Sunday' }] }),
   engineOwn('rhythm', 'schedule.slots', 'Hours', 'hours', [{ start: '08:00', end: '22:00' }], { hint: 'Irish time' }),
@@ -46,13 +50,13 @@ const ENGINE_CATALOGUE = [
   engineOwn('cv', 'gh.summary', 'Summary', 'choice', 40, { choices: engineChoices([40, 50], ' words') }),
   engineOwn('cv', 'gh.skills', 'Skill groups', 'choice', 3, { choices: engineChoices([3, 4]) }),
   engineOwn('cv', 'gh.bullets', 'Bullets', 'choice', 'full', { choices: [{ value: 'full', label: 'Full' }, { value: 'short', label: 'Short' }] }),
-  engineOwn('cv', 'resume.limits.ats', 'Lowest ATS score', 'choice', ENGINE_ATS_LOWEST, { choices: engineSteps(ENGINE_ATS_LOWEST, 85, 5), hint: 'A CV with a lower score is not accepted.' }),
-  engineOwn('cv', 'resume.limits.aim', 'Goal of the ATS score', 'choice', 85, { choices: engineSteps(80, 95, 5) }),
+  engineOwn('cv', 'resume.limits.ats', 'Lowest ATS score', 'choice', ENGINE_ATS_LOWEST, { choices: engineSteps(ENGINE_ATS_LOWEST, 85, 5), hint: 'A CV with a lower score is not accepted.', by: 'both' }),
+  engineOwn('cv', 'resume.limits.aim', 'Goal of the ATS score', 'choice', 85, { choices: engineSteps(80, 95, 5), by: 'both' }),
   engineOwn('cv', 'gh.audit', 'Own check of the CV', 'choice', 80, { choices: engineChoices([80, 85]) }),
   engineOwn('cv', 'resume.limits.keywords', 'Words of the advert', 'choice', 95, { choices: engineChoices([90, 95, 100], ' %'), hint: 'Counted only over words the facts of the customer prove' }),
   engineOwn('cv', 'resume.template', 'Look', 'choice', 'classic', { choices: [{ value: 'classic', label: 'Classic' }, { value: 'modern', label: 'Modern' }, { value: 'compact', label: 'Compact' }] }),
   engineOwn('letter', 'gh.letter', 'Cover letter', 'choice', 'asked', { choices: [{ value: 'asked', label: 'When asked for' }, { value: 'always', label: 'Always' }, { value: 'never', label: 'Never' }] }),
-  engineOwn('letter', 'gh.follow_days', 'Follow up after', 'choice', 7, { choices: [...engineChoices([5, 7, 10, 14], ' days'), { value: 'never', label: 'Never' }] }),
+  engineOwn('letter', 'gh.follow_days', 'Follow up after', 'choice', 7, { choices: [...engineChoices([5, 7, 10, 14], ' days'), { value: 'never', label: 'Never' }], by: 'server' }),
   engineOwn('letter', 'gh.note', 'Notes for the writer', 'text', '', { max: 600 }),
   engineOwn('more', 'resume.file_name', 'File name', 'choice', '{name}-CV-{company}', { choices: [{ value: '{name}-CV-{company}', label: 'Name-CV-Company' },
     { value: '{name}-CV-{company}-{role}', label: 'Name-CV-Company-Role' }, { value: '{name}-{company}-{date}', label: 'Name-Company-Date' }] }),

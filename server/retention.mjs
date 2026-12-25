@@ -41,7 +41,7 @@ const RETENTION = Object.freeze({
   deletionAlertDays: 28,
 });
 // Where the owner completes a deletion request, in the words of the menu (application-operations.js, "Needs attention").
-const DELETION_PLACE = 'Operations > Engine > Application service > Needs attention';
+const DELETION_PLACE = 'Operations > Control > Older engine > Needs attention';
 const RETENTION_PROOFS_PER_RUN = 50;
 const RETENTION_VAULT_PER_RUN = 20;
 

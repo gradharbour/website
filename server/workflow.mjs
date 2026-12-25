@@ -33,7 +33,7 @@ const WORKFLOW_STEPS = [
   ['sign-ups', 'Sign-ups', '#customers'],
   ['cv-uploads', 'CV uploads', '#customers'],
   ['paid-services', 'Paid services', '#customers'],
-  ['job-search', 'Job scraper', '#engine'],
+  ['job-search', 'Job scraper', '#control'],
   ['cv-tailoring', 'Resume creator', '#apply-queue'],
   ['matches', 'Matches to review', '#apply-queue'],
   ['applications', 'Applications sent', '#apply-queue'],

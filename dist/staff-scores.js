@@ -22,7 +22,7 @@ export function wordsGained(now, then) {
   const found = new Set((now.matched || []).map(same)), missing = new Set(now.missing.map(same));
   return then.missing.filter((word) => found.has(same(word)) || (missing.size < KEPT_MISSING && !missing.has(same(word))));
 }
-export function scoreTip(score, kind) {
-  const own = SCORERS[kind];
-  return own ? scoreWord(score, kind) + ': ' + own.about + ', the goal is ' + own.goal + own.unit + (kind === 'ats-hound' ? ', a new CV needs ' + own.lowest + ' or more' : '') : '';
+export function scoreTip(score, kind, limits) {
+  const by = SCORERS[kind], own = limitsOf(kind, limits);
+  return by ? scoreWord(score, kind, limits) + ': ' + by.about + ', the goal is ' + own.goal + by.unit + (kind === 'ats-hound' ? ', a new CV needs ' + own.lowest + ' or more' : '') : '';
 }

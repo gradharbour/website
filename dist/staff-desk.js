@@ -106,10 +106,15 @@ addEventListener('gh:changed', ({ detail }) => {
 const customers = new Map();
 export function customerRow(id, since = performance.now()) {
   if (!(customers.get(id)?.at >= since)) {
-    customers.set(id, { at: performance.now(), answer: api('/api/staff/progress?customer=' + encodeURIComponent(id)).then((answer) => answer.customers[0]) });
+    const asked = { at: performance.now(), answer: api('/api/staff/progress?customer=' + encodeURIComponent(id)).then((answer) => answer.customers[0]), here: false };
+    const come = () => { asked.here = true; };
+    asked.answer.then(come, come);
+    customers.set(id, asked);
   }
   return customers.get(id).answer;
 }
+// The same line while it is on its way, or null.
+export const rowOnItsWay = (id) => (customers.get(id)?.here === false ? customers.get(id).answer : null);
 
 // ---------- A double click ----------
 // Many people double-click everything. The second click belongs to what was pressed first, not to what stands under the pointer by then:

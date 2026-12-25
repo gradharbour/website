@@ -1,6 +1,6 @@
 // Founder ops (audit 16 Dec 2026, items 89, 90 and 94; docs/OPERATIONS.md "Founder digest, spend caps and refund checks").
 // - AI spend caps (item 90): the most WhatsApp AI answers and the most customer runs the Apply Desk cloud run may start in
-//   one Irish day. Owners set both in Operations > Settings > AI spend caps (crm_settings 'spend', defaults 100 and 50; 0
+//   one Irish day. Owners set the first in Operations > Settings > AI spend caps and the second in Control > Defaults (crm_settings 'spend', defaults 100 and 50; 0
 //   stops them). Each is counted in ops_usage when it is let through. Past the cap a WhatsApp message goes to a person
 //   (handoff reason "Daily AI answer limit reached") and a new cloud run lease is refused (429) with the reason; the first
 //   refusal of the day opens an amber alert, which the hourly self-check emails to the owners. Cloud browser minutes keep
@@ -16,11 +16,10 @@
 //   checks and decides by hand, as /refunds says.
 const SPEND_MAX = { whatsappAi: 2000, cloudRuns: 500 };
 const SPEND_KINDS = {
-  'whatsapp-ai': { field: 'whatsappAi', words: 'WhatsApp AI answers', what: 'message was handed to a person', whats: 'messages were handed to a person' },
-  'cloud-run': { field: 'cloudRuns', words: 'Cloud runs', what: 'customer run was not started', whats: 'customer runs were not started' },
+  'whatsapp-ai': { field: 'whatsappAi', words: 'WhatsApp AI answers', place: 'Operations > Settings > AI spend caps', what: 'message was handed to a person', whats: 'messages were handed to a person' },
+  'cloud-run': { field: 'cloudRuns', words: 'Cloud runs', place: 'Operations > Control > Defaults', what: 'customer run was not started', whats: 'customer runs were not started' },
 };
 const SPEND_WA_REASON = 'Daily AI answer limit reached';
-const SPEND_PLACE = 'Operations > Settings > AI spend caps';
 const FOUNDER_MAIL = 'founder-mail:';
 const FOUNDER_HOUR = 7;
 const REFUND_TITLE = 'Refund check';
@@ -37,17 +36,18 @@ const founderDayStart = (day) => dublinToUtc(day, 0, 0).toISOString();
 // ---------- Spend caps ----------
 
 function spendCapText(kind, cap) {
+  const { place } = SPEND_KINDS[kind];
   if (kind === 'cloud-run') {
-    return cap > 0 ? 'Today\'s limit of ' + cap + ' cloud runs is reached, so no new customer run starts until tomorrow (Irish time). An owner can change it in ' + SPEND_PLACE + '.'
-      : 'Cloud runs are switched off in ' + SPEND_PLACE + '.';
+    return cap > 0 ? 'Today\'s limit of ' + cap + ' cloud runs is reached, so no new customer run starts until tomorrow (Irish time). An owner can change it in ' + place + '.'
+      : 'Cloud runs are switched off in ' + place + '.';
   }
-  return cap > 0 ? 'Today\'s limit of ' + cap + ' WhatsApp AI answers is reached.' : 'WhatsApp AI answers are switched off in ' + SPEND_PLACE + '.';
+  return cap > 0 ? 'Today\'s limit of ' + cap + ' WhatsApp AI answers is reached.' : 'WhatsApp AI answers are switched off in ' + place + '.';
 }
 
 function spendAlert(kind, cap, refused) {
-  const { words, what, whats } = SPEND_KINDS[kind];
+  const { words, what, whats, place } = SPEND_KINDS[kind];
   return { key: 'spend:' + kind, level: 'amber', title: (words + ' stopped at today\'s limit of ' + cap).slice(0, 200),
-    detail: (refused + ' ' + (refused === 1 ? what : whats) + ' today. Raise the limit in ' + SPEND_PLACE + ', or wait for tomorrow (Irish time).').slice(0, 1000) };
+    detail: (refused + ' ' + (refused === 1 ? what : whats) + ' today. Raise the limit in ' + place + ', or wait for tomorrow (Irish time).').slice(0, 1000) };
 }
 
 const spendAlertSql = `INSERT INTO ops_alerts (key, level, title, detail, first_at, last_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)

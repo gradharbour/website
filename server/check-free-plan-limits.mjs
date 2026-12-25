@@ -517,7 +517,11 @@ const within = (label, most) => { measured.push(label + ' ' + calls); assert.ok(
   await bulk('A goal for ' + CUSTOMERS, { goal: 20 }, '1.1');
   await call('/api/staff/engine');
   within('Control with ' + CUSTOMERS + ' customers', 7);
+  asked = [];
   const orders = await call('/api/staff/engine/orders', { method: 'POST', data: { customers: everybody, kind: 'run' } }, 201);
+  assert.ok(asked.length < 15, 'orders for ' + CUSTOMERS + ' are ' + asked.length + ' statements: written as sets, for the 10 ms a request has');
+  asked = null;
+  assert.equal(count("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Asked the engine: Full run'"), CUSTOMERS, 'each with a line of its own');
   within('Orders for ' + CUSTOMERS, 5);
   assert.equal(orders.asked.length, CUSTOMERS);
   const runs = Array.from({ length: 8 }, (_, n) => ({ runId: 'r-limits-' + n, ...who(n), startedAt: iso(0.01), step: 'find', done: 1, total: 9 }));
@@ -544,6 +548,19 @@ const within = (label, most) => { measured.push(label + ' ' + calls); assert.ok(
   within('20 evaluations', 4);
   await call('/api/staff/engine/runs/r-limits-1');
   within('One run', 4);
+  // Control reads a customer again after each change of them, and its list of runs whenever a run begins or ends. Reports are kept for good, so
+  // neither may go through what everybody has: only this customer's rows, or an index that has the runs in the order of the list.
+  for (const [path, none] of [['?customer=c5', /^SCAN|cv_created/], ['/runs', /^SCAN \w+$|B-TREE FOR ORDER/], ['/runs?customer=c5', /^SCAN|_started|_older/], ['/runs?state=failed', /^SCAN|_started/], ['/runs?state=failed&customer=c5', /^SCAN|_started|_state/]]) {
+    asked = [];
+    await call('/api/staff/engine' + path);
+    const queries = asked;
+    asked = null;
+    assert.deepEqual(queries.flatMap(({ query, args }) => {
+      const names = new Map([...query.matchAll(/\b(?:FROM|JOIN)\s+(\w+)(?:\s+(?:AS\s+)?(\w+))?/gi)].flatMap(([, table, alias]) => [[table, table], [alias, table]]));
+      return sql.prepare('EXPLAIN QUERY PLAN ' + query).all(...args).map((row) => row.detail)
+        .filter((step) => none.test(step) && (/TEMP/.test(step) || GROWING.includes(names.get(step.split(' ')[1]))) && !/engine_runs_working|^SCAN staff_activity$/.test(step)).map((step) => step + ' in: ' + query.replace(/\s+/g, ' ').slice(0, 90));
+    }), [], 'whole tables read by ' + path);
+  }
 }
 
 // ---------- gatherReads: functions that read together themselves (readTogether, batch) join the same call ----------

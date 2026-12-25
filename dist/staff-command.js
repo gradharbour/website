@@ -41,8 +41,10 @@ const el = (tag, attrs = {}, ...kids) => {
   return element;
 };
 const chip = (key, map = STATUS) => { const [label, tone] = map[key] || [key, 'muted']; return el('span', { class: 'd-chip', 'data-tone': tone, text: label }); };
-const scoreChip = (score, kind) => Number.isFinite(score)
-  ? el('span', { class: 'd-chip', 'data-tone': scoreTone(score, kind), 'data-tip': scoreTip(score, kind), text: scoreText(score, kind) }) : null;
+// The score of an application's CV, judged by the goal and the lowest score of its customer (row.atsLimits; none = the usual ones).
+const toneOf = (row) => scoreTone(row.atsScore, row.atsKind, row.atsLimits || {}), tipOf = (row) => scoreTip(row.atsScore, row.atsKind, row.atsLimits || {});
+const scoreChip = (row) => Number.isFinite(row.atsScore)
+  ? el('span', { class: 'd-chip', 'data-tone': toneOf(row), 'data-tip': tipOf(row), text: scoreText(row.atsScore, row.atsKind) }) : null;
 const coverText = (value) => value === 1 ? 'Sent' : value === 0 ? 'Not sent' : 'Not recorded';
 const head = (id, title, extra) => el('div', { class: 'd-card-head' }, el('h2', { id, text: title }), extra || null);
 const card = (id, title, extra, ...body) => el('section', { class: 'd-card', id: 'cc-' + id.replace('-title', ''), 'aria-labelledby': id, tabindex: '-1' }, head(id, title, extra), ...body);
@@ -307,7 +309,9 @@ const isOld = ([path, minutes]) => {
 };
 const VIEWS = { today: root, pipeline: pipelineRoot, engine: engineRoot };
 const viewOf = (name) => VIEWS[name]?.closest('.s-view');
-const openView = () => Object.keys(VIEWS).find((name) => viewOf(name)?.classList.contains('is-active'));
+// The cards of the older engine lie in a fold of Control, closed until somebody wants them.
+const olderFold = byId('older-engine-fold');
+const openView = () => Object.keys(VIEWS).find((name) => viewOf(name)?.classList.contains('is-active') && (name !== 'engine' || olderFold?.open !== false));
 // Draws a tab from what is known, asks for what is missing or old, and draws it again. again: ask now, whatever the age (Refresh). quiet:
 // nobody asked for it, so what comes while somebody is at work is drawn afterwards.
 async function show(name = openView(), { again = false, quiet = false } = {}) {
@@ -598,7 +602,7 @@ function toDo() {
     const minutes = Math.round((Date.parse(item.startsAt) - Date.now()) / MINUTE);
     if (minutes <= 60) add('Call', 'warn', callName(item) + ' with ' + nameOf(item) + ' at ' + clock(item.startsAt), () => bookingSheet(item), { sub: minutes > 0 ? 'Starts in ' + plural(minutes, 'minute') : 'On now', tip: 'Opens the booking: their phone number and their note' });
   }
-  if (engine?.health.issues.length) add('Engine', 'bad', 'The engine needs attention', () => goTo('engine'), { sub: engine.health.issues.join(' '), tip: 'Opens the Engine tab' });
+  if (engine?.health.issues.length) add('Engine', 'bad', 'The older engine needs attention', () => goTo('service-operations'), { sub: engine.health.issues.join(' '), tip: 'Opens the older engine in Control' });
 
   const waits = (progress?.customers || []).filter((row) => row.pendingReview).sort((a, b) => b.pendingReview - a.pendingReview);
   const roles = waits.reduce((sum, row) => sum + row.pendingReview, 0);
@@ -920,8 +924,8 @@ function pipelineCard() {
     if (!row.cvVersionId) return el('span', { class: 'd-sub', tabindex: '0', 'data-tip': 'No tailored CV is recorded for this application', text: 'No CV' });
     const scored = Number.isFinite(row.atsScore);
     const text = scored ? scoreText(row.atsScore, row.atsKind) : 'CV';
-    const tip = [row.cvFilename, scored ? scoreTip(row.atsScore, row.atsKind) : '', row.atsMissing?.length ? 'Missing: ' + row.atsMissing.join(', ') : '', 'Cover letter: ' + coverText(row.coverLetter).toLowerCase(), 'Opening it is logged'];
-    const open = el('a', { class: 'd-chip', 'data-tone': scored ? scoreTone(row.atsScore, row.atsKind) : 'muted', 'data-part': 'cv', href: cvPath(row), ...inNewTab, 'aria-label': text + ': open the CV', 'data-tip': tip.filter(Boolean).join(' · '), text: scored ? points(row.atsScore, row.atsKind) : 'CV' });
+    const tip = [row.cvFilename, scored ? tipOf(row) : '', row.atsMissing?.length ? 'Missing: ' + row.atsMissing.join(', ') : '', 'Cover letter: ' + coverText(row.coverLetter).toLowerCase(), 'Opening it is logged'];
+    const open = el('a', { class: 'd-chip', 'data-tone': scored ? toneOf(row) : 'muted', 'data-part': 'cv', href: cvPath(row), ...inNewTab, 'aria-label': text + ': open the CV', 'data-tip': tip.filter(Boolean).join(' · '), text: scored ? points(row.atsScore, row.atsKind) : 'CV' });
     return scored ? [open, el('span', { class: 'd-sub', text: scorer(row.atsKind) })] : open;
   }
 
@@ -994,7 +998,7 @@ function pipelineCard() {
     const item = el('li', { class: 'harbour-job s-job', tabindex: '-1', 'data-id': row.id },
       el('button', { class: 'd-linkish', type: 'button', 'data-part': 'who', 'aria-label': row.role + ': open ' + nameOf(row), text: row.role, onclick: () => openRow(row) }), moreButton(row),
       el('p', { text: row.company + ' · ' + nameOf(row) }),
-      row.followUpOn || Number.isFinite(row.atsScore) ? el('p', { class: 's-job-foot' }, isDue(row) ? el('span', { class: 'd-chip', 'data-tone': 'warn', text: 'Follow-up due' }) : row.followUpOn ? el('span', { text: 'Follow-up ' + shortDay(row.followUpOn) }) : null, scoreChip(row.atsScore, row.atsKind)) : null);
+      row.followUpOn || Number.isFinite(row.atsScore) ? el('p', { class: 's-job-foot' }, isDue(row) ? el('span', { class: 'd-chip', 'data-tone': 'warn', text: 'Follow-up due' }) : row.followUpOn ? el('span', { text: 'Follow-up ' + shortDay(row.followUpOn) }) : null, scoreChip(row)) : null);
     draggable(item, 'application:' + row.id);
     return item;
   }
@@ -1342,7 +1346,7 @@ palette.addEventListener('click', (event) => { if (event.target === palette) pal
 // ---------- Shortcut help ----------
 const SHORTCUTS = [
   ['On every tab', [['Ctrl K or ⌘ K', 'Search customers, leads and pages, or run an action'], ['/', 'Search the Pipeline'], ['a', 'Roles the team has to decide, in the Apply queue'], ['g then c', 'Who is behind on their plan'],
-    ['g then b', 'Calls, next 7 days'], ['g then l', 'Leads board'], ['g then a', 'Pipeline'], ['r', 'Refresh Today, Pipeline or Engine'], ['p', 'Pause or resume auto-refresh'], ['?', 'This list'], ['Esc', 'Close what is open']]],
+    ['g then b', 'Calls, next 7 days'], ['g then l', 'Leads board'], ['g then a', 'Pipeline'], ['r', 'Refresh Today, Pipeline or the older engine'], ['p', 'Pause or resume auto-refresh'], ['?', 'This list'], ['Esc', 'Close what is open']]],
   ['In the Pipeline', [['j / k', 'Next or previous application'], ['x', 'Select it, or clear it'], ['s', 'Change its status'], ['n', 'Write the team note'], ['f', 'Mark followed up: next check in 7 days'],
     ['z', 'Snooze the follow-up to tomorrow'], ['e', 'Email the customer about it'], ['o or Enter', 'Open the customer at this job']]],
 ];
@@ -1393,6 +1397,7 @@ whenStaffReady((session) => {
   // Each time one of the three tabs is opened it shows what is known and asks for what is missing or old.
   const opened = new MutationObserver(() => show());
   for (const name of Object.keys(VIEWS)) if (viewOf(name)) opened.observe(viewOf(name), { attributes: true, attributeFilter: ['class'] });
+  olderFold?.addEventListener('toggle', () => show());
   show();
   setInterval(lookAtTheClock, 5000);
   addEventListener('gh:live', () => { heard = Date.now(); });

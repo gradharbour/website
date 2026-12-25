@@ -18,8 +18,8 @@ The menu on the left opens with names or folds to icons; the choice is kept on e
 | Tasks | Task board and list, projects with progress | All tasks | All tasks | Own tasks |
 | Growth | Leads pipeline, where leads come from, tracked links, the 30-day funnel | Yes | Yes | No |
 | Team | Team access (owners only), Apply Desk agents, activity log | Yes | Yes | No |
-| Settings | Bridge status, alerts, AI spend caps, booking hours, templates, social pages, task emails, Google Sheet, Apply Desk queue, old CV files, export | Yes | No | No |
-| Engine | Engine health (owners and admins) and the application service | Yes | Yes | Yes |
+| Settings | Bridge status, alerts, AI spend caps, booking hours, templates, social pages, task emails, Google Sheet, old CV files, export | Yes | No | No |
+| Control | Every customer the applying tool works for: start, pause and set up one or up to 100 at once, its runs, the values for everybody (only owners change these), and the older engine folded as the last row | Yes | Yes | Only the older engine |
 
 Only an owner deletes tasks or projects, exports data or changes settings. Admins see every customer's profile, CVs and applications, so Operations asks before granting that role.
 
@@ -100,13 +100,13 @@ Two owners can have Settings open at once. Each save carries the version the pag
 | --- | --- |
 | Company Gmail bridge | Last check-in, Gmail sends left today, Google Calendar and Meet, busy times, emails and events waiting, sent in the last 7 days |
 | New form alerts | On or off, which forms, who gets them (empty means the owners), also alert for possible spam, most alerts in one day (40 by default) |
-| AI spend caps | Most WhatsApp AI answers a day (100 by default) and most cloud runs a day (50 by default), each 0 to stop them, counted per Irish day; the daily founder digest and Monday report on or off (on by default). Shows today's use and the cloud browser minutes (`APPLYDESK_BROWSER_MINUTES`). `docs/OPERATIONS.md`, Founder digest, spend caps and refund checks |
+| AI spend caps | Most WhatsApp AI answers a day (100 by default), 0 to stop them, counted per Irish day (the most cloud runs a day, 50 by default, are set in Control > Defaults); the daily founder digest and Monday report on or off (on by default). Shows today's use and the cloud browser minutes (`APPLYDESK_BROWSER_MINUTES`). `docs/OPERATIONS.md`, Founder digest, spend caps and refund checks |
 | Call booking hours | Days, first call starts, last call ends by, call length, break between calls, shortest notice in hours, days offered to book, most new bookings in 24 hours, blocked dates, calendar events with Meet, the 24-hour reminder, hide times when the company calendar is busy |
 | Support hours | The days and times the team answers messages, and the reply time customers read, chosen from a list ("within two working days"). Library answers and templates use them as `{support_hours}` and `{reply_time}`. The website pages and customer emails still have their own text for the reply time: change them too |
 | Reply templates | Email and WhatsApp templates. A published library entry with the same id is used in its place, and an archived one removes the template (`docs/OPERATIONS.md`, Knowledge library). `{first_name}`, `{name}`, `{email}`, `{booking_link}`, `{fit_check_link}`, `{site}` and the social pages are filled in when a teammate uses one. `{email}` is for email templates only: a WhatsApp chat has no email address, so a WhatsApp template that holds it is refused, here and in the library |
 | Company social pages | LinkedIn, Facebook, Instagram, YouTube and X addresses, used for tracked links and templates |
 | Task emails and Google Sheet | Email a teammate when someone gives them a task; keep a Google Sheet of every form up to date |
-| Apply Desk | The owner of the queue (gets a task when a role needs a person and its customer has no lead; with nobody chosen, the first site owner does) and how many customers one cloud run works on at a time (1 to 8). Shows whether Cloud applying and Account access wording are on, and cannot change them |
+| Applying | A link. The owner of the queue (gets a task when a role needs a person and its customer has no lead; with nobody chosen, the first site owner does), how many customers one run works on at a time (1 to 8) and the runs a day are values of the applying tool, and stand with its other values in Control > Defaults. The two switches Cloud applying and Account access wording are shown there and cannot be changed on a page |
 | Old CV files | A button that deletes CV files no customer and no application uses: files left when a delete did not work or an upload did not finish. It asks first, takes up to 25 files a press, and is in the activity log as "CV cleanup run" |
 | Export data | One Excel workbook, or one sheet as CSV, for the chosen dates, with or without spam |
 
@@ -160,7 +160,7 @@ Gmail limits how many emails a free account sends a day. The bridge reports what
 
 The Pipeline has a **CV** column with the score of the tailored CV; it opens the file. Hover or focus it to see the file name, what the score means, the missing keywords and the cover-letter state; search also matches the CV file name. The CSV adds the team note, CV used, CV score, Score type, Missing keywords, Cover letter, Evidence link and Job link.
 
-A score is one of two kinds, and its label names the scorer: **ATS Hound** gives a CV that Apply Desk tailors points out of 100; **Requirements** is the share of the advert's listed requirements found in the CV, for CVs the application engine writes. Older CVs without a kind count as ATS Hound, except the engine's, which count as Requirements. The two kinds are never averaged together.
+A score is one of two kinds, and its label names the scorer: **ATS Hound** gives a CV that Apply Desk tailors points out of 100; **Requirements** is the share of the advert's listed requirements found in the CV, for CVs the application engine writes. An ATS Hound score is judged by the customer's own goal and lowest score (Control), on every screen. Older CVs without a kind count as ATS Hound, except the engine's, which count as Requirements. The two kinds are never averaged together.
 
 One colour rule, in `dist/staff-scores.js`, for every screen that imports it: the goal or more is **Good** (green), from the lowest score up to the goal is **Below the goal** (amber), less is **Not accepted** (red). ATS Hound: the goal is 85, and the server refuses a new CV under 60 (`AGENT_ATS_FLOOR` in `server/agents.mjs`, `ATS_FLOOR` and `ATS_TARGET` in `apply-desk/applydesk/core.py`). Requirements: 80 and 65, and nothing is refused, so less is called **Low**. `check-cv-checker` proves that page, server and Apply Desk hold the same numbers.
 
@@ -172,9 +172,9 @@ The Customers page starts with six totals (a press shows the customers behind on
 
 **The customer's window** is the same on every screen: every name in Operations opens it over the page, and Escape goes back to where you were. Its address can be sent to a teammate: `/staff#customers?customer=<id or email>&tab=<tab>&job=<role or application>`. The tabs:
 
-- **Overview:** the way from CV to offer (each number opens the work behind it), the weekly goal, what waits for the team, the applying engine (start, pause, daily limit), contact, the team's tasks, and what they sent before they had an account.
+- **Overview:** the way from CV to offer (each number opens the work behind it), the weekly goal, what waits for the team, the applying tool (start, pause, its last run, and Settings, which opens the sheet of Control), contact, the team's tasks, and what they sent before they had an account.
 - **Jobs applied:** every role, opening on what was applied for. The team changes an application, records a sent one, puts another CV on a role, writes down an employer's email and adds a job.
-- **Details:** the customer's own form, filled in by the team, their CV, and applications on, paused or stopped.
+- **Details:** the customer's own form, filled in by the team, their CV, the facts a CV may use, and applications on, paused or stopped.
 - **Services:** paid services with their dates, and the work on each.
 - **CVs:** their own CVs and every tailored one with its score and missing keywords.
 - **Emails & reports:** the reports they got, every email we sent, employer emails, support messages and calls.
