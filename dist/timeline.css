@@ -2,11 +2,15 @@
    something to read. */
 .tl-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-/* ---------- The strip ---------- */
-.tl-strip { display: flex; margin: 0; padding: 0; list-style: none; font: 500 13px/1.3 var(--font); }
-.tl-strip > li { position: relative; display: grid; flex: 1 1 0; align-content: start; justify-items: center; gap: 6px; min-width: 0; max-width: 120px; margin: 0; padding: 0 2px; color: var(--d-ink-2); text-align: center; }
-.tl-strip > li + li::before { content: ''; position: absolute; top: 9px; right: calc(50% + 14px); left: calc(-50% + 14px); height: 2px; border-radius: 1px; background: var(--d-line); }
-.tl-strip > li + li:is([data-state="done"], [data-state="now"])::before { background: var(--d-accent); }
+/* ---------- The strip ----------
+   Every step is as wide as the others, and wider only where its word needs it: a word is never broken, whatever letters a phone brings. That is
+   why each step draws its own half of the line to the step before it and after it. Where even that is too narrow, the last steps go on below. */
+.tl-strip { display: flex; flex-wrap: wrap; row-gap: 10px; margin: 0; padding: 0; list-style: none; font: 500 13px/1.3 var(--font); }
+.tl-strip > li { position: relative; display: grid; flex: 1 1 0; align-content: start; justify-items: center; gap: 6px; min-width: min-content; max-width: 120px; margin: 0; padding: 0 2px; color: var(--d-ink-2); text-align: center; }
+.tl-strip > li + li::before, .tl-strip > li:not(:last-child)::after { content: ''; position: absolute; top: 9px; right: 0; left: 0; height: 2px; background: var(--d-line); }
+.tl-strip > li + li::before { right: calc(50% + 14px); border-radius: 0 1px 1px 0; }
+.tl-strip > li:not(:last-child)::after { left: calc(50% + 14px); border-radius: 1px 0 0 1px; }
+.tl-strip > li + li:is([data-state="done"], [data-state="now"])::before, .tl-strip > li:has(+ li:is([data-state="done"], [data-state="now"]))::after { background: var(--d-accent); }
 .tl-strip .tl-mark { position: relative; display: block; box-sizing: border-box; width: 20px; height: 20px; border: 2px solid var(--d-line); border-radius: 50%; }
 .tl-strip [data-state="done"] .tl-mark { border-color: var(--d-accent); background: var(--d-accent); }
 .tl-strip [data-state="done"] .tl-mark::after { content: ''; position: absolute; top: 2px; left: 5px; width: 4px; height: 8px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
@@ -16,10 +20,9 @@
 .tl-strip [data-state="end"] .tl-mark::before, .tl-strip [data-state="end"] .tl-mark::after { content: ''; position: absolute; top: 7px; left: 3px; width: 10px; height: 2px; border-radius: 1px; background: var(--d-ink-2); transform: rotate(45deg); }
 .tl-strip [data-state="end"] .tl-mark::after { transform: rotate(-45deg); }
 .tl-strip :is([data-state="now"], [data-state="end"]) .tl-name { color: var(--ink); font-weight: 650; }
-.tl-strip .tl-name { max-width: 100%; overflow-wrap: anywhere; }
 .tl-strip time { font-size: 12px; font-variant-numeric: tabular-nums; }
-/* Five steps on the smallest phone: the words get smaller before one of them breaks. */
-@media (max-width: 359px) { .tl-strip { font-size: 11.5px; letter-spacing: -.02em; } .tl-strip > li { padding: 0; } }
+/* Five steps on the smallest phone. */
+@media (max-width: 359px) { .tl-strip { font-size: 12px; } }
 
 /* ---------- The list ---------- */
 .tl-list { display: grid; margin: 0; padding: 0; list-style: none; }

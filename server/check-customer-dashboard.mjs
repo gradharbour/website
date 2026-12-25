@@ -950,26 +950,34 @@ try {
     assert.deepEqual(page.problems, [], DOWN);
     await page.close();
   }
-  { // The smallest phone: a step of the strip stays one word. A break inside a word is the only way one word takes two lines.
+  { // The smallest phone: a step of the strip stays one word, apart from the next one, and all steps stand on one line. A break inside a word is
+    // the only way one word takes two lines. Every phone brings its own letters, so the same is measured with wide ones.
     const page = await show('ada', '/dashboard', { width: 320, height: 640, theme: 'light' });
     await page.click('.cp-bar a[href="#applications"]');
-    const names = await page.run(`(async () => {
-      const found = [];
-      for (const row of document.querySelectorAll('#applications .cp-row')) {
-        row.click();
-        await new Promise((done) => setTimeout(done, 60));
-        for (const node of document.querySelectorAll('.d-sheet .tl-strip .tl-name')) {
-          const range = document.createRange(); range.selectNodeContents(node);
-          found.push({ word: node.textContent, lines: new Set([...range.getClientRects()].map((box) => Math.round(box.top))).size });
+    for (const letters of ['', 'Verdana, "DejaVu Sans", sans-serif']) {
+      const names = await page.run(`(async () => {
+        if (${JSON.stringify(letters)}) for (const node of [document.documentElement, document.body]) node.style.setProperty('--font', ${JSON.stringify(letters)});
+        const found = [];
+        for (const row of document.querySelectorAll('#applications .cp-row')) {
+          row.click();
+          await new Promise((done) => setTimeout(done, 60));
+          let before = null;
+          for (const node of document.querySelectorAll('.d-sheet .tl-strip .tl-name')) {
+            const range = document.createRange(); range.selectNodeContents(node);
+            const boxes = [...range.getClientRects()]; const { left, right, top } = range.getBoundingClientRect();
+            found.push({ word: node.textContent, lines: new Set(boxes.map((box) => Math.round(box.top))).size, apart: before ? Math.round(left - before.right) : null, row: before ? Math.round(top - before.top) : 0 });
+            before = { right, top };
+          }
+          document.querySelector('.d-sheet-close').click();
+          await new Promise((done) => setTimeout(done, 60));
         }
-        document.querySelector('.d-sheet-close').click();
-        await new Promise((done) => setTimeout(done, 60));
-      }
-      return found;
-    })()`);
-    assert.ok(names.some((name) => name.word === 'Interview'), 'a role with an interview has the most steps');
-    assert.deepEqual(names.filter((name) => name.word && !name.word.includes(' ') && name.lines > 1), [], 'no step is broken inside its word');
-    assert.equal(await page.run('document.documentElement.scrollWidth - innerWidth'), 0);
+        return found;
+      })()`);
+      assert.ok(names.some((name) => name.word === 'Interview'), 'a role with an interview has the most steps');
+      assert.deepEqual(names.filter((name) => name.word && !name.word.includes(' ') && name.lines > 1), [], 'no step is broken inside its word ' + letters);
+      assert.deepEqual(names.filter((name) => name.row || (name.apart !== null && name.apart < 3)), [], 'the steps stand apart, on one line ' + letters);
+      assert.equal(await page.run('document.documentElement.scrollWidth - innerWidth'), 0);
+    }
     await page.close();
   }
   console.log('Passed a phone: every tab fits a 390 pixel screen, and every control is large enough for a finger.');
