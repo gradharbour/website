@@ -53,7 +53,7 @@ export function showTip(owner, instant = false) {
   tip.toggleAttribute('data-instant', instant);
   tip.hidden = false;
   const described = (owner.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean);
-  if (!described.includes('d-tip') && !owner.textContent.includes(text)) // what a screen reader reads anyway is not read twice
+  if (!described.includes('d-tip') && !(owner.getAttribute('aria-label') ?? owner.textContent).includes(text)) // what a screen reader reads anyway is not read twice
     owner.setAttribute('aria-describedby', [...described, 'd-tip'].join(' '));
   place(owner);
 }

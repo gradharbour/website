@@ -26,10 +26,10 @@ Only an owner deletes tasks or projects, exports data or changes settings. Admin
 
 ### The menu
 
-The pages stand at the left, with their names or folded to icons (Collapse menu), or behind a round button. That choice is kept on each device. Phones and very low screens have no room at the side, so there it is always the button.
+The pages stand at the left, with their names or folded to icons (Collapse menu), or behind a round button. The button with the two arrows under the pages opens **Arrange the menu**, where all of this is chosen too. That choice is kept on each device. Phones and very low screens have no room at the side, so there it is always the button.
 
 - **The button** goes where the thumb is: drag it. It stays at the side where it was let go and at that height, also after a reload. The arrow keys move it too.
-- **The order of the pages** is each person's own. Drag a page in the menu with the mouse, or open **Arrange the menu** and drag it there, or press its arrows. It is kept with the account (`staff_people.menu`, `PUT /api/staff/work/menu`), so it is the same on every device. **Back to the standard order** undoes it. A page that is new stands behind the one it follows in the standard order.
+- **The order of the pages** is each person's own. Drag a page in the menu with the mouse, or open **Arrange the menu** and drag it there, or press its arrows. Escape puts back what is held. It is kept with the account (`staff_people.menu`, `PUT /api/staff/work/menu`), so it is the same on every device. **Back to the standard order** undoes it. A page that is new stands behind the one it follows in the standard order.
 - `check-staff-menu` does all of this in a real browser. `check-staff-scroll` opens every page of the menu on a computer, a low laptop, a tablet and two phones and stops when a page is wider than the screen, a text is cut off, or something that scrolls does not reach its end.
 
 ## Messages

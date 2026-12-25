@@ -36,6 +36,7 @@
     const min = root.classList.contains('s-side-min');
     document.querySelector('#staff-side-toggle .s-tab-name').textContent = min ? 'Expand menu' : 'Collapse menu';
     // Icons alone say their name beside them (dash-detail.js). It stands outside the menu, which cuts off what is wider than it is.
+    document.getElementById('staff-side-arrange').toggleAttribute('data-tip-side', min);
     for (const entry of menu.querySelectorAll('.s-tabs > a, .s-side-toggle')) {
       if (min) entry.setAttribute('data-tip', entry.querySelector('.s-tab-name').textContent.trim()); else entry.removeAttribute('data-tip');
       entry.toggleAttribute('data-tip-side', min);

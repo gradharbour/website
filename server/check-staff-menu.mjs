@@ -115,6 +115,27 @@ try {
   await page.drag(LINK, 'Growth', 0, -4 * step, () => page.press('Escape'));
   assert.deepEqual(await order(page), moved('customers', 1), 'Escape takes it back');
   assert.equal(await open(page), 'tasks');
+  // The window gets narrow while a page is held, or the button of the mouse is let go where the page does not hear it: nothing has happened.
+  const size = (width, height, mobile = false) => page.ask('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile });
+  await page.drag(LINK, 'Growth', 0, -4 * step, async () => { await size(640, 900); await page.sees(BUTTON); });
+  await size(1280, 900);
+  await page.gone(BUTTON);
+  assert.deepEqual(await order(page), moved('customers', 1), 'a window that changes its shape');
+  const growth = await box(page, LINK + '[href="#growth"]'), [gx, gy] = [growth.left + 40, growth.top + 10], mouse = (type, y, buttons) => page.ask('Input.dispatchMouseEvent', { type, x: gx, y, button: 'left', buttons, clickCount: 1 });
+  await mouse('mousePressed', gy, 1);
+  for (const by of [20, 40, 60, 80]) await page.ask('Input.dispatchMouseEvent', { type: 'mouseMoved', x: gx, y: gy - by, buttons: 0 });
+  assert.equal(await page.run("Boolean(document.querySelector('.is-carried'))"), false, 'no button is pressed');
+  assert.deepEqual(await order(page), moved('customers', 1), 'no button is pressed');
+  await mouse('mouseReleased', gy - 80, 0);
+  // An answer says that the order was not saved while the next page is held already: the menu shows what is kept.
+  browser.answer('olga', SAVES, 503, { error: 'Try again in a minute.' });
+  browser.late('olga', SAVES, 400);
+  await page.drag(LINK, 'Team', 0, -step);
+  await page.drag(LINK, 'Pipeline', 0, 3 * step, () => page.sees('.d-toast.is-error', 'Try again in a minute.'));
+  assert.deepEqual(await order(page), moved('customers', 1), 'what is kept, after a save that failed');
+  browser.answer('olga', SAVES);
+  browser.late('olga', SAVES);
+  page.problems.length = 0; // the browser says in red that the answer was 503
   // The page that stands first is the one that opens first, on this device and on every other.
   await page.drag(LINK, 'Overview', 0, -2 * step - 8);
   await saved(page, 'olga', moved('today', 0, moved('customers', 1)), 'the second order');
@@ -130,6 +151,14 @@ try {
   const [tip, icon] = [await box(page, '.d-tip'), await box(page, LINK + '[href="#hiring-contacts"]')];
   assert.ok(tip.left >= icon.right && tip.right <= 1280 && tip.top < icon.bottom && tip.bottom > icon.top, JSON.stringify([tip, icon]));
   assert.equal(await page.run(`document.querySelector('${LINK}[href="#hiring-contacts"]').hasAttribute('aria-describedby')`), false, 'a screen reader has the name already');
+  await page.drag(LINK + '[href="#hiring-contacts"]', undefined, 0, 1.6 * step, async () => {
+    assert.equal(await page.run("Boolean(sight('.d-tip'))"), false, 'no name at the old place while the icon is held');
+    await page.press('Escape');
+  });
+  await page.run("document.querySelector('#staff-side-arrange').focus()");
+  await page.sees('.d-tip', 'Arrange the menu');
+  assert.ok((await box(page, '.d-tip')).left >= (await box(page, '#staff-side-arrange')).right, 'the name of the button beside it');
+  assert.equal(await page.run("document.querySelector('#staff-side-arrange').hasAttribute('aria-describedby')"), false, 'its label is read once');
   await page.click('#staff-side-toggle');
   await page.until("!document.documentElement.classList.contains('s-side-min')", 'the menu with its names');
   await page.run(`document.querySelector('${LINK}[href="#pipeline"]').focus()`);
@@ -159,12 +188,29 @@ try {
   await page.drag(ROW + '[data-page="my-work"] .s-grip', undefined, 0, 3 * down);
   await saved(page, 'olga', moved('my-work', 3, moved('tasks', 7)), 'dragged in the list');
   assert.deepEqual(await order(page), await inSheet(page));
+  // Held under the end of the list: it scrolls to its end and no further.
+  const tall = await page.run("document.querySelector('.d-sheet').scrollHeight");
+  await page.drag(ROW + '[data-page="settings"] .s-grip', undefined, 0, 900, async () => {
+    await page.until("(({ scrollTop, clientHeight, scrollHeight }) => scrollTop + clientHeight > scrollHeight - 4)(document.querySelector('.d-sheet'))", 'the end of the list');
+    await page.run('new Promise((done) => { setTimeout(done, 400); })');
+    assert.ok(await page.run("document.querySelector('.d-sheet').scrollHeight") <= tall + 2, 'the list grew while a page was held at its end');
+    await page.press('Escape');
+  });
+  assert.deepEqual(await inSheet(page), moved('my-work', 3, moved('tasks', 7)));
   // A save that fails: the order that is kept comes back, with the reason.
   browser.answer('olga', SAVES, 503, { error: 'Try again in a minute.' });
   await page.click(up('Team'));
   await page.sees('.d-toast.is-error', 'Try again in a minute.');
   await page.until(`document.querySelectorAll('${ROW}')[13].dataset.page === 'team'`, 'the kept order in the list');
   assert.deepEqual(await order(page), moved('my-work', 3, moved('tasks', 7)));
+  // The same while the next page is held in the list: the list is drawn again under the hand.
+  browser.late('olga', SAVES, 400);
+  await page.gone('.d-toast.is-error');
+  await page.click(up('Team'));
+  await page.drag(ROW + '[data-page="workflow"] .s-grip', undefined, 0, -down, () => page.sees('.d-toast.is-error', 'Try again in a minute.'));
+  assert.deepEqual(await inSheet(page), moved('my-work', 3, moved('tasks', 7)));
+  assert.deepEqual(await order(page), await inSheet(page));
+  browser.late('olga', SAVES);
   browser.answer('olga', SAVES);
   page.problems.length = 0; // the browser says in red that the answer was 503
   // The first answer is slow and more is moved meanwhile: the last order is the one that is kept.
@@ -174,8 +220,21 @@ try {
   await saved(page, 'olga', moved('control', 12, moved('my-work', 3, moved('tasks', 7))), 'the last of three quick moves');
   await page.quiet();
   assert.equal(stored('olga'), moved('control', 12, moved('my-work', 3, moved('tasks', 7))).join(','), 'and nothing older comes after it');
+  // The page is left before the first of two answers: the second move is kept too.
+  browser.late('olga', SAVES, 1500);
+  for (let n = 0; n < 2; n += 1) await page.click(up('Control'));
+  await page.goto('/staff?left');
+  browser.late('olga', SAVES);
+  await saved(page, 'olga', moved('control', 10, moved('my-work', 3, moved('tasks', 7))), 'what was moved just before the page was left');
+  await save(olga, moved('control', 12, moved('my-work', 3, moved('tasks', 7))));
+  await page.reload();
+  // Folded to icons, the menu can be put in order as well, and choosing "icons only" in the list leaves the keyboard at the menu.
+  await page.click('#staff-side-arrange');
+  await page.pick('.d-sheet select[name="menu"]', 'min');
   await page.press('Escape');
   await page.gone('.d-sheet');
+  await page.until("document.activeElement.id === 'staff-side-arrange'", 'the keyboard back at the button that opened the list');
+  await page.click('#staff-side-toggle');
 
   // ---------- The round button on a computer ----------
   await page.click('#staff-side-arrange');
@@ -191,6 +250,13 @@ try {
   await page.click(LINK, 'Pipeline');
   await page.gone('#staff-side');
   assert.equal(await open(page), 'pipeline');
+  // Back, with the menu open: the page before, and the menu goes.
+  await page.click(BUTTON);
+  await page.sees('#staff-side', 'Overview');
+  await page.run('history.back()');
+  await page.gone('#staff-side');
+  await page.run('history.forward()');
+  await page.until("document.querySelector('.s-view.is-active').id === 'pipeline'", 'forward again');
   await page.goto('/staff?float');
   await page.sees(BUTTON);
   await page.click(BUTTON);
@@ -223,7 +289,7 @@ try {
   const phone = await browser.open('olga', '/staff', { width: 390, height: 844 });
   await phone.sees(BUTTON);
   assert.equal(await phone.run(`Boolean(sight('#staff-side'))`), false);
-  assert.equal(await phone.run(`getComputedStyle(document.querySelector('${BUTTON}'), '::after').content`), '""', 'a dot says that something waits');
+  await phone.until(`getComputedStyle(document.querySelector('${BUTTON}'), '::after').content === '""'`, 'a dot says that something waits');
   const first = await box(phone, BUTTON);
   assert.ok(first.width >= 44 && first.height >= 44 && first.right <= 390 && first.bottom <= 844, JSON.stringify(first));
   await phone.click(BUTTON);
@@ -267,6 +333,16 @@ try {
   const before = await inSheet(phone);
   await phone.drag(ROW + '[data-page="' + before[0] + '"] .s-grip', undefined, 0, grip);
   await saved(phone, 'olga', [before[1], before[0], ...before.slice(2)], 'dragged with a finger');
+  // A second finger takes nothing while the first one holds a page.
+  const [one, two] = [await box(phone, ROW + '[data-page="' + before[2] + '"] .s-grip'), await box(phone, ROW + '[data-page="' + before[4] + '"] .s-grip')].map(({ left, top }) => ({ x: left + 20, y: top + 24 }));
+  await phone.drag(ROW + '[data-page="' + before[2] + '"] .s-grip', undefined, 0, 20, async () => {
+    const first = { ...one, y: one.y + 20, id: 0 };
+    await phone.ask('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [first, { ...two, id: 1 }] });
+    for (const by of [10, 20, 40, 60]) await phone.ask('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [first, { ...two, y: two.y + by, id: 1 }] });
+    assert.equal(await phone.run("document.querySelectorAll('.is-carried').length"), 1, 'one page is held');
+  });
+  await phone.until("!document.querySelector('.is-carried')", 'both let go');
+  assert.deepEqual(await inSheet(phone), [before[1], before[0], ...before.slice(2)], 'the second finger moved nothing');
   await fits(phone, 'a phone');
   await phone.close();
   // The phone is turned: the button is still on the screen, and the menu fits.

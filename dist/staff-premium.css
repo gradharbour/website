@@ -48,7 +48,7 @@ html:not(.s-side-off) body.staff-page .s-side {
 }
 /* All sixteen pages are in sight on a small laptop too: with a mouse the lines are lower there. What still does not fit scrolls. */
 html:not(.s-side-off) body.staff-page .s-side .s-tabs {
-  --row: clamp(30px, calc((100dvh - var(--s-top-h, 64px) - 100px) / 16), 44px);
+  --row: clamp(30px, calc((100dvh - var(--s-top-h, 64px) - var(--below, 100px)) / 16), 44px);
   flex: 0 1 auto; flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: 1px; min-height: 0; max-width: none; padding: 6px; border-radius: 20px;
   overflow: hidden auto; scrollbar-width: none;
 }
@@ -59,6 +59,7 @@ html:not(.s-side-off) body.staff-page .s-side .s-tabs .s-count { margin-left: au
 /* A page that is dragged to another place (staff-menu.js) stands over the others. */
 html body.customer-page.dash.staff-page .s-side .s-tabs > a.is-carried.is-dragging { z-index: 3; background: var(--g-solid); color: var(--ink); box-shadow: var(--g-float); cursor: grabbing; }
 html body.customer-page.dash.staff-page .s-side .s-tabs > a.is-carried.is-dragging svg { color: var(--g-accent-text); }
+body.staff-page .s-side .s-tabs:has(> .is-carried) > .c-tab-ghost { visibility: hidden; } /* its shadow stayed at the old place */
 /* On the dark pill of the open tab, the count flips to light so it stays readable. */
 body.staff-page .s-side .s-tabs > a[aria-current] .s-count { background: var(--canvas); color: var(--ink); }
 body.staff-page .s-side-end { display: flex; align-items: center; gap: 2px; margin: auto 6px 0; }
@@ -76,7 +77,9 @@ html:not(.s-side-off) body.staff-page .s-side-foot { display: none; }
 /* Minimized: icons only. A page's name shows beside it on hover or keyboard focus (data-tip, staff-side.js), and screen readers still read it. */
 html.s-side-min body.staff-page .s-side { padding-inline: 10px 8px; }
 html.s-side-min body.staff-page :is(.s-side .s-tabs > a, .s-side-toggle) { justify-content: center; padding: 0; }
-html.s-side-min body.staff-page .s-side-arrange { display: none; }
+html.s-side-min body.staff-page .s-side { --below: 142px; }
+html.s-side-min body.staff-page .s-side-end { flex-direction: column-reverse; align-items: stretch; } /* the button that folds stays where it was */
+html.s-side-min body.staff-page :is(.s-side-toggle, .s-side-arrange) { flex: none; width: auto; }
 html.s-side-min body.staff-page .s-side-toggle .s-chev { transform: scaleX(-1); }
 html.s-side-min body.staff-page .s-side .s-tab-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 html.s-side-min body.staff-page .s-side-toggle { position: relative; }

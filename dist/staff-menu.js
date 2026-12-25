@@ -29,6 +29,7 @@ const tell = (detail) => dispatchEvent(new CustomEvent('gh:menu', { detail }));
 let kept = null; // what the server has; null is the standard order
 let list = null; // the open list "Arrange the menu"
 function arrange(own) {
+  drop?.(); // the list a hand holds something of is about to change
   const all = new Map([...nav.querySelectorAll('a')].map((link) => [pageOf(link), link]));
   const order = (own || []).filter((page) => all.has(page));
   // A page that this person never placed, because it is new or came with another role, stands behind the one it follows in the standard order.
@@ -40,6 +41,9 @@ export function orderMenu(own) { kept = own ?? null; arrange(kept); }
 
 // One save at a time. What is moved meanwhile goes in the next one, so an older order never comes after a newer one.
 let waiting, saving = false;
+const send = (pages) => api('/api/staff/work/menu', { method: 'PUT', data: { pages }, keepalive: true });
+// The page is left: what still waits for its turn goes now, or it would be lost.
+addEventListener('pagehide', () => { if (waiting !== undefined) { send(waiting).catch(() => {}); kept = waiting; waiting = undefined; } });
 async function save(order) {
   waiting = order;
   if (saving) return;
@@ -48,7 +52,7 @@ async function save(order) {
     const pages = waiting;
     waiting = undefined;
     try {
-      await api('/api/staff/work/menu', { method: 'PUT', data: { pages } });
+      await send(pages);
       kept = pages;
     } catch (error) {
       if (waiting !== undefined) continue; // the next one says whether it is kept
@@ -67,7 +71,9 @@ function changed() {
 
 // ---------- Dragging one entry of a list ----------
 // The entry goes with the pointer and its neighbours step aside one by one. It is never taken out of the page itself, so it keeps the pointer
-// and the keyboard. Escape puts everything back. done(true) when it stands somewhere else than before.
+// and the keyboard. Escape puts everything back, and so does a window that gets another shape: what is held stands somewhere else then.
+// done(true) when it stands somewhere else than before.
+let drop = null; // puts back what is held now
 let muted = 0; // the press that ends a drag is not a press on what was dragged
 addEventListener('click', (event) => {
   if (performance.now() < muted && event.detail && event.target.closest?.('#staff-tabs a, #staff-menu-button')) { event.preventDefault(); event.stopImmediatePropagation(); }
@@ -75,35 +81,45 @@ addEventListener('click', (event) => {
 addEventListener('pointerdown', () => { muted = 0; }, true); // a new press is meant
 const letGo = () => { muted = performance.now() + 400; };
 function follow(down, target, { from, move, end }) {
+  if (drop && !down.isPrimary) return; // a second finger: one thing at a time
+  drop?.(); // the end of the drag before never came
   let held = false;
+  const wide = innerWidth, low = small.matches;
   const go = (event) => {
     if (event.pointerId !== down.pointerId) return;
+    if (!event.buttons) { finish(false); letGo(); return; } // it was let go where the page did not hear it
     if (!held) {
       if (Math.hypot(event.clientX - down.clientX, event.clientY - down.clientY) < 7) return;
       held = true;
       target.setPointerCapture(down.pointerId);
       target.classList.add('is-dragging');
-      hideTip();
       from?.();
     }
+    hideTip(); // the mouse goes over it all the time, and the name would stand where it was
     move(event);
   };
   const stop = (event) => {
-    if (event.type === 'keydown' ? event.key !== 'Escape' || !held : event.pointerId !== down.pointerId) return;
-    for (const name of ['pointermove', 'pointerup', 'pointercancel']) removeEventListener(name, name === 'pointermove' ? go : stop);
-    removeEventListener('keydown', stop, true);
-    if (!held) return;
-    if (event.type === 'keydown') { event.preventDefault(); event.stopImmediatePropagation(); muted = Infinity; addEventListener('pointerup', letGo, { once: true }); } else letGo();
-    target.classList.remove('is-dragging');
-    end(event.type === 'pointerup');
+    if (event.pointerId !== down.pointerId) return;
+    if (held) letGo();
+    finish(event.type === 'pointerup');
   };
-  addEventListener('pointermove', go);
-  addEventListener('pointerup', stop);
-  addEventListener('pointercancel', stop);
-  addEventListener('keydown', stop, true);
+  const key = (event) => { if (event.key === 'Escape' && held) { event.preventDefault(); event.stopImmediatePropagation(); drop(); } };
+  const turned = () => { if (innerWidth !== wide || small.matches !== low) drop(); }; // not when only the address bar of a phone goes away
+  const heard = [['pointermove', go], ['pointerup', stop], ['pointercancel', stop], ['keydown', key, true], ['resize', turned]];
+  const finish = (keep) => {
+    for (const one of heard) removeEventListener(...one);
+    drop = null;
+    if (!held) return;
+    target.classList.remove('is-dragging');
+    end(keep);
+  };
+  // The hand still holds it: letting go later is no press either.
+  drop = () => { if (held) { muted = Infinity; addEventListener('pointerup', letGo, { once: true }); } finish(false); };
+  for (const one of heard) addEventListener(...one);
 }
 function carry(down, entry, handle, entries, done) {
   const scroller = entry.closest('.d-sheet, .s-tabs'), top = entry.offsetTop, start = down.clientY + scroller.scrollTop, before = entries();
+  const first = before[0].offsetTop, last = before.at(-1).offsetTop + before.at(-1).offsetHeight - entry.offsetHeight;
   let y = down.clientY, frame = 0;
   const step = (other, move) => {
     const was = other.offsetTop;
@@ -111,7 +127,7 @@ function carry(down, entry, handle, entries, done) {
     if (!calm.matches) other.animate([{ translate: '0 ' + (was - other.offsetTop) + 'px' }, { translate: '0 0' }], { duration: 160, easing: 'ease-out' });
   };
   const draw = () => {
-    const at = top + y + scroller.scrollTop - start;
+    const at = Math.min(last, Math.max(first, top + y + scroller.scrollTop - start)); // never out of the list: it would grow and scroll without end
     for (;;) {
       const now = entries(), index = now.indexOf(entry), above = now[index - 1], below = now[index + 1];
       if (above && at < above.offsetTop + above.offsetHeight / 2) step(above, () => entry.after(above));
@@ -204,6 +220,7 @@ function openArrange(event) {
   };
   where();
   openSheet({ title: 'Arrange the menu', opener: event?.currentTarget, closed: () => {
+    drop?.();
     list = null;
     // The menu went to another place meanwhile, and the button that opened this list went with it.
     setTimeout(() => { if (document.activeElement === document.body || !document.activeElement.checkVisibility()) (root.classList.contains('s-side-off') ? button : arrangeIcon).focus(); });
@@ -223,8 +240,10 @@ const inPanel = el('div', { class: 's-side-foot' }, el('button', { type: 'button
 side.append(inPanel);
 document.body.append(button);
 document.addEventListener('gh:staff-ready', () => { button.hidden = false; });
-// A page is chosen: the panel goes. So does it when an address opens a page.
-nav.addEventListener('click', (event) => { if (event.target.closest('a') && side.matches(':popover-open')) side.hidePopover(); });
+// A page is chosen: the panel goes. So does it when an address opens a page, or Back.
+const shut = () => { if (side.matches(':popover-open')) side.hidePopover(); };
+nav.addEventListener('click', (event) => { if (event.target.closest('a')) shut(); });
+addEventListener('hashchange', shut);
 side.addEventListener('toggle', () => dispatchEvent(new Event('resize')));
 side.addEventListener('beforetoggle', () => { let own = null; try { own = localStorage.getItem('gh-menu-button'); } catch { /* private mode */ } hint.hidden = Boolean(own); });
 
@@ -237,7 +256,7 @@ button.addEventListener('pointerdown', (down) => {
   const start = button.getBoundingClientRect(), within = (value, low, high) => Math.min(high, Math.max(low, value));
   let last = start;
   follow(down, button, {
-    from: () => { if (side.matches(':popover-open')) side.hidePopover(); },
+    from: shut,
     move: (event) => {
       const x = within(event.clientX - down.clientX, 4 - start.left, innerWidth - 4 - start.right), y = within(event.clientY - down.clientY, header() + 4 - start.top, innerHeight - 4 - start.bottom);
       button.style.setProperty('translate', x + 'px ' + y + 'px');
