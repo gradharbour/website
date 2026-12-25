@@ -339,6 +339,18 @@ await call(new URL(/https:\/\/\S+\/w\/\S+/.exec(mail.text)[0]).pathname, { metho
 await call('/api/staff/outreach/never', { data: { email: 'joe@acme.ie' }, headers: admin });
 await call('/api/staff/outreach/uploads/undo', { data: { upload: 'first', kind: 'never' } });
 assert.deepEqual(list('SELECT email FROM hiring_contact_optouts ORDER BY email').map((row) => row.email), ['joe@acme.ie', 'nora@acme.ie', 'tom@acme.ie']);
+// An email that may not go now (its person rests, or somebody wrote there a week ago) steps aside until the next working day: the ones behind it go. A second email in the same place ends.
+await fresh(); customer('eva'); for (const name of ['Alpha', 'Bravo', 'Carlow']) { application('eva', name); contact(name); }
+await round(); write("UPDATE hiring_contacts SET rest_until = ? WHERE company IN (SELECT company FROM outreach_mails ORDER BY made_at, id LIMIT 2)", iso(3));
+assert.equal((await ask('eva')).mail, undefined); minutes(20); mail = (await ask('eva')).mail; assert.ok(mail, 'the third email is not held up by two that wait'); await tell('eva', mail);
+assert.deepEqual(list("SELECT state, not_before AS d FROM outreach_mails WHERE step = 1 AND state <> 'sent'").map((row) => [row.state, row.d]), [['planned', '2027-01-13T09:00:00.000Z'], ['planned', '2027-01-13T09:00:00.000Z']]);
+go('2027-01-18T10:00:00.000Z'); assert.ok((await ask('eva')).mail, 'they go when the rest is over');
+await fresh(); await small(); mail = await sentOne(); go('2027-01-19T10:00:00.000Z'); write('UPDATE hiring_contacts SET rest_until = ?', iso(100));
+assert.deepEqual([(await ask('eva')).mail, one('SELECT state FROM outreach_mails WHERE step = 2').state], [undefined, 'stopped']);
+// Mailboxes that cannot send (no written yes, stopped, HR emails off) do not hold the places of the others.
+await fresh({ perDay: 25 }); customer('eva'); for (const name of ['Alpha', 'Bravo']) { application('eva', name); contact(name); }
+for (let i = 0; i < 27; i++) { const id = 'z' + i; customer(id, { name: 'Zed ' + String.fromCharCode(65 + i % 26) + 'ox' + i, out: i % 3 ? { yesOn: null } : { on: true } }); application(id, 'Firmz' + i); contact('Firmz' + i); if (i % 3 === 0) insert('automation_state', { key: 'outreach-stop:' + id, value: 'x', updated_at: at() }); }
+await round(); mail = (await ask('eva')).mail; await tell('eva', mail); minutes(20); assert.ok((await ask('eva')).mail, 'the second place of the day');
 // ---------- Nothing left the Worker by itself ----------
 assert.deepEqual(outside, []);
 assert.deepEqual(sql.prepare('PRAGMA foreign_key_check').all().map((row) => row.table), []);

@@ -328,9 +328,10 @@ async function outreachNext(env, mailbox, at) {
     if (!open || count.mine >= limit) return { askAgainAt: calm };
     if (count.allToday >= settings.perDay) return { askAgainAt: calm };
     if (count.last && count.last > outreachLater(at, -OUTREACH_APART)) return { askAgainAt: outreachLater(count.last, OUTREACH_APART) };
-    // Everybody gets a turn: when the places that are left today are needed by mailboxes that waited longer, this one waits an hour.
-    const before = await stmt(db, ...workQuery(`SELECT COUNT(*) AS n FROM job_inboxes i JOIN applydesk_autopilot p ON p.candidate_id = i.candidate_id AND p.running = 1 WHERE i.candidate_id <> :id AND i.helper_heard_at >= :heard AND i.helper_since <= :old AND EXISTS (SELECT 1 FROM outreach_mails m JOIN outreach_rounds r ON r.id = m.round_id
-        WHERE m.candidate_id = i.candidate_id AND m.state = 'planned' AND (m.not_before IS NULL OR m.not_before <= :at) AND r.state = 'running') AND COALESCE((SELECT MAX(o.taken_at) FROM outreach_mails o WHERE o.candidate_id = i.candidate_id AND o.step > 0 AND o.by_hand = 0), '') < :last`, { id, at, heard: applydeskHoursAgo(at, 14), old: outreachDaysAgo(at, OUTREACH_NEW_DAYS), last: count.last || '' })).first();
+    // Everybody gets a turn: when the places that are left today are needed by mailboxes that can send and waited longer, this one waits an hour.
+    const before = await stmt(db, ...workQuery(`SELECT COUNT(*) AS n FROM job_inboxes i JOIN applydesk_autopilot p ON p.candidate_id = i.candidate_id AND p.running = 1 WHERE i.candidate_id <> :id AND i.helper_heard_at >= :heard AND i.helper_since <= :old AND i.heard_at >= :silent
+        AND COALESCE(p.outreach_json ->> '$.yesOn', '') <> '' AND COALESCE(p.outreach_json ->> '$.on', 1) = 1 AND NOT EXISTS (SELECT 1 FROM automation_state s WHERE s.key = 'outreach-stop:' || i.candidate_id) AND EXISTS (SELECT 1 FROM outreach_mails m JOIN outreach_rounds r ON r.id = m.round_id
+        WHERE m.candidate_id = i.candidate_id AND m.state = 'planned' AND (m.not_before IS NULL OR m.not_before <= :at) AND r.state = 'running') AND COALESCE((SELECT MAX(o.taken_at) FROM outreach_mails o WHERE o.candidate_id = i.candidate_id AND o.step > 0 AND o.by_hand = 0), '') < :last`, { id, at, heard: applydeskHoursAgo(at, 14), old: outreachDaysAgo(at, OUTREACH_NEW_DAYS), silent: outreachDaysAgo(at, JOBS_SILENT_DAYS), last: count.last || '' })).first();
     if (before.n >= settings.perDay - count.allToday) return { askAgainAt: soon };
     ready = letters;
   }
@@ -343,18 +344,23 @@ async function outreachNext(env, mailbox, at) {
     mail.act = crypto.randomUUID();
     const [took] = await batch(db, outreachTake(db, mail, { at, act: mail.act, settings, customer, byHand: false, hash: await recHash(mail.email), limit }));
     if (took.results.length) return { mail: outreachMailFor(env, mail, customer, at), askAgainAt: outreachLater(at, OUTREACH_APART) };
-    await outreachWhyNot(db, mail, at);
+    await outreachWhyNot(db, mail, at, await recHash(mail.email));
   }
-  return { askAgainAt: open ? soon : calm };
+  return { askAgainAt: open ? outreachLater(at, OUTREACH_APART) : calm };
 }
-// An email the statement refused for good does not stand in the way of the next one. What only waits (a limit, a switch) stays planned.
-async function outreachWhyNot(db, mail, at) {
+// An email the statement refused does not stand in the way of the next one. One that never may go is stopped. A first email that only waits (its person rests) is tried again on the next
+// working day, and a second email is given up: after a week of waiting it would come out of nowhere.
+async function outreachWhyNot(db, mail, at, hash) {
   if (mail.step === 0) return;
-  await stmt(db, ...workQuery(`UPDATE outreach_mails SET state = 'stopped', why = CASE WHEN ${outreachStopSql('outreach_mails.email', "COALESCE(outreach_mails.site, '')")} THEN 'Do not contact' WHEN outreach_mails.kind = 'applied' AND outreach_mails.step < 3 AND NOT EXISTS (SELECT 1 FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.id = outreach_mails.match_id AND a.status = 'submitted' AND m.withdrawn_at IS NULL AND m.closed_at IS NULL) THEN 'The application is over or has an answer'
+  const never = `(${outreachStopSql('outreach_mails.email', "COALESCE(outreach_mails.site, '')")} OR EXISTS (SELECT 1 FROM crm_suppressions s WHERE s.email_hash = :hash))`;
+  const over = `NOT EXISTS (SELECT 1 FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.id = outreach_mails.match_id AND a.status = 'submitted' AND m.withdrawn_at IS NULL AND m.closed_at IS NULL AND NOT EXISTS (SELECT 1 FROM employer_mails e WHERE e.application_id = a.id AND e.answer IS NOT NULL AND e.answer NOT IN ('receipt', 'nothing')))`;
+  await batch(db, [stmt(db, ...workQuery(`UPDATE outreach_mails SET state = 'stopped', why = CASE WHEN ${never} THEN 'Do not contact' WHEN outreach_mails.kind = 'applied' AND outreach_mails.step < 3 AND ${over} THEN 'The application is over or has an answer'
       WHEN outreach_mails.kind = 'role' AND outreach_mails.step < 3 AND NOT EXISTS (SELECT 1 FROM job_finds j WHERE j.id = outreach_mails.job_id AND j.status = 'open') THEN 'The job is closed' ELSE 'The person is not in the list any more, or has answered' END, updated_at = :at
-    WHERE id = :id AND state = 'planned' AND (${outreachStopSql('outreach_mails.email', "COALESCE(outreach_mails.site, '')")} OR (outreach_mails.step < 3 AND (NOT EXISTS (SELECT 1 FROM hiring_contacts h WHERE h.id = outreach_mails.contact_id AND h.email = outreach_mails.email AND ${OUTREACH_READY})
-      OR (outreach_mails.kind = 'applied' AND NOT EXISTS (SELECT 1 FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.id = outreach_mails.match_id AND a.status = 'submitted' AND m.withdrawn_at IS NULL AND m.closed_at IS NULL))
-      OR (outreach_mails.kind = 'role' AND NOT EXISTS (SELECT 1 FROM job_finds j WHERE j.id = outreach_mails.job_id AND j.status = 'open')) OR (outreach_mails.step = 2 AND EXISTS (SELECT 1 FROM outreach_mails o WHERE o.id = outreach_mails.parent_id AND (o.state = 'bounced' OR o.answer NOT IN ('away')))))))`, { id: mail.id, at })).run();
+    WHERE id = :id AND state = 'planned' AND (${never} OR (outreach_mails.step < 3 AND (NOT EXISTS (SELECT 1 FROM hiring_contacts h WHERE h.id = outreach_mails.contact_id AND h.email = outreach_mails.email AND ${OUTREACH_READY})
+      OR (outreach_mails.kind = 'applied' AND ${over})
+      OR (outreach_mails.kind = 'role' AND NOT EXISTS (SELECT 1 FROM job_finds j WHERE j.id = outreach_mails.job_id AND j.status = 'open')) OR (outreach_mails.step = 2 AND EXISTS (SELECT 1 FROM outreach_mails o WHERE o.id = outreach_mails.parent_id AND (o.state = 'bounced' OR o.answer NOT IN ('away')))))))`, { id: mail.id, at, hash })),
+    stmt(db, "UPDATE outreach_mails SET not_before = ?2 WHERE id = ?1 AND state = 'planned' AND step = 1", mail.id, outreachOpening(at)),
+    stmt(db, "UPDATE outreach_mails SET state = 'stopped', why = 'The person rests, or a limit stood in the way', updated_at = ?2 WHERE id = ?1 AND state = 'planned' AND step = 2", mail.id, at)]);
 }
 
 // ---------- What happened to an email ----------
