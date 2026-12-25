@@ -12,7 +12,7 @@ import { DatabaseSync } from 'node:sqlite';
 //    Week / Month / So far control (grey capsule track, the same selected thumb).
 // 2. The staff stat tiles keep each label, number and split figure on one line (1280px, 1440px, 1700px and phone width).
 // 3. The "Sent each day" chart says so when nothing was sent in the range, instead of showing empty bars.
-// 4. A line of Today opens when it is pressed anywhere, not only on its words, on a wide window and on a phone (QA 23 Dec 2026).
+// 4. A line of Overview opens when it is pressed anywhere, not only on its words, on a wide window and on a phone (QA 23 Dec 2026).
 // Synthetic people only (example.com).
 const chromePath = [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome',
   '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome']
@@ -185,7 +185,7 @@ try {
     }
     // 2. Staff stat tiles on one line.
     for (const width of [1280, 1440, 1700, 390]) {
-      const staff = await open('owner', '/staff', { theme, width }, `document.querySelectorAll('.s-band .d-kpi').length > 5`);
+      const staff = await open('owner', '/staff#today', { theme, width }, `document.querySelectorAll('.s-band .d-kpi').length > 5`);
       const result = await staff.run(oneLine);
       assert.deepEqual(result.bad, [], `${theme} ${width}px: a stat tile breaks onto two lines`);
       const seen = await staff.run(ring);
@@ -266,33 +266,32 @@ try {
       views++;
     }
   }
-  // 4. A role that the team has to decide is one line of Today. It is pressed on its mark, just after its words and at its end.
-  // With motion, because only then a pressed button moves.
-  sql.prepare(`INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at)
-    VALUES ('m-d', 'dan', 'Synthetic Co', 'Analyst', 'Dublin', 'https://example.com/job', '', 'pending', ?)`).run(old);
-  sql.prepare(`INSERT INTO applydesk_queue (match_id, candidate_id, state, state_at, updated_at) VALUES ('m-d', 'dan', 'ready-to-decide', ?, ?)`).run(old, old);
+  // 4. A line of "For the firm" on Overview. It is pressed on its mark, just after its words and at its end. With motion, because only then a
+  // pressed button moves.
+  sql.prepare(`INSERT INTO funnel_leads (id, name, email, country, visa_type, target_role, blocker, recommended_service, score, consent_version, created_at, updated_at)
+    VALUES ('l-4', 'Lead', 'lead@example.com', 'IE', 'Stamp 1G', 'Analyst', 'other', 'cv', 50, 'v1', ?, ?)`).run(old, old);
   const places = `(() => {
-    const words = [...document.querySelectorAll('#cc-actions .d-action-link')].find((node) => /to decide/.test(node.textContent));
+    const words = [...document.querySelectorAll('#cc-firm .d-action-link')].find((node) => /new lead/.test(node.textContent));
     const [line, text] = [words.closest('li').getBoundingClientRect(), words.getBoundingClientRect()];
     return [['its mark', line.left + 11, (line.top + line.bottom) / 2], ['after its words', text.right + 8, (text.top + text.bottom) / 2], ['its end', line.right - 6, (line.top + line.bottom) / 2]];
   })()`;
   for (const width of [1280, 390]) for (const at of [0, 1, 2]) {
-    const today = await open('owner', '/staff', { theme: 'light', width, motion: 'no-preference' }, `[...document.querySelectorAll('#cc-actions .d-action-link')].some((node) => /to decide/.test(node.textContent))`);
+    const today = await open('owner', '/staff#today', { theme: 'light', width, motion: 'no-preference' }, `[...document.querySelectorAll('#cc-firm .d-action-link')].some((node) => /new lead/.test(node.textContent))`);
     const [place, x, y] = (await today.run(places))[at];
     await today.press(x, y);
     await new Promise((resolve) => setTimeout(resolve, 200));
-    assert.equal(await today.run('location.hash'), '#apply-queue', `${width}px: a press on ${place} opens the line`);
+    assert.equal(await today.run('location.hash'), '#growth', `${width}px: a press on ${place} opens the line`);
     await today.close();
     views++;
   }
   // 5. A message that names somebody by a long address keeps its Undo on a phone.
   const address = 'siobhan.ni-dhomhnaill.marketing2026@student.universityofgalway.ie';
   sql.prepare(`INSERT INTO public_enquiries (id, reply_email, message, created_at) VALUES ('e-5', ?, 'Booked', ?)`).run(address, old);
-  sql.prepare(`INSERT INTO intro_calls (id, enquiry_id, name, email, starts_at, duration_min, status, created_at, kind)
-    VALUES ('c-5', 'e-5', ?, ?, ?, 30, 'booked', ?, 'intro')`).run(address, address, new Date(Date.now() - 86400000).toISOString(), old);
-  const showedUp = `[...document.querySelectorAll('#cc-actions button')].find((node) => node.textContent === 'Showed up')`;
+  sql.prepare(`INSERT INTO intro_calls (id, enquiry_id, name, email, starts_at, duration_min, status, created_at, kind, assignee_email)
+    VALUES ('c-5', 'e-5', ?, ?, ?, 30, 'booked', ?, 'intro', 'owner@example.com')`).run(address, address, new Date(Date.now() - 86400000).toISOString(), old);
+  const showedUp = `[...document.querySelectorAll('#my-work button')].find((node) => node.textContent === 'Showed up')`;
   const phone = await open('owner', '/staff', { theme: 'light', width: 390 }, `Boolean(${showedUp})`);
-  const [undo, message] = await phone.run(`(() => { ${showedUp}.click(); return ['.d-toast-undo', '.d-toast'].map((name) => Math.round(document.querySelector(name).getBoundingClientRect().right)); })()`);
+  const [undo, message] = await phone.run(`(() => { ${showedUp}.click(); return ['.wk-undo', '.wk-toast'].map((name) => Math.round(document.querySelector(name).getBoundingClientRect().right)); })()`);
   assert.ok(undo < message && message <= 390, `390px: the Undo of a message about a long address is off the screen: it ends at ${undo}, the message at ${message}`);
   await phone.close();
   views++;

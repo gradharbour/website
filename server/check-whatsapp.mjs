@@ -243,7 +243,8 @@ let chat = (await call('/api/staff/whatsapp/chats/' + lee1.id, { method: 'POST',
 assert.equal(chat.state, 'human');
 assert.equal(chat.assignedTo, 'desk@example.com');
 await call('/api/staff/whatsapp/chats/' + lee1.id, { method: 'POST', headers: admin, data: { action: 'take', version: lee1.version } }, 409);
-// Give it to a teammate; only people on the team.
+// Give it to a teammate; only people on the team. An email about it goes only when emails for each task are on in Settings (24 Dec 2026).
+sql.exec("INSERT INTO crm_settings (key, value, updated_by, updated_at) VALUES ('tasks', '{\"assignMail\":true}', 'owner@example.com', 'x')");
 await call('/api/staff/whatsapp/chats/' + lee1.id, { method: 'POST', headers: desk, data: { action: 'assign', to: 'outsider@example.com', version: chat.version } }, 422);
 chat = (await call('/api/staff/whatsapp/chats/' + lee1.id, { method: 'POST', headers: desk, data: { action: 'assign', to: 'akshay@example.com', version: chat.version } })).chat;
 assert.equal(chat.assignedTo, 'akshay@example.com');

@@ -1,5 +1,5 @@
-// Operations > Today: site alerts, the last run of each scheduled job and the backup state (server/ops-alerts.mjs). Owners only.
-// One row that says how things are. It stands open while something is wrong, and is read when Today opens (QA 23 Dec 2026).
+// Operations > Overview: site alerts, the last run of each scheduled job and the backup state (server/ops-alerts.mjs). Owners only.
+// One row that says how things are. It stands open while something is wrong, and is read when Overview opens (QA 23 Dec 2026).
 import { api, byId, refocus } from '/portal-shared.js';
 import { chip, el, say, when, whenStaffReady, whenViewOpens } from '/staff-crm-kit.js';
 

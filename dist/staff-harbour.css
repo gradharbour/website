@@ -38,7 +38,7 @@ body.staff-page .customer-content .harbour-lane > h3 { display: flex; justify-co
 }
 
 /* Settings: a row per setting with what is set now, one row open at a time (QA 23 Dec 2026). A closed row is one line, an open one says it in full.
-   Growth, Control and Today fold what is rarely read into the same rows. */
+   Growth, Control and Overview fold what is rarely read into the same rows. */
 body.staff-page .set-list { margin-top: 6px; border-top: 1px solid var(--line); }
 body.staff-page .set-list > #settings-root { display: block; }
 body.staff-page .gh-table-scroll + .set-list { margin-top: 0; border-top: 0; } /* the last line of the table is its first line */

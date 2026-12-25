@@ -291,7 +291,7 @@ async function applydeskResults(env, user) {
       if (row.decision === 'declined') g.declined++;
       if (row.status) g.applied++;
       // Counted by whether it was ever reached: an interview that became an offer or a no was still an interview (QA 23 Dec 2026).
-      // An offer counts as an interview too, and so does an employer's message: the same rule as Today and Reporting (firstReachSql).
+      // An offer counts as an interview too, and so does an employer's message: the same rule as Overview and Reporting (firstReachSql).
       if (row.interviewAt) g.interviews++;
       if (row.offerAt) g.offers++;
       if (row.status === 'rejected') g.rejected++;

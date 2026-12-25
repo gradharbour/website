@@ -83,7 +83,7 @@ async function staffCustomerFile(env, user, id) {
   const { one, list } = readTogether(db);
   const [password, failures, sessions, codes, methods, lastSignIn, lastSeen, signIns, service, permissionEvents, draft, deletion,
     mailbox, paid, deliverables, matches, applications, cvs, cvVersions, mail, updates, support, calls, leads, enquiries,
-    signup, tasks, agentRecords, leases, kinds, accountEvents, preferences, linkedin, resumes, answers] = await Promise.all([
+    signup, tasks, agentRecords, leases, kinds, accountEvents, preferences, linkedin, resumes, answers, team] = await Promise.all([
     one('SELECT created_at AS setAt, updated_at AS changedAt FROM account_passwords WHERE email = ? COLLATE NOCASE', email),
     one('SELECT failures, paused_until AS pausedUntil, updated_at AS updatedAt FROM account_password_failures WHERE email = ? COLLATE NOCASE', email),
     list('SELECT account_id AS accountId, expires_at AS expiresAt FROM account_sessions WHERE email = ? COLLATE NOCASE AND expires_at > ? ORDER BY expires_at DESC LIMIT 20', email, at),
@@ -129,7 +129,7 @@ async function staffCustomerFile(env, user, id) {
     list(`SELECT source, workflow_status AS status, message, created_at AS sentAt, replied_at AS repliedAt
       FROM public_enquiries WHERE reply_email = ? COLLATE NOCASE ORDER BY created_at DESC LIMIT 20`, email),
     one('SELECT created_at AS at FROM early_access_signups WHERE email = ? COLLATE NOCASE', email),
-    list(`SELECT title, status, priority, assignee_email AS assignee, due_on AS dueOn, done_at AS doneAt
+    list(`SELECT title, status, priority, assignee_email AS assignee, ${crmTaskLead()} AS lead, due_on AS dueOn, done_at AS doneAt
       FROM staff_tasks WHERE contact_email = ? COLLATE NOCASE ORDER BY created_at DESC LIMIT 20`, email),
     list('SELECT kind, COUNT(*) AS n, MAX(created_at) AS latestAt FROM agent_records WHERE candidate_id = ? GROUP BY kind ORDER BY n DESC', id),
     list('SELECT stage, agent, expires_at AS expiresAt FROM agent_leases WHERE candidate_id = ? AND expires_at > ?', id, at),
@@ -145,6 +145,7 @@ async function staffCustomerFile(env, user, id) {
         EXISTS (SELECT 1 FROM applications a WHERE a.match_id = v.match_id AND a.cv_version_id = v.id) AS sent, (m.review_cv_id = v.id) AS current
       FROM matches m JOIN application_cv_versions v ON v.match_id = m.id WHERE m.candidate_id = ? AND v.candidate_id = ? ORDER BY v.created_at DESC LIMIT 200`, id, id),
     one('SELECT profile_json AS profile FROM application_permissions WHERE candidate_id = ? UNION ALL SELECT profile_json FROM onboarding_drafts WHERE candidate_id = ? LIMIT 1', id, id),
+    workTeam(env),
   ]);
 
   // How the person signs in: Google when their account began with Google or they signed in with it; email and password
@@ -208,7 +209,7 @@ async function staffCustomerFile(env, user, id) {
     support: support.map((row) => ({ ...row, message: fileText(row.message, 300) })),
     calls,
     before: { leads, enquiries: enquiries.map((row) => ({ ...row, message: fileText(row.message, 300) })), earlyAccessAt: signup?.at || null },
-    tasks,
+    tasks: tasks.map((row) => ({ ...row, person: workPerson(row.assignee, row.lead, 'task', team) })),
     activity: { total: Object.values(counts).reduce((sum, n) => sum + n, 0), byKind: counts, account: accountEvents?.n || 0 },
   };
 

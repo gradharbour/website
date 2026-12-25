@@ -193,7 +193,7 @@ try {
     assert.equal(row.querySelectorAll('.set-edited').filter((mark) => !mark.hidden).length, 0, id);
   }
   assert.match(page.querySelector('#bridge-summary').textContent, /^Not set up/);
-  assert.match(section('switches').querySelector('.crm-summary').textContent, /^Task emails on, Google Sheet (on|off)\.$/);
+  assert.match(section('switches').querySelector('.crm-summary').textContent, /^Task emails off, Google Sheet (on|off)\.$/);
 
   // Typed and not saved: the row says so, a refresh asks first, and the open row stays open.
   const mark = (id) => section(id).querySelector('.set-edited');
@@ -284,24 +284,24 @@ try {
   assert.deepEqual(section('templates').querySelectorAll('.crm-typed').map((item) => item.querySelector('textarea').value), ['My second try.', 'A long answer I typed for ten minutes.']);
 
   // A switch goes back, and Reload shows the other owner's choice.
-  await other('/api/staff/crm/settings', { key: 'tasks', value: { assignMail: false } });
   await other('/api/staff/crm/settings', { key: 'tasks', value: { assignMail: true } });
+  await other('/api/staff/crm/settings', { key: 'tasks', value: { assignMail: false } });
   const flip = () => section('switches').querySelector('input');
-  flip().checked = false;
+  flip().checked = true;
   document.activeElement = page;
   flip().dispatchEvent(new Event('change'));
   await until(() => /^Someone/.test(feedback(section('switches')).textContent), 'the switch is refused');
-  assert.equal(flip().checked, true);
+  assert.equal(flip().checked, false);
   assert.equal(document.activeElement, feedback(section('switches')), 'the message has the keyboard (QA 23 Dec 2026)');
   assert.doesNotMatch(feedback(section('switches')).textContent, /typed/);
   button(section('switches'), 'Reload').click();
   await until(() => !button(section('switches'), 'Reload'), 'the switches reload');
-  flip().checked = false;
+  flip().checked = true;
   document.activeElement = page;
   flip().dispatchEvent(new Event('change'));
   await until(() => /^Saved/.test(feedback(section('switches')).textContent), 'the switch saves');
   assert.equal(document.activeElement, flip(), 'a saved switch has the keyboard again');
-  assert.deepEqual(stored('tasks'), { assignMail: false });
+  assert.deepEqual(stored('tasks'), { assignMail: true });
 
   // An empty text in a closed template stops the save, and a browser can only point at it when the template opens. Removing a template
   // leaves the keyboard at the button that adds one, and opening a blocked date again leaves it at the date (QA 23 Dec 2026).

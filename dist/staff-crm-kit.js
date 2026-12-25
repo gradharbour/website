@@ -78,6 +78,10 @@ export function el(tag, attrs = {}, ...kids) {
 export const chip = (label, tone = 'muted', tip = '') =>
   el('span', { class: 'd-chip', 'data-tone': tone, text: label, 'data-tip': tip || null, tabindex: tip ? '0' : null });
 
+// A choice this person made, kept on this device.
+export const remember = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* private mode */ } };
+export const recall = (key) => { try { return JSON.parse(localStorage.getItem(key) || 'null'); } catch { return null; } };
+
 // A status line under a form or list. Errors are marked for screen readers and styled red.
 export function say(element, text, error = false) {
   element.textContent = text;

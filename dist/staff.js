@@ -2,6 +2,7 @@
 // The CRM screens (Messages, the Growth pipeline and channels, Tasks and Settings, docs/CRM.md) start once staffReady
 // hands them the signed-in teammate. Contacts, Settings, Workflow and Control are read when they are opened (see below).
 import '/staff-views.js';
+import '/staff-my-work.js';
 import '/staff-agents.js';
 import '/staff-apply-queue.js';
 import '/staff-crm.js';

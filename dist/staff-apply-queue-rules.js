@@ -9,6 +9,9 @@ export const canCloseBlocked = (item, canAct) => Boolean(canAct && item.blocked 
 const OVER = ['The customer stopped this application.', 'The team declined this role.', 'This job was closed.'];
 export const recordsBlocked = (item, holder) => Boolean(holder && item.blocked && !OVER.includes(item.blocked) && ['ready-to-apply', 'needs-person'].includes(item.state));
 
+// Why a role needs a person, in short words: for the queue and for My work.
+export const REASONS = { captcha: 'A CAPTCHA', 'sign-in': 'Log-in', account: 'New account', code: 'Log-in code', unreadable: 'Page unreadable' };
+
 // Work that is waiting for a person and nobody holds yet.
 export const needsHands = (item) => !item.blocked && !item.takenBy
   && (item.state === 'needs-person' || item.state === 'ready-to-apply' || item.state === 'ready-to-decide');

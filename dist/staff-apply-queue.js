@@ -6,16 +6,16 @@
 // searches and counts. After an action one row is replaced, from the server's own answer. What others change comes in by the event gh:changed
 // (dist/live.js): only a row that reads differently is drawn again, and never one that somebody is using.
 import { api, dateLabel } from './portal-shared.js';
-import { whenStaffReady, whenViewOpens, firstLoad, openCustomer, customerChanged, customerDashboard, el, chip, say, copy, answerList } from '/staff-crm-kit.js';
+import { whenStaffReady, whenViewOpens, firstLoad, openCustomer, customerChanged, customerDashboard, el, chip, say, copy, answerList, dublinDay, remember, recall } from '/staff-crm-kit.js';
 import { plural, scoreChip } from '/staff-customer-kit.js';
 import { cvPanel } from '/staff-cv-panel.js';
 import { pick } from '/staff-pick.js';
-import { canCloseBlocked, recordsBlocked, needsHands, asksPosting, readsCode, asksCustomer, answerText, wantsPack, canTick, takesAtOnce, newsOf, cloudLive, cloudControls, showLiveView } from '/staff-apply-queue-rules.js';
+import { givesWork, keepNext, nextRoles, openDue, openGive, whose as whoseName, workName } from '/staff-give.js';
+import { REASONS, canCloseBlocked, recordsBlocked, needsHands, asksPosting, readsCode, asksCustomer, answerText, wantsPack, canTick, takesAtOnce, newsOf, cloudLive, cloudControls, showLiveView } from '/staff-apply-queue-rules.js';
 
 const STATES = ['ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer', 'applied', 'reply', 'closed'];
 const LABELS = { 'ready-to-decide': 'Ready to decide', 'ready-to-apply': 'Ready to apply', 'needs-person': 'Needs a person', 'waiting-customer': 'Waiting on customer', applied: 'Applied', reply: 'Reply', closed: 'Closed' };
 const DONE = ['applied', 'reply', 'closed']; // nobody waits for these
-const REASONS = { captcha: 'A CAPTCHA', 'sign-in': 'Log-in', account: 'New account', code: 'Log-in code', unreadable: 'Page unreadable' };
 // Why the team declined a role (the server's APPLYDESK_DECLINE_REASONS): kept on the match, so the cloud run ranks similar roles lower.
 const DECLINE_REASONS = { level: 'Wrong level', field: 'Wrong kind of role', location: 'Wrong place', employer: 'Not this employer',
   pay: 'Pay too low', permission: 'Right-to-work wording', language: 'Needs another language', other: 'Other' };
@@ -24,7 +24,8 @@ const CLOUD_STATES = { opening: 'Opening the page', running: 'Filling the form',
   submitting: 'Submitting', done: 'Submitted', closed: 'Closed', failed: 'Did not finish' };
 const BASE = '/api/staff/apply-queue';
 const MANY = 100; // the most roles in one Decline (DECLINE_MOST on the server)
-const FOLLOWED = ['queue', 'jobs', 'engine']; // the changes that can alter a role here
+const FOLLOWED = ['queue', 'jobs', 'engine']; // the changes that can alter a role here. Who has it (area work) is read for its customer only
+const GIVEN = ['ready-to-decide', 'ready-to-apply', 'needs-person']; // the states in which a role can be given to somebody
 
 const root = document.getElementById('aq-root');
 const tab = document.querySelector('#staff-tabs a[href="#apply-queue"]');
@@ -62,6 +63,8 @@ let boardMode = false;
 let search = '';
 let customer = '';
 let sort = 'wait';
+let whose = recall('gh-aq-whose') || ''; // '', mine, none or an address. Kept on this device
+let team = []; // the addresses of who can have a role
 
 const path = (item, verb) => BASE + '/' + encodeURIComponent(item.matchId) + '/' + verb;
 const waited = (hours) => (hours < 1 ? 'under an hour' : hours < 48 ? Math.round(hours) + ' h' : Math.round(hours / 24) + ' days');
@@ -166,6 +169,11 @@ async function act(item, verb, data, done, follow = true) {
   busy.delete(item.matchId);
   rowOf(item.matchId)?.removeAttribute('aria-busy');
   if (fresh !== undefined) await put(item.matchId, fresh);
+  // The work on this role is over for now: sent, closed, decided, or it waits for the customer.
+  if (saved && (verb === 'gone' || (verb === 'decide' && !data.take) || (verb === 'move' && ['applied', 'closed', 'waiting-customer'].includes(data.to)))) {
+    window.dispatchEvent(new CustomEvent('gh:roles-done', { detail: { ids: [item.matchId] } })); // My work takes it off its list before it reads the customer again
+    offerNext([item.matchId]);
+  }
   return saved;
 }
 
@@ -239,6 +247,76 @@ function openForm(item, title, fields, submit, onSend) {
 
 const labelled = (text, control) => el('label', {}, text, control);
 
+// ---------- Who has it ----------
+const canGive = (item) => givesWork() && !item.blocked && GIVEN.includes(item.state);
+// A role as the menu of staff-give.js knows it.
+const asWork = (item) => ({ kind: 'role', id: item.matchId, own: item.own, lead: item.lead, person: item.person, due: item.dueOn, title: item.role + ' at ' + item.company, customer: { id: item.candidateId, name: item.customer } });
+async function giveFrom(button, menu, roles) {
+  const answer = await menu(button, roles.map(asWork));
+  if (answer) for (const { id } of answer.changed) { const kept = left.get(id); if (kept) kept.more = false; }
+  if (answer) paintRows();
+  return answer;
+}
+// What was given, here or on another screen of this page.
+function given({ changed, leads, refused }) {
+  const roles = changed.filter(({ kind }) => kind === 'role');
+  // A due day alone changes nobody's work, so it offers nothing.
+  const gone = roles.filter(({ id, person }) => person !== me.email && roleById(id)?.person !== person).map(({ id }) => id);
+  for (const { id, own, person, due } of roles) { const item = roleById(id); if (item) Object.assign(item, { own, person, dueOn: due }); }
+  if (parts) paintRows();
+  if (gone.length && onScreen()) offerNext(gone);
+  if (whose || leads.length || refused.some(({ kind }) => ['role', 'customer'].includes(kind))) follow();
+}
+// Somebody else gave roles of these customers: only who has them is read again.
+async function followWork(ids) {
+  const here = [...new Set(ids)].filter((id) => items.some((item) => item.candidateId === id));
+  if (!onScreen() || !here.length || whose || here.length > 3 || !calm()) { if (!onScreen()) readAt = 0; else if (here.length || whose) follow(); return; }
+  try {
+    for (const id of here) {
+      const { items: rows } = await api(BASE + '?' + new URLSearchParams({ customer: id, limit: MOST }));
+      for (const row of rows) { const item = roleById(row.matchId); if (item) Object.assign(item, { own: row.own, lead: row.lead, person: row.person, dueOn: row.dueOn }); }
+    }
+    paintRows();
+  } catch { /* the next change tries again */ }
+}
+
+// ---------- From one role to the next ----------
+// My work leaves the order of its roles in this browser tab. After a role is sent, closed, decided or given on, the first one of that order that is
+// still open, and in nobody else's hands, is offered. A role that is not from that list offers nothing.
+async function offerNext(ids) {
+  const order = nextRoles(), done = order.filter(({ id }) => ids.includes(id));
+  if (!done.length) return;
+  const [next] = await stillOpen(order.filter(({ id }) => !ids.includes(id)));
+  if (onScreen()) paintNext(next, !next || (isLater(next) && !done.every(isLater)));
+}
+const isLater = ({ due }) => Boolean(due && due > dublinDay());
+// The order from the first role on that can still be done. When that can not be asked, the first one is offered as it is.
+async function stillOpen(order) {
+  let rest = order;
+  try { for (; rest.length; rest = rest.slice(1)) { const item = await readOne(rest[0].id); if (item && canStillDo(item)) break; } } catch { /* opening it says why */ }
+  keepNext(rest);
+  return rest;
+}
+// Somebody can take or decide the role between the offer and the press, so it is looked at once more: one press leads to work.
+async function goNext({ currentTarget: button }) {
+  button.disabled = true;
+  const [next] = await stillOpen(nextRoles());
+  if (!next) { paintNext(null, true); parts.next.querySelector('.button').focus({ preventScroll: true }); return; }
+  hideNext();
+  location.hash = '#apply-queue?match=' + encodeURIComponent(next.id);
+}
+function paintNext(next, last) {
+  const button = next ? el('button', { type: 'button', class: 'button primary compact', text: 'Next', onclick: goNext })
+    : el('a', { class: 'button primary compact', href: '#my-work', text: 'Back to My work', onclick: hideNext });
+  const focused = document.activeElement === document.body || parts.list.contains(document.activeElement);
+  parts.next.replaceChildren(el('span', { role: 'status' }, last ? 'That was the last one for today.' + (next ? ' ' : '') : '', next ? el('span', {}, 'Next: ', el('strong', { text: next.title }), ', ' + next.name) : null), button,
+    el('button', { type: 'button', class: 'wk-x', 'aria-label': 'Close this line', text: '×', onclick: hideNext }));
+  parts.next.hidden = false;
+  if (focused) button.focus({ preventScroll: true });
+}
+const canStillDo = (item) => GIVEN.includes(item.state) && !item.blocked && (!item.takenBy || item.takenBy === me.email) && (!item.person || item.person === me.email || item.takenBy === me.email);
+function hideNext() { parts.next.hidden = true; parts.next.replaceChildren(); }
+
 // ---------- What a person may do with a role ----------
 const choice = (text, run, { main = false, primary = false } = {}) =>
   ({ main, node: el('button', { type: 'button', class: 'button ' + (primary ? 'primary' : 'secondary') + ' compact', text, onclick: run }) });
@@ -266,7 +344,8 @@ const takeForm = (item) => openForm(item, 'Take', () => [el('p', { text: 'Look a
 });
 
 // In the order of the work. main: the next steps of the person who holds the role; the rest waits under "More" (see actionParts).
-function choicesFor(item) {
+const choicesFor = (item) => [...stepsFor(item), ...(canGive(item) ? [{ ...choice('Give to', ({ currentTarget }) => giveFrom(currentTarget, openGive, [item])), last: true }, { ...choice('Due day', ({ currentTarget }) => giveFrom(currentTarget, openDue, [item])), last: true }] : [])];
+function stepsFor(item) {
   const mine = item.takenBy === me.email;
   const move = (to, extra, done) => () => act(item, 'move', { to, ...extra }, done);
   const close = () => choice('Close', async () => {
@@ -338,11 +417,12 @@ function actionParts(item) {
   const all = choicesFor(item);
   if (!all.length) return [];
   const main = all.filter((one) => one.main);
-  const fold = all.length > 1 && main.length < all.length && (all.length > 3 || !main.length);
-  const bar = el('div', { class: 'portal-actions aq-actions' }, (fold ? main : all).map((one) => one.node));
-  if (!fold) return [bar];
+  const long = all.length > 1 && main.length < all.length && (all.length > 3 || !main.length);
+  const beside = all.filter((one) => (long ? one.main : !one.last));
+  const bar = el('div', { class: 'portal-actions aq-actions' }, beside.map((one) => one.node));
+  if (beside.length === all.length) return [bar];
   const kept = leftOn(item);
-  const rest = el('div', { class: 'portal-actions aq-more', hidden: !kept.more }, all.filter((one) => !one.main).map((one) => one.node));
+  const rest = el('div', { class: 'portal-actions aq-more', hidden: !kept.more }, all.filter((one) => !beside.includes(one)).map((one) => one.node));
   const more = el('button', { type: 'button', class: 'button secondary compact', 'aria-expanded': String(kept.more), text: 'More', onclick: () => unfold(!kept.more) });
   const unfold = (open) => { kept.more = open; rest.hidden = !open; more.setAttribute('aria-expanded', String(open)); if (!open) settleNews(item.matchId); };
   rest.addEventListener('keydown', (event) => { if (event.key === 'Escape') { unfold(false); more.focus(); } });
@@ -434,11 +514,12 @@ function roleOf(item) {
 function rowFor(item) {
   const row = el('li', { class: 'aq-row' + (focus === item.matchId ? ' is-focus' : ''), 'data-match': item.matchId });
   const facts = [DONE.includes(item.state) ? LABELS[item.state] + ' ' + waited(item.waitedHours) + ' ago' : 'Waiting ' + waited(item.waitedHours),
-    item.takenBy ? (item.takenBy === me.email ? 'Taken by you' : 'Taken by ' + item.takenBy) : null].filter(Boolean);
+    item.takenBy ? (item.takenBy === me.email ? 'Taken by you' : 'Taken by ' + item.takenBy) : null, item.person && !DONE.includes(item.state) ? whoseName(item) : null,
+    item.dueOn && !DONE.includes(item.state) ? 'Due ' + (dateLabel(item.dueOn) || item.dueOn) : null].filter(Boolean);
   const about = item.role + ' at ' + item.company + ' for ' + item.customer;
   row.append(el('div', { class: 'aq-who' },
     el('div', { class: 'aq-head' },
-      !boardMode && canTick(item, me) ? el('label', { class: 'aq-tick' }, el('input', { type: 'checkbox', class: 'aq-box', checked: ticked.has(item.matchId), 'aria-label': 'Choose ' + about, onchange: (event) => {
+      !boardMode && canChoose(item) ? el('label', { class: 'aq-tick' }, el('input', { type: 'checkbox', class: 'aq-box', checked: ticked.has(item.matchId), 'aria-label': 'Choose ' + about, onchange: (event) => {
         if (event.target.checked) ticked.add(item.matchId); else ticked.delete(item.matchId);
         paintBar();
       } })) : null,
@@ -506,21 +587,32 @@ function resultsPanel() {
   return panel;
 }
 
-// ---------- One Decline for many ----------
+// ---------- One Decline, or one person, for many ----------
+const canChoose = (item) => canTick(item, me) || canGive(item);
+// What is chosen in the state on screen. Decline takes those that wait for a decision and that this person may decide.
+const chosen = () => [...ticked].map(roleById).filter((item) => item?.state === filter);
+const toDecline = () => chosen().filter((item) => canTick(item, me)).map((item) => item.matchId);
 function declineBar() {
   const why = el('select', { name: 'declineReason' }, el('option', { value: '', text: 'Choose a reason' }), Object.entries(DECLINE_REASONS).map(([id, text]) => el('option', { value: id, text })));
   const count = el('strong', { role: 'status' });
   const send = el('button', { type: 'submit', class: 'button primary compact' });
   const clear = () => { ticked.clear(); paintBar(); };
-  const bar = el('form', { class: 'aq-bar g-float', 'aria-label': 'The chosen roles', hidden: true }, count, labelled('Why decline', why), send,
+  const reason = labelled('Why decline', why);
+  const gives = givesWork() ? [el('button', { type: 'button', class: 'button secondary compact', text: 'Give to', onclick: ({ currentTarget }) => giveMany(currentTarget, openGive) }), el('button', { type: 'button', class: 'button secondary compact', text: 'Due day', onclick: ({ currentTarget }) => giveMany(currentTarget, openDue) })] : [];
+  const giveMany = async (button, menu) => { // what was changed is not chosen any more, what was refused stays
+    const answer = await giveFrom(button, menu, chosen().filter(canGive));
+    for (const { id } of answer?.changed || []) ticked.delete(id);
+    paintBar();
+  };
+  const bar = el('form', { class: 'aq-bar g-float', 'aria-label': 'The chosen roles', hidden: true }, count, reason, send, gives,
     el('button', { type: 'button', class: 'button secondary compact', text: 'Choose all', onclick: () => {
-      for (const row of parts.list.querySelectorAll('.aq-row')) { const item = roleById(row.getAttribute('data-match')); if (canTick(item, me)) ticked.add(item.matchId); }
+      for (const row of parts.list.querySelectorAll('.aq-row')) { const item = roleById(row.getAttribute('data-match')); if (canChoose(item)) ticked.add(item.matchId); }
       paintBar();
     } }), el('button', { type: 'button', class: 'button secondary compact', text: 'Clear', onclick: () => { clear(); parts.list.querySelector('.aq-details')?.focus({ preventScroll: true }); } }));
   bar.addEventListener('keydown', (event) => { if (event.key === 'Escape') { clear(); parts.list.querySelector('.aq-details')?.focus({ preventScroll: true }); } });
   bar.addEventListener('submit', async (event) => {
     event.preventDefault();
-    const roles = [...ticked].slice(0, MANY);
+    const roles = toDecline().slice(0, MANY);
     if (!why.value) { tell('Say why you decline these roles.', true); why.focus(); return; }
     if (send.disabled || !window.confirm('Decline ' + plural(roles.length, 'role') + '? They leave the queue, and nobody can take that back.')) return;
     send.disabled = true;
@@ -541,13 +633,15 @@ function declineBar() {
     } catch (error) { tell(error.message, true); }
     send.disabled = false;
   });
-  return Object.assign(bar, { count, send });
+  return Object.assign(bar, { count, send, reason });
 }
 function paintBar() {
   const { bar, list } = parts;
-  const n = ticked.size;
-  bar.hidden = !n || boardMode || filter !== 'ready-to-decide';
-  bar.count.textContent = n + ' chosen' + (n > MANY ? ', ' + MANY + ' at a time' : '');
+  const all = chosen().length, n = toDecline().length;
+  bar.hidden = !all || boardMode;
+  if (!bar.hidden) hideNext();
+  bar.reason.hidden = bar.send.hidden = !n;
+  bar.count.textContent = all + ' chosen' + (n > MANY ? ', ' + MANY + ' at a time' : '');
   bar.send.textContent = 'Decline ' + plural(Math.min(n, MANY), 'role');
   for (const box of list.querySelectorAll('.aq-box')) box.checked = ticked.has(box.closest('.aq-row').getAttribute('data-match'));
 }
@@ -564,7 +658,7 @@ function dropPacks() {
     const item = roleById(id);
     if (!item || !readsCode(item, item.takenBy === me.email || me.owner)) codes.delete(id);
   }
-  for (const id of ticked) if (!roleById(id) || !canTick(roleById(id), me)) ticked.delete(id);
+  for (const id of ticked) if (!roleById(id) || !canChoose(roleById(id))) ticked.delete(id);
 }
 
 // The cloud session of a role this person holds, or of the opened role (the phone link) for an owner.
@@ -578,7 +672,7 @@ async function readClouds() {
   await Promise.all(mine.map(readCloud));
 }
 
-const address = (more) => BASE + '?' + new URLSearchParams(Object.entries({ customer, search: search.trim(), sort: sort === 'wait' ? '' : sort, ...more }).filter(([, value]) => value !== '' && value !== 0));
+const address = (more) => BASE + '?' + new URLSearchParams(Object.entries({ customer, whose, search: search.trim(), sort: sort === 'wait' ? '' : sort, ...more }).filter(([, value]) => value !== '' && value !== 0));
 // Another question (a customer, a search, an order): the first rows again, and nothing chosen or opened from the last one.
 function otherwise() {
   limits.clear();
@@ -593,7 +687,13 @@ let saves = 0;
 async function readQueue({ quiet = false } = {}) {
   const [ticket, before] = [++reading, saves];
   for (const state of limits.keys()) if (!boardMode && state !== filter) limits.delete(state);
-  const [first, ...more] = await Promise.all([api(address({ limit: SHOWN + 1 })), ...[...limits].map(([state, limit]) => api(address({ state, limit: Math.min(limit + 1, MOST) })))]);
+  const [first, ...more] = await Promise.all([api(address({ limit: SHOWN + 1 })), ...[...limits].map(([state, limit]) => api(address({ state, limit: Math.min(limit + 1, MOST) })))]).catch((error) => {
+    // The person chosen on this device is not on the team any more.
+    if (error.status !== 422 || !whose || ['mine', 'none'].includes(whose)) throw error;
+    chooseWhose('');
+    return [null];
+  });
+  if (!first) return ticket === reading ? readQueue({ quiet }) : false;
   if (ticket !== reading) return false;
   const states = [...limits.keys()];
   let fresh = [...first.items.filter((item) => !states.includes(item.state)), ...more.flatMap((answer) => answer.items)];
@@ -624,6 +724,7 @@ async function readQueue({ quiet = false } = {}) {
   items = fresh;
   ({ counts, hands } = first);
   customers = first.customers || customers;
+  team = first.team || team;
   if (focus && !roleById(focus)) focus = null;
   if (opened && !roleById(opened)) opened = null;
   for (const id of drawn.keys()) if (!roleById(id)) drawn.delete(id);
@@ -718,7 +819,11 @@ function laneOf(state) {
   }
   return lanes.get(state);
 }
-const asked = () => Boolean(search.trim() || customer);
+const asked = () => Boolean(search.trim() || customer || whose);
+function chooseWhose(next) {
+  whose = next;
+  remember('gh-aq-whose', next);
+}
 // One state: its first rows and "Show more". When a search finds nothing here, it says where the roles are.
 function paintLane(state) {
   const { count, list, foot, plain, lane } = laneOf(state);
@@ -770,6 +875,9 @@ function paint() {
   if (box.value !== search) box.value = search;
   if (parts.sort.value !== sort) parts.sort.value = sort;
   parts.customer.fill(customer);
+  const people = [['', 'Everybody'], ['mine', 'Mine'], ['none', 'Without a person'], ...team.filter((email) => email !== me.email).map((email) => [email, workName(email)])];
+  if (parts.whose.children.length !== people.length || people.some(([value], at) => parts.whose.children[at].getAttribute('value') !== value)) parts.whose.replaceChildren(...people.map(([value, text]) => el('option', { value, text })));
+  parts.whose.value = whose;
   chips.hidden = boardMode;
   for (const button of chips.querySelectorAll('button')) {
     const state = button.getAttribute('data-state');
@@ -816,6 +924,7 @@ function frame() {
   const customerBox = pick('Customer', 'aq-customer', { empty: 'All customers', choices: () => customers.map(({ id, name, open }) => ({ value: id, label: name, more: open ? open + ' to do' : '' })) });
   customerBox.field.addEventListener('change', () => { if (customer !== customerBox.field.value) { customer = customerBox.field.value; askAgain(); } });
   const order = el('select', { name: 'aq-sort', onchange: () => { sort = order.value; askAgain(); } }, Object.entries(SORTS).map(([id, text]) => el('option', { value: id, text })));
+  const whoseBox = el('select', { name: 'aq-whose', onchange: () => { chooseWhose(whoseBox.value); askAgain(); } });
   const chips = el('div', { class: 'crm-seg aq-chips', role: 'group', 'aria-label': 'Show roles in state' }, STATES.map((state) =>
     el('button', { type: 'button', 'aria-pressed': 'false', 'data-state': state, text: LABELS[state], onclick: () => showState(state) })));
   const toggle = el('div', { class: 'crm-seg harbour-board-toggle', role: 'group', 'aria-label': 'Apply queue layout' },
@@ -836,8 +945,8 @@ function frame() {
     next.querySelector('.aq-details').focus({ preventScroll: true });
     next.scrollIntoView({ block: 'nearest' });
   });
-  parts = { box, chips, toggle, list, customer: customerBox, sort: order, bar: declineBar(), status: el('p', { class: 'portal-feedback aq-status', role: 'status', 'aria-live': 'polite', hidden: true }) };
-  return el('div', { class: 'aq-host' }, el('div', { class: 'aq-toolbar' }, toggle, el('label', {}, 'Search the apply queue', box), customerBox, labelled('Sort by', order)), chips, parts.status, parts.list, parts.bar);
+  parts = { box, chips, toggle, list, customer: customerBox, sort: order, whose: whoseBox, bar: declineBar(), next: el('div', { class: 'wk-bar aq-next g-float', hidden: true }), status: el('p', { class: 'portal-feedback aq-status', role: 'status', 'aria-live': 'polite', hidden: true }) };
+  return el('div', { class: 'aq-host' }, el('div', { class: 'aq-toolbar' }, toggle, el('label', {}, 'Search the apply queue', box), customerBox, labelled('Whose', whoseBox), labelled('Sort by', order)), chips, parts.status, parts.list, parts.bar, parts.next);
 }
 
 async function reload() {
@@ -874,6 +983,8 @@ async function paintLinked(gone) {
   parts.list.querySelector('.is-focus')?.scrollIntoView({ block: 'center' });
   await Promise.all([readClouds(), opened ? readPack(roleById(opened)) : null]);
   paintRows();
+  // What was pressed to come here is gone: the keyboard goes on at the role, not at the top of the page.
+  if (document.activeElement === document.body && onScreen()) parts.list.querySelector('.is-focus .aq-details')?.focus({ preventScroll: true });
 }
 const linkedRole = () => new URLSearchParams(location.hash.split('?')[1] || '').get('match');
 
@@ -905,11 +1016,12 @@ whenStaffReady((session) => {
       await paintLinked(await show({ match }));
     }).catch((error) => tell(error.message + ' Press Refresh queue.', true)); // the roles on screen are old, so that is said
   });
-  // Another part of Operations opens the queue at a state, or at one role: detail { state, match }, match is the role's id.
+  // Another part of Operations opens the queue at a state, at one role, or at the roles of one person: detail { state, match, whose }, match is the role's id.
   window.addEventListener('gh:apply-queue', (event) => {
-    const { state, match } = event.detail || {};
-    if (!match && !STATES.includes(state)) return;
+    const { state, match, whose: person } = event.detail || {};
+    if (!match && !person && !STATES.includes(state)) return;
     started.then(async () => {
+      if (!match && whose !== (person || '')) { chooseWhose(person || ''); readAt = 0; }
       const gone = await show({ state, match: match ? String(match) : null, narrow: true });
       root.scrollIntoView({ block: 'start' });
       await paintLinked(gone);
@@ -919,7 +1031,9 @@ whenStaffReady((session) => {
   window.addEventListener('gh:changed', (event) => {
     const { all, changes = [] } = event.detail || {};
     if (all || changes.some(({ area }) => FOLLOWED.includes(area))) follow();
+    else { const work = changes.filter(({ area, customer: id }) => area === 'work' && id).map(({ customer: id }) => id); if (work.length) followWork(work); }
   });
+  window.addEventListener('gh:work-changed', ({ detail }) => given(detail));
   // Saved by this person in the customer's window or on another screen: dist/live.js leaves that out, so the queue asks here.
   window.addEventListener('gh:customer-changed', ({ detail }) => { if (!detail.live && !ownStep) follow(); });
 });

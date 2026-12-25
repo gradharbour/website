@@ -666,6 +666,7 @@ body.staff-page .ct-flag {
 }
 body.staff-page .ct-flag[hidden] { display: none; }
 body.staff-page .ct-flag strong { font-variant-numeric: tabular-nums; }
+body.staff-page .ct-flag[aria-pressed="true"] { border-color: var(--d-info); background: var(--d-info-soft); color: var(--d-info); }
 body.staff-page .ct-flag[data-tone="warn"][aria-pressed="true"] { border-color: var(--d-warn); background: var(--d-warn-soft); color: var(--d-warn); }
 body.staff-page .ct-flag[data-tone="bad"][aria-pressed="true"] { border-color: var(--d-bad); background: var(--d-bad-soft); color: var(--d-bad); }
 body.staff-page .ct-filters { display: flex; flex: 1 1 100%; flex-wrap: wrap; align-items: end; gap: 10px 12px; padding: 12px; border-radius: 12px; background: var(--g-card-2); }
@@ -807,6 +808,7 @@ body.staff-page .ct-feed > .crm-meta { margin: 0; overflow-wrap: anywhere; }
   body.staff-page .ct-seg-count { font-size: 16px; }
   body.staff-page :is(.ct-flag, .ct-check-line) { min-height: 44px; }
   body.staff-page .ct-flag { justify-content: center; padding-inline: 10px; }
+  body.staff-page .crm-toolbar.harbour-inbox-tools:has(> .crm-filters) > .crm-stay { flex-basis: auto; } /* needs a reply, mine and Refresh share a row */
   /* The order on a row of its own, the two switches side by side, then the other filters. */
   body.staff-page .crm-toolbar:has(> .crm-filters) > :is(.ct-filters, .crm-wide:not(.ct-flag)) { flex-basis: 100%; }
   body.staff-page .ct-filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }

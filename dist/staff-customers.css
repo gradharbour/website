@@ -26,22 +26,15 @@ body.staff-page .cd-meter > span { display: block; width: 100%; height: 100%; bo
 body.staff-page .cd-meter[data-tone="warn"] > span { background: var(--d-warn); }
 body.staff-page .cd-meter[data-tone="good"] > span { background: var(--d-good); }
 
-/* What stays closed until somebody needs it: Today, Paid services, and the parts of a tab. */
-body.staff-page :is(.cd-today, .cd-fold) { min-width: 0; border-radius: 14px; background: var(--d-neutral-soft); }
-body.staff-page .cd-today { margin: 0 0 12px; padding: 4px 14px; }
-body.staff-page :is(.cd-today, .cd-fold) > summary { display: flex; align-items: center; gap: 4px 10px; min-height: 44px; cursor: pointer; list-style: none; }
-body.staff-page :is(.cd-today, .cd-fold) > summary::-webkit-details-marker { display: none; }
-html body.staff-page :is(.cd-today, .cd-fold) > summary h3, body.staff-page .customer-content .cd-today > summary h3 { margin: 0; color: var(--ink); font: 600 15px/1.3 var(--font); }
-body.staff-page :is(.cd-today, .cd-fold) > summary::after { content: ''; flex: none; width: 8px; height: 8px; margin: 0 3px 4px auto; border: solid var(--d-ink-2); border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform .2s; }
-body.staff-page :is(.cd-today, .cd-fold)[open] > summary::after { margin-bottom: -4px; transform: rotate(-135deg); }
-body.staff-page :is(.cd-today-count, .cd-group-count, .cd-badge) { min-width: 20px; padding: 1px 7px; border-radius: 999px; background: var(--d-accent-soft); color: var(--ink); font-size: 12.5px; font-weight: 700; text-align: center; }
-body.staff-page :is(.cd-today-count, .cd-badge):empty { display: none; }
-body.staff-page .cd-today-list { display: grid; margin: 0 0 6px; padding: 0; list-style: none; }
-body.staff-page .cd-today-list > li { padding: 0; border-top: 1px solid var(--d-line); overflow-wrap: anywhere; }
-body.staff-page .cd-today-list > li:is(.cd-more-row, .cd-empty) { padding: 8px 0; }
-body.staff-page .cd-today-list > li > span { display: block; padding: 10px 0; }
-body.staff-page .cd-today-item { width: 100%; min-height: 44px; padding: 8px 0; border: 0; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
-body.staff-page .cd-today-item::after { content: ' ›'; color: var(--d-accent); font-weight: 700; }
+/* What stays closed until somebody needs it: Paid services, and the parts of a tab. */
+body.staff-page .cd-fold { min-width: 0; border-radius: 14px; background: var(--d-neutral-soft); }
+body.staff-page .cd-fold > summary { display: flex; align-items: center; gap: 4px 10px; min-height: 44px; cursor: pointer; list-style: none; }
+body.staff-page .cd-fold > summary::-webkit-details-marker { display: none; }
+html body.staff-page .cd-fold > summary h3 { margin: 0; color: var(--ink); font: 600 15px/1.3 var(--font); }
+body.staff-page .cd-fold > summary::after { content: ''; flex: none; width: 8px; height: 8px; margin: 0 3px 4px auto; border: solid var(--d-ink-2); border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform .2s; }
+body.staff-page .cd-fold[open] > summary::after { margin-bottom: -4px; transform: rotate(-135deg); }
+body.staff-page :is(.cd-group-count, .cd-badge) { min-width: 20px; padding: 1px 7px; border-radius: 999px; background: var(--d-accent-soft); color: var(--ink); font-size: 12.5px; font-weight: 700; text-align: center; }
+body.staff-page .cd-badge:empty { display: none; }
 
 /* ---------- Finding, filtering and sorting: one line ---------- */
 body.staff-page .cd-tools { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 12px; margin: 0 0 8px; }
@@ -104,12 +97,15 @@ body.staff-page .cd-others li { display: flex; flex-wrap: wrap; align-items: bas
 body.staff-page .customer-content #cd-others h3 { margin: 18px 0 0; font: 600 1.05rem/1.3 var(--font); }
 
 /* ---------- The table. On a phone each customer is a small card with its labels. ---------- */
-body.staff-page .cd-table :is(th, td) { padding: 10px 6px; text-align: left; vertical-align: top; }
+body.staff-page .cd-table :is(th, td) { padding: 10px 5px; text-align: left; vertical-align: top; }
 body.staff-page .cd-table td { overflow-wrap: break-word; }
 body.staff-page .cd-table .gh-small { display: block; overflow-wrap: anywhere; }
-body.staff-page .cd-table td:first-child { min-width: 180px; }
+body.staff-page .cd-table td:first-child { min-width: 172px; }
+/* The address takes the room there is and ends in dots, so the row of a customer fits beside the open menu. */
+body.staff-page .cd-table td:first-child .gh-small { overflow: hidden; contain: inline-size; text-overflow: ellipsis; white-space: nowrap; }
+body.staff-page .cd-table td[data-label="CV score"] .gh-small { overflow-wrap: normal; }
 body.staff-page .cd-table .cd-drop { white-space: nowrap; }
-body.staff-page .cd-row-side { display: flex; align-items: center; justify-content: flex-end; gap: 14px; white-space: nowrap; }
+body.staff-page .cd-row-side { display: flex; align-items: center; justify-content: flex-end; gap: 10px; white-space: nowrap; }
 @media (max-width: 760px) {
   body.staff-page .cd-table { display: block; min-width: 0; }
   body.staff-page .cd-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -277,10 +273,10 @@ body.staff-page .cd-timeline li[data-alert] strong { color: var(--d-bad); }
 @media (hover: hover) {
   body.staff-page .cd-kpi:not([aria-pressed="true"]):hover, body.staff-page :is(.cd-stat, .cd-pop-item, .cd-path button, .cd-role > summary):hover { background: var(--d-accent-soft); }
   body.staff-page .cd-card:hover { border-color: color-mix(in srgb, var(--d-accent) 45%, var(--d-line)); }
-  body.staff-page :is(.cd-name, .cd-drop.is-quiet, .cd-today-item):hover { text-decoration: underline; text-underline-offset: .2em; }
+  body.staff-page :is(.cd-name, .cd-drop.is-quiet):hover { text-decoration: underline; text-underline-offset: .2em; }
   html body.customer-page.dash.staff-page .cd-ws-tabs button:hover { background: none; color: var(--ink); }
 }
-body.staff-page :is(.cd-kpi, .cd-stat, .cd-pop-item, .cd-name, .cd-drop, .cd-today-item, .cd-seg button, .cd-path button, .cd-ws-tabs button, .cd-today > summary, .cd-fold > summary, .cd-role > summary):focus-visible { outline: 2px solid var(--focus, var(--d-accent)); outline-offset: -2px; }
+body.staff-page :is(.cd-kpi, .cd-stat, .cd-pop-item, .cd-name, .cd-drop, .cd-seg button, .cd-path button, .cd-ws-tabs button, .cd-fold > summary, .cd-role > summary):focus-visible { outline: 2px solid var(--focus, var(--d-accent)); outline-offset: -2px; }
 
 @media (max-width: 600px) {
   /* A phone zooms in on a box with smaller words. */
@@ -302,7 +298,7 @@ body.staff-page :is(.cd-kpi, .cd-stat, .cd-pop-item, .cd-name, .cd-drop, .cd-tod
 }
 @media (prefers-reduced-motion: reduce) {
   body.staff-page .cd-ws[open] { animation: none; }
-  body.staff-page :is(.cd-meter > span, .cd-kpi, .cd-card, .cd-stat, .cd-today > summary::after, .cd-fold > summary::after) { transition: none; }
+  body.staff-page :is(.cd-meter > span, .cd-kpi, .cd-card, .cd-stat, .cd-fold > summary::after) { transition: none; }
 }
 
 /* ---------- The CV with its score (staff-cv-panel.js): Jobs applied, CVs and the Apply queue ---------- */
@@ -362,8 +358,8 @@ body.staff-page .cvp[data-compare] .cvp-pages { grid-template-columns: repeat(2,
 
 /* ---------- The Apply queue: filter, order, scores, an opened role, one Decline for many (staff-apply-queue.js) ---------- */
 body.staff-page .aq-toolbar { align-items: end; }
-body.staff-page .aq-toolbar > :is(label, .pick) { display: grid; flex: 0 1 200px; gap: 4px; min-width: 0; }
-body.staff-page .aq-toolbar > label:first-of-type { flex: 1 1 230px; }
+body.staff-page .aq-toolbar > :is(label, .pick) { display: grid; flex: 0 1 172px; gap: 4px; min-width: 0; }
+body.staff-page .aq-toolbar > label:first-of-type { flex: 1 1 180px; }
 html body.customer-page.dash.staff-page .aq-toolbar > .pick > label { color: var(--d-ink-2); font-size: 13px; font-weight: 650; }
 body.staff-page .aq-toolbar > label > :is(input, select) { width: 100%; min-height: 40px; }
 @media (pointer: fine) { body.staff-page .aq-toolbar .pick-box { min-height: 40px; } }
@@ -407,4 +403,5 @@ body.staff-page .aq-bar select { min-height: 40px; }
 @media (pointer: coarse) {
   body.staff-page .aq-tick { width: 44px; height: 44px; margin: -10px 0 -10px -12px; }
   body.staff-page .aq-bar :is(select, .button) { min-height: 44px; }
+  body.staff-page .aq-bar > .button { padding-inline: 12px; white-space: nowrap; }
 }

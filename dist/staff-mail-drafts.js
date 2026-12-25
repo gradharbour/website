@@ -5,10 +5,11 @@
 import { api, byId, refocus } from '/portal-shared.js';
 import { chip, el, say, when, whenStaffReady } from '/staff-crm-kit.js';
 import { customerButtons, customerNames, forget, isOld, onNews, onTabOpen, panelCount, pause, redraw, time } from '/staff-desk.js';
+import { workBadge } from '/staff-give.js';
 
 const drafts = {
   list: byId('mail-drafts-list'), decided: byId('drafts-decided'), done: byId('drafts-done'), refresh: byId('refresh-drafts'), feedback: byId('draft-feedback'),
-  sender: byId('draft-sender'), funnel: byId('drafts-funnel'), supportAi: byId('drafts-support-ai'), aiNote: byId('drafts-ai-note'), rows: new Map(), askedAt: 0,
+  sender: byId('draft-sender'), funnel: byId('drafts-funnel'), supportAi: byId('drafts-support-ai'), aiNote: byId('drafts-ai-note'), rows: new Map(), customers: new Set(), askedAt: 0,
 };
 
 // Why this one needs a look before anything else: [chip, tone, sentence]. An email that simply waits has none.
@@ -77,8 +78,9 @@ function draftRow(draft, name, senderReady) {
     el('label', {}, 'Subject', subject), el('label', {}, 'Email text', body), problem,
     el('div', { class: 'portal-actions' }, send, draft.blocked ? null : discard, customerButtons({ id: draft.candidateId, email: draft.candidateId ? draft.toEmail : '' })));
   form.addEventListener('submit', (event) => { event.preventDefault(); if (send) decide('send', send); });
-  const row = el('li', { class: 'crm-draft' },
-    el('details', {}, el('summary', {}, el('span', { class: 'crm-msg-head' }, el('strong', { text: draft.subject }), state ? el('span', { class: 'crm-chips' }, chip(state[0], state[1])) : null),
+  const row = el('li', { class: 'crm-draft', 'data-id': draft.id },
+    el('details', {}, el('summary', {}, el('span', { class: 'crm-msg-head' }, el('strong', { text: draft.subject }),
+      el('span', { class: 'crm-chips' }, workBadge({ kind: 'draft', id: draft.id, lead: draft.lead, person: draft.person, customer: { id: draft.candidateId } }), state ? chip(state[0], state[1]) : null)),
       el('span', { class: 'crm-meta' }, 'To ' + (name ? name + ', ' : '') + draft.toEmail + ' · ' + draft.label + (draft.marketing ? ', tips and offers' : '') + ' · ', time(draft.createdAt))), form),
     state?.[2] ? el('p', { class: 'crm-why', text: state[2] }) : null,
     draft.blocked ? el('div', { class: 'portal-actions' }, discard) : null);
@@ -99,6 +101,7 @@ async function load({ news = null } = {}) {
     say(drafts.sender, data.senderReady ? '' : 'No email sender is set up, so nothing can be sent yet. Set GRADHARBOUR_RESEND_KEY.', true);
     // An email that did not change keeps its row, open or not, with what is typed in it.
     const before = drafts.rows;
+    drafts.customers = new Set(data.drafts.map((draft) => draft.candidateId));
     drafts.rows = new Map(data.drafts.map((draft) => {
       const name = names.get(draft.candidateId) || '';
       const key = JSON.stringify([draft, name, data.senderReady]);
@@ -136,8 +139,18 @@ whenStaffReady((session) => {
   drafts.refresh.addEventListener('click', () => { say(drafts.feedback, ''); load(); });
   startChoice(drafts.funnel, 'funnel', 'Emails after a fit check or an intro call are written again.', 'Emails after a fit check or an intro call are no longer written.');
   startChoice(drafts.supportAi, 'supportAi', 'AI writes answers again, only from the published library. Check every word before you send.', 'AI no longer writes answers.');
-  onNews(drafts.list, { key: 'mail-drafts', about: (change) => change.area === 'messages', read: (news) => load({ news }), off: () => { drafts.askedAt = 0; },
+  onNews(drafts.list, { key: 'mail-drafts', about: ({ area, customer }) => area === 'messages' || (area === 'work' && customer && drafts.customers.has(customer)), read: (news) => load({ news }), off: () => { drafts.askedAt = 0; },
     askedAt: () => drafts.askedAt }); // some are written at night, without a line in the log
+  // My work opens one email to read.
+  document.addEventListener('gh:open-line', async ({ detail }) => {
+    if (detail.kind !== 'draft') return;
+    if (!drafts.rows.has(detail.id)) await load();
+    const row = drafts.rows.get(detail.id)?.row;
+    if (!row) { say(drafts.feedback, 'This email is not waiting any more.', true); return; }
+    row.querySelector('details').open = true;
+    row.scrollIntoView({ block: 'start' });
+    row.querySelector('summary').focus({ preventScroll: true });
+  });
   // Loads with the tab, not only with this list: how many wait is on the switch above every list of Messages.
   for (const part of [byId('message-switch'), drafts.list]) onTabOpen(part, () => { if (isOld(drafts.askedAt)) load(); });
 });

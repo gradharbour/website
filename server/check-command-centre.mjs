@@ -206,7 +206,7 @@ assert.deepEqual(combined.followUps.map((item) => [item.id, item.dueOn]), [['a-a
 const report = await call('/api/staff/reporting' + range, { headers: owner });
 assert.deepEqual(report.daily, [{day:'2026-06-20',applications:2,interviews:2,offers:0,accounts:0,leads:0,support:1,employerUpdates:1}]);
 assert.deepEqual(report.cohort, { applications: 2, interviews: 2 });
-// An offer that is only in the employer's message counts on the day it came, here and on Today (customer-services.mjs, firstReachSql).
+// An offer that is only in the employer's message counts on the day it came, here and on the Overview (customer-services.mjs, firstReachSql).
 {
   match('m-offer-only', 'bob', 'Offer role');
   insert(`INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at) VALUES ('a-offer-only', 'm-offer-only', 'submitted', '', '', ?, ?)`, fixtureTime, fixtureTime);
@@ -460,6 +460,7 @@ console.log('Passed Today and Customers with real amounts of data: sent dates, r
     const page = await openPage({ views: { today: 'command-centre', pipeline: 'pipeline-root', engine: 'engine-root' }, modules: ['staff-command.js'], fetch,
       session: { role: 'owner', email: 'owner@example.com', can },
       extra: { window: win, innerHeight: 900, addEventListener: win.addEventListener.bind(win), matchMedia: () => ({ matches: true, addEventListener() {} }), location: address, history: { replaceState: go, pushState: go }, CSS: { escape: (text) => text } } });
+    page.document.addEventListener('gh:new-task', ({ detail }) => sent.push(['gh:new-task', detail]));
     page.start();
     page.show(view);
     const all = (selector) => page.document.querySelectorAll(selector);
@@ -602,7 +603,7 @@ console.log('Passed Today and Customers with real amounts of data: sent dates, r
   await open.until(() => open.document.querySelector('[data-notes="cian-offer"]').textContent === 'From a teammate', 'the current values');
   assert.equal(open.stage('cian-offer').value, 'offer');
 
-  // What to do first: each line opens the place where that work is done (A6, A8, A11).
+  // For the firm: each line opens the place where that work is done (A6, A8, A11), and can become a task. What one person does stands in My work.
   const ago = (days) => new Date(Date.now() - days * 86400000).toISOString();
   const quoted = (id, name, state) => {
     lead(id, ago(12));
@@ -615,32 +616,27 @@ console.log('Passed Today and Customers with real amounts of data: sent dates, r
   insert(`INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, granted_by, granted_at, updated_by, updated_at)
     VALUES ('svc-cian', 'cian', 'linkedin', ?, ?, 'owner@example.com', ?, 'owner@example.com', ?)`, inDays(-28), inDays(2), at, at);
   const today = await command('today');
-  const lines = () => today.all('#cc-actions li');
-  await today.until(() => lines().length, 'what to do first');
-  assert.deepEqual(today.asked(), ['GET application-service', 'GET funnel', 'GET overview', 'GET progress'], 'Today asks for what it shows, and nothing else');
+  const lines = () => today.all('#cc-firm li');
+  await today.until(() => lines().length, 'what belongs to the firm');
+  assert.deepEqual(today.asked(), ['GET application-service', 'GET funnel', 'GET overview', 'GET progress'], 'Overview asks for what it shows, and nothing else');
   const action = (pattern) => lines().filter((item) => pattern.test(item.textContent));
   const kind = (item) => item.querySelector('.d-chip').textContent;
   const follow = (item) => { today.sent.length = 0; item.querySelector('button').click(); return today.sent; };
-  const [waits] = action(/roles? waits? for the team to decide/);
-  assert.equal(kind(waits), 'Approval');
-  assert.deepEqual(follow(waits), [['gh:apply-queue', { state: 'ready-to-decide' }]]);
-  assert.equal(today.address.hash, '#apply-queue');
-  // Only a call that starts within the hour stands above it. The calls of this check are made around the real clock, so just after midnight there is one.
-  assert.equal(kind(lines().find((item) => kind(item) !== 'Call')), 'Engine', 'a fault in the engine stands on top, not behind "Show all"');
+  assert.deepEqual([...new Set(lines().map(kind))].filter((name) => !['Engine', 'Lead', 'Renewal', 'No-show', 'Quote', 'To do'].includes(name)), [], 'roles, follow-ups and calls have one place, My work');
+  assert.equal(action(/to decide|follow-ups? (is|are) due|Liam Synthetic/).length, 0);
+  assert.equal(kind(lines()[0]), 'Engine', 'a fault in the engine stands on top, not behind "Show all"');
   assert.deepEqual(lines().filter((item) => kind(item) === 'Renewal').map((item) => item.textContent.match(/ends in \d days/)?.[0]), ['ends in 2 days', 'ends in 6 days'], 'the service that ends first stands first');
   const [renewal] = action(/Application Support for Nuala Synthetic ends in 6 days/);
   assert.equal(kind(renewal), 'Renewal');
   assert.deepEqual(follow(renewal), [['gh:open-customer', { id: 'nuala', email: 'nuala@example.com', tab: 'services' }]]);
-  assert.deepEqual(follow(action(/CV Rewrite for Cian Synthetic/)[0]), [['gh:open-customer', { id: 'cian', email: 'cian@example.com', tab: 'services' }]]);
+  assert.deepEqual(follow(action(/for Cian Synthetic ends in 2 days/)[0]), [['gh:open-customer', { id: 'cian', email: 'cian@example.com', tab: 'services' }]]);
   assert.equal(action(/Ana Synthetic/).length, 1, 'an open quote is one line');
   assert.equal(action(/Tom Synthetic/).length, 0, 'a customer needs no quote');
-
-  // The outcome of a call is saved here, and the line goes.
-  const [outcome] = action(/How did the call with Liam Synthetic go/);
-  today.button('Showed up', outcome).click();
-  assert.equal(action(/Liam Synthetic/).length, 0);
-  today.win.dispatchEvent(new Event('pagehide')); // no wait for the undo time
-  await today.until(() => sql.prepare("SELECT status FROM intro_calls WHERE id = 'call-late'").get().status === 'done', 'the outcome in the table');
+  // "Make a task" opens the sheet of a new task with the words of the line and its customer.
+  assert.ok(lines().every((item) => today.button('Make a task', item)), 'a line without "Make a task"');
+  today.sent.length = 0;
+  today.button('Make a task', renewal).click();
+  assert.deepEqual(today.sent, [['gh:new-task', { title: 'Application Support for Nuala Synthetic ends in 6 days', contactEmail: 'nuala@example.com' }]]);
 
   // The tile opens the customers it counts, and only customers with a service are on or behind a plan (A14). This data has over
   // 200 accounts, so some of the counted ones are left out of the list, and it says so.
@@ -654,6 +650,8 @@ console.log('Passed Today and Customers with real amounts of data: sent dates, r
   assert.ok(today.document.querySelector('.d-sheet').textContent.includes(active.length + ' of ' + totals.activeCustomers + ' customers with a new role'));
   today.button('Close', today.document.querySelector('.d-sheet')).click();
 
+  // An outcome is given in My work (check-my-work.mjs). Here it is one more entry in the activity log.
+  await call('/api/staff/intro-calls/call-late', { method: 'PATCH', headers: owner, data: { status: 'done' } });
   // The activity log is asked for when its fold is opened, not before.
   today.asked();
   const fold = today.document.getElementById('cc-feed');
@@ -666,10 +664,10 @@ console.log('Passed Today and Customers with real amounts of data: sent dates, r
   assert.match(entry.textContent, /· owner@example\.com/);
   assert.ok(!/call-late/.test(fold.textContent));
 
-  // The address names the open tab, also after a key or a tile, so a reload and the Today tab itself work (A10).
+  // The address names the open tab, also after a key or a tile, so a reload and the Overview tab itself work (A10).
   const openTab = (page) => page.all('.s-view').find((item) => item.classList.contains('is-active')).id;
   const keys = await command('today');
-  await keys.until(() => keys.all('#cc-actions li').length, 'what to do first');
+  await keys.until(() => keys.all('#cc-firm li').length, 'what belongs to the firm');
   press(keys.document, '/');
   await keys.settle();
   assert.deepEqual([openTab(keys), keys.address.hash, keys.document.activeElement.id], ['pipeline', '#pipeline', 'cc-search']);
@@ -756,22 +754,10 @@ console.log('Passed Today and Customers with real amounts of data: sent dates, r
   };
   const click = (button, detail = 1) => button.dispatchEvent(Object.assign(new Event('click', { cancelable: true }), { detail })); // detail 2: the second click of a double click
   const text = (page, id) => page.document.getElementById(id)?.textContent || '';
-  const waiting = (page, pattern) => page.all('#cc-actions li').filter((item) => pattern.test(item.textContent));
+  const waiting = (page, pattern) => page.all('#cc-firm li').filter((item) => pattern.test(item.textContent));
   const messages = (page) => page.all('.d-toast').map((item) => item.textContent).join(' | ');
 
-  await part('a double click answers for one person only', async () => {
-    for (const name of ['aine', 'brid']) {
-      insert("INSERT INTO public_enquiries (id, reply_email, message, created_at) VALUES (?, ?, 'Booked', ?)", 'enquiry-' + name, name + '@example.com', at);
-      insert(`INSERT INTO intro_calls (id, enquiry_id, name, email, starts_at, duration_min, created_at, kind) VALUES (?, ?, ?, ?, ?, 30, ?, 'intro')`,
-        'call-' + name, 'enquiry-' + name, name + ' Synthetic', name + '@example.com', ago(name === 'aine' ? 1 : 2), ago(3));
-    }
-    const page = await command('today');
-    const calls = () => waiting(page, /How did the call with (aine|brid) Synthetic/); // other parts have calls of their own
-    await page.until(() => calls().length === 2, 'the two calls');
-    click(page.button('Showed up', calls()[0]));
-    click(page.button('Showed up', calls()[0]), 2);
-    assert.equal(calls().length, 1, 'the second click answered for the next person');
-    page.document.querySelector('.d-toast-undo').click();
+  await part('a double click answers for one application only', async () => {
     const due = await command('pipeline', { search: '?due=1' });
     await due.until(() => due.said() === '3 follow-ups due', 'the follow-ups that are due');
     click(due.button('Followed up', due.rows()[0]));
@@ -779,19 +765,6 @@ console.log('Passed Today and Customers with real amounts of data: sent dates, r
     click(due.button('Snooze', due.rows()[0]), 2);
     assert.equal(due.said(), '2 follow-ups due', 'the second click changed the next application');
     due.document.querySelector('.d-toast-undo').click();
-  });
-
-  await part('names beside a line', async () => {
-    const page = await command('today', { fetch: instead({ overview: edit((answer) => ({ ...answer, pipeline: answer.pipeline.toReversed() })),
-      progress: edit((answer) => ({ ...answer, customers: answer.customers.map((row, index) => ({ ...row, name: row.name || 'Person ' + index + ' Synthetic', pendingReview: Math.max(0, 5 - index) })) })) }) });
-    await page.until(() => waiting(page, /for the team to decide/).length, 'the roles to decide');
-    const more = page.button('+2', waiting(page, /for the team to decide/)[0]);
-    assert.ok(more, '"+2" beside three names cannot be pressed');
-    more.click();
-    const listed = page.document.getElementById('cc-menu').querySelectorAll('button').map((item) => item.textContent);
-    assert.deepEqual(listed.map((name) => name.match(/\((\d)\)$/)?.[1]), ['5', '4', '3', '2', '1'], listed.join());
-    const numbers = waiting(page, /follow-ups are due/)[0].querySelectorAll('.d-linkish').map((item) => Number(item.textContent.match(/\((\d+)\)$/)[1]));
-    assert.deepEqual(numbers, [2, 1], 'the customer with the most follow-ups stands first');
   });
 
   await part('a line opens what is known now', async () => {
@@ -828,18 +801,18 @@ console.log('Passed Today and Customers with real amounts of data: sent dates, r
     await calm.until(() => /applications/.test(calm.said()), 'the pipeline');
     calm.show('today');
     await calm.settle();
-    assert.ok(/Loading/.test(text(calm, 'cc-actions')) && !/Nothing is waiting/.test(text(calm, 'cc-actions')), text(calm, 'cc-actions'));
+    assert.ok(/Loading/.test(text(calm, 'cc-firm')) && !/Nothing is waiting/.test(text(calm, 'cc-firm')), text(calm, 'cc-firm'));
     calls.go();
-    await calm.until(() => /Part of this list did not load/.test(text(calm, 'cc-actions')), 'the fault');
+    await calm.until(() => /Part of this list did not load/.test(text(calm, 'cc-firm')), 'the fault');
     calls.good = true;
-    calm.button('Try again', calm.document.getElementById('cc-actions')).click();
-    assert.ok(calm.button('Trying…', calm.document.getElementById('cc-actions')));
+    calm.button('Try again', calm.document.getElementById('cc-firm')).click();
+    assert.ok(calm.button('Trying…', calm.document.getElementById('cc-firm')));
     calls.go();
-    await calm.until(() => /Nothing is waiting/.test(text(calm, 'cc-actions')), 'an empty list');
+    await calm.until(() => /Nothing is waiting/.test(text(calm, 'cc-firm')), 'an empty list');
 
     const some = await command('today', { fetch: instead({ funnel: () => broken() }) });
-    await some.until(() => /Part of this list did not load/.test(text(some, 'cc-actions')), 'the fault of one part');
-    assert.ok(waiting(some, /follow-ups? (is|are) due/).length && !/\d open/.test(text(some, 'cc-actions')), 'a count of a list that is not whole: ' + text(some, 'cc-actions'));
+    await some.until(() => /Part of this list did not load/.test(text(some, 'cc-firm')), 'the fault of one part');
+    assert.ok(waiting(some, /ends in/).length && !/\d open/.test(text(some, 'cc-firm')), 'a count of a list that is not whole: ' + text(some, 'cc-firm'));
   });
 
   await part('one customer\'s list that does not load', async () => {
@@ -961,7 +934,7 @@ console.log('Passed Today and Customers with real amounts of data: sent dates, r
     assert.match(text(page, 'cc-stamp'), /Reload the page to log in/);
   });
 
-  await part('going to a card of Today that does not load', async () => {
+  await part('going to a card of Overview that does not load', async () => {
     const overview = slow();
     const page = await command('pipeline', { search: '?customer=cian', fetch: instead({ overview: (ask) => overview.answer(ask) }) });
     await page.until(() => page.said() === '4 applications', "one customer's applications");
@@ -997,7 +970,7 @@ console.log('Passed Today and Customers with real amounts of data: sent dates, r
     press(page.document, '?');
     assert.ok(sheet() && !page.document.querySelector('.d-help').open, 'the keys wait while a sheet is open');
     page.document.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'k', ctrlKey: true }));
-    page.all('#cc-palette-list li').find((item) => /What to do first|Pipeline/.test(item.textContent)).click();
+    page.all('#cc-palette-list li').find((item) => /For the firm|Pipeline/.test(item.textContent)).click();
     assert.ok(!sheet(), 'the search goes on to another place, under the sheet');
     page.document.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'k', ctrlKey: true }));
     back();

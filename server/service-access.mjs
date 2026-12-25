@@ -301,7 +301,7 @@ async function serviceAccessOverview(db, query) {
     services: rows.map((row) => ({ ...accessItem(row, today, true), candidateId: row.candidateId, email: row.email, name: row.name || null })) });
 }
 
-// Each customer's live services, for the Customers table, and the ones ending within a week, for Today.
+// Each customer's live services, for the Customers table, and the ones ending within a week, for Overview.
 async function liveAccessByCustomer(db, today) {
   const rows = await all(stmt(db, `SELECT candidate_id AS candidateId, service, expires_on AS expiresOn FROM customer_services
     WHERE removed_at IS NULL AND expires_on >= ? ORDER BY expires_on LIMIT 1000`, today));

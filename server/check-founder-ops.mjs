@@ -150,7 +150,7 @@ assert.equal(alert.level, 'amber');
 assert.equal(alert.title, "WhatsApp AI answers stopped at today's limit of 2");
 assert.match(alert.detail, /^1 message was handed to a person today\. Raise the limit in Operations > Settings > AI spend caps/);
 assert.equal(alert.resolvedAt, null, 'the alert is open at once');
-// Owners see it in Operations > Today > Alerts; the self-check keeps it open for the rest of the day.
+// Owners see it in Operations > Overview > Alerts; the self-check keeps it open for the rest of the day.
 assert((await call('/api/staff/alerts', { headers: owner })).alerts.some((item) => item.key === 'spend:whatsapp-ai'));
 await call('/api/staff/alerts', { method: 'POST', headers: owner });
 assert.equal(one("SELECT resolved_at AS r FROM ops_alerts WHERE key = 'spend:whatsapp-ai'").r, null, 'the self-check keeps today\'s cap alert open');

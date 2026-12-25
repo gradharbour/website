@@ -370,7 +370,7 @@ async function opsHealthRoute(request, env) {
   return json({ status: ok ? 'ok' : 'down', database, selfCheck, checkedAt: now() }, ok ? 200 : 503);
 }
 
-// Operations > Today > Alerts (owners: staffNeed gives 'settings').
+// Operations > Overview > Alerts (owners: staffNeed gives 'settings').
 async function opsAlertsRoute(request, env, url) {
   if (url.pathname !== '/api/staff/alerts') return null;
   if (request.method === 'POST') await opsSelfCheck(env, now(), { email: false });

@@ -9,14 +9,13 @@ import { api, button, byId, link, dateLabel, refocus } from '/portal-shared.js';
 import { openSheet, closeSheet, bindTips, clickable } from '/dash-detail.js';
 import {
   whenStaffReady, whenViewOpens, el, chip, say, answerList, when, dayLabel, dublinDay, waitingChip, dateFilter, templates, fill, realName,
-  gmailCompose, gmailThread, whatsappText, linkedinSearch, copy, openPerson, newTask, draggable, dropTarget,
+  gmailCompose, gmailThread, whatsappText, linkedinSearch, copy, openPerson, newTask, draggable, dropTarget, remember, recall,
 } from '/staff-crm-kit.js';
 import { customerLine, dayAndTime, foldFilters, forget, inSight, isOld, keepPlace, noContact, onNews, onScreen, onTabOpen, panelCount, pause, redraw, shared, shortList, shortWhen, stopLine, time } from '/staff-desk.js';
 import { showViewFor } from '/staff-views.js';
+import { workBadge, workMenu, workName } from '/staff-give.js';
 
 const plural = (count, word) => count.toLocaleString('en-IE') + ' ' + word + (count === 1 ? '' : 's');
-const remember = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* private mode */ } };
-const recall = (key) => { try { return JSON.parse(localStorage.getItem(key) || 'null'); } catch { return null; } };
 let me = null;
 
 // ---------- Messages ----------
@@ -30,7 +29,7 @@ const NOT_EMAILED = [['receipt_capped', 'customer receipt (daily limit)', 'custo
 const messages = {
   list: byId('staff-enquiries'), more: byId('more-enquiries'), feedback: byId('enquiry-feedback'), counts: byId('enquiry-counts'),
   refresh: byId('refresh-enquiries'), filters: byId('enquiry-filters'), status: byId('enquiry-status'), form: byId('enquiry-form'),
-  spam: byId('enquiry-spam'), search: byId('enquiry-search'), tab: document.querySelector('#staff-tabs a[href="#messages"]'),
+  spam: byId('enquiry-spam'), whose: byId('enquiry-whose'), search: byId('enquiry-search'), tab: document.querySelector('#staff-tabs a[href="#messages"]'),
   cursor: null, loading: false, busy: false, ticket: 0, askedAt: 0, dates: null, kit: null, open: new Set(), countFilters: () => {},
 };
 // Where a message stands: in its own list, or in "All in one" (staff-inbox.js passes its own place). feedback: the line that says what a
@@ -70,7 +69,7 @@ function showCounts({ total, spam, blocked = {}, held: heldMail = {} }) {
 
 function saveMessageFilters() {
   const m = messages;
-  remember('gh-crm-messages', { status: m.status.value, form: m.form.value, spam: m.spam.value });
+  remember('gh-crm-messages', { status: m.status.value, form: m.form.value, spam: m.spam.value, whose: m.whose.value });
 }
 
 // A reply drafted from the templates in Settings. Booked calls get a plain note instead of an invitation to book.
@@ -133,9 +132,11 @@ export function messageRow(entry, { place = ownList, kit = messages.kit } = {}) 
     preview.hidden = next;
     if (next) m.open.add(entry.id); else m.open.delete(entry.id);
   });
+  // Who has it, while it waits.
+  const work = entry.status === 'new' && !spam ? { kind: 'website', id: entry.id, own: entry.own, lead: entry.lead, person: entry.person, who } : null;
   const row = el(folds ? 'li' : 'div', { 'data-id': entry.id, 'data-at': entry.createdAt, class: 'crm-msg' + (spam ? ' is-spam' : '') + (entry.status === 'new' && !spam ? ' is-new' : '') },
     el('div', { class: 'crm-msg-head' }, folds ? el('h3', {}, toggle) : el('h3', { text: who }),
-      el('div', { class: 'crm-chips' }, chip(label, tone), entry.status === 'new' && !spam ? waitingChip(entry.createdAt) : null,
+      el('div', { class: 'crm-chips' }, work && workBadge(work), chip(label, tone), entry.status === 'new' && !spam ? waitingChip(entry.createdAt) : null,
         spam ? chip('Spam', 'bad') : entry.spamStatus === 'suspect' ? chip('Possible spam', 'warn') : null)),
     preview, body);
   if (entry.spamReasons && entry.spamStatus !== 'clean') body.append(el('p', { class: 'crm-why', text: 'Spam check: ' + entry.spamReasons }));
@@ -172,6 +173,8 @@ export function messageRow(entry, { place = ownList, kit = messages.kit } = {}) 
   if (entry.spamStatus !== 'clean') add(markSpam(false));
   // Rare or risky actions wait behind "More", so each row shows its next step first.
   const rare = [];
+  const give = work && workMenu(work);
+  if (give) { give.classList.remove('compact'); rare.push(give); }
   if (!spam) rare.push(markSpam(true));
   const callStatus = details.fields.find(([name]) => name === 'Status')?.[1];
   if (entry.callId && callStatus === 'Booked' && me.can.has('ops')) {
@@ -222,7 +225,7 @@ async function loadMessages({ append = false, fresh = true, news = null } = {}) 
   const m = messages;
   if (append && (!m.cursor || m.loading)) return false;
   const ticket = ++m.ticket;
-  const query = m.dates.query(new URLSearchParams({ status: m.status.value, form: m.form.value, spam: m.spam.value }));
+  const query = m.dates.query(new URLSearchParams({ status: m.status.value, form: m.form.value, spam: m.spam.value, ...(m.whose.value ? { whose: m.whose.value } : {}) }));
   const search = m.search.value.trim();
   if (search) query.set('q', search);
   if (append) for (const [key, value] of Object.entries(m.cursor)) query.set(key, value);
@@ -282,26 +285,27 @@ async function loadMessages({ append = false, fresh = true, news = null } = {}) 
 function startMessages() {
   const m = messages;
   const saved = recall('gh-crm-messages') || {};
-  for (const [select, value] of [[m.status, saved.status], [m.form, saved.form], [m.spam, saved.spam]]) {
+  for (const [select, value] of [[m.status, saved.status], [m.form, saved.form], [m.spam, saved.spam], [m.whose, saved.whose]]) {
     if ([...select.options].some((option) => option.value === value)) select.value = value;
   }
   m.dates = dateFilter('messages', 'all', () => loadMessages());
   byId('enquiry-dates').replaceWith(m.dates.element);
-  for (const select of [m.status, m.form, m.spam]) select.addEventListener('change', () => { saveMessageFilters(); loadMessages(); });
+  for (const select of [m.status, m.form, m.spam, m.whose]) select.addEventListener('change', () => { saveMessageFilters(); loadMessages(); });
   let typing = 0;
   m.search.addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(() => loadMessages(), 350); });
   m.filters.addEventListener('submit', (event) => { event.preventDefault(); clearTimeout(typing); loadMessages(); });
   m.refresh.addEventListener('click', () => loadMessages());
   m.more.addEventListener('click', () => loadMessages({ append: true }));
-  m.countFilters = foldFilters(m.filters, () => [m.status.value !== 'all', m.form.value !== 'all', m.spam.value !== 'hide', m.dates.describe()].filter(Boolean).length);
+  m.countFilters = foldFilters(m.filters, () => [m.status.value !== 'all', m.form.value !== 'all', m.spam.value !== 'hide', m.whose.value, m.dates.describe()].filter(Boolean).length);
   // The number in the menu is there from the start. The list itself, and the reply templates its buttons need, wait until the list is
   // opened: both ask for the same page of messages, so opening it in the first minute asks nothing twice.
   const countWaiting = () => shared('/api/staff/contact?status=all&form=all&spam=hide').then(({ waiting }) => showWaiting(waiting), () => {});
   countWaiting();
   onTabOpen(m.list, () => { if (isOld(m.askedAt)) loadMessages({ fresh: false }); });
   document.addEventListener('gh:open-message', ({ detail }) => { if (detail?.name) showMessagesFor(detail.name, detail.id); });
-  onNews(m.list, { key: 'website', about: (change) => change.area === 'messages' && !change.customer, read: (news) => loadMessages({ fresh: false, news }), askedAt: () => m.askedAt,
+  onNews(m.list, { key: 'website', about: ({ area, customer, subject }) => (area === 'messages' && !customer) || (area === 'work' && [...m.list.children].some((row) => row.dataset.id === subject)), read: (news) => loadMessages({ fresh: false, news }), askedAt: () => m.askedAt,
     off: () => { m.askedAt = 0; countWaiting(); } });
+  addEventListener('gh:work-changed', ({ detail }) => { if (m.whose.value && detail.changed.some(({ kind }) => kind === 'website')) loadMessages({ fresh: false }); });
   // Changed from "All in one", or answered by an approved email: the numbers follow now, this list when it is opened.
   document.addEventListener('gh:inbox-changed', ({ detail }) => {
     if (detail !== 'website' || onScreen(m.list)) return;
@@ -318,15 +322,20 @@ function showMessagesFor(words, id = '') {
   m.status.value = 'all';
   m.form.value = 'all';
   m.spam.value = 'all';
+  m.whose.value = '';
   saveMessageFilters();
   if (id) m.open.add(id);
   closeSheet();
   // The address opens the tab (staff-views.js) and the list (staff-inbox.js). When it is there already, say so again.
   if (location.hash !== '#enquiries') location.hash = '#enquiries'; else window.dispatchEvent(new Event('hashchange'));
   const dates = m.dates.element.querySelector('select');
-  if (dates.value === 'all') return loadMessages();
-  dates.value = 'all';
-  dates.dispatchEvent(new Event('change', { bubbles: true })); // the date filter remembers it, and loads the list
+  // The date filter remembers it, and loads the list too.
+  if (dates.value !== 'all') { dates.value = 'all'; dates.dispatchEvent(new Event('change', { bubbles: true })); }
+  // The keyboard goes on at that message, or at the first one when it was left at the top of the page.
+  return loadMessages().then(() => {
+    const row = id ? [...m.list.children].find((one) => one.dataset.id === id) : document.activeElement === document.body && m.list.firstElementChild;
+    if (row) row.querySelector('button, a')?.focus({ preventScroll: true });
+  });
 }
 
 // ---------- One person: timeline, templates and quick actions ----------
@@ -462,7 +471,7 @@ function leadFacts(lead) {
     ['Intro call', lead.callAt ? when(lead.callAt) + ' Irish time' : ''],
     ['Source', [lead.utmSource, lead.utmMedium, lead.utmCampaign].filter(Boolean).join(' / ')], ['Landing page', lead.landingPage],
     ['Marketing emails', lead.marketingOptIn ? 'Opted in' : 'Not opted in'], ['Received', when(lead.createdAt)], ['Quote sent', when(lead.quoteSentAt)],
-    ['Next step', lead.nextTask ? lead.nextTask.title + (lead.nextTask.dueOn ? ', due ' + dayLabel(lead.nextTask.dueOn) : '') : ''],
+    ['Next step', lead.nextTask ? lead.nextTask.title + (lead.nextTask.dueOn ? ', due ' + dayLabel(lead.nextTask.dueOn) : '') + (lead.nextTask.assignee ? ', with ' + workName(lead.nextTask.assignee) : '') : ''],
   ];
   // A CV check lead never answered the blocker question, so it is not shown for them.
   return facts.filter(([label, value]) => value && !(label === 'Biggest blocker' && lead.source === 'cv-check')).map(([label, value]) => [label, String(value)]);

@@ -694,7 +694,7 @@ async function automationTick(env) {
   }
   // Apply Desk health and digests, from the calls left (each step is one query when it has nothing to do).
   for (const [name, label, work] of [['watchdog', 'watchdog', () => applydeskWatchdog(meter.env, at)], ['mailboxes', 'mailbox health', () => applydeskMailboxHealth(meter.env, at, { limit: 1 })],
-    ['needs', 'needs digest', () => applydeskNeedsDigest(meter.env, at)], ['cloud', 'cloud sessions', () => applydeskCloudSweep(meter.env, at, { limit: 2 })]]) {
+    ['needs', 'needs digest', () => workNeedsDigest(meter.env, at)], ['cloud', 'cloud sessions', () => applydeskCloudSweep(meter.env, at, { limit: 2 })]]) {
     await step(name, mailCap - meter.used >= 3, 'Apply Desk ' + label, work);
   }
   await automationRunDue(meter.env, at, meter);

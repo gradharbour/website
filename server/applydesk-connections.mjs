@@ -24,6 +24,7 @@ const CONNECTION_BOARD_DOMAINS = {
     'glassdoor.co.in', 'glassdoor.com.hk', 'glassdoor.sg', 'glassdoor.be', 'glassdoor.at', 'glassdoor.ch', 'glassdoor.es', 'glassdoor.it',
     'glassdoor.com.br', 'glassdoor.co.nz', 'glassdoor.com.mx'],
 };
+const CONNECTION_BOARD_NAME = new RegExp(Object.keys(CONNECTION_BOARD_DOMAINS).join('|'), 'i'); // every domain above has one of these names in it
 const connectionDomainMatch = (domains) => new RegExp('(?:^|\\.)(?:' + domains.map((domain) => domain.replace(/\./g, '\\.')).join('|') + ')$');
 const CONNECTION_SITES = [
   { key: 'job-email', label: 'Job email (Gmail)', host: null, match: null },

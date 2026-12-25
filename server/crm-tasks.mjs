@@ -5,16 +5,19 @@
 const CRM_TASK_FIELDS = `t.id, t.project_id AS projectId, p.name AS projectName, t.title, t.notes, t.status, t.priority,
   t.assignee_email AS assignee, t.due_on AS dueOn, t.contact_email AS contactEmail, t.enquiry_id AS enquiryId, t.checklist,
   t.position, t.created_by AS createdBy, t.created_at AS createdAt, t.updated_at AS updatedAt, t.done_at AS doneAt,
-  (SELECT COUNT(*) FROM staff_task_comments c WHERE c.task_id = t.id) AS commentCount`;
+  (SELECT COUNT(*) FROM staff_task_comments c WHERE c.task_id = t.id) AS commentCount, (SELECT l.lead_email FROM candidates l WHERE l.id = t.candidate_id) AS lead`;
+// A task without a person of its own is with the lead of the customer it is about (team-work.mjs).
+function crmTaskLead(t = '') { return `CASE WHEN ${t}assignee_email IS NULL THEN (SELECT l.lead_email FROM candidates l WHERE l.id = ${t}candidate_id) END`; }
 
-function crmTaskRecord(row) {
+// team: who does whose work today, for the person who has the task now (lead, or who covers). scope: who sees only own tasks ("bookings") hears of no lead.
+function crmTaskRecord(row, team, scope) {
   let checklist = [];
   try {
     checklist = JSON.parse(row.checklist || '[]');
   } catch {
     checklist = [];
   }
-  return { ...row, checklist };
+  return { ...row, checklist, lead: scope?.all ? row.lead : null, person: workPerson(row.assignee, row.lead, 'task', team) };
 }
 
 function crmChecklist(value) {
@@ -80,13 +83,15 @@ async function crmTaskInput(env, input, scope, user) {
   return out;
 }
 
-// The assignee hears about a new task by email, unless it is their own or task emails are off in Settings.
+// The assignee hears about a new task by email when that is on in Settings, unless it is their own. The statement stands after the one that
+// writes the task: a task that is with the lead of its customer has no person of its own, and then no email is queued.
 async function crmTaskMailJob(env, task, user, at) {
   if (!task.assignee || task.assignee === user.email || task.status === 'done' || !crmBridgeOn(env)) return [];
   const tasks = await crmSetting(env.DB, 'tasks');
   if (!tasks.assignMail) return [];
-  return [crmJob(env.DB, { topic: 'task-assigned', refId: task.id, recipient: task.assignee,
-    dedupe: 'task-assigned:' + task.id + ':' + task.assignee + ':' + at, at })];
+  return [stmt(env.DB, `INSERT INTO crm_jobs (id, kind, topic, ref_id, recipient, dedupe, not_before, created_at)
+    SELECT ?1, 'mail', 'task-assigned', id, assignee_email, 'task-assigned:' || id || ':' || assignee_email || ':' || ?4, ?4, ?4
+    FROM staff_tasks WHERE id = ?2 AND assignee_email = ?3 ON CONFLICT(dedupe) DO NOTHING`, crypto.randomUUID(), task.id, task.assignee, at)];
 }
 
 // The Due filter, as in Asana and Linear: overdue, due today, in the next 7 days (today and the 6 days after), this
@@ -111,7 +116,7 @@ async function crmListTasks(env, user, query) {
   const own = scope.all ? 1 : 0;
   const [rows, projects, counts, team] = await Promise.all([
     all(stmt(db, `SELECT ${CRM_TASK_FIELDS} FROM staff_tasks t LEFT JOIN staff_projects p ON p.id = t.project_id
-      WHERE (?1 = 1 OR t.assignee_email = ?2) AND (?3 = '' OR t.project_id = ?3) AND (?4 = '' OR t.assignee_email = ?4)
+      WHERE (?1 = 1 OR t.assignee_email = ?2) AND (?3 = '' OR t.project_id = ?3) AND (?4 = '' OR t.assignee_email = ?4 OR ${crmTaskLead('t.')} = ?4)
       AND (?5 IS NULL OR t.due_on >= ?5) AND (?6 IS NULL OR t.due_on <= ?6)
       AND (?7 <> 'overdue' OR (t.due_on < ?8 AND t.status <> 'done')) AND (?7 <> 'none' OR t.due_on IS NULL)
       AND (t.status <> 'done' OR t.done_at >= ?9)
@@ -121,22 +126,22 @@ async function crmListTasks(env, user, query) {
     all(stmt(db, `SELECT p.id, p.name, p.description, p.owner_email AS owner, p.status, p.due_on AS dueOn, p.updated_at AS updatedAt,
       COUNT(t.id) AS total, COALESCE(SUM(t.status = 'done'), 0) AS done FROM staff_projects p LEFT JOIN staff_tasks t ON t.project_id = p.id
       GROUP BY p.id ORDER BY p.status = 'done', p.name LIMIT 200`)),
-    stmt(db, `SELECT COALESCE(SUM(assignee_email = ? AND status <> 'done'), 0) AS mine,
-      COALESCE(SUM(due_on < ? AND status <> 'done' AND (? = 1 OR assignee_email = ?)), 0) AS overdue FROM staff_tasks`,
-    user.email, today, own, user.email).first(),
-    crmTeam(env),
+    stmt(db, `SELECT COALESCE(SUM((assignee_email = ?1 OR ${crmTaskLead()} = ?1) AND status <> 'done'), 0) AS mine,
+      COALESCE(SUM(due_on < ?2 AND status <> 'done' AND (?3 = 1 OR assignee_email = ?1)), 0) AS overdue FROM staff_tasks`,
+    user.email, today, own).first(),
+    workTeam(env),
   ]);
-  return json({ tasks: rows.map(crmTaskRecord), projects, team, me: user.email, today, canManage: scope.all, canDelete: scope.owner,
+  return json({ tasks: rows.map((row) => crmTaskRecord(row, team, scope)), projects, team: [...team.people.values()].map(({ email, role }) => ({ email, role })), me: user.email, today, canManage: scope.all, canDelete: scope.owner,
     counts: { mine: counts?.mine || 0, overdue: counts?.overdue || 0 } });
 }
 
-async function crmTaskById(db, id) {
-  const row = await stmt(db, `SELECT ${CRM_TASK_FIELDS} FROM staff_tasks t LEFT JOIN staff_projects p ON p.id = t.project_id WHERE t.id = ?`, id).first();
-  return row ? crmTaskRecord(row) : null;
+async function crmTaskById(env, id, scope) {
+  const [row, team] = await Promise.all([stmt(env.DB, `SELECT ${CRM_TASK_FIELDS} FROM staff_tasks t LEFT JOIN staff_projects p ON p.id = t.project_id WHERE t.id = ?`, id).first(), workTeam(env)]);
+  return row ? crmTaskRecord(row, team, scope) : null;
 }
 
 async function crmVisibleTask(env, user, scope, id) {
-  const task = await crmTaskById(env.DB, id);
+  const task = await crmTaskById(env, id, scope);
   if (!task || (!scope.all && task.assignee !== user.email)) fail(404, 'This task was not found.');
   return task;
 }
@@ -164,7 +169,7 @@ async function crmCreateTask(request, env, user) {
     auditStaff(env.DB, user, 'Created task', task.id, at),
     ...await crmTaskMailJob(env, task, user, at),
   ]);
-  return json(await crmTaskById(env.DB, task.id), 201);
+  return json(await crmTaskById(env, task.id, scope), 201);
 }
 
 async function crmUpdateTask(request, env, user, id) {
@@ -196,7 +201,7 @@ async function crmUpdateTask(request, env, user, id) {
     ...(reassigned ? await crmTaskMailJob(env, next, user, at) : []),
   ]);
   if (!changed.results?.length) fail(409, 'Someone else changed this task. Reload tasks and try again.');
-  return json(await crmTaskById(env.DB, id));
+  return json(await crmTaskById(env, id, scope));
 }
 
 async function crmTaskComments(env, user, id) {
@@ -291,7 +296,7 @@ async function crmTasksRoute(request, env, url, user) {
     if (method === 'PATCH') return crmUpdateTask(request, env, user, id);
     if (method === 'DELETE') {
       // Only owners reach this (staffNeed: 'delete'). Comments go first, so this works with or without foreign keys.
-      if (!await crmTaskById(db, id)) fail(404, 'This task was not found.');
+      if (!await crmTaskById(env, id)) fail(404, 'This task was not found.');
       await batch(db, [
         stmt(db, 'DELETE FROM staff_task_comments WHERE task_id = ?', id),
         stmt(db, 'DELETE FROM staff_tasks WHERE id = ?', id),
@@ -320,12 +325,9 @@ async function crmTasksRoute(request, env, url, user) {
 }
 
 async function crmRenderTaskMail(env, job, site) {
-  const task = await crmTaskById(env.DB, job.refId);
+  const task = await crmTaskById(env, job.refId);
   if (!task) return { skip: 'the task was removed' };
-  // A task of the software that is with the lead has nobody of its own. Until the emails about work are on, the owner of the queue hears
-  // of it as before.
-  const lead = !WORK_MAIL && !task.assignee && task.createdBy === 'applydesk';
-  if (task.assignee !== job.recipient && !lead) return { skip: 'the task was given to someone else' };
+  if (task.assignee !== job.recipient) return { skip: 'the task was given to someone else' };
   if (task.status === 'done') return { skip: 'the task is done' };
   const lines = ['You have a new task in GradHarbour Operations.', '', 'Task: ' + task.title];
   if (task.projectName) lines.push('Project: ' + task.projectName);

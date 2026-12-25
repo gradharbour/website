@@ -5,16 +5,17 @@
 import { api, button, byId, refocus } from '/portal-shared.js';
 import { chip, el, openCustomer, say, waitingChip, when, whenStaffReady } from '/staff-crm-kit.js';
 import { customerNames, dashboardLink, forget, isOld, keepTyped, longText, onNews, onScreen, onTabOpen, panelCount, pause, redraw, shared } from '/staff-desk.js';
+import { workBadge, workMenu } from '/staff-give.js';
 
 const inbox = {
   list: byId('staff-support'), done: byId('staff-support-done'), folded: byId('support-done'), more: byId('more-support'),
-  refresh: byId('refresh-support'), feedback: byId('inbox-feedback'), rows: new Map(), next: null, loading: false, askedAt: 0,
+  refresh: byId('refresh-support'), feedback: byId('inbox-feedback'), whose: byId('support-whose'), rows: new Map(), next: null, loading: false, askedAt: 0, mine: false,
 };
 
 // One page of messages, with the names of the customers where they are known. This list and "All in one" share one answer (shared).
 export async function supportMessages(query = '', { fresh = false } = {}) {
   const [page, names] = await Promise.all([shared('/api/staff/support' + query, { fresh }), customerNames()]);
-  if (!query) showUnanswered(page.messages, page.next);
+  if (!query) showUnanswered(page.messages, page.next); // a filter does not change the number
   return { ...page, messages: page.messages.map((message) => ({ ...message, name: message.name || names.get(message.candidateId) || '' })) };
 }
 // How many wait for an answer, on the switch in Messages. next: older messages exist that are not loaded.
@@ -33,7 +34,12 @@ let made = 0;
 export function supportRow(message, { alone = false, feedback = inbox.feedback } = {}) {
   const path = '/api/staff/support/' + encodeURIComponent(message.id);
   const id = 'support-reply-' + ++made;
-  const row = el('li', { class: 'crm-support' });
+  const row = el('li', { class: 'crm-support', 'data-id': message.id });
+  // Who has it, while it waits. The badge and the button share it.
+  const work = { kind: 'support', id: message.id, own: message.own, lead: message.lead, person: message.person, who: message.name || message.email, customer: { id: message.candidateId, name: message.name } };
+  const badge = workBadge(work);
+  const give = workMenu(work);
+  row.work = work;
   const chips = el('div', { class: 'crm-chips' });
   const answer = el('div', { class: 'crm-answer' });
   const sent = el('p', { class: 'portal-feedback', role: 'status', hidden: true });
@@ -103,7 +109,8 @@ export function supportRow(message, { alone = false, feedback = inbox.feedback }
 
   // ---------- The answer, and the ones before it ----------
   function paint() {
-    chips.replaceChildren(...[message.byEmail ? chip('By email') : null, message.reply ? chip('Answered', 'good') : waitingChip(message.createdAt),
+    if (give) give.hidden = Boolean(message.reply);
+    chips.replaceChildren(...[message.reply ? null : badge, message.byEmail ? chip('By email') : null, message.reply ? chip('Answered', 'good') : waitingChip(message.createdAt),
       !message.reply && message.reviewKind === 'Complaint or billing decision' ? chip('Complaint or billing', 'warn') : null].filter(Boolean));
     showReply();
     answer.replaceChildren(...(message.reply ? [el('p', { class: 'crm-meta', text: 'Answered ' + when(message.repliedAt) }), longText(message.reply), history(path)] : []));
@@ -114,7 +121,7 @@ export function supportRow(message, { alone = false, feedback = inbox.feedback }
       'aria-label': 'Open customer ' + (message.name || message.email), onclick: () => openCustomer({ id: message.candidateId, email: message.email, tab: 'emails' }) })), chips),
     el('p', { class: 'crm-meta', text: [when(message.createdAt), message.name ? message.email : ''].filter(Boolean).join(' · ') }),
     longText(message.message), ...(gone ? [el('p', { class: 'crm-meta', text: gone })] : []), answer,
-    el('div', { class: 'portal-actions' }, reply, dashboardLink(message.candidateId, 'support')), form, sent);
+    el('div', { class: 'portal-actions' }, reply, give, dashboardLink(message.candidateId, 'support')), form, sent);
   paint();
   return row;
 }
@@ -154,7 +161,7 @@ function paintInbox() {
   const waiting = all.filter(({ message }) => !message.reply).sort((a, b) => a.message.createdAt.localeCompare(b.message.createdAt));
   const done = all.filter(({ message }) => message.reply).sort((a, b) => b.message.createdAt.localeCompare(a.message.createdAt));
   redraw(inbox.list, ...(waiting.length ? waiting.map(({ row }) => row)
-    : [el('li', { class: 'empty', text: all.length ? 'Every message has an answer.' : 'No support messages yet.' })]));
+    : [el('li', { class: 'empty', text: inbox.mine ? 'No message waits for you.' : all.length ? 'Every message has an answer.' : 'No support messages yet.' })]));
   redraw(inbox.done, ...done.map(({ row }) => row));
   inbox.folded.hidden = !done.length;
   const count = inbox.folded.querySelector('.crm-col-count');
@@ -166,17 +173,19 @@ function paintInbox() {
 async function loadInbox({ append = false, fresh = true, news = null } = {}) {
   if (inbox.loading || (append && !inbox.next)) return;
   inbox.loading = true;
+  const { mine } = inbox;
   if (!append) inbox.askedAt = Date.now();
   const resume = pause(inbox.more, inbox.refresh);
   let first = null; // of the older messages that came in
   inbox.list.setAttribute('aria-busy', 'true');
   if (!news) say(inbox.feedback, '');
   try {
-    const { messages, next } = await supportMessages(append ? '?' + new URLSearchParams(inbox.next) : '', { fresh });
-    if (news && !news()) return;
+    const query = String(new URLSearchParams({ ...(append ? inbox.next : {}), ...(inbox.mine ? { whose: 'mine' } : {}) }));
+    const { messages, next } = await supportMessages(query && '?' + query, { fresh });
+    if (mine !== inbox.mine || (news && !news())) return; // the other choice was pressed meanwhile: it is read below
     // A row whose message did not change stays, with a reply that is being typed in it.
     const before = inbox.rows;
-    const same = ({ message }, now) => message.repliedAt === now.repliedAt && message.reply === now.reply && message.name === now.name;
+    const same = ({ message, row }, now) => message.repliedAt === now.repliedAt && message.reply === now.reply && message.name === now.name && (now.reply || (row.work.own === now.own && row.work.person === now.person));
     const older = news && next && before.size > messages.length;
     inbox.rows = new Map([...(append || older ? before : []), ...messages.map((message) => {
       const known = before.get(message.id);
@@ -185,7 +194,7 @@ async function loadInbox({ append = false, fresh = true, news = null } = {}) {
     if (!older) inbox.next = next;
     inbox.more.hidden = !inbox.next;
     paintInbox();
-    showUnanswered([...inbox.rows.values()].map((item) => item.message), inbox.next);
+    if (!inbox.mine) showUnanswered([...inbox.rows.values()].map((item) => item.message), inbox.next);
     if (append) {
       say(inbox.feedback, messages.length ? messages.length + ' older messages loaded.' : 'No older messages.');
       first = inbox.rows.get(messages[0]?.id)?.row.querySelector('button');
@@ -199,17 +208,38 @@ async function loadInbox({ append = false, fresh = true, news = null } = {}) {
     resume(first);
     inbox.list.removeAttribute('aria-busy');
   }
+  if (mine !== inbox.mine) await loadInbox({ fresh: false });
+}
+
+function showWhose(mine) {
+  inbox.mine = mine;
+  for (const button of inbox.whose.children) button.setAttribute('aria-pressed', String((button.dataset.whose === 'mine') === mine));
+  inbox.rows = new Map(); // rows of the other choice do not belong here
+  return loadInbox({ fresh: false });
 }
 
 whenStaffReady((session) => {
   if (!session.can.has('ops')) return;
   inbox.more.addEventListener('click', () => loadInbox({ append: true }));
   inbox.refresh.addEventListener('click', () => loadInbox());
+  inbox.whose.addEventListener('click', ({ target }) => { const pressed = target.closest('button'); if (pressed) showWhose(pressed.dataset.whose === 'mine'); });
+  addEventListener('gh:work-changed', ({ detail }) => { if (inbox.mine && detail.changed.some(({ kind }) => kind === 'support')) loadInbox({ fresh: false }); });
+  // My work opens the reply to one message. It can be an older one, so the next pages are loaded until it is there.
+  document.addEventListener('gh:open-line', async ({ detail }) => {
+    if (detail.kind !== 'support') return;
+    if (inbox.mine) await showWhose(false); else if (!inbox.rows.has(detail.id)) await loadInbox({ fresh: false });
+    for (let pages = 0; pages < 10 && !inbox.rows.has(detail.id) && inbox.next; pages += 1) await loadInbox({ append: true });
+    const row = inbox.rows.get(detail.id)?.row;
+    if (!row) { say(inbox.feedback, 'This message is not in the list any more.', true); return; }
+    row.scrollIntoView({ block: 'center' });
+    const reply = row.querySelector('.portal-actions button[aria-controls]');
+    if (reply.getAttribute('aria-expanded') !== 'true') reply.click(); else row.querySelector('textarea').focus();
+  });
   // Loads with the tab, not only with this list: how many wait is on the switch above every list of Messages.
   const tabs = byId('message-switch');
   for (const part of [tabs, inbox.list]) onTabOpen(part, () => { if (isOld(inbox.askedAt)) loadInbox({ fresh: false }); });
   const readNews = (news = () => true) => loadInbox({ fresh: false, news });
-  onNews(inbox.list, { key: 'support', about: (change) => change.area === 'messages' && change.customer, read: readNews, askedAt: () => inbox.askedAt,
+  onNews(inbox.list, { key: 'support', about: ({ area, customer, subject }) => (area === 'messages' && customer) || (area === 'work' && [...inbox.rows.values()].some(({ row }) => row.work.id === subject || row.work.customer.id === customer)), read: readNews, askedAt: () => inbox.askedAt,
     off: () => { inbox.askedAt = 0; if (onScreen(tabs)) readNews(); } });
   // An answer sent from this list stays where it was sent, with the note about the email, and moves to the answered ones at the next load.
   // One sent from "All in one", or by approving an email, loads this list again.

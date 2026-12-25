@@ -1,4 +1,4 @@
-// Operations > Customers, for owners and admins: the totals, today's jobs, and every customer as a card or a line, with their status, this
+// Operations > Customers, for owners and admins: the totals, and every customer as a card or a line, with their status, this
 // week, the numbers and their services in a drop-down. A name opens the customer's window (staff-customer-window.js). Data: GET
 // /api/staff/progress (customer-services.mjs) holds up to 200 accounts, those with a paid service first; the search also asks for the others.
 // Presentation only: the server decides who may see and change what.
@@ -6,6 +6,7 @@ import { api, byId } from '/portal-shared.js';
 import { customerDashboard, firstLoad, openCustomer, say, whenStaffReady } from '/staff-crm-kit.js';
 import { act, applyStatus, chip, customerChanged, drop, el, engineSave, engineShown, engineStep, hang, initials, labelled, meter, miniForm, nameOf, paying, plural, servicesDrop } from '/staff-customer-kit.js';
 import { customerRow, inUse, isOld, keepPlace, onScreen, onTabOpen, whenFree } from '/staff-desk.js';
+import { openLeads, paintWorkBar, workName } from '/staff-give.js';
 import { points, scorer } from '/staff-scores.js';
 import '/staff-customer-window.js';
 import '/staff-access.js';
@@ -26,14 +27,15 @@ const SORTS = [['attention', 'Most to do first', (a, b) => b.behind.length - a.b
 const MODES = ['active', 'paused', 'withdrawn', 'off'];
 const CHANNELS = [['whatsapp-call', 'WhatsApp call'], ['whatsapp', 'WhatsApp message'], ['phone', 'Phone call'], ['email', 'Email'], ['in-person', 'In person']]; // SETUP_CHANNELS in server/customer-setup.mjs
 const GROUP_LIMIT = 6;
+const NO_LEAD = 'nobody';
 
-const cd = { rows: [], actions: [], total: 0, show: 'customers', mode: '', service: '', sort: 'attention', q: '', view: 'cards', open: new Set(), todayAll: false, others: [] };
+const cd = { rows: [], total: 0, show: 'customers', mode: '', service: '', lead: '', sort: 'attention', q: '', view: 'cards', open: new Set(), ticked: new Set(), me: '', others: [] };
 const feedback = byId('progress-feedback');
 const open = (row, tab = 'overview', more = {}) => openCustomer({ row, tab, ...more });
 
 function remember() {
-  const { show, mode, service, sort, view } = cd;
-  try { sessionStorage.setItem(KEY, JSON.stringify({ show, mode, service, sort, view })); } catch { /* this browser keeps nothing */ }
+  const { show, mode, service, lead, sort, view } = cd;
+  try { sessionStorage.setItem(KEY, JSON.stringify({ show, mode, service, lead, sort, view })); } catch { /* this browser keeps nothing */ }
 }
 function restore() {
   try {
@@ -41,6 +43,7 @@ function restore() {
     if (SHOW.some(([id]) => id === saved.show)) cd.show = saved.show;
     if (MODES.includes(saved.mode)) cd.mode = saved.mode;
     if (typeof saved.service === 'string') cd.service = saved.service;
+    if (typeof saved.lead === 'string') cd.lead = saved.lead;
     if (SORTS.some(([id]) => id === saved.sort)) cd.sort = saved.sort;
     if (saved.view === 'table') cd.view = 'table';
   } catch { /* a broken saved view falls back to the first one */ }
@@ -72,25 +75,13 @@ function paintTotals() {
     tile('Ending in 14 days', String(ending), ending ? 'Services to renew' : 'No service ends soon', { tone: ending ? 'warn' : '', show: 'ending' }));
 }
 
-// ---------- Today ----------
-function paintToday() {
-  const list = byId('founder-actions');
-  const known = new Map(cd.rows.map((row) => [row.email.toLowerCase(), row]));
-  const item = (text) => {
-    const row = known.get(text.match(/[^\s@,;:()]+@[^\s@,;:()]+\.[a-z]{2,}/i)?.[0]?.toLowerCase());
-    return el('li', {}, row ? el('button', { type: 'button', class: 'cd-today-item', text, 'aria-label': text + '. Open ' + nameOf(row), onclick: () => open(row) }) : el('span', { text }));
-  };
-  const more = cd.actions.length > 5 ? el('li', { class: 'cd-more-row' }, act(cd.todayAll ? 'Show fewer' : 'Show all ' + cd.actions.length, () => { cd.todayAll = !cd.todayAll; paintToday(); list.querySelector('.cd-more-row button').focus(); }, { 'aria-expanded': String(cd.todayAll) })) : null;
-  list.replaceChildren(...(cd.actions.length ? (cd.todayAll || !more ? cd.actions : cd.actions.slice(0, 5)).map(item) : [el('li', { class: 'cd-empty', text: 'Nothing planned for today.' })]), ...(more ? [more] : []));
-  byId('cd-today-count').textContent = cd.actions.length ? String(cd.actions.length) : '';
-}
-
 // ---------- One line for finding, filtering and sorting ----------
 function refresh() { remember(); paintControls(); paintTotals(); paintList(); }
 function setShow(show) { cd.show = show; refresh(); }
 
 const service = byId('cd-service');
 const mode = byId('cd-mode');
+const lead = byId('cd-lead');
 function paintControls() {
   byId('cd-show').replaceChildren(...SHOW.map(([id, label, keep]) => el('option', { value: id, text: label + ' (' + cd.rows.filter(keep).length + ')' })));
   byId('cd-show').value = cd.show;
@@ -99,8 +90,13 @@ function paintControls() {
   if (!services.some(([id]) => id === cd.service)) cd.service = '';
   service.value = cd.service;
   mode.value = cd.mode;
+  // The leads there are, the own name first, and those without one.
+  const leads = [...new Set(cd.rows.map((row) => row.lead).filter(Boolean))].sort((a, b) => Number(b === cd.me) - Number(a === cd.me) || a.localeCompare(b));
+  if (cd.lead && cd.lead !== NO_LEAD && !leads.includes(cd.lead)) cd.lead = '';
+  lead.replaceChildren(el('option', { value: '', text: 'Anybody' }), ...leads.map((email) => el('option', { value: email, text: workName(email) + (email === cd.me ? ' (you)' : '') })), el('option', { value: NO_LEAD, text: 'Nobody' }));
+  lead.value = cd.lead;
   byId('cd-sort').value = cd.sort;
-  const filters = [cd.service, cd.mode].filter(Boolean).length;
+  const filters = [cd.service, cd.mode, cd.lead].filter(Boolean).length;
   byId('cd-filters-count').textContent = filters ? String(filters) : '';
   for (const view of ['cards', 'table']) byId('cd-view-' + view).setAttribute('aria-pressed', String(cd.view === view));
 }
@@ -108,9 +104,24 @@ function paintControls() {
 // A search looks through every account, whatever the list shows now.
 const found = (row) => { const text = [row.name, row.email, ...(row.services || []).map((item) => item.label)].join(' ').toLowerCase(); return cd.q.toLowerCase().split(/\s+/).every((word) => text.includes(word)); };
 const matches = (row) => (cd.q ? found(row) : SHOW.find(([id]) => id === cd.show)[2](row)
-  && (!cd.mode || (cd.mode === 'off' ? !MODES.includes(row.serviceMode) : row.serviceMode === cd.mode)) && (!cd.service || (row.services || []).some((item) => item.service === cd.service)));
+  && (!cd.mode || (cd.mode === 'off' ? !MODES.includes(row.serviceMode) : row.serviceMode === cd.mode)) && (!cd.service || (row.services || []).some((item) => item.service === cd.service))
+  && (!cd.lead || (cd.lead === NO_LEAD ? !row.lead && !row.team : row.lead === cd.lead)));
 
 // ---------- A customer ----------
+// Who is the lead: the name is a button that changes it. A team account has none.
+const chooseLead = (button, rows) => openLeads(button, rows.map((row) => ({ id: row.id, name: nameOf(row), lead: row.lead })));
+const leadButton = (row) => (row.team ? null : el('button', { type: 'button', class: 'cd-drop is-quiet cd-lead', 'aria-haspopup': 'listbox', 'data-tone': row.lead ? null : 'muted', 'aria-label': 'Lead of ' + nameOf(row) + ': ' + workName(row.lead) + '. Change', text: workName(row.lead), onclick: ({ currentTarget }) => chooseLead(currentTarget, [row]) }));
+const tickOf = (row) => (row.team ? null : el('label', { class: 'wk-tick' }, el('input', { type: 'checkbox', checked: cd.ticked.has(row.id), 'aria-label': 'Choose ' + nameOf(row), onchange: ({ target }) => { if (target.checked) cd.ticked.add(row.id); else cd.ticked.delete(row.id); paintBar(); } })));
+function paintBar() {
+  const shown = new Set([...byId('founder-customers').querySelectorAll('tr[data-customer]')].map((line) => line.dataset.customer)); // what is ticked is in sight, or not ticked
+  for (const id of cd.ticked) if (!shown.has(id)) cd.ticked.delete(id);
+  const chosen = cd.rows.filter((row) => cd.ticked.has(row.id));
+  const boxes = () => byId('founder-customers').querySelectorAll('.wk-tick input');
+  const tick = (box, on) => { box.checked = on; if (on) cd.ticked.add(box.closest('tr').dataset.customer); };
+  paintWorkBar(byId('cd-bar'), chosen.length, [['Lead', async (button) => { if (await chooseLead(button, chosen)) { cd.ticked.clear(); boxes().forEach((box) => tick(box, false)); paintBar(); } }],
+    ['Choose all', () => { boxes().forEach((box) => tick(box, !box.closest('tr').hidden)); paintBar(); }]],
+  { clear: () => { cd.ticked.clear(); boxes().forEach((box) => tick(box, false)); paintBar(); }, home: () => boxes()[0] || byId('cd-view-table') });
+}
 // Everything else the window has, and the applying switch, one press away.
 function moreDrop(row, quiet = false) {
   const go = (text, tab) => el('button', { type: 'button', class: 'cd-pop-item', text, onclick: () => open(row, tab) });
@@ -145,7 +156,7 @@ function card(row) {
   const works = paying(row) || row.appliedTotal > 0;
   const item = el('li', { class: 'cd-card', 'data-customer': row.id },
     el('div', { class: 'cd-card-head' }, el('span', { class: 'cd-avatar', 'aria-hidden': 'true', text: initials(row) }),
-      el('div', { class: 'cd-who' }, el('button', { type: 'button', class: 'gh-link-button cd-name', text: nameOf(row), 'aria-label': 'Open ' + nameOf(row), onclick: () => open(row) }), row.name ? el('span', { text: row.email }) : null), chip(...applyStatus(row))),
+      el('div', { class: 'cd-who' }, el('button', { type: 'button', class: 'gh-link-button cd-name', text: nameOf(row), 'aria-label': 'Open ' + nameOf(row), onclick: () => open(row) }), row.name ? el('span', { text: row.email }) : null, row.lead ? el('span', {}, 'Lead: ', leadButton(row)) : null), chip(...applyStatus(row))),
     works ? el('div', { class: 'cd-week' }, el('span', { text: 'This week' }), el('strong', { text: goal ? row.appliedThisWeek + ' of ' + goal + ' applied' : row.appliedThisWeek + ' applied' }), goal ? meter(row.appliedThisWeek / goal, nameOf(row) + ' this week') : null) : null,
     works ? el('div', { class: 'cd-stats' }, stat(row, String(row.pendingReview), 'to decide', 'jobs', 'waiting', row.pendingReview ? 'info' : ''), stat(row, String(row.appliedTotal), 'applied', 'jobs', 'applied'),
       stat(row, String(row.interviews), row.interviews === 1 ? 'interview' : 'interviews', 'jobs', 'interview', row.interviews ? 'good' : ''), stat(row, String(row.offers), row.offers === 1 ? 'offer' : 'offers', 'jobs', 'offer', row.offers ? 'good' : ''),
@@ -160,8 +171,8 @@ function card(row) {
 const number = (row, value, what, filter) => (value ? el('button', { type: 'button', class: 'gh-link-button', text: String(value), 'aria-label': value + ' ' + what + ', ' + nameOf(row), onclick: () => open(row, 'jobs', { filter }) }) : '–');
 function tableRow(row) {
   const cell = (label, ...kids) => el('td', { 'data-label': label }, ...kids);
-  return el('tr', { 'data-customer': row.id }, cell('Customer', el('button', { type: 'button', class: 'gh-link-button gh-row-open cd-name', text: nameOf(row), onclick: () => open(row) }), row.name ? el('span', { class: 'gh-small', text: row.email }) : null),
-    cell('Status', chip(...applyStatus(row)), ...needs(row).map((text) => el('span', { class: 'gh-small', text }))), cell('Services', servicesDrop(row, () => open(row, 'services'), { quiet: true })),
+  return el('tr', { 'data-customer': row.id }, cell('Customer', el('div', { class: 'wk-named' }, tickOf(row), el('div', {}, el('button', { type: 'button', class: 'gh-link-button gh-row-open cd-name', text: nameOf(row), onclick: () => open(row) }), row.name ? el('span', { class: 'gh-small', title: row.email, text: row.email }) : null))),
+    cell('Status', chip(...applyStatus(row)), ...needs(row).map((text) => el('span', { class: 'gh-small', text }))), cell('Lead', leadButton(row)), cell('Services', servicesDrop(row, () => open(row, 'services'), { quiet: true })),
     cell('This week', row.appliedThisWeek + (row.weeklyGoal ? ' of ' + row.weeklyGoal : '')), cell('To decide', number(row, row.pendingReview, 'to decide', 'waiting')),
     cell('Applied', number(row, row.appliedTotal, 'jobs applied', 'applied')), cell('Interviews · offers', row.interviews + ' · ' + row.offers), cell('CV score', ...(scores(row).length ? scores(row).map(([value, kind]) => el('span', { class: 'gh-small' }, el('b', { text: points(value, kind) }), ' ' + scorer(kind))) : ['–'])), cell('', el('span', { class: 'cd-row-side' }, dashboardLink(row, 'd-link'), moreDrop(row, true))));
 }
@@ -184,14 +195,15 @@ function paintList() {
   byId('cd-cards-box').hidden = table;
   byId('cd-table-box').hidden = !table;
   const empty = !cd.rows.length ? 'No customers yet.' : cd.q ? 'Nobody in this list.' : 'Nobody here now.';
-  byId('founder-customers').replaceChildren(...(table ? shown.length ? shown.map(tableRow) : [el('tr', {}, el('td', { colspan: '9', class: 'cd-empty', text: empty }))] : []));
+  byId('founder-customers').replaceChildren(...(table ? shown.length ? shown.map(tableRow) : [el('tr', {}, el('td', { colspan: '10', class: 'cd-empty', text: empty }))] : []));
   const groups = GROUPS.map((entry) => [entry, shown.filter((row) => groupOf(row) === entry[0])]).filter(([, rows]) => rows.length);
   byId('cd-cards').replaceChildren(...(table ? [] : groups.length ? groups.map(([entry, rows]) => group(entry, rows)) : [el('p', { class: 'cd-empty', text: empty })]));
+  paintBar();
   const others = cd.q ? cd.others.filter((item) => !cd.rows.some((row) => row.id === item.id)) : [];
   byId('cd-others').replaceChildren(...(others.length ? [el('h3', { text: 'Other accounts' }), el('ul', { class: 'cd-others' }, others.map((item) => el('li', {}, el('button', { type: 'button', class: 'gh-link-button', text: item.profile?.name || item.email, onclick: () => openCustomer({ id: item.id }) }),
     item.profile?.name ? el('span', { class: 'gh-small', text: item.email }) : null)))] : []));
   byId('cd-count').textContent = cd.q ? plural(shown.length + others.length, 'account') + ' found' : plural(shown.length, 'account') + ' of ' + cd.total + (cd.total > cd.rows.length ? ' · search to find the older ones' : '');
-  byId('cd-clear').hidden = !(cd.q || cd.mode || cd.service || cd.show !== 'customers');
+  byId('cd-clear').hidden = !(cd.q || cd.mode || cd.service || cd.lead || cd.show !== 'customers');
 }
 
 // ---------- Load ----------
@@ -202,8 +214,8 @@ async function load(ask = api, free = null) {
   askedAt = Date.now();
   const data = await ask('/api/staff/progress');
   if (free && !free()) { everything = true; followNews(); return; }
-  Object.assign(cd, { rows: data.customers || [], actions: data.actions || [], total: Math.max(data.totalAccounts || 0, (data.customers || []).length) });
-  keepPlace(byId('customers'), () => { paintTotals(); paintToday(); paintControls(); paintList(); });
+  Object.assign(cd, { rows: data.customers || [], total: Math.max(data.totalAccounts || 0, (data.customers || []).length) });
+  keepPlace(byId('customers'), () => { paintTotals(); paintControls(); paintList(); });
 }
 const reload = (ask) => load(ask).then(() => say(feedback, ''), (error) => say(feedback, error.message, true));
 
@@ -220,7 +232,7 @@ async function changed(id, since, free = null) {
 }
 
 // What a colleague or the engine changed (live.js): the lines of these customers, when the list is on screen and nobody is at work in it. For
-// many of them, and after half an hour (today's jobs, the days that are left), the whole list is one question.
+// many of them, and after half an hour (the days that are left), the whole list is one question.
 // The answers go through every role of these customers, the engine writes a line for each role it works on, and the free plan of the database
 // counts the rows. So one customer is asked for at most once a minute, and the list with one more minute for every 20 customers. What has to
 // wait is looked at with the next answer of live.js. Somebody who opens the tab waits for nothing.
@@ -280,19 +292,27 @@ function start() {
   hang(byId('cd-filters'), byId('cd-filters-open'));
   byId('cd-show').addEventListener('change', (event) => setShow(event.target.value));
   service.addEventListener('change', () => { cd.service = service.value; refresh(); });
+  lead.addEventListener('change', () => { cd.lead = lead.value; refresh(); });
   mode.addEventListener('change', () => { cd.mode = mode.value; refresh(); });
   byId('cd-sort').addEventListener('change', (event) => { cd.sort = event.target.value; refresh(); });
   for (const view of ['cards', 'table']) byId('cd-view-' + view).addEventListener('click', () => { cd.view = view; refresh(); });
-  byId('cd-clear').addEventListener('click', () => { Object.assign(cd, { show: 'customers', mode: '', service: '', q: '', others: [] }); search.value = ''; refresh(); search.focus(); });
+  byId('cd-clear').addEventListener('click', () => { Object.assign(cd, { show: 'customers', mode: '', service: '', lead: '', q: '', others: [] }); search.value = ''; refresh(); search.focus(); });
   byId('cd-new-open').addEventListener('click', newCustomer);
   byId('refresh-progress').addEventListener('click', () => reload());
   window.addEventListener('gh:customer-changed', hear);
+  // Another lead, given on this page: the answer says it already.
+  window.addEventListener('gh:work-changed', ({ detail: { leads } }) => {
+    const now = new Map(leads.map((one) => [one.id, one.lead]));
+    if (!cd.rows.some((row) => now.has(row.id))) return;
+    cd.rows = cd.rows.map((row) => (now.has(row.id) ? { ...row, lead: now.get(row.id) } : row));
+    keepPlace(byId('customers'), () => { paintControls(); paintList(); });
+  });
   onTabOpen(byId('customers'), () => followNews(true));
   window.addEventListener('gh:live', () => { if ((everything || news.size) && onScreen(byId('customers'))) followNews(); });
-  reload(firstLoad); // Today asks the same at the start
+  reload(firstLoad); // Overview asks the same at the start
 }
 
 byId('cd-sort').replaceChildren(...SORTS.map(([id, label]) => el('option', { value: id, text: label })));
 // For owners and admins (the 'ops' permission). A bookings teammate never asks for it, so their console shows no refused requests
 // (QA 17 Dec H15); the server refuses them anyway.
-whenStaffReady((staff) => { if (staff.can.has('ops')) start(); });
+whenStaffReady((staff) => { if (staff.can.has('ops')) { cd.me = staff.email; start(); } });

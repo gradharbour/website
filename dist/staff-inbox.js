@@ -6,6 +6,7 @@ import { api, byId, plainText } from '/portal-shared.js';
 import { chip, el, say, templates, when, whenStaffReady } from '/staff-crm-kit.js';
 import { messageRow, previewOf, showWaiting } from '/staff-crm.js';
 import { chatRow, customerButtons, foldFilters, goOn, isOld, keepFocus, onNews, onScreen, onTabOpen, pause, shared, whenFree } from '/staff-desk.js';
+import { moveWork, whose } from '/staff-give.js';
 import { supportMessages, supportRow } from '/staff-support.js';
 import { aboutChat, whatsappChats, whatsappConversation } from '/staff-whatsapp.js';
 
@@ -90,6 +91,7 @@ function startAllInOne(session) {
   const scope = el('select', { id: 'unified-channel' }, el('option', { value: 'all', text: 'All' }), [...feeds].map(([key, feed]) => el('option', { value: key, text: feed.label })));
   const waiting = el('strong', { text: '0' });
   const onlyWaiting = el('button', { type: 'button', class: 'ct-flag crm-stay', 'data-tone': 'warn', 'aria-pressed': 'false' }, 'Needs a reply ', waiting);
+  const onlyMine = el('button', { type: 'button', class: 'ct-flag crm-stay', 'aria-pressed': 'false', text: 'Mine' });
   const refresh = el('button', { type: 'button', class: 'button secondary crm-stay', text: 'Refresh', onclick: () => { say(notice, ''); loadVisible(); } });
   const notice = el('p', { class: 'portal-feedback', id: 'unified-feedback', role: 'status', tabindex: '-1', hidden: true });
   const problem = el('p', { class: 'portal-feedback', role: 'status', hidden: true });
@@ -99,15 +101,16 @@ function startAllInOne(session) {
   const workspace = el('div', { class: 'harbour-inbox' }, el('div', { class: 'harbour-inbox-list' }, list, more), pane);
   root.replaceChildren(el('h2', { class: 'c-sr', text: 'All in one' }),
     el('div', { class: 'crm-toolbar harbour-inbox-tools', role: 'search', 'aria-label': 'Filter conversations' },
-      el('label', { class: 'crm-grow' }, 'Search', search), el('label', {}, 'Channel', scope), onlyWaiting, refresh),
+      el('label', { class: 'crm-grow' }, 'Search', search), el('label', {}, 'Channel', scope), onlyWaiting, onlyMine, refresh),
     notice, problem, workspace);
   foldFilters(root.querySelector('.crm-toolbar'), () => (scope.value === 'all' ? 0 : 1));
   const shown = () => [...feeds].filter(([key]) => scope.value === 'all' || scope.value === key);
 
   search.addEventListener('input', () => { limit = STEP; paint(); });
   scope.addEventListener('change', () => { limit = STEP; closeConversation(false); });
-  onlyWaiting.addEventListener('click', () => {
-    onlyWaiting.setAttribute('aria-pressed', String(onlyWaiting.getAttribute('aria-pressed') !== 'true'));
+  const pressed = (flag) => flag.getAttribute('aria-pressed') === 'true';
+  for (const flag of [onlyWaiting, onlyMine]) flag.addEventListener('click', () => {
+    flag.setAttribute('aria-pressed', String(!pressed(flag)));
     limit = STEP;
     paint();
   });
@@ -124,12 +127,13 @@ function startAllInOne(session) {
   // ---------- The list ----------
   const loaded = () => shown().flatMap(([channel, feed]) => [...feed.rows.values()].map((row) => {
     const { about, ...words } = feed.describe(row, session.email);
-    return { channel, row, key: channel + ':' + row.id, about: [feed.one || feed.label, about].filter(Boolean).join(' · '), ...words };
+    // Who has it, while it waits. A chat says it itself.
+    return { channel, row, key: channel + ':' + row.id, about: [feed.one || feed.label, words.waiting && row.person ? whose(row) : '', about].filter(Boolean).join(' · '), mine: (row.person || row.assignedTo) === session.email, ...words };
   }));
   function rows() {
     const words = plainText(search.value).trim();
-    const waits = onlyWaiting.getAttribute('aria-pressed') === 'true';
-    return loaded().filter((entry) => (!waits || entry.waiting) && [entry.title, entry.about, entry.preview].some((value) => plainText(value).includes(words)))
+    const [waits, mine] = [pressed(onlyWaiting), pressed(onlyMine)];
+    return loaded().filter((entry) => (!waits || entry.waiting) && (!mine || entry.mine) && [entry.title, entry.about, entry.preview].some((value) => plainText(value).includes(words)))
       .sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || a.key.localeCompare(b.key));
   }
 
@@ -138,7 +142,7 @@ function startAllInOne(session) {
     const pending = shown().some(([, feed]) => feed.pending);
     const focused = list.contains(document.activeElement) ? document.activeElement.dataset.conversation : null;
     const empty = pending ? 'Loading…' : search.value.trim() ? 'Nothing found in the conversations shown so far.'
-      : onlyWaiting.getAttribute('aria-pressed') === 'true' ? 'Nobody waits for a reply.' : 'No conversations yet.';
+      : pressed(onlyMine) ? 'Nothing here is yours.' : pressed(onlyWaiting) ? 'Nobody waits for a reply.' : 'No conversations yet.';
     list.replaceChildren(...(found.length ? found.slice(0, limit).map((entry) => chatRow({ name: 'data-conversation', key: entry.key, current: selection?.key === entry.key,
       onOpen: () => { say(notice, ''); openConversation(entry.channel, entry.row); }, title: entry.title, about: entry.about, at: entry.at, words: entry.preview,
       state: entry.waiting ? chip('Needs a reply', 'warn') : null })) : [el('li', { class: 'empty', text: empty })]));
@@ -189,7 +193,7 @@ function startAllInOne(session) {
   const loadVisible = (how) => Promise.all(shown().map(([key]) => loadChannel(key, how)));
 
   // ---------- The open conversation ----------
-  const stateOf = (row) => [row.status, row.spamStatus, row.repliedAt, row.updatedAt].join();
+  const stateOf = (row) => [row.status, row.spamStatus, row.repliedAt, row.updatedAt, row.person].join();
   function closeConversation(back = true) {
     const key = selection?.key;
     selection = null;
@@ -263,6 +267,13 @@ function startAllInOne(session) {
     if (!feeds.has(detail)) return;
     if (!onScreen(root)) askedAt = 0; else if (detail === 'support') loadChannel(detail, { fresh: false });
   });
+  // Given to somebody on this page: the line follows. The open conversation has its own badge.
+  addEventListener('gh:work-changed', ({ detail }) => {
+    for (const [kind, feed] of feeds) for (const row of feed.rows.values()) if (['website', 'support'].includes(kind)) moveWork(row, detail, kind, row.candidateId);
+    const now = selection && feeds.get(selection.channel).rows.get(selection.id);
+    if (now) selection.state = stateOf(now);
+    if (detail.changed.some(({ kind }) => kind === 'chat') && feeds.has('whatsapp')) loadChannel('whatsapp', { fresh: false }); else paint();
+  });
   document.addEventListener('gh:task-saved', ({ detail }) => { if (detail?.created && onScreen(root)) say(notice, detail.created); });
   closeConversation(false);
   async function readAll(how) {
@@ -277,7 +288,7 @@ function startAllInOne(session) {
     if (changed()) whenFree('open-conversation', () => { if (changed()) openConversation(selection.channel, changed(), { focus: false }); }, pane);
   }
   onTabOpen(root, () => { if (isOld(askedAt)) readAll(); });
-  onNews(root, { key: 'all-in-one', about: (change) => change.area === 'messages', read: (news) => readAll({ news }), off: () => { askedAt = 0; }, askedAt: () => askedAt, drawn: list });
+  onNews(root, { key: 'all-in-one', about: ({ area, customer, subject }) => area === 'messages' || (area === 'work' && ['website', 'support'].some((kind) => [...feeds.get(kind)?.rows.values() || []].some((row) => row.id === subject || (customer && row.candidateId === customer)))), read: (news) => readAll({ news }), off: () => { askedAt = 0; }, askedAt: () => askedAt, drawn: list });
 }
 
 whenStaffReady((session) => {

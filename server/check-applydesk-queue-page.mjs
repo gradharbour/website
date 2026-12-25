@@ -488,7 +488,7 @@ await qa('the queue of one customer, and another order', async () => {
   assert.deepEqual(sentToServer, ['GET /api/staff/apply-queue?customer=c-2&limit=11']);
   assert.deepEqual([rows(), chipFor('needs-person').textContent], [['hers', 'hers-too'], 'Needs a person 2']);
   assert.equal(menu.querySelector('.s-count').textContent, '4', 'the number in the menu stays that of all customers');
-  const order = root.querySelector('select');
+  const order = root.querySelector('select[name="aq-sort"]');
   assert.deepEqual(order.querySelectorAll('option').map((one) => one.textContent), ['Longest waiting', 'Fit', 'CV score']);
   order.value = 'fit'; await order.fire('change'); await settle();
   assert.deepEqual(rows(), ['hers-too', 'hers']);

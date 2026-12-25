@@ -98,9 +98,10 @@ export function onNews(part, { key, about, read, off = () => {}, askedAt = null,
 }
 // The answers that several lists of Messages share are dropped once, before those lists hear of it: the first one asks, the others share it.
 addEventListener('gh:changed', ({ detail }) => {
-  if (!detail.all && !detail.changes.some((change) => change.area === 'messages')) return;
-  for (const path of ['/api/staff/contact', '/api/staff/support', '/api/staff/whatsapp', '/api/staff/employer-inbox']) forget(path);
+  if (detail.all || detail.changes.some(({ area }) => ['messages', 'work'].includes(area))) forgetMessages();
 });
+addEventListener('gh:work-changed', forgetMessages); // who has a message stands in the same answers
+function forgetMessages() { for (const path of ['/api/staff/contact', '/api/staff/support', '/api/staff/whatsapp', '/api/staff/employer-inbox']) forget(path); }
 
 // One customer's line on the lists. since: when it changed (the time of the event), so the list and the window share one question.
 const customers = new Map();
@@ -121,7 +122,7 @@ export const rowOnItsWay = (id) => (customers.get(id)?.here === false ? customer
 // the row that moved up when the first one was sent, the button that took its place, or the window that just opened over it. Before this,
 // a double click on a card opened its sheet and shut it again (QA 23 Dec 2026). Only for clicks that start in a desk tab or in a sheet.
 const CONTROLS = 'a, button, summary, label, li, tr';
-const DESK = '#messages, #contacts, #hiring-contacts, #tasks, #whatsapp, #leads, .d-sheet';
+const DESK = '#my-work, #messages, #contacts, #hiring-contacts, #tasks, #whatsapp, #leads, .d-sheet';
 let pressed = { control: null, desk: false };
 const controlOf = (event) => event.target.closest?.(CONTROLS) || null;
 const astray = (event) => event.detail > 1 && pressed.desk && controlOf(event) !== pressed.control;

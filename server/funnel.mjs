@@ -446,7 +446,7 @@ async function staffLeads(db, query) {
       (SELECT starts_at FROM intro_calls c WHERE c.lead_id = l.id AND c.status = 'booked' ORDER BY starts_at LIMIT 1) AS callAt,
       (SELECT id || ' ' || status || ' ' || starts_at FROM intro_calls c WHERE c.lead_id = l.id ORDER BY starts_at DESC LIMIT 1) AS lastCall,
       (SELECT message FROM public_enquiries e WHERE e.id = l.enquiry_id AND l.source = 'cv-check') AS message,
-      (SELECT json_object('id', t.id, 'title', t.title, 'dueOn', t.due_on, 'assignee', t.assignee_email) FROM staff_tasks t
+      (SELECT json_object('id', t.id, 'title', t.title, 'dueOn', t.due_on, 'assignee', COALESCE(t.assignee_email, ${crmTaskLead('t.')})) FROM staff_tasks t
         WHERE t.contact_email = l.email AND t.status <> 'done' ORDER BY t.due_on IS NULL, t.due_on, t.created_at LIMIT 1) AS nextTask
     FROM funnel_leads l WHERE NOT EXISTS (SELECT 1 FROM public_enquiries s WHERE s.id = l.enquiry_id AND s.spam_status = 'spam')
       AND (? IS NULL OR l.created_at >= ?) AND (? IS NULL OR l.created_at < ?)

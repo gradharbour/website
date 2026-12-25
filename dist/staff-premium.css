@@ -98,7 +98,7 @@ body.staff-page .s-frame:has(.s-tabs[hidden]) > .s-side { display: none; }
   body.staff-page .s-top .c-icons > :not(#s-search) { display: none; }
 }
 
-/* ---------- Today ---------- */
+/* ---------- Overview ---------- */
 body.staff-page .f-cc { gap: 12px; margin: 0; }
 body.staff-page .d-card { padding: 16px 18px; }
 body.staff-page .d-card-head { margin-bottom: 10px; }
