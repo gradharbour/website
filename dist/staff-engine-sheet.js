@@ -21,12 +21,10 @@ export function valueText(entry, value) {
   if (entry.kind === 'list') return value.length === entry.choices.length ? 'All' : value.map((item) => entry.choices.find((choice) => choice.value === item)?.label || item).join(', ');
   return choicesOf(entry).find((choice) => choice.value === value)?.label ?? String(value);
 }
-// The state of a customer in one word, from the server's own (autopilotStatesFor in applydesk-autopilot.mjs).
-export function stateChip(row) {
-  if (row.deleting) return chip('Being deleted', 'bad');
-  if (row.running && !['service-off', 'service-ended'].includes(row.state)) return chip('Running', 'good');
-  return row.state === 'paused' ? chip('Paused', 'warn') : row.state === 'ready' ? chip('Ready', 'info') : chip('Blocked', 'bad');
-}
+// Where a customer stands: running, paused, ready or blocked. From the server's own state (autopilotStatesFor in applydesk-autopilot.mjs),
+// and blocked too when nobody can start them because their permission to work has ended.
+export const place = (row) => (row.running && !['service-off', 'service-ended'].includes(row.state) ? 'running' : ['paused', 'ready'].includes(row.state) && !row.visaEnded ? row.state : 'blocked');
+export const stateChip = (row) => (row.deleting ? chip('Being deleted', 'bad') : chip(...{ running: ['Running', 'good'], paused: ['Paused', 'warn'], ready: ['Ready', 'info'], blocked: ['Blocked', 'bad'] }[place(row)]));
 // Why the tool does nothing for a customer, and where that is repaired: the tab of their window and the part of it.
 export function problemOf(row) {
   if (row.deleting) return ['Being deleted', 'account'];

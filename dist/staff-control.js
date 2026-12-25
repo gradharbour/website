@@ -10,7 +10,7 @@ import { pick } from '/staff-pick.js';
 import { inUse, keepFocus, onScreen, onTabOpen, shortWhen, whenFree } from '/staff-desk.js';
 import { act, chip, drop, el, note, person, plural, shortList } from '/staff-customer-kit.js';
 import { scoreTone, scoreWord } from '/staff-scores.js';
-import { changeOf, defaultsView, openSettings, problemOf, settingBox, settingsChanged, stateChip, valueText } from '/staff-engine-sheet.js';
+import { changeOf, defaultsView, openSettings, place, problemOf, settingBox, settingsChanged, stateChip, valueText } from '/staff-engine-sheet.js';
 import { orderName, quiet, runsView, runSheet, stepText } from '/staff-control-runs.js';
 
 const ENGINE = '/api/staff/engine';
@@ -23,8 +23,7 @@ const s = { me: null, view: '', rows: null, catalogue: [], tool: null, more: fal
 const part = {}; // the places of the customers' view
 
 // ---------- What the numbers mean ----------
-// The same places as teamWorkTotals (server/team-work.mjs), counted here from the lines, so they follow each change.
-const place = (row) => (row.running && !['service-off', 'service-ended'].includes(row.state) ? 'running' : ['paused', 'ready'].includes(row.state) ? row.state : 'blocked');
+// Counted here from the lines, so they follow each change.
 const failed = (row) => row.lastRun?.state === 'failed' && !row.now;
 const TESTS = { running: (row) => place(row) === 'running', paused: (row) => place(row) === 'paused', ready: (row) => place(row) === 'ready', blocked: (row) => place(row) === 'blocked',
   failed, silent: (row) => Boolean(row.now?.silent), check: (row) => row.facts === 'check' };
