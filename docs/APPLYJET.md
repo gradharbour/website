@@ -1,121 +1,93 @@
-# The folder applyjet/
+# ApplyJet: start it, watch it, stop it
 
-ApplyJet is a set of Python tools and agent guides. It finds jobs, reads the advert, writes a CV and a letter from true facts only,
-and checks both before a person sees them. `applyjet/` is GradHarbour's own copy of it. It prepares; it never sends.
+ApplyJet does the job work for our customers. Every hour it finds roles, reads the adverts, writes the CVs from confirmed facts only, checks
+them, and puts them into Operations > Apply queue. A person of the team decides, and a person applies. The tool never sends an application.
 
-Only the team and the tool read these files. No page of the website and no file in `dist/` names ApplyJet
-(`server/check-team-only.mjs` checks that). Nothing in the website uses the folder, and `apply-desk/` is still the tool in use.
+It is the successor of `apply-desk/`. **Never let both work at once:** switch off the old cloud run (every 2 hours, `apply-desk/AUTOPILOT.md`)
+before you begin with "Start it".
 
-## Where it comes from
+## Start it
 
-- The public edition, https://github.com/deepakshebani/applyjet. The commit, its date and a checksum for every file are in
-  `applyjet/gradharbour/upstream/UPSTREAM.json`.
-- It is under the MIT licence. The text stays with the folder: `applyjet/LICENSE`, and `applyjet/THIRD_PARTY.md` for what ApplyJet
-  itself took from others. Never remove them.
-- The link with GradHarbour came from the private edition and is our own file now: `tools/gradharbour.py`, `docs/gradharbour.md`,
-  `tests/test_gradharbour.py` and `tests/gradharbour/`. They hold made-up people only.
-- The hour of work was written here: `gradharbour/run.py` (start, next, finish, watch), `gradharbour/progress.py` (the team sees the step
-  and the role, and a stop counts at once) and `tests/test_gradharbour_run.py`. How to use them: `applyjet/docs/gradharbour.md`. What the
-  website says and takes: `docs/AGENT-LINK.md`.
+Best on a computer that stays on: there a model starts only when there is work for it. The cloud way below starts one every hour.
 
-- What `apply-desk/` did better was carried over: `gradharbour/truth.py` (the checks of a CV and the scorecard), `linkedin_profile.py` (the
-  profile check), `sources_ie.py` (employers in Ireland), `same_words.py` (titles and languages) and `ai_tells.txt`, each with its tests.
-- The rules for people and agents are in `applyjet/gradharbour/rules/`: `CV-RULES.md`, `PLAYBOOK.md`, `COMPANY.md` and `RUN.md`. They are made
-  from the pages of the same names in `apply-desk/` and from its `AUTOPILOT.md`. When a rule changes, change it there.
-
-Three files in `applyjet/gradharbour/upstream/` say what the folder is:
-
-| File | What it says |
-|---|---|
-| `allow.txt` | Every file by name: `take` comes in, `out` stays out and why, `own` is ours, `ok` is a made-up number or address |
-| `changes.txt` | Every change to a file of ApplyJet: the reason, the old passage, the new passage |
-| `UPSTREAM.json` | Written by the script: the commit, and a checksum for each file that came in |
-
-## What stays out, and why
-
-| What | Why |
-|---|---|
-| `apply_form.py` | It presses Submit and ticks consent boxes. A named person of the team sends every application |
-| `gmail_scan.py` | It reads a mailbox. The website reads job mail by itself |
-| `connect.py`, `crm_presets.json`, `ai.py` | They send data to other apps and other AI services |
-| `api.py`, `dash_queue.py`, `web/` | A server and a dashboard of their own. There is one dashboard, the one of the website |
-| `migrate_tracker.py`, `md2docx.py` | For older lists and an older look |
-| Guides about those, `README.md`, `GEMINI.md`, `.github/` | They describe what is not here, or this page says it |
-| Word files of the made-up client | Word files are not kept in git. `tests/demo_papers.py` builds them for a test |
-
-Code that used one of these was changed through `changes.txt`. The command `apply` is still there and only refuses: it says how to hand
-the job over. The agents `apply-assistant`, `inbox-monitor` and `outreach-drafter` are off (`on: no` in their file).
-`tests/test_folder.py` fails when a later version brings any of this back.
-
-## Where customers' files live
-
-Never in this repository, and never inside `applyjet/`. Two settings of the computer name the places:
-
-- `APPLYJET_CLIENTS`: the folder with one folder for each customer (profile, adverts, CVs, letters).
-- `APPLYJET_DB`: the database file.
-
-Without them the tool uses `applyjet/clients/` and `applyjet/data/`. Git ignores both, but set them anyway. The guard
-`server/check-apply-desk-data.mjs` fails the checks when git holds a customer's folder, `applyjet/profile/`, somebody's data, CVs, adverts
-or exports, a database, a key, or a Word or PDF file of the demo client. Only made-up people (`clients/demo-*`) and
-the tool's own files pass. More about where data lives: `docs/DATA-STORAGE.md`.
-
-## Bring in a later version
-
-1. Clone ApplyJet to a place outside this repository and check out the version you want.
-2. In this repository, on a branch: `node server/build.mjs`, then
-   `python scripts/update-applyjet.py <the clone> --check`. It does everything in a temporary folder and changes nothing here.
-3. It stops with a reason when a person has to decide:
-
-   | It says | Do this |
-   |---|---|
-   | the checkout has changes of its own | Take a fresh clone |
-   | a file that no list names | Read the file. Write it into `allow.txt` as `take`, or as `out` with the reason |
-   | `allow.txt` takes a file that is gone | Remove the line, and look who used the file |
-   | a file was changed by hand | Put the change into `changes.txt`, or make the file `own` |
-   | a passage to replace is gone | Look at what the new version does there. Write the change again, or drop it when it is not needed |
-   | personal data, a key or a path | Do not take it in. When it is made up: `ok <text>` in `allow.txt` |
-   | something is used that is not there | Take the file in, or remove the use through `changes.txt` |
-   | a test fails | Find out why. Do not leave the test out |
-
-4. Run it without `--check`. Read the difference with git, above all new lines that send, sign in or call an address.
-5. Lines that start with `SETTING:` name settings that are new, gone or different. The list of settings in Operations has to learn them.
-   Lines that start with `LOOK:` name a file of ApplyJet that changed while ours stands in its place, or show a new line about
-   sending, signing in or mail. Nothing here may tell somebody to send: write such a line again through `changes.txt`.
-6. Commit it. The script never does.
-
-Give a list of words with `--words <file>` (or `APPLYJET_WORDS`): names and places that must never appear, one in a line. Keep that file
-outside the repository. Without it the script looks for mail addresses, phone numbers, keys and paths only.
-
-To change something in a file of ApplyJet, never edit the file. Write the change into `changes.txt` and run the script again with a clone
-of the same commit. `python scripts/update-applyjet.py --verify` needs no clone and says whether the folder is still what the last run made.
-
-## Tests
-
-`.github/workflows/applyjet.yml` runs them when `applyjet/`, `server/`, the update script or the workflow itself changed. By hand:
+**1. The computer, once.** Install Python 3.10 or later, Git, LibreOffice and Claude Code (log in there with the team's account). Then:
 
 ```
-node server/build.mjs
-python scripts/test_update_applyjet.py
-cd applyjet
+git clone https://github.com/gradharbour/website C:\ApplyJet\website
+cd C:\ApplyJet\website\applyjet
 pip install -r requirements.txt
-python tests/run_tests.py
-python tests/test_db.py                  # and every other tests/test_*.py, one after the other
-GRADHARBOUR_CODE=<this repository> python tests/test_gradharbour.py
-GRADHARBOUR_CODE=<this repository> python tests/test_gradharbour_run.py
-python tools/check_agents.py
-python tools/check_links.py
+setx GRADHARBOUR_AGENT applyjet-office
+setx APPLYJET_CLIENTS C:\ApplyJet\clients
+setx APPLYJET_DB C:\ApplyJet\applyjet.db
 ```
 
-They need no network and no key, and work in temporary folders. The two `test_gradharbour*.py` talk to the Worker that you just built, on
-your own computer. Without `GRADHARBOUR_CODE` the first talks to a small stand-in and the second is skipped. Both say so at the end, and
-the workflow fails then.
+Customers' files live in those two places, never in the repository. Open a new terminal after `setx`, and stay in the folder `applyjet`.
 
-What a test does when a program is missing:
+**2. The key.** An owner opens Operations > Team > Apply Desk agents and makes a key for the new agent `applyjet-office`. It is shown once and
+works for 90 days. The owner saves it on that computer as `%USERPROFILE%\.gradharbour\agents\applyjet-office.env`, with two lines:
 
-| Program | Who needs it | Without it |
-|---|---|---|
-| LibreOffice | `test_real_pdf` in `test_gradharbour.py`, and 3 tests in `test_truth.py` | They are skipped. GitHub does not have LibreOffice, so run these two files on a computer that has it |
-| LibreOffice, in real work | The page count, and the PDF of a CV | The gate `pages` says SKIP and the job does not pass; the CV waits with a clear sentence |
-| Microsoft Word | No test. The gate `page_fill` measures the empty space on the last page, on Windows only | The gate says SKIP and nothing is held back |
-| A browser | No test and no tool. The agents `scout` and `screener` may read a page in Chrome | They read it without Chrome |
-| A PostgreSQL or MySQL server | One test in `test_db.py` | It is skipped unless `TEST_SQL` names a server |
+```
+GRADHARBOUR_URL=https://gradharbour.com
+GRADHARBOUR_AGENT_KEY=<the key>
+```
+
+One key for each computer. Two computers with the same key take the customers from each other. Then `python tools/gradharbour.py check`
+says what works and what is missing.
+
+**3. The first customer.** Begin with one. In Operations > Control press Start for them. Then `python gradharbour/run.py start` writes a draft of
+their facts from the form and their CV. In Control open "Facts to check", read it against the CV, correct it and confirm it. No CV is
+written before that. The next `start` finds jobs and prints a plan.
+
+**4. Every hour.** Save this one line as `C:\ApplyJet\agent.cmd`:
+
+```
+claude -p "Read gradharbour/rules/RUN.md and do it. start has run already: begin with step 2." --add-dir C:\ApplyJet\clients --allowedTools "Bash(python:*)" Read Write Edit
+```
+
+Then start this and leave the window open. It looks once an hour, and within a minute when somebody presses "Run now" or asks for a new CV:
+
+```
+python gradharbour/run.py watch --run C:\ApplyJet\agent.cmd
+```
+
+After a restart of the computer, start it again (or let the Windows Task Scheduler do it at log-on). Bring in changes with `git pull`.
+
+**In the cloud instead:** a Claude Code routine every hour for this repository. Environment: `GRADHARBOUR_URL` and `GRADHARBOUR_AGENT_KEY`, with a key
+of its own (`applyjet-cloud`). Set-up: `apt-get install -y libreoffice-writer` and `pip install -r applyjet/requirements.txt`. The network must reach
+our website, the job boards and the employers' pages. Prompt: "Work in the folder applyjet. Read gradharbour/rules/RUN.md and do it. End with
+finish --all --cloud." That deletes the customers' files there when the website has everything.
+
+## See that it works
+
+- **Control, top line:** the name of the agent, "last seen" and "next run". Not seen for longer than an hour: look at the computer.
+- **Control, one customer:** the state, and the step and role of now. In their window: the tab Runs (found, built, problems) and the tab CVs.
+- **Filters in Control:** "Facts to check" waits for a person. "No sign from the tool" and "Last run failed" show the reason in the window.
+- **On the computer:** `start` ends with "Not now: <customer>: <why>" for everybody who gets no work.
+- The hours, CVs a day, lowest fit and lowest ATS score are settings in Control. A change counts from the next run.
+
+## Stop it, and go back
+
+- **One customer or all:** Pause in Control. The run stops at its next step, and nothing more goes out for them. Start: it goes on, nothing is lost.
+- **The tool:** Ctrl+C in the window, or switch off the routine. For good, or when a key was seen by somebody: Revoke under Team > Apply Desk agents.
+- **Something broke off** (power, network, a closed window): do nothing. The next `start` sends what is ready and gives the customers back. An
+  agent that hangs is stopped after an hour.
+- **Back to Apply Desk:** stop the tool as above, then switch the old cloud run on again. Both use the same records on the website, so roles,
+  CVs, decisions and applications stay as they are. Nothing has to be copied or renamed.
+
+## What it costs
+
+Measured on 25 December 2026 with made-up customers and a local copy of the website. Tokens are worked out from the length of the texts.
+
+| Run | Commands | Time of the tools | Calls to the website | The model reads / writes |
+|---|---|---|---|---|
+| Nothing to do | 1 | 2 seconds | 2 | No model starts |
+| One new role | 5 | 40 seconds | 26 | about 3,500 / 800 tokens |
+| Six roles, two customers: 3 CVs, 3 left out | 12 | 110 seconds | 60 | about 7,000 / 2,500 tokens |
+
+A second role of the same customer is about 1,200 tokens to read, because facts and rules are not printed again. About every second CV needed one
+correction: about 600 tokens more. Not measured: what Claude Code itself reads at each start, and the price. So look at the usage page of the Claude
+account after the first day, and set "CVs a day" by that.
+
+Not tried yet: the real website, a routine in the cloud, and step 4 with a real model (a stand-in did its part).
+
+For who changes the tool, brings in a later version or runs its tests: `applyjet/gradharbour/upstream/README.md`.
