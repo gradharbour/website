@@ -207,5 +207,13 @@ class Rules(unittest.TestCase):
                 self.assertIn(f"`{reason}`", self.PAGES[name])
 
 
+class NeverRules(unittest.TestCase):
+    def test_never_rules(self):
+        """what the older toolkit never does stands in the new rules too"""
+        text = " ".join(open(os.path.join(ROOT, "gradharbour", "rules", "PLAYBOOK.md"), encoding="utf-8").read().split())
+        for rule in ("never judge their right to work", "Never contact a real employer or submit anything for a made-up customer (`demo-*`)", "Never use a customer's personal email"):
+            self.assertIn(rule, text)
+
+
 if __name__ == "__main__":
     unittest.main()

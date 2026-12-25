@@ -872,7 +872,7 @@ def writer(prompt):
             + (", and one bracket behind it may say which part of the work fits: \"Marketing Assistant (Email campaigns)\". Only words that the facts of that job prove, never a rank" if fit else
                ", with nothing added") + ".\n"
             f"- Length: {'one page' if pages == 1 else 'at most two full pages'}. A page two never has only education and certificates.\n"
-            f"- Summary: 2 or 3 sentences, {s('gh.summary')} words at most, without \"I\". The real title, the rough years, what the advert asks for and the customer has, and one detail that shows "
+            f"- Summary: 2 or 3 sentences, {s('gh.summary')} words at most, without \"I\". The real title, the years only when the facts say them, what the advert asks for and the customer has, and one detail that shows "
             "their level. No rank that no official title has.\n"
             f"- Key Skills: exactly {s('gh.skills')} groups with 5 to {MOST_IN_GROUP} skills each, named in the words of the advert and the field. Only skills that the facts prove.\n"
             f"- Bullets: the job now {'4 to 6' if s('gh.bullets') == 'full' else '3 to 5'}, "
@@ -900,7 +900,7 @@ def brief(id):
     order = order_for(job.get("role"), rec, setting("gh.order"))
     return "\n".join((
         f"# {job.get('role')} at {job.get('company')}", "",
-        f"Years of work by the confirmed dates: {rec.years:.1f}. Pages: {pages_allowed(rec, setting('gh.length'))}. Order of the sections: {order}.",
+        f"Years of work by the confirmed dates: {rec.years:.1f} (for the length: name years in the CV only when the facts say them). Pages: {pages_allowed(rec, setting('gh.length'))}. Order of the sections: {order}.",
         f"Lowest ATS score {config.limits()['ats']:g}, our own scorecard {setting('gh.audit')}.", "",
         "Official titles: " + ("; ".join(f"{j['title']} ({j['company']})" for j in rec.jobs) or "none in the facts: ask the team"), "",
         "Words of the advert that the facts prove. Use each one in a real line: " + (", ".join(sorted({*missing("", jd, rec), *filter(None, good)}, key=str.lower)) or "none"), "",

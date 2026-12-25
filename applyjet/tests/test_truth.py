@@ -496,6 +496,8 @@ class Files(unittest.TestCase):
         self.assertRegex(bad, "Salesforce")
         self.assertRegex(bad, "procurement")
         self.assertIn("Digital Marketing Executive (Harbourline Foods)", good)
+        self.assertIn("name years in the CV only when the facts say them", good)      # the check stops every other number
+        self.assertNotIn("rough years", self.do("rules", tool="gradharbour/truth.py"))
 
     def test_letter_command(self):
         """a letter with something that nobody confirmed is not built"""

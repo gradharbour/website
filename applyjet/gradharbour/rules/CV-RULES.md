@@ -44,7 +44,7 @@ Something is missing? Build the CV from what is confirmed. Write under `## Key O
 
 ### Summary
 - 2 or 3 sentences, 40 words at most (setting: `gh.summary`, 40 or 50; checked). No "I".
-- The real title, the rough years, the 3 or 4 skills, systems or qualifications of this advert that the customer has, and one detail that shows the level of their work.
+- The real title, the years only when the facts say them (checked), the 3 or 4 skills, systems or qualifications of this advert that the customer has, and one detail that shows the level of their work.
 
 ### Key skills
 - 3 groups (setting: `gh.skills`, 3 or 4; checked), 5 to 9 skills in each.
@@ -88,7 +88,7 @@ Never use (checked): spearheaded, leveraged, utilised, orchestrated, seamless, r
 
 `python gradharbour/truth.py brief <id> --client <id>` says before the first line which words count, which do not, how many pages, and in which order. **After three versions that fail, a person takes the CV.**
 
-What a tool cannot see, `resume-qa` reads: is the field right (part 1), and does it sound like this person?
+What a tool cannot see, `resume-qa` reads: is the field right (part 1), and does it sound like this person? The checks compare words and numbers with the facts, they do not understand them. A true number behind the wrong job or for another thing ("sales up 21%" when the open rate was 21%), two true words put together to a skill that nobody has, and a wrong sector pass. Read every number and every skill beside the line of the facts that it comes from.
 
 ## 6. The scorecard, 100 points
 
@@ -119,4 +119,4 @@ The gates score every CV with these fixed rules, and the team sees the score and
 A founder or Akash says "change the CV rule about X". The rule is changed on a branch, with a pull request, and merged when the checks pass. Add a line here. A number that is a setting is changed in Operations, not here. A rule that is checked has its test in `tests/test_truth.py`: change both.
 
 - 2026-12-23: First version, after the founder's look at the first real CVs (60 to 74 points). Then: for every profession, numbers only when given.
-- 2026-12-25: Moved here from `apply-desk/CV-RULES.md`. The gates check the rules now, and the numbers are settings. A letter has 220 to 300 words (before: 150 to 300).
+- 2026-12-25: Moved here from `apply-desk/CV-RULES.md`. The gates check the rules now, and the numbers are settings. A letter has 220 to 300 words (before: 150 to 300). Years of work only when the facts say them, because every number is checked. What the checks cannot see stands in part 5.

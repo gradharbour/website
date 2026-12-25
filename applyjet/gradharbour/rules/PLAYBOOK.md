@@ -138,7 +138,9 @@ At most 5 a day on LinkedIn, Indeed and Glassdoor together, always by hand in th
 - Never apply twice to the same job.
 - Never put a visa, a stamp, nationality, a birth date or a photo on a CV. Such answers go into the form only.
 - Never put a customer's CV, answers, passwords or keys into GitHub.
-- Never give a customer advice about visas or immigration.
+- Never give a customer advice about visas or immigration, and never judge their right to work: take what they told us, and give the words of the advert to a person.
+- Never use a customer's personal email for applications, only their job mailbox at GradHarbour (`RUN.md`).
+- Never contact a real employer or submit anything for a made-up customer (`demo-*`).
 - Never send an email or a message as a customer.
 
 ## R. Record every application
