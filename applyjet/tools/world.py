@@ -1667,7 +1667,7 @@ def _rights_fit(row, words, m, text):
     """Steps 3 and 4 for one place: (why it is left out or "", kept reasons, marks)."""
     cc, line = row["cc"], may_work(row["cc"], m)
     for kind, what, *at in words["hard"]:
-        if kind == "citizen" and not any(_citizen(x, m) for x in what.split("|")):
+        if kind == "citizen" and not (line or {}).get("settled") and not any(_citizen(x, m) for x in what.split("|")):
             return f"Asks for {_asks_citizen(what)}", [], []
         if kind == "clearance":
             return "Asks for a security clearance", [], []
@@ -1689,6 +1689,8 @@ def _rights_fit(row, words, m, text):
         if m["visa"] == "may_work":
             return f"No right to work in {the(cc)} yet", [], []
     need = not line.get("may") or line.get("sponsor") is not False
+    if offer == "no" and line.get("only_sponsor"):
+        return "It offers no sponsor", [], []
     if m["visa"] == "sponsor" and need and offer != "yes" and text:
         return "It does not offer a sponsor", [], []
     if not line.get("may"):

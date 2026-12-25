@@ -5,6 +5,7 @@ sponsorship, places in Ireland, the day a job was posted, and what is proof. And
 
 No network. The customers and employers are made up.
 """
+import json
 import os
 import re
 import sys
@@ -89,6 +90,25 @@ class Permission(unittest.TestCase):
         now = fits(text, rights=[{"cc": "IE", "may": False, "sponsor": True}])
         self.assertEqual((now["ok"], gh.why_out(now["why"])), (False, "right-to-work"))
         self.assertNotIn("no sponsor offered", fits(text, rights=[{"cc": "IE", "may": True, "sponsor": False}])["marks"])
+
+
+    def test_what_the_customer_said(self):
+        """The right to work of the form decides, as in the older toolkit: who needs a sponsor gets no role without one."""
+        none, eu, four = "You sell software. We do not provide visa sponsorship.", "You sell software. EU citizens only.", "You sell software. Stamp 4 only."
+        ok = lambda text, **form: fits(text, rights=gh.rights({"country": "IE", "authorised": "yes", **form}))
+        for form, said in (({"visaType": "stamp-1g", "sponsorship": "needs"}, (False, False, False)),
+                           ({"visaType": "stamp-1g", "sponsorship": "no"}, (True, False, False)),
+                           ({"visaType": "stamp-4", "sponsorship": "no"}, (True, True, True)),
+                           ({"visaType": "eu-eea-uk", "sponsorship": "no"}, (True, True, True)),
+                           ({"visaType": "citizen", "sponsorship": "no"}, (True, True, True)),
+                           ({"sponsorship": "no"}, (True, False, False))):
+            got = [ok(text, **form) for text in (none, eu, four)]
+            self.assertEqual(tuple(x["ok"] for x in got), said, form)
+            self.assertEqual({gh.why_out(x["why"]) for x in got if not x["ok"]} - {"right-to-work"}, set(), form)
+        self.assertTrue(ok("You sell software to shops.", visaType="stamp-1g", sponsorship="needs")["ok"])       # it says nothing about it
+        self.assertFalse(ok(none, authorised="no", sponsorship="needs")["ok"])
+        self.assertEqual(gh.rights({"visaType": "stamp-4"}), None)                                               # nothing said, nothing noted
+        self.assertNotIn("citizen", json.dumps(gh.rights({"authorised": "yes", "visaType": "citizen"})))         # the form also means a permanent resident
 
 
 class Languages(unittest.TestCase):

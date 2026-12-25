@@ -463,6 +463,7 @@ class OneCustomer(World):
         self.assertEqual((c["targets"], c["locations"]["accept"], c["min_salary"]["amount"], c["languages"]["fluent"], [x["field"] for x in c["contact"]]),
                          ({"roles": ["Marketing executive", "Content marketing"], "avoid_employers": ["Umbrella Corp"]}, ["Cork", "Dublin"], 32000, ["English (native)"],
                           ["city", "phone", "email"]))
+        self.assertEqual(c["rights"], [{"cc": "IE", "may": True}])               # a Stamp 1G ends, so "no sponsor" is not noted as for good
         self.assertNotIn("<", json.dumps(c))
         file.write_text(json.dumps({**c, "min_salary": {"currency": "EUR", "amount": 35000, "period": "year"}}), encoding="utf-8")
         self.assertEqual(self.tool("pull", "nora-byrne")["clients"][0]["did"], [])

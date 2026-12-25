@@ -2171,6 +2171,24 @@ _NOT_VISA = re.compile(r"\bsponsored (?:products?|brands?|display|ads?|content|p
 _NOT_VISA = re.compile(r"\bsponsored (?:products?|brands?|display|ads?|content|posts?|links?|listings?|search|placements?|by|events?|articles?|messag\w*|tv)\b|\bsponsor(?:ing|s)? (?:local|events?|teams?|the|a|an|conferences?|sports?|charit\w*|communit\w*)\b(?! (?:\w+ ){0,3}(?:visas?|permits?)\b)"
 >>>>
 
+=== tools/world.py
+why: what a customer said on GradHarbour's form decides, as in the older toolkit: who is settled may apply where only citizens may
+<<<<
+        if kind == "citizen" and not any(_citizen(x, m) for x in what.split("|")):
+====
+        if kind == "citizen" and not (line or {}).get("settled") and not any(_citizen(x, m) for x in what.split("|")):
+>>>>
+
+=== tools/world.py
+why: an advert without a sponsor is not for a customer who said on GradHarbour's form that they need one, as in the older toolkit
+<<<<
+    need = not line.get("may") or line.get("sponsor") is not False
+====
+    need = not line.get("may") or line.get("sponsor") is not False
+    if offer == "no" and line.get("only_sponsor"):
+        return "It offers no sponsor", [], []
+>>>>
+
 === tools/companies.py
 why: an employer in Dublin whose board the older toolkit of GradHarbour read
 <<<<

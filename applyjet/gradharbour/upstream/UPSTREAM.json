@@ -5,7 +5,7 @@
  "licence": "MIT, the text is in applyjet/LICENSE",
  "lists": {
   "allow.txt": "d306cbfdcb7d878cf521c12a6714c0784a371c54d2da7a524a8412325af21b23",
-  "changes.txt": "2237b807a1b6d35edc56d060c5c786d63f479691d7a9fa22df3b06d487c81f76"
+  "changes.txt": "d41007647a190e5c9229be3bcc8d8b55e6cdd5a9e5be01296c0aafd49225f592"
  },
  "replaced": {
   ".claude/agents/apply-assistant.md": "754dbc385216ef92fa9a631b3a0fe175acbbb003b3393b4659908adb1e93a865",
@@ -156,7 +156,7 @@
   "tools/run_schedule.py": "188134a7905f8f198c51039ec83c7373930b670e0524145f68ad05dc24ca8806",
   "tools/selfcheck.py": "11000148ac8d14de73d0ee8472540bb5f5b623dbea6746c2078e4cdf01f3f82c",
   "tools/tracker.py": "fc7b12b5ed97137071ea74dc2b647dc0fbf137c0754224befacd86c3562854f0",
-  "tools/world.py": "f1e63804ee0055201b174f641f29bdfacadd1c8209cb3e28f19ce92a507d9e36",
+  "tools/world.py": "805a934427748a81f420dd0a352571a3fd0042f4eb6ae9ddf45d60df017e6e7d",
   "tools/ws.py": "1a04845d98b854d2ea0cdc11e2e3518bf4aaf1beef740740b270713e81fcdf26"
  }
 }

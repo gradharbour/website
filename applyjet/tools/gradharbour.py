@@ -99,7 +99,7 @@ PAUSED = "the team has paused the daily work for this customer at GradHarbour"
 # is final, so the record is kept as ignored and never sent again.
 ABOUT_THEM = re.compile(r"\bfor them\b|lease for this person first|not switched on|not on\.|has not approved", re.I)
 # why a job was left out, by the words of the reason, for the numbers of a run; every other reason is the fit
-LEFT_OUT = (("right-to-work", r"right to work|work permi|\bvisa\b|sponsor"), ("language", rf"\blanguage|fluent|native speaker|\basks for (?:{'|'.join(world.LANGS)})\b"), ("closed", r"\bclosed\b|no longer (open|listed)|\bfilled\b"),
+LEFT_OUT = (("right-to-work", r"right to work|work permi|\bvisa\b|sponsor|citizenship|asks for stamp"), ("language", rf"\blanguage|fluent|native speaker|\basks for (?:{'|'.join(world.LANGS)})\b"), ("closed", r"\bclosed\b|no longer (open|listed)|\bfilled\b"),
             ("duplicate", r"duplicate|already (applied|tracked)|the same job"), ("job-board", r"job.?board|\bagency\b"), ("ats", r"\bats\b"))
 DELIVER = {"cv": "tailored CVs", "linkedin": "LinkedIn", "cover-letter": "cover letters", "interview": "interview preparation"}
 KEY = re.compile(r"gha_[A-Za-z0-9_-]{43}")
@@ -617,6 +617,17 @@ def permission(form, wishes):
     return ". ".join(x for x in (f"{kind}, valid until {until}" if kind and until else kind, own and f"In their own words: {own}") if x)
 
 
+def rights(form):
+    """Where they may work, as "rights" in candidate.json (tools/world.py): it decides which adverts are for them. None: not said.
+    only_sponsor: an advert that says no sponsor is not for them. settled: an advert for citizens only is for them too. It is not noted as
+    citizenship, because the form's "citizen" also means a permanent resident: a person answers that question of an application form."""
+    if form.get("authorised") not in ("yes", "no"):
+        return None
+    needs, settled = form.get("sponsorship") == "needs", form.get("visaType") in ("citizen", "eu-eea-uk", "stamp-4")
+    return [{"cc": land_of(form)[0], "may": form["authorised"] == "yes", **({"sponsor": True, "only_sponsor": True} if needs else {}),
+             **({"sponsor": False, "settled": True} if settled and not needs else {})}]
+
+
 def looking_for(ctx):
     """What the customer wants, and why the team declined roles: for finding and ranking jobs (settings/gradharbour)."""
     form, wishes, reasons = ctx.get("form") or {}, ctx.get("preferences") or {}, [m.get("declineReason") for m in ctx.get("matches") or []]
@@ -654,7 +665,7 @@ def profile_parts(ctx):
     return {"targets": wants["roles"] and {"roles": wants["roles"], "avoid_employers": wants["never_apply_to"]},
             "locations": places and {"accept": places, "search_place": places[0], "country_code": cc},
             "min_salary": pay and {"currency": money, "amount": pay, "period": "year"},
-            "languages": said and {"fluent": said.split(", ")}}
+            "languages": said and {"fluent": said.split(", ")}, "rights": rights(form)}
 
 
 def write_profile(store, cid, ctx):

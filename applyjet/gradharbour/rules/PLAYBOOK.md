@@ -93,7 +93,7 @@ A job goes on when **all** of this is true:
 6. Its fit reaches the lowest fit of the team (setting: `schedule.min_fit`), or the team asked for it.
 
 Leave it out and write why:
-- **Permission:** only Stamp 4, an EU passport or a spouse's Stamp 1G is accepted, or there is no sponsor while the customer's permission ends soon. Give the customer no advice about visas. Only note the reason.
+- **Permission:** only Stamp 4, an EU passport or a spouse's Stamp 1G is accepted, or there is no sponsor and the customer needs one (checked, from what they said on the form) or their permission ends soon. Give the customer no advice about visas. Only note the reason.
 - **Language:** it needs a language that the customer has not named on the form or in the facts (checked). Reason: `language`.
 - **Pay** under their lowest (checked), and **an employer they never want** (checked).
 - **Wrong field:** validation in pharma (GMP, GxP), quality in a factory, test rigs for hardware, testing of translations, unless they look for that.
@@ -155,7 +155,7 @@ At most 5 a day on LinkedIn, Indeed and Glassdoor together, always by hand in th
 - **A personal question:** the exact words of it, "please answer in your own words".
 - **A detail that is missing** in the facts or the saved answers.
 
-**The team decides** what only looks like a question for the customer: "this employer has no sponsor, shall we still apply?" A customer can stop a role at any time with "Not for me".
+**The team decides** what only looks like a question for the customer: "this employer says nothing about a sponsor, shall we still apply?" A customer can stop a role at any time with "Not for me".
 
 ## Z. The report at the end
 `python gradharbour/run.py finish <client>` sends the numbers. Say as well:
