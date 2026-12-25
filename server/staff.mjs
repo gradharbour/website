@@ -437,9 +437,9 @@ async function staffSupport(db, query, whose = null) {
   if ((before !== null || after !== null) && (!before || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(before) ||
       !after || after.length > 200)) fail(422, 'Choose a valid support message page.');
   const rows = await all(stmt(db, `SELECT s.id, s.candidate_id AS candidateId, c.email, s.message,
-      s.created_at AS createdAt, s.reply, s.replied_at AS repliedAt, s.assignee_email AS own, c.lead_email AS lead, i.id IS NOT NULL AS byEmail,
+      s.created_at AS createdAt, s.reply, s.replied_at AS repliedAt, s.assignee_email AS own, c.lead_email AS lead, m.id AS roleId, m.role, m.company, i.id IS NOT NULL AS byEmail,
       COALESCE(length(COALESCE(i.subject || char(10) || char(10), '') || COALESCE(i.body, '')) > ${INBOUND_MAX_THREAD}, 0) AS cut, COALESCE(i.attachments, 0) AS attachments
-    FROM support_messages s JOIN candidates c ON c.id = s.candidate_id
+    FROM support_messages s JOIN candidates c ON c.id = s.candidate_id LEFT JOIN matches m ON m.id = s.match_id AND m.candidate_id = s.candidate_id
       LEFT JOIN inbound_mail i ON i.candidate_id = s.candidate_id AND i.support_message_id = s.id AND i.status = 'accepted'
     WHERE (?1 IS NULL OR s.created_at < ?1 OR (s.created_at = ?1 AND s.id > ?2)) AND ${whose ? whose[0].replaceAll('??', '?4') : '?4 IS NULL'}
     ORDER BY s.created_at DESC, s.id LIMIT ?3`, before, after, STAFF_SUPPORT_PAGE_SIZE + 1, whose && whose[1]));

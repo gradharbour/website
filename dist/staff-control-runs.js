@@ -1,8 +1,8 @@
 // Operations > Control > Runs: what the tool that finds roles and writes CVs did for the customers, and the sheet of one run
 // (GET /api/staff/engine/runs, server/engine-staff.mjs). A run is asked for with an order; nothing here applies or sends anything.
 import { api, plainText } from '/portal-shared.js';
-import { closeSheet, openSheet } from '/dash-detail.js';
-import { openCustomer, say } from '/staff-crm-kit.js';
+import { openSheet } from '/dash-detail.js';
+import { roleAddress, say } from '/staff-crm-kit.js';
 import { dayAndTime, keepFocus, shortWhen } from '/staff-desk.js';
 import { act, chip, el, note, plural, scoreChip, scoreText, shortList } from '/staff-customer-kit.js';
 import { timeline } from '/timeline.js';
@@ -58,17 +58,17 @@ export async function runSheet(id, { opener = null, closed = () => {} } = {}) {
   const tell = (text, error = false) => { said.textContent = text; said.toggleAttribute('data-error', error); };
   let answer;
   try { answer = await api(RUNS + '/' + encodeURIComponent(id)); }
-  catch (error) { if (content.isConnected) content.replaceChildren(el('p', { class: 'cd-said', role: 'alert', 'data-error': true, text: error.message })); return; }
+  catch (error) { if (content.isConnected) content.replaceChildren(el('p', { class: 'cd-said', role: 'alert', 'data-error': true, text: error.status === 404 ? 'This run is not here any more. It was deleted.' : error.message })); return; }
   if (!content.isConnected) return;
   const { run, order, roles, cvs, older } = answer;
   document.getElementById('d-sheet-title').textContent = run.name;
-  const go = (detail) => () => { closeSheet(); openCustomer({ id: run.customer, ...detail }); };
-  const link = (text, matchId) => el('button', { type: 'button', class: 'crm-link', text, onclick: go({ tab: 'jobs', job: matchId, filter: 'all' }) });
+  // Real links: the sheet closes when the page goes there, and the way back leads to this run again (staff-control.js).
+  const link = (text, matchId) => el('a', { class: 'crm-link', text, href: roleAddress(run.customer, matchId) });
   const row = (main, print, ...side) => el('li', {}, el('div', { class: 'cd-cv-main' }, main, print ? el('span', { class: 'cd-ws-sub', text: print }) : null), side.some(Boolean) ? el('div', { class: 'cd-cv-side' }, side) : null);
   const section = (title, ...kids) => el('section', { class: 'ctl-part' }, el('h3', { text: title }), kids);
   const left = Object.entries(run.dropped || {}).filter(([, count]) => count);
   content.replaceChildren(...[
-    el('div', { class: 'cd-ws-row' }, runChip(run), el('button', { type: 'button', class: 'button secondary compact', text: 'Open customer', onclick: go({ tab: 'overview' }) })),
+    el('div', { class: 'cd-ws-row' }, runChip(run), el('a', { class: 'button secondary compact', text: 'Open customer', href: '#customers?customer=' + encodeURIComponent(run.customer) })),
     note([dayAndTime(run.startedAt), run.finishedAt ? minutes(run) : stepText(run), figures({ ...run, waits: run.waits.length })].filter(Boolean).join(' · ')),
     run.note ? el('p', { text: run.note }) : null,
     run.problems.length ? section('What went wrong', el('ul', { class: 'cd-needs' }, run.problems.map((text) => el('li', { text })))) : null,

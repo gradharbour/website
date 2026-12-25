@@ -126,7 +126,8 @@ export function roleStory(id, { saved = () => {} } = {}) {
         (error) => text.replaceChildren(el('p', { class: 'cd-said', role: 'alert', 'data-error': true, text: 'The text did not load: ' + error.message })));
       return text;
     });
-    root.replaceChildren(...[role.why && el('div', { class: 'st-part' }, el('h4', { text: 'Why this role' }), whyRows(role.why)),
+    const links = role.links.filter(({ ref }) => !location.hash.startsWith(ref.split('?')[0] + '?'));
+    root.replaceChildren(...[links.length ? el('nav', { class: 'cd-ws-inline', 'aria-label': 'Where else this role stands' }, links.map(({ text, ref }) => el('a', { class: 'd-link', href: ref, text }))) : null, role.why && el('div', { class: 'st-part' }, el('h4', { text: 'Why this role' }), whyRows(role.why)),
       el('div', { class: 'st-part' }, el('div', { class: 'st-head' }, el('h4', { text: 'Timeline' }), add), place, story.box), advert].filter(Boolean));
   }
   load();

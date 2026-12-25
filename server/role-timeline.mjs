@@ -1,6 +1,6 @@
 // What happened with a customer or with one of their roles, for the team: one list out of the records themselves, not out of the log alone.
 //   GET    /api/staff/candidates/:id/timeline   ?topic= &before=   the whole customer (only who may read the activity log, staffNeed)
-//   GET    /api/staff/roles/:id                 why the role was chosen, whether its advert is kept, its offer, and its timeline
+//   GET    /api/staff/roles/:id                 why the role was chosen, where else it stands, whether its advert is kept, its offer, and its timeline
 //   GET    /api/staff/roles/:id/timeline        ?before=           older entries of the role
 //   GET    /api/staff/roles/:id/advert          the text of the advert
 //   POST   /api/staff/roles/:id/notes           { note }           a note of the team. DELETE .../notes/:noteId takes one away
@@ -243,7 +243,8 @@ async function roleTimelineRoute(request, env, url, user) {
   const match = url.pathname.match(/^\/api\/staff\/roles\/([^/]+)(?:\/(timeline|advert|notes)(?:\/([^/]+))?)?$/);
   if (!match) return null;
   const id = decodePath(match[1]), what = match[2] || '', noteId = match[3] ? decodePath(match[3]) : '';
-  const role = await stmt(env.DB, `SELECT m.id, m.candidate_id AS customer, m.role, m.company, m.eval_json AS seen, m.fit_json AS fit, a.id AS application, a.status, a.offer_terms AS terms, a.offer_until AS until, d.read_at AS readAt, length(d.body) AS size,
+  const role = await stmt(env.DB, `SELECT m.id, m.candidate_id AS customer, m.role, m.company, m.eval_json AS seen, m.fit_json AS fit, a.id AS application, a.status, a.offer_terms AS terms, a.offer_until AS until, d.read_at AS readAt, length(d.body) AS size, m.run_id AS run, m.withdrawn_at AS withdrawn,
+      EXISTS (SELECT 1 FROM applydesk_queue q WHERE q.match_id = m.id) AS queued, (SELECT f.job_id FROM job_fits f WHERE f.candidate_id = m.candidate_id AND f.match_id = m.id) AS find,
       EXISTS (SELECT 1 FROM service_deletion_requests x WHERE x.candidate_id = m.candidate_id) AS leaving
     FROM matches m LEFT JOIN applications a ON a.match_id = m.id LEFT JOIN role_adverts d ON d.match_id = m.id WHERE m.id = ?`, id).first();
   if (!role) fail(404, ROLE_GONE);
@@ -260,7 +261,11 @@ async function roleTimelineRoute(request, env, url, user) {
   }
   const page = await timelineOf(env.DB, { customer: role.customer, role: id, ...timelineAsked(url.searchParams) });
   if (what === 'timeline') return json(page);
-  return json({ role: { id, customerId: role.customer, role: role.role, company: role.company }, why: roleWhy(role.seen, role.fit), advert: role.readAt ? { readAt: role.readAt, size: role.size } : null,
+  // Where else this role stands. Its CVs, tasks, messages and interview are in the list itself.
+  const links = [role.run && ['Run that found it', '#control?run=' + encodeURIComponent(role.run)], role.queued && ['Apply queue', '#apply-queue?match=' + encodeURIComponent(id)],
+    ['submitted', 'interview'].includes(role.status) && !role.withdrawn && ['Hiring contacts', '#hiring-contacts?role=' + encodeURIComponent(id)], role.find && ['Jobs found', '#jobs-found?job=' + role.find]]
+    .filter(Boolean).map(([text, ref]) => ({ text, ref }));
+  return json({ links, role: { id, customerId: role.customer, role: role.role, company: role.company }, why: roleWhy(role.seen, role.fit), advert: role.readAt ? { readAt: role.readAt, size: role.size } : null,
     offer: role.status === 'offer' ? { terms: role.terms || '', until: role.until || '' } : null, ...page });
 }
 

@@ -141,11 +141,27 @@ function start(session) {
     list.replaceChildren(...(shown.length ? shortList(shown, 'hiring-roles', 10)
       : [el('li', { class: 'empty', text: wanted ? 'No sent role matches this search.' : onlyWith.checked ? 'No sent role has a hiring contact yet.' : 'No sent roles yet.' })]));
   };
+  // The role of an address (#hiring-contacts?role=): opened, in sight, and the keyboard on it. A search or the tick box may not hide it.
+  const linked = () => (location.hash.startsWith('#hiring-contacts?') ? new URLSearchParams(location.hash.split('?')[1]).get('role') || '' : '');
+  function showLinked(id) {
+    const found = rows?.find(({ role }) => role.matchId === id);
+    if (!rows) return;
+    if (!found) { say(feedback, 'This role is not here. It was deleted, taken back, or is not at an employer any more.', true); feedback.focus(); return; }
+    say(feedback, '');
+    search.value = '';
+    if (!found.role.contacts.length) onlyWith.checked = false;
+    rows = [found, ...rows.filter((row) => row !== found)]; // the list shows its first ten
+    paint();
+    const details = found.row.querySelector('details');
+    details.open = true;
+    found.row.scrollIntoView({ block: 'center' });
+    details.querySelector('summary').focus({ preventScroll: true });
+  }
   async function reload() {
     askedAt = Date.now();
     const resume = pause(refresh);
     try {
-      const data = await api('/api/staff/hiring-contacts');
+      const data = await api('/api/staff/hiring-contacts' + (linked() ? '?role=' + encodeURIComponent(linked()) : ''));
       for (const note of notes.values()) say(note, '');
       keepFocus(list, () => {
         rows = data.roles.map((role) => ({ role, row: roleRow(role, press),
@@ -195,7 +211,10 @@ function start(session) {
     el('div', { class: 'crm-toolbar', role: 'search', 'aria-label': 'Find a role' }, el('label', { class: 'crm-grow' }, 'Search', search),
       el('label', { class: 'crm-check' }, onlyWith, 'Only roles with contacts')), totals, feedback, list);
   // The list waits for the tab: most console visits never open it.
-  onTabOpen(root, () => { if (isOld(askedAt)) reload(); });
+  onTabOpen(root, () => { if (isOld(askedAt) && !linked()) reload(); });
+  const follow = () => { const id = linked(); if (id) reload().then(() => { if (linked() === id) showLinked(id); }); };
+  window.addEventListener('hashchange', follow);
+  follow();
 }
 
 whenStaffReady(start);

@@ -59,6 +59,8 @@ export const customerChanged = (id, more = {}) => window.dispatchEvent(new Custo
 // "Give to" ask again what everybody has.
 export const teamChanged = () => window.dispatchEvent(new CustomEvent('gh:work-changed', { detail: { changed: [], leads: [], refused: [], team: true } }));
 // The customer's own dashboard as they see it, read only (server/customer-view.mjs; owners and admins).
+// A role in the window of its customer.
+export const roleAddress = (customer, role) => '#customers?' + new URLSearchParams({ customer, tab: 'jobs', job: role });
 export const customerDashboard = (id, part = '') => '/dashboard?customer=' + encodeURIComponent(id) + (part ? '#' + part : '');
 
 // ---------- DOM ----------

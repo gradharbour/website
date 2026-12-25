@@ -3,7 +3,7 @@
 // An answer always goes to the customer's dashboard and one email goes too (supportReplySend, server/support-drafts.mjs), so the form
 // says beforehand what Send does and afterwards what happened. "All in one" (staff-inbox.js) shows the same rows.
 import { api, button, byId, refocus } from '/portal-shared.js';
-import { chip, el, openCustomer, say, waitingChip, when, whenStaffReady } from '/staff-crm-kit.js';
+import { chip, el, openCustomer, roleAddress, say, waitingChip, when, whenStaffReady } from '/staff-crm-kit.js';
 import { customerNames, dashboardLink, forget, isOld, keepTyped, longText, onNews, onScreen, onTabOpen, panelCount, pause, redraw, shared } from '/staff-desk.js';
 import { workBadge, workMenu } from '/staff-give.js';
 
@@ -120,6 +120,7 @@ export function supportRow(message, { alone = false, feedback = inbox.feedback }
     el('div', { class: 'crm-msg-head' }, el('h3', {}, el('button', { type: 'button', class: 'crm-who', text: message.name || message.email,
       'aria-label': 'Open customer ' + (message.name || message.email), onclick: () => openCustomer({ id: message.candidateId, email: message.email, tab: 'emails' }) })), chips),
     el('p', { class: 'crm-meta', text: [when(message.createdAt), message.name ? message.email : ''].filter(Boolean).join(' · ') }),
+    ...(message.roleId ? [el('p', { class: 'crm-meta' }, 'About ', el('a', { class: 'd-link', href: roleAddress(message.candidateId, message.roleId), text: message.role + ' at ' + message.company }))] : []),
     longText(message.message), ...(gone ? [el('p', { class: 'crm-meta', text: gone })] : []), answer,
     el('div', { class: 'portal-actions' }, reply, give, dashboardLink(message.candidateId, 'support')), form, sent);
   paint();

@@ -203,6 +203,28 @@ assert.equal((await roleOf('r3')).why, null);
 for (const path of ['/api/staff/candidates/alice/progress', '/api/staff/apply-queue', '/api/staff/matches?candidateId=alice']) assert.ok(!JSON.stringify(await call(path)).includes('Three years'), path + ' is a list and does not carry it');
 console.log('Passed the reasons: they come with one opened role and with no list.');
 
+// ---------- The links between the records ----------
+{
+  const words = { studio_id: 's-1', title: 'Analyst', company: 'Company r1', title_words: ' analyst ', more_words: '', fresh_on: day(-9), sent_by: 'scraper', received_at: at(-9), updated_at: at(-9) };
+  table('job_finds', { id: 41, link: 'https://jobs.example.com/r1', url: 'https://jobs.example.com/r1', status: 'closed', ...words });
+  table('job_fits', { candidate_id: 'alice', job_id: 41, score: 90, why_json: '[]', state: 'added', match_id: 'r1', changed_by: 'mate@example.com', created_at: at(-9), updated_at: at(-9) });
+  table('applydesk_queue', { match_id: 'r1', candidate_id: 'alice', state: 'applied', state_at: at(-8), updated_at: at(-8) });
+  write("UPDATE applications SET status = 'interview' WHERE id = 'a-r1'");
+  assert.deepEqual((await roleOf('r1')).links, [{ text: 'Run that found it', ref: '#control?run=run-0001' }, { text: 'Apply queue', ref: '#apply-queue?match=r1' }, { text: 'Hiring contacts', ref: '#hiring-contacts?role=r1' }, { text: 'Jobs found', ref: '#jobs-found?job=41' }]);
+  const { job, on } = await call('/api/staff/jobs-found?job=41');
+  assert.deepEqual([job.id, job.status, on.map(({ role, customer }) => [role, customer])], [41, 'closed', [['r1', 'alice']]], 'a closed job too, and whose list it is on');
+  assert.match((await call('/api/staff/jobs-found?job=42', {}, 404)).error, /not here any more/);
+  await call('/api/staff/jobs-found?job=x', {}, 422);
+  await call('/api/staff/jobs-found?job=41', { headers: bookings }, 403);
+  assert.equal((await call('/api/staff/hiring-contacts?role=r1')).roles[0].matchId, 'r1');
+  table('staff_tasks', { id: 'task-of-role', title: 'Call them', notes: '', status: 'todo', priority: 'normal', checklist: '[]', position: 1, created_by: 'owner@example.com', created_at: at(-1), updated_at: at(-1), candidate_id: 'alice', match_id: 'r1' });
+  const { task } = await call('/api/staff/tasks/task-of-role');
+  assert.deepEqual([task.customerId, task.roleId], ['alice', 'r1'], 'a task names its customer and its role');
+  const about = (await call('/api/staff/support')).messages.find((item) => item.id === 'm-1');
+  assert.deepEqual([about.roleId, about.role, about.company], ['r1', 'Analyst', 'Company r1'], 'a message names the application it is about');
+  console.log('Passed the links: a role names its run, its place in the queue, its contacts and its advert, and each of them names the role.');
+}
+
 // ---------- 7. Who may ----------
 for (const headers of [bookings, alice]) {
   for (const path of ['/api/staff/roles/r1', '/api/staff/roles/r1/timeline', '/api/staff/candidates/alice/timeline']) await call(path, { headers }, 403);

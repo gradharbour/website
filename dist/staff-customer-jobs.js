@@ -43,6 +43,7 @@ function jobs(pane, { applications, cvLimits }) {
   const open = new Set(wanted ? [wanted.id] : []);
   const kept = new Set(); // what was saved just now stays in sight, also when its new state belongs to another list
   let whole = Boolean(wanted);
+  if (pane.options.job && !wanted) pane.say('This role is not on the list of this customer any more. It was deleted.', true);
 
   const select = el('select', { onchange: () => { filter = select.value; whole = false; kept.clear(); show(); } });
   const search = el('input', { type: 'search', maxlength: '120', autocomplete: 'off', oninput: () => show() });
