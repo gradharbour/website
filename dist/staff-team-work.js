@@ -81,7 +81,7 @@ async function move(button, from, customer, to) {
   // To nobody: what was given to one person goes back to the lead, or to the shared list when there is none. What is there because of the lead can only lose the lead.
   if (target || all || !lead) choices.push({ value: 'roles', label: these, more: target ? 'only what is open now' : lead ? 'back to ' + workName(lead) + ', the lead' : 'back to the shared list' });
   if (target ? target !== lead : lead && !all) choices.push({ value: 'lead', label: 'The customer for good', more: (target ? workName(target) + ' is the lead: messages, calls and new roles too' : 'no lead: the work goes to the shared list') + (staying.length ? '. ' + (all ? these : staying.length + ' of these roles') + ' stay' + (staying.length === 1 ? 's' : '') + ' with ' + workName(staying[0].own) : '') });
-  const what = await chooseAt(button, customer.name + ' to ' + nameOf(to), choices);
+  const what = await chooseAt(button, null, customer.name + ' to ' + nameOf(to), choices);
   if (!what) return false;
   const answer = what === 'roles' ? await giveItems(roles, target) : await giveLeads([{ id: customer.id, name: customer.name, lead }], target);
   if (!answer) return false;
@@ -106,7 +106,7 @@ function shift(from, to, customer, { when }) {
 }
 async function chooseColumn(button, from, customer) {
   const people = columns().filter((column) => column.email !== from && (column.email === NONE || mayDoRoles(column)));
-  const to = await chooseAt(button, 'Move ' + customer.name + ' to', [...people.filter(({ email }) => email !== NONE), ...people.filter(({ email }) => email === NONE)].map((column) => ({ value: column.email, label: nameOf(column.email), more: column.email === NONE ? '' : load(column) })));
+  const to = await chooseAt(button, null, 'Move ' + customer.name + ' to', [...people.filter(({ email }) => email !== NONE), ...people.filter(({ email }) => email === NONE)].map((column) => ({ value: column.email, label: nameOf(column.email), more: column.email === NONE ? '' : load(column) })));
   if (to) await move(button, from, customer, to);
 }
 // The card lies where it was dropped while the question is open, and goes back when there is no answer.
