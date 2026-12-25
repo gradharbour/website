@@ -2,85 +2,11 @@
 // The PDF is drawn on the page with the site's own PDF reader, so the security rules that forbid frames and plugins
 // stay as they are. Every view and download goes through the staff CV address, which logs it.
 import { el } from '/staff-crm-kit.js';
+import { cvPages as drawPages, cvText } from '/cv-pages.js';
 
-const READER = '/pdf-reader-6.5.438.mjs';
-const WORKER = '/pdf-worker-6.5.438.mjs';
-const MAX_PAGES = 6;
-
-// The page requires Trusted Types. This default policy lets exactly the PDF reader's worker load as a script.
-if (window.trustedTypes && !window.trustedTypes.defaultPolicy) {
-  window.trustedTypes.createPolicy('default', {
-    createScriptURL(value) {
-      const url = new URL(value, location.href);
-      return url.origin === location.origin && !url.search && !url.hash && url.pathname === WORKER ? url.href : null;
-    },
-  });
-}
-
-let reader = null;
-async function loadReader() {
-  if (!reader) {
-    reader = import(READER).then((pdf) => { pdf.GlobalWorkerOptions.workerSrc = WORKER; return pdf; });
-    reader.catch(() => { reader = null; });
-  }
-  return reader;
-}
-
-const files = new Map(); // href -> Promise<Uint8Array>, so viewing then opening fetches the file once
-function fetchFile(href) {
-  if (!files.has(href)) {
-    const job = fetch(href, { credentials: 'same-origin', cache: 'no-store' }).then(async (response) => {
-      if (!response.ok) throw Object.assign(new Error(response.status === 404 ? 'This CV was not found.' : 'The CV could not be loaded.'), { shown: true });
-      return new Uint8Array(await response.arrayBuffer());
-    });
-    job.catch(() => files.delete(href));
-    files.set(href, job);
-  }
-  return files.get(href);
-}
-
-// Draws the pages into `box` at its width. Returns the number of pages.
-export { drawPages as cvPages };
-async function drawPages(href, box, label) {
-  box.replaceChildren(el('p', { class: 'cd-ws-sub', role: 'status', text: 'Loading the CV…' }));
-  try {
-    const [pdf, data] = await Promise.all([loadReader(), fetchFile(href)]);
-    const task = pdf.getDocument({ data: data.slice(), isEvalSupported: false });
-    const doc = await task.promise;
-    const width = Math.max(240, box.clientWidth || 600);
-    const ratio = Math.min(window.devicePixelRatio || 1, 2);
-    const pages = [];
-    for (let n = 1; n <= Math.min(doc.numPages, MAX_PAGES); n += 1) {
-      const page = await doc.getPage(n);
-      const base = page.getViewport({ scale: 1 });
-      const view = page.getViewport({ scale: (width / base.width) * ratio });
-      const canvas = el('canvas', { class: 'cv-view-page', role: 'img', 'aria-label': label + ', page ' + n + ' of ' + doc.numPages });
-      canvas.width = Math.floor(view.width);
-      canvas.height = Math.floor(view.height);
-      await page.render({ canvasContext: canvas.getContext('2d'), viewport: view }).promise;
-      pages.push(canvas);
-    }
-    box.replaceChildren(...pages, doc.numPages > MAX_PAGES
-      ? el('p', { class: 'cd-ws-sub', text: 'Showing the first ' + MAX_PAGES + ' of ' + doc.numPages + ' pages. Download it to see the rest.' }) : '');
-    const count = doc.numPages;
-    task.destroy?.();
-    return count;
-  } catch (error) {
-    box.replaceChildren(el('p', { class: 'cd-ws-sub', role: 'alert', text: error?.shown ? error.message : 'The CV could not be shown here. Use Download instead.' }));
-    return 0;
-  }
-}
-
-// The words of a CV as one text.
-export async function cvText(href) {
-  const [pdf, data] = await Promise.all([loadReader(), fetchFile(href)]);
-  const task = pdf.getDocument({ data: data.slice(), isEvalSupported: false });
-  const doc = await task.promise;
-  const pages = [];
-  for (let n = 1; n <= doc.numPages && n <= MAX_PAGES; n += 1) pages.push((await (await doc.getPage(n)).getTextContent()).items.map((item) => item.str + (item.hasEOL ? '\n' : '')).join(''));
-  task.destroy?.();
-  return pages.join('\n');
-}
+const LOOK = { note: 'cd-ws-sub' };
+export const cvPages = (href, box, label) => drawPages(href, box, label, LOOK);
+export { cvText };
 
 let dialog = null;
 export function openLarge(href, filename) {
@@ -98,7 +24,7 @@ export function openLarge(href, filename) {
     el('a', { class: 'button secondary compact', href, download: filename, text: 'Download' }), close), pages);
   dialog.showModal();
   close.focus();
-  drawPages(href, pages, filename);
+  cvPages(href, pages, filename);
 }
 
 // Name, View / Open / Download, and the preview that View shows under the row.
@@ -113,7 +39,7 @@ export function cvView(href, filename, title = 'Opening the CV is logged') {
     view.textContent = show ? 'Hide' : 'View';
     if (!show || drawn) return;
     drawn = true;
-    drawn = await drawPages(href, preview, filename) > 0;
+    drawn = await cvPages(href, preview, filename) > 0;
   });
   return el('div', { class: 'cv-view' },
     el('div', { class: 'cv-view-row' },

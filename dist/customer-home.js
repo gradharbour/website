@@ -10,8 +10,13 @@ const DAY = 86400000;
 const root = byId('customer-home');
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const irishDay = (value) => new Date(value).toLocaleDateString('en-CA', { timeZone: 'Europe/Dublin' });
-const shortDay = (value) => new Date(value).toLocaleDateString('en-IE', { day: 'numeric', month: 'short', timeZone: 'UTC' });
-const longDay = (value) => new Date(value).toLocaleDateString('en-IE', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+const shortDay = (value) => new Date(value).toLocaleDateString('en-IE', { day: 'numeric', month: 'short', timeZone: 'Europe/Dublin' });
+const longDay = (value) => new Date(value).toLocaleDateString('en-IE', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Europe/Dublin' });
+// The first moment of the calendar month of this day (YYYY-MM-DD), in Irish time: midnight, which is an hour earlier in summer time.
+function monthStart(day) {
+  const first = Date.parse(day.slice(0, 7) + '-01T00:00:00Z');
+  return first - Number(new Date(first).toLocaleTimeString('en-IE', { hour: '2-digit', hourCycle: 'h23', timeZone: 'Europe/Dublin' }).slice(0, 2)) * 3600000;
+}
 const empty = (strong, text) => el('div', { class: 'd-empty' }, el('strong', { text: strong }), text ? el('span', { text }) : null);
 
 // ---------- What happened, newest first ----------
@@ -77,6 +82,15 @@ function greeting(list) {
     el('span', { class: 'c-news-dot', 'aria-hidden': 'true' }), words + ' since your last visit'));
 }
 
+// The week in one line: what we have in hand now, and what went out and came back since Monday. The same rule as the numbers below.
+function weekLine() {
+  const { applications, week, goal } = have('progress');
+  const since = Date.parse(week.start);
+  const reached = (stage) => applications.filter((item) => within(firstReach(item, stage), since, Infinity)).length;
+  const hand = applications.filter((item) => ['shortlisted', 'approved'].includes(item.stage)).length;
+  byId('home-week').textContent = 'This week: ' + hand + ' in preparation, ' + reached('submitted') + ' sent, ' + plural(reached('reply'), 'answer') + '.' + (goal ? ' Goal ' + goal + '.' : '');
+}
+
 // ---------- Next for you ----------
 // Only what the customer has to do or to know now, the most important first.
 function nextSteps() {
@@ -97,7 +111,7 @@ function nextSteps() {
       if (!details.service.mode && details.complete) add('Start your applications', 'We have everything we need.', '#applying', 'is-key');
     }
   }
-  for (const item of applications.filter((role) => role.interview && !role.interview.cancelled && Date.parse(role.interview.start) > now)
+  for (const item of applications.filter((role) => role.interview && role.interview.state !== 'cancelled' && !['rejected', 'withdrawn'].includes(role.stage) && Date.parse(role.interview.start) > now)
     .sort((a, b) => Date.parse(a.interview.start) - Date.parse(b.interview.start))) {
     add('Interview with ' + item.company, moment(item.interview.start, item.interview.timeZone) + ', ' + zone(item.interview.timeZone),
       (event) => jobSheet(item, { opener: event.currentTarget }), 'is-key');
@@ -174,15 +188,17 @@ function rolesSheet({ title, kicker, rows, note, opener }) {
   open();
 }
 
-// The chart's bars. Week: Monday to Sunday. Month: the weeks of the last 30 days. So far: weeks, or months after 12 weeks.
-function bars(range, { now, week, first }) {
+// The chart's bars. Week: Monday to Sunday. Month: the weeks of this calendar month, as the monthly report counts it. So far: weeks, or months
+// after 12 weeks.
+function bars(range, { now, week, month, first }) {
   const weekOf = (at) => { const day = new Date(Date.UTC(new Date(at).getUTCFullYear(), new Date(at).getUTCMonth(), new Date(at).getUTCDate())); return day - ((day.getUTCDay() + 6) % 7) * DAY; };
   if (range === 'week') return Array.from({ length: 7 }, (_, index) => {
     const from = week + index * DAY;
     return { from, to: from + DAY, label: 'MTWTFSS'[index], name: longDay(from), later: from > now, now: now >= from && now < from + DAY };
   });
-  const start = range === 'month' ? now - 30 * DAY : first;
-  const firstWeek = weekOf(start);
+  const start = range === 'month' ? month : first;
+  // The month begins at midnight in Ireland, which can be the evening before in world time.
+  const firstWeek = weekOf(range === 'month' ? start + DAY / 2 : start);
   const weeks = Math.round((week - firstWeek) / (7 * DAY)) + 1;
   if (range === 'all' && weeks > 12) {
     const list = [];
@@ -201,7 +217,7 @@ function bars(range, { now, week, first }) {
   });
 }
 
-const RANGES = [['week', 'Week', 'this week', 'This week'], ['month', 'Month', 'in the last 30 days', 'Last 30 days'], ['all', 'So far', 'so far', 'All time']];
+const RANGES = [['week', 'Week', 'this week', 'This week'], ['month', 'Month', 'this month', 'This month'], ['all', 'So far', 'so far', 'All time']];
 const rangeButtons = byId('home-range');
 let range = 'week';
 try { if (RANGES.some(([key]) => key === sessionStorage.getItem('gh-range'))) range = sessionStorage.getItem('gh-range'); } catch { /* this browser keeps nothing */ }
@@ -219,13 +235,14 @@ function paintNumbers(how) {
   const { applications, week, goal } = have('progress');
   const now = Date.now();
   const thisWeek = Date.parse(week.start); // Monday 00:00 Irish time, the same week as the reports
+  const month = monthStart(irishDay(now));
   const sent = applications.filter((item) => sentAt(item) !== null);
   const first = sent.length ? Math.min(...sent.map(sentAt)) : now;
   const [, , words, sheetWords] = RANGES.find(([key]) => key === range);
-  const from = { week: thisWeek, month: now - 30 * DAY, all: -Infinity }[range];
+  const from = { week: thisWeek, month, all: -Infinity }[range];
   const reached = (stage) => applications.map((item) => ({ item, at: firstReach(item, stage) })).filter((row) => within(row.at, from, Infinity));
   const sentCount = reached('submitted').length;
-  const before = range === 'all' ? null : sent.filter((item) => within(sentAt(item), range === 'week' ? thisWeek - 7 * DAY : now - 60 * DAY, from)).length;
+  const before = range === 'all' ? null : sent.filter((item) => within(sentAt(item), range === 'week' ? thisWeek - 7 * DAY : monthStart(irishDay(month - DAY)), from)).length;
   const grid = byId('home-stats');
   grid.replaceChildren(...CARDS.map(([stage, title, note]) => {
     const rows = reached(stage);
@@ -233,7 +250,7 @@ function paintNumbers(how) {
     const start = shown[stage] ?? (how === 'first' ? 0 : count);
     shown[stage] = count;
     const sub = stage === 'submitted'
-      ? range === 'all' ? (sent.length ? 'since ' + shortDay(first) : 'none yet') : !count && !before ? words : (count > before ? 'up from ' : count < before ? 'down from ' : 'same as ') + before + (range === 'week' ? ' last week' : ' the 30 days before')
+      ? range === 'all' ? (sent.length ? 'since ' + shortDay(first) : 'none yet') : !count && !before ? words : (count > before ? 'up from ' : count < before ? 'down from ' : 'same as ') + before + (range === 'week' ? ' last week' : ' last month')
       : range === 'all' && sentCount && count ? Math.round((count / sentCount) * 100) + '% of applications sent' : words;
     const tile = el('div', { class: 'c-stat' + (stage === 'submitted' ? ' is-lead' : ''), 'data-stage': stage },
       el('div', { class: 'c-stat-top' }, el('span', { class: 'c-stat-label', text: title }), el('span', { class: 'c-stat-go', 'aria-hidden': 'true' }, arrowIcon())),
@@ -243,11 +260,11 @@ function paintNumbers(how) {
   }));
   roll(grid);
 
-  const list = bars(range, { now, week: thisWeek, first }).map((bar) => ({ ...bar, rows: sent.filter((item) => within(sentAt(item), bar.from, bar.to)).map((item) => ({ item, at: sentAt(item) })) }));
+  const list = bars(range, { now, week: thisWeek, month, first }).map((bar) => ({ ...bar, rows: sent.filter((item) => within(sentAt(item), bar.from, bar.to)).map((item) => ({ item, at: sentAt(item) })) }));
   const most = Math.max(1, ...list.map((bar) => bar.rows.length));
   byId('home-chart').dataset.range = range;
   byId('act-title').textContent = range === 'week' ? 'Sent each day' : list[0].to - list[0].from > 8 * DAY ? 'Sent each month' : 'Sent each week';
-  byId('act-dates').textContent = range === 'week' ? shortDay(thisWeek) + ' to ' + shortDay(thisWeek + 6 * DAY) : range === 'month' ? 'Last 30 days' : sent.length ? 'Since ' + shortDay(first) : 'All time';
+  byId('act-dates').textContent = range === 'week' ? shortDay(thisWeek) + ' to ' + shortDay(thisWeek + 6 * DAY) : range === 'month' ? new Date(now).toLocaleDateString('en-IE', { month: 'long', year: 'numeric', timeZone: 'Europe/Dublin' }) : sent.length ? 'Since ' + shortDay(first) : 'All time';
   const body = byId('act-body');
   // An empty range says so instead of drawing a row of empty bars.
   body.replaceChildren(!list.some((bar) => bar.rows.length) ? empty(sent.length ? 'None sent ' + words : 'No applications sent yet', sent.length ? '' : 'They appear here as our team sends them.')
@@ -314,6 +331,7 @@ function paintWords() {
   if (!have('progress')) return;
   const list = events();
   greeting(list);
+  weekLine();
   byId('home-next').replaceChildren(nextCard(list));
 }
 function paint(progress) {

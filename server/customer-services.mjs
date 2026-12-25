@@ -254,7 +254,7 @@ async function customerProgress(db, candidateId, { staff = false, mine = false, 
   const [events, replies, employer] = rows.length ? await Promise.all([
     all(stmt(db, `SELECT e.application_id AS id, e.status, e.occurred_at AS date FROM application_status_events e
       JOIN applications a ON a.id = e.application_id JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = ? ORDER BY e.id`, candidateId)),
-    all(stmt(db, `SELECT e.work_id AS id, e.category, e.received_at AS date, e.meeting_json AS meeting FROM job_mail_events e
+    all(stmt(db, `SELECT e.work_id AS id, e.category, e.received_at AS date, e.meeting_json AS meeting, e.subject FROM job_mail_events e
       JOIN delegated_work d ON d.id = e.work_id WHERE d.candidate_id = ? AND e.category NOT IN ('receipt', 'review') ORDER BY e.received_at`, candidateId)),
     updatesFor(db, candidateId)]) : [[], [], []];
   // Grouped once: with hundreds of roles, searching each whole list for every row costs too much time on the Free plan.
@@ -273,11 +273,11 @@ async function customerProgress(db, candidateId, { staff = false, mine = false, 
       const misread = employerMisread(step, row, reply.date, changes);
       if (!misread) about.push({ at: reply.date, category: reply.category, meeting: reply.meeting, mail: true });
       // Taken back by the team: the customer reads "Employer replied", not "Offer". The team still sees what the engine read.
-      timeline.push({ stage: misread ? 'reply' : step, date: reply.date, note: misread && !staff ? undefined : reply.category.replaceAll('-', ' ') });
+      timeline.push({ stage: misread ? 'reply' : step, date: reply.date, note: misread && !staff ? undefined : reply.category.replaceAll('-', ' '), ...(mine ? { kind: misread ? 'reply' : reply.category, subject: reply.subject } : {}) });
     }
     const updates = (row.applicationId && updatesOf.get(row.applicationId)) || [];
     for (const update of [...updates].reverse()) {
-      timeline.push({ stage: employerStep(update.category), date: update.receivedAt, note: update.label });
+      timeline.push({ stage: employerStep(update.category), date: update.receivedAt, note: update.label, ...(mine ? { kind: update.category, sender: update.sender, subject: update.subject } : {}) });
       about.push({ at: update.receivedAt, category: update.category, meeting: update.meeting });
     }
     // A step that the team put back was a mistake, so the customer does not see it (statusSteps, tracking.mjs).
@@ -296,7 +296,7 @@ async function customerProgress(db, candidateId, { staff = false, mine = false, 
     if (row.withdrawnAt) item.stoppedByCustomer = true;
     const interview = about.length ? interviewView(interviewFrom(about)) : null;
     if (interview) item.interview = interview;
-    if (mine) return customerRole(item, row, updates);
+    if (mine) return customerRole(item, row);
     if (!staff) return item;
     // The Apply queue dropped it, such as a duplicate: it waits for nobody (matchWaitingSql).
     const dropped = stage === 'shortlisted' && row.queue === 'closed';
@@ -348,8 +348,10 @@ async function progressFor(db, candidateId) {
 async function bookSession(request, env, user) {
   const data = await readJson(request, 2048);
   const startsAt = field(data.startsAt, 'Session time', 30, true);
-  const note = field(data.note, 'Note', 500);
+  const typed = field(data.note, 'Note', 500);
   const config = await crmBookingConfig(env);
+  const about = await customerAbout(env.DB, user, data.matchId);
+  const note = [about && 'About ' + about.name, typed].filter(Boolean).join('\n');
   if (!isBookableIntroCall(startsAt, new Date(), config)) fail(422, 'Pick one of the offered times (' + introCallHours(config) + ').');
   const at = now();
   // A retry after a lost response, or a double click, finds the session this customer already booked at this time.

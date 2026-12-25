@@ -1,8 +1,9 @@
 // The customer's dashboard: who is logged in, the five tabs and the address, Refresh, and the team's look at a customer's page. What each
 // tab shows is in its own file (customer-home, -jobs, -reports, -details, -support); they share the server's answers (customer-kit.js).
 import { addLink, api, byId, node, tell, viewing } from '/portal-shared.js';
-import { bindTips } from '/dash-detail.js';
+import { bindTips, sheetIsOpen } from '/dash-detail.js';
 import { el, me, read, toast, use } from '/customer-kit.js';
+import { roleIsOpen } from '/customer-job.js';
 
 // A link such as /dashboard#services keeps its place through the log-in, which itself opens Details: login.js keeps it in this
 // browser tab, and it is put back before anything here reads the address (QA 23 Dec 2026, I7).
@@ -37,7 +38,13 @@ function navigate(moved) {
     view.querySelector('.c-title')?.focus({ preventScroll: true });
   }
 }
-addEventListener('hashchange', () => navigate(!byId('workspace').hidden));
+// Opening and closing a role changes the address, and the page under it stays where it is.
+const aboutRole = (address) => new URL(address).hash.startsWith('#applications?job=');
+addEventListener('hashchange', ({ oldURL, newURL }) => {
+  const view = byId(location.hash.slice(1).split('?')[0] || views[0].id);
+  if (view && !view.hidden && views.includes(view) && (aboutRole(oldURL) || aboutRole(newURL))) return;
+  navigate(!byId('workspace').hidden);
+});
 
 // ---------- The answers ----------
 let registered = false;
@@ -51,7 +58,6 @@ async function load(news = null) {
   return results.every((result) => result.status === 'fulfilled');
 }
 
-const refreshers = [byId('c-refresh'), byId('c-refresh-quick')];
 let refreshing = false;
 async function refresh() {
   if (refreshing) return;
@@ -62,18 +68,19 @@ async function refresh() {
   document.body.classList.remove('is-refreshing');
   refreshing = false;
 }
-for (const button of refreshers) button.addEventListener('click', refresh);
+byId('c-refresh-quick').addEventListener('click', refresh);
 
 // ---------- Something is new ----------
-// The page hears it by itself (live.js) and reads its answers again without a word. Nothing is drawn under a finger: while a sheet, a menu or
-// a question is open, a box has the keyboard, words are marked or the finger is down, it waits. News is told once, so what did not load is
-// asked for again when the server is heard again.
+// The page hears it by itself (live.js) and reads its answers again without a word. Nothing is drawn under a finger: while a list in a sheet, a
+// menu or a question is open, a box of Details or a dropdown has the keyboard, words are marked or the finger is down, it waits. An open role
+// takes what is new without losing the place (customer-job.js), and a message that is being written is never drawn again. News is told once, so
+// what did not load is asked for again when the server is heard again.
 let held = false;
 addEventListener('pointerdown', () => { held = true; }, true);
 for (const name of ['pointerup', 'pointercancel']) addEventListener(name, () => setTimeout(() => { held = false; }, 50), true);
 const inUse = () => document.hidden || held || refreshing || document.body.classList.contains('gh-menu-open')
-  || document.querySelector('.d-sheet:not([hidden]), dialog[open], .c-confirm:not([hidden]), form[aria-busy="true"]')
-  || document.activeElement?.matches('textarea, select, input:not([type=checkbox]):not([type=radio])') || marks();
+  || (sheetIsOpen() && !roleIsOpen()) || document.querySelector('dialog[open], .c-confirm:not([hidden]), form[aria-busy="true"]')
+  || document.activeElement?.matches('select, #profile :is(textarea, input:not([type=checkbox], [type=radio]))') || marks();
 // Words that somebody marks, to copy them. After a minute they are left over.
 let marked = 0;
 document.addEventListener('selectionchange', () => { marked = Date.now(); });

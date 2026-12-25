@@ -82,6 +82,8 @@ body.customer-page.dash .customer-content .cp-tools { padding: 8px 0 14px; borde
 .customer-page .cp-alone > :last-child:not(summary) { margin-bottom: 0; }
 
 /* ---------- Overview ---------- */
+.customer-page .cp-week { margin: 0; font: 600 15px/1.4 var(--font); }
+.customer-page .cp-week:empty { display: none; }
 .customer-page .c-act-body > .d-empty { align-content: center; justify-items: center; border: 0; text-align: center; }
 /* The bars: one blue. Today is the full colour, the other days are lighter. */
 .customer-page .c-bars > .has-n .c-bar { background: color-mix(in srgb, var(--g-accent) 24%, var(--g-card)); box-shadow: none; }
@@ -101,16 +103,31 @@ body.customer-page.dash .customer-content .cp-tools { padding: 8px 0 14px; borde
 
 /* ---------- The sheet with one role ---------- */
 .customer-page .cp-back { justify-self: start; min-height: 32px; margin: 0; padding: 0; border: 0; background: none; color: var(--g-accent-text); font: 600 15px/1.3 var(--font); cursor: pointer; }
-.customer-page .cp-lead { display: grid; justify-items: start; gap: 8px; }
-.customer-page .cp-lead p { margin: 0; font-size: 15px; line-height: 1.5; }
+.customer-page .cp-lead { display: grid; gap: 18px; padding-top: 4px; }
+.customer-page .cp-lead .cp-next { margin: 0; font: 600 17px/1.4 var(--font); letter-spacing: -.01em; }
+.customer-page .cp-next a { color: var(--g-accent-text); }
 .customer-page .cp-box { display: grid; gap: 4px; padding: 14px 16px; border-radius: 14px; background: var(--g-fill); }
 .customer-page .cp-box h3 { margin: 0; color: var(--muted); font: 600 13px/1.3 var(--font); }
 .customer-page .cp-box p { margin: 0; font-size: 14.5px; line-height: 1.45; overflow-wrap: anywhere; }
 .customer-page .cp-box .cp-big { font: 650 19px/1.3 var(--font); letter-spacing: -.01em; }
+.customer-page .cp-box .cp-big.is-off { text-decoration: line-through; text-decoration-thickness: 1px; }
 .customer-page .cp-box .cp-actions { margin-top: 8px; }
+.customer-page .cp-go.is-out { font-size: 15px; }
+/* Reading what we sent: the sheet is wider, the paper is under its name with "Download" beside it. */
+.customer-page .d-sheet.is-reading { width: min(860px, calc(100vw - 24px)); }
+.customer-page .cp-read-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.customer-page .cp-read-head h3 { margin: 0; color: var(--ink); font: 650 17px/1.3 var(--font); }
+.customer-page .cp-read-head .button { flex: none; margin: 0; }
+.customer-page .cp-pages { display: grid; gap: 12px; min-height: 240px; align-content: start; }
+.customer-page .cp-pages .cv-view-page { display: block; width: 100%; height: auto; border-radius: 6px; background: #fff; box-shadow: 0 0 0 1px var(--line); }
+.customer-page .cp-letter { padding: 18px 20px; border-radius: 14px; background: var(--g-fill); }
+.customer-page .cp-letter p { max-width: 68ch; margin: 0 auto; font-size: 15px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
 .customer-page .cp-stop { padding-top: 16px; border-top: 1px solid var(--line); }
 
 /* ---------- Reports ---------- */
+.customer-page .cp-head-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
+.customer-page .cp-pick { display: flex; align-items: center; gap: 10px; color: var(--muted); font: 600 13.5px/1.3 var(--font); }
+.customer-page .cp-pick select { min-height: 40px; margin: 0; padding: 6px 12px; font: 400 15px/1.3 var(--font); }
 .customer-page .cp-now { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 0 0 16px; }
 .customer-page .cp-now:empty { display: none; }
 .customer-page .cp-now > .d-skel { min-height: 128px; border-radius: 20px; }
@@ -157,7 +174,9 @@ body.customer-page.dash .cp-file input { position: absolute; inset: 0; width: 10
 .customer-page label.cp-tick > input { flex: none; width: 20px; min-height: 20px; height: 20px; margin: 1px 0 0; }
 
 /* ---------- Support ---------- */
-.customer-page .cp-compose { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 10px; }
+.customer-page .cp-compose { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 12px 10px; }
+.customer-page .cp-compose select { display: block; width: 100%; margin: 6px 0 0; text-overflow: ellipsis; }
+.customer-page .cp-compose label:has(select) { grid-column: 1 / -1; }
 .customer-page .cp-compose label { color: var(--muted); font: 600 13.5px/1.3 var(--font); }
 .customer-page .cp-compose textarea { display: block; width: 100%; min-height: 76px; margin: 6px 0 0; padding: 10px 12px; font: 400 15px/1.5 var(--font); resize: vertical; }
 .customer-page .cp-compose .button { margin: 0; }
@@ -212,6 +231,9 @@ body.customer-page.dash .cp-file input { position: absolute; inset: 0; width: 10
 }
 @media (max-width: 600px) {
   .customer-page .cp-head .c-range { width: 100%; }
+  .customer-page .cp-head-tools, .customer-page .cp-head-tools .cp-pick { width: 100%; }
+  .customer-page .cp-pick select { flex: 1; }
+  .customer-page .d-sheet.is-reading { width: 100%; max-height: 94vh; }
   .customer-page .cp-fields { grid-template-columns: minmax(0, 1fr); }
   .customer-page .cp-now { gap: 8px; }
   .customer-page .cp-compose { grid-template-columns: minmax(0, 1fr); }
@@ -232,7 +254,7 @@ body.customer-page.dash .cp-file input { position: absolute; inset: 0; width: 10
   body.customer-page.dash .customer-content :is(input, select, textarea) { font-size: 16px; }
   .customer-page :is(.cp-link, .cp-back, .cp-earlier > summary) { min-height: 44px; }
   .customer-page .customer-content .button.compact { min-height: 44px; }
-  .customer-page :is(.cp-tools, .cp-set-row) :is(input, select) { min-height: 44px; }
+  .customer-page :is(.cp-tools, .cp-set-row, .cp-pick, .cp-compose label) :is(input, select) { min-height: 44px; }
   .customer-page .c-howto > summary { display: flex; align-items: center; min-height: 44px; }
 }
 

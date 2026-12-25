@@ -45,28 +45,43 @@ async function customerHome(db, candidateId) {
     permission: { end: permission.end, daysLeft: permission.daysLeft }, goal: wishes?.goal ?? null, week: { start, end } };
 }
 
-// One role as the customer sees it: the job, where it stands and its dated steps. item and row: the role as customerProgress built and read it;
-// updates: the employer's messages, newest first. The team's decision is no step: a role in preparation is being prepared, decided or not. The
-// CV, the letter and the proof show once they were sent.
-function customerRole(item, row, updates) {
+// One role as the customer sees it: the job, where it stands and its dated steps. item and row: the role as customerProgress built and read it.
+// The team's decision is no step: a role in preparation is being prepared, decided or not. The CV, the letter and the proof show once they
+// were sent. A message from the employer is a step with its kind, who sent it and its subject; the newest CUSTOMER_MESSAGES of a role keep
+// these words, and the ones before them only their name and day.
+const CUSTOMER_MESSAGES = 20;
+const CUSTOMER_MAIL_MARK = /\s*\|\s*GH-[A-Za-z0-9-]+\s*$/; // the end of the subject of our own emails, which an answer brings back
+function customerRole(item, row) {
   const steps = item.timeline.filter((step) => step.stage !== 'approved');
   // Found and sent first, then what came back in the order of its dates (the day of sending has no time of day).
   const head = steps[1]?.stage === 'submitted' ? 2 : 1;
   const timeline = [...steps.slice(0, head), ...steps.slice(head).sort((a, b) => String(a.date).localeCompare(String(b.date)))];
+  let told = 0;
+  for (const step of [...timeline].reverse()) if (step.kind) {
+    told += 1;
+    if (step.subject) step.subject = step.subject.replace(CUSTOMER_MAIL_MARK, '');
+    for (const key of ['sender', 'subject']) if (told > CUSTOMER_MESSAGES || !step[key]) delete step[key];
+  }
   const mine = { id: item.id, company: item.company, role: item.role, location: item.location, url: row.url, stage: item.stage, timeline };
   for (const key of ['appliedBy', 'unconfirmed', 'stoppedByCustomer']) if (item[key]) mine[key] = item[key];
   if (!row.applicationId && row.workState !== 'emailed') return mine;
   if (row.cvVersionId) mine.cvId = row.cvVersionId;
   if (row.hasCover) mine.cover = true;
   if (row.evidenceUrl) mine.proofUrl = row.evidenceUrl;
-  if (updates.length) {
-    const { label, category, sender, subject, receivedAt } = updates[0];
-    mine.update = { label, category, sender, subject, receivedAt };
-  }
   // cancelled: for a page that was open before the interview had a state.
   if (item.interview) mine.interview = { ...item.interview, ...(item.interview.state === 'cancelled' ? { cancelled: true } : {}) };
   if (row.applicationId === row.id && row.interviewAt) mine.prep = true; // /api/application-service/:id/interview-prep has a page for it
   return mine;
+}
+
+// "About" in a message or a 1-on-1: one of the customer's own roles, or null for something general. The words go into the text itself, so the
+// team reads them wherever the message shows; a message keeps the role too (support_messages.match_id).
+async function customerAbout(db, user, matchId) {
+  if (matchId == null || matchId === '') return null;
+  const role = typeof matchId === 'string' && matchId.length <= 200
+    && await stmt(db, 'SELECT id, company, role FROM matches WHERE id = ? AND candidate_id = ?', matchId, user.id).first();
+  if (!role) fail(422, 'Choose one of your roles, or General.');
+  return { id: role.id, name: role.role + ' at ' + role.company };
 }
 
 // "Stop this application", for a role in preparation. The role, its Apply queue row and the task about it end together, so nobody goes on with

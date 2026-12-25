@@ -118,12 +118,6 @@
 .d-drawer > summary::before { content: ''; width: 7px; height: 7px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(-45deg); transition: transform .18s ease; }
 .d-drawer[open] > summary::before { transform: rotate(45deg); }
 .d-drawer-body { display: grid; gap: var(--space-3, 12px); padding: var(--space-3, 12px) 0 var(--space-1, 4px); }
-.d-timeline { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
-.d-timeline li { position: relative; display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding-block: 5px; font-size: var(--text-sm, 14px); }
-.d-timeline li::before { content: ''; width: 10px; height: 10px; margin-left: 4px; border: 2px solid var(--d-accent); border-radius: 50%; background: var(--d-card); }
-.d-timeline li:last-child::before { background: var(--d-accent); }
-.d-timeline li + li::after { content: ''; position: absolute; left: 8px; top: -9px; height: 14px; width: 2px; background: var(--d-line); }
-.d-timeline time { color: var(--d-ink-2); font-size: 13px; }
 
 /* Data table (founder) */
 .d-table-wrap { overflow-x: auto; border: 1px solid var(--d-line); border-radius: 12px; }

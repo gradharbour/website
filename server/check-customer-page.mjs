@@ -141,14 +141,20 @@ assert.deepEqual(stages, { 'r-approved': 'approved', 'r-closed': 'closed', 'r-em
 const BASE = ['company', 'id', 'location', 'role', 'stage', 'timeline', 'url'];
 const extra = (id) => Object.keys(roles.get(id)).filter((key) => !BASE.includes(key)).sort();
 for (const item of home.applications) for (const key of BASE) assert.ok(key in item, item.id + ' has ' + key);
-assert.deepEqual(extra('r-interview'), ['cvId', 'proofUrl', 'update']);
+assert.deepEqual(extra('r-interview'), ['cvId', 'proofUrl']);
 assert.deepEqual(extra('r-emailed'), ['cover', 'unconfirmed']);
 assert.deepEqual(extra('r-engine'), ['cover', 'cvId', 'interview', 'prep']);
 assert.deepEqual(extra('r-self'), ['appliedBy']);
 assert.deepEqual([extra('r-ready'), extra('r-approved'), extra('r-closed')], [[], [], []], 'a role in preparation shows the job only: the CV stays with the team until it is sent');
 assert.deepEqual(extra('r-stopped'), ['stoppedByCustomer']);
 assert.equal(roles.get('r-interview').cvId, 'v-r-interview');
-assert.deepEqual(roles.get('r-interview').update, { label: 'Interview invitation', category: 'interview', sender: 'jobs@company.example', subject: 'Interview with us', receivedAt: roles.get('r-interview').update.receivedAt });
+// Every message of the employer is a step with its kind, who sent it and its subject, and nothing else of it.
+{
+  const told = roles.get('r-interview').timeline.filter((step) => step.kind);
+  assert.deepEqual(told.at(-1), { stage: 'interview', date: told.at(-1).date, note: 'Interview invitation', kind: 'interview', sender: 'jobs@company.example', subject: 'Interview with us' });
+  const step = Object.keys(Object.assign({}, ...home.applications.flatMap((item) => item.timeline))).sort();
+  assert.deepEqual(step.filter((key) => !['date', 'kind', 'note', 'sender', 'stage', 'subject'].includes(key)), [], 'a step holds nothing more');
+}
 assert.deepEqual(roles.get('r-engine').interview, { start: meeting.start, end: meeting.end, timeZone: 'Europe/Dublin', format: 'Video call', location: '', link: 'https://meet.example.com/x', with: '', state: 'cancelled', cancelled: true },
   'the time comes from the newest email that has one, and the newest email says whether it is still on');
 assert.equal(roles.get('r-self').appliedBy, 'customer');

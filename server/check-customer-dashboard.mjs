@@ -239,7 +239,7 @@ function role(id, title, { sent = null, status: step = 'submitted', reached = nu
   write(`INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, decided_at, created_at)
     VALUES (?, 'ada', ?, ?, 'Dublin', ?, 'TEAM-NOTE', ?, ?, ?)`, id, 'Company ' + id, title, 'https://jobs.example.com/' + id, sent === null ? 'pending' : 'approved', sent === null ? null : iso(sent - 1), iso((sent ?? -2) - 1));
   if (cv) {
-    write('INSERT INTO application_cv_versions (id, candidate_id, match_id, filename, bytes, created_at, ats_score, ats_kind) VALUES (?, ?, ?, ?, 10, ?, 88, ?)', 'v-' + id, 'ada', id, 'TEAM-FILE.pdf', iso(-2), 'ats-hound');
+    write('INSERT INTO application_cv_versions (id, candidate_id, match_id, filename, bytes, created_at, ats_score, ats_kind) VALUES (?, ?, ?, ?, ?, ?, 88, ?)', 'v-' + id, 'ada', id, 'TEAM-FILE.pdf', myCv.length, iso(-2), 'ats-hound');
     write('UPDATE matches SET review_cv_id = ? WHERE id = ?', 'v-' + id, id);
     files.set('candidate-cvs/v-' + id, new Uint8Array(myCv));
   }
@@ -255,9 +255,10 @@ for (const [index, title] of ['Risk Analyst', 'Pricing Analyst', 'Operations Ana
 write(`INSERT INTO delegated_work (id, candidate_id, vacancy_key, vacancy_json, state, reason, permission_revision, next_at, cover_text, delivery_day, sent_at)
   VALUES ('j-1', 'ada', 'key-j-1', '{"company":"Company j-1","role":"Data Analyst"}', 'submitted', '', 1, ?, 'Dear team, …', ?, ?)`, iso(1), iso(-20).slice(0, 10), iso(-20));
 write("INSERT INTO job_mail_events (work_id, provider_id, category, received_at, subject, meeting_json) VALUES ('j-1', 'mail-1', 'interview', ?, 'Interview with us', ?)", iso(-5),
+  JSON.stringify({ start: iso(3), end: iso(3.05), timeZone: 'Europe/Dublin', format: 'Video call', location: '', link: 'https://meet.example.com/x', deadline: null }));
+// The employer moved it the same day: news of its own, with the new time, while the invitation stays one line.
+write("INSERT INTO job_mail_events (work_id, provider_id, category, received_at, subject, meeting_json) VALUES ('j-1', 'mail-2', 'interview-rescheduled', ?, 'New time', ?)", iso(-5),
   JSON.stringify({ start: iso(4), end: iso(4.05), timeZone: 'Europe/Dublin', format: 'Video call', location: '', link: 'https://meet.example.com/x', deadline: null }));
-// The employer moved it the same day: news of its own, while the invitation stays one line.
-write("INSERT INTO job_mail_events (work_id, provider_id, category, received_at, subject) VALUES ('j-1', 'mail-2', 'interview-rescheduled', ?, 'New time')", iso(-5));
 // The same invitation again: our team wrote it down, and set the status.
 write(`INSERT INTO application_updates (id, application_id, candidate_id, source, category, subject, received_at, added_by, created_at)
   VALUES ('u-1', 'j-1', 'ada', 'team', 'interview', 'Interview with us', ?, 'owner@example.com', ?)`, iso(-5), iso(-5));
@@ -372,10 +373,22 @@ try {
     const page = await show('ada', '/dashboard');
     assert.match(await page.text('#home-title'), /, Ada$/);
     assert.deepEqual(await values(page, '.c-next-item strong'), ['Interview with Company j-1', 'Prepare for Company j-1']);
+    assert.equal(await page.text('#home-week'), await page.run(`(() => { const [sent, answers] = [...document.querySelectorAll('#home-stats .c-sr')].map((node) => node.textContent);
+      return 'This week: 3 in preparation, ' + sent + ' sent, ' + answers + ' answer' + (answers === '1' ? '' : 's') + '. Goal 10.'; })()`), 'the line of the week says what the numbers say');
     await page.click('.c-next-item', 'Interview');
     await page.sees('.d-sheet', 'Add to calendar');
+    assert.equal(await page.run('location.hash'), '#applications?job=j-1', 'an open role has its own address');
     await page.press('Escape');
     await page.gone('.d-sheet');
+    await page.until(`location.hash === ''`, 'the address of the page under it');
+    assert.equal(await page.run(`!document.getElementById('overview').hidden`), true, 'the page under it stays');
+    // Month is the calendar month, as the monthly report counts it.
+    await page.click('#home-range button', 'Month');
+    const month = today.slice(0, 7);
+    const inMonth = one("SELECT COUNT(*) AS n FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = 'ada' AND substr(a.submitted_on, 1, 7) = ?", month).n;
+    await page.sees('#act-dates', new Date(month + '-15T12:00:00Z').toLocaleDateString('en-IE', { month: 'long', year: 'numeric' }));
+    assert.equal(Number(await page.run(`document.querySelector('#home-stats .c-sr').textContent`)), inMonth);
+    assert.equal((await call('/api/me/reports', { headers: person('ada') })).current.month.counts.submitted, inMonth, 'the report of this month says the same');
     await page.click('#home-range button', 'So far');
     await page.sees('#act-dates', 'Since');
     const numbers = await page.run(`[...document.querySelectorAll('#home-stats .c-stat')].map((tile) => Number(tile.querySelector('.c-sr').textContent))`);
@@ -447,24 +460,78 @@ try {
     await page.click('#job-list .cp-row', 'Data Analyst');
     await page.sees('.d-sheet', 'Your interview');
     const sheet = await page.text('.d-sheet');
-    for (const words of ['Company j-1 · Dublin', 'The CV we sent', 'The cover letter we sent', 'Job advert', 'History', 'Role found', 'Applied', 'Interview']) assert.ok(sheet.includes(words), words + ' in ' + sheet);
+    // From top to bottom: the steps, what happens next, the interview, what we sent, the history, and what the customer can do.
+    let place = -1;
+    for (const words of ['Company j-1 · Dublin', 'Preparing', 'Applied', 'Reply', 'Interview', 'Offer', 'Your interview is on ', 'Your interview, at a new time', 'Irish time · Video call', 'Add to calendar', 'Open the call link', 'Book a 1-on-1',
+      'What we sent', 'The CV we sent', 'The cover letter we sent', 'Job advert', 'Interview preparation', 'History', 'Your interview', 'Role found', 'Ask about this role']) {
+      const at = sheet.indexOf(words, place + 1);
+      assert.ok(at > place, words + ' after ' + sheet.slice(Math.max(0, place - 40), place) + ' in ' + sheet);
+      place = at;
+    }
     assert.doesNotMatch(sheet, /TEAM-|88|score|approved/i);
-    assert.deepEqual(await values(page, '.d-sheet .d-timeline li > span'), ['Role found', 'Applied', 'Interview rescheduled', 'Interview invitation'], 'one invitation is one line, although three records tell of it');
-    assert.deepEqual(await page.run(`Promise.all([...document.querySelectorAll('.d-sheet a[href^="/api/"]')].map(async (link) => (await fetch(link.href)).status))`), [200, 200, 200, 200], 'calendar, preparation, CV and letter open');
+    assert.deepEqual(await values(page, '.d-sheet .tl-strip li'), ['Preparing , done', 'Applied , done', 'Reply , done', 'Interview , now', 'Offer , not yet']);
+    assert.deepEqual(await values(page, '.d-sheet .tl-title'), ['Your interview', 'Interview invitation', 'Interview rescheduled', 'Applied', 'Role found'], 'what comes next first; one invitation is one line, although three records tell of it');
+    assert.match((await values(page, '.d-sheet .tl-list li'))[2], /^Interview rescheduled .*“New time”$/, 'the subject of a message is read here');
+    assert.deepEqual(await page.run(`Promise.all([...document.querySelectorAll('.d-sheet a[href^="/api/"]')].map(async (link) => (await fetch(link.href)).status))`), [200], 'the calendar file opens');
+    // What we sent is read on the page, with "Download" beside it, and the way back leads to the same line.
+    const paper = async (label) => { await page.click('.d-sheet .cp-line', label); await page.sees('.d-sheet .cp-read-head', label); };
+    await paper('The CV we sent');
+    await page.until(`document.querySelectorAll('.d-sheet .cp-pages canvas').length === 1`, 'the page of the CV');
+    assert.equal(await page.run(`(() => { const page = document.querySelector('.d-sheet .cp-pages canvas'); const inks = page.getContext('2d').getImageData(0, 0, page.width, page.height).data; return inks.some((value, at) => at % 4 === 0 && value < 90); })()`), true, 'something is written on it');
+    assert.equal(await page.run(`fetch(document.querySelector('.d-sheet .cp-read-head a').href).then((answer) => answer.status + ' ' + answer.headers.get('content-type'))`), '200 application/pdf');
+    await page.click('.d-sheet .cp-back');
+    assert.equal(await page.run('document.activeElement.dataset.paper'), 'The CV we sent');
+    await paper('The cover letter we sent');
+    await page.sees('.d-sheet .cp-letter', 'Dear team, …');
+    await page.click('.d-sheet .cp-back');
+    await paper('Interview preparation');
+    await page.sees('.d-sheet .cp-letter', 'Data Analyst at Company j-1');
     await page.press('Escape');
     await page.gone('.d-sheet');
-    assert.equal(await page.run('document.activeElement.dataset.job'), 'j-1');
+    await page.until(`location.hash === '#applications'`, 'the address of the tab');
+    await page.until(`document.activeElement.dataset.job === 'j-1'`, 'the keyboard back on the role');
+    // The browser's Back closes a role, Forward opens it again, and a reload keeps it.
+    await page.click('#job-list .cp-row', 'Finance Analyst');
+    await page.sees('.d-sheet .cp-next', 'The employer did not go ahead with this application. Work on your other roles goes on.');
+    assert.deepEqual(await values(page, '.d-sheet .tl-strip li'), ['Preparing , done', 'Applied , done', 'Unsuccessful , ended here'], 'an ended application shows the steps it reached and one cross');
+    await page.run('history.back()');
+    await page.gone('.d-sheet');
+    await page.run('history.forward()');
+    await page.sees('.d-sheet', 'Finance Analyst');
+    await page.reload();
+    await page.sees('.d-sheet', 'Finance Analyst');
+    await page.press('Escape');
+    await page.gone('.d-sheet');
+    // "Ask about this role" and "Book a 1-on-1" bring the role along.
+    await page.click('#job-list .cp-row', 'Data Engineer');
+    await page.sees('.d-sheet .cp-next', 'We watch for an answer.');
+    await page.click('.d-sheet .cp-stop a', 'Ask about this role');
+    await page.gone('.d-sheet');
+    await page.until(`document.activeElement.name === 'message'`, 'the box for the message');
+    assert.equal(await page.run(`document.querySelector('#support-form select').selectedOptions[0].textContent`), 'Data Engineer at Company j-6');
+    await page.type('#support-form textarea', 'Did they answer?');
+    await page.click('#support-form button');
+    await page.sees('#support-said', 'Sent to the GradHarbour team.');
+    assert.deepEqual({ ...one("SELECT message, match_id AS role FROM support_messages WHERE candidate_id = 'ada' AND message LIKE '%Did they answer%'") }, { message: 'About Data Engineer at Company j-6\nDid they answer?', role: 'j-6' });
+    assert.match((await values(page, '#support-history > li'))[0], /^You · .* About Data Engineer at Company j-6 Did they answer\? With our team/);
+    assert.equal(await page.run(`document.querySelector('#support-form select').value`), '', 'the next message is a general one again');
+    await call('/api/support', { method: 'POST', headers: person('ben'), data: { message: 'Whose role is this?', matchId: 'j-6' } }, 422);
+    write("DELETE FROM support_messages WHERE match_id = 'j-6'");
+    await page.run('history.back()');
+    await page.until(`!document.getElementById('applications').hidden`, 'Jobs again');
+    assert.equal(await page.run(`document.querySelector('.d-sheet').hidden`), true, 'the role is not opened again');
     // Stopping a role: a second step, no way to do it by accident, and nothing else is decided here.
     await page.click('#matches button', 'In preparation');
     await page.until(`document.querySelectorAll('#job-list .cp-row').length === 3`, 'three roles in preparation');
     await page.click('#job-list .cp-row', 'Pricing Analyst');
-    assert.deepEqual(await values(page, '.d-sheet .cp-stop > button'), ['Stop this application']);
-    await page.click('.cp-stop > button');
+    assert.deepEqual(await values(page, '.d-sheet .cp-stop > .cp-actions > *'), ['Ask about this role', 'Stop this application']);
+    await page.sees('.d-sheet .cp-next', 'We are preparing this application.');
+    await page.click('.cp-stop > .cp-actions > button');
     assert.equal(await page.run('document.activeElement.textContent'), 'Keep it', 'the safe answer has the focus');
     await page.click('.d-sheet .c-confirm button', 'Keep it');
     await page.gone('.d-sheet .c-confirm');
     assert.equal(one("SELECT withdrawn_at FROM matches WHERE id = 'p-1'").withdrawn_at, null);
-    await page.click('.cp-stop > button');
+    await page.click('.cp-stop > .cp-actions > button');
     await page.click('.d-sheet .c-confirm button', 'Yes, stop');
     await page.sees('#page-said', 'Stopped. We will not apply for this role.');
     await page.sees('#job-list .cp-row', 'Stopped by you');
@@ -473,6 +540,11 @@ try {
     await page.goto('/dashboard#applications?job=p-2');
     await page.sees('.d-sheet', 'Operations Analyst');
     assert.equal(await page.text('#matches [aria-pressed="true"]'), 'In preparation 3');
+    // A role that is not there any more: the list, and a word about it.
+    await page.run(`location.hash = '#applications?job=gone'`);
+    await page.sees('#page-said', 'This role is not in your list any more.');
+    assert.equal(await page.run('location.hash'), '#applications');
+    await page.gone('.d-sheet');
     assert.deepEqual(page.problems, [], DOWN);
     await page.close();
     console.log('Passed Jobs: search, steps, one role with its papers and history, stopped with a second step.');
@@ -642,16 +714,28 @@ try {
     await page.run(`getSelection().removeAllRanges()`);
     for (let n = 0; n < 30 && asked('/api/progress') === before; n += 1) await settle();
     assert.equal(asked('/api/progress'), before + 1);
-    // An answer that is late: somebody types by the time it is there, so it is not drawn and asked for again afterwards.
+    // An answer that comes while somebody writes a message is drawn: the words, the box and the place in it stay.
     await page.run(`globalThis.real = fetch; globalThis.fetch = async (...asks) => { await new Promise((done) => { globalThis.go = [...(globalThis.go || []), done]; }); return real(...asks); }`);
     browser.answer('ada', 'GET /api/support', 200, { messages: [old(10), old(9, { replyCount: 3 })], next: null });
     await page.run(news);
     await page.until(`globalThis.go?.length >= 3`);
-    await page.run(`document.querySelector('#support-form textarea').focus(); globalThis.fetch = real; for (const run of go) run();`);
-    await settle();
-    assert.equal(await page.run(`document.querySelector('#support-history').textContent.includes('Question 10')`), false, 'nothing moves under somebody who types');
-    await page.run(`document.activeElement.blur()`);
+    await page.type('#support-form textarea', 'Half a sentence');
+    await page.run(`document.activeElement.setSelectionRange(4, 4); globalThis.box = document.activeElement; globalThis.fetch = real; for (const run of go) run();`);
     await page.sees('#support-history', 'Question 10');
+    assert.deepEqual(await page.run(`[document.activeElement === box, box.isConnected, box.value, box.selectionStart]`), [true, true, 'Half a sentence', 4]);
+    await page.run(`box.value = ''; box.blur()`);
+    // A box of Details is filled from the answer, so there a late one waits until the customer is done with it.
+    await page.click('.c-tabs a[href="#profile"]');
+    await page.run(`document.querySelector('#your-contact').open = true; globalThis.go = []; globalThis.fetch = async (...asks) => { await new Promise((done) => { go.push(done); }); return real(...asks); }`);
+    browser.answer('ada', 'GET /api/support', 200, { messages: [old(12), old(9, { replyCount: 3 })], next: null });
+    await page.run(news);
+    await page.until(`go.length >= 3`);
+    await page.run(`document.querySelector('#your-contact [name="city"]').focus(); globalThis.fetch = real; for (const run of go) run();`);
+    await settle();
+    assert.equal(await page.run(`document.querySelector('#support-history').textContent.includes('Question 12')`), false, 'nothing moves under somebody who fills in a form');
+    await page.run(`document.activeElement.blur()`);
+    await page.until(`document.querySelector('#support-history').textContent.includes('Question 12')`, 'the answer afterwards');
+    await page.click('.c-tabs a[href="#support"]');
     // A question that fails is asked again as soon as the server is heard again, and only then.
     browser.answer('ada', 'GET /api/support', 500, { error: 'Try again.' });
     await page.run(news);
@@ -705,7 +789,11 @@ try {
     await page.sees('.d-sheet', 'The CV we sent');
     const papers = await page.run(`Promise.all([...document.querySelectorAll('.d-sheet a[href^="/api/"]')].map(async (link) => link.getAttribute('href') + ' ' + (await fetch(link.href)).status))`);
     for (const paper of papers) assert.match(paper, /^\/api\/staff\/candidates\/ada\/view\/.* 200$/);
-    assert.equal(papers.length, 4);
+    assert.equal(papers.length, 1);
+    await page.click('.d-sheet .cp-line', 'The CV we sent');
+    await page.until(`document.querySelectorAll('.d-sheet .cp-pages canvas').length === 1`, 'the CV');
+    await page.click('.d-sheet .cp-back');
+    assert.equal(await page.run(`sight('.d-sheet .cp-stop')`), null, 'the team asks nothing in the name of the customer');
     assert.equal(JSON.stringify([permission('ada'), one("SELECT COUNT(*) AS n FROM matches WHERE candidate_id = 'ada' AND withdrawn_at IS NOT NULL").n]), before);
     assert.deepEqual(page.problems, [], DOWN);
     // Everything it reads is the customer's, through the address that writes down who looked. Nothing is sent.

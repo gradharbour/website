@@ -170,16 +170,15 @@ for (const [data, why] of [[{ category: 'hired', receivedOn: today }, 'category'
 await add('missing', { category: 'info', receivedOn: today }, owner, 404);
 await add('a-a', { category: 'info', receivedOn: today }, bookings, 403);
 await add('a-a', { category: 'info', receivedOn: today }, alice, 403);
-// The person sees the newest one on the job, and every one among its dated steps: found and sent first, then what came back, in the
-// order of its dates. Nobody sees another person's.
+// The person sees every one among the dated steps of the job, with who sent it and its subject: found and sent first, then what came back, in
+// the order of its dates. Nobody sees another person's.
 const [aliceRow, ...others] = (await call('/api/progress', { headers: alice })).applications;
 assert.deepEqual([aliceRow.id, others], ['m-a', []]);
-assert.deepEqual(aliceRow.update, { category: 'interview', label: 'Interview invitation', sender: 'talent@bank.example.com',
-  subject: 'Interview <b>invite</b>', receivedAt: at });
 assert.deepEqual(aliceRow.timeline, [{ stage: 'shortlisted', date: at }, { stage: 'submitted', date: today },
-  { stage: 'submitted', date: yesterday + 'T12:00:00.000Z', note: 'Application received' }, { stage: 'interview', date: at, note: 'Interview invitation' }]);
+  { stage: 'submitted', date: yesterday + 'T12:00:00.000Z', note: 'Application received', kind: 'received', sender: 'noreply@bank.example.com', subject: 'Thanks for applying' },
+  { stage: 'interview', date: at, note: 'Interview invitation', kind: 'interview', sender: 'talent@bank.example.com', subject: 'Interview <b>invite</b>' }]);
 const bobRows = (await call('/api/progress', { headers: bob })).applications;
-assert.deepEqual(bobRows.map((row) => [row.id, row.update]), [['m-b', undefined]]);
+assert.deepEqual(bobRows.map((row) => [row.id, row.timeline.filter((step) => step.kind)]), [['m-b', []]]);
 await call('/api/staff/candidates/alice/progress', { headers: bob }, 403);
 // The team has each one with its sender and subject, and the score of the CV that was sent.
 const team = (await call('/api/staff/candidates/alice/progress', { headers: owner })).applications.find((row) => row.applicationId === 'a-a');
