@@ -610,7 +610,8 @@ console.log('Passed Today and Customers with real amounts of data: sent dates, r
   assert.equal(kind(waits), 'Approval');
   assert.deepEqual(follow(waits), [['gh:apply-queue', { state: 'ready-to-decide' }]]);
   assert.equal(today.address.hash, '#apply-queue');
-  assert.equal(kind(lines()[0]), 'Engine', 'a fault in the engine stands on top, not behind "Show all"');
+  // Only a call that starts within the hour stands above it. The calls of this check are made around the real clock, so just after midnight there is one.
+  assert.equal(kind(lines().find((item) => kind(item) !== 'Call')), 'Engine', 'a fault in the engine stands on top, not behind "Show all"');
   assert.deepEqual(lines().filter((item) => kind(item) === 'Renewal').map((item) => item.textContent.match(/ends in \d days/)?.[0]), ['ends in 2 days', 'ends in 6 days'], 'the service that ends first stands first');
   const [renewal] = action(/Application Support for Nuala Synthetic ends in 6 days/);
   assert.equal(kind(renewal), 'Renewal');
