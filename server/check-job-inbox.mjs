@@ -214,13 +214,15 @@ const contoso = role('Contoso'), big = await arrive('talent@contoso.example', 'Y
 assert.ok(big.rawSize > 25000000 && big.read() < 1000000, 'read ' + big.read());
 
 assert.deepEqual([big.refused, stands(contoso)], [null, ['rejected', 'closed']]);
-// Cut inside the text: a person reads it. Broken mail: no error, nothing moves.
+// Cut inside the text: a person reads it. Broken mail: no error, nothing moves. The one that names an employer as its sender waits for a person, as every mail of an
+// employer's address does that is not a receipt (employerMailDecide): the others name nobody and are only counted.
 const litware = role('Litware');
 await arrive('talent@litware.example', 'Your application', NO + ' ', { size: 700000 });
 assert.deepEqual([stands(litware), kept().at(-1).state], [['submitted', 'applied'], 'ask']);
-const before = kept().length;
+const readable = kept().length;
 for (const raw of ['', '\r\n\r\n', 'From', 'From: a@litware.example\r\nContent-Type: multipart/mixed; boundary=\r\n\r\n--', 'Content-Type: multipart/mixed; boundary=x\r\n\r\n--x\r\n--x\r\n--x--', '\u0000\u0001\u0002=?utf-8?B?x?=']) assert.equal((await arrive('x@litware.example', '', '', { raw })).refused, null);
-assert.equal(kept().length, before);
+assert.deepEqual([kept().slice(readable), stands(litware)], [[{ customer: 'aoife', sender: 'a@litware.example', answer: null, state: 'ask', why: 'sender' }], ['submitted', 'applied']]);
+const before = kept().length;
 // What nobody needs is counted and not kept: newsletters, our own mail, and codes of job sites, wherever the code stands.
 const counts = one("SELECT mails, others FROM job_inboxes WHERE candidate_id = 'aoife'");
 for (const [from, subject, body] of [['news@shop.example', 'Sale', 'Everything half price.'], ['updates@gradharbour.com', 'Your week', 'Northwind'], ['no-reply@litware.example', 'Your code is 482913', 'Litware'], ['no-reply@litware.example', 'Confirm your email', 'Your verification code for Litware is 482913.']]) await arrive(from, subject, body);
