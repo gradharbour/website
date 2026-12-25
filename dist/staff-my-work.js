@@ -8,7 +8,8 @@ import { REASONS } from '/staff-apply-queue-rules.js';
 import { chip, dayLabel, daysSince, dublinDay, el, firstLoad, openCustomer, whenStaffReady } from '/staff-crm-kit.js';
 import { drop, plural } from '/staff-customer-kit.js';
 import { inUse, isOld, onScreen, onTabOpen, pause, shortWhen, timeOf, whenFree } from '/staff-desk.js';
-import { canGive, giveItems, givesWork, hasDue, keepNext, openDue, openGive, paintWorkBar, workLater, workName, workToast } from '/staff-give.js';
+import { canGive, giveItems, givesWork, hasDue, keepNext, openDue, openGive, paintWorkBar, teamChanged, workLater, workName, workToast } from '/staff-give.js';
+import { openWorkSettings } from '/staff-work-settings.js';
 
 const root = document.getElementById('my-work-list');
 const team = document.getElementById('team-work');
@@ -255,9 +256,10 @@ async function taskDone(item) {
   } catch (error) { leaving.delete(key); own.counts.done -= 1; back(); old.kinds.add('task'); paint(); workToast(error.message, { bad: true }); read({ quiet: true }); }
 }
 // What was given, here or on another screen of this page: the line moves by the answer it got. What is not here is read.
-function given({ changed, leads, refused }) {
+function given({ changed, leads, refused, team: everybody }) {
   saves += 1;
   if (!own) return;
+  if (everybody) old.all = true;
   for (const change of changed) {
     const item = byKey(change.kind + ' ' + change.id);
     // Shared out on this page: the answer names the role and not its customer.
@@ -321,17 +323,12 @@ function build() {
     workSwitch(whom ? 'team' : 'list'), el('div', { class: 'wk-tools' }, parts.stamp, parts.refresh, whom ? el('button', { type: 'button', class: 'button secondary compact wk-back', text: 'Back to the team', onclick: () => showWork('team') }) : drop('…', settings, { quiet: true, name: 'More for My work' }))),
   el('div', { class: 'wk-sums' }, parts.counts, parts.limit, parts.seg, parts.select), parts.notes, parts.said, parts.body, parts.bar);
 }
-// Own settings. Days away, who covers and the roles a day join these when their sheet is built.
-const settings = () => [el('button', { type: 'button', class: 'cd-pop-item', text: own?.me?.mail ? 'Stop my morning email' : 'Send me a morning email', onclick: morning }),
+// Own settings: a sheet of its own (staff-work-settings.js).
+const settings = () => [el('button', { type: 'button', class: 'cd-pop-item', text: 'Days away and morning email', onclick: () => openWorkSettings(root.querySelector('.wk-tools .cd-drop'), { email: me.email, own: true, roles: me.can.has('ops') }) }),
   el('p', { class: 'wk-keys', text: 'Keys in the list: up and down, Enter opens' + (givesWork() ? ', Space chooses, G gives to somebody' : '') + '.' })];
-const mySettings = async (data) => { const path = PATH + '/people/' + encodeURIComponent(me.email), { version } = await api(path); return api(path, { method: 'PATCH', data: { version, ...data } }); };
-async function morning() {
-  const mail = !own.me.mail;
-  try { await mySettings({ mail }); own.me.mail = mail; workToast(mail ? 'You get an email in the morning when something is due.' : 'No more morning email. Your work stays here.'); } catch (error) { workToast(error.message, { bad: true }); }
-}
 async function iAmBack(event) {
-  const resume = pause(event.currentTarget);
-  try { await mySettings({ awayFrom: null, awayUntil: null }); old.all = true; await read({ quiet: true }); workToast('Welcome back. Your work is with you again.'); } catch (error) { workToast(error.message, { bad: true }); } finally { resume(); }
+  const resume = pause(event.currentTarget), path = PATH + '/people/' + encodeURIComponent(me.email);
+  try { const { version } = await api(path); await api(path, { method: 'PATCH', data: { version, awayFrom: null, awayUntil: null } }); teamChanged(); await read({ quiet: true }); workToast('Welcome back. Your work is with you again.'); } catch (error) { workToast(error.message, { bad: true }); } finally { resume(); }
 }
 
 function part(name, title, items, kids = []) {

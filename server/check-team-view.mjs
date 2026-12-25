@@ -261,11 +261,11 @@ try {
   await olga.pick(SHEET + ' select[name=what]', 'of:ben@example.com');
   await olga.sees(SHEET + ' .sh-line', 'Olga');
   await olga.pick(SHEET + ' select[name=day]', 'choose');
-  await olga.type(SHEET + ' input[name=date]', day(4));
+  await olga.pick(SHEET + ' input[name=date]', day(9));
   await olga.sees(SHEET + ' .sh-line', 'Olga');
   await olga.click(SHEET + ' button[type=submit]', 'Share out');
   await olga.sees('.wk-toast', '7 roles shared out: ');
-  assert.equal(one("SELECT COUNT(*) AS n FROM applydesk_queue WHERE candidate_id IN ('hal', 'ivy') AND due_on = ? AND assignee_email IS NOT NULL", day(4)).n, 7);
+  assert.equal(one("SELECT COUNT(*) AS n FROM applydesk_queue WHERE candidate_id IN ('hal', 'ivy') AND due_on = ? AND assignee_email IS NOT NULL", day(9)).n, 7);
   await olga.click('.wk-undo');
   await olga.sees('.wk-toast', 'Undone.');
   assert.equal(one("SELECT COUNT(*) AS n FROM applydesk_queue WHERE candidate_id IN ('hal', 'ivy') AND due_on = ? AND assignee_email IS NULL", day(0)).n, 7);
@@ -290,10 +290,89 @@ try {
   await olga.click('.wk-undo');
   await olga.sees('#customers tr[data-customer="gus"] .cd-lead', 'Nobody');
 
-  // ---------- "Bookings" has no Team view ----------
-  const bea = await browser.open('bea', '/staff');
+  // ---------- The settings of a teammate, from Team access ----------
+  const kept = (email) => one("SELECT away_from AS off, away_until AS until, cover_email AS cover, daily_limit AS most, daily_mail AS mail FROM staff_people WHERE email = ?", email + '@example.com');
+  const choices = (page, name) => page.run(`[...document.querySelector('.d-sheet select[name=${name}]').options].map((line) => line.text)`), member = (email) => `#booking-members li[data-email="${email}@example.com"]`;
+  await olga.run("location.hash = '#team'");
+  await olga.click(member('ben') + ' button', 'Work');
+  await olga.sees(SHEET + ' h2', 'Work settings of Ben');
+  assert.deepEqual(await choices(olga, 'limit'), ['As everybody (no limit)', 'No limit', '5', '8', '10', '12', '15', '20', '25', '30']);
+  assert.deepEqual(await choices(olga, 'mail'), ['As everybody (on, at 08:15)', 'On', 'Off']);
+  assert.deepEqual(await choices(olga, 'cover'), ['Nobody, the work goes to the shared list', 'Anna', 'Cleo', 'Olga (you)'], 'only who may do the same work');
+  assert.equal(await olga.run("document.querySelector('.d-sheet select[name=limit]').value"), '5');
+  await olga.pick(SHEET + ' input[name=awayFrom]', day(2));
+  await olga.click(SHEET + ' button[type=submit]', 'Save');
+  await olga.sees(SHEET + ' [role=alert]', 'Choose the first and the last day away.');
+  olga.problems.length = 0; // the refused answer
+  await olga.pick(SHEET + ' input[name=awayUntil]', day(4));
+  await olga.pick(SHEET + ' select[name=cover]', 'anna@example.com');
+  await olga.pick(SHEET + ' select[name=limit]', '12');
+  await olga.pick(SHEET + ' select[name=mail]', 'off');
+  await olga.click(SHEET + ' button[type=submit]', 'Save');
+  await olga.gone(SHEET);
+  await olga.sees('.wk-toast', 'Saved. Ben is away from ');
+  assert.deepEqual({ ...kept('ben') }, { off: day(2), until: day(4), cover: 'anna@example.com', most: 12, mail: 0 });
+  assert.equal(await olga.run('document.activeElement.textContent'), 'Work', 'the keyboard is back at the button');
+  // Ben changed something meanwhile: nothing is written over it, and the newer values are shown.
+  await olga.click(member('ben') + ' button', 'Work');
+  await olga.sees(SHEET + ' select[name=limit]');
+  sql.exec("UPDATE staff_people SET away_from = NULL, away_until = NULL, version = version + 1 WHERE email = 'ben@example.com'");
+  await olga.pick(SHEET + ' select[name=limit]', '0');
+  await olga.click(SHEET + ' button[type=submit]', 'Save');
+  await olga.sees(SHEET + ' [role=alert]', 'These settings changed since you opened them.');
+  assert.deepEqual(await olga.run("['awayFrom', 'awayUntil', 'limit'].map((name) => document.querySelector('.d-sheet').querySelector('[name=' + name + ']').value)"), ['', '', '12']);
+  assert.equal(kept('ben').most, 12);
+  olga.problems.length = 0; // the refused answer
+  await olga.pick(SHEET + ' select[name=limit]', '5');
+  await olga.pick(SHEET + ' select[name=cover]', '');
+  await olga.pick(SHEET + ' select[name=mail]', '');
+  await olga.click(SHEET + ' button[type=submit]', 'Save');
+  await olga.gone(SHEET);
+  assert.deepEqual({ ...kept('ben') }, { off: null, until: null, cover: null, most: 5, mail: null });
+  // "Bookings" have no roles, so no number of roles.
+  await olga.click(member('bea') + ' button', 'Work');
+  await olga.sees(SHEET + ' select[name=cover]');
+  assert.equal(await olga.run("document.querySelectorAll('.d-sheet [name=limit]').length"), 0);
+  await olga.press('Escape');
+  await olga.gone(SHEET);
+  await fits(olga, 'the settings of a teammate');
+
+  // ---------- The own settings, from My work ----------
+  const anna = await browser.open('anna', '/staff');
+  await anna.click('#my-work-list .wk-tools button', '…');
+  await anna.click('#my-work-list .cd-pop-item', 'Days away and morning email');
+  await anna.sees(SHEET + ' h2', 'My work settings');
+  assert.equal(await anna.run("document.querySelector('.d-sheet select[name=limit]').disabled"), true, 'only an owner changes how many roles a day');
+  await anna.pick(SHEET + ' input[name=awayFrom]', day(0));
+  await anna.pick(SHEET + ' input[name=awayUntil]', day(1));
+  await anna.pick(SHEET + ' select[name=cover]', 'ben@example.com');
+  await anna.click(SHEET + ' button[type=submit]', 'Save');
+  await anna.gone(SHEET);
+  await anna.sees('#my-work-list .wk-note', 'Ben covers.');
+  assert.deepEqual({ ...kept('anna') }, { off: day(0), until: day(1), cover: 'ben@example.com', most: null, mail: null });
+  // And back: the days are taken away in the same place.
+  await anna.click('#my-work-list .wk-tools button', '…');
+  await anna.click('#my-work-list .cd-pop-item', 'Days away and morning email');
+  await anna.click(SHEET + ' button', 'Clear the days');
+  await anna.click(SHEET + ' button[type=submit]', 'Save');
+  await anna.sees('.wk-toast', 'Saved.');
+  await anna.gone('#my-work-list .wk-note', 'You are away');
+  assert.equal(kept('anna').off, null);
+  await fits(anna, 'the own settings');
+  await anna.close();
+
+  // ---------- "Bookings" has no Team view, and own settings without roles ----------
+  const bea = await browser.open('bea', '/staff', { width: 390, height: 844 });
   await bea.sees('#my-work-list h2', 'My work');
   assert.equal(await bea.run("document.querySelectorAll('.wk-switch').length"), 0);
+  await bea.click('#my-work-list .wk-tools button', '…');
+  await bea.click('#my-work-list .cd-pop-item', 'Days away and morning email');
+  await bea.sees(SHEET + ' select[name=mail]');
+  assert.equal(await bea.run("document.querySelectorAll('.d-sheet [name=limit]').length"), 0);
+  await bea.pick(SHEET + ' select[name=mail]', 'on');
+  await bea.click(SHEET + ' button[type=submit]', 'Save');
+  await bea.sees('.wk-toast', 'Saved.');
+  assert.equal(kept('bea').mail, 1);
   await fits(bea, 'My work of "bookings"');
   await bea.close();
   await fits(olga, 'the team at the end');

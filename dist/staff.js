@@ -11,6 +11,7 @@ import '/staff-crm.js';
 import '/staff-support.js';
 import '/staff-tasks.js';
 import { api, node, button, byId, tell, showList } from './portal-shared.js';
+import { openWorkSettings } from '/staff-work-settings.js';
 import { staffReady, whenViewOpens } from '/staff-crm-kit.js';
 
 let can = new Set();
@@ -94,12 +95,15 @@ async function renderStaffAccess() {
   // People who left stand last.
   showList(membersList, [...members].sort((a, b) => b.enabled - a.enabled).map(({ email, role, enabled, source }) => {
     const row = node('li', '', 's-member');
+    row.dataset.email = email;
     const label = ROLE_LABEL[role] || role;
     row.append(node('h3', email), node('p', enabled ? label + (source === 'settings' ? ' · from site settings' : '') : 'No access · was ' + label));
     const actions = node('div', '', 'portal-actions');
     if (enabled) {
       const other = role === 'admin' ? 'bookings' : 'admin';
-      actions.append(button('Make ' + ROLE_LABEL[other], () => saveStaffAccess(email, other, true)),
+      const work = button('Work', () => openWorkSettings(work, { email, roles: role !== 'bookings' }));
+      work.setAttribute('aria-label', 'Work settings of ' + email);
+      actions.append(work, button('Make ' + ROLE_LABEL[other], () => saveStaffAccess(email, other, true)),
         button('Remove access', async () => {
           if (!window.confirm('Remove all access for ' + email + '?')) return;
           await saveStaffAccess(email, role, false);

@@ -10,6 +10,7 @@
 // items: { kind, id, own, lead, person, title, customer: { id, name } }, a line of GET /api/staff/work or made by the screen. Every one of them
 // answers with what the server says ({ changed, refused, undo }, or null when nothing was chosen), shows it in one message with Undo, and
 // tells the page with gh:work-changed: { changed: [{ kind, id, own, person, due, customer }], leads: [{ id, lead, person }], refused }.
+// teamChanged() says with the same event, and team: true in it, that somebody is away or back, has another limit or left.
 import { api } from '/portal-shared.js';
 import { dayLabel, el, whenStaffReady } from '/staff-crm-kit.js';
 import { hang } from '/staff-customer-kit.js';
@@ -31,6 +32,7 @@ export function workName(email) {
   all.add(email);
   return all.size > 1 ? email : short;
 }
+export const you = (email) => (email === me.email ? ' (you)' : '');
 // own: its own person, or assignee as a task says it. person: who does it today, which is somebody else while its person is away.
 export function whose({ own, assignee, lead, person }) {
   const its = own ?? assignee ?? null;
@@ -255,6 +257,9 @@ export async function shareWork(choice) {
   return answer;
 }
 
+// Somebody is away or back, has another limit, or left the team: what everybody has is asked for again.
+export function teamChanged() { known = null; tellPage({ team: true }); }
+
 // ---------- The menu ----------
 const NOBODY = 'nobody';
 // The drop-down of staff-pick.js, opened at the button that was pressed. Resolves with the choice, or with null when it was closed.
@@ -302,7 +307,7 @@ const oneOf = (values) => { const all = new Set(values.map((value) => value ?? n
 function choicesOf(people, lead) {
   const byOpen = [...people].sort((a, b) => Boolean(a.away) - Boolean(b.away) || a.open - b.open || (a.email < b.email ? -1 : 1));
   const first = byOpen.filter(({ email }) => email === lead);
-  return [...first, ...byOpen.filter(({ email }) => email !== lead)].map((person) => ({ value: person.email, label: (person.email === lead ? 'Lead: ' : '') + workName(person.email) + (person.email === me.email ? ' (you)' : ''), more: load(person) }));
+  return [...first, ...byOpen.filter(({ email }) => email !== lead)].map((person) => ({ value: person.email, label: (person.email === lead ? 'Lead: ' : '') + workName(person.email) + you(person.email), more: load(person) }));
 }
 export async function openGive(button, items) {
   const team = await teamFor(button);
