@@ -83,6 +83,7 @@ try {
   // ---------- The columns ----------
   const olga = await browser.open('olga', '/staff');
   await switchTo(olga, 'Team');
+  assert.equal(await olga.run("document.activeElement.closest('#team-work') && document.activeElement.textContent"), 'Team', 'the keyboard stays on the switch');
   await olga.sees(card('anna', 'ada'));
   assert.deepEqual(await olga.run(`[...document.querySelectorAll('${TEAM} .tw-col')].map((node) => node.dataset.who.split('@')[0])`), ['none', 'anna', 'bea', 'ben', 'cleo', 'olga'], '"Without a person" first, then the alphabet');
   assert.match(await olga.text(TEAM + ' h2'), /^Team 4 people in · 1 away · 3 without a person$/);

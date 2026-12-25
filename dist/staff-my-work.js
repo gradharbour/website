@@ -311,6 +311,7 @@ export function showWork(part, person = null) {
   team.classList.toggle('is-off', list);
   if (open && !own) read({ quiet: true }); // else it is read because it comes on screen
   const shown = list ? root : team;
+  if (!list) team.dispatchEvent(new Event('gh:open')); // its head is made the first time, and the keyboard goes there
   (shown.querySelector(person ? '.wk-back' : '.wk-switch [aria-pressed="true"]') || shown).focus({ preventScroll: true });
 }
 function build() {

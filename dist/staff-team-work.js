@@ -182,7 +182,8 @@ function paint() {
 whenStaffReady((session) => {
   if (!root || !givesWork()) return;
   me = session;
-  onTabOpen(root, () => { if (!parts) build(); if (!team || stale || changedAt || isOld(askedAt, AGAIN)) read(); else paint(); });
+  root.addEventListener('gh:open', build, { once: true });
+  onTabOpen(root, () => { if (!team || stale || changedAt || isOld(askedAt, AGAIN)) read(); else paint(); });
   addEventListener('gh:changed', ({ detail }) => { if (detail.all || detail.changes.some(({ area }) => ['work', 'queue', 'messages', 'tasks', 'engine', 'other'].includes(area))) heard(); });
   addEventListener('gh:live', () => { if (!team || !onScreen(root)) return; if (stale || (changedAt && isOld(askedAt, QUIET))) catchUp(); else stamp(); });
   for (const name of ['gh:work-changed', 'gh:roles-done']) addEventListener(name, mine);
