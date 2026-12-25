@@ -19,7 +19,8 @@ const BACKUP_BYTES_PER_CALL = 10000000; // held in memory at once; the size of a
 const BACKUP_ROWS_PER_CALL = 10000;
 const BACKUP_ROW_BYTES = 2000;
 // job_finds: found again at any time (Operations > Jobs found > Requests > Read every employer again), and it can be the largest table of all.
-const BACKUP_SKIP_TABLES = new Set(['account_sessions', 'account_login_attempts', 'account_email_codes', 'job_mailbox_states', 'signup_rate_limits', 'd1_migrations', 'job_finds']);
+// job_fits: which of those jobs suit whom. It points at job_finds and is worked out again; the roles made from it are in matches.
+const BACKUP_SKIP_TABLES = new Set(['account_sessions', 'account_login_attempts', 'account_email_codes', 'job_mailbox_states', 'signup_rate_limits', 'd1_migrations', 'job_finds', 'job_fits']);
 
 // A row as JSON: binary values (none today) become {"$base64": ...} so no byte is lost.
 function backupValue(_key, value) {

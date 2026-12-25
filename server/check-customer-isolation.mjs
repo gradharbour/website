@@ -21,7 +21,11 @@ for (const name of sqlFiles) {
 }
 const journal = JSON.parse(await readFile(new URL('meta/_journal.json', migrations), 'utf8')).entries;
 assert.deepEqual(journal.map((entry) => entry.tag + '.sql'), sqlFiles, 'the journal lists every migration, in order');
-journal.forEach((entry, index) => assert.equal(entry.idx, index, entry.tag + ' has the next number'));
+// Numbers follow one another without a gap. 46 belongs to 0049, which is made on another branch: until that file is here its number stays free,
+// and nobody else may take it. This line can go once 0049 is merged.
+const free = sqlFiles.some((name) => name.startsWith('0049')) ? [] : [46];
+const numbers = Array.from({ length: journal.length + free.length }, (_, index) => index).filter((index) => !free.includes(index));
+assert.deepEqual(journal.map((entry) => entry.idx), numbers, 'every migration has the next number');
 assert.equal(new Set(sqlFiles.map((name) => name.slice(0, 4))).size, sqlFiles.length, 'no two migrations share a number');
 
 class Statement {

@@ -26,7 +26,8 @@ const RETENTION = Object.freeze({
   // that customer is deleted) stays. The do-not-contact list (hiring_contact_optouts) is kept for ever, so an opt-out holds.
   hiringContactDays: 730,
   // Jobs from Scrape Studio (job_finds; adverts, no personal data): closed ones, counted from when they closed, and open ones that
-  // neither a change nor a whole list has named since. Requests to it that are over, counted from when they were made.
+  // neither a change nor a whole list has named since. Which customers a job suited (job_fits) goes with the job. Requests to it that are
+  // over, counted from when they were made; one that repeats stays until somebody cancels it.
   jobsClosedDays: 60,
   jobsOpenDays: 180,
   scrapeRequestsDays: 90,
@@ -63,7 +64,7 @@ async function retentionRun(env, at = now()) {
     stmt(db, `DELETE FROM hiring_contacts WHERE updated_at < ? AND NOT EXISTS (SELECT 1 FROM hiring_contact_sends s
       WHERE s.email = hiring_contacts.email)`, before(RETENTION.hiringContactDays)),
     stmt(db, "DELETE FROM job_finds WHERE (status <> 'open' AND closed_at < ?) OR (status = 'open' AND max(updated_at, COALESCE(listed_at, '')) < ?)", before(RETENTION.jobsClosedDays), before(RETENTION.jobsOpenDays)),
-    stmt(db, "DELETE FROM scrape_requests WHERE state IN ('done', 'failed', 'cancelled') AND asked_at < ?", before(RETENTION.scrapeRequestsDays)),
+    stmt(db, "DELETE FROM scrape_requests WHERE state IN ('done', 'failed', 'cancelled') AND repeat IS NULL AND asked_at < ?", before(RETENTION.scrapeRequestsDays)),
     stmt(db, 'DELETE FROM ops_runs WHERE started_at < ?', before(RETENTION.opsDays)),
     stmt(db, 'DELETE FROM ops_error_counts WHERE day < ?', before(RETENTION.opsDays).slice(0, 10)),
     stmt(db, 'DELETE FROM ops_alerts WHERE resolved_at IS NOT NULL AND resolved_at < ?', before(RETENTION.opsDays)),

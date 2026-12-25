@@ -330,6 +330,13 @@
       "when": 1800201600000,
       "tag": "0049_team_work",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "6",
+      "when": 1800288000000,
+      "tag": "0050_jobs_to_lists",
+      "breakpoints": true
     }
   ]
 }
