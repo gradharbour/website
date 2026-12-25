@@ -22,6 +22,7 @@ own tests/demo_papers.py
 own CLAUDE.md
 own .claude/agents/apply-assistant.md
 own .claude/agents/inbox-monitor.md
+own .claude/agents/quality-auditor.md
 
 # --- What stays out: nothing here may send, sign in, or read a mailbox, and there is one dashboard, the one of the website
 out tools/apply_form.py it presses Submit and ticks boxes; a named person of the team does that
@@ -217,3 +218,5 @@ ok +351 000 000
 ok 031403142
 # an address that a test expects the tool to refuse
 ok pass@gradharbour.com
+# the address on the website's own contact page
+ok support@gradharbour.com

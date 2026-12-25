@@ -27,7 +27,7 @@ GREENHOUSE = {
     "fivetran": "Fivetran", "pagerduty": "PagerDuty", "zscaler": "Zscaler", "coinbase": "Coinbase",
 }
 ASHBY = {
-    "vanta": "Vanta", "harvey": "Harvey", "notion": "Notion", "ramp": "Ramp",
+    "vanta": "Vanta", "harvey": "Harvey", "notion": "Notion", "ramp": "Ramp", "wayflyer": "Wayflyer",
     "linear": "Linear", "deel": "Deel", "openai": "OpenAI", "cohere": "Cohere",
 }
 LEVER = {"palantir": "Palantir", "spotify": "Spotify", "mistral": "Mistral AI"}

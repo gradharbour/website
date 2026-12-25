@@ -18,6 +18,11 @@ Only the team and the tool read these files. No page of the website and no file 
   and the role, and a stop counts at once) and `tests/test_gradharbour_run.py`. How to use them: `applyjet/docs/gradharbour.md`. What the
   website says and takes: `docs/AGENT-LINK.md`.
 
+- What `apply-desk/` did better was carried over: `gradharbour/truth.py` (the checks of a CV and the scorecard), `linkedin_profile.py` (the
+  profile check), `sources_ie.py` (employers in Ireland), `same_words.py` (titles and languages) and `ai_tells.txt`, each with its tests.
+- The rules for people and agents are in `applyjet/gradharbour/rules/`: `CV-RULES.md`, `PLAYBOOK.md`, `COMPANY.md` and `RUN.md`. They are made
+  from the pages of the same names in `apply-desk/` and from its `AUTOPILOT.md`. When a rule changes, change it there.
+
 Three files in `applyjet/gradharbour/upstream/` say what the folder is:
 
 | File | What it says |

@@ -48,7 +48,7 @@ python gradharbour/run.py finish nora-byrne      # sends everything, reports the
 
 An agent (Claude Code, Codex or a person) starts the first one once an hour, does what the plan says, customer after customer, and ends each of them with `finish`.
 
-- **`start` needs no model.** It reads GradHarbour's list, does what the team asked for first, sends what a lost network left behind, looks at the open job boards once for everybody and at the page Jobs found, and puts the best jobs on each customer's list. No word about a customer goes into a question to a board. It does not ask LinkedIn, Indeed, Workday, IrishJobs or the feeds of `tools/find_jobs.py`.
+- **`start` needs no model.** It reads GradHarbour's list, does what the team asked for first, sends what a lost network left behind, looks once for everybody at the page Jobs found, the open job boards and the lists that employers in Ireland publish on Workable, Personio and, when the team switched it on for somebody, Workday (`gradharbour/sources_ie.py`), and puts the best jobs on each customer's list. No word about a customer goes into a question to a board. It does not ask LinkedIn, Indeed, IrishJobs or the feeds of `tools/find_jobs.py`: `gradharbour/rules/PLAYBOOK.md` says who looks there.
 - **Nothing to do?** Then it says so, reports the run and ends with exit code 3. No model is needed, and nobody is held at GradHarbour. Exit code 1 is a real problem, with the reason.
 - **The team hears every step.** Each command of `tools/applyjet.py` tells GradHarbour how far the work is, at most once a minute for all customers together. The work goes on when that call fails.
 - **`STOP` means stop.** When the team pauses a customer, ends the service or closes the run, the next command for them refuses. Do nothing more for them, run `finish`, go on with the next customer. Papers that were ready stay here and go when the team switches the work on again.
@@ -58,7 +58,24 @@ An agent (Claude Code, Codex or a person) starts the first one once an hour, doe
 - **On a computer that is thrown away** (a cloud run): `finish nora-byrne --cloud` deletes her folder and her data there, after GradHarbour has everything.
 - **On a computer that stays on:** `python gradharbour/run.py watch --run "<the command that starts your agent>"` listens to the team and starts the agent for an order. Without `--run` it only listens.
 
-By hand, for one customer or to look first:
+## The CV: what is checked, and what the team sees
+
+`gates` stops a CV when a fact, a title, a date, a degree, a skill or a number is not in the confirmed facts, when the wording reads like a machine or like another customer's CV, when the pages, the summary, the skills or the bullets are not as the team set them, when the Word file does not read back whole, and when our scorecard is under the team's lowest score. The rules in words: `gradharbour/rules/CV-RULES.md`. The checks: `gradharbour/truth.py`.
+
+```bash
+python gradharbour/truth.py brief <job id> --client nora-byrne    # before writing: the words that count, the pages, the order
+python tools/applyjet.py gates <md> <jd> <docx> --id <job id> --client nora-byrne
+```
+
+What the last `gates` found is in `data/checks/<job id>.json` of the customer's folder. It goes to GradHarbour with the CV: the score with its parts, the pages, the words found and missing, and every check with its note. The team sees it beside the CV. Three versions that fail: a person takes the CV.
+
+## The LinkedIn profile check
+
+A service of its own, in 12 parts with 100 points: `python gradharbour/linkedin_profile.py new --client nora-byrne`, then `score`, `start`, `draft`, `agree`, `report` and `deliver`. It writes only what the confirmed facts prove, compares titles and dates with the facts, and sends nothing without `--send`. Nobody signs in to LinkedIn: a person pastes the text of the profile, and the customer changes the profile.
+
+## By hand
+
+For one customer, or to look first:
 
 ```bash
 python tools/gradharbour.py roster --save        # who is new, who left, who is paused
@@ -107,6 +124,10 @@ All of this ran on one computer with GradHarbour's real code and made-up people,
 export GRADHARBOUR_CODE=/path/to/a/copy/of/the/website     # there once: node server/build.mjs
 python tests/test_gradharbour.py                           # without GRADHARBOUR_CODE: a small stand-in
 python tests/test_gradharbour_run.py                       # the hour. Without GRADHARBOUR_CODE it is skipped
+python tests/test_truth.py                                 # the checks of a CV
+python tests/test_sources_ie.py                            # the lists of employers in Ireland
+python tests/test_linkedin_profile.py                      # the profile check
+python tests/test_carried_over.py                          # what the older toolkit proved, and the pages in gradharbour/rules/
 ```
 
 ## Another project instead of GradHarbour

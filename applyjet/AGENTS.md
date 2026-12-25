@@ -178,7 +178,7 @@ The gates count for exactly this form address, resume and letter. When one of th
 | `clients/<id>/` | One folder for each client, with the same folders inside. Never in git (`docs/clients.md`). |
 | `config/` | `applyjet.json`: the standard of everything that Customize can change. `schema.json`: what is allowed. |
 | `data/settings/` | What a run fetched from the dashboard: `config.json`, `schedule.json`, `cloud_control.json`. Gitignored. |
-| `prompts/`, `.claude/agents/`, `.claude/skills/` | The standard texts of 9 prompts, 15 agents, 3 skills. Read them with `tools/config.py`. |
+| `prompts/`, `.claude/agents/`, `.claude/skills/` | The standard texts of 9 prompts, 16 agents, 3 skills. Read them with `tools/config.py`. |
 | `data/applications.json` | The tracker. `data/applyjet.db` has the same for all clients; both are defined in `db/schema.json`. |
 | `data/scores.csv`, `data/ats_hound_dict.json` | ATS score log; ATS Hound dictionary (`docs/ats_hound.md`). |
 | `jobs/`, `data/confirmations/`, `reports/` | Job ads and evaluations; submit screenshots; CRM reports. Gitignored. |

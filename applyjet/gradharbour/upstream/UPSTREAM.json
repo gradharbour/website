@@ -4,8 +4,8 @@
  "date": "2026-12-24T13:55:06Z",
  "licence": "MIT, the text is in applyjet/LICENSE",
  "lists": {
-  "allow.txt": "2329209a46282e1a335f52c75995ca2911fad113dc1bdd991138cba62e830909",
-  "changes.txt": "6b6e963130d58eba3b1ab19e8c4b4e908f0ebbde2771b9eb715cf8425409a7e2"
+  "allow.txt": "d306cbfdcb7d878cf521c12a6714c0784a371c54d2da7a524a8412325af21b23",
+  "changes.txt": "2237b807a1b6d35edc56d060c5c786d63f479691d7a9fa22df3b06d487c81f76"
  },
  "replaced": {
   ".claude/agents/apply-assistant.md": "754dbc385216ef92fa9a631b3a0fe175acbbb003b3393b4659908adb1e93a865",
@@ -38,7 +38,7 @@
   ".claude/skills/job-eval/SKILL.md": "091dfdcf90154d63d6ef7ad0c8edb01870fe311b3f4be82af7968d8f02e966ca",
   ".gitattributes": "9a0ec79be68d6fcbdbc63895af3250a37759f6b0d3b7510d629918c4aa46add8",
   ".gitignore": "6d050e7fb93dee919cea280e9a615262cb3fa49f913885cfa7c00160d7761550",
-  "AGENTS.md": "43f336ae3520989816642997b8c28d87dab4ba0cf7795fa75e029a37b22cf9b0",
+  "AGENTS.md": "e65fba09ea4e968b1511e78b5eba86cc11ce932ba1a5432fc52a68fa11572495",
   "LICENSE": "a9f7d105b3c40ca235e9b3759588a9184439950901cd40f672b76f40e69948ed",
   "THIRD_PARTY.md": "fd3ede0f37c4182ebf8f8cba5c38429d85c3df8bf8ca50e073c7cc81eb63c4cb",
   "clients/README.md": "be0f7609d0ae3a4efcbb402c494713d8ce6a38d1acdf6445d33ec060884c687d",
@@ -119,7 +119,7 @@
   "tests/test_format.py": "42aa2f876f594c624415279f392735335184b67594d14375accc13f3bc4454ce",
   "tests/test_search.py": "6260f62de6cac562c8bdb47d2b3f287a12fbf6be377ace1582405e20462c207f",
   "tests/test_world.py": "543a32a3daa51c4a0e2a03314bde0f524941a3835000b66b00419f901bbb594d",
-  "tools/agent_log.py": "6398714e72435307370e9a19603251a82ca9af58c2b2d2821d3d2bc4e6f733d4",
+  "tools/agent_log.py": "e3b0e54ed3d28c41330b3c52ec62814a88a86f5822e60dfda720669dd32993a7",
   "tools/applyjet.py": "1df6f3583a4a989535678bfb1a0c5976d4dbc1d4d5bfb99c7122d18408c5e760",
   "tools/ats_boards.py": "0b54a06ab7c014bfac9db98aadcac7fc2d969db4141a5e350c432c5c35c7dcdd",
   "tools/ats_hound.py": "1accaf7f2ed7f10ec096b42b806dc77c42715b261b2d628872d0bb5602cb8646",
@@ -128,7 +128,7 @@
   "tools/check_agents.py": "062e9c8316550ae973c9e5caa61c6df73d701a45bdac635eb92438b0c3384d5f",
   "tools/check_links.py": "096ec20f060a2669bb06fe4a5bd95dd4cc0dd28e595a14cc784e18d7e3ddff22",
   "tools/clients.py": "091685041440c88ce9e0f7ca1cecb0bf9c45086b32862afc4b311bc499eaef1d",
-  "tools/companies.py": "f9421237ad04b637e47263d40e3bfa1b95230dcc0ceec1d84d4781e04e4cf558",
+  "tools/companies.py": "85ce2ed36a75d59edba996b0f6bfc5ae2be2cb1033ab6532627b00dd692bb29a",
   "tools/config.py": "469127a1ec6d29b9db03b861ae737fd04f146c2d35707126ed61ffae656b3b6a",
   "tools/db.py": "ac953356fbe6ac08402b4890a6ca8c4e42a49dd3284aac244e4e13bbc5851c69",
   "tools/db_sync.py": "3a3878b28b029f04a6a98fb6c0229e6dbd39b250d39d7d80e9a1c4a48743d8dd",

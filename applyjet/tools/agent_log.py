@@ -18,7 +18,7 @@ import argparse, datetime as dt, json, os, sys, uuid
 import ws
 
 PATH = ws.path("data", "agent_log.jsonl")
-AGENTS = ["coordinator", "scout", "screener", "resume-writer", "resume-qa", "ats-hound", "tracker", "inbox-monitor", "outreach-drafter", "apply-assistant", "cover-letter-writer", "interview-coach", "salary-scout", "brain", "client-worker"]
+AGENTS = ["coordinator", "scout", "screener", "resume-writer", "resume-qa", "ats-hound", "tracker", "inbox-monitor", "outreach-drafter", "apply-assistant", "cover-letter-writer", "interview-coach", "salary-scout", "brain", "client-worker", "quality-auditor"]
 
 
 def now():

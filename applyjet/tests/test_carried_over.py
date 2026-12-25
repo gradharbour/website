@@ -1,11 +1,12 @@
 """Rules that the older toolkit (apply-desk/) proved with its tests and that nothing else here proved yet: titles that mean the same, languages,
-sponsorship, places in Ireland, the day a job was posted, and what is proof.
+sponsorship, places in Ireland, the day a job was posted, and what is proof. And the pages in gradharbour/rules/ say what the tools do.
 
   python tests/test_carried_over.py [-v]
 
 No network. The customers and employers are made up.
 """
 import os
+import re
 import sys
 import unittest
 from unittest import mock
@@ -16,7 +17,9 @@ sys.path.append(os.path.join(ROOT, "gradharbour"))
 import ats_boards  # noqa: E402
 import gradharbour as gh  # noqa: E402
 import run_schedule  # noqa: E402
+import humanize_check  # noqa: E402
 import same_words  # noqa: E402
+import truth  # noqa: E402
 import world  # noqa: E402
 
 SDR = "Sales Development Representative"
@@ -49,6 +52,11 @@ class Search(unittest.TestCase):
         for place in ("Dublin", "Dublin 2", "Cork", "Galway, County Galway", "Limerick"):
             self.assertTrue(fits("You sell software to shops.", location=place)["ok"], place)
         self.assertFalse(fits("You sell software to shops.", location="London, UK")["ok"])
+
+    def test_no_employer_is_lost(self):
+        """The Irish employers whose own boards the older toolkit read."""
+        self.assertLessEqual({"intercom", "stripe", "toast", "mongodb"}, set(ats_boards.GREENHOUSE))
+        self.assertIn("wayflyer", ats_boards.ASHBY)
 
     def test_the_day_it_was_posted(self):
         """Greenhouse changes updated_at with every edit of an advert, so an old job looked new. Not known is better than wrong."""
@@ -135,6 +143,47 @@ class Proof(unittest.TestCase):
         self.assertIn("Skills they named: Salesforce, Excel", draft)
         self.assertNotIn("outbound", draft)
         self.assertEqual(gh.looking_for(ctx)["keywords"], ["outbound"])
+
+
+class Rules(unittest.TestCase):
+    """The pages for people say what the tools do: gradharbour/rules/."""
+    PAGES = {}
+
+    @classmethod
+    def setUpClass(cls):
+        for name in ("CV-RULES", "PLAYBOOK", "COMPANY", "RUN"):
+            with open(os.path.join(ROOT, "gradharbour", "rules", name + ".md"), encoding="utf-8") as f:
+                cls.PAGES[name] = f.read()
+
+    def test_the_commands_are_there(self):
+        for name, text in self.PAGES.items():
+            for path in re.findall(r"`python (\S+\.py)", text) + re.findall(r"`((?:tools|gradharbour|docs|profile\.template)/[\w./]+\.\w+)", text):
+                self.assertTrue(os.path.isfile(os.path.join(ROOT, path)), (name, path))
+
+    def test_no_command_of_the_older_toolkit(self):
+        for name, text in self.PAGES.items():
+            self.assertNotRegex(text.split("\n## How this")[0], r"\b(?:autopilot|tailor|sync)\.py|status\.csv|record\.md|profile\.md|new_client|apply-desk", name)
+
+    def test_the_numbers(self):
+        text = self.PAGES["CV-RULES"]
+        for key, said in (("gh.summary", "40 words at most"), ("gh.skills", "- 3 groups"), ("gh.audit", "at least 80")):
+            self.assertIn(str(truth.STANDARD[key]), said)
+            self.assertIn(said, text)
+        self.assertIn(f"{truth.LETTER[0]} to {truth.LETTER[1]} words", text)
+        self.assertEqual(sorted(int(n) for n in re.findall(r"^\| [\w ]+ \| (\d+) \|", text, re.M)), sorted(truth.FULL.values()))
+        now, recent, _ = truth.BULLETS["full"]
+        self.assertIn(f"The job now 4 to {now} bullets, earlier ones 3 to {recent}", text)
+
+    def test_every_banned_word_is_stopped(self):
+        said = re.search(r"Never use \(checked\): (.+?)\. The whole list", self.PAGES["CV-RULES"])[1]
+        for word in said.split(", "):
+            line = f"The team {word} the plan for the shop in Cork."
+            self.assertTrue(truth.wording([line]) or humanize_check.check("- " + line), word)
+
+    def test_the_reasons_for_a_person(self):
+        for reason, _ in gh.NEEDS_PERSON:
+            for name in ("PLAYBOOK", "RUN"):
+                self.assertIn(f"`{reason}`", self.PAGES[name])
 
 
 if __name__ == "__main__":

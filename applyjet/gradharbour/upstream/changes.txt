@@ -2170,3 +2170,27 @@ _NOT_VISA = re.compile(r"\bsponsored (?:products?|brands?|display|ads?|content|p
 ====
 _NOT_VISA = re.compile(r"\bsponsored (?:products?|brands?|display|ads?|content|posts?|links?|listings?|search|placements?|by|events?|articles?|messag\w*|tv)\b|\bsponsor(?:ing|s)? (?:local|events?|teams?|the|a|an|conferences?|sports?|charit\w*|communit\w*)\b(?! (?:\w+ ){0,3}(?:visas?|permits?)\b)"
 >>>>
+
+=== tools/companies.py
+why: an employer in Dublin whose board the older toolkit of GradHarbour read
+<<<<
+    "vanta": "Vanta", "harvey": "Harvey", "notion": "Notion", "ramp": "Ramp",
+====
+    "vanta": "Vanta", "harvey": "Harvey", "notion": "Notion", "ramp": "Ramp", "wayflyer": "Wayflyer",
+>>>>
+
+=== tools/agent_log.py
+why: the Quality department of GradHarbour reports its runs too
+<<<<
+AGENTS = ["coordinator", "scout", "screener", "resume-writer", "resume-qa", "ats-hound", "tracker", "inbox-monitor", "outreach-drafter", "apply-assistant", "cover-letter-writer", "interview-coach", "salary-scout", "brain", "client-worker"]
+====
+AGENTS = ["coordinator", "scout", "screener", "resume-writer", "resume-qa", "ats-hound", "tracker", "inbox-monitor", "outreach-drafter", "apply-assistant", "cover-letter-writer", "interview-coach", "salary-scout", "brain", "client-worker", "quality-auditor"]
+>>>>
+
+=== AGENTS.md
+why: with the Quality department of GradHarbour there are 16
+<<<<
+| `prompts/`, `.claude/agents/`, `.claude/skills/` | The standard texts of 9 prompts, 15 agents, 3 skills. Read them with `tools/config.py`. |
+====
+| `prompts/`, `.claude/agents/`, `.claude/skills/` | The standard texts of 9 prompts, 16 agents, 3 skills. Read them with `tools/config.py`. |
+>>>>
