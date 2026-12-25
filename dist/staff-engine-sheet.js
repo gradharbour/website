@@ -5,11 +5,11 @@
 // What is stored is a code, what is shown is its label. A value is saved as soon as it is chosen, with the version this page last saw.
 import { api } from '/portal-shared.js';
 import { closeSheet, openSheet } from '/dash-detail.js';
-import { customerChanged, openCustomer } from '/staff-crm-kit.js';
+import { customerChanged, dublinDay, openCustomer } from '/staff-crm-kit.js';
 import { writeAgain } from '/staff-cv-again.js';
 import { choiceRow } from '/staff-pick.js';
 import { keepFocus, shortWhen } from '/staff-desk.js';
-import { act, chip, el, note, person, plural } from '/staff-customer-kit.js';
+import { act, chip, el, longDay, note, person, plural } from '/staff-customer-kit.js';
 
 // ---------- Words ----------
 const EMPTY = { goal: 'None', owner: 'Nobody', 'gh.sections': 'As "Order of sections"' };
@@ -26,7 +26,7 @@ export function valueText(entry, value) {
 // Where a customer stands: running, paused, ready or blocked. From the server's own state (autopilotStatesFor in applydesk-autopilot.mjs),
 // and blocked too when nobody can start them because their permission to work has ended.
 export const place = (row) => (row.running && !['service-off', 'service-ended'].includes(row.state) ? 'running' : ['paused', 'ready'].includes(row.state) && !row.visaEnded ? row.state : 'blocked');
-export const stateChip = (row) => (row.deleting ? chip('Being deleted', 'bad') : chip(...{ running: ['Running', 'good'], paused: ['Paused', 'warn'], ready: ['Ready', 'info'], blocked: ['Blocked', 'bad'] }[place(row)]));
+export const stateChip = (row) => (row.deleting ? chip('Being deleted', 'bad') : chip(...{ running: ['Running', 'good'], paused: [row.pausedUntil ? 'Paused until ' + longDay(row.pausedUntil) : 'Paused', 'warn'], ready: ['Ready', 'info'], blocked: ['Blocked', 'bad'] }[place(row)]));
 // Why the tool does nothing for a customer, and where that is repaired: the tab of their window and the part of it.
 export function problemOf(row) {
   if (row.deleting) return ['Being deleted', 'account'];
@@ -37,6 +37,15 @@ export function problemOf(row) {
   if (row.visaEnded) return ['Permission to work ended', 'details', 'Right to work'];
   if (row.facts === 'check') return ['Facts to check', 'details', 'Facts for the CV'];
   return null;
+}
+
+// The box for the day of a pause: from tomorrow on in Dublin, up to a year. pick(day) is called when the button is pressed, so typing a date
+// changes nothing yet.
+export function dayBox(button, pick) {
+  const ahead = (days) => dublinDay(new Date(Date.parse(dublinDay() + 'T12:00:00Z') + days * 86400000));
+  const day = el('input', { type: 'date', name: 'pausedUntil', required: true, min: ahead(1), max: ahead(364), 'data-id': 'until:day' });
+  return el('form', { class: 'es-until', onsubmit: (event) => { event.preventDefault(); if (day.reportValidity()) pick(day.value); } },
+    el('label', { class: 'es-field' }, 'Start again by itself on', day), el('button', { type: 'submit', class: 'button secondary compact', 'data-id': 'until:save', text: button }));
 }
 
 // ---------- One control ----------
@@ -187,7 +196,7 @@ export async function openSettings({ id, name = '', opener = null, tab = 'search
   const said = el('p', { class: 'cd-said', role: 'status', tabindex: '-1' }), content = el('div', { class: 'es-sheet' }, note('Loading the settings…'));
   // news: read after somebody else's change, and taken when it is drawn. Until then a save goes with what this person sees, so the server says
   // when that is no longer so.
-  let model = null, news = null, waiting = 0, chain = Promise.resolve();
+  let model = null, news = null, waiting = 0, untilOpen = false, chain = Promise.resolve();
   const paint = calmly(content, () => { if (!waiting) draw(); }), again = writeAgain(id); // the same part each time, so what is open in it stays
   typed.clear();
   const mine = openFor = { id, answer: (next) => { if (!waiting) { news = next; paint(); } } };
@@ -219,11 +228,14 @@ export async function openSettings({ id, name = '', opener = null, tab = 'search
 
   const leaveFor = (detail) => { closeSheet(); openCustomer({ id, email: model.customer.email, ...detail }); };
   function head() {
-    const { state, running, missing, usedSince, toolReads, changed } = model;
+    const { state, running, missing, usedSince, toolReads, changed, started, pausedUntil } = model;
     const can = running || ['ready', 'paused'].includes(state) && !missing.length, problem = problemOf(model);
     return el('div', { class: 'es-head', 'data-setting': 'running' },
       el('div', { class: 'cd-ws-row' }, stateChip(model), el('button', { type: 'button', class: 'button ' + (running ? 'secondary' : 'primary') + ' compact', 'data-id': 'running', disabled: !can, text: running ? 'Pause' : 'Start',
-        onclick: () => save({ running: !running }, running ? 'Paused. Nothing new is done for this customer.' : 'Started. The customer gets an email.') })),
+        onclick: () => save({ running: !running }, running ? 'Paused. Nothing new is done for this customer.' : 'Started. The customer gets an email.') }),
+        started && !model.deleting && !untilOpen ? el('button', { type: 'button', class: 'gh-link-button', 'data-id': 'until', text: pausedUntil ? 'Another day' : 'Pause until a day', onclick: () => { untilOpen = true; draw(); content.querySelector('[data-id="until:day"]').focus(); } }) : null,
+        pausedUntil && !untilOpen ? el('button', { type: 'button', class: 'gh-link-button', 'data-id': 'until:none', text: 'Stay paused without a day', onclick: () => save({ running: false }, 'Paused until somebody starts it again.') }) : null),
+      untilOpen ? dayBox('Pause until this day', (day) => { untilOpen = false; save({ pausedUntil: day }, 'Paused. It starts again by itself in the morning of ' + longDay(day) + '.'); }) : null,
       missing.length ? el('ul', { class: 'cd-needs' }, missing.map((text) => el('li', { text }))) : null,
       problem ? act(problem[0] + ': go there', () => leaveFor({ tab: problem[1], part: problem[2] })) : null,
       note(usedSince ? 'The tool works with these settings since ' + shortWhen(usedSince) + '.' : toolReads ? 'The tool takes these settings with its next run.' : 'No tool that reads these settings is connected yet. They are kept for it.'),

@@ -86,7 +86,7 @@ assert.equal(overview.totals.interviews, 1);
 assert.equal(overview.totals.replies, 1);
 assert.equal(overview.totals.replyRate, 50);
 assert.deepEqual(overview.pipeline.map((row) => row.id).sort(), ['a-a', 'a-b']);
-assert.ok(overview.pipeline.every((row) => Object.keys(row).sort().join() === 'atsKind,atsLimits,atsMissing,atsScore,candidateId,company,coverLetter,cvFilename,cvVersionId,email,evidenceUrl,followUpOn,id,name,notes,phone,role,status,submittedOn,updatedAt,url'));
+assert.ok(overview.pipeline.every((row) => Object.keys(row).sort().join() === 'atsKind,atsLimits,atsMissing,atsScore,candidateId,company,coverLetter,cvFilename,cvVersionId,email,evidenceUrl,followUpOn,id,name,notes,phone,replied,role,sentOn,source,status,submittedOn,updatedAt,url'));
 // Rows without a CV or a cover-letter record show empty values, never another application's.
 assert.ok(overview.pipeline.every((row) => row.cvFilename === null && row.atsScore === null && row.atsKind === null && row.coverLetter === null));
 assert.ok(overview.pipeline.every((row) => Array.isArray(row.atsMissing) && row.atsMissing.length === 0 && row.url === 'https://example.com/job'));
@@ -866,7 +866,7 @@ console.log('Passed Today and Customers with real amounts of data: sent dates, r
 
   await part('WhatsApp numbers', async () => {
     const typed = ['087 123 4567', '+353 (0)87 123 4567', '00353 87 123 4567', '555 12', ''];
-    const page = await command('pipeline', { fetch: instead({ overview: edit((answer) => ({ ...answer, pipeline: answer.pipeline.map((row, index) => ({ ...row, phone: typed[index] ?? null })) })) }) });
+    const page = await command('pipeline', { search: '?sort=changed', fetch: instead({ overview: edit((answer) => ({ ...answer, pipeline: answer.pipeline.map((row, index) => ({ ...row, phone: typed[index] ?? null })) })) }) });
     await page.until(() => page.rows().length, 'the applications');
     const links = typed.map((_, index) => {
       page.rows()[index].querySelector('[data-part="more"]').click();

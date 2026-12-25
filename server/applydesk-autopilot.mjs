@@ -176,7 +176,7 @@ async function autopilotState(db, env, candidateId) {
   ]);
   const { state, missing } = autopilotAssess({ row, cv, permission, deletion, liveApply: services.some((live) => AGENT_STAGE_SERVICES.apply.includes(live.service)) });
   const visaExpired = Boolean(permission && applydeskVisaExpired(permission.profile_json));
-  return { state, running: row?.running === 1, lastRun: lastRun ? { ...lastRun, problems: runProblems(lastRun.problems) } : null, missing, visaExpired, dailyCap: row?.daily_cap ?? AUTOPILOT_DEFAULT_CAP, version: row?.version ?? 0,
+  return { state, running: row?.running === 1, lastRun: lastRun ? { ...lastRun, problems: runProblems(lastRun.problems) } : null, missing, visaExpired, dailyCap: row?.daily_cap ?? AUTOPILOT_DEFAULT_CAP, version: row?.version ?? 0, pausedUntil: row?.paused_until ?? null,
     mailbox: Boolean(mailbox?.heard), mailboxReconnect: Boolean(mailbox?.disconnected_at), mailboxAction: mailbox?.disconnected_at ? APPLYDESK_RECONNECT : null };
 }
 
@@ -201,7 +201,7 @@ async function autopilotSave(request, env, user, id) {
   const [saved] = await batch(db, [
     stmt(db, `INSERT INTO applydesk_autopilot (candidate_id, running, daily_cap, started_at, version, updated_by, updated_at) VALUES (?, ?, ?, ?, 1, ?, ?)
       ON CONFLICT(candidate_id) DO UPDATE SET running = excluded.running, daily_cap = excluded.daily_cap, started_at = COALESCE(applydesk_autopilot.started_at, excluded.started_at), version = applydesk_autopilot.version + 1,
-        updated_by = excluded.updated_by, updated_at = excluded.updated_at WHERE applydesk_autopilot.version = ? RETURNING version`,
+        paused_until = ${data.action === 'cap' ? 'applydesk_autopilot.paused_until' : 'NULL'}, updated_by = excluded.updated_by, updated_at = excluded.updated_at WHERE applydesk_autopilot.version = ? RETURNING version`,
       id, running, cap, data.action === 'start' ? at : null, user.email, at, data.version),
     auditStaff(db, user, label, id, at, true),
   ]);

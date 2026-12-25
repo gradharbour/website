@@ -185,16 +185,6 @@ function workCounted(kind) {
   return `SELECT ${role ? "customer, name, CASE WHEN step = 'ready-to-decide' THEN step END AS step," : ''} own, lead, MIN(since) AS first, SUM(${role ? 'NOT stopped' : '1'}) AS open, SUM(${role ? 'NOT stopped AND ' : ''}hot = 2) AS late, SUM(${role ? 'NOT stopped AND ' : ''}hot = 1) AS soon, SUM(${role ? 'stopped' : '0'}) AS stopped
     FROM (SELECT ${what()}, ${own} AS own, ${role ? workCustomer() : 'c.lead_email AS lead'} FROM ${from(null)} ${role ? WORK_NAMES : ''} WHERE ${where}) GROUP BY ${role ? "customer, step = 'ready-to-decide', " : ''}own, lead`;
 }
-// What each person finished today. A task counts for who ticked it, not for who had it.
-const WORK_DONE = {
-  role: 'SELECT recorded_by AS person, COUNT(*) AS n FROM applications WHERE created_at >= :day_start AND recorded_by IS NOT NULL GROUP BY +recorded_by',
-  task: "SELECT done_by AS person, COUNT(*) AS n FROM staff_tasks WHERE done_at >= :day_start AND +status = 'done' AND done_by IS NOT NULL GROUP BY +done_by",
-  call: "SELECT done_by AS person, COUNT(*) AS n FROM intro_calls WHERE done_at >= :day_start AND +status IN ('done', 'no_show') AND done_by IS NOT NULL GROUP BY +done_by",
-  'follow-up': 'SELECT followed_up_by AS person, COUNT(*) AS n FROM applications WHERE followed_up_at >= :day_start AND followed_up_by IS NOT NULL GROUP BY +followed_up_by',
-  support: 'SELECT actor_email AS person, COUNT(DISTINCT message_id) AS n FROM support_replies WHERE created_at >= :day_start AND actor_email IS NOT NULL GROUP BY +actor_email',
-  website: 'SELECT replied_by AS person, COUNT(*) AS n FROM public_enquiries WHERE created_at >= :month_ago AND replied_at >= :day_start AND replied_by IS NOT NULL GROUP BY +replied_by',
-};
-
 // The values of all questions. me: whose list it is.
 function workValues(team, me = null, customers = null) {
   const { today, settings } = team, at = Date.now(), before = (hours) => new Date(at - hours * 3600000).toISOString();
@@ -309,6 +299,10 @@ const WORK_BOARD_DONE = {
   draft: "SELECT d.id, d.subject AS title, NULL AS who, d.sent_at AS at, d.decided_by AS doer, d.candidate_id AS customer, NULL AS given, NULL AS role FROM mail_drafts d WHERE d.state = 'sent' AND d.created_at >= :done_old AND d.sent_at >= :done_from",
   service: "SELECT x.candidate_id || ':' || x.service AS id, x.service AS title, NULL AS who, x.updated_at AS at, x.updated_by AS doer, x.candidate_id AS customer, NULL AS given, NULL AS role FROM service_deliverables x WHERE x.status = 'delivered' AND x.updated_at >= :done_from",
 };
+// What each person finished today: the same pieces as the column Done of the board, so a number opens exactly what it counts. A task counts for
+// who ticked it, not for who had it.
+const WORK_DONE = Object.fromEntries(Object.entries(WORK_BOARD_DONE).map(([kind, sql]) => [kind, `SELECT w.doer AS person, COUNT(*) AS n
+  FROM (${sql.replaceAll(':done_from', ':day_start').replaceAll(':done_old', ':month_ago')}) w WHERE w.doer IS NOT NULL AND (w.customer IS NULL OR ${workNotLeaving('w.customer')}) GROUP BY +w.doer`]));
 const workBoardDone = (kind, who, given) => `WITH w AS (${WORK_BOARD_DONE[kind]}) SELECT w.*, ${workCustomer().replace(/^c\.id AS customer, /, '')}, COUNT(*) OVER () AS n FROM w LEFT JOIN candidates c ON c.id = w.customer ${WORK_NAMES}
   WHERE ${who === 'all' ? '1' : 'w.doer = :me'}${given ? " AND w.given = :giver AND COALESCE(w.doer, '') <> :giver" : ''} AND (w.customer IS NULL OR ${workNotLeaving('w.customer')}) ORDER BY w.at DESC, w.id LIMIT ${WORK_BOARD_MOST}`;
 

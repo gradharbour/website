@@ -56,7 +56,7 @@ async function opsReport(db, range, pilot) {
     WHERE ${column} >= ? AND ${column} < ? GROUP BY hour ORDER BY hour`, range.start, range.end);
   // By the day an employer's message came, as on the customer's page (customer-services.mjs).
   const perHourReached = (step) => perHour(`(SELECT ${firstReachSql(step)} AS reached FROM applications a)`, 'reached');
-  const [applications, interviews, offers, accounts, support, employerUpdates, leads, cohort, snapshot, appointments] = await Promise.all([
+  const [applications, interviews, offers, accounts, support, employerUpdates, leads, cohort, snapshot, appointments, sources] = await Promise.all([
     perHour('applications', 'created_at'), perHourReached('interview'), perHourReached('offer'),
     perHour('candidates', 'created_at'), perHour('support_messages', 'created_at'), perHour('application_updates', 'received_at'),
     list(`SELECT json_extract(value,'$.day') AS day, (SELECT COUNT(*) FROM funnel_leads l WHERE l.created_at>=json_extract(value,'$.start')
@@ -75,11 +75,15 @@ async function opsReport(db, range, pilot) {
       (SELECT COUNT(DISTINCT candidate_id) FROM matches WHERE created_at>=?2) AS activeCustomers`,
     todayInDublin(), dublinToUtc(crmNextDay(todayInDublin(), -29), 0, 0).toISOString()).first(),
     opsAppointments(db, range, pilot),
+    // Where the jobs we applied for were found, and how many of those applications were answered: the days and the rule of the Pipeline, so a
+    // bar of the graph opens exactly what it counts.
+    list(`SELECT m.source AS name, COUNT(*) AS sent, COUNT(CASE WHEN ${repliedSql()} THEN 1 END) AS answered FROM applications a JOIN matches m ON m.id = a.match_id
+      WHERE ${SENT_DAY} BETWEEN ? AND ? GROUP BY m.source ORDER BY sent DESC, name`, range.from, range.to),
   ]);
   const counts = Object.entries({ applications, interviews, offers, accounts, support, employerUpdates }).map(([kind, rows]) => [kind, opsHoursToDays(rows, days)]);
   counts.push(['leads', new Map(leads.map((row) => [row.day, row.total]))]);
   const daily = days.map(({ day }) => ({ day, ...Object.fromEntries(counts.map(([kind, totals]) => [kind, totals.get(day) || 0])) }));
-  return json({ from: range.from, to: range.to, daily, cohort, snapshot,
+  return json({ from: range.from, to: range.to, daily, cohort, snapshot, sources,
     bookingCount: appointments.bookings.length, scheduledInterviews: appointments.interviews.length });
 }
 

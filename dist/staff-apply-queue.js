@@ -13,6 +13,7 @@ import { roleStory } from '/staff-timeline.js';
 import { letterLinks } from '/staff-cv-view.js';
 import { pick } from '/staff-pick.js';
 import { givesWork, keepNext, nextRoles, openDue, openGive, whose as whoseName, workName } from '/staff-give.js';
+import { helpButton } from '/staff-help.js';
 import { REASONS, canCloseBlocked, recordsBlocked, needsHands, firstState, asksPosting, readsCode, asksCustomer, answerText, wantsPack, canTick, takesAtOnce, newsOf, cloudLive, cloudControls, showLiveView } from '/staff-apply-queue-rules.js';
 
 let STATES = ['ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer', 'applied', 'reply', 'closed'];
@@ -1007,7 +1008,7 @@ whenStaffReady((session) => {
   readCount(true).catch(() => {});
   const started = new Promise((resolve) => whenViewOpens(root, resolve)).then(async () => {
     const refresh = () => { tell(''); return reload().catch((error) => tell(error.message, true)); };
-    root.replaceChildren(el('h2', { text: 'Apply queue' }), el('p', { text: 'Roles ApplyJet hands to the team. Take a role to work on it; the take lasts 2 hours.' }),
+    root.replaceChildren(el('h2', { text: 'Apply queue' }, helpButton('apply-queue')), el('p', { text: 'Roles ApplyJet hands to the team. Take a role to work on it; the take lasts 2 hours.' }),
       el('button', { type: 'button', class: 'button secondary', text: 'Refresh queue', onclick: refresh }), frame(), ...(me.decides ? [resultsPanel()] : []));
     try {
       const gone = linkedRole() ? await show({ match: linkedRole() }) : false;

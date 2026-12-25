@@ -32,7 +32,7 @@ GradHarbour through `/api/agent/*` (server/agents.mjs). Every change by anyone i
    (`active`). Outcomes (`track`: statuses, employer emails and closed jobs) may still be synced while it is paused. Nothing is accepted
    for a person who withdrew or asked for deletion. Deleting a person removes their agent records (both ledgers),
    leases, deliverables, runs, orders, facts and settings and takes their identity out of the activity log.
-   **Paused** (24 Dec 2026): when the team presses Pause for a person who was started once, new work stops at once with a `409`
+   **Paused** (24 Dec 2026): when the team presses Pause for a person who was started once, with or without a day on which it starts again, new work stops at once with a `409`
    (`The team paused the daily work for this person. Do no new work for them until it is started again.`): no new role, CV, letter, Word copy, deliverable, evaluation or facts, and no
    `find` or `tailor` lease, renewals included. What already happened still goes through: applications, statuses, employer
    emails, closed jobs, the `apply` and `track` leases, and the end of a run. A past application, or one the person sent alone,

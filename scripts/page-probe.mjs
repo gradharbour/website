@@ -169,6 +169,7 @@ export async function openPage({ views = {}, html = [], modules, late = [], open
   observers = [];
   const page = new EventTarget();
   page.createElement = (tag) => new Element(tag, page);
+  page.createElementNS = (space, tag) => new Element(tag, page); // the bars of a graph
   page.documentElement = page.createElement('html');
   page.body = page.createElement('body');
   page.documentElement.append(page.body);

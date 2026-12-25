@@ -7,6 +7,7 @@ import { api, byId, dateLabel, link, button, refocus } from '/portal-shared.js';
 import { csvText, parseCsv } from '/staff-csv.js';
 import { openSheet, closeSheet, sheetIsOpen } from '/dash-detail.js';
 import { el, chip, say, answerList, when, dayLabel, dublinDay, whenStaffReady, templates, gmailCompose, linkedinSearch, copy, draggable, dropTarget, whatStays } from '/staff-crm-kit.js';
+import { helpButton } from '/staff-help.js';
 import { customerLine, foldFilters, forget, goOn, inSight, isOld, longText, noContact, oneLine, onTabOpen, redraw, sayWhy, shortList, shortWhen, time } from '/staff-desk.js';
 
 const SEGMENTS = [['', 'Everyone'], ['customers', 'Customers'], ['past', 'Past customers'], ['leads', 'Leads'], ['prospects', 'Prospects'],
@@ -128,7 +129,7 @@ const OBJECTS = {
 function frame() {
   objects.append(...Object.entries(OBJECTS).map(([key, { label }]) => el('button', { type: 'button', 'data-object': key, text: label,
     onclick: () => { state.object = key; show(); } })));
-  root.append(el('h2', { id: 'contacts-title', class: 'c-sr', text: 'Contacts' }), el('div', { class: 'ct-head' }, objects, counts, actions), feedback, body);
+  root.append(el('h2', { id: 'contacts-title', class: 'c-sr', text: 'Contacts' }), el('div', { class: 'ct-head' }, objects, helpButton('contacts'), counts, actions), feedback, body);
 }
 
 function show() {

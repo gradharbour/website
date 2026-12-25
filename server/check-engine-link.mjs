@@ -1161,6 +1161,101 @@ for (const [path, method] of [[E, 'POST'], [E + '/bulk', 'GET'], [E + '/orders',
   await check('2027-08-03T16:55:00.000Z');
   assert.equal(get("SELECT running FROM applydesk_autopilot WHERE candidate_id = 'new-visa'")?.running, 1, 'the last check before the team closes still starts one');
   turn('{"team":{"autoStart":false}}');
+
+  // ---------- Paused until a day ----------
+  // The same step starts them again on the day somebody chose, whatever the switch for ready customers says.
+  put("UPDATE applydesk_autopilot SET running = 0, paused_until = NULL");
+  put("DELETE FROM automation_state WHERE key LIKE 'applydesk-start-mail:%' OR key LIKE 'applydesk-pause-mail%'");
+  const row = (id) => get('SELECT running, paused_until AS day, version, updated_by AS who FROM applydesk_autopilot WHERE candidate_id = ?', id);
+  const change = async (time, id, asked, status = 200) => at(time, async () => staff(own(id), { method: 'PUT', data: { version: (row(id)?.version ?? 0) + '.0', change: asked } }, status));
+  const TUESDAY = '2027-08-03T09:00:00.000Z';
+  ready('hold-a'); ready('hold-b'); ready('hold-c'); ready('hold-d'); ready('hold-new');
+  for (const id of ['hold-a', 'hold-b', 'hold-c', 'hold-d']) await change(TUESDAY, id, { running: true });
+  put("DELETE FROM automation_state WHERE key LIKE 'applydesk-start-mail:%'");
+  // The day: after today in Dublin, real, and within a year. 23:30 UTC on 3 August is already the 4th there.
+  for (const [time, day] of [[TUESDAY, '2027-08-03'], [TUESDAY, '2027-08-02'], ['2027-08-03T23:30:00.000Z', '2027-08-04'], [TUESDAY, '2028-08-02'], [TUESDAY, '2028-02-30'], [TUESDAY, '2027-13-01'], [TUESDAY, '1999-01-01'],
+    [TUESDAY, 'tomorrow'], [TUESDAY, ''], [TUESDAY, null], [TUESDAY, true], [TUESDAY, 20270901], ['2027-08-03T09:00:00.000Z', '2029-02-29']]) await change(time, 'hold-a', { pausedUntil: day }, 422);
+  assert.equal(row('hold-a').running, 1, 'a day that does not fit changes nothing');
+  assert.equal((await change(TUESDAY, 'hold-d', { pausedUntil: '2028-02-29' })).pausedUntil, '2028-02-29', '29 February is a day when there is one');
+  // Nobody pauses what was never started, and nobody keeps a version that is old.
+  assert.equal((await change(TUESDAY, 'hold-new', { pausedUntil: '2027-08-05' }, 409)).code, 'not-started');
+  await at(TUESDAY, () => staff(own('hold-a'), { method: 'PUT', data: { version: '0.0', change: { pausedUntil: '2027-08-05' } } }, 409));
+  // Many at once: the look beforehand and the result say the same.
+  const many = (preview, asked, ids) => at(TUESDAY, () => staff(E + '/bulk', { method: 'POST', data: { preview, change: asked, customers: ids.map((id) => ({ id, version: (row(id)?.version ?? 0) + '.0' })) } }));
+  const seen = await many(true, { pausedUntil: '2027-08-08' }, ['hold-a', 'hold-b', 'hold-c', 'hold-new']);
+  assert.equal(row('hold-a').day, null, 'a look changes nothing');
+  assert.deepEqual([seen.customers, seen.refused.map((one) => [one.id, one.code])], [['hold-a', 'hold-b', 'hold-c'], [['hold-new', 'not-started']]]);
+  const didMany = await many(false, { pausedUntil: '2027-08-08' }, ['hold-a', 'hold-b', 'hold-c', 'hold-new']);
+  assert.deepEqual([didMany.customers.sort(), didMany.refused], [seen.customers, seen.refused]);
+  assert.deepEqual([row('hold-a').running, row('hold-a').day], [0, '2027-08-08']);
+  const line = await at(TUESDAY, () => staff(E + '?customer=hold-a'));
+  assert.deepEqual([line.customers[0].state, line.customers[0].pausedUntil, line.customers[0].started], ['paused', '2027-08-08', true]);
+  assert.equal((await at(TUESDAY, () => staff('/api/staff/candidates/hold-a/autopilot'))).autopilot?.pausedUntil ?? null, '2027-08-08', 'the window of the customer knows the day too');
+  assert.equal(logOf('hold-a', 'ApplyJet paused until 8 August').length, 1);
+  const waits = (id) => rowsOf("SELECT key FROM automation_state WHERE key IN ('applydesk-start-mail:' || ?1, 'applydesk-pause-mail:' || ?1)", id).map((item) => item.key.split(':')[0]);
+  assert.deepEqual(waits('hold-a'), ['applydesk-pause-mail'], 'the customer hears of the pause');
+  // Told of the pause, they are not told again for another day, nor when the day goes.
+  put("DELETE FROM automation_state WHERE key LIKE 'applydesk-pause-mail:%'");
+  await change(TUESDAY, 'hold-b', { pausedUntil: '2027-08-09' });
+  const same = row('hold-b').version;
+  await change(TUESDAY, 'hold-b', { pausedUntil: '2027-08-09' });
+  assert.equal(row('hold-b').version, same, 'the same day twice is no change');
+  await change(TUESDAY, 'hold-b', { dailyCap: 5 });
+  assert.equal(row('hold-b').day, '2027-08-09', 'the daily limit leaves the day alone');
+  await change(TUESDAY, 'hold-b', { running: false });
+  assert.deepEqual([row('hold-b').running, row('hold-b').day], [0, null], 'paused without a day from now on');
+  assert.deepEqual(waits('hold-b'), []);
+  await change(TUESDAY, 'hold-b', { pausedUntil: '2027-08-08' });
+  // A person can start earlier, here and in the window of the customer, and both take the day away.
+  for (const start of [() => change(TUESDAY, 'hold-b', { running: true }), () => at(TUESDAY, () => staff('/api/staff/candidates/hold-b/autopilot', { method: 'PUT', data: { action: 'start', version: row('hold-b').version } }))]) {
+    await start();
+    assert.deepEqual([row('hold-b').running, row('hold-b').day], [1, null]);
+    await change(TUESDAY, 'hold-b', { pausedUntil: '2027-08-08' });
+  }
+  await at(TUESDAY, () => staff('/api/staff/candidates/hold-b/autopilot', { method: 'PUT', data: { action: 'cap', dailyCap: 6, version: row('hold-b').version } }));
+  assert.equal(row('hold-b').day, '2027-08-08');
+  await at(TUESDAY, () => staff('/api/staff/candidates/hold-b/autopilot', { method: 'PUT', data: { action: 'pause', version: row('hold-b').version } }));
+  assert.equal(row('hold-b').day, null, 'a pause without a day in the window takes it away');
+  await change(TUESDAY, 'hold-b', { pausedUntil: '2027-08-08' });
+  put("DELETE FROM automation_state WHERE key LIKE 'applydesk-start-mail:%' OR key LIKE 'applydesk-pause-mail%'");
+  // The day is a Sunday, and they start on it from 08:00 in Dublin (07:00 UTC in August), one a check. hold-c ended meanwhile.
+  put("UPDATE customer_services SET expires_on = '2027-08-07' WHERE candidate_id = 'hold-c'");
+  const base = await check('2027-08-07T12:00:00.000Z');
+  for (const early of ['2027-08-07T22:59:00.000Z', '2027-08-07T23:05:00.000Z', '2027-08-08T06:55:00.000Z']) await check(early);
+  assert.deepEqual(['hold-a', 'hold-b', 'hold-c'].map((id) => row(id).running), [0, 0, 0], 'nobody starts before the morning of the day');
+  const woke = await check('2027-08-08T07:00:00.000Z');
+  assert(woke - base <= 8, 'a start on the chosen day takes ' + (woke - base) + ' calls more than a check without one');
+  assert.deepEqual(['hold-a', 'hold-b', 'hold-c'].map((id) => row(id).running), [1, 0, 0], 'one a check, on a Sunday too, and with the switch for ready customers off');
+  assert.deepEqual([row('hold-a').day, row('hold-a').who], [null, 'applydesk@system']);
+  assert.equal(get("SELECT actor_kind AS kind FROM staff_activity WHERE action = 'ApplyJet started' AND candidate_id = 'hold-a' ORDER BY occurred_at DESC, rowid DESC LIMIT 1").kind, 'system', 'the log says it started by itself');
+  // The next day, because the job did not run on Sunday: still started. Two checks at once start once.
+  const before2 = row('hold-b').version;
+  await at('2027-08-09T07:05:00.000Z', () => Promise.all([job(), job()]));
+  assert.deepEqual([row('hold-b').running, row('hold-b').version], [1, before2 + 1]);
+  const left = await check('2027-08-09T07:10:00.000Z');
+  assert(left - base <= 8);
+  assert.deepEqual([row('hold-c').running, row('hold-c').day], [0, null], 'a service that ended does not start, and the day is gone');
+  assert.equal(logOf('hold-c', 'ApplyJet paused, not started again on the chosen day').length, 1);
+  const version = row('hold-c').version;
+  put("UPDATE customer_services SET expires_on = '2099-01-01' WHERE candidate_id = 'hold-c'");
+  await check('2027-08-09T07:15:00.000Z');
+  assert.deepEqual([row('hold-c').running, row('hold-c').version], [0, version], 'a new service later is no surprise start: a person presses Start');
+  // Permission to work that ended, and an account that is being deleted.
+  await at('2027-08-09T09:00:00.000Z', () => staff(own('hold-a'), { method: 'PUT', data: { version: row('hold-a').version + '.0', change: { pausedUntil: '2027-08-10' } } }));
+  await at('2027-08-09T09:00:00.000Z', () => staff(own('hold-b'), { method: 'PUT', data: { version: row('hold-b').version + '.0', change: { pausedUntil: '2027-08-10' } } }));
+  put("UPDATE application_permissions SET profile_json = json_set(profile_json, '$.visaType', 'stamp-1g', '$.visaExpiry', '2020-01-01') WHERE candidate_id = 'hold-a'");
+  put("INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES ('hold-b', ?)", minutes(0));
+  await check('2027-08-10T08:00:00.000Z');
+  assert.deepEqual(['hold-a', 'hold-b'].map((id) => [row(id).running, row(id).day]), [[0, null], [0, null]], 'neither starts');
+  // The change of the clock: on 31 October 2027 08:00 in Dublin is 08:00 UTC again.
+  put("UPDATE application_permissions SET profile_json = json_set(profile_json, '$.visaExpiry', '2099-01-01') WHERE candidate_id = 'hold-a'");
+  put("UPDATE applydesk_autopilot SET paused_until = '2027-10-31' WHERE candidate_id = 'hold-a'");
+  await check('2027-10-31T07:30:00.000Z');
+  assert.equal(row('hold-a').running, 0, '07:30 in Dublin after the clock went back');
+  await check('2027-10-31T08:00:00.000Z');
+  assert.equal(row('hold-a').running, 1);
+  assert.deepEqual([row('hold-d').running, row('hold-d').day], [0, '2028-02-29'], 'who waits for a later day still waits');
+  console.log('Passed the pause until a day: a real day within a year, one or many with the same preview, any start and any other pause takes it away, and the morning of the day starts them once or says why not.');
 }
 console.log('Passed the start of ready customers: off as standard, in the support hours only, one a check, newest first, and everything that stops the button stops it.');
 

@@ -97,6 +97,8 @@ body.staff-page :is(.es-field, .es-field > label) { display: grid; gap: 4px; min
 body.staff-page :is(label.es-field, .es-field > label, .es-ticks > legend, .es-choice > legend) { padding: 0; font-size: 14px; font-weight: 600; }
 body.staff-page :is(.es-field, .es-ticks, .es-choice) small { display: block; margin: 1px 0 3px; color: var(--d-ink-2); font-size: 13px; font-weight: 400; }
 body.staff-page .es-field :is(select, input, textarea), body.staff-page .es-hours select { width: 100%; min-height: 40px; margin: 0; padding: 8px 12px; font: 500 15px/1.4 var(--font); }
+body.staff-page .es-until { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; margin: 0; }
+body.staff-page .es-until .es-field { flex: 0 1 220px; }
 body.staff-page .es-ticks { min-width: 0; margin: 0; padding: 0; border: 0; }
 body.staff-page .es-ticks > legend { margin: 0 0 4px; }
 body.staff-page .es-ticks > div { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 0 12px; }
@@ -155,6 +157,11 @@ html body.customer-page.dash.staff-page .ctl-older > .portal-panel { margin: 0; 
   body.staff-page .ctl-table td.ctl-tick .ctl-box { width: 44px; min-height: 44px; }
   body.staff-page .ctl-table td.ctl-who { grid-area: 1 / 2 / auto / span 2; align-self: center; min-width: 0; max-width: none; }
   body.staff-page .ctl-table td.ctl-state { grid-area: 1 / 4; justify-self: end; align-self: start; }
+  /* "Paused until 6 January" takes two lines, and the name leaves it the room. */
+  body.staff-page .ctl-table td.is-until .d-chip { white-space: normal; text-align: left; text-wrap: balance; }
+  body.staff-page .ctl-table td.is-until { width: 134px; }
+  body.staff-page .ctl-table td.is-until .cd-drop { justify-content: flex-end; width: 100%; }
+  body.staff-page .ctl-table tr:has(td.is-until) td.ctl-who { margin-right: 54px; }
   body.staff-page .ctl-table td.ctl-now { grid-area: 2 / 2 / auto / span 2; align-self: center; max-width: none; margin-right: 32px; }
   body.staff-page .ctl-table td.ctl-lead { display: flex; grid-area: 2 / 4; align-items: center; justify-self: end; width: max-content; max-width: 124px; gap: 4px; font-size: 13.5px; }
   body.staff-page .ctl-lead .cd-lead { min-width: 0; white-space: normal; overflow-wrap: anywhere; text-align: right; }

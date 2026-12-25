@@ -4,12 +4,15 @@
 // GET /api/staff/work/team counts all open work, so it is asked for when the page is opened and older than ten minutes, after an own
 // change, and by itself at most every five minutes while somebody uses the page. Else a line says that something changed.
 import { api } from '/portal-shared.js';
+import { chart } from '/staff-charts.js';
 import { draggable, dropTarget, el, openCustomer, whenStaffReady } from '/staff-crm-kit.js';
 import { act, plural } from '/staff-customer-kit.js';
 import { inUse, isOld, keepPlace, onScreen, onTabOpen, pause, shortList, shortWhen, timeOf, whenFree } from '/staff-desk.js';
 import { chooseAt, giveItems, giveLeads, givesWork, load, mayHave, staffTeam, workName, workToast } from '/staff-give.js';
 import { showWork, workSwitch } from '/staff-my-work.js';
+import { helpButton } from '/staff-help.js';
 import { openShare } from '/staff-share-out.js';
+import { showDone } from '/staff-work-board.js';
 
 const root = document.getElementById('team-work');
 const NONE = 'none'; // the column of what nobody has
@@ -164,9 +167,9 @@ function columnBox(column) {
 function build() {
   parts = {
     sub: el('span', { class: 'd-sub' }), stamp: el('span', { class: 'd-sub tw-stamp', role: 'status' }), refresh: act('Refresh', () => read()), said: el('p', { class: 'portal-feedback', role: 'status', hidden: true }),
-    pick: el('select', { class: 'wk-pick', 'aria-label': 'Whose column', onchange: ({ target }) => { now = target.value; paint(); } }), board: el('div', { class: 'crm-board tw-board', role: 'group', 'aria-label': 'The team, one column for each person' }),
+    pick: el('select', { class: 'wk-pick', 'aria-label': 'Whose column', onchange: ({ target }) => { now = target.value; paint(); } }), graph: el('div', { class: 'tw-graph' }), board: el('div', { class: 'crm-board tw-board', role: 'group', 'aria-label': 'The team, one column for each person' }),
   };
-  root.replaceChildren(el('div', { class: 'wk-head' }, el('h2', { id: 'team-work-title' }, 'Team ', parts.sub), workSwitch('team'), el('div', { class: 'wk-tools' }, parts.stamp, parts.refresh, el('button', { type: 'button', class: 'button primary compact', text: 'Share out', onclick: ({ currentTarget }) => openShare(currentTarget) }))), parts.said, parts.pick, parts.board);
+  root.replaceChildren(el('div', { class: 'wk-head' }, el('h2', { id: 'team-work-title' }, 'Team ', helpButton('team-work'), ' ', parts.sub), workSwitch('team'), el('div', { class: 'wk-tools' }, parts.stamp, parts.refresh, el('button', { type: 'button', class: 'button primary compact', text: 'Share out', onclick: ({ currentTarget }) => openShare(currentTarget) }))), parts.said, parts.graph, parts.pick, parts.board);
 }
 function stamp() {
   const minutes = Math.floor((Date.now() - changedAt) / 60000);
@@ -193,6 +196,14 @@ function paint() {
     ((place >= 0 && (cards[place] || cards.at(-1))?.querySelector('.tw-move')) || same?.querySelector('.tw-name'))?.focus({ preventScroll: true });
   }
   parts.board.scrollLeft = left;
+  paintGraph(all);
+}
+// Open and finished work of each person, in the order of the columns. The blue bar opens their list, the grey one the board with what they finished
+// today. Somebody with nothing has no bar, and nobody is told "0 finished".
+function paintGraph(all) {
+  if (parts.graph.contains(document.activeElement)) return;
+  parts.graph.replaceChildren(chart({ id: 'team', title: 'Open and finished work', note: 'now and today', lying: true, zeros: false, empty: 'Nobody has open work.', parts: [{ name: 'Open', tone: 'main' }, { name: 'Finished today', tone: 'rest' }],
+    rows: all.map((column) => ({ who: column.email, name: nameOf(column.email), n: [column.open, column.done || 0] })), open: ({ who }, part) => (part ? showDone(who === me.email ? 'me' : who) : showWork('list', who === NONE ? 'shared' : who)) }));
 }
 
 whenStaffReady((session) => {

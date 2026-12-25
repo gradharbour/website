@@ -9,9 +9,9 @@ import { customerChanged, customerDashboard, openCustomer, say, whenStaffReady }
 import { pick } from '/staff-pick.js';
 import { chooseLead, hasLead, leadButton, leadFilter } from '/staff-give.js';
 import { inUse, keepFocus, onScreen, onTabOpen, shortWhen, whenFree } from '/staff-desk.js';
-import { act, chip, drop, el, note, person, plural, shortList } from '/staff-customer-kit.js';
+import { act, chip, drop, el, longDay, note, person, plural, shortList } from '/staff-customer-kit.js';
 import { scoreTone, scoreWord } from '/staff-scores.js';
-import { changeOf, defaultsView, openSettings, place, problemOf, settingBox, settingsChanged, stateChip, valueText } from '/staff-engine-sheet.js';
+import { changeOf, dayBox, defaultsView, openSettings, place, problemOf, settingBox, settingsChanged, stateChip, valueText } from '/staff-engine-sheet.js';
 import { rulesView } from '/staff-writer-rules.js';
 import { orderName, quiet, runsView, runSheet, stepText } from '/staff-control-runs.js';
 
@@ -80,6 +80,8 @@ function stateCell(row) {
   return menu(row.id + ':state', stateChip(row), () => [
     row.missing.length ? el('ul', { class: 'cd-pop-list' }, row.missing.map((text) => el('li', { text }))) : null,
     row.running ? item('Pause', () => saveOne(row.id, { running: false }, 'Paused')) : startable(row) ? item('Start', () => saveOne(row.id, { running: true }, 'Started')) : null,
+    row.started && !row.deleting ? item(row.pausedUntil ? 'Another day' : 'Pause until a day', () => pauseUntil(row)) : null,
+    row.pausedUntil ? item('Stay paused without a day', () => saveOne(row.id, { running: false }, 'Paused')) : null,
     problem ? item(problem[0] + ': go there', () => go(row, problem[1], { part: problem[2] })) : null,
   ], stateChip(row).textContent + '. Start or pause ' + row.name);
 }
@@ -105,7 +107,7 @@ function tr(row) {
     td('who', '', el('button', { type: 'button', class: 'cd-name', 'data-id': row.id + ':name', text: who, onclick: () => go(row, 'overview') }),
       problem ? el('button', { type: 'button', class: 'crm-link ctl-problem', 'data-id': row.id + ':problem', text: problem[0], 'aria-label': problem[0] + '. Open it for ' + who, onclick: () => go(row, problem[1], { part: problem[2] }) }) : null,
       row.said ? el('p', { class: 'cd-said', role: 'alert', 'data-error': true, text: row.said }) : null),
-    td('state', '', stateCell(row)), td('lead', 'Lead', leadButton(row, { 'data-id': row.id + ':lead' })), td('now', 'Now', nowCell(row)),
+    td(row.pausedUntil ? 'state is-until' : 'state', '', stateCell(row)), td('lead', 'Lead', leadButton(row, { 'data-id': row.id + ':lead' })), td('now', 'Now', nowCell(row)),
     td('decide', 'To decide', row.toDecide ? el('button', { type: 'button', class: 'crm-link', 'data-id': row.id + ':decide', text: String(row.toDecide), 'aria-label': plural(row.toDecide, 'role') + ' of ' + who + ' to decide', onclick: () => go(row, 'jobs', { filter: 'waiting' }) }) : el('span', { text: '0' })),
     td('week', 'This week', row.appliedThisWeek + (row.goal ? ' of ' + row.goal : '')),
     td('cap', 'CVs a day', cell(row, 'dailyCap', row.dailyCap, 'CVs a day saved')),
@@ -278,8 +280,13 @@ function watch() {
 function apply(id, model) {
   const row = rowOf(id);
   if (!row) return;
-  Object.assign(row, { version: model.version, state: model.state, missing: model.missing, running: model.running, visaEnded: model.visaEnded, dailyCap: model.dailyCap, goal: model.goal, minFit: model.settings['schedule.min_fit'], facts: model.facts, changed: model.changed,
+  Object.assign(row, { version: model.version, state: model.state, missing: model.missing, running: model.running, started: model.started, pausedUntil: model.pausedUntil, visaEnded: model.visaEnded, dailyCap: model.dailyCap, goal: model.goal, minFit: model.settings['schedule.min_fit'], facts: model.facts, changed: model.changed,
     ownSettings: Object.keys(model.own).length, jobs: { ...row.jobs, mode: model.settings['gh.jobs'] }, cvLimits: { goal: model.settings['resume.limits.aim'], lowest: model.settings['resume.limits.ats'] } });
+}
+function pauseUntil(row) {
+  const from = startedFrom();
+  openSheet({ kicker: row.name, title: 'Pause until a day', closed: () => giveBack(from), body: [el('div', { class: 'es-sheet' }, note('Until then nothing new is done for this customer. It starts again in the morning of that day.' + (row.running ? ' The customer gets an email.' : '')),
+    dayBox('Pause until this day', (day) => { closeSheet(); saveOne(row.id, { pausedUntil: day }, 'Paused until ' + longDay(day)); }))] });
 }
 const lines = new Map(); // one save after the other for each customer, each with the version the one before it brought
 function saveOne(id, change, told) {
@@ -314,6 +321,7 @@ const WHY = { 'missing-cv': 'CV missing', 'no-facts': 'details missing', 'servic
 const MANY = {
   start: { title: 'Start', ask: 'Start for', done: 'Started for', no: 'cannot start', same: ['is running already', 'are running already'], button: 'Start', change: { running: true }, more: 'Each of them gets an email.' },
   pause: { title: 'Pause', ask: 'Pause for', done: 'Paused for', no: 'cannot be paused', same: ['is not running', 'are not running'], button: 'Pause', change: { running: false }, more: 'Nothing new is done for them until somebody starts them again. Each of them gets an email.' },
+  until: { title: 'Pause until a day', ask: 'Pause for', done: 'Paused for', no: 'cannot be paused', same: ['is paused until that day already', 'are paused until that day already'], button: 'Pause', more: 'Until then nothing new is done for them. They start again by themselves in the morning of that day. Who is running now gets an email.' },
   run: { title: 'Run now', ask: 'Ask for a run for', done: 'Asked for', no: 'cannot be asked for', same: ['', ''], button: 'Ask', more: 'The tool begins with its next look.' },
   connect: { title: 'Send connect email', ask: 'Send it to', done: 'Asked for', no: 'cannot get one', same: ['has a mailbox already', 'have a mailbox already'], button: 'Send connect email', more: 'The emails go out in the next minutes. The button in each one works for 7 days, and it ends the button of an older email.' },
   change: { title: 'Change a setting', ask: 'Change it for', done: 'Changed for', no: 'cannot be changed', same: ['has this value already', 'have this value already'], button: 'Change' },
@@ -398,6 +406,9 @@ function askMany(kind, ids, rest = 0) {
     const from = pick('Customer', 'from', { choices: s.rows.map((row) => ({ value: row.id, label: row.name, more: row.ownSettings ? plural(row.ownSettings, 'own value') : 'no own value' })) });
     from.addEventListener('change', ({ target }) => { if (target === from.field && from.field.value) look({ copyFrom: from.field.value }); });
     choose.append(from);
+  } else if (kind === 'until') {
+    choose.append(dayBox('Look who this is for', (day) => look({ pausedUntil: day })));
+    choose.querySelector('input').addEventListener('input', () => { ticket += 1; out.replaceChildren(); }); // another day needs another look
   } else look(words.change);
 }
 
@@ -418,7 +429,7 @@ function paintBulk() {
   const lead = async ({ currentTarget }) => { if (await chooseLead(currentTarget, ids.map(rowOf))) { s.picked.clear(); paintRows(); } };
   keepFocus(part.bulk, () => part.bulk.replaceChildren(el('strong', { class: 'ct-bulk-count', role: 'status', text: many ? count + ' chosen, at most ' + MOST : count + ' chosen' }),
     el('div', { class: 'ctl-bulk-row' }, on < shown.length ? el('button', { type: 'button', class: 'button secondary compact', 'data-id': 'bulk:all', text: 'All ' + shown.length + ' shown', onclick: () => chooseShown(true) }) : null,
-      button('start', 'Start'), button('pause', 'Pause'), button('run', 'Run now'), button('connect', 'Send connect email'), button('change', 'Change'), button('lead', 'Lead', lead), button('copy', 'Copy from'), button('clear', 'Use shared values')),
+      button('start', 'Start'), button('pause', 'Pause'), button('until', 'Pause until'), button('run', 'Run now'), button('connect', 'Send connect email'), button('change', 'Change'), button('lead', 'Lead', lead), button('copy', 'Copy from'), button('clear', 'Use shared values')),
     el('button', { type: 'button', class: 'button secondary compact ctl-clear', 'data-id': 'bulk:none', text: 'Clear', 'aria-label': 'Choose nobody', onclick: () => { s.picked.clear(); paintRows(); part.all.focus(); } })));
 }
 

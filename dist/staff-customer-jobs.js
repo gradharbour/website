@@ -17,7 +17,7 @@ import { act, chip, cvChip, el, facts, fold, labelled, later, line, miniForm, no
 const LIMIT = 10;
 const ENDED = ['declined', 'closed', 'withdrawn'];
 const FILTERS = [['applied', 'Applied', (item) => reached(item).submitted], ['waiting', 'Waiting for the team', (item) => item.stage === 'shortlisted'], ['approved', 'Approved, not sent', (item) => item.stage === 'approved'],
-  ['reply', 'Employer replied', (item) => reached(item).reply], ['interview', 'Interviews', (item) => reached(item).interview], ['offer', 'Offers', (item) => reached(item).offer],
+  ['chosen', 'Chosen by the team', (item) => reached(item).approved], ['reply', 'Employer replied', (item) => reached(item).reply], ['interview', 'Interviews', (item) => reached(item).interview], ['offer', 'Offers', (item) => reached(item).offer],
   ['rejected', 'Unsuccessful', (item) => item.stage === 'rejected'], ['ended', 'Closed, declined or withdrawn', (item) => ENDED.includes(item.stage)], ['all', 'All roles', () => true]];
 const EMAIL = [['received', 'Application received'], ['assessment', 'Assessment'], ['interview', 'Interview invitation'], ['offer', 'Offer'], ['rejection', 'Not progressing'], ['info', 'Employer update']];
 const EMAIL_TONE = { interview: 'good', offer: 'good', rejection: 'bad' };

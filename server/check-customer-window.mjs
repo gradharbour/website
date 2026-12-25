@@ -491,7 +491,10 @@ try {
       VALUES ('run-ada', 'ada', 'agent', ?1, ?1, 7, 2, 88, '["The job page of Acme did not load.","No letter for Birch."]')`).run(new Date().toISOString());
     await page.click(card('ada') + ' .cd-name');
     await page.until(loaded, "ada's window");
-    assert.deepEqual(await texts(page, '.cd-path li'), ['Not started CV rewrite', '3 Tailored CVs', '84 ATS Hound, average', '5 Roles found', '3 Applied', '2 Replied', '1 Interviews', '0 Offers']);
+    // Since 24 Dec 2026 the row holds the CVs only. The way of the roles is a graph below it: each bar opens the roles it counts, and what is at zero is no button.
+    assert.deepEqual(await texts(page, '.cd-path li'), ['Not started CV rewrite', '3 Tailored CVs', '84 ATS Hound, average']);
+    assert.deepEqual(await texts(page, '.cd-ws .ch-plot li'), ['Found 5', 'Chosen 4', 'Applied 3', 'Answered 2', 'Interviews 1', 'Offers 0']);
+    assert.equal(await page.run("document.querySelectorAll('.cd-ws .ch-plot button').length"), 5);
     // What went wrong in the last run was saved and shown nowhere, while the task about it sent the owner here (24 Dec 2026).
     await page.click('.cd-ws .cd-fold summary', 'Problems in the last run');
     await page.sees('.cd-ws .cd-fold .cd-needs li', 'No letter for Birch.');
@@ -535,7 +538,7 @@ try {
     await page.click('.cd-ws .gh-li-form button', 'Save');
     await page.sees('.cd-ws-status', 'LinkedIn link saved.');
     assert.equal(one("SELECT linkedin_url AS url FROM candidate_links WHERE candidate_id = 'ada'").url, 'https://www.linkedin.com/in/ada-new');
-    await page.click('.cd-path button', 'Interviews');
+    await page.click('.cd-ws .ch-plot li:nth-child(5) button');
     await page.sees('.cd-ws .cd-role', 'Acme GmbH');
     await page.gone('.cd-ws .cd-role', 'Birch AG');
     assert.deepEqual(page.problems, []);
@@ -547,7 +550,7 @@ try {
     // Ada's own goal is higher than the usual one: the row and the ring of the CV say the same about one score.
     await tab(page, 'Jobs applied');
     await page.sees('.cd-roles', 'ATS Hound 88 · Below the goal');
-    assert.deepEqual(await page.run(`[...document.querySelector('.cd-ws-tools select').options].map((item) => item.text)`), ['Applied (3)', 'Waiting for the team (1)', 'Approved, not sent (1)', 'Employer replied (2)', 'Interviews (1)', 'Unsuccessful (1)', 'All roles (5)']);
+    assert.deepEqual(await page.run(`[...document.querySelector('.cd-ws-tools select').options].map((item) => item.text)`), ['Applied (3)', 'Waiting for the team (1)', 'Approved, not sent (1)', 'Chosen by the team (4)', 'Employer replied (2)', 'Interviews (1)', 'Unsuccessful (1)', 'All roles (5)']);
     await page.click('.cd-role summary', 'Acme GmbH');
     await page.sees('.cd-role[open]', 'Acme-GmbH-CV.pdf');
     const all = await page.text('.cd-role[open]');
@@ -692,7 +695,7 @@ try {
     await news();
     await page.quiet();
     await tab(page, 'Overview');
-    await page.click('.cd-path button', 'Roles found');
+    await page.click('.cd-ws .ch-plot li:nth-child(1) button');
     await page.pick('.cd-ws-tools select', 'approved');
     await page.click('.cd-role summary', 'Dune GmbH');
     await page.click('.cd-role[open] .button', 'Record as sent');

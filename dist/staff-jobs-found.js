@@ -10,6 +10,7 @@ import { pick } from '/staff-pick.js';
 import { LEVELS, jobRequests } from '/staff-jobs-ask.js';
 import { linkScores } from '/staff-jobs-score.js';
 import { onNews } from '/staff-desk.js';
+import { helpButton } from '/staff-help.js';
 import { chip, copy, customerChanged, dayLabel, dublinDay, el, openCustomer, realName, roleAddress, say, when, whenStaffReady, whenViewOpens } from '/staff-crm-kit.js';
 
 const PAGE = 25;
@@ -480,7 +481,7 @@ function start(session) {
   }
   more.hidden = peopleMore.hidden = true;
   const refresh = action('Refresh', () => (!links.box.hidden ? links.read() : parts.people[1].hidden ? (who() && part !== 'all' ? loadFits() : loadJobs()) : loadPeople()));
-  root.replaceChildren(el('h2', { text: 'Jobs found' }), status, refresh, tabs, feedback, ...Object.values(parts).map(([, box]) => box));
+  root.replaceChildren(el('h2', { text: 'Jobs found' }, helpButton('jobs-found')), status, refresh, tabs, feedback, ...Object.values(parts).map(([, box]) => box));
   // What a colleague, the check or Scrape Studio changed: the part that is on screen is read again, when nobody is at work in it.
   onNews(root, { key: 'jobs-found', drawn: jobs, read: (free) => (parts.jobs[1].hidden || !who() || part === 'all' || jobs.querySelector('details[open]') ? null : loadFits(false, free)),
     about: ({ area, customer, subject, own }) => !own && ['jobs', 'queue'].includes(area) && (subject === 'jobs-found' || customer === forWhom.field.value) });

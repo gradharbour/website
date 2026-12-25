@@ -569,6 +569,70 @@ try {
     console.log('Passed the lead in Control: in its line, as a filter, for many at once with Undo, and after a colleague’s change.');
   }
 
+  // ---------- Pause until a day ----------
+  // One customer from the line and from the settings, many with the look beforehand, on a desktop and a phone. What the server takes for a day and
+  // who starts on it stands in check-engine-link.mjs.
+  {
+    const ahead = (days) => new Date(Date.parse(new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Dublin' }) + 'T12:00:00Z') + days * 86400000).toISOString().slice(0, 10);
+    const said = (day) => new Date(day + 'T12:00:00Z').toLocaleDateString('en-IE', { day: 'numeric', month: 'long', timeZone: 'UTC' });
+    const row = (who) => one('SELECT running, paused_until AS day FROM applydesk_autopilot WHERE candidate_id = ?', who);
+    for (const [size, shape] of Object.entries({ desktop: { width: 1280, height: 900 }, phone: { width: 390, height: 844 } })) {
+      put("UPDATE applydesk_autopilot SET running = 1, paused_until = NULL, version = version + 1 WHERE candidate_id IN ('c001', 'c002')");
+      const page = await browser.open('owner', '/staff#control', shape), day = ahead(12), later = ahead(20);
+      const choose = (value) => page.run(`(() => { const box = sight('[data-id="until:day"]'); box.value = '${value}'; box.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+      await page.sees(line('c001') + ' .ctl-state', 'Running');
+      await page.type('.ctl-customers input[type=search]', 'c00');
+      await page.click(line('c001') + ' .ctl-state button');
+      await page.click('.cd-pop-item', 'Pause until a day');
+      await page.sees('.d-sheet', 'Pause until a day');
+      assert.deepEqual(await page.run("(() => { const box = sight('[data-id=\"until:day\"]'); return [box.min, box.max, box.labels[0].innerText.trim().startsWith('Start again by itself on')]; })()"), [ahead(1), ahead(364), true]);
+      await page.click('[data-id="until:save"]');
+      assert.equal(row('c001').running, 1, 'without a day nothing is saved');
+      await choose(day);
+      await page.click('[data-id="until:save"]');
+      await page.sees(line('c001') + ' .ctl-state', 'Paused until ' + said(day));
+      await page.sees('#control-feedback', 'Paused until ' + said(day) + ' for Person 001.');
+      assert.deepEqual({ ...row('c001') }, { running: 0, day });
+      assert.equal(await page.run('document.documentElement.scrollWidth <= innerWidth'), true, size + ': the longer word fits');
+      // The settings say it too, and there the day changes and goes.
+      await page.click(line('c001') + ' .ctl-more button', 'More');
+      if (size === 'phone') await page.press('Escape');
+      if (size === 'phone') await page.click(line('c001') + ' .ctl-set'); else await page.click('.cd-pop-item', 'Settings');
+      await page.sees('.es-head', 'Paused until ' + said(day));
+      await page.click('.es-head [data-id=until]', 'Another day');
+      await choose(later);
+      await page.click('.es-head [data-id="until:save"]');
+      await page.sees('.es-head', 'Paused until ' + said(later));
+      await page.click('.es-head [data-id="until:none"]');
+      await page.until("sight('.es-head .crm-chip, .es-head .cd-chip, .es-head [data-tone]')?.textContent === 'Paused'", 'no day any more');
+      assert.deepEqual({ ...row('c001') }, { running: 0, day: null });
+      await page.press('Escape');
+      await page.gone('.es-head');
+      await page.sees(line('c001') + ' .ctl-state', 'Paused');
+      // Two at once: the look, then the button. Another day takes the look away, so nobody presses it for the day before.
+      for (const who of ['c001', 'c002']) await page.click(line(who) + ' .ctl-box');
+      await page.click('.ctl-bulk button', 'Pause until');
+      await choose(day);
+      await page.click('[data-id="until:save"]');
+      await page.sees('.ctl-sentence', 'Pause for 2 customers.');
+      await choose(later);
+      await page.gone('.ctl-sentence');
+      await page.click('[data-id="until:save"]');
+      await page.click('.ctl-outcome .button.primary', 'Pause for 2 customers');
+      await page.sees('.ctl-sentence', 'Paused for 2 customers.');
+      await page.press('Escape');
+      for (const who of ['c001', 'c002']) { await page.sees(line(who) + ' .ctl-state', 'Paused until ' + said(later)); assert.deepEqual({ ...row(who) }, { running: 0, day: later }); }
+      // Starting earlier takes the day away.
+      await page.click(line('c001') + ' .ctl-state button');
+      await page.click('.cd-pop-item', 'Start');
+      await page.sees(line('c001') + ' .ctl-state', 'Running');
+      assert.deepEqual({ ...row('c001') }, { running: 1, day: null });
+      assert.deepEqual(page.problems, []);
+      await page.close();
+    }
+    console.log('Passed the pause until a day in Control: from the line, from the settings and for many, on a desktop and a phone.');
+  }
+
   // ---------- Who sees what ----------
   {
     // The owner of the queue lost their access: the value stays in sight, and says so.
