@@ -5,7 +5,7 @@
 import { api, byId } from '/portal-shared.js';
 import { customerDashboard, firstLoad, openCustomer, say, whenStaffReady } from '/staff-crm-kit.js';
 import { act, applyStatus, chip, customerChanged, drop, el, engineSave, engineShown, engineStep, hang, initials, labelled, meter, miniForm, nameOf, paying, plural, servicesDrop } from '/staff-customer-kit.js';
-import { customerRow, isOld, keepPlace, onScreen, onTabOpen, whenFree } from '/staff-desk.js';
+import { customerRow, inUse, isOld, keepPlace, onScreen, onTabOpen, whenFree } from '/staff-desk.js';
 import { points, scorer } from '/staff-scores.js';
 import '/staff-customer-window.js';
 import '/staff-access.js';
@@ -195,25 +195,26 @@ function paintList() {
 }
 
 // ---------- Load ----------
+// free: nobody pressed anything, so an answer that comes while somebody is at work is not drawn, and asked for again afterwards.
+const free = () => !inUse();
 let askedAt = 0;
-async function load(ask = api) {
+async function load(ask = api, free = null) {
   askedAt = Date.now();
   const data = await ask('/api/staff/progress');
+  if (free && !free()) { everything = true; followNews(); return; }
   Object.assign(cd, { rows: data.customers || [], actions: data.actions || [], total: Math.max(data.totalAccounts || 0, (data.customers || []).length) });
   keepPlace(byId('customers'), () => { paintTotals(); paintToday(); paintControls(); paintList(); });
 }
 const reload = (ask) => load(ask).then(() => say(feedback, ''), (error) => say(feedback, error.message, true));
 
 // One customer changed, here or in their window: only their line is asked for again. A line that says the same is not drawn again.
-async function changed(id, since) {
-  const at = () => cd.rows.findIndex((item) => item.id === id);
-  try {
-    const row = await customerRow(id, since);
-    if (at() < 0) cd.rows.push(row); else if (JSON.stringify(cd.rows[at()]) === JSON.stringify(row)) return; else cd.rows[at()] = row;
-  } catch (error) {
-    if (error.status !== 404 || at() < 0) return; // the list keeps what it had; Refresh asks again
-    cd.rows.splice(at(), 1); // the account is deleted
-  }
+async function changed(id, since, free = null) {
+  let row = null; // the account is deleted
+  try { row = await customerRow(id, since); } catch (error) { if (error.status !== 404) return; } // the list keeps what it had; Refresh asks again
+  const at = cd.rows.findIndex((item) => item.id === id);
+  if (JSON.stringify(cd.rows[at] || null) === JSON.stringify(row)) return;
+  if (free && !free()) { news.set(id, since); followNews(); return; }
+  if (at < 0) cd.rows.push(row); else cd.rows.splice(at, 1, ...(row ? [row] : []));
   keepPlace(byId('customers'), () => { paintTotals(); paintControls(); paintList(); });
 }
 
@@ -225,9 +226,9 @@ function followNews() {
   if (!cd.rows.length || !(everything || news.size) && !isOld(askedAt, 1800)) return;
   whenFree('customers', () => {
     const lines = [...news];
-    if (everything || lines.length > 5 || isOld(askedAt, 1800)) { everything = false; news.clear(); load().catch(() => {}); return; }
+    if (everything || lines.length > 5 || isOld(askedAt, 1800)) { everything = false; news.clear(); load(api, free).catch(() => {}); return; }
     news.clear();
-    for (const [id, since] of lines) changed(id, since);
+    for (const [id, since] of lines) changed(id, since, free);
   });
 }
 function hear({ detail: { id, live, all }, timeStamp }) {

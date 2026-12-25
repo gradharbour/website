@@ -47,7 +47,7 @@ export const isOld = (askedAt, seconds = 60) => Date.now() - (askedAt || 0) > se
 // ---------- News from the server ----------
 // The open page hears by itself what a colleague or the engine changed (live.js), and each screen reads only that again. Nothing is drawn
 // under a finger: an answer that comes by itself waits while a sheet, a window, a list or a menu is open, while the mouse or a finger holds
-// something, and while somebody types in the part it would change. part: that part of the page. A page nobody sees waits too.
+// something, and while somebody types or marks words in the part it would change. part: that part of the page. A page nobody sees waits too.
 let held = false;
 document.addEventListener('pointerdown', () => { held = true; }, true);
 // The click comes after the finger is up: what it hits still stands there.
@@ -56,8 +56,15 @@ for (const name of ['pointerup', 'pointercancel', 'dragend']) document.addEventL
 const lists = new Set();
 document.addEventListener('toggle', ({ target, newState }) => { if (target.hasAttribute?.('popover')) newState === 'open' ? lists.add(target) : lists.delete(target); }, true);
 const writesIn = (part) => part?.contains(document.activeElement) && document.activeElement.matches('input:not([type=checkbox]):not([type=radio]), textarea, select');
+// Words that somebody marks, to copy them. After a minute they are left over.
+let marked = 0;
+document.addEventListener('selectionchange', () => { marked = Date.now(); });
+function marksIn(part) {
+  const words = !isOld(marked) && globalThis.getSelection?.();
+  return words && words.type === 'Range' && (!part || part.contains(words.anchorNode));
+}
 export const inUse = (part = null) => Boolean(document.hidden || held || sheetIsOpen() || document.body.classList.contains('gh-menu-open') || document.querySelector('dialog[open]')
-  || [...lists].some((list) => list.isConnected) || writesIn(part));
+  || [...lists].some((list) => list.isConnected) || writesIn(part) || marksIn(part));
 
 // Runs run as soon as nobody is at work in part. The same key asked again meanwhile still runs once.
 const later = new Map();
@@ -77,15 +84,17 @@ function lookAgain() {
 }
 
 // A list that keeps up by itself. about: which changes are its own (area and customer, server/live.mjs). read: reads it again, when it is
-// on screen and free. off: it is not on screen, so it is asked again when it is opened. askedAt: for a list that also gets what no line of the
+// on screen and free. An answer can take seconds, so read gets a function to ask before it draws: false when somebody is at work by then,
+// and it is read again afterwards. off: it is not on screen, so it is asked again when it is opened. askedAt: for a list that also gets what no line of the
 // log tells (an email or a WhatsApp message that comes in): it is read once a minute while it is looked at. drawn: what the answer draws anew,
 // when that is less than the whole part, so somebody who types beside it does not hold it up.
 export function onNews(part, { key, about, read, off = () => {}, askedAt = null, drawn = part }) {
+  const ask = () => read(() => !inUse(drawn) || whenFree(key, ask, drawn) || false);
   addEventListener('gh:changed', ({ detail }) => {
     if (!detail.all && !detail.changes.some(about)) return;
-    if (onScreen(part)) whenFree(key, read, drawn); else off();
+    if (onScreen(part)) whenFree(key, ask, drawn); else off();
   });
-  if (askedAt) addEventListener('gh:live', () => { if (onScreen(part) && isOld(askedAt())) whenFree(key, read, drawn); });
+  if (askedAt) addEventListener('gh:live', () => { if (onScreen(part) && isOld(askedAt())) whenFree(key, ask, drawn); });
 }
 // The answers that several lists of Messages share are dropped once, before those lists hear of it: the first one asks, the others share it.
 addEventListener('gh:changed', ({ detail }) => {

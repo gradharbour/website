@@ -161,8 +161,9 @@ function paintInbox() {
   if (count) count.textContent = String(done.length);
 }
 
-// news: read by itself, so the older ones that were loaded stay, and so does the line above the list.
-async function loadInbox({ append = false, fresh = true, news = false } = {}) {
+// news: read by itself, so the older ones that were loaded stay, and so does the line above the list. It says whether the answer may
+// be drawn (onNews).
+async function loadInbox({ append = false, fresh = true, news = null } = {}) {
   if (inbox.loading || (append && !inbox.next)) return;
   inbox.loading = true;
   if (!append) inbox.askedAt = Date.now();
@@ -172,6 +173,7 @@ async function loadInbox({ append = false, fresh = true, news = false } = {}) {
   if (!news) say(inbox.feedback, '');
   try {
     const { messages, next } = await supportMessages(append ? '?' + new URLSearchParams(inbox.next) : '', { fresh });
+    if (news && !news()) return;
     // A row whose message did not change stays, with a reply that is being typed in it.
     const before = inbox.rows;
     const same = ({ message }, now) => message.repliedAt === now.repliedAt && message.reply === now.reply && message.name === now.name;
@@ -206,7 +208,7 @@ whenStaffReady((session) => {
   // Loads with the tab, not only with this list: how many wait is on the switch above every list of Messages.
   const tabs = byId('message-switch');
   for (const part of [tabs, inbox.list]) onTabOpen(part, () => { if (isOld(inbox.askedAt)) loadInbox({ fresh: false }); });
-  const readNews = () => loadInbox({ fresh: false, news: true });
+  const readNews = (news = () => true) => loadInbox({ fresh: false, news });
   onNews(inbox.list, { key: 'support', about: (change) => change.area === 'messages' && change.customer, read: readNews, askedAt: () => inbox.askedAt,
     off: () => { inbox.askedAt = 0; if (onScreen(tabs)) readNews(); } });
   // An answer sent from this list stays where it was sent, with the note about the email, and moves to the answered ones at the next load.

@@ -153,17 +153,20 @@ function startAllInOne(session) {
   }
 
   // True when the channel is loaded. After a failure the rows from before stay, and the line above the list says so.
-  // news: read by itself, so the older ones that were loaded stay.
-  async function loadChannel(key, { append = false, fresh = true, news = false } = {}) {
+  // news: read by itself, so the older ones that were loaded stay. It says whether the answer may be drawn (onNews).
+  async function loadChannel(key, { append = false, fresh = true, news = null } = {}) {
     const feed = feeds.get(key);
     if (append && (!feed.next || feed.pending)) return false;
     const mine = ++feed.ticket;
     feed.pending = true;
     feed.failed = false;
+    let draw = true;
     paint();
     try {
       const data = await feed.ask(String(new URLSearchParams({ ...feed.params, ...(append ? feed.next : null) })), fresh);
       if (mine !== feed.ticket) return false;
+      draw = !news || news();
+      if (!draw) return false;
       const page = data[feed.items];
       const last = page.length && Date.parse(feed.describe(page.at(-1), session.email).at);
       const older = news && data.next ? [...feed.rows.values()].filter((row) => Date.parse(feed.describe(row, session.email).at) < last) : [];
@@ -180,7 +183,7 @@ function startAllInOne(session) {
       askedAt = 0;
       return false;
     } finally {
-      if (mine === feed.ticket) { feed.pending = false; paint(); }
+      if (mine === feed.ticket) { feed.pending = false; if (draw) paint(); }
     }
   }
   const loadVisible = (how) => Promise.all(shown().map(([key]) => loadChannel(key, how)));
@@ -274,7 +277,7 @@ function startAllInOne(session) {
     if (changed()) whenFree('open-conversation', () => { if (changed()) openConversation(selection.channel, changed(), { focus: false }); }, pane);
   }
   onTabOpen(root, () => { if (isOld(askedAt)) readAll(); });
-  onNews(root, { key: 'all-in-one', about: (change) => change.area === 'messages', read: () => readAll({ news: true }), off: () => { askedAt = 0; }, askedAt: () => askedAt, drawn: list });
+  onNews(root, { key: 'all-in-one', about: (change) => change.area === 'messages', read: (news) => readAll({ news }), off: () => { askedAt = 0; }, askedAt: () => askedAt, drawn: list });
 }
 
 whenStaffReady((session) => {

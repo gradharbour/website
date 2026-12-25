@@ -216,8 +216,9 @@ export function previewOf(details) {
 }
 
 // fresh: ask again even when an answer from the last minute is there (Refresh, a filter, a change just made).
-// news: read by itself, so the older ones that were loaded stay, and so does the line above the list.
-async function loadMessages({ append = false, fresh = true, news = false } = {}) {
+// news: read by itself, so the older ones that were loaded stay, and so does the line above the list. It says whether the answer may
+// be drawn (onNews).
+async function loadMessages({ append = false, fresh = true, news = null } = {}) {
   const m = messages;
   if (append && (!m.cursor || m.loading)) return false;
   const ticket = ++m.ticket;
@@ -234,11 +235,16 @@ async function loadMessages({ append = false, fresh = true, news = false } = {})
   if (!news) say(m.feedback, '');
   try {
     const [result, kit] = await Promise.all([shared('/api/staff/contact?' + query, { fresh }), templates().catch(() => null)]);
-    if (ticket !== m.ticket) return false;
+    if (ticket !== m.ticket || (news && !news())) return false;
     m.kit = kit;
     showWaiting(result.waiting);
     showCounts(result);
-    const rows = result.enquiries.map((entry) => messageRow(entry));
+    // After news a message that says the same keeps its row, with what is open in it.
+    const before = new Map(news ? [...m.list.children].map((row) => [row.said, row]) : []);
+    const rows = result.enquiries.map((entry) => {
+      const said = JSON.stringify(entry);
+      return before.get(said) || Object.assign(messageRow(entry), { said });
+    });
     if (append) {
       m.list.append(...rows);
       first = rows[0]?.querySelector('button');
@@ -246,7 +252,7 @@ async function loadMessages({ append = false, fresh = true, news = false } = {})
       const empty = m.spam.value === 'only' ? 'No spam in these dates.' : 'No website messages match these filters.';
       const last = result.enquiries.at(-1)?.createdAt;
       const older = news && result.next ? [...m.list.children].filter((row) => row.dataset.at < last) : [];
-      keepPlace(m.list, () => m.list.replaceChildren(...(rows.length ? [...rows, ...older] : [el('li', { class: 'empty', text: empty })])));
+      keepPlace(m.list, () => redraw(m.list, ...(rows.length ? [...rows, ...older] : [el('li', { class: 'empty', text: empty })])));
       if (older.length) result.next = m.cursor;
     }
     m.cursor = result.next;
@@ -294,7 +300,7 @@ function startMessages() {
   countWaiting();
   onTabOpen(m.list, () => { if (isOld(m.askedAt)) loadMessages({ fresh: false }); });
   document.addEventListener('gh:open-message', ({ detail }) => { if (detail?.name) showMessagesFor(detail.name, detail.id); });
-  onNews(m.list, { key: 'website', about: (change) => change.area === 'messages' && !change.customer, read: () => loadMessages({ fresh: false, news: true }),
+  onNews(m.list, { key: 'website', about: (change) => change.area === 'messages' && !change.customer, read: (news) => loadMessages({ fresh: false, news }), askedAt: () => m.askedAt,
     off: () => { m.askedAt = 0; countWaiting(); } });
   // Changed from "All in one", or answered by an approved email: the numbers follow now, this list when it is opened.
   document.addEventListener('gh:inbox-changed', ({ detail }) => {
@@ -541,7 +547,8 @@ function paintLeads() {
     + (stuck ? ' · ' + stuck + ' without a next step' : '');
 }
 
-async function loadLeads(append = false) {
+// news: read by itself (onNews). The leads that were loaded further down stay, and a failure is not told.
+async function loadLeads(append = false, news = null) {
   if (append && leads.offset == null) return;
   const ticket = ++leads.ticket;
   const query = leads.dates.query(new URLSearchParams({ offset: String(append ? leads.offset : 0) }));
@@ -550,17 +557,18 @@ async function loadLeads(append = false) {
   leads.board.setAttribute('aria-busy', 'true');
   try {
     const result = await api('/api/staff/leads?' + query);
-    if (ticket !== leads.ticket) return;
-    const known = new Set(append ? leads.rows.map((lead) => lead.id) : []);
-    leads.rows = [...(append ? leads.rows : []), ...result.leads.filter((lead) => !known.has(lead.id))];
-    leads.offset = result.nextOffset;
-    leads.more.hidden = result.nextOffset === null;
+    if (ticket !== leads.ticket || (news && !news())) return;
+    const further = news && leads.rows.length > result.leads.length;
+    const known = new Set((append ? leads.rows : further ? result.leads : []).map((lead) => lead.id));
+    leads.rows = append ? [...leads.rows, ...result.leads.filter((lead) => !known.has(lead.id))] : [...result.leads, ...(further ? leads.rows.filter((lead) => !known.has(lead.id)) : [])];
+    if (!further) leads.offset = result.nextOffset;
+    leads.more.hidden = leads.offset === null;
     // A load error from earlier dates goes once the board loads again; a message about a change just made stays.
     if (leads.failed) say(leads.feedback, '');
     leads.failed = false;
     paintLeads();
   } catch (error) {
-    if (ticket !== leads.ticket) return;
+    if (ticket !== leads.ticket || news) return;
     // Nothing from the earlier dates stays on screen under dates that did not load.
     if (!append) {
       leads.failed = true;
@@ -597,6 +605,8 @@ function startLeads() {
     }
   });
   onTabOpen(leads.board, () => { if (isOld(leads.askedAt)) loadLeads(); });
+  onNews(leads.board, { key: 'leads', about: ({ area, customer }) => area === 'tasks' || (['messages', 'other'].includes(area) && !customer), read: (news) => loadLeads(false, news),
+    off: () => { leads.askedAt = 0; } });
 }
 
 // ---------- Growth: where leads come from, and tracked links ----------

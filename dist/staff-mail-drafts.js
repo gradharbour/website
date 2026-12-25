@@ -85,11 +85,13 @@ function draftRow(draft, name, senderReady) {
   return row;
 }
 
-async function load() {
+// news: read by itself (onNews). Nothing is drawn while somebody is at work, and a failure is not told.
+async function load({ news = null } = {}) {
   drafts.askedAt = Date.now();
   const resume = pause(drafts.refresh);
   try {
     const [data, names] = await Promise.all([api('/api/staff/mail-drafts'), customerNames()]);
+    if (news && !news()) return;
     if (drafts.feedback.hasAttribute('data-error')) say(drafts.feedback, ''); // why the last load did not work
     drafts.funnel.checked = data.funnel;
     drafts.supportAi.checked = data.supportAi;
@@ -110,6 +112,7 @@ async function load() {
         'to ' + draft.toEmail, draft.label].join(' · ') }))));
     panelCount('mail-drafts', data.drafts.length);
   } catch (error) {
+    if (news) return;
     drafts.askedAt = 0;
     say(drafts.feedback, error.message, true);
   } finally { resume(); }
@@ -133,7 +136,8 @@ whenStaffReady((session) => {
   drafts.refresh.addEventListener('click', () => { say(drafts.feedback, ''); load(); });
   startChoice(drafts.funnel, 'funnel', 'Emails after a fit check or an intro call are written again.', 'Emails after a fit check or an intro call are no longer written.');
   startChoice(drafts.supportAi, 'supportAi', 'AI writes answers again, only from the published library. Check every word before you send.', 'AI no longer writes answers.');
-  onNews(drafts.list, { key: 'mail-drafts', about: (change) => change.area === 'messages', read: load, off: () => { drafts.askedAt = 0; } });
+  onNews(drafts.list, { key: 'mail-drafts', about: (change) => change.area === 'messages', read: (news) => load({ news }), off: () => { drafts.askedAt = 0; },
+    askedAt: () => drafts.askedAt }); // some are written at night, without a line in the log
   // Loads with the tab, not only with this list: how many wait is on the switch above every list of Messages.
   for (const part of [byId('message-switch'), drafts.list]) onTabOpen(part, () => { if (isOld(drafts.askedAt)) load(); });
 });

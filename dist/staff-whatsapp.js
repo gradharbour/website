@@ -26,13 +26,15 @@ export const aboutChat = (chat, me) => (chat.assignedTo ? 'With ' + (chat.assign
 const CHATS_SECONDS = 30;
 export const whatsappChats = (fresh = false) => shared('/api/staff/whatsapp', { fresh, seconds: CHATS_SECONDS });
 
-// news: read by itself. The line above the list then stays as it is.
-async function load({ fresh = true, news = false } = {}) {
+// news: read by itself (onNews). The line above the list then stays as it is, and nothing is drawn while somebody is at work.
+async function load({ fresh = true, news = null } = {}) {
   const feedback = byId('wa-feedback');
   const resume = pause(byId('wa-refresh'));
   wa.askedAt = Date.now();
   try {
-    wa.data = await whatsappChats(fresh);
+    const data = await whatsappChats(fresh);
+    if (news && !news()) return;
+    wa.data = data;
     if (!news) say(feedback, '');
     paint();
   } catch (error) {
@@ -116,8 +118,8 @@ async function openChat(id, { focus = true } = {}) {
 
 // The open chat got a message, or somebody took it: it is drawn again, with what is typed in it.
 const stamp = (id) => wa.data?.chats.find((chat) => chat.id === id)?.updatedAt;
-async function followNews() {
-  await load({ fresh: false, news: true });
+async function followNews(news) {
+  await load({ fresh: false, news });
   const changed = () => wa.open && stamp(wa.open) !== wa.drawn;
   if (changed()) whenFree('whatsapp-chat', () => { if (changed()) openChat(wa.open, { focus: false }); }, byId('wa-conversation'));
 }

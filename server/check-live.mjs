@@ -429,6 +429,25 @@ assert.deepEqual(await news(zero), { id: zero, all: false, changes: [], runs: []
   page.document.dispatchEvent(new Event('pointerup'));
   await new Promise((done) => setTimeout(done, 1100));
   assert.deepEqual(asked(), ['GET /api/staff/progress?customer=cat']);
+  // An answer can take seconds: somebody opened a menu by the time it is there. It is not drawn under it, and it is drawn afterwards.
+  Object.assign(customers[2], { appliedTotal: 5 });
+  hear('cat');
+  page.document.body.classList.add('gh-menu-open');
+  await page.settle();
+  assert.deepEqual([asked(), page.button('Jobs applied (5)')], [['GET /api/staff/progress?customer=cat'], null]);
+  page.document.body.classList.remove('gh-menu-open');
+  await page.until(() => page.button('Jobs applied (5)'), 'the late answer');
+  assert.deepEqual(asked(), [], 'and nothing is asked twice');
+  // Words that are marked, to copy them, wait as well: a minute, not for ever.
+  const words = { type: 'Range', anchorNode: cards()[0] };
+  globalThis.getSelection = () => words;
+  page.document.dispatchEvent(new Event('selectionchange'));
+  hear('cat');
+  await page.settle();
+  assert.deepEqual(asked(), []);
+  words.type = 'Caret';
+  await new Promise((done) => setTimeout(done, 1100));
+  assert.deepEqual(asked(), ['GET /api/staff/progress?customer=cat']);
   // News about many of them is one question for the whole list, and so is "too much to name".
   page.document.body.classList.add('gh-menu-open');
   for (const { id } of customers) hear(id);
@@ -447,6 +466,44 @@ assert.deepEqual(await news(zero), { id: zero, all: false, changes: [], runs: []
   page.show('customers');
   await page.until(() => page.requests.length, 'the question of the opened tab');
   assert.deepEqual(asked(), ['GET /api/staff/progress?customer=dan']);
+}
+// Every tab with a list of its own listens. A list that nobody told about news stays as old as the moment it was opened.
+{
+  const read = async (name) => readFile(new URL('../dist/' + name, import.meta.url), 'utf8');
+  const listens = (await Promise.all(['staff-crm.js', 'staff-support.js', 'staff-inbox.js', 'staff-whatsapp.js', 'staff-mail-drafts.js', 'staff-tasks.js'].map(read)))
+    .flatMap((text) => [...text.matchAll(/onNews\([\s\S]*?key: '([\w-]+)'/g)].map((match) => match[1]));
+  assert.deepEqual(listens.sort(), ['all-in-one', 'leads', 'mail-drafts', 'support', 'tasks', 'website', 'whatsapp']);
+}
+// The Tasks tab: a task of a colleague comes in by itself, a question that fails leaves the board, and the number in the menu follows too.
+{
+  const { openPage } = await import('../scripts/page-probe.mjs');
+  const win = Object.assign(new EventTarget(), { scrollTo() {} });
+  const task = (id) => ({ id, title: 'Task ' + id, status: 'todo', priority: 'normal', checklist: [], commentCount: 0, assignee: 'owner@example.com', dueOn: null, projectName: '' });
+  let [tasks, broken] = [[task('one')], false];
+  const page = await openPage({ html: ['tasks'], modules: ['staff-tasks.js'], extra: { window: win, addEventListener: win.addEventListener.bind(win), matchMedia: () => ({ matches: false }) },
+    fetch: async () => (broken ? Response.json({ error: 'no' }, { status: 500 }) : Response.json({ tasks, projects: [], team: [], me: 'owner@example.com', canManage: true, counts: { mine: tasks.length, overdue: 0 } })) });
+  page.start();
+  page.show('tasks');
+  const has = (id) => page.document.querySelectorAll('.crm-card').some((card) => card.dataset.id === id);
+  await page.until(() => has('one'), 'the first task');
+  const hear = (area) => win.dispatchEvent(new CustomEvent('gh:changed', { detail: { id: 5, all: false, changes: [{ area, customer: null, subject: '', own: false }], runs: [] } }));
+  await page.settle();
+  page.requests.splice(0);
+  hear('queue');
+  await page.settle();
+  assert.deepEqual(page.requests, []);
+  tasks = [task('one'), task('two')];
+  hear('tasks');
+  await page.until(() => has('two'), 'the task of a colleague');
+  const card = page.document.querySelectorAll('.crm-card')[0];
+  broken = true;
+  hear('tasks');
+  await page.settle();
+  assert.deepEqual([has('one'), has('two')], [true, true]);
+  broken = false;
+  hear('tasks');
+  await page.settle();
+  assert.equal(page.document.querySelectorAll('.crm-card')[0] === card, true, 'the same answer is not drawn again');
 }
 
 console.log('Live check passed: ' + expected.size + ' actions have an area, the team gets ids of what a role may open, a customer gets a number that moves only with their own page, and a page nobody looks at asks nothing.');

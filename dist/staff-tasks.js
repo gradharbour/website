@@ -9,7 +9,7 @@ import { api, button, byId, link, refocus } from '/portal-shared.js';
 import { openSheet, closeSheet, clickable } from '/dash-detail.js';
 import { whenStaffReady, el, chip, say, when, dayLabel, dublinDay, shiftDay, openCustomer, openPerson, draggable, dropTarget } from '/staff-crm-kit.js';
 import { choiceRow, pick } from '/staff-pick.js';
-import { cardOf, customerLine, customerList, findCustomer, foldFilters, forget, inSight, isOld, oneLine, onScreen, onTabOpen, pause, redraw, sayWhy, shared, shortList, shortWhen, stopLine, timeOf } from '/staff-desk.js';
+import { cardOf, customerLine, customerList, findCustomer, foldFilters, forget, inSight, isOld, oneLine, onNews, onScreen, onTabOpen, pause, redraw, sayWhy, shared, shortList, shortWhen, stopLine, timeOf } from '/staff-desk.js';
 
 const STATUS = [['todo', 'To do'], ['doing', 'In progress'], ['waiting', 'Waiting'], ['done', 'Done']];
 const STATUS_LABEL = Object.fromEntries(STATUS);
@@ -68,7 +68,8 @@ function saveFilters() {
 }
 
 // ---------- Loading and painting ----------
-async function loadTasks() {
+// news: read by itself (onNews). An answer that says the same is not drawn again, none is drawn while somebody is at work, and a failure is not told.
+async function loadTasks({ news = null } = {}) {
   const t = tasks;
   const ticket = ++t.ticket;
   const query = new URLSearchParams();
@@ -86,7 +87,10 @@ async function loadTasks() {
   t.board.setAttribute('aria-busy', 'true');
   try {
     const data = await api('/api/staff/tasks?' + query);
-    if (ticket !== t.ticket) return null;
+    if (ticket !== t.ticket || (news && !news())) return null;
+    const text = JSON.stringify(data);
+    if (news && t.data && text === t.text) return data;
+    t.text = text;
     t.data = data;
     const asked = [t.who.value, t.project.value];
     fillChoices(data);
@@ -102,7 +106,7 @@ async function loadTasks() {
     paint();
     return data;
   } catch (error) {
-    if (ticket !== t.ticket) return null;
+    if (ticket !== t.ticket || news) return null;
     // As in Messages: nothing from the earlier filters stays on screen under filters that did not load.
     t.failed = true;
     t.askedAt = 0;
@@ -766,7 +770,7 @@ function start() {
     });
   }
   let typing = 0;
-  t.search.addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(loadTasks, 350); });
+  t.search.addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(() => loadTasks(), 350); });
   t.filters.addEventListener('submit', (event) => { event.preventDefault(); clearTimeout(typing); loadTasks(); });
   for (const choice of t.views.querySelectorAll('button')) {
     choice.addEventListener('click', () => {
@@ -790,6 +794,8 @@ function start() {
     if (t.data && !t.drawn) paint();
     if (isOld(t.askedAt)) loadTasks();
   });
+  // The number in the menu follows also while another screen is open.
+  onNews(t.board, { key: 'tasks', about: ({ area }) => area === 'tasks', read: (news) => loadTasks({ news }), off: () => loadTasks({ news: () => true }), askedAt: () => t.askedAt });
 }
 
 const ready = () => Boolean(tasks.me?.can.has('tasks') && tasks.started);
