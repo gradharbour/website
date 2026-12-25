@@ -134,6 +134,14 @@ try {
   assert.deepEqual(asksForWork(olga).filter((query) => !query.startsWith('/')), [], 'an own change comes from its own answer');
   await arrives(anna, `Boolean(document.querySelector('${line('task two')}'))`, 'the task Olga gave');
   assert.ok(asksForWork(anna).length && asksForWork(anna).every((query) => /[?&](kinds|customers)=/.test(query)), 'only that kind is read again: ' + asksForWork(anna));
+  // Control has no list of leads, but the window of a customer opens over it and names the lead. It is open here at two people.
+  const LEAD = '.cd-ws .cd-ws-lead .cd-drop';
+  const control = {};
+  for (const who of ['olga', 'anna']) {
+    control[who] = await browser.open(who, '/staff#control');
+    await control[who].click('#control .cd-name', 'Ada Demo');
+    await control[who].sees(LEAD, 'Nobody');
+  }
   // The lead of a customer: their roles follow, and only this customer is read.
   await olga.run("location.hash = '#customers'");
   await olga.click('#cd-view-table');
@@ -143,6 +151,18 @@ try {
   await olga.sees('#customers tr[data-customer="ada"] .cd-lead', 'Anna');
   await arrives(anna, `['a-1', 'a-2', 'a-3'].every((id) => document.querySelector('[data-part="late"] .wk-line[data-id="role ' + id + '"]'))`, 'the roles of the customer Anna leads now');
   assert.ok(asksForWork(anna).every((query) => query.includes('customers=ada')), 'only this customer is read again: ' + asksForWork(anna));
+  for (const [who, page] of Object.entries(control)) await arrives(page, `document.querySelector('${LEAD}')?.textContent === 'Anna'`, 'the new lead in the window over Control of ' + who);
+  // Given on in that window: it says so at once there, and in the list of customers another page has open.
+  await control.anna.click(LEAD);
+  await control.anna.click(option, 'Olga');
+  await control.anna.sees(LEAD, 'Olga');
+  await arrives(olga, "document.querySelector('#customers tr[data-customer=\"ada\"] .cd-lead').textContent.includes('Olga')", 'the lead in Customers, changed over Control');
+  await arrives(control.olga, `document.querySelector('${LEAD}')?.textContent === 'Olga'`, 'the lead in the other window over Control');
+  await control.anna.click(LEAD);
+  await control.anna.click(option, 'Anna');
+  await control.anna.sees(LEAD, 'Anna');
+  await arrives(anna, `['a-1', 'a-2', 'a-3'].every((id) => document.querySelector('[data-part="late"] .wk-line[data-id="role ' + id + '"]'))`, 'the roles of the customer Anna leads again');
+  for (const [who, page] of Object.entries(control)) { await fits(page, 'Control and the window of ' + who); await page.close(); }
 
   // ---------- From one role to the next, on a phone. The second one's advert was checked by nobody ----------
   await anna.click(line('role a-1') + ' .wk-main');

@@ -73,7 +73,7 @@ const ENGINE_CATALOGUE = [
   engineTeam('autoStart', 'Start ready customers by themselves', 'switch', false, { hint: 'In the support hours only, because the customer gets an email' }),
   engineTeam('autoClose', 'Close a role nobody decided when its advert is closed', 'switch', false),
   engineTeam('studioOpen', 'Scrape Studio\'s look counts as "advert open"', 'switch', true),
-  engineTeam('remindHours', 'Remind the team after', 'choice', 4, { choices: engineChoices([2, 3, 4, 8, 24], ' hours') }),
+  engineTeam('remindHours', 'Remind the team after', 'choice', 4, { choices: engineChoices([2, 3, 4, 8, 24], ' hours'), hint: 'An email to the owner of the queue, about roles that nobody has' }),
   engineTeam('sameJob', 'Same job for at most', 'choice', 2, { choices: [{ value: 1, label: '1 customer' }, ...engineChoices([2, 3, 5], ' customers')] }),
   engineTeam('owner', 'Owner of the queue', 'choice', null, { home: 'crm_settings.applydesk', route: '/api/staff/applydesk/settings' }),
   engineTeam('parallel', 'Customers at once', 'choice', 4, { choices: engineSteps(1, 8, 1), home: 'crm_settings.applydesk', route: '/api/staff/applydesk/settings' }),
