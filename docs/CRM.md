@@ -18,7 +18,7 @@ The menu on the left opens with names or folds to icons; the choice is kept on e
 | Tasks | Task board and list, projects with progress | All tasks | All tasks | Own tasks |
 | Growth | Leads pipeline, where leads come from, tracked links, the 30-day funnel | Yes | Yes | No |
 | Team | Team access (owners only), Apply Desk agents, activity log | Yes | Yes | No |
-| Settings | Bridge status, alerts, AI spend caps, booking hours, templates, social pages, task emails, Google Sheet, Apply Desk queue, old CV files, export | Yes | No | No |
+| Settings | Bridge status, alerts, AI spend caps, booking hours, templates, social pages, task emails, Google Sheet, old CV files, export | Yes | No | No |
 | Engine | Engine health (owners and admins) and the application service | Yes | Yes | Yes |
 
 Only an owner deletes tasks or projects, exports data or changes settings. Admins see every customer's profile, CVs and applications, so Operations asks before granting that role.
@@ -100,13 +100,13 @@ Two owners can have Settings open at once. Each save carries the version the pag
 | --- | --- |
 | Company Gmail bridge | Last check-in, Gmail sends left today, Google Calendar and Meet, busy times, emails and events waiting, sent in the last 7 days |
 | New form alerts | On or off, which forms, who gets them (empty means the owners), also alert for possible spam, most alerts in one day (40 by default) |
-| AI spend caps | Most WhatsApp AI answers a day (100 by default) and most cloud runs a day (50 by default), each 0 to stop them, counted per Irish day; the daily founder digest and Monday report on or off (on by default). Shows today's use and the cloud browser minutes (`APPLYDESK_BROWSER_MINUTES`). `docs/OPERATIONS.md`, Founder digest, spend caps and refund checks |
+| AI spend caps | Most WhatsApp AI answers a day (100 by default), 0 to stop them, counted per Irish day (the most cloud runs a day, 50 by default, are set in Control > Defaults); the daily founder digest and Monday report on or off (on by default). Shows today's use and the cloud browser minutes (`APPLYDESK_BROWSER_MINUTES`). `docs/OPERATIONS.md`, Founder digest, spend caps and refund checks |
 | Call booking hours | Days, first call starts, last call ends by, call length, break between calls, shortest notice in hours, days offered to book, most new bookings in 24 hours, blocked dates, calendar events with Meet, the 24-hour reminder, hide times when the company calendar is busy |
 | Support hours | The days and times the team answers messages, and the reply time customers read, chosen from a list ("within two working days"). Library answers and templates use them as `{support_hours}` and `{reply_time}`. The website pages and customer emails still have their own text for the reply time: change them too |
 | Reply templates | Email and WhatsApp templates. A published library entry with the same id is used in its place, and an archived one removes the template (`docs/OPERATIONS.md`, Knowledge library). `{first_name}`, `{name}`, `{email}`, `{booking_link}`, `{fit_check_link}`, `{site}` and the social pages are filled in when a teammate uses one. `{email}` is for email templates only: a WhatsApp chat has no email address, so a WhatsApp template that holds it is refused, here and in the library |
 | Company social pages | LinkedIn, Facebook, Instagram, YouTube and X addresses, used for tracked links and templates |
 | Task emails and Google Sheet | Email a teammate when someone gives them a task; keep a Google Sheet of every form up to date |
-| Apply Desk | The owner of the queue (gets a task when a role needs a person and its customer has no lead; with nobody chosen, the first site owner does) and how many customers one cloud run works on at a time (1 to 8). Shows whether Cloud applying and Account access wording are on, and cannot change them |
+| Applying | A link. The owner of the queue (gets a task when a role needs a person and its customer has no lead; with nobody chosen, the first site owner does), how many customers one run works on at a time (1 to 8) and the runs a day are values of the applying tool, and stand with its other values in Control > Defaults. The two switches Cloud applying and Account access wording are shown there and cannot be changed on a page |
 | Old CV files | A button that deletes CV files no customer and no application uses: files left when a delete did not work or an upload did not finish. It asks first, takes up to 25 files a press, and is in the activity log as "CV cleanup run" |
 | Export data | One Excel workbook, or one sheet as CSV, for the chosen dates, with or without spam |
 

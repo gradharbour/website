@@ -1,6 +1,6 @@
 // Operations > Settings (owners only, docs/CRM.md): the company Gmail bridge's health, then one row per setting:
 // new-form alerts, AI spend caps and the founder digest, call booking hours, support hours, reply templates, the company's social
-// pages, task emails and the Google Sheet, the Apply Desk queue (its own route), old CV files,
+// pages, task emails and the Google Sheet, where the values of the applying tool are (Control > Defaults), old CV files,
 // and the data export (one Excel workbook, or one sheet as CSV). Each row says in one line what is set now and folds its
 // form away; one row is open at a time, so the page stays short (QA 23 Dec 2026). The launch checklist, the company details
 // (staff-launch.js) and the automation keys (staff-automations.js) are rows of the same list.
@@ -22,7 +22,7 @@ const SHEETS = ['Contact messages', 'Session requests', 'Fit checks', 'CV checks
 const FILL_INS = ['first_name', 'name', 'email', 'booking_link', 'fit_check_link', 'site', ...PAGES.map(([key]) => key)].map((key) => '{' + key + '}');
 
 const s = { root: byId('settings-root'), bridge: byId('bridge-status'), bridgeLine: byId('bridge-summary'), feedback: byId('settings-feedback'), refresh: byId('refresh-settings'),
-  data: null, desk: null, me: null, loading: false };
+  data: null, me: null, loading: false };
 
 // ---------- Small builders ----------
 const plural = (count, word) => count + ' ' + word + (count === 1 ? '' : 's');
@@ -435,7 +435,7 @@ function pagesPanel() {
 // ---------- AI spend caps and the founder digest (founder-ops.mjs, audit items 89 and 90) ----------
 function spendSummary(value) {
   const cap = (count, word) => (count ? 'at most ' + plural(count, word) : 'no ' + word + 's');
-  return 'Each Irish day: ' + cap(value.whatsappAi, 'WhatsApp AI answer') + ' and ' + cap(value.cloudRuns, 'cloud run') + '. The daily digest email is '
+  return 'Each Irish day: ' + cap(value.whatsappAi, 'WhatsApp AI answer') + '. The daily digest email is '
     + (value.digest ? 'on.' : 'off.');
 }
 function spendUse() {
@@ -449,18 +449,17 @@ function spendUse() {
 function spendPanel() {
   const value = s.data.settings.spend;
   const ai = number(value.whatsappAi, 0, 2000);
-  const runs = number(value.cloudRuns, 0, 500);
   const digest = toggle('Email the owners a daily digest, and a weekly report on Mondays', value.digest);
   const feedback = status();
   const form = el('form', { class: 'portal-form', 'aria-label': 'AI spend caps' },
-    el('div', { class: 'fields-2' }, field('WhatsApp AI answers a day', ai, 'Past this, messages go to a person. 0 turns AI answers off.'),
-      field('Cloud runs a day', runs, 'Customer runs the Apply Desk cloud run may start. 0 stops new runs.')),
+    field('WhatsApp AI answers a day', ai, 'Past this, messages go to a person. 0 turns AI answers off.'),
     digest.label, el('button', { class: 'button primary', type: 'submit', text: 'Save limits' }), feedback);
   const { section, line } = panel('spend', 'AI spend caps', 'Daily limits on the AI and cloud work that costs money, counted per Irish day. When a limit is reached the work stops for the day with a clear reason, and the owners get an alert.',
     spendSummary(value), el('p', { class: 'crm-meta', text: spendUse() }), form);
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    const saved = await save('spend', { whatsappAi: whole(ai), cloudRuns: whole(runs), digest: digest.input.checked }, form, feedback);
+    // The runs a day belong to the same setting and are changed in Control > Defaults: they are sent as they were read, with their version.
+    const saved = await save('spend', { whatsappAi: whole(ai), cloudRuns: s.data.settings.spend.cloudRuns, digest: digest.input.checked }, form, feedback);
     if (saved) line.textContent = spendSummary(saved);
   });
   return section;
@@ -491,58 +490,12 @@ function switchesPanel() {
   return section;
 }
 
-// ---------- The Apply Desk queue (applydesk-autopilot.mjs) ----------
-function deskSummary({ settings, team }) {
-  const owner = !settings.owner ? 'Nobody is chosen, so the first site owner gets the tasks'
-    : settings.owner + (team.includes(settings.owner) ? '' : ' (no access now)') + ' gets the tasks';
-  return owner + '. One cloud run works on ' + plural(settings.parallel, 'customer') + ' at a time.';
-}
-// Only the owner and the number can be changed here. The two switches are shown as they are and never sent, so the server
-// keeps them (applydeskSettingsSave).
-function deskPanel() {
-  const { settings, team } = s.desk;
-  const owner = el('select', {}, el('option', { value: '', text: 'Nobody' }),
-    [...team, ...(settings.owner && !team.includes(settings.owner) ? [settings.owner] : [])].map((email) =>
-      el('option', { value: email, text: email + (team.includes(email) ? '' : ' (no access now)'), selected: email === settings.owner })));
-  const parallel = picker([1, 2, 3, 4, 5, 6, 7, 8], settings.parallel, String);
-  const feedback = status();
-  const form = el('form', { class: 'portal-form', 'aria-label': 'Apply Desk' },
-    el('div', { class: 'fields-2' }, field('Owner of the queue', owner, 'Gets a task when a role in the queue needs a person.'),
-      field('Customers one cloud run works on at a time', parallel)),
-    el('button', { class: 'button primary', type: 'submit', text: 'Save Apply Desk settings' }), feedback);
-  const switches = el('div');
-  const { section, line } = panel('applydesk', 'Apply Desk', 'Who looks after the Apply Desk queue, and how much one cloud run does at once.', deskSummary(s.desk), form,
-    switches, el('p', { class: 'crm-meta', text: 'These two switches are shown here only. Nothing on this page changes them.' }));
-  const paint = () => {
-    line.textContent = deskSummary(s.desk);
-    switches.replaceChildren(answerList([['Cloud applying', s.desk.settings.cloudLive ? 'On' : 'Off'],
-      ['Account access wording', s.desk.settings.accountAccessLive ? 'On' : 'Off']]));
-  };
-  paint();
-  form.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const saved = await saving(form, feedback, () => api('/api/staff/applydesk/settings',
-      { method: 'PUT', data: { owner: owner.value || null, parallel: whole(parallel), version: s.desk.version } }), () => reloadDesk(feedback));
-    if (!saved) return;
-    s.desk = saved;
-    paint();
-  });
-  return section;
-}
-async function reloadDesk(feedback) {
-  s.desk = await api('/api/staff/applydesk/settings');
-  swap(feedback, deskPanel());
-}
-// The queue's settings come from their own route. When it does not answer, only this row says so.
-function deskFailed(message) {
-  const feedback = status();
-  const again = el('button', { type: 'button', class: 'button secondary', text: 'Try again', onclick: async () => {
-    again.disabled = true;
-    try { await reloadDesk(feedback); } catch (error) { again.disabled = false; say(feedback, error.message, true); refocus(again, feedback, true); }
-  } });
-  say(feedback, message, true);
-  return panel('applydesk', 'Apply Desk', 'Who looks after the Apply Desk queue, and how much one cloud run does at once.', 'Not loaded.',
-    el('div', { class: 'portal-actions' }, again), feedback).section;
+// ---------- What moved to Control ----------
+// The owner of the queue, how many customers one run works on and the runs a day are values of the applying tool. They have one place, with its
+// other values: Control > Defaults (staff-engine-sheet.js). This row says where, for who looks here.
+function applyingPanel() {
+  return panel('applydesk', 'Applying', 'Who looks after the queue, how many customers one run works on and how many runs start in a day.', 'In Control, under Defaults',
+    el('p', {}, el('a', { class: 'd-link', href: '#control?view=defaults', text: 'Open the defaults' }))).section;
 }
 
 // ---------- Old CV files (cvs.mjs, flushCvCleanup) ----------
@@ -665,12 +618,9 @@ async function load() {
   s.refresh.disabled = true;
   s.root.setAttribute('aria-busy', 'true');
   try {
-    let missing = '';
-    [s.data, s.desk] = await Promise.all([api('/api/staff/crm/settings'),
-      api('/api/staff/applydesk/settings').catch((error) => { missing = error.message; return null; })]);
+    s.data = await api('/api/staff/crm/settings');
     paintBridge();
-    const panels = [alertsPanel(), spendPanel(), bookingPanel(), supportPanel(), templatesPanel(), pagesPanel(), switchesPanel(),
-      s.desk ? deskPanel() : deskFailed(missing)];
+    const panels = [alertsPanel(), spendPanel(), bookingPanel(), supportPanel(), templatesPanel(), pagesPanel(), switchesPanel(), applyingPanel()];
     if (s.me.can.has('service-control')) panels.push(cvFilesPanel());
     if (s.me.can.has('export')) panels.splice(0, 0, exportPanel());
     s.root.replaceChildren(...panels);
