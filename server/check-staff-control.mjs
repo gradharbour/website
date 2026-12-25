@@ -306,7 +306,7 @@ try {
     await page.press('Escape');
     await page.gone('.ctl-sentence');
     await page.sees(line('c103'), 'Blocked'); // paused, and without a CV
-    assert.equal(await on('textContent'), 'Customers', 'the bar is gone, so the keyboard stands at the top of the list');
+    await page.until("document.activeElement.textContent === 'Customers'", 'the keyboard at the top of the list, because the bar is gone');
     await page.run("document.querySelector('.ctl-customers input[type=search]').focus()");
     const more = 'More for Person 103';
     await tab(more, 'ariaLabel');
@@ -320,7 +320,7 @@ try {
     assert.equal(await on(), 'group:rhythm');
     await page.press('Escape');
     await page.gone('.d-sheet .es-rows');
-    assert.equal(await on('ariaLabel'), more, 'and back where it was opened');
+    await page.until(`document.activeElement.ariaLabel === '${more}'`, 'the keyboard back on the menu it was opened from');
     assert.deepEqual(page.problems, []);
     await page.close();
     console.log('Passed the keyboard alone: choose, pause, open the settings, change the part, and back to the same button.');
