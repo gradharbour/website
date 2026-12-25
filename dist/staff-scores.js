@@ -10,8 +10,18 @@ export const SCORERS = {
 export const scorer = (kind) => SCORERS[kind]?.name || 'Unknown scorer';
 export const points = (score, kind) => score + (SCORERS[kind]?.unit || '');
 export const scoreText = (score, kind) => scorer(kind) + ' ' + points(score, kind);
-export const scoreTone = (score, kind) => { const own = SCORERS[kind]; return !own ? 'muted' : score >= own.goal ? 'good' : score >= own.lowest ? 'warn' : 'bad'; };
-export const scoreWord = (score, kind) => ({ good: 'Good', warn: 'Below the goal', bad: SCORERS[kind]?.low, muted: '' })[scoreTone(score, kind)];
+// limits: the goal and the lowest score of one customer, when they have their own. What is not in it is the limit for everybody.
+export const limitsOf = (kind, limits = {}) => SCORERS[kind] && { goal: limits.goal ?? SCORERS[kind].goal, lowest: limits.lowest ?? SCORERS[kind].lowest };
+export const scoreTone = (score, kind, limits) => { const own = limitsOf(kind, limits); return !own ? 'muted' : score < own.lowest ? 'bad' : score < own.goal ? 'warn' : 'good'; };
+export const scoreWord = (score, kind, limits) => ({ good: 'Good', warn: 'Below the goal', bad: SCORERS[kind]?.low, muted: '' })[scoreTone(score, kind, limits)];
+// The words that one version of a CV is known to have and the older one lacks. The server keeps at most KEPT_MISSING missing words of a CV
+// (agentAtsReport, server/agents.mjs), so a word that stands on neither list of a CV with that many is not known, and is not counted.
+export const KEPT_MISSING = 20;
+const same = (word) => word.toLowerCase().trim();
+export function wordsGained(now, then) {
+  const found = new Set((now.matched || []).map(same)), missing = new Set(now.missing.map(same));
+  return then.missing.filter((word) => found.has(same(word)) || (missing.size < KEPT_MISSING && !missing.has(same(word))));
+}
 export function scoreTip(score, kind) {
   const own = SCORERS[kind];
   return own ? scoreWord(score, kind) + ': ' + own.about + ', the goal is ' + own.goal + own.unit + (kind === 'ats-hound' ? ', a new CV needs ' + own.lowest + ' or more' : '') : '';

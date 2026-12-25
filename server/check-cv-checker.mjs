@@ -122,7 +122,7 @@ for (const text of [cvPanel, preview, await read('dist/cv-score.js')]) assert.do
 
 // Staff screens: one file says what a score means (dist/staff-scores.js), with the server's own numbers. ATS Hound: the server refuses
 // a new CV under the lowest score (AGENT_ATS_FLOOR), the CV maker aims for the goal (core.py). A requirements match (%) keeps 80 and 65.
-const { SCORERS, scoreText, scoreTip, scoreTone, scoreWord } = await import('../dist/staff-scores.js');
+const { KEPT_MISSING, SCORERS, scoreText, scoreTip, scoreTone, scoreWord, wordsGained } = await import('../dist/staff-scores.js');
 const inFile = async (path, rule) => Number(rule.exec(await read(path))[1]);
 assert.equal(SCORERS['ats-hound'].lowest, await inFile('server/agents.mjs', /^const AGENT_ATS_FLOOR = (\d+);/m), 'the page and the server hold the same lowest score');
 assert.equal(SCORERS['ats-hound'].lowest, await inFile('apply-desk/applydesk/core.py', /^ATS_FLOOR = (\d+)/m), 'and so does the CV maker');
@@ -133,11 +133,21 @@ for (const [kind, goal, lowest, words] of [['ats-hound', 85, 60, ['Good', 'Below
     assert.deepEqual([scoreTone(score, kind), scoreWord(score, kind)], [['good', 'warn', 'bad'][step], words[step]], kind + ' ' + score);
   }
 }
+// One customer's own limits. Under the lowest score is never good, also when the CV was measured against a lower goal.
+assert.deepEqual([[89, { goal: 90, lowest: 70 }], [90, { goal: 90, lowest: 70 }], [69, { goal: 90, lowest: 70 }], [82, { goal: 80, lowest: 85 }], [85, { goal: 80, lowest: 85 }], [84, {}]].map(([score, own]) => scoreTone(score, 'ats-hound', own)),
+  ['warn', 'good', 'bad', 'bad', 'good', 'warn']);
 // The scorer stands beside every score, so two kinds are never read as one number.
 assert.deepEqual([scoreText(88, 'ats-hound'), scoreText(72, 'requirements'), scoreText(70, null)], ['ATS Hound 88', 'Requirements 72%', 'Unknown scorer 70']);
 assert.deepEqual([scoreTone(90, null), scoreWord(90, null)], ['muted', ''], 'a score without a scorer is not judged');
 assert.equal(scoreTip(72, 'ats-hound'), 'Below the goal: ATS Hound score out of 100, the goal is 85, a new CV needs 60 or more');
 assert.equal(scoreTip(72, 'requirements'), 'Below the goal: share of the advert\u2019s listed requirements found in the CV, the goal is 80%');
+// Two versions beside each other: a word counts as won only when the new CV is known to have it. The server keeps the first 20 missing words, so
+// with a full list a word that is not on it can be missing all the same.
+assert.equal(KEPT_MISSING, await inFile('server/agents.mjs', /report\.missing\.map\(.*\.slice\(0, (\d+)\)/m), 'the page and the server hold the same length of the list');
+const words = (n, from = 0) => Array.from({ length: n }, (_, i) => 'word ' + (from + i));
+assert.deepEqual(wordsGained({ missing: ['sql'] }, { missing: ['SQL', 'dbt'] }), ['dbt'], 'a whole list: what is not on it is there');
+assert.deepEqual(wordsGained({ missing: words(20) }, { missing: ['dbt'] }), [], 'a full list: nobody knows');
+assert.deepEqual(wordsGained({ missing: words(20), matched: ['DBT'] }, { missing: ['dbt', 'looker'] }), ['dbt'], 'but what was found is known');
 // Both screens that show scores take the limits from there and hold none of their own.
 for (const file of ['dist/staff-command.js', 'dist/staff-customer-kit.js']) {
   const code = await read(file);

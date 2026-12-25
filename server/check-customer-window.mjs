@@ -83,6 +83,7 @@ const customer = (id, { name = null, created = at(-60), mode = null, profile = {
 const service = (who, name, bought, ends, removed = null) => put(`INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, note, granted_by, granted_at, updated_by, updated_at, removed_by, removed_at)
   VALUES (?, ?, ?, ?, ?, 'Agreed on the call', 'owner@example.com', ?, 'owner@example.com', ?, ?, ?)`, 'svc-' + who + '-' + name, who, name, day(bought), day(ends), at(bought), at(bought), removed && 'owner@example.com', removed && at(removed));
 customer('ada', { name: 'Ada Demo', mode: 'active', profile: { roles: 'Data Analyst', locations: 'Berlin' } });
+put("INSERT INTO engine_settings (candidate_id, settings_json, version, updated_by, updated_at) VALUES ('ada', '{\"resume.limits.aim\":95}', 1, 'owner@example.com', ?)", at(-20));
 service('ada', 'application-support', -20, 40);
 service('ada', 'linkedin', -20, 5);
 service('ada', 'cv-rewrite', -200, -20);
@@ -96,9 +97,10 @@ const role = (who, offset, company, { decision = 'approved', status = 'submitted
   put('INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at, decided_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     id, who, company, title, 'Berlin', 'https://jobs.example.com/' + id, '', decision, at(offset - 1), decision === 'pending' ? null : at(offset - 1));
   if (cv) {
-    put(`INSERT INTO application_cv_versions (id, candidate_id, match_id, filename, bytes, created_at, ats_score, ats_kind, ats_missing_json, ats_detail_json) VALUES (?, ?, ?, ?, 42000, ?, ?, 'ats-hound', ?, ?)`,
+    put(`INSERT INTO application_cv_versions (id, candidate_id, match_id, filename, bytes, created_at, ats_score, ats_kind, ats_missing_json, ats_detail_json) VALUES (?, ?, ?, ?, ${PDF.length}, ?, ?, 'ats-hound', ?, ?)`,
       'cv-' + id, who, id, company.replace(/\W/g, '-') + '-CV.pdf', at(offset - 1), cv, JSON.stringify(['dbt', 'Tableau']), JSON.stringify({ technical: { pct: 80, got: 8, total: 10 } }));
     put('UPDATE matches SET review_cv_id = ? WHERE id = ?', 'cv-' + id, id);
+    files.set('candidate-cvs/cv-' + id, PDF);
   }
   if (status) put('INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at, submitted_on, cv_version_id, follow_up_on) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     'a-' + id, id, status, notes, 'https://proof.example.com/' + id, at(offset), at(offset), day(offset), cv ? 'cv-' + id : null, followUp);
@@ -476,12 +478,17 @@ try {
 
   // ---------- 7. Jobs applied: everything about a role, and the team's work on it ----------
   {
+    // Ada's own goal is higher than the usual one: the row and the ring of the CV say the same about one score.
     await tab(page, 'Jobs applied');
+    await page.sees('.cd-roles', 'ATS Hound 88 · Below the goal');
     assert.deepEqual(await page.run(`[...document.querySelector('.cd-ws-tools select').options].map((item) => item.text)`), ['Applied (3)', 'Waiting for the team (1)', 'Approved, not sent (1)', 'Employer replied (2)', 'Interviews (1)', 'Unsuccessful (1)', 'All roles (5)']);
     await page.click('.cd-role summary', 'Acme GmbH');
     await page.sees('.cd-role[open]', 'Acme-GmbH-CV.pdf');
     const all = await page.text('.cd-role[open]');
-    for (const words of ['Acme-GmbH-CV.pdf', 'ATS Hound 88', 'dbt, Tableau', 'First talk on Monday', 'Job advert', 'Proof of sending', 'Your interview', 'jobs@acme.example']) assert.ok(all.includes(words), words + ' in ' + all);
+    // The CV and its score are the CV panel's (dist/staff-cv-panel.js): its parts, the words it lacks, and no zero for what was never measured.
+    for (const words of ['Acme-GmbH-CV.pdf', 'ATS Hound 88', 'Below the goal · ATS Hound Goal 95, lowest 60', 'Technical skills 8 of 10', 'In the advert, not in this CV dbt Tableau', 'already applied for. What was sent stays as it is.', 'First talk on Monday', 'Job advert', 'Proof of sending', 'Your interview', 'jobs@acme.example']) assert.ok(all.includes(words), words + ' in ' + all);
+    assert.ok(!/Abilities|Other words|Improve CV/.test(all), all);
+    await page.until(`document.querySelectorAll('.cd-role[open] .cvp canvas').length === 1`, 'the page of the CV');
     await page.click('.cd-role[open] .button', 'Change');
     await page.pick('.cd-role-form [name="status"]', 'offer');
     await page.type('.cd-role-form [name="notes"]', 'They made an offer');
@@ -511,7 +518,13 @@ try {
     await page.sees('.cd-role[open]', 'Ada-for-Dune.pdf');
     await page.sees('.cd-role[open] summary', 'Waiting for the team');
     await page.sees('.cd-role[open] .cd-role-body', 'Ready to decide');
-    assert.equal(await page.run(`document.querySelector('.cd-role[open] a.button').getAttribute('href')`), '#apply-queue?match=' + dune);
+    assert.equal(await page.run(`document.querySelector('.cd-role[open] a.button[href^="#"]').getAttribute('href')`), '#apply-queue?match=' + dune);
+    // Escape closes the form of "Improve CV" and nothing else: the window with the role stays, and the keyboard is back on the button.
+    await page.click('.cd-role[open] .cvp .button', 'Improve CV');
+    await page.until(`document.activeElement?.name === 'note'`, 'the keyboard in the note');
+    await page.press('Escape');
+    await page.gone('.cvp-place form');
+    assert.deepEqual(await page.run(`[document.querySelector('.cd-ws').open, document.activeElement.textContent, document.activeElement.getAttribute('aria-expanded')]`), [true, 'Improve CV', 'false']);
     await call('/api/staff/apply-queue/' + dune + '/decide', { method: 'POST', headers: owner, data: { decision: 'approve' } });
     await tab(page, 'Overview');
     await page.click('.cd-path button', 'Roles found');
@@ -526,7 +539,7 @@ try {
     await page.pick('.cd-ws-tools select', 'waiting');
     await page.click('.cd-role summary', 'Elm GmbH');
     await page.sees('.cd-role[open] a.button', 'Decide in the Apply queue');
-    assert.equal(await page.run(`document.querySelector('.cd-role[open] a.button').getAttribute('href')`), '#apply-queue?match=' + elm);
+    assert.equal(await page.run(`document.querySelector('.cd-role[open] a.button[href^="#"]').getAttribute('href')`), '#apply-queue?match=' + elm);
     await page.click('.cd-ws .cd-fold summary', 'Add a job');
     for (const [name, value] of [['role', 'BI Analyst'], ['url', 'https://jobs.example.com/fir']]) await page.type('.cd-ws .cd-fold [name="' + name + '"]', value);
     // An answer that is needed and missing: the form stays, and the keyboard is on the box.
@@ -706,7 +719,13 @@ try {
   {
     await tab(page, 'CVs');
     const cvs = await page.text('.cd-ws-body');
-    for (const words of ['Ada-CV.pdf', 'In use', 'Data Analyst · Dune GmbH', 'an older version', 'Keywords missing in more than one CV']) assert.ok(cvs.includes(words), words + ' in ' + cvs);
+    for (const words of ['Ada-CV.pdf', 'In use', 'Data Analyst · Dune GmbH', 'an older version', 'ATS Hound 88 · Below the goal', 'Keywords missing in more than one CV']) assert.ok(cvs.includes(words), words + ' in ' + cvs);
+    // One press opens a CV with its score under its line, the next one closes it.
+    await page.click('.cd-cv-list button[aria-label^="The CV Ada-for-Dune.pdf"]');
+    await page.sees('.cd-cv-list .cvp', 'This CV has no score.');
+    await page.sees('.cd-cv-list .cvp', 'No details for this version.');
+    await page.click('.cd-cv-list button[aria-label^="The CV Ada-for-Dune.pdf"]');
+    await page.gone('.cd-cv-list .cvp');
     await tab(page, 'Emails & reports');
     await page.sees('.cd-ws', 'This week so far');
     await page.sees('.cd-ws .cd-fold', 'Emails from employers');

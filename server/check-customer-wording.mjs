@@ -109,7 +109,8 @@ for (const [name, code] of Object.entries(js).filter(([file]) => /^(staff|custom
   }
 }
 assert.doesNotMatch(js['staff-apply-queue.js'], /const label = item\.postingOpen \? null|bar\.append\(label/, 'staff-apply-queue.js: no null before Take');
-assert.match(js['staff-customer-jobs.js'], /item\.cvFilename \|\| 'CV\.pdf'/, 'a CV without a file name');
+// The CV and its score come from the CV panel, which has the name of the file from the server; a role without a CV says so (24 Dec 2026).
+assert.match(js['staff-customer-jobs.js'], /item\.cvVersionId \? '' : 'None on this role yet'/, 'a role without a CV');
 // (b) The team decides the roles, and a named person checks each application: no screen, script or email says the customer approves.
 const OLD_APPROVAL = /waiting for the customer to approve|Awaiting candidate approval|candidate approves the role|for the customer to approve|customers approve their own roles|They approve or skip their own roles|Declined by the customer|candidate can review and approve|candidate must approve|person has not approved|for the person to approve|the person approved for this job|'Waiting for customers?'/i;
 const teamFiles = [...Object.entries(html).filter(([name]) => /^(staff|dashboard)/.test(name)), ...Object.entries(js).filter(([name]) => /^(staff|dash|customer-)/.test(name))];

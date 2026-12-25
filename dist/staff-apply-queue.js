@@ -2,10 +2,15 @@
 // person's choice; the server (server/applydesk-autopilot.mjs) checks the role, the take, whether the customer's applications are on, and every move.
 // The note on a role is for the team: it stands on the row and never reaches the customer. The message for the customer has its own box,
 // under "Ask the customer".
-import { api, dateLabel, plainText } from './portal-shared.js';
+// With 2,000 roles waiting the page holds the first rows of every state and asks for more when somebody wants them; the server filters, sorts,
+// searches and counts. After an action one row is replaced, from the server's own answer. What others change comes in by the event gh:changed
+// (dist/live.js): only a row that reads differently is drawn again, and never one that somebody is using.
+import { api, dateLabel } from './portal-shared.js';
 import { whenStaffReady, whenViewOpens, firstLoad, openCustomer, customerDashboard, el, chip, say, copy, answerList } from '/staff-crm-kit.js';
-import { cvView } from '/staff-cv-view.js';
-import { canCloseBlocked, recordsBlocked, needsHands, asksPosting, readsCode, asksCustomer, answerText, wantsPack, cloudLive, cloudControls, showLiveView } from '/staff-apply-queue-rules.js';
+import { plural, scoreChip } from '/staff-customer-kit.js';
+import { cvPanel } from '/staff-cv-panel.js';
+import { pick } from '/staff-pick.js';
+import { canCloseBlocked, recordsBlocked, needsHands, asksPosting, readsCode, asksCustomer, answerText, wantsPack, canTick, takesAtOnce, newsOf, cloudLive, cloudControls, showLiveView } from '/staff-apply-queue-rules.js';
 
 const STATES = ['ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer', 'applied', 'reply', 'closed'];
 const LABELS = { 'ready-to-decide': 'Ready to decide', 'ready-to-apply': 'Ready to apply', 'needs-person': 'Needs a person', 'waiting-customer': 'Waiting on customer', applied: 'Applied', reply: 'Reply', closed: 'Closed' };
@@ -18,33 +23,45 @@ const JOB_GONE = 'gone'; // on the same list for the person, but it is the emplo
 const CLOUD_STATES = { opening: 'Opening the page', running: 'Filling the form', paused: 'Waiting for a person', manual: 'Apply by hand in the live view', review: 'Ready to submit',
   submitting: 'Submitting', done: 'Submitted', closed: 'Closed', failed: 'Did not finish' };
 const BASE = '/api/staff/apply-queue';
+const MANY = 100; // the most roles in one Decline (DECLINE_MOST on the server)
+const FOLLOWED = ['queue', 'jobs', 'engine']; // the changes that can alter a role here
 
 const root = document.getElementById('aq-root');
 const tab = document.querySelector('#staff-tabs a[href="#apply-queue"]');
 let me = { email: '', owner: false, dashboards: false };
-let items = [];
-let counts = {};
+let items = []; // the rows read so far, in the order of the server
+let counts = {}; // how many there are of each state, for the customer and the search. Finished roles are counted up to 1,000 (QUEUE_COUNTED on the server)
+const COUNTED = 1000;
+const numberOf = (count) => (count > COUNTED ? '1,000+' : String(count));
+let hands = 0; // the number in the menu: roles of all customers that wait for a person
+let customers = []; // for the filter
 let filter = 'needs-person';
-let focus = null;
+let focus = null; // the role a link or another screen asked for
+let opened = null; // the role whose CV and pack are shown
 const packs = new Map(); // matchId -> apply pack of a role this person holds
-const openPacks = new Set(); // the packs left unfolded, so a repaint does not fold them
+const foldedPacks = new Set(); // the packs somebody folded, so a repaint does not unfold them
 const codes = new Map(); // matchId -> a log-in code this person asked for: in memory only, and gone after CODE_MINUTES (the server keeps none)
 const CODE_MINUTES = 10;
 const left = new Map(); // matchId -> what this person left open on the role: its forms with the words typed in them, its "More"
-const cvs = new Map(); // cvId -> its viewer, so an open preview stays open
+let cv = { id: null, panel: null }; // the CV panel of the opened role, so a repaint keeps what is open in it
 const busy = new Set(); // roles with a request under way: a double click sends once
-let whole = new Set(); // states read on their own since the last full read
-const clouds = new Map(); // matchId -> { session, liveUrl } read from the server on each load; held in memory only, never written anywhere
-const SHOWN = 10; // rows of a state before "Show all"
+const clouds = new Map(); // matchId -> { session, liveUrl } read from the server; held in memory only, never written anywhere
+const ticked = new Set(); // the roles chosen for one Decline
+const news = new Map(); // matchId -> what somebody else did with a role that is in use here
+const SHOWN = 10; // rows of a state before "Show more"
 const SHOWN_IN_LANE = 4; // and of a lane on the board
-const LISTED = 500; // the most roles of one state the server lists (applydeskQueueList)
-const unfolded = new Set(); // the states that show every role
+const NEXT = 50; // rows that "Show more" adds
+const MOST = 200; // the most rows of a state in one answer (QUEUE_ROWS on the server)
+const limits = new Map(); // state -> rows shown, after "Show more"
+const SORTS = { wait: 'Longest waiting', fit: 'Fit', cv: 'CV score' };
 const STALE = 2 * 60000; // opened again after this long, the queue is read again
 let readAt = 0;
 let reading = 0;
-let parts = null; // the parts of the page that stay while the roles change: search, layout, chips, status, list
+let parts = null; // the parts of the page that stay while the roles change: search, filter, layout, chips, status, list, bar
 let boardMode = false;
 let search = '';
+let customer = '';
+let sort = 'wait';
 
 const path = (item, verb) => BASE + '/' + encodeURIComponent(item.matchId) + '/' + verb;
 const waited = (hours) => (hours < 1 ? 'under an hour' : hours < 48 ? Math.round(hours) + ' h' : Math.round(hours / 24) + ' days');
@@ -52,14 +69,17 @@ const isLink = (url) => /^https:\/\//.test(url || '');
 const datesInWords = (text) => String(text).replace(/\b\d{4}-\d{2}-\d{2}\b/g, (day) => dateLabel(day) || day); // 1 Dec 2026, not 2026-12-01
 function showCount() {
   if (!tab) return;
-  // Counts only the items loaded here: the server lists open work first and stops at 500, so past that the red count is a floor.
-  const total = items.filter(needsHands).length;
   let badge = tab.querySelector('.s-count');
   if (!badge) tab.append(badge = el('span', { class: 's-count is-red' }));
   badge.classList.add('is-red');
-  badge.hidden = !total;
-  badge.textContent = total > 99 ? '99+' : String(total);
-  tab.setAttribute('aria-label', total ? 'Apply queue, ' + total + ' waiting for a person' : 'Apply queue');
+  badge.hidden = !hands;
+  badge.textContent = hands > 99 ? '99+' : String(hands);
+  tab.setAttribute('aria-label', hands ? 'Apply queue, ' + hands + ' waiting for a person' : 'Apply queue');
+}
+// The number alone: the server counts, no role is read.
+async function readCount(first = false) {
+  hands = (await (first ? firstLoad : api)(BASE + '/count')).hands;
+  showCount();
 }
 
 // The message line stays in sight while the list scrolls. Good news goes by itself; an error stays until the next action.
@@ -84,14 +104,14 @@ function dropCode(id) {
   rowOf(id)?.querySelector('.aq-code')?.remove();
 }
 async function readCode(item) {
-  const found = await act(item, 'code', {}, 'The code is on the role below. It is hidden again in ' + CODE_MINUTES + ' minutes.', 'never');
+  const found = await act(item, 'code', {}, 'The code is on the role below. It is hidden again in ' + CODE_MINUTES + ' minutes.', false);
   if (!found?.code) return;
   codes.set(item.matchId, found);
   paintRows();
   setTimeout(() => { if (codes.get(item.matchId) === found) dropCode(item.matchId); }, CODE_MINUTES * 60000);
 }
 
-// Everything needed to fill in the form, folded under the row the person holds. Read-only; the passwords stay in the customer file.
+// Everything needed to fill in the form, inside the opened role that this person holds. Read-only; the passwords stay in the customer file.
 function packPanel(item) {
   const pack = packs.get(item.matchId);
   if (!pack || !wantsPack(item, me.email)) return null;
@@ -99,7 +119,7 @@ function packPanel(item) {
   const missing = pack.answersMissing || [];
   const claims = pack.claims || [];
   const line = (title, text) => el('p', { class: 'cd-ws-sub' }, el('strong', { text: title + ': ' }), text);
-  const panel = el('details', { class: 's-fold aq-pack', open: openPacks.has(item.matchId) }, el('summary', { text: 'Apply pack' }),
+  const panel = el('details', { class: 's-fold aq-pack', open: !foldedPacks.has(item.matchId) }, el('summary', { text: 'Apply pack' }),
     answers.length ? answerList(answers.map((answer) => [answer.label, datesInWords(answerText(answer))])) : line('Answers', 'none saved yet.'),
     missing.length ? line('Missing answers', missing.join(', ')) : null,
     claims.length ? line('Never claim these, the customer did not confirm them', claims.join(', ')) : null,
@@ -108,38 +128,68 @@ function packPanel(item) {
       if (await copy(pack.coverLetter)) tell('Cover letter copied.');
       else tell('This browser does not let the page copy. Select the letter and copy it.', true);
     } }) : null);
-  panel.addEventListener('toggle', () => { if (panel.open) openPacks.add(item.matchId); else openPacks.delete(item.matchId); });
+  panel.addEventListener('toggle', () => { if (panel.open) foldedPacks.delete(item.matchId); else foldedPacks.add(item.matchId); });
   return panel;
 }
 
-// Sends one choice, then reads the queue again. The role stays busy until its new row is drawn: a second press while the list was still on
-// its way sent the choice once more, and the refusal it got took the place of the good message (QA 23 Dec 2026).
-// again: 'saved', 'always' (also after a refusal) or 'never' (the caller goes on).
-// Returns the server's answer, null when it refused, undefined when an earlier choice is still being saved.
-async function act(item, verb, data, done, again = 'saved') {
+// Sends one choice. The answer carries the role as it is now and only its row is replaced; after a refusal, and after a step of a cloud session,
+// the role is asked for, so a role that somebody else took says so. It stays busy until its new row is drawn: a second press in between sent
+// the choice once more, and the refusal it got took the place of the good message (QA 23 Dec 2026).
+// follow: false when the caller goes on. Returns the server's answer, null when it refused, undefined when an earlier choice is still being saved.
+async function act(item, verb, data, done, follow = true) {
   if (busy.has(item.matchId)) return undefined;
   busy.add(item.matchId);
   rowOf(item.matchId)?.setAttribute('aria-busy', 'true');
   let saved = null;
-  let fresh = false;
+  let fresh;
   try {
     saved = await api(path(item, verb), { method: 'POST', data: data ?? {} });
-    tell(done);
+    tell(saved.already ? 'Somebody decided this role before you. It was ' + saved.match.decision + '.' : done);
   } catch (error) {
     tell(error.message, true);
   }
-  try {
-    if (again === 'always' || (saved && again === 'saved')) fresh = await readQueue();
-  } catch {
-    if (saved) tell(done + ' The list could not be read again. Press Refresh queue.', true);
+  if (follow || !saved) {
+    try {
+      fresh = saved?.item ?? await readOne(item.matchId);
+    } catch {
+      if (saved) tell(done + ' The role could not be read again. Press Refresh queue.', true);
+    }
   }
   busy.delete(item.matchId);
   rowOf(item.matchId)?.removeAttribute('aria-busy');
-  if (fresh) {
-    paint();
-    await readDetails();
-  }
+  if (fresh !== undefined) await put(item.matchId, fresh);
   return saved;
+}
+
+// One role as it is now, or null when it left the queue.
+async function readOne(id) {
+  try { return (await api(BASE + '/' + encodeURIComponent(id))).item; } catch (error) { if (error.status === 404) return null; throw error; }
+}
+// Puts a role in the place of the one that is shown, and keeps the numbers right without asking for them.
+async function put(id, fresh) {
+  const old = roleById(id);
+  saves += 1;
+  news.delete(id);
+  if (!old) return;
+  hands += Number(Boolean(fresh && needsHands(fresh))) - Number(needsHands(old));
+  if (fresh?.state === old.state) items[items.indexOf(old)] = fresh;
+  else {
+    items.splice(items.indexOf(old), 1);
+    const all = fresh && items.filter((item) => item.state === fresh.state).length === (counts[fresh.state] ?? 0);
+    counts[old.state] = Math.max(0, (counts[old.state] ?? 0) - 1);
+    if (fresh) counts[fresh.state] = (counts[fresh.state] ?? 0) + 1;
+    // Among finished roles it is the newest. Among open ones it waits the shortest, so it stands last: only when all of them are here.
+    if (fresh && DONE.includes(fresh.state)) items.unshift(fresh); else if (all) items.push(fresh);
+    ticked.delete(id);
+    if (opened === id) opened = null;
+    if (focus === id) focus = null;
+  }
+  dropPacks();
+  paint();
+  if (!fresh) return;
+  await Promise.all([readCloud(fresh), opened === id ? readPack(fresh) : null]);
+  paintRows();
+  await fill();
 }
 
 // ---------- Forms on a row ----------
@@ -167,6 +217,7 @@ function openForm(item, title, fields, submit, onSend) {
       if (event.key !== 'Escape') return;
       kept.form = null;
       paintRows();
+      settleNews(item.matchId);
       const row = rowOf(item.matchId);
       const opener = buttonNamed(row, title);
       (opener?.closest('.aq-more[hidden]') ? buttonNamed(row, 'More') : opener)?.focus();
@@ -174,6 +225,7 @@ function openForm(item, title, fields, submit, onSend) {
     kept.forms.set(title, form);
   }
   paintRows();
+  if (!kept.form) settleNews(item.matchId);
   if (kept.form) kept.forms.get(title).querySelector('select, input, textarea, button')?.focus();
 }
 
@@ -185,8 +237,14 @@ const choice = (text, run, { main = false, primary = false } = {}) =>
 const outside = (text, href, primary = false) =>
   el('a', { class: 'button ' + (primary ? 'primary' : 'secondary') + ' compact', href, target: '_blank', rel: 'noopener noreferrer', text });
 
-// A refused take usually means another person got there first: the queue is read again then too, so the row stops offering Take.
-const take = (item) => act(item, 'take', {}, 'You took this role for 2 hours.', 'always');
+const take = (item) => act(item, 'take', {}, 'You took this role for 2 hours.');
+// Approved and taken in one step, when its posting was seen open today. The role then waits in the next state, so the page goes there with it.
+async function approveTake(item) {
+  const saved = await act(item, 'decide', { decision: 'approve', take: true }, 'Approved. You took this role for 2 hours.');
+  if (!saved?.item || saved.already) return;
+  if (saved.item.takenBy === me.email) await openRole(saved.item);
+  else tell('Approved, but not taken: ' + (saved.item.takenBy ? saved.item.takenBy + ' has it.' : 'take it from ' + LABELS[saved.item.state] + '.'));
+}
 // The job is gone: the role closes as the employer's doing. The customer does not read that the team said no, and no similar role is ranked
 // lower for it.
 const jobGone = (item) => act(item, 'gone', {}, 'Closed. The employer closed this job.');
@@ -196,7 +254,7 @@ const takeForm = (item) => openForm(item, 'Take', () => [el('p', { text: 'Look a
   isLink(item.jobUrl) ? outside('Open the posting', item.jobUrl)
     : el('button', { type: 'button', class: 'button secondary compact', text: 'Show the job', onclick: () => showJob(item) }),
   el('button', { type: 'button', class: 'button secondary compact', text: 'No, the job is closed', onclick: askJobGone(item) })], 'Yes, it is open. Take the role', () => async () => {
-  if (await act(item, 'open', {}, 'Posting recorded as open.', 'never')) await take(item);
+  if (await act(item, 'open', {}, 'Posting recorded as open.', false)) await take(item);
 });
 
 // In the order of the work. main: the next steps of the person who holds the role; the rest waits under "More" (see actionParts).
@@ -223,7 +281,9 @@ function choicesFor(item) {
   const markGone = () => choice('Mark job closed', askJobGone(item), { main: flagged, primary: flagged });
   if (item.state === 'ready-to-decide') {
     // Nothing is approved before its tailored CV is there (the server refuses it), so then the next step is the CV itself.
-    return [flagged ? markGone() : null, item.cvId ? choice('Approve', () => act(item, 'decide', { decision: 'approve' }, 'Role approved.'), { main: true, primary: !flagged })
+    const atOnce = takesAtOnce(item, me.email);
+    return [flagged ? markGone() : null, atOnce ? choice('Approve and take', () => approveTake(item), { main: true, primary: true }) : null,
+      item.cvId ? choice('Approve', () => act(item, 'decide', { decision: 'approve' }, 'Role approved.'), { main: true, primary: !flagged && !atOnce })
       : choice('Add the CV', () => showJob(item), { main: true, primary: !flagged }), choice('Decline', () => openForm(item, 'Decline', () => [labelled('Why decline this role',
       el('select', { name: 'declineReason' }, el('option', { value: '', text: 'Choose a reason' }), [...Object.entries(DECLINE_REASONS), [JOB_GONE, 'The job is closed']].map(([id, text]) => el('option', { value: id, text }))))], 'Decline role', (form) => {
       const reason = form.querySelector('select').value;
@@ -241,10 +301,7 @@ function choicesFor(item) {
   if (!mine && !me.owner) return all;
   const found = clouds.get(item.matchId);
   const next = { main: mine };
-  const pack = packs.get(item.matchId);
-  if (isLink(pack?.jobUrl) && ['ready-to-apply', 'needs-person'].includes(item.state)) {
-    all.push({ main: true, node: outside('Open portal', pack.jobUrl, !flagged && !cloudLive(found?.session)) });
-  }
+  if (isLink(item.jobUrl) && wantsPack(item, me.email)) all.push({ main: true, node: outside('Open portal', item.jobUrl, !flagged && !cloudLive(found?.session)) });
   if (cloudControls({ item, session: found?.session, holder: mine, owner: me.owner }).includes('start')) {
     all.push(choice('Start in the cloud', cloudRun(item, 'start', 'Cloud session started.'), next));
   }
@@ -279,7 +336,7 @@ function actionParts(item) {
   const kept = leftOn(item);
   const rest = el('div', { class: 'portal-actions aq-more', hidden: !kept.more }, all.filter((one) => !one.main).map((one) => one.node));
   const more = el('button', { type: 'button', class: 'button secondary compact', 'aria-expanded': String(kept.more), text: 'More', onclick: () => unfold(!kept.more) });
-  const unfold = (open) => { kept.more = open; rest.hidden = !open; more.setAttribute('aria-expanded', String(open)); };
+  const unfold = (open) => { kept.more = open; rest.hidden = !open; more.setAttribute('aria-expanded', String(open)); if (!open) settleNews(item.matchId); };
   rest.addEventListener('keydown', (event) => { if (event.key === 'Escape') { unfold(false); more.focus(); } });
   bar.append(more);
   return [bar, rest];
@@ -309,14 +366,56 @@ function cloudPanel(item) {
     buttons.map((name) => make[name]().node));
 }
 
-function cvOf(item) {
-  if (!item.cvId) return null;
-  if (!cvs.has(item.cvId)) {
-    const viewer = cvView('/api/staff/candidates/' + encodeURIComponent(item.candidateId) + '/cv/' + encodeURIComponent(item.cvId), 'Tailored CV.pdf');
-    cvs.set(item.cvId, { line: viewer.querySelector('.cv-view-row'), pages: viewer.querySelector('.cv-view-pages') });
+// ---------- An opened role ----------
+// Its apply pack for the person who holds it, and the CV with its score. Both are read when the role is opened, never for the whole list.
+function insideOf(item) {
+  if (item.cvId && cv.id !== item.cvId) {
+    cv = { id: item.cvId, panel: cvPanel(item.cvId, { asked: async (takenBack) => {
+      if (!takenBack) return;
+      tell('A new CV was asked for. The role waits for a decision again.');
+      await put(item.matchId, await readOne(item.matchId).catch(() => item));
+    } }) };
   }
-  return cvs.get(item.cvId);
+  const inside = el('div', { class: 'aq-inside' }, packPanel(item),
+    item.cvId ? cv.panel : el('p', { class: 'cd-ws-sub', text: 'No tailored CV yet, so there is nothing to look at.' }));
+  inside.addEventListener('keydown', (event) => {
+    // A form in the panel takes its own Escape.
+    if (event.key !== 'Escape' || event.defaultPrevented || event.target.closest('form')) return;
+    toggleRole(item);
+  });
+  return inside;
 }
+async function readPack(item) {
+  if (!wantsPack(item, me.email) || packs.has(item.matchId)) return;
+  try { packs.set(item.matchId, (await api(path(item, 'pack'))).pack); } catch { /* the role is shown without it; every step says itself why it cannot be done */ }
+}
+async function toggleRole(item) {
+  // A lane is too narrow for a CV: from the board the role opens in the list.
+  if (boardMode) { boardMode = false; await openRole(item); return; }
+  opened = opened === item.matchId ? null : item.matchId;
+  paintRows();
+  const row = rowOf(item.matchId);
+  buttonNamed(row, 'Details')?.focus({ preventScroll: true });
+  row?.scrollIntoView({ block: 'nearest' });
+  if (opened !== item.matchId) { cv = { id: null, panel: null }; return; }
+  await Promise.all([readPack(item), readCloud(item)]);
+  paintRows();
+}
+// Shows one role in the state it is in, opened and marked, also when it stands far down in its list.
+async function openRole(item) {
+  if (!roleById(item.matchId)) items.unshift(item);
+  focus = opened = item.matchId;
+  filter = item.state;
+  paint();
+  rowOf(item.matchId)?.scrollIntoView({ block: 'start' });
+  buttonNamed(rowOf(item.matchId), 'Details')?.focus({ preventScroll: true });
+  const before = touched;
+  await Promise.all([readPack(item), readCloud(item)]);
+  paintRows();
+  // A short page could not scroll that far before the role was opened; nobody is moved who went on by themselves.
+  if (opened === item.matchId && touched === before) rowOf(item.matchId)?.scrollIntoView({ block: 'start' });
+}
+
 // The customer's name opens their window on this job; Dashboard is their own page, read only.
 const showJob = (item) => openCustomer({ id: item.candidateId, tab: 'jobs', job: item.matchId });
 // The role opens its posting while it is still to do (the server sends the link only then).
@@ -328,8 +427,14 @@ function rowFor(item) {
   const row = el('li', { class: 'aq-row' + (focus === item.matchId ? ' is-focus' : ''), 'data-match': item.matchId });
   const facts = [DONE.includes(item.state) ? LABELS[item.state] + ' ' + waited(item.waitedHours) + ' ago' : 'Waiting ' + waited(item.waitedHours),
     item.takenBy ? (item.takenBy === me.email ? 'Taken by you' : 'Taken by ' + item.takenBy) : null].filter(Boolean);
+  const about = item.role + ' at ' + item.company + ' for ' + item.customer;
   row.append(el('div', { class: 'aq-who' },
-    el('div', { class: 'aq-head' }, el('button', { type: 'button', class: 'crm-link aq-name', title: 'Open their jobs applied', text: item.customer, onclick: () => showJob(item) }),
+    el('div', { class: 'aq-head' },
+      !boardMode && canTick(item, me) ? el('label', { class: 'aq-tick' }, el('input', { type: 'checkbox', class: 'aq-box', checked: ticked.has(item.matchId), 'aria-label': 'Choose ' + about, onchange: (event) => {
+        if (event.target.checked) ticked.add(item.matchId); else ticked.delete(item.matchId);
+        paintBar();
+      } })) : null,
+      el('button', { type: 'button', class: 'crm-link aq-name', title: 'Open their jobs applied', text: item.customer, onclick: () => showJob(item) }),
       // The list and the lane already say the state. The chip says why a person or an answer is needed.
       item.reason && !DONE.includes(item.state) ? chip(REASONS[item.reason] || item.reason, item.state === 'needs-person' ? 'warn' : 'muted') : null,
       item.advertClosedAt ? chip('Advert closed', 'warn') : null,
@@ -338,16 +443,31 @@ function rowFor(item) {
       me.dashboards ? el('a', { class: 'aq-dash', href: customerDashboard(item.candidateId, 'applications'), target: '_blank', rel: 'noopener',
         'aria-label': 'Dashboard of ' + item.customer + ', opens in a new tab', text: 'Dashboard' }) : null),
     el('p', { class: 'aq-role' }, roleOf(item), facts.map((fact) => el('span', { class: 'aq-fact', text: fact }))),
+    Number.isFinite(item.fitScore) || Number.isFinite(item.atsScore) ? el('p', { class: 'aq-scores' },
+      Number.isFinite(item.fitScore) ? chip('Fit ' + item.fitScore + ' of 100') : null, scoreChip(item.atsScore, item.atsKind, item.atsLimits ?? {})) : null,
     item.blocked && item.state !== 'closed' ? el('p', { class: 'aq-blocked', text: item.blocked }) : null,
     item.advertClosedAt ? el('p', { class: 'aq-note', text: 'Scrape Studio saw the advert closed on ' + dateLabel(item.advertClosedAt.slice(0, 10)) + '.' }) : null,
     item.note ? el('p', { class: 'aq-note', text: 'Note: ' + datesInWords(item.note) }) : null));
   const kept = leftOn(item);
   const [bar, more] = actionParts(item);
-  const cv = cvOf(item);
-  // The pages that View draws need the whole width, so they stand under the row and not beside the buttons.
-  const line = cv?.line || (item.state === 'ready-to-decide' ? el('span', { class: 'cd-ws-sub', text: 'No tailored CV yet' }) : null);
-  for (const part of [bar || line ? el('div', { class: 'aq-side' }, line, bar) : null, more, kept.forms.get(kept.form), codeLine(item), packPanel(item), cloudPanel(item), cv?.pages]) if (part) row.append(part);
+  const open = opened === item.matchId;
+  const details = el('button', { type: 'button', class: 'button secondary compact aq-details', 'aria-expanded': String(open), 'aria-label': 'Details of ' + about, text: 'Details', onclick: () => toggleRole(item) });
+  const side = el('div', { class: 'aq-side' }, item.state === 'ready-to-decide' && !item.cvId ? el('span', { class: 'cd-ws-sub', text: 'No tailored CV yet' }) : null, details, bar);
+  for (const part of [side, more, kept.forms.get(kept.form), newsLine(item.matchId), codeLine(item), cloudPanel(item), open ? insideOf(item) : null]) if (part) row.append(part);
   if (busy.has(item.matchId)) row.setAttribute('aria-busy', 'true');
+  return row;
+}
+
+// Everything a row is drawn from. A row that would read the same is left alone, so nothing moves under a finger and what is open stays open.
+const drawn = new Map(); // matchId -> { from, row }
+const drawnFrom = (item) => JSON.stringify([{ ...item, waitedHours: waited(item.waitedHours) }, focus === item.matchId, opened === item.matchId, boardMode, leftOn(item).form, codes.get(item.matchId),
+  opened === item.matchId && packs.get(item.matchId), clouds.get(item.matchId), news.get(item.matchId)]);
+function rowNode(item) {
+  const from = drawnFrom(item);
+  const last = drawn.get(item.matchId);
+  if (last?.from === from) return last.row;
+  const row = rowFor(item);
+  drawn.set(item.matchId, { from, row });
   return row;
 }
 
@@ -378,6 +498,51 @@ function resultsPanel() {
   return panel;
 }
 
+// ---------- One Decline for many ----------
+function declineBar() {
+  const why = el('select', { name: 'declineReason' }, el('option', { value: '', text: 'Choose a reason' }), Object.entries(DECLINE_REASONS).map(([id, text]) => el('option', { value: id, text })));
+  const count = el('strong', { role: 'status' });
+  const send = el('button', { type: 'submit', class: 'button primary compact' });
+  const clear = () => { ticked.clear(); paintBar(); };
+  const bar = el('form', { class: 'aq-bar g-float', 'aria-label': 'The chosen roles', hidden: true }, count, labelled('Why decline', why), send,
+    el('button', { type: 'button', class: 'button secondary compact', text: 'Choose all', onclick: () => {
+      for (const row of parts.list.querySelectorAll('.aq-row')) { const item = roleById(row.getAttribute('data-match')); if (canTick(item, me)) ticked.add(item.matchId); }
+      paintBar();
+    } }), el('button', { type: 'button', class: 'button secondary compact', text: 'Clear', onclick: () => { clear(); parts.list.querySelector('.aq-details')?.focus({ preventScroll: true }); } }));
+  bar.addEventListener('keydown', (event) => { if (event.key === 'Escape') { clear(); parts.list.querySelector('.aq-details')?.focus({ preventScroll: true }); } });
+  bar.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const roles = [...ticked].slice(0, MANY);
+    if (!why.value) { tell('Say why you decline these roles.', true); why.focus(); return; }
+    if (send.disabled || !window.confirm('Decline ' + plural(roles.length, 'role') + '? They leave the queue, and nobody can take that back.')) return;
+    send.disabled = true;
+    const typed = bar.contains(document.activeElement); // the bar goes away, so the keyboard needs another place
+    try {
+      const { declined, refused } = await api(BASE + '/decline', { method: 'POST', data: { roles, reason: why.value } });
+      for (const id of roles) ticked.delete(id);
+      paintBar();
+      why.value = '';
+      if (roles.includes(opened)) opened = null;
+      const reasons = new Map();
+      for (const { why: text } of refused) reasons.set(text, (reasons.get(text) || 0) + 1);
+      tell('Declined ' + plural(declined.length, 'role') + '.' + (refused.length ? ' ' + plural(refused.length, 'role') + ' stayed. ' + [...reasons].map(([text, n]) => text + (n > 1 ? ' (' + n + ')' : '')).join(' ') : ''), Boolean(refused.length));
+      await readQueue();
+      paint();
+      if (typed && bar.hidden) (parts.list.querySelector('.aq-details') || parts.box).focus({ preventScroll: true });
+    } catch (error) { tell(error.message, true); }
+    send.disabled = false;
+  });
+  return Object.assign(bar, { count, send });
+}
+function paintBar() {
+  const { bar, list } = parts;
+  const n = ticked.size;
+  bar.hidden = !n || boardMode || filter !== 'ready-to-decide';
+  bar.count.textContent = n + ' chosen' + (n > MANY ? ', ' + MANY + ' at a time' : '');
+  bar.send.textContent = 'Decline ' + plural(Math.min(n, MANY), 'role');
+  for (const box of list.querySelectorAll('.aq-box')) box.checked = ticked.has(box.closest('.aq-row').getAttribute('data-match'));
+}
+
 // ---------- Reading ----------
 const roleById = (id) => items.find((item) => item.matchId === id);
 // A pack goes with the role, and is read again when the CV it belongs to was replaced. So does a code.
@@ -390,95 +555,189 @@ function dropPacks() {
     const item = roleById(id);
     if (!item || !readsCode(item, item.takenBy === me.email || me.owner)) codes.delete(id);
   }
+  for (const id of ticked) if (!roleById(id) || !canTick(roleById(id), me)) ticked.delete(id);
 }
-async function holdPacks() {
+
+// The cloud session of a role this person holds, or of the opened role (the phone link) for an owner.
+async function readCloud(item) {
+  if (item.blocked || !['ready-to-apply', 'needs-person'].includes(item.state) || !(item.takenBy === me.email || (me.owner && item.matchId === opened))) { clouds.delete(item.matchId); return; }
+  try { clouds.set(item.matchId, await api(path(item, 'cloud'))); } catch { clouds.delete(item.matchId); /* no session shown; Start still reports why it cannot run */ }
+}
+async function readClouds() {
+  const mine = items.filter((item) => item.takenBy === me.email || item.matchId === opened);
+  for (const id of clouds.keys()) if (!mine.some((item) => item.matchId === id)) clouds.delete(id);
+  await Promise.all(mine.map(readCloud));
+}
+
+const address = (more) => BASE + '?' + new URLSearchParams(Object.entries({ customer, search: search.trim(), sort: sort === 'wait' ? '' : sort, ...more }).filter(([, value]) => value !== '' && value !== 0));
+// Another question (a customer, a search, an order): the first rows again, and nothing chosen or opened from the last one.
+function otherwise() {
+  limits.clear();
+  ticked.clear();
+  focus = opened = null;
+}
+
+// Reads what is on the screen: the first rows of every state, more of a state that shows more, and the linked or opened role when it stands
+// further down. quiet: nobody asked for it (gh:changed), so a role that is in use here stays as it is and says what happened to it.
+// Returns false when a newer read is on its way. What this person changed while the answer was on its way is newer than the answer: asked again.
+let saves = 0;
+async function readQueue({ quiet = false } = {}) {
+  const [ticket, before] = [++reading, saves];
+  for (const state of limits.keys()) if (!boardMode && state !== filter) limits.delete(state);
+  const [first, ...more] = await Promise.all([api(address({ limit: SHOWN + 1 })), ...[...limits].map(([state, limit]) => api(address({ state, limit: Math.min(limit + 1, MOST) })))]);
+  if (ticket !== reading) return false;
+  const states = [...limits.keys()];
+  let fresh = [...first.items.filter((item) => !states.includes(item.state)), ...more.flatMap((answer) => answer.items)];
+  const inUse = quiet ? items.filter((item) => isUsed(item)).map((item) => item.matchId) : [];
+  const far = [...new Set([focus, opened, ...inUse])].filter((id) => id && !fresh.some((item) => item.matchId === id));
+  const found = (await Promise.all(far.map((id) => readOne(id).catch(() => roleById(id))))).filter(Boolean);
+  if (ticket !== reading) return false;
+  if (before !== saves) return readQueue({ quiet });
+  fresh = [...found, ...fresh];
+  if (quiet && !calm()) { // somebody is working in the list: only the rows they look at say what happened, and the rest waits
+    const seen = items.filter((item) => rowOf(item.matchId));
+    const now = (old) => fresh.find((item) => item.matchId === old.matchId);
+    for (const old of seen) if (now(old)) tellNews(old, now(old));
+    // A role that is not among the first rows any more went on to another state, or others came before it: asked for, a few at most.
+    await Promise.all(seen.filter((old) => !now(old)).slice(0, 5).map(async (old) => { try { tellNews(old, await readOne(old.matchId)); } catch { /* it says so later */ } }));
+    laterOn();
+    return false;
+  }
+  for (const id of inUse) {
+    const old = roleById(id);
+    if (!tellNews(old, fresh.find((item) => item.matchId === id))) continue;
+    const place = items.filter((item) => item.state === old.state).indexOf(old);
+    fresh = fresh.filter((item) => item !== old && item.matchId !== id);
+    const next = fresh.filter((item) => item.state === old.state)[place];
+    fresh.splice(next ? fresh.indexOf(next) : fresh.length, 0, old);
+  }
+  for (const id of [...news.keys()]) if (!inUse.includes(id)) news.delete(id);
+  items = fresh;
+  ({ counts, hands } = first);
+  customers = first.customers || customers;
+  if (focus && !roleById(focus)) focus = null;
+  if (opened && !roleById(opened)) opened = null;
+  for (const id of drawn.keys()) if (!roleById(id)) drawn.delete(id);
+  readAt = Date.now();
   dropPacks();
-  await Promise.all(items.filter((item) => wantsPack(item, me.email) && !packs.has(item.matchId))
-    .map(async (item) => { try { packs.set(item.matchId, (await api(path(item, 'pack'))).pack); } catch { /* the row just has no portal link */ } }));
-}
-
-// Reads the cloud session of the roles this person holds, and of the linked role (the phone link) when they may act on it.
-async function holdClouds() {
-  const open = ['ready-to-apply', 'needs-person'];
-  const wanted = items.filter((item) => !item.blocked && open.includes(item.state) && (item.takenBy === me.email || (me.owner && item.matchId === focus)));
-  for (const id of [...clouds.keys()]) if (!wanted.some((item) => item.matchId === id)) clouds.delete(id);
-  await Promise.all(wanted.map(async (item) => {
-    try { clouds.set(item.matchId, await api(path(item, 'cloud'))); } catch { clouds.delete(item.matchId); /* no session shown; Start still reports why it cannot run */ }
-  }));
-}
-
-// The full list stops at 500 roles. A state that counts more than it lists is read on its own, once after each full read.
-// Returns true when the roles changed.
-async function readState(state) {
-  if (whole.has(state) || (counts[state] ?? 0) <= items.filter((item) => item.state === state).length) return false;
-  const reads = whole;
-  reads.add(state);
-  let data;
-  try { data = await api(BASE + '?state=' + encodeURIComponent(state)); } catch (error) { reads.delete(state); throw error; }
-  if (reads !== whole) return false; // the queue was read again meanwhile
-  const found = new Set(data.items.map((item) => item.matchId));
-  items = [...items.filter((item) => item.state !== state && !found.has(item.matchId)), ...data.items];
-  if (data.items.some((item) => item.takenBy === me.email)) await Promise.all([holdPacks(), holdClouds()]);
+  showCount();
   return true;
 }
-// A search and the board look at every state.
-async function readShown() {
-  try { return (await Promise.all((boardMode || search.trim() ? STATES : [filter]).map(readState))).includes(true); }
-  catch (error) { tell(error.message, true); return false; }
+// The first rows of the state on screen, filled up again after roles left it.
+async function fill() {
+  const here = items.filter((item) => item.state === filter).length;
+  if (boardMode || here >= Math.min(SHOWN, counts[filter] ?? 0)) return;
+  if (await readQueue({ quiet: true }).catch(() => false)) paint();
+}
+async function showMore(state, all) {
+  const have = items.filter((item) => item.state === state);
+  const wanted = Math.min(counts[state] ?? 0, all.length + NEXT);
+  const button = document.activeElement;
+  if (have.length < wanted) {
+    button.disabled = true;
+    try {
+      // A few rows again: a linked role can stand among these without being one of the first, and a role can have left the list meanwhile.
+      const from = Math.max(0, have.length - 3);
+      const answer = await api(address({ state, from, limit: Math.min(wanted + 1 - from, MOST) }));
+      items.push(...answer.items.filter((item) => !roleById(item.matchId)));
+      counts[state] = answer.counts[state];
+    } catch (error) { tell(error.message, true); button.disabled = false; return; }
+  }
+  limits.set(state, wanted);
+  paintRows();
+  // The keyboard goes on at the first row that was hidden.
+  const next = items.filter((item) => item.state === state)[all.length];
+  rowOf(next?.matchId)?.querySelector('.aq-name')?.focus();
 }
 
-// One role by its id, also when it is past the 500 listed: the states with more roles are read until it is found. A role that came in after
-// the queue was read here (added by hand on another tab) is found by reading the queue again (QA 23 Dec 2026).
-async function findRole(id) {
-  const look = async () => {
-    for (const state of STATES) {
-      if (roleById(id)) break;
-      await readState(state).catch(() => false);
-    }
-    return roleById(id) || null;
-  };
-  return await look() || (await readQueue().catch(() => false) ? look() : null);
+// ---------- What others change (gh:changed) ----------
+let touched = 0; // when somebody last moved, pressed or typed in the list
+let pressed = false;
+let later = 0;
+const QUIET = 1500;
+const calm = () => !pressed && Date.now() - touched > QUIET && !document.querySelector('dialog[open]') && parts.customer.opener.getAttribute('aria-expanded') !== 'true';
+// A role with an open form or an open "More", or whose CV panel has the keyboard in a box, is not taken away from the person who works in it.
+function isUsed(item) {
+  const kept = left.get(item.matchId);
+  if (kept?.form || kept?.more || busy.has(item.matchId)) return true;
+  const active = document.activeElement;
+  return Boolean(active && active.type !== 'checkbox' && ['TEXTAREA', 'SELECT', 'INPUT'].includes(active.tagName) && rowOf(item.matchId)?.contains(active));
+}
+const newsLine = (id) => (news.has(id) ? el('p', { class: 'aq-news', role: 'status', text: news.get(id) }) : null);
+// Says on the row what somebody else did with its role, without drawing the row again. False when nothing happened to it.
+function tellNews(old, now) {
+  const text = newsOf(old, now, me.email, LABELS);
+  if (!text) return false;
+  if (news.get(old.matchId) === text) return true;
+  news.set(old.matchId, text);
+  const row = rowOf(old.matchId);
+  row?.querySelector('.aq-news')?.remove();
+  row?.append(newsLine(old.matchId));
+  if (drawn.has(old.matchId)) drawn.get(old.matchId).from = drawnFrom(old);
+  return true;
+}
+// The form or "More" is closed: now the row may show the role as it is.
+async function settleNews(id) {
+  if (!news.has(id)) return;
+  try { await put(id, await readOne(id)); } catch { /* the next change, or Refresh, brings it */ }
+}
+function laterOn() {
+  clearTimeout(later);
+  later = setTimeout(() => (calm() ? follow() : laterOn()), QUIET);
+}
+const onScreen = () => Boolean(parts && !document.hidden && root.closest('.s-view')?.classList.contains('is-active'));
+async function follow() {
+  try {
+    // Not looked at: the number in the menu is enough, and the queue is read when somebody comes back to it.
+    if (!onScreen()) { readAt = 0; await readCount(); return; }
+    if (await readQueue({ quiet: true })) paint();
+  } catch { /* nobody asked for it; the next change tries again */ }
 }
 
 // ---------- The list ----------
-// Whether a state holds more roles than the server lists. The page says so: a search and a link see only the listed ones.
-const isCut = (state) => (counts[state] ?? 0) > LISTED && items.filter((item) => item.state === state).length >= LISTED;
-function matching() {
-  const query = plainText(search).trim();
-  return query ? items.filter((item) => [item.customer, item.role, item.company, item.takenBy].some((value) => plainText(value).includes(query))) : items;
+// Puts rows into a list without moving the ones that stay: what is not touched keeps the keyboard and its place.
+function arrange(box, wanted) {
+  for (const old of [...box.children]) if (!wanted.includes(old)) old.remove();
+  wanted.forEach((node, at) => { if (box.children[at] !== node) box.insertBefore(node, box.children[at] || null); });
 }
-
-// The number beside a state: what the search found in it, else all of it.
-const countOf = (state, found) => (found ? found.filter((item) => item.state === state).length : counts[state] ?? 0);
-
-// One state: its first rows and "Show all". When a search finds nothing here, it says where the roles are.
-function roleList(state, shown, limit) {
-  const rows = shown.filter((item) => item.state === state);
-  // Hiding a single row saves no space, so a list one row over the limit shows in full.
-  const long = rows.length > limit + 1;
-  const all = !long || unfolded.has(state);
-  const list = el('ul', { class: 'aq-list' }, (all ? rows : rows.slice(0, limit)).map(rowFor));
-  if (!rows.length) {
-    const others = search.trim() && !boardMode ? STATES.filter((other) => shown.some((item) => item.state === other)) : [];
-    list.append(el('li', { class: 'empty' }, search.trim() ? 'No matching roles in ' + LABELS[state] + '.' : 'No roles in ' + LABELS[state] + '.',
-      others.length ? ' Found in ' : null, others.map((other) => el('button', { type: 'button', class: 'crm-link', text: LABELS[other] + ' ' + shown.filter((item) => item.state === other).length, onclick: () => showState(other) }))));
+const lanes = new Map(); // state -> { box, count, list, foot }
+function laneOf(state) {
+  if (!lanes.has(state)) {
+    const count = el('span', { class: 'crm-col-count' });
+    const [list, foot] = [el('ul', { class: 'aq-list' }), el('div', { class: 'aq-foot' })];
+    lanes.set(state, { count, list, foot, plain: el('div', {}), lane: el('section', { class: 'harbour-lane', 'aria-labelledby': 'aq-lane-' + state }, el('h3', { id: 'aq-lane-' + state }, LABELS[state], count)) });
   }
-  return [list, long ? el('button', { type: 'button', class: 'button secondary gh-more', 'aria-expanded': String(all), text: all ? 'Show fewer' : 'Show all ' + rows.length, onclick: () => {
-    if (all) unfolded.delete(state); else unfolded.add(state);
-    paintRows();
-    // The keyboard goes on at the first row that was hidden.
-    rowOf(rows[all ? 0 : limit].matchId)?.querySelector('.aq-name')?.focus();
-  } }) : null, isCut(state) ? el('p', { class: 'cd-ws-sub', text: 'Only the first ' + LISTED + ' of the ' + counts[state] + ' roles in ' + LABELS[state] + ' are listed here.' }) : null];
+  return lanes.get(state);
+}
+const asked = () => Boolean(search.trim() || customer);
+// One state: its first rows and "Show more". When a search finds nothing here, it says where the roles are.
+function paintLane(state) {
+  const { count, list, foot, plain, lane } = laneOf(state);
+  const box = boardMode ? lane : plain;
+  if (list.parentElement !== box) box.append(list, foot);
+  const rows = items.filter((item) => item.state === state);
+  const total = Math.max(counts[state] ?? 0, rows.length);
+  const usual = boardMode ? SHOWN_IN_LANE : SHOWN;
+  const limit = limits.get(state) ?? usual;
+  // Hiding a single row saves no space, so a list one row over the limit shows in full.
+  const shown = total <= limit + 1 ? rows : rows.slice(0, limit);
+  const linked = focus && rows.find((item) => item.matchId === focus);
+  if (linked && !shown.includes(linked)) shown.unshift(linked);
+  count.textContent = numberOf(total);
+  const others = !rows.length && asked() && !boardMode ? STATES.filter((other) => counts[other]) : [];
+  arrange(list, rows.length ? shown.map(rowNode) : [el('li', { class: 'empty' }, asked() ? 'No matching roles in ' + LABELS[state] + '.' : 'No roles in ' + LABELS[state] + '.',
+    others.length ? ' Found in ' : null, others.map((other) => el('button', { type: 'button', class: 'crm-link', text: LABELS[other] + ' ' + numberOf(counts[other]), onclick: () => showState(other) })))]);
+  const rest = total - shown.length;
+  foot.replaceChildren(...[rest > 0 ? el('button', { type: 'button', class: 'button secondary gh-more', text: rest <= NEXT && total <= COUNTED ? 'Show all ' + total : 'Show ' + NEXT + ' more', onclick: () => showMore(state, shown) }) : null,
+    limits.has(state) && shown.length > usual ? el('button', { type: 'button', class: 'button secondary gh-more', text: 'Show fewer', onclick: () => {
+      limits.delete(state);
+      paintRows();
+      list.querySelector('.aq-name')?.focus();
+    } }) : null, rest > NEXT ? el('span', { class: 'cd-ws-sub', text: shown.length + ' of ' + numberOf(total) + ' shown' }) : null].filter(Boolean));
+  return box;
 }
 function drawRows() {
-  const shown = matching();
-  if (boardMode) {
-    parts.list.replaceChildren(...STATES.map((state) => {
-      const id = 'aq-lane-' + state;
-      return el('section', { class: 'harbour-lane', 'aria-labelledby': id },
-        el('h3', { id }, LABELS[state], el('span', { class: 'crm-col-count', text: String(countOf(state, search.trim() ? shown : null)) })), roleList(state, shown, SHOWN_IN_LANE));
-    }));
-  } else parts.list.replaceChildren(...roleList(filter, shown, SHOWN).filter(Boolean));
+  arrange(parts.list, (boardMode ? STATES : [filter]).map(paintLane));
 }
 // Drawing the rows again takes the pressed button away. The keyboard then goes on in the same row, or in the one that took its place.
 function paintRows() {
@@ -488,7 +747,8 @@ function paintRows() {
   const id = row?.getAttribute('data-match');
   const place = row ? [...list.querySelectorAll('.aq-row')].indexOf(row) : 0;
   drawRows();
-  if (!row) return;
+  paintBar();
+  if (!row || (list.contains(active) && document.activeElement === active)) return; // the row stayed as it was
   if (list.contains(active)) { active.focus({ preventScroll: true }); return; } // a form that was kept
   const rows = [...list.querySelectorAll('.aq-row')];
   const same = rowOf(id);
@@ -498,12 +758,13 @@ function paintRows() {
 
 function paint() {
   const { chips, list, box, toggle } = parts;
-  const found = search.trim() ? matching() : null;
   if (box.value !== search) box.value = search;
+  if (parts.sort.value !== sort) parts.sort.value = sort;
+  parts.customer.fill(customer);
   chips.hidden = boardMode;
   for (const button of chips.querySelectorAll('button')) {
     const state = button.getAttribute('data-state');
-    button.textContent = LABELS[state] + ' ' + countOf(state, found);
+    button.textContent = LABELS[state] + ' ' + numberOf(counts[state] ?? 0);
     button.setAttribute('aria-pressed', String(filter === state));
     // On a phone the states are one sideways row: the chosen one is moved to its middle.
     if (filter === state) chips.scrollLeft = button.offsetLeft - (chips.clientWidth - button.offsetWidth) / 2;
@@ -514,119 +775,140 @@ function paint() {
   paintRows();
   showCount();
 }
-const paintShown = () => { paint(); return readShown().then((changed) => { if (changed) paint(); }); };
 function showState(state) {
   filter = state;
+  limits.delete(state);
   tell('');
-  return paintShown();
+  paint();
+}
+// Asks the server again for another customer, search or order. The old rows stay until the answer is here.
+async function askAgain() {
+  tell('');
+  otherwise();
+  paintBar();
+  parts.list.setAttribute('aria-busy', 'true');
+  try {
+    if (!await readQueue()) return;
+    paint();
+    await readClouds();
+    paintRows();
+  } catch (error) { tell(error.message, true); }
+  parts.list.removeAttribute('aria-busy');
 }
 
 // The parts that stay: only their contents change, so a search being typed and the message line survive a refresh.
 function frame() {
-  const box = el('input', { type: 'search', maxlength: 120, value: search, oninput: () => { search = box.value; tell(''); paintShown(); } });
+  let typing = 0;
+  const box = el('input', { type: 'search', maxlength: 120, value: search, oninput: () => {
+    search = box.value;
+    clearTimeout(typing);
+    typing = setTimeout(askAgain, 250);
+  } });
+  const customerBox = pick('Customer', 'aq-customer', { empty: 'All customers', choices: () => customers.map(({ id, name, open }) => ({ value: id, label: name, more: open ? open + ' to do' : '' })) });
+  customerBox.field.addEventListener('change', () => { if (customer !== customerBox.field.value) { customer = customerBox.field.value; askAgain(); } });
+  const order = el('select', { name: 'aq-sort', onchange: () => { sort = order.value; askAgain(); } }, Object.entries(SORTS).map(([id, text]) => el('option', { value: id, text })));
   const chips = el('div', { class: 'crm-seg aq-chips', role: 'group', 'aria-label': 'Show roles in state' }, STATES.map((state) =>
     el('button', { type: 'button', 'aria-pressed': 'false', 'data-state': state, text: LABELS[state], onclick: () => showState(state) })));
   const toggle = el('div', { class: 'crm-seg harbour-board-toggle', role: 'group', 'aria-label': 'Apply queue layout' },
-    ['List', 'Board'].map((label) => el('button', { type: 'button', text: label, 'aria-pressed': 'false', onclick: () => { boardMode = label === 'Board'; tell(''); paintShown(); } })));
-  parts = { box, chips, toggle, status: el('p', { class: 'portal-feedback aq-status', role: 'status', 'aria-live': 'polite', hidden: true }),
-    list: el('div', { class: 'aq-list-wrap', role: 'region', 'aria-label': 'Apply queue roles' }, el('p', { class: 'cd-ws-sub', text: 'Loading the queue…' })) };
-  return el('div', { class: 'aq-host' }, el('div', { class: 'aq-toolbar' }, toggle, el('label', {}, 'Search the apply queue', box)), chips, parts.status, parts.list);
+    ['List', 'Board'].map((label) => el('button', { type: 'button', text: label, 'aria-pressed': 'false', onclick: () => { boardMode = label === 'Board'; limits.clear(); opened = null; tell(''); paint(); } })));
+  const list = el('div', { class: 'aq-list-wrap', role: 'region', 'aria-label': 'Apply queue roles' }, el('p', { class: 'cd-ws-sub', text: 'Loading the queue…' }));
+  for (const type of ['pointermove', 'pointerdown', 'wheel', 'keydown']) list.addEventListener(type, () => { touched = Date.now(); if (type === 'pointerdown') pressed = true; }, { passive: true });
+  for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, () => { pressed = false; });
+  // Up and down go from role to role, and Enter opens the one the keyboard is on (its Details button has the focus). In a box, in the CV and in
+  // the pack the arrows keep their own work.
+  list.addEventListener('keydown', (event) => {
+    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    if (!step || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.target.closest('.aq-inside, .aq-form, select, textarea')) return;
+    const rows = [...list.querySelectorAll('.aq-row')];
+    const at = rows.indexOf(event.target.closest('.aq-row'));
+    const next = rows[at + step];
+    if (at < 0 || !next) return;
+    event.preventDefault();
+    next.querySelector('.aq-details').focus({ preventScroll: true });
+    next.scrollIntoView({ block: 'nearest' });
+  });
+  parts = { box, chips, toggle, list, customer: customerBox, sort: order, bar: declineBar(), status: el('p', { class: 'portal-feedback aq-status', role: 'status', 'aria-live': 'polite', hidden: true }) };
+  return el('div', { class: 'aq-host' }, el('div', { class: 'aq-toolbar' }, toggle, el('label', {}, 'Search the apply queue', box), customerBox, labelled('Sort by', order)), chips, parts.status, parts.list, parts.bar);
 }
 
-// Reads the queue. first: the answer every screen shares while Operations opens. Returns false when a newer read is on its way.
-async function readQueue(first = false) {
-  const ticket = ++reading;
-  const data = await (first ? firstLoad(BASE) : api(BASE));
-  if (ticket !== reading) return false;
-  items = data.items;
-  counts = data.counts;
-  whole = new Set();
-  readAt = Date.now();
-  dropPacks();
-  showCount();
-  return true;
-}
-async function readDetails() {
-  await Promise.all([holdPacks(), holdClouds()]);
-  await readShown();
-  paint();
-}
 async function reload() {
   if (!await readQueue()) return;
   paint();
-  await readDetails();
+  await Promise.all([readClouds(), opened ? readPack(roleById(opened)) : null]);
+  paintRows();
 }
 
 // Shows one state or one role: the owner's email link (/staff#apply-queue?match=<id>) and the gh:apply-queue event. A role is shown in the
 // state it is in now, marked. narrow: also search for its company, so it is not lost in a long list.
 async function show({ state, match, narrow = false }) {
-  let gone = false;
-  if (match) {
-    const item = await findRole(match);
-    if (item) {
-      focus = item.matchId;
-      filter = item.state;
-      search = narrow ? item.company : '';
-      if (matching().filter((one) => one.state === filter).indexOf(item) >= SHOWN) unfolded.add(filter);
-    } else gone = true;
-  } else focus = null;
-  if (!match || gone) {
+  const item = match ? await readOne(match) : null;
+  const words = narrow && item ? item.company : '';
+  const again = search !== words || customer !== '';
+  [search, customer] = [words, ''];
+  if (item) {
+    if (again) otherwise();
+    const old = roleById(match);
+    if (old) items[items.indexOf(old)] = item; else items.unshift(item);
+    if (old?.state !== item.state) readAt = 0; // it moved, or it came in after the queue was read: the numbers are old too
+    [focus, opened, filter] = [match, match, item.state];
+    boardMode = false;
+  } else {
+    [focus, opened] = [null, null];
     if (STATES.includes(state)) filter = state;
-    search = '';
   }
-  return gone;
+  if (again || (match && !item) || Date.now() - readAt > STALE) await readQueue();
+  return Boolean(match && !item);
 }
-function paintLinked(gone) {
+async function paintLinked(gone) {
   paint();
-  tell(!gone ? '' : STATES.some(isCut) ? 'This role is not in the list. It left the queue, or it stands behind the first ' + LISTED + ' roles of its state.'
-    : 'This role is no longer in the Apply queue.', gone);
+  tell(gone ? 'This role is no longer in the Apply queue.' : '', gone);
   parts.list.querySelector('.is-focus')?.scrollIntoView({ block: 'center' });
+  await Promise.all([readClouds(), opened ? readPack(roleById(opened)) : null]);
+  paintRows();
 }
 const linkedRole = () => new URLSearchParams(location.hash.split('?')[1] || '').get('match');
 
 whenStaffReady((session) => {
   if (!root || !session.can.has('ops')) return;
   me = { email: session.email, owner: session.role === 'owner', dashboards: session.can.has('audit') };
-  // The list alone is read at once, for the number in the menu. The rest waits until the tab is opened.
-  const started = readQueue(true);
-  started.catch(() => {});
-  const opened = new Promise((resolve) => whenViewOpens(root, resolve)).then(async () => {
+  // The number alone is read at once, for the menu. The roles wait until the tab is opened.
+  readCount(true).catch(() => {});
+  const started = new Promise((resolve) => whenViewOpens(root, resolve)).then(async () => {
     const refresh = () => { tell(''); return reload().catch((error) => tell(error.message, true)); };
     root.replaceChildren(el('h2', { text: 'Apply queue' }), el('p', { text: 'Roles the Apply Desk hands to the team. Take a role to work on it; the take lasts 2 hours.' }),
       el('button', { type: 'button', class: 'button secondary', text: 'Refresh queue', onclick: refresh }), frame(), resultsPanel());
     try {
-      await started;
-      if (Date.now() - readAt > STALE) await readQueue();
+      const gone = linkedRole() ? await show({ match: linkedRole() }) : false;
+      if (!linkedRole() || !readAt) await readQueue();
+      paintLinked(gone).catch(() => {});
     } catch (error) {
       parts.list.replaceChildren();
       tell(error.message + ' Press Refresh queue.', true);
-      return;
     }
-    paintLinked(linkedRole() ? await show({ match: linkedRole() }) : false);
-    readDetails().catch(() => {});
   });
   window.addEventListener('hashchange', () => {
     if (!location.hash.startsWith('#apply-queue')) return;
     const match = linkedRole();
-    opened.then(async () => {
+    started.then(async () => {
       // The plain tab address changes neither state nor role: another part of the page may just have asked for one. It only reads
       // the queue again when the numbers on screen are old.
       if (!match) { if (Date.now() - readAt > STALE) await reload(); return; }
-      paintLinked(await show({ match }));
-      await holdClouds();
-      paintRows();
+      await paintLinked(await show({ match }));
     }).catch((error) => tell(error.message + ' Press Refresh queue.', true)); // the roles on screen are old, so that is said
   });
   // Another part of Operations opens the queue at a state, or at one role: detail { state, match }, match is the role's id.
   window.addEventListener('gh:apply-queue', (event) => {
     const { state, match } = event.detail || {};
     if (!match && !STATES.includes(state)) return;
-    opened.then(async () => {
+    started.then(async () => {
       const gone = await show({ state, match: match ? String(match) : null, narrow: true });
       root.scrollIntoView({ block: 'start' });
-      paintLinked(gone);
-      await paintShown();
-      if (match) { await holdClouds(); paintRows(); }
+      await paintLinked(gone);
     }).catch(() => {});
+  });
+  // Somebody changed something (dist/live.js): a role, a CV or a run. The server is asked once, and only what reads differently is drawn.
+  window.addEventListener('gh:changed', (event) => {
+    const { all, changes = [] } = event.detail || {};
+    if (all || changes.some(({ area }) => FOLLOWED.includes(area))) follow();
   });
 });

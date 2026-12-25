@@ -7,10 +7,16 @@
 //   GET /api/staff/candidates/:id/autopilot    -> { autopilot: autopilotState }
 //   PUT /api/staff/candidates/:id/autopilot    body { action: 'start' | 'pause' | 'cap', version, dailyCap? } -> { autopilot }
 //   GET|PUT /api/staff/applydesk/settings      owner, parallel (owners change them; 'ops' reads) -> { settings, version }
-//   POST /api/staff/apply-queue/:matchId/decide body { decision: 'approve' | 'decline', reason? } -> { match, already? }; a decline needs a reason
-//        (APPLYDESK_DECLINE_REASONS in applydesk-forms.mjs), kept on the match so the cloud run ranks similar roles lower (audit item 56)
+//   POST /api/staff/apply-queue/:matchId/decide body { decision: 'approve' | 'decline', reason?, take? } -> { match, item, already? }; a decline needs a reason
+//        (APPLYDESK_DECLINE_REASONS in applydesk-forms.mjs), kept on the match so the cloud run ranks similar roles lower (audit item 56).
+//        take: true with an approve also takes the role, when its posting was seen open in the last 24 hours
+//   POST /api/staff/apply-queue/decline         body { roles: [match ids, up to 100], reason } one no for many -> { declined: [ids], refused: [{ matchId, why }] }
 //   GET  /api/staff/apply-queue/results          results by source and job-site system, recent roles (RESULTS_DAYS, applydesk-forms.mjs)
-//   GET  /api/staff/apply-queue?state=          -> { items: [{ matchId, candidateId, customer, company, role, state, reason, route, note, cvId, waitedHours, takenBy, jobUrl?, advertClosedAt }], counts }; jobUrl only while the role is still to do
+//   GET  /api/staff/apply-queue?state=&customer=&search=&sort=&from=&limit=  the first rows of every state, or the next ones of one state
+//        -> { items: [{ matchId, candidateId, customer, company, role, state, reason, route, note, cvId, fitScore, atsScore, atsKind, atsLimits, waitedHours, takenBy, jobUrl?, advertClosedAt }], counts, hands, customers? };
+//        jobUrl only while the role is still to do; counts follow the filter (finished roles up to 1001, QUEUE_COUNTED), hands (see below) does not; customers (for the filter) come without a state
+//   GET  /api/staff/apply-queue/count           -> { hands }: the roles that wait for a person and nobody holds, the number in the menu
+//   GET  /api/staff/apply-queue/:matchId        one row, as the list shows it -> { item }
 //   POST /api/staff/apply-queue/:matchId/take    a take lasts 2 hours; one holder at a time -> { item }
 //   POST /api/staff/apply-queue/:matchId/release the holder (or an owner) gives it back -> { item }
 //   POST /api/staff/apply-queue/:matchId/code   the team member who holds the role (or an owner) reads a log-in code from the customer's job mailbox -> { code, from, receivedAt } (see "Log-in codes" at the end)
@@ -333,7 +339,8 @@ async function applydeskSettingsSave(request, env, user) {
 const mayClearBlocked = (user, row, reason) => reason !== BLOCK_DELETING && Boolean(user.isOwner || (row.taken_by === user.email && holds(row)));
 
 // The team approves or declines a role in Ready to decide. The first decision wins (applyMatchDecision); the second person gets
-// { already: true }. Approve needs a customer the team may act for now; for Decline see mayClearBlocked.
+// { already: true }. Approve needs a customer the team may act for now; for Decline see mayClearBlocked. take: true is "Approve and take": it
+// asks what a take asks (nobody else holds the role, its posting was seen open), before anything is approved, and saves both together.
 async function applydeskTeamDecide(request, env, user, matchId) {
   const db = env.DB;
   const data = await readJson(request, 2000);
@@ -346,9 +353,19 @@ async function applydeskTeamDecide(request, env, user, matchId) {
   const gate = user.isAgent ? { ok: true } : await applydeskEligible(db, row.candidateId);
   if (!gate.ok && (approve || !mayClearBlocked(user, row, gate.reason))) fail(409, gate.reason);
   if (approve && !row.reviewCvId) fail(409, 'This role has no tailored CV to review yet.');
+  const take = approve && data.take === true;
+  if (take) {
+    if (holds(row) && row.taken_by !== user.email) fail(409, row.taken_by + ' is working on this role.');
+    await applydeskRequireJobOpen(db, matchId);
+    const seen = await applydeskQueueOne(db, matchId);
+    if (!seen?.postingOpen || seen.advertClosedAt) fail(409, BLOCK_NOT_CHECKED);
+  }
   const { match, won } = await applyMatchDecision(db, row.candidateId, matchId, approve ? 'approved' : 'declined', approve ? row.reviewCvId : '', user.email,
     (at) => [auditStaff(db, user, 'Apply Desk team ' + (approve ? 'approved' : 'declined') + ' a role', row.candidateId, at, true),
       ...(gate.ok ? [] : [auditStaff(db, user, 'Apply Desk declined a role after the block: ' + gate.reason, row.candidateId, at, true)]),
+      ...(take ? [stmt(db, `UPDATE applydesk_queue SET taken_by = ?1, taken_at = ?2 WHERE match_id = ?3 AND ${NOT_DELETING} AND (taken_by IS NULL OR taken_by = ?1 OR taken_at <= ?4)
+        AND ${APPLYDESK_JOB_OPEN} AND EXISTS (SELECT 1 FROM matches WHERE id = ?3 AND decision = 'approved' AND decided_at = ?2)`, user.email, at, matchId, takeCutoff()),
+      auditStaff(db, user, 'Apply Desk took a role', row.candidateId, at, true)] : []),
       // The reason stays with the match for the team and the cloud run only; the customer's pages never show it. It is saved with the
       // decision, after the log rows (each needs the row before it), because a declined role is never asked for its reason again.
       ...(approve ? [] : [stmt(db, "UPDATE matches SET decline_reason = ? WHERE id = ? AND decision = 'declined' AND decided_at = ? AND decline_reason IS NULL", data.reason, matchId, at)])]);
@@ -359,7 +376,62 @@ async function applydeskTeamDecide(request, env, user, matchId) {
       if (blocked) await applydeskNotifyNeedsPerson(db, env, blocked, true);
     } catch (error) { console.error('Apply Desk notification failed:', error?.name || 'Error'); } // the decision is saved
   }
-  return won ? json({ match }) : json({ match, already: true });
+  return json({ match, item: await applydeskQueueOne(db, matchId), ...(won ? {} : { already: true }) });
+}
+
+// One no for many roles, with one reason. Every role is asked the same as when it is declined alone; those that cannot be declined now stay as they
+// are and come back with the reason. A role that somebody else holds is left to them, also when they took it while this ran: the write asks again.
+// All are read together and written together, however many.
+const DECLINE_MOST = 100;
+async function applydeskDeclineMany(request, db, user) {
+  const { roles, reason } = await readJson(request, 12000);
+  if (!Array.isArray(roles) || !roles.length || roles.length > DECLINE_MOST || roles.some((id) => typeof id !== 'string' || !id)) fail(422, 'Choose 1 to ' + DECLINE_MOST + ' roles.');
+  if (typeof reason !== 'string' || !Object.hasOwn(APPLYDESK_DECLINE_REASONS, reason)) fail(422, 'Say why: ' + Object.keys(APPLYDESK_DECLINE_REASONS).join(', ') + '.');
+  const ids = [...new Set(roles)];
+  const read = async (wanted) => new Map((await all(stmt(db, `SELECT q.match_id AS id, q.candidate_id AS candidateId, q.state, q.taken_by, q.taken_at,
+      CASE WHEN m.withdrawn_at IS NOT NULL THEN 'customer' WHEN m.decision = 'declined' THEN 'team' WHEN m.closed_at IS NOT NULL THEN 'employer' END AS stoppedBy
+    FROM json_each(?1) asked JOIN applydesk_queue q ON q.match_id = asked.value JOIN matches m ON m.id = q.match_id WHERE ${QUEUE_SHOWN}`, JSON.stringify(wanted)))).map((row) => [row.id, row]));
+  const rows = await read(ids);
+  const eligible = await applydeskEligibleFor(db, [...rows.values()].map((row) => row.candidateId));
+  const refusal = (row) => {
+    if (!row) return 'This role is not in the Apply queue.';
+    if (row.state !== 'ready-to-decide') return 'This role is already ' + QUEUE_LABELS[row.state] + '.';
+    if (row.stoppedBy) return APPLYDESK_STOPPED[row.stoppedBy];
+    if (holds(row) && row.taken_by !== user.email) return row.taken_by + ' is working on this role.';
+    const gate = eligible.get(row.candidateId);
+    return gate.ok || user.isAgent || mayClearBlocked(user, row, gate.reason) ? null : gate.reason;
+  };
+  const whyNot = new Map(ids.map((id) => [id, refusal(rows.get(id))]));
+  const good = ids.filter((id) => !whyNot.get(id));
+  if (good.length) {
+    const at = now();
+    // Each role's line in the log, and a second one when its customer was blocked, as for one role. Only what this request declined is written.
+    const lines = good.flatMap((id) => {
+      const { candidateId } = rows.get(id);
+      const gate = eligible.get(candidateId);
+      return [['Apply Desk team declined a role', id], ...(gate.ok ? [] : [['Apply Desk declined a role after the block: ' + gate.reason, id]])]
+        .map(([action, role]) => ({ track: trackingId(at), action, role, customer: candidateId }));
+    });
+    const mine = "m.decision = 'declined' AND m.decided_at = ?2";
+    user.tracked = true;
+    const [saved] = await batch(db, [
+      stmt(db, `UPDATE matches SET decision = 'declined', decided_at = ?2, decline_reason = COALESCE(decline_reason, ?3) WHERE id IN (SELECT value FROM json_each(?1)) AND decision = 'pending' AND closed_at IS NULL
+        AND EXISTS (SELECT 1 FROM applydesk_queue q WHERE q.match_id = matches.id AND q.state = 'ready-to-decide' AND (q.taken_by IS NULL OR q.taken_by = ?4 OR q.taken_at <= ?5) AND ${QUEUE_SHOWN})
+        RETURNING id`, JSON.stringify(good), at, reason, user.email, takeCutoff()),
+      stmt(db, `INSERT INTO staff_activity (tracking_id, actor_kind, actor_id, actor_email, action, subject_id, occurred_at, candidate_id)
+        SELECT l.value ->> 'track', ?3, ?4, ?5, l.value ->> 'action', l.value ->> 'role', ?2, l.value ->> 'customer' FROM json_each(?1) l JOIN matches m ON m.id = l.value ->> 'role' WHERE ${mine}`,
+      JSON.stringify(lines), at, user.isAgent ? 'agent' : 'staff', user.id, user.email),
+      stmt(db, `UPDATE applydesk_queue SET state = 'closed', decided_by = ?3, decided_at = ?2, state_at = ?2, updated_at = ?2 WHERE match_id IN (SELECT value FROM json_each(?1)) AND state = 'ready-to-decide'
+        AND EXISTS (SELECT 1 FROM matches m WHERE m.id = applydesk_queue.match_id AND ${mine})`, JSON.stringify(good), at, user.email),
+    ]);
+    const done = new Set((saved.results || []).map((row) => row.id));
+    const missed = good.filter((id) => !done.has(id));
+    if (missed.length) {
+      const today = await read(missed);
+      for (const id of missed) whyNot.set(id, refusal(today.get(id)) ?? 'This role changed a moment ago. Try again.');
+    }
+  }
+  return json({ declined: ids.filter((id) => !whyNot.get(id)), refused: ids.filter((id) => whyNot.get(id)).map((id) => ({ matchId: id, why: whyNot.get(id) })) });
 }
 
 // ---------- Apply queue: list, take / release, state moves (spec: "The process, step by step") ----------
@@ -390,13 +462,17 @@ async function applydeskTaker(db, staffEmail, candidateId) {
   return Boolean(await stmt(db, 'SELECT 1 AS yes FROM applydesk_queue WHERE candidate_id = ? AND taken_by = ? AND taken_at > ? LIMIT 1', candidateId, staffEmail, takeCutoff()).first());
 }
 
+const QUEUE_SHOWN = 'NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id)'; // nobody works for a customer who is being deleted
+// The row of a role. fitScore: how well it fits the customer's wishes (the run's own number); atsScore: the score of the CV under review, with the
+// scorer it comes from. Both are null when nobody gave one. atsGoal: the goal this CV was measured against, when the tool said it (queueShown).
 const QUEUE_ITEM = `SELECT q.match_id AS matchId, q.candidate_id AS candidateId, COALESCE(${CUSTOMER_NAME}, c.email) AS customer, m.company, m.role, q.state, q.reason, q.route, m.url AS jobUrl, q.note,
-    m.review_cv_id AS cvId, q.state_at AS stateAt, CASE WHEN q.taken_at > ?1 THEN q.taken_by END AS takenBy, o.updated_at AS openCheckedAt, o.value AS openCheckedBy,
+    m.review_cv_id AS cvId, CASE WHEN json_valid(m.fit_json) THEN m.fit_json ->> 'score' END AS fitScore, v.ats_score AS atsScore, ${cvAtsKind('v')} AS atsKind, CASE WHEN json_valid(v.ats_detail_json) THEN v.ats_detail_json ->> 'goal' END AS atsGoal, q.state_at AS stateAt, CASE WHEN q.taken_at > ?1 THEN q.taken_by END AS takenBy, o.updated_at AS openCheckedAt, o.value AS openCheckedBy,
     CASE WHEN EXISTS (SELECT 1 FROM automation_state sa WHERE sa.key = 'applydesk-self-applied:' || q.match_id) THEN 'customer' END AS appliedBy,
     CASE WHEN m.withdrawn_at IS NOT NULL THEN 'customer' WHEN m.decision = 'declined' THEN 'team' WHEN m.closed_at IS NOT NULL THEN 'employer' END AS stoppedBy
   FROM applydesk_queue q JOIN matches m ON m.id = q.match_id JOIN candidates c ON c.id = q.candidate_id ${CUSTOMER_NAME_JOINS}
+  LEFT JOIN application_cv_versions v ON v.id = m.review_cv_id
   LEFT JOIN automation_state o ON o.key = 'applydesk-open:' || q.match_id
-  WHERE NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id)`;
+  WHERE ${QUEUE_SHOWN}`;
 
 function queueItem(row) {
   const { stateAt, jobUrl, appliedBy, ...item } = row;
@@ -412,44 +488,87 @@ function queueItem(row) {
 // When Scrape Studio saw the adverts of these roles closed (docs/SCRAPE-STUDIO.md): match id -> time. Only 'closed' counts; 'dropped' is
 // about its own list. Somebody who saw the posting open after that knows better. The row says so and a person looks: nothing closes by
 // itself. Adverts are found by their address as it is compared (agentUrlKey, unique in job_finds), all in one call.
-async function queueAdvertsClosed(db, items) {
+async function queueAdvertsClosed(list, items) {
   const links = new Map(items.filter((item) => item.jobUrl).map((item) => [item.matchId, agentUrlKey(item.jobUrl)]));
   if (!links.size) return new Map();
-  const closed = new Map((await all(stmt(db, `SELECT f.link, f.closed_at AS closedAt FROM json_each(?1) asked CROSS JOIN job_finds f ON f.link = asked.value
-    WHERE f.status = 'closed'`, JSON.stringify([...new Set(links.values())])))).map((row) => [row.link, row.closedAt]));
+  const closed = new Map((await list(`SELECT f.link, f.closed_at AS closedAt FROM json_each(?1) asked CROSS JOIN job_finds f ON f.link = asked.value
+    WHERE f.status = 'closed'`, JSON.stringify([...new Set(links.values())]))).map((row) => [row.link, row.closedAt]));
   return new Map(items.map((item) => [item.matchId, closed.get(links.get(item.matchId))]).filter(([, at], i) => at && !(items[i].openCheckedAt >= at)));
 }
 
 // blocked: why the team cannot act on the item now (the same text a 409 would carry), or null; the page hides the buttons.
-async function queueShown(db, items) {
-  const [eligible, adverts] = await Promise.all([applydeskEligibleFor(db, items.map((item) => item.candidateId)), queueAdvertsClosed(db, items)]);
+// others: customers whose answer the caller needs as well, so all are asked about in one call. eligible holds every answer.
+// atsLimits: the goal and the lowest score an ATS Hound score is judged by here, the same as in the panel of the CV (cvPanel, cv-panel.mjs).
+async function queueShown(db, items, others = []) {
+  const { list } = readTogether(db), scored = items.filter((item) => item.atsKind === 'ats-hound').map((item) => item.candidateId);
+  const [eligible, adverts, limits] = await Promise.all([applydeskEligibleFor(db, [...items.map((item) => item.candidateId), ...others]), queueAdvertsClosed(list, items), scored.length ? cvLimitsFor(list, scored) : null]);
   // A role still open in the queue although it was stopped (rows from before QA 23 Dec 2026) says so; its holder or an owner can close it.
-  return items.map(({ stoppedBy, ...item }) => ({ ...item, advertClosedAt: adverts.get(item.matchId) ?? null,
-    blocked: (QUEUE_OPEN.includes(item.state) && APPLYDESK_STOPPED[stoppedBy]) || (eligible.get(item.candidateId)?.reason ?? null) }));
+  return { eligible, items: items.map(({ stoppedBy, atsGoal, ...item }) => ({ ...item, advertClosedAt: adverts.get(item.matchId) ?? null,
+    atsLimits: item.atsKind === 'ats-hound' ? { goal: atsGoal ?? limits.get(item.candidateId).goal, lowest: limits.get(item.candidateId).lowest } : null,
+    blocked: (QUEUE_OPEN.includes(item.state) && APPLYDESK_STOPPED[stoppedBy]) || (eligible.get(item.candidateId)?.reason ?? null) })) };
 }
 
-// At most 500 roles. Which ones, when there are more: open work first (a person needed, then the longest waiting), then the newest
-// finished roles. By age alone, old closed roles took every place and new roles were counted but never listed (QA 23 Dec 2026). They come
-// in that order too: the page shows the first rows of a state and folds the rest.
-async function applydeskQueueList(db, state) {
+// The queue as the page reads it: the first rows of every state in one call, or the next ones of one state. With 2,000 roles waiting nobody
+// reads them all, so the filter, the order and the search are done here. Work to do comes with the longest waiting first or as it is asked for,
+// finished roles always with the newest first (QA 23 and 24 Dec 2026). The two scorers of a CV are never compared: ATS Hound first, then the share
+// of the advert's words. Finished roles only ever become more, so they are never all read (an index holds them in order) and they are counted up to
+// QUEUE_COUNTED: 1001 means more than 1,000. The roles still to do, and a search, are read whole.
+const QUEUE_ROWS = 200; // the most rows of a state in one answer, and what comes when the caller does not say
+const QUEUE_COUNTED = 1000;
+const QUEUE_SORTS = { wait: '', fit: 'fitScore IS NULL, fitScore DESC,', cv: "atsScore IS NULL, atsKind <> 'ats-hound', atsScore DESC," };
+const QUEUE_READ_ORDER = ['needs-person', ...QUEUE_STATES.filter((state) => state !== 'needs-person')]; // a person needed: before all the rest
+
+// The roles still to do, for each customer and state: how many there are (n), and how many of them wait for a person while nobody holds them and
+// nothing stops them (hands). A customer who cannot be worked for now counts for nothing in hands, as needsHands in dist/staff-apply-queue-rules.js has it.
+const QUEUE_TODO = `SELECT q.candidate_id AS id, q.state, COUNT(*) AS n, SUM(q.state <> 'waiting-customer' AND (q.taken_by IS NULL OR q.taken_at <= ?1)
+    AND m.closed_at IS NULL AND m.withdrawn_at IS NULL AND m.decision <> 'declined') AS hands
+  FROM applydesk_queue q JOIN matches m ON m.id = q.match_id WHERE q.state IN ('ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer') AND ${QUEUE_SHOWN} GROUP BY q.candidate_id, q.state`;
+const waitingFor = (todo) => todo.filter((row) => row.hands).map((row) => row.id);
+const handsOf = (todo, eligible) => todo.reduce((sum, row) => sum + (row.hands && eligible.get(row.id)?.ok ? row.hands : 0), 0);
+async function applydeskQueueHands(db) {
+  const todo = await all(stmt(db, QUEUE_TODO, takeCutoff()));
+  return handsOf(todo, await applydeskEligibleFor(db, waitingFor(todo)));
+}
+
+async function applydeskQueueList(db, asked) {
+  const wish = (name) => asked.get(name) || null;
+  const number = (name, usual, least, most) => {
+    const value = Number(wish(name) ?? usual);
+    return Number.isInteger(value) && value >= least && value <= most ? value : fail(422, 'Choose ' + name + ' from ' + least + ' to ' + most + '.');
+  };
+  const [state, customer, sort] = [wish('state'), wish('customer'), wish('sort') ?? 'wait'];
   if (state !== null && !QUEUE_STATES.includes(state)) fail(422, 'Choose a queue state: ' + QUEUE_STATES.join(', ') + '.');
-  const [rows, counted] = await Promise.all([
-    all(stmt(db, QUEUE_ITEM + ` AND q.match_id IN (SELECT l.match_id FROM applydesk_queue l WHERE (?2 IS NULL OR l.state = ?2)
-        AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = l.candidate_id)
-      ORDER BY CASE l.state WHEN 'needs-person' THEN 0 WHEN 'applied' THEN 2 WHEN 'reply' THEN 2 WHEN 'closed' THEN 3 ELSE 1 END,
-        CASE WHEN l.state IN ('applied', 'reply', 'closed') THEN l.state_at END DESC, l.state_at, l.match_id LIMIT 500)
-      ORDER BY CASE WHEN q.state = 'needs-person' THEN 0 WHEN q.state IN ('applied', 'reply', 'closed') THEN 2 ELSE 1 END,
-        CASE WHEN q.state IN ('applied', 'reply', 'closed') THEN q.state_at END DESC, q.state_at, q.match_id`, takeCutoff(), state)),
-    all(stmt(db, `SELECT q.state, COUNT(*) AS n FROM applydesk_queue q WHERE NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id) GROUP BY q.state`)),
+  if (!Object.hasOwn(QUEUE_SORTS, sort)) fail(422, 'Choose an order: ' + Object.keys(QUEUE_SORTS).join(', ') + '.');
+  const limit = number('limit', QUEUE_ROWS, 1, QUEUE_ROWS);
+  const from = number('from', 0, 0, 1000000);
+  // The search is its own question: its condition cannot stand inside another one (searchIn in common.mjs).
+  const search = searchWays((wish('search') || '').trim().slice(0, 120));
+  const found = search && JSON.stringify((await all(stmt(db, `SELECT q.match_id AS id FROM applydesk_queue q JOIN matches m ON m.id = q.match_id JOIN candidates c ON c.id = q.candidate_id ${CUSTOMER_NAME_JOINS}
+    WHERE ${QUEUE_SHOWN} AND ${searchIn(`concat_ws(' ', COALESCE(${CUSTOMER_NAME}, c.email), m.company, m.role, CASE WHEN q.taken_at > ?2 THEN q.taken_by END)`, '?1')}`, search, takeCutoff()))).map((row) => row.id));
+  const only = (first) => (customer ? ` AND q.candidate_id = ?${first}` : '') + (found ? ` AND q.match_id IN (SELECT value FROM json_each(?${first + (customer ? 1 : 0)}))` : '');
+  const values = [customer, found].filter(Boolean);
+
+  const { list } = readTogether(db);
+  const [todo, counted, customers, ...rows] = await Promise.all([
+    list(QUEUE_TODO, takeCutoff()),
+    values.length ? list(`SELECT q.state, COUNT(*) AS n FROM applydesk_queue q WHERE ${QUEUE_SHOWN}${only(1)} GROUP BY q.state`, ...values)
+      : Promise.all(QUEUE_STATES.filter((name) => !QUEUE_OPEN.includes(name)).map(async (name) => ({ state: name,
+        n: (await list(`SELECT COUNT(*) AS n FROM (SELECT 1 FROM applydesk_queue q WHERE q.state = ?1 AND ${QUEUE_SHOWN} LIMIT ?2)`, name, QUEUE_COUNTED + 1))[0].n }))),
+    state ? null : list(`SELECT c.id, COALESCE(${CUSTOMER_NAME}, c.email) AS name FROM candidates c ${CUSTOMER_NAME_JOINS}
+      WHERE EXISTS (SELECT 1 FROM applydesk_queue q WHERE q.candidate_id = c.id) AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = c.id)`),
+    ...(state ? [state] : QUEUE_READ_ORDER).map((name) => list(`${QUEUE_ITEM} AND q.state = ?2${only(5)}
+      ORDER BY ${QUEUE_OPEN.includes(name) ? QUEUE_SORTS[sort] + ' q.state_at' : 'q.state_at DESC'}, q.match_id LIMIT ?3 OFFSET ?4`, takeCutoff(), name, limit, from, ...values)),
   ]);
-  const counts = Object.fromEntries(QUEUE_STATES.map((name) => [name, 0]));
-  for (const row of counted) counts[row.state] = row.n;
-  return { items: await queueShown(db, rows.map(queueItem)), counts };
+  const counts = Object.fromEntries(QUEUE_STATES.map((name) => [name, 0])), open = new Map();
+  for (const row of values.length ? counted : [...todo, ...counted]) counts[row.state] += row.n;
+  for (const row of todo) open.set(row.id, (open.get(row.id) || 0) + row.n);
+  const { items, eligible } = await queueShown(db, rows.flat().map(queueItem), waitingFor(todo));
+  return { items, counts, hands: handsOf(todo, eligible), ...(customers ? { customers: customers.map((one) => ({ ...one, open: open.get(one.id) || 0 })).sort((a, b) => a.name.localeCompare(b.name, 'en')) } : {}) };
 }
 
 async function applydeskQueueOne(db, matchId) {
   const row = await stmt(db, QUEUE_ITEM + ' AND q.match_id = ?2', takeCutoff(), matchId).first();
-  return row ? (await queueShown(db, [queueItem(row)]))[0] : null;
+  return row ? (await queueShown(db, [queueItem(row)])).items[0] : null;
 }
 
 const holds = (row) => Boolean(row.taken_by && row.taken_at > takeCutoff());
@@ -1156,7 +1275,15 @@ async function applydeskRunProblems(env, db, rows, at) {
 async function applydeskAutopilotRoute(request, env, url, user) {
   if (url.pathname === '/api/staff/apply-queue') {
     if (request.method !== 'GET') fail(405, 'Use GET to read the Apply queue.');
-    return json(await applydeskQueueList(env.DB, url.searchParams.get('state')));
+    return json(await applydeskQueueList(env.DB, url.searchParams));
+  }
+  if (url.pathname === '/api/staff/apply-queue/count') {
+    if (request.method !== 'GET') fail(405, 'Use GET to read the number.');
+    return json({ hands: await applydeskQueueHands(env.DB) });
+  }
+  if (url.pathname === '/api/staff/apply-queue/decline') {
+    if (request.method !== 'POST') fail(405, 'Use POST to decline roles.');
+    return applydeskDeclineMany(request, env.DB, user);
   }
   if (url.pathname === '/api/staff/apply-queue/results') {
     if (request.method !== 'GET') fail(405, 'Use GET to read the results.');
@@ -1194,6 +1321,11 @@ async function applydeskAutopilotRoute(request, env, url, user) {
   if (decide) {
     if (request.method !== 'POST') fail(405, 'Use POST to decide a role.');
     return applydeskTeamDecide(request, env, user, decodePath(decide[1]));
+  }
+  const one = url.pathname.match(/^\/api\/staff\/apply-queue\/([^/]+)$/);
+  if (one) {
+    if (request.method !== 'GET') fail(405, 'Use GET to read a role.');
+    return json({ item: await applydeskQueueOne(env.DB, decodePath(one[1])) ?? fail(404, 'This role is not in the Apply queue.') });
   }
   const match = url.pathname.match(/^\/api\/staff\/candidates\/([^/]+)\/autopilot$/);
   if (!match) return null;

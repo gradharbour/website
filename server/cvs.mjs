@@ -317,11 +317,16 @@ async function downloadCv(env, candidateId, id) {
   if (!env.BUCKET) fail(503, 'CV storage is temporarily unavailable.');
   const object = await env.BUCKET.get(cvKey(cv.id));
   if (!object) fail(404, 'This CV was not found.');
+  return cvAnswer(object.body, cv, PDF_TYPE);
+}
+
+// A stored file as a download with its own name.
+function cvAnswer(body, cv, type) {
   const safeName = cv.filename.replace(/[^a-zA-Z0-9_. -]/g, '_');
   const utf8 = encodeURIComponent(cv.filename).replace(/['()*]/g, (char) => '%' + char.charCodeAt(0).toString(16));
-  return new Response(object.body, {
+  return new Response(body, {
     headers: {
-      'Content-Type': PDF_TYPE,
+      'Content-Type': type,
       'Content-Disposition': `attachment; filename="${safeName}"; filename*=UTF-8''${utf8}`,
       'Content-Length': String(cv.bytes),
       'Cache-Control': 'private, no-store',
