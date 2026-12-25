@@ -176,6 +176,7 @@ try {
       assert.equal(switches(), 4);
       await page.press('Escape');
       await page.gone('.ctl-bulk');
+      await page.quiet();
       assert.deepEqual(asks(page, from), ['POST /api/staff/engine/bulk', 'POST /api/staff/engine/bulk', 'GET /api/staff/engine'], 'preview, result, and the list once');
       assert.match(await page.text('.ctl-strip'), /^4 running 100 blocked/, 'paused, and without a CV nobody can start them again');
     } else {
@@ -464,6 +465,8 @@ try {
       UPDATE applydesk_autopilot SET running = 1; DELETE FROM engine_orders`);
     const many = await browser.open('owner', '/staff#control');
     await many.sees('.ctl-strip', '103 running');
+    // The list takes its time to be read again after each of these. Nobody has to wait for it before the next press.
+    browser.late('owner', 'GET /api/staff/engine', 900);
     await many.click('.ctl-tool button', 'Run now');
     await many.sees('.ctl-outcome', '3 more are running');
     await many.click('.ctl-outcome .button.primary', 'for 100 customers');
@@ -476,6 +479,15 @@ try {
     assert.equal(one("SELECT COUNT(DISTINCT candidate_id) AS n FROM engine_orders WHERE state = 'waiting'").n, 103);
     await many.press('Escape');
     await many.gone('.ctl-sentence');
+    for (const [button, done] of [['Pause', 'Paused'], ['Start', 'Started']]) {
+      for (const who of ['c001', 'c002']) await many.click(line(who) + ' .ctl-box');
+      await many.click('.ctl-bulk button', button);
+      await many.click('.ctl-outcome .button.primary', button + ' for 2 customers');
+      await many.sees('.ctl-sentence', done + ' for 2 customers.');
+      await many.press('Escape');
+      await many.gone('.ctl-sentence');
+    }
+    browser.late('owner', 'GET /api/staff/engine');
     // What the same person changes in another window after that shows here too.
     await news(many);
     const { version } = await call(owner, '/api/staff/candidates/c001/engine');

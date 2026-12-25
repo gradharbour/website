@@ -493,11 +493,13 @@ try {
     await page.sees('.d-sheet .cd-seg [aria-pressed="true"]', 'Rhythm');
     await page.run(`(() => { const list = document.querySelector('.es-row[data-setting="goal"] select'); list.value = 'other'; list.dispatchEvent(new Event('change', { bubbles: true })); })()`);
     await page.type('.es-row[data-setting="goal"] input', '6');
+    browser.late('owner', 'GET /api/staff/progress', 900); // the window opens with the line of the list, which is still being read again
     await page.press('Tab');
     await page.sees('.d-sheet .cd-said', 'Saved.');
     await page.press('Escape');
     await page.click(card('ada') + ' .cd-name');
     await page.sees('.cd-ws .cd-ws-big', '1 of 6 applied');
+    browser.late('owner', 'GET /api/staff/progress');
     assert.equal(one("SELECT weekly_goal FROM candidate_search_preferences WHERE candidate_id = 'ada'").weekly_goal, 6);
     await page.until(`document.querySelector('${card('ada')} .cd-week strong').textContent === '1 of 6 applied'`, 'the card behind the window');
     // An account without a name says so instead of the address twice. A customer who is being deleted is not "without a service yet".

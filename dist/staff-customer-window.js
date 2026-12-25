@@ -10,7 +10,7 @@
 import { api } from '/portal-shared.js';
 import { customerDashboard, whenStaffReady } from '/staff-crm-kit.js';
 import { act, applyStatus, chip, copyButton, customerChanged, el, initials, nameOf, note, person, servicesDrop, when } from '/staff-customer-kit.js';
-import { customerRow } from '/staff-desk.js';
+import { customerRow, rowOnItsWay } from '/staff-desk.js';
 import { overviewTab } from '/staff-customer-overview.js';
 import { jobsTab } from '/staff-customer-jobs.js';
 import { detailsTab } from '/staff-customer-setup.js';
@@ -169,6 +169,7 @@ async function open({ id = '', email = '', row = null, tab = 'overview', job = '
   const now = box.open && win.pane?.row;
   if (now && [now.id, now.email.toLowerCase()].includes(who.toLowerCase())) { go(tabOf(tab), options); return; }
   const pane = makePane(row?.id || id, row);
+  const coming = row && rowOnItsWay(row.id); // something was saved a moment ago, and the line of the list is the one from before
   win.pane = pane;
   win.tab = tabOf(tab);
   if (!box.open) {
@@ -198,6 +199,11 @@ async function open({ id = '', email = '', row = null, tab = 'overview', job = '
   paintFlags(pane, paintHead());
   go(win.tab, options);
   at('tabs').querySelector('[aria-selected="true"]').focus({ preventScroll: true });
+  const newer = await coming?.catch(() => null);
+  if (!newer || win.pane !== pane || JSON.stringify(newer) === JSON.stringify(pane.row)) return;
+  pane.row = newer;
+  paintHeadAgain(pane);
+  if (win.tab === 'overview') showNews();
 }
 
 // A change here or on another screen: this customer's line is asked for again. The tab that saved something shows it itself. When it was
@@ -221,6 +227,9 @@ async function follow({ detail, timeStamp }, old = null) {
   const now = [rowOf(), ...await answersOf(pane, parts)];
   if (now.includes(null)) { later(); return; }
   if (win.pane !== pane || win.tab !== tab || now.every((answer, index) => answer === before[index])) return;
+  showNews();
+}
+function showNews() {
   if (!win.used && !at('body').scrollTop) { paintBody(); return; }
   say('Something changed here meanwhile.');
   at('status').append(' ', act('Show it', () => { say(''); paintBody(); at('body').focus({ preventScroll: true }); }, { class: 'button secondary compact' }));

@@ -203,11 +203,12 @@ async function readRow(id) {
 async function load() {
   root.setAttribute('aria-busy', 'true');
   if (!s.rows) root.replaceChildren(note('Loading the customers…'));
-  try { await readAll(); say(feedback, ''); }
+  const reading = s.reading = readAll();
+  try { await reading; say(feedback, ''); }
   catch (error) {
     if (s.rows) say(feedback, error.message, true);
     else root.replaceChildren(el('div', { class: 'd-error', role: 'alert' }, el('span', { text: error.message }), act('Try again', load)));
-  } finally { root.removeAttribute('aria-busy'); }
+  } finally { if (s.reading === reading) { s.reading = null; root.removeAttribute('aria-busy'); } }
 }
 
 // What somebody else changed: only those customers are read, when the list is on screen and nobody is at work in it.
@@ -310,7 +311,7 @@ function sentence(kind, count, refused, done = false) {
 async function askServer(kind, ids, change, preview) {
   if (kind === 'run') {
     const { asked, refused } = await api(ENGINE + '/orders', { method: 'POST', data: { preview, kind: 'run', customers: ids } });
-    return { changed: asked.map((one) => one.customer), refused: refused.map((one) => ({ ...one, id: one.customer })) };
+    return { changed: asked.map((one) => one.customer), refused: refused.map((one) => ({ ...one, id: one.customer })), orders: asked };
   }
   const { customers, refused } = await api(ENGINE + '/bulk', { method: 'POST', data: { preview, customers: ids.map((id) => ({ id, version: rowOf(id)?.version || '0.0' })), change } });
   return { changed: customers, refused };
@@ -330,6 +331,7 @@ function askMany(kind, ids, rest = 0) {
     const mine = ++ticket;
     out.replaceChildren(note('Looking who this is for…'));
     try {
+      await s.reading?.catch(() => {}); // straight after another change: with the versions that change made
       const { changed, refused } = await askServer(kind, ids, change, true);
       if (mine !== ticket || !out.isConnected) return;
       const press = el('button', { type: 'button', class: 'button primary', text: words.button + (changed.length ? ' for ' + plural(changed.length, 'customer') : ''), onclick: () => commit(change, press) });
@@ -340,14 +342,16 @@ function askMany(kind, ids, rest = 0) {
   async function commit(change, press) {
     press.disabled = true;
     try {
-      const { changed, refused } = await askServer(kind, ids, change, false);
+      const { changed, refused, orders = [] } = await askServer(kind, ids, change, false);
       s.saves += 1;
       for (const id of changed) s.mine.add(id);
+      // An order stands in its line from this answer, so the next Run now takes those who were not asked for yet.
+      for (const { id, customer } of orders) rowOf(customer)?.orders.unshift({ id, kind: 'run', state: 'waiting', askedAt: new Date().toISOString(), askedBy: 'you' });
       choose.replaceChildren();
       out.replaceChildren(...[el('p', { class: 'ctl-sentence', text: sentence(kind, changed.length, refused, true) }), why(refused), el('div', { class: 'cd-ws-actions' }, act('Close', closeSheet))].filter(Boolean));
       out.focus({ preventScroll: true });
       s.picked.clear();
-      paintRows(); // the bar goes now: closed before the list is back, the sheet would give the keyboard to a button that goes a moment later
+      paint(); // the bar goes now: closed before the list is back, the sheet would give the keyboard to a button that goes a moment later
       await load(); // once, after all of them
     } catch (error) { failedWith(error, () => look(change)); }
   }
