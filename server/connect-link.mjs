@@ -203,9 +203,9 @@ async function connectLinkPage(request, env, url) {
     if (!jobMailboxEnabled(env)) return connectPage(request, 503, 'This is not possible right now', ['<p>Please try again later. ' + CONNECT_ASK + ' when it does not work tomorrow.</p>']);
     if (request.method === 'POST') return await connectStart(request, env, url, link);
     if (request.method === 'GET' && !link.openedAt) await run(stmt(db, 'UPDATE connect_links SET opened_at = ?2 WHERE token_hash = ?1 AND opened_at IS NULL', link.hash, now()));
-    return connectPage(request, 200, 'Connect your job email', ['<p>We apply for you with <strong>' + outreachHtml(link.expected) + '</strong>. Choose this address at Google, no other one.</p>',
+    return connectPage(request, 200, 'Connect your job email', ['<p>We use <strong>' + outreachHtml(link.expected) + '</strong> for your job applications. Choose this address at Google, no other one.</p>',
       '<p>What we do with it:</p><ul><li>We search this mailbox for emails about your job applications: from the employers, and from the sites we apply on.</li>',
-      '<li>People of our team read those emails to keep your applications up to date. That includes a code that a job site sends while we apply for you.</li>',
+      '<li>People of our team read those emails to keep your applications up to date. That includes a code that a job site sends for one of your applications.</li>',
       '<li>We only read. We do not send, change or delete anything in your mailbox.</li><li>You can end it at any time, on your dashboard or in your Google account.</li></ul>',
       '<p>Google has not reviewed our app yet, so it shows a warning first. Choose "Advanced", then "Continue to gradharbour.com".</p>',
       '<form method="post" action="' + CONNECT_PATH + link.token + '"><button type="submit">Continue with Google</button></form>', '<p><a href="/privacy">How we treat your data</a></p>']);

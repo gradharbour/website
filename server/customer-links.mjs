@@ -242,10 +242,10 @@ async function serviceMailCopy(env, row, origin) {
   await run(stmt(env.DB, 'UPDATE service_mail SET attempts = ?2, bridge_error = ?3, bridge_lease = NULL, bridge_until = NULL WHERE id = ?1 AND sent_at IS NULL', row.id, SERVICE_MAIL_TRIES, SERVICE_MAIL_ENDED + 'its link has ended.'));
   return null;
 }
-// The same text as a page of HTML with one button in the place of the link. Only for the two emails above.
-const serviceMailHtml = (text, button) => '<div style="font:16px/1.5 system-ui,sans-serif;color:#1c1c1e;max-width:34rem">' + outsideWords(text).split('\n\n').map((part) => (part === button.link
-  ? '<p style="margin:1.5rem 0"><a href="' + outreachHtml(button.link) + '" style="display:inline-block;padding:.7rem 1.4rem;border-radius:10px;background:#0a66c2;color:#fff;text-decoration:none">' + outreachHtml(button.text) + '</a></p>'
-  : '<p>' + outreachHtml(part).replaceAll('\n', '<br>') + '</p>')).join('') + '</div>';
+// The same text as a page of HTML with one button in the place of the link. Only for the two emails above. A table and no styles: every mail program shows that as a button.
+const serviceMailHtml = (text, button) => '<div><font face="Segoe UI, Helvetica, Arial, sans-serif">' + outsideWords(text).split('\n\n').map((part) => (part === button.link
+  ? '<table role="presentation" cellspacing="0" cellpadding="14" border="0"><tr><td bgcolor="#0a66c2"><a href="' + outreachHtml(button.link) + '"><font color="#ffffff"><b>' + outreachHtml(button.text) + '</b></font></a></td></tr></table>'
+  : '<p>' + outreachHtml(part).replaceAll('\n', '<br>') + '</p>')).join('') + '</font></div>';
 
 // html: the same email with a button. Cloudflare and Resend take it; with the others the text goes alone, and it has the link.
 // headers: extra email headers (List-Unsubscribe on marketing drafts, customer-mail.mjs). Only Resend is given them; with the
