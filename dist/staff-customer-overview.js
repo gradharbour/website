@@ -76,7 +76,7 @@ function todo(pane) {
 function switches(row, auto) {
   const agreed = row.serviceMode === 'active';
   if (agreed && auto.running) return auto.state === 'running' ? 'On: their applications in Details, and the tool here.' : 'Both switches are on, and still nothing is done.';
-  if (auto.pausedUntil) return 'Paused until ' + longDay(auto.pausedUntil) + '. The tool starts again by itself in the morning of that day' + (agreed ? '.' : ', once their applications are on in Details.');
+  if (auto.pausedUntil) return 'Paused until ' + longDay(auto.pausedUntil) + '. The tool starts again by itself in the morning of that day' + (agreed ? '.' : ', if their applications are on in Details by then. If not, press Start here later.');
   if (agreed) return 'The tool is off here. Their applications are on in Details.';
   return auto.running ? 'Their applications are off in Details, so nothing is done. The tool is on here.' : 'Their applications are off in Details, and the tool is off here.';
 }
