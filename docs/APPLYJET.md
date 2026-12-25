@@ -113,7 +113,7 @@ What a test does when a program is missing:
 
 | Program | Who needs it | Without it |
 |---|---|---|
-| LibreOffice | `test_real_pdf` in `test_gradharbour.py` | It is skipped. GitHub does not have LibreOffice, so run this one on a computer that has it |
+| LibreOffice | `test_real_pdf` in `test_gradharbour.py`, and 3 tests in `test_truth.py` | They are skipped. GitHub does not have LibreOffice, so run these two files on a computer that has it |
 | LibreOffice, in real work | The page count, and the PDF of a CV | The gate `pages` says SKIP and the job does not pass; the CV waits with a clear sentence |
 | Microsoft Word | No test. The gate `page_fill` measures the empty space on the last page, on Windows only | The gate says SKIP and nothing is held back |
 | A browser | No test and no tool. The agents `scout` and `screener` may read a page in Chrome | They read it without Chrome |
