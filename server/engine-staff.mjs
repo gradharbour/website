@@ -69,9 +69,9 @@ async function engineOverview(env, customer) {
   const [states, queue, week, today_, scores, reports, working, orders, more] = await Promise.all([
     autopilotStatesFor(db, people.map((row) => ({ id: row.id, services: services.get(row.id) }))),
     all(stmt(db, `SELECT candidate_id AS id, state, COUNT(*) AS n FROM applydesk_queue WHERE ${CUSTOMERS_ASKED} GROUP BY candidate_id, state`, ids)),
-    all(stmt(db, `SELECT m.candidate_id AS id, COUNT(*) AS n FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.${CUSTOMERS_ASKED} AND COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) >= ? GROUP BY m.candidate_id`, ids, agentWeekStart())),
+    all(stmt(db, `SELECT m.candidate_id AS id, COUNT(*) AS n FROM applications a ${customer ? '' : 'CROSS '}JOIN matches m ON m.id = a.match_id WHERE m.${CUSTOMERS_ASKED} AND COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) >= ? GROUP BY m.candidate_id`, ids, agentWeekStart())),
     all(stmt(db, `SELECT r.candidate_id AS id, COUNT(*) AS n ${AGENT_BUILT} GROUP BY r.candidate_id`, agentDayStart())),
-    all(stmt(db, `SELECT candidate_id AS id, CAST(ROUND(AVG(ats_score)) AS INTEGER) AS score FROM application_cv_versions WHERE created_at >= ?1 AND ats_kind = 'ats-hound' GROUP BY candidate_id`, new Date(Date.parse(at) - 30 * 86400000).toISOString())),
+    all(stmt(db, `SELECT candidate_id AS id, CAST(ROUND(AVG(ats_score)) AS INTEGER) AS score FROM application_cv_versions WHERE created_at >= ?1 AND ats_kind = 'ats-hound'${customer ? ' AND match_id IN (SELECT id FROM matches WHERE candidate_id = ?2)' : ''} GROUP BY candidate_id`, new Date(Date.parse(at) - 30 * 86400000).toISOString(), ...(customer ? [customer] : []))),
     all(stmt(db, `SELECT r.candidate_id AS customer, COALESCE(r.run_id, r.id) AS id, COALESCE(e.state, 'done') AS state, r.started_at AS startedAt, r.finished_at AS finishedAt, ${ENGINE_REPORT} FROM json_each(?1) j
       JOIN applydesk_runs r ON r.id = (SELECT x.id FROM applydesk_runs x WHERE x.candidate_id = j.value ORDER BY x.finished_at DESC LIMIT 1) LEFT JOIN engine_runs e ON e.id = r.run_id`, ids)),
     all(stmt(db, `SELECT ${ENGINE_RUN} FROM engine_runs e WHERE e.state = 'working'`)),
@@ -105,11 +105,12 @@ async function engineRuns(env, query) {
   const [before = '', beforeId = ''] = field(query.get('before'), 'Page', 120).split('|');
   if (before && engineTime(before) !== before) fail(422, 'Choose a valid page.');
   const { list } = readTogether(env.DB);
-  const page = "(?1 = '' OR (X.started_at, X.id) < (?1, ?2)) AND (?3 = '' OR X.candidate_id = ?3)", order = 'ORDER BY X.started_at DESC, X.id DESC LIMIT 51';
+  // Every condition that is not asked for stays out of the query itself, so the database takes the index that fits the rest.
+  const page = "(?1 = '' OR (X.started_at, X.id) < (?1, ?2)) AND " + (customer ? 'X.candidate_id = ?3' : "?3 = ''"), order = 'ORDER BY X.started_at DESC, X.id DESC LIMIT 51';
   const name = `COALESCE(${CUSTOMER_NAME}, c.email) AS name`, joins = (table) => `JOIN candidates c ON c.id = ${table}.candidate_id ${CUSTOMER_NAME_JOINS}`;
   const [own, older] = await Promise.all([
     list(`SELECT ${ENGINE_RUN}, ${name}, ${ENGINE_REPORT} FROM engine_runs e ${joins('e')} LEFT JOIN applydesk_runs r ON r.run_id = e.id
-      WHERE ${page.replaceAll('X.', 'e.')} AND (?4 = '' OR e.state = ?4) ${order.replaceAll('X.', 'e.')}`, before, beforeId, customer, state),
+      WHERE ${page.replaceAll('X.', 'e.')} AND ${state ? (customer ? '+' : '') + 'e.state = ?4' : "?4 = ''"} ${order.replaceAll('X.', 'e.')}`, before, beforeId, customer, state),
     // Reports of the older tool, which sends no beat. They are always finished.
     state && state !== 'done' ? [] : list(`SELECT r.id, r.candidate_id AS customer, r.agent, 'done' AS state, r.started_at AS startedAt, r.finished_at AS finishedAt, ${name}, ${ENGINE_REPORT} FROM applydesk_runs r ${joins('r')}
       WHERE r.run_id IS NULL AND ${page.replaceAll('X.', 'r.')} ${order.replaceAll('X.', 'r.')}`, before, beforeId, customer),
@@ -455,9 +456,10 @@ async function engineOrder(request, env, user) {
       stmt(db, `INSERT INTO applydesk_queue (match_id, candidate_id, state, state_at, updated_at) SELECT id, candidate_id, 'ready-to-decide', ?3, ?3 FROM matches WHERE id = ?1 AND candidate_id = ?2 AND decision = 'pending' AND ${mine}
         ON CONFLICT(match_id) DO NOTHING`, matchId, good[0], at, user.email),
       applydeskTaskDone(db, matchId, at)] : []),
-    ...good.map((id) => stmt(db, `INSERT INTO staff_activity (tracking_id, actor_kind, actor_id, actor_email, action, subject_id, occurred_at, candidate_id, details) SELECT ?1, 'staff', ?2, ?3, ?4, ?5, ?6, ?7, ?8
-      WHERE EXISTS (SELECT 1 FROM engine_orders WHERE candidate_id = ?7 AND kind = ?9 AND match_id = ?10 AND asked_at = ?6 AND asked_by = ?3)`,
-    trackingId(at), user.id, user.email, 'Asked the engine: ' + kind.label + (takeBack ? ', approval taken back' : ''), matchId || id, at, id, JSON.stringify({ kind: data.kind, note: Boolean(note) }), data.kind, matchId)),
+    stmt(db, `INSERT INTO staff_activity (tracking_id, actor_kind, actor_id, actor_email, action, subject_id, occurred_at, candidate_id, details)
+      SELECT j.value ->> 'tracking', 'staff', ?2, ?3, ?4, CASE ?8 WHEN '' THEN o.candidate_id ELSE ?8 END, ?5, o.candidate_id, ?6 FROM json_each(?1) j
+        JOIN engine_orders o INDEXED BY engine_orders_open ON o.candidate_id = j.value ->> 'id' AND o.kind = ?7 AND o.match_id = ?8 AND o.state IN ('waiting', 'taken') AND o.asked_at = ?5 AND o.asked_by = ?3`,
+    JSON.stringify(good.map((id) => ({ id, tracking: trackingId(at) }))), user.id, user.email, 'Asked the engine: ' + kind.label + (takeBack ? ', approval taken back' : ''), at, JSON.stringify({ kind: data.kind, note: Boolean(note) }), data.kind, matchId),
   ]) : [{ results: [] }];
   const made = new Set(saved.results.map((row) => row.customer));
   // Pressed twice in the same moment: the unique index let one through, and the other hears about it.
