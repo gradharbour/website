@@ -359,10 +359,10 @@ async function outreachWhyNot(db, mail, at) {
 
 // ---------- What happened to an email ----------
 // It left, with Gmail's number as the proof, or a person says so. Only the first report counts: it plans the follow-up, writes the log and closes the day to follow up. A late "sent" wins over
-// everything but itself.
+// everything but itself, also when somebody said meanwhile that it never left: act stays from the first hand-out.
 async function outreachSent(env, id, customerId, { at, gmailId = null, threadId = null, rfcId = null, by = null }) {
-  const db = env.DB, [done] = await batch(db, [stmt(db, `UPDATE outreach_mails SET state = 'sent', why = NULL, sent_at = COALESCE(taken_at, ?3), gmail_id = COALESCE(?4, gmail_id), thread_id = COALESCE(?5, thread_id), rfc_id = COALESCE(?6, rfc_id), changed_by = COALESCE(?7, changed_by), updated_at = ?3
-      WHERE id = ?1 AND candidate_id = ?2 AND state NOT IN ('sent', 'bounced') AND taken_at IS NOT NULL RETURNING *`, id, customerId, at, gmailId, threadId, rfcId, by),
+  const db = env.DB, [done] = await batch(db, [stmt(db, `UPDATE outreach_mails SET state = 'sent', why = NULL, sent_at = COALESCE(taken_at, ?3), taken_at = COALESCE(taken_at, ?3), gmail_id = COALESCE(?4, gmail_id), thread_id = COALESCE(?5, thread_id), rfc_id = COALESCE(?6, rfc_id), changed_by = COALESCE(?7, changed_by), updated_at = ?3
+      WHERE id = ?1 AND candidate_id = ?2 AND state NOT IN ('sent', 'bounced') AND act IS NOT NULL RETURNING *`, id, customerId, at, gmailId, threadId, rfcId, by),
   trackActivity(db, by ? 'staff' : 'system', by ? { id: by, email: by } : applydeskSystem(), 'Outreach email sent', id, at, { candidateId: customerId, afterWrite: true })]);
   const mail = done.results[0];
   if (!mail || mail.step === 0) return Boolean(mail);

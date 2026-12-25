@@ -322,6 +322,15 @@ card.version--; await save({}, 409);
   assert.deepEqual([hand('m5', { thread: first.threadId, to: 'other@acme.ie' }).result, messages.length], ['refused', 4]);
 }
 
+// ---------- 12 Found in the review ----------
+// The helper keeps a report that did not get through and tells it later. It counts too when a person, or an earlier report, said meanwhile that the email never left.
+for (const how of ['person', 'late']) {
+  await fresh(); await small(); await round(); mail = (await ask('eva')).mail;
+  if (how === 'late') await tell('eva', mail, 'late');
+  else { minutes(11); await ask('eva'); await tell('eva', mail, 'not-found'); await call('/api/staff/outreach/mails/' + mail.id, { method: 'PATCH', data: { act: 'not-sent' }, headers: admin }); }
+  minutes(30); await tell('eva', mail);
+  assert.deepEqual([state(mail.id).state, Boolean(state(mail.id).taken), Boolean(one('SELECT last_mail_at AS d FROM hiring_contacts').d), (await ask('eva')).mail], ['sent', true, true, undefined], how + ': a late "sent" wins, and nothing leaves twice');
+}
 // ---------- Nothing left the Worker by itself ----------
 assert.deepEqual(outside, []);
 assert.deepEqual(sql.prepare('PRAGMA foreign_key_check').all().map((row) => row.table), []);
