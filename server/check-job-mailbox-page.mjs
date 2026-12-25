@@ -59,7 +59,7 @@ async function arrive(to, mailbox, from, subject, text) {
     `From: Sender <${from}>`, `To: ${mailbox}`, `Subject: ${subject}`, `Message-ID: <${ip++}@mail.example>`, 'Content-Type: text/plain; charset=utf-8', '', text].join('\r\n'));
   await worker.email({ from: envelope, to, rawSize: bytes.length, headers: new Headers(), raw: new Response(bytes).body, setReject(reason) { throw new Error(reason); }, async forward() { throw new Error('forwarded'); } }, env);
 }
-const wide = ['desk', 'phone'].flatMap((size) => ['ann', 'ben', 'cleo'].map((name) => name + size));
+const wide = ['desk', 'phone'].flatMap((size) => ['ann', 'ben', 'cleo', 'dan'].map((name) => name + size));
 for (const id of wide) {
   people[id] = person(id);
   await call('/api/account', { method: 'POST', headers: people[id] });
@@ -85,7 +85,7 @@ const fits = async (page, css, phone) => {
 };
 try {
   for (const [size, shape] of Object.entries({ desk: { width: 1280, height: 900 }, phone: { width: 390, height: 844 } })) {
-    const phone = size === 'phone', [ann, ben, cleo] = ['ann', 'ben', 'cleo'].map((name) => name + size);
+    const phone = size === 'phone', [ann, ben, cleo, dan] = ['ann', 'ben', 'cleo', 'dan'].map((name) => name + size);
     // ---------- 1. The customer's page ----------
     let page = await start(ann, '/dashboard#profile', shape);
     await page.click('#your-emails > summary');
@@ -209,7 +209,41 @@ try {
     assert.deepEqual(page.problems, []);
     await page.close();
 
-    // ---------- 5. Control ----------
+    // ---------- 5. The email with the button ----------
+    const google = { GRADHARBOUR_GOOGLE_CLIENT_ID: 'client-id', GRADHARBOUR_GOOGLE_CLIENT_SECRET: 'client-secret' };
+    Object.assign(env, google);
+    await call(`/api/staff/candidates/${dan}/addresses`, { method: 'PUT', data: { jobsEmail: dan + '.jobs@gmail.com' } });
+    write("INSERT INTO application_permissions (candidate_id, mode, revision, cv_id, profile_json, updated_at) VALUES (?, 'active', 1, '', '{}', ?)", dan, iso(-20));
+    page = await start('owner', '/staff#customers?customer=' + dan + '&tab=account', shape);
+    await page.sees(block + ' .button.primary', 'Send connect email');
+    assert.deepEqual(await page.run(`[...document.querySelectorAll('${block} .cd-ws-actions .button')].map((button) => button.textContent)`), ['Send connect email', 'Use forwarding']);
+    await picture(page, 'connect-before-' + size);
+    const before = mails.length;
+    await page.click(block + ' .button.primary', 'Send connect email');
+    await page.sees(chip, 'Connect email sent');
+    assert.deepEqual([mails.length - before, mails.at(-1).to, mails.at(-1).subject], [1, dan + '@example.com', 'Connect your job email']);
+    await page.sees(block, 'An email went out in the last 10 minutes.');
+    // The page behind the button, as the customer sees it: nobody is logged in there. The press leads to Google and nowhere else.
+    const guest = await start(ann, /https:\/\/gradharbour\.example(\/connect-email\/\S+)/.exec(mails.at(-1).text)[1], shape);
+    await guest.sees('h1', 'Connect your job email');
+    await guest.sees('body', dan + '.jobs@gmail.com');
+    assert.equal(await guest.run('document.documentElement.scrollWidth <= innerWidth'), true);
+    assert.ok(await guest.run("document.querySelector('button').getBoundingClientRect().height >= 36"));
+    await picture(guest, 'connect-page-' + size);
+    assert.deepEqual(guest.problems, []);
+    await guest.close();
+    write("UPDATE connect_links SET wrong_at = ?1, asked_at = ?2 WHERE candidate_id = ?3", iso(0), iso(-1), dan);
+    await page.reload();
+    await page.sees(chip, 'Wrong Gmail chosen');
+    await page.sees(block, 'The customer chose another Gmail.');
+    await page.sees(block + ' .button.primary', 'Send again');
+    await fits(page, block, phone);
+    await picture(page, 'connect-wrong-' + size);
+    assert.deepEqual(page.problems, []);
+    await page.close();
+    for (const name of Object.keys(google)) delete env[name];
+
+    // ---------- 6. Control ----------
     write('UPDATE job_inboxes SET heard_at = ? WHERE candidate_id = ?', iso(-3), ben);
     write(`INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at, decided_at) VALUES (?, ?, 'Northwind', 'Data Analyst', 'Dublin', 'https://jobs.example/1', '', 'approved', ?, ?)`, 'm-' + ben, ben, iso(-6), iso(-6));
     write("INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at, submitted_on) VALUES (?, ?, 'submitted', '', '', ?, ?, ?)", 'a-' + ben, 'm-' + ben, iso(-5), iso(-5), iso(-5).slice(0, 10));
