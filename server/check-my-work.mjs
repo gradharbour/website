@@ -235,7 +235,7 @@ try {
   // A role that is given to somebody whose page does not know yet that they lead the customer is theirs as the lead, and nobody's for no moment.
   sql.prepare("UPDATE applydesk_queue SET assignee_email = NULL, due_on = ? WHERE match_id = 'b-1'").run(day(0));
   await calm.click('#my-work .wk-tools button', 'Refresh');
-  await calm.sees('[data-part="shared"] ' + line('role b-1').slice('#my-work '.length));
+  await calm.sees('[data-part="shared"] .wk-line[data-id="role b-1"][data-when="today"]'); // the new answer, not the list from before
   sql.exec("UPDATE candidates SET lead_email = 'olga@example.com' WHERE id = 'ben'");
   await calm.click(line('role b-1') + ' .wk-main', 'Give to me');
   await calm.sees('[data-part="today"] .wk-line[data-id="role b-1"]');
