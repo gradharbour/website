@@ -393,7 +393,7 @@ async function mailboxBlock(env, id) {
   const keys = vaultKeys(env), secret = keys && await mailboxOpened(keys, 'job-inbox', id, row.secretEnc, row.keyVersion);
   const confirm = keys && row.confirmUntil > at ? jsonOr(await mailboxOpened(keys, 'job-inbox-confirm', id, row.confirmEnc, row.confirmVersion), null) : null;
   const state = mailboxStateOf(row, at);
-  return { ...state, address: row.address, ownAddress: Boolean(row.own), gmail: /@(?:gmail|googlemail)\.com$/i.test(row.address), secret: secret ? JOBS_ADDRESS(secret) : null, secretLost: Boolean(row.secretEnc && !secret), ready: Boolean(keys), on: Boolean(row.inboxOn), test: JOBS_ADDRESS(JOBS_TEST),
+  return { ...state, address: row.address, ownAddress: Boolean(row.own), gmail: /@(?:gmail|googlemail)\.com$/i.test(row.address), secret: secret ? JOBS_ADDRESS(secret) : null, secretLost: Boolean(row.secretEnc && !secret), ready: Boolean(keys), googleSet: jobMailboxEnabled(env), on: Boolean(row.inboxOn), test: JOBS_ADDRESS(JOBS_TEST),
     confirm, mails: row.mails || 0, others: row.others || 0, helper: row.helper ? { since: row.helperSince, heardAt: row.helperHeardAt, version: row.helperVersion } : null, deleting: Boolean(row.deleting) };
 }
 const mailboxRowMade = (db, id) => stmt(db, 'INSERT OR IGNORE INTO job_inboxes (candidate_id) VALUES (?)', id);

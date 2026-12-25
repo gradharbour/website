@@ -352,7 +352,8 @@ Cloudflare D1 Time Travel also keeps 7 days of database history (`npx wrangler d
 | `GRADHARBOUR_RESEND_KEY` | Sends email through Resend (codes, team and alert email) |
 | `GRADHARBOUR_BRIDGE_KEY` | Signs the company Gmail bridge (`docs/crm-bridge.gs`) |
 | `GRADHARBOUR_PORTAL_VAULT_KEY` (`_OLD`, `_VERSION`) | Seals job-site logins in the vault |
-| `GRADHARBOUR_JOB_MAILBOX_KEY` | Seals the job mailbox Google grant |
+| `GRADHARBOUR_GOOGLE_CLIENT_ID`, `GRADHARBOUR_GOOGLE_CLIENT_SECRET` | The connection of a customer's Gmail (`docs/JOB-MAILBOX.md`) |
+| `GRADHARBOUR_JOB_MAILBOX_KEY` | Not needed any more: without it the key comes out of the key of the vault. A value that is set still counts first |
 | `GRADHARBOUR_FEED_KEY` | Signs the Contacts scraper feed |
 | `GRADHARBOUR_HEALTH_KEY` | Reads `/api/background/health` |
 | `GRADHARBOUR_SERVICE_RUN_KEY`, `GRADHARBOUR_SERVICE_GATEWAY_KEY` | The application service runner and gateway |

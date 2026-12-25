@@ -83,6 +83,7 @@ function block(pane, first) {
       !data.ownAddress && data.by !== 'google' && !data.deleting ? note('There is no email for applications yet. This is the address the customer logs in with, and connecting it brings us all of its mail. Better: a new address first, under Details, "Email addresses".') : null,
       data.state === 'silent' ? note('Applications went out in the last 14 days, and no mail came. Look in the mailbox whether the forwarding is still on.') : null,
       data.deleting ? note('This customer asked us to delete the account. Nothing is connected any more.') : !data.ready ? note('The place for secrets is not set up yet, so nothing can be connected here.') : null,
+      data.googleSet || data.deleting ? null : note('Google connection is not set up yet. Use forwarding.'),
       data.secretLost && can ? note('The secret address cannot be read any more. Make a new one.') : null,
       data.asked ? stranger() : null, data.on || data.deleting ? null : switchOn(),
       el('div', { class: 'cd-ws-actions' }, connect, renew, back), open && data.secret && can ? steps() : null].filter(Boolean));

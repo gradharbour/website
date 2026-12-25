@@ -13,27 +13,40 @@ function jobBase64(bytes) {
 }
 function jobBase64Url(bytes) { return jobBase64(bytes).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,''); }
 function jobUnbase64(value) { return Uint8Array.from(atob(value.replaceAll('-','+').replaceAll('_','/')),char=>char.charCodeAt(0)); }
+// A founder sets the two values of Google. The key that seals what Google gives us comes out of the key of the vault (applydesk-vault.mjs); a key of
+// its own (GRADHARBOUR_JOB_MAILBOX_KEY) still goes first where one is set.
+const JOB_MAILBOX_NOT_SET = 'Google connection is not set up yet';
+const jobMailboxOwnKey = (env) => typeof env.GRADHARBOUR_JOB_MAILBOX_KEY === 'string' && env.GRADHARBOUR_JOB_MAILBOX_KEY.length >= 32;
 function jobMailboxEnabled(env) {
-  return Boolean(env.GRADHARBOUR_GOOGLE_CLIENT_ID && env.GRADHARBOUR_GOOGLE_CLIENT_SECRET &&
-    typeof env.GRADHARBOUR_JOB_MAILBOX_KEY === 'string' && env.GRADHARBOUR_JOB_MAILBOX_KEY.length >= 32);
+  return Boolean(env.GRADHARBOUR_GOOGLE_CLIENT_ID && env.GRADHARBOUR_GOOGLE_CLIENT_SECRET && (jobMailboxOwnKey(env) || vaultKeys(env)));
 }
 // Whether this customer can connect a mailbox: it is set up here and, in a controlled pilot, only for the pilot's own customer.
 const jobMailboxPermitted = (env, user) => !controlledPilotMode(env) || controlledPilot(env)?.candidate === user.email;
 const jobMailboxOffered = (env, user) => jobMailboxPermitted(env, user) && jobMailboxEnabled(env);
-async function jobMailboxKey(env) {
-  const key = await crypto.subtle.digest('SHA-256',jobEncoder.encode(env.GRADHARBOUR_JOB_MAILBOX_KEY));
-  return crypto.subtle.importKey('raw',key,'AES-GCM',false,['encrypt','decrypt']);
+// The first key seals; each of them may open, so a mailbox stays connected when the key of the vault gets a new version.
+async function jobMailboxKeys(env) {
+  const vault = vaultKeys(env), keys = [];
+  if (jobMailboxOwnKey(env)) keys.push(await crypto.subtle.importKey('raw',await crypto.subtle.digest('SHA-256',jobEncoder.encode(env.GRADHARBOUR_JOB_MAILBOX_KEY)),'AES-GCM',false,['encrypt','decrypt']));
+  for (const one of [vault?.current,vault?.old].filter(Boolean)) {
+    const base = await crypto.subtle.importKey('raw',jobEncoder.encode(one.secret),'HKDF',false,['deriveKey']);
+    keys.push(await crypto.subtle.deriveKey({name:'HKDF',hash:'SHA-256',salt:new Uint8Array(32),info:jobEncoder.encode('job-mailbox')},base,{name:'AES-GCM',length:256},false,['encrypt','decrypt']));
+  }
+  return keys;
 }
 function jobMailboxAad(id,email) { return jobEncoder.encode(JSON.stringify([id,email])); }
 async function jobEncrypt(env,id,email,token) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const result = await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:jobMailboxAad(id,email)},await jobMailboxKey(env),jobEncoder.encode(token));
+  const result = await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:jobMailboxAad(id,email)},(await jobMailboxKeys(env))[0],jobEncoder.encode(token));
   return jobBase64Url(iv)+'.'+jobBase64Url(new Uint8Array(result));
 }
 async function jobDecrypt(env,row) {
   const [iv,encrypted] = row.encrypted_token.split('.');
-  const result = await crypto.subtle.decrypt({name:'AES-GCM',iv:jobUnbase64(iv),additionalData:jobMailboxAad(row.candidate_id,row.address)},await jobMailboxKey(env),jobUnbase64(encrypted));
-  return jobDecoder.decode(result);
+  let failed;
+  for (const key of await jobMailboxKeys(env)) {
+    try { return jobDecoder.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:jobUnbase64(iv),additionalData:jobMailboxAad(row.candidate_id,row.address)},key,jobUnbase64(encrypted))); }
+    catch (error) { failed = error; }
+  }
+  throw failed || new Error('No key for this mailbox');
 }
 
 function jobMailboxRow(db,id) {
@@ -119,7 +132,7 @@ async function jobMailboxRoute(request,env,url,user) {
     const row = await jobMailboxRow(db,user.id);
     return json({available:jobMailboxOffered(env,user),mailbox:row ? {address:row.address,connected:!row.disconnected_at} : null});
   }
-  if (!jobMailboxEnabled(env)) fail(503,'Google mailbox connection is waiting for setup.');
+  if (!jobMailboxEnabled(env)) fail(503,JOB_MAILBOX_NOT_SET+'.');
   if (request.method === 'POST' && path.endsWith('/disconnect')) {
     const row = await jobMailboxRow(db,user.id);
     if (!row || row.disconnected_at) return json({disconnected:true});
