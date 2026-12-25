@@ -520,13 +520,14 @@ const fitFree = (match, cutoff) => `EXISTS (SELECT 1 FROM matches x WHERE x.id =
 // With every post of Scrape Studio (jfReceive, in its own batch, at: its time). A suggestion for a job that changed, closed or was taken out
 // goes; one that is still open is looked at again by the next check (jobsFillTick). With the setting
 // "Close a role nobody decided when its advert is closed" (team.autoClose, off from the start) such a role closes too, and a teammate can put
-// it back for a day. Only "closed" counts for that: "dropped" says that the job is not in the list any more, not that the employer closed it.
+// it back for a day. Several adverts of one employer can share the address to apply at, so by that one a role closes only with its own title. Only "closed" counts for that: "dropped" says that the job is not in the list any more, not that the employer closed it.
 const FIT_ADVERT_CLOSED = 'The advert is closed.';
 const FIT_BACK_HOURS = 24;
 const fitGoneStatements = (db, at) => [
   stmt(db, "DELETE FROM job_fits WHERE state = 'suggested' AND job_id IN (SELECT id FROM job_finds WHERE updated_at = ?1)", at),
   stmt(db, `UPDATE matches SET closed_at = ?1, closed_reason = '${FIT_ADVERT_CLOSED}' WHERE (SELECT value ->> '$.team.autoClose' FROM crm_settings WHERE key = 'engine') = 1
-    AND url IN (SELECT u.value FROM job_finds j, json_each(json_array(j.url, j.link, j.apply_url)) u WHERE j.updated_at = ?1 AND j.closed_at = ?1 AND +j.status = 'closed' AND u.value IS NOT NULL)
+    AND id IN (SELECT m.id FROM job_finds j CROSS JOIN json_each(json_array(j.url, j.link, j.apply_url)) u CROSS JOIN matches m ON m.url = u.value WHERE j.updated_at = ?1 AND j.closed_at = ?1 AND +j.status = 'closed'
+      AND (u.key < 2 OR lower(j.title) = lower(m.role)))
     AND closed_at IS NULL AND withdrawn_at IS NULL AND decision = 'pending' AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = matches.id)
     AND NOT EXISTS (SELECT 1 FROM applydesk_queue q WHERE q.match_id = matches.id AND q.taken_by IS NOT NULL AND q.taken_at > ?2) AND ${fitFor('matches.candidate_id')} RETURNING id`, at, takeCutoff()),
 ];
@@ -549,7 +550,7 @@ const fitClosedLately = (list, at) => list(`SELECT m.id AS match, m.role, m.comp
 //     skip   { jobs }            not for them; it does not come back by itself -> { done }
 //     back   { jobs }            a skipped one, or one taken off, is suggested again -> { done }
 //     undo   { batch } or { jobs }   off the list again, only what nobody has worked on -> { done, stay }
-//     reopen { match }           a role that closed with its advert comes back, for a day -> { done }
+//     reopen { match }           a role that closed with its advert comes back, for a day or as long as the advert is open again -> { done }
 const FIT_PAGE = 25;
 const FIT_MOST = 100;
 const FIT_STATES = { suggested: ['suggested'], added: ['added'], skipped: ['skipped', 'undone'] };
@@ -580,8 +581,8 @@ async function fitStaffList(env, url) {
   const profile = fitRows(row.profile), person = fitPerson(profile, today), ended = String(profile.visaExpiry || '').slice(0, 10), looked = fitRows(row.looked);
   return json({ customer: { id: row.id, name: row.name, roles: person.roles.map((role) => role.name), places: person.places.map((one) => one.name), tooWide: person.tooWide, permissionEnded: ended && ended < today ? ended : null, why: fitWhyNot(row), mode: settings['gh.jobs'], minFit: settings['schedule.min_fit'], lookedAt: looked.since === undefined ? null : row.lookedAt },
     counts: Object.fromEntries(Object.entries(FIT_STATES).map(([name, states]) => [name, sum(states)])),
-    // blocked: why it can not be ticked. A teammate sees it and can still skip it.
-    jobs: jobs.map((job) => ({ ...jfView(job), why: JSON.parse(job.why), blocked: state !== 'suggested' ? null : job.match && !job.roleClosedAt ? 'On the list already' : job.match && job.roleClosedWhy !== FIT_TAKEN_OFF ? 'Was on the list before' : job.others >= sameJob ? job.others + ' others have it' : null })), last: last || null });
+    // back: the role closed with its advert, which is open again. blocked: why it can not be ticked. A teammate sees it and can still skip it.
+    jobs: jobs.map((job) => ({ ...jfView(job), why: JSON.parse(job.why), back: Boolean(job.roleClosedAt) && job.roleClosedWhy === FIT_ADVERT_CLOSED && job.status === 'open', blocked: state !== 'suggested' ? null : job.match && !job.roleClosedAt ? 'On the list already' : job.match && job.roleClosedWhy !== FIT_TAKEN_OFF ? 'Was on the list before' : job.others >= sameJob ? job.others + ' others have it' : null })), last: last || null });
 }
 
 // The numbers of the jobs asked for, each once.
@@ -633,11 +634,12 @@ async function fitStaffChange(request, env, user) {
   if (action === 'reopen') {
     const match = field(data.match, 'Role', 200, true);
     const [saved] = await batch(db, [
-      stmt(db, `UPDATE matches SET closed_at = NULL, closed_reason = NULL WHERE id = ?1 AND candidate_id = ?2 AND decision = 'pending' AND closed_reason = '${FIT_ADVERT_CLOSED}' AND closed_at >= ?3 RETURNING id`, match, id, new Date(Date.parse(at) - FIT_BACK_HOURS * 3600000).toISOString()),
+      stmt(db, `UPDATE matches SET closed_at = NULL, closed_reason = NULL WHERE id = ?1 AND candidate_id = ?2 AND decision = 'pending' AND closed_reason = '${FIT_ADVERT_CLOSED}'
+        AND (closed_at >= ?3 OR EXISTS (SELECT 1 FROM job_fits f JOIN job_finds j ON j.id = f.job_id WHERE f.candidate_id = ?2 AND f.match_id = ?1 AND j.status = 'open')) RETURNING id`, match, id, new Date(Date.parse(at) - FIT_BACK_HOURS * 3600000).toISOString()),
       trackActivity(db, by, user, 'Role put back on the list', match, at, noted),
       stmt(db, "UPDATE applydesk_queue SET state = 'ready-to-decide', note = NULL, state_at = ?2, updated_at = ?2 WHERE match_id = ?1 AND state = 'closed' AND EXISTS (SELECT 1 FROM matches m WHERE m.id = ?1 AND m.closed_at IS NULL AND m.decision = 'pending')", match, at),
     ]);
-    if (!saved.results.length) fail(409, `It can be put back for ${FIT_BACK_HOURS} hours after it closed, and only once.`);
+    if (!saved.results.length) fail(409, `It can be put back for ${FIT_BACK_HOURS} hours after it closed, or when its advert opens again.`);
     return json({ done: 1 });
   }
   if (action === 'undo') {

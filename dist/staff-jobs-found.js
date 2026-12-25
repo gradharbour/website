@@ -312,7 +312,8 @@ function start(session) {
       dispatchEvent(new CustomEvent('gh:apply-queue', { detail: { match: job.match } }));
     } }) : null;
     const off = job.match && !job.roleClosedAt && job.queue === 'ready-to-decide' ? action('Take off', (event) => one(event.target, { action: 'undo', jobs: [job.id] })) : null;
-    return jobRow(job, customer, { fit: true, aside: el('div', { class: 'jf-aside' }, chip(label, tone), open, off) });
+    const back = job.back && !customer.why ? action('Put back', (event) => one(event.target, { action: 'reopen', match: job.match }, job.title + ' is on the list again. It waits in the Apply queue for a decision.')) : null;
+    return jobRow(job, customer, { fit: true, aside: el('div', { class: 'jf-aside' }, chip(label, tone), open, off, back) });
   }
   const undone = ({ done, stay }) => (done ? number(done) + ' taken off.' : 'Nothing was taken off.') + (stay ? ' ' + (stay === 1 ? '1 stays' : number(stay) + ' stay') + ' because the team has worked on ' + (stay === 1 ? 'it.' : 'them.') : '');
   // One press for one job or one batch. The list is read again, and the message has the keyboard.

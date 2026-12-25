@@ -593,6 +593,27 @@ await studioSays({ event: 'jobs', gone: [gone(shut, 'closed')] });
 assert.equal(roleOf(shut).closed, 0, 'told once more that it is closed: it stays as the person left it');
 put("UPDATE matches SET closed_at = ?, closed_reason = 'The advert is closed.' WHERE id = ?", new Date(Date.now() - 25 * 3600000).toISOString(), roleOf(shut).id);
 await change({ customer: 'zoe', action: 'reopen', match: roleOf(shut).id }, 409);
+// The advert opened again after that day: it can be put back as long as it is open, and the page says which one.
+await studioSays({ event: 'jobs', jobs: [record(shut)] });
+assert.deepEqual((({ status, roleClosedAt, back }) => [status, Boolean(roleClosedAt), back])((await fits('zoe', 'added')).jobs.find((job) => job.id === shut)), ['open', true, true]);
+assert.deepEqual(await change({ customer: 'zoe', action: 'reopen', match: roleOf(shut).id }), { done: 1 });
+assert.equal((await fits('zoe', 'added')).jobs.find((job) => job.id === shut).back, false);
+// First "dropped", because it was not in the list any more, and later the employer's page says that it is closed: then the role closes too.
+await studioSays({ event: 'jobs', gone: [gone(lost, 'closed')] });
+assert.equal(roleOf(lost).closed, 1);
+assert.equal((await studioSays({ event: 'jobs', gone: [gone(lost, 'dropped')] })).counts.dropped, 0, 'a closed one is not only dropped again');
+// Two adverts with one address to apply at: one closes, and the role made for the other stays.
+{
+  const shared = 'https://air.example.com/apply', both = [1, 2].map((n) => ({ id: 'x:shared' + n, title: 'Steward ' + n, company: 'Air S', place: 'Cork', url: 'https://air.example.com/jobs/s' + n, apply_url: shared }));
+  await studioSays({ event: 'jobs', jobs: both });
+  put("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, created_at) VALUES ('steward', 'zoe', 'Air S', 'Steward 2', 'Cork', ?, '', ?)", shared, time());
+  put("INSERT INTO applydesk_queue (match_id, candidate_id, state, state_at, updated_at) VALUES ('steward', 'zoe', 'ready-to-decide', ?, ?)", time(), time());
+  const isOpen = () => rows("SELECT closed_at IS NULL AS open FROM matches WHERE id = 'steward'")[0].open;
+  await studioSays({ event: 'jobs', gone: [{ id: both[0].id, how: 'closed', url: both[0].url }] });
+  assert.equal(isOpen(), 1);
+  await studioSays({ event: 'jobs', gone: [{ id: both[1].id, how: 'closed', url: both[1].url }] });
+  assert.equal(isOpen(), 0, 'its own advert closes it, by the address to apply at too');
+}
 // Nobody acts for a paused customer, not even to close something.
 await studioSays({ event: 'jobs', jobs: [record(spare)] });
 await change({ customer: 'zoe', action: 'add', jobs: [spare] });
