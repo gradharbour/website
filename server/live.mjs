@@ -11,12 +11,13 @@ const LIVE_LINES = 50; // more news than this: the screen reads itself again
 // say). page: the customer's own page shows what these are about, so they move the customer's number. A line without an area changes
 // nothing on a screen. check-live.mjs fails when the server writes an action that is not here.
 const LIVE_AREAS = [
-  { area: 'queue', words: ['Apply Desk', 'Match added', 'Tailored Word CV added', 'Roles evaluated', 'Hiring contact'],
+  { area: 'queue', words: ['Apply Desk', 'Match added', 'Tailored Word CV added', 'Roles evaluated', 'Hiring contact', 'Jobs found added to the list', 'Jobs found taken off the list', 'Role closed with its advert', 'Role put back on the list'],
     page: ['Apply Desk team approved a role', 'Apply Desk team declined a role', 'Apply Desk moved a role to', 'Apply Desk recorded', 'Tailored CV added', 'Cover letter added', 'Job closed', 'Past application imported',
       'Application recorded', 'Application updated', 'Application submitted by the engine', 'Application withdrawn', 'Application emailed to the employer', 'Employer update', 'Customer stopped the application'] },
   { area: 'engine', words: ['Apply Desk started', 'Apply Desk paused', 'Apply Desk daily cap', 'Changed Apply Desk settings', 'Changed the engine settings', 'Asked the engine', 'Took an order back from the engine', 'Run summary',
     'Facts drafted', 'Facts confirmed', 'Facts changed', 'Agent key', 'Engine integration switched', 'Resumed integration', 'Paused integration'] },
-  { area: 'jobs', words: ['Jobs received from Scrape Studio', 'Scrape Studio answered a request', 'Asked Scrape Studio', 'Cancelled a Scrape Studio request'] },
+  { area: 'jobs', words: ['Jobs received from Scrape Studio', 'Scrape Studio answered a request', 'Asked Scrape Studio', 'Cancelled a Scrape Studio request',
+    'Jobs found suggested for customers', 'Jobs found skipped', 'Jobs found suggested again'] },
   { area: 'messages', need: 'bookings', words: ['Website message', 'Reopened website message', 'Closed website message', 'Marked website message', 'Deleted website message', 'Booking enquiry received', 'Fit check received',
     'CV check request received', 'Intro call booked', 'Replied on WhatsApp', 'Took a WhatsApp chat', 'WhatsApp chat given to a teammate', 'Handed a WhatsApp chat', 'Closed a WhatsApp chat'] },
   { area: 'messages', words: ['Email draft'], page: ['Support message sent', 'Support reply sent', 'POST /api/support/', 'Support mail receipt', 'Asked the customer to update', 'Email draft approved and sent: support-answer'] },

@@ -731,6 +731,9 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
     .map(name=>readFile(new URL('./'+name,import.meta.url),'utf8')))).join('\n').match(/(?<=['`])[a-z]+(?:-[a-z]+)+:(?=['`]|\$\{)/g))];
   assert(stateKeys.includes('applydesk-follow:')&&stateKeys.includes('details-tick:')&&stateKeys.length>20,'the keys of automation_state are found in the source');
   if (!sql.prepare("SELECT 1 FROM agent_keys WHERE name='test-desk'").get()) put('agent_keys',{name:'test-desk',key_hash:'0'.repeat(64)});
+  // A job found that suits both of them.
+  put('job_finds',{id:9001,link:'https://jobs.example.com/found',url:'https://jobs.example.com/found'});
+  const finds=9001;
   for (const person of Object.values(people)) {
     const {tag,name,team}=person;
     const c=person.id='acct-'+tag,m=person.match='match-'+tag,a=person.application='appl-'+tag,email=person.email='person.'+tag+'@example.com';
@@ -769,6 +772,7 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
     put('engine_settings',{candidate_id:c,settings_json:JSON.stringify({'schedule.min_fit':80,'gh.follow_days':'never','gh.note':note})});
     put('engine_orders',{candidate_id:c,kind:'cv',match_id:m,note,message:name});
     put('engine_runs',{id:'run-'+tag+'-0001',candidate_id:c,note:name});
+    put('job_fits',{candidate_id:c,job_id:finds,score:81,why_json:'["Title fits"]',state:'added',match_id:m,batch_id:'batch-'+tag,changed_by:'owner@example.com'});
     put('customer_facts',{candidate_id:c,draft_text:'Draft: '+name,confirmed_text:name+' led a team of five.',confirmed_at:at});
     const work='work-'+tag;
     put('delegated_work',{id:work,candidate_id:c,vacancy_key:'vac-'+tag,state:'issue',delivery_address:'delivery.'+tag+'@example.com'});
@@ -845,7 +849,7 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
     ['atsKind','atsMissing','atsScore','avgAts','dailyCap','score'],'these were in it before, and no other joined them');
   assert.deepEqual([copy.cvs.map(cv=>[cv.id,cv.atsScore,cv.atsKind,cv.atsMissing]),copy.workRuns.map(run=>[run.found,run.built,run.avgAts]),copy.forms.leads.map(lead=>lead.score)],
     [[['tcv-91c7e2',71,'ats-hound',['Kubernetes']]],[[3,2,72]],[73]]);
-  assert.doesNotMatch(text,/Lowest fit|Follow up after|Draft: Zenobia|overall/,'no setting, no draft, and not how a score came about');
+  assert.doesNotMatch(text,/Lowest fit|Follow up after|Draft: Zenobia|overall|Title fits|jobs\.example\.com\/found/,'no setting, no draft, no job that was only suggested to the team, and not how a score came about');
   assert.deepEqual(copy.activity.map(row=>row.action).sort(),['Facts confirmed','Job applications daily cap set to 17','Job applications daily cap set to 17','Match added','Signed in'],
     'the log has the daily limit, as before, and no line about the tool');
   // Since when we work for them, and what they allowed.

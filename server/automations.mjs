@@ -284,7 +284,7 @@ const AUTOMATION_RUN_CALLS = 4;
 const AUTOMATION_WAITING = 'tick_waiting';
 const AUTOMATION_STEPS = { mail: 'Job emails and follow-ups', purge: 'Portal password clean-up', watchdog: 'Apply Desk watchdog', mailboxes: 'Job mailbox check',
   needs: 'Needs a person digest', cloud: 'Cloud session clean-up', start: 'Ready customers start by themselves', 'customer-mail': 'Customer emails', pause: 'Apply Desk start and pause emails',
-  drafts: 'Email drafts', support: 'Support AI drafts' };
+  drafts: 'Email drafts', support: 'Support AI drafts', 'jobs-fill': 'Jobs found for customers' };
 
 // Wraps env.DB for one tick so every D1 call (a batch counts once) adds to meter.used; fetches are added by the runner.
 function automationMeter(env) {
@@ -714,6 +714,9 @@ async function automationTick(env) {
   // AI draft answers to support@ mail (support-drafts.mjs): one mail a tick, up to 10 calls with its model fetch. Without the
   // model key it makes no call; with the key but the owner's switch off, one.
   await step('support', left() >= 10, 'Support AI drafts step', () => supportDraftsTick(meter.env, at, { meter }));
+  // Jobs found that suit a customer are suggested to the team (jobsFillTick, job-fits.mjs): one call that reads four rows when nothing is new,
+  // else up to 8. Last, so that it never takes the room of a step before it.
+  await step('jobs-fill', left() >= 8, 'Jobs found for customers', () => jobsFillTick(meter.env, at));
   // One call: the clean-up day, the heartbeat, the steps still waiting for room and, when a step failed, its record.
   const [day] = await batch(env.DB, [
     stmt(env.DB, `INSERT INTO automation_state (key, value, updated_at) VALUES ('cleanup_day', ?1, ?2)
