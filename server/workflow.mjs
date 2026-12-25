@@ -79,7 +79,7 @@ const WORKFLOW_TABLES = {
 // is not counted as waiting (QA 17 Dec 2026, H4).
 // (Written out here, not BOOKING_MAIL_DAYS, because check-workflow.mjs loads this file on its own.)
 const WORKFLOW_BOOKING_MAIL_LIVE = "created_at >= strftime('%Y-%m-%dT%H:%M:%fZ', ?1, '-2 days')";
-// A role whose Apply queue row is closed waits for nobody (QA 23 Dec 2026, F2 and F3): the team closed it, or Apply Desk dropped it as
+// A role whose Apply queue row is closed waits for nobody (QA 23 Dec 2026, F2 and F3): the team closed it, or ApplyJet dropped it as
 // a duplicate. Its match keeps its decision, so the three steps below leave it out here. m is the match.
 const WORKFLOW_ROLE_OPEN = `m.withdrawn_at IS NULL AND m.closed_at IS NULL
       AND NOT EXISTS (SELECT 1 FROM applydesk_queue q WHERE q.match_id = m.id AND q.state = 'closed')`;

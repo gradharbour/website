@@ -1,4 +1,4 @@
-# Apply Desk roadmap
+# ApplyJet roadmap
 
 Use [#60](https://github.com/gradharbour/website/issues/60) and the [implementation plan](docs/superpowers/plans/2026-12-13-apply-desk-autopilot.md). Check GitHub for changes before starting.
 

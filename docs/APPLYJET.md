@@ -3,8 +3,8 @@
 ApplyJet does the job work for our customers. Every hour it finds roles, reads the adverts, writes the CVs from confirmed facts only, checks
 them, and puts them into Operations > Apply queue. A person of the team decides, and a person applies. The tool never sends an application.
 
-It is the successor of `apply-desk/`. **Never let both work at once:** switch off the old cloud run (every 2 hours, `apply-desk/AUTOPILOT.md`)
-before you begin with "Start it".
+It takes the place of the older toolkit, whose folder `apply-desk/` left this repository. **Never let both work at once:** switch off the old cloud run
+(every 2 hours) before you begin with "Start it".
 
 ## Start it
 
@@ -23,7 +23,7 @@ setx APPLYJET_DB C:\ApplyJet\applyjet.db
 
 Customers' files live in those two places, never in the repository. Open a new terminal after `setx`, and stay in the folder `applyjet`.
 
-**2. The key.** An owner opens Operations > Team > Apply Desk agents and makes a key for the new agent `applyjet-office`. It is shown once and
+**2. The key.** An owner opens Operations > Team > Keys for ApplyJet and Scrape Studio and makes a key for the new agent `applyjet-office`. It is shown once and
 works for 90 days. The owner saves it on that computer as `%USERPROFILE%\.gradharbour\agents\applyjet-office.env`, with two lines:
 
 ```
@@ -71,13 +71,11 @@ finish --all --cloud." That deletes the customers' files there when the website 
 ## Stop it, and go back
 
 - **One customer or all:** Pause in Control. The run stops at its next step, and nothing more goes out for them. Start: it goes on, nothing is lost.
-- **The tool:** Ctrl+C in the window, or switch off the routine. For good, or when a key was seen by somebody: Revoke under Team > Apply Desk agents.
+- **The tool:** Ctrl+C in the window, or switch off the routine. For good, or when a key was seen by somebody: Revoke under Team > Keys for ApplyJet and Scrape Studio.
 - **Something broke off** (power, network, a closed window): do nothing. The first `start` that comes an hour after the last step sends what is
   ready and gives the customers back. An agent that hangs is stopped after an hour.
 - **A customer wants their data deleted:** `start` says `PROBLEM` with the command that deletes their files on this computer. Type it the same day.
   The website cannot do that for you.
-- **Back to Apply Desk:** stop the tool as above, then switch the old cloud run on again. Both use the same records on the website, so roles,
-  CVs, decisions and applications stay as they are. Nothing has to be copied or renamed.
 
 ## What it costs
 

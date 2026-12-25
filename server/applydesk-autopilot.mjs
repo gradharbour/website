@@ -1,4 +1,4 @@
-// Apply Desk autopilot switch (spec 2026-12-13-apply-desk-autopilot-design.md): one row per customer in
+// ApplyJet autopilot switch (spec 2026-12-13-apply-desk-autopilot-design.md): one row per customer in
 // applydesk_autopilot says whether the autopilot runs for them and how many applications a day it may send. The team
 // starts and pauses it from the customer's window; nothing starts unless the customer is ready (a CV, the application
 // service on, a live paid service that covers applying, and target roles and locations). The team takes every decision:
@@ -32,15 +32,15 @@
 // version is the row's version as last read (0 when the customer has no row yet); a stale version is refused.
 // Every staff action (take, move, decide, Start) first asks applydeskEligible; the system and agents are not gated. Decline and Close stay
 // open to the person who holds the role and to owners (mayClearBlocked).
-const AUTOPILOT_STALE = 'Someone else changed Apply Desk for this customer. Reload to see it.';
+const AUTOPILOT_STALE = 'Someone else changed ApplyJet for this customer. Reload to see it.';
 const AUTOPILOT_DEFAULT_CAP = 12; // 10 to 15 a day is the target (master prompt, Phase 0). The column default in live migration 0032 stays 8, so inserts always pass this value.
-const SETTINGS_STALE = 'Someone else changed the Apply Desk settings. Reload to see them.';
+const SETTINGS_STALE = 'Someone else changed the ApplyJet settings. Reload to see them.';
 
 // Rows of the customers asked about, whose ids are bound as one JSON list (D1 allows 100 bound values in a query).
 const CUSTOMERS_ASKED = 'candidate_id IN (SELECT value FROM json_each(?))';
 
 // ---------- Eligibility gate (hardening G1, G13, G18) ----------
-const BLOCK_PAUSED = 'Apply Desk is paused for this customer.';
+const BLOCK_PAUSED = 'ApplyJet is paused for this customer.';
 const BLOCK_ENDED = 'This customer\'s service has ended.';
 const BLOCK_SERVICE_STOPPED = 'Application Support is stopped for this customer.';
 const BLOCK_SERVICE_PAUSED = 'The customer\'s applications are paused.';
@@ -107,7 +107,7 @@ async function applydeskRequireEligible(db, user, candidateId, options) {
   if (!result.ok) fail(409, result.reason);
 }
 
-// The owner's Apply Desk settings (crm_settings 'applydesk'). parallel is how many customers one cloud run works on at once.
+// The owner's ApplyJet settings (crm_settings 'applydesk'). parallel is how many customers one cloud run works on at once.
 async function applydeskSettings(db) {
   const saved = await crmSetting(db, 'applydesk');
   const parallel = Number.isInteger(saved.parallel) && saved.parallel >= 1 && saved.parallel <= 8 ? saved.parallel : 4;
@@ -191,12 +191,12 @@ async function autopilotSave(request, env, user, id) {
   if (data.version !== before.version) fail(409, AUTOPILOT_STALE);
   if (data.action === 'start' && before.visaExpired) fail(409, BLOCK_EXPIRED);
   if (data.action === 'start' && !['ready', 'paused'].includes(before.state)) {
-    fail(409, before.state === 'running' ? 'Apply Desk is already running for this customer.' : 'Apply Desk cannot start yet: ' + before.missing.join(' '));
+    fail(409, before.state === 'running' ? 'ApplyJet is already running for this customer.' : 'ApplyJet cannot start yet: ' + before.missing.join(' '));
   }
   const at = now();
   const running = data.action === 'start' ? 1 : data.action === 'pause' ? 0 : (await stmt(db, 'SELECT running FROM applydesk_autopilot WHERE candidate_id = ?', id).first())?.running ?? 0;
   const cap = data.action === 'cap' ? data.dailyCap : before.dailyCap;
-  const label = { start: 'Apply Desk started', pause: 'Apply Desk paused', cap: 'Apply Desk daily cap set to ' + cap }[data.action];
+  const label = { start: 'ApplyJet started', pause: 'ApplyJet paused', cap: 'ApplyJet daily cap set to ' + cap }[data.action];
   user.tracked = true;
   const [saved] = await batch(db, [
     stmt(db, `INSERT INTO applydesk_autopilot (candidate_id, running, daily_cap, started_at, version, updated_by, updated_at) VALUES (?, ?, ?, ?, 1, ?, ?)
@@ -207,7 +207,7 @@ async function autopilotSave(request, env, user, id) {
   ]);
   if (!saved.results?.length) fail(409, AUTOPILOT_STALE);
   if (data.action === 'start') await applydeskQueueWaiting(db, [id], at);
-  // The customer is told when Apply Desk is switched on or off (not for a cap change); a mail that fails is logged and never undoes it.
+  // The customer is told when ApplyJet is switched on or off (not for a cap change); a mail that fails is logged and never undoes it.
   // A pause is told only once it has lasted APPLYDESK_PAUSE_MAIL_MINUTES (the automations tick sends it, applydeskPauseMails), so
   // a short pause by the team sends no "paused" and "started" pair (audit 17 Dec 2026: two emails 5 seconds apart). A start
   // after such a short pause sends nothing either: the customer was never told of the pause. The same the other way round for a start of
@@ -291,13 +291,13 @@ async function applydeskQueueWaiting(db, ids, at) {
     FROM json_each(?1) WHERE true ON CONFLICT(match_id) DO NOTHING RETURNING match_id`, JSON.stringify(rows), at)]);
   const added = new Set((saved.results || []).map((row) => row.match_id));
   const dropped = rows.filter((row) => row.state === 'closed' && added.has(row.id));
-  if (dropped.length) await batch(db, dropped.map((row) => trackActivity(db, 'system', applydeskSystem(), 'Apply Desk dropped a role: duplicate', row.id, at, { candidateId: row.customer })));
+  if (dropped.length) await batch(db, dropped.map((row) => trackActivity(db, 'system', applydeskSystem(), 'ApplyJet dropped a role: duplicate', row.id, at, { candidateId: row.customer })));
 }
 
 // The people who can own the Apply queue: a bookings-only person cannot open it, so their tasks and emails would reach nobody who can act.
 const applydeskOwnerChoices = async (env) => (await crmTeam(env)).filter((person) => person.role !== 'bookings').map((person) => person.email);
 
-// Owner-only Apply Desk settings, saved under crm_settings 'applydesk'. version is the row's updated_at ('' before the first save).
+// Owner-only ApplyJet settings, saved under crm_settings 'applydesk'. version is the row's updated_at ('' before the first save).
 async function applydeskSettingsView(env) {
   const row = await stmt(env.DB, "SELECT updated_at AS updatedAt FROM crm_settings WHERE key = 'applydesk'").first();
   return json({ settings: await applydeskSettings(env.DB), version: row?.updatedAt ?? '', team: await applydeskOwnerChoices(env) });
@@ -308,9 +308,9 @@ const applydeskSettingsLog = (value) => ({ owner: value.owner, accountAccessLive
 
 async function applydeskSettingsSave(request, env, user) {
   const data = await readJson(request, 2000);
-  if (data.owner !== null && typeof data.owner !== 'string') fail(422, 'Choose a team member as the Apply Desk owner, or none.');
+  if (data.owner !== null && typeof data.owner !== 'string') fail(422, 'Choose a team member as the ApplyJet owner, or none.');
   const owner = data.owner === null ? null : cleanEmail(data.owner);
-  if (owner !== null && !(await applydeskOwnerChoices(env)).includes(owner)) fail(422, 'Choose an owner or an admin of the team as the Apply Desk owner.');
+  if (owner !== null && !(await applydeskOwnerChoices(env)).includes(owner)) fail(422, 'Choose an owner or an admin of the team as the ApplyJet owner.');
   if (!Number.isInteger(data.parallel) || data.parallel < 1 || data.parallel > 8) fail(422, 'Parallel customers must be a whole number from 1 to 8.');
   if (data.version !== undefined && typeof data.version !== 'string') fail(422, 'Send the version you last saw.');
   if (data.accountAccessLive !== undefined && typeof data.accountAccessLive !== 'boolean') fail(422, 'Account access must be on or off.');
@@ -331,7 +331,7 @@ async function applydeskSettingsSave(request, env, user) {
     stmt(env.DB, `INSERT INTO crm_settings (key, value, updated_by, updated_at) VALUES ('applydesk', ?1, ?2, ?3)
       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = excluded.updated_at
       WHERE ?4 IS NULL OR crm_settings.updated_at = ?4 RETURNING key`, JSON.stringify(value), user.email, at, data.version ?? null),
-    trackActivity(env.DB, 'staff', user, 'Changed Apply Desk settings', 'applydesk', at, { afterWrite: true, details: { before: applydeskSettingsLog(before), after: applydeskSettingsLog(value) } }),
+    trackActivity(env.DB, 'staff', user, 'Changed ApplyJet settings', 'applydesk', at, { afterWrite: true, details: { before: applydeskSettingsLog(before), after: applydeskSettingsLog(value) } }),
   ]);
   if (!saved.results?.length) fail(409, SETTINGS_STALE);
   return applydeskSettingsView(env);
@@ -365,11 +365,11 @@ async function applydeskTeamDecide(request, env, user, matchId) {
     if (!seen?.postingOpen || seen.advertClosedAt) fail(409, BLOCK_NOT_CHECKED);
   }
   const { match, won } = await applyMatchDecision(db, row.candidateId, matchId, approve ? 'approved' : 'declined', approve ? row.reviewCvId : '', user.email,
-    (at) => [auditStaff(db, user, 'Apply Desk team ' + (approve ? 'approved' : 'declined') + ' a role', row.candidateId, at, true),
-      ...(gate.ok ? [] : [auditStaff(db, user, 'Apply Desk declined a role after the block: ' + gate.reason, row.candidateId, at, true)]),
+    (at) => [auditStaff(db, user, 'ApplyJet team ' + (approve ? 'approved' : 'declined') + ' a role', row.candidateId, at, true),
+      ...(gate.ok ? [] : [auditStaff(db, user, 'ApplyJet declined a role after the block: ' + gate.reason, row.candidateId, at, true, { role: matchId })]),
       ...(take ? [stmt(db, `UPDATE applydesk_queue SET taken_by = ?1, taken_at = ?2 WHERE match_id = ?3 AND ${NOT_DELETING} AND (taken_by IS NULL OR taken_by = ?1 OR taken_at <= ?4)
         AND ${APPLYDESK_JOB_OPEN} AND EXISTS (SELECT 1 FROM matches WHERE id = ?3 AND decision = 'approved' AND decided_at = ?2)`, user.email, at, matchId, takeCutoff()),
-      auditStaff(db, user, 'Apply Desk took a role', row.candidateId, at, true)] : []),
+      auditStaff(db, user, 'ApplyJet took a role', row.candidateId, at, true, { role: matchId })] : []),
       // The reason stays with the match for the team and the cloud run only; the customer's pages never show it. It is saved with the
       // decision, after the log rows (each needs the row before it), because a declined role is never asked for its reason again.
       ...(approve ? [] : [stmt(db, "UPDATE matches SET decline_reason = ? WHERE id = ? AND decision = 'declined' AND decided_at = ? AND decline_reason IS NULL", data.reason, matchId, at)])]);
@@ -378,7 +378,7 @@ async function applydeskTeamDecide(request, env, user, matchId) {
     try {
       const blocked = await stmt(db, "SELECT * FROM applydesk_queue WHERE match_id = ? AND state = 'needs-person'", matchId).first();
       if (blocked) await applydeskNotifyNeedsPerson(db, env, blocked, true);
-    } catch (error) { console.error('Apply Desk notification failed:', error?.name || 'Error'); } // the decision is saved
+    } catch (error) { console.error('ApplyJet notification failed:', error?.name || 'Error'); } // the decision is saved
   }
   return json({ match, item: await workNamed(env, applydeskQueueOne(db, matchId)), ...(won ? {} : { already: true }) });
 }
@@ -413,7 +413,7 @@ async function applydeskDeclineMany(request, db, user) {
     const lines = good.flatMap((id) => {
       const { candidateId } = rows.get(id);
       const gate = eligible.get(candidateId);
-      return [['Apply Desk team declined a role', id], ...(gate.ok ? [] : [['Apply Desk declined a role after the block: ' + gate.reason, id]])]
+      return [['ApplyJet team declined a role', id], ...(gate.ok ? [] : [['ApplyJet declined a role after the block: ' + gate.reason, id]])]
         .map(([action, role]) => ({ track: trackingId(at), action, role, customer: candidateId }));
     });
     const mine = "m.decision = 'declined' AND m.decided_at = ?2";
@@ -511,11 +511,13 @@ async function queueAdvertsClosed(list, items) {
 // atsLimits: the goal and the lowest score an ATS Hound score is judged by here, the same as in the panel of the CV (cvPanel, cv-panel.mjs).
 async function queueShown(db, items, others = []) {
   const { list } = readTogether(db), scored = items.filter((item) => item.atsKind === 'ats-hound').map((item) => item.candidateId);
-  const [eligible, adverts, limits] = await Promise.all([applydeskEligibleFor(db, [...items.map((item) => item.candidateId), ...others]), queueAdvertsClosed(list, items), scored.length ? cvLimitsFor(list, scored) : null]);
+  const [eligible, adverts, limits, days] = await Promise.all([applydeskEligibleFor(db, [...items.map((item) => item.candidateId), ...others]), queueAdvertsClosed(list, items), scored.length ? cvLimitsFor(list, scored) : null,
+    roleDays(list, items.filter((item) => ['applied', 'reply'].includes(item.state)).map((item) => item.matchId))]);
   // A role still open in the queue although it was stopped (rows from before QA 23 Dec 2026) says so; its holder or an owner can close it.
   for (const item of items) {
     const own = item.atsKind === 'ats-hound' && limits.get(item.candidateId);
     item.advertClosedAt = adverts.get(item.matchId) ?? null;
+    Object.assign(item, days.get(item.matchId));
     item.atsLimits = own ? { goal: item.atsGoal ?? own.goal, lowest: own.lowest } : null;
     item.blocked = (QUEUE_OPEN.includes(item.state) && APPLYDESK_STOPPED[item.stoppedBy]) || (eligible.get(item.candidateId)?.reason ?? null);
     item.stoppedBy = item.atsGoal = undefined;
@@ -632,7 +634,7 @@ async function applydeskTake(db, user, matchId) {
   const [taken] = await batch(db, [
     stmt(db, `UPDATE applydesk_queue SET taken_by = ?1, taken_at = ?2 WHERE match_id = ?3 AND state <> 'closed' AND ${NOT_DELETING} AND (taken_by IS NULL OR taken_by = ?1 OR taken_at <= ?4)
       AND (state IN ('applied', 'reply') OR (${APPLYDESK_JOB_OPEN})) RETURNING match_id`, user.email, at, matchId, takeCutoff()),
-    auditStaff(db, user, 'Apply Desk took a role', found.candidate_id, at, true),
+    auditStaff(db, user, 'ApplyJet took a role', found.candidate_id, at, true, { role: matchId }),
   ]);
   if (!taken.results?.length) {
     const row = await queueRowLive(db, matchId);
@@ -650,7 +652,7 @@ async function applydeskRelease(db, user, matchId) {
   const at = now();
   await batch(db, [
     stmt(db, `UPDATE applydesk_queue SET taken_by = NULL, taken_at = NULL, updated_at = ?1 WHERE match_id = ?2 AND taken_by IS NOT NULL AND ${NOT_DELETING}`, at, matchId),
-    auditStaff(db, user, 'Apply Desk released a role', row.candidate_id, at, true),
+    auditStaff(db, user, 'ApplyJet released a role', row.candidate_id, at, true, { role: matchId }),
   ]);
   return applydeskQueueOne(db, matchId);
 }
@@ -667,7 +669,7 @@ function moveRefusal(row, to, user, blocked = false) {
 }
 
 // The one way a role changes state (the routes and the later agent and reminder tasks all use it). extra: { reason, note }.
-// Moves are audited as 'Apply Desk moved a role to <state>' in the same batch. Once saved, entering needs-person makes the
+// Moves are audited as 'ApplyJet moved a role to <state>' in the same batch. Once saved, entering needs-person makes the
 // owner's task and email, and extra.askCustomer (to waiting-customer) emails the customer; neither can undo the move.
 async function applydeskMove(db, env, user, matchId, to, extra = {}) {
   if (!QUEUE_STATES.includes(to) || to === 'ready-to-decide' || to === 'ready-to-apply') fail(422, 'Choose needs-person, waiting-customer, applied, reply or closed.');
@@ -702,7 +704,7 @@ async function applydeskMove(db, env, user, matchId, to, extra = {}) {
   const at = now();
   const free = exempt(user) ? 1 : 0;
   const cutoff = takeCutoff();
-  const label = 'Apply Desk moved a role to ' + QUEUE_LABELS[to];
+  const label = 'ApplyJet moved a role to ' + QUEUE_LABELS[to];
   if (to === 'applied') {
     // The application goes through the staff application record path, which inserts it only while the queue row is still as
     // read (same state, same take); the queue move and its audit run in that same batch.
@@ -713,10 +715,10 @@ async function applydeskMove(db, env, user, matchId, to, extra = {}) {
       guard: ['EXISTS (SELECT 1 FROM applydesk_queue q WHERE q.match_id = m.id AND q.state = ? AND (? = 1 OR (q.taken_by = ? AND q.taken_at > ?)))', row.state, free, user.email, cutoff],
       after: (timestamp) => [stmt(db, `UPDATE applydesk_queue SET state = 'applied', note = COALESCE(?1, note), taken_by = NULL, taken_at = NULL, state_at = ?2, updated_at = ?2
         WHERE match_id = ?3 AND state = ?4 AND EXISTS (SELECT 1 FROM applications WHERE match_id = ?3 AND created_at = ?2)`, note, timestamp, matchId, row.state),
-        auditStaff(db, user, label, row.candidate_id, timestamp, true),
+        auditStaff(db, user, label, row.candidate_id, timestamp, true, { role: matchId }),
         ...(proof ? [stmt(db, `INSERT INTO automation_state (key, value, updated_at) SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM applications WHERE match_id = ?4 AND created_at = ?3)
           ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, applydeskProofKey(matchId), proof.kind, timestamp, matchId)] : []),
-        ...(afterBlock ? [auditStaff(db, user, 'Apply Desk recorded an application after the block: ' + afterBlock, row.candidate_id, timestamp, true)] : [])],
+        ...(afterBlock ? [auditStaff(db, user, 'ApplyJet recorded an application after the block: ' + afterBlock, row.candidate_id, timestamp, true, { role: matchId })] : [])],
     });
   } else {
     const [moved] = await batch(db, [
@@ -724,14 +726,15 @@ async function applydeskMove(db, env, user, matchId, to, extra = {}) {
         taken_by = CASE WHEN ?1 = 'closed' THEN NULL ELSE taken_by END, taken_at = CASE WHEN ?1 = 'closed' THEN NULL ELSE taken_at END,
         state_at = ?4, updated_at = ?4 WHERE match_id = ?5 AND state = ?6 AND (?7 = 1 OR (taken_by = ?8 AND taken_at > ?9)) AND ${NOT_DELETING} RETURNING match_id`,
         to, reason, note, at, matchId, row.state, free, user.email, cutoff),
-      auditStaff(db, user, label, row.candidate_id, at, true),
-      ...(closedBlocked ? [auditStaff(db, user, 'Apply Desk closed a role after the block: ' + closedBlocked, row.candidate_id, at, true)] : []),
+      auditStaff(db, user, label, row.candidate_id, at, true, { role: matchId, ...(reason ? { reason } : {}) }),
+      ...(closedBlocked ? [auditStaff(db, user, 'ApplyJet closed a role after the block: ' + closedBlocked, row.candidate_id, at, true, { role: matchId })] : []),
       // Closed by the team before anything was sent: the role is declined too, so the customer's list says so and no application can be
       // recorded for it. closed_at stays empty (that means the employer closed the job) and so does withdrawn_at (the customer stopped it).
       ...(to === 'closed' ? [stmt(db, `UPDATE matches SET decision = 'declined', decided_at = ?1 WHERE id = ?2 AND decision <> 'declined' AND closed_at IS NULL
         AND NOT EXISTS (SELECT 1 FROM applications WHERE match_id = ?2)
         AND EXISTS (SELECT 1 FROM applydesk_queue WHERE match_id = ?2 AND state = 'closed' AND state_at = ?1)`, at, matchId)] : []),
       applydeskTaskDone(db, matchId, at),
+      ...(note ? [roleNoteKept(db, 'queue', 'm.id = ?5 AND q.state_at = ?4 AND q.note = ?2', note, user, at, matchId)] : []),
     ]);
     if (!moved.results?.length) {
       moveRefusal(await queueRowLive(db, matchId), to, user, Boolean(closedBlocked));
@@ -745,7 +748,7 @@ async function applydeskMove(db, env, user, matchId, to, extra = {}) {
     } else if (saved.state === 'waiting-customer' && extra.askCustomer) await applydeskAskCustomer(db, env, saved, user, typeof extra.customerNote === 'string' && extra.customerNote.trim() ? extra.customerNote.trim() : null);
   } catch (error) {
     // The move is saved; a role still missing its task gets one from the next reminder pass.
-    console.error('Apply Desk notification failed:', error?.name || 'Error');
+    console.error('ApplyJet notification failed:', error?.name || 'Error');
   }
   return saved;
 }
@@ -772,7 +775,7 @@ async function applydeskStillOpen(db, user, matchId) {
   const at = now();
   await batch(db, [
     stmt(db, `INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, applydeskOpenKey(matchId), user.email, at),
-    auditStaff(db, user, 'Apply Desk checked a posting is still open', row.candidate_id, at, true),
+    auditStaff(db, user, 'ApplyJet checked a posting is still open', row.candidate_id, at, true, { role: matchId }),
   ]);
   return applydeskQueueOne(db, matchId);
 }
@@ -793,7 +796,7 @@ async function applydeskJobGone(db, user, matchId) {
   const [closed] = await batch(db, [
     stmt(db, `UPDATE matches SET closed_at = ?1, closed_reason = ?2 WHERE id = ?3 AND closed_at IS NULL AND decision <> 'declined'
       AND NOT EXISTS (SELECT 1 FROM applications WHERE match_id = ?3) RETURNING id`, at, reason, matchId),
-    auditStaff(db, user, 'Apply Desk recorded that a job is closed', row.candidate_id, at, true),
+    auditStaff(db, user, 'ApplyJet recorded that a job is closed', row.candidate_id, at, true, { role: matchId }),
     ...agentQueueFollows(db, matchId, 'closed', reason, at),
   ]);
   if (!closed.results?.length) fail(409, 'This role changed while you were closing it. Reload and try again.');
@@ -814,7 +817,7 @@ function applydeskProofOf(extra) {
 // A portal confirmation email for an Applied role whose proof was only the screen: the proof is now confirmed (audited once).
 async function applydeskProofFromMail(db, actor, app, at) {
   const saved = await stmt(db, "UPDATE automation_state SET value = 'mail', updated_at = ?1 WHERE key = ?2 AND value = 'screen' RETURNING key", at, applydeskProofKey(app.matchId)).first();
-  if (saved) await run(auditStaff(db, actor, 'Apply Desk found the portal confirmation email', app.candidateId, at, true));
+  if (saved) await run(auditStaff(db, actor, 'ApplyJet found the portal confirmation email', app.candidateId, at, true));
 }
 
 // The checklist item that holds each portal answer, and the profile key it is read from.
@@ -962,7 +965,7 @@ const APPLYDESK_RUN_FAILS = 3;
 const applydeskQueueLink = (env, matchId) => automationOrigin(env) + '/staff#apply-queue?match=' + encodeURIComponent(matchId);
 const applydeskHoursAgo = (at, hours) => new Date(Date.parse(at) - hours * 3600000).toISOString();
 
-// Who gets the notifications: the Apply Desk owner setting, else the first site owner. Null when neither exists.
+// Who gets the notifications: the ApplyJet owner setting, else the first site owner. Null when neither exists.
 async function applydeskNotifyOwner(db, env) {
   return (await applydeskSettings(db)).owner || ownerEmails(env)[0] || null;
 }
@@ -990,13 +993,13 @@ async function applydeskNotifyNeedsPerson(db, env, row, entry) {
     ${customerNameJoins('m.candidate_id')} WHERE m.id = ?`, row.match_id).first();
   const at = now();
   const actor = applydeskSystem();
-  const task = { id: taskId, title: ('Apply Desk: ' + info.company + ' needs a person (' + (row.reason || 'other') + ')').slice(0, 160), status: 'todo', assignee: owner };
+  const task = { id: taskId, title: ('ApplyJet: ' + info.company + ' needs a person (' + (row.reason || 'other') + ')').slice(0, 160), status: 'todo', assignee: owner };
   const notes = `${info.customer} needs a person for the ${info.role} role at ${info.company}.\nWhy: ${APPLYDESK_REASON_TEXT[row.reason] || row.reason}.${row.note ? '\nNote: ' + row.note : ''}\nOpen it in the Apply queue: ${applydeskQueueLink(env, row.match_id)}`;
   await batch(db, [
     stmt(db, `INSERT INTO staff_tasks (id, project_id, title, notes, status, priority, assignee_email, due_on, contact_email, enquiry_id,
       checklist, position, created_by, created_at, updated_at, done_at, candidate_id, match_id) VALUES (?1, NULL, ?2, ?3, 'todo', 'high', ${APPLYDESK_TASK_OWN}, ?5, NULL, NULL, '[]', ?6, 'applydesk', ?7, ?7, NULL, ?8, ?9)`,
     taskId, task.title, notes.slice(0, 2000), owner, todayInDublin(), Date.now(), at, row.candidate_id ?? null, row.match_id),
-    trackActivity(db, 'system', actor, 'Apply Desk: created a needs-a-person task', taskId, at, { candidateId: row.candidate_id }),
+    trackActivity(db, 'system', actor, 'ApplyJet: created a needs-a-person task', taskId, at, { candidateId: row.candidate_id }),
   ]); // no email per item: the team gets one digest an hour (workNeedsDigest)
   return taskId;
 }
@@ -1008,7 +1011,7 @@ async function applydeskCustomerMail(env, key, to, subject, body) {
     await serviceMailSend(env, { idempotencyKey: key, to, subject, body });
     return true;
   } catch (error) {
-    console.error('Apply Desk customer email failed:', error?.name || 'Error');
+    console.error('ApplyJet customer email failed:', error?.name || 'Error');
     return false;
   }
 }
@@ -1029,7 +1032,7 @@ async function applydeskAskCustomer(db, env, row, user, note) {
   const body = applydeskAskBody(env, info, row.reason, note, false);
   const at = now();
   if (!await applydeskCustomerMail(env, 'applydesk-ask:' + row.match_id + ':' + row.state_at, info.email, 'Quick step needed for your ' + info.company + ' application', body)) {
-    await applydeskLog(db, 'Apply Desk: customer email not sent', row, at);
+    await applydeskLog(db, 'ApplyJet: customer email not sent', row, at);
   }
   const id = crypto.randomUUID();
   await batch(db, [
@@ -1051,7 +1054,7 @@ async function applydeskTeamMail(env, to, subject, text, idempotencyKey) {
       body: JSON.stringify({ from: 'GradHarbour <noreply@' + host + '>', to: [to], subject: subject.slice(0, 140), text }) });
     return response.ok ? 'sent' : 'failed';
   } catch (error) {
-    console.error('Apply Desk team email failed:', error?.name || 'Error');
+    console.error('ApplyJet team email failed:', error?.name || 'Error');
     return 'failed';
   }
 }
@@ -1100,7 +1103,7 @@ async function applydeskReminders(env, at = now(), { limit = 25 } = {}) {
   if (oldest?.since && !(mark.get(APPLYDESK_MARKED) > applydeskHoursAgo(at, APPLYDESK_MARK_HOURS))) await applydeskMarkWaiting(db, at);
   for (const row of rows) {
     try { await applydeskRemindOne(env, db, row, at, h72); }
-    catch (error) { console.error('Apply Desk reminder failed:', error?.name || 'Error'); }
+    catch (error) { console.error('ApplyJet reminder failed:', error?.name || 'Error'); }
   }
   const sent = mark.get(APPLYDESK_REMINDED);
   const hours = engineTeamValues(engineShared(saved.get('engine'))).remindHours;
@@ -1178,13 +1181,13 @@ async function applydeskTeamReminder(env, db, at, { hours, cutoff, before }) {
   const result = await applydeskTeamMail(env, owner, `Reminder: ${roles} for the team`, text, 'applydesk-remind:' + (before || 'first'));
   const log = (action) => trackActivity(db, 'system', applydeskSystem(), action, 'applydesk', at).run();
   if (result === 'sent') { await stmt(db, "DELETE FROM automation_state WHERE key = 'applydesk-remind-try'").run(); return; }
-  if (result === 'off') { await log('Apply Desk: reminder not sent (mail is off)'); return; }
+  if (result === 'off') { await log('ApplyJet: reminder not sent (mail is off)'); return; }
   // Not sent: the next check tries again, three times. Then this one is left out and one task tells the owner.
   if (!await applydeskTried(db, 'applydesk-remind-try', at)) {
     await stmt(db, 'UPDATE automation_state SET value = ?1 WHERE key = ?2 AND value = ?3', before, APPLYDESK_REMINDED, at).run();
     return;
   }
-  await log('Apply Desk: reminder not sent (gave up after ' + APPLYDESK_TRIES + ' tries)');
+  await log('ApplyJet: reminder not sent (gave up after ' + APPLYDESK_TRIES + ' tries)');
   await applydeskRemindersFailing(env, db, at);
 }
 
@@ -1192,7 +1195,7 @@ async function applydeskTeamReminder(env, db, at, { hours, cutoff, before }) {
 const applydeskStamp = (db, row, at) => stmt(db, 'UPDATE applydesk_queue SET reminded_at = ? WHERE match_id = ? AND state_at = ?', at, row.match_id, row.state_at).run();
 const APPLYDESK_TRIES = 3;
 
-// A stored text that begins with the name of the tool, in the old and the new spelling. The name changes later, and rows from before keep
+// A stored text that begins with the name of the tool, in the old and the new spelling. The name changed, and rows from before keep
 // the old one: whatever compares such a text asks for both (also ops-alerts.mjs and the support.created source in automations.mjs).
 const applydeskBothNames = (text) => ['Apply Desk', 'ApplyJet'].map((name) => text.replace(/^(?:Apply Desk|ApplyJet)/, name));
 
@@ -1208,14 +1211,14 @@ async function applydeskOwnerTask(env, db, at, title, notes, { dueOn = todayInDu
     stmt(db, `INSERT INTO staff_tasks (id, project_id, title, notes, status, priority, assignee_email, due_on, contact_email, enquiry_id,
       checklist, position, created_by, created_at, updated_at, done_at, candidate_id, match_id) VALUES (?1, NULL, ?2, ?3, 'todo', 'high', ${APPLYDESK_TASK_OWN}, ?5, NULL, NULL, '[]', ?6, 'applydesk', ?7, ?7, NULL, ?8, ?9)`,
     task.id, title, notes, owner, dueOn, Date.now(), at, customer, role),
-    trackActivity(db, 'system', actor, 'Apply Desk: created a task', task.id, at),
+    trackActivity(db, 'system', actor, 'ApplyJet: created a task', task.id, at),
     ...(await crmTaskMailJob(env, task, actor, at)),
   ]);
 }
 
 const applydeskLog = (db, action, row, at) => trackActivity(db, 'system', applydeskSystem(), action, row.match_id, at, { candidateId: row.candidate_id }).run();
 
-const applydeskRemindersFailing = (env, db, at) => applydeskOwnerTask(env, db, at, 'Apply Desk reminders failing', 'Apply Desk reminders could not be sent after ' + APPLYDESK_TRIES
+const applydeskRemindersFailing = (env, db, at) => applydeskOwnerTask(env, db, at, 'ApplyJet reminders failing', 'ApplyJet reminders could not be sent after ' + APPLYDESK_TRIES
   + ' tries each. Check that email sending works, then open the Apply queue: ' + automationOrigin(env) + '/staff#apply-queue');
 
 // A reminder to a customer that did not go: counted per role and state; after 3 tries it is given up (stamped, logged, one task for the
@@ -1223,7 +1226,7 @@ const applydeskRemindersFailing = (env, db, at) => applydeskOwnerTask(env, db, a
 async function applydeskReminderFailed(env, db, row, at) {
   if (!await applydeskTried(db, 'applydesk-try:' + row.match_id + ':' + row.state_at, at)) return;
   await applydeskStamp(db, row, at);
-  await applydeskLog(db, 'Apply Desk: reminder not sent (gave up after ' + APPLYDESK_TRIES + ' tries)', row, at);
+  await applydeskLog(db, 'ApplyJet: reminder not sent (gave up after ' + APPLYDESK_TRIES + ' tries)', row, at);
   await applydeskRemindersFailing(env, db, at);
 }
 
@@ -1243,7 +1246,7 @@ async function applydeskFollowSent(db, at, limit) {
     const state = ['interview', 'offer', 'rejected'].includes(row.sentStatus) ? 'reply' : 'applied';
     await batch(db, [
       stmt(db, 'UPDATE applydesk_queue SET state = ?1, taken_by = NULL, taken_at = NULL, state_at = ?2, updated_at = ?3 WHERE match_id = ?4 AND state = ?5', state, row.sentAt, at, row.match_id, row.state),
-      trackActivity(db, 'system', applydeskSystem(), 'Apply Desk: moved to ' + QUEUE_LABELS[state] + ', the application was already recorded', row.match_id, at, { candidateId: row.candidate_id, afterWrite: true }),
+      trackActivity(db, 'system', applydeskSystem(), 'ApplyJet: moved to ' + QUEUE_LABELS[state] + ', the application was already recorded', row.match_id, at, { candidateId: row.candidate_id, afterWrite: true }),
       applydeskTaskDone(db, row.match_id, at),
     ]);
   }
@@ -1255,7 +1258,7 @@ async function applydeskRemindOne(env, db, row, at, h72) {
   if (row.state_at <= h72) {
     await applydeskMove(db, env, applydeskSystem(), row.match_id, 'needs-person', { reason: row.reason || 'unreadable', note: 'No answer from the customer in ' + APPLYDESK_WAIT_BACK_HOURS + ' hours.' });
   } else if (!serviceMailReady(env)) {
-    await applydeskLog(db, 'Apply Desk: reminder not sent (mail is off)', row, at);
+    await applydeskLog(db, 'ApplyJet: reminder not sent (mail is off)', row, at);
     await applydeskReminderDone(db, row, at);
   } else if (await applydeskCustomerMail(env, 'applydesk-ask-reminder:' + row.match_id + ':' + row.state_at, row.customerEmail,
     'Reminder: quick step needed for your ' + row.company + ' application', applydeskAskBody(env, row, row.reason, null, true))) {
@@ -1285,13 +1288,13 @@ async function applydeskRunProblems(env, db, rows, at) {
     const marked = await stmt(db, 'INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?2) ON CONFLICT(key) DO NOTHING RETURNING key', key, at).first();
     if (!marked) continue;
     const actor = applydeskSystem();
-    const task = { id: crypto.randomUUID(), title: ('Apply Desk run failing for ' + row.customer).slice(0, 160), status: 'todo', assignee: owner };
-    const notes = `The last ${APPLYDESK_RUN_FAILS} Apply Desk runs for this customer all reported problems (customer ID ${row.candidateId}). What went wrong is in the customer's window, under Applying for them: ${automationOrigin(env)}/staff#customers?customer=${encodeURIComponent(row.candidateId)}`;
+    const task = { id: crypto.randomUUID(), title: ('ApplyJet run failing for ' + row.customer).slice(0, 160), status: 'todo', assignee: owner };
+    const notes = `The last ${APPLYDESK_RUN_FAILS} ApplyJet runs for this customer all reported problems (customer ID ${row.candidateId}). What went wrong is in the customer's window, under Applying for them: ${automationOrigin(env)}/staff#customers?customer=${encodeURIComponent(row.candidateId)}`;
     await batch(db, [
       stmt(db, `INSERT INTO staff_tasks (id, project_id, title, notes, status, priority, assignee_email, due_on, contact_email, enquiry_id,
         checklist, position, created_by, created_at, updated_at, done_at, candidate_id, match_id) VALUES (?1, NULL, ?2, ?3, 'todo', 'high', ${APPLYDESK_TASK_OWN}, ?5, NULL, NULL, '[]', ?6, 'applydesk', ?7, ?7, NULL, ?8, ?9)`,
       task.id, task.title, notes, owner, todayInDublin(), Date.now(), at, row.candidateId, null),
-      trackActivity(db, 'system', actor, 'Apply Desk: created a run-problem task', task.id, at, { candidateId: row.candidateId }),
+      trackActivity(db, 'system', actor, 'ApplyJet: created a run-problem task', task.id, at, { candidateId: row.candidateId }),
       ...(await crmTaskMailJob(env, task, actor, at)),
     ]);
   }
@@ -1342,7 +1345,7 @@ async function applydeskAutopilotRoute(request, env, url, user) {
   if (url.pathname === '/api/staff/applydesk/settings') {
     if (request.method === 'GET') return applydeskSettingsView(env);
     if (request.method === 'PUT') return applydeskSettingsSave(request, env, user);
-    fail(405, 'Use GET or PUT for the Apply Desk settings.');
+    fail(405, 'Use GET or PUT for the ApplyJet settings.');
   }
   const decide = url.pathname.match(/^\/api\/staff\/apply-queue\/([^/]+)\/decide$/);
   if (decide) {
@@ -1362,7 +1365,7 @@ async function applydeskAutopilotRoute(request, env, url, user) {
     return json({ autopilot: await autopilotState(env.DB, env, id) });
   }
   if (request.method === 'PUT') return autopilotSave(request, env, user, id);
-  fail(405, 'Use GET or PUT for the Apply Desk autopilot.');
+  fail(405, 'Use GET or PUT for the ApplyJet autopilot.');
 }
 
 // ---------- Email tracking and the follow-up (spec: "Email tracking") ----------
@@ -1473,7 +1476,7 @@ async function applydeskKeyedTask(env, db, at, key, title, notes, dueOn, about) 
 async function applydeskReplyReceived(env, db, app, kind, at) {
   if (await stmt(db, 'SELECT 1 AS yes FROM automation_state WHERE key = ?', 'applydesk-reply:' + app.id).first()) return;
   if (!await applydeskNotifyOwner(db, env)) {
-    await applydeskLog(db, 'Apply Desk: reply task not made (no owner set)', { match_id: app.matchId, candidate_id: app.candidateId }, at);
+    await applydeskLog(db, 'ApplyJet: reply task not made (no owner set)', { match_id: app.matchId, candidate_id: app.candidateId }, at);
     throw new Error('No owner for the reply task');
   }
   if (app.state === 'applied') {
@@ -1541,7 +1544,7 @@ async function applydeskReadApplied(env, db, candidateId, at, room) {
         try {
           await applydeskReadMessage(env, db, candidateId, account, apps, stub, actor, at);
           await stmt(db, 'INSERT OR IGNORE INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?2)', seenKeys[index], at).run();
-        } catch (error) { failed = true; console.error('Apply Desk mail message failed:', error?.name || 'Error'); }
+        } catch (error) { failed = true; console.error('ApplyJet mail message failed:', error?.name || 'Error'); }
       }
       pageToken = found.nextPageToken || null;
     } while (pageToken);
@@ -1604,7 +1607,7 @@ async function applydeskFollowUps(env, db, at, limit = APPLYDESK_FOLLOW_ITEMS) {
       const days = Math.floor((Date.parse(at) - Date.parse(row.submittedOn || row.createdAt)) / 86400000);
       if (await applydeskKeyedTask(env, db, at, 'applydesk-follow:' + row.id, 'Follow up: ' + row.company,
         `${row.customer} applied for the ${row.role} role at ${row.company} ${days} day${days === 1 ? '' : 's'} ago and the employer has not replied.\nOpen it in the Apply queue: ${applydeskQueueLink(env, row.matchId)}`, todayInDublin(), { customer: row.candidateId, role: row.matchId })) made += 1;
-    } catch (error) { console.error('Apply Desk follow-up failed:', error?.name || 'Error'); }
+    } catch (error) { console.error('ApplyJet follow-up failed:', error?.name || 'Error'); }
   }
   return { made, more: rows.length >= limit && made > 0 };
 }
@@ -1634,10 +1637,10 @@ async function applydeskMailTick(env, at = now(), { limit = APPLYDESK_MAIL_BOXES
         let complete = true;
         if (!meter || room() >= APPLYDESK_REPLY_ROW_CALLS + 2) {
           try { if (await jobReadReplies(menv, box.email, 8, meter ? { room, row: APPLYDESK_REPLY_ROW_CALLS } : null)) complete = false; }
-          catch (error) { console.error('Apply Desk mailbox read failed:', error?.name || 'Error'); }
+          catch (error) { console.error('ApplyJet mailbox read failed:', error?.name || 'Error'); }
         } else complete = false;
         try { if (!await applydeskReadApplied(menv, db, box.candidateId, at, room)) complete = false; }
-        catch (error) { console.error('Apply Desk mail tracking failed:', error?.name || 'Error'); }
+        catch (error) { console.error('ApplyJet mail tracking failed:', error?.name || 'Error'); }
         if (!complete) {
           if (box.previous) await stmt(db, 'UPDATE automation_state SET value = ?1, updated_at = ?1 WHERE key = ?2', box.previous, 'applydesk-mail:' + box.candidateId).run();
           else await stmt(db, 'DELETE FROM automation_state WHERE key = ?', 'applydesk-mail:' + box.candidateId).run();
@@ -1754,7 +1757,7 @@ async function applydeskCodeView(env, user, matchId) {
   let found = null;
   try { found = await applydeskCodeFromMail(env, row.candidate_id, applydeskCodePortal(match?.url)); }
   catch (error) {
-    console.error('Apply Desk code read failed:', error?.name || 'Error');
+    console.error('ApplyJet code read failed:', error?.name || 'Error');
     fail(502, 'The mailbox could not be read. Try again in a minute.');
   }
   if (!found) fail(404, APPLYDESK_NO_CODE);
@@ -1772,7 +1775,7 @@ async function applydeskCodeView(env, user, matchId) {
 //   needs digest   one team email an hour listing the new Needs a person items (the per-item staff tasks stay, without their own email);
 //                  a code item says "Live: open it now", because a code runs out in minutes.
 //   Stopped role   the customer stops a role that is not applied yet (POST /api/me/applications/stop).
-const APPLYDESK_WATCH_TITLE = 'Apply Desk cloud run has stopped';
+const APPLYDESK_WATCH_TITLE = 'ApplyJet cloud run has stopped';
 const APPLYDESK_MBOX_HOURS = 24;
 const APPLYDESK_DIGEST_HOURS = 1;
 const APPLYDESK_DIGEST_ITEMS = 25;
@@ -1799,7 +1802,7 @@ async function applydeskTried(db, key, at) {
 const applydeskStampState = (db, key, value, at) => stmt(db, `INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?3)
   ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, key, value, at).run();
 
-// Customers whose Apply Desk is running and whose job mailbox is disconnected. Returns how many were handled.
+// Customers whose ApplyJet is running and whose job mailbox is disconnected. Returns how many were handled.
 async function applydeskMailboxHealth(env, at = now(), { limit = 3 } = {}) {
   const db = env.DB;
   const rows = await all(stmt(db, `SELECT b.candidate_id AS candidateId, b.connected_at AS connectedAt, b.disconnected_at AS disconnectedAt, c.email, COALESCE(${CUSTOMER_NAME}, 'A customer') AS customer,
@@ -1811,8 +1814,8 @@ async function applydeskMailboxHealth(env, at = now(), { limit = 3 } = {}) {
     ORDER BY b.disconnected_at, b.candidate_id LIMIT ?2`, applydeskHoursAgo(at, APPLYDESK_MBOX_HOURS), limit));
   for (const row of rows) {
     try {
-      await applydeskKeyedTask(env, db, at, 'applydesk-mbox-task:' + row.candidateId + ':' + row.disconnectedAt, ('Apply Desk: reconnect job email for ' + row.customer).slice(0, 160),
-        `The job email of ${row.customer} (customer ID ${row.candidateId}) is disconnected, so Apply Desk cannot read employer replies. Ask them to reconnect it in their dashboard, under Details.`, todayInDublin(), { customer: row.candidateId });
+      await applydeskKeyedTask(env, db, at, 'applydesk-mbox-task:' + row.candidateId + ':' + row.disconnectedAt, ('ApplyJet: reconnect job email for ' + row.customer).slice(0, 160),
+        `The job email of ${row.customer} (customer ID ${row.candidateId}) is disconnected, so ApplyJet cannot read employer replies. Ask them to reconnect it in their dashboard, under Details.`, todayInDublin(), { customer: row.candidateId });
       // The first email of a disconnect is the one the mailbox code already queued (service_mail 'reconnect'); later ones come from here.
       const send = !(row.noticed && !row.mailed);
       if (send && !await applydeskCustomerMail(env, 'applydesk-mbox:' + row.candidateId + ':' + at, row.email, 'Reconnect your job email',
@@ -1822,7 +1825,7 @@ async function applydeskMailboxHealth(env, at = now(), { limit = 3 } = {}) {
         continue;
       }
       await applydeskStampState(db, 'applydesk-mbox:' + row.candidateId, at, at);
-    } catch (error) { console.error('Apply Desk mailbox health failed:', error?.name || 'Error');
+    } catch (error) { console.error('ApplyJet mailbox health failed:', error?.name || 'Error');
       if (await applydeskTried(db, 'applydesk-mbox-try:' + row.candidateId + ':' + row.disconnectedAt, at).catch(() => false)) await applydeskStampState(db, 'applydesk-mbox:' + row.candidateId, at, at).catch(() => {});
     }
   }
@@ -1834,7 +1837,7 @@ async function applydeskMailboxHealth(env, at = now(), { limit = 3 } = {}) {
 function applydeskDigestMail(env, rows) {
   const lines = rows.map((row) => `- ${row.company}: ${row.role} for ${row.customer} (${APPLYDESK_REASON_TEXT[row.reason] || row.reason})`
     + (row.reason === 'code' ? ' - Live: open it now, the code runs out in minutes' : ''));
-  return [`Apply Desk: ${rows.length} ${rows.length === 1 ? 'item needs' : 'items need'} a person`, `${rows.length} new ${rows.length === 1 ? 'item needs' : 'items need'} a person:\n\n${lines.join('\n')}\n\n`
+  return [`ApplyJet: ${rows.length} ${rows.length === 1 ? 'item needs' : 'items need'} a person`, `${rows.length} new ${rows.length === 1 ? 'item needs' : 'items need'} a person:\n\n${lines.join('\n')}\n\n`
     + (rows.length >= APPLYDESK_DIGEST_ITEMS ? 'There may be more: the rest come in the next digest.\n\n' : '') + 'Open the Apply queue: ' + automationOrigin(env) + '/staff#apply-queue'];
 }
 

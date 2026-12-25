@@ -1,10 +1,11 @@
 // Operations > Control > Runs: what the tool that finds roles and writes CVs did for the customers, and the sheet of one run
 // (GET /api/staff/engine/runs, server/engine-staff.mjs). A run is asked for with an order; nothing here applies or sends anything.
 import { api, plainText } from '/portal-shared.js';
-import { closeSheet, openSheet } from '/dash-detail.js';
-import { openCustomer, say } from '/staff-crm-kit.js';
+import { openSheet } from '/dash-detail.js';
+import { roleAddress, say } from '/staff-crm-kit.js';
 import { dayAndTime, keepFocus, shortWhen } from '/staff-desk.js';
 import { act, chip, el, note, plural, scoreChip, scoreText, shortList } from '/staff-customer-kit.js';
+import { timeline } from '/timeline.js';
 
 const RUNS = '/api/staff/engine/runs';
 const STEPS = { find: 'Finds jobs', shortlist: 'Picks jobs', 'open-check': 'Checks the adverts', read: 'Reads the adverts', evaluate: 'Rates the fit', write: 'Writes CVs', build: 'Makes the files', check: 'Checks the CVs', letter: 'Writes letters', push: 'Hands them to us' };
@@ -46,28 +47,34 @@ function againButton(run, order, tell) {
 }
 
 // ---------- One run ----------
+// Its steps in the drawing of every timeline: the newest first.
+function stepList(run) {
+  const last = run.steps.length - 1;
+  return timeline(run.steps.map((item, index) => ({ at: item.at || run.startedAt, timed: Boolean(item.at), kind: index < last || run.state === 'done' ? 'good' : run.state === 'failed' ? 'bad' : '',
+    title: STEPS[item.step] || item.step, text: [span(item.seconds), item.count == null ? '' : plural(item.count, 'item')].filter(Boolean).join(' · ') })), { label: 'Steps of the run', empty: 'No steps were told.' });
+}
 export async function runSheet(id, { opener = null, closed = () => {} } = {}) {
   const said = el('p', { class: 'cd-said', role: 'status', tabindex: '-1' }), content = openSheet({ kicker: 'Run', title: 'Run', body: [note('Loading the run…')], opener, closed });
   const tell = (text, error = false) => { said.textContent = text; said.toggleAttribute('data-error', error); };
   let answer;
   try { answer = await api(RUNS + '/' + encodeURIComponent(id)); }
-  catch (error) { if (content.isConnected) content.replaceChildren(el('p', { class: 'cd-said', role: 'alert', 'data-error': true, text: error.message })); return; }
+  catch (error) { if (content.isConnected) content.replaceChildren(el('p', { class: 'cd-said', role: 'alert', 'data-error': true, text: error.status === 404 ? 'This run is not here any more. It was deleted.' : error.message })); return; }
   if (!content.isConnected) return;
   const { run, order, roles, cvs, older } = answer;
   document.getElementById('d-sheet-title').textContent = run.name;
-  const go = (detail) => () => { closeSheet(); openCustomer({ id: run.customer, ...detail }); };
-  const link = (text, matchId) => el('button', { type: 'button', class: 'crm-link', text, onclick: go({ tab: 'jobs', job: matchId, filter: 'all' }) });
+  // Real links: the sheet closes when the page goes there, and the way back leads to this run again (staff-control.js).
+  const link = (text, matchId) => el('a', { class: 'crm-link', text, href: roleAddress(run.customer, matchId) });
   const row = (main, print, ...side) => el('li', {}, el('div', { class: 'cd-cv-main' }, main, print ? el('span', { class: 'cd-ws-sub', text: print }) : null), side.some(Boolean) ? el('div', { class: 'cd-cv-side' }, side) : null);
   const section = (title, ...kids) => el('section', { class: 'ctl-part' }, el('h3', { text: title }), kids);
   const left = Object.entries(run.dropped || {}).filter(([, count]) => count);
   content.replaceChildren(...[
-    el('div', { class: 'cd-ws-row' }, runChip(run), el('button', { type: 'button', class: 'button secondary compact', text: 'Open customer', onclick: go({ tab: 'overview' }) })),
+    el('div', { class: 'cd-ws-row' }, runChip(run), el('a', { class: 'button secondary compact', text: 'Open customer', href: '#customers?customer=' + encodeURIComponent(run.customer) })),
     note([dayAndTime(run.startedAt), run.finishedAt ? minutes(run) : stepText(run), figures({ ...run, waits: run.waits.length })].filter(Boolean).join(' · ')),
     run.note ? el('p', { text: run.note }) : null,
     run.problems.length ? section('What went wrong', el('ul', { class: 'cd-needs' }, run.problems.map((text) => el('li', { text })))) : null,
     order ? section('Asked for', note([ORDERS[order.kind] || order.kind, 'by ' + order.askedBy, shortWhen(order.askedAt), order.note, order.message].filter(Boolean).join(' · '))) : null,
     run.waits.length ? section('Waits for a person', el('ul', { class: 'cd-cv-list' }, run.waits.map((item) => row(item.matchId ? link(item.text, item.matchId) : el('strong', { text: item.text }), WAITS[item.kind])))) : null,
-    older ? note('A report of the older tool. It kept only these numbers.') : section('Steps', run.steps.length ? el('ol', { class: 'ctl-steps' }, run.steps.map((item) => el('li', {}, el('span', { text: STEPS[item.step] || item.step }), el('span', { text: [span(item.seconds), item.count == null ? '' : '(' + item.count + ')'].filter(Boolean).join(' ') })))) : note('No steps were told.')),
+    older ? note('A report of the older tool. It kept only these numbers.') : section('Steps', stepList(run)),
     older ? null : section('Roles found', shortList(roles.map((role) => row(link(role.role + ' at ' + role.company, role.id), [role.location, role.closedAt ? 'closed' : role.decision === 'declined' ? 'declined' : role.decision === 'approved' ? 'approved' : ''].filter(Boolean).join(' · '), role.fit == null ? null : chip('Fit ' + role.fit, 'muted'))), 'None in this run.')),
     older ? null : section('CVs made', shortList(cvs.map((cv) => row(link(cv.role + ' at ' + cv.company, cv.matchId), cv.filename, cv.score ? scoreChip(cv.score.score, 'ats-hound') : null)), 'None in this run.')),
     left.length ? section('Left out: ' + left.reduce((sum, [, count]) => sum + count, 0), note(left.map(([why, count]) => (LEFT[why] || why) + ' ' + count).join(', ') + '.')) : null,

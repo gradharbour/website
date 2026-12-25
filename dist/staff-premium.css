@@ -388,6 +388,8 @@ body.staff-page .s-pipeline .s-job {
 body.staff-page .s-pipeline .s-job .d-linkish { padding: 4px 0; font-size: 14px; line-height: 1.3; }
 body.staff-page .s-pipeline .s-job .s-dots { width: 30px; height: 30px; }
 body.staff-page .s-pipeline .s-job p { grid-column: 1 / -1; margin: 0; padding-right: 6px; color: var(--muted); font-size: 13px; }
+body.staff-page .s-pipeline .s-days { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+body.staff-page .s-pipeline .s-days:empty { display: none; }
 body.staff-page .s-pipeline .s-job .s-job-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 6px; }
 body.staff-page .s-pipeline .s-job .d-chip { font-size: 12px; }
 @media (pointer: coarse), (max-width: 760px) {
@@ -463,19 +465,15 @@ body.staff-page .s-member .portal-actions { margin-top: 6px; }
 @media (min-width: 700px) {
   body.staff-page .s-agent-form { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; align-items: end; }
   body.staff-page .s-agent-form #agent-code { grid-column: 1 / 3; }
-  body.staff-page .s-activity-form { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto; align-items: end; }
+  body.staff-page .s-activity-form { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); align-items: end; }
+  body.staff-page .s-activity-form > button { justify-self: start; }
+}
+@media (min-width: 1200px) {
+  body.staff-page .s-activity-form { grid-template-columns: repeat(6, minmax(0, 1fr)) auto; }
 }
 body.staff-page .s-agent-key { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--d-line); border-radius: 12px; }
 body.staff-page .s-agent-key p { margin: 0 0 8px; font-size: 14px; }
 body.staff-page .s-agent-key input { flex: 1 1 260px; min-width: 0; font: 13px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace; }
-body.staff-page .s-log code { font: 600 12.5px/1 ui-monospace, SFMono-Regular, Consolas, monospace; letter-spacing: .02em; user-select: all; }
-body.staff-page #more-activity { margin-top: 8px; }
-/* The log scrolls in its own box so 50 rows never stretch the page. Wide screens: one line per event. */
-body.staff-page #staff-activity { max-height: 420px; overflow-y: auto; border-block: 1px solid var(--d-line); }
-@media (min-width: 700px) {
-  body.staff-page #staff-activity > li { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 12px; padding: 6px 0; }
-  body.staff-page #staff-activity p { margin: 0; }
-}
 
 /* Forms inside a glass panel take the panel's surface, not a second square fill. */
 body.staff-page .portal-panel form { background: none; }
@@ -485,9 +483,9 @@ body.staff-page .s-figures { display: grid; grid-template-columns: repeat(auto-f
 body.staff-page .s-figures > li { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 7px 0; font-size: 14px; }
 body.staff-page .s-figures > li > span { color: var(--d-ink-2); }
 body.staff-page .s-figures > li > b { font-weight: 650; text-align: right; }
-body.staff-page :is(#service-capabilities, #service-interviews, #service-operations-issues, #staff-activity, #agent-list) > li { padding: 8px 0; font-size: 14px; }
-body.staff-page :is(#staff-activity, #agent-list) h3 { font-size: 14px; }
-body.staff-page :is(#staff-activity, #agent-list) p { margin: 2px 0 0; font-size: 13px; }
+body.staff-page :is(#service-capabilities, #service-interviews, #service-operations-issues, #agent-list) > li { padding: 8px 0; font-size: 14px; }
+body.staff-page #agent-list h3 { font-size: 14px; }
+body.staff-page #agent-list p { margin: 2px 0 0; font-size: 13px; }
 
 /* Smaller controls for mouse and trackpad; touch keeps 44 px targets. */
 @media (pointer: fine) {

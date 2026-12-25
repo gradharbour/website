@@ -1,16 +1,13 @@
 // The Account tab of a customer's window (staff-customer-window.js): the job accounts the team keeps for this customer, how they log in to
-// GradHarbour and whether something is wrong there, the history of their applications setting, and every recorded step.
+// GradHarbour and whether something is wrong there, and the history of their applications setting.
 // A saved password can be written and, on purpose, shown for half a minute; each time somebody looks is on record
-// (server/applydesk-connections.mjs, server/applydesk-vault.mjs). Data: /connections, /file and /timeline of the customer.
+// (server/applydesk-connections.mjs, server/applydesk-vault.mjs). Data: /connections and /file of the customer.
 import { api } from '/portal-shared.js';
 import { ACCOUNT_TROUBLE } from '/staff-lists.js';
 import { pick } from '/staff-pick.js';
 import { act, chip, copyButton, drop, el, facts, fold, labelled, later, line, miniForm, note, part, person, plural, shortList, when, words } from '/staff-customer-kit.js';
 
 const METHOD = { google: 'Google', password: 'Email and password', email: 'Emailed code', platform: 'Hosting log-in' };
-const KIND = { customer: 'Customer', staff: 'Team', agent: 'Software', system: 'System', visitor: 'Website' };
-const GROUPS = [['all', 'Every step'], ['account', 'Log-in and security'], ['customer', 'Customer'], ['team', 'Team'], ['agent', 'Software'], ['system', 'System'], ['website', 'Website']];
-const ALERT = new Set(['Wrong password entered', 'Sign-in paused after wrong passwords', 'Emailed code locked after wrong tries']);
 const regions = typeof Intl.DisplayNames === 'function' ? new Intl.DisplayNames(['en'], { type: 'region' }) : null;
 const where = (details) => [details?.method ? METHOD[details.method] || details.method : '', details?.country ? regions?.of(details.country) || details.country : '', details?.device].filter(Boolean).join(' · ');
 
@@ -18,7 +15,6 @@ export function accountTab(pane) {
   return [
     later(() => pane.ask('connections'), (data) => connections(pane, data), 'the job accounts'),
     later(() => pane.ask('file'), (file) => [logins(file), switches(file)], 'the log-ins'),
-    timeline(pane),
   ];
 }
 
@@ -118,30 +114,4 @@ function switches({ service }) {
   if (!service.history.length) return null;
   const WORD = { active: 'Applications on', paused: 'Paused', withdrawn: 'Stopped' };
   return fold('Applications on and off', plural(service.history.length, 'change'), () => shortList(service.history.map((item) => line(WORD[item.mode] || words(item.mode), when(item.at))), '', 5));
-}
-
-// ---------- Every recorded step ----------
-function timeline(pane) {
-  const list = el('ol', { class: 'cd-timeline' });
-  const said = el('p', { class: 'cd-ws-sub', role: 'status' });
-  const older = act('Older steps', () => load(true), { hidden: true });
-  const select = el('select', { onchange: () => load() }, GROUPS.map(([value, text]) => el('option', { value, text })));
-  let before = '';
-  let turn = 0;
-  const step = (item) => el('li', { 'data-alert': ALERT.has(item.action) ? 'true' : null }, el('div', { class: 'cd-cv-main' }, el('strong', { text: item.action }),
-    el('span', { class: 'cd-ws-sub', text: [item.kind === 'customer' ? 'Customer' : [KIND[item.kind] || item.kind, item.actorEmail].filter(Boolean).join(' '), where(item.details), item.trackingId].filter(Boolean).join(' · ') })), el('time', { datetime: item.occurredAt, text: when(item.occurredAt) }));
-  async function load(more = false) {
-    const mine = ++turn;
-    said.textContent = 'Loading…';
-    try {
-      const data = await api(person(pane.id, 'timeline') + '?' + new URLSearchParams({ group: select.value, ...(more && before ? { before } : {}) }));
-      if (mine !== turn) return;
-      const rows = data.events.map(step);
-      if (more) { list.append(...rows); if (rows[0]) { rows[0].tabIndex = -1; rows[0].focus({ preventScroll: true }); } } else list.replaceChildren(...rows);
-      before = data.nextBefore;
-      older.hidden = !before;
-      said.textContent = list.children.length ? '' : 'Nothing recorded here.';
-    } catch (error) { if (mine === turn) said.textContent = 'The steps did not load: ' + error.message; }
-  }
-  return fold('Everything recorded', '', () => { load(); return [el('div', { class: 'cd-ws-tools' }, el('label', {}, 'Show', select)), list, said, el('div', { class: 'cd-ws-actions' }, older)]; }, { open: pane.options.part === 'timeline' });
 }

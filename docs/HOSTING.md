@@ -87,7 +87,7 @@ After any change to the script, use Manage deployments > Edit > New version, so 
 3. **CV files.** Copy the bucket with any S3-compatible tool, such as `rclone`, using an R2 access key made for that copy.
 4. **Code.** Hosts that run Cloudflare-style workers, such as ChatGPT Sites, take the normal build (`node server/build.mjs`, everything in one file). Other hosts need a small adapter that gives the worker a SQLite database as `DB` and file storage as `BUCKET`.
 
-## Apply Desk log-in codes
+## ApplyJet log-in codes
 
 A customer is never asked for a log-in code (Deepak, 23 Dec 2026). The team member who holds the role reads it from the customer's
 connected job mailbox, and nothing is stored. The KV namespace `APPLYDESK_CODES` and its binding are no longer used: the binding is

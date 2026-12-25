@@ -20,11 +20,11 @@ Related documents:
 | Where data lives | [DATA-STORAGE.md](DATA-STORAGE.md) |
 | Operations (CRM, team screens, automations) | [CRM.md](CRM.md), [OPERATIONS.md](OPERATIONS.md), [BOOKINGS.md](BOOKINGS.md), [FUNNEL.md](FUNNEL.md), [WHATSAPP.md](WHATSAPP.md) |
 | Application engine and agent link | [APPLICATION-SERVICE.md](APPLICATION-SERVICE.md), [AGENT-LINK.md](AGENT-LINK.md) |
-| Apply Desk autopilot | [superpowers/HANDOFF-apply-desk-autopilot.md](superpowers/HANDOFF-apply-desk-autopilot.md), [superpowers/TESTING-GUIDE-apply-desk.md](superpowers/TESTING-GUIDE-apply-desk.md), [APPLYDESK-CLOUD.md](APPLYDESK-CLOUD.md) |
+| ApplyJet autopilot | [superpowers/HANDOFF-apply-desk-autopilot.md](superpowers/HANDOFF-apply-desk-autopilot.md), [superpowers/TESTING-GUIDE-apply-desk.md](superpowers/TESTING-GUIDE-apply-desk.md), [APPLYDESK-CLOUD.md](APPLYDESK-CLOUD.md) |
 
 ## 1. What GradHarbour is
 
-GradHarbour is a done-for-you job application service for job seekers in every country. One Cloudflare Worker serves the public website (fit check, CV checker, call booking, pricing pages), the customer dashboard (`/dashboard`) and the team's Operations screens (`/staff`). The team does the work for each customer: it finds roles, tailors the CV, applies, tracks replies and reports weekly. The Worker keeps everything in one D1 database and one R2 bucket. A toolkit of Python scripts and Claude Code agents (`apply-desk/`) runs on a team computer or in a cloud routine and talks to the Worker over a key-protected "agent link".
+GradHarbour is a done-for-you job application service for job seekers in every country. One Cloudflare Worker serves the public website (fit check, CV checker, call booking, pricing pages), the customer dashboard (`/dashboard`) and the team's Operations screens (`/staff`). The team does the work for each customer: it finds roles, tailors the CV, applies, tracks replies and reports weekly. The Worker keeps everything in one D1 database and one R2 bucket. ApplyJet (`applyjet/`), Python tools and Claude Code agents, runs on a team computer or in a cloud routine and talks to the Worker over a key-protected "agent link".
 
 Who uses it:
 
@@ -41,7 +41,7 @@ Who uses it:
 
 Hard rules that shape the design (from `AGENTS.md`, `docs/RELEASE.md`, `docs/SECURITY.md`):
 
-- Real submissions to employers are on since a founder's written OK of 15 December 2026: `GRADHARBOUR_SUBMISSIONS_ENABLED` is `true` in `wrangler.jsonc`. Each send still needs its own gate: the owner's cloud applying switch and, for a cloud session, a named person's **Approve and submit**.
+- Real submissions to employers are off since 22 December 2026: `GRADHARBOUR_SUBMISSIONS_ENABLED` is `false` in `wrangler.jsonc` (it was on from 15 December). Turning it on needs a founder's written OK, and each send then still needs its own gate: the owner's cloud applying switch and, for a cloud session, a named person's **Approve and submit**.
 - Software never solves a CAPTCHA, never types a one-time code, never creates an account and never presses a final Submit unaided. A person does those steps. Passwords: the agents never type one. The cloud apply session on a LinkedIn or Indeed role pauses for sign-in and a person signs in inside the live view (see WORKFLOWS (e)).
 - Public wording never says applications are automated, and prices stay off the site.
 
@@ -73,7 +73,7 @@ flowchart LR
   WA["Meta WhatsApp Cloud API"]
   ANTH["Anthropic API, WhatsApp AI answers, optional"]
   subgraph Team["Team computer or Claude Code cloud routine"]
-    AD["apply-desk/ Python toolkit and agents"]
+    AD["applyjet/ Python tools and agents"]
   end
   BROWSERPROV["Cloudflare Browser Run, binding BROWSER"]
 
@@ -115,7 +115,7 @@ Notes on the diagram:
 | `dist/` | Browser files, served as they are: the HTML pages with their JS and CSS. Customer side (`dashboard.html`): `portal.js` starts the page and moves between the tabs, `customer-kit.js` has what the tabs share (one read per part of the page, kept for all of them), and each tab has its own file: `customer-home.js` (Overview), `customer-jobs.js` with `customer-job.js` (Jobs: the list, and the sheet of one application with an address of its own, `#applications?job=<id>`), `customer-reports.js`, `customer-details.js` and `customer-support.js`; the look is in `customer-page.css`, and `glass.css` comes last. Two files are for both sides and name no tool of the team: `timeline.js` with `timeline.css` draws every history and the strip of steps, and `cv-pages.js` draws the pages of a CV. Staff side: `staff.js` loads `staff-views.js`, `staff-agents.js`, `staff-jobs-found.js` (jobs, the jobs for one customer, hiring contacts) with `staff-jobs-ask.js` (requests), `staff-apply-queue.js` (and `staff-apply-queue-rules.js`), `staff-crm.js`, `staff-contacts.js`, `staff-tasks.js`, `staff-my-work.js` (My work, the first page), `staff-give.js` (who has something, and the one menu that gives it), `staff-team-work.js` (the Team view), `staff-share-out.js` (sharing out), `staff-work-settings.js` (days away and the other settings of one teammate, and the question before somebody leaves), `staff-settings.js`, `staff-canvas.js`, `staff-workflow.js`, `staff-automations.js`, `staff-customers.js` (the Customers page), `staff-access.js` (the paid services of every customer, on that page), `staff-funnel.js`, `staff-whatsapp.js`, `staff-export.js`, `staff-command.js`, `staff-cv-view.js`, `staff-scores.js` (what a CV's score means). The team's page and the customer's page both load `live.js` (section 5.5). One customer opens in one window over whatever screen is open: `staff-customer-window.js`, with a file for each tab (`staff-customer-overview.js`, `-jobs.js`, `-setup.js` for Details, `-services.js`, `-cvs.js`, `-mail.js`, `-account.js`) and `staff-customer-kit.js` for what the page and the tabs share. `staff-pick.js` is the drop-down with a search that the team's forms share, and `staff-lists.js` holds its suggestions; the look is in `staff-customers.css`, and of My work and the give menu in `staff-work.css`. Public pages load `site-v3.js`, `funnel-config.js`, `public-settings.js`, `book-call.js`, `fit-check.js`, `cv-lead.js`, `pricing.js`, `login.js`. `dist/server/` is generated and git-ignored. |
 | `server/` | The Worker source, 52 `.mjs` modules plus `build.mjs`. Grouped below. |
 | `drizzle/` | D1 migrations `0000` to `0034`, add-only. |
-| `apply-desk/` | Apply Desk: the team's Python toolkit and Claude Code agents. See section 3.2. |
+| `applyjet/` | ApplyJet: the team's Python tools and Claude Code agents. See section 3.2 and [APPLYJET.md](APPLYJET.md). |
 | `applyjet/` | GradHarbour's copy of ApplyJet, tools and agent guides that prepare applications and never send one. Not in use by the website yet. `scripts/update-applyjet.py` brings in a later version. See `docs/APPLYJET.md`. |
 | `docs/` | Operating docs. `docs/superpowers/` holds the autopilot spec, plan, progress ledger, HANDOFF and TESTING-GUIDE. `docs/design/` and `docs/qa/` hold design and QA notes. `docs/*.gs` are Google Apps Scripts (see section 9). |
 | `scripts/` | `run-checks.sh` (every check, here and in CI) and two small queue tests. `_live-test.mjs` is a live-site test helper. |
@@ -141,25 +141,23 @@ There are no `import` statements and no npm packages. `server/build.mjs` concate
 | Application engine (older path) | `application-service.mjs`, `application-jobs.mjs`, `application-admin.mjs` (also customer export and deletion), `forget.mjs` (what deleting a customer and Erase in Contacts share: what is this person's, and what stays because it may be somebody else's), `job-mailbox.mjs`, `job-messages.mjs`, `job-updates.mjs`, `public-job-sources.mjs` |
 | Pilot controls (older path) | `pilot-availability.mjs`, `pilot-controlled.mjs`, `pilot-identity.mjs`, `pilot-notices.mjs`, `pilot-operations.mjs` |
 | Agent link | `agents.mjs`, `engine-link.mjs` (beats, orders, evaluations, facts), `engine-settings.mjs` (the one list of settings), `engine-staff.mjs` (Control, the team's side), `live.mjs`, `cv-panel.mjs`, `job-fits.mjs` and `team-work.mjs` (small parts that later pages build on), `applydesk-contacts.mjs` (hiring contacts), `scrape-studio.mjs` (jobs from the team's own scraper, and the team's requests to it: `docs/SCRAPE-STUDIO.md`) |
-| Apply Desk autopilot | `applydesk-autopilot.mjs` (live), `applydesk-vault.mjs` (live), `applydesk-connections.mjs` (on the branch, not live), `applydesk-cloud.mjs` (on the branch, not live), `support-inbox.mjs` (on the branch, not live), `details-checklist.mjs` (on the branch, not live) |
+| ApplyJet autopilot | `applydesk-autopilot.mjs` (live), `applydesk-vault.mjs` (live), `applydesk-connections.mjs` (on the branch, not live), `applydesk-cloud.mjs` (on the branch, not live), `support-inbox.mjs` (on the branch, not live), `details-checklist.mjs` (on the branch, not live) |
 | WhatsApp | `whatsapp.mjs` |
 | Tests | 33 `check-*.mjs` scripts |
 
-### 3.2 `apply-desk/`
+### 3.2 `applyjet/`
 
 | Path | Role |
 | --- | --- |
-| `README.md`, `CLAUDE.md`, `AUTOPILOT.md` | Rules for the agents. `AUTOPILOT.md` is the routine prompt for the 2-hourly cloud run. |
-| `new_client.py`, `find_jobs.py`, `tailor.py`, `apply.py`, `linkedin.py`, `weekly.py` | Per-customer steps: set up a folder, find roles, tailor a CV (pass: audit 85 or more and ATS Hound 80 or more), log applications (`apply.py` never submits), score a LinkedIn profile, weekly summary |
-| `autopilot.py` | Autopilot commands: `roster`, `workers`, `prepare`, `route`, `guard`, `report`, `cleanup` (built and reviewed on the branch, not merged to `main`) |
-| `push/sync.py`, `applydesk/link.py`, `applydesk/sync.py` | Talk to the Worker's agent link |
-| `applydesk/` | `answers.py`, `core.py`, `fit.py`, `gate.py`, `sources.py`, `vendor/` |
-| `.claude/agents/` | Ten Claude Code agents: coordinator, scout, screener, resume-writer, resume-qa, ats-hound, cover-letter-writer, apply-assistant, inbox-monitor, tracker |
-| `prompts/resume_prompt_v5.md`, `method/` | CV prompt and the step-by-step method |
-| `tests/` | pytest: `test_answers.py`, `test_applydesk.py`, `test_autopilot.py` |
-| `clients/demo-nora/` | The only tracked client folder (fictional). Real customer folders and keys are git-ignored and guarded by `server/check-apply-desk-data.mjs`. |
+| `tools/`, `gradharbour/` | The tools: find roles, write and check CVs, talk to the Worker's agent link. `gradharbour/` is our own part |
+| `gradharbour/rules/` | The rules for people and agents: `RUN.md` (the hour of work), `PLAYBOOK.md`, `CV-RULES.md`, `COMPANY.md` |
+| `gradharbour/upstream/` | Where the folder comes from and how a later version comes in (`README.md` there). Files that came from the tool's own repository are never edited by hand |
+| `tests/` | Its tests |
+| `clients/demo-*` | The only tracked client folders (made-up people). Real customer folders and keys are git-ignored and guarded by `server/check-apply-desk-data.mjs`. |
 
 Customer data and keys never go into the repository. The agent key sits on the agent computer in `%USERPROFILE%\.gradharbour\agent.env` or `agents\<name>.env` (`docs/AGENT-LINK.md`).
+
+In names of files, tables, columns, API paths, action codes, CSS classes and settings, `applydesk` means the queue of applications. It stays, because live data and the tools use it.
 
 ## 4. Build, run and test
 
@@ -169,7 +167,7 @@ Customer data and keys never go into the repository. The agent key sits on the a
 | Split build for Cloudflare | `node server/build.mjs --external-assets=dist/server/public --site-origin=https://gradharbour.com` | Files of 100 KB or more, and binaries, go to the `ASSETS` binding. Pages stay in the Worker. `check-static-assets.mjs` enforces the Free-plan limit of 3 MiB compressed. |
 | Run every check | `sh scripts/run-checks.sh .` | CI starts the same file. Prints PASS or FAIL per check, and the failed ones at the end. |
 | One check | `node server/check-staff-roles.mjs` (any `check-*.mjs`) | Each is a plain Node script. |
-| Apply Desk tests | `cd apply-desk && pip install -r requirements.txt && python -m pytest -q tests` | |
+| ApplyJet tests | `applyjet/gradharbour/upstream/README.md`, "Tests" | |
 | Local development | See `docs/superpowers/TESTING-GUIDE-apply-desk.md` | Local D1, fictional customers, mocked providers. Test sign-in mode `GRADHARBOUR_ACCOUNT_SIGN_IN=headers` reads two request headers (section 5.2). Local secrets go in `.dev.vars` (git-ignored). |
 
 CI (`.github/workflows/checks.yml`, actions pinned to commit SHAs):
@@ -177,9 +175,8 @@ CI (`.github/workflows/checks.yml`, actions pinned to commit SHAs):
 | Job | Does |
 | --- | --- |
 | `build` | `sh scripts/run-checks.sh .`: `node --check` on every script, `node server/build.mjs`, then every `server/check-*.mjs`. A new check needs no line anywhere |
-| `apply-desk` | Python 3.12, `pip install -r requirements.txt`, `python -m pytest -q tests` |
 
-`.github/workflows/applyjet.yml` has one more job for `applyjet/`. It runs only when `applyjet/`, `server/`, the update script or that file changed.
+`.github/workflows/applyjet.yml` runs the tests of `applyjet/`. It runs only when `applyjet/`, `server/`, the update script or that file changed.
 
 ## 5. Request lifecycle
 
@@ -222,7 +219,7 @@ Details, in the order the code runs them:
    - `/api/bridge/*` (key `GRADHARBOUR_BRIDGE_KEY`).
    - `/api/feed/*` (key `GRADHARBOUR_FEED_KEY`).
    - Public forms: `/api/signup`, `/api/contact`, `/api/book`, `/api/fit-check`, `/api/cv-check-lead`, `/api/funnel-event`, `/api/intro-call*`. Each accepted submission adds an activity row without copying the form text.
-   - Collect-login (Apply Desk Connections, on the branch): `POST /api/collect-login/check` and `POST /api/collect-login`, plus the page `/collect-login` (`no-store`, `noindex`). The one-use token is the only key; 10 tries per 15 minutes per address, and the `RATE_LIMIT_FORMS` binding. The customer's own page has no list of these accounts.
+   - Collect-login (ApplyJet Connections, on the branch): `POST /api/collect-login/check` and `POST /api/collect-login`, plus the page `/collect-login` (`no-store`, `noindex`). The one-use token is the only key; 10 tries per 15 minutes per address, and the `RATE_LIMIT_FORMS` binding. The customer's own page has no list of these accounts.
    - `/api/background/health` (key `GRADHARBOUR_HEALTH_KEY`) and `/api/background/application-service` (POST with Bearer `GRADHARBOUR_SERVICE_RUN_KEY`).
    - `/api/agent/*` (agent bearer key).
    - `/api/automation/*` (`gau_` keys).
@@ -307,7 +304,7 @@ The full list is `staffNeed` in `server/staff.mjs`. `server/check-staff-roles.mj
 | --- | --- |
 | `0 8 * * *` | `publicCleanup` (old website records, see DATA-MODEL). On Mondays also the weekly customer reports (`customerScheduled`). |
 | `0 7 * * *` | `accessScheduled`: service-access emails |
-| `*/5 * * * *` | `automationTick`: the automation rules queue. It also drives Apply Desk reminders, the mail tick, vault purge and reseal, the watchdog, mailbox health, the needs-a-person digest and the cloud session sweep. |
+| `*/5 * * * *` | `automationTick`: the automation rules queue. It also drives ApplyJet reminders, the mail tick, vault purge and reseal, the watchdog, mailbox health, the needs-a-person digest and the cloud session sweep. |
 | `15 * * * *` | `opsHourly` (`server/ops-alerts.mjs`): the self-check that emails the owners about open alerts. At 03:15 UTC it first runs the daily backup, the retention limits and the deletion reminders. It sends the morning emails of the team (`workMorning`). It carries on a Monday run that has more reports to make, and from 09:00 UTC on the 1st it makes the monthly reports (`customerMonthlyDue`). |
 
 The scheduled handlers also depend on the Apps Script bridge for outgoing company mail (section 9).
@@ -322,7 +319,7 @@ Names only. Never put a value in the repository or in chat. Secrets are set with
 | --- | --- |
 | `GRADHARBOUR_ACCOUNT_SIGN_IN` | `google` in production. `headers` is test mode only. |
 | `GRADHARBOUR_ACCOUNT_ORIGIN` | The site's public address; sign-in redirects and cookies are built from it |
-| `GRADHARBOUR_SUBMISSIONS_ENABLED` | `true` since a founder's written OK of 15 December 2026. The real-submission switch. Changing it needs a founder's written OK (AGENTS.md). |
+| `GRADHARBOUR_SUBMISSIONS_ENABLED` | `false` since 22 December 2026. The real-submission switch. Changing it needs a founder's written OK (AGENTS.md). |
 | `GRADHARBOUR_EMAIL_DNS_CHECK` | `on`: check the domain of a submitted email address |
 | `GRADHARBOUR_WHATSAPP_NUMBER` | Fallback company WhatsApp number when none is saved in settings |
 
@@ -408,7 +405,7 @@ Set outside the Worker:
 
 | Switch | Where it lives | Default | Effect |
 | --- | --- | --- | --- |
-| `GRADHARBOUR_SUBMISSIONS_ENABLED` | Worker variable | Off when not set; `true` in `wrangler.jsonc` | Real submissions to employers. Cloud apply "Approve and submit" also needs it (409 otherwise). |
+| `GRADHARBOUR_SUBMISSIONS_ENABLED` | Worker variable | Off when not set; `false` in `wrangler.jsonc` | Real submissions to employers. Cloud apply "Approve and submit" also needs it (409 otherwise). |
 | `accountAccessLive` | same row | `false` | Shows the job-board items on the details checklist. Since 15 Dec 2026 it no longer gates takes, Applied, cloud start or the vault reveal (founder decision: no consent record) |
 | `cloudLive` | same row | `false` | Cloud apply sessions |
 | `parallel` | same row | 4 (range 1 to 8) | Workers at once in the routine |
@@ -425,7 +422,7 @@ Rules (full text in `AGENTS.md`, `docs/RELEASE.md`):
 
 | Rule | Detail |
 | --- | --- |
-| Branches | `main` is live. `apply-desk-autopilot-design` holds the autopilot work, 60 commits ahead of `main` (merge base `195c0848`). Personal branches start from the latest `apply-desk-autopilot-design` and target it in the PR. |
+| Branches | `main` is live. Personal branches start from the latest `main` and target it in the PR (`docs/RELEASE.md`). |
 | Never push to `main` | All changes go by pull request. |
 | Founder approval | The founder who asked for a change approves it; the other founder's approval is not needed. Changes to access, owners, deleting, engine switches or real submissions need a founder's written OK in the PR. |
 | Migrations | Add-only. Never edit an applied migration. Never run SQL on the live database without a written OK. |
@@ -448,7 +445,7 @@ Release steps (`docs/RELEASE.md`): pull request against `main`, checks pass, the
 | Google sign-in | Outside | Worker redirects and verifies the ID token |
 | Customer job mailbox | Customer's Gmail through Google OAuth | `job-mailbox.mjs` stores a sealed refresh token; the mail tick reads replies and codes |
 | Meta WhatsApp Cloud API | Outside | Signed webhook `/api/whatsapp/webhook`; Worker sends replies |
-| Apply Desk toolkit and agents | Team computer, or a Claude Code cloud routine every 2 hours (`apply-desk/AUTOPILOT.md`) | `/api/agent/*` with a `gha_` key |
+| ApplyJet | Team computer, or a Claude Code cloud routine every hour (`applyjet/gradharbour/rules/RUN.md`) | `/api/agent/*` with a `gha_` key |
 | Cloudflare Browser Run | Outside | Through the `BROWSER` binding |
 
 ## 10. What is live and what is only on the branch
@@ -460,21 +457,19 @@ The record of 15 December 2026, from `docs/superpowers/HANDOFF-apply-desk-autopi
 | 1 to 6, 17, 13 | Autopilot table and switch, agent link roster, team approval, Apply queue API, notifications, email tracking, eligibility gate, portal vault | Live (PR 46, `add5ba4`, migration `0032` applied) |
 | 14 | Log-in codes from the customer's connected job mailbox (the dashboard code box was removed on 23 Dec 2026) | Live |
 | 15 | `support@` inbox (migration `0033`, `support-inbox.mjs`) | Built and reviewed on the branch, not released |
-| 16 | Application answers and details checklist (`details-checklist.mjs`, `applydesk/answers.py`) | Built and reviewed on the branch, not released |
+| 16 | Application answers and details checklist (`details-checklist.mjs`) | Built and reviewed on the branch, not released |
 | 18, 19 | Apply pack, proof, no duplicates; health, digests, honest numbers | Built and reviewed on the branch, not released |
 | 20 | Cloud apply with phone approval (migration `0034`, `applydesk-cloud.mjs`) | Built and reviewed on the branch, not released |
 | 7 | Customers tab control | Built and reviewed on the branch, not released |
 | 8 | Apply queue view in Operations | Built and reviewed on the branch, not released. Issue #63 (the cloud controls in the queue: Start in the cloud, Open live view, Done, continue, Approve and submit, Close) is fixed on the branch |
-| 9 | Cloud run glue (`apply-desk/autopilot.py`) | Built and reviewed on the branch, not merged to `main` |
-| 10 | Agents per customer and routine prompt | Built and reviewed on the branch, not merged to `main`: `apply-desk/AUTOPILOT.md` and ten agent files in `apply-desk/.claude/agents/` (coordinator, scout, screener, resume-writer, resume-qa, ats-hound, cover-letter-writer, apply-assistant, inbox-monitor, tracker) |
 | 11 | Public wording draft | In Akshay's PR #61, which waits for the founder's written OK. Nothing public changes before then. |
-| 12 | Docs and full verification | Done on the branch (docs commit "docs: Apply Desk autopilot operations") |
+| 12 | Docs and full verification | Done on the branch (docs commit "docs: ApplyJet autopilot operations") |
 
-Migrations `0033` and `0034` are not applied to the live database. Files absent on `main`: `server/applydesk-cloud.mjs`, `server/support-inbox.mjs`, `server/details-checklist.mjs`, `dist/staff-apply-queue.js`, `apply-desk/autopilot.py`, `apply-desk/applydesk/answers.py`.
+Migrations `0033` and `0034` are not applied to the live database. Files absent on `main`: `server/applydesk-cloud.mjs`, `server/support-inbox.mjs`, `server/details-checklist.mjs`, `dist/staff-apply-queue.js`.
 
 Open items for the founder, from the HANDOFF: set `GRADHARBOUR_PORTAL_VAULT_KEY`; check MX records before turning on Email Routing; approve the public wording. Open questions listed there: employment agency licence, Google OAuth verification, Workers Paid plan ($5), billing terms, the job Gmail address, salary per role type. The branch waits for the final whole-branch review (it must re-check Tasks 18, 19, 20 and 7) and for the founder's OK to merge and deploy.
 
-Job-board rule (settled 15 December 2026; `apply-desk/CLAUDE.md`, `apply-desk/README.md` and `apply-desk/AUTOPILOT.md` agree): a team member signs in by hand to the customer's own job accounts with the audited vault reveal and applies by hand. Software never types passwords or codes, never signs in and never auto-applies. No consent record is checked.
+Job-board rule (settled 15 December 2026; `applyjet/gradharbour/rules/PLAYBOOK.md` agrees): a team member signs in by hand to the customer's own job accounts with the audited vault reveal and applies by hand. Software never types passwords or codes, never signs in and never auto-applies. No consent record is checked.
 
 ## 11. Known gaps in this document
 

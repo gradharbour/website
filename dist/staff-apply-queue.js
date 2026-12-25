@@ -1,4 +1,4 @@
-// Operations > Apply queue: every role the Apply Desk hands to the team, by state. The page only presents and sends the
+// Operations > Apply queue: every role ApplyJet hands to the team, by state. The page only presents and sends the
 // person's choice; the server (server/applydesk-autopilot.mjs) checks the role, the take, whether the customer's applications are on, and every move.
 // The note on a role is for the team: it stands on the row and never reaches the customer. The message for the customer has its own box,
 // under "Ask the customer".
@@ -6,9 +6,10 @@
 // searches and counts. After an action one row is replaced, from the server's own answer. What others change comes in by the event gh:changed
 // (dist/live.js): only a row that reads differently is drawn again, and never one that somebody is using.
 import { api, dateLabel } from './portal-shared.js';
-import { whenStaffReady, whenViewOpens, firstLoad, openCustomer, customerChanged, customerDashboard, el, chip, say, copy, answerList, dublinDay, remember, recall } from '/staff-crm-kit.js';
+import { whenStaffReady, whenViewOpens, firstLoad, openCustomer, customerChanged, customerDashboard, el, chip, say, copy, answerList, daysAhead, dublinDay, remember, recall } from '/staff-crm-kit.js';
 import { plural, scoreChip } from '/staff-customer-kit.js';
 import { cvPanel } from '/staff-cv-panel.js';
+import { roleStory } from '/staff-timeline.js';
 import { pick } from '/staff-pick.js';
 import { givesWork, keepNext, nextRoles, openDue, openGive, whose as whoseName, workName } from '/staff-give.js';
 import { REASONS, canCloseBlocked, recordsBlocked, needsHands, asksPosting, readsCode, asksCustomer, answerText, wantsPack, canTick, takesAtOnce, newsOf, cloudLive, cloudControls, showLiveView } from '/staff-apply-queue-rules.js';
@@ -45,6 +46,7 @@ const codes = new Map(); // matchId -> a log-in code this person asked for: in m
 const CODE_MINUTES = 10;
 const left = new Map(); // matchId -> what this person left open on the role: its forms with the words typed in them, its "More"
 let cv = { id: null, panel: null }; // the CV panel of the opened role, so a repaint keeps what is open in it
+let story = { id: null, panel: null }; // the same for what happened with it (staff-timeline.js)
 const busy = new Set(); // roles with a request under way: a double click sends once
 const clouds = new Map(); // matchId -> { session, liveUrl } read from the server; held in memory only, never written anywhere
 const ticked = new Set(); // the roles chosen for one Decline
@@ -458,17 +460,18 @@ function cloudPanel(item) {
 }
 
 // ---------- An opened role ----------
-// Its apply pack for the person who holds it, and the CV with its score. Both are read when the role is opened, never for the whole list.
+// Its apply pack for the person who holds it, the CV with its score, why it was chosen and what happened with it. All are read when the role is opened, never for the whole list.
 function insideOf(item) {
   if (item.cvId && cv.id !== item.cvId) {
-    cv = { id: item.cvId, panel: cvPanel(item.cvId, { asked: async (takenBack) => {
+    cv = { id: item.cvId, panel: cvPanel(item.cvId, { story: false, asked: async (takenBack) => {
       if (!takenBack) return;
       tell('A new CV was asked for. The role waits for a decision again.');
       await put(item.matchId, await readOne(item.matchId).catch(() => item));
     } }) };
   }
+  if (story.id !== item.matchId) story = { id: item.matchId, panel: roleStory(item.matchId, { saved: async () => put(item.matchId, await readOne(item.matchId).catch(() => item)) }) };
   const inside = el('div', { class: 'aq-inside' }, packPanel(item),
-    item.cvId ? cv.panel : el('p', { class: 'cd-ws-sub', text: 'No tailored CV yet, so there is nothing to look at.' }));
+    item.cvId ? cv.panel : el('p', { class: 'cd-ws-sub', text: 'No tailored CV yet, so there is nothing to look at.' }), story.panel);
   inside.addEventListener('keydown', (event) => {
     // A form in the panel takes its own Escape.
     if (event.key !== 'Escape' || event.defaultPrevented || event.target.closest('form')) return;
@@ -488,7 +491,7 @@ async function toggleRole(item) {
   const row = rowOf(item.matchId);
   buttonNamed(row, 'Details')?.focus({ preventScroll: true });
   row?.scrollIntoView({ block: 'nearest' });
-  if (opened !== item.matchId) { cv = { id: null, panel: null }; return; }
+  if (opened !== item.matchId) { cv = { id: null, panel: null }; story = { id: null, panel: null }; return; }
   await Promise.all([readPack(item), readCloud(item)]);
   paintRows();
 }
@@ -530,9 +533,10 @@ function rowFor(item) {
       // The list and the lane already say the state. The chip says why a person or an answer is needed.
       item.reason && !DONE.includes(item.state) ? chip(REASONS[item.reason] || item.reason, item.state === 'needs-person' ? 'warn' : 'muted') : null,
       item.advertClosedAt ? chip('Advert closed', 'warn') : null,
-      // A role the customer applied to on their own (recorded by Apply Desk) says so.
+      daysAhead(item).map((mark) => chip(...mark)),
+      // A role the customer applied to on their own (recorded by ApplyJet) says so.
       item.appliedBy === 'customer' ? chip('Applied by the customer', 'muted') : null,
-      me.dashboards ? el('a', { class: 'aq-dash', href: customerDashboard(item.candidateId, 'applications'), target: '_blank', rel: 'noopener',
+      me.dashboards ? el('a', { class: 'aq-dash', href: customerDashboard(item.candidateId, 'applications?job=' + encodeURIComponent(item.matchId)), target: '_blank', rel: 'noopener',
         'aria-label': 'Dashboard of ' + item.customer + ', opens in a new tab', text: 'Dashboard' }) : null),
     el('p', { class: 'aq-role' }, roleOf(item), facts.map((fact) => el('span', { class: 'aq-fact', text: fact }))),
     Number.isFinite(item.fitScore) || Number.isFinite(item.atsScore) ? el('p', { class: 'aq-scores' },
@@ -998,7 +1002,7 @@ whenStaffReady((session) => {
   readCount(true).catch(() => {});
   const started = new Promise((resolve) => whenViewOpens(root, resolve)).then(async () => {
     const refresh = () => { tell(''); return reload().catch((error) => tell(error.message, true)); };
-    root.replaceChildren(el('h2', { text: 'Apply queue' }), el('p', { text: 'Roles the Apply Desk hands to the team. Take a role to work on it; the take lasts 2 hours.' }),
+    root.replaceChildren(el('h2', { text: 'Apply queue' }), el('p', { text: 'Roles ApplyJet hands to the team. Take a role to work on it; the take lasts 2 hours.' }),
       el('button', { type: 'button', class: 'button secondary', text: 'Refresh queue', onclick: refresh }), frame(), resultsPanel());
     try {
       const gone = linkedRole() ? await show({ match: linkedRole() }) : false;

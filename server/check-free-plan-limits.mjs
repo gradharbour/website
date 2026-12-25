@@ -89,7 +89,7 @@ sql.exec('COMMIT');
 const measured = [];
 const from = day(-30), to = day(14), today = day();
 const READS = ['/api/session', '/api/staff/changes', '/api/staff/changes?since=1', '/api/changes', '/api/staff/candidates/c0/view/changes', '/api/staff/overview', '/api/staff/progress', `/api/staff/reporting?from=${from}&to=${today}`, '/api/staff/alerts', '/api/staff/application-service', '/api/staff/funnel', '/api/staff/leads',
-  '/api/staff/activity', '/api/staff/candidates', '/api/staff/candidates?q=customer', '/api/staff/candidates/c0', '/api/staff/candidates/c0/file', '/api/staff/candidates/c0/timeline', '/api/staff/candidates/c0/progress',
+  '/api/staff/activity', '/api/staff/candidates', '/api/staff/candidates?q=customer', '/api/staff/candidates/c0', '/api/staff/candidates/c0/file', '/api/staff/candidates/c0/timeline', '/api/staff/candidates/c0/timeline?topic=jobs', '/api/staff/roles/c0-m0', '/api/staff/roles/c0-m0/timeline', '/api/staff/candidates/c0/progress',
   '/api/staff/candidates/c0/services', '/api/staff/candidates/c0/application-service', '/api/staff/candidates/c0/autopilot', '/api/staff/candidates/c0/details-checklist', '/api/staff/candidates/c0/portal-accounts',
   '/api/staff/candidates/c0/connections', '/api/staff/candidates/c0/weekly', '/api/staff/matches?candidateId=c0', '/api/staff/applications?candidateId=c0', '/api/staff/service-access?view=all', '/api/staff/apply-queue',
   '/api/staff/apply-queue?limit=10', '/api/staff/apply-queue?state=ready-to-decide&limit=200&sort=cv', '/api/staff/apply-queue?search=customer&sort=fit', '/api/staff/apply-queue/count', '/api/staff/apply-queue/c0-m0',
@@ -133,7 +133,7 @@ assert.deepEqual(blockedFor('c0'), [null]);
 assert.deepEqual(blockedFor('c1'), ['Application Support is stopped for this customer.']);
 assert.deepEqual(blockedFor('c2'), ['The customer\'s permission to work has expired. Ask them to update it.']);
 assert.deepEqual(blockedFor('c3'), ['This customer\'s service has ended.']);
-assert.deepEqual(blockedFor('c4'), ['Apply Desk is paused for this customer.']);
+assert.deepEqual(blockedFor('c4'), ['ApplyJet is paused for this customer.']);
 assert.equal(queue.items.filter((item) => item.blocked).length, 8);
 
 // ---------- Searches take a long text (a pasted company or job title), and names with marks on their letters ----------
@@ -455,8 +455,8 @@ assert.equal(tasks(), tasksBefore + 1, 'one task for the owner, not one for each
 globalThis.fetch = answer;
 globalThis.Date = RealDate;
 
-// ---------- The agent link: one full batch of the Apply Desk client, and the 50 records an older copy of it sends (D2) ----------
-const SYNC_LIMIT = Number((await readFile(new URL('../apply-desk/applydesk/link.py', import.meta.url), 'utf8')).match(/^SYNC_LIMIT = (\d+)/m)[1]);
+// ---------- The agent link: one full batch of ApplyJet, and the 50 records an older copy of it sends (D2) ----------
+const SYNC_LIMIT = Number((await readFile(new URL('../applyjet/tools/gradharbour.py', import.meta.url), 'utf8')).match(/^FEW, EVALS = (\d+), /m)[1]);
 const { key: agentKey } = await call('/api/staff/agents', { method: 'POST', data: { name: 'desk-limits' } }, 201);
 async function agent(path, data, headers = {}) {
   calls = 0;

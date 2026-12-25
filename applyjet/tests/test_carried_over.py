@@ -1,4 +1,4 @@
-"""Rules that the older toolkit (apply-desk/) proved with its tests and that nothing else here proved yet: titles that mean the same, languages,
+"""Rules that the older toolkit of GradHarbour proved with its tests and that nothing else here proved yet: titles that mean the same, languages,
 sponsorship, places in Ireland, the day a job was posted, and what is proof. And the pages in gradharbour/rules/ say what the tools do.
 
   python tests/test_carried_over.py [-v]

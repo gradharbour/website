@@ -112,27 +112,33 @@ body.staff-page .portal-panel > .portal-feedback:not([data-error]) { color: var(
 /* What cannot be undone is red. The look of all buttons (glass.css) had painted these blue as well (QA 23 Dec 2026). */
 html body.customer-page.dash .button.secondary.wf-danger { color: var(--d-bad); }
 html body.customer-page.dash .button.secondary.wf-danger:hover { background: var(--d-bad-soft); }
-/* Team access and keys: a person or a key on one line, the buttons at the end. The log is a short list with "Show all", not a box that
-   scrolls: "Show earlier" added its rows out of sight there (QA 23 Dec 2026). */
+/* Team access and keys: a person or a key on one line, the buttons at the end. The log is a short list with "Show more", not a box that
+   scrolls: older rows came out of sight there (QA 23 Dec 2026). */
 body.staff-page #activity { grid-column: 1 / -1; }
-body.staff-page .portal-panel :is(.s-member, .s-log) h3 { margin: 0; }
+body.staff-page .portal-panel .s-member h3 { margin: 0; }
 body.staff-page .s-access-form { display: flex; flex-wrap: wrap; align-items: end; }
 body.staff-page .s-access-form > label { flex: 0 1 auto; }
 body.staff-page .s-access-form > label:first-child { flex: 1 1 300px; }
 body.staff-page .s-agent-key { margin-bottom: 10px; }
 body.staff-page .s-agent-key input { min-height: 40px; padding: 0 12px; }
-/* Search and Who above the log look like the filters of every other list. */
-body.staff-page .s-activity-form > label { gap: 4px; color: var(--d-ink-2); font-size: 13px; }
+/* What is above the log looks like the filters of every other list. */
+html body.customer-page.dash.staff-page .s-activity-form > .pick > label { color: var(--d-ink-2); font-size: 13px; font-weight: 650; }
+body.staff-page .s-activity-form > :is(label, .pick) { gap: 4px; color: var(--d-ink-2); font-size: 13px; }
 body.staff-page .s-activity-form :is(input, select) { color: var(--ink); font-size: 14px; font-weight: 500; }
-body.staff-page #staff-activity { max-height: none; margin-top: 8px; overflow: visible; border-block: 0; }
-body.staff-page .s-log p > span { white-space: nowrap; }
-body.staff-page #more-activity { justify-self: start; }
+html body.customer-page.dash.staff-page .s-activity-form .pick-box > .pick-open { font-weight: 500; }
+@media (pointer: fine) and (min-width: 601px) {
+  body.staff-page .s-activity-form .pick-box { min-height: 38px; }
+  body.staff-page .s-activity-form [type="date"] { height: 38px; min-height: 38px; }
+  html body.customer-page.dash.staff-page .s-activity-form .pick-box > .pick-open { font-size: 14px; }
+}
+@media (pointer: coarse), (max-width: 600px) { body.staff-page .s-activity-form :is([type="search"], [type="date"]) { height: 44px; min-height: 44px; } }
+body.staff-page #staff-activity { margin-top: 8px; }
 body.staff-page .portal-panel > .s-fold > summary { font-size: 14.5px; }
 body.staff-page .portal-panel > .s-fold > p { margin: 0 0 6px; color: var(--muted); font-size: 14px; }
 @media (max-width: 699px) {
   body.staff-page .s-agent-key input { min-height: 44px; }
   body.staff-page .s-access-form > label { flex-basis: 100%; }
-  body.staff-page .s-activity-form { grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
+  body.staff-page .s-activity-form { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; }
   body.staff-page .s-activity-form > label:first-child { grid-column: 1 / -1; }
 }
 @media (min-width: 700px) {

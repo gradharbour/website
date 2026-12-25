@@ -330,7 +330,8 @@ assert.match((await upload(hex(22), { 'x-job-url': job11, 'x-content-sha256': cr
 assert.equal(sql.prepare('SELECT decision FROM matches WHERE id = ?').get(again[2].id).decision, 'approved');
 assert.equal(sql.prepare('SELECT review_cv_id AS cv FROM matches WHERE id = ?').get(again[2].id).cv, cvA.id);
 
-// Outcomes: a new status updates once; a note is added under the existing notes.
+// Outcomes: a new status updates once; a note stands with the application, and the one before it is kept (role_notes).
+const noteBefore = sql.prepare('SELECT notes FROM applications WHERE id = ?').get(applied.id).notes;
 await lease({ ...A, stage: 'track' });
 const [moved] = await sync([{ key: hex(40), kind: 'status', ...A, url, status: 'interview', notes: 'Phone screen 12 Dec' }]);
 assert.equal(moved.state, 'updated', JSON.stringify(moved));
@@ -338,7 +339,10 @@ assert.equal((await sync([{ key: hex(41), kind: 'status', ...A, url, status: 'in
 assert.equal((await sync([{ key: hex(42), kind: 'status', ...A, url, status: 'hired' }]))[0].state, 'rejected');
 const tracked = sql.prepare('SELECT status, notes FROM applications WHERE id = ?').get(applied.id);
 assert.equal(tracked.status, 'interview');
-assert.match(tracked.notes, /\d{4}-\d{2}-\d{2}: Phone screen 12 Dec$/);
+assert.equal(tracked.notes, 'Phone screen 12 Dec');
+const keptNotes = sql.prepare('SELECT n.body, n.written_by AS who FROM role_notes n JOIN applications a ON a.match_id = n.match_id WHERE a.id = ? ORDER BY n.created_at, n.rowid').all(applied.id);
+assert.deepEqual(keptNotes.map((row) => row.body), [noteBefore, 'Phone screen 12 Dec'].filter(Boolean), 'every note stays');
+assert.match(keptNotes.at(-1).who, /^agent:/);
 
 // Paused: no new work, outcomes still tracked. Stopped: nothing. A repeated key still answers as before.
 sql.prepare("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'alice'").run();
@@ -384,7 +388,7 @@ for (const secret of [made.id, applied.id, cv.id, 'careers@example.com', 'Interv
 const mailContext = await agent('/api/agent/people/alice', { headers: { 'x-candidate-email': 'alice@example.com' } });
 assert.deepEqual(mailContext.applications.find((row) => row.id === applied.id).updates.map((row) => row.category).sort(), ['interview', 'received']);
 assert.equal(mailContext.person.linkedin, null);
-console.log('Passed employer emails from Apply Desk: track lease, checked kind and date, own applications only, one key across ledgers, while paused, not after withdrawal, the customer page and agent context.');
+console.log('Passed employer emails from ApplyJet: track lease, checked kind and date, own applications only, one key across ledgers, while paused, not after withdrawal, the customer page and agent context.');
 
 // Each person's context holds only their own data.
 const bobContext = await agent('/api/agent/people/bob', { headers: { 'x-candidate-email': 'bob@example.com' } });
@@ -407,7 +411,7 @@ assert.notEqual(reissued.key, key2);
 await agent('/api/agent/roster', { key: reissued.key });
 console.log('Passed agent link: owner-made hashed keys, 401s, roster, id+email per call, leases, record keys, canonical links per person, engine dedupe, CV hash and ATS score, approval of the exact CV, outcomes, pause and withdrawal, per-person context, revocation.');
 
-// Migration 0022, with Bob's records (the deletion check below covers them too): Apply Desk's fit is kept for the team
+// Migration 0022, with Bob's records (the deletion check below covers them too): ApplyJet's fit is kept for the team
 // only; a CV can carry its ATS Hound report; an application records whether a cover letter went; a job can close before
 // anyone applies, which stops approval, tailoring and applying; service deliverables carry their scores; and close and
 // deliverable records have their own ledger while a key is still used once across both ledgers.
@@ -701,7 +705,7 @@ assert.deepEqual(sql.prepare('SELECT decision, occurred_at AS at FROM match_deci
 assert.equal((await sync([past(hex(211), 1, { cvSha256: erinSha })]))[0].state, 'duplicate');
 assert.deepEqual([(await sync([past(hex(212), 1, { cvSha256: erinSha })]))[0].state, (await sync([past(hex(212), 1, { cvSha256: erinSha })]))[0].id],
   ['duplicate', erinPast.id]);
-// Without a CV (Apply Desk did not keep it), rejected later; the person declined job 3; job 4 closed before anyone applied.
+// Without a CV (ApplyJet did not keep it), rejected later; the person declined job 3; job 4 closed before anyone applied.
 const [erinNoCv] = await sync([past(hex(213), 2, { submittedOn: dublinDay(-25), status: 'rejected', statusOn: dublinDay(-15) })]);
 assert.equal(erinNoCv.state, 'created', JSON.stringify(erinNoCv));
 assert.deepEqual({ ...sql.prepare('SELECT status, cv_version_id AS cv, cover_letter AS cover FROM applications WHERE id = ?').get(erinNoCv.id) },
@@ -831,7 +835,7 @@ console.log('Passed past applications: on or before the join day, checked dates 
   // The role waits for a person, with the task that says so.
   const needs = (n) => {
     const task = crypto.randomUUID();
-    sql.prepare("INSERT INTO staff_tasks (id, title, status, created_by, created_at, updated_at) VALUES (?, 'Apply Desk: needs a person', 'todo', 'applydesk', ?, ?)").run(task, at, at);
+    sql.prepare("INSERT INTO staff_tasks (id, title, status, created_by, created_at, updated_at) VALUES (?, 'ApplyJet: needs a person', 'todo', 'applydesk', ?, ?)").run(task, at, at);
     sql.prepare(`INSERT INTO applydesk_queue (match_id, candidate_id, state, reason, task_id, needs_person_at, state_at, updated_at) VALUES (?, 'erin', 'needs-person', 'code', ?, ?, ?, ?)
       ON CONFLICT(match_id) DO UPDATE SET state = 'needs-person', reason = 'code', task_id = excluded.task_id`).run(roles[n], task, at, at, at);
     return () => [sql.prepare('SELECT state FROM applydesk_queue WHERE match_id = ?').get(roles[n]).state, sql.prepare('SELECT status FROM staff_tasks WHERE id = ?').get(task).status];
@@ -858,7 +862,7 @@ console.log('Passed past applications: on or before the join day, checked dates 
   decideRole(roles[23], 'approved');
   await send('an approved application', 23, { key: hex(938), kind: 'application', ...E, url: erinJob(23), cvSha256: sha }, 'created', ['applied', 'done']);
   sql.prepare("DELETE FROM applydesk_queue WHERE candidate_id = 'erin'").run();
-  sql.prepare("DELETE FROM staff_tasks WHERE title = 'Apply Desk: needs a person'").run();
+  sql.prepare("DELETE FROM staff_tasks WHERE title = 'ApplyJet: needs a person'").run();
 }
 console.log('Passed applied by the customer (QA G14): no approval or CV needed, checked date and CV, marked, queue row Applied, duplicates, declined and closed refused, shown to the person and the team.');
 
@@ -924,7 +928,7 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_e
 assert(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_email = 'deleted account'").get().n >= 2);
 console.log('Passed one email per person (unique index, second sign-in method) and the activity log: tracking ids, sign-ins, customer, staff, agent and visitor rows, search, paging, deletion.');
 
-// Apply Desk autopilot additions: roster fields, base CV read, run summary, queue rows from match sync, a service that
+// ApplyJet autopilot additions: roster fields, base CV read, run summary, queue rows from match sync, a service that
 // ends mid-run, and customer A's ids sent under customer B.
 const gina = as('gina', 'gina@example.com');
 const hank = as('hank', 'hank@example.com');

@@ -15,7 +15,7 @@ The whole hour of work is one command: python gradharbour/run.py start (docs/gra
 Exit code 1: something failed or was refused. Run the same command again: nothing is ever saved twice.
 
 The key: GRADHARBOUR_URL and GRADHARBOUR_AGENT_KEY in the environment, else %USERPROFILE%\.gradharbour\agent.env (with --agent NAME
-.gradharbour\agents\NAME.env), the same file Apply Desk uses. It stays outside every repo and is never printed.
+.gradharbour\agents\NAME.env), the same file the older toolkit used. It stays outside every repo and is never printed.
 
 How customers are kept apart: every call goes through one Person, which carries one id and one email; files come only from
 that client's own folder (tools/ws.py); what GradHarbour already has is remembered per client and job (Store.remote).
@@ -130,7 +130,7 @@ class Stopped(Exception):
 
 # ------------------------------------------------------------------ the door ------
 def settings(agent=None):
-    """(address, key, where they came from). The rules of Apply Desk's link.py: the environment first, then the key file."""
+    """(address, key, where they came from). The rules of the older toolkit's link.py: the environment first, then the key file."""
     env = os.environ
     url, key = env.get("GRADHARBOUR_URL"), env.get("GRADHARBOUR_AGENT_KEY")
     if url and key:
@@ -140,7 +140,7 @@ def settings(agent=None):
         raise LinkError("An agent name has 2 to 40 small letters, digits or hyphens and starts with a letter.")
     path = pathlib.Path(env.get("USERPROFILE") or os.path.expanduser("~"), ".gradharbour", *(["agents", f"{agent}.env"] if agent else ["agent.env"]))
     if not path.is_file():
-        raise LinkError(f"There is no agent key on this computer yet. The owner makes one at GradHarbour (Operations > Team > Apply Desk agents) "
+        raise LinkError(f"There is no agent key on this computer yet. The owner makes one at GradHarbour (Operations > Team > Keys for ApplyJet and Scrape Studio) "
                         f"and saves it themselves in {path}. See ../docs/APPLYJET.md.")
     if path.resolve().is_relative_to(pathlib.Path(ws.CODE).resolve()):
         raise LinkError(f"{path} is inside this repo. Keep the key outside every repo.")
@@ -217,7 +217,7 @@ class Link:
         if code == 429 and re.fullmatch(r"[1-5]?\d", e.headers.get("Retry-After") or ""):
             return LinkError(said, code), int(e.headers["Retry-After"])
         if code == 401:
-            said += " An owner makes a new key at GradHarbour: Operations > Team > Apply Desk agents."
+            said += " An owner makes a new key at GradHarbour: Operations > Team > Keys for ApplyJet and Scrape Studio."
         elif code < 400:
             said = "GradHarbour sent us on to another address, and the key only goes to the one in GRADHARBOUR_URL. Check that address."
         return LinkError(said, code), None
@@ -283,7 +283,7 @@ def sha(data):
 
 
 def record_key(person_id, kind, url, extra=""):
-    """The contract's key of a record. Apply Desk makes the same one, so a job sent by both is known as the same job."""
+    """The contract's key of a record. The older toolkit made the same one, so a job sent by both is known as the same job."""
     return sha(f"v2|{person_id}|{kind}|{db.link_key(url)}{extra}")[:32]
 
 
@@ -596,7 +596,7 @@ def plan_there(ctx):
 
 
 def answers(form):
-    """[(question, answer)] for application forms, with the questions of Apply Desk's answers.md. Only what the customer filled in."""
+    """[(question, answer)] for application forms, with the questions of the older toolkit's answers.md. Only what the customer filled in."""
     f, cc, money = form.get, *land_of(form)
     said = [("Phone", f("phone")), ("City or county", f("city")), (f"Right to work in {world.the(cc)}", YES.get(f("authorised"))),
             ("Needs visa sponsorship now or in the future", YES.get(f("sponsorship"))), ("Notice period", NOTICE.get(f("noticePeriod"))),

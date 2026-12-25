@@ -1,7 +1,7 @@
 // Customer file (Operations > Customers): everything GradHarbour holds about one customer on one page, for owners and
 // admins (the 'audit' permission). One read gathers the account and sign-in record, the profile, services, job work,
-// emails, support, calls, what the person sent before they had an account, Apply Desk work and the activity counts; the
-// timeline pages through every activity row filed under the customer. Secrets never leave the database: no password,
+// emails, support, calls, what the person sent before they had an account, ApplyJet work and the activity counts; the
+// timeline (role-timeline.mjs) puts the records and the activity rows filed under the customer in one list. Secrets never leave the database: no password,
 // session, code or mailbox token hash, and no IP address (none is stored).
 //
 // Account security events are logged here too (trackAccountEvent): an email account created, a password reset code sent
@@ -10,22 +10,11 @@
 // the browser and system family, so a strange sign-in stands out.
 
 const FILE_LIST = 50;
-const FILE_TIMELINE = 50;
 const FILE_OPENED = 'Customer file opened';
-// Sign-in and account security rows, for the timeline's "Sign-in and security" filter.
+// Sign-in and account security rows, for the timeline's topic "Log-ins".
 const ACCOUNT_ACTIONS = ['Signed in', 'Signed out', 'Account opened', 'Account created with email and password',
   'Password reset code emailed', 'Password changed with emailed code', 'Password added with emailed code', 'Wrong password entered',
   'Sign-in paused after wrong passwords', 'Emailed code locked after wrong tries'];
-const TIMELINE_GROUPS = new Map([
-  ['all', ['1']],
-  ['account', ['action IN (' + ACCOUNT_ACTIONS.map(() => '?').join(', ') + ')', ...ACCOUNT_ACTIONS]],
-  ['customer', ["actor_kind = 'customer'"]],
-  ['team', ["actor_kind = 'staff'"]],
-  ['agent', ["actor_kind = 'agent'"]],
-  ['system', ["actor_kind = 'system'"]],
-  ['website', ["actor_kind = 'visitor'"]],
-]);
-
 // The browser and system family from a User-Agent ("Chrome on Windows", "Safari on iPhone"); '' when unknown.
 function deviceLabel(agent) {
   const ua = String(agent || '').slice(0, 512);
@@ -218,28 +207,10 @@ async function staffCustomerFile(env, user, id) {
   return json({ file });
 }
 
-// The customer's timeline, newest first, 50 at a time: everything they did, the team and agents did for them, the
-// system sent them, and every sign-in and account step. group narrows it; before pages back.
-async function staffCustomerTimeline(db, id, searchParams) {
-  if (!await stmt(db, 'SELECT 1 AS found FROM candidates WHERE id = ?', id).first()) fail(404, 'This customer was not found.');
-  const group = searchParams.get('group') || 'all';
-  if (!TIMELINE_GROUPS.has(group)) fail(422, 'Choose a timeline filter.');
-  const [condition, ...groupArgs] = TIMELINE_GROUPS.get(group);
-  const beforeText = searchParams.get('before');
-  const before = beforeText == null || beforeText === '' ? null : Number(beforeText);
-  if (before !== null && (!Number.isSafeInteger(before) || before < 1)) fail(422, 'Use the Load older button to page back.');
-  const rows = await all(stmt(db, `SELECT id, tracking_id AS trackingId, actor_kind AS kind, actor_email AS actorEmail, action, subject_id AS subjectId,
-      occurred_at AS occurredAt, details FROM staff_activity
-    WHERE candidate_id = ? AND ${condition}${before === null ? '' : ' AND id < ?'} ORDER BY id DESC LIMIT ?`,
-  id, ...groupArgs, ...(before === null ? [] : [before]), FILE_TIMELINE + 1));
-  const events = rows.slice(0, FILE_TIMELINE).map(({ details, ...row }) => ({ ...row, details: fileDetails(details) }));
-  return json({ events, nextBefore: rows.length > FILE_TIMELINE ? events.at(-1).id : null });
-}
-
 async function staffCustomerFileRoute(request, env, url, user) {
   const match = url.pathname.match(/^\/api\/staff\/candidates\/([^/]+)\/(file|timeline)$/);
   if (!match) return null;
   if (request.method !== 'GET') fail(405, 'Use GET to read a customer file.');
   const id = decodePath(match[1]);
-  return match[2] === 'file' ? staffCustomerFile(env, user, id) : staffCustomerTimeline(env.DB, id, url.searchParams);
+  return match[2] === 'file' ? staffCustomerFile(env, user, id) : customerTimeline(env, id, url.searchParams);
 }

@@ -21,7 +21,7 @@ async function servicePrivateRoute(request, env, url, user) {
     const [profile, cv, cvs, work, permission, permissionEvents, applications, support, supportReplies, searchPreferences, matches,
       decisionEvents, applicationUpdates, jobMail, feedback, availabilityReplies, mailbox, draft, deliverables, sessions, links, services,
       enquiries, leads, introCalls, jobAccounts, collectLinks, roleSteps, applicationSupport, applicationSessions, workRuns, setups, inboundMail,
-      contactRecord, activity, checklist, statusEvents, emails, formEntries, facts] = await Promise.all([
+      contactRecord, activity, checklist, statusEvents, emails, formEntries, applicationNotes, facts] = await Promise.all([
       getProfile(reads,user.id),getCv(reads,user.id),listTailoredCvs(reads,user.id),
       all(stmt(reads,'SELECT * FROM delegated_work WHERE candidate_id=?',user.id)),
       stmt(reads,'SELECT * FROM application_permissions WHERE candidate_id=?',user.id).first(),
@@ -74,16 +74,18 @@ async function servicePrivateRoute(request, env, url, user) {
       mine('SELECT e.application_id AS applicationId,e.status,e.occurred_at AS occurredAt FROM application_status_events e JOIN applications a ON a.id=e.application_id JOIN matches m ON m.id=a.match_id WHERE m.candidate_id=? ORDER BY e.occurred_at'),
       mine('SELECT kind,next_at AS queuedFor,sent_at AS sentAt FROM service_mail WHERE candidate_id=? ORDER BY next_at'),
       mine('SELECT match_id AS matchId,step,field,kind,value,created_at AS createdAt FROM applydesk_form_entries WHERE candidate_id=? ORDER BY created_at,step'),
+      // The team's notes on their applications, without who wrote them. Those on a step of the Apply queue stay with the team, as before.
+      mine("SELECT match_id AS matchId,body AS note,created_at AS createdAt FROM role_notes WHERE candidate_id=? AND kind='application' ORDER BY created_at,rowid"),
       // The facts a CV may use, once somebody of the team confirmed them. A draft is a list of what to ask.
       stmt(reads,'SELECT confirmed_text AS confirmed,confirmed_at AS confirmedAt FROM customer_facts WHERE candidate_id=? AND confirmed_text IS NOT NULL',user.id).first(),
     ]);
     return new Response(JSON.stringify({exportedAt:now(),account:{email,name:user.name||null},profile,searchPreferences,links,permission,
       permissionEvents,draft,cv,cvs,matches,decisionEvents,work,
-      // Who of the team recorded an application stays with the team.
-      applications:applications.map(({recorded_by,...row})=>row),statusEvents,
+      // Who of the team recorded an application, and its words about an offer, stay with the team.
+      applications:applications.map(({recorded_by,offer_terms,offer_until,...row})=>row),statusEvents,
       applicationUpdates:applicationUpdates.map(({meeting_json,...row})=>({...row,meeting:meeting_json ? JSON.parse(meeting_json) : null})),jobMail,feedback,availabilityReplies,mailbox,
       services,deliverables,sessions,support,supportReplies,emails,forms:{enquiries,leads,introCalls},jobAccounts,collectLinks,roleSteps,applicationSupport,
-      applicationSessions:applicationSessions.map(row=>({...row,proofScreenshot:Boolean(row.proofScreenshot)})),formEntries,workRuns,setups,checklist,inboundMail,facts,
+      applicationSessions:applicationSessions.map(row=>({...row,proofScreenshot:Boolean(row.proofScreenshot)})),formEntries,applicationNotes,workRuns,setups,checklist,inboundMail,facts,
       contactRecord,activity:activity.map(row=>({...row,action:ourTools(row.action),by:row.by==='agent'?'system':row.by}))},null,2),{headers:{
       'content-type':'application/json','content-disposition':'attachment; filename="GradHarbour-account.json"','cache-control':'private, no-store',
     }});
@@ -187,19 +189,12 @@ async function serviceOperations(env,user,role) {
     })});
 }
 
-function serviceInterviewQueue(db,pilot) {
-  return all(stmt(db,`WITH latest AS (
-    SELECT c.email,d.id,d.vacancy_json,e.category,e.received_at,e.meeting_json,
-      json_extract(e.meeting_json,'$.deadline') AS deadline,
-      ROW_NUMBER() OVER (PARTITION BY d.id ORDER BY e.received_at DESC,
-        CASE e.category WHEN 'interview-cancelled' THEN 3 WHEN 'interview-rescheduled' THEN 2 ELSE 1 END DESC,e.provider_id DESC) AS position
-    FROM job_mail_events e JOIN delegated_work d ON d.id=e.work_id JOIN candidates c ON c.id=d.candidate_id
-    JOIN applications a ON a.id=d.id
-    WHERE a.status='interview' AND e.category IN ('interview','interview-rescheduled','interview-cancelled')
-      AND (? IS NULL OR (c.email=? AND json_extract(d.vacancy_json,'$.pilotBoard')=?))
-  ) SELECT email,id,vacancy_json,category,received_at,meeting_json,deadline
-    FROM latest WHERE position=1 AND category<>'interview-cancelled'
-    ORDER BY deadline IS NULL,deadline,received_at DESC,id LIMIT 25`,pilot?.candidate||null,pilot?.candidate||null,pilot?.board||null));
+// The invitations that are open: what everybody else reads of them (interviewRoles, interviews.mjs), without the ones that are over.
+async function serviceInterviewQueue(db,pilot) {
+  const due=({deadline})=>Date.parse(deadline)||Infinity;
+  return (await interviewRoles(db,{pilot})).filter(({interview})=>!interview||interviewAhead(interview))
+    .map(({matchId,candidateId,email,company,role,board,interview})=>({id:matchId,candidateId,email,company,role,simulated:Boolean(board),startsAt:interview?.start||null,timeZone:interview?.timeZone||null,deadline:interview?.deadline||null}))
+    .sort((a,b)=>due(a)-due(b)||(Date.parse(a.startsAt)||Infinity)-(Date.parse(b.startsAt)||Infinity)||0).slice(0,25);
 }
 
 // Removes the waiting files of deleted accounts from storage, up to 100 a run, and returns how many still wait. A file leaves the ledger
@@ -286,11 +281,12 @@ async function serviceApproveDeletion(request,env,user) {
     stmt(db,'DELETE FROM application_status_events WHERE application_id IN (SELECT a.id FROM applications a JOIN matches m ON m.id=a.match_id WHERE m.candidate_id=?)',id),
     stmt(db,'DELETE FROM applications WHERE match_id IN (SELECT id FROM matches WHERE candidate_id=?)',id),
     stmt(db,'DELETE FROM match_decision_events WHERE candidate_id=?',id),
+    stmt(db,'DELETE FROM role_adverts WHERE match_id IN (SELECT id FROM matches WHERE candidate_id=?)',id),
     stmt(db,'UPDATE matches SET review_cv_id=NULL WHERE candidate_id=?',id),
     stmt(db,'DELETE FROM application_cv_versions WHERE candidate_id=?',id),
     stmt(db,'DELETE FROM support_replies WHERE message_id IN (SELECT id FROM support_messages WHERE candidate_id=?)',id),
   ];
-  for (const table of ['job_fits','engine_orders','engine_runs','engine_settings','customer_facts','mail_drafts','recruiter_message_claims','vacancy_send_claims','customer_setups','hiring_contact_sends','applydesk_form_entries','applydesk_cloud_sessions','applydesk_collect_links','applydesk_portal_accounts','applydesk_queue','applydesk_runs','applydesk_autopilot','candidate_links','customer_services','agent_leases','agent_records','agent_records_extra','service_deliverables','job_mailbox_states','job_mailboxes','onboarding_drafts','job_feedback','availability_replies','service_mail','delegated_work','application_permission_events','application_permissions','service_deletion_requests','candidate_search_preferences','candidate_profiles','candidate_cvs','cv_cleanup','support_messages','matches','automation_runs','inbound_mail']) {
+  for (const table of ['role_notes','job_fits','engine_orders','engine_runs','engine_settings','customer_facts','mail_drafts','recruiter_message_claims','vacancy_send_claims','customer_setups','hiring_contact_sends','applydesk_form_entries','applydesk_cloud_sessions','applydesk_collect_links','applydesk_portal_accounts','applydesk_queue','applydesk_runs','applydesk_autopilot','candidate_links','customer_services','agent_leases','agent_records','agent_records_extra','service_deliverables','job_mailbox_states','job_mailboxes','onboarding_drafts','job_feedback','availability_replies','service_mail','delegated_work','application_permission_events','application_permissions','service_deletion_requests','candidate_search_preferences','candidate_profiles','candidate_cvs','cv_cleanup','support_messages','matches','automation_runs','inbound_mail']) {
     queries.push(stmt(db,'DELETE FROM '+table+' WHERE candidate_id=?',id));
   }
   queries.push(stmt(db,'DELETE FROM candidates WHERE id=?',id));

@@ -1,6 +1,6 @@
 // What a CV's score means, for every screen of the team that shows one: who scored it, what is good, what is below the goal and
 // what is not accepted. The server decides with its own number (AGENT_ATS_FLOOR in server/agents.mjs) and the CV maker with its own
-// (apply-desk/applydesk/core.py); server/check-cv-checker.mjs proves that all of them are the same.
+// (applyjet/tools/gradharbour.py and applyjet/gradharbour/rules/CV-RULES.md); server/check-cv-checker.mjs proves that all of them are the same.
 // Two scorers: ATS Hound gives points out of 100 to a CV made for one job. The application engine counts the share of the advert's
 // listed requirements it finds in the CV. The two are never averaged together, and the scorer's name stands beside every score.
 export const SCORERS = {

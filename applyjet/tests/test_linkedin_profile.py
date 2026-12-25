@@ -2,7 +2,7 @@
 
   python tests/test_linkedin_profile.py
 
-The numbers of the points come from the older toolkit (apply-desk/tests/test_applydesk.py and test_linkedin_drafts.py): the same profile still gets the same
+The numbers of the points come from the older toolkit (its tests/test_applydesk.py and test_linkedin_drafts.py): the same profile still gets the same
 score. The way to GradHarbour is in tests/test_gradharbour_run.py.
 """
 import contextlib

@@ -178,17 +178,17 @@ await call('/api/staff/reporting?from=2026-01-01&to=2026-12-31', { headers: owne
 await call('/api/staff/reporting?from=2026-06-21&to=2026-06-20', { headers: owner }, 422);
 
 function interviewFixture(id, candidate, category) {
-  match('match-' + id, candidate, 'Interview role');
+  match(id, candidate, 'Interview role'); // the engine gives a role and its application one id, as the messages of its mailbox need
   insert(`INSERT INTO applications (id,match_id,status,notes,evidence_url,created_at,updated_at,first_interview_at)
-    VALUES (?,?,'interview','','',?,?,?)`, id, 'match-' + id, fixtureTime, fixtureTime, fixtureTime);
+    VALUES (?,?,'interview','','',?,?,?)`, id, id, fixtureTime, fixtureTime, fixtureTime);
   insert(`INSERT INTO delegated_work (id,candidate_id,vacancy_key,vacancy_json,state,reason,permission_revision,next_at)
     VALUES (?,?,?,'{}','submitted','',1,?)`, id, candidate, id, fixtureTime);
   const old = JSON.stringify({ start: '2026-06-19T23:10:00.000Z', end: '2026-06-19T23:40:00.000Z' });
   const shifted = JSON.stringify({ start: fixtureTime, end: '2026-06-20T00:00:00.000Z' });
   insert("INSERT INTO job_mail_events(work_id,provider_id,category,received_at,subject,meeting_json) VALUES (?,?,'interview',?,'Invite',?)",
-    id, 'initial', '2026-06-19T20:00:00.000Z', old);
+    id, 'initial', '2026-06-19T23:01:00.000Z', old);
   insert("INSERT INTO job_mail_events(work_id,provider_id,category,received_at,subject,meeting_json) VALUES (?,?,?,?,?,?)",
-    id, 'update', category, '2026-06-19T22:00:00.000Z', 'Updated invite', category === 'interview-cancelled' ? null : shifted);
+    id, 'update', category, '2026-06-19T23:05:00.000Z', 'Updated invite', category === 'interview-cancelled' ? null : shifted);
 }
 interviewFixture('a-active-slot', 'alice', 'interview-rescheduled');
 interviewFixture('a-cancelled-slot', 'bob', 'interview-cancelled');
@@ -201,8 +201,9 @@ insert(`INSERT INTO application_updates (id,application_id,candidate_id,source,c
 insert("UPDATE applications SET follow_up_on='2026-06-20' WHERE id='a-active-slot'");
 const combined = await call('/api/staff/calendar' + range, { headers: owner });
 assert.deepEqual(combined.bookings.map((item) => item.id), ['booking-inbox']);
-assert.deepEqual(combined.interviews.map((item) => [item.id, item.startsAt]), [['a-active-slot', fixtureTime]]);
-assert.deepEqual(combined.followUps.map((item) => [item.id, item.dueOn]), [['a-active-slot','2026-06-20']]);
+// Both say whose they are, so an entry opens that customer on the role.
+assert.deepEqual(combined.interviews.map((item) => [item.id, item.startsAt, item.candidateId]), [['a-active-slot', fixtureTime, 'alice']]);
+assert.deepEqual(combined.followUps.map((item) => [item.id, item.dueOn, item.candidateId]), [['a-active-slot','2026-06-20','alice']]);
 const report = await call('/api/staff/reporting' + range, { headers: owner });
 assert.deepEqual(report.daily, [{day:'2026-06-20',applications:2,interviews:2,offers:0,accounts:0,leads:0,support:1,employerUpdates:1}]);
 assert.deepEqual(report.cohort, { applications: 2, interviews: 2 });

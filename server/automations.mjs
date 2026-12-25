@@ -20,7 +20,7 @@ const AUTOMATION_EVENTS = Object.freeze({
   'reply.received': { step: 'replies', fields: [], label: 'Employer reply received' },
   'support.created': { step: 'support', fields: [], label: 'New support question' },
   'whatsapp.handoff': { step: 'enquiries', fields: ['reason'], label: 'WhatsApp chat needs a person' },
-  'applydesk.needs_person': { step: 'applications', fields: ['reason'], label: 'Apply Desk needs a person' },
+  'applydesk.needs_person': { step: 'applications', fields: ['reason'], label: 'ApplyJet needs a person' },
   'mail.failed': { step: 'mail', fields: [], label: 'Email failed for good' },
   'knowledge.published': { step: 'knowledge', fields: [], label: 'Library entry published' },
   // Day 21 of a customer's deletion request (RETENTION.deletionTaskDays, retention.mjs); GDPR gives one month.
@@ -282,8 +282,8 @@ const AUTOMATION_RUN_CALLS = 4;
 // takes it out again. A step that waits OPS_STEP_WAIT_HOURS opens an alert (ops-alerts.mjs; found 22 Dec 2026: the job emails were
 // never read once three automations were on, and nobody was told).
 const AUTOMATION_WAITING = 'tick_waiting';
-const AUTOMATION_STEPS = { mail: 'Job emails and follow-ups', purge: 'Portal password clean-up', watchdog: 'Apply Desk watchdog', mailboxes: 'Job mailbox check',
-  needs: 'Needs a person digest', cloud: 'Cloud session clean-up', start: 'Ready customers start by themselves', 'customer-mail': 'Customer emails', pause: 'Apply Desk start and pause emails',
+const AUTOMATION_STEPS = { mail: 'Job emails and follow-ups', purge: 'Portal password clean-up', watchdog: 'ApplyJet watchdog', mailboxes: 'Job mailbox check',
+  needs: 'Needs a person digest', cloud: 'Cloud session clean-up', start: 'Ready customers start by themselves', 'customer-mail': 'Customer emails', pause: 'ApplyJet start and pause emails',
   drafts: 'Email drafts', support: 'Support AI drafts', 'jobs-fill': 'Jobs found for customers' };
 
 // Wraps env.DB for one tick so every D1 call (a batch counts once) adds to meter.used; fetches are added by the runner.
@@ -343,7 +343,7 @@ const AUTOMATION_SOURCES = {
     GROUP BY a.id ORDER BY ts, a.id LIMIT 100`],
   'reply.received': [['application_updates'], `SELECT id, created_at AS ts, candidate_id AS candidate FROM application_updates
     WHERE created_at >= ?1 ORDER BY created_at, id LIMIT 100`],
-  // Not the notices Apply Desk puts on a customer's dashboard (applydeskAskCustomer): those come from the team. Both spellings of its name (applydeskBothNames).
+  // Not the notices ApplyJet puts on a customer's dashboard (applydeskAskCustomer): those come from the team. Both spellings of its name (applydeskBothNames).
   'support.created': [['support_messages'], `SELECT id, created_at AS ts, candidate_id AS candidate FROM support_messages
     WHERE created_at >= ?1 AND message NOT LIKE 'Apply Desk:%' AND message NOT LIKE 'ApplyJet:%' ORDER BY created_at, id LIMIT 100`],
   // A WhatsApp chat handed to the team (whatsapp.mjs). A chat handed over again later is a new event.
@@ -676,13 +676,13 @@ async function automationTick(env) {
     try { await work(); } catch (error) { stepFailed(label, error); }
   };
   try { await automationScan(meter.env, at); } catch (error) { stepFailed('Automation scan', error); }
-  // Apply Desk reminders and run-problem tasks ride on this tick (no cron of their own). They run before the rule runs, so a busy
+  // ApplyJet reminders and run-problem tasks ride on this tick (no cron of their own). They run before the rule runs, so a busy
   // tick never starves them; how many roles they handle depends on the calls left (1 to 10, about 8 calls each at worst).
   const reminderRoles = Math.min(APPLYDESK_TICK_ITEMS, Math.max(1, Math.floor((AUTOMATION_TICK_CALLS - meter.used - 12) / 8)));
-  try { await applydeskReminders(meter.env, at, { limit: reminderRoles }); } catch (error) { stepFailed('Apply Desk reminders', error); }
+  try { await applydeskReminders(meter.env, at, { limit: reminderRoles }); } catch (error) { stepFailed('ApplyJet reminders', error); }
   // Email tracking and follow-ups: D1 and Gmail calls are counted on the meter and stop at the cap, so rule runs keep 20 calls.
   const mailCap = AUTOMATION_TICK_CALLS - 20;
-  await step('mail', mailCap - meter.used >= APPLYDESK_MAIL_CALLS, 'Apply Desk mail tick', () => applydeskMailTick(meter.env, at, { meter, cap: mailCap }));
+  await step('mail', mailCap - meter.used >= APPLYDESK_MAIL_CALLS, 'ApplyJet mail tick', () => applydeskMailTick(meter.env, at, { meter, cap: mailCap }));
   // Portal passwords of customers whose service ended over 30 days ago (applydesk-vault.mjs): a few per tick, after the mail tick, from
   // calls the rule runs do not need (1 read and 1 delete batch a row).
   const purgeRoom = mailCap - meter.used;
@@ -692,14 +692,14 @@ async function automationTick(env) {
   if (resealRoom >= 2) {
     try { await applydeskVaultReseal(meter.env, { limit: Math.min(3, resealRoom - 1) }); } catch (error) { stepFailed('Portal vault re-seal', error); }
   }
-  // Apply Desk health and digests, from the calls left (each step is one query when it has nothing to do).
+  // ApplyJet health and digests, from the calls left (each step is one query when it has nothing to do).
   for (const [name, label, work] of [['watchdog', 'watchdog', () => applydeskWatchdog(meter.env, at)], ['mailboxes', 'mailbox health', () => applydeskMailboxHealth(meter.env, at, { limit: 1 })],
     ['needs', 'needs digest', () => workNeedsDigest(meter.env, at)], ['cloud', 'cloud sessions', () => applydeskCloudSweep(meter.env, at, { limit: 2 })]]) {
-    await step(name, mailCap - meter.used >= 3, 'Apply Desk ' + label, work);
+    await step(name, mailCap - meter.used >= 3, 'ApplyJet ' + label, work);
   }
   await automationRunDue(meter.env, at, meter);
   // Customer emails (customer-links.mjs), then new drafts for a team member to approve (customer-mail.mjs), from the calls the
-  // rule runs left. They come last so they never slow Apply Desk or the rules. An email takes up to 4 D1 calls and its Resend fetch (5 in all; the fetch
+  // rule runs left. They come last so they never slow ApplyJet or the rules. An email takes up to 4 D1 calls and its Resend fetch (5 in all; the fetch
   // is not on the meter), the drafts step up to 12 (one batch per kind of draft), and 3 calls stay free for the clean-up below.
   // A busy tick leaves them to the next one, and the 07:00 run (accessScheduled) sends every queued customer email once a day.
   const left = () => AUTOMATION_TICK_CALLS - 3 - meter.used;
@@ -707,9 +707,9 @@ async function automationTick(env) {
   // engine-staff.mjs): at most 8 calls. Before the emails, so the email about the start can go in the same run.
   await step('start', left() >= 8, 'Start of ready customers', () => engineAutoStart(meter.env, at));
   await step('customer-mail', left() >= 7, 'Customer email step', () => customerMailTick(meter.env, at, { limit: Math.min(4, Math.floor((left() - 3) / 5)) }));
-  // The Apply Desk "paused" email after a pause of 10 minutes, and "started" when many were started together (applydesk-autopilot.mjs): one
+  // The ApplyJet "paused" email after a pause of 10 minutes, and "started" when many were started together (applydesk-autopilot.mjs): one
   // query when there is none, then up to 5 calls for each email.
-  await step('pause', left() >= 6, 'Apply Desk start and pause emails', () => applydeskPauseMails(meter.env, at, { limit: Math.min(4, Math.floor((left() - 1) / 5)) }));
+  await step('pause', left() >= 6, 'ApplyJet start and pause emails', () => applydeskPauseMails(meter.env, at, { limit: Math.min(4, Math.floor((left() - 1) / 5)) }));
   await step('drafts', left() >= 12, 'Email drafts step', () => mailDraftsTick(meter.env, at));
   // AI draft answers to support@ mail (support-drafts.mjs): one mail a tick, up to 10 calls with its model fetch. Without the
   // model key it makes no call; with the key but the owner's switch off, one.

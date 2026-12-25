@@ -40,8 +40,8 @@ assert.match(html['fit-check.html'], /href="https:\/\/www\.irishimmigration\.ie\
 
 // 24. "Apply Desk" is the team's name for the work queue: never in a customer page, script or email.
 const customerScripts = scripts.filter((name) => !/^(staff|application-operations|dash-|workspace-|compact|server)/.test(name));
-for (const name of pages.filter((page) => page !== 'staff.html')) assert.doesNotMatch(visible(html[name]), /Apply Desk/, name);
-for (const name of customerScripts) assert.ok(!shown(js[name]).some((text) => /Apply Desk/.test(text)), name);
+for (const name of pages.filter((page) => page !== 'staff.html')) assert.doesNotMatch(visible(html[name]), /Apply Desk|ApplyJet/, name);
+for (const name of customerScripts) assert.ok(!shown(js[name]).some((text) => /Apply Desk|ApplyJet/.test(text)), name);
 const emailCode = await Promise.all(['customer-links', 'job-updates', 'customer-reports', 'service-access', 'customer-setup', 'customer-mail', 'funnel-emails']
   .map(async (name) => [name, await read('server/' + name + '.mjs')]));
 const autopilot = await read('server/applydesk-autopilot.mjs');

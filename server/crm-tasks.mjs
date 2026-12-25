@@ -3,7 +3,7 @@
 // create tasks for themselves, and update status, notes and checklist on their own tasks. Only an owner deletes.
 
 const CRM_TASK_FIELDS = `t.id, t.project_id AS projectId, p.name AS projectName, t.title, t.notes, t.status, t.priority,
-  t.assignee_email AS assignee, t.due_on AS dueOn, t.contact_email AS contactEmail, t.enquiry_id AS enquiryId, t.checklist,
+  t.assignee_email AS assignee, t.due_on AS dueOn, t.contact_email AS contactEmail, t.enquiry_id AS enquiryId, t.candidate_id AS customerId, t.match_id AS roleId, t.checklist,
   t.position, t.created_by AS createdBy, t.created_at AS createdAt, t.updated_at AS updatedAt, t.done_at AS doneAt,
   (SELECT COUNT(*) FROM staff_task_comments c WHERE c.task_id = t.id) AS commentCount, (SELECT l.lead_email FROM candidates l WHERE l.id = t.candidate_id) AS lead`;
 // A task without a person of its own is with the lead of the customer it is about (team-work.mjs).

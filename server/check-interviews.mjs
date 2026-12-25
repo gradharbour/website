@@ -263,3 +263,34 @@ const report = await call('/api/report/weekly', { headers: alice });
 assert.match(report, new RegExp('Your interview for Analyst at Company r5 is on [A-Z][a-z]+ \\d+ [A-Z][a-z]+ \\d{4}, 14:30 \\(Irish time\\)'));
 assert.doesNotMatch(report, /Company r1 is on/, 'a cancelled interview is no next step');
 console.log('Passed the report: the interviews to come are among the next steps.');
+
+// ---------- 7. The lists of the team ----------
+// The calendar, the report on the interviews of a time and the queue of open invitations name the day and time of the customer's page, also when a
+// teammate wrote it down and the status of the application was never changed (25 Dec 2026: they read the older mailbox reader only).
+role('r10');
+const lists = async (from = day(0), to = day(30)) => {
+  const [calendar, report, queue] = [await call('/api/staff/calendar?from=' + from + '&to=' + to), await call('/api/staff/reporting?from=' + from + '&to=' + to), await call('/api/staff/application-service')];
+  const start = (rows) => rows.find((row) => row.company === 'Company r10')?.startsAt;
+  assert.equal(report.scheduledInterviews, calendar.interviews.length);
+  return [start(calendar.interviews), start(queue.interviews)];
+};
+const typed10 = { ...typed, timeZone: 'America/New_York' };
+const told = await note('r10', { category: 'interview', receivedOn: day(-1), interview: typed10 });
+const its = async () => (await page('r10')).interview?.start;
+assert.deepEqual(await lists(), [await its(), await its()]);
+assert.deepEqual((await call('/api/staff/calendar?from=' + day(0) + '&to=' + day(30))).interviews.filter((row) => row.company === 'Company r10').map((row) => [row.id, row.candidateId, row.role]), [['a-r10', 'alice', 'Analyst']]);
+// Corrected: everywhere at once, and the old day is empty.
+await put(told.id, { ...typed10, day: day(9) });
+assert.deepEqual(await lists(), [await its(), await its()]);
+assert.equal((await lists(day(5), day(7)))[0], undefined);
+// Cancelled, or refused after it: gone from both.
+await put(told.id, { state: 'cancelled' });
+assert.deepEqual(await lists(), [undefined, undefined]);
+await put(told.id, typed10);
+const no = await note('r10', { category: 'rejection', receivedOn: day(0) });
+assert.deepEqual(await lists(), [undefined, undefined]);
+await call('/api/staff/application-updates/' + no.id, { method: 'DELETE' }, 204);
+// Over: still in the calendar of its day, no longer an open invitation.
+await put(told.id, { ...typed10, day: day(-3) });
+assert.deepEqual(await lists(day(-5), day(0)), [await its(), undefined]);
+console.log('Passed the lists of the team: calendar, reporting and open invitations say what the customer reads.');

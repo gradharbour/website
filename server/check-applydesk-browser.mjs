@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-// Apply Desk cloud browser provider (server/applydesk-browser.mjs). Part 1 checks the Cloudflare binding calls with a stub.
+// ApplyJet cloud browser provider (server/applydesk-browser.mjs). Part 1 checks the Cloudflare binding calls with a stub.
 // Part 2 drives a real local Chrome over the same DevTools protocol against local test forms: fill, the human-check flags,
 // no password ever typed, the review state, submit with the CV attached, and the screenshot. Synthetic people only.
 const bundle = new URL('../dist/server/index.js', import.meta.url);
@@ -46,7 +46,7 @@ const chromePath = [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/App
   .find((path) => path && existsSync(path));
 if (!chromePath) {
   if (process.env.CI) throw new Error('No Chrome found for the browser check: set CHROME_PATH.');
-  console.log('Apply Desk browser check: binding calls passed; no local Chrome, so the form part was skipped.');
+  console.log('ApplyJet browser check: binding calls passed; no local Chrome, so the form part was skipped.');
   process.exit(0);
 }
 
@@ -293,7 +293,7 @@ try {
   await local.fill(away.sessionId, input);
   assert.equal((await local.submit(away.sessionId)).confirmed, true, 'the form gone with no errors is a confirmation');
   await local.close('local');
-  console.log('Apply Desk browser check passed: binding calls, fill, human checks, review, submit with CV, screenshot.');
+  console.log('ApplyJet browser check passed: binding calls, fill, human checks, review, submit with CV, screenshot.');
 } finally {
   chrome.kill();
   server.close();

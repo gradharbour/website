@@ -14,6 +14,7 @@
 //   POST /api/agent/scrapes/:id    { state: 'taken' | 'done' | 'failed', message?, found?, done?, total? } -> { ask }
 // Routes, team ('ops'):
 //   GET    /api/staff/jobs-found             ?q= &place= &employer= &level= &status= &customer= &offset= -> { jobs, total, counts, studio, asks, customers?, closed?, customer? }
+//                                              ?job=<id> -> { job, on: [{ role, customer, name }] }: one job in any state and whose list it is on
 //   GET    /api/staff/jobs-found/contacts    ?q= &site= &offset= -> { contacts, total }
 //   GET    /api/staff/scrapes                -> { asks } how the last requests go
 //   POST   /api/staff/scrapes                { kind, value?, place?, ask?, repeat?, preview? } -> { ask }, with preview: true { leaves } and nothing is asked
@@ -413,9 +414,24 @@ const jfOffset = (params) => {
   return offset;
 };
 
+// One job whatever its state, with the customers who have it on their list: the address #jobs-found?job=.
+async function jfStaffOne(db, id) {
+  if (!/^\d{1,15}$/.test(id)) fail(422, 'Choose a valid job.');
+  const { one, list } = readTogether(db);
+  const [job, on] = await Promise.all([
+    one(`SELECT ${JF_SELECT}, j.closed_at AS closedAt, j.received_at AS receivedAt, (SELECT COUNT(*) FROM hiring_contacts h WHERE h.company_domain = j.company_site) AS contacts,
+      (SELECT COUNT(*) FROM matches m WHERE m.url = j.url) AS onLists FROM job_finds j WHERE j.id = ?`, Number(id)),
+    list(`SELECT m.id AS role, m.candidate_id AS customer, ${CUSTOMER_NAME} AS name, c.email FROM job_finds j JOIN matches m ON m.url = j.url JOIN candidates c ON c.id = m.candidate_id ${customerNameJoins('m.candidate_id')}
+      WHERE j.id = ? ORDER BY m.created_at DESC LIMIT 50`, Number(id)),
+  ]);
+  if (!job) fail(404, 'This job is not here any more. It was deleted.');
+  return json({ job: jfView(job), on: on.map(({ email, ...row }) => ({ ...row, name: row.name || email })) });
+}
+
 async function jfStaffList(env, url) {
   const db = env.DB;
   const ask = url.searchParams;
+  if (ask.has('job')) return jfStaffOne(db, ask.get('job'));
   const status = ask.get('status') || 'open';
   if (!JF_STATUSES.includes(status)) fail(422, 'Choose open, closed or dropped jobs.');
   const offset = jfOffset(ask);

@@ -12,7 +12,7 @@ const files = [];
 for (const name of await readdir(new URL('dist/', root))) if (/\.html$|^customer-.*\.js$|^portal\.js$/.test(name)) files.push('dist/' + name);
 files.push('dist/llms.txt',
   'server/service-access.mjs', 'server/customer-setup.mjs', 'server/customer-services.mjs', 'server/funnel-emails.mjs',
-  'server/candidates.mjs', 'server/application-service.mjs', 'server/application-jobs.mjs', 'apply-desk/weekly.py');
+  'server/candidates.mjs', 'server/application-service.mjs', 'server/application-jobs.mjs');
 
 const OLD = [
   /your OK/i,

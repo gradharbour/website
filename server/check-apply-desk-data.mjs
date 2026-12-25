@@ -1,6 +1,7 @@
 // Guard: customer files, agent keys and env files never go in git (docs/DATA-STORAGE.md).
-// Reads every file git tracks or has staged, so it works the same on a laptop that runs Apply Desk
-// (its real client folders sit in apply-desk/clients/ but are ignored) and in CI. The same rules hold for applyjet/.
+// Reads every file git tracks or has staged, so it works the same on a laptop that runs ApplyJet (its real client folders may sit in
+// applyjet/clients/ but are ignored) and in CI. The rules for apply-desk/ stay: that folder is gone, but a team computer may still hold its
+// real client folders, and none of them may come back.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -26,7 +27,7 @@ export function problems(files, read) {
     if (ENV_FILE.test(path)) found.push(`${path}: env files and agent key files stay outside git`);
     const text = read(path);
     if (text == null) continue;
-    if (AGENT_KEY.test(text)) found.push(`${path}: contains an Apply Desk agent key (gha_...)`);
+    if (AGENT_KEY.test(text)) found.push(`${path}: contains an agent key (gha_...)`);
     if (client && client[1].startsWith('demo-')) {
       for (const [, domain] of text.matchAll(EMAIL)) {
         if (!TEST_DOMAIN.test(domain)) found.push(`${path}: demo client uses a real email domain (${domain})`);
@@ -94,5 +95,5 @@ const readText = (path) => {
 };
 const repoProblems = problems(files, readText);
 assert.deepEqual(repoProblems, [], `Files that must not be in git:\n${repoProblems.join('\n')}`);
-for (const folder of ['apply-desk', 'applyjet']) assert(files.some((path) => path.startsWith(folder + '/clients/demo-')), `the demo client of ${folder}/ should be in the repo`);
-console.log(`Apply Desk data guard: ${files.length} tracked files checked, no customer files, keys or env files.`);
+assert(files.some((path) => path.startsWith('applyjet/clients/demo-')), 'the demo client of applyjet/ should be in the repo');
+console.log(`Customer data guard: ${files.length} tracked files checked, no customer files, keys or env files.`);

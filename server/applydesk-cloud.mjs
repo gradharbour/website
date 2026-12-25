@@ -1,4 +1,4 @@
-// Apply Desk cloud browser (Task 20; Deepak, 13 Dec 2026: "make process where you dont need physical pc to apply and also if you need
+// ApplyJet cloud browser (Task 20; Deepak, 13 Dec 2026: "make process where you dont need physical pc to apply and also if you need
 // to apply where you take my approval for captcha or human verification"). A hosted browser session opens a Ready-to-apply role's job
 // link, fills ordinary fields from the details checklist, uploads the tailored CV, and stops. It never types a password or a code into a
 // company portal and never presses the final Submit: a person does, with "Approve and submit", and the approval is audited by name.
@@ -14,7 +14,7 @@
 // person reveals the customer's own password with the audited vault reveal and signs in inside the live view, then does every click. Each session has its own browser context (no shared cookies); sessions are
 // closed and wiped after each role, after 15 minutes idle while software has it, and after 2 hours idle while a person has it (paused, manual,
 // review; applydeskCloudSweep, on the 5-minute tick); only the confirmation
-// screenshot is kept (file store applydesk-proof/<customer>/<role>). Off until an owner turns on cloudLive in the Apply Desk settings.
+// screenshot is kept (file store applydesk-proof/<customer>/<role>). Off until an owner turns on cloudLive in the ApplyJet settings.
 // The browser provider is a small object (env.APPLYDESK_BROWSER; see docs/APPLYDESK-CLOUD.md for the methods): open, look, fill, liveView,
 // submit, close. Without one connected, start answers 503.
 const CLOUD_IDLE_MS = 15 * 60000;
@@ -89,7 +89,7 @@ async function applydeskCloudAlert(env, db, row, kind, reason, at, detail = null
   const to = queue && holds(queue) ? queue.taken_by : ownerEmail;
   try {
     await applydeskTeamMail(env, to, text.split(' Open:')[0], kind === 'ready' ? text + '\nCheck the filled page in the live view, then tap Approve and submit.\nOpen: ' + link : text + (detail ? '\n' + detail : ''), 'applydesk-cloud:' + row.id + ':' + kind + ':' + at);
-  } catch (error) { console.error('Apply Desk cloud email failed:', error?.name || 'Error'); }
+  } catch (error) { console.error('ApplyJet cloud email failed:', error?.name || 'Error'); }
   const number = (await applydeskSettings(db)).ownerWhatsapp;
   if (!number || !waConnected(env)) return;
   try {
@@ -97,8 +97,8 @@ async function applydeskCloudAlert(env, db, row, kind, reason, at, detail = null
       headers: { authorization: 'Bearer ' + env.WHATSAPP_TOKEN, 'content-type': 'application/json' },
       body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to: number.slice(1), type: 'text',
         text: { preview_url: false, body: text } }) });
-    if (!response.ok) console.error('Apply Desk cloud WhatsApp refused:', response.status);
-  } catch (error) { console.error('Apply Desk cloud WhatsApp failed:', error?.name || 'Error'); }
+    if (!response.ok) console.error('ApplyJet cloud WhatsApp refused:', response.status);
+  } catch (error) { console.error('ApplyJet cloud WhatsApp failed:', error?.name || 'Error'); }
 }
 
 // The session found a human check: pause it, put the role in Needs a person with the reason, alert. note: what the person must do
@@ -109,7 +109,7 @@ async function applydeskCloudPause(env, db, row, from, reason, at, note = null) 
   const safe = reason === 'manual' ? 'unreadable' : reason;
   if (reason !== 'manual' && queue?.state === 'ready-to-apply') {
     try { await applydeskMove(db, env, applydeskSystem(), row.match_id, 'needs-person', { reason: safe, note: note || 'The cloud session paused for a person.' }); }
-    catch (error) { console.error('Apply Desk cloud move failed:', error?.name || 'Error'); }
+    catch (error) { console.error('ApplyJet cloud move failed:', error?.name || 'Error'); }
   }
   await applydeskCloudAlert(env, db, row, 'needs', reason, at, note);
 }
@@ -182,7 +182,7 @@ async function applydeskCloudDrive(env, db, browser, row, from, first = false) {
   if (!reason) {
     const filled = await browser.fill(sessionId, await applydeskCloudInput(db, row));
     // What went into each field is kept for the audit trail (never a secret field). A failed save never stops the session.
-    try { await applydeskFormSave(db, row, filled?.typed); } catch (error) { console.error('Apply Desk form entries not saved:', error?.name || 'Error'); }
+    try { await applydeskFormSave(db, row, filled?.typed); } catch (error) { console.error('ApplyJet form entries not saved:', error?.name || 'Error'); }
     const page = await browser.look(sessionId);
     reason = stop(page);
     // A required question no saved answer covers is never guessed (audit item 45): the role waits for a person, who answers it
@@ -231,12 +231,12 @@ async function applydeskCloudStart(env, user, matchId) {
   const claimed = await batch(db, [stmt(db, `INSERT INTO applydesk_cloud_sessions (id, match_id, candidate_id, route, context_id, state, started_by, last_activity_at, created_at, updated_at)
     SELECT ?1, ?2, ?3, ?4, ?5, 'opening', ?6, ?7, ?7, ?7 WHERE NOT EXISTS (SELECT 1 FROM applydesk_cloud_sessions WHERE match_id = ?2 AND state IN ${CLOUD_LIVE_STATES})
     AND EXISTS (SELECT 1 FROM applydesk_queue WHERE match_id = ?2 AND state = 'ready-to-apply' AND ${APPLYDESK_JOB_OPEN}) RETURNING id`, id, matchId, found.candidate_id, found.route ?? null, contextId, user.email, at),
-  auditStaff(db, user, 'Apply Desk started a cloud session', found.candidate_id, at, true)]);
+  auditStaff(db, user, 'ApplyJet started a cloud session', found.candidate_id, at, true, { role: matchId })]);
   if (!claimed[0].results?.length) fail(409, 'A cloud session is already open for this role.');
   let opened;
   try { opened = await browser.open({ contextId, url: match.url, idleMs: CLOUD_HELD_IDLE_MS }); }
   catch (error) {
-    console.error('Apply Desk cloud open failed:', error?.name || 'Error');
+    console.error('ApplyJet cloud open failed:', error?.name || 'Error');
     await cloudSet(db, id, 'opening', 'failed', now(), { closedReason: 'could not open' });
     fail(502, 'The cloud browser could not open the page. Try again, or apply by hand.');
   }
@@ -247,7 +247,7 @@ async function applydeskCloudStart(env, user, matchId) {
   const row = await cloudOne(db, id);
   try { await applydeskCloudDrive(env, db, browser, row, 'running', true); }
   catch (error) {
-    console.error('Apply Desk cloud run failed:', error?.name || 'Error');
+    console.error('ApplyJet cloud run failed:', error?.name || 'Error');
     await applydeskCloudPause(env, db, row, 'running', 'unreadable', now());
   }
   return json({ session: cloudView(await cloudOne(db, id)) });
@@ -267,11 +267,11 @@ async function applydeskCloudContinue(env, user, matchId) {
     fail(409, CLOUD_STILL);
   }
   if (!await cloudSet(db, session.id, 'paused', 'running', now())) fail(409, 'This session changed. Reload.');
-  await run(auditStaff(db, user, 'Apply Desk continued a cloud session', queue.candidate_id, now()));
+  await run(auditStaff(db, user, 'ApplyJet continued a cloud session', queue.candidate_id, now(), false, { role: matchId }));
   const row = await cloudOne(db, session.id);
   try { await applydeskCloudDrive(env, db, browser, row, 'running'); }
   catch (error) {
-    console.error('Apply Desk cloud run failed:', error?.name || 'Error');
+    console.error('ApplyJet cloud run failed:', error?.name || 'Error');
     await applydeskCloudPause(env, db, row, 'running', 'unreadable', now());
   }
   return json({ session: cloudView(await cloudOne(db, session.id)) });
@@ -305,18 +305,18 @@ async function applydeskCloudApprove(env, user, matchId) {
   }
   const at = now();
   const [moved] = await batch(db, [stmt(db, `UPDATE applydesk_cloud_sessions SET state = 'submitting', approved_by = ?1, approved_at = ?2, last_activity_at = ?2, updated_at = ?2
-    WHERE id = ?3 AND state = 'review' AND EXISTS (SELECT 1 FROM applydesk_queue WHERE match_id = ?4 AND state IN ('ready-to-apply', 'needs-person') AND ${APPLYDESK_JOB_OPEN}) RETURNING id`, user.email, at, session.id, matchId), auditStaff(db, user, 'Apply Desk approved the final submit', queue.candidate_id, at, true)]);
+    WHERE id = ?3 AND state = 'review' AND EXISTS (SELECT 1 FROM applydesk_queue WHERE match_id = ?4 AND state IN ('ready-to-apply', 'needs-person') AND ${APPLYDESK_JOB_OPEN}) RETURNING id`, user.email, at, session.id, matchId), auditStaff(db, user, 'ApplyJet approved the final submit', queue.candidate_id, at, true)]);
   if (!moved.results?.length) fail(409, 'The form is not ready to submit. Finish the steps first.');
   let shot;
   try { shot = await browser.submit(session.provider_session_id); }
   catch (error) {
-    console.error('Apply Desk cloud submit failed:', error?.name || 'Error');
+    console.error('ApplyJet cloud submit failed:', error?.name || 'Error');
     await cloudSet(db, session.id, 'submitting', 'failed', now(), { closedReason: 'submit failed' });
     try { await browser.close(session.provider_session_id); } catch { /* the sweep and the provider's own timeout wipe it */ }
     const current = await stmt(db, 'SELECT state FROM applydesk_queue WHERE match_id = ?', matchId).first();
     if (current?.state === 'ready-to-apply') {
       try { await applydeskMove(db, env, applydeskSystem(), matchId, 'needs-person', { reason: 'unreadable', note: 'The submit did not finish. Check the portal before trying again.' }); }
-      catch (moveError) { console.error('Apply Desk cloud move failed:', moveError?.name || 'Error'); }
+      catch (moveError) { console.error('ApplyJet cloud move failed:', moveError?.name || 'Error'); }
     }
     fail(409, 'The submit did not finish. Check the portal before trying again.');
   }
@@ -327,16 +327,16 @@ async function applydeskCloudApprove(env, user, matchId) {
   const proofKey = 'applydesk-proof/' + queue.candidate_id + '/' + matchId + '-' + session.id + (confirmed ? '' : '-unconfirmed') + (proofType === 'image/jpeg' ? '.jpg' : '.png');
   let proofSaved = false;
   try { if (shot?.screenshot) { await env.BUCKET.put(proofKey, shot.screenshot, { httpMetadata: { contentType: proofType } }); proofSaved = true; } }
-  catch (error) { console.error('Apply Desk cloud proof not saved:', error?.name || 'Error'); }
-  try { await browser.close(session.provider_session_id); } catch (error) { console.error('Apply Desk cloud close failed:', error?.name || 'Error'); }
+  catch (error) { console.error('ApplyJet cloud proof not saved:', error?.name || 'Error'); }
+  try { await browser.close(session.provider_session_id); } catch (error) { console.error('ApplyJet cloud close failed:', error?.name || 'Error'); }
   if (!confirmed) {
     await stmt(db, 'UPDATE applydesk_cloud_sessions SET proof_key = ?, state = ?, closed_at = ?, closed_reason = ?, updated_at = ? WHERE id = ? AND state = ?',
       proofSaved ? proofKey : null, 'failed', now(), 'submit unconfirmed', now(), session.id, 'submitting').run();
-    await run(auditStaff(db, user, 'Apply Desk submit not confirmed', queue.candidate_id, now()));
+    await run(auditStaff(db, user, 'ApplyJet submit not confirmed', queue.candidate_id, now(), false, { role: matchId }));
     const current = await stmt(db, 'SELECT state FROM applydesk_queue WHERE match_id = ?', matchId).first();
     if (current?.state === 'ready-to-apply') {
       try { await applydeskMove(db, env, applydeskSystem(), matchId, 'needs-person', { reason: 'unreadable', note: CLOUD_UNCONFIRMED + (proofSaved ? ' Screenshot: ' + proofKey : '') }); }
-      catch (moveError) { console.error('Apply Desk cloud move failed:', moveError?.name || 'Error'); }
+      catch (moveError) { console.error('ApplyJet cloud move failed:', moveError?.name || 'Error'); }
     }
     fail(409, CLOUD_UNCONFIRMED);
   }
@@ -349,8 +349,8 @@ async function applydeskCloudApprove(env, user, matchId) {
     await applydeskMove(db, env, user, matchId, 'applied', { screenSeen: true, note: 'Confirmation screenshot saved' });
   } catch (error) {
     // The portal has the application; the role still needs recording. Say so for the team.
-    console.error('Apply Desk cloud record failed:', error?.name || 'Error', error?.message);
-    await run(auditStaff(db, user, 'Apply Desk submitted in the cloud but could not record Applied', queue.candidate_id, now()));
+    console.error('ApplyJet cloud record failed:', error?.name || 'Error', error?.message);
+    await run(auditStaff(db, user, 'ApplyJet submitted in the cloud but could not record Applied', queue.candidate_id, now(), false, { role: matchId }));
   }
   return json({ session: cloudView(await cloudOne(db, session.id)) });
 }
@@ -362,9 +362,9 @@ async function applydeskCloudClose(env, user, matchId) {
   if (!session) fail(409, 'There is no open session for this role.');
   if (session.state === 'submitting') fail(409, 'The submit is in progress.');
   const browser = applydeskBrowser(env);
-  if (browser && session.provider_session_id) { try { await browser.close(session.provider_session_id); } catch (error) { console.error('Apply Desk cloud close failed:', error?.name || 'Error'); } }
+  if (browser && session.provider_session_id) { try { await browser.close(session.provider_session_id); } catch (error) { console.error('ApplyJet cloud close failed:', error?.name || 'Error'); } }
   await cloudSet(db, session.id, session.state, 'closed', now(), { closedReason: 'closed by ' + user.email });
-  await run(auditStaff(db, user, 'Apply Desk closed a cloud session', queue.candidate_id, now()));
+  await run(auditStaff(db, user, 'ApplyJet closed a cloud session', queue.candidate_id, now(), false, { role: matchId }));
   return json({ session: cloudView(await cloudOne(db, session.id)) });
 }
 
@@ -376,7 +376,7 @@ async function applydeskCloudView(env, user, matchId) {
   let liveUrl = null;
   const browser = applydeskBrowser(env);
   if (browser && live.provider_session_id && ['paused', 'review', 'manual', 'running'].includes(live.state)) {
-    try { liveUrl = await browser.liveView(live.provider_session_id); } catch (error) { console.error('Apply Desk live view failed:', error?.name || 'Error'); }
+    try { liveUrl = await browser.liveView(live.provider_session_id); } catch (error) { console.error('ApplyJet live view failed:', error?.name || 'Error'); }
   }
   return json({ session: cloudView(live), liveUrl });
 }
@@ -393,8 +393,8 @@ async function applydeskCloudSweep(env, at = now(), { limit = 2 } = {}) {
   for (const session of idle) {
     const failedSubmit = session.state === 'submitting';
     if (!await cloudSet(db, session.id, session.state, failedSubmit ? 'failed' : 'closed', at, { closedReason: failedSubmit ? 'submit unfinished' : 'idle' })) continue;
-    if (browser && session.provider_session_id) { try { await browser.close(session.provider_session_id); } catch (error) { console.error('Apply Desk cloud close failed:', error?.name || 'Error'); } }
-    await run(trackActivity(db, 'system', applydeskSystem(), failedSubmit ? 'Apply Desk: a cloud submit did not finish' : 'Apply Desk closed an idle cloud session', session.match_id, at, { candidateId: session.candidate_id }));
+    if (browser && session.provider_session_id) { try { await browser.close(session.provider_session_id); } catch (error) { console.error('ApplyJet cloud close failed:', error?.name || 'Error'); } }
+    await run(trackActivity(db, 'system', applydeskSystem(), failedSubmit ? 'ApplyJet: a cloud submit did not finish' : 'ApplyJet closed an idle cloud session', session.match_id, at, { candidateId: session.candidate_id }));
   }
   // Near the day's browser minutes (audit item 87): every open session but a submit in progress is closed and wiped, and its role
   // waits in Needs a person, so one session can never use the whole day's minutes. `limit` a tick, like the idle close (tick budget).
@@ -402,12 +402,12 @@ async function applydeskCloudSweep(env, at = now(), { limit = 2 } = {}) {
   const open = await all(stmt(db, `SELECT * FROM applydesk_cloud_sessions WHERE state IN ${CLOUD_LIVE_STATES} AND state <> 'submitting' ORDER BY created_at LIMIT ?`, limit));
   for (const session of open) {
     if (!await cloudSet(db, session.id, session.state, 'closed', at, { closedReason: 'minutes cap' })) continue;
-    if (browser && session.provider_session_id) { try { await browser.close(session.provider_session_id); } catch (error) { console.error('Apply Desk cloud close failed:', error?.name || 'Error'); } }
-    await run(trackActivity(db, 'system', applydeskSystem(), 'Apply Desk closed a cloud session: the day\'s browser minutes are used up', session.match_id, at, { candidateId: session.candidate_id }));
+    if (browser && session.provider_session_id) { try { await browser.close(session.provider_session_id); } catch (error) { console.error('ApplyJet cloud close failed:', error?.name || 'Error'); } }
+    await run(trackActivity(db, 'system', applydeskSystem(), 'ApplyJet closed a cloud session: the day\'s browser minutes are used up', session.match_id, at, { candidateId: session.candidate_id }));
     const queue = await stmt(db, 'SELECT state FROM applydesk_queue WHERE match_id = ?', session.match_id).first();
     if (queue?.state === 'ready-to-apply') {
       try { await applydeskMove(db, env, applydeskSystem(), session.match_id, 'needs-person', { reason: 'unreadable', note: 'The cloud browser minutes for today ran out. Apply by hand.' }); }
-      catch (error) { console.error('Apply Desk cloud move failed:', error?.name || 'Error'); }
+      catch (error) { console.error('ApplyJet cloud move failed:', error?.name || 'Error'); }
     }
   }
 }

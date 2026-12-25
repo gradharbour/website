@@ -262,7 +262,7 @@ async function engineApply(env, user, customers, { kind, value }, { preview = fa
   const table = onSwitch ? 'applydesk_autopilot' : 'engine_settings';
   // Won: this customer's row carries exactly the version this change makes. Everything that follows from the change is written only for those.
   const won = `FROM json_each(?1) r JOIN ${table} t ON t.candidate_id = r.value ->> 'id' WHERE t.version = (r.value ->> 'expected') + 1 AND t.updated_at = ?2 AND t.updated_by = ?3`;
-  const label = { running: value ? 'Apply Desk started' : 'Apply Desk paused', dailyCap: 'Apply Desk daily cap set to ' + value, goal: value ? 'Set the weekly goal to ' + value + ' applications' : 'Removed the weekly goal',
+  const label = { running: value ? 'ApplyJet started' : 'ApplyJet paused', dailyCap: 'ApplyJet daily cap set to ' + value, goal: value ? 'Set the weekly goal to ' + value + ' applications' : 'Removed the weekly goal',
     settings: 'Changed the engine settings', clear: 'Changed the engine settings to the shared values', copyFrom: 'Changed the engine settings to those of another customer' }[kind];
   // The log says what was copied, not from whom.
   const change = kind === 'copyFrom' ? { settings: copied } : { [kind]: kind === 'settings' ? engineLogged(value) : value };

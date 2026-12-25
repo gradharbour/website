@@ -3,7 +3,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../dist/server/index.js';
 
-// Apply Desk cloud browser (Task 20): a hosted browser session fills ordinary fields, pauses at any human check, and presses
+// ApplyJet cloud browser (Task 20): a hosted browser session fills ordinary fields, pauses at any human check, and presses
 // Submit only after a named person taps "Approve and submit". The browser itself is a stub here; synthetic people only.
 const sql = new DatabaseSync(':memory:');
 sql.limits.compoundSelect = 5; // Cloudflare D1 allows at most 5 terms in a compound SELECT
@@ -132,7 +132,7 @@ await saveSettings({ cloudLive: 'yes' }, owner, 422);
 await saveSettings({ ownerWhatsapp: 'not a number' }, owner, 422);
 await saveSettings({ cloudLive: true, ownerWhatsapp: '085 123 4567' });
 // Final review (Task 3 minor): who switched what on is provable: the audit row holds the before and after values.
-const settingsAudit = sql.prepare("SELECT details FROM staff_activity WHERE action = 'Changed Apply Desk settings' ORDER BY id DESC LIMIT 1").get();
+const settingsAudit = sql.prepare("SELECT details FROM staff_activity WHERE action = 'Changed ApplyJet settings' ORDER BY id DESC LIMIT 1").get();
 const settingsChange = JSON.parse(settingsAudit.details);
 assert.deepEqual([settingsChange.before.cloudLive, settingsChange.after.cloudLive], [false, true], 'cloudLive before and after');
 assert.deepEqual([settingsChange.before.ownerWhatsapp, settingsChange.after.ownerWhatsapp], [false, true], 'the number itself is not logged');
@@ -208,7 +208,7 @@ assert.equal(queue('m1').state, 'applied');
 const approvedRow = session('m1');
 assert.equal(approvedRow.approved_by, 'desk@example.com');
 assert.ok(approvedRow.approved_at);
-assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Apply Desk approved the final submit' AND actor_email = 'desk@example.com'").get().n, 1, 'the approval is audited by name');
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'ApplyJet approved the final submit' AND actor_email = 'desk@example.com'").get().n, 1, 'the approval is audited by name');
 // The customer reads this note: no team member's email and no storage path in it (QA 23 Dec 2026, D10). The team still has both here.
 const cloudNote = sql.prepare("SELECT notes FROM applications WHERE match_id = 'm1'").get().notes;
 assert.equal(cloudNote, 'Confirmation screen seen. Confirmation screenshot saved');
@@ -281,7 +281,7 @@ assert.match(session('m21').proof_key, /^applydesk-proof\/c-a\/m21-.+-unconfirme
 assert.ok(stored.has(session('m21').proof_key), 'the screenshot of what the page showed is kept');
 assert.equal(queue('m21').state, 'needs-person');
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM applications WHERE match_id = 'm21'").get().n, 0, 'no application is recorded');
-assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Apply Desk submit not confirmed'").get().n, 1);
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'ApplyJet submit not confirmed'").get().n, 1);
 await approve('m21', owner, 409);
 assert.equal(ops('submit').length, 1, 'a failed session is not approvable again');
 stored.delete(session('m21').proof_key);
@@ -326,7 +326,7 @@ env.GRADHARBOUR_SUBMISSIONS_ENABLED = 'true';
 assert.match(msg(await approve('m30', owner, 409)), /sent by hand/);
 sql.prepare("UPDATE applydesk_cloud_sessions SET state = 'manual' WHERE match_id = 'm30'").run();
 assert.equal(ops('submit').length, 0);
-// The account-access consent gate was removed (founder, 15 Dec 2026; Apply Desk Connections spec): a job-board session starts without it and
+// The account-access consent gate was removed (founder, 15 Dec 2026; ApplyJet Connections spec): a job-board session starts without it and
 // is still by hand only. Glassdoor is a job board too: its session pauses for sign-in and is never approvable.
 customer('c-e', 'Eve NoConsent');
 role('m32', 'c-e', 'Li Co', 'https://uk.linkedin.com/jobs/view/32', { route: null });
@@ -410,7 +410,7 @@ role('m55', 'c-a', 'Lambda', 'https://jobs.lambda.example/apply');
 reset(); await start('m55'); noScreenshot = true;
 await approve('m55');
 assert.notEqual(queue('m55').state, 'applied', 'no proof saved: not recorded as applied');
-assert.ok(sql.prepare("SELECT 1 FROM staff_activity WHERE action = 'Apply Desk submitted in the cloud but could not record Applied'").get());
+assert.ok(sql.prepare("SELECT 1 FROM staff_activity WHERE action = 'ApplyJet submitted in the cloud but could not record Applied'").get());
 role('m56', 'c-a', 'Mu', 'https://jobs.mu.example/apply');
 reset(); await start('m56'); await approve('m56');
 assert.equal(queue('m56').state, 'applied');
@@ -509,4 +509,4 @@ sql.prepare("UPDATE matches SET closed_at = ? WHERE id = 'm-dbl-closed'").run(at
 assert.equal(msg(await start('m-dbl-closed', owner, 409)), 'This job was closed.');
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM applydesk_cloud_sessions WHERE match_id IN ('m-dbl-app', 'm-dbl-closed')").get().n, 0);
 
-console.log('apply desk cloud checks passed');
+console.log('ApplyJet cloud checks passed');

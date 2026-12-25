@@ -103,6 +103,8 @@ globalThis.fetch = async (path, { method = 'GET', body } = {}) => {
     await listWaits;
     return list;
   }
+  if (url.pathname.startsWith('/api/staff/roles/')) return answer({ role: { id: 'code' }, why: { verdict: 'Good fit', sure: 'high', real: 'yes', missing: ['SAP'], first: ['Excel'], reasons: [{ need: 'Reports', fit: 'strong', proof: 'Three years' }] }, advert: null, links: [],
+    entries: [{ at: '2026-12-22T10:00:00.000Z', day: '2026-12-22', timed: true, topic: 'Jobs', kind: '', title: 'Role found', text: '', who: '', ref: null }], before: null });
   const [, id, verb] = /^\/api\/staff\/apply-queue\/([^/]+)(?:\/([a-z]+))?/.exec(url.pathname) || [];
   const one = everything.find((item) => item.matchId === id);
   if (id && !verb) return one ? answer({ item: one }) : answer({ error: 'This role is not in the Apply queue.' }, 404);
@@ -218,6 +220,10 @@ await qa('the apply pack is read when the role is opened, for the person who hol
   assert.equal(button(row('code'), 'Details').getAttribute('aria-expanded'), 'true');
   assert.equal(document.activeElement, button(row('code'), 'Details'), 'the keyboard stays');
   assert.ok(row('code').querySelector('.cvp'), 'with its CV');
+  // Why it was chosen and what happened with it, asked for once for the opened role and never for the list.
+  const story = row('code').querySelector('.st-role');
+  assert.match(story.textContent, /Reports \(yes\): Three years.*SAP.*Excel.*Sure: high.*Role found/s);
+  assert.deepEqual(sentToServer.filter((line) => line.includes('/api/staff/roles/')), ['GET /api/staff/roles/code']);
   const panel = row('code').querySelector('details.aq-pack');
   assert.ok(panel, 'in the role this person holds');
   assert.ok(panel.hasAttribute('open'), 'the role was opened for it, so it is not folded any more (part 6)');
@@ -692,7 +698,7 @@ kit.staffReady({ role: 'owner', email: 'boss@example.invalid', can: ['ops', 'aud
 await import('/staff-apply-queue.js?owner'); await settle();
 await qa('the dashboard link opens the read-only page in a new tab', async () => {
   const link = row('code').querySelector('.aq-dash');
-  assert.equal(link?.getAttribute('href'), '/dashboard?customer=c-1#applications');
+  assert.equal(link?.getAttribute('href'), '/dashboard?customer=c-1#applications?job=code');
   assert.equal(link.getAttribute('target'), '_blank');
   assert.match(link.getAttribute('rel'), /noopener/);
   assert.match(link.getAttribute('aria-label'), /Dashboard/);

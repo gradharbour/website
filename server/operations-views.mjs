@@ -10,37 +10,25 @@ function opsDateRange(query, maxDays) {
 }
 
 async function opsAppointments(db, range, pilot, includeFollowUps = false) {
-  const [bookings, interviews, followUps] = await Promise.all([
+  const [bookings, interviews, followUps, offers] = await Promise.all([
     all(stmt(db, `SELECT id, kind, name, starts_at AS startsAt, duration_min AS durationMin, enquiry_id AS enquiryId
       FROM intro_calls WHERE status = 'booked' AND starts_at >= ?1 AND starts_at < ?2
       ORDER BY starts_at, id`, range.start, range.end)),
-    all(stmt(db, `WITH ranked AS (
-      SELECT d.id, e.category, e.meeting_json,
-        ROW_NUMBER() OVER (PARTITION BY d.id ORDER BY e.received_at DESC,
-          CASE e.category WHEN 'interview-cancelled' THEN 3 WHEN 'interview-rescheduled' THEN 2 ELSE 1 END DESC,
-          e.provider_id DESC) AS position
-      FROM job_mail_events e JOIN delegated_work d ON d.id=e.work_id JOIN applications a ON a.id=d.id
-      JOIN candidates c ON c.id=d.candidate_id
-      WHERE a.status='interview' AND e.category IN ('interview','interview-rescheduled','interview-cancelled')
-        AND (?3 IS NULL OR (c.email=?3 AND json_extract(d.vacancy_json,'$.pilotBoard')=?4))
-    )
-    SELECT r.id, json_extract(r.meeting_json,'$.start') AS startsAt,
-      json_extract(r.meeting_json,'$.end') AS endsAt,
-      m.company, m.role, COALESCE(${CUSTOMER_NAME}, c.email) AS customer
-    FROM ranked r JOIN applications a ON a.id=r.id JOIN matches m ON m.id=a.match_id
-    JOIN candidates c ON c.id=m.candidate_id ${CUSTOMER_NAME_JOINS}
-    WHERE r.position=1 AND r.category<>'interview-cancelled'
-      AND julianday(json_extract(r.meeting_json,'$.start')) >= julianday(?1)
-      AND julianday(json_extract(r.meeting_json,'$.start')) < julianday(?2)
-    ORDER BY julianday(startsAt), r.id`, range.start, range.end, pilot?.candidate || null, pilot?.board || null)),
-    includeFollowUps ? all(stmt(db, `SELECT a.id,a.follow_up_on AS dueOn,m.company,m.role,
+    // The same day and time as the customer's page and window name (interviews.mjs), also when a teammate wrote it down.
+    interviewRoles(db, { range, pilot }).then((roles) => roles.map(({ id, candidateId, company, role, customer, interview }) =>
+      ({ id, candidateId, startsAt: interview.start, endsAt: interview.end, company, role, customer })).sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt))),
+    includeFollowUps ? all(stmt(db, `SELECT a.id,m.candidate_id AS candidateId,a.follow_up_on AS dueOn,m.company,m.role,
       COALESCE(${CUSTOMER_NAME}, c.email) AS customer
       FROM applications a JOIN matches m ON m.id=a.match_id JOIN candidates c ON c.id=m.candidate_id
       ${CUSTOMER_NAME_JOINS}
       WHERE a.status IN ('submitted','interview') AND a.follow_up_on>=?1 AND a.follow_up_on<=?2
       ORDER BY a.follow_up_on,a.id`, range.from, range.to)) : [],
+    // The last day to answer an offer. Its task ('offer-' and this id) stands on the same day, so the calendar shows one of the two.
+    includeFollowUps ? all(stmt(db, `SELECT a.id, m.candidate_id AS candidateId, a.offer_until AS dueOn, m.company, m.role, COALESCE(${CUSTOMER_NAME}, c.email) AS customer
+      FROM applications a JOIN matches m ON m.id = a.match_id JOIN candidates c ON c.id = m.candidate_id ${CUSTOMER_NAME_JOINS}
+      WHERE a.status = 'offer' AND a.offer_until >= ?1 AND a.offer_until <= ?2 ORDER BY a.offer_until, a.id`, range.from, range.to)) : [],
   ]);
-  return { bookings, interviews, followUps };
+  return { bookings, interviews, followUps, offers };
 }
 
 // Counts per Irish day. rows: { hour, total } with hour as 2026-06-19T23 (UTC), oldest first. Irish time differs from UTC by

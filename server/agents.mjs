@@ -1,4 +1,4 @@
-// Agent link (docs/AGENT-LINK.md). Apply Desk agents (Claude Code on a team machine) find jobs, tailor CVs, apply on
+// Agent link (docs/AGENT-LINK.md). ApplyJet agents (Claude Code on a team machine) find jobs, tailor CVs, apply on
 // employer portals and track outcomes for each person, and sync every step here. Rules that keep data clean:
 //   - Each agent signs every call with its own key (Operations > Team > Agents, owner only). Only the key's SHA-256
 //     is stored, and a revoked key stops at once.
@@ -8,7 +8,7 @@
 //   - Jobs are compared by canonical link within one person only, against their matches and the engine's work.
 //   - An application must name the SHA-256 of the exact CV the team approved for that job.
 //   - Each CV carries its ATS Hound score and, from migration 0022, the score's breakdown and missing keywords.
-//   - Apply Desk's fit for a match is kept for the team only. The person sees the match notes, never the fit.
+//   - ApplyJet's fit for a match is kept for the team only. The person sees the match notes, never the fit.
 //   - Writes go through the staff functions, so the same checks apply and each one is in the activity log.
 //   - Paused means paused: no new role, no CV and no find or tailor lease for a customer the team paused (agentAllowed).
 // Beats, orders, evaluations and facts are in engine-link.mjs, the settings in engine-settings.mjs.
@@ -186,7 +186,7 @@ function agentRecord(db, key, person, kind, agent, resultId) {
     ON CONFLICT(key) DO NOTHING`, key, person.candidateId, kind, agent.name, resultId, now());
 }
 
-// Apply Desk's fit for a match: a score from 0 to 100, its verdict and up to 10 short flags. Kept for the team only.
+// ApplyJet's fit for a match: a score from 0 to 100, its verdict and up to 10 short flags. Kept for the team only.
 function agentFit(value) {
   if (value === undefined || value === null) return null;
   if (typeof value !== 'object' || Array.isArray(value)) fail(422, 'Send fit as {score, verdict, flags}.');
@@ -294,7 +294,7 @@ async function agentQueueRow(db, agent, person, matchId, record, route, pendingO
         AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id)))
     ON CONFLICT(match_id) DO NOTHING RETURNING match_id`, matchId, person.candidateId, duplicate ? null : record.needsPerson ?? null, route || null, at, pendingOnly ? 1 : 0,
   duplicate ? 'closed' : 'ready-to-decide', note),
-  ...(duplicate ? [trackActivity(db, 'agent', agent, 'Apply Desk dropped a role: duplicate', matchId, at, { candidateId: person.candidateId, afterWrite: true })] : [])];
+  ...(duplicate ? [trackActivity(db, 'agent', agent, 'ApplyJet dropped a role: duplicate', matchId, at, { candidateId: person.candidateId, afterWrite: true })] : [])];
 }
 
 async function agentSyncMatch(db, agent, person, record, url, urlKey, cache) {
@@ -331,9 +331,9 @@ function agentPastDate(value, name) {
   return value;
 }
 
-// An application sent before the person joined GradHarbour: Apply Desk's own records, or a job hunt the team ran for
+// An application sent before the person joined GradHarbour: ApplyJet's own records, or a job hunt the team ran for
 // them before their account existed. It needs the match first, and the CV that was sent with its ATS Hound score when
-// Apply Desk kept it (then cvSha256 must name it). It must be dated on or before the day the person joined, so it can
+// ApplyJet kept it (then cvSha256 must name it). It must be dated on or before the day the person joined, so it can
 // never stand in for the approval every later application needs. The job counts as approved on the day it was sent;
 // status and statusOn are the latest known outcome and its date, so the person's timeline shows the real dates; the
 // activity log marks it as imported.
@@ -391,7 +391,7 @@ async function agentSyncPastApplication(db, agent, person, record, urlKey, cache
   return { state: 'created', id, writes: agentQueueFollows(db, matchId, 'applied', null, at) };
 }
 
-// An application or a close sent over the agent link moves the job's Apply Desk queue row too (audit 17 Dec 2026), so
+// An application or a close sent over the agent link moves the job's ApplyJet queue row too (audit 17 Dec 2026), so
 // the queue, the customer card and the customer file agree. A row already Applied, Reply or Closed stays as it is, and a
 // job with an application is never closed here. Two statements for one batch: a role that leaves Needs a person here also
 // finishes the task that asked for help (QA 23 Dec 2026: it stayed open on the Tasks board).
@@ -522,10 +522,9 @@ async function agentSyncStatus(db, agent, person, record, urlKey) {
   const application = rows.find((row) => agentUrlKey(row.url) === urlKey);
   if (!application) fail(404, 'This person has no application for this job. Sync the application first.');
   if (application.status === record.status) return { state: 'duplicate', id: application.id };
-  // A status note is added under the notes already there, never in place of them.
+  // A status note is one more note on the role: the ones before it stay (role_notes), and this one stands with the application.
   const note = field(record.notes, 'Notes', 1000);
-  const notes = note ? [application.notes, todayInDublin() + ': ' + note].filter(Boolean).join('\n').slice(-1000) : undefined;
-  await updateApplication(agentInternal({ status: record.status, notes, followUpOn: record.followUpOn, previousUpdatedAt: application.updatedAt }),
+  await updateApplication(agentInternal({ status: record.status, note, followUpOn: record.followUpOn, previousUpdatedAt: application.updatedAt }),
     db, agent, application.id);
   return { state: 'updated', id: application.id };
 }
@@ -670,7 +669,7 @@ async function agentCv(request, env, agent) {
   ]);
   // A role the team already approved keeps the CV it approved: a new one would put the decision back to pending (audit item 40).
   if (decided?.decision === 'approved') fail(409, 'The team already approved this role with its CV. Keep that CV; a new one would undo the decision.');
-  // The daily cap (Apply Desk > daily cap, else the default). A CV the team asked for is always let through.
+  // The daily cap (ApplyJet > daily cap, else the default). A CV the team asked for is always let through.
   if (!past && !order) {
     const dailyCap = cap?.dailyCap ?? AUTOPILOT_DEFAULT_CAP;
     if ((built?.n || 0) >= dailyCap) fail(429, 'This person\'s daily cap of ' + dailyCap + ' tailored CVs is reached for today. Try again tomorrow.');
@@ -785,7 +784,7 @@ async function agentRun(request, env, agent) {
     }
     checkedOpen = [...new Set(data.checkedOpen)];
   }
-  // The same, named by job link (QA G13): Apply Desk knows the links it opened, not always the match ids. Each link is
+  // The same, named by job link (QA G13): ApplyJet knows the links it opened, not always the match ids. Each link is
   // matched like a sync record (canonical link, this person's jobs only); a link with no match here is skipped.
   let checkedOpenUrls = [];
   if (data.checkedOpenUrls !== undefined && data.checkedOpenUrls !== null) {
@@ -1022,6 +1021,8 @@ async function agentRoute(request, env, url) {
   if (pathname === '/api/agent/leases/release' && method === 'POST') return agentLease(request, env, agent, true);
   if (pathname === '/api/agent/sync' && method === 'POST') return agentSync(request, env, agent);
   if (pathname === '/api/agent/cv' && method === 'PUT') return agentCv(request, env, agent);
+  const advert = pathname.match(/^\/api\/agent\/roles\/([^/]+)\/advert$/);
+  if (advert && method === 'PUT') return roleAdvertRoute(request, env, agent, decodePath(advert[1])); // role-timeline.mjs
   const cvDocx = pathname.match(/^\/api\/agent\/cv\/([^/]+)\/docx$/);
   if (cvDocx && method === 'POST') return agentCvDocx(request, env, agent, decodePath(cvDocx[1]));
   const cvCover = pathname.match(/^\/api\/agent\/cv\/([^/]+)\/cover-letter$/);

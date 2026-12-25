@@ -7,7 +7,7 @@
 // deletes. The server checks all of this on every request.
 import { api, button, byId, link, refocus } from '/portal-shared.js';
 import { openSheet, closeSheet, clickable } from '/dash-detail.js';
-import { whenStaffReady, el, chip, say, when, dayLabel, dublinDay, shiftDay, openCustomer, openPerson, draggable, dropTarget } from '/staff-crm-kit.js';
+import { whenStaffReady, el, chip, say, when, dayLabel, dublinDay, shiftDay, openCustomer, openPerson, roleAddress, draggable, dropTarget } from '/staff-crm-kit.js';
 import { choiceRow, pick } from '/staff-pick.js';
 import { openDue, openGive, paintWorkBar, whose, workName } from '/staff-give.js';
 import { cardOf, customerLine, customerList, findCustomer, foldFilters, forget, inSight, isOld, oneLine, onNews, onScreen, onTabOpen, pause, redraw, sayWhy, shared, shortList, shortWhen, stopLine, timeOf } from '/staff-desk.js';
@@ -289,7 +289,7 @@ function calendarBar() {
 
 // One entry. order: its place in the day: calls and interviews by the clock, then what is late, the other tasks, the follow-ups. Its name
 // is a button (run) or a link (href), and the whole box belongs to it (.crm-cal-open::after in staff-crm.css).
-const calendarEntry = ({ day, order, kind, id, title, about, state = '', run, href }) => ({ day, order,
+const calendarEntry = ({ day, order, kind, id, title, about, state = '', run, href }) => ({ id, day, order,
   item: el('li', { class: 'crm-cal-entry' + (state ? ' is-' + state : ''), 'data-kind': kind },
     el(run ? 'button' : 'a', { ...(run ? { type: 'button', onclick: run } : { href }), class: 'crm-cal-open', 'data-id': id, title: title + ' · ' + about, text: title }),
     el('p', { class: 'crm-meta', text: about }), state === 'late' ? chip('Overdue', 'bad') : null) });
@@ -298,7 +298,7 @@ const taskEntry = (task) => calendarEntry({ day: task.dueOn, order: late(task) ?
   title: task.title, about: whoHas(task) + ' · ' + STATUS_LABEL[task.status].toLowerCase(), state: late(task) ? 'late' : task.status === 'done' ? 'done' : '',
   run: () => openTask(task.id) });
 
-function otherEntries({ bookings, interviews, followUps = [] }) {
+function otherEntries({ bookings, interviews, followUps = [], offers = [] }) {
   const wanted = (kind, list) => (['all', kind].includes(cal.kind) ? list : []);
   const timed = (item, entry) => (Number.isFinite(Date.parse(item.startsAt)) ? [calendarEntry({ ...entry, id: item.id, day: dublinDay(new Date(item.startsAt)),
     order: '0' + new Date(item.startsAt).toISOString(), title: timeOf(item.startsAt) + ' ' + entry.title })] : []);
@@ -312,6 +312,8 @@ function otherEntries({ bookings, interviews, followUps = [] }) {
     ...wanted('interviews', interviews).flatMap((item) => timed(item, { kind: 'interview', title: item.company + ' · ' + item.role, about: 'Interview · ' + item.customer, ...place(item) })),
     ...wanted('followUps', followUps).map((item) => calendarEntry({ day: item.dueOn, order: '3', kind: 'follow-up', id: item.id, title: item.company + ' · ' + item.role,
       about: 'Follow up · ' + item.customer, ...place(item) })),
+    ...wanted('followUps', offers).map((item) => calendarEntry({ day: item.dueOn, order: '1', kind: 'offer', id: item.id, title: item.company + ' · ' + item.role,
+      about: 'Last day to answer the offer · ' + item.customer, state: item.dueOn < dublinDay() ? 'late' : '', ...place(item) })),
   ];
 }
 
@@ -346,7 +348,9 @@ function paintCalendar() {
   say(cal.note, 'Loading calls and interviews…');
   shared('/api/staff/calendar?' + new URLSearchParams({ from: range.from, to: range.to })).then((answer) => {
     if (cal.ticket !== ticket) return;
-    const entries = [...own, ...otherEntries(answer)];
+    // The task to answer an offer and the offer stand on the same day: the offer is shown.
+    const offered = new Set((answer.offers || []).map((item) => 'offer-' + item.id));
+    const entries = [...own.filter((entry) => !offered.has(entry.id)), ...otherEntries(answer)];
     drawDays(entries);
     say(cal.note, entries.length ? 'Irish time. The filters above are for tasks only.' : none);
   }).catch((error) => { if (cal.ticket === ticket) say(cal.note, 'Calls and interviews could not load. ' + error.message, true); });
@@ -389,7 +393,7 @@ async function ensureData() {
   return tasks.data || { tasks: [], projects: [], team: [], me: tasks.me.email, canManage: false, canDelete: false };
 }
 
-// The links in a task's notes, as buttons: an Apply Desk task names the role that waits ("…/staff#apply-queue?match=…",
+// The links in a task's notes, as buttons: an ApplyJet task names the role that waits ("…/staff#apply-queue?match=…",
 // applydeskNeedsTask in server/applydesk-autopilot.mjs), and in a text box nobody can press it. A link to this console closes the sheet
 // and goes there; anything else opens in a new tab.
 function noteLinks(notes) {
@@ -418,7 +422,7 @@ function roleOfTask(person, notes) {
     const found = await findCustomer({ email: person.value }).then((customer) => customer && shared('/api/staff/candidates/' + encodeURIComponent(customer.id) + '/progress')).catch(() => null);
     if (asked !== mine) return; // another one was chosen meanwhile
     roles = found?.applications || [];
-    // The last one: the notes of an Apply Desk task name a role above the line of this list.
+    // The last one: the notes of an ApplyJet task name a role above the line of this list.
     box.fill([...notes.value.matchAll(ROLE_LINK)].map(([, id]) => id).filter((id) => roles.some((item) => item.id === id)).at(-1));
     box.hidden = !roles.length;
   };
@@ -540,8 +544,9 @@ function taskForm(data, task, comments, prefill = {}) {
   const about = el('div', { class: 'crm-about' });
   const drawAbout = () => {
     about.replaceChildren(...[task.contactEmail ? stopLine(task.contactEmail) : null, el('div', { class: 'portal-actions' }, quick,
+      task.customerId && task.roleId && tasks.me.can.has('ops') ? link('Open the role', roleAddress(task.customerId, task.roleId), { buttonStyle: 'secondary' }) : null,
       task.contactEmail ? button('Person and history', () => openPerson(task.contactEmail)) : null, noteLinks(task.notes)),
-    task.contactEmail ? customerLine({ email: task.contactEmail }) : null].filter(Boolean));
+    task.customerId || task.contactEmail ? customerLine({ id: (tasks.me.can.has('ops') && task.customerId) || '', email: task.contactEmail || '' }) : null].filter(Boolean));
   };
   const showQuick = () => { quick.textContent = task.status === 'done' ? 'Open again' : 'Mark done'; };
   if (task) { showQuick(); drawAbout(); }
@@ -660,12 +665,25 @@ function commentsBox(task, comments) {
   return { box: el('section', { class: 'crm-comments-box' }, el('h3', { text: 'Comments' }), list, form), send };
 }
 
+// The task of an address (#tasks?task=). The address stays while its sheet is open, and a way to another screen closes the sheet.
+const linkedTask = () => (location.hash.startsWith('#tasks?') ? new URLSearchParams(location.hash.split('?')[1]).get('task') || '' : '');
+let fromLink = '';
+function followTask() {
+  const id = linkedTask();
+  if (id === fromLink) return;
+  if (fromLink) closeSheet();
+  if (id) { fromLink = id; openTask(id); }
+}
 async function openTask(id) {
   const body = el('div', {}, el('p', { class: 'crm-meta', text: 'Loading…' }));
   // After a change the card this sheet was opened from is gone, and a new one has its place: that one gets the focus.
   const opener = document.activeElement;
   const shown = { board: tasks.board, list: tasks.rows, calendar: cal.box }[tasks.view];
-  openSheet({ kicker: 'Task', title: 'Task', body, closed: () => { if (!opener?.isConnected && onScreen(shown)) cardOf(shown, id)?.focus({ preventScroll: true }); } });
+  openSheet({ kicker: 'Task', title: 'Task', body, closed: () => {
+    if (linkedTask() === id) history.replaceState(history.state, '', location.pathname + location.search + '#tasks');
+    fromLink = '';
+    if (!opener?.isConnected && onScreen(shown)) cardOf(shown, id)?.focus({ preventScroll: true });
+  } });
   try {
     const [data, result] = await Promise.all([ensureData(), api('/api/staff/tasks/' + encodeURIComponent(id))]);
     if (!body.isConnected) return;
@@ -674,7 +692,7 @@ async function openTask(id) {
     const facts = el('p', { class: 'crm-meta', text: ['Created ' + when(task.createdAt) + ' by ' + nameOf(task.createdBy), task.doneAt ? 'done ' + when(task.doneAt) : ''].filter(Boolean).join(' · ') });
     body.replaceChildren(facts, ...taskForm(data, task, result.comments));
   } catch (error) {
-    if (body.isConnected) body.replaceChildren(el('p', { class: 'portal-feedback', 'data-error': true, text: error.message }));
+    if (body.isConnected) body.replaceChildren(el('p', { class: 'portal-feedback', 'data-error': true, role: 'alert', text: error.status === 404 ? 'This task is not here any more. It was deleted, or it belongs to somebody else.' : error.message }));
   }
 }
 
@@ -833,5 +851,8 @@ document.addEventListener('gh:new-task', (event) => { if (ready()) newTaskSheet(
 document.addEventListener('gh:open-task', (event) => { if (ready() && event.detail?.id) openTask(event.detail.id); });
 whenStaffReady((session) => {
   tasks.me = session;
-  if (session.can.has('tasks')) start();
+  if (!session.can.has('tasks')) return;
+  start();
+  window.addEventListener('hashchange', followTask);
+  followTask();
 });

@@ -94,11 +94,10 @@ function switchRow([integration,enabled]) {
   return item;
 }
 function interviewRow(event) {
-  const job=JSON.parse(event.vacancy_json);
-  const meeting=event.meeting_json ? JSON.parse(event.meeting_json) : null;
-  const zone=meeting?.timeZone||'Europe/Dublin';
-  const due=event.deadline ? 'Reply by '+new Intl.DateTimeFormat('en-IE',{dateStyle:'medium',timeStyle:'short',timeZone:zone}).format(new Date(event.deadline))+' ('+zone+')' : 'Reply deadline unconfirmed';
-  return row((job.pilotBoard?'Simulated interview':'Interview')+' · '+job.role+' at '+job.company+' · ',{email:event.email,tab:'jobs'},' · '+due);
+  const zone=event.timeZone||'Europe/Dublin';
+  const moment=value=>new Intl.DateTimeFormat('en-IE',{dateStyle:'medium',timeStyle:'short',timeZone:zone}).format(new Date(value))+' ('+zone+')';
+  return row((event.simulated?'Simulated interview':'Interview')+' · '+event.role+' at '+event.company+' · ',{id:event.candidateId,email:event.email,tab:'jobs',job:event.id},
+    ' · '+(event.startsAt?moment(event.startsAt):'no day and time yet')+(event.deadline?' · Reply by '+moment(event.deadline):''));
 }
 // The figures as label and value pairs in a compact grid.
 function figures(model) {

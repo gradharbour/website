@@ -763,7 +763,7 @@ const access = (data, more = {}) => call(olga, '/api/staff/access', { method: 'P
   const needs = (id, who, ago, more = {}) => add.role(id, who, { state: 'needs-person', reason: 'captcha', needs_person_at: iso(ago), state_at: iso(ago), ...more });
   needs('n1', 'cust1', 2); needs('n2', 'cust2', 2); needs('n3', 'cust1', 1, { assignee_email: 'ben@example.com' }); needs('n4', 'cust1', 1, {}); needs('n5', 'cust1', 30);
   assert.equal(await made.workNeedsDigest(site, iso()), 4);
-  assert.deepEqual(sent.map((one_) => [one_.to, one_.subject, ['n1', 'n2', 'n3', 'n4', 'n5'].filter((id) => one_.text.includes('Company ' + id))]).sort(), [['anna@example.com', 'Apply Desk: 2 items need a person', ['n1', 'n4']], ['ben@example.com', 'Apply Desk: 1 item needs a person', ['n3']], ['olga@example.com', 'Apply Desk: 1 item needs a person', ['n2']]]);
+  assert.deepEqual(sent.map((one_) => [one_.to, one_.subject, ['n1', 'n2', 'n3', 'n4', 'n5'].filter((id) => one_.text.includes('Company ' + id))]).sort(), [['anna@example.com', 'ApplyJet: 2 items need a person', ['n1', 'n4']], ['ben@example.com', 'ApplyJet: 1 item needs a person', ['n3']], ['olga@example.com', 'ApplyJet: 1 item needs a person', ['n2']]]);
   to(); needs('n6', 'cust1', 0.01); clock += 1800000;
   await made.workNeedsDigest(site, iso()); assert.deepEqual(to(), [], 'at most one an hour');
   clock += 1900000;

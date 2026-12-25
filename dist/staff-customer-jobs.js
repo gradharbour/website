@@ -3,13 +3,15 @@
 // change the application, record a sent one, put another CV on the role, write down an employer's email. The team decides on roles in the
 // Apply queue, and each role links to it.
 import { api, applicationLabels, dateLabel, plainText } from '/portal-shared.js';
-import { dublinDay } from '/staff-crm-kit.js';
+import { dayLabel, daysAhead, dublinDay } from '/staff-crm-kit.js';
 import { cvPanel } from '/staff-cv-panel.js';
 import { workBadge, workMenu } from '/staff-give.js';
+import { roleStory } from '/staff-timeline.js';
+import { boxesOf, canCarry, correctInterviewForm, employerMessageForm, interviewWords } from '/staff-interview.js';
 import { PLACES } from '/staff-lists.js';
 import { pick } from '/staff-pick.js';
 import { addedText } from '/staff-apply-queue-rules.js';
-import { act, chip, cvChip, el, facts, fold, labelled, later, line, miniForm, note, outLink, part, reached, shortList, stageChip, STAGE, when, words } from '/staff-customer-kit.js';
+import { act, chip, cvChip, el, facts, fold, labelled, later, line, miniForm, note, outLink, part, reached, shortList, stageChip, when } from '/staff-customer-kit.js';
 
 const LIMIT = 10;
 const ENDED = ['declined', 'closed', 'withdrawn'];
@@ -18,8 +20,6 @@ const FILTERS = [['applied', 'Applied', (item) => reached(item).submitted], ['wa
   ['rejected', 'Unsuccessful', (item) => item.stage === 'rejected'], ['ended', 'Closed, declined or withdrawn', (item) => ENDED.includes(item.stage)], ['all', 'All roles', () => true]];
 const EMAIL = [['received', 'Application received'], ['assessment', 'Assessment'], ['interview', 'Interview invitation'], ['offer', 'Offer'], ['rejection', 'Not progressing'], ['info', 'Employer update']];
 const EMAIL_TONE = { interview: 'good', offer: 'good', rejection: 'bad' };
-// A step that is behind the role reads otherwise than the same step as its state now.
-const STEP = { shortlisted: 'Found', approved: 'Approved' };
 // Where a role stands in the Apply queue while there is something left to do. A role that came while the engine was off is not in it yet.
 const QUEUE = { 'ready-to-decide': 'Ready to decide', 'ready-to-apply': 'Ready to apply', 'needs-person': 'Needs a person', 'waiting-customer': 'Waiting on customer' };
 // Who has it, while it is work of the team. The badge of the row and the button in it share it.
@@ -43,6 +43,7 @@ function jobs(pane, { applications, cvLimits }) {
   const open = new Set(wanted ? [wanted.id] : []);
   const kept = new Set(); // what was saved just now stays in sight, also when its new state belongs to another list
   let whole = Boolean(wanted);
+  if (pane.options.job && !wanted) pane.say('This role is not on the list of this customer any more. It was deleted.', true);
 
   const select = el('select', { onchange: () => { filter = select.value; whole = false; kept.clear(); show(); } });
   const search = el('input', { type: 'search', maxlength: '120', autocomplete: 'off', oninput: () => show() });
@@ -75,12 +76,22 @@ function jobs(pane, { applications, cvLimits }) {
     list.querySelector('[data-role="' + CSS.escape(item.id) + '"] summary')?.focus();
   }
 
+  // A note was added or taken away: only the line with the newest one is drawn again, and the timeline stays as the reader left it.
+  async function noted(item) {
+    const fresh = (await pane.again('progress').catch(() => null))?.applications;
+    if (!fresh) return;
+    roles = fresh;
+    const now = fresh.find((other) => other.id === item.id);
+    const line = list.querySelector('[data-role="' + CSS.escape(item.id) + '"] [data-note]');
+    if (now && line) { item.notes = now.notes; line.textContent = now.notes || 'None'; }
+  }
+
   function role(item) {
     const last = reached(item).submitted ? (item.submittedOn ? 'Applied ' + dateLabel(item.submittedOn) : 'Sent by email') : 'Found ' + dateLabel(item.timeline[0].date);
     const work = workOf(item, pane);
     const box = el('details', { class: 'cd-role', 'data-role': item.id, open: open.has(item.id) },
       el('summary', {}, el('span', { class: 'cd-role-what' }, el('strong', { text: item.role }), el('span', { text: item.company + (item.location ? ' · ' + item.location : '') })),
-        el('span', { class: 'cd-role-now' }, el('time', { text: last }), cvChip(item, cvLimits), work && workBadge(work), stageChip(item))));
+        el('span', { class: 'cd-role-now' }, el('time', { text: last }), ...daysAhead(item).map((mark) => chip(...mark)), cvChip(item, cvLimits), work && workBadge(work), stageChip(item))));
     const fill = () => { if (box.children.length === 1) box.append(...body(item, work)); };
     box.addEventListener('toggle', () => { if (box.open) { open.add(item.id); fill(); } else open.delete(item.id); });
     if (box.open) fill();
@@ -103,11 +114,11 @@ function jobs(pane, { applications, cvLimits }) {
         QUEUE[item.queue] ? queueLink(item, item.stage === 'shortlisted' ? 'Decide in the Apply queue' : 'Open in the Apply queue') : null,
         work && workMenu(work),
         sent ? opens('Change', (close) => changeForm(item, close), { 'aria-label': 'Change the application for ' + item.role }) : null,
-        sent ? opens('Add an employer email', (close) => emailForm(item, close)) : null,
+        sent ? opens('Add an employer email', (close) => messageForm(item, close)) : null,
         item.stage === 'approved' && !sent ? opens('Record as sent', (close) => sentForm(item, close)) : null,
         canCv ? opens(item.cvVersionId ? 'Put another CV on it' : 'Put a CV on it', (close) => cvForm(item, close)) : null), place,
       // Asking for a new CV can take an approval back: then the row says so.
-      item.cvVersionId ? cvPanel(item.cvVersionId, { asked: (takenBack) => { if (takenBack) saved(item, 'A new CV is asked for. The approval is taken back.').catch(() => {}); } }) : null,
+      item.cvVersionId ? cvPanel(item.cvVersionId, { story: false, asked: (takenBack) => { if (takenBack) saved(item, 'A new CV is asked for. The approval is taken back.').catch(() => {}); } }) : null,
       facts([
         ['CV', item.cvVersionId ? '' : 'None on this role yet'],
         ['Fit with their wishes', item.fit ? item.fit.score + ' of 100' + (item.fit.verdict ? ' · ' + item.fit.verdict : '') + (item.fit.flags?.length ? ' · ' + item.fit.flags.join(' · ') : '') : ''],
@@ -116,41 +127,47 @@ function jobs(pane, { applications, cvLimits }) {
         ['Cover letter', sent ? (item.coverLetter === 1 ? 'Sent' : item.coverLetter === 0 ? 'Not sent' : 'Not written down') : ''],
         ['Applied by', item.appliedBy === 'customer' ? 'The customer' : ''],
         ['Follow up on', item.followUpOn ? dateLabel(item.followUpOn) : '', item.followUpOn && item.followUpOn <= dublinDay() ? 'warn' : ''],
-        ['Team note', item.notes],
+        ['Interview', item.interview ? interviewWords(boxesOf(item.interview)) : ''],
+        ['What they offer', item.status === 'offer' ? item.offerTerms : ''],
+        ['Answer until', item.status === 'offer' && item.offerUntil ? dayLabel(item.offerUntil) : '', item.offerUntil && item.offerUntil <= dublinDay() ? 'warn' : ''],
+        ['Team note', sent ? el('span', { 'data-note': '', text: item.notes || 'None' }) : ''],
         ['Closed', item.closedAt ? dateLabel(item.closedAt) + (item.closedReason ? ' · ' + item.closedReason : '') : ''],
         ['Links', (item.url && !item.cvVersionId) || item.evidenceUrl ? el('span', { class: 'cd-ws-inline' }, item.url && !item.cvVersionId ? outLink(item.url, 'Job advert') : null, item.evidenceUrl ? outLink(item.evidenceUrl, 'Proof of sending') : null) : ''],
-        ['Steps', el('ol', { class: 'cd-steps' }, item.timeline.map((step) => el('li', {}, el('span', { text: STEP[step.stage] || STAGE[step.stage]?.[0] || words(step.stage) }),
-          el('small', { text: [step.date ? dateLabel(step.date) : '', step.note].filter(Boolean).join(' · ') }))))],
       ]),
-      sent ? emails(item) : null)];
+      sent ? emails(item, opens) : null, roleStory(item.id, { saved: () => noted(item) }))];
   }
 
-  function emails(item) {
-    if (!item.updates.length) return null;
-    return el('div', { class: 'cd-role-mail' }, el('h4', { text: 'Employer emails' }), shortList(item.updates.map((mail) => {
+  function emails(item, opens) {
+    // The interview is known from the older mailbox reader alone: a correction is written down as a new message.
+    const read = item.interview && !item.updates.some((mail) => mail.interview?.day) ? opens('Correct the interview', (close) => messageForm(item, close, boxesOf(item.interview))) : null;
+    if (!item.updates.length) return read && el('div', { class: 'cd-ws-actions' }, read);
+    return el('div', { class: 'cd-role-mail' }, el('h4', { text: 'Employer emails' }), read && el('div', { class: 'cd-ws-actions' }, read), shortList(item.updates.map((mail) => {
+      const edit = canCarry(mail.category) && (mail.interview || (mail.category === 'interview' && !read))
+        ? opens(mail.interview ? 'Correct the interview' : 'Add the interview', (close) => correctInterviewForm(mail, { saved: (text) => saved(item, text), onCancel: close }), { class: 'gh-link-button', 'aria-label': (mail.interview ? 'Correct the interview of ' : 'Add the interview of ') + (mail.subject || mail.label) }) : null;
       const remove = act('Delete', async () => {
         if (!window.confirm('Delete this employer email from the record? The customer no longer sees it.')) return;
         remove.disabled = true;
         try { await api('/api/staff/application-updates/' + encodeURIComponent(mail.id), { method: 'DELETE' }); await saved(item, 'Employer email deleted.'); }
         catch (error) { remove.disabled = false; pane.say('Not deleted: ' + error.message, true); }
       }, { class: 'gh-link-button', 'aria-label': 'Delete the email ' + (mail.subject || mail.label) });
-      return line(mail.subject || mail.label, [mail.sender, when(mail.receivedAt)].filter(Boolean).join(' · '), chip(mail.label, EMAIL_TONE[mail.category] || 'info'), pane.can.has('delete') ? remove : null);
+      return line(mail.subject || mail.label, [[mail.sender, when(mail.receivedAt)].filter(Boolean).join(' · '), mail.interview && interviewWords(mail.interview)], chip(mail.label, EMAIL_TONE[mail.category] || 'info'), edit, pane.can.has('delete') ? remove : null);
     }), '', 3));
   }
 
-  const changeForm = (item, onCancel) => miniForm('Change the application for ' + item.role, el('div', { class: 'cd-fields' },
-    labelled('Status', 'status', { options: Object.entries(applicationLabels), value: item.status }), labelled('Follow up on', 'followUpOn', { kind: 'date', value: item.followUpOn }),
-    labelled('Link to the proof (https)', 'evidenceUrl', { kind: 'url', maxlength: '2048', value: item.evidenceUrl, wide: true }), labelled('Team note', 'notes', { kind: 'textarea', rows: '2', maxlength: '1000', value: item.notes, wide: true })), 'Save', async (form) => {
+  const changeForm = (item, onCancel) => { const status = labelled('Status', 'status', { options: Object.entries(applicationLabels), value: item.status });
+    // An offer has two boxes more. They are sent only while the status is Offer.
+    const offer = [labelled('Answer until', 'offerUntil', { kind: 'date', value: item.offerUntil, hint: 'The lead gets a task. Take the day out once they have answered.' }), labelled('What they offer', 'offerTerms', { maxlength: '200', value: item.offerTerms, wide: true })];
+    const select = status.querySelector('select'), show = () => { for (const box of offer) box.hidden = box.querySelector('input').disabled = select.value !== 'offer'; };
+    select.addEventListener('change', show);
+    show();
+    return miniForm('Change the application for ' + item.role, el('div', { class: 'cd-fields' },
+    status, labelled('Follow up on', 'followUpOn', { kind: 'date', value: item.followUpOn }), ...offer,
+    labelled('Link to the proof (https)', 'evidenceUrl', { kind: 'url', maxlength: '2048', value: item.evidenceUrl, wide: true }), labelled('Add a team note', 'note', { kind: 'textarea', rows: '2', maxlength: '1000', wide: true })), 'Save', async (form) => {
     await api('/api/staff/applications/' + encodeURIComponent(item.applicationId), { method: 'PATCH', data: { ...Object.fromEntries(new FormData(form)), previousUpdatedAt: item.updatedAt } });
     await saved(item, 'Application for ' + item.role + ' saved.');
-  }, { onCancel });
+  }, { onCancel }); };
 
-  const emailForm = (item, onCancel) => miniForm('An employer email about ' + item.role, el('div', { class: 'cd-fields' },
-    labelled('What it says', 'category', { options: EMAIL, value: 'interview' }), labelled('Arrived on', 'receivedOn', { kind: 'date', required: true, max: dublinDay(), value: dublinDay() }),
-    labelled('From', 'sender', { maxlength: '200' }), labelled('Subject', 'subject', { maxlength: '200' })), 'Add', async (form) => {
-    await api('/api/staff/applications/' + encodeURIComponent(item.applicationId) + '/updates', { method: 'POST', data: Object.fromEntries(new FormData(form)) });
-    await saved(item, 'Employer email added. The customer sees it with this application.');
-  }, { onCancel });
+  const messageForm = (item, onCancel, known = null) => employerMessageForm(item, EMAIL, { known, onCancel, saved: (text) => saved(item, text) });
 
   const sentForm = (item, onCancel) => miniForm('Record ' + item.role + ' as sent', [note(item.cvFilename ? 'CV used: ' + item.cvFilename : 'No CV on this role: put the one you sent on it first, or go on without.'), el('div', { class: 'cd-fields' },
     labelled('Sent on', 'submittedOn', { kind: 'date', required: true, max: dublinDay(), value: dublinDay() }), labelled('Follow up on', 'followUpOn', { kind: 'date' }),
@@ -169,7 +186,7 @@ function jobs(pane, { applications, cvLimits }) {
   if (wanted) setTimeout(() => {
     const row = list.querySelector('[data-role="' + CSS.escape(wanted.id) + '"]');
     row?.classList.add('is-focus');
-    row?.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    row?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   });
   return part('', el('div', { class: 'cd-ws-tools' }, el('label', {}, 'Show', select), el('label', { class: 'cd-ws-find' }, 'Find', search)), count, list);
 }

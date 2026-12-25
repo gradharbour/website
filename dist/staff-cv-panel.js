@@ -1,10 +1,12 @@
 // One tailored CV as the team judges it, the same in Jobs applied, CVs and the Apply queue: its real pages, its score with the parts, the words
 // of the advert it has and lacks, what was checked, the other versions, a comparison, the files, and "Improve CV", which asks for a new one.
-//   cvPanel(cvId, { asked })   the panel, which loads itself (GET /api/staff/cvs/:id). asked(): a new CV was asked for.
+//   cvPanel(cvId, { asked, story })   the panel, which loads itself (GET /api/staff/cvs/:id). asked(): a new CV was asked for. story: false where
+//   the page shows what happened with the role itself (staff-timeline.js).
 // The limits and the words of a score are those of staff-scores.js. What was never measured is left out and never shown as a zero.
 import { api } from '/portal-shared.js';
 import { cvPages, cvText, openLarge } from '/staff-cv-view.js';
-import { act, copyButton, el, labelled, meter, miniForm, note, outLink, person, plural, when } from '/staff-customer-kit.js';
+import { act, copyButton, el, fold, labelled, meter, miniForm, note, outLink, person, plural, when } from '/staff-customer-kit.js';
+import { roleStory } from '/staff-timeline.js';
 import { KEPT_MISSING, limitsOf, points, scorer, scoreTone, scoreWord, wordsGained } from '/staff-scores.js';
 
 const WORDS = 10; // words shown before "Show all N"
@@ -93,7 +95,7 @@ async function comparison(cv, other, names) {
 }
 
 // ---------- The panel ----------
-export function cvPanel(first, { asked = () => {} } = {}) {
+export function cvPanel(first, { asked = () => {}, story = true } = {}) {
   const root = el('section', { class: 'cvp', 'aria-label': 'The CV and its score' });
   let turn = 0; // an answer that comes after somebody chose another version is dropped
   const load = async (id, focus = '') => {
@@ -160,7 +162,7 @@ export function cvPanel(first, { asked = () => {} } = {}) {
     const links = [cv.cv.runId && el('a', { class: 'd-link', href: '#control?run=' + encodeURIComponent(cv.cv.runId), text: 'The run that wrote it' }), cv.role.jobUrl && outLink(cv.role.jobUrl, 'Job advert'),
       cv.contacts && el('a', { class: 'd-link', href: '#hiring-contacts?role=' + encodeURIComponent(cv.role.id), text: plural(cv.contacts, 'HR contact') })].filter(Boolean);
     return [el('div', { class: 'cvp-top' }, versions, compare), el('div', { class: 'cvp-body' }, pages, side), row, cv.improve.no ? note('No new CV can be asked for now. ' + cv.improve.no) : null, place,
-      el('div', { class: 'cd-ws-inline' }, el('span', { class: 'cd-ws-sub', text: cv.cv.filename }), links)].filter(Boolean);
+      el('div', { class: 'cd-ws-inline' }, el('span', { class: 'cd-ws-sub', text: cv.cv.filename }), links), story && fold('What happened with this role', '', () => roleStory(cv.role.id))].filter(Boolean);
   }
 
   // "Improve CV" asks for a new version with a note for the writer. The team decides about the new one as about every CV.

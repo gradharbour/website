@@ -40,28 +40,78 @@ function interviewView(interview) {
 
 // The interviews of these roles (matches.id, as a JSON list in one bound value): Map of role id -> what interviewFrom says. A message that the
 // mailbox reader took for an invitation and the team put back is none (employerMisread, customer-services.mjs).
-async function interviewsOf(db, roleIds) {
+const interviewsOf = (db, roleIds) => interviewsBy((sql, ...values) => all(stmt(db, sql, ...values)), roleIds);
+async function interviewsBy(read, roleIds) {
   if (!roleIds.length) return new Map();
   const ids = JSON.stringify(roleIds);
-  const [messages, mail] = await Promise.all([all(stmt(db, `SELECT a.match_id AS id, u.received_at AS at, u.category, u.meeting_json AS meeting, 0 AS mail
+  const [messages, mail] = await Promise.all([read(`SELECT a.match_id AS id, u.received_at AS at, u.category, u.meeting_json AS meeting, 0 AS mail
       FROM application_updates u JOIN applications a ON a.id = u.application_id
-      WHERE a.match_id IN (SELECT value FROM json_each(?1)) AND u.category IN ('interview', 'info') ORDER BY u.received_at, u.created_at`, ids)),
-    all(stmt(db, `SELECT e.work_id AS id, e.received_at AS at, e.category, e.meeting_json AS meeting, 1 AS mail FROM job_mail_events e LEFT JOIN applications a ON a.match_id = e.work_id
+      WHERE a.match_id IN (SELECT value FROM json_each(?1)) AND u.category IN ('interview', 'info') ORDER BY u.received_at, u.created_at`, ids),
+    read(`SELECT e.work_id AS id, e.received_at AS at, e.category, e.meeting_json AS meeting, 1 AS mail FROM job_mail_events e LEFT JOIN applications a ON a.match_id = e.work_id
       WHERE e.work_id IN (SELECT value FROM json_each(?1)) AND (e.category = 'interview-cancelled' OR (e.category IN ('interview', 'interview-rescheduled')
         AND (a.id IS NULL OR a.first_interview_at IS NOT NULL OR (a.status <> 'submitted' AND NOT EXISTS (SELECT 1 FROM application_status_events s
           WHERE s.application_id = a.id AND s.status = 'submitted' AND s.occurred_at >= e.received_at)))))
-      ORDER BY e.received_at, e.provider_id`, ids))]);
+      ORDER BY e.received_at, e.provider_id`, ids)]);
   const of = new Map(roleIds.map((id) => [id, []]));
   for (const message of [...mail, ...messages]) of.get(message.id)?.push(message);
   return new Map([...of].map(([id, list]) => [id, interviewFrom(list)]));
 }
 
+// The newest word of the employer on the application a is a no, also when nobody has changed its status yet. The customer's page says the same
+// (refused, dist/customer-job.js); customerProgress has the rule in code. A no that the mailbox reader took from an email sets the status itself.
+const EMPLOYER_REFUSED = `COALESCE((SELECT y.category FROM (SELECT category, received_at AS at, 1 AS place FROM application_updates WHERE application_id = a.id
+        UNION ALL SELECT category, received_at, 0 FROM job_mail_events WHERE work_id = a.match_id AND category NOT IN ('receipt', 'review')) y
+        ORDER BY y.at DESC, y.place DESC LIMIT 1), '') = 'rejection'`;
+
+// The interviews that stand, for the lists of the team (operations-views.mjs, application-admin.mjs): what the customer's page says of them, so
+// a cancelled one is none, and neither is one of a role whose employer said no after it. range: { start, end } keeps the ones that start in that
+// time. Without it the roles that wait for a time are in it too (interview: null). pilot: only the roles of the controlled pilot.
+// customer, role: only theirs.
+// Rows: { id (applications.id), matchId, candidateId, email, customer, company, role, board, interview }.
+async function interviewRoles(base, { range = null, pilot = null, customer = null, role = null } = {}) {
+  const db = gatherReads(base);
+  const about = (table, cause) => `SELECT ${cause} AS matchId FROM ${table} WHERE x.meeting_json IS NOT NULL
+      AND (?1 IS NULL OR (julianday(json_extract(x.meeting_json, '$.start')) >= julianday(?1) AND julianday(json_extract(x.meeting_json, '$.start')) < julianday(?2)))`;
+  const rows = await all(stmt(db, `SELECT a.id, m.id AS matchId, m.candidate_id AS candidateId, c.email, m.company, m.role, COALESCE(${CUSTOMER_NAME}, c.email) AS customer,
+      json_extract(dw.vacancy_json, '$.pilotBoard') AS board
+    FROM (${about('application_updates x JOIN applications b ON b.id = x.application_id', 'b.match_id')} UNION ${about('job_mail_events x', 'x.work_id')}
+      ${range ? '' : "UNION SELECT match_id FROM applications WHERE status = 'interview'"}) w
+    JOIN matches m ON m.id = w.matchId JOIN applications a ON a.match_id = m.id JOIN candidates c ON c.id = m.candidate_id ${CUSTOMER_NAME_JOINS}
+    LEFT JOIN delegated_work dw ON dw.id = m.id
+    WHERE a.status NOT IN ('rejected', 'withdrawn') AND (?5 IS NULL OR m.candidate_id = ?5) AND (?6 IS NULL OR m.id = ?6) AND (?3 IS NULL OR (c.email = ?3 AND json_extract(dw.vacancy_json, '$.pilotBoard') = ?4))
+      AND NOT ${EMPLOYER_REFUSED}
+    ORDER BY a.updated_at DESC, a.id LIMIT 500`, range?.start || null, range?.end || null, pilot?.candidate || null, pilot?.board || null, customer, role));
+  const found = await interviewsOf(db, rows.map((row) => row.matchId));
+  return rows.map((row) => ({ ...row, interview: found.get(row.matchId) })).filter(({ interview }) => {
+    if (!interview) return !range;
+    const start = Date.parse(interview.start);
+    return interview.state !== 'cancelled' && (!range || (start >= Date.parse(range.start) && start < Date.parse(range.end)));
+  });
+}
+
 // ---------- In words ----------
+// Still to come: until it ends, or an hour after its start when nobody said how long it takes.
+const interviewAhead = (interview, at = now()) => Boolean(interview?.start) && interview.state !== 'cancelled'
+  && (interview.end ? Date.parse(interview.end) : Date.parse(interview.start) + INTERVIEW_MINUTES * 60000) > Date.parse(at);
+// The Irish day of an interview that is still to come, or null.
+const interviewDay = (interview) => (interviewAhead(interview) ? todayInDublin(Date.parse(interview.start)) : null);
+// The two days a card or a row says of a role: of the interview to come (interviewOn) and the last one to answer an offer (offerUntil). Map of
+// role id -> both, only for the roles that have one. read: the list of readTogether, so it goes in the same call as what else is asked for.
+async function roleDays(read, roleIds) {
+  if (!roleIds.length) return new Map();
+  const [rows, interviews] = await Promise.all([read(`SELECT a.match_id AS id, a.status, CASE WHEN a.status = 'offer' THEN nullif(a.offer_until, '') END AS offerUntil, ${EMPLOYER_REFUSED} AS refused FROM applications a
+    WHERE a.match_id IN (SELECT value FROM json_each(?)) AND a.status IN ('submitted', 'interview', 'offer')`, JSON.stringify(roleIds)), interviewsBy(read, roleIds)]);
+  return new Map(rows.map((row) => [row.id, { interviewOn: row.refused ? null : interviewDay(interviews.get(row.id)), offerUntil: row.offerUntil }]).filter(([, days]) => days.interviewOn || days.offerUntil));
+}
 const interviewZone = (zone) => (zone === 'Europe/Dublin' ? 'Irish time' : zone === 'UTC' ? 'UTC' : zone.split('/').at(-1).replaceAll('_', ' ') + ' time');
 // "Tuesday 5 January 2027, 14:00 (Irish time)": in the zone the employer used, as the customer's page says it.
+// To make the two formats takes far more time than to use them, so they are kept by zone: a timeline can name a hundred interviews.
+const interviewFormats = new Map();
 function interviewWhen({ start, timeZone }) {
-  const part = (options) => new Intl.DateTimeFormat('en-IE', { timeZone, ...options }).format(new Date(start));
-  return part({ weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).replace(',', '') + ', ' + part({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) + ' (' + interviewZone(timeZone) + ')';
+  if (!interviewFormats.has(timeZone)) interviewFormats.set(timeZone, [{ weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }]
+    .map((options) => new Intl.DateTimeFormat('en-IE', { timeZone, ...options })));
+  const [day, time] = interviewFormats.get(timeZone).map((format) => format.format(new Date(start)));
+  return day.replace(',', '') + ', ' + time + ' (' + interviewZone(timeZone) + ')';
 }
 
 // The lines of an email about it.

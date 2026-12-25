@@ -121,12 +121,12 @@ const cvPanel = index.slice(index.indexOf('id="cv"'), index.indexOf('id="cv-rese
 for (const text of [cvPanel, preview, await read('dist/cv-score.js')]) assert.doesNotMatch(text, /ATS score/i, 'the checker never calls it an ATS score');
 
 // Staff screens: one file says what a score means (dist/staff-scores.js), with the server's own numbers. ATS Hound: the server refuses
-// a new CV under the lowest score (AGENT_ATS_FLOOR), the CV maker aims for the goal (core.py). A requirements match (%) keeps 80 and 65.
+// a new CV under the lowest score (AGENT_ATS_FLOOR), the CV maker takes nothing under it and aims for the goal (applyjet/). A requirements match (%) keeps 80 and 65.
 const { KEPT_MISSING, SCORERS, scoreText, scoreTip, scoreTone, scoreWord, wordsGained } = await import('../dist/staff-scores.js');
 const inFile = async (path, rule) => Number(rule.exec(await read(path))[1]);
 assert.equal(SCORERS['ats-hound'].lowest, await inFile('server/agents.mjs', /^const AGENT_ATS_FLOOR = (\d+);/m), 'the page and the server hold the same lowest score');
-assert.equal(SCORERS['ats-hound'].lowest, await inFile('apply-desk/applydesk/core.py', /^ATS_FLOOR = (\d+)/m), 'and so does the CV maker');
-assert.equal(SCORERS['ats-hound'].goal, await inFile('apply-desk/applydesk/core.py', /^ATS_TARGET = (\d+)/m), 'the page and the CV maker hold the same goal');
+assert.equal(SCORERS['ats-hound'].lowest, await inFile('applyjet/tools/gradharbour.py', /^ATS_LOWEST = (\d+)/m), 'and so does the CV maker');
+assert.equal(SCORERS['ats-hound'].goal, await inFile('applyjet/gradharbour/rules/CV-RULES.md', /aim (\d+) \(`resume\.limits\.aim`\)/), 'the page and the CV maker hold the same goal');
 for (const [kind, goal, lowest, words] of [['ats-hound', 85, 60, ['Good', 'Below the goal', 'Not accepted']], ['requirements', 80, 65, ['Good', 'Below the goal', 'Low']]]) {
   for (let score = 0; score <= 100; score++) {
     const step = score >= goal ? 0 : score >= lowest ? 1 : 2;

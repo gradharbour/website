@@ -146,7 +146,7 @@ function paintStrip() {
 }
 function paintTool() {
   const { agents, reads, runsToday, runsMost } = s.tool, tool = agents.find((one) => one.version) || agents[0];
-  const words = !tool ? ['No tool is connected yet. Make its key in Settings.'] : [[tool.name, tool.version].filter(Boolean).join(' '), tool.lastSeenAt ? 'last seen ' + shortWhen(tool.lastSeenAt) : 'never seen', tool.nextRunAt && Date.parse(tool.nextRunAt) > Date.now() ? 'next run ' + shortWhen(tool.nextRunAt) : '',
+  const words = !tool ? ['No tool is connected yet. Make its key under Team.'] : [[tool.name, tool.version].filter(Boolean).join(' '), tool.lastSeenAt ? 'last seen ' + shortWhen(tool.lastSeenAt) : 'never seen', tool.nextRunAt && Date.parse(tool.nextRunAt) > Date.now() ? 'next run ' + shortWhen(tool.nextRunAt) : '',
     reads ? '' : 'it does not read these settings yet', runsToday ? runsToday + ' of ' + plural(runsMost, 'cloud run') + ' today' : ''];
   // More than fit in one question: first those who can be asked for now and were not asked for yet, so the next press takes the rest.
   const running = s.rows.filter((row) => row.running), free = running.length > MOST ? running.filter((row) => row.state === 'running' && !row.now && !row.orders.length) : [], next = free.length ? free : running;
@@ -407,10 +407,12 @@ let read = ''; // what of the address is on screen already
 const write = (how, more) => { const next = address(more); read = next.split('?')[1] || ''; history[how](how === 'pushState' ? null : history.state, '', location.pathname + location.search + next); };
 const stay = (more) => { if (/^#(control|engine)\b/.test(location.hash)) write('replaceState', more); };
 const inAddress = () => { const { customer, state } = Object.fromEntries(new URLSearchParams(location.hash.split('?')[1] || '')); return { customer, state }; };
+let shownRun = '';
 function openRun(id, opener = null) {
   const now = s.view === 'runs' ? inAddress() : {}, from = startedFrom();
   stay({ ...now, run: id });
-  runSheet(id, { opener, closed: () => { stay(now); giveBack(from); } });
+  shownRun = id;
+  runSheet(id, { opener, closed: () => { shownRun = ''; stay(now); giveBack(from); } });
 }
 function showSettings(id) {
   const row = rowOf(id), from = startedFrom();
@@ -444,9 +446,11 @@ async function withCustomers(next) {
 }
 function readAddress() {
   const [name, query = ''] = location.hash.slice(1).split('?');
-  if (!['control', 'engine'].includes(name) || (s.view && read === query)) return;
-  read = query;
+  // A link in the sheet of a run, or the way back: the sheet goes with its address, and the address stays as it is.
+  if (shownRun && new URLSearchParams(query).get('run') !== shownRun) closeSheet();
   const at = Object.fromEntries(new URLSearchParams(query));
+  if (!['control', 'engine'].includes(name) || (s.view && read === query && (at.run || '') === shownRun)) return;
+  read = query;
   s.view = at.run && !at.view ? 'runs' : VIEWS.some(([id]) => id === at.view) ? at.view : 'customers';
   show(at);
   if (at.run) openRun(at.run);

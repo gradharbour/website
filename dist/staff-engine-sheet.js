@@ -216,7 +216,7 @@ export async function openSettings({ id, name = '', opener = null, tab = 'search
       problem ? act(problem[0] + ': go there', () => leaveFor({ tab: problem[1], part: problem[2] })) : null,
       note(usedSince ? 'The tool works with these settings since ' + shortWhen(usedSince) + '.' : toolReads ? 'The tool takes these settings with its next run.' : 'No tool that reads these settings is connected yet. They are kept for it.'),
       el('p', { class: 'es-line' }, el('span', { text: changed ? 'Last change ' + shortWhen(changed.updatedAt) + ' by ' + changed.updatedBy : 'Nothing was changed for this customer yet.' }),
-        changed ? el('button', { type: 'button', class: 'gh-link-button', text: 'History', onclick: () => leaveFor({ tab: 'timeline' }) }) : null));
+        changed ? el('button', { type: 'button', class: 'gh-link-button', text: 'History', onclick: () => leaveFor({ tab: 'timeline', topic: 'runs' }) }) : null));
   }
   function draw() {
     const kept = typed.size;

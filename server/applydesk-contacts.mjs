@@ -338,10 +338,11 @@ function hcContactFinder(contacts) {
   return (role) => hcRoleContacts(role, [...new Set([...(byDomain.get(hcRoleDomain(role.url)) || []), ...(byCompany.get(hcCompanyKey(role.company)) || [])])]);
 }
 
-async function hcStaffList(env) {
+// role: the one a link leads to. It is in the answer also when there are many newer ones.
+async function hcStaffList(env, role = '') {
   const db = env.DB;
   const [roles, contacts, sends, optouts] = await Promise.all([
-    all(stmt(db, HC_ROLE_SQL + ` ORDER BY appliedAt DESC LIMIT ${HC_ROLE_LIMIT}`)),
+    all(stmt(db, HC_ROLE_SQL + ` ORDER BY m.id = ? DESC, appliedAt DESC LIMIT ${HC_ROLE_LIMIT}`, role)),
     all(stmt(db, HC_CONTACT_SQL)),
     all(stmt(db, 'SELECT email, match_id AS matchId, sent_by AS sentBy, sent_at AS sentAt FROM hiring_contact_sends')),
     stmt(db, 'SELECT COUNT(*) AS n FROM hiring_contact_optouts').first(),
@@ -437,7 +438,7 @@ async function hiringContactsStaffRoute(request, env, url, user) {
   const { pathname } = url;
   if (pathname === '/api/staff/hiring-contacts') {
     if (request.method !== 'GET') fail(405, 'Use GET to read hiring contacts.');
-    return hcStaffList(env);
+    return hcStaffList(env, field(url.searchParams.get('role'), 'Role', 200));
   }
   if (pathname === '/api/staff/hiring-contacts/draft') {
     if (request.method !== 'GET') fail(405, 'Use GET to read a draft.');

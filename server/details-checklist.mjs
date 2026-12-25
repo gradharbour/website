@@ -1,5 +1,5 @@
 // The details checklist (Deepak, 13 Dec 2026: "a check list of information we need to ask customers, and it can be updated with new
-// info"). One list of what Apply Desk needs from a customer: every answer of the form (DETAILS_FORM), the CV, the job mailbox and a few
+// info"). One list of what ApplyJet needs from a customer: every answer of the form (DETAILS_FORM), the CV, the job mailbox and a few
 // ticks. It asks for details only, never for a consent or an approval (Deepak, 23 Dec 2026). Each item is done, missing or out of date, with
 // a plain reason. The customer has the same list on their page, in GET /api/me/details (customer-dashboard.mjs).
 // Routes:

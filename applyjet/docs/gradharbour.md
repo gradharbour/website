@@ -22,7 +22,7 @@ ApplyJet does the job work for all customers of GradHarbour at the same time: it
 1. **One key for each computer** (`applyjet-office`, `applyjet-cloud`), in `%USERPROFILE%\.gradharbour\agents\<name>.env`, saved by the owner and never pasted into a chat. A new run with the same key takes the place of the older one, so two computers must not share a key. And GradHarbour shows who did what.
 2. **A place outside every repo** for the customers' files (`APPLYJET_CLIENTS`, `APPLYJET_DB`). Is there a `data/applyjet.db` already? Move it there first.
 3. **Each new customer, once.** `start` (below) fetches what she told GradHarbour. It writes a draft of her facts from her form and her own CV, and sends the draft to the team. They read it, correct it and confirm it on her page in Operations. Only the confirmed text comes back, no CV goes out before that, and the work for her starts by itself. `python tools/clients.py check nora-byrne` says what is missing.
-4. **One worker for each job.** The daily work must be on for her at GradHarbour (Operations > Customers > her page), because ApplyJet stops for everybody who is paused there. But switch off Apply Desk's own cloud run, which starts every 2 hours: it would do the same work a second time.
+4. **One worker for each job.** The daily work must be on for her at GradHarbour (Operations > Customers > her page), because ApplyJet stops for everybody who is paused there. But switch off the older run's own cloud run, which starts every 2 hours: it would do the same work a second time.
 
 ## Every hour, for all of them: one command
 
@@ -74,12 +74,12 @@ python tools/gradharbour.py push --all           # shows what would go, what wai
 
 - **Something broke or you pressed Ctrl+C?** Run the same command again. Every record has its own key, so nothing is there twice.
 - **Nothing goes out** for a CV under the team's lowest ATS score or with a failed check, for facts that nobody confirmed, for a role that nobody has read, with details of another person in it, for an employer the customer never wants, over their daily limit, or after their service has ended. The reason is printed, and the next push tries again. What GradHarbour refused for good is not sent again until something about it changes.
-- **"Apply Desk cloud run has stopped"** is a task GradHarbour gives its owner when no run was reported for 6 hours. At night that is normal. While the task is open there is no second one.
+- **"ApplyJet cloud run has stopped"** is a task GradHarbour gives its owner when no run was reported for 6 hours. At night that is normal. While the task is open there is no second one.
 
 | `roster` says | What it means |
 |---|---|
 | `new` | a client now, paused until step 3 above is done |
-| `paused` | the team paused Apply Desk for them at GradHarbour, so they are paused here too. `back`: it is on again |
+| `paused` | the team paused ApplyJet for them at GradHarbour, so they are paused here too. `back`: it is on again |
 | `left` | no live service for search or applications. Paused here, nothing is deleted |
 | `DELETE NOW` | they asked GradHarbour to delete their data: delete them here the same day with the command it prints |
 | `unsure` | the email or phone of this customer is on a record here, but it can't be told that it is the same person. Nobody is linked. Correct the wrong record and run it again |

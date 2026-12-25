@@ -6,7 +6,7 @@
 <meta name="robots" content="noindex"><meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <title>GradHarbour operations</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png"><script src="theme.js"></script><script src="/staff-side.js"></script>
 <link rel="stylesheet" href="hirebridge.css"><link rel="stylesheet" href="portal.css"><link rel="stylesheet" href="/funnel.css"><link rel="stylesheet" href="/dash.css"><link rel="stylesheet" href="/customer-v2.css"><link rel="stylesheet" href="/dash-premium.css"><link rel="stylesheet" href="/dash-polish.css"><link rel="stylesheet" href="/staff-premium.css"><link rel="stylesheet" href="/staff-crm.css">
-<link rel="stylesheet" href="/staff-customers.css"><link rel="stylesheet" href="/staff-jobs-found.css"><link rel="stylesheet" href="/staff-control.css"><link rel="stylesheet" href="/staff-work.css">
+<link rel="stylesheet" href="/staff-customers.css"><link rel="stylesheet" href="/staff-jobs-found.css"><link rel="stylesheet" href="/staff-control.css"><link rel="stylesheet" href="/staff-work.css"><link rel="stylesheet" href="/timeline.css">
 <script defer src="/account-menu.js"></script>
 <script type="module" src="/live.js"></script>
 <script type="module" src="staff.js"></script>
@@ -272,7 +272,7 @@
     <thead><tr><th scope="col">Entry</th><th scope="col">State</th><th scope="col">Kind</th><th scope="col">To fix</th><th scope="col">Updated</th></tr></thead>
     <tbody id="kb-rows" data-compact="8"></tbody></table></div>
   <details class="s-fold kb-more"><summary>Refresh, export and copy</summary>
-    <p>A published entry is used by the WhatsApp assistant, the reply templates or Apply Desk, as chosen in the entry. The public pages do not read it yet.</p>
+    <p>A published entry is used by the WhatsApp assistant, the reply templates or ApplyJet, as chosen in the entry. The public pages do not read it yet.</p>
     <div class="portal-actions"><button class="button secondary" id="kb-refresh" type="button">Refresh library</button>
       <a class="button secondary" id="kb-export" href="/api/staff/knowledge/export" download="gradharbour-knowledge.json">Export published</a>
       <button class="button secondary" id="kb-import" type="button" hidden>Copy current templates into the library</button></div>
@@ -408,7 +408,7 @@
   </details>
 </section>
 <section class="portal-panel" id="agents" data-need="audit" hidden>
-  <h2>Apply Desk agents</h2>
+  <h2>Keys for ApplyJet and Scrape Studio</h2>
   <p>Each agent has its own key and works for one named person at a time. A key is shown once.</p>
   <button class="button secondary" id="refresh-agents" type="button">Refresh agents</button>
   <div class="s-agent-key" id="agent-key" hidden>
@@ -427,15 +427,18 @@
   </details>
 </section>
 <section class="portal-panel" id="activity" data-need="audit" hidden>
-  <h2>Activity log</h2><p>Every change and log-in by customers, the team, agents and the website, each with a tracking ID.</p>
+  <h2>Activity log</h2><p>Every change and log-in by customers, the team, agents and the website, by day. Each has a tracking ID.</p>
   <button class="button secondary" id="refresh-staff-activity" type="button">Refresh activity</button>
   <form class="portal-form s-activity-form" id="activity-search" role="search">
     <label>Search<input name="q" type="search" maxlength="120" autocomplete="off"></label>
+    <label>Show<select name="topic"><option value="">Everything</option></select></label>
+    <span id="activity-customer"></span>
     <label>Who<select name="kind"><option value="">Everyone</option><option value="customer">Customers</option><option value="staff">Team</option><option value="agent">Agents</option><option value="system">System</option><option value="visitor">Website</option></select></label>
+    <label>From<input name="from" type="date"></label>
+    <label>To<input name="to" type="date"></label>
     <button class="button secondary" type="submit">Search</button>
   </form>
-  <ul id="staff-activity" class="portal-list" data-compact="8" data-compact-pager="more-activity"></ul>
-  <button class="button secondary" id="more-activity" type="button" hidden>Show earlier</button>
+  <div id="staff-activity"></div>
   <p id="activity-feedback" class="portal-feedback" role="status" hidden></p>
 </section>
 </div>

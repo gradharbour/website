@@ -107,6 +107,7 @@ const role = (who, offset, company, { decision = 'approved', status = 'submitted
   return id;
 };
 const acme = role('ada', -2, 'Acme GmbH', { status: 'interview', cv: 88, notes: 'First talk on Monday', followUp: day(2) });
+put('UPDATE matches SET eval_json = ?, fit_json = ? WHERE id = ?', JSON.stringify({ confidence: 'high', real: 'Posted 3 days ago', gaps: ['dbt'], lead: ['Power BI'], rows: [{ need: 'Owns the reports', weight: 5, fit: 'strong', proof: 'Three years of it' }] }), JSON.stringify({ score: 4, verdict: 'Good fit' }), acme);
 const birch = role('ada', -5, 'Birch AG', { cv: 74 });
 const cedar = role('ada', -9, 'Cedar SE', { status: 'rejected' });
 const dune = role('ada', -1, 'Dune GmbH', { status: null, cv: 91 });
@@ -380,12 +381,14 @@ try {
   {
     await page.click(card('ada') + ' .cd-name');
     await page.until(loaded, "ada's window");
-    assert.deepEqual(await texts(page, '.cd-ws [role="tab"]'), ['Overview', 'Jobs applied', 'Details', 'Services', 'CVs', 'Emails & reports', 'Account']);
+    assert.deepEqual(await texts(page, '.cd-ws [role="tab"]'), ['Overview', 'Jobs applied', 'Timeline', 'Details', 'Services', 'CVs', 'Emails & reports', 'Account']);
     await place(page, '#customers?customer=ada&tab=overview');
     assert.equal(await page.run('document.activeElement.textContent'), 'Overview');
     await page.press('ArrowRight');
     await page.press('ArrowRight');
+    await page.press('ArrowRight');
     await page.sees('.cd-ws [aria-selected="true"]', 'Details');
+    await page.press('ArrowLeft');
     await page.press('ArrowLeft');
     await page.press('ArrowLeft');
     await page.press('ArrowLeft');
@@ -416,6 +419,9 @@ try {
     // An address with a role in it, as the customer's dashboard and the Apply queue link to; then a link to another screen closes the window.
     await page.goto('/staff#customers?customer=ada&tab=jobs&job=a-' + acme);
     await page.sees('.cd-ws .cd-role.is-focus[open]', 'Acme GmbH');
+    // Its name stands under the tabs, however long the opened role is: the tabs cover what is behind them.
+    await page.until(`(() => { const tabs = document.querySelector('.cd-ws-tabs').getBoundingClientRect().bottom, name = document.querySelector('.cd-role.is-focus summary').getBoundingClientRect().top;
+      return document.querySelector('.cd-role.is-focus .st-role') && name >= tabs && name < tabs + 60; })()`, 'the name of the role under the tabs');
     await page.run(`location.hash = '#tasks'`);
     await page.gone('.cd-ws');
     await place(page, '#tasks');
@@ -550,12 +556,32 @@ try {
     assert.ok(!/Abilities|Other words|Improve CV/.test(all), all);
     await page.until(`document.querySelectorAll('.cd-role[open] .cvp canvas').length === 1`, 'the page of the CV');
     await page.click('.cd-role[open] .button', 'Change');
+    await page.gone('.cd-role-form [name="offerUntil"]');
     await page.pick('.cd-role-form [name="status"]', 'offer');
-    await page.type('.cd-role-form [name="notes"]', 'They made an offer');
+    // An offer has its last day to answer and what they offer: on the role, and the day as a task (25 Dec 2026).
+    await page.pick('.cd-role-form [name="offerUntil"]', day(9));
+    await page.type('.cd-role-form [name="offerTerms"]', 'Two days at home');
+    await page.type('.cd-role-form [name="note"]', 'They made an offer');
     await page.click('.cd-role-form button', 'Save');
     await page.sees('.cd-ws-status', 'Application for Data Analyst saved.');
     assert.deepEqual(now('SELECT status, notes FROM applications WHERE id = ?', 'a-' + acme), { status: 'offer', notes: 'They made an offer' });
+    assert.deepEqual(now('SELECT status, due_on FROM staff_tasks WHERE id = ?', 'offer-a-' + acme), { status: 'todo', due_on: day(9) });
+    await page.sees('.cd-role[open]', 'Two days at home');
     await page.sees('.cd-role[open] summary', 'Offer');
+    // Why it was chosen, what happened with it, and the notes: every one stays, and one can be taken away again (25 Dec 2026).
+    await page.sees('.cd-role[open] .st-role', 'Owns the reports (yes): Three years of it');
+    assert.match(await page.text('.cd-role[open] .st-role'), /Missing dbt.*Put first Power BI.*Sure: high/);
+    await page.sees('.cd-role[open] .st-role .tl li', 'They made an offer');
+    await page.click('.cd-role[open] .st-role button', 'Add a note');
+    await page.type('.cd-role[open] .st-role [name="note"]', 'Ask for the start day.');
+    await page.click('.cd-role[open] .st-role button', 'Save the note');
+    await page.sees('.cd-role[open] .st-role .cd-said', 'Note saved.');
+    await page.sees('.cd-role[open] [data-note]', 'Ask for the start day.');
+    await page.sees('.cd-role[open] .st-role .tl li', 'They made an offer');
+    await page.click('.cd-role[open] .st-role button[aria-label="Take away the note Ask for the start day."]');
+    await page.sees('.cd-role[open] .st-role .cd-said', 'Note taken away.');
+    await page.sees('.cd-role[open] [data-note]', 'They made an offer');
+    assert.deepEqual(page.dialogs.splice(0), ['confirm']);
     await page.until(`document.querySelector('${card('ada')}').innerText.replace(/\\s+/g, ' ').includes('1 offer')`, 'the offer on the card');
     // An employer's email is written down, and an owner can take it out again.
     await page.click('.cd-role[open] .button', 'Add an employer email');
@@ -567,6 +593,70 @@ try {
     await page.click('.cd-role-mail button[aria-label="Delete the email Our offer to you"]');
     await page.gone('.cd-role[open] .cd-role-mail', 'Our offer to you');
     assert.deepEqual([page.dialogs, one("SELECT COUNT(*) AS n FROM application_updates WHERE subject = 'Our offer to you'").n], [['confirm'], 0]);
+    // The interview is written on the message that announced it, with the clock of the employer, and the role says it (25 Dec 2026).
+    const meeting = () => JSON.parse(one("SELECT meeting_json AS text FROM application_updates WHERE id = 'u1'").text);
+    await page.click('.cd-role-mail button', 'Add the interview');
+    await page.pick('.cd-role-form [name="interviewDay"]', day(5));
+    // A day without its time is asked for before anything is sent.
+    await page.click('.cd-role-form button', 'Save the interview');
+    await page.until(`document.activeElement?.name === 'interviewTime'`, 'the time that is missing');
+    assert.equal(meeting(), null);
+    await page.pick('.cd-role-form [name="interviewTime"]', '14:30');
+    await choose(page, '.cd-role-form .pick:has([name="interviewZone"])', 'America/New York');
+    await choose(page, '.cd-role-form .pick:has([name="interviewFormat"])', 'Video call');
+    await page.pick('.cd-role-form [name="interviewMinutes"]', '45');
+    await page.click('.cd-role-form button', 'Save the interview');
+    await page.sees('.cd-ws-status', 'Interview saved. The customer sees it on their page.');
+    await page.sees('.cd-role[open] .cd-facts', '14:30 (America/New York) · 45 min · Video call');
+    assert.deepEqual([meeting().timeZone, meeting().state, Date.parse(meeting().end) - Date.parse(meeting().start)], ['America/New_York', 'confirmed', 45 * 60000]);
+    // Corrected: the boxes hold what was saved. A teammate was faster: their words stay and the form says so.
+    await page.click('.cd-role-mail button', 'Correct the interview');
+    assert.deepEqual(await page.run(`['Day', 'Time', 'Zone', 'Minutes', 'Format'].map((name) => document.querySelector('.cd-role-form [name="interview' + name + '"]').value)`), [day(5), '14:30', 'America/New_York', '45', 'Video call']);
+    const theirs = JSON.stringify({ ...meeting(), location: 'Room 4' });
+    put("UPDATE application_updates SET meeting_json = ? WHERE id = 'u1'", theirs);
+    await page.pick('.cd-role-form [name="interviewTime"]', '15:00');
+    await page.click('.cd-role-form button', 'Save the interview');
+    await page.sees('.cd-role-form .cd-said', 'A teammate just changed this interview.');
+    assert.equal(meeting().location, 'Room 4');
+    page.problems.splice(0, page.problems.length, ...page.problems.filter((item) => !/409/.test(item)));
+    await page.click('.cd-role-form button', 'Cancel');
+    await tab(page, 'Overview');
+    await page.press('Escape');
+    await page.gone('.cd-ws');
+    await page.run(`dispatchEvent(new CustomEvent('gh:open-customer', { detail: { id: 'ada', tab: 'jobs', job: '${acme}' } }))`);
+    await page.sees('.cd-role[open] .cd-facts', 'Room 4');
+    await page.click('.cd-role-mail button', 'Correct the interview');
+    await page.pick('.cd-role-form [name="interviewState"]', 'cancelled');
+    assert.equal(await page.run(`document.querySelector('.cd-role-form [name="interviewDay"]').offsetParent`), null, 'a cancelled interview needs no boxes');
+    await page.click('.cd-role-form button', 'Save the interview');
+    await page.sees('.cd-role[open] .cd-facts', 'Cancelled: ');
+    await page.click('.cd-role-mail button', 'Correct the interview');
+    await page.click('.cd-role-form button', 'Take it off this message');
+    await page.sees('.cd-ws-status', 'This message has no interview any more.');
+    assert.equal(meeting(), null);
+    // Known from the older mailbox reader alone: its message is not changed, so the correction is written down as a new one.
+    put("INSERT OR IGNORE INTO delegated_work (id, candidate_id, vacancy_key, vacancy_json, state, reason, permission_revision, next_at) VALUES (?, 'ada', 'acme-old', '{}', 'submitted', '', 1, ?)", acme, at(0));
+    put("INSERT INTO job_mail_events (work_id, provider_id, category, received_at, subject, meeting_json) VALUES (?, 'old-mail', 'interview', ?, 'Invite', ?)", acme, at(-1),
+      JSON.stringify({ start: day(6) + 'T10:00:00.000Z', end: day(6) + 'T10:30:00.000Z', timeZone: 'UTC', location: 'Main office' }));
+    await page.press('Escape');
+    await page.gone('.cd-ws');
+    await page.run(`dispatchEvent(new CustomEvent('gh:open-customer', { detail: { id: 'ada', tab: 'jobs', job: '${acme}' } }))`);
+    await page.click('.cd-role[open] .cd-role-mail > .cd-ws-actions button', 'Correct the interview');
+    assert.equal(await page.run(`document.querySelector('.cd-role-form [name="interviewPlace"]').value`), 'Main office');
+    await page.pick('.cd-role-form [name="interviewTime"]', '11:15');
+    await page.pick('.cd-role-form [name="subject"]', 'They called');
+    await page.pick('.cd-role-form [name="receivedOn"]', day(0));
+    await page.click('.cd-role-form button', 'Add');
+    await page.sees('.cd-role[open] .cd-role-mail', 'Interview time changed');
+    await page.sees('.cd-role[open] .cd-facts', '11:15 (UTC) · 30 min · Main office');
+    assert.equal(one("SELECT COUNT(*) AS n FROM job_mail_events WHERE provider_id = 'old-mail' AND meeting_json LIKE '%10:00%'").n, 1);
+    put("DELETE FROM job_mail_events WHERE provider_id = 'old-mail'");
+    put("DELETE FROM application_updates WHERE subject = 'They called'");
+    put("DELETE FROM delegated_work WHERE vacancy_key = 'acme-old'");
+    await page.press('Escape');
+    await page.gone('.cd-ws');
+    await page.run(`dispatchEvent(new CustomEvent('gh:open-customer', { detail: { id: 'ada', tab: 'jobs', job: '${acme}' } }))`);
+    await page.sees('.cd-role[open]', 'Acme-GmbH-CV.pdf');
     // An approved role: another CV on it, then recorded as sent with that CV.
     await page.pick('.cd-ws-tools select', 'approved');
     await page.click('.cd-role summary', 'Dune GmbH');
@@ -820,13 +910,43 @@ try {
     await page.click('.cd-pop:popover-open button', 'Remove');
     await page.sees('.cd-ws-status', 'Indeed removed.');
     assert.equal(one("SELECT COUNT(*) AS n FROM applydesk_portal_accounts WHERE candidate_id = 'ada'").n, 0);
-    // Every recorded step, by who did it.
-    await page.click('.cd-ws .cd-fold > summary', 'Everything recorded');
-    await page.sees('.cd-timeline li', 'owner@example.com');
-    await page.pick('.cd-ws-tools select', 'customer');
-    await page.until(`[...document.querySelectorAll('.cd-timeline li .cd-ws-sub')].length && [...document.querySelectorAll('.cd-timeline li .cd-ws-sub')].every((item) => item.textContent.startsWith('Customer'))`, 'only what the customer did');
+    // Everything that happened, with a topic that stands in the address, and an entry that opens its record.
+    await tab(page, 'Timeline');
+    await page.sees('.cd-ws .tl li', 'owner@example.com');
+    await page.pick('.cd-ws-tools select', 'account');
+    await page.sees('.cd-ws .tl li', 'Logged in');
+    await page.gone('.cd-ws .tl li', 'CV written');
+    await place(page, '#customers?customer=ada&tab=timeline&topic=account');
+    // Back from a record leads to the same list again.
+    await page.pick('.cd-ws-tools select', 'applications');
+    await page.sees('.cd-ws .tl li a', 'Offer: Data Analyst at Acme GmbH');
+    await page.click('.cd-ws .tl li a', 'Offer: Data Analyst at Acme GmbH');
+    await page.sees('.cd-role[open] summary', 'Acme GmbH');
+    await page.run('history.back()');
+    await page.sees('.cd-ws [aria-selected="true"]', 'Timeline');
+    await page.sees('.cd-ws .tl li', 'Offer: Data Analyst at Acme GmbH');
+    assert.equal(await page.run(`document.querySelector('.cd-ws-tools select').value`), 'applications');
     await page.press('Escape');
     await page.gone('.cd-ws');
+    // A window that a button opened is one step further: Back closes it and leads to where the person was, not out of Operations.
+    await page.run(`location.hash = '#customers'`);
+    await page.sees(card('ada'), 'Ada');
+    const steps = await page.run('history.length');
+    for (const way of ['the first time', 'and again after it was closed by hand']) {
+      await page.click(card('ada') + ' .cd-name', 'Ada');
+      await page.until(loaded, 'the window ' + way);
+      await page.until(`location.hash.startsWith('#customers?customer=ada')`, 'its address ' + way);
+      await page.run('history.back()');
+      await page.gone('.cd-ws');
+      await place(page, '#customers');
+      await page.until(`document.activeElement?.matches('${card('ada')} .cd-name')`, 'the keyboard on the name ' + way);
+      await page.click(card('ada') + ' .cd-name', 'Ada');
+      await page.until(loaded, 'the window once more');
+      await page.press('Escape');
+      await page.gone('.cd-ws');
+      await place(page, '#customers');
+    }
+    assert.ok(await page.run('history.length') <= steps + 1, 'opening and closing it does not fill the way back');
     assert.deepEqual(page.problems.splice(0).filter((item) => !item.includes('409 (Conflict)')), []);
     console.log('Passed CVs, emails and reports, and the account: a job account saved, shown, marked, handed over and removed, and every recorded step.');
   }
@@ -854,6 +974,70 @@ try {
     console.log('Passed a new customer set up from the page, and an answer that fails with a way to try again.');
   }
 
+  // ---------- 11b. The activity log of the Team page: by day, with the drawing of every timeline ----------
+  {
+    for (let index = 0; index < 70; index += 1) put("INSERT INTO staff_activity (actor_id, actor_email, actor_kind, action, subject_id, occurred_at) VALUES ('owner', 'owner@example.com', 'staff', 'Filler', 'x', ?)", new Date(clock - 86400000 * 3 - index * 3600000).toISOString());
+    const log = await browser.open('owner', '/staff#access');
+    const rows = () => texts(log, '#staff-activity .tl li:not(.tl-day)');
+    await log.sees('#staff-activity .tl-day');
+    const days = await texts(log, '#staff-activity .tl-day');
+    assert.equal(new Set(days).size, days.length, 'each day has its name once');
+    assert.equal((await rows()).length, 15);
+    assert.ok((await texts(log, '#staff-activity time')).every((text) => /^\d\d:\d\d$/.test(text)), 'the day stands above, the time beside');
+    await log.pick('#activity-search [name="topic"]', 'account');
+    await log.gone('#staff-activity .tl-small', 'Team · ');
+    assert.ok((await texts(log, '#staff-activity .tl-small')).every((text) => text.startsWith('Log-ins')));
+    await log.pick('#activity-search [name="topic"]', '');
+    await choose(log, '#activity-search', 'Ada Demo');
+    await log.quiet();
+    await log.pick('#activity-search [name="kind"]', 'person:owner@example.com');
+    await log.quiet();
+    const hers = await rows();
+    assert.ok(hers.length && hers.every((text) => text.includes('Ada Demo') && text.includes('owner@example.com')), hers[0]);
+    assert.ok(log.requests.at(-1).endsWith('/api/staff/activity?person=owner%40example.com&customer=ada'), log.requests.at(-1));
+    // An entry about a role leads to it, and Back leads to the log.
+    await log.pick('#activity-search [name="topic"]', 'applications');
+    await log.quiet();
+    await log.click('#staff-activity a.tl-title', 'Data Analyst');
+    await log.sees('.cd-ws .cd-role[open]');
+    await log.run('history.back()');
+    await log.gone('.cd-ws');
+    await log.reload();
+    // "Show more" goes on with the search on screen, also when other words were typed since.
+    await log.sees('#staff-activity .tl-day');
+    await log.type('#activity-search [name="q"]', 'filler');
+    await log.press('Enter');
+    await log.gone('#staff-activity .tl li:not(.tl-day)', 'Ada Demo');
+    await log.sees('#staff-activity .tl li', 'Filler');
+    await log.type('#activity-search [name="q"]', 'no such words');
+    for (const most of [35, 50, 70]) { await log.click('#staff-activity .tl-more'); await log.until(`document.querySelectorAll('#staff-activity .tl li:not(.tl-day)').length === ${most}`, most + ' entries'); }
+    assert.ok((await rows()).every((text) => text.startsWith('Filler')));
+    // The newest search stands, also when an older one is answered after it.
+    const read = "performance.getEntriesByType('resource').filter((item) => item.name.includes('/api/staff/activity')).length";
+    const answered = await log.run(read);
+    browser.late('owner', 'GET /api/staff/activity', 700);
+    await log.pick('#activity-search [name="kind"]', 'staff');
+    browser.late('owner', 'GET /api/staff/activity');
+    await log.click('#activity-search button', 'Search');
+    await log.sees('#staff-activity .tl-empty', 'Nothing recorded for this search.');
+    await log.until(read + ' === ' + (answered + 2), 'both answers');
+    await log.sees('#staff-activity .tl-empty', 'Nothing recorded for this search.');
+    await log.type('#activity-search [name="q"]', 'filler');
+    await log.press('Enter');
+    await log.sees('#staff-activity .tl li', 'Filler');
+    // A search that fails leaves no rows of the one before, and says how to go on.
+    browser.answer('owner', 'GET /api/staff/activity', 500, { error: 'No answer.' });
+    await log.pick('#activity-search [name="kind"]', '');
+    await log.sees('#staff-activity [role="alert"]', 'No answer.');
+    assert.deepEqual(await rows(), []);
+    browser.answer('owner', 'GET /api/staff/activity');
+    await log.click('#staff-activity button', 'Try again');
+    await log.sees('#staff-activity .tl li', 'Filler');
+    assert.deepEqual(log.problems.filter((item) => !item.includes('500')), []);
+    await log.close();
+    console.log('Passed the activity log: by day, a topic, a customer, a teammate, older rows of the same search, and a search that fails or is overtaken.');
+  }
+
   // ---------- 12. An admin, a bookings teammate, and a phone ----------
   {
     const admin = await browser.open('mate', '/staff#customers?customer=ada&tab=services', { width: 390, height: 844 });
@@ -862,7 +1046,7 @@ try {
     await admin.click('.cd-ws .cd-fold > summary', 'Application Support');
     assert.equal(await admin.run(`[...document.querySelectorAll('.cd-ws button')].some((item) => /Take away|Change dates/.test(item.textContent))`), false);
     // On a phone the window is the whole screen; nothing is wider than it, and the open tab is in sight.
-    for (const name of ['Overview', 'Jobs applied', 'Details', 'Services', 'CVs', 'Emails & reports', 'Account']) {
+    for (const name of ['Overview', 'Jobs applied', 'Timeline', 'Details', 'Services', 'CVs', 'Emails & reports', 'Account']) {
       await admin.run(`[...document.querySelectorAll('.cd-ws [role="tab"]')].find((item) => item.textContent === ${JSON.stringify(name)}).click()`);
       await admin.until(loaded, name);
       const box = await admin.run(`(() => { const box = document.querySelector('.cd-ws'), body = box.querySelector('.cd-ws-body'), tab = box.querySelector('[aria-selected="true"]').getBoundingClientRect(), at = box.getBoundingClientRect();

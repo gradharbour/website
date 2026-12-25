@@ -11,17 +11,18 @@ const LIVE_LINES = 50; // more news than this: the screen reads itself again
 // say). page: the customer's own page shows what these are about, so they move the customer's number. A line without an area changes
 // nothing on a screen. check-live.mjs fails when the server writes an action that is not here.
 const LIVE_AREAS = [
-  { area: 'queue', words: ['Apply Desk', 'Match added', 'Tailored Word CV added', 'Roles evaluated', 'Hiring contact', 'Jobs found added to the list', 'Jobs found taken off the list', 'Role closed with its advert', 'Role put back on the list'],
-    page: ['Apply Desk team approved a role', 'Apply Desk team declined a role', 'Apply Desk moved a role to', 'Apply Desk recorded', 'Tailored CV added', 'Cover letter added', 'Job closed', 'Past application imported',
+  { area: 'queue', words: ['ApplyJet', 'Match added', 'Tailored Word CV added', 'Roles evaluated', 'Hiring contact', 'Jobs found added to the list', 'Jobs found taken off the list', 'Role closed with its advert', 'Role put back on the list',
+    'Note added to a role', 'Note taken off a role', 'Advert kept'],
+    page: ['ApplyJet team approved a role', 'ApplyJet team declined a role', 'ApplyJet moved a role to', 'ApplyJet recorded', 'Tailored CV added', 'Cover letter added', 'Job closed', 'Past application imported',
       'Application recorded', 'Application updated', 'Application submitted by the engine', 'Application withdrawn', 'Application emailed to the employer', 'Employer update', 'Customer stopped the application'] },
-  { area: 'engine', words: ['Apply Desk started', 'Apply Desk paused', 'Apply Desk daily cap', 'Changed Apply Desk settings', 'Changed the engine settings', 'Asked the engine', 'Took an order back from the engine', 'Run summary',
+  { area: 'engine', words: ['ApplyJet started', 'ApplyJet paused', 'ApplyJet daily cap', 'Changed ApplyJet settings', 'Changed the engine settings', 'Asked the engine', 'Took an order back from the engine', 'Run summary',
     'Facts drafted', 'Facts confirmed', 'Facts changed', 'Agent key', 'Engine integration switched', 'Resumed integration', 'Paused integration'] },
   { area: 'jobs', words: ['Jobs received from Scrape Studio', 'Scrape Studio answered a request', 'Asked Scrape Studio', 'Cancelled a Scrape Studio request',
     'Jobs found suggested for customers', 'Jobs found skipped', 'Jobs found suggested again'] },
   { area: 'messages', need: 'bookings', words: ['Website message', 'Reopened website message', 'Closed website message', 'Marked website message', 'Deleted website message', 'Booking enquiry received', 'Fit check received',
     'CV check request received', 'Intro call booked', 'Replied on WhatsApp', 'Took a WhatsApp chat', 'WhatsApp chat given to a teammate', 'Handed a WhatsApp chat', 'Closed a WhatsApp chat'] },
   { area: 'messages', words: ['Email draft'], page: ['Support message sent', 'Support reply sent', 'POST /api/support/', 'Support mail receipt', 'Asked the customer to update', 'Email draft approved and sent: support-answer'] },
-  { area: 'tasks', need: 'tasks', words: ['Created task', 'Updated task', 'Deleted task', 'Commented on task', 'Task moved to', 'Created project', 'Updated project', 'Deleted project', 'Automation: created task', 'Apply Desk: created'] },
+  { area: 'tasks', need: 'tasks', words: ['Created task', 'Updated task', 'Deleted task', 'Commented on task', 'Task moved to', 'Created project', 'Updated project', 'Deleted project', 'Automation: created task', 'ApplyJet: created'] },
   // Who does what (team-work.mjs): for the team only.
   { area: 'work', need: 'bookings', words: ['Website message given to a teammate', 'Task given to a teammate', 'Work of a teammate given on', 'Work settings of a teammate changed', 'Team work settings changed'] },
   { area: 'work', words: ['Roles given to a teammate', 'Responsible teammate changed', 'Customer message given to a teammate', 'Call given to a teammate'] },
@@ -44,8 +45,8 @@ function liveTable() {
   return liveWords ??= [...LIVE_AREAS, { area: 'other', page: [...[...SERVICE_ACCESS.values()].flatMap((name) => ['Gave ', 'Changed ', 'Removed '].map((verb) => verb + name + ' access')),
     ...[...DELIVERABLES.values()].map((name) => 'Updated ' + name + ' to')] }]
     .flatMap(({ area, need = 'ops', words = [], page = [] }) => [...words, ...page].map((start) => ({ start, area, need, page: page.includes(start) })))
-    // The tool is called ApplyJet soon and older lines keep Apply Desk: both names stand for the same area.
-    .flatMap((entry) => entry.start.includes('Apply Desk') ? [entry, { ...entry, start: entry.start.replace('Apply Desk', 'ApplyJet') }] : [entry])
+    // The tool is called ApplyJet and older lines of the log say Apply Desk: both names stand for the same area.
+    .flatMap((entry) => entry.start.includes('ApplyJet') ? [entry, { ...entry, start: entry.start.replace('ApplyJet', 'Apply Desk') }] : [entry])
     .sort((a, b) => b.start.length - a.start.length);
 }
 // "*" stands for the name of a job site. An action nobody listed is news for the team and none for the customer.

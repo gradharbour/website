@@ -74,7 +74,7 @@ function deliverableDetail(value) {
   }) });
 }
 
-// The team saves a status, note and file link; Apply Desk agents also send scores. A note or file link left out of the
+// The team saves a status, note and file link; ApplyJet agents also send scores. A note or file link left out of the
 // request keeps the saved one, and a score left out keeps the saved score.
 async function saveDeliverable(request, db, user, candidateId) {
   const input = await readJson(request, 8192);
@@ -148,7 +148,7 @@ function progressFirstReach(item, stage) {
   const dates = item.timeline.filter((step) => PROGRESS_REACH.indexOf(step.stage) >= index && step.date).map((step) => Date.parse(step.date)).filter(Number.isFinite);
   return dates.length ? Math.min(...dates) : null;
 }
-// What a message from an employer means, wherever it came in: an update that the team or Apply Desk recorded (application_updates) or a
+// What a message from an employer means, wherever it came in: an update that the team or ApplyJet recorded (application_updates) or a
 // message the engine read in the mailbox (job_mail_events). A receipt is no answer, and 'review' is not sorted yet. Every other kind is a
 // reply. The customer's page, the reports, the team's lists and the refund check all ask here (employerStep, or firstReachSql in a query),
 // so an invitation counts as an interview also when nobody changed the status of the application.
@@ -204,7 +204,7 @@ const SENT_DAY = 'COALESCE(a.submitted_on, substr(a.created_at, 1, 10))';
 // Progress timeline per shortlisted job, using the existing matches, decisions, delegated work, status events and tracked replies.
 const PROGRESS_ORDER = ['shortlisted', 'approved', 'declined', 'closed', 'submitted', 'reply', 'interview', 'offer', 'rejected', 'withdrawn'];
 
-// One row per shortlisted job. The team's view (staff) adds the CV file, the ATS breakdown, Apply Desk's fit, the cover letter, the
+// One row per shortlisted job. The team's view (staff) adds the CV file, the ATS breakdown, ApplyJet's fit, the cover letter, the
 // evidence link, why a job closed, where it stands in the Apply queue, and what the edit form of an application needs (note, follow-up day,
 // last change), so one answer fills the whole Jobs tab of the customer's window. The customer's own page (mine) has the roles of CUSTOMER_ROLES, each as customerRole
 // leaves it, without any of that (customer-dashboard.mjs).
@@ -237,7 +237,7 @@ async function customerProgress(db, candidateId, { staff = false, mine = false, 
   const rows = await all(stmt(db, `SELECT m.id, m.company, m.role, m.location, m.created_at AS shortlistedAt, m.decision, m.decided_at AS decidedAt,
       m.closed_at AS closedAt, m.closed_reason AS closedReason, m.withdrawn_at AS withdrawnAt, m.fit_json AS fit, m.url,
       a.id AS applicationId, a.status, COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) AS submittedOn, a.updated_at AS updatedAt,
-      a.first_interview_at AS interviewAt, a.first_offer_at AS offerAt, ${letterSentSql()} AS coverLetter, a.evidence_url AS evidenceUrl, a.notes, a.follow_up_on AS followUpOn,
+      a.first_interview_at AS interviewAt, a.first_offer_at AS offerAt, ${letterSentSql()} AS coverLetter, a.evidence_url AS evidenceUrl, a.notes, a.follow_up_on AS followUpOn, a.offer_terms AS offerTerms, a.offer_until AS offerUntil,
       d.state AS workState, d.delivery_day AS deliveryDay, ${sentLetterSql()} > '' AS hasCover,
       v.id AS cvVersionId, v.filename AS cvFilename, v.ats_score AS atsScore, ${cvAtsKind('v')} AS atsKind, v.ats_missing_json AS atsMissing,
       v.ats_detail_json AS atsDetail,
@@ -268,9 +268,11 @@ async function customerProgress(db, candidateId, { staff = false, mine = false, 
     else if (row.workState === 'emailed') timeline.push({ stage: 'submitted', date: row.deliveryDay, note: 'Application email sent, awaiting employer confirmation' });
     const changes = eventsOf.get(row.applicationId) || [];
     const about = []; // the messages that can say something about an interview (interviews.mjs)
+    let last = null; // the newest word of the employer: after a no there is no interview (EMPLOYER_REFUSED, interviews.mjs)
     for (const reply of repliesOf.get(row.id) || []) {
       const step = employerStep(reply.category);
       const misread = employerMisread(step, row, reply.date, changes);
+      last = { at: reply.date, no: !misread && ['rejection', 'rejected'].includes(reply.category) };
       if (!misread) about.push({ at: reply.date, category: reply.category, meeting: reply.meeting, mail: true });
       // Taken back by the team: the customer reads "Employer replied", not "Offer". The team still sees what the engine read.
       timeline.push({ stage: misread ? 'reply' : step, date: reply.date, note: misread && !staff ? undefined : reply.category.replaceAll('-', ' '), ...(mine ? { kind: misread ? 'reply' : reply.category, subject: reply.subject } : {}) });
@@ -279,6 +281,7 @@ async function customerProgress(db, candidateId, { staff = false, mine = false, 
     for (const update of [...updates].reverse()) {
       timeline.push({ stage: employerStep(update.category), date: update.receivedAt, note: update.label, ...(mine ? { kind: update.category, sender: update.sender, subject: update.subject } : {}) });
       about.push({ at: update.receivedAt, category: update.category, meeting: update.meeting });
+      if (!last || update.receivedAt >= last.at) last = { at: update.receivedAt, no: update.category === 'rejection' };
     }
     // A step that the team put back was a mistake, so the customer does not see it (statusSteps, tracking.mjs).
     const steps = row.applicationId ? statusSteps([{ status: 'submitted' }, ...changes], row.status, { interview: row.interviewAt, offer: row.offerAt }) : [];
@@ -288,7 +291,7 @@ async function customerProgress(db, candidateId, { staff = false, mine = false, 
     }
     const stage = timeline.reduce((best, item) => PROGRESS_ORDER.indexOf(item.stage) > PROGRESS_ORDER.indexOf(best) ? item.stage : best, 'shortlisted');
     const item = { id: row.id, company: row.company, role: row.role, location: row.location, stage, timeline };
-    // appliedBy: 'customer' only when the person applied on their own and Apply Desk recorded it (QA G14).
+    // appliedBy: 'customer' only when the person applied on their own and ApplyJet recorded it (QA G14).
     if (row.appliedBy === 'customer') item.appliedBy = 'customer';
     // Sent as an email, and the employer has not confirmed it yet.
     if (!row.applicationId && row.workState === 'emailed') item.unconfirmed = true;
@@ -305,7 +308,8 @@ async function customerProgress(db, candidateId, { staff = false, mine = false, 
     return { ...item, atsScore: row.atsScore, atsKind: row.atsKind, atsMissing: Array.isArray(missing) ? missing : [], url: row.url, applicationId: row.applicationId, cvVersionId: row.cvVersionId, cvFilename: row.cvFilename,
       atsDetail: jsonOr(row.atsDetail, null), fit: jsonOr(row.fit, null), coverLetter: row.coverLetter, evidenceUrl: row.evidenceUrl || null,
       queue: row.queue, own: row.own, closedAt: row.closedAt || (dropped ? row.queueAt : null), closedReason: row.closedReason || (dropped ? row.queueNote : null), status: row.status || null, submittedOn: row.applicationId ? row.submittedOn : null,
-      notes: row.notes || '', followUpOn: row.followUpOn || null, updatedAt: row.updatedAt || null,
+      notes: row.notes || '', followUpOn: row.followUpOn || null, offerTerms: row.offerTerms || '', offerUntil: row.offerUntil || null,
+      interviewOn: ['rejected', 'withdrawn'].includes(row.status) || last?.no ? null : interviewDay(interview), updatedAt: row.updatedAt || null,
       updates: updates.map(updateView).map(({ id, category, label, sender, subject, receivedAt, source, addedBy, interview }) => ({ id, category, label, sender, subject, receivedAt, source, addedBy, ...(interview ? { interview } : {}) })) };
   });
 }
@@ -418,7 +422,7 @@ async function bookSession(request, env, user) {
 const FOUNDER_ACCOUNTS = 200;
 // Active on Overview (the tile and its list): a role found in the last 30 days, Irish time.
 const activeSince = (today) => dublinMidnight(accessAddDays(today, -29));
-// What a row of the list is made from; customerRows adds the counts, scores, services and Apply Desk's state to it.
+// What a row of the list is made from; customerRows adds the counts, scores, services and ApplyJet's state to it.
 const customerRowQuery = (rest) => `SELECT c.id, c.email, c.lead_email AS lead, c.created_at AS joinedAt, ${CUSTOMER_NAME} AS name, s.weekly_goal AS weeklyGoal, s.permission_type AS type, s.permission_end AS endDate,
         json_extract(ap.profile_json, '$.visaType') AS visaType, json_extract(ap.profile_json, '$.visaExpiry') AS visaExpiry,
         ap.mode AS serviceMode, l.linkedin_url AS linkedinSaved, l.updated_at AS linkedinSavedAt, json_extract(ap.profile_json, '$.linkedin') AS linkedinGiven,
@@ -532,7 +536,7 @@ async function founderProgress(db, reading) {
 // looked up only for the ones shown. The addresses in funnel_leads are saved in small letters (cleanEmail), so the lead
 // is found through its index: lower() around the column read every lead for every application (QA 23 Dec 2026, H4).
 async function pipelineRows(read, pick, ...params) {
-  const rows = await read(`SELECT a.id, a.status, a.submitted_on AS submittedOn, a.follow_up_on AS followUpOn, a.updated_at AS updatedAt,
+  const rows = await read(`SELECT a.id, a.match_id AS matchId, a.status, a.submitted_on AS submittedOn, a.follow_up_on AS followUpOn, a.updated_at AS updatedAt,
       a.notes, a.cv_version_id AS cvVersionId, v.filename AS cvFilename, v.ats_score AS atsScore, ${cvAtsKind('v')} AS atsKind,
       v.ats_missing_json AS atsMissing, json_extract(v.ats_detail_json, '$.goal') AS measuredGoal, ${letterSentSql()} AS coverLetter, a.evidence_url AS evidenceUrl, m.url,
       m.company, m.role, c.id AS candidateId, c.email, ${CUSTOMER_NAME} AS name,
@@ -544,10 +548,10 @@ async function pipelineRows(read, pick, ...params) {
   // atsLimits: what an ATS Hound score is judged by, as in the customer's list of CVs (cvChip in dist/staff-customer-kit.js): the goal it was
   // measured against, else the customer's own of today, and the customer's lowest score.
   const scored = rows.filter((row) => row.atsKind === 'ats-hound').map((row) => row.candidateId);
-  const limits = scored.length ? await cvLimitsFor(read, scored) : new Map();
-  return rows.map(({ atsMissing, measuredGoal, ...row }) => {
+  const [limits, days] = await Promise.all([scored.length ? cvLimitsFor(read, scored) : new Map(), roleDays(read, rows.filter((row) => !['rejected', 'withdrawn'].includes(row.status)).map((row) => row.matchId))]);
+  return rows.map(({ atsMissing, measuredGoal, matchId, ...row }) => {
     const own = row.atsKind === 'ats-hound' ? limits.get(row.candidateId) : null;
-    return { ...row, atsMissing: jsonOr(atsMissing, []), atsLimits: own ? { goal: measuredGoal ?? own.goal, lowest: own.lowest } : null };
+    return { ...row, ...days.get(matchId), atsMissing: jsonOr(atsMissing, []), atsLimits: own ? { goal: measuredGoal ?? own.goal, lowest: own.lowest } : null };
   });
 }
 
@@ -585,7 +589,7 @@ async function founderOverview(db) {
   const [own, engine, customers, leads, calls, pipeline, bookings, weekly] = await Promise.all([
     // replies: of the applications sent in the last 30 days, the ones that got a reply, so the rate next to it never passes 100%. A
     // reply that comes now to an older application is not in it (QA 23 Dec 2026). It is the customer's own rule (progressFirstReach):
-    // a message in the engine's mailbox or one that Apply Desk read or the team recorded, but never a receipt; an interview or an
+    // a message in the engine's mailbox or one that ApplyJet read or the team recorded, but never a receipt; an interview or an
     // offer counts too; and one application counts once.
     // Everything about the applications is counted on one way through them (own), and what the engine sent by email in engine.
     one(`SELECT COUNT(*) AS total, COUNT(CASE WHEN ${SENT_DAY} >= ?1 THEN 1 END) AS today, COUNT(CASE WHEN ${SENT_DAY} >= ?2 THEN 1 END) AS week, COUNT(CASE WHEN ${SENT_DAY} >= ?3 THEN 1 END) AS month,

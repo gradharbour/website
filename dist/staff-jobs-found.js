@@ -8,7 +8,7 @@ import { PLACES } from '/staff-lists.js';
 import { pick } from '/staff-pick.js';
 import { LEVELS, jobRequests } from '/staff-jobs-ask.js';
 import { onNews } from '/staff-desk.js';
-import { chip, copy, customerChanged, dayLabel, dublinDay, el, openCustomer, realName, say, when, whenStaffReady, whenViewOpens } from '/staff-crm-kit.js';
+import { chip, copy, customerChanged, dayLabel, dublinDay, el, openCustomer, realName, roleAddress, say, when, whenStaffReady, whenViewOpens } from '/staff-crm-kit.js';
 
 const PAGE = 25;
 const VERIFY_TONE = { printed: 'good', vendor: 'good', pattern: 'warn', unknown: 'muted' };
@@ -160,7 +160,11 @@ function start(session) {
       actions.append(who, give);
     }
     const contacts = el('div', { class: 'jf-contacts' });
-    box.replaceChildren(...[facts ? el('p', { class: 'crm-meta', text: facts }) : null, job.closedReason ? el('p', { class: 'crm-meta', text: job.closedReason }) : null, actions, contacts].filter(Boolean));
+    // Whose list it is on, each a link to the role there.
+    const lists = job.onLists && !chosen ? el('p', { class: 'crm-meta', text: 'Loading whose list it is on…' }) : null;
+    if (lists) api('/api/staff/jobs-found?job=' + job.id).then(({ on }) => lists.replaceChildren('On the list of ', ...on.flatMap((one, index) => [index ? ', ' : '', el('a', { class: 'd-link', href: roleAddress(one.customer, one.role), text: one.name })])),
+      (error) => { lists.textContent = 'Whose list it is on did not load. ' + error.message; });
+    box.replaceChildren(...[facts ? el('p', { class: 'crm-meta', text: facts }) : null, job.closedReason ? el('p', { class: 'crm-meta', text: job.closedReason }) : null, lists, actions, contacts].filter(Boolean));
     if (!job.companySite) return;
     if (!job.contacts) {
       const ask = action('Ask for HR emails', async () => {
@@ -470,8 +474,31 @@ function start(session) {
   // What a colleague, the check or Scrape Studio changed: the part that is on screen is read again, when nobody is at work in it.
   onNews(root, { key: 'jobs-found', drawn: jobs, read: (free) => (parts.jobs[1].hidden || !who() || part === 'all' || jobs.querySelector('details[open]') ? null : loadFits(false, free)),
     about: ({ area, customer, subject, own }) => !own && ['jobs', 'queue'].includes(area) && (subject === 'jobs-found' || customer === forWhom.field.value) });
-  // Another part of Operations opens the jobs of one customer: gh:jobs-for, detail { id }.
   let first = null;
+  // The job of an address (#jobs-found?job=), over the list and opened, in whatever state it is.
+  const linked = el('div', { id: 'jf-linked', class: 'jf-part', hidden: true });
+  jobForm.before(linked);
+  let linkedId = '';
+  async function showLinked() {
+    const id = location.hash.startsWith('#jobs-found?') ? new URLSearchParams(location.hash.split('?')[1]).get('job') || '' : '';
+    if (id === linkedId) return;
+    linkedId = id;
+    if (!id) { linked.hidden = true; linked.replaceChildren(); return; }
+    linked.hidden = false;
+    linked.replaceChildren(el('p', { class: 'crm-meta', role: 'status', text: 'Loading the job…' }));
+    open('jobs');
+    try {
+      const [{ job }] = await Promise.all([api('/api/staff/jobs-found?job=' + encodeURIComponent(id)), first]);
+      if (id !== linkedId) return;
+      const row = jobRow(job, null);
+      linked.replaceChildren(el('ul', { class: 'portal-list jf-list' }, row), el('div', { class: 'portal-actions' }, action('Show all jobs', () => { location.hash = '#jobs-found'; })));
+      row.querySelector('details').open = true;
+      row.querySelector('summary').focus({ preventScroll: true });
+    } catch (error) { if (id === linkedId) linked.replaceChildren(el('p', { class: 'portal-feedback', role: 'alert', 'data-error': true, text: error.message })); }
+    linked.scrollIntoView({ block: 'center' });
+  }
+  window.addEventListener('hashchange', showLinked);
+  // Another part of Operations opens the jobs of one customer: gh:jobs-for, detail { id }.
   window.addEventListener('gh:jobs-for', async ({ detail }) => {
     location.hash = '#jobs-found';
     if (first) await first; else await (first = loadJobs());
@@ -480,7 +507,7 @@ function start(session) {
     await turn(who() ? 'suggested' : 'all');
     if (!who()) say(feedback, 'No jobs are looked for for this customer today: their service is off, paused or over.', true);
   });
-  whenViewOpens(root, () => { first ??= loadJobs(); });
+  whenViewOpens(root, () => { first ??= loadJobs(); showLinked(); });
 }
 
 whenStaffReady(start);

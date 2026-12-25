@@ -3,7 +3,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../dist/server/index.js';
 
-// Apply Desk Connections (spec 2026-12-15-apply-desk-connections-design.md): the Connections panel on the customer file, the one-time
+// ApplyJet Connections (spec 2026-12-15-apply-desk-connections-design.md): the Connections panel on the customer file, the one-time
 // collect-login link, what the customer reads of it (nothing on the dashboard, no password in the copy of their data), Glassdoor as a
 // by-hand job board, the removed account-access consent gate and the agents' per-customer lookup. Synthetic people only; the vault key
 // is generated here.
@@ -373,4 +373,4 @@ await call('/api/staff/application-service/deletion', { method: 'POST', headers:
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM applydesk_collect_links WHERE candidate_id = 'c-b'").get().n, 0);
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM candidates WHERE id = 'c-b'").get().n, 0);
 
-console.log('Apply Desk connections checks passed.');
+console.log('ApplyJet connections checks passed.');

@@ -3,7 +3,7 @@ import { readFile, readdir, writeFile, unlink } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../dist/server/index.js';
 
-// Apply Desk portal accounts vault (Task 13): encrypted per-customer portal passwords. Synthetic people only; the key is generated here.
+// ApplyJet portal accounts vault (Task 13): encrypted per-customer portal passwords. Synthetic people only; the key is generated here.
 const sql = new DatabaseSync(':memory:');
 sql.limits.compoundSelect = 5; // Cloudflare D1 allows at most 5 terms in a compound SELECT
 sql.exec('PRAGMA foreign_keys=ON');
@@ -167,7 +167,7 @@ const li = boards.find((x) => x.host === 'linkedin.com');
 const ind = boards.find((x) => x.host === 'indeed.com');
 const noMailbox = customer('c-board', { mailbox: false, name: 'Board Only' });
 await save(noMailbox, { host: 'linkedin.com', loginEmail: 'board@mail.example', password: PW });
-// The account-access consent gate was removed (founder, 15 Dec 2026; Apply Desk Connections spec): a LinkedIn or Indeed password opens on
+// The account-access consent gate was removed (founder, 15 Dec 2026; ApplyJet Connections spec): a LinkedIn or Indeed password opens on
 // the normal reveal rule without it.
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM automation_state WHERE key = 'account-access:c-a'").get().n, 0);
 await reveal(a, li.id, owner);
@@ -284,4 +284,4 @@ const sealed = sql.prepare("SELECT id FROM applydesk_portal_accounts WHERE host 
 assert.equal((await reveal(live, sealed.id, owner)).password, PW + 'b.seal.example');
 assert.ok(!allText().includes('Sup3r-Secret'));
 
-console.log('Apply Desk vault checks passed.');
+console.log('ApplyJet vault checks passed.');

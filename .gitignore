@@ -6,11 +6,10 @@ dist/server/
 .dev.vars.*
 *.pem
 *.key
-# Apply Desk (apply-desk/): real client folders, sync logs and agent keys never go in git.
-# What lives where: docs/DATA-STORAGE.md. server/check-apply-desk-data.mjs fails the checks if one slips in.
-apply-desk/clients/*
-!apply-desk/clients/demo-*/
-# ApplyJet (applyjet/, docs/APPLYJET.md): the same, and what one person makes there without a client. applyjet/.gitignore says it file by file.
+# The folder apply-desk/ left the repository. A team computer may still hold real client folders and keys in it: all of it stays out of git.
+apply-desk/
+# ApplyJet (applyjet/, docs/APPLYJET.md): real client folders and what one person makes there without a client never go in git. applyjet/.gitignore
+# says it file by file. What lives where: docs/DATA-STORAGE.md. server/check-apply-desk-data.mjs fails the checks if one slips in.
 applyjet/clients/*
 !applyjet/clients/README.md
 !applyjet/clients/demo-*/

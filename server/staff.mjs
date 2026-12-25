@@ -1,6 +1,7 @@
 // Staff and agent changes go to the activity log (trackActivity in common.mjs) with a tracking id.
-function auditStaff(db, user, action, subjectId, at, afterWrite = false) {
-  return trackActivity(db, user.isAgent ? 'agent' : 'staff', user, action, subjectId, at, { afterWrite });
+// details.role: the role a line is about when its subject is the customer, so it stands in the timeline of the role too (role-timeline.mjs).
+function auditStaff(db, user, action, subjectId, at, afterWrite = false, details = null) {
+  return trackActivity(db, user.isAgent ? 'agent' : 'staff', user, action, subjectId, at, { afterWrite, details });
 }
 
 function legacyBookingAccounts(env) {
@@ -49,7 +50,7 @@ function staffNeed(pathname, method) {
   if (/^\/api\/staff\/application-updates\/[^/]+$/.test(pathname)) return 'delete';
   // A customer's paid services (service-access.mjs): the team sees them; only owners give, change or remove them.
   if (/^\/api\/staff\/candidates\/[^/]+\/services(\/[^/]+)?$/.test(pathname)) return method === 'GET' ? 'ops' : 'service-access';
-  // Apply Desk autopilot Start / Pause (applydesk-autopilot.mjs): owners and admins.
+  // ApplyJet autopilot Start / Pause (applydesk-autopilot.mjs): owners and admins.
   if (/^\/api\/staff\/candidates\/[^/]+\/autopilot$/.test(pathname)) return 'ops';
   // Details checklist (details-checklist.mjs): read it, ask the customer to update, tick the LinkedIn item: 'ops'.
   if (/^\/api\/staff\/candidates\/[^/]+\/details-checklist(\/(ask|tick))?$/.test(pathname)) return 'ops';
@@ -66,7 +67,7 @@ function staffNeed(pathname, method) {
   if (/^\/api\/staff\/apply-queue\/[^/]+\/cloud(\/(start|continue|approve|close))?$/.test(pathname)) return 'bookings';
   // Apply queue (list, take, release, move, decide): 'ops'.
   if (pathname === '/api/staff/apply-queue' || pathname.startsWith('/api/staff/apply-queue/')) return 'ops';
-  // Apply Desk settings: everyone with 'ops' reads them, only owners change them. The team's approval of a queued role is 'ops'.
+  // ApplyJet settings: everyone with 'ops' reads them, only owners change them. The team's approval of a queued role is 'ops'.
   if (pathname === '/api/staff/applydesk/settings') return method === 'GET' ? 'ops' : 'settings';
   // Control (engine-staff.mjs): everyone with 'ops' reads the values for everybody, only owners change them. Its other routes, CVs and jobs that fit are 'ops'.
   if (pathname === '/api/staff/engine/defaults') return method === 'GET' ? 'ops' : 'settings';
@@ -290,7 +291,7 @@ async function staffCandidate(db, id) {
   } : null } });
 }
 
-// A role a team member adds by hand joins the Apply queue in the same batch, waiting for the decision, whether or not Apply Desk runs
+// A role a team member adds by hand joins the Apply queue in the same batch, waiting for the decision, whether or not ApplyJet runs
 // for the customer: the queue is the only place a role can be decided, so without a row it could never be applied for (QA 23 Dec 2026).
 // The duplicate rule never closes it, because a person chose it: the note and the answer say what it looks like, and the team decides.
 // An agent's role gets its row from agentQueueRow (agents.mjs), with the run's reason and route; there a duplicate is closed.
@@ -322,12 +323,12 @@ async function addMatch(request, db, user) {
 
 // A follow-up date a person could mean: a real day from 2020 to 2100, as everywhere else in the CRM (crmDay). A slip like 1900 or 9999
 // was saved before and the reminder never came at the right time (QA 23 Dec 2026).
-function followUpDay(value) {
-  calendarDate(value, 'Choose a valid follow-up date.');
-  if (value < '2020-01-01' || value > '2100-12-31') fail(422, 'Choose a follow-up date from 2020 to 2100.');
+function followUpDay(value, wrong = '') {
+  calendarDate(value, wrong || 'Choose a valid follow-up date.');
+  if (value < '2020-01-01' || value > '2100-12-31') fail(422, wrong || 'Choose a follow-up date from 2020 to 2100.');
 }
 
-// link (Apply Desk, applydeskMove): { guard: [sql, ...params] only inserts while the queue row is still as expected, after(timestamp) -> statements run in the same batch }.
+// link (ApplyJet, applydeskMove): { guard: [sql, ...params] only inserts while the queue row is still as expected, after(timestamp) -> statements run in the same batch }.
 // Without link (the customer record, the agent link) the queue row follows the application here, so the two never disagree.
 async function recordApplication(request, db, user, link = null) {
   const data = await readJson(request);
@@ -360,6 +361,7 @@ async function recordApplication(request, db, user, link = null) {
         ${link ? 'AND ' + link.guard[0] : ''}
       ON CONFLICT(match_id) DO NOTHING RETURNING id`, id, notes, evidenceUrl, timestamp, timestamp, submittedOn, followUpOn || null, today, submittedOn, coverLetter, user.isAgent ? null : user.email, matchId, cvVersionId, ...(link ? link.guard.slice(1) : [])),
     auditStaff(db, user, 'Application recorded', id, timestamp, true),
+    ...(notes ? [roleNoteKept(db, 'application', 'a.id = ?5', notes, user, timestamp, id)] : []),
     ...(link ? [...link.after(timestamp, id), applydeskTaskDone(db, matchId, timestamp)] : agentQueueFollows(db, matchId, 'applied', null, timestamp)),
   ]);
   if (inserted.results?.length) return json({ application: await getApplication(db, id) }, 201);
@@ -382,13 +384,29 @@ async function recordApplication(request, db, user, link = null) {
   fail(409, 'An application is already recorded for this job advert. Find it in the candidate’s applications.');
 }
 
+// The last day of an offer is one task: it is made when the day is saved, moves with it, and opens again when an answered offer gets a new day. It
+// goes to the lead of the customer, or to the person who saves it while there is no lead. The triggers of migration 0053 close it.
+// It stands before the change itself, so it sees the day and the status from before.
+const offerTask = (db, user, id, previous, at, status, until) => stmt(db, `INSERT INTO staff_tasks (id, title, notes, status, priority, assignee_email, due_on, checklist, position, created_by, created_at, updated_at, candidate_id, match_id)
+  SELECT 'offer-' || a.id, substr('Answer the offer: ' || m.role || ' at ' || m.company, 1, 160), 'The last day to answer. This task closes by itself when the application is no longer an offer, or when the day is taken out.', 'todo', 'high',
+    CASE WHEN c.lead_email IS NULL THEN ?3 END, COALESCE(?6, a.offer_until), '[]', ?7, ?3, ?4, ?4, m.candidate_id, m.id
+  FROM applications a JOIN matches m ON m.id = a.match_id JOIN candidates c ON c.id = m.candidate_id
+  WHERE a.id = ?1 AND a.updated_at = ?2 AND ?5 = 'offer' AND COALESCE(?6, a.offer_until, '') <> '' AND (a.status <> 'offer' OR a.offer_until IS NOT COALESCE(?6, a.offer_until))
+  ON CONFLICT(id) DO UPDATE SET due_on = excluded.due_on, updated_at = excluded.updated_at, done_at = NULL, status = CASE staff_tasks.status WHEN 'done' THEN 'todo' ELSE staff_tasks.status END`,
+id, previous, user.email, at, status, until, Date.now());
+
 async function updateApplication(request, db, user, id) {
   const data = await readJson(request);
   if (!APPLICATION_STATUSES.has(data.status)) fail(422, 'Choose a valid application status.');
-  const notes = 'notes' in data ? field(data.notes, 'Notes', 1000) : null;
+  // note: a new note, and nothing happens when it is empty. notes: what stands there now, in full. Both keep the note before it (role_notes).
+  const notes = 'note' in data ? field(data.note, 'Note', 1000) || null : 'notes' in data ? field(data.notes, 'Notes', 1000) : null;
   const evidenceUrl = 'evidenceUrl' in data ? httpsUrl(data.evidenceUrl, 'Evidence URL') : null;
   const followUpOn = data.followUpOn === undefined ? null : field(data.followUpOn, 'Follow-up date', 10);
   if (followUpOn) followUpDay(followUpOn);
+  // An offer: what they offer and the last day to answer it. Left out they stay as they are, empty they go. For the team only.
+  const [offerTerms, offerUntil] = [['offerTerms', 'What they offer', 200], ['offerUntil', 'Answer until', 10]].map(([name, label, most]) => (data[name] === undefined ? null : field(data[name], label, most)));
+  if (offerUntil) followUpDay(offerUntil, 'Choose a valid last day to answer the offer.');
+  if ((offerTerms || offerUntil) && data.status !== 'offer') fail(422, 'What they offer and the last day to answer belong to an application with the status Offer.');
   const previous = field(data.previousUpdatedAt, 'Previous update', 24, true);
   const previousTime = Date.parse(previous);
   if (!Number.isFinite(previousTime) || new Date(previousTime).toISOString() !== previous) {
@@ -398,7 +416,10 @@ async function updateApplication(request, db, user, id) {
   const at = new Date(Math.max(Date.now(), previousTime + 1)).toISOString();
   // The dates go with the status: put back to Submitted there was no interview and no offer, put back to Interview there was no offer
   // yet (a wrong pick that was corrected). Rejected and withdrawn keep them: those can follow an interview or an offer.
-  const [, updated, , current] = await batch(db, [
+  const [, , , updated, , current] = await batch(db, [
+    offerTask(db, user, id, previous, at, data.status, offerUntil),
+    // Before the application changes: who saves what stands there already did not write it, and a new note with the same words is a note again.
+    roleNoteKept(db, 'application', "?2 <> '' AND a.id = ?5 AND a.updated_at = ?6 AND (?7 OR a.notes IS NOT ?2)", notes, user, at, id, previous, Number('note' in data)),
     // The queue goes back from Reply to Applied when an outcome is corrected to Submitted, unless the employer really wrote (a recorded
     // update, or the reply task of the mail tick). It runs first, while the application still has the status being corrected.
     stmt(db, `UPDATE applydesk_queue SET state = 'applied', state_at = ?1, updated_at = ?1 WHERE ?2 = 'submitted' AND state = 'reply'
@@ -409,8 +430,10 @@ async function updateApplication(request, db, user, id) {
       evidence_url = coalesce(?3, evidence_url), updated_at = ?4,
       follow_up_on = CASE WHEN ?6 IS NULL THEN follow_up_on ELSE nullif(?6, '') END,
       first_interview_at = CASE ?1 WHEN 'interview' THEN coalesce(first_interview_at, ?4) WHEN 'submitted' THEN NULL ELSE first_interview_at END,
-      first_offer_at = CASE WHEN ?1 = 'offer' THEN coalesce(first_offer_at, ?4) WHEN ?1 IN ('submitted', 'interview') THEN NULL ELSE first_offer_at END
-      WHERE id = ?5 AND updated_at = ?7 RETURNING id`, data.status, notes, evidenceUrl, at, id, followUpOn, previous),
+      first_offer_at = CASE WHEN ?1 = 'offer' THEN coalesce(first_offer_at, ?4) WHEN ?1 IN ('submitted', 'interview') THEN NULL ELSE first_offer_at END,
+      offer_terms = CASE WHEN ?1 IN ('submitted', 'interview') THEN NULL WHEN ?8 IS NULL THEN offer_terms ELSE nullif(?8, '') END,
+      offer_until = CASE WHEN ?1 IN ('submitted', 'interview') THEN NULL WHEN ?9 IS NULL THEN offer_until ELSE nullif(?9, '') END
+      WHERE id = ?5 AND updated_at = ?7 RETURNING id`, data.status, notes, evidenceUrl, at, id, followUpOn, previous, offerTerms, offerUntil),
     auditStaff(db, user, 'Application updated', id, at, true),
     stmt(db, `SELECT ${APPLICATION_COLUMNS} ${APPLICATION_SOURCE} WHERE a.id = ?`, id),
     // An answer from the employer saved here moves the queue to Reply with it (audited above as the application's update).
@@ -433,9 +456,9 @@ async function staffSupport(db, query, whose = null) {
   if ((before !== null || after !== null) && (!before || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(before) ||
       !after || after.length > 200)) fail(422, 'Choose a valid support message page.');
   const rows = await all(stmt(db, `SELECT s.id, s.candidate_id AS candidateId, c.email, s.message,
-      s.created_at AS createdAt, s.reply, s.replied_at AS repliedAt, s.assignee_email AS own, c.lead_email AS lead, i.id IS NOT NULL AS byEmail,
+      s.created_at AS createdAt, s.reply, s.replied_at AS repliedAt, s.assignee_email AS own, c.lead_email AS lead, m.id AS roleId, m.role, m.company, i.id IS NOT NULL AS byEmail,
       COALESCE(length(COALESCE(i.subject || char(10) || char(10), '') || COALESCE(i.body, '')) > ${INBOUND_MAX_THREAD}, 0) AS cut, COALESCE(i.attachments, 0) AS attachments
-    FROM support_messages s JOIN candidates c ON c.id = s.candidate_id
+    FROM support_messages s JOIN candidates c ON c.id = s.candidate_id LEFT JOIN matches m ON m.id = s.match_id AND m.candidate_id = s.candidate_id
       LEFT JOIN inbound_mail i ON i.candidate_id = s.candidate_id AND i.support_message_id = s.id AND i.status = 'accepted'
     WHERE (?1 IS NULL OR s.created_at < ?1 OR (s.created_at = ?1 AND s.id > ?2)) AND ${whose ? whose[0].replaceAll('??', '?4') : '?4 IS NULL'}
     ORDER BY s.created_at DESC, s.id LIMIT ?3`, before, after, STAFF_SUPPORT_PAGE_SIZE + 1, whose && whose[1]));
@@ -507,25 +530,33 @@ async function replySupport(request, env, user, id, origin) {
 // Activity log search: newest first, 50 a page. q matches a tracking id, an email (actor or person), an action, or a
 // subject or candidate id; kind filters customer, staff, agent, system or visitor rows.
 const ACTIVITY_KINDS = ['customer', 'staff', 'agent', 'system', 'visitor'];
-async function staffActivity(db, query) {
-  const kind = query.get('kind') || '';
+// The log of everything, the newest first, 50 lines at a time. topic: as in the timeline of a customer (role-timeline.mjs). person: what one teammate
+// did. from, to: Irish days. choices=1: also what the page can choose from. Every line has the words and the role that a timeline shows.
+async function staffActivity(env, query) {
+  const db = gatherReads(env.DB);
+  const kind = query.get('kind') || '', topic = query.get('topic') || '';
   if (kind && !ACTIVITY_KINDS.includes(kind)) fail(422, 'Choose a valid activity type.');
-  const q = field(query.get('q'), 'Search', 120);
+  if (topic && !Object.hasOwn(TIMELINE_TOPICS, topic)) fail(422, 'Choose a topic: ' + Object.keys(TIMELINE_TOPICS).join(', ') + '.');
+  const q = field(query.get('q'), 'Search', 120), customer = field(query.get('customer'), 'Customer', 200), person = field(query.get('person'), 'Person', 254);
   const before = query.get('before') ? Number(query.get('before')) : null;
   if (before !== null && !Number.isSafeInteger(before)) fail(422, 'Choose a valid page.');
-  const rows = await all(stmt(db, `SELECT s.id, s.tracking_id AS trackingId, s.actor_kind AS kind, s.actor_id AS actorId, s.actor_email AS actorEmail, s.action,
-      s.subject_id AS subjectId, s.candidate_id AS candidateId, c.email AS candidateEmail, s.details, s.occurred_at AS occurredAt
-    FROM staff_activity s LEFT JOIN candidates c ON c.id = s.candidate_id
-    WHERE (?1 = '' OR s.actor_kind = ?1) AND (?2 IS NULL OR s.id < ?2)
+  const { start, end } = crmRange(query);
+  const about = timelineTopicSql(topic, '?9');
+  const [rows, team, customers] = await Promise.all([all(stmt(db, `SELECT s.id, s.tracking_id AS trackingId, s.actor_kind AS kind, s.actor_id AS actorId, s.actor_email AS actorEmail, s.action,
+      s.subject_id AS subjectId, s.candidate_id AS candidateId, c.email AS candidateEmail, ${CUSTOMER_NAME} AS customer, s.details, s.occurred_at AS occurredAt, m.id AS roleId, m.role, m.company
+    FROM staff_activity s LEFT JOIN candidates c ON c.id = s.candidate_id ${CUSTOMER_NAME_JOINS} LEFT JOIN matches m ON m.id = ${TIMELINE_LOG_ROLE} AND m.candidate_id = s.candidate_id
+    WHERE (?1 = '' OR s.actor_kind = ?1) AND (?2 IS NULL OR s.id < ?2) AND (?5 = '' OR s.candidate_id = ?5) AND (?6 = '' OR (s.actor_kind = 'staff' AND s.actor_email = ?6 COLLATE NOCASE))
+      AND (?7 IS NULL OR s.occurred_at >= ?7) AND (?8 IS NULL OR s.occurred_at < ?8) AND (?9 = '' OR ${about.sql})
       AND (?3 IS NULL OR upper(s.tracking_id) = upper(?4) OR s.subject_id = ?4 OR s.candidate_id = ?4
         OR ${searchIn("concat_ws(' ', s.actor_email, c.email, s.action)", '?3')})
-    ORDER BY s.id DESC LIMIT 51`, kind, before, searchWays(q), q));
-  const page = rows.slice(0, 50).map(({ details, ...row }) => {
-    let parsed = null;
-    try { parsed = details ? JSON.parse(details) : null; } catch { parsed = null; }
-    return { ...row, details: parsed };
+    ORDER BY s.id DESC LIMIT 51`, kind, before, searchWays(q), q, customer, person, start, end, topic ? about.words : '')),
+  ...(query.get('choices') ? [crmTeam({ ...env, DB: db }), all(stmt(db, `SELECT c.id, c.email, ${CUSTOMER_NAME} AS name FROM candidates c ${CUSTOMER_NAME_JOINS} ORDER BY COALESCE(${CUSTOMER_NAME}, c.email) COLLATE NOCASE LIMIT 5000`))] : [])]);
+  const page = rows.slice(0, 50).map((row) => {
+    const details = jsonOr(row.details, null), of = timelineTopicOf(row.action);
+    return { ...row, details, topic: TIMELINE_TOPICS[of], title: timelineWords(row.action), alert: TIMELINE_ALERTS.has(row.action), from: of === 'account' ? [details?.device, timelineCountry(details?.country)].filter(Boolean).join(', ') : '' };
   });
-  return json({ activity: page, nextBefore: rows.length > 50 ? page.at(-1).id : null });
+  return json({ activity: page, nextBefore: rows.length > 50 ? page.at(-1).id : null,
+    ...(team ? { choices: { topics: Object.entries(TIMELINE_TOPICS), people: team.map(({ email }) => email).sort(), customers } } : {}) });
 }
 
 async function staffRoute(request, env, url, user) {
@@ -588,7 +619,7 @@ async function staffRoute(request, env, url, user) {
   if (hiringContactsResponse) return hiringContactsResponse;
   const studioResponse = await scrapeStudioStaffRoute(request, env, url, user);
   if (studioResponse) return studioResponse;
-  const engineResponse = await engineStaffRoute(request, env, url, user) || await cvPanelRoute(request, env, url, user) || await jobFitsRoute(request, env, url, user) || await liveStaffRoute(request, env, url, user) || await workRoute(request, env, url, user);
+  const engineResponse = await engineStaffRoute(request, env, url, user) || await cvPanelRoute(request, env, url, user) || await jobFitsRoute(request, env, url, user) || await liveStaffRoute(request, env, url, user) || await workRoute(request, env, url, user) || await roleTimelineRoute(request, env, url, user);
   if (engineResponse) return engineResponse;
   const detailsResponse = await detailsStaffRoute(request, env, url, user) || await staffWeeklyGoal(request, env, url, user) || await staffDetails(request, env, url, user);
   if (detailsResponse) return detailsResponse;
@@ -619,7 +650,7 @@ async function staffRoute(request, env, url, user) {
   if (lead && method === 'PATCH') return changeLeadStatus(request, DB, user, decodePath(lead[1]));
   if (pathname === '/api/staff/cv-cleanup' && method === 'POST') return json(await flushCvCleanup(env));
   if (pathname === '/api/staff/support' && method === 'GET') return messagesOf(env, user, searchParams, staffSupport, WORK_SUPPORT_ROWS, 'messages');
-  if (pathname === '/api/staff/activity' && method === 'GET') return staffActivity(DB, searchParams);
+  if (pathname === '/api/staff/activity' && method === 'GET') return staffActivity(env, searchParams);
   if (pathname === '/api/staff/agents' || pathname.startsWith('/api/staff/agents/')) return staffAgentsRoute(request, env, url, user);
   if (pathname === '/api/staff/matches' && method === 'POST') return addMatch(request, DB, user);
   if (pathname === '/api/staff/applications' && method === 'POST') return recordApplication(request, DB, user);
