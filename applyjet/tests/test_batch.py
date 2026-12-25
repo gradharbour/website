@@ -222,7 +222,7 @@ class Claims(Many):
     def test_the_name_of_the_worker_goes_along(self):
         """apply_form.py sends only for the worker who has the client, so the claim and every child process say who that is."""
         self.person("nora", NORA, schedule={"mode": "auto_submit"}, consent_submit_on="2026-12-01")
-        self.assertIn("apply <id> --submit --worker w1 --client nora", self.said(batch, "claim", "--worker", "w1", "--client", "nora")[1])
+        self.assertIn("Never press Submit, in any mode", self.said(batch, "claim", "--worker", "w1", "--client", "nora")[1])
         self.assertEqual(self.call(batch, "release", "--worker", "w1")[0], 0)
         with unittest.mock.patch.object(batch, "_process", return_value=(0, ["NEXT: nothing"])) as started:
             self.assertEqual(self.call(batch, "run", "--step", "next")[0], 0)

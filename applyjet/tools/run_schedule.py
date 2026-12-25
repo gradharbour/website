@@ -456,7 +456,7 @@ def brief_lines(d=None):
         d = tracker.load()
     r, days = decide(d, sch), sch.get("days") or DAYS
     slots = ", ".join(f"{x.get('start')}-{x.get('end')}" for x in sch.get("slots") or []) or "any time"
-    L = [f"Mode {r['mode']}: " + ("submit after every gate has passed." if r["mode"] == "auto_submit" else "prepare everything, never submit."),
+    L = [f"Mode {r['mode']}: prepare everything, never submit.",
          ("Off." if not sch.get("enabled", True) else f"{'Every day' if len(days) == 7 else ', '.join(days)}, {slots} ({r['timezone']})."),
          f"Now ({r['local_time']}): " + ("RUN" if r["should_run_now"] else "DO NOT RUN") + f", {r['reason']}."
          + (f" Next: {r['next_slot']}." if r.get("next_slot") else ""),

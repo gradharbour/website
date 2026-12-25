@@ -658,19 +658,11 @@ def stage_of(x, doc_id="<id>", follow=None):
     if forced:
         return "gated", "ready_to_submit", (f"{LET_THROUGH}. Check the files and answers, then hand it over: "
                                             f"`python tools/applyjet.py set {doc_id} \"handoff=READY_TO_SUBMIT: let through by a person, <portal and answers>\"`")
-    return "gated", "apply", (f"`python tools/applyjet.py apply {doc_id}` (dry run) then `python tools/applyjet.py apply {doc_id} --submit{as_worker()}`; "
-                              f"other portals by hand, only when `python tools/world.py check --id {doc_id} --send` says that it fits, then `python tools/applyjet.py log {doc_id} applied`")
+    return "gated", "apply", (f"never submit: a named person of the team sends it. Check the files and answers, then hand it over: "
+                              f"`python tools/applyjet.py set {doc_id} \"handoff=READY_TO_SUBMIT: <portal and answers>\"`")
 
 
 LET_THROUGH = "a person let this one through without a passing gate run, so a person sends it"
-
-
-def as_worker():
-    """For a client an application is only sent under the name of a claim (tools/apply_form.py), so the command that we print has it."""
-    if C.client() == "me":
-        return ""
-    name = os.environ.get("APPLYJET_WORKER")
-    return f" --worker {name if re.fullmatch(r'[\w.:-]+', name) else json.dumps(name, ensure_ascii=False)}" if name else " --worker <your worker name>"
 
 
 def unsure(mark):

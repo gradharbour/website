@@ -5,7 +5,7 @@
  "licence": "MIT, the text is in applyjet/LICENSE",
  "lists": {
   "allow.txt": "d306cbfdcb7d878cf521c12a6714c0784a371c54d2da7a524a8412325af21b23",
-  "changes.txt": "d41007647a190e5c9229be3bcc8d8b55e6cdd5a9e5be01296c0aafd49225f592"
+  "changes.txt": "b7bca79be2a361be6915539f3f5fd9a5537dccc8026e730f09800fe6efc34d10"
  },
  "replaced": {
   ".claude/agents/apply-assistant.md": "754dbc385216ef92fa9a631b3a0fe175acbbb003b3393b4659908adb1e93a865",
@@ -15,7 +15,7 @@
  "files": {
   ".claude/agents/ats-hound.md": "1c6e5f740ab9d8a1cb108d0bfecb82b3d8b0bab89ebe2c642107ae6ea7e19dee",
   ".claude/agents/brain.md": "e09a09ccbda4427c752755d1854e6de85cb6c44f2d61ea7ee9d6f6038359925f",
-  ".claude/agents/client-worker.md": "c3b2d1a27bfd60f36f147b3a3766d0f759f8b81210455e4524888058f58b3a65",
+  ".claude/agents/client-worker.md": "efb7d9f07ba2296595ee4a3d0ee282c76e5fd42d01a97328f86bf6a2e289feee",
   ".claude/agents/coordinator.md": "fb261a4edb369d98cf286210a2c6248f229a12300b115e613673ddcedddf6327",
   ".claude/agents/cover-letter-writer.md": "fdb8bef590705e332a52404496a31f97470fad93c8986962ca69534202f13ffb",
   ".claude/agents/interview-coach.md": "d019d270e36b91cec5dd5d56e4b79f64f918858f70d5b0537e77efa0662e723b",
@@ -66,7 +66,7 @@
   "db/schema.json": "5453bbfec028fd892970b848ba431c321d7f58127586768453be549500e51bbc",
   "docs/ats_hound.md": "bc9168e98d18cf78e5171183c31143e73e34c1723edf61f6634f0ba688013df9",
   "docs/clients.md": "a9247673bf59e88e86227320e3f28d727a654d59d0e89ea5a837f36c52d3b81c",
-  "docs/data_model.md": "aca06c677db47d36c0fafd14d54fc30de7f84b406b360eaa6e20b5416d58e81c",
+  "docs/data_model.md": "9d1673f493cff86697e1f9243f773af79a2c996406ee6fb74589700c8c9ba502",
   "docs/database.md": "b5f160131b8ca3f5b26e2b199ebf5ed3af47d1029c9b12f5a5423ce1a0e97994",
   "docs/resume_rules.md": "adb75d82020328fcf6b5405b63f9d44e6a057e3edbfacb211c6f5bbad03eef12",
   "docs/sources.md": "336fb3b3c3c6e44c672760cc70876bcbcc5ed74bb808aa232656de61dd601312",
@@ -112,7 +112,7 @@
   "tests/fixtures/world.json": "6752e3742ebbe74ec1039532634566a4f3a39757deedfeafe544b656e384a934",
   "tests/run_tests.py": "182ad197950bb0ec0ebcf56900d3f5afb599845781aa971e71b242e30b3f0c47",
   "tests/test_agents.py": "25d3b775c8c23aa7595c52b881a7ab2e5f434746eaa70a111112531b6db7c032",
-  "tests/test_batch.py": "e5fd3bed784499be586d0c615fd208b68e12aa932a2eb884fb03350efec69081",
+  "tests/test_batch.py": "d7f11588e1b01fba467db4d73f1d9c19ff3ffacd6d49bcffcb6509579b35ee61",
   "tests/test_clients.py": "d97ff81e5ddb54a1c595d1ff5529bba53c02fb86371d135b63ed9a3753f4a0be",
   "tests/test_config.py": "14e449e5357da1fd5db2b2acbae49544c84fa7073f9a423a5ad747f60d341e42",
   "tests/test_db.py": "35bf21467a292817a4c439c13c248642501571c4f8246e1d1b9c775e09916932",
@@ -124,7 +124,7 @@
   "tools/ats_boards.py": "0b54a06ab7c014bfac9db98aadcac7fc2d969db4141a5e350c432c5c35c7dcdd",
   "tools/ats_hound.py": "1accaf7f2ed7f10ec096b42b806dc77c42715b261b2d628872d0bb5602cb8646",
   "tools/ats_hound_test.py": "c795d08e73d6f02ee8f356766028d85be8ae2dbb137c4528f9128fc5ecd5f9cf",
-  "tools/batch.py": "ee0780ea338ff7e78675956f1af3fc18abcea6b43407b2af281aa7e74dada9b2",
+  "tools/batch.py": "6c1ae2381a078275c28c9e35eaaffd186c0c25dedb9d1b92015a3d7096c9be3e",
   "tools/check_agents.py": "062e9c8316550ae973c9e5caa61c6df73d701a45bdac635eb92438b0c3384d5f",
   "tools/check_links.py": "096ec20f060a2669bb06fe4a5bd95dd4cc0dd28e595a14cc784e18d7e3ddff22",
   "tools/clients.py": "091685041440c88ce9e0f7ca1cecb0bf9c45086b32862afc4b311bc499eaef1d",
@@ -153,9 +153,9 @@
   "tools/profile.py": "8db5f1228821e52e738538b10670c057bd19480fe261c2cc5bc609f84d5661df",
   "tools/remote_feeds.py": "48b2f84171b5134154bf9353ee3a36a734f76e705f7d1bf94759de024942dc73",
   "tools/resume_audit.py": "06e3fab8e46cddfd8bacfdc9cbac01d10e1df0f16907902dde7c4abbf0f8eab1",
-  "tools/run_schedule.py": "188134a7905f8f198c51039ec83c7373930b670e0524145f68ad05dc24ca8806",
+  "tools/run_schedule.py": "b55fbd1a28410307455f90ea868123632a8b1a0fd976057d127c27c96af60c6c",
   "tools/selfcheck.py": "11000148ac8d14de73d0ee8472540bb5f5b623dbea6746c2078e4cdf01f3f82c",
-  "tools/tracker.py": "fc7b12b5ed97137071ea74dc2b647dc0fbf137c0754224befacd86c3562854f0",
+  "tools/tracker.py": "814efed2d9dc87f45935d1be4099c17df432a1b3f099b2e1c226640d7f50867f",
   "tools/world.py": "805a934427748a81f420dd0a352571a3fd0042f4eb6ae9ddf45d60df017e6e7d",
   "tools/ws.py": "1a04845d98b854d2ea0cdc11e2e3518bf4aaf1beef740740b270713e81fcdf26"
  }

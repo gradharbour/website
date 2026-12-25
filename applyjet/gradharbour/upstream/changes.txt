@@ -2212,3 +2212,67 @@ why: with the Quality department of GradHarbour there are 16
 ====
 | `prompts/`, `.claude/agents/`, `.claude/skills/` | The standard texts of 9 prompts, 16 agents, 3 skills. Read them with `tools/config.py`. |
 >>>>
+
+# --- nothing tells an agent to send an application, in no mode
+
+=== tools/tracker.py
+why: a named person of the team sends every application, so the next step of a job that is ready is that person
+<<<<
+    return "gated", "apply", (f"`python tools/applyjet.py apply {doc_id}` (dry run) then `python tools/applyjet.py apply {doc_id} --submit{as_worker()}`; "
+                              f"other portals by hand, only when `python tools/world.py check --id {doc_id} --send` says that it fits, then `python tools/applyjet.py log {doc_id} applied`")
+====
+    return "gated", "apply", (f"never submit: a named person of the team sends it. Check the files and answers, then hand it over: "
+                              f"`python tools/applyjet.py set {doc_id} \"handoff=READY_TO_SUBMIT: <portal and answers>\"`")
+>>>>
+
+=== tools/tracker.py
+why: no command here sends, so none needs the name of the worker
+<<<<
+def as_worker():
+[...]
+def unsure(mark):
+====
+def unsure(mark):
+>>>>
+
+=== tools/batch.py
+why: a named person of the team sends every application
+<<<<
+        f"Mode auto_submit: when every gate has passed: python tools/applyjet.py apply <id> --submit --worker {a.worker} --client {x['client']}" if x["mode"] == "auto_submit" else
+        f"Mode prepare: never press Submit. Make a job ready, then: applyjet.py set <id> \"handoff={READY}: prepare mode, <portal and answers>\"")
+====
+        f"Never press Submit, in any mode. Make a job ready, then: applyjet.py set <id> \"handoff={READY}: prepare mode, <portal and answers>\"")
+>>>>
+
+=== tests/test_batch.py
+why: a named person of the team sends every application, so no claim says how
+<<<<
+        self.assertIn("apply <id> --submit --worker w1 --client nora", self.said(batch, "claim", "--worker", "w1", "--client", "nora")[1])
+====
+        self.assertIn("Never press Submit, in any mode", self.said(batch, "claim", "--worker", "w1", "--client", "nora")[1])
+>>>>
+
+=== tools/run_schedule.py
+why: a named person of the team sends every application
+<<<<
+    L = [f"Mode {r['mode']}: " + ("submit after every gate has passed." if r["mode"] == "auto_submit" else "prepare everything, never submit."),
+====
+    L = [f"Mode {r['mode']}: prepare everything, never submit.",
+>>>>
+
+=== docs/data_model.md
+why: a named person of the team sends every application
+<<<<
+| `mode` | `prepare` (the default): never submit. `auto_submit`: submit after every gate has passed; for a client only with `consent_submit_on` |
+====
+| `mode` | `prepare` (the default) and `auto_submit` do the same here: never submit. A named person of the team sends every application |
+>>>>
+
+=== .claude/agents/client-worker.md
+why: the run of GradHarbour takes a customer and gives them back. A second claim is refused, or it would work without GradHarbour knowing
+<<<<
+1. Claim. Exit code 1 means nobody is due, somebody else has the client, or something is missing: report the sentence and stop. Never work without a claim. When the claim says `me`, your client is the owner: their files are in the main folder instead of `clients/<id>/`, the rest of this file stays the same.
+====
+0. **A customer of GradHarbour: never claim, renew or end with `batch.py`.** `gradharbour/run.py start` took them already. `python gradharbour/run.py next <id>` says each step, and `python gradharbour/run.py finish <id>` is the end, also when something broke. The settings of the team count, not the 85 below. Then only 2 and 4 to 6 of this list are for you.
+1. Claim. Exit code 1 means nobody is due, somebody else has the client, or something is missing: report the sentence and stop. Never work without a claim. When the claim says `me`, your client is the owner: their files are in the main folder instead of `clients/<id>/`, the rest of this file stays the same.
+>>>>

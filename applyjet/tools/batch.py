@@ -317,8 +317,7 @@ def cmd_claim(a):
         x = claim(s, a.worker, a.client, a.step, a.minutes * 60, a.ignore_schedule)
     most = min(x["most"] if a.ignore_schedule else x["need"], x["per_run"] or MANY)
     todo = f"At most {db.count(most, 'application')} in this run ({x['today']}/{x['goal']} today). " + (
-        f"Mode auto_submit: when every gate has passed: python tools/applyjet.py apply <id> --submit --worker {a.worker} --client {x['client']}" if x["mode"] == "auto_submit" else
-        f"Mode prepare: never press Submit. Make a job ready, then: applyjet.py set <id> \"handoff={READY}: prepare mode, <portal and answers>\"")
+        f"Never press Submit, in any mode. Make a job ready, then: applyjet.py set <id> \"handoff={READY}: prepare mode, <portal and answers>\"")
     lines = [f"{a.worker} works for {x['name']} ({x['client']}) until {clock(x['until'])}. Folder: {x['folder']}",
              f"For every command: APPLYJET_CLIENT={x['client']} or --client {x['client']}", f"Due for: {_for(x) or 'what a person asked for'}",
              "The service is over: only follow the answers, start nothing new." if x["over"] else todo]

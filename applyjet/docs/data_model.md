@@ -128,7 +128,7 @@ A client has their own copy of each collection below `clients/<id>/`. The ones t
 | `enabled` | false: no run does job work |
 | `days`, `slots`, `timezone` | the days, and the hours in that time zone in which a run may work. The end of a slot is not included, `24:00` is midnight, a slot may go past midnight. No slot: any time |
 | `daily_target`, `weekly_target`, `max_per_run` | the run stops when so many applications have gone out today, this week (Monday to Sunday), or since `schedule --start-run`. Sent means applied, interview, offer or rejected; dropped does not count. 0 or empty: no limit |
-| `mode` | `prepare` (the default): never submit. `auto_submit`: submit after every gate has passed; for a client only with `consent_submit_on` |
+| `mode` | `prepare` (the default) and `auto_submit` do the same here: never submit. A named person of the team sends every application |
 | `job_families` | such as `SDR / BDR` or `Account Executive`. Empty: any |
 | `locations`, `remote_ok` | such as `Dublin`, `Remote (Ireland)`, `Hybrid` (in one of the listed places). A job without a place is kept. `remote_ok` false leaves out jobs that are only remote |
 | `places` | where to look, up to 12 names of `config/places.json`: `Berlin, Germany`, `Texas, US`, `Europe`, `Anywhere`. Empty: the whole home country, which is the one of the `city` in the contact line |

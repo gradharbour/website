@@ -45,6 +45,19 @@ class Folder(unittest.TestCase):
                 for name in re.findall(r"\w+", m[1]):
                     self.assertNotIn(name, NEVER, path.name)
 
+    def test_worker_for_a_customer(self):
+        """the worker of one client is told that a customer of GradHarbour is taken and given back by the run, never with tools/batch.py"""
+        text = (ROOT / ".claude" / "agents" / "client-worker.md").read_text(encoding="utf-8")
+        self.assertRegex(text, r"customer of GradHarbour[^\n]*never claim[^\n]*gradharbour/run\.py next[^\n]*gradharbour/run\.py finish")
+
+    def test_no_hint_to_send(self):
+        """no program here tells an agent to send an application, in no mode: the next step of a job that is ready is a named person of the team"""
+        for path in sorted((ROOT / "tools").glob("*.py")):
+            text = path.read_text(encoding="utf-8")
+            for said in (r"apply \S+ --submit", "other portals by hand", "submit after every gate"):
+                self.assertIsNone(re.search(said, text), f"{path.name}: {said}")
+        self.assertNotIn("submit after every gate", (ROOT / "docs" / "data_model.md").read_text(encoding="utf-8"))
+
     def test_agents(self):
         """the three that would write to somebody or look into a mailbox are off, and every one is told what it may never do"""
         off = []
