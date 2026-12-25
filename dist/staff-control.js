@@ -42,7 +42,13 @@ const rowOf = (id) => s.rows?.find((row) => row.id === id);
 const entryOf = (key) => s.catalogue.find((entry) => entry.key === key);
 const go = (row, tab, more = {}) => openCustomer({ id: row.id, email: row.email, tab, ...more });
 // A menu in a line. Its button has a name of its own, so the keyboard finds it again when the line is drawn anew.
-const menu = (id, label, kids, name) => { const box = drop(label, kids, { quiet: true, name }); box.firstChild.dataset.id = id; return box; };
+function menu(id, label, kids, name) {
+  const box = drop(label, kids, { quiet: true, name }), [button, pop] = box.children;
+  button.dataset.id = id;
+  // Its place is worked out for a wide list. A short one opens under its own button, also at the right edge of a phone.
+  pop.addEventListener('toggle', ({ newState }) => { if (newState === 'open') pop.style.setProperty('--x', Math.max(12, Math.min(button.getBoundingClientRect().left, innerWidth - pop.offsetWidth - 12)) + 'px'); });
+  return box;
+}
 // Where a sheet was opened from: the button, or the button of the menu it stood in. When the sheet closes the keyboard goes back there, also
 // when the line was drawn anew meanwhile. Is it gone (the bar for many), the keyboard stands at the top of the page.
 const startedFrom = () => { const on = document.activeElement; return (on?.closest('.cd-pop')?.previousElementSibling ?? on)?.dataset?.id; };
