@@ -77,6 +77,7 @@ SERVICES["evaluation"] = SERVICES["match"]
 FEW, EVALS = 6, 20                   # records, and scores of roles, in one call
 ATS_LOWEST = 60                      # GradHarbour takes no new CV under this; the team may set a higher one (resume.limits.ats)
 MOST_PDF, MOST_DOCX, MOST_LETTER, MOST_FACTS = 5 * 1024 * 1024, 2 * 1024 * 1024, 6000, 60000
+MOST_ADVERT = 60000                                              # characters of the text of an advert
 LEASE = 3600                         # seconds a step at GradHarbour is ours; taken again when less than two minutes are left
 CLAIM = 900                          # seconds a client is ours in our own database
 WAITS = (1, 3, 9)                    # seconds before another try after no answer or an error of the server itself
@@ -89,7 +90,7 @@ THEIRS = {"applied": "submitted", "interview": "interview", "offer": "offer", "r
 OURS = {v: k for k, v in THEIRS.items()}
 NEWS = {"received": ("Acknowledgement", "neutral"), "assessment": ("Assessment", "positive"), "interview": ("Interview", "positive"),
         "offer": ("Offer", "positive"), "rejection": ("Rejection", "negative"), "info": ("Action", "neutral")}      # as tools/gmail_scan.py
-NEEDS_PERSON = (("captcha", r"captcha"), ("code", r"\b(code|otp)\b"), ("sign-in", r"\b(sign|log)[ -]?in\b"), ("account", r"\baccount\b"),
+NEEDS_PERSON = (("unreadable", r"^unreadable"), ("captcha", r"captcha"), ("code", r"\b(code|otp)\b"), ("sign-in", r"\b(sign|log)[ -]?in\b"), ("account", r"\baccount\b"),
                 ("unreadable", r"unreadable|can.?not (read|open)|blocked"))
 COMPANY_WORDS = re.compile(r"\b(the|ltd|limited|plc|inc|incorporated|llc|llp|gmbh|corp|corporation|company|co|group|ireland|irl|dac|uc)\b")
 EMPTY = (None, "", [], {})
@@ -1043,6 +1044,17 @@ def read_eval(text):
             "rows": sorted((x for x in rows if x["need"]), key=lambda x: -x["weight"])[:12]}
 
 
+def gains(r):
+    """The first five things that would raise a score of ATS Hound, with the points (as its report counts them). Nobody adds one that is not true."""
+    h = ats_hound
+    parts = (("technical", h.W_TECH, "skill"), ("abilities", 1.0, "ability"), ("other", h.W_OTHER, "word"))
+    den = sum(w * r[k]["total"] for k, w, _ in parts) or 1
+    out = [(h.K * w * (j - c) / den, plain(term, 80), kind) for k, w, kind in parts for term, c, j in r[k]["rows"] if c < j]
+    out += [(h.W_TITLE, plain(r["title"]["detected"], 80), "title")] if r["title"]["detected"] and not r["title"]["in_cv"] else []
+    out += [] if r["degree"]["ok"] else [(h.W_DEGREE, plain(r["degree"]["note"], 80), "degree")]
+    return [{"what": what, "points": round(points, 1), "kind": kind} for points, what, kind in sorted(out, key=lambda x: (-x[0], x[1]))[:5]]
+
+
 class Job:
     """One of our jobs on its way to GradHarbour. There is a method for each kind of record: it gives what to send, None when there is
     nothing to send, or raises Waits with the reason."""
@@ -1068,7 +1080,9 @@ class Job:
 
     def match(self):
         d = self.d
-        if self.t or self.ours in ENDED and not (self.ours == "skipped" and self.fit() is not None and not self.past and employer(d["company"]) not in self.run.never):
+        if self.t:
+            return self.unread()
+        if self.ours in ENDED and not (self.ours == "skipped" and self.fit() is not None and not self.past and employer(d["company"]) not in self.run.never):
             return None                                          # one that was read and left out goes too, and is closed at once: no other computer reads it again
         if self.twin:
             raise Waits(f"the same job as {self.twin}: keep one of them (python tools/db.py check)")
@@ -1083,13 +1097,28 @@ class Job:
         done = self.past or self.applied_alone                   # history: GradHarbour takes it also while the daily work is paused
         if not done:
             self.run.allow("match", d)
-        person = next((why for why, rx in NEEDS_PERSON if re.search(rx, d.get("handoff") or "", re.I)), None)
         role = self.record("match", f"{d['company']}, {d['role']}", company=plain(d["company"], 160), role=plain(d["role"], 160),
-                           location=plain(d.get("location"), 160) or NO_PLACE, source=plain(d.get("source"), 40) or None, fit=self.fit(), needsPerson=person,
+                           location=plain(d.get("location"), 160) or NO_PLACE, source=plain(d.get("source"), 40) or None, fit=self.fit(), **self.needs(),
                            runId=self.run.run_id)
         if done and not self.run.on:                             # then the role goes with its application, in one call
             return {**role, "with": self.applied()}
         return role
+
+    def needs(self):
+        """Why a person of the team is needed, and the same in one sentence for them."""
+        left = str(self.d.get("handoff") or "")
+        why = next((why for why, rx in NEEDS_PERSON if re.search(rx, left, re.I)), None)
+        said = plain(re.sub(r"^\w+:\s*", "", left), 300)
+        return {"needsPerson": why, "needsNote": said[:1].upper() + said[1:]} if why else {}
+
+    def unread(self):
+        """A role that the team has on its list already, and its advert can't be read whole: they hear why, once."""
+        t, needs = self.t, self.needs()
+        if needs.get("needsPerson") != "unreadable" or t["sent"] or t["cv"] or t["decision"] != "pending" or t["status"] in ENDED or self.base.get("needs") == needs["needsNote"]:
+            return None
+        self.run.allow("match", self.d)
+        return self.record("match", needs["needsNote"], "|needs|" + sha(needs["needsNote"])[:8], company=plain(self.d["company"], 160), role=plain(self.d["role"], 160),
+                           location=plain(self.d.get("location"), 160) or NO_PLACE, **needs)
 
     def evaluation(self):
         """Why the role fits, for the team only. It goes when the role was scored, and again when the score changed."""
@@ -1134,12 +1163,16 @@ class Job:
             return None
         docx = self.file("resume", MOST_DOCX, (".docx",))
         letter = self.letter()
+        letter_file = self.file("letter", MOST_DOCX, (".docx",)) if letter else None
         source, pdf = sha(docx.read_bytes()), docx.with_suffix(".pdf")
         if t["cv"] and not had and pdf.is_file() and sha(pdf.read_bytes()) == t["cv"]:      # sent before, but the answer never reached us
             had = self.base["cv"] = {"sha256": t["cv"], "source": source}
         ours = t["cv"] and t["cv"] == had.get("sha256")
         new = not ours or had["source"] != source
-        need = [k for k, still in (("pdf", new), ("docx", new or had.get("docx") != source), ("letter", letter and (new or had.get("letter") != sha(letter)))) if still]
+        need = [k for k, still in (("pdf", new), ("docx", new or had.get("docx") != source), ("letter", letter and (new or had.get("letter") != sha(letter))),
+                                   ("letter_files", letter and (new or had.get("letter_files") != sha(letter_file.read_bytes()))),
+                                   ("words", not self.past and (new or had.get("words") != source)),
+                                   ("advert", not self.past and (new or had.get("advert") == "wait"))) if still]
         if not need:
             return None
         if new and t["cv"] and t["decision"] == "approved":
@@ -1176,8 +1209,8 @@ class Job:
                 if self.run.room <= 0:
                     raise Waits(f"the limit of {self.run.cap} CVs a day is reached. The rest goes tomorrow")
                 self.run.room -= 1
-        text = f"{docx.stem}, " + (f"ATS {score}" if new else "nothing new") + ("".join(f", {n}" for k, n in (("docx", "Word copy"), ("letter", "cover letter")) if k in need))
-        return {"text": text, "need": need, "docx": docx, "source": source, "score": score, "report": report, "letter": letter}
+        text = f"{docx.stem}, " + (f"ATS {score}" if new else "nothing new") + ("".join(f", {n}" for k, n in (("docx", "Word copy"), ("letter", "cover letter"), ("letter_files", "the letter as Word and PDF"), ("words", "its words"), ("advert", "the advert")) if k in need))
+        return {"text": text, "need": need, "docx": docx, "source": source, "score": score, "report": report, "letter": letter, "letter_file": letter_file}
 
     def kept(self, source):
         """What our own checks found in exactly this Word file (gradharbour/truth.py), {} when they have not seen it."""
@@ -1215,6 +1248,19 @@ class Job:
             out["humanize"] = len(humanize_check.check(self.file("resume_md", MOST_DOCX, (".md",)).read_text(encoding="utf-8-sig")))
         return {k: v for k, v in out.items() if v is not None}
 
+    def words(self, docx):
+        """What the team can do with a CV: its words line by line, the first things that would raise its score, and its weak lines."""
+        out = {"source": None, "gains": [], "weak": []}
+        with contextlib.suppress(Waits, OSError):
+            page = self.file("resume_md", MOST_DOCX, (".md",))
+            # one that was changed since belongs to the next version
+            if page.stat().st_mtime <= docx.stat().st_mtime + 60 and not guard.check(str(page), self.run.cid, records=self.run.records)["others"]:
+                out["source"] = ats_hound.read(str(page)).strip()
+                out["weak"] = [{"line": plain(line, 400), "tip": tip} for score, line, tip in sorted(ats_hound.bullet_quality(out["source"])[1], key=lambda x: x[0]) if tip and score < 80][:12]
+        with contextlib.suppress(Waits):
+            out["gains"] = gains(ats_hound.score(ats_hound.read(str(docx)), ats_hound.read(str(self.file("jd_file", MOST_DOCX, (".txt", ".md"))))))
+        return out
+
     @staticmethod
     def pack(report):
         """The report as GradHarbour takes it: at most 4,000 characters, and 8,000 in the header. The least useful goes first."""
@@ -1245,6 +1291,14 @@ class Job:
         if not text or len(text) > MOST_LETTER:
             raise Waits(f"the cover letter has {len(text)} characters, and GradHarbour takes 1 to {MOST_LETTER}")
         return text
+
+    def advert(self):
+        """The text of the advert that the CV was written for, "" when it is not in the folder any more."""
+        try:
+            text = self.file("jd_file", MOST_DOCX, (".txt", ".md")).read_text(encoding="utf-8-sig", errors="replace").strip()
+        except Waits:
+            return ""
+        return text if len(text.encode("utf-16-le")) <= 2 * MOST_ADVERT else ""
 
     def pdf(self, docx):
         """The PDF beside the Word file, made with LibreOffice when it is missing or older. Its details name nobody but the customer."""
@@ -1344,11 +1398,13 @@ class Job:
         """GradHarbour has it. Remember that at once, so it never goes twice and a later change over there is seen."""
         t = self.t
         if kind == "match":
+            self.base["needs"] = sent["record"].get("needsNote")
+        if kind == "match" and not t:
             t = self.t = {"id": result["id"], "url": self.url, "status": "shortlisted", "sent": False, "application": None, "decision": "pending",
                           "cv": None, "cv_id": None, "news": []}
         elif kind == "cv":
             t.update(cv=result["sha256"], cv_id=result["id"], status="tailored")
-            self.base["cv"] = {"sha256": result["sha256"], "source": sent["source"]}
+            self.base["cv"] = {"sha256": result["sha256"], "source": sent["source"], **({"advert": "wait"} if "advert" in sent.get("need", ()) else {})}
         elif kind == "application":
             t.update(sent=True, application=result["id"], status=OURS[sent["record"].get("status", "submitted")])
         elif kind == "status":
@@ -1492,7 +1548,7 @@ class Push:
                     continue
                 if r["state"] == "duplicate" and kind == "match":           # somebody else sent it, or the team took it off the list
                     there = there or {t["id"]: t for t in jobs_there(self.person.read())}
-                    job.t = there.get(r["id"])
+                    job.t, job.base["needs"] = there.get(r["id"]), what["record"].get("needsNote")
                     if not job.t:
                         wait_for(self.out, kind, job.id, "GradHarbour took this role off the customer's list")
                         continue
@@ -1566,7 +1622,38 @@ class Push:
             person.link.call("POST", f"/api/agent/cv/{job.t['cv_id']}/cover-letter", {**person.who, "text": what["letter"]})
             cv["letter"] = sha(what["letter"])
             job.keep()
+        # What stands beside a CV: a refusal is not tried again, and the CV has its place already
+        if "letter_files" in what["need"]:
+            paper = what["letter_file"]
+            with refused():
+                person.file("POST", f"/{job.t['cv_id']}/letter", paper.read_bytes(), paper.name, DOCX)
+                person.file("POST", f"/{job.t['cv_id']}/letter", job.pdf(paper), paper.stem + ".pdf", "application/pdf")
+            cv["letter_files"] = sha(paper.read_bytes())
+            job.keep()
+        if "words" in what["need"]:
+            with refused():
+                person.link.call("PUT", f"/api/agent/cv/{job.t['cv_id']}/words", {**person.who, **job.words(docx)})
+            cv["words"] = what["source"]
+            job.keep()
+        if "advert" in what["need"]:                             # once for each CV
+            text = job.advert()
+            with refused():
+                if text:
+                    person.link.call("PUT", f"/api/agent/roles/{urllib.parse.quote(job.t['id'], safe='')}/advert", data=text.encode(), headers={
+                        "X-Candidate-Id": person.id, "X-Candidate-Email": person.email, "Content-Type": "text/plain"})
+            cv["advert"] = "done"
+            job.keep()
         return state
+
+
+@contextlib.contextmanager
+def refused():
+    """GradHarbour may say no to what is sent here. No answer at all, or a problem over there, still stops the work: it goes with the next run."""
+    try:
+        yield
+    except LinkError as e:
+        if e.status not in (403, 404, 409, 413, 415, 422):
+            raise
 
 
 # ------------------------------------------------------------------ the rest --------

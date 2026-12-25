@@ -843,8 +843,8 @@ async function applydeskPack(db, user, matchId) {
   }
   const [match, version, permission, accounts, checklist, person] = await Promise.all([
     stmt(db, 'SELECT company, role, url, review_cv_id AS cvId FROM matches WHERE id = ?', matchId).first(),
-    stmt(db, `SELECT v.id, v.filename, v.ats_score AS atsScore, v.sha256, v.ats_missing_json AS missing, v.cover_letter_text AS coverLetter
-      FROM application_cv_versions v JOIN matches m ON m.review_cv_id = v.id WHERE m.id = ?`, matchId).first(),
+    stmt(db, `SELECT v.id, v.filename, v.ats_score AS atsScore, v.sha256, v.ats_missing_json AS missing, v.cover_letter_text AS coverLetter, ${LETTER_FILES}
+      FROM application_cv_versions v JOIN matches m ON m.review_cv_id = v.id LEFT JOIN cv_papers papers ON papers.version_id = v.id WHERE m.id = ?`, matchId).first(),
     stmt(db, 'SELECT profile_json FROM application_permissions WHERE candidate_id = ?', row.candidate_id).first(),
     all(stmt(db, 'SELECT * FROM applydesk_portal_accounts WHERE candidate_id = ? ORDER BY host', row.candidate_id)),
     detailsChecklist(db, row.candidate_id),
@@ -866,7 +866,7 @@ async function applydeskPack(db, user, matchId) {
   return { matchId, company: match.company, role: match.role, jobUrl: match.url, route: row.route, state: row.state,
     cv: version ? { id: version.id, filename: version.filename, atsScore: version.atsScore, sha256: version.sha256 } : null,
     // The cover letter the cloud run wrote for this CV (agents.mjs agentCvCoverLetter), or null.
-    coverLetter: version?.coverLetter ?? null,
+    coverLetter: version?.coverLetter ?? null, coverLetterFiles: letterFiles(version),
     answers, answersMissing: checklist.items.filter((item) => item.required && item.status !== 'done' && APPLYDESK_PACK_ANSWERS[item.key]).map((item) => item.label),
     // Terms the posting asks for that are not in the customer's confirmed facts: never claim them on the form.
     claims,

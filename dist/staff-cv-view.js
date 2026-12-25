@@ -8,6 +8,10 @@ const LOOK = { note: 'cd-ws-sub' };
 export const cvPages = (href, box, label) => drawPages(href, box, label, LOOK);
 export { cvText };
 
+// The cover letter of a tailored CV as files: a link for each one that is there. files: { word, pdf }, the names, or null.
+export const letterLinks = (id, files) => [['pdf', 'letter.pdf', 'Letter as PDF'], ['word', 'letter.docx', 'Letter as Word']].filter(([kind]) => files?.[kind])
+  .map(([kind, path, text]) => el('a', { class: 'button secondary compact', href: '/api/staff/cvs/' + encodeURIComponent(id) + '/' + path, download: files[kind], text }));
+
 let dialog = null;
 export function openLarge(href, filename) {
   if (!dialog) {

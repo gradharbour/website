@@ -101,7 +101,7 @@ function staffNeed(pathname, method) {
   // Apply queue: reading it and working on a role is 'apply'. Deciding, declining, closing a job for good and the results are 'ops'. With 'apply'
   // alone every one of these also asks which role it is about (applyGate, apply-level.mjs), and so do the CV, the timeline and the notes of a role.
   if (['/api/staff/apply-queue/decline', '/api/staff/apply-queue/results'].includes(pathname)) return 'ops';
-  if (method === 'GET' && (/^\/api\/staff\/apply-queue(\/[^/]+(\/pack)?)?$/.test(pathname) || /^\/api\/staff\/cvs\/[^/]+(\/word)?$/.test(pathname)
+  if (method === 'GET' && (/^\/api\/staff\/apply-queue(\/[^/]+(\/pack)?)?$/.test(pathname) || /^\/api\/staff\/cvs\/[^/]+(\/(word|letter\.docx|letter\.pdf))?$/.test(pathname)
     || /^\/api\/staff\/candidates\/[^/]+\/cv\/[^/]+$/.test(pathname) || /^\/api\/staff\/roles\/[^/]+(\/(timeline|advert))?$/.test(pathname))) return 'apply';
   if (method === 'POST' && (/^\/api\/staff\/apply-queue\/[^/]+\/(take|release|move|open)$/.test(pathname) || /^\/api\/staff\/roles\/[^/]+\/notes$/.test(pathname))) return 'apply';
   if (pathname === '/api/staff/apply-queue' || pathname.startsWith('/api/staff/apply-queue/')) return 'ops';
@@ -111,6 +111,8 @@ function staffNeed(pathname, method) {
   if (pathname === '/api/staff/engine/defaults') return method === 'GET' ? 'ops' : 'settings';
   // Employers' emails and what they say (employer-mail.mjs): 'ops', as every decision on a role.
   if (pathname === '/api/staff/employer-emails' || pathname.startsWith('/api/staff/employer-emails/')) return 'ops';
+  // The page to prepare an interview (interview-pages.mjs): owners and admins.
+  if (/^\/api\/staff\/roles\/[^/]+\/interview-page$/.test(pathname)) return 'ops';
   // Who does what (team-work.mjs): everyone reads and gives back their own work, the handler looks at each kind and person again. Work of
   // others is 'tasks-all', the lead of a customer 'ops', the values for everybody 'settings'.
   if (pathname === '/api/staff/work/team' || pathname === '/api/staff/work/share') return 'tasks-all';
@@ -706,7 +708,7 @@ async function staffRoute(request, env, url, user) {
   if (hiringContactsResponse) return hiringContactsResponse;
   const studioResponse = await scrapeStudioStaffRoute(request, env, url, user);
   if (studioResponse) return studioResponse;
-  const engineResponse = await engineStaffRoute(request, env, url, user) || await cvPanelRoute(request, env, url, user) || await jobFitsRoute(request, env, url, user) || await liveStaffRoute(request, env, url, user) || await workRoute(request, env, url, user) || await roleTimelineRoute(request, env, url, user) || await employerMailRoute(request, env, url, user);
+  const engineResponse = await engineStaffRoute(request, env, url, user) || await cvPanelRoute(request, env, url, user) || await interviewPageRoute(request, env, url, user) || await jobFitsRoute(request, env, url, user) || await liveStaffRoute(request, env, url, user) || await workRoute(request, env, url, user) || await roleTimelineRoute(request, env, url, user) || await employerMailRoute(request, env, url, user);
   if (engineResponse) return engineResponse;
   const noticesResponse = await noticesRoute(request, env, url, user);
   if (noticesResponse) return noticesResponse;

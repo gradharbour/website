@@ -675,7 +675,22 @@ try {
     await page.press('Escape');
     await page.gone('.cvp-place form');
     assert.deepEqual(await page.run(`[document.querySelector('.cd-ws').open, document.activeElement.textContent, document.activeElement.getAttribute('aria-expanded')]`), [true, 'Improve CV', 'false']);
+    // While a new CV is written, other news of this customer leaves the panel as it is: somebody reads or compares in it. The answer brings the button back.
+    await page.click('.cd-role[open] .cvp .button', 'Improve CV');
+    await page.click('.cvp-place form button[type="submit"]');
+    await page.sees('.cd-role[open] .cvp', 'Asked just now.');
+    await page.quiet();
+    await page.run(`document.querySelector('.cd-role[open] .cvp-body').dataset.kept = ''`);
+    const news = () => page.run(`dispatchEvent(new CustomEvent('gh:customer-changed', { detail: { id: 'ada', live: true } }))`);
+    await news();
+    await page.quiet();
+    assert.equal(await page.run(`document.querySelectorAll('.cd-role[open] .cvp-body[data-kept]').length`), 1, 'the panel was drawn again without anything new in it');
+    put("UPDATE engine_orders SET state = 'failed', message = 'x', done_at = ? WHERE match_id = ?", new Date().toISOString(), dune);
+    await news();
+    await page.sees('.cd-role[open] .cvp .button', 'Improve CV');
     await call('/api/staff/apply-queue/' + dune + '/decide', { method: 'POST', headers: owner, data: { decision: 'approve' } });
+    await news();
+    await page.quiet();
     await tab(page, 'Overview');
     await page.click('.cd-path button', 'Roles found');
     await page.pick('.cd-ws-tools select', 'approved');

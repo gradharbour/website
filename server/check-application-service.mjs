@@ -784,6 +784,9 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
     put('agent_records_extra',{key:tag.padStart(32,'0'),candidate_id:c,kind:'close'});
     put('engine_settings',{candidate_id:c,settings_json:JSON.stringify({'schedule.min_fit':80,'gh.follow_days':'never','gh.note':note})});
     put('engine_orders',{candidate_id:c,kind:'cv',match_id:m,note,message:name});
+    put('engine_order_papers',{order_id:sql.prepare('SELECT max(id) AS id FROM engine_orders').get().id,candidate_id:c,ask_json:'{"url":"https://jobs.example.com/found"}',answer_json:'{"score":71}'});
+    put('cv_papers',{version_id:tailored,candidate_id:c,letter_docx_name:name+'.docx',source_text:name,gains_json:'[{"what":"Kubernetes","points":4}]'});
+    put('interview_pages',{match_id:m,candidate_id:c,page_json:JSON.stringify({questions:'Draft: why '+name}),written_at:at});
     put('engine_runs',{id:'run-'+tag+'-0001',candidate_id:c,note:name});
     put('job_fits',{candidate_id:c,job_id:finds,score:81,why_json:'["Title fits"]',state:'added',match_id:m,batch_id:'batch-'+tag,changed_by:'owner@example.com'});
     put('customer_facts',{candidate_id:c,draft_text:'Draft: '+name,confirmed_text:name+' led a team of five.',confirmed_at:at});

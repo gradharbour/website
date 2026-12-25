@@ -265,6 +265,8 @@ after a big change, or on the first days, the last customers wait until the next
   - **Closed with their advert** lists the roles that closed by themselves in the last 24 hours, with **Put back**.
 - **HR emails:** every hiring contact, people before shared inboxes, with how sure the address is.
 - **Requests:** ask Scrape Studio, read what is sent before it goes, see how far it is, cancel, or stop one that repeats.
+- **Score a link:** how well the own CV of a customer fits an advert somebody pasted, with what fits and what is missing. Scrape Studio has
+  nothing to do with it: the tool that writes the CVs answers ([AGENT-LINK.md](AGENT-LINK.md), Orders with papers). **Put it on the list** makes a role of it.
 
 ## When something is wrong
 

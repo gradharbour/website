@@ -6,6 +6,7 @@
 import { api } from '/portal-shared.js';
 import { closeSheet, openSheet } from '/dash-detail.js';
 import { customerChanged, openCustomer } from '/staff-crm-kit.js';
+import { writeAgain } from '/staff-cv-again.js';
 import { choiceRow } from '/staff-pick.js';
 import { keepFocus, shortWhen } from '/staff-desk.js';
 import { act, chip, el, note, person, plural } from '/staff-customer-kit.js';
@@ -176,7 +177,7 @@ export async function openSettings({ id, name = '', opener = null, tab = 'search
   // news: read after somebody else's change, and taken when it is drawn. Until then a save goes with what this person sees, so the server says
   // when that is no longer so.
   let model = null, news = null, waiting = 0, chain = Promise.resolve();
-  const paint = calmly(content, () => { if (!waiting) draw(); });
+  const paint = calmly(content, () => { if (!waiting) draw(); }), again = writeAgain(id); // the same part each time, so what is open in it stays
   typed.clear();
   const mine = openFor = { id, answer: (next) => { if (!waiting) { news = next; paint(); } } };
   openSheet({ kicker: 'Settings', title: name || 'Customer', body: [content, said], opener,
@@ -223,7 +224,7 @@ export async function openSettings({ id, name = '', opener = null, tab = 'search
     if (news) [model, news] = [news, null];
     keepFocus(content, () => {
       const entries = model.catalogue.filter((entry) => entry.group === tab && entry.key !== 'running'), mineToo = Object.keys(model.own).length;
-      content.replaceChildren(...[head(),
+      content.replaceChildren(...[head(), model.deleting ? null : again,
         el('div', { class: 'cd-seg', role: 'group', 'aria-label': 'Part of the settings' }, model.groups.map((group) => el('button', { type: 'button', text: group.label, 'data-id': 'group:' + group.id, 'aria-pressed': String(group.id === tab), onclick: () => { tab = group.id; tell(typing('')); draw(); } }))),
         el('div', { class: 'es-rows' }, settingRows(entries, { own: model.own, odd: model.odd, reads: model.toolReads,
           base: (entry) => (entry.home === 'engine_settings' ? model.shared[entry.key] ?? entry.standard : entry.key === 'goal' ? null : entry.standard),

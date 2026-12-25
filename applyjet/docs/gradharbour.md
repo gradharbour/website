@@ -43,6 +43,9 @@ An agent (Claude Code, Codex or a person) does that once an hour. `gradharbour/r
 - **`STOP` means stop.** When the team pauses a customer, ends the service or closes the run, the next command for them refuses. Do nothing more for them, run `finish`, go on with the next customer. Papers that were ready stay here and go when the team switches the work on again.
 - **The team's settings count, not the numbers in the guides.** The lowest fit, the lowest ATS score, our own check of the CV, titles, length, order, the note for the writer: `pull` writes them into the customer's folder, the tools use them, and the plan names them. The team changes them in Operations.
 - **An order from the team** ("write this CV again", "find jobs now", "a letter", "look at the adverts") is marked in the plan and comes first. A CV the team asked for is written whatever its score is.
+- **A pasted link** that the team wants scored needs no run and no model: `start` reads the page, compares the customer's own CV with it and answers (`gradharbour/alone.py`). Only a public web page is read, never a file, an address inside a network, or a page behind a log-in, and nothing goes on a list.
+- **Changed words of a CV** (the team pressed Edit) need no model either: `start` builds the CV with exactly these words and runs every check again. When one fails, the old version stays, and the team reads which line stands in no fact. Such an order waits while the customer has a run.
+- **A page to prepare an interview** needs no model: `start` writes it from the words the advert asks for, the CV that was sent and the confirmed facts (`gradharbour/interview.py`). An example is a line the facts prove, never a new one. The team corrects the page and decides when the customer sees it.
 - **`finish --failed "what went wrong"`** when it did not work. An agent that stops without a word is found by the first `start` that comes an hour after its last step.
 - **On a computer that is thrown away** (a cloud run): `finish nora-byrne --cloud` deletes her folder and her data there, after GradHarbour has everything. When a paper still waits, it deletes nothing and says what to do.
 - **On a computer that stays on:** `python gradharbour/run.py watch --run "<the command that starts your agent>"` runs `start` every hour and at once for an order of the team, and starts the agent only when there is work for a model. An agent that ends without `finish`, or that calls no command for an hour: what it made is sent, and its customers are given back. Without `--run` it only listens.
@@ -99,7 +102,7 @@ So every application still gets one look and one click of a person. Sending with
 
 ## What customers see
 
-In their GradHarbour account: each job and its steps, the CV and the cover letter that were sent, news from employers, and closed jobs for 14 days. Never a score, a missing keyword, a note, how far a run is, or why a role was left out: those are for the team. The copy of their data that they can download has the confirmed facts, the ATS score of each CV with its missing keywords, and the notes of a role, so never write into a note how well a job fits.
+In their GradHarbour account: each job and its steps, the CV and the cover letter that were sent, the interview page once the team shows it, news from employers, and closed jobs for 14 days. Never a score, a missing keyword, a note, how far a run is, or why a role was left out: those are for the team. The copy of their data that they can download has the confirmed facts, the ATS score of each CV with its missing keywords, and the notes of a role, so never write into a note how well a job fits.
 
 ## What stays out of GitHub
 
@@ -114,6 +117,7 @@ export GRADHARBOUR_CODE=/path/to/a/copy/of/the/website     # there once: node se
 python tests/test_gradharbour.py                           # without GRADHARBOUR_CODE: a small stand-in
 python tests/test_gradharbour_run.py                       # the hour. Without GRADHARBOUR_CODE it is skipped
 python tests/test_gradharbour_day.py                       # the pages of a role, and the parts of a whole day
+python tests/test_gradharbour_window.py                    # what the team asks for from the window of a CV
 python tests/test_truth.py                                 # the checks of a CV
 python tests/test_sources_ie.py                            # the lists of employers in Ireland
 python tests/test_linkedin_profile.py                      # the profile check

@@ -102,10 +102,10 @@ const ROUTES = {
     'GET candidates/c1/application-service', 'PATCH candidates/c1/engine', 'PUT candidates/c1/facts', 'PATCH intro-calls/x', 'GET crm/channels', 'GET crm/companies', 'GET crm/deals', 'GET crm/lists', 'GET crm/meta', 'GET crm/people', 'POST crm/people/bulk', 'POST crm/activities', 'POST crm/imports',
     'POST projects', 'GET applydesk/settings', 'GET engine', 'GET engine/runs', 'GET engine/runs/x', 'POST engine/orders', 'POST engine/bulk', 'GET engine/defaults', 'GET job-fits', 'GET hiring-contacts', 'GET hiring-contacts/draft', 'POST hiring-contacts/sent', 'GET jobs-found',
     'GET jobs-found/contacts', 'GET scrapes', 'POST scrapes', 'GET employer-emails', 'GET employer-emails/x', 'POST employer-emails/x', 'POST employer-emails/undo', 'GET notices/news', 'POST notices/news', 'DELETE notices/news/1', 'GET work/team', 'POST work/share', 'POST work/leads', 'GET workflow', 'GET workflow/customers', 'PUT workflow/layout', 'GET knowledge', 'GET automations', 'GET automations/x/runs',
-    'POST apply-queue/decline', 'GET apply-queue/results', 'POST apply-queue/free/decide', 'POST apply-queue/free/gone', 'DELETE roles/free/notes/x', 'POST cvs/cv-free', 'DELETE candidates/c2/cv/cv-free', 'POST made-up-tomorrow', 'GET made-up-tomorrow'],
+    'POST apply-queue/decline', 'GET apply-queue/results', 'POST apply-queue/free/decide', 'POST apply-queue/free/gone', 'DELETE roles/free/notes/x', 'POST cvs/cv-free', 'GET cvs/cv-free/words', 'POST cvs/cv-free/edit', 'GET roles/free/interview-page', 'POST roles/free/interview-page', 'POST engine/rewrite', 'GET engine/scores', 'DELETE candidates/c2/cv/cv-free', 'POST made-up-tomorrow', 'GET made-up-tomorrow'],
   OAB: ['GET application-service', 'GET contact', 'PATCH contact/x', 'POST contact/x/spam', 'GET crm/person', 'GET crm/templates', 'GET whatsapp', 'GET whatsapp/x', 'POST whatsapp/x', 'GET apply-queue/free/cloud', 'POST apply-queue/free/cloud/start',
     'POST apply-queue/free/cloud/continue', 'POST apply-queue/free/cloud/approve', 'POST apply-queue/free/cloud/close'],
-  OAP: ['GET apply-queue', 'GET apply-queue/count', 'GET apply-queue/free', 'GET apply-queue/free/pack', 'POST apply-queue/free/take', 'POST apply-queue/free/release', 'POST apply-queue/free/move', 'POST apply-queue/free/open', 'GET cvs/cv-free', 'GET cvs/cv-free/word',
+  OAP: ['GET apply-queue', 'GET apply-queue/count', 'GET apply-queue/free', 'GET apply-queue/free/pack', 'POST apply-queue/free/take', 'POST apply-queue/free/release', 'POST apply-queue/free/move', 'POST apply-queue/free/open', 'GET cvs/cv-free', 'GET cvs/cv-free/word', 'GET cvs/cv-free/letter.pdf', 'GET cvs/cv-free/letter.docx',
     'GET candidates/c2/cv/cv-free', 'GET roles/free', 'GET roles/free/timeline', 'GET roles/free/advert', 'POST roles/free/notes'],
   OAPB: ['GET work', 'GET work/settings', 'GET work/board', 'GET work/history', 'POST work/assign', 'POST work/status', 'GET work/people/x', 'PATCH work/people/x', 'PUT work/menu', 'GET notices', 'POST notices/read', 'GET changes', 'GET tasks', 'POST tasks', 'PATCH tasks/x', 'POST apply-queue/free/code', 'POST candidates/c2/portal-accounts/x/reveal'],
 };
@@ -174,11 +174,11 @@ for (const id of MINE) {
   const customer = one('SELECT candidate_id AS id FROM matches WHERE id = ?', id).id;
   for (const path of files(id, customer)) await call(ava, '/api/staff/' + path);
   const panel = await call(ava, '/api/staff/cvs/cv-' + id);
-  assert.deepEqual([panel.own, panel.improve, panel.contacts, panel.cv.runId, panel.cv.letter], [null, null, 0, null, 'Letter for ' + id], 'the letter of the role, and no way to what is not hers');
+  assert.deepEqual([panel.own, panel.improve, panel.edit.newest, panel.contacts, panel.cv.runId, panel.cv.letter], [null, null, false, 0, null, 'Letter for ' + id], 'the letter of the role, and no way to what is not hers');
 }
 for (const id of NOT_MINE) {
   const customer = one('SELECT candidate_id AS id FROM matches WHERE id = ?', id).id;
-  for (const path of [...files(id, customer), 'apply-queue/' + id, 'apply-queue/' + id + '/pack', 'roles/' + id + '/advert', 'cvs/cv-' + id + '/word']) {
+  for (const path of [...files(id, customer), 'apply-queue/' + id, 'apply-queue/' + id + '/pack', 'roles/' + id + '/advert', 'cvs/cv-' + id + '/word', 'cvs/cv-' + id + '/letter.pdf']) {
     const { status, text } = await ask(ava, '/api/staff/' + path);
     assert.equal(status, 404, path + ' is open: ' + text.slice(0, 200));
     assert.doesNotMatch(text, LEAK);

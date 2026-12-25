@@ -201,7 +201,7 @@ class GradHarbour:
         detail = json.loads(base64.urlsafe_b64decode(report + "=" * (-len(report) % 4))) if report else None
         need(not detail or detail["overall"] == int(head["X-ATS-Score"]), 422, "The report does not belong to the score.")
         c = {"id": secrets.token_hex(8), "matchId": m["id"], "filename": urllib.parse.unquote(head["X-Filename"]), "sha256": sha, "ats": int(head["X-ATS-Score"]),
-             "detail": json.dumps(detail) if detail else None, "docx": None, "letter": None, "stored": True, "agent": agent, "past": past}
+             "detail": json.dumps(detail) if detail else None, "docx": None, "letter": None, "letterDocx": None, "letterPdf": None, "source": None, "gains": None, "weak": None, "stored": True, "agent": agent, "past": past}
         p["cvs"].append(c)
         m["reviewCvId"], self.ledger[head["X-Record-Key"]] = c["id"], (p["id"], "cv", c["id"])
         return 201, {"state": "created", "id": c["id"], "sha256": sha}
@@ -216,7 +216,10 @@ class GradHarbour:
         need(field != "docx" or c["docx"] in (None, value), 409, "This CV has another Word copy already.")
         if c[field] == value:
             return 200, {"state": "duplicate", "id": id}
+        need(field not in ("letterDocx", "letterPdf") or c["letter"], 409, "Send the text of the cover letter first.")
         c[field] = value
+        if field == "letter":
+            c["letterDocx"] = c["letterPdf"] = None
         return 201, {"state": "created", "id": id}
 
     def take_application(self, p, r):
@@ -358,7 +361,7 @@ class GradHarbour:
         need(agent, 401, "Send a valid agent key.")
         body = json.loads(data) if head.get("Content-Type") == "application/json" else {}
         person = re.fullmatch(r"/api/agent/people/([^/]+)(/connections|/cv|/facts)?", path)
-        extra = re.fullmatch(r"/api/agent/cv/([^/]+)/(docx|cover-letter)", path)
+        extra = re.fullmatch(r"/api/agent/cv/([^/]+)/(docx|cover-letter|letter|words)", path)
         if (method, path) == ("GET", "/api/agent/roster"):
             return 200, self.roster()
         if method == "POST" and person and person[2] == "/facts":
@@ -380,6 +383,14 @@ class GradHarbour:
         if method == "POST" and extra and extra[2] == "docx":
             need(data[:2] == b"PK", 415, "This is not a Word file.")
             return self.extra(agent, extra[1], (head["X-Candidate-Id"], head["X-Candidate-Email"]), "docx", hashlib.sha256(data).hexdigest())
+        if method == "POST" and extra and extra[2] == "letter":
+            need(data[:2] == b"PK" or data[:5] == b"%PDF-", 415, "Send the cover letter as a Word file or a PDF.")
+            return self.extra(agent, extra[1], (head["X-Candidate-Id"], head["X-Candidate-Email"]), "letterDocx" if data[:2] == b"PK" else "letterPdf", hashlib.sha256(data).hexdigest())
+        if method == "PUT" and extra and extra[2] == "words":
+            who = (body["candidateId"], body["email"])
+            for field in ("gains", "weak", "source"):
+                status, said = self.extra(agent, extra[1], who, field, json.dumps(body[field]) if field != "source" else body["source"])
+            return 200, {"state": "saved", "id": extra[1]}
         if method == "POST" and extra:
             need(0 < len(body["text"]) <= 6000, 422, "Send the cover letter as text of up to 6000 characters.")
             return self.extra(agent, extra[1], (body["candidateId"], body["email"]), "letter", body["text"])

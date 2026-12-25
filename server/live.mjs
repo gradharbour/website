@@ -11,14 +11,14 @@ const LIVE_LINES = 50; // more news than this: the screen reads itself again
 // say). page: the customer's own page shows what these are about, so they move the customer's number. A line without an area changes
 // nothing on a screen. check-live.mjs fails when the server writes an action that is not here.
 const LIVE_AREAS = [
-  { area: 'queue', words: ['ApplyJet', 'Match added', 'Tailored Word CV added', 'Roles evaluated', 'Hiring contact', 'Jobs found added to the list', 'Jobs found taken off the list', 'Role closed with its advert', 'Role put back on the list',
+  { area: 'queue', words: ['ApplyJet', 'Match added', 'Tailored Word CV added', 'Cover letter file added', 'Changed CV checked', 'Changed CV not kept', 'Interview page written', 'Interview page not written', 'Interview page saved', 'Roles evaluated', 'Hiring contact', 'Jobs found added to the list', 'Jobs found taken off the list', 'Role closed with its advert', 'Role put back on the list',
     'Note added to a role', 'Note taken off a role', 'Advert kept', 'Employer email waits', 'Employer email answered'],
     page: ['ApplyJet team approved a role', 'ApplyJet team declined a role', 'ApplyJet moved a role to', 'ApplyJet recorded', 'Tailored CV added', 'Cover letter added', 'Job closed', 'Past application imported',
-      'Application recorded', 'Application updated', 'Application submitted by the engine', 'Application withdrawn', 'Application emailed to the employer', 'Employer update', 'Employer email taken back', 'Customer stopped the application'] },
+      'Application recorded', 'Application updated', 'Application submitted by the engine', 'Application withdrawn', 'Application emailed to the employer', 'Employer update', 'Employer email taken back', 'Customer stopped the application', 'Interview page shown', 'Interview page taken back', 'Interview page changed'] },
   { area: 'engine', words: ['ApplyJet started', 'ApplyJet paused', 'ApplyJet daily cap', 'Changed ApplyJet settings', 'Changed the engine settings', 'Asked the engine', 'Took an order back from the engine', 'Run summary',
     'Facts drafted', 'Facts confirmed', 'Facts changed', 'Agent key', 'Engine integration switched', 'Resumed integration', 'Paused integration'] },
   { area: 'jobs', words: ['Jobs received from Scrape Studio', 'Scrape Studio answered a request', 'Asked Scrape Studio', 'Cancelled a Scrape Studio request',
-    'Jobs found suggested for customers', 'Jobs found skipped', 'Jobs found suggested again'] },
+    'Jobs found suggested for customers', 'Jobs found skipped', 'Jobs found suggested again', 'Link scored for a customer', 'Link could not be scored'] },
   { area: 'messages', need: 'bookings', words: ['Website message', 'Reopened website message', 'Closed website message', 'Marked website message', 'Deleted website message', 'Booking enquiry received', 'Fit check received',
     'CV check request received', 'Intro call booked', 'Replied on WhatsApp', 'Took a WhatsApp chat', 'WhatsApp chat given to a teammate', 'Handed a WhatsApp chat', 'Closed a WhatsApp chat'] },
   { area: 'messages', words: ['Email draft'], page: ['Support message sent', 'Support reply sent', 'POST /api/support/', 'Support mail receipt', 'Asked the customer to update', 'Email draft approved and sent: support-answer'] },
@@ -36,7 +36,7 @@ const LIVE_AREAS = [
     'Granted admin access', 'Granted applications access', 'Granted booking access', 'Removed admin access', 'Removed applications access', 'Removed booking access'],
     page: ['CV uploaded', 'CV deleted', 'Session booked', 'Application service', 'Data deletion requested', 'Account data deletion approved', 'Job mailbox', 'Email for applications', 'Personal email', 'Deliverable saved', 'Details saved', 'Customer set-up', 'Customer marked',
       'Customer cleared', 'Marked job email added', 'Cleared job email added', 'Set the weekly goal', 'Removed the weekly goal', 'LinkedIn link', 'Weekly report', 'Monthly report', 'Unsubscribed from tips and offers'] },
-  { area: null, words: ['Signed in', 'Signed out', 'Password ', 'Wrong password entered', 'Sign-in paused', 'Emailed code locked', 'Account created with email', 'Customer file opened', 'Customer dashboard viewed', 'CV downloaded',
+  { area: null, words: ['Signed in', 'Signed out', 'Password ', 'Wrong password entered', 'Sign-in paused', 'Emailed code locked', 'Account created with email', 'Customer file opened', 'Customer dashboard viewed', 'CV downloaded', 'Cover letter downloaded',
     'Base CV read', 'News for the team', 'Exported CRM data', 'Portal password viewed', '* password viewed', 'Portal code viewed', 'LinkedIn code shown'] },
 ];
 // Services and the team's work on them are named in their lines. Their lists stand in other files, so the table is put together on first use.

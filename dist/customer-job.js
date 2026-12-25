@@ -230,6 +230,15 @@ function interviewPart(item) {
       viewing ? null : el('a', { class: 'button secondary compact', href: '#book?job=' + role, text: 'Book a 1-on-1', onclick: away })) : null);
 }
 
+// The page our team made for this interview. It comes with the text of the paper (readPaper).
+const PREPARE = 'Prepare for your interview';
+function preparePart(item) {
+  if (!item.prepared) return null;
+  const href = own('/api/application-service/' + encodeURIComponent(item.id) + '/interview-prep');
+  return el('section', { class: 'cp-box', 'data-part': 'prepare' }, el('h3', { text: PREPARE }), el('p', { text: 'Questions they may ask, examples from your own experience and what to ask them.' }),
+    el('div', { class: 'cp-actions' }, el('button', { type: 'button', class: 'button secondary compact', 'data-paper': PREPARE, text: 'Open the page', onclick: () => readPaper({ label: PREPARE, href, words: true }) })));
+}
+
 // What we sent. The CV and the letter are read here; a page of somebody else opens in its own tab.
 function papersPart(item) {
   const id = encodeURIComponent(item.id);
@@ -242,7 +251,7 @@ function papersPart(item) {
     item.cover && read('The cover letter we sent', own('/api/application-service/' + id + '/cover'), { words: true }),
     https(item.proofUrl) && outside('Confirmation', item.proofUrl),
     https(item.url) && outside('Job advert', item.url),
-    item.prep && read('Interview preparation', own('/api/application-service/' + id + '/interview-prep'), { words: true }),
+    item.prep && !item.prepared && read('Interview preparation', own('/api/application-service/' + id + '/interview-prep'), { words: true }),
   ].filter(Boolean);
   if (!rows.length) return null;
   return el('section', { 'data-part': 'papers' }, el('h3', { text: !applied(item) ? 'The job' : byYou ? 'What you sent' : 'What we sent' }), el('ul', { class: 'cp-lines' }, rows));
@@ -273,7 +282,10 @@ async function readPaper({ label, href, words = false }) {
   try {
     const response = await fetch(href, { credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(20000) });
     if (!response.ok) throw new Error('missing');
-    box.replaceChildren(el('p', { text: (await response.text()).trim() }));
+    const text = (await response.text()).trim();
+    // The page for the interview: a title, and then blocks with a heading and one point in a line.
+    const [title, ...parts] = text.split('\n\n').map((part) => part.split('\n'));
+    box.replaceChildren(...(title[0] === PREPARE ? [el('p', { text: title.slice(1).join('\n') }), ...parts.map(([name, ...lines]) => el('div', { class: 'cp-points' }, el('h4', { text: name }), el('ul', {}, lines.map((line) => el('li', { text: line.replace(/^- /, '') })))))] : [el('p', { text })]));
   } catch { box.replaceChildren(el('p', { class: 'cp-small', role: 'alert', text: 'This could not be shown here. Use Download instead.' })); }
 }
 
@@ -306,7 +318,7 @@ function draw() {
   open.words = wordsOf(item);
   content.replaceChildren(...[
     back ? el('button', { type: 'button', class: 'cp-back', text: '‹ ' + back.label, onclick: () => { drop(); leave(); back.open(); } }) : null,
-    nextPart(item), interviewPart(item), papersPart(item),
+    nextPart(item), interviewPart(item), preparePart(item), papersPart(item),
     el('section', { 'data-part': 'history' }, el('h3', { text: 'History' }), timeline(entriesOf(item), { label: 'History', state: open.list })),
     lastPart(item),
   ].filter(Boolean));

@@ -82,6 +82,10 @@ body.staff-page .es-head > :is(.cd-ws-row, .cd-needs) { width: 100%; }
 body.staff-page .es-rows { display: grid; min-width: 0; }
 body.staff-page .es-row { display: grid; gap: 4px; min-width: 0; padding: 12px 0; border-top: 1px solid var(--d-line); }
 body.staff-page .es-row:first-child { border-top: 0; }
+body.staff-page .es-again { display: grid; justify-items: start; gap: 8px; }
+body.staff-page .es-again-box { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; width: 100%; padding: 12px 14px; border-radius: 12px; background: var(--d-neutral-soft); }
+body.staff-page .es-again-box[hidden], body.staff-page .es-again > .cd-said:empty { display: none; }
+body.staff-page .es-again-box p { margin: 0; }
 body.staff-page .es-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 12px; margin: 0; color: var(--d-ink-2); font-size: 13px; }
 body.staff-page .es-line:not(:has(.gh-link-button, .button)):has(> span:empty) { display: none; }
 body.staff-page .es-line .gh-link-button { min-height: 28px; font-size: 13px; }

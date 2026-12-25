@@ -16,6 +16,8 @@ This page has only what the schema does not say.
 | `board_stage` | A stage of your own (Customize, Stages and fields). It counts as one main stage: "Phone screen" as `interview`, for example. Gone as soon as the job goes to another main stage | you, `log <id> <own stage>`, which sets `status` too |
 | `stage` | How far the tools are: `shortlisted`, `evaluated`, `tailored`, `gated`, `applied`, `followup`, `interview`, `done` | the tools work it out at every change. Never set it by hand |
 
+A job that you delete can be found again as long as it is online. To keep it away, set it to `skipped` or `dropped` instead.
+
 `custom` holds your own fields: `python tools/applyjet.py set <id> "custom.office=2 days"`. Which ones there are is in the settings (`pipeline.fields`).
 
 ### Moves of the status
@@ -72,7 +74,7 @@ With many jobs, `close` and `skip` come first, then the job nearest to a submit,
 | Fields | Written by | Good to know |
 |---|---|---|
 | `open_check`, `open_checked`, `open_reason`; `letter` | `open-check --id`, `log <id> open`; `letter --id` | |
-| `jd_file` | `jd --id` | `jobs/jd_<Company>_<Role>.txt`. An empty `location` is filled from the text, and `way`, `remote_in` and `marks` are noted again |
+| `jd_file` | `jd --id` | `jobs/jd_<Company>_<Role>.txt`, with `_2` or `_3` behind it when another job has that file. An empty `location` is filled from the text, and `way`, `remote_in` and `marks` are noted again |
 | `eval_score`, `eval_verdict`, `fit` | `log <id> evaluated --score 4.2` | `fit` is the score x 20 |
 | `eval_file`, `eval_reason`, `keywords`, `letter_needed` | `set <id> field=value` | `eval_reason` is the candidate's reason for a job of 3.5 to 3.9. `keywords` are the 25 words of the job ad, with commas |
 | `resume_md`, `resume_code`, `resume` | `build --id`, `gates --id` | the text, the short company code, the Word file. A new build clears `gates_passed` |
@@ -139,7 +141,7 @@ A client has their own copy of each collection below `clients/<id>/`. The ones t
 | `min_pay` | `{"amount": 32000, "currency": "EUR", "period": "year"}` (`year`, `month`, `week`, `day`, `hour`). Empty: `min_salary` of `candidate.json`. Amount 0: no lowest pay |
 | `old_was` | written by programs only: `locations` and `remote_ok` as they were saved together with `places` and `way` |
 | `min_fit` | jobs with a lower `fit` are left out; jobs without a score are kept |
-| `pause_until` | no runs until then. A date means to the end of that day |
+| `pause_until` | no runs until then, only what you ask for. A date means to the end of that day |
 
 `locations` and `remote_ok` are the old form of `places` and `way`. They stay in the document for older pages and tools and hold only places in the home country: whoever saves `places` or `way` also saves `old_fields(...)` and `old_was`. `settle(doc, home)` in `tools/world.py` reads both: when the old fields are no longer as in `old_was`, an older page has changed them, and the change counts.
 
@@ -165,6 +167,7 @@ On the command line a name of a place has a comma in it, so places are split at 
 
 | Path | What | In git |
 |---|---|---|
+| `data/last_sync.json` | what the dashboard had at the last exchange, as codes, for a run that starts without the database ([database.md](database.md), part "The dashboard"). Only the tools write it | no |
 | `jobs/candidates.json` | what `find` found, and what you give to `find --import` (`data/schema/candidates.schema.json`) | no |
 | `data/confirmations/` | pictures of a confirmation page, when a person saves one | no |
 | `data/settings/` | the copies from the dashboard, and when the run started | no, only the example |

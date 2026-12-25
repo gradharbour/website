@@ -8,6 +8,7 @@ import { cvPanel } from '/staff-cv-panel.js';
 import { workBadge, workMenu } from '/staff-give.js';
 import { roleStory } from '/staff-timeline.js';
 import { boxesOf, canCarry, correctInterviewForm, employerMessageForm, interviewWords } from '/staff-interview.js';
+import { interviewPage } from '/staff-interview-page.js';
 import { PLACES } from '/staff-lists.js';
 import { pick } from '/staff-pick.js';
 import { addedText } from '/staff-apply-queue-rules.js';
@@ -117,6 +118,7 @@ function jobs(pane, { applications, cvLimits }) {
         sent ? opens('Add an employer email', (close) => messageForm(item, close)) : null,
         item.stage === 'approved' && !sent ? opens('Record as sent', (close) => sentForm(item, close)) : null,
         canCv ? opens(item.cvVersionId ? 'Put another CV on it' : 'Put a CV on it', (close) => cvForm(item, close)) : null), place,
+      item.status === 'interview' ? interviewPage(item) : null,
       // Asking for a new CV can take an approval back: then the row says so.
       item.cvVersionId ? cvPanel(item.cvVersionId, { story: false, asked: (takenBack) => { if (takenBack) saved(item, 'A new CV is asked for. The approval is taken back.').catch(() => {}); } }) : null,
       facts([

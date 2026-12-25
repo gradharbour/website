@@ -58,7 +58,7 @@ Rank: `targets.priority_employers` first, then the profile's priority roles.
 
 ## 4. Read the JD
 
-`python tools/applyjet.py jd "<url>"` [`tools/jd_fetch.py`] saves `jobs/jd_<Company>_<Role>.txt`. Keep the posting itself (title, about the role, responsibilities, requirements, benefits); drop menus, cookie text and apply-button text. Fill in the prompt `jd_analysis` and save it as `jobs/jd_<Company>_<Role>.json`: must-haves, years, languages, location, salary, apply route (Workday, Greenhouse, Ashby, Lever, LinkedIn Easy Apply, email) and any sign-in, plus 25 keywords (`python tools/keyword_score.py extract jobs/jd_<Company>_<Role>.txt` gives a starting list).
+`python tools/applyjet.py jd "<url>"` [`tools/jd_fetch.py`] saves `jobs/jd_<Company>_<Role>.txt`. Keep the posting itself (title, about the role, responsibilities, requirements, benefits); drop menus, cookie text and apply-button text. A line `LEFT OUT` names what the tool dropped itself; `--take` brings a part of it back. Fill in the prompt `jd_analysis` and save it as `jobs/jd_<Company>_<Role>.json`: must-haves, years, languages, location, salary, apply route (Workday, Greenhouse, Ashby, Lever, LinkedIn Easy Apply, email) and any sign-in, plus 25 keywords (`python tools/keyword_score.py extract jobs/jd_<Company>_<Role>.txt` gives a starting list).
 
 ## 5. Evaluate
 

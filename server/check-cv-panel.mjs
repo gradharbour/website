@@ -86,7 +86,7 @@ for (const [id, email, company, domain, kind, title] of [['c1', 'hr@harbourbank.
 const panel = await call('/api/staff/cvs/new', { headers: mate });
 const work = asked.filter((query) => query.includes('application_cv_versions'));
 assert.equal(work.length, 1, 'the CV and everything around it is one call to the database');
-assert.deepEqual({ ...panel.cv, createdAt: null }, { id: 'new', filename: 'new.pdf', createdAt: null, bytes: 9, word: null, letter: 'Dear team,\nI write about the role.', runId: 'r-1', rules: 'p12.a4' });
+assert.deepEqual({ ...panel.cv, createdAt: null }, { id: 'new', filename: 'new.pdf', createdAt: null, bytes: 9, word: null, letter: 'Dear team,\nI write about the role.', letterFiles: null, runId: 'r-1', rules: 'p12.a4' });
 assert.deepEqual(panel.customer, { id: 'aoife', name: 'Aoife Byrne' });
 assert.deepEqual(panel.role, { id: 'm1', company: 'Harbour Bank Ltd', role: 'Data Analyst', jobUrl: 'https://careers.harbourbank.example.ie/jobs/7', decision: 'pending', queue: 'ready-to-decide' });
 assert.deepEqual([panel.score.kind, panel.score.scorer, panel.score.value, panel.score.goal, panel.score.lowest, panel.score.pages], ['ats-hound', 'ATS Hound 2026.12', 86, 88, 60, 1], 'the goal the CV was measured against, and the lowest score of today');

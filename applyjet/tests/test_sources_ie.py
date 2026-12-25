@@ -58,6 +58,31 @@ class Text(unittest.TestCase):
             self.assertIsNone(ie.text_of(page, plain), page[:40])
 
 
+    def test_a_page_and_nothing_else(self):
+        """a file, 50 MB and a page that never ends are left, and no more of them is loaded than needed"""
+        class Page:
+            status_code, ok, url = 200, True, "https://jobs.example.com/a"
+
+            def __init__(self, kind, parts):
+                self.headers, self.parts, self.closed, self.read = {"Content-Type": kind}, parts, False, 0
+
+            def iter_content(self, size):
+                for _ in range(self.parts):
+                    self.read += size
+                    yield b"x" * size
+
+            def close(self):
+                self.closed = True
+        for kind, parts, why in (("application/pdf", 1, "a file"), ("application/octet-stream", 1, "a file"), ("text/html", 800, "too big")):
+            page = Page(kind, parts)
+            with self.assertRaisesRegex(ie.NotPublic, why):
+                ie.page_only(page)
+            self.assertTrue(page.closed)
+            self.assertLess(page.read, 6 * 2 ** 20)
+        good = Page("text/html; charset=utf-8", 2)
+        self.assertEqual(len(ie.page_only(good)._content), 2 * 65536)
+
+
 class World(unittest.TestCase):
     def setUp(self):
         self.pages, self.asked, self.how = dict(PAGES), [], []
@@ -79,6 +104,7 @@ class World(unittest.TestCase):
             r.headers["Location"] = body
             body = b""
         r._content = body if isinstance(body, bytes) else body.encode()
+        r._content_consumed = True
         return r
 
     def scan(self, days=3650, **employers):
@@ -163,7 +189,7 @@ class Lists(World):
     def test_no_account(self):
         """no log-in, cookie, key or proxy goes with a question, and we say who we are"""
         self.scan(workday={"exampleco.wd3/Careers": "Example Co"}, workable={"examplewk": "W"}, personio={"exampleps": "P"})
-        self.assertEqual({k for h in self.how for k in h} - {"headers", "timeout", "allow_redirects", "json", "params"}, set())
+        self.assertEqual({k for h in self.how for k in h} - {"headers", "timeout", "allow_redirects", "json", "params", "stream"}, set())
         self.assertEqual({k for h in self.how for k in h["headers"]}, {"User-Agent", "Accept"})
         self.assertEqual({h["headers"]["User-Agent"] for h in self.how}, {"GradHarbour-Jobs/1.0 (reads public job lists)"})
 
@@ -172,6 +198,16 @@ class Lists(World):
         self.assertEqual({k: len(v[1]) for k, v in ie.LISTS.items()}, {"workday": 12, "workable": 14, "personio": 7})
         for slug in ie.WORKDAY:
             self.assertRegex(slug, r"^[a-z0-9-]+\.wd\d{1,3}/[A-Za-z0-9_-]+$")
+
+
+class Boards(World):
+    def test_lever(self):
+        """Lever keeps what a job asks for beside its description: all of it is the advert"""
+        import ats_boards
+        self.pages["https://api.lever.co/v0/postings/example"] = (200, json.dumps([{"text": "Clerk", "hostedUrl": "https://jobs.lever.co/example/1", "descriptionPlain": "We sell tea.",
+                                                                                   "lists": [{"text": "You need", "content": "<li>Two years with stock</li>"}], "additionalPlain": "Salary 30,000."}]))
+        job, = ats_boards.lever("example", "Example Tea")
+        self.assertEqual(job["text"], "We sell tea.\n\nYou need\nTwo years with stock\n\nSalary 30,000.")
 
 
 class Links(World):

@@ -11,10 +11,12 @@ Every subcommand takes --json for machine-readable output. Exit code 0 = success
   shortlist [--top 10] [--include-flagged]
                                          add the best unflagged, untracked candidates to the tracker as shortlisted
   open-check <url> [--id ID]             open / closed / unknown (tools/open_check.py); exit 0 open, 1 closed, 2 unknown
-  jd <url> [--company Co] [--role R] [--id ID] [--from-file F]
-                                         save the job description to jobs/jd_<Co>_<Role>.txt, or jobs/jd_<Co>.txt
-                                         without --role (tools/jd_fetch.py). With --id: an empty place is filled from
-                                         the text, and what it says of place, permission and pay is noted (marks)
+  jd <url> [--company Co] [--role R] [--id ID] [--from-file F [--whole] [--take PARTS]]
+                                         save the job description to jobs/jd_<Co>_<Role>.txt (tools/jd_fetch.py), each job
+                                         to a file of its own, and name what is left out of a page or an answer (--take saves
+                                         the parts that you name). With --id: company and role come from the tracker, an empty
+                                         place is filled from the text, and what it says of place, permission and pay is
+                                         noted (marks)
   projects <jd> [--check resume.md]      rank pool projects for this JD (tools/pick_projects.py)
   build <MdName> <Code> [--keywords "k1,k2"] [--id ID]
                                          resumes_md/<MdName>.md -> resumes/<Prefix>-<Code>.docx (tools/md2docx_v7.py)
@@ -31,16 +33,18 @@ Every subcommand takes --json for machine-readable output. Exit code 0 = success
                                          an own stage of the board works too (it also sets board_stage)
   set <id> key=value ...                 record a field (resume_md, letter_needed, eval_reason, keywords ...), or an own
                                          field of the board: custom.<key>=value
-  next [--all] [--limit N] [--ignore-schedule]
+  next [--all] [--limit N] [--ignore-schedule] [--only id,id]
                                          the state machine: next actionable job and its step, within the schedule
                                          (run slots, pause, daily target, max per run, job families, min fit; mode prepare
-                                         stops at ready_to_submit and never submits). Jobs that do not fit the places, the
+                                         stops at ready_to_submit and never submits). --only: these jobs and no others, for
+                                         example the new ones that shortlist has printed. Jobs that do not fit the places, the
                                          way of working or the right to work are left out always; what only a person may
                                          send goes to the person (tools/world.py)
   schedule [--from-json export.json] [--start-run] [--now ISO]
                                          effective schedule (dashboard settings/schedule over profile defaults),
                                          should_run_now and applications left today (tools/run_schedule.py). The file may
-                                         hold the whole collection "settings": then THIS START says what a cloud start does
+                                         hold the whole collection "settings": then THIS START says what a cloud start does,
+                                         and only then: a run that is at work already does not need it
   export --period today|yesterday|this_week|last_week|this_month|last_month|custom [--from D --to D]
          [--format csv|xlsx|json] [--datasets applications,activity,contacts,companies,tasks,summary] [--auto]
                                          reports in reports/ (tools/export_crm.py), dates in the time zone of the schedule
@@ -57,7 +61,7 @@ Hard limits stay in every step: never sign in, create accounts, enter passwords 
 or messages (drafts only); true facts only; no visa or work permit wording on resumes; submit only after every gate passes, in schedule mode
 auto_submit and with the recorded approval.
 """
-import argparse, datetime as dt, glob, importlib.util, json, os, platform, re, shutil, subprocess, sys
+import argparse, datetime as dt, glob, importlib.util, json, os, platform, re, shutil, subprocess, sys, time
 
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
@@ -66,6 +70,7 @@ import config as C  # noqa: E402  first: with --client it points APPLYJET_JOBS a
 import tracker  # noqa: E402
 import progress  # noqa: E402  gradharbour/progress.py
 import world  # noqa: E402
+import ws  # noqa: E402
 
 JOBS = os.environ.get("APPLYJET_JOBS") or os.path.join(ROOT, "jobs")
 AUDIT_GATE, LETTER_WORDS = 85, (220, 300)  # the other limits are settings: C.limits() = pages, ats, aim, keywords
@@ -156,7 +161,7 @@ def model_must_supply():
         "Web search (cloud runs, where ATS and LinkedIn APIs are blocked): find postings and pass them in with "
         "`python tools/applyjet.py find --offline --import rows.json` (rows: company, title, url, location).",
         "A browser or a page reader for postings that `python tools/applyjet.py jd` cannot fetch "
-        "(then `python tools/applyjet.py jd <url> --from-file tmp/page.md`).",
+        "(then `python tools/applyjet.py jd <url> --from-file tmp/page.md`, the whole text).",
         "Writing: the job-eval report (`python tools/config.py skill job-eval`), the resume .md (`python tools/config.py "
         "prompt resume` and `skill cv-forge`), the cover letter .md (`python tools/config.py prompt cover_letter`), "
         "follow-up and outreach drafts. Facts only from the profile folder (profile/facts.md, profile/projects_certs.md).",
@@ -387,27 +392,56 @@ def open_check_cmd(args):
     return open_check.EXIT[r["status"]]
 
 
+def advert_name(doc_id, company, role):
+    """The file for the advert of a job, jd_<Company>_<Role>.txt. Each job has its own: two jobs with the same name at one company would write over
+    each other, and the first one would then be judged by the advert of the second. So the next one gets _2, and a job that reads its advert again
+    keeps its file."""
+    stem = "jd_" + co_name(company) + (("_" + co_name(role)[:60]) if role else "")  # a long name does not fit into a path on Windows
+    names = {k: os.path.basename(str(x.get("jd_file") or "").replace("\\", "/")) for k, x in tracker.load().items()}
+    own, taken = names.pop(doc_id, ""), {n.lower() for n in names.values()}      # Windows and the Mac do not tell A from a
+    if re.fullmatch(re.escape(stem) + r"(?:_\d+)?\.txt", own) and own.lower() not in taken:
+        return own
+    n = next(n for n in range(1, len(taken) + 2) if f"{stem}{f'_{n}' if n > 1 else ''}.txt".lower() not in taken)
+    return f"{stem}{f'_{n}' if n > 1 else ''}.txt"
+
+
 def jd(args):
     rec = tracker.load().get(args.id) if args.id else None
     company = args.company or (rec or {}).get("company")
     if not company:
         m = re.search(r"(?:greenhouse\.io|lever\.co|ashbyhq\.com)/([\w-]+)|https?://(?:www\.|careers\.|jobs\.)?([\w-]+)\.", args.url or "")
         company = (m.group(1) or m.group(2)) if m else "Company"
-    name = "jd_" + co_name(company.split(" (")[0]) + (("_" + co_name(args.role)) if args.role else "") + ".txt"
-    path = os.path.join(JOBS, name)
+    named = args.id, company.split(" (")[0], args.role or (rec or {}).get("role")
     if not (args.url or args.from_file):
         out(args, dict(ok=False, error="give a job URL or --from-file"), "give a job URL or --from-file"); return 1
-    a = ([args.url] if args.url else []) + ["--out", path] + (["--from-file", args.from_file] if args.from_file else [])
+    new = os.path.join(JOBS, f"jd_{os.getpid()}-{time.monotonic_ns()}.new")
+    a = ([args.url] if args.url else []) + ["--out", new] + (["--from-file", args.from_file] if args.from_file else []) + (["--whole"] if args.whole else []) \
+        + (["--take", args.take] if args.take else [])
     code, so, se = tool("jd_fetch.py", *a, timeout=180)
-    ok = code == 0 and os.path.exists(path)
-    data = dict(ok=ok, file=rel(path), words=len(open(path, encoding="utf-8").read().split()) if ok else 0,
-                error=None if ok else (se.strip().splitlines() or ["fetch failed"])[-1])
-    if ok and args.id:
-        row = {**(rec or {}), "jd_file": rel(path)}
-        if not str(row.get("location") or "").strip():
-            row["location"] = location_in(world.job_of(row)["text"])
-        data["recorded"] = record(args.id, jd_file=row["jd_file"], **({"location": row["location"]} if row["location"] else {}), **where_fields(row))
-    out(args, data, f"saved {data['file']} ({data['words']} words)" if ok else "JD NOT SAVED: " + data["error"])
+    ok = code == 0 and os.path.exists(new)
+    left = [x for x in se.splitlines() if x.startswith(("LEFT OUT ", "  now "))]
+    text = open(new, encoding="utf-8").read() if ok else ""
+    title = {x for x in re.findall(r"[^\W\d_]{2,}", str(named[2] or "").lower()) if x not in ("and", "of", "the", "in", "for")}
+    if ok and 2 * len(title & set(re.findall(r"[^\W\d_]{2,}", text.lower()))) < len(title):
+        left.append(f'NOT SURE: the words of the title "{named[2]}" do not stand in this text. Is it the advert of another job, or a page around it?')
+    data = dict(ok=ok, file=None, words=len(text.split()), begins=" / ".join(x.strip() for x in text.splitlines() if x.strip())[:160], left_out=left,
+                error=None if ok else (se.strip().splitlines() or ["fetch failed"])[-1],
+                wall=None if ok else next((x.partition(' says "')[2].rstrip('"') for x in se.splitlines() if ': the page says "' in x), None))
+    with tracker.locked():                                 # the name is chosen now: loading takes minutes, and another job may have got it by then
+        path = os.path.join(JOBS, advert_name(*named))
+        data["file"] = rel(path)
+        if ok:
+            ws.replace(new, path)
+        elif os.path.exists(new):
+            os.remove(new)
+        if ok and args.id:
+            row = {**(tracker.load().get(args.id) or {}), "jd_file": rel(path)}
+            if not str(row.get("location") or "").strip():
+                row["location"] = location_in(world.job_of(row)["text"])
+            data["recorded"] = record(args.id, jd_file=row["jd_file"], **({"location": row["location"]} if row["location"] else {}), **where_fields(row))
+    if any(x.startswith("LEFT OUT ") for x in left):
+        left = [*left, "Does something of it belong to this advert? Run it again with --take and the names of all its parts, or with --whole for the whole page."]
+    out(args, data, "\n".join([f"saved {data['file']} ({data['words']} words): {data['begins']} ...", *left]) if ok else "JD NOT SAVED: " + data["error"])
     return 0 if ok else 1
 
 
@@ -654,8 +688,11 @@ def gates(args):
     try:
         r = json.loads(so); ats = r.get("overall"); ats_report = r
         aim = f", aim {lim['aim']:g}" if C.is_changed("resume.limits") else ""
+        with open(jd_p, encoding="utf-8", errors="replace") as f:
+            n = len(f.read().split())
         add("ats_hound", "PASS" if ats is not None and ats >= lim["ats"] else "FAIL",
-            f"{ats}% (gate {lim['ats']:g}{aim}) tech {r['technical']['pct']}% abil {r['abilities']['pct']}% other {r['other']['pct']}% title {r['title']['in_cv']}")
+            f"{ats}% (gate {lim['ats']:g}{aim}) tech {r['technical']['pct']}% abil {r['abilities']['pct']}% other {r['other']['pct']}% title {r['title']['in_cv']}, "
+            f"advert {n} words" + (", which is short: check that it is the whole ad" if n < C.SHORT_ADVERT else ""))
     except (ValueError, KeyError, TypeError):
         add("ats_hound", "FAIL", (se or so).strip()[-200:])
     # 5 page count (LibreOffice) and 6 page fill (Word, Windows only)
@@ -836,7 +873,13 @@ PRE_APPLY = {"open-check", "open-check-manual", "jd", "evaluate", "keywords", "w
 
 def next_cmd(args):
     d = tracker.load()
-    rows = tracker.actionable(d)
+    rows, only_these = tracker.actionable(d), [x for x in re.split(r"[,\s]+", " ".join(args.only or [])) if x]
+    unknown = [x for x in only_these if x not in d]
+    if unknown:
+        out(args, dict(ok=False, error=f"no such job: {', '.join(unknown)}"), f"NEXT: no such job: {', '.join(unknown)}")
+        return 1
+    if only_these:
+        rows = [r for r in rows if r["id"] in only_these]
     stop = C.why_not()  # a client who is paused, has ended or has not agreed: follow the results, start nothing new
     if stop:
         rows = [r for r in rows if r["step"] not in PRE_APPLY]
@@ -882,7 +925,8 @@ def next_cmd(args):
     if not rows:
         data = dict(next=None, queue=0, counts=counts, handoffs=handoffs, filtered=filtered,
                     hint="nothing to do: `python tools/applyjet.py find` then `python tools/applyjet.py shortlist`")
-        out(args, data, "NEXT: nothing waiting. Run `python tools/applyjet.py find` then `python tools/applyjet.py shortlist`."
+        out(args, data, "NEXT: nothing waiting among these jobs. `python tools/applyjet.py next` shows the others." + hand_txt + out_txt if only_these else
+            "NEXT: nothing waiting. Run `python tools/applyjet.py find` then `python tools/applyjet.py shortlist`."
             + hand_txt + out_txt)
         return 0
     show = rows[: args.limit] if args.all else rows[:1]
@@ -923,14 +967,17 @@ def apply_cmd(args):
 
 def schedule_cmd(args):
     import run_schedule as RS
+    docs, notes = None, []
     if args.from_json:
         try:
-            raw = C.take(args.from_json, "settings")[0]  # every shape the dashboard's settings arrive in, and only this person's
+            docs = C.take(args.from_json, "settings")[0]  # every shape the dashboard's settings arrive in, and only this person's
         except C.ConfigError as e:
             out(args, dict(ok=False, error=str(e)), f"SCHEDULE NOT LOADED: {e}"); return 1
-        path, probs = RS.save_local(raw)
+        path, probs = RS.save_local(docs)
         if probs:
             out(args, dict(ok=False, problems=probs), "SCHEDULE NOT LOADED: " + "; ".join(probs)); return 1
+        if docs.whole and "schedule" not in docs and not os.path.exists(path):
+            notes.append("NOTE: this list has no settings/schedule. Then no plan is saved in the dashboard, and the one of profile/candidate.json counts.")
     if args.now:
         os.environ["APPLYJET_NOW"] = args.now
     sch, src = RS.effective()
@@ -938,9 +985,16 @@ def schedule_cmd(args):
     if args.start_run:
         RS.start_run(now)
     dec = RS.decide(tracker.load(), sch, now)
-    ctl = RS.cloud_control()
-    cloud = RS.cloud_plan(ctl, now) if ctl else None
-    data = dict(ok=True, schedule=sch, sources=src, **dec, **(dict(cloud=cloud) if cloud else {}))
+    ctl, first = RS.cloud_control(), docs is not None and docs.whole and C.client() == "me"  # one runner for all: its switches are the owner's
+    if first and not ctl:
+        ctl = {k: (docs.get("cloud") or {}).get(k) or "" for k in RS.SEEN}
+        notes.append("NOTE: this list has no settings/cloud_control. Then nobody has set the runner yet, and the standard counts: not paused, a daily "
+                     "run at the first full hour of the plan, requests every hour.")
+    if args.start_run or docs is None:
+        ctl = None                                         # a run that is at work asks this: what a start by the clock does is no question any more
+    cloud = RS.cloud_plan(ctl, now, sch=sch, own=RS.own_now(now, args.run)) if ctl else None
+    data = dict(ok=True, schedule=sch, sources=src, **dec, utc=now.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                **(dict(cloud=cloud) if cloud else {}))
     lines = [f"schedule ({' + '.join(src)}): {'on' if sch.get('enabled', True) else 'OFF'}, {sch.get('mode')} mode, "
              f"{sch.get('timezone')}, days {','.join(sch.get('days') or [])}, slots "
              + (", ".join(f"{x.get('start')}-{x.get('end')}" for x in sch.get("slots") or []) or "any time"),
@@ -952,12 +1006,34 @@ def schedule_cmd(args):
              f"SHOULD RUN NOW: {'yes' if dec['should_run_now'] else 'no'} ({dec['reason']})"
              + (f"; left today {dec['left_today']}" if dec.get("left_today") is not None else "")
              + (f"; this run at most {dec['run_limit']}" if dec.get("run_limit") is not None else "")
-             + (f"; next slot {dec['next_slot']}" if dec.get("next_slot") else "")]
+             + (f"; next slot {dec['next_slot']}" if dec.get("next_slot") else ""), *notes]
     if cloud:
-        does = {"full": "the full run", "requests": "only the waiting requests", "nothing": "nothing (save settings/cloud last_check and stop)"}
+        does = {"full": "the full run", "requests": "only the waiting requests", "nothing": "nothing", "go on": "go on with the work"}
         lines.append(f"THIS START (cloud runner): {does[cloud['do']]}: {cloud['reason']}"
-                     + ("; set settings/cloud_control run_now to null" if cloud["clear_run_now"] else "")
-                     + ("" if cloud["notify"] else "; send no notification"))
+                     + ("" if cloud["notify"] else "; send no notification")
+                     + (f"; the run that began on {cloud['stopped']} was stopped before its end" if cloud["stopped"] else "")
+                     + f"; the time for settings/cloud is {data['utc']}")
+    if cloud and first:
+        w = data["writes"] = RS.cloud_writes(cloud, docs, data["utc"])
+        before, idle = (f"db_write, ops {json.dumps(w[k], ensure_ascii=False)}" for k in ("before", "idle"))
+        lines += {"full": [f"A start by the clock sends this BEFORE the work: {before}", "  It also does what waits in the collection requests: save it too."],
+                  "requests": ["A start by the clock now reads the collection requests.", f"  Nothing waits there: send this and stop: {idle}",
+                               f"  Something waits: send this BEFORE the work: {before}"],
+                  "nothing": ["A start by the clock " + (f"sends this and stops: {idle}" if w["idle"] else "stops now and writes nothing.")],
+                  "go on": ["Its first write was taken. Go on with the next step of your guide."]}[cloud["do"]]
+        if ctl.get("running_since") in RS.own_starts() and cloud["do"] != "go on":
+            lines.append(f"  Only when you are this run yourself, and sent that first write in this session: run this command again with --run {ctl['running_since']}")
+        if w["before"]:
+            RS.own_starts(data["utc"])
+            lines += ["  Refused? Then another start was faster or a switch was changed: save settings again and run this command again.",
+                      f"  Taken? Then this run is {data['utc']}: run this command later only with --run {data['utc']}"]
+        if w["before"] or cloud["do"] == "go on":
+            data["mail_from"], began = f"{RS.mail_from(docs, now):%Y/%m/%d}", data["utc"] if w["before"] else ctl["running_since"]
+            lines.append(f"  Does this run read the mail, then from after:{data['mail_from']} on, and its last write (the heartbeat) also gets \"last_mail\": \"{began}\".")
+            if not dec["should_run_now"]:
+                lines.append("  The plan says no. That does not count for what the candidate asked for themselves (Run now, a request): do it all the same, "
+                             f"with `next --ignore-schedule`, at most {dec.get('max_per_run') or 'as many jobs as the request says'}"
+                             f"{' jobs' if dec.get('max_per_run') else ''}.")
     out(args, data, "\n".join(lines))
     return 0
 
@@ -994,6 +1070,8 @@ def parser():
     p.add_argument("--id"); p.add_argument("--company"); p.add_argument("--timeout", type=float, default=15)
     p = sp("jd", jd, "save the job description"); p.add_argument("url", nargs="?")
     p.add_argument("--company"); p.add_argument("--role"); p.add_argument("--id"); p.add_argument("--from-file")
+    p.add_argument("--whole", action="store_true", help="the file has every sentence of the advert, the advert is this short; nothing is left out")
+    p.add_argument("--take", help="the parts of a saved answer that are the advert, by their names in the LEFT OUT lines: description,requirements")
     p = sp("projects", projects, "rank pool projects for a JD"); p.add_argument("jd"); p.add_argument("--check")
     p = sp("build", build, "build the resume .docx"); p.add_argument("md_name"); p.add_argument("code")
     p.add_argument("--keywords"); p.add_argument("--id")
@@ -1006,10 +1084,12 @@ def parser():
     p = sp("set", set_cmd, "record fields on a job"); p.add_argument("id"); p.add_argument("pairs", nargs="+")
     p = sp("next", next_cmd, "next job and step (state machine)"); p.add_argument("--all", action="store_true")
     p.add_argument("--limit", type=int, default=20)
+    p.add_argument("--only", nargs="+", metavar="ID", help="only these jobs: their ids, as shortlist prints them")
     p.add_argument("--ignore-schedule", action="store_true", help="skip the schedule (only when the candidate asks)")
     p = sp("schedule", schedule_cmd, "effective schedule and should_run_now")
     p.add_argument("--from-json", help="the dashboard's settings/schedule, or its whole collection settings, saved as JSON -> data/settings/")
     p.add_argument("--start-run", action="store_true", help="mark the start of a run (max_per_run counts from here)")
+    p.add_argument("--run", metavar="TIME", help="a start by the clock that runs this command a second time: the time that its first answer gave it")
     p.add_argument("--now", help="pretend it is this local time (ISO), for checks")
     p = sp("export", export_cmd, "reports (CSV, XLSX, JSON) in reports/")
     p.add_argument("--period", choices=["today", "yesterday", "this_week", "last_week", "this_month", "last_month", "custom"],
