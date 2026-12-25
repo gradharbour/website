@@ -241,5 +241,145 @@ assert.deepEqual(await news(zero), { id: zero, all: false, changes: [], runs: []
   await call('/api/support', dan, 201, 'POST', { message: 'When do you start?' });
   assert((await call('/api/changes', dan)).id > before);
 }
+// ---------- The page that asks (dist/live.js) ----------
+// Its clock, its page and its server are played here, so two hours pass in a moment.
+{
+  const text = await readFile(new URL('../dist/live.js', import.meta.url), 'utf8');
+  assert(!/desk|scrape|studio|hound|jet|\bAI\b|robot|engine|\bagent/i.test(text), 'both pages load dist/live.js: no name of how we work in it');
+  for (const page of ['staff.html', 'dashboard.html']) assert.match(await readFile(new URL('../dist/' + page, import.meta.url), 'utf8'), /<script type="module" src="\/live\.js"><\/script>/, page + ' loads it');
+  const { keepUp } = await import('data:text/javascript,' + encodeURIComponent(text.replace("import { api } from '/portal-shared.js';", 'const api = null;')));
+  const SEC = 1000;
+  const open = (team, server, { hidden = false } = {}) => {
+    const [page, win] = [new EventTarget(), new EventTarget()];
+    page.hidden = hidden;
+    let [time, next] = [0, 1];
+    const [timers, asks, told] = [new Map(), [], []];
+    for (const name of ['gh:changed', 'gh:customer-changed']) win.addEventListener(name, (event) => { if (event.detail.live !== undefined || name === 'gh:changed') told.push([name.slice(3), event.detail]); });
+    keepUp({ team, page, win, now: () => time, wait: (run, ms) => { timers.set(next, { run, at: time + ms }); return next++; }, stop: (key) => timers.delete(key),
+      ask: async (path) => { asks.push([time / SEC, path]); return server(path, time / SEC); } });
+    const pass = async (seconds) => {
+      const end = time + seconds * SEC;
+      for (;;) {
+        const due = [...timers].filter(([, timer]) => timer.at <= end).sort((a, b) => a[1].at - b[1].at)[0];
+        if (!due) break;
+        timers.delete(due[0]);
+        time = Math.max(time, due[1].at);
+        due[1].run();
+        await new Promise((done) => setImmediate(done));
+      }
+      time = end;
+    };
+    return { page, win, asks, told, pass, taken: () => told.splice(0), times: () => asks.splice(0).map(([at]) => at), use: () => win.dispatchEvent(new Event('pointerdown')),
+      show: (seen) => { page.hidden = !seen; page.dispatchEvent(new Event('visibilitychange')); } };
+  };
+  const calm = (id = 7, changes = [], runs = []) => ({ id, all: false, changes, runs });
+  const failed = (status) => Object.assign(new Error('no'), status ? { status } : {});
 
-console.log('Live check passed: ' + expected.size + ' actions have an area, the team gets ids of what a role may open, a customer gets a number that moves only with their own page.');
+  // Every 15 seconds while it is used, every 60 when nobody used it for 2 minutes, and at once when somebody comes back to it.
+  let one = open(true, () => calm());
+  await one.pass(60);
+  assert.deepEqual(one.asks.map(([, path]) => path).slice(0, 2), ['/api/staff/changes', '/api/staff/changes?since=7']);
+  assert.deepEqual(one.times(), [0, 15, 30, 45, 60]);
+  await one.pass(240);
+  assert.deepEqual(one.times(), [75, 90, 105, 120, 180, 240, 300]);
+  await one.pass(30);
+  one.use();
+  await one.pass(16);
+  assert.deepEqual(one.times(), [330, 345]);
+  // Never while it is hidden, and at once when it is looked at again. Going back and forth is one question.
+  one.show(false);
+  await one.pass(7200);
+  assert.deepEqual(one.times(), []);
+  for (let n = 0; n < 5; n += 1) { one.show(true); one.show(false); }
+  one.show(true);
+  await one.pass(1);
+  assert.equal(one.times().length, 1);
+  assert.deepEqual(one.told, [], 'nothing new: no screen reads anything');
+
+  // The customer's page: every 30 seconds, and one word when the number moved.
+  let id = 4;
+  one = open(false, () => ({ id }));
+  await one.pass(65);
+  assert.deepEqual([one.asks[0][1], one.times()], ['/api/changes', [0, 30, 60]]);
+  id = 5;
+  await one.pass(30);
+  assert.deepEqual(one.taken(), [['changed', { id: 5 }]]);
+
+  // What is new: the answer, and each customer in it once.
+  let answer = calm();
+  one = open(true, () => answer);
+  await one.pass(1);
+  const line = (area, customer, own = false) => ({ area, customer, subject: 'x', own });
+  answer = calm(9, [line('queue', 'c1'), line('other', 'c1'), line('tasks', null), line('queue', 'c2')]);
+  await one.pass(15);
+  assert.deepEqual(one.taken(), [['changed', answer], ['customer-changed', { id: 'c1', live: true }], ['customer-changed', { id: 'c2', live: true }]]);
+  // A run went one step on: no line, but the column "Now" moves. The same step again is no news.
+  answer = calm(9, [], [{ customer: 'c1', id: 'r', step: 'write', done: 1, total: 2, at: 'now' }]);
+  await one.pass(30);
+  assert.deepEqual(one.taken(), [['changed', answer]]);
+  answer = { id: 99, all: true, changes: [], runs: [] };
+  await one.pass(15);
+  assert.deepEqual(one.taken(), [['changed', answer], ['customer-changed', { id: null, live: true, all: true }]]);
+  // An own save is left out when it comes back, once. A second page of the same person did not save it, so it hears of it.
+  const save = (customer) => one.win.dispatchEvent(new CustomEvent('gh:customer-changed', { detail: { id: customer } }));
+  save('c1');
+  answer = calm(100, [line('queue', 'c1', true), line('queue', 'c2', true)]);
+  await one.pass(15);
+  assert.deepEqual(one.taken().map(([, detail]) => detail.changes?.length ?? detail.id), [1, 'c2']);
+  answer = calm(101, [line('queue', 'c1', true)]);
+  await one.pass(15);
+  assert.deepEqual(one.taken().map(([, detail]) => detail.changes?.length ?? detail.id), [1, 'c1']);
+  // A colleague's change to the same customer is told, also right after an own save.
+  save('c1');
+  answer = calm(102, [line('queue', 'c1', false)]);
+  await one.pass(15);
+  assert.equal(one.taken().length, 2);
+  // An own answer to a message: the list of messages has it, the customer's line is asked for.
+  one.page.dispatchEvent(new CustomEvent('gh:inbox-changed', { detail: 'support' }));
+  answer = calm(103, [line('messages', 'c1', true)]);
+  await one.pass(15);
+  assert.deepEqual(one.taken(), [['customer-changed', { id: 'c1', live: true }]]);
+
+  // The connection is gone: fewer and fewer questions, at the most one every 5 minutes, and one at once when it is back.
+  let broken = null;
+  one = open(true, () => { if (broken) throw broken; return calm(); });
+  await one.pass(1);
+  one.times();
+  broken = failed();
+  await one.pass(3600);
+  assert(one.asks.length <= 16, 'an hour without a connection: ' + one.asks.length + ' questions');
+  one.times();
+  broken = null;
+  one.win.dispatchEvent(new Event('online'));
+  await one.pass(1);
+  assert.equal(one.times().length, 1);
+  // A log-in that ended, and a newer release that is asked in another way: no more questions until somebody looks again, then one.
+  for (const status of [401, 403, 404, 422]) {
+    broken = failed(status);
+    await one.pass(61);
+    assert.equal(one.times().length, 1, String(status));
+    await one.pass(3600);
+    assert.equal(one.times().length, 0, String(status));
+    one.show(false); one.show(true);
+    await one.pass(120);
+    assert.equal(one.times().length, 1, String(status));
+    broken = null;
+    one.show(false); one.show(true);
+    await one.pass(1);
+    assert.equal(one.times().length, 1);
+  }
+  // While a release goes out the server can be away for a moment (503) or busy (429): that waits like a lost connection.
+  broken = failed(503);
+  await one.pass(120);
+  assert(one.times().length <= 4);
+  assert.deepEqual(one.told, []);
+  // A page that was opened behind another one asks when it is seen, and then its screens read again: they are older than the first number.
+  one = open(true, () => calm(), { hidden: true });
+  await one.pass(600);
+  assert.deepEqual(one.times(), []);
+  one.show(true);
+  await one.pass(1);
+  assert.deepEqual(one.told.map(([name, detail]) => [name, detail.all]), [['changed', true], ['customer-changed', true]]);
+}
+
+console.log('Live check passed: ' + expected.size + ' actions have an area, the team gets ids of what a role may open, a customer gets a number that moves only with their own page, and a page nobody looks at asks nothing.');

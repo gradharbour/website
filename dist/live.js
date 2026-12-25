@@ -1,0 +1,91 @@
+// Keeps an open page up to date. It asks the server now and then whether something is new (server/live.mjs) and tells the page with two
+// events on the window; a screen then reads only what changed. Both pages load this file, so nothing about how we work stands in it.
+//   gh:changed           detail: the server's answer: { id, all, changes, runs } for the team, { id } on the customer's page
+//   gh:customer-changed  detail: { id, live: true } for each customer in it; { id: null, live: true, all: true } when there is too much to name
+// The team's page asks every 15 seconds while somebody uses it and every minute when nobody did for 2 minutes, the customer's page every
+// 30 seconds. A page nobody can see asks nothing, and asks at once when it is looked at again.
+import { api } from '/portal-shared.js';
+
+const SECOND = 1000;
+const LEAST = 3 * SECOND; // between two questions, also for somebody who goes back and forth between tabs
+const MOST = 300 * SECOND; // the longest wait while the connection or the server is away
+// A log-in that ended, a page this person may not open, or a newer release that is asked in another way: asking again would not help.
+const OVER = [401, 403, 404, 405, 422];
+
+export function keepUp({ team, ask = api, page = document, win = window, now = Date.now, wait = setTimeout, stop = clearTimeout }) {
+  const opened = now();
+  let id = null; // the number of the last answer
+  let asked = -Infinity;
+  let used = opened;
+  let fails = 0;
+  let timer = 0;
+  let [asking, over, soon, runs] = [false, false, true, ''];
+  // What this page saved itself, with the time: customers by their id, and the messages. The screen shows that already, so it is left out when
+  // it comes back. A change of a colleague to the same customer is never left out: the server says whose line it is.
+  const mine = new Map();
+  const saved = (key) => mine.set(key, now());
+
+  const gap = () => (soon ? LEAST : Math.min((team ? (now() - used < 120 * SECOND ? 15 : 60) : 30) * SECOND * 2 ** fails, MOST));
+  function plan() {
+    stop(timer);
+    if (!page.hidden && !over && !asking) timer = wait(question, Math.max(0, asked + gap() - now()));
+  }
+
+  async function question() {
+    if (page.hidden || asking) return;
+    [asking, soon, asked] = [true, false, now()];
+    const at = asked;
+    try {
+      const answer = await ask(team ? '/api/staff/changes' + (id === null ? '' : '?since=' + id) : '/api/changes');
+      if (!Number.isInteger(answer?.id)) over = true;
+      else tell(answer, at);
+      fails = 0;
+    } catch (error) {
+      if (OVER.includes(error.status)) over = true; else fails = Math.min(fails + 1, 5);
+    }
+    asking = false;
+    plan();
+  }
+
+  function tell(answer, at) {
+    // The first number is the start. When it comes late (a page opened behind another one, no connection), the screens are older than it.
+    const first = id === null;
+    const late = first && at - opened > 5 * SECOND;
+    const moved = first ? late : answer.id !== id;
+    id = answer.id;
+    const send = (name, detail) => win.dispatchEvent(new CustomEvent(name, { detail }));
+    if (!team) { if (moved) send('gh:changed', answer); return; }
+    const all = answer.all || late;
+    const news = answer.changes.filter((change) => !(change.own && mine.has(change.customer)));
+    const rest = news.filter((change) => !(change.own && change.area === 'messages' && mine.has('messages')));
+    // Saved after this question was asked: its line can still be on its way.
+    for (const [key, when] of mine) if (when <= at) mine.delete(key);
+    const steps = JSON.stringify(answer.runs);
+    const step = !first && steps !== runs;
+    runs = steps;
+    if (all || rest.length || step) send('gh:changed', { ...answer, all, changes: rest });
+    if (all) send('gh:customer-changed', { id: null, live: true, all: true });
+    else for (const customer of new Set(news.map((change) => change.customer).filter(Boolean))) send('gh:customer-changed', { id: customer, live: true });
+  }
+
+  // Looked at again, or the connection is back: one question at once, whatever went wrong before.
+  function look() {
+    if (page.hidden) { stop(timer); return; }
+    [over, fails, soon, used] = [false, 0, true, now()];
+    plan();
+  }
+  function use() {
+    const idle = now() - used >= 120 * SECOND;
+    used = now();
+    if (idle && team) plan();
+  }
+  page.addEventListener('visibilitychange', look);
+  win.addEventListener('online', look);
+  win.addEventListener('pageshow', (event) => { if (event.persisted) look(); });
+  for (const name of ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart', 'focus']) win.addEventListener(name, use, { passive: true, capture: true });
+  win.addEventListener('gh:customer-changed', ({ detail }) => { if (detail?.id && !detail.live) saved(detail.id); });
+  page.addEventListener('gh:inbox-changed', () => saved('messages'));
+  plan();
+}
+
+if (globalThis.document) keepUp({ team: document.body.classList.contains('staff-page') });
