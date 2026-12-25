@@ -174,7 +174,7 @@ Operations > Hiring contacts (owners and admins). The team writes to people who 
 
 **Stop all** (Rounds and Control) works at once and may be pressed by every owner and admin. Only an owner allows sending again. What a mailbox took in the last 3 minutes may still arrive. The site stops by itself when more than 4 in 100 emails of a week come back.
 
-Before a database is restored, press **Stop all**: an older copy does not know which emails left after it was made. After the restore, stop every round that runs and make new ones.
+Before a database is restored, press **Stop all**: an older copy does not know which emails left after it was made. After the restore, stop every round that runs and make new ones. The older copy also does not know who said no after it was made: before the restore, save the table `hiring_contact_optouts` (an address, or `*@website` for a whole company), and upload it again afterwards (**People > Upload**, "People never to write to").
 
 ### Apply queue
 
@@ -316,7 +316,7 @@ An alert that is no longer found is marked resolved. The owners (`GRADHARBOUR_OW
 - Confirmation screenshots: 12 months after the cloud session closed (proof an application was sent, for Interview Guarantee claims).
 - Job-site logins of a customer with no paid service: 30 days after they were last saved.
 - Hiring contacts at employers: 24 months after the record last changed, unless a customer's application record still names them (a "sent by hand" mark, which goes when that customer is deleted). The do-not-contact list is kept for ever.
-- HR emails (`OUTREACH_KEEP`, `server/outreach-keep.mjs`): sent ones and their answers 365 days, ones that never left 30 days after the round, rounds 365 days. A named person from an upload to whom nobody wrote: 30 days. A person who got an email: 365 days after the last one.
+- HR emails (`OUTREACH_KEEP`, `server/outreach-keep.mjs`): sent ones and their answers 365 days, ones that never left 30 days after the round, rounds 365 days. A first email that still waits 45 days after Start, and a second one 10 days after its day, is stopped. A named person from an upload to whom nobody wrote: 30 days, also when an email still waits for them. A person who got an email: 365 days after the last one.
 - Jobs from Scrape Studio: closed ones 60 days, open ones 180 days after the last change or whole list. Finished requests to it: 90 days.
 - The lines of the bell, and the news for the team: 60 days.
 - Job runs, error counts and resolved alerts: 90 days.

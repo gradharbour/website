@@ -30,7 +30,8 @@ const OUTREACH_FIELD_NAMES = { people: 'human resources', customer: 'customer su
 const outreachLine = (text, max = 200) => String(text ?? '').replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 // A long title ends at its first bracket, dash or bar.
 const outreachRole = (title) => outreachLine(title, 160).split(/\s*[([|\u2013\u2014]|\s+-\s+|\s*\/\/\s*/)[0].trim().slice(0, 60);
-const outreachDay = (iso) => (/^\d{4}-\d{2}-\d{2}/.test(iso || '') ? new Intl.DateTimeFormat('en-IE', { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(new Date(iso.slice(0, 10) + 'T12:00:00Z')) : '');
+let outreachDayWords = null; // made once: a round writes 500 days
+const outreachDay = (iso) => (/^\d{4}-\d{2}-\d{2}/.test(iso || '') ? (outreachDayWords ||= new Intl.DateTimeFormat('en-IE', { day: 'numeric', month: 'long', timeZone: 'UTC' })).format(new Date(iso.slice(0, 10) + 'T12:00:00Z')) : '');
 
 // "Hello Nora," only from a first name that is certain: its own column, or a plain "First Last".
 const OUTREACH_NO_NAME = /\b(?:hr|team|jobs?|careers?|recruit\w*|talent|hiring|department|office|admin|info|dr|mr|mrs|ms|miss|prof\w*|sir|the)\b/i;

@@ -14,7 +14,7 @@
 const OUTREACH_DEFAULTS = { firm: '', legal: '', address: '', everybody: false, rest: 30, perMailbox: 5, perDay: 50, follow: 7, mornings: false, wordings: {} };
 const OUTREACH_CHOICES = { rest: [30, 60, 90], perMailbox: [3, 5, 10], perDay: [25, 50, 100], follow: [7, 10, 0] };
 const OUTREACH_FIRM_DAYS = 30, OUTREACH_NEW_DAYS = 21, OUTREACH_WARM_DAYS = 28, OUTREACH_LATE_DAYS = 10, OUTREACH_START_DAYS = 45, OUTREACH_APART = 20, OUTREACH_TAKE = 3, OUTREACH_SILENT = 10;
-const OUTREACH_CUSTOMERS = 200, OUTREACH_MAILS = 500, OUTREACH_PLAN = 10;
+const OUTREACH_CUSTOMERS = 200, OUTREACH_MAILS = 500, OUTREACH_PLAN = 5;
 const outreachDaysAgo = (at, days) => new Date(Date.parse(at) - days * 86400000).toISOString();
 const outreachLater = (at, minutes) => new Date(Date.parse(at) + minutes * 60000).toISOString();
 const OUTREACH_OFF = 'Sending is off. An owner turns it on in Control.';
@@ -121,7 +121,7 @@ const OUTREACH_INSERT = `INSERT OR IGNORE INTO outreach_mails (id, round_id, can
   SELECT j ->> 'id', ?2, j ->> 'customer', j ->> 'contact', j ->> 'email', j ->> 'company', j ->> 'key', j ->> 'site', j ->> 'kind', 1, j ->> 'known', j ->> 'match', j ->> 'job', j ->> 'wording', j ->> 'subject', j ->> 'body', j ->> 'reason', j ->> 'cv', j ->> 'state', j ->> 'why', j ->> 'token', ?3, ?4, ?3
   FROM (SELECT value AS j FROM json_each(?1))`;
 
-// The next 10 customers of a draft. SQL brings the people of the employers in question and at most 600 for open applications; who gets whom is decided here, the best fit first.
+// The next 5 customers of a draft: with 5,000 people 10 of them took too long for one request. SQL brings the people of the employers in question and at most 600 for open applications; who gets whom is decided here, the best fit first.
 async function outreachPlan(env, user, id) {
   const db = env.DB, at = now(), round = await outreachRound(db, id), choice = jsonOr(round.choice_json, {});
   if (round.state !== 'draft') fail(409, 'This round is not a draft any more.');
@@ -155,18 +155,18 @@ async function outreachPlan(env, user, id) {
   const people_ = new Set(), at_ = new Map(), mark = (spot, row) => { if (!spot) return; const seen = at_.get(spot) || { emails: new Set(), customers: new Set(), wordings: [] }; seen.emails.add(row.email.toLowerCase()); if (row.customer) seen.customers.add(row.customer); if (row.wording != null) seen.wordings.push(row.wording); at_.set(spot, seen); };
   const note = (row) => { people_.add(row.email.toLowerCase()); mark('s:' + row.site, row); if (row.key) mark('k:' + row.key, row); };
   [...busy, ...heard].forEach(note);
-  const others = outreachNames(names.map((row) => row.name)), today = todayInDublin(Date.parse(at)), dayAgo = (days) => outreachNextDay(today, -days), mails = [];
+  const others = outreachNames(names.map((row) => row.name)), today = todayInDublin(Date.parse(at)), [oldest, newest] = [45, 7].map((days) => outreachNextDay(today, -days)), fresh = outreachDaysAgo(at, 7).slice(0, 10), mails = [];
   let room = OUTREACH_MAILS - total.n;
   for (const customer of customers) {
     const why = outreachLeftOut(customer, may.get(customer.id));
     if (why) { left.push({ id: customer.id, name: customer.name || customer.mailbox, why }); continue; }
     const mine = apps.filter((app) => app.customer === customer.id), at_site = new Set(mine.map((app) => app.site).filter(Boolean)), at_key = new Set(mine.map((app) => app.key).filter(Boolean)), openAt = mine.filter(outreachAppOpen), openSite = new Set(openAt.map((app) => app.site)), openKey = new Set(openAt.map((app) => app.key));
     const pairs = [], jobsOf = jobs.filter((job) => job.customer === customer.id);
-    if (wanted('applied')) for (const app of mine.slice(0, 60).filter((one) => one.status === 'submitted' && !one.gone && !one.closed && !one.answered && one.day >= dayAgo(45) && one.day <= dayAgo(7)).sort((a, b) => a.day.localeCompare(b.day))) {
+    if (wanted('applied')) for (const app of mine.slice(0, 60).filter((one) => one.status === 'submitted' && !one.gone && !one.closed && !one.answered && one.day >= oldest && one.day <= newest).sort((a, b) => a.day.localeCompare(b.day))) {
       const found = [...new Set([...(bySite.get(app.site) || []), ...(byKey.get(app.key) || [])])];
       for (const contact of hcRoleContacts({ url: app.site ? 'https://' + app.site : '', company: app.company, role: app.role }, found)) pairs.push({ kind: 'applied', contact, app, certain: Boolean(app.site) && contact.companyDomain === app.site });
     }
-    if (wanted('role')) for (const job of jobsOf.filter((one) => ['suggested', 'added'].includes(one.state) && one.status === 'open' && !one.agency && one.seen >= outreachDaysAgo(at, 7).slice(0, 10) && !at_site.has(one.site) && !at_key.has(firmKey(one.company))))
+    if (wanted('role')) for (const job of jobsOf.filter((one) => ['suggested', 'added'].includes(one.state) && one.status === 'open' && !one.agency && one.seen >= fresh && !at_site.has(one.site) && !at_key.has(firmKey(one.company))))
       for (const contact of hcRoleContacts({ url: 'https://' + job.site, company: '', role: job.title }, bySite.get(job.site) || [])) pairs.push({ kind: 'role', contact, job, certain: true });
     if (wanted('open')) {
       const hires = new Map(jobsOf.map((job) => [job.site, hcFunction(job.title)]));
