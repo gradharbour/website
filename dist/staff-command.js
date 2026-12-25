@@ -307,7 +307,9 @@ const isOld = ([path, minutes]) => {
 };
 const VIEWS = { today: root, pipeline: pipelineRoot, engine: engineRoot };
 const viewOf = (name) => VIEWS[name]?.closest('.s-view');
-const openView = () => Object.keys(VIEWS).find((name) => viewOf(name)?.classList.contains('is-active'));
+// The cards of the older engine lie in a fold of Control, closed until somebody wants them.
+const olderFold = byId('older-engine-fold');
+const openView = () => Object.keys(VIEWS).find((name) => viewOf(name)?.classList.contains('is-active') && (name !== 'engine' || olderFold?.open !== false));
 // Draws a tab from what is known, asks for what is missing or old, and draws it again. again: ask now, whatever the age (Refresh). quiet:
 // nobody asked for it, so what comes while somebody is at work is drawn afterwards.
 async function show(name = openView(), { again = false, quiet = false } = {}) {
@@ -598,7 +600,7 @@ function toDo() {
     const minutes = Math.round((Date.parse(item.startsAt) - Date.now()) / MINUTE);
     if (minutes <= 60) add('Call', 'warn', callName(item) + ' with ' + nameOf(item) + ' at ' + clock(item.startsAt), () => bookingSheet(item), { sub: minutes > 0 ? 'Starts in ' + plural(minutes, 'minute') : 'On now', tip: 'Opens the booking: their phone number and their note' });
   }
-  if (engine?.health.issues.length) add('Engine', 'bad', 'The engine needs attention', () => goTo('engine'), { sub: engine.health.issues.join(' '), tip: 'Opens the Engine tab' });
+  if (engine?.health.issues.length) add('Engine', 'bad', 'The older engine needs attention', () => goTo('service-operations'), { sub: engine.health.issues.join(' '), tip: 'Opens the older engine in Control' });
 
   const waits = (progress?.customers || []).filter((row) => row.pendingReview).sort((a, b) => b.pendingReview - a.pendingReview);
   const roles = waits.reduce((sum, row) => sum + row.pendingReview, 0);
@@ -1342,7 +1344,7 @@ palette.addEventListener('click', (event) => { if (event.target === palette) pal
 // ---------- Shortcut help ----------
 const SHORTCUTS = [
   ['On every tab', [['Ctrl K or ⌘ K', 'Search customers, leads and pages, or run an action'], ['/', 'Search the Pipeline'], ['a', 'Roles the team has to decide, in the Apply queue'], ['g then c', 'Who is behind on their plan'],
-    ['g then b', 'Calls, next 7 days'], ['g then l', 'Leads board'], ['g then a', 'Pipeline'], ['r', 'Refresh Today, Pipeline or Engine'], ['p', 'Pause or resume auto-refresh'], ['?', 'This list'], ['Esc', 'Close what is open']]],
+    ['g then b', 'Calls, next 7 days'], ['g then l', 'Leads board'], ['g then a', 'Pipeline'], ['r', 'Refresh Today, Pipeline or the older engine'], ['p', 'Pause or resume auto-refresh'], ['?', 'This list'], ['Esc', 'Close what is open']]],
   ['In the Pipeline', [['j / k', 'Next or previous application'], ['x', 'Select it, or clear it'], ['s', 'Change its status'], ['n', 'Write the team note'], ['f', 'Mark followed up: next check in 7 days'],
     ['z', 'Snooze the follow-up to tomorrow'], ['e', 'Email the customer about it'], ['o or Enter', 'Open the customer at this job']]],
 ];
@@ -1393,6 +1395,7 @@ whenStaffReady((session) => {
   // Each time one of the three tabs is opened it shows what is known and asks for what is missing or old.
   const opened = new MutationObserver(() => show());
   for (const name of Object.keys(VIEWS)) if (viewOf(name)) opened.observe(viewOf(name), { attributes: true, attributeFilter: ['class'] });
+  olderFold?.addEventListener('toggle', () => show());
   show();
   setInterval(lookAtTheClock, 5000);
   addEventListener('gh:live', () => { heard = Date.now(); });

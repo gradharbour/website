@@ -1,4 +1,4 @@
-// Operations views: one tab at a time (Today, Pipeline, Customers, Messages, Tasks, Workflow, Growth, Team, Settings, Engine).
+// Operations views: one tab at a time (Today, Pipeline, Customers, Messages, Tasks, Workflow, Growth, Team, Settings, Control).
 // The hash names a view (#today) or any element inside one (#enquiries, #cc-pipeline). With no usable hash the
 // first tab the signed-in role can see opens. Views and tabs a role cannot use stay hidden: staff.js shows each
 // [data-need] element the role allows and then fires gh:staff-ready. Presentation only; the server checks every request.
@@ -12,6 +12,8 @@ try {
 } catch { /* this browser keeps nothing: the first tab opens */ }
 
 const tabs = document.getElementById('staff-tabs');
+// Addresses from before a tab got its name, in emails and bookmarks.
+const MOVED = { engine: 'control' };
 const views = () => [...document.querySelectorAll('.s-view')];
 const usable = (view) => !view.hidden;
 let ready = false;
@@ -33,6 +35,8 @@ export function showView(view) {
 // Make sure the view holding this element is on screen (used before scrolling to a card or section).
 export function showViewFor(element) {
   const view = element?.closest?.('.s-view');
+  // What stands in a closed fold is opened with it.
+  for (let fold = element?.parentElement?.closest('details'); fold; fold = fold.parentElement.closest('details')) fold.open = true;
   if (view && !view.classList.contains('is-active')) showView(view);
   return view;
 }
@@ -41,9 +45,10 @@ function route() {
   if (!ready) return;
   let id = '';
   try { id = decodeURIComponent(location.hash.slice(1).split('?')[0]); } catch { /* not a place on this page: the first tab opens (A10) */ }
-  const target = id ? document.getElementById(id) : null;
+  const target = id ? document.getElementById(MOVED[id] || id) : null;
   const view = target?.classList.contains('s-view') ? target : target?.closest('.s-view');
   if (view && showView(view)) {
+    showViewFor(target);
     if (target === view) window.scrollTo({ top: 0 });
     else target.scrollIntoView({ block: 'start' });
     return;

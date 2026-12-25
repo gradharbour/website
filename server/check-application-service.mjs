@@ -878,7 +878,7 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
   assert.deepEqual(traces(kept),[]);
   for (const table of ['staff_task_comments','staff_tasks','crm_deals']) sql.exec(`DELETE FROM ${table} WHERE id LIKE 'team-_%'`);
 }
-// The Engine tab's "Needs attention" list, run from the page's own script with a small stand-in for the page (G4 and I14). It is read when the
+// The "Needs attention" list of the older engine (Operations > Control), run from the page's own script with a small stand-in for the page (G4 and I14). It is read when the
 // tab opens; an owner sees the health issues in the card above it, not a second time here; each question names what it is about (QA 23 Dec 2026).
 {
   const element=tag=>({tag,children:[],listeners:{},hidden:false,textContent:'',append(...rows) {this.children.push(...rows);},replaceChildren(...rows) {this.children=rows;},
@@ -910,7 +910,7 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
   const press=(label,list=rows())=>list.flatMap(parts2).find(child=>child.textContent===label && child.listeners.click);
   const retry=()=>rows().flatMap(row=>row.children).find(child=>child.textContent==='Retry file removal');
   await settle();
-  assert.equal(reads,0,'nothing is asked before the Engine tab opens');
+  assert.equal(reads,0,'nothing is asked before Control opens');
   ready({can:new Set(['ops','settings'])});
   // Nothing could be read yet: the headings say so, they do not stand over nothing (QA 23 Dec 2026).
   const summaries=()=>['service-figures-summary','service-sources-summary'].map(id=>byId(id).textContent);
@@ -927,8 +927,11 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
   assert.deepEqual([rows().map(words),byId('service-operations-feedback').textContent],[listed,'No answer.']);
   broken=false;
   assert.deepEqual(rows().map(words).map(text=>text.split(' ')[0]),['3','Data'],'the Engine health card on the same tab already lists the health issues');
-  // The Bookings role has no Engine health card, so the list keeps them for it.
+  assert.equal(byId('older-engine-summary').textContent,'Off · 2 things need attention','the folded row says that something waits');
+  assert.equal(byId('older-engine-fold').open,false);
+  // The Bookings role has no Engine health card, so the list keeps them for it, and no other row in Control, so this one is open.
   ready({can:new Set(['bookings'])});
+  assert.equal(byId('older-engine-fold').open,true);
   open();await settle();
   // Deletion work comes first: the list folds after five rows, and this work has a legal deadline.
   assert.deepEqual(rows().map(words).map(text=>text.split(' ')[0]),['3','Data','A']);

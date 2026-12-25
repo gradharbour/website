@@ -1,6 +1,6 @@
 // The tab router must be listening before init() announces the role (gh:staff-ready), however the modules load.
 // The CRM screens (Messages, the Growth pipeline and channels, Tasks and Settings, docs/CRM.md) start once staffReady
-// hands them the signed-in teammate. Contacts, Settings and Workflow are read when they are opened (see below).
+// hands them the signed-in teammate. Contacts, Settings, Workflow and Control are read when they are opened (see below).
 import '/staff-views.js';
 import '/staff-agents.js';
 import '/staff-apply-queue.js';
@@ -159,6 +159,7 @@ const LATER = {
   contacts: () => import('/staff-contacts.js'),
   settings: () => Promise.all([import('/staff-settings.js'), import('/staff-automations.js')]),
   workflow: () => import('/staff-workflow.js'),
+  control: () => import('/staff-control.js'),
 };
 const isRead = new Set();
 let contactAsked = null; // somebody pressed "Open in Contacts" before Contacts was there
@@ -227,7 +228,8 @@ async function init() {
   byId('staff-loading').hidden = true;
   staffReady({ role: user.role, email: user.email, can: user.can });
   document.dispatchEvent(new CustomEvent('gh:staff-ready', { detail: { role: user.role } }));
-  for (const name of Object.keys(LATER)) if (!byId(name).hidden) whenViewOpens(byId(name), () => openScreen(name));
+  // The bookings role sees only the older engine in Control, and no script of the rest is asked for.
+  for (const name of Object.keys(LATER)) if (!byId(name).hidden && (name !== 'control' || can.has('ops'))) whenViewOpens(byId(name), () => openScreen(name));
   // Who has access and the activity log are only on the Team tab, so they are read when it opens.
   whenViewOpens(byId('access'), () => {
     if (can.has('team')) openStaffAccess();

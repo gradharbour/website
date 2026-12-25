@@ -337,7 +337,7 @@ async function engineCustomer(env, id) {
   const { state, missing } = states.get(id);
   const saved = engineParse(row.settingsJson), forAll = engineShared(shared?.value), own = engineChangeless(saved);
   return { customer: { id, name: row.name, email: row.email }, catalogue: ENGINE_CATALOGUE.filter((entry) => entry.who === 'ops'), groups: ENGINE_GROUPS.filter((group) => group.id !== 'team'), version: engineVersion(row),
-    state, missing: may.get(id).reason === BLOCK_EXPIRED ? [...missing, BLOCK_EXPIRED] : missing, running: row.running === 1, dailyCap: row.dailyCap, goal: row.goal ?? null,
+    state, missing: may.get(id).reason === BLOCK_EXPIRED ? [...missing, BLOCK_EXPIRED] : missing, visaEnded: may.get(id).reason === BLOCK_EXPIRED, deleting: Boolean(row.deleting), running: row.running === 1, dailyCap: row.dailyCap, goal: row.goal ?? null,
     own, odd: engineOdd(saved, engineCustomerKeys), shared: forAll.customer, settings: engineMerge(forAll, own), settingsRev, toolReads, usedSince: used?.since ?? null, facts: row.facts, changed: engineLastChange(row) };
 }
 // The own values that still fit the list, as the merge sees them.

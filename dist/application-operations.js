@@ -1,8 +1,8 @@
 import { api, byId, dateLabel, node, refocus, tell, showList } from './portal-shared.js';
 import { chip, firstLoad, openCustomer, whatStays, when, whenStaffReady, whenViewOpens } from './staff-crm-kit.js';
 
-// Operations > Engine > Application service. What needs attention stands first; the switches, the figures and the job sources are rows that
-// say what they hold and open one at a time. It is read when the Engine tab opens (QA 23 Dec 2026).
+// Operations > Control > Older engine. The last row of Control, folded, and for the bookings role the only one. What needs attention stands first; the switches, the figures and the job sources are rows that
+// say what they hold and open one at a time. It is read once, when Control opens, so the folded row can say that something waits.
 const service='/api/staff/application-service';
 const target = byId('service-operations');
 const feedback=byId('service-operations-feedback');
@@ -10,7 +10,7 @@ const feedback=byId('service-operations-feedback');
 const switches={discovery:'finds new roles',submission:'sends applications',replies:'reads employer replies',notifications:'emails customers their updates'};
 const capital=text=>text.slice(0,1).toUpperCase()+text.slice(1);
 const count=(n,one)=>n+' '+one+(n===1?'':'s');
-// Owners and admins read the health issues in the Engine health card on the same tab, so they are not listed here again.
+// Owners and admins read the health issues in the Engine health card beside it, so they are not listed here again.
 let healthCard=false;
 
 function button(label,action,style='') {
@@ -120,13 +120,15 @@ async function loadServiceOperations(get=api) {
     byId('service-operations-state').textContent = model.pilot ? 'Controlled Ireland pilot. Interview updates are simulated.' :
       model.connected ? 'Provider configured.' : 'Waiting for a job, submission and email provider.';
     // Deletion work comes first: the list folds after five rows, and a deletion request has a legal deadline of one month.
-    showList(byId('service-operations-issues'),[
+    const waits=[
       ...fileRemoval(model),
       ...model.deletions.map(deletionRow),
       ...(healthCard?[]:model.health.issues.map(issue=>row(issue))),
       ...model.issues.map(work=>row(work.role+' at '+work.company+' · ',{email:work.email,tab:'jobs'},' · '+work.reason+' '+work.recovery)),
       ...model.mailboxes.map(box=>row('Disconnected mailbox '+box.address+' · ',{email:box.email},' · Ask the customer to connect it again under Details on their dashboard.')),
-    ],'Nothing needs attention.');
+    ];
+    showList(byId('service-operations-issues'),waits,'Nothing needs attention.');
+    byId('older-engine-summary').textContent=(model.connected||model.pilot?'On':'Off')+(waits.length?' · '+count(waits.length,'thing')+(waits.length===1?' needs':' need')+' attention':'');
     byId('service-interviews-part').hidden=!model.interviews.length;
     byId('service-interviews').replaceChildren(...model.interviews.map(interviewRow));
     const integrations=Object.entries(model.integrations), paused=integrations.filter(([,enabled])=>!enabled).map(([name])=>name);
@@ -144,7 +146,7 @@ async function loadServiceOperations(get=api) {
     // headings stood over nothing (QA 23 Dec 2026).
     if (target.hidden) {
       showList(byId('service-operations-issues'),[],'Not loaded.');
-      for (const line of ['service-figures-summary','service-sources-summary']) byId(line).textContent='Not loaded.';
+      for (const line of ['older-engine-summary','service-figures-summary','service-sources-summary']) byId(line).textContent='Not loaded.';
     }
     target.hidden=false;
     tell(feedback,error.message,true);
@@ -152,5 +154,5 @@ async function loadServiceOperations(get=api) {
   }
 }
 byId('service-operations-refresh').addEventListener('click',async ()=>{ if (await loadServiceOperations()) tell(feedback,'Checked just now.'); });
-whenStaffReady(session=>{ healthCard=session.can.has('ops'); });
+whenStaffReady(session=>{ healthCard=session.can.has('ops'); byId('older-engine-fold').open=!healthCard; });
 whenViewOpens(target,()=>loadServiceOperations(firstLoad));

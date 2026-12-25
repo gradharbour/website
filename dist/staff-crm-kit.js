@@ -54,7 +54,7 @@ export function whenViewOpens(element, load) {
 // tab: overview, jobs, details, services, resume, emails, account or timeline. job: the application or match to open in Jobs applied.
 export const openCustomer = (detail) => window.dispatchEvent(new CustomEvent('gh:open-customer', { detail }));
 // Something about a customer was saved: their window and the lists they stand in (Customers, Service access) ask for it again.
-export const customerChanged = (id) => window.dispatchEvent(new CustomEvent('gh:customer-changed', { detail: { id } }));
+export const customerChanged = (id, more = {}) => window.dispatchEvent(new CustomEvent('gh:customer-changed', { detail: { id, ...more } }));
 // The customer's own dashboard as they see it, read only (server/customer-view.mjs; owners and admins).
 export const customerDashboard = (id, part = '') => '/dashboard?customer=' + encodeURIComponent(id) + (part ? '#' + part : '');
 
@@ -267,7 +267,7 @@ export async function copy(text) {
 }
 
 // Other screens ask for a person sheet or a new task through these events (staff-crm.js and staff-tasks.js answer).
-// Said after somebody was deleted, here and in Operations > Engine: what stays, and why (server/forget.mjs).
+// Said after somebody was deleted, here and in Operations > Control > Older engine: what stays, and why (server/forget.mjs).
 export const whatStays = ({ stays = [], textsLeft }) => stays.map((what) => ' ' + {
   chat: 'The WhatsApp chat stays, because somebody else gave the same number.',
   calendar: 'A call with them may still stand in the Google Calendar of the team: delete it there.',

@@ -225,14 +225,15 @@ try {
       const staff = await open('owner', '/staff#growth', { theme, width }, `Boolean(document.querySelector('#growth.is-active #funnel .growth-pair')?.getClientRects().length)`);
       const bad = await staff.run(`(async () => {
         const bad = [], wide = (selector) => document.querySelector(selector).getBoundingClientRect().width;
-        for (const tab of ['growth', 'engine', 'workflow']) {
+        document.getElementById('older-engine-fold').open = true; // the older engine is folded in Control
+        for (const tab of ['growth', 'control', 'workflow']) {
           location.hash = tab;
-          for (let i = 0; i < 40 && !(document.querySelector('#' + tab + '.is-active') && (tab !== 'engine' || document.querySelector('#engine .d-hit') && document.getElementById('service-sources-summary').textContent)); i++) await new Promise((done) => setTimeout(done, 100));
+          for (let i = 0; i < 40 && !(document.querySelector('#' + tab + '.is-active') && (tab !== 'control' || document.querySelector('#older-engine .d-hit') && document.getElementById('service-sources-summary').textContent)); i++) await new Promise((done) => setTimeout(done, 100));
           for (const line of document.querySelectorAll('#' + tab + ' .set-row > summary > .crm-summary')) if (line.scrollWidth > line.clientWidth + 1 && getComputedStyle(line).overflowX !== 'visible') bad.push(tab + ': "' + line.textContent + '" is cut off');
         }
         if (wide('#wf-stage') < document.getElementById('workflow-canvas').clientWidth - 1) bad.push('the map is ' + Math.round(wide('#wf-stage')) + 'px wide in a frame of ' + document.getElementById('workflow-canvas').clientWidth);
-        location.hash = 'engine'; await new Promise((done) => setTimeout(done, 300));
-        for (const row of document.querySelectorAll('#engine .d-hit')) if (parseFloat(getComputedStyle(row).marginLeft) < 0 && getComputedStyle(row).clipPath === 'none') bad.push('engine: the line of "' + row.textContent.trim().slice(0, 30) + '" is longer than the others');
+        location.hash = 'control'; await new Promise((done) => setTimeout(done, 300));
+        for (const row of document.querySelectorAll('#older-engine .d-hit')) if (parseFloat(getComputedStyle(row).marginLeft) < 0 && getComputedStyle(row).clipPath === 'none') bad.push('engine: the line of "' + row.textContent.trim().slice(0, 30) + '" is longer than the others');
         location.hash = 'growth'; await new Promise((done) => setTimeout(done, 300));
         if (wide('#funnel .growth-pair > div') < 420) bad.push('growth: the calls have ' + Math.round(wide('#funnel .growth-pair > div')) + 'px');
         if (document.documentElement.scrollWidth > innerWidth) bad.push('the page scrolls sideways');

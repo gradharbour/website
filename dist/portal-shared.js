@@ -38,7 +38,7 @@ export function addLink(parent, text, url, options) {
 
 // timeout: milliseconds before giving up (20 seconds; a CV upload passes longer, as a slow phone connection needs it).
 // keepalive: the browser finishes this request even when the page is closing (small saves only). A refused request throws
-// the server's sentence; error.status is its HTTP status, for screens that treat one answer in a special way.
+// the server's sentence; error.status is its HTTP status and error.answer the whole answer, for screens that treat one answer in a special way.
 export async function api(path, { method = 'GET', data, body, headers = {}, timeout = 20000, keepalive = false } = {}) {
   if (viewing && method !== 'GET') throw new Error('You are only looking at this customer’s dashboard. Make the change in Operations.');
   const request = { method, headers, body, credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(timeout), ...(keepalive ? { keepalive: true } : {}) };
@@ -56,6 +56,7 @@ export async function api(path, { method = 'GET', data, body, headers = {}, time
   if (!response.ok || !result) {
     const error = new Error(result?.error || (response.status === 401 ? 'Log in again to continue.' : 'This request could not be completed.'));
     error.status = response.status;
+    error.answer = result;
     throw error;
   }
   return result;

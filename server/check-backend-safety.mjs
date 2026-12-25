@@ -600,7 +600,7 @@ assert.equal(reminders[0].assignee_email, 'owner@example.com');
 assert(!reminders[0].notes.includes('del.21@example.com'), 'the task names no customer');
 assert.equal(reminders[0].due_on, daysAgo(22 - 28).slice(0, 10), 'due at day 28');
 // The task and both alerts name the place as the menu does, with its link (QA 23 Dec 2026, I14 and G4).
-const PLACE = /Operations > Engine > Application service > Needs attention \(https:\/\/[^ ]+\/staff#service-operations\)/;
+const PLACE = /Operations > Control > Older engine > Needs attention \(https:\/\/[^ ]+\/staff#service-operations\)/;
 assert.match(reminders[0].notes, PLACE);
 assert.equal(count("SELECT COUNT(*) AS n FROM ops_alerts WHERE key = 'deletion-overdue' AND resolved_at IS NULL"), 0, 'no alert before day 28');
 sql.prepare("UPDATE service_deletion_requests SET requested_at = ? WHERE candidate_id = 'del-21'").run(daysAgo(29));

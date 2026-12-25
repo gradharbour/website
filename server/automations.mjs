@@ -52,7 +52,7 @@ const AUTOMATION_STARTERS = Object.freeze([
   { key: 'red-step-email', name: 'Any step turns red: email the owner', step: AUTOMATION_ALL_STEPS, event: 'step.stuck', action: 'email',
     config: { subject: 'A workflow step turned red: {step}', text: 'The step "{step}" turned red on the Workflow map: something has waited too long or failed. Open the map to see what is waiting.' } },
   { key: 'deletion-email', name: 'Deletion request near its deadline: email the owner', step: 'sign-ups', event: 'deletion.due', action: 'email',
-    config: { subject: 'A deletion request has waited 21 days', text: 'A customer asked us to delete their account 21 days ago. GDPR gives one month. Finish it in Operations > Engine > Application service > Needs attention.' } },
+    config: { subject: 'A deletion request has waited 21 days', text: 'A customer asked us to delete their account 21 days ago. GDPR gives one month. Finish it in Operations > Control > Older engine > Needs attention.' } },
   { key: 'mail-failed-task', name: 'An email failed for good: task for the owner', step: 'mail', event: 'mail.failed', action: 'task',
     config: { title: 'An email failed for good ({id})', dueDays: 0 } },
 ]);
