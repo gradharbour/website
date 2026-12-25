@@ -1,16 +1,19 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
-import { readFile, readdir } from 'node:fs/promises';
+import { readFile, readdir, unlink, writeFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 
 // Who does what (server/team-work.mjs, migration 0049): every open item is with one person or on the shared list, whatever changes.
 
 const migrations = new URL('../drizzle/', import.meta.url);
 const files = await Promise.all((await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort().map((name) => readFile(new URL(name, migrations), 'utf8')));
-const { default: worker } = await import('../dist/server/index.js');
+// The Worker with a few of its own functions to be seen from here.
+const probe = new URL('../dist/server/_team-work-probe.mjs', import.meta.url);
+await writeFile(probe, (await readFile(new URL('../dist/server/index.js', import.meta.url), 'utf8')).replace('export default createWorker(', 'export const __probe = { workDays, workDue };\nexport default createWorker('));
+const { __probe: made, default: worker } = await import(probe.href).finally(() => unlink(probe));
 
 // ---------- A small copy of the site ----------
-let sql, dbCalls = 0;
+let sql, remote = null, dbCalls = 0, dbRows = 0; // remote: the database of the real D1 engine on this PC, when the last part has one
 class Statement {
   constructor(query, args = []) { this.query = query; this.args = args; }
   bind(...args) { return new Statement(this.query, args); }
@@ -19,24 +22,31 @@ class Statement {
     if (prepared.columns().length) return { success: true, results: prepared.all(...this.args) };
     return { success: true, results: [], meta: prepared.run(...this.args) };
   }
-  async first() { dbCalls += 1; return this.read().results[0] || null; }
-  async all() { dbCalls += 1; return this.read(); }
-  async run() { dbCalls += 1; return this.read(); }
+  async first() { return (await this.all()).results[0] || null; }
+  async all() { if (remote) return (await DB.batch([this]))[0]; dbCalls += 1; return this.read(); }
+  async run() { return this.all(); }
 }
 const DB = { prepare: (query) => new Statement(query), async batch(queries) {
   dbCalls += 1;
+  if (remote) {
+    const answers = await remote.batch(queries.map(({ query, args }) => remote.prepare(query).bind(...args)));
+    dbRows += answers.reduce((sum, { meta }) => sum + meta.rows_read, 0);
+    return answers;
+  }
   sql.exec('BEGIN');
   try { const result = queries.map((query) => query.read()); sql.exec('COMMIT'); return result; } catch (error) { sql.exec('ROLLBACK'); throw error; }
 } };
 const origin = 'https://gradharbour.example';
 const env = { DB, GRADHARBOUR_OWNER_EMAIL: 'olga@example.com', GRADHARBOUR_ACCOUNT_SIGN_IN: 'google', GRADHARBOUR_ACCOUNT_ORIGIN: origin, GRADHARBOUR_ACCOUNT_LOGIN_CLIENT_ID: 'work-check-client',
   GRADHARBOUR_ACCOUNT_LOGIN_CLIENT_SECRET: 'work-check-secret', GRADHARBOUR_CONTACT_KEY: 'c'.repeat(32), GRADHARBOUR_BOOKING_MAIL_KEY: 'b'.repeat(32), GRADHARBOUR_PUBLIC_EMAIL: 'gradharbour@example.com' };
+const realFetch = globalThis.fetch;
 globalThis.fetch = async (url) => assert.fail('No outside service is called: ' + url);
 
 // The clock stands still, on a Tuesday after two public holidays, so late and today mean the same on every run.
 const RealDate = Date;
 let clock = RealDate.parse('2026-12-29T10:00:00.000Z');
-globalThis.Date = class extends RealDate { constructor(...args) { super(...(args.length ? args : [clock])); } static now() { return clock; } };
+const Still = class extends RealDate { constructor(...args) { super(...(args.length ? args : [clock])); } static now() { return clock; } };
+globalThis.Date = Still;
 const iso = (hours = 0) => new Date(clock - hours * 3600000).toISOString();
 
 const put = (table, row) => sql.prepare(`INSERT INTO ${table} (${Object.keys(row)}) VALUES (${Object.keys(row).map(() => '?')})`).run(...Object.values(row));
@@ -49,7 +59,7 @@ function person(id) {
 }
 let ip = 1;
 async function call(cookie, path, { status = 200, method, data, on = env } = {}) {
-  dbCalls = 0;
+  dbCalls = 0; dbRows = 0;
   const response = await worker.fetch(new Request(origin + path, { method: method || (data ? 'POST' : 'GET'), headers: { origin, accept: 'application/json', 'CF-Connecting-IP': '198.51.100.' + (ip++ % 250 + 1), cookie,
     ...(data ? { 'content-type': 'application/json' } : {}) }, body: data ? JSON.stringify(data) : undefined }), on);
   const body = response.status === 204 ? null : await response.json();
@@ -71,7 +81,7 @@ function customer(id, more = {}) {
   put('candidates', { id, email: id + '@example.com', created_at: iso(900), ...more });
   put('candidate_profiles', { candidate_id: id, name: 'Name of ' + id, location: 'Dublin', education_level: 'x', target_roles: 'x', skills: 'x', employment_preferences: 'x', updated_at: iso(900) });
   put('application_permissions', { candidate_id: id, mode: 'active', revision: 1, cv_id: 'cv-' + id, profile_json: '{"visaExpiry":"2028-01-01"}', updated_at: iso(900) });
-  put('customer_services', { id: 'service-' + id, candidate_id: id, service: 'managed', purchased_on: '2026-10-01', expires_on: '2027-10-01', granted_by: 'olga@example.com', granted_at: iso(900), updated_by: 'olga@example.com', updated_at: iso(900) });
+  put('customer_services', { id: 'service-' + id, candidate_id: id, service: 'application-support', purchased_on: '2026-10-01', expires_on: '2027-10-01', granted_by: 'olga@example.com', granted_at: iso(900), updated_by: 'olga@example.com', updated_at: iso(900) });
 }
 
 // ---------- Who sent an application ----------
@@ -87,5 +97,268 @@ function customer(id, more = {}) {
   const copy = JSON.stringify(await call(person('cust1'), '/api/application-service/export'));
   assert(copy.includes('sent-1') && copy.includes('Hello'), 'the export has the application and the message');
   assert.doesNotMatch(copy, /ben@|anna@|recorded_by|lead_email|assignee/, 'the export names a teammate');
+}
+
+// ---------- Two customers, four people, every kind of work ----------
+const KINDS = { role: ['applydesk_queue', 'match_id'], support: ['support_messages', 'id'], website: ['public_enquiries', 'id'], call: ['intro_calls', 'id'], chat: ['wa_chats', 'id', 'assigned_to'], task: ['staff_tasks', 'id'] };
+const days = (n) => new Date(clock + n * 86400000).toISOString().slice(0, 10);
+const add = {
+  role: (id, who, more = {}, match = {}) => { put('matches', { id, candidate_id: who, company: 'Company ' + id, role: 'Analyst', location: 'Dublin', url: 'https://jobs.example/' + id, notes: '', decision: 'pending', created_at: iso(50), ...match });
+    put('applydesk_queue', { match_id: id, candidate_id: who, state: 'ready-to-decide', state_at: iso(1), updated_at: iso(1), ...more }); },
+  support: (id, who, more = {}) => put('support_messages', { id, candidate_id: who, message: 'Question ' + id, created_at: iso(1), ...more }),
+  website: (id, email, more = {}) => put('public_enquiries', { id, reply_email: email, customer_name: 'Visitor ' + id, message: 'Hello ' + id, created_at: iso(1), ...more }),
+  call: (id, who, more = {}) => put('intro_calls', { id, name: 'Caller ' + id, email: id + '@example.com', starts_at: iso(-30 - Number(id.replace(/\D/g, '') || 0)), kind: who ? 'session' : 'intro', candidate_id: who, created_at: iso(9), ...more }),
+  chat: (id, more = {}) => put('wa_chats', { id, wa_id: '35386' + id.length + String(id.charCodeAt(id.length - 1)).padStart(5, '0'), name: 'Chat ' + id, state: 'waiting', created_at: iso(2), updated_at: iso(1), last_in_at: iso(1), ...more }),
+  task: (id, more = {}) => put('staff_tasks', { id, title: 'Task ' + id, status: 'todo', priority: 'normal', created_by: 'olga@example.com', created_at: iso(9), updated_at: iso(9), ...more }),
+  followUp: (id, who, day, more = {}) => { put('matches', { id: 'm-' + id, candidate_id: who, company: 'Company ' + id, role: 'Analyst', location: 'Dublin', url: 'https://jobs.example/' + id, notes: '', decision: 'approved', created_at: iso(900) });
+    put('applications', { id, match_id: 'm-' + id, status: 'submitted', notes: '', evidence_url: '', created_at: iso(800), updated_at: iso(800), follow_up_on: day, ...more }); },
+  draft: (id, who, more = {}) => put('mail_drafts', { id, source_key: 'key-' + id, kind: 'app-sent', candidate_id: who, to_email: 'x@example.com', subject: 'Draft ' + id, body: 'Text', created_at: iso(1), ...more }),
+  service: (who, service) => put('service_deliverables', { candidate_id: who, service, status: 'in_progress', updated_by: 'olga@example.com', updated_at: iso(9) }),
+};
+function work() {
+  fresh();
+  add.role('r1', 'cust1'); add.role('r2', 'cust1', { state: 'ready-to-apply' }); add.role('r3', 'cust1', { state: 'needs-person', reason: 'captcha', task_id: 'made' });
+  add.role('r4', 'cust2'); add.role('r5', 'cust2', { state: 'ready-to-apply' });
+  add.role('r6', 'cust1', { state: 'waiting-customer' }); // not ours to do
+  add.role('r7', 'cust1', {}, { decision: 'declined' }); add.role('r8', 'cust2', {}, { closed_at: iso(2) }); // over, though the queue still has them open
+  add.support('s1', 'cust1'); add.support('s2', 'cust2'); add.support('s3', 'cust1', { reply: 'Done', replied_at: iso(1) });
+  add.website('w1', 'visitor@example.com'); add.website('w2', 'CUST1@example.com'); add.website('w3', 'other@example.com', { workflow_status: 'replied' }); add.website('w4', 'bad@example.com', { spam_status: 'spam' }); add.website('w5', 'odd@example.com', { spam_status: 'suspect' });
+  add.call('k1', 'cust1'); add.call('k2', null); add.call('k3', null, { status: 'cancelled' });
+  add.chat('c1'); add.chat('c2', { state: 'human', assigned_to: 'bea@example.com' }); add.chat('c3', { state: 'bot' });
+  add.task('t1', { assignee_email: 'bea@example.com' }); add.task('t2'); add.task('t3', { candidate_id: 'cust2' }); add.task('t4', { status: 'done', done_at: iso(1), assignee_email: 'anna@example.com' }); add.task('made', { candidate_id: 'cust1' });
+  add.followUp('f1', 'cust1', days(0)); add.followUp('f2', 'cust2', days(-3)); add.followUp('f3', 'cust2', days(3)); add.followUp('f4', 'cust2', days(-3), { status: 'rejected' });
+  add.draft('d1', 'cust1'); add.draft('d2', null); add.draft('d3', 'cust1', { state: 'sent' });
+  add.service('cust1', 'cv'); add.service('cust2', 'linkedin');
+}
+const EVERY = ['call k1', 'call k2', 'chat c1', 'chat c2', 'draft d1', 'draft d2', 'follow-up f1', 'follow-up f2', 'role r1', 'role r2', 'role r3', 'role r4', 'role r5', 'service cust1:cv', 'service cust2:linkedin',
+  'support s1', 'support s2', 'task t1', 'task t2', 'task t3', 'website w1', 'website w2', 'website w5'];
+const PEOPLE = ['olga', 'anna', 'ben', 'bea'];
+// Who has what, as each person and the shared list see it. Fails when an open item stands in two places or in none, or when the team view adds up differently.
+async function places(expected = EVERY) {
+  const where = new Map(), view = await call(olga, '/api/staff/work/team');
+  for (const name of [...PEOPLE, null]) {
+    const answer = await call(olga, '/api/staff/work?person=' + (name ? name + '@example.com' : 'shared')).catch((error) => { if (/404|not on the team/.test(error.message)) return null; throw error; });
+    if (!answer) continue;
+    const mine = answer.items.filter((item) => item.why !== 'held');
+    for (const item of mine) where.set(item.kind + ' ' + item.id, [...(where.get(item.kind + ' ' + item.id) || []), name]);
+    const column = name ? view.people.find((person) => person.email === name + '@example.com') : view.none;
+    for (const key of ['open', 'late', 'today', 'stopped']) assert.equal(column[key], answer.counts[key], (name || 'nobody') + ': ' + key + ' in the team view and in the list');
+    assert.deepEqual(Object.entries(column.kinds).sort(), Object.entries(answer.counts.kinds).sort());
+    assert.equal(answer.counts.open, mine.length);
+  }
+  assert.deepEqual([...where.keys()].sort(), [...expected].sort(), 'every open item is somewhere and nothing else is');
+  for (const [item, at] of where) assert.equal(at.length, 1, item + ' is with ' + at.join(' and '));
+  return Object.fromEntries([...where].map(([item, [at]]) => [item, at]));
+}
+const having = (at, name) => Object.keys(at).filter((item) => at[item] === name).sort();
+const lead = (id, who) => sql.prepare('UPDATE candidates SET lead_email = ? WHERE id = ?').run(who && who + '@example.com', id);
+const own = (kind, id, who) => sql.prepare(`UPDATE ${KINDS[kind][0]} SET ${KINDS[kind][2] || 'assignee_email'} = ? WHERE ${KINDS[kind][1]} = ?`).run(who && who + '@example.com', id);
+const away = (who, cover, from = days(-1), until = days(2)) => put('staff_people', { email: who + '@example.com', away_from: from, away_until: until, cover_email: cover && cover + '@example.com', updated_by: 'x', updated_at: iso() });
+
+work();
+{
+  // No lead and nobody given anything: all is on the shared list, but the chat and the task that have a person already.
+  const at = await places();
+  assert.deepEqual(having(at, 'bea'), ['chat c2', 'task t1']);
+  assert.equal(having(at, null).length, EVERY.length - 2);
+  // A lead has everything of the customer without a person of its own, also a website message from the customer's address.
+  lead('cust1', 'anna'); lead('cust2', 'ben');
+  const led = await places();
+  assert.deepEqual(having(led, 'anna'), ['call k1', 'draft d1', 'follow-up f1', 'role r1', 'role r2', 'role r3', 'service cust1:cv', 'support s1', 'website w2']);
+  assert.deepEqual(having(led, 'ben'), ['follow-up f2', 'role r4', 'role r5', 'service cust2:linkedin', 'support s2', 'task t3']);
+  // Given on purpose: the item is with its own person, the rest stays with the lead. Then the lead changes.
+  own('role', 'r1', 'ben'); own('support', 's1', 'ben'); own('website', 'w2', 'bea'); own('call', 'k2', 'anna'); own('task', 't3', 'anna');
+  let now = await places();
+  assert.deepEqual(['role r1', 'support s1', 'website w2', 'call k2', 'task t3', 'role r2'].map((item) => now[item]), ['ben', 'ben', 'bea', 'anna', 'anna', 'anna']);
+  lead('cust1', 'olga');
+  now = await places();
+  assert.deepEqual(['role r1', 'role r2', 'website w2'].map((item) => now[item]), ['ben', 'olga', 'bea']);
+  lead('cust1', 'anna');
+  // Away with a cover: the cover has it. Away without one: the next line of the list, the lead or the shared list. Nothing is written.
+  away('ben', 'olga');
+  now = await places();
+  assert.deepEqual(['role r1', 'support s1', 'role r4', 'task t3'].map((item) => now[item]), ['olga', 'olga', 'olga', 'anna']);
+  sql.exec("UPDATE staff_people SET cover_email = NULL");
+  now = await places();
+  assert.deepEqual(['role r1', 'support s1', 'role r4'].map((item) => now[item]), ['anna', 'anna', null], 'without a cover: the lead, else the shared list');
+  assert.equal((await call(anna, '/api/staff/work?person=shared')).items.find((item) => item.id === 'r4').nobody, 'Ben is away');
+  // Cover goes one step only, and only to somebody who may do this kind of work.
+  sql.exec("UPDATE staff_people SET cover_email = 'anna@example.com'"); away('anna', 'ben');
+  now = await places();
+  assert.deepEqual(['role r1', 'role r2', 'role r4'].map((item) => now[item]), [null, null, null], 'two who are away and cover each other cover nobody');
+  sql.exec("DELETE FROM staff_people WHERE email = 'anna@example.com'"); sql.exec("UPDATE staff_people SET cover_email = 'bea@example.com'"); own('website', 'w1', 'ben'); own('task', 't2', 'ben');
+  now = await places();
+  assert.deepEqual(['role r4', 'website w1', 'task t2'].map((item) => now[item]), [null, 'bea', null], 'bookings may cover a website message, no role and no task of a colleague');
+  // The first day after, all is back. The last day still counts, and a holiday that has not begun does not.
+  for (const [from, until, who] of [[days(-9), days(-1), 'ben'], [days(-9), days(0), null], [days(1), days(9), 'ben'], [days(0), days(0), null]]) {
+    sql.prepare('UPDATE staff_people SET away_from = ?, away_until = ?').run(from, until);
+    assert.equal((await places())['role r4'], who, from + ' to ' + until);
+  }
+  sql.exec('DELETE FROM staff_people');
+  // Off the team: the lead, else the shared list, which says why. Admin becomes bookings: the website message stays, the rest does not.
+  sql.exec("UPDATE booking_access SET role = 'bookings' WHERE email = 'ben@example.com'");
+  now = await places();
+  assert.deepEqual(['role r1', 'support s1', 'role r4', 'website w1', 'task t2'].map((item) => now[item]), ['anna', 'anna', null, 'ben', 'ben']);
+  sql.exec("UPDATE booking_access SET role = 'admin', enabled = 0 WHERE email = 'ben@example.com'");
+  now = await places();
+  assert.deepEqual(['role r1', 'role r4', 'website w1', 'task t2'].map((item) => now[item]), ['anna', null, null, null]);
+  assert.deepEqual((await call(anna, '/api/staff/work?person=shared')).items.filter((item) => ['r4', 'w1', 't2', 'k2', 'w5'].includes(item.id)).map((item) => [item.id, item.nobody]).sort(), [['r4', 'Ben left the team'], ['t2', 'Ben left the team'], ['w1', 'Ben left the team'], ['w5', 'No lead']]);
+  sql.exec("UPDATE booking_access SET enabled = 1 WHERE email = 'ben@example.com'");
+  // Paused: the roles are only counted, messages stay. Being deleted: the roles, follow-ups and service work are nowhere.
+  put('applydesk_autopilot', { candidate_id: 'cust1', running: 0, started_at: iso(99), daily_cap: 12, version: 1, updated_by: 'x', updated_at: iso(1) });
+  const roles = ['role r1', 'role r2', 'role r3'];
+  await places(EVERY.filter((item) => !roles.includes(item)));
+  assert.equal((await call(anna, '/api/staff/work')).counts.stopped, 3, 'two paused roles and one that is over');
+  put('service_deletion_requests', { candidate_id: 'cust1', requested_at: iso(1) });
+  await places(EVERY.filter((item) => ![...roles, 'follow-up f1', 'draft d1', 'service cust1:cv'].includes(item)));
+  assert.equal((await call(anna, '/api/staff/work')).counts.stopped, 0);
+}
+
+// ---------- Late, today, later ----------
+{
+  const off = [0, 6];
+  // [today, working days, late when it came before, today when it came before]. 25 and 26 December are holidays, 26 is a Saturday, so 28 is closed too.
+  for (const [today, days, late, soon] of [['2026-12-24', 1, '2026-12-23', '2026-12-24'], ['2026-12-29', 1, '2026-12-24', '2026-12-29'], ['2026-12-26', 1, '2026-12-24', '2026-12-24'], ['2026-12-28', 1, '2026-12-24', '2026-12-24'],
+    ['2026-12-21', 1, '2026-12-18', '2026-12-21'], ['2026-12-23', 0, '2026-12-23', '2026-12-24'], ['2027-01-04', 2, '2026-12-30', '2026-12-31'], ['2026-06-15', 1, '2026-06-12', '2026-06-15']]) {
+    const midnight = (day) => new RealDate(day + (day < '2026-10-25' && day > '2026-03-29' ? 'T00:00:00+01:00' : 'T00:00:00Z')).toISOString();
+    assert.deepEqual(made.workDays(today, days, off), { late: midnight(late), soon: midnight(soon) }, today + ', ' + days + ' working days');
+    for (let back = 0; back < 20; back += 1) {
+      const came = new RealDate(RealDate.parse(today) - back * 86400000).toISOString().slice(0, 10), due = made.workDue(came, days, off);
+      assert.equal(due < today, came < late, came + ' is due on ' + due); assert.equal(due <= today, came < soon, came + ' is due on ' + due);
+    }
+  }
+  assert.equal(made.workDue('2026-12-23', 3, [0, 1, 2, 3, 4, 5]), '2027-01-16', 'only Saturdays, and the first is a holiday');
+}
+{
+  // Tuesday 29 December, 10:00. What came on 24 December is due today, what came before is late.
+  fresh();
+  lead('cust1', 'anna'); lead('cust2', 'anna'); customer('cust3', { lead_email: 'anna@example.com' });
+  const came = (day, hour = '10') => '2026-12-' + day + 'T' + hour + ':00:00.000Z';
+  add.role('late', 'cust1', { state_at: came(23) }); add.role('today', 'cust1', { state_at: came(24) }); add.role('later', 'cust1', { state_at: came(29, '08') });
+  add.role('late-2', 'cust2', { state_at: came(22) }); add.role('needs', 'cust3', { state: 'needs-person', state_at: came(23, '15') }); add.role('needs-2', 'cust3', { state_at: came(23, '16') });
+  add.role('set-late', 'cust2', { state_at: came(29, '08'), due_on: '2026-12-28' }); add.role('set-later', 'cust2', { state_at: came('01'), due_on: '2026-12-30' });
+  add.support('asked', 'cust1', { created_at: came(24) }); add.task('plan', { assignee_email: 'anna@example.com', due_on: '2026-12-29' }); add.task('some-day', { assignee_email: 'anna@example.com' });
+  add.call('soon1', 'cust2', { starts_at: '2026-12-29T10:40:00.000Z' }); add.call('evening1', 'cust2', { starts_at: '2026-12-29T18:00:00.000Z' }); add.call('forgot1', 'cust2', { starts_at: '2026-12-22T10:00:00.000Z' });
+  const answer = await call(anna, '/api/staff/work');
+  assert.deepEqual(answer.items.map((item) => item.id + ' ' + item.when + ' ' + item.due), ['soon1 today 2026-12-29', 'needs late 2026-12-24', 'needs-2 late 2026-12-24', 'forgot1 late 2026-12-22', 'late-2 late 2026-12-23', 'set-late late 2026-12-28',
+    'late late 2026-12-24', 'asked today 2026-12-29', 'today today 2026-12-29', 'plan today 2026-12-29', 'evening1 today 2026-12-29', 'set-later later 2026-12-30', 'later later 2026-12-30', 'some-day later null']);
+  assert.deepEqual([answer.counts.late, answer.counts.today, answer.counts.open], [6, 5, 14]);
+}
+
+// ---------- One customer again, one kind again, a role in my hands, and what the role "bookings" gets ----------
+{
+  work();
+  lead('cust1', 'anna'); lead('cust2', 'ben'); own('role', 'r5', 'anna'); own('website', 'w5', 'bea');
+  const ids = (answer) => answer.items.map((item) => item.kind + ' ' + item.id).sort();
+  const one = await call(anna, '/api/staff/work?customers=cust1');
+  assert.deepEqual(ids(one), ['call k1', 'draft d1', 'follow-up f1', 'role r1', 'role r2', 'role r3', 'service cust1:cv', 'support s1', 'website w2']);
+  assert.deepEqual(ids(await call(anna, '/api/staff/work?customers=cust2')), ['role r5'], 'what the lead of cust2 has is not hers');
+  assert.deepEqual(ids(await call(anna, '/api/staff/work?kinds=website,call,chat,task')), ['call k1', 'website w2']);
+  assert.deepEqual(ids(await call(olga, '/api/staff/work?person=shared&kinds=call,task')), ['call k2', 'task t2']);
+  const role = one.items.find((item) => item.id === 'r3');
+  assert.deepEqual(role, { kind: 'role', id: 'r3', customer: { id: 'cust1', name: 'Name of cust1' }, title: 'Analyst at Company r3', due: '2026-12-30', when: 'later', since: iso(1), own: null, why: 'lead', lead: 'anna@example.com', step: 'needs-person', reason: 'captcha' });
+  // Ben has a role of Anna open: it stands in his list too, in no count of his, and in hers with his name.
+  const before = await call(ben, '/api/staff/work');
+  sql.prepare("UPDATE applydesk_queue SET taken_by = 'ben@example.com', taken_at = ? WHERE match_id = 'r1'").run(iso(1));
+  const his = await call(ben, '/api/staff/work'), hers = await call(anna, '/api/staff/work');
+  assert.deepEqual(his.counts, before.counts);
+  assert.deepEqual([his.items.find((item) => item.id === 'r1').why, hers.items.find((item) => item.id === 'r1').held], ['held', { by: 'ben@example.com', until: iso(-1) }]);
+  assert.deepEqual(ids(await call(ben, '/api/staff/work?customers=cust1')), ['role r1']);
+  assert.deepEqual([his.me, his.person], [{ email: 'ben@example.com', away: null, next: null, covers: [], limit: null, rolesToday: 0 }, 'ben@example.com']);
+  // What each finished today.
+  put('support_replies', { message_id: 's3', reply: 'Done', actor_email: 'anna@example.com', created_at: iso(1) });
+  add.followUp('f9', 'cust1', null, { created_at: iso(2), recorded_by: 'anna@example.com' });
+  sql.prepare("UPDATE public_enquiries SET replied_by = 'ben@example.com', replied_at = ? WHERE id = 'w3'").run(iso(1));
+  assert.deepEqual([(await call(anna, '/api/staff/work')).counts.done, (await call(anna, '/api/staff/work')).me.rolesToday, (await call(ben, '/api/staff/work')).counts.done], [3, 1, 1]);
+  assert.deepEqual((await call(anna, '/api/staff/work/team')).people.map((person) => [person.email, person.done, person.rolesToday, person.customers]).sort(), [['anna@example.com', 3, 1, 1], ['bea@example.com', 0, 0, 0], ['ben@example.com', 1, 0, 1], ['olga@example.com', 0, 0, 0]]);
+
+  // "bookings": website messages, chats and own tasks. Nothing names a customer, a role or a lead, and asking for more is refused.
+  own('task', 't3', 'bea'); own('website', 'w2', 'bea'); away('ben', null);
+  const mine = await call(bea, '/api/staff/work'), shared = await call(bea, '/api/staff/work?person=shared');
+  assert.deepEqual([ids(mine), ids(shared)], [['chat c2', 'task t1', 'task t3', 'website w2', 'website w5'], ['chat c1', 'website w1']]);
+  assert.doesNotMatch(JSON.stringify([mine, shared]), /cust1|cust2|Name of|anna@|ben@|Ben|"lead"|limit|rolesToday|Analyst/);
+  await call(bea, '/api/staff/work?person=anna@example.com', { status: 403 }); await call(bea, '/api/staff/work?customers=cust1', { status: 403 }); await call(bea, '/api/staff/work/team', { status: 403 });
+  assert.deepEqual(ids(await call(bea, '/api/staff/work?kinds=call')), []);
+  await call(bea, '/api/staff/work?person=bea@example.com');
+  // Not on the team, and wrong questions.
+  await call(person('cust1'), '/api/staff/work', { status: 403 });
+  await call(anna, '/api/staff/work?person=nobody@example.com', { status: 404 }); await call(anna, '/api/staff/work?kinds=role', { status: 422 }); await call(anna, '/api/staff/work?kinds=task&customers=cust1', { status: 422 });
+  await call(anna, '/api/staff/work?customers=' + [...Array(21)].map((_, n) => 'c' + n), { status: 422 }); await call(anna, '/api/staff/work', { method: 'POST', data: {}, status: 405 }); await call(anna, '/api/staff/work/other', { status: 404 });
+}
+{
+  // Paused customers and roles that are over never push work out of the list: 400 of them wait longest, and 20 real ones come after.
+  fresh(); lead('cust1', 'anna'); lead('cust2', 'anna');
+  put('applydesk_autopilot', { candidate_id: 'cust2', running: 0, started_at: iso(99), daily_cap: 12, version: 1, updated_by: 'x', updated_at: iso(1) });
+  for (let n = 0; n < 400; n += 1) add.role('old' + n, 'cust2', { state_at: iso(900) });
+  for (let n = 0; n < 20; n += 1) add.role('new' + n, 'cust1');
+  let answer = await call(anna, '/api/staff/work');
+  assert.deepEqual([answer.items.length, answer.counts.open, answer.counts.stopped, answer.more], [20, 20, 400, []]);
+  sql.exec('DELETE FROM applydesk_autopilot');
+  answer = await call(anna, '/api/staff/work');
+  assert.deepEqual([answer.items.length, answer.counts.open, answer.counts.late, answer.more], [300, 420, 400, ['role']], 'at most 300 are sent, all are counted, and the answer says that some are missing');
+}
+
+// ---------- 10 teammates, 200 customers, 20,000 roles ----------
+// Calls are always counted. With MINIFLARE=<its dist/src/index.js> the same database is opened by D1's own engine on this PC, which says how many rows it reads.
+{
+  const TEAM = [...Array(10)].map((_, n) => 'mate' + n + '@example.com'), pad = (n) => String(n).padStart(3, '0');
+  let miniflare = null, folder = null;
+  if (process.env.MINIFLARE) {
+    const { mkdtemp } = await import('node:fs/promises'), { join } = await import('node:path'), { tmpdir } = await import('node:os'), { pathToFileURL } = await import('node:url');
+    const kit = await import(pathToFileURL(process.env.MINIFLARE).href), { Miniflare, convertV4MiniflareOptions } = { ...kit.default, ...kit };
+    folder = await mkdtemp(join(tmpdir(), 'team-work-'));
+    const open = async () => { globalThis.Date = RealDate; globalThis.fetch = realFetch; miniflare = new Miniflare(convertV4MiniflareOptions({ modules: true, script: 'export default {}', resourcePersistencePath: folder, d1Databases: { DATABASE: 't' } })); return miniflare.getD1Database('DATABASE'); };
+    remote = await open(); await remote.prepare('CREATE TABLE zz (a)').run(); await miniflare.dispose(); remote = null;
+    const inside = join(folder, 'd1', 'miniflare-D1DatabaseObject'), file = (await readdir(inside)).find((name) => name.endsWith('.sqlite') && !name.startsWith('metadata'));
+    sql = new DatabaseSync(join(inside, file)); sql.exec('PRAGMA foreign_keys=ON');
+    for (const text of files) sql.exec(text);
+    miniflare.again = open;
+  } else { sql = new DatabaseSync(':memory:'); sql.exec('PRAGMA foreign_keys=ON'); for (const text of files) sql.exec(text); }
+  sql.exec('BEGIN');
+  // 0 is the owner, 1 to 7 admins, 8 and 9 bookings. 3 is away and covered by 1, 4 is away without a cover, 2 does at most 10 roles a day.
+  TEAM.slice(1).forEach((email, n) => put('booking_access', { email, enabled: 1, role: n > 6 ? 'bookings' : 'admin', updated_at: iso(900) }));
+  for (const row of [{ email: TEAM[3], away_from: days(-1), away_until: days(5), cover_email: TEAM[1] }, { email: TEAM[4], away_from: days(-1), away_until: days(5) }, { email: TEAM[2], daily_limit: 10 }]) put('staff_people', { ...row, updated_by: 'x', updated_at: iso(9) });
+  for (let c = 0; c < 200; c += 1) {
+    const id = 'c_' + pad(c), leader = c < 180 ? TEAM[c % 8] : null;
+    customer(id, { lead_email: leader });
+    sql.prepare('UPDATE application_permissions SET profile_json = ?, mode = ? WHERE candidate_id = ?').run(JSON.stringify({ visaExpiry: '2028-01-01', answers: 'An answer of about seventy letters, as customers write them in forms. '.repeat(50) }), c % 20 === 9 ? 'paused' : 'active', id);
+    if (c % 50 === 13) put('service_deletion_requests', { candidate_id: id, requested_at: iso(1) });
+    if (c % 10 < 2) add.service(id, ['cv', 'linkedin'][c % 10]);
+    for (let r = 0; r < 100; r += 1) {
+      const m = id + '_m' + r, state = r < 4 ? 'ready-to-decide' : r < 6 ? 'ready-to-apply' : r < 7 ? 'needs-person' : r < 8 ? 'waiting-customer' : r < 70 ? 'applied' : 'closed';
+      let person = r < 7 && (c * 7 + r) % 5 === 0 ? TEAM[(c + r) % 8] : null; if (person === leader) person = null;
+      add.role(m, id, { state, state_at: iso(24 * (r < 8 ? c % 20 === 9 ? 30 : r % 4 : r - 7)), assignee_email: person, due_on: person ? days(r % 3 - 1) : null, ...(state === 'needs-person' ? { reason: 'captcha', task_id: 't_' + m } : {}),
+        ...(r === 4 && c % 20 === 0 ? { taken_by: TEAM[(c / 20 + 1) % 8], taken_at: iso(1) } : {}) }, { decision: c % 25 === 2 && r === 1 ? 'declined' : state === 'ready-to-decide' ? 'pending' : 'approved', created_at: iso(24 * r) });
+      if (state === 'applied') put('applications', { id: 'a_' + m, match_id: m, status: r % 9 ? 'submitted' : 'rejected', notes: '', evidence_url: '', created_at: iso(24 * (r - 8)), updated_at: iso(24), recorded_by: r % 5 ? TEAM[(c + r) % 8] : null, follow_up_on: r % 30 === 8 ? days(0) : r % 4 === 0 ? days(9) : null });
+      if (state === 'needs-person') add.task('t_' + m, { assignee_email: TEAM[0], due_on: days(0), candidate_id: id, match_id: m });
+    }
+    for (let n = 0; n < 20; n += 1) add.support(id + '_s' + n, id, { created_at: iso(96 * n), ...(n ? { reply: 'ok', replied_at: iso(96 * n - 1) } : {}), assignee_email: n === 0 && c % 9 === 0 ? TEAM[1] : null });
+  }
+  for (let n = 0; n < 2000; n += 1) add.task('x' + n, { assignee_email: n % 11 ? TEAM[n % 10] : null, candidate_id: n % 3 ? null : 'c_' + pad(n % 200), due_on: days(2 - n % 5), created_at: iso(n % 300), ...(n < 150 ? {} : { status: 'done', done_at: iso(24 * (n - 150) / 10) }) });
+  for (let n = 0; n < 3000; n += 1) add.website('e' + n, n % 3 ? 'v' + n + '@example.com' : 'C_' + pad(n % 200) + '@example.com', { created_at: iso(24 * n / 20), ...(n < 30 ? {} : { workflow_status: 'replied', replied_by: TEAM[n % 10], replied_at: iso(24 * (n / 20 - 0.5)) }), spam_status: n % 50 === 7 ? 'spam' : 'clean' });
+  for (let n = 0; n < 400; n += 1) add.call('k' + n, n % 4 ? null : 'c_010', { starts_at: iso(-6 * (n - 385) - 0.25), status: n < 380 ? 'done' : 'booked', assignee_email: n % 2 ? TEAM[n % 8] : null });
+  for (let n = 0; n < 500; n += 1) put('wa_chats', { id: 'w' + n, wa_id: String(353860000000 + n), state: n < 6 ? 'waiting' : n < 20 ? 'human' : n < 100 ? 'bot' : 'closed', assigned_to: n >= 6 && n < 20 ? TEAM[n % 10] : null, created_at: iso(48), updated_at: iso(24), last_in_at: iso(24) });
+  for (let n = 0; n < 600; n += 1) add.draft('d' + n, 'c_' + pad(n % 200), { state: n < 40 ? 'draft' : 'sent', created_at: iso(24) });
+  const chief = person('mate0'), first = person('mate1');
+  sql.exec('COMMIT');
+  if (miniflare) { sql.exec('PRAGMA wal_checkpoint(TRUNCATE)'); sql.close(); remote = await miniflare.again(); clock = RealDate.parse('2026-12-29T10:00:00.000Z'); globalThis.Date = Still; }
+  const site = { ...env, GRADHARBOUR_OWNER_EMAIL: TEAM[0] };
+  const measure = async (name, most, rows, ...asked) => {
+    const answer = await call(...asked);
+    console.log(name + ': ' + dbCalls + ' calls with the log-in, ' + (remote ? dbRows + ' rows read, ' : '') + Math.round(JSON.stringify(answer).length / 1024) + ' KB');
+    assert(dbCalls <= most, name + ' makes ' + dbCalls + ' database calls'); assert(dbRows <= rows, name + ' reads ' + dbRows + ' rows');
+    return answer;
+  };
+  const LOGIN = 1;
+  const mine = await measure('My work with a colleague covered', LOGIN + 2, 12000, first, '/api/staff/work', { on: site });
+  assert(mine.counts.kinds.role > 250 && mine.me.covers.includes(TEAM[3]), 'a full list: ' + JSON.stringify(mine.counts));
+  await measure('The shared list', LOGIN + 2, 14000, first, '/api/staff/work?person=shared', { on: site });
+  await measure('One customer again', LOGIN + 2, 1600, first, '/api/staff/work?customers=c_001', { on: site });
+  await measure('Work without a customer again', LOGIN + 2, 1700, first, '/api/staff/work?kinds=website,call,chat,task', { on: site });
+  const view = await measure('Team view', LOGIN + 2, 21000, chief, '/api/staff/work/team', { on: site });
+  // Everything open is in exactly one column.
+  assert.equal(view.people.reduce((sum, column) => sum + column.open, view.none.open), view.people.concat(view.none).flatMap((column) => Object.values(column.kinds)).reduce((a, b) => a + b, 0));
+  remote = null;
+  if (miniflare) { await miniflare.dispose(); const { rm } = await import('node:fs/promises'); await rm(folder, { recursive: true, force: true }); }
 }
 console.log('Team work check passed.');

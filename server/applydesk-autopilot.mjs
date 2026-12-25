@@ -52,7 +52,10 @@ const BLOCK_DELETING = 'This customer asked for their data to be deleted.';
 function applydeskVisaExpired(profileJson) {
   let profile = {};
   try { profile = JSON.parse(profileJson || '{}') || {}; } catch { profile = {}; }
-  const value = typeof profile.visaExpiry === 'string' ? profile.visaExpiry.trim() : '';
+  return applydeskDayPast(profile.visaExpiry);
+}
+function applydeskDayPast(day) {
+  const value = typeof day === 'string' ? day.trim() : '';
   return /^\d{4}-\d{2}-\d{2}/.test(value) && value.slice(0, 10) < todayInDublin();
 }
 
@@ -63,16 +66,17 @@ function applydeskVisaExpired(profileJson) {
 const applydeskEligible = async (db, candidateId) => (await applydeskEligibleFor(db, [candidateId])).get(candidateId);
 
 // The same answer for many customers (the Apply queue) in one database call, however many there are: a Map of customer id to { ok, reason }.
+// null: everybody who ever had the service on or asked to be deleted (team-work.mjs). Of the profile only the date is read, not the whole form.
 async function applydeskEligibleFor(db, candidateIds) {
-  const ids = [...new Set(candidateIds)];
-  if (!ids.length) return new Map();
-  const asked = JSON.stringify(ids);
+  if (candidateIds && !candidateIds.length) return new Map();
+  const asked = candidateIds && JSON.stringify([...new Set(candidateIds)]);
+  const which = asked ? 'candidate_id IN (SELECT value FROM json_each(?1))' : '?1 IS NULL';
   const { list } = readTogether(db);
   const [autos, permissions, services, deletions] = await Promise.all([
-    list(`SELECT candidate_id AS id, running, started_at FROM applydesk_autopilot WHERE ${CUSTOMERS_ASKED}`, asked),
-    list(`SELECT candidate_id AS id, mode, profile_json FROM application_permissions WHERE ${CUSTOMERS_ASKED}`, asked),
-    list(`SELECT candidate_id AS id, service FROM customer_services WHERE ${CUSTOMERS_ASKED} AND removed_at IS NULL AND expires_on >= ?`, asked, todayInDublin()),
-    list(`SELECT candidate_id AS id FROM service_deletion_requests WHERE ${CUSTOMERS_ASKED}`, asked),
+    list(`SELECT candidate_id AS id, running, started_at FROM applydesk_autopilot WHERE ${which}`, asked),
+    list(`SELECT candidate_id AS id, mode, CASE WHEN json_valid(profile_json) THEN json_extract(profile_json, '$.visaExpiry') END AS visaExpiry FROM application_permissions WHERE ${which}`, asked),
+    list(`SELECT candidate_id AS id, service FROM customer_services WHERE ${which} AND ${asked ? '+' : ''}removed_at IS NULL AND expires_on >= ?2`, asked, todayInDublin()),
+    list(`SELECT candidate_id AS id FROM service_deletion_requests WHERE ${which}`, asked),
   ]);
   const by = (rows) => new Map(rows.map((row) => [row.id, row]));
   const [autoBy, permissionBy] = [by(autos), by(permissions)];
@@ -86,11 +90,11 @@ async function applydeskEligibleFor(db, candidateIds) {
     if (!permission) return BLOCK_SERVICE_OFF;
     if (permission.mode !== 'active') return permission.mode === 'paused' ? BLOCK_SERVICE_PAUSED : BLOCK_SERVICE_STOPPED;
     if (!covered.has(id)) return BLOCK_ENDED;
-    if (applydeskVisaExpired(permission.profile_json)) return BLOCK_EXPIRED;
+    if (applydeskDayPast(permission.visaExpiry)) return BLOCK_EXPIRED;
     if (row && row.running !== 1 && row.started_at) return BLOCK_PAUSED;
     return null;
   };
-  return new Map(ids.map((id) => {
+  return new Map([...(candidateIds ?? [...permissionBy.keys(), ...deleting])].map((id) => {
     const reason = reasonFor(id);
     return [id, { ok: !reason, reason }];
   }));

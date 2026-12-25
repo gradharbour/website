@@ -70,6 +70,12 @@ function staffNeed(pathname, method) {
   if (pathname === '/api/staff/applydesk/settings') return method === 'GET' ? 'ops' : 'settings';
   // Control (engine-staff.mjs): everyone with 'ops' reads the values for everybody, only owners change them. Its other routes, CVs and jobs that fit are 'ops'.
   if (pathname === '/api/staff/engine/defaults') return method === 'GET' ? 'ops' : 'settings';
+  // Who does what (team-work.mjs): everyone reads and gives back their own work, the handler looks at each kind and person again. Work of
+  // others is 'tasks-all', the lead of a customer 'ops', the values for everybody 'settings'.
+  if (pathname === '/api/staff/work/team' || pathname === '/api/staff/work/share') return 'tasks-all';
+  if (pathname === '/api/staff/work/leads') return 'ops';
+  if (pathname === '/api/staff/work/settings') return method === 'GET' ? 'tasks' : 'settings';
+  if (pathname === '/api/staff/work' || pathname.startsWith('/api/staff/work/')) return 'tasks';
   // What is new (live.mjs): every team role, and the answer leaves out what a role may not open.
   if (pathname === '/api/staff/changes') return 'bookings';
   // A customer's whole file and timeline, sign-ins and account security included (customer-file.mjs): owners and admins.
@@ -558,7 +564,7 @@ async function staffRoute(request, env, url, user) {
   if (hiringContactsResponse) return hiringContactsResponse;
   const studioResponse = await scrapeStudioStaffRoute(request, env, url, user);
   if (studioResponse) return studioResponse;
-  const engineResponse = await engineStaffRoute(request, env, url, user) || await cvPanelRoute(request, env, url, user) || await jobFitsRoute(request, env, url, user) || await liveStaffRoute(request, env, url, user);
+  const engineResponse = await engineStaffRoute(request, env, url, user) || await cvPanelRoute(request, env, url, user) || await jobFitsRoute(request, env, url, user) || await liveStaffRoute(request, env, url, user) || await workRoute(request, env, url, user);
   if (engineResponse) return engineResponse;
   const detailsResponse = await detailsStaffRoute(request, env, url, user) || await staffWeeklyGoal(request, env, url, user) || await staffDetails(request, env, url, user);
   if (detailsResponse) return detailsResponse;
