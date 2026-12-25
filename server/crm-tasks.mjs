@@ -141,6 +141,9 @@ async function crmVisibleTask(env, user, scope, id) {
   return task;
 }
 
+// The customer a task is about, by the address on it. A task without a person of its own is their lead's (team-work.mjs).
+const CRM_TASK_CUSTOMER = 'SELECT id FROM candidates WHERE email = ? COLLATE NOCASE';
+
 async function crmCreateTask(request, env, user) {
   const scope = await crmTaskScope(env, user);
   const input = await readJson(request, 16384);
@@ -155,9 +158,9 @@ async function crmCreateTask(request, env, user) {
   const at = now();
   await batch(env.DB, [
     stmt(env.DB, `INSERT INTO staff_tasks (id, project_id, title, notes, status, priority, assignee_email, due_on, contact_email, enquiry_id,
-      checklist, position, created_by, created_at, updated_at, done_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      checklist, position, created_by, created_at, updated_at, done_at, candidate_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (${CRM_TASK_CUSTOMER}))`,
     task.id, task.projectId, task.title, task.notes, task.status, task.priority, task.assignee, task.dueOn, task.contactEmail, task.enquiryId,
-    task.checklist, task.position, user.email, at, at, task.status === 'done' ? at : null),
+    task.checklist, task.position, user.email, at, at, task.status === 'done' ? at : null, task.contactEmail),
     auditStaff(env.DB, user, 'Created task', task.id, at),
     ...await crmTaskMailJob(env, task, user, at),
   ]);
@@ -180,6 +183,10 @@ async function crmUpdateTask(request, env, user, id) {
   if ('status' in fields) {
     sets.push("done_at = CASE WHEN ? = 'done' THEN COALESCE(done_at, ?) ELSE NULL END");
     values.push(fields.status, at);
+  }
+  if ('contactEmail' in fields && fields.contactEmail !== current.contactEmail) {
+    sets.push('candidate_id = (' + CRM_TASK_CUSTOMER + ')');
+    values.push(fields.contactEmail);
   }
   const reassigned = 'assignee' in fields && fields.assignee !== current.assignee;
   const next = { ...current, ...fields };
@@ -315,7 +322,10 @@ async function crmTasksRoute(request, env, url, user) {
 async function crmRenderTaskMail(env, job, site) {
   const task = await crmTaskById(env.DB, job.refId);
   if (!task) return { skip: 'the task was removed' };
-  if (task.assignee !== job.recipient) return { skip: 'the task was given to someone else' };
+  // A task of the software that is with the lead has nobody of its own. Until the emails about work are on, the owner of the queue hears
+  // of it as before.
+  const lead = !WORK_MAIL && !task.assignee && task.createdBy === 'applydesk';
+  if (task.assignee !== job.recipient && !lead) return { skip: 'the task was given to someone else' };
   if (task.status === 'done') return { skip: 'the task is done' };
   const lines = ['You have a new task in GradHarbour Operations.', '', 'Task: ' + task.title];
   if (task.projectName) lines.push('Project: ' + task.projectName);
@@ -324,5 +334,5 @@ async function crmRenderTaskMail(env, job, site) {
   if (task.contactEmail) lines.push('Person: ' + task.contactEmail);
   if (task.notes) lines.push('', task.notes.slice(0, 1500));
   lines.push('', 'Open your tasks: ' + site.origin + '/staff#tasks', '', 'Task emails can be turned off in Operations > Settings.');
-  return { payload: { to: [task.assignee], replyTo: site.email, subject: ('New task: ' + task.title).slice(0, 180), text: lines.join('\n') } };
+  return { payload: { to: [job.recipient], replyTo: site.email, subject: ('New task: ' + task.title).slice(0, 180), text: lines.join('\n') } };
 }

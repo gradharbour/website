@@ -70,6 +70,12 @@ function staffNeed(pathname, method) {
   if (pathname === '/api/staff/applydesk/settings') return method === 'GET' ? 'ops' : 'settings';
   // Control (engine-staff.mjs): everyone with 'ops' reads the values for everybody, only owners change them. Its other routes, CVs and jobs that fit are 'ops'.
   if (pathname === '/api/staff/engine/defaults') return method === 'GET' ? 'ops' : 'settings';
+  // Who does what (team-work.mjs): everyone reads and gives back their own work, the handler looks at each kind and person again. Work of
+  // others is 'tasks-all', the lead of a customer 'ops', the values for everybody 'settings'.
+  if (pathname === '/api/staff/work/team' || pathname === '/api/staff/work/share') return 'tasks-all';
+  if (pathname === '/api/staff/work/leads') return 'ops';
+  if (pathname === '/api/staff/work/settings') return method === 'GET' ? 'tasks' : 'settings';
+  if (pathname === '/api/staff/work' || pathname.startsWith('/api/staff/work/')) return 'tasks';
   // What is new (live.mjs): every team role, and the answer leaves out what a role may not open.
   if (pathname === '/api/staff/changes') return 'bookings';
   // A customer's whole file and timeline, sign-ins and account security included (customer-file.mjs): owners and admins.
@@ -125,8 +131,19 @@ async function updateStaffAccess(request, env, owner) {
   }
   const db = env.DB;
   const at = now();
+  // giveTo: who gets the open work of somebody who leaves the team or gets the role "bookings". Without it the work shows on the shared list.
+  let over = null;
+  if (input.giveTo !== undefined && input.giveTo !== null) {
+    if (input.enabled && role !== 'bookings') fail(422, 'This person keeps their work.');
+    const to = cleanEmail(input.giveTo), team = await workTeam(env);
+    if (to === email) fail(422, 'Choose somebody else for the work.');
+    // Only the work of somebody with "bookings" can go to somebody with "bookings".
+    const wrong = workReceiver(team, to, team.people.get(email)?.role === 'bookings' && !input.enabled ? 'bookings' : 'ops');
+    if (wrong) fail(422, wrong);
+    over = workHandOver(db, owner, team, email, to, !input.enabled, at);
+  }
   owner.tracked = true; // The batch below writes its own activity row, only when access really changes.
-  await batch(db, [
+  const results = await batch(db, [
     stmt(db, `INSERT INTO booking_access (email, enabled, role, granted_by, updated_at) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(email) DO UPDATE SET enabled = excluded.enabled,
         role = CASE WHEN excluded.enabled = 1 THEN excluded.role ELSE booking_access.role END,
@@ -136,9 +153,10 @@ async function updateStaffAccess(request, env, owner) {
     stmt(db, `INSERT INTO staff_activity (tracking_id, actor_kind, actor_id, actor_email, action, subject_id, occurred_at)
       SELECT ?, 'staff', ?, ?, CASE WHEN enabled = 1 THEN 'Granted ' ELSE 'Removed ' END || CASE role WHEN 'admin' THEN 'admin' ELSE 'booking' END || ' access', email, ?
       FROM booking_access WHERE email = ? AND changes() > 0`, trackingId(at), owner.id, owner.email, at, email),
+    ...(over ? over.statements : []),
   ]);
   const saved = await stmt(db, 'SELECT enabled, role FROM booking_access WHERE email = ?', email).first();
-  return json({ saved: true, member: { email, role: saved.role, enabled: saved.enabled === 1 } });
+  return json({ saved: true, member: { email, role: saved.role, enabled: saved.enabled === 1 }, ...(over ? { given: over.given(results.slice(2)) } : {}) });
 }
 
 const ENQUIRY_STATES = new Map([
@@ -319,16 +337,16 @@ async function recordApplication(request, db, user, link = null) {
   const id = crypto.randomUUID();
   const timestamp = now();
   const [inserted] = await batch(db, [
-    stmt(db, `INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at, submitted_on, cv_version_id, follow_up_on, cover_letter)
+    stmt(db, `INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at, submitted_on, cv_version_id, follow_up_on, cover_letter, recorded_by)
       SELECT ?, m.id, 'submitted', ?, ?, ?, ?, ?, v.id,
-        COALESCE(?, (SELECT CASE WHEN f.day >= ? THEN f.day END FROM (SELECT date(?, '+' || ${engineFollowDays('m.candidate_id')} || ' days') AS day) f)), ? FROM matches m
+        COALESCE(?, (SELECT CASE WHEN f.day >= ? THEN f.day END FROM (SELECT date(?, '+' || ${engineFollowDays('m.candidate_id')} || ' days') AS day) f)), ?, ? FROM matches m
       LEFT JOIN application_cv_versions v ON v.id = m.review_cv_id AND v.match_id = m.id AND v.candidate_id = m.candidate_id
       WHERE m.id = ? AND m.decision = 'approved' AND m.closed_at IS NULL AND COALESCE(m.review_cv_id, '') = ?
         AND (m.review_cv_id IS NULL OR v.id IS NOT NULL)
         AND NOT EXISTS (SELECT 1 FROM applications a JOIN matches existing ON existing.id = a.match_id
           WHERE existing.candidate_id = m.candidate_id AND existing.url = m.url)
         ${link ? 'AND ' + link.guard[0] : ''}
-      ON CONFLICT(match_id) DO NOTHING RETURNING id`, id, notes, evidenceUrl, timestamp, timestamp, submittedOn, followUpOn || null, today, submittedOn, coverLetter, matchId, cvVersionId, ...(link ? link.guard.slice(1) : [])),
+      ON CONFLICT(match_id) DO NOTHING RETURNING id`, id, notes, evidenceUrl, timestamp, timestamp, submittedOn, followUpOn || null, today, submittedOn, coverLetter, user.isAgent ? null : user.email, matchId, cvVersionId, ...(link ? link.guard.slice(1) : [])),
     auditStaff(db, user, 'Application recorded', id, timestamp, true),
     ...(link ? [...link.after(timestamp, id), applydeskTaskDone(db, matchId, timestamp)] : agentQueueFollows(db, matchId, 'applied', null, timestamp)),
   ]);
@@ -558,7 +576,7 @@ async function staffRoute(request, env, url, user) {
   if (hiringContactsResponse) return hiringContactsResponse;
   const studioResponse = await scrapeStudioStaffRoute(request, env, url, user);
   if (studioResponse) return studioResponse;
-  const engineResponse = await engineStaffRoute(request, env, url, user) || await cvPanelRoute(request, env, url, user) || await jobFitsRoute(request, env, url, user) || await liveStaffRoute(request, env, url, user);
+  const engineResponse = await engineStaffRoute(request, env, url, user) || await cvPanelRoute(request, env, url, user) || await jobFitsRoute(request, env, url, user) || await liveStaffRoute(request, env, url, user) || await workRoute(request, env, url, user);
   if (engineResponse) return engineResponse;
   const detailsResponse = await detailsStaffRoute(request, env, url, user) || await staffWeeklyGoal(request, env, url, user) || await staffDetails(request, env, url, user);
   if (detailsResponse) return detailsResponse;

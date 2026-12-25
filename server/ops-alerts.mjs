@@ -337,6 +337,12 @@ async function opsHourly(env, scheduledTime) {
   } catch (error) {
     console.error('Founder run failed:', JSON.stringify({ error: String(error?.name || 'Error').slice(0, 60) }));
   }
+  // What each teammate has to do today, on working days (team-work.mjs).
+  try {
+    await workMorning(env, at);
+  } catch (error) {
+    console.error('Morning emails failed:', JSON.stringify({ error: String(error?.name || 'Error').slice(0, 60) }));
+  }
 }
 
 // Public, for an outside uptime monitor (docs/OPERATIONS.md). Only states, never data.

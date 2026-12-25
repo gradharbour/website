@@ -6,7 +6,7 @@ GradHarbour’s public website links to a private dashboard for each signed-in c
 
 Operations is also the team’s CRM: every website form with spam checks and its channel, the leads board, calls with Google Meet, tasks and projects, form alerts, and Excel, CSV or Google Sheet exports. `docs/CRM.md` explains it and how to connect the company Gmail. `docs/BOOKINGS.md` covers bookings and replies.
 
-Owners sign in with an address listed in the private GRADHARBOUR_OWNER_EMAIL setting: one email, or several separated by commas (for example `gradharbour@gmail.com,shebanideepak@gmail.com`). Every listed owner has the same full access. In Operations, open Team, then Team access, to give a teammate the Admin or Bookings role by individual email, or to remove it. Booking staff read website messages, update their status and work on their own tasks. `docs/CRM.md` lists what each role sees. The primary owner controls account access, candidate records, CV downloads, permanent booking deletion, and the activity log. Existing addresses in HIREBRIDGE_STAFF_EMAILS receive booking access unless explicitly removed in Operations. Addresses in the private GRADHARBOUR_RETIRED_OPERATOR_EMAILS setting are excluded from Operations and pilot enrolment, including legacy staff grants. Site hosting ownership is controlled separately by the hosting account. The company Gmail and the primary owner sign-in serve separate purposes.
+Owners sign in with an address listed in the private GRADHARBOUR_OWNER_EMAIL setting: one email, or several separated by commas (for example `gradharbour@gmail.com,shebanideepak@gmail.com`). Every listed owner has the same full access. In Operations, open Team, then Team access, to give a teammate the Admin or Bookings role by individual email, or to remove it. The request that removes it can also give their open work to somebody else (Team work, below). Booking staff read website messages, update their status and work on their own tasks. `docs/CRM.md` lists what each role sees. The primary owner controls account access, candidate records, CV downloads, permanent booking deletion, and the activity log. Existing addresses in HIREBRIDGE_STAFF_EMAILS receive booking access unless explicitly removed in Operations. Addresses in the private GRADHARBOUR_RETIRED_OPERATOR_EMAILS setting are excluded from Operations and pilot enrolment, including legacy staff grants. Site hosting ownership is controlled separately by the hosting account. The company Gmail and the primary owner sign-in serve separate purposes.
 
 ## Responsibilities
 
@@ -107,6 +107,34 @@ function fromGradHarbour(rawBody, signatureHeader, secret) {
 
 **Before deploy.** The worker has four crons (`0 8 * * *`, `0 7 * * *`, `*/5 * * * *` and `15 * * * *`). The Workers free plan allows 5 crons for the whole account, and other workers on it use some. Deepak confirms the account's cron count before deploy.
 
+## Team work
+
+Who does what (`server/team-work.mjs`, migration `0049`). On 25 December 2026 only the server part is there: the pages (My work, Team view) come next, and until somebody chooses a lead or gives something away, all screens work as before.
+
+**The rule.** A customer can have a lead, the teammate responsible for them. A role, message, call, chat or task can have a person of its own. Work is with its own person, else with the lead of its customer, else on the shared list. Somebody who is away is covered by the colleague they chose; without one the work goes a step further down the same list, for these days only. Somebody who left the team, or whose role may not do this work, counts as nobody. It is worked out each time a screen asks, never copied. Every open item stands with one person or on the shared list, never in two places.
+
+**What counts as work.** Roles in Ready to decide, Ready to apply and Needs a person, messages from customers, website messages, calls, WhatsApp chats that wait or are with a person, tasks, follow-ups, emails to approve and service work in progress. Roles of a customer the team may not act for now are only counted, as stopped. A follow-up, an email to approve and service work are always the lead's.
+
+**Late, today, later.** A role is due one working day after it came into its step, a message one working day after it came, a call at its time, a task and a follow-up on their day. Weekends and Irish public holidays do not count. An owner changes the days, the days off and the number of roles a day.
+
+**Who may do what.**
+
+| | Owner | Admin | Bookings |
+|---|---|---|---|
+| Own work and the shared list | Yes | Yes | Website messages, chats and own tasks, no customer and no lead |
+| Work of a colleague, Team view | Yes | Yes | No |
+| Give, give back, share out, choose a lead | Yes | Yes | Only take a website message and give their own back |
+| Days away, cover, morning email | Everybody's | Own | Own |
+| Roles a day, the values for everybody | Yes | No | No |
+
+**Two people at once.** Each item is sent with the person it had on the screen. If somebody was faster, that item stays as it is and the answer says who has it now; the others go through. Every change can be undone with the list the answer gives back. Giving never touches a role that somebody has open: it stays open with them.
+
+**Somebody leaves.** `PUT /api/staff/access` with `giveTo` gives all their open work to one colleague in the same request: customers they lead, roles, messages, website messages, calls, chats and tasks. With the role "bookings" they keep website messages, chats and tasks. A role that waits for the customer goes too, because it comes back. Without `giveTo` nothing moves and the work shows on the shared list, or with the lead of the customer. The same request again, with `giveTo`, gives it on later.
+
+**The activity log** has a line for each item given, each lead changed and each person who left. A customer never sees a name of the team: not on a page, not in their data export, and their page does not even refresh for it.
+
+**Emails** (`WORK_MAIL` in `server/team-work.mjs`, false). While it is false every email is as it was: the owner of the queue also hears of a new task that is with a lead. True, once My work is there: one email on each working day to who has something late or due today (at a quarter past the hour in the settings, 08:15 as standard, tried again in the next two hours); "needs a person" to who has the role, at most one an hour for each person, and to the owner of the queue when nobody has it; the team's reminder counts only what nobody has; an email about a chat given only when emails for each task are on; and no follow-up task for an application with a follow-up day.
+
 ## Apply Desk autopilot
 
 The Apply Desk finds roles for a customer, builds a tailored CV for each and hands the roles to the team through the Apply queue. Software never approves a role, submits an application, solves a CAPTCHA or types a code. It was built on the branch `apply-desk-autopilot-design`, which was merged into `main` on 15 December 2026 (pull request 72). `docs/superpowers/HANDOFF-apply-desk-autopilot.md` is the record from before that, with the design in the spec next to it. The agent routes are in `docs/AGENT-LINK.md`, the hosted browser in `docs/APPLYDESK-CLOUD.md`, the routine prompt in `apply-desk/AUTOPILOT.md`.
@@ -164,7 +192,7 @@ Open a customer and go to **Account**. **Add** a site's login (the password box 
 
 ### Notifications
 
-- A role entering Needs a person makes one task for the owner, due today, with the customer, role, reason and a link to the row. The owner gets one email an hour listing the new items, not one per item. A role waiting for a log-in code is marked "Live: open it now": take it and press "Get log-in code", which reads the customer's connected job mailbox. The code runs out in minutes. If it went to the customer's phone, close the role.
+- A role entering Needs a person makes one task, due today, with the customer, role, reason and a link to the row. It is with the lead of the customer (Team work, above), else with the owner of the queue; so are the other tasks Apply Desk makes about a customer. The owner gets one email an hour listing the new items, not one per item. A role waiting for a log-in code is marked "Live: open it now": take it and press "Get log-in code", which reads the customer's connected job mailbox. The code runs out in minutes. If it went to the customer's phone, close the role.
 - A cloud session that pauses or is ready to submit also sends the holder (else the owner) an email and the owner a WhatsApp message. They name the reason, never a code or a password.
 - Ask the customer sends one email to the customer's sign-in address and puts a notice in their dashboard messages. It never asks for a log-in code or an approval, on any channel.
 - The team's reminder is one email to the owner of the queue for all roles that wait. It says how many wait for each customer (to decide, to apply for, need a person) and links to the Apply queue. It goes when the oldest role has waited 4 hours, and again every 4 hours while roles wait, but only in the support hours (Settings > Support) and never on an Irish public holiday. The number of hours is a setting for everybody (`team.remindHours`: 2, 3, 4, 8 or 24). Not counted: roles of customers whose service is paused, stopped or over, whose permission to work has expired or who asked for deletion, and a role somebody took in the last 2 hours. Until 24 December 2026 each role had an email of its own, after 24 hours.

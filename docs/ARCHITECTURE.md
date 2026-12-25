@@ -308,7 +308,7 @@ The full list is `staffNeed` in `server/staff.mjs`. `server/check-staff-roles.mj
 | `0 8 * * *` | `publicCleanup` (old website records, see DATA-MODEL). On Mondays also the weekly customer reports (`customerScheduled`). |
 | `0 7 * * *` | `accessScheduled`: service-access emails |
 | `*/5 * * * *` | `automationTick`: the automation rules queue. It also drives Apply Desk reminders, the mail tick, vault purge and reseal, the watchdog, mailbox health, the needs-a-person digest and the cloud session sweep. |
-| `15 * * * *` | `opsHourly` (`server/ops-alerts.mjs`): the self-check that emails the owners about open alerts. At 03:15 UTC it first runs the daily backup, the retention limits and the deletion reminders. It carries on a Monday run that has more reports to make, and from 09:00 UTC on the 1st it makes the monthly reports (`customerMonthlyDue`). |
+| `15 * * * *` | `opsHourly` (`server/ops-alerts.mjs`): the self-check that emails the owners about open alerts. At 03:15 UTC it first runs the daily backup, the retention limits and the deletion reminders. It sends the morning emails of the team (`workMorning`, off until `WORK_MAIL` is true). It carries on a Monday run that has more reports to make, and from 09:00 UTC on the 1st it makes the monthly reports (`customerMonthlyDue`). |
 
 The scheduled handlers also depend on the Apps Script bridge for outgoing company mail (section 9).
 

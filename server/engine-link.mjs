@@ -163,8 +163,9 @@ async function engineBeat(request, env, agent) {
   const [newest, lines, people, waiting, working, spend, usage] = await Promise.all([
     one(LIVE_LAST),
     // One more than the most, so that "too many" can be told from "just enough". The lines this key wrote are no news to it. In the order of
-    // the table's own id: a plain "id" would be the customer here, and the whole log would be read for it on every beat.
-    since === null ? [] : list('SELECT candidate_id AS id, actor_email AS who, subject_id AS subject FROM staff_activity WHERE id > ?1 ORDER BY staff_activity.id LIMIT ' + (ENGINE_CHANGES + 1), since),
+    // the table's own id: a plain "id" would be the customer here, and the whole log would be read for it on every beat. Who of the team does
+    // what (team-work.mjs) is no news either, else one share-out would make the tool read every customer again.
+    since === null ? [] : list(`SELECT candidate_id AS id, actor_email AS who, subject_id AS subject FROM staff_activity WHERE id > ?1 AND action NOT IN (${workActions()}) ORDER BY staff_activity.id LIMIT ` + (ENGINE_CHANGES + 1), since),
     list(enginePeopleSql(`SELECT value FROM json_each(?2) UNION SELECT candidate_id FROM engine_orders WHERE state IN ('waiting', 'taken')`), todayInDublin(), JSON.stringify(sent.map((run) => run.candidateId))),
     list("SELECT id, candidate_id AS candidateId FROM engine_orders WHERE state = 'waiting' OR (state = 'taken' AND lease_until <= ?1) ORDER BY id LIMIT 200", at),
     list("SELECT id, candidate_id AS candidateId, agent, beat_at AS beatAt FROM engine_runs WHERE state = 'working'"),
