@@ -151,13 +151,34 @@ function settingRows(entries, { own, odd, base, value = (entry) => own[entry.key
 export const changeOf = (entry, value) => (['running', 'dailyCap', 'goal'].includes(entry.key) ? { [entry.key]: value } : { settings: { [entry.key]: value } });
 const typing = (text, error = false) => ({ text, error });
 
+// Draws box now, or as soon as the person in it lets go: not while a list is open, a number is typed or a button is held down.
+function calmly(box, draw) {
+  const field = 'select, input[type=number]';
+  let [at, held, late] = [false, false, false];
+  const paint = () => { late = at || held; if (!late) draw(); };
+  const free = () => setTimeout(() => { if (late) paint(); });
+  box.addEventListener('pointerdown', ({ target }) => {
+    if (target.matches(field)) { at = true; return; }
+    held = true;
+    for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, () => { held = false; free(); }, { once: true });
+  });
+  for (const type of ['keydown', 'input']) box.addEventListener(type, ({ target }) => { if (target.matches(field)) at = true; });
+  // "Another number" is no answer yet: its own box has the keyboard then.
+  box.addEventListener('change', ({ target }) => { at = target.value === 'other'; free(); });
+  box.addEventListener('focusout', ({ target, relatedTarget }) => { at = Boolean(relatedTarget?.matches(field) && target.closest('.es-field')?.contains(relatedTarget)); free(); });
+  return paint;
+}
+
 // ---------- The sheet of one customer ----------
 let openFor = null; // the customer whose sheet is open, and what draws it again
 export async function openSettings({ id, name = '', opener = null, tab = 'search', closed = () => {} }) {
   const said = el('p', { class: 'cd-said', role: 'status', tabindex: '-1' }), content = el('div', { class: 'es-sheet' }, note('Loading the settings…'));
-  let model = null, waiting = 0, chain = Promise.resolve();
+  // news: read after somebody else's change, and taken when it is drawn. Until then a save goes with what this person sees, so the server says
+  // when that is no longer so.
+  let model = null, news = null, waiting = 0, chain = Promise.resolve();
+  const paint = calmly(content, () => { if (!waiting) draw(); });
   typed.clear();
-  const mine = openFor = { id, answer: (next) => { if (!waiting) { model = next; draw(); } } };
+  const mine = openFor = { id, answer: (next) => { if (!waiting) { news = next; paint(); } } };
   openSheet({ kicker: 'Settings', title: name || 'Customer', body: [content, said], opener,
     leave: () => !typed.size || window.confirm('What you typed is not saved. Close anyway?'), closed: () => { if (openFor === mine) openFor = null; closed(); } });
   const tell = ({ text, error }) => { said.textContent = text; said.toggleAttribute('data-error', error); };
@@ -175,9 +196,10 @@ export async function openSettings({ id, name = '', opener = null, tab = 'search
         if (error.answer?.current) model = error.answer.current;
         words = typing(error.message, true);
       }
+      news = null; // the answer of a save is newer
       waiting -= 1;
       if (openFor !== mine) return;
-      if (!waiting) draw();
+      paint();
       tell(words);
     });
   }
@@ -197,6 +219,7 @@ export async function openSettings({ id, name = '', opener = null, tab = 'search
   }
   function draw() {
     const kept = typed.size;
+    if (news) [model, news] = [news, null];
     keepFocus(content, () => {
       const entries = model.catalogue.filter((entry) => entry.group === tab && entry.key !== 'running'), mineToo = Object.keys(model.own).length;
       content.replaceChildren(...[head(),
@@ -235,7 +258,7 @@ export async function settingsChanged(id) {
 export async function defaultsView(box, { owner, changed = () => {} }) {
   const said = el('p', { class: 'cd-said', role: 'status', tabindex: '-1' });
   let model = null, waiting = 0, chain = Promise.resolve();
-  const content = el('div', { class: 'es-defaults' }, note('Loading the defaults…'));
+  const content = el('div', { class: 'es-defaults' }, note('Loading the defaults…')), paint = calmly(content, () => { if (!waiting && content.isConnected) draw(); });
   box.replaceChildren(content, said);
   const tell = (text, error = false) => { said.textContent = text; said.toggleAttribute('data-error', error); };
 
@@ -258,7 +281,7 @@ export async function defaultsView(box, { owner, changed = () => {} }) {
         words = [error.message, true];
       }
       waiting -= 1;
-      if (!waiting && content.isConnected) draw();
+      paint();
       tell(...words);
     });
   }

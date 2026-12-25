@@ -326,6 +326,137 @@ try {
     console.log('Passed the keyboard alone: choose, pause, open the settings, change the part, and back to the same button.');
   }
 
+  // ---------- Two people and a bad connection (review of 25 Dec 2026) ----------
+  {
+    const own = (who, change) => call(mate, `/api/staff/candidates/${who}/engine`).then(({ version }) => call(mate, `/api/staff/candidates/${who}/engine`, { method: 'PUT', data: { version, change } }));
+    const settings = async (page, who, tab) => {
+      await page.type('.ctl-customers input[type=search]', 'Person ' + who.slice(1));
+      await page.until("document.querySelectorAll('tr[data-customer]').length === 1");
+      await page.click(line(who) + ' .ctl-more button', 'More');
+      await page.click('.cd-pop-item', 'Settings');
+      await page.sees('.es-rows');
+      await page.click('.d-sheet .cd-seg button', tab);
+      await page.until(`document.querySelector('.d-sheet .cd-seg [aria-pressed=true]').textContent === '${tab}'`);
+    };
+    const news = async (page) => { // the page has heard everything there is until now
+      const heard = await page.run('globalThis.heard = (globalThis.heard || 0); if (!globalThis.listens) { globalThis.listens = true; addEventListener("gh:live", () => { globalThis.heard += 1; }); } globalThis.heard');
+      await look(page);
+      await page.until('globalThis.heard > ' + heard, 'an answer about news');
+    };
+    const page = await browser.open('owner', '/staff#control');
+    await page.sees(line('c001'));
+
+    // The sheet is not drawn anew under a finger: not while a list is open, not while a number is typed.
+    await settings(page, 'c080', 'Rhythm');
+    const sheet = (key) => `.d-sheet [data-setting="${key}"]`;
+    await page.run(`(() => { globalThis.held = sight('${sheet('schedule.max_per_run')} select'); held.focus(); held.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); })()`);
+    await own('c080', { settings: { 'schedule.max_per_run': 8 } });
+    await news(page);
+    await new Promise((resolve) => { setTimeout(resolve, 700); });
+    assert.equal(await page.run('held.isConnected && document.activeElement === held'), true, 'the open list of the sheet is not taken away');
+    await page.run('held.blur()');
+    await page.until(`sight('${sheet('schedule.max_per_run')} select').selectedOptions[0].text === '8'`, 'and then it follows');
+    await page.pick(sheet('goal') + ' select', 'other');
+    await page.until("document.activeElement.type === 'number'");
+    await page.type(sheet('goal') + ' input[type=number]', '33');
+    await own('c080', { settings: { 'schedule.max_per_run': 5 } });
+    await news(page);
+    await new Promise((resolve) => { setTimeout(resolve, 700); });
+    assert.equal(await page.run("document.activeElement.type === 'number' && document.activeElement.value"), '33', 'what is typed stays');
+    await page.press('Tab');
+    // It goes with the version this person saw, so the other change is told, not written over. Then the same number is saved.
+    await page.sees('.d-sheet .cd-said', 'mate@example.com');
+    await page.pick(sheet('goal') + ' select', 'other');
+    await page.type(sheet('goal') + ' input[type=number]', '33');
+    await page.press('Tab');
+    await page.sees('.d-sheet .cd-said', 'Saved.');
+    assert.equal(one("SELECT weekly_goal AS n FROM candidate_search_preferences WHERE candidate_id = 'c080'").n, 33);
+
+    // A text whose save failed is still there, for another try.
+    await page.click('.d-sheet .cd-seg button', 'Letter');
+    await page.type(sheet('gh.note') + ' textarea', 'Prefers short letters.');
+    browser.answer('owner', 'PUT /api/staff/candidates/c080/engine', 503, { error: 'Try again in a moment.' });
+    await page.click('.d-sheet button', 'Save the text');
+    await page.sees('.d-sheet .cd-said', 'Try again in a moment.');
+    assert.equal(await field(page, sheet('gh.note') + ' textarea'), 'Prefers short letters.', 'nothing typed is lost with the connection');
+    browser.answer('owner', 'PUT /api/staff/candidates/c080/engine', 0);
+    await page.click('.d-sheet button', 'Save the text');
+    await page.sees('.d-sheet .cd-said', 'Saved.');
+    assert.equal(JSON.parse(one("SELECT settings_json AS v FROM engine_settings WHERE candidate_id = 'c080'").v)['gh.note'], 'Prefers short letters.');
+    // A text about one person, thrown away with its sheet, never shows up in the values for everybody.
+    await page.type(sheet('gh.note') + ' textarea', 'About one person only.');
+    await page.press('Escape');
+    await page.gone('.d-sheet .es-rows');
+    await page.click('#control-views button', 'Defaults');
+    await page.click('.es-defaults summary', 'Letter');
+    assert.equal(await field(page, '.es-defaults [data-setting="gh.note"] textarea'), '', 'the note of one customer is not offered for everybody');
+    page.problems.splice(0);
+
+    // What somebody else changed between the look and the press is refused by name, also when this page has heard of it by then.
+    await page.click('#control-views button', 'Customers');
+    await page.type('.ctl-customers input[type=search]', 'Person 08');
+    await page.click(line('c081') + ' .ctl-box');
+    await page.click(line('c082') + ' .ctl-box');
+    await page.click('.ctl-bulk button', 'Use shared values');
+    await page.sees('.ctl-sentence', '2 have no own value.');
+    await page.press('Escape');
+    for (const who of ['c081', 'c082']) await own(who, { settings: { 'schedule.min_fit': 80 } });
+    await news(page);
+    await page.until(`sight('${line('c082')} ${at('schedule.min_fit')}').selectedOptions[0].text === '80'`);
+    await page.click('.ctl-bulk button', 'Use shared values');
+    await page.sees('.ctl-outcome .button.primary', 'for 2 customers');
+    await own('c082', { settings: { 'schedule.min_fit': 90 } });
+    await news(page);
+    await page.run('new Promise((resolve) => setTimeout(resolve, 700))');
+    await page.click('.ctl-outcome .button.primary');
+    await page.sees('.ctl-sentence', 'changed by somebody else just now (1)');
+    assert.equal(JSON.parse(one("SELECT settings_json AS v FROM engine_settings WHERE candidate_id = 'c082'").v)['schedule.min_fit'], 90, 'the newer value of the other person stays');
+    await page.press('Escape');
+
+    // A tool that stopped in the middle of a run: the page says so by itself after 20 minutes, without another question.
+    put("INSERT INTO engine_runs (id, candidate_id, agent, state, step, started_at, beat_at) VALUES ('run-of-83', 'c083', 'desk-1', 'working', 'write', ?, ?)", ago(10), ago(5));
+    await news(page);
+    await page.sees(line('c083'), 'Writes CVs');
+    const asked = page.requests.length;
+    await page.run('(() => { const real = Date.now; Date.now = () => real() + 16 * 60000; })()');
+    await news(page);
+    await page.sees(line('c083'), 'No sign since');
+    assert.deepEqual(asks(page, asked), []);
+    await page.click('#control-views button', 'Runs');
+    await page.sees('.ctl-runs', 'Writes CVs');
+    await news(page);
+    await page.sees('.ctl-runs', 'No sign since');
+    put("UPDATE engine_runs SET state = 'stopped', finished_at = ? WHERE id = 'run-of-83'", ago(0));
+
+    // Somebody whose permission to work has ended cannot be started, so they do not count as paused or ready.
+    put("INSERT INTO candidate_cvs (candidate_id, id, filename, bytes, created_at) VALUES ('c084', 'cv-84', 'cv.pdf', 10, ?)", ago(900));
+    put(`UPDATE application_permissions SET profile_json = '{"roles":"Analyst","locations":"Dublin","phone":"1","city":"Dublin","visaType":"stamp-1g","visaExpiry":"2025-01-31","noticePeriod":"None","expectedPay":"1","educationLevel":"master","educationSubject":"Data","educationSchool":"UCD","educationYear":"2024"}' WHERE candidate_id = 'c084'`);
+    put("UPDATE applydesk_autopilot SET running = 0 WHERE candidate_id = 'c084'");
+    await page.goto('/staff#control');
+    await page.reload();
+    await page.type('.ctl-customers input[type=search]', 'Person 084');
+    await page.sees(line('c084'), 'Permission to work ended');
+    assert.equal(await page.text(line('c084') + ' .ctl-state'), 'Blocked');
+    assert.deepEqual(page.problems, []);
+    await page.close();
+
+    // Facts written by a person while the tool sent a newer draft: refused, and what was written is still there.
+    put("INSERT INTO customer_facts (candidate_id, draft_text, draft_at, version, updated_at) VALUES ('c085', 'First draft', ?, 1, ?)", ago(9), ago(9));
+    const facts = await browser.open('owner', '/staff#customers?customer=c085&tab=details');
+    await facts.click('.cd-fold summary', 'Facts for the CV');
+    await facts.click('.cd-fold summary', 'Change the text');
+    await facts.type('.cd-fold textarea[name=facts]', 'Written by a person');
+    put("UPDATE customer_facts SET draft_text = 'Second draft', draft_at = ?, version = 2 WHERE candidate_id = 'c085'", ago(0));
+    await facts.click('.cd-fold button', 'Save as the draft');
+    await facts.sees('.cd-fact-text', 'Second draft');
+    assert.equal(await field(facts, '.cd-fold textarea[name=facts]'), 'Written by a person', 'the refused text is not lost');
+    await facts.click('.cd-fold button', 'Save as the draft');
+    await facts.sees('.cd-fact-text', 'Written by a person');
+    assert.equal(one("SELECT draft_text AS t FROM customer_facts WHERE candidate_id = 'c085'").t, 'Written by a person');
+    await facts.close();
+    console.log('Passed two people and a bad connection: nothing is drawn under a finger, nothing typed is lost, what changed after the look is refused, and a silent tool is told by itself.');
+  }
+
   // ---------- Who sees what ----------
   {
     // The owner of the queue lost their access: the value stays in sight, and says so.
