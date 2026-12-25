@@ -31,6 +31,8 @@ function outreachPerson(row, boxes = {}) {
   const [local, domain] = email.split('@'), mailSite = hcSite(domain);
   if (hcWebmail(domain) || hcWebmail(mailSite)) return no('A private address, not one of a company', email);
   if (OUTREACH_NO_DESK.test(local)) return no('This desk does not read applications', email);
+  // nora+jobs@ is Nora: her "no" stands under the plain address.
+  if (local.includes('+')) return no('An address with a plus: use the one without it', email);
   const company = cell('company', 160), title = cell('title', 160), typed = cell('website', 300), sourceUrl = own('sourceUrl');
   if (!company) return no('The company has no name', email);
   const site = typed ? hcSite(hcDomain(typed.replace(/^(?!https?:)/i, 'https://'))) : '';
@@ -64,9 +66,10 @@ function outreachMissing(contact) {
   const no = [!contact.country && 'country', !contact.sourceUrl && 'source link', !contact.sourceOn && 'source day'].filter(Boolean);
   if (no.length) return 'Missing: ' + no.join(', ');
   if (contact.verification === 'pattern') return 'The address is only guessed';
+  if (contact.email.includes('+')) return 'An address with a plus: use the one without it';
   return contact.kind === 'other' ? (contact.title ? 'The job title has nothing to do with hiring' : 'The job title is missing') : '';
 }
-const OUTREACH_READY = `h.country = 'IE' AND h.source_url IS NOT NULL AND h.source_on IS NOT NULL AND h.mail_state = '' AND h.verification <> 'pattern' AND h.kind <> 'other'`;
+const OUTREACH_READY = `h.country = 'IE' AND h.source_url IS NOT NULL AND h.source_on IS NOT NULL AND h.mail_state = '' AND h.verification <> 'pattern' AND h.kind <> 'other' AND instr(h.email, '+') = 0`;
 
 // ---------- Who is never written to ----------
 // The four lists, and everybody who is a customer or one of us. A company stands in hiring_contact_optouts as *@its-site. The address and its site are SQL expressions.
@@ -85,7 +88,7 @@ async function outreachStopped(env, db, emails) {
 // Never again: the address goes on the list, the contact goes, and nothing planned for it leaves. site: the whole company as well. Returns statements.
 // An address that stands there because of an uploaded list gets the new reason, so that undoing the list does not take a person's own "no" away.
 function outreachNeverStatements(db, { emails, site = null, reason, by, at }) {
-  const list = JSON.stringify([...new Set([...emails.map((email) => email.toLowerCase()), ...(site ? ['*@' + site] : [])])]), all = "email IN (SELECT value FROM json_each(?1)) OR ('*@' || {site}) IN (SELECT value FROM json_each(?1))";
+  const list = JSON.stringify([...new Set([...emails.map((email) => email.toLowerCase()).flatMap((email) => [email, email.replace(/\+[^@]*@/, '@')]), ...(site ? ['*@' + site] : [])])]), all = "email IN (SELECT value FROM json_each(?1)) OR ('*@' || {site}) IN (SELECT value FROM json_each(?1))";
   return [stmt(db, `INSERT INTO hiring_contact_optouts (email, source, reason, recorded_by, recorded_at) SELECT value, 'gradharbour', ?2, ?3, ?4 FROM json_each(?1) WHERE true
       ON CONFLICT(email) DO UPDATE SET reason = excluded.reason, recorded_by = excluded.recorded_by WHERE substr(COALESCE(hiring_contact_optouts.reason, ''), 1, 6) = 'List: '`, list, reason, by, at),
     stmt(db, `DELETE FROM hiring_contacts WHERE ${all.replace('{site}', 'company_domain')}`, list),
@@ -193,10 +196,11 @@ async function outreachPeopleFill(request, env, user) {
   if (on) calendarDate(on, 'The day of the source is not a day.');
   if (on > todayInDublin()) fail(422, 'The day of the source is still to come.');
   const invites = typeof sent.invites === 'boolean' ? Number(sent.invites) : null;
-  // A new source has its own day: the old day belongs to the old one.
-  const [done] = await batch(db, [stmt(db, `UPDATE hiring_contacts SET country = COALESCE(?2, country), source_url = COALESCE(?3, source_url), source_on = COALESCE(?4, CASE WHEN ?3 IS NULL OR ?3 = source_url THEN source_on END), tag = COALESCE(?5, tag), invites = COALESCE(?6, invites), updated_at = ?7
-      WHERE id IN (SELECT value FROM json_each(?1)) RETURNING id`, JSON.stringify(ids), country ? 'IE' : null, url || null, on || null, tag || null, invites, at), trackActivity(db, 'staff', user, 'Outreach people changed', 'people', at, { afterWrite: true })]);
-  return json({ changed: done.results.length });
+  // A new source has its own day: the old day belongs to the old one. A website that ends in another country's letters does not take "Ireland" from a box for many, as in an upload.
+  const abroad = `(substr(company_domain, -3, 1) = '.' AND lower(substr(company_domain, -2)) NOT IN (${[...OUTREACH_OPEN_ENDS].map((end) => `'${end}'`).join(', ')}))`;
+  const [done] = await batch(db, [stmt(db, `UPDATE hiring_contacts SET country = CASE WHEN ${abroad} THEN country ELSE COALESCE(?2, country) END, source_url = COALESCE(?3, source_url), source_on = COALESCE(?4, CASE WHEN ?3 IS NULL OR ?3 = source_url THEN source_on END), tag = COALESCE(?5, tag), invites = COALESCE(?6, invites), updated_at = ?7
+      WHERE id IN (SELECT value FROM json_each(?1)) RETURNING id, country IS NULL AND ${abroad} AS abroad`, JSON.stringify(ids), country ? 'IE' : null, url || null, on || null, tag || null, invites, at), trackActivity(db, 'staff', user, 'Outreach people changed', 'people', at, { afterWrite: true })]);
+  return json({ changed: done.results.length, ...(country ? { abroad: done.results.filter((row) => row.abroad).length } : {}) });
 }
 async function outreachNever(request, env, user) {
   const db = env.DB, sent = await readJson(request, 1000), at = now(), email = sent.email ? cleanEmail(sent.email) : null, site = sent.site ? hcSite(hcDomain(sent.site)) : null;

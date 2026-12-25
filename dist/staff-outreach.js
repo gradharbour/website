@@ -264,7 +264,7 @@ function fillBox() {
   const box = el('form', { class: 'portal-form or-fill', hidden: true, onsubmit: async (event) => {
     event.preventDefault();
     const answer = await once(save, said.people, () => api(BASE + '/people', { method: 'PATCH', data: { ids: [...chosen], country: country.value, sourceUrl: url.value.trim(), sourceOn: on.value, tag: tag.value.trim(), ...(invites.value ? { invites: invites.value === 'yes' } : {}) } }));
-    if (answer) { chosen.clear(); box.reset(); await people(); say(said.people, many(answer.changed, 'person', 'people') + ' changed.'); said.people.focus(); }
+    if (answer) { chosen.clear(); box.reset(); await people(); say(said.people, many(answer.changed, 'person', 'people') + ' changed.' + (answer.abroad ? ' ' + answer.abroad + ' did not get "Ireland": the website ends in the letters of another country.' : '')); said.people.focus(); }
   } }, count, el('div', { class: 'or-grid' }, labelled('Country', country), labelled('Source link', url), labelled('Source day', on), labelled('Tag', tag), labelled('Asks for applications', invites)), el('div', { class: 'portal-actions' }, save, press('Choose nobody', () => { chosen.clear(); people(); })));
   box.count = () => { count.textContent = many(chosen.size, 'person', 'people') + ' chosen'; };
   return box;

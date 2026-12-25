@@ -355,6 +355,16 @@ await round(); mail = (await ask('eva')).mail; await tell('eva', mail); minutes(
 mail = await begin(); await arrives('eva', bounce('5.1.1', 'nora@acme.ie', 'Address not found\nReporting-MTA: dns; [10.2.15.7]\nReceived: from [192.2.16.4]')); assert.equal(state(mail.id).state, 'bounced');
 mail = await begin(); await arrives('eva', { from: 'nora@acme.ie', subject: 'Read: hello', type: 'multipart/report; report-type=disposition-notification; boundary=b', headers: reply(mail), text: '--b\nContent-Type: text/plain\n\nYour message was read.\n\n--b\nContent-Type: message/disposition-notification\n\nFinal-Recipient: rfc822;nora@acme.ie\nDisposition: manual-action/MDN-sent-manually; displayed\n\n--b--\n' });
 assert.deepEqual([state(mail.id).state, state(mail.id).answer, one('SELECT state FROM outreach_mails WHERE step = 2').state], ['sent', null, 'planned']);
+// The same person with a plus in the address is the same person: such an address is never written to, and a no counts for the plain one too.
+await fresh();
+const people = async (rows, status) => (await call('/api/staff/outreach/uploads', { data: { upload: 'plus', kind: 'people', preview: false, boxes: { country: 'Ireland', sourceUrl: 'https://acme.ie/x', sourceOn: day(-1) }, rows: rows.map((email) => ({ email, company: 'Acme', title: 'HR Manager' })) }, headers: admin }, status)).rows.map((row) => row.pile);
+await call('/api/staff/outreach/never', { data: { email: 'tom+jobs@acme.ie' }, headers: admin });
+assert.deepEqual(await people(['nora+jobs@acme.ie', 'tom@acme.ie', 'ann@acme.ie']), ['refused', 'refused', 'new']);
+write("UPDATE hiring_contacts SET email = 'ann+x@acme.ie'"); assert.equal((await call('/api/staff/outreach/people?show=ready')).count, 0);
+// "Ireland" for many at once does not count for a website that ends in another country's letters.
+await fresh(); { const ids = [contact('Acme', { country: null }), contact('Firma', { country: null })]; write("UPDATE hiring_contacts SET email = 'nora@firma.de', company_domain = 'firma.de' WHERE company = 'Firma'");
+  const filled = await call('/api/staff/outreach/people', { method: 'PATCH', data: { ids, country: 'Ireland', tag: 'spring' }, headers: admin });
+  assert.deepEqual([filled.changed, filled.abroad, list('SELECT country, tag FROM hiring_contacts ORDER BY company').map((row) => [row.country, row.tag])], [2, 1, [['IE', 'spring'], [null, 'spring']]]); }
 // ---------- Nothing left the Worker by itself ----------
 assert.deepEqual(outside, []);
 assert.deepEqual(sql.prepare('PRAGMA foreign_key_check').all().map((row) => row.table), []);
