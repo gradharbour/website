@@ -2315,7 +2315,7 @@ why: the run of GradHarbour takes a customer and gives them back. A second claim
 <<<<
 1. Claim. Exit code 1 means nobody is due, somebody else has the client, or something is missing: report the sentence and stop. Never work without a claim. When the claim says `me`, your client is the owner: their files are in the main folder instead of `clients/<id>/`, the rest of this file stays the same.
 ====
-0. **A customer of GradHarbour: never claim, renew or end with `batch.py`.** `gradharbour/run.py start` took them already. Read `gradharbour/rules/RUN.md` and do its steps 2 to 4 for this customer, then `python gradharbour/run.py finish <id>`, also when something broke. The settings of the team count, not the 85 below, and nothing else of this list is for you.
+0. **A customer of GradHarbour: never claim, renew or end with `batch.py`.** `gradharbour/run.py start` took them already. Read `gradharbour/rules/RUN.md`: `python gradharbour/run.py next <id>` begins with this customer, its steps 3 and 4 follow, and `python gradharbour/run.py finish <id>` is the end, also when something broke. The settings of the team count, not the 85 below, and nothing else of this list is for you.
 1. Claim. Exit code 1 means nobody is due, somebody else has the client, or something is missing: report the sentence and stop. Never work without a claim. When the claim says `me`, your client is the owner: their files are in the main folder instead of `clients/<id>/`, the rest of this file stays the same.
 >>>>
 

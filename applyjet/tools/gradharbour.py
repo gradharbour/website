@@ -141,7 +141,7 @@ def settings(agent=None):
     path = pathlib.Path(env.get("USERPROFILE") or os.path.expanduser("~"), ".gradharbour", *(["agents", f"{agent}.env"] if agent else ["agent.env"]))
     if not path.is_file():
         raise LinkError(f"There is no agent key on this computer yet. The owner makes one at GradHarbour (Operations > Team > Apply Desk agents) "
-                        f"and saves it themselves in {path}. See docs/gradharbour.md.")
+                        f"and saves it themselves in {path}. See ../docs/APPLYJET.md.")
     if path.resolve().is_relative_to(pathlib.Path(ws.CODE).resolve()):
         raise LinkError(f"{path} is inside this repo. Keep the key outside every repo.")
     saved = {}
@@ -1794,9 +1794,9 @@ def command(a):
         out = check(link, store)
         lines = [f"GradHarbour at {out['address']}: the key {out['key']}.",
                  f"{out['customers']} customers with a live service for job work, {len(out['clients_here'])} of them are clients here.",
-                 out["not_here_yet"] and f"Not here yet: {', '.join(out['not_here_yet'])}. Next: roster --save",
-                 out["autopilot_off"] and f"Paused at GradHarbour, so they get no new work: {', '.join(out['autopilot_off'])}.",
-                 *(f"{x}." for x in out["busy"]), "" if out["libreoffice"] else "LibreOffice was not found: it makes the PDF of a CV."]
+                 out["not_here_yet"] and f"Not here yet: {', '.join(out['not_here_yet'])}. The next `python gradharbour/run.py start` brings them.",
+                 out["autopilot_off"] and f"Not started, or paused by the team, so they get no new work: {', '.join(out['autopilot_off'])}. The button Start is in Operations > Control.",
+                 *(f"{x}." for x in out["busy"]), "LibreOffice is here." if out["libreoffice"] else "PROBLEM: LibreOffice was not found. Without it no CV gets its PDF, and none reaches the team."]
         print(json.dumps({"ok": True, **out}, ensure_ascii=False, indent=1) if a.json else "\n".join(filter(None, lines)))
         return 0
     if a.cmd == "roster":

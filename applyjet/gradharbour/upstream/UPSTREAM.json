@@ -5,7 +5,7 @@
  "licence": "MIT, the text is in applyjet/LICENSE",
  "lists": {
   "allow.txt": "84065df6d7f4911c4cbedb35b50c0e32323fff8783abb05d7305f799b8649b52",
-  "changes.txt": "02a8ed62688df735b123d84b05d2ca6d5871fd9d8ef53b733f1ce63cf0611919"
+  "changes.txt": "57b7acb162eeb8be9d650f3cea58ee98867b71bb85971c8dffdb0fff2c5b5fb9"
  },
  "replaced": {
   ".claude/agents/apply-assistant.md": "754dbc385216ef92fa9a631b3a0fe175acbbb003b3393b4659908adb1e93a865",
@@ -15,7 +15,7 @@
  "files": {
   ".claude/agents/ats-hound.md": "1c6e5f740ab9d8a1cb108d0bfecb82b3d8b0bab89ebe2c642107ae6ea7e19dee",
   ".claude/agents/brain.md": "e09a09ccbda4427c752755d1854e6de85cb6c44f2d61ea7ee9d6f6038359925f",
-  ".claude/agents/client-worker.md": "c5ec301317128522f85163f9eeb773d6d7ccb178cc228420f91be0e2362379bc",
+  ".claude/agents/client-worker.md": "940744e903305fd45adbdd40be9a01ed8b2e4f388b97d9fb9fccf9b51b64fe64",
   ".claude/agents/coordinator.md": "fb261a4edb369d98cf286210a2c6248f229a12300b115e613673ddcedddf6327",
   ".claude/agents/cover-letter-writer.md": "fdb8bef590705e332a52404496a31f97470fad93c8986962ca69534202f13ffb",
   ".claude/agents/interview-coach.md": "d019d270e36b91cec5dd5d56e4b79f64f918858f70d5b0537e77efa0662e723b",

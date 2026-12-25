@@ -274,8 +274,8 @@ def start(a):
                 progress.end_order(gh, store, o["id"], "failed", "This customer is not on the list of the tool.")
         rows = {x["client"]: x for x in batch.plan(store) if x["client"] in here}
         for cid, x in rows.items():
-            if x["why"] == "paused" and here[cid].get("autopilot"):          # started by the team: "paused" would send them to the wrong button
-                x["why"] = not_started(store, cid)
+            if x["why"] == "paused":
+                x["why"] = not_started(store, cid) if here[cid].get("autopilot") else "the team has not started them, or paused them: Operations > Control, Start"
             if cid in unsent:
                 x["why"] = "their last run is not at GradHarbour yet: the next start sends it"
         busy = [cid for cid, x in rows.items() if x["worker"]]
