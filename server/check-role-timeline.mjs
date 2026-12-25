@@ -197,6 +197,25 @@ table('applydesk_queue', { match_id: 'f-2', candidate_id: 'alice', state: 'ready
 await call('/api/staff/apply-queue/f-2/move', { method: 'POST', data: { to: 'needs-person', reason: 'sign-in', note: 'No account there yet' } });
 await call('/api/staff/apply-queue/f-2/move', { method: 'POST', data: { to: 'closed', note: 'They want five years' } });
 assert.deepEqual((await notes('f-2')).map((row) => row.slice(0, 2)), [['No account there yet', 'owner@example.com'], ['They want five years', 'owner@example.com']], 'a note written with a step in the queue has its writer too');
+// The same words on another day are a note again, an old note that is saved unchanged gets no writer, and a longer note does not hide a shorter one.
+role('r5');
+const change = (id, data, headers = owner) => call('/api/staff/applications/a-' + id, { method: 'PATCH', headers, data: { status: 'submitted', previousUpdatedAt: one('SELECT updated_at AS at FROM applications WHERE id = ?', 'a-' + id).at, ...data } });
+write("UPDATE applications SET notes = 'Called them on Monday' WHERE id = 'a-r5'");
+await change('r5', { notes: 'Called them on Monday' }, mate);
+assert.deepEqual((await notes('r5')).map((row) => row.slice(0, 2)), [['Called them on Monday', '']], 'who changes something else did not write the note');
+await change('r5', { note: 'Called' });
+await change('r5', { note: 'Wrote an email' }, mate);
+await change('r5', { note: 'Called' }, mate);
+assert.deepEqual((await notes('r5')).map((row) => row.slice(0, 2)), [['Called them on Monday', ''], ['Called', 'owner@example.com'], ['Wrote an email', 'mate@example.com'], ['Called', 'mate@example.com']]);
+role('r6');
+for (const text of ['Called them on Monday', 'Called', 'Wrote']) write("UPDATE applications SET notes = ? WHERE id = 'a-r6'", text); // the version of the site before this one
+assert.deepEqual((await notes('r6')).map((row) => row[0]).sort(), ['Called', 'Called them on Monday', 'Wrote'], 'a short note is not lost because a longer one has its words');
+// A note of the queue holds 500 characters, counted as the database counts them.
+table('applydesk_queue', { match_id: 'f-3', candidate_id: 'alice', state: 'needs-person', reason: 'sign-in', note: null, state_at: at(-1), updated_at: at(-1) });
+await call('/api/staff/roles/f-3/notes', { method: 'POST', data: { note: 'x'.repeat(499) + '\u{1F600} and more' } }, 201);
+assert.equal((await notes('f-3')).length, 1, 'one note, once');
+await call('/api/staff/roles/f-3/notes/' + (await notes('f-3'))[0][2], { method: 'DELETE' }, 204);
+assert.deepEqual([await notes('f-3'), one("SELECT note FROM applydesk_queue WHERE match_id = 'f-3'").note], [[], null]);
 await call('/api/staff/roles/r3/notes', { method: 'POST', data: { note: ' ' } }, 422);
 await call('/api/staff/roles/r3/notes', { method: 'POST', data: { note: 'x'.repeat(1001) } }, 422);
 console.log('Passed the notes: every one stays with its name and day, the newest stands where it stood, and one can be taken away.');

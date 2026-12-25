@@ -416,8 +416,10 @@ async function updateApplication(request, db, user, id) {
   const at = new Date(Math.max(Date.now(), previousTime + 1)).toISOString();
   // The dates go with the status: put back to Submitted there was no interview and no offer, put back to Interview there was no offer
   // yet (a wrong pick that was corrected). Rejected and withdrawn keep them: those can follow an interview or an offer.
-  const [, , updated, , current] = await batch(db, [
+  const [, , , updated, , current] = await batch(db, [
     offerTask(db, user, id, previous, at, data.status, offerUntil),
+    // Before the application changes: who saves what stands there already did not write it, and a new note with the same words is a note again.
+    roleNoteKept(db, 'application', "?2 <> '' AND a.id = ?5 AND a.updated_at = ?6 AND (?7 OR a.notes IS NOT ?2)", notes, user, at, id, previous, Number('note' in data)),
     // The queue goes back from Reply to Applied when an outcome is corrected to Submitted, unless the employer really wrote (a recorded
     // update, or the reply task of the mail tick). It runs first, while the application still has the status being corrected.
     stmt(db, `UPDATE applydesk_queue SET state = 'applied', state_at = ?1, updated_at = ?1 WHERE ?2 = 'submitted' AND state = 'reply'
@@ -437,7 +439,6 @@ async function updateApplication(request, db, user, id) {
     // An answer from the employer saved here moves the queue to Reply with it (audited above as the application's update).
     stmt(db, `UPDATE applydesk_queue SET state = 'reply', state_at = ?1, updated_at = ?1 WHERE state = 'applied'
       AND match_id = (SELECT match_id FROM applications WHERE id = ?2 AND updated_at = ?1 AND status IN ('interview', 'offer', 'rejected'))`, at, id),
-    ...(notes ? [roleNoteKept(db, 'application', "a.id = ?5 AND a.updated_at = ?4 AND a.notes = ?2 AND NOT EXISTS (SELECT 1 FROM role_notes n WHERE n.match_id = m.id AND n.body = ?2)", notes, user, at, id)] : []),
   ]);
   const application = current.results?.[0];
   if (!application) fail(404, 'This application was not found.');

@@ -73,9 +73,9 @@ async function timelineEntries(base, { customer, role = null, before = null, top
     // A note that no row was made of yet stands only where it always stood. When it was written is not known.
     read(['team'], `SELECT n.created_at AS at, n.id, n.body, n.written_by AS who, m.id AS role, m.role AS title, m.company FROM role_notes n JOIN matches m ON m.id = n.match_id WHERE n.candidate_id = ?1 AND ${mine}
       UNION ALL SELECT a.created_at, 'application', a.notes, '', m.id, m.role, m.company FROM matches m JOIN applications a ON a.match_id = m.id WHERE ${mine} AND a.notes <> ''
-        AND NOT EXISTS (SELECT 1 FROM role_notes n WHERE n.match_id = m.id AND instr(n.body, a.notes) > 0)
+        AND NOT EXISTS (SELECT 1 FROM role_notes n WHERE n.match_id = m.id AND n.body = a.notes)
       UNION ALL SELECT q.state_at, 'queue', q.note, '', m.id, m.role, m.company FROM applydesk_queue q JOIN matches m ON m.id = q.match_id WHERE q.candidate_id = ?1 AND ${mine} AND q.note <> ''
-        AND NOT EXISTS (SELECT 1 FROM role_notes n WHERE n.match_id = m.id AND instr(n.body, q.note) > 0)
+        AND NOT EXISTS (SELECT 1 FROM role_notes n WHERE n.match_id = m.id AND (substr(n.body, 1, 500) = q.note OR (n.kind = 'application' AND instr(n.body, q.note) > 0)))
         AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id AND instr(a.notes, q.note) > 0)`),
     read(['runs'], `SELECT r.started_at AS at, r.id, r.state, r.done, r.total, r.note FROM engine_runs r WHERE r.candidate_id = ?1 AND (?2 IS NULL OR r.id IN (SELECT run_id FROM matches WHERE id = ?2
         UNION SELECT run_id FROM application_cv_versions WHERE match_id = ?2 UNION SELECT run_id FROM engine_orders WHERE candidate_id = ?1 AND match_id = ?2))
@@ -280,7 +280,7 @@ async function roleTimelineRoute(request, env, url, user) {
 // Every note stays (role_notes). The newest one also stands where it always stood: with the application, or in the Apply queue while there is no
 // application. A note that is written over is kept by the triggers of migration 0053, whoever writes over it.
 const roleNoteWriter = (user) => (user.isAgent ? 'agent:' + (user.name || 'system') : user.email);
-// For the batch that saves the note itself, after the statement that saves it. where: SQL on a (applications), q (applydesk_queue), m (matches).
+// For the batch that saves the note itself. where: SQL on a (applications), q (applydesk_queue), m (matches).
 const roleNoteKept = (db, kind, where, body, user, at, ...params) => stmt(db, `INSERT INTO role_notes (id, match_id, candidate_id, kind, body, written_by, created_at)
   SELECT ?1, m.id, m.candidate_id, '${kind}', ?2, ?3, ?4 FROM matches m ${kind === 'queue' ? 'JOIN applydesk_queue q ON q.match_id = m.id' : 'JOIN applications a ON a.match_id = m.id'} WHERE ${where} RETURNING id`,
 crypto.randomUUID(), body, roleNoteWriter(user), at, ...params);
@@ -294,7 +294,7 @@ async function roleNoteAdd(request, env, user, role) {
   // The moment of the application does not change: an open form about it stays good, and it did not move.
   const [, , saved] = await batch(db, [
     stmt(db, 'UPDATE applications SET notes = ?1 WHERE match_id = ?2', body, role.id),
-    stmt(db, 'UPDATE applydesk_queue SET note = ?1 WHERE match_id = ?2 AND NOT EXISTS (SELECT 1 FROM applications WHERE match_id = ?2)', body.slice(0, 500), role.id),
+    stmt(db, 'UPDATE applydesk_queue SET note = substr(?1, 1, 500) WHERE match_id = ?2 AND NOT EXISTS (SELECT 1 FROM applications WHERE match_id = ?2)', body, role.id),
     stmt(db, `INSERT INTO role_notes (id, match_id, candidate_id, kind, body, written_by, created_at) SELECT ?1, id, candidate_id, CASE WHEN EXISTS (SELECT 1 FROM applications WHERE match_id = ?5) THEN 'application' ELSE 'queue' END, ?2, ?3, ?4
       FROM matches WHERE id = ?5 RETURNING id, kind`, crypto.randomUUID(), body, roleNoteWriter(user), at, role.id),
     trackActivity(db, 'staff', user, 'Note added to a role', role.id, at, { candidateId: role.customer, details: { role: role.id }, afterWrite: true }),

@@ -16,10 +16,11 @@ CREATE INDEX role_notes_role ON role_notes (match_id, created_at);
 CREATE INDEX role_notes_customer ON role_notes (candidate_id, created_at);
 --> statement-breakpoint
 -- A note that is about to be written over is kept first, whoever writes over it. When it was written nobody knows any more: the day of the
--- application, or of the step in the queue it stood at.
+-- application, or of the step in the queue it stood at. The queue holds 500 characters of a note, and a role that is sent takes the note of the
+-- queue into the one of its application.
 CREATE TRIGGER role_note_of_application AFTER UPDATE OF notes ON applications
 WHEN OLD.notes <> '' AND OLD.notes <> NEW.notes
-  AND NOT EXISTS (SELECT 1 FROM role_notes WHERE match_id = OLD.match_id AND instr(body, substr(OLD.notes, 1, 1000)) > 0)
+  AND NOT EXISTS (SELECT 1 FROM role_notes WHERE match_id = OLD.match_id AND body = substr(OLD.notes, 1, 1000))
 BEGIN
   INSERT INTO role_notes (id, match_id, candidate_id, kind, body, created_at)
     SELECT lower(hex(randomblob(16))), id, candidate_id, 'application', substr(OLD.notes, 1, 1000), OLD.created_at FROM matches WHERE id = OLD.match_id;
@@ -27,7 +28,7 @@ END;
 --> statement-breakpoint
 CREATE TRIGGER role_note_of_queue AFTER UPDATE OF note ON applydesk_queue
 WHEN OLD.note <> '' AND OLD.note IS NOT NEW.note
-  AND NOT EXISTS (SELECT 1 FROM role_notes WHERE match_id = OLD.match_id AND instr(body, substr(OLD.note, 1, 1000)) > 0)
+  AND NOT EXISTS (SELECT 1 FROM role_notes WHERE match_id = OLD.match_id AND (substr(body, 1, 500) = OLD.note OR (kind = 'application' AND instr(body, OLD.note) > 0)))
 BEGIN
   INSERT INTO role_notes (id, match_id, candidate_id, kind, body, created_at)
     SELECT lower(hex(randomblob(16))), id, candidate_id, 'queue', substr(OLD.note, 1, 1000), OLD.state_at FROM matches WHERE id = OLD.match_id;
