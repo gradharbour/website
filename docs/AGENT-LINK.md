@@ -282,7 +282,8 @@ sections that an employer's system knows), so every value gives a CV that passes
 sections, each name once; it counts before `gh.order`.
 
 **At one employer at most** (`gh.at_employer`: 1, 2, 3 or `none`, 2 unless the team says otherwise). Open at an employer is an application that is not
-over, or a role whose CV waits for a decision or to be sent. While enough are open, `PUT /api/agent/cv` answers `409` for the first CV of one more
+over, or a role whose CV waits for a decision or to be sent. A role that the team closed is over, and so is an application that had no answer for
+90 days. While enough are open, `PUT /api/agent/cv` answers `409` for the first CV of one more
 role there. The role is not declined: it stays on the list with the reason, for example "2 are open at this employer", and comes by itself when one
 closes. An order of the team for this CV, and a new version of a CV that is there, always pass. Employers are compared without "Ltd" and the like
 (`applydeskCompanyKey`; `employer` in the tool), and an employer without a name is never counted. The lease `tailor` lets one computer at a time

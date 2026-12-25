@@ -763,6 +763,14 @@ class Hour(Agent):
         self.assertIn(waits, roles())
         self.set("p-nora", first, status="interview")            # an application that was over opens again
         self.assertNotIn(waits, roles())
+        # What the team closed after it was sent, an approval the customer took back, and 90 days without an answer hold no place, as on the server.
+        day = lambda ago: (dt.date.fromisoformat(TODAY) - dt.timedelta(days=ago)).isoformat()
+        there = lambda queue: gh.jobs_there({"matches": [{"id": "m", "url": "u", "company": "Acme", "role": "Analyst", "location": "Dublin", "queue": queue}],
+                                             "applications": [{"matchId": "m", "id": "a", "status": "submitted", "submittedOn": day(3)}]})[0]["info"]
+        held = lambda **d: gh.full({"a": {"company": "Acme", "status": "applied", "date": day(3), **d}, "c": {"company": "ACME Ltd"}}, "c", 1)
+        self.assertEqual([held(external={gh.CONN: there(state)}) for state in ("applied", "closed")], [True, False])
+        self.assertEqual([held(status="tailored", gates_passed=True, external={gh.CONN: mark}) for mark in ({}, {"withdrawn": "2026-12-20"})], [True, False])
+        self.assertEqual([held(date=day(89)), held(date=day(92)), held(date=None), held(date=day(92), status="interview")], [True, False, True, True])
         apps = {"a": {"company": "Ltd", "gates_passed": True}, "b": {"company": "", "gates_passed": True}, "c": {"company": "Ltd"}}
         self.assertEqual([gh.full(apps, "c", most) for most in (1, 2, "none")], [False] * 3, "a name without a name is never one employer")
 

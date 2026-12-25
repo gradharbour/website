@@ -1197,6 +1197,11 @@ const ginaCv = await agent('/api/agent/cv', { method: 'PUT', body: pdf, headers:
   // Closed in the queue by the team after it was sent: the application keeps its status, and the role is over all the same.
   const queue = (state) => sql.prepare('UPDATE applydesk_queue SET state = ?1 WHERE match_id = ?2').run(state, roles[0].id), was = sql.prepare('SELECT state FROM applydesk_queue WHERE match_id = ?').get(roles[0].id).state;
   sent('submitted'); queue('closed'); assert.equal(await reason(2), undefined); queue(was);
+  // Most employers never say no. After 90 days without an answer it holds the place no longer; an interview does, however old it is.
+  const day = (ago) => new Date(Date.now() - ago * 86400000).toISOString().slice(0, 10), sentOn = (date) => sql.prepare("UPDATE applications SET submitted_on = ? WHERE id = 'app-hank-0'").run(date);
+  sent('submitted'); sentOn(day(89)); assert.equal(await reason(2), '2 are open at this employer');
+  sentOn(day(92)); assert.equal(await reason(2), undefined, 'a silent employer blocks for 90 days at most');
+  sent('interview'); assert.equal(await reason(2), '2 are open at this employer'); sentOn('2026-12-24');
   sent('interview'); await write(2, 409, 383);
   // The team chooses the number, and may ask for one CV at any time.
   limit('none'); assert.equal(await reason(2), undefined);

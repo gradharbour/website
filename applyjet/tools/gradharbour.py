@@ -87,6 +87,7 @@ OFFICE = threading.Lock()            # LibreOffice needs a lot of memory: one PD
 SENT = ("applied", "interview", "offer", "rejected")        # our statuses that mean: an application went out
 NEWER = "GradHarbour has another CV for this role already|the team approved this role with"      # what cv() says when ours came too late
 ENDED = ("closed", "skipped", "dropped")                    # ... and: no more work on this job
+HOLDS_DAYS = 90                                             # so long an application without an answer counts as open at its employer
 THEIRS = {"applied": "submitted", "interview": "interview", "offer": "offer", "rejected": "rejected", "dropped": "withdrawn"}
 OURS = {v: k for k, v in THEIRS.items()}
 NEWS = {"received": ("Acknowledgement", "neutral"), "assessment": ("Assessment", "positive"), "interview": ("Interview", "positive"),
@@ -302,12 +303,22 @@ def employer(name):
 
 def full(apps, job, most):
     """True while so many other roles of the customer are open at the employer of this one that its first CV waits (gh.at_employer). Open is
-    one that was applied for and is not over, or one whose CV is ready. The same count as employerFull in GradHarbour's server."""
+    one that was applied for and is not over, or one whose CV is ready. An application without an answer holds its place for 90 days, and one
+    that the team closed, or whose approval the customer took back, holds none. The same count as employerFull in GradHarbour's server."""
     at = employer(apps[job].get("company"))
     if not at or most == "none" or apps[job].get("gates_passed"):
         return False
-    return sum(employer(d.get("company")) == at and (d.get("status") in SENT and d["status"] != "rejected" or d.get("status") not in SENT + ENDED and bool(d.get("gates_passed")))
-               for id, d in apps.items() if id != job) >= most
+    since = (dt.date.fromisoformat(ws.today()) - dt.timedelta(days=HOLDS_DAYS)).isoformat()
+
+    def is_open(d):
+        there, status = (d.get("external") or {}).get(CONN) or {}, d.get("status")
+        if there.get("over") or status == "rejected" or status in ENDED:
+            return False
+        if status in SENT:
+            return status != "applied" or (d.get("date") or since) >= since
+        return bool(d.get("gates_passed")) and not there.get("withdrawn")
+
+    return sum(employer(d.get("company")) == at and is_open(d) for id, d in apps.items() if id != job) >= most
 
 
 def irish_day(time_text):
@@ -1018,6 +1029,7 @@ def jobs_there(ctx):
         updates = sorted(a.get("updates") or [], key=lambda u: u["receivedAt"])
         info = {"match": m["id"], "application": a.get("id"), "decision": m.get("decision"), "declined": m.get("declineReason"),
                 "withdrawn": m.get("withdrawnAt"),               # the customer took the approval back
+                "over": m.get("queue") == "closed" or None,      # the team closed it, also after it was sent
                 "cv": m.get("reviewCvFilename"), "notes": a.get("notes"), "updates": updates}
         out.append({
             "id": m["id"], "url": m["url"], "status": status, "sent": done, "application": a.get("id"), "decision": m.get("decision"),

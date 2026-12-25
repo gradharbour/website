@@ -42,7 +42,7 @@ const ENGINE_CATALOGUE = [
   engineOwn('rhythm', 'running', 'Running', 'switch', false, { home: 'applydesk_autopilot.running', by: 'server' }),
   engineOwn('search', 'schedule.min_fit', 'Lowest fit', 'choice', 70, { choices: engineChoices([60, 70, 80, 90]), hint: 'A role with a lower fit gets no CV.', by: 'both' }),
   engineOwn('search', 'gh.at_employer', 'At one employer at most', 'choice', 2, { choices: [...engineChoices([1, 2, 3]), { value: 'none', label: 'No limit' }], by: 'both',
-    hint: 'Open applications, and CVs that wait for a decision. One more waits until one of them closes, or until a person asks for its CV.' }),
+    hint: 'Open applications, and CVs that wait for a decision. One more waits until one of them closes or had no answer for 90 days, or until a person asks for its CV.' }),
   engineOwn('search', 'gh.jobs', 'Jobs found', 'choice', 'suggest', { choices: [{ value: 'off', label: 'Off' }, { value: 'suggest', label: 'Suggest' }, { value: 'add', label: 'Add' }], by: 'server',
     hint: 'Suggest: a person chooses. Add: they go to the list for a decision by themselves.' }),
   engineOwn('search', 'gh.jobs_most', 'Most added a day', 'choice', 'same', { choices: [{ value: 'same', label: 'As "CVs a day"' }, ...engineChoices([5, 10, 15, 20])], by: 'server' }),
