@@ -103,9 +103,11 @@ function jfShortValue(value) {
   if (value && typeof value === 'object') return 'several values';
   const text = String(value);
   if (text.length > 300) return 'a long text, not kept';
-  if (text.includes('@') || (/\d\D{0,3}\d/.test(text) && /\d[\d ()/-]{8,}\d/.test(text)) && !/^\d{4}-\d{2}-\d{2}/.test(text)) return 'an address or a number, not kept';
+  if (text.includes('@') || (/\d\D{0,3}\d/.test(text) && /\d[\d ()./-]{8,}\d/.test(text)) && !/^\d{4}-\d{2}-\d{2}/.test(text)) return 'an address or a number, not kept';
   return jfText(text, 120);
 }
+// A field that says a person by its name: a name in it is never kept. A number or a yes is.
+const JF_PERSON = /contact|recruit|manager|person|poster|posted_?by|author|interviewer|hiring_?(?:lead|team)|phone|mobile|mail|(?:first|last|full|sur)_?name/i;
 // The unknown fields of one job as they are kept (JSON, at most 2 KB), or null. What is new goes into news: { field: Set, board: Set, ... }.
 function jfUnknown(record, news) {
   const more = {};
@@ -120,16 +122,19 @@ function jfUnknown(record, news) {
     if (!said) continue;
     const codes = name === 'needs_language' || name === 'written_in', odd = codes ? said.slice(0, 60).toLowerCase().split(/[\s,;]+/).filter((code) => code && code !== 'xx' && !(code.length === 2 && FIT_LANGUAGES.has(code))) : read(said) ? [] : [said];
     if (!odd.length) continue;
-    keep(name, jfShortValue(said));
-    for (const one of odd) tell(codes ? 'language' : name, jfText(one, 40));
+    const short = jfShortValue(said);
+    if (short === null) continue;
+    keep(name, short);
+    if (!short.endsWith(', not kept')) for (const one of odd) tell(codes ? 'language' : name, jfText(one, 40));
   }
   const board = jfText(record.system, 40)?.toLowerCase(), plain = board?.replace(/[^a-z0-9]/g, '');
   if (plain && !HC_JOB_HOSTS.some((host) => host.split('.')[0].startsWith(plain) || plain.startsWith(host.split('.')[0]))) tell('board', board);
   for (const name of Object.keys(record)) {
     if (JF_TOLD.has(name) || !JF_MORE_NAME.test(name)) continue;
     if (++seen > JF_MORE_FIELDS) break;
-    const value = record[name] == null ? null : jfShortValue(record[name]);
-    if (value === null) continue;
+    const short = record[name] == null ? null : jfShortValue(record[name]);
+    if (short === null) continue;
+    const value = JF_PERSON.test(name) && !['number', 'boolean'].includes(typeof record[name]) && !short.endsWith(', not kept') ? 'a person, not kept' : short;
     keep(name, value);
     tell('field', name);
   }

@@ -346,6 +346,13 @@ sql.exec("DELETE FROM scrape_requests WHERE value LIKE 'Role %'");
   assert.equal((await call('/api/staff/jobs-found?q=Representative')).jobs.find((j) => j.url === 'https://acme.ie/later').more.remote_days, '3');
   assert.ok(!('more' in (await agent('/api/agent/jobs?status=all', { auth: agentKey })).jobs.find((j) => j.url === 'https://acme.ie/later')), 'the agents get what the contract names');
   assert.equal((await post({ contract: 3, jobs: [later({ remote_days: 4 })] })).counts.unchanged, 1, 'a change in what we do not know is no news');
+  // Nobody's name, address or number comes in by an unknown field, and none becomes a word of the line for owners.
+  await post({ contract: 3, jobs: [job({ id: 'person', url: 'https://acme.ie/person', recruiter_name: 'Mary Byrne', contact_name: '', mobile: ' ', posted_by: ['Mary Byrne', 'Tom Ward'], hiring_manager: 'Tom Ward', tel: '087.123.4567', team: 'Sales, 087/123.4567',
+    visa: 'ask Mary on 087 123 4567', level: 'mary@acme.ie', needs_language: 'ask Tom on 087 123 4567', contacts: 3 })] });
+  const person = stored("studio_id = 'person'")[0].more_json;
+  assert.doesNotMatch(person + learned().join(' '), /mary|byrne|tom|ward|4567/i);
+  assert.deepEqual([JSON.parse(person).recruiter_name, JSON.parse(person).contacts], ['a person, not kept', '3']);
+  sql.exec("DELETE FROM job_finds WHERE studio_id = 'person'"); sql.exec("DELETE FROM automation_state WHERE key LIKE 'scrape-studio:new:%' AND (key LIKE '%name' OR key LIKE '%_by' OR key LIKE '%manager' OR key LIKE '%tel' OR key LIKE '%team' OR key LIKE '%contacts' OR key LIKE '% visa' OR key LIKE '%:visa%')");
   // An older one: no number, no new fields. A number that is none is no number. 99 is only a number.
   for (const [contract, is] of [[undefined, null], [99, 99], ['3', null], [-1, null], [1e9, null]]) { await post({ contract, jobs: [] }); assert.equal((await list(owner)).contract, is, String(contract)); }
   // After two weeks it is no news any more, and it does not come back as news.
