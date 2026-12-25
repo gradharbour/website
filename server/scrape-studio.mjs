@@ -61,7 +61,10 @@ function jfTime(value) {
 
 // Text as it is searched: small letters, no accents, single spaces around every word. C++, C# and R&D keep their signs.
 function jfWords(...texts) {
-  const words = texts.filter(Boolean).join(' ').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^\p{L}\p{N}+#&]+/gu, ' ').trim();
+  const text = texts.filter(Boolean).join(' ').toLowerCase();
+  // Most texts are plain English: the short way saves half the processor time of a run (job-fits.mjs).
+  const words = (/^[\x20-\x7e]*$/.test(text) ? text.replace(/[^a-z0-9+#&]+/g, ' ')
+    : text.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^\p{L}\p{N}+#&]+/gu, ' ')).trim();
   return words ? ' ' + words + ' ' : ' ';
 }
 
