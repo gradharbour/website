@@ -37,7 +37,8 @@ const DB = { prepare: (query) => new Statement(query), batch(queries) {
   catch (error) { sql.exec('ROLLBACK'); throw error; }
 } };
 const origin = 'https://gradharbour.example';
-const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', GRADHARBOUR_OWNER_EMAIL: 'owner@example.com', GRADHARBOUR_ACCOUNT_ORIGIN: origin, MAIL: { async send() { return { messageId: 'm' }; } },
+const mails = [];
+const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', GRADHARBOUR_OWNER_EMAIL: 'owner@example.com', GRADHARBOUR_ACCOUNT_ORIGIN: origin, MAIL: { async send(message) { mails.push(message); return { messageId: 'm' }; } },
   GRADHARBOUR_MAIL_FROM: 'updates@gradharbour.example', GRADHARBOUR_PORTAL_VAULT_KEY: 'v'.repeat(40), GRADHARBOUR_CONTACT_KEY: 'c'.repeat(32) };
 const person = (id) => ({ 'oai-authenticated-user-id': id, 'oai-authenticated-user-email': id + '@example.com' });
 const people = { owner: person('owner') };
@@ -100,6 +101,22 @@ try {
     await fits(page, '#your-emails', phone);
     await picture(page, 'customer-' + size);
     assert.deepEqual({ ...one('SELECT jobs_email AS jobs, personal_email AS personal, personal_proven_at AS proven FROM customer_addresses WHERE candidate_id = ?', ann) }, { jobs: ann + '.jobs@gmail.com', personal: ann + '.home@mail.example', proven: null });
+    // The link in that email, pressed in a real browser: a form on a page of its own. Opened, then confirmed.
+    const linked = await start(ann, /(\/api\/personal-email\?\S+)/.exec(mails.at(-1).text)[1], shape);
+    await picture(linked, 'link-' + size);
+    await linked.click('button', 'Confirm');
+    await linked.sees('h1', 'Address confirmed');
+    assert.deepEqual(linked.problems, []);
+    await linked.close();
+    write('UPDATE customer_addresses SET personal_proven_at = NULL WHERE candidate_id = ?', ann);
+    // The team corrects the address for applications while this page stands open. Saving the other box leaves it as the team made it.
+    const team = (data) => call(`/api/staff/candidates/${ann}/addresses`, { method: 'PUT', data });
+    await team({ jobsEmail: ann + '.right@gmail.com' });
+    await page.type('#addresses [name=personalEmail]', ann + '.other@mail.example');
+    await page.click('#addresses button[type=submit]');
+    await page.until(`document.querySelector('#addresses [name=jobsEmail]').value === '${ann}.right@gmail.com'`, 'the address the team made');
+    assert.equal(one('SELECT jobs_email AS jobs FROM customer_addresses WHERE candidate_id = ?', ann).jobs, ann + '.right@gmail.com');
+    await team({ jobsEmail: ann + '.jobs@gmail.com' });
     // A wrong one is refused, and what was typed stays.
     await page.type('#addresses [name=personalEmail]', ann + '@example.com');
     await page.click('#addresses button[type=submit]');
@@ -212,6 +229,9 @@ try {
     await page.click(line(cleo) + ' .ctl-mail .crm-link');
     await page.sees(chip, 'Not connected');
     await page.until("document.activeElement?.textContent === 'Job mailbox'", 'the keyboard at the block');
+    // Nobody connects a private mailbox without knowing it.
+    await page.sees(block, 'the address the customer logs in with');
+    await picture(page, 'account-none-' + size);
     assert.deepEqual(page.problems, []);
     await page.close();
   }
