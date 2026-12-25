@@ -9,7 +9,7 @@ const AGENT_KEY = /gha_[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/;
 const ENV_FILE = /(^|\/)(\.env(\..*)?|[^/]*\.env|\.dev\.vars(\..*)?)$/;
 const CLIENT = /^(?:apply-desk|applyjet)\/clients\/([^/]+)\/(.*)$/;
 // The work of whoever uses applyjet/ without a client, and the files in the same places that are the tool's own.
-const OWN_WORK = /^applyjet\/(?:(?:profile(?:_[^/]*)?|data|resumes|resumes_md|jobs|exports|reports)\/|[^/]*\.(?:db|sqlite)[^/]*$)/;
+const OWN_WORK = /^applyjet\/(?:(?:profile(?:_[^/]*)?|data|resumes|resumes_md|jobs|exports|reports)\/|[^/]*\.(?:db|sqlite)[^/]*$|(?!clients\/).*\.(?:docx?|pdf|odt|rtf|xlsx?|zip|eml|msg)$)/i;
 const TOOL_FILE = /^applyjet\/(?:data\/(?:ats_hound_dict\.json|schema\/[^/]+\.schema\.json|settings\/schedule\.example\.json|confirmations\/\.keep)|reports\/\.keep)$/;
 const DEMO_ONLY_OUTPUT = /(^|\/)(sync\/|sync\.lock$|approvals\.json$|weekly\/)|\.(docx|pdf)$/i;
 const EMAIL = /[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,})/g;
@@ -63,6 +63,7 @@ const sample = {
   'applyjet/resumes/Aoife-CV.docx': null,
   'applyjet/jobs/jd_acme.txt': 'We look for',
   'applyjet/applyjet.db': null,
+  'applyjet/docs/Aoife-CV.docx': null,
 };
 const sampleProblems = problems(Object.keys(sample), (path) => sample[path]);
 assert.deepEqual(sampleProblems.map((line) => line.split(':')[0]), [
@@ -82,6 +83,7 @@ assert.deepEqual(sampleProblems.map((line) => line.split(':')[0]), [
   'applyjet/resumes/Aoife-CV.docx',
   'applyjet/jobs/jd_acme.txt',
   'applyjet/applyjet.db',
+  'applyjet/docs/Aoife-CV.docx',
 ]);
 
 const files = execFileSync('git', ['ls-files', '-z', '--cached'], { encoding: 'utf8' }).split('\0').filter(Boolean);
