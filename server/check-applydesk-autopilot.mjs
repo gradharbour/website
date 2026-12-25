@@ -1804,8 +1804,8 @@ for (const [index, url] of ['https://www.linkedin.com/jobs/view/77', 'https://ie
   sql.prepare('UPDATE matches SET url = ? WHERE id = ?').run(url, boardRole);
   if (index === 1) sql.prepare("UPDATE applydesk_queue SET route = 'https://apply.example.com/x' WHERE match_id = ?").run(boardRole);
   assert.equal((await take(boardRole, admin)).item.takenBy, 'akshay@example.com', url);
-  assert.equal((await call(QUEUE, { headers: admin })).items.find((item) => item.matchId === boardRole).blocked, null, url);
-  assert.equal((await call(QUEUE, { headers: admin })).items.find((item) => item.matchId === boardRole).route, 'job-board');
+  assert.equal((await call(QUEUE + '/' + boardRole, { headers: admin })).item.blocked, null, url);
+  assert.equal((await call(QUEUE + '/' + boardRole, { headers: admin })).item.route, 'job-board');
   await move(boardRole, 'applied', { confirmation: 'JB-' + index + '-1234' }, admin);
   assert.equal(sql.prepare('SELECT state FROM applydesk_queue WHERE match_id = ?').get(boardRole).state, 'applied', url);
 }
@@ -2179,7 +2179,7 @@ delete env.GRADHARBOUR_RESEND_KEY;
   assert.match(entry, /import '\/staff-apply-queue\.js'/, 'staff.js loads the view');
   assert.match(css, /\.s-count\.is-red/, 'red count style');
   assert.doesNotThrow(() => new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(page)));
-  assert.match(page, /import \{ cvView \} from '\/staff-cv-view\.js'/, 'CVs open through cvView');
+  assert.match(page, /import \{ cvPanel \} from '\/staff-cv-panel\.js'/, 'a CV opens with its score (cvView until part 6)');
   assert.match(page, /\/api\/staff\/apply-queue/, 'reads the queue');
   for (const verb of ['take', 'release', 'open', 'move', 'decide']) assert.match(page, new RegExp("act\\(item, '" + verb + "'"), 'calls ' + verb);
   for (const label of ['Approve', 'Decline', 'Take', 'Open portal', 'Mark needs a person', 'Ask the customer', 'Mark applied', 'Close']) assert.ok(page.includes("'" + label + "'"), 'button ' + label);
@@ -2408,7 +2408,7 @@ delete env.GRADHARBOUR_RESEND_KEY;
     await addByHand('c-hand', 'Otherco', 'https://jobs.otherco.example/1', { headers: bookings, status: 403 });
     customer('c-handpause'); running('c-handpause', 0);
     const id = (await addByHand('c-handpause', 'Pauseco', 'https://jobs.pauseco.example/1')).match.id;
-    const item = (await call(QUEUE, { headers: admin })).items.find((entry) => entry.matchId === id);
+    const item = (await call(QUEUE + '/' + id, { headers: admin })).item;
     assert.equal(item?.blocked, REASON.paused, 'in the queue, and it says why it cannot be decided yet');
   });
   // Second round: a person chose this role, so the rule never closes it. It waits for the decision and the note says what it looks like.
@@ -2765,28 +2765,33 @@ delete env.GRADHARBOUR_RESEND_KEY;
     const add = sql.prepare("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, created_at) VALUES (?, 'c-pile', 'Pile', 'Analyst', 'Dublin', ?, '', ?)");
     const queueUp = sql.prepare("INSERT INTO applydesk_queue (match_id, candidate_id, state, state_at, updated_at) VALUES (?, 'c-pile', ?, ?, ?)");
     sql.exec('BEGIN');
-    for (let i = 0; i < 560; i += 1) {
-      const when = new Date(Date.now() - (700 - i) * 86400000).toISOString();
+    for (let i = 0; i < 660; i += 1) {
+      const when = new Date(Date.now() - (800 - i) * 86400000).toISOString();
       add.run('pile-' + i, 'https://pile.example/' + i, when);
       queueUp.run('pile-' + i, ['closed', 'applied', 'reply'][i % 3], when, when);
     }
     sql.exec('COMMIT');
     const { items, counts } = await call(QUEUE, { headers: admin });
-    assert.equal(items.length, 500);
+    // Until part 6 the answer was 500 roles in all; now every state has its own 200, so none of them can take the place of another.
+    assert.equal(counts.closed > 200 && items.filter((item) => item.state === 'closed').length, 200);
     for (const state of ['ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer']) {
-      assert.equal(items.filter((item) => item.state === state).length, counts[state], state + ': the list holds what the chip counts');
+      assert.equal(items.filter((item) => item.state === state).length, Math.min(200, counts[state]), state + ': the list holds what the chip counts');
     }
     const finished = items.filter((item) => item.matchId.startsWith('pile-')).map((item) => Number(item.matchId.slice(5)));
-    assert.ok(finished.includes(559) && !finished.includes(0), 'the newest finished roles are kept');
+    assert.ok(finished.includes(659) && !finished.includes(0), 'the newest finished roles are kept');
     const waits = (states) => items.filter((item) => states.includes(item.state)).map((item) => item.waitedHours);
-    const open = waits(['ready-to-decide', 'ready-to-apply', 'waiting-customer']);
-    assert.deepEqual(open, [...open].sort((a, b) => b - a), 'open work: the longest waiting first');
+    for (const state of ['ready-to-decide', 'ready-to-apply', 'waiting-customer']) {
+      const open = waits([state]);
+      assert.deepEqual(open, [...open].sort((a, b) => b - a), state + ': the longest waiting first');
+    }
     // The page shows the first rows of a state and folds the rest, so what was finished last must not be at the end (24 Dec 2026).
-    const over = waits(['applied', 'reply', 'closed']);
-    assert.deepEqual(over, [...over].sort((a, b) => a - b), 'finished roles: the newest first');
+    for (const state of ['applied', 'reply', 'closed']) {
+      const over = waits([state]);
+      assert.deepEqual(over, [...over].sort((a, b) => a - b), state + ': the newest first');
+    }
     const closed = await call(QUEUE + '?state=closed', { headers: admin });
     assert.ok(closed.items.every((item) => item.state === 'closed'));
-    assert.deepEqual(closed.items.map((item) => item.matchId).filter((id) => id.startsWith('pile-')).slice(0, 2), ['pile-558', 'pile-555'], 'also when one state is read on its own');
+    assert.deepEqual(closed.items.map((item) => item.matchId).filter((id) => id.startsWith('pile-')).slice(0, 2), ['pile-657', 'pile-654'], 'also when one state is read on its own');
     sql.exec("DELETE FROM applydesk_queue WHERE candidate_id = 'c-pile'; DELETE FROM matches WHERE candidate_id = 'c-pile'");
   });
 
@@ -2814,7 +2819,7 @@ delete env.GRADHARBOUR_RESEND_KEY;
   // I5: the team reads the true reason a customer is blocked.
   await qa('I5 paused, stopped and never turned on are three reasons', async () => {
     const why = async (id, mode) => { customer(id, { mode }); const one = inState('ready-to-apply', { candidateId: id });
-      const text = (await call(QUEUE, { headers: admin })).items.find((item) => item.matchId === one).blocked;
+      const text = (await call(QUEUE + '/' + one, { headers: admin })).item.blocked;
       assert.equal(msg(await take(one, admin, 409)), text); return text; };
     assert.equal(await why('c-why-paused', 'paused'), 'The customer\'s applications are paused.');
     assert.equal(await why('c-why-withdrawn', 'withdrawn'), 'Application Support is stopped for this customer.');
@@ -2886,7 +2891,7 @@ delete env.GRADHARBOUR_RESEND_KEY;
       sql.prepare(`INSERT INTO job_finds (link, studio_id, title, company, url, fresh_on, title_words, more_words, status, closed_at, sent_by, received_at, updated_at)
         VALUES (?1, ?1, 'Analyst', 'Acme', ?1, '2026-12-01', ' analyst ', ' acme ', ?2, ?3, 'studio', ?4, ?4)`).run(link, status, closedAt, hour(99));
     };
-    const flagged = async (id) => (await call(QUEUE, { headers: admin })).items.find((item) => item.matchId === id).advertClosedAt;
+    const flagged = async (id) => (await call(QUEUE + '/' + id, { headers: admin })).item.advertClosedAt;
     const roles = Object.fromEntries(['ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer', 'applied', 'closed'].map((state) => [state, inState(state, { candidateId: 'c-advert', open: false })]));
     for (const [state, id] of Object.entries(roles)) advert(id, 'https://jobs.advert.example/' + state, 'closed', hour(5));
     for (const state of ['ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer']) assert.equal(await flagged(roles[state]), sql.prepare('SELECT closed_at FROM job_finds WHERE link LIKE ?').get('%/' + state).closed_at, state);
@@ -2950,7 +2955,7 @@ delete env.GRADHARBOUR_RESEND_KEY;
       for (const one of [declineHeld, closeHeld, work]) heldBy(one, 'akshay@example.com');
       heldBy(late, 'akshay@example.com', 3);
       block(id);
-      const why = (await call(QUEUE, { headers: admin })).items.find((item) => item.matchId === free).blocked;
+      const why = (await call(QUEUE + '/' + free, { headers: admin })).item.blocked;
       assert.ok(why && why === (REASON[name] || why), 'the queue says why'); // the words of the other two are checked in I5
       for (const who of [admin, owner]) assert.equal(msg(await decide(declineHeld, 'approve', who, 409)), why, 'approve stays refused');
       assert.equal(msg(await decide(declineHeld, 'decline', ben, 409)), why, 'not by somebody who does not hold it');
@@ -3074,13 +3079,174 @@ delete env.GRADHARBOUR_RESEND_KEY;
     for (const id of ids) assert.deepEqual([queueRow(id).state, matchRow(id).decision, matchRow(id).decided_at], ['closed', 'declined', at], 'closed, and the day it was stopped is kept');
     assert.ok(matchRow(ids[0]).withdrawn_at && !matchRow(ids[5]).withdrawn_at, 'who stopped it is kept too');
     // Nobody can approve or decline a role whose job closed, so it is cleared the same way and the list says why.
-    const why = (id) => call(QUEUE, { headers: owner }).then(({ items }) => items.find((item) => item.matchId === id).blocked);
+    const why = (id) => call(QUEUE + '/' + id, { headers: owner }).then(({ item }) => item.blocked);
     for (const id of gone) {
       assert.equal(await why(id), 'This job was closed.');
       const { decision } = matchRow(id);
       await move(id, 'closed', {}, owner);
       assert.deepEqual([queueRow(id).state, matchRow(id).decision, matchRow(id).closed_at], ['closed', decision, at], 'the job stays closed by the employer, not declined by us');
     }
+  });
+  assert.deepEqual(failed, [], failed.join('\n'));
+}
+
+// ---------- The queue for 200 customers (part 6, 25 Dec 2026): a filter, an order, both scores, a few rows at a time, one No for many ----------
+{
+  const failed = [];
+  const qa = async (name, test) => { try { await test(); } catch (error) { failed.push(name + ': ' + String(error.message || error).split('\n').slice(0, 7).join(' ')); } };
+  sql.exec("DELETE FROM applydesk_queue");
+  const read = async (query = '') => call(QUEUE + (query ? '?' + query : ''), { headers: admin });
+  const ids = (answer, state = 'ready-to-decide') => answer.items.filter((item) => item.state === state).map((item) => item.matchId);
+  const score = (id, fit, cv, kind = 'ats-hound') => {
+    sql.prepare('UPDATE matches SET fit_json = ? WHERE id = ?').run(fit === null ? null : JSON.stringify({ score: fit, verdict: 'Good', flags: [] }), id);
+    sql.prepare('UPDATE application_cv_versions SET ats_score = ?, ats_kind = ? WHERE id = ?').run(cv, cv === null ? null : kind, 'v-' + id);
+  };
+  customer('c-ann'); customer('c-bo');
+  sql.prepare("UPDATE application_permissions SET profile_json = json_set(profile_json, '$.name', CASE candidate_id WHEN 'c-ann' THEN 'Órla Ann' ELSE 'Bo Brook' END) WHERE candidate_id IN ('c-ann', 'c-bo')").run();
+  const [one, two, three, four] = [[1, 'c-ann'], [9, 'c-bo'], [5, 'c-ann'], [3, 'c-bo']].map(([ageHours, candidateId]) => inState('ready-to-decide', { ageHours, candidateId }));
+  score(one, 91, 70); score(two, 40, 88); score(three, null, 99, 'requirements'); score(four, 77, null);
+  const held = inState('needs-person', { candidateId: 'c-ann', reason: 'sign-in' });
+  const free = inState('ready-to-apply', { candidateId: 'c-bo' });
+  await take(held, ben);
+
+  await qa('both scores stand in the row, and a role without one says nothing', async () => {
+    const by = new Map((await read()).items.map((item) => [item.matchId, item]));
+    assert.deepEqual([by.get(one).fitScore, by.get(one).atsScore, by.get(one).atsKind], [91, 70, 'ats-hound']);
+    assert.deepEqual([by.get(three).fitScore, by.get(three).atsScore, by.get(three).atsKind], [null, 99, 'requirements']);
+    assert.deepEqual([by.get(four).fitScore, by.get(four).atsScore, by.get(four).atsKind], [77, null, null], 'never a zero');
+    sql.prepare("UPDATE matches SET fit_json = 'not json' WHERE id = ?").run(four);
+    assert.equal((await read()).items.find((item) => item.matchId === four).fitScore, null, 'a broken answer of a run does not stop the queue');
+    score(four, 77, null);
+  });
+  await qa('longest waiting, fit or CV score', async () => {
+    assert.deepEqual(ids(await read()), [two, three, four, one], 'the longest waiting first');
+    assert.deepEqual(ids(await read('sort=fit')), [one, four, two, three], 'without a fit: last');
+    // The two scorers are never compared with each other: a share of the advert's words is no ATS Hound score.
+    assert.deepEqual(ids(await read('sort=cv')), [two, one, three, four]);
+    await call(QUEUE + '?sort=luck', { headers: admin }, 422);
+  });
+  await qa('one customer: their roles, and the numbers of them', async () => {
+    const all = await read();
+    assert.deepEqual(all.customers.map(({ id, name, open }) => [id, name, open]), [['c-bo', 'Bo Brook', 3], ['c-ann', 'Órla Ann', 3]]);
+    const mine = await read('customer=c-ann');
+    assert.deepEqual([ids(mine), mine.counts['ready-to-decide'], mine.counts['needs-person'], mine.counts['ready-to-apply']], [[three, one], 2, 1, 0]);
+    assert.equal(mine.hands, 5, 'the number in the menu is of all customers');
+    assert.deepEqual((await read('customer=nobody')).items, []);
+  });
+  await qa('the search is done by the server, with or without the marks on the letters', async () => {
+    for (const typed of ['orla', 'Órla', 'ORLA ANN']) assert.deepEqual(ids(await read('search=' + encodeURIComponent(typed))), [three, one], typed);
+    sql.prepare("UPDATE matches SET company = 'Zebra Shipping' WHERE id = ?").run(two);
+    const found = await read('search=zebra');
+    assert.deepEqual([found.items.map((item) => item.matchId), found.counts['ready-to-decide'], found.counts['needs-person']], [[two], 1, 0]);
+    assert.deepEqual((await read('search=ben%40example')).items.map((item) => item.matchId), [held], 'the person who holds it');
+    assert.deepEqual((await read('search=zebra&customer=c-ann')).items, []);
+    assert.deepEqual((await read('search=nothing-like-this')).counts['ready-to-decide'], 0);
+  });
+  await qa('a few rows of every state, and then the next ones', async () => {
+    const start = await read('limit=2');
+    assert.deepEqual([ids(start), ids(start, 'needs-person'), start.counts['ready-to-decide']], [[two, three], [held], 4]);
+    const next = await read('state=ready-to-decide&limit=2&from=2');
+    assert.deepEqual([ids(next), next.customers], [[four, one], undefined], 'the list of customers comes with the first rows alone');
+    for (const wrong of ['limit=0', 'limit=201', 'limit=x', 'from=-1']) await call(QUEUE + '?' + wrong, { headers: admin }, 422);
+  });
+  await qa('the number in the menu is counted: work that nobody holds and nothing stops', async () => {
+    const hands = async () => (await call(QUEUE + '/count', { headers: admin })).hands;
+    assert.equal(await hands(), 5);
+    assert.equal((await read()).hands, 5);
+    await take(free);
+    assert.equal(await hands(), 4, 'a held role waits for nobody');
+    sql.prepare("UPDATE matches SET closed_at = ? WHERE id = ?").run(at, one);
+    assert.equal(await hands(), 3, 'nor does one whose job closed');
+    sql.prepare("UPDATE matches SET closed_at = NULL WHERE id = ?").run(one);
+    sql.prepare("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'c-bo'").run();
+    assert.equal(await hands(), 2, 'nor those of a customer who is paused');
+    sql.prepare("UPDATE application_permissions SET mode = 'active' WHERE candidate_id = 'c-bo'").run();
+    await release(free);
+    await call(QUEUE + '/count', { headers: bookings }, 403);
+  });
+  await qa('one role by its id, as the list shows it', async () => {
+    const { item } = await call(QUEUE + '/' + held, { headers: admin });
+    assert.deepEqual(item, (await read()).items.find((entry) => entry.matchId === held));
+    await call(QUEUE + '/nobody', { headers: admin }, 404);
+    await call(QUEUE + '/' + held, { headers: bookings }, 403);
+  });
+
+  // ---------- One No for many ----------
+  const declineMany = (roles, reason = 'level', headers = admin, status = 200) => call(QUEUE + '/decline', { method: 'POST', headers, data: { roles, reason } }, status);
+  const decisionOf = (id) => sql.prepare('SELECT m.decision, m.decline_reason AS reason, m.decided_at IS NOT NULL AS decided, q.state, q.decided_by AS by FROM matches m JOIN applydesk_queue q ON q.match_id = m.id WHERE m.id = ?').get(id);
+  await qa('many roles are declined at once with one reason, each with its own line in the log', async () => {
+    const roles = [inState('ready-to-decide', { candidateId: 'c-ann' }), inState('ready-to-decide', { candidateId: 'c-bo', cv: false })];
+    assert.deepEqual(await declineMany(roles, 'location'), { declined: roles, refused: [] });
+    for (const id of roles) assert.deepEqual({ ...decisionOf(id) }, { decision: 'declined', reason: 'location', decided: 1, state: 'closed', by: 'akshay@example.com' });
+    const lines = sql.prepare("SELECT subject_id AS id, candidate_id AS who, actor_email AS actor, tracking_id AS track FROM staff_activity WHERE action = 'Apply Desk team declined a role' AND subject_id IN (?, ?) ORDER BY candidate_id").all(...roles);
+    assert.deepEqual(lines.map((line) => [line.id, line.who, line.actor]), [[roles[0], 'c-ann', 'akshay@example.com'], [roles[1], 'c-bo', 'akshay@example.com']]);
+    assert.equal(new Set(lines.map((line) => line.track)).size, 2);
+  });
+  await qa('what cannot be declined stays, and says why', async () => {
+    const good = inState('ready-to-decide', { candidateId: 'c-ann' });
+    const mates = inState('ready-to-decide', { candidateId: 'c-ann' }); await take(mates, ben);
+    const own = inState('ready-to-decide', { candidateId: 'c-ann' }); await take(own);
+    const gone = inState('ready-to-decide', { candidateId: 'c-ann' }); sql.prepare('UPDATE matches SET closed_at = ? WHERE id = ?').run(at, gone);
+    const answer = await declineMany([good, mates, own, held, gone, 'nobody', good]);
+    assert.deepEqual(answer.declined, [good, own]);
+    assert.deepEqual(answer.refused.map(({ matchId, why }) => [matchId, why]), [[mates, 'ben@example.com is working on this role.'], [held, 'This role is already Needs a person.'],
+      [gone, 'This job was closed.'], ['nobody', 'This role is not in the Apply queue.']]);
+    assert.equal(decisionOf(mates).decision, 'pending');
+    assert.equal(decisionOf(held).decision, 'approved');
+  });
+  await qa('nobody declines for a customer who is paused, stopped, over or being deleted', async () => {
+    const why = { paused: 'The customer\'s applications are paused.', stopped: 'Application Support is stopped for this customer.', over: 'This customer\'s service has ended.',
+      desk: 'Apply Desk is paused for this customer.', deleting: 'This role is not in the Apply queue.' };
+    const roles = Object.fromEntries(Object.keys(why).map((name) => { customer('c-off-' + name); return [name, inState('ready-to-decide', { candidateId: 'c-off-' + name })]; }));
+    sql.exec(`UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'c-off-paused'; UPDATE application_permissions SET mode = 'withdrawn' WHERE candidate_id = 'c-off-stopped';
+      UPDATE customer_services SET expires_on = '${day(-1)}' WHERE candidate_id = 'c-off-over'; INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES ('c-off-deleting', '${at}');
+      INSERT INTO applydesk_autopilot (candidate_id, running, daily_cap, started_at, version, updated_by, updated_at) VALUES ('c-off-desk', 0, 8, '${at}', 1, 'owner@example.com', '${at}')`);
+    const names = Object.keys(why);
+    const { declined, refused } = await declineMany(names.map((name) => roles[name]));
+    assert.deepEqual(declined, []);
+    assert.deepEqual(refused.map((one) => one.why), names.map((name) => why[name]));
+    // The same words for the one role that is approved and taken.
+    for (const name of names) await call(QUEUE + '/' + roles[name] + '/decide', { method: 'POST', headers: admin, data: { decision: 'approve', take: true } }, 409);
+    for (const name of names) assert.equal(decisionOf(roles[name]).decision, 'pending', name);
+    // An owner may still clear them away, as with one role (mayClearBlocked), but nobody touches a customer who is being deleted.
+    const cleared = await declineMany(names.map((name) => roles[name]), 'other', owner);
+    assert.deepEqual([cleared.declined, cleared.refused.map((one) => one.why)], [names.slice(0, 4).map((name) => roles[name]), [why.deleting]]);
+    assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE subject_id = ? AND action = 'Apply Desk declined a role after the block: ' || ?").get(roles.paused, why.paused).n, 1);
+  });
+  await qa('a list that is no list, and too many, are refused', async () => {
+    const id = inState('ready-to-decide', { candidateId: 'c-ann' });
+    for (const roles of [undefined, [], 'all', [5], Array.from({ length: 101 }, (_, i) => 'r' + i)]) await declineMany(roles, 'level', admin, 422);
+    await declineMany([id], 'because', admin, 422);
+    await declineMany([id], 'level', bookings, 403);
+    await call(QUEUE + '/decline', { headers: admin }, 405);
+    assert.equal(decisionOf(id).decision, 'pending');
+  });
+
+  // ---------- Approve and take ----------
+  const approveTake = (id, headers = admin, status = 200) => call(QUEUE + '/' + id + '/decide', { method: 'POST', headers, data: { decision: 'approve', take: true } }, status);
+  await qa('approve and take: one step, when the advert was seen open in the last 24 hours', async () => {
+    const id = inState('ready-to-decide', { candidateId: 'c-ann' });
+    const { item, match } = await approveTake(id);
+    assert.deepEqual([match.decision, item.state, item.takenBy], ['approved', 'ready-to-apply', 'akshay@example.com']);
+    assert.deepEqual(sql.prepare("SELECT action FROM staff_activity WHERE candidate_id = 'c-ann' ORDER BY rowid DESC LIMIT 2").all().map((line) => line.action).reverse(), ['Apply Desk team approved a role', 'Apply Desk took a role']);
+    const old = inState('ready-to-decide', { candidateId: 'c-ann', open: false });
+    assert.equal(msg(await approveTake(old, admin, 409)), 'Check the posting is still open first.');
+    assert.equal(decisionOf(old).decision, 'pending', 'and nothing was approved');
+    const mates = inState('ready-to-decide', { candidateId: 'c-ann' }); await take(mates, ben);
+    assert.equal(msg(await approveTake(mates, admin, 409)), 'ben@example.com is working on this role.');
+    assert.equal(decisionOf(mates).decision, 'pending');
+    const bare = inState('ready-to-decide', { candidateId: 'c-ann', cv: false });
+    assert.equal(msg(await approveTake(bare, admin, 409)), 'This role has no tailored CV to review yet.');
+  });
+  await qa('every decision answers with the row as it is now', async () => {
+    const [yes, no] = [inState('ready-to-decide', { candidateId: 'c-ann' }), inState('ready-to-decide', { candidateId: 'c-ann' })];
+    const said = await decide(yes, 'approve');
+    assert.deepEqual([said.item.state, said.item.takenBy], ['ready-to-apply', null]);
+    assert.equal((await decide(no, 'decline')).item.state, 'closed');
+    const again = await decide(yes, 'approve', ben);
+    assert.deepEqual([again.already, again.item.state], [true, 'ready-to-apply']);
+    // The second person to approve does not take the role away from the first.
+    assert.equal((await approveTake(yes, ben)).item.takenBy, null);
   });
   assert.deepEqual(failed, [], failed.join('\n'));
 }
