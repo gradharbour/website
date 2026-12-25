@@ -183,7 +183,7 @@ async function connectManyRoute(request, env, url, user) {
 }
 
 // ---------- The page ----------
-const CONNECT_ASK = 'Write to <a href="mailto:support@gradharbour.com">support@gradharbour.com</a>';
+const CONNECT_ASK = 'Write to <a href="mailto:' + COMPANY_EMAIL_DEFAULT + '">' + COMPANY_EMAIL_DEFAULT + '</a>';
 const CONNECT_TRY = (token) => '<p><a href="' + CONNECT_PATH + token + '">Try again</a></p>';
 // The small page of the links in our emails (mailLinkPage), with two things of its own: no address goes on to another site, and the button may lead to Google.
 function connectPage(request, status, title, lines, more = {}) {
