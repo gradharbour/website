@@ -398,6 +398,10 @@ assert.deepEqual(await news(zero), { id: zero, all: false, changes: [], runs: []
   const customers = ['ann', 'ben', 'cat', 'dan', 'eve', 'fin', 'gus'].map((id) => row(id));
   const win = Object.assign(new EventTarget(), { scrollTo() {} });
   let down = false;
+  const { now } = Date;
+  let ahead = 0;
+  Date.now = () => now() + ahead;
+  const minute = (count = 1) => { ahead += count * 61000; };
   const page = await openPage({ html: ['customers'], modules: ['staff-customers.js'], extra: { window: win, addEventListener: win.addEventListener.bind(win), matchMedia: () => ({ matches: false }), innerHeight: 800,
     ResizeObserver: class { observe() {} }, sessionStorage: { getItem: () => null, setItem() {} } },
     fetch: async (path) => { const id = new URLSearchParams(path.split('?')[1]).get('customer');
@@ -432,6 +436,7 @@ assert.deepEqual(await news(zero), { id: zero, all: false, changes: [], runs: []
   await new Promise((done) => setTimeout(done, 1100));
   assert.deepEqual(asked(), ['GET /api/staff/progress?customer=cat']);
   // An answer can take seconds: somebody opened a menu by the time it is there. It is not drawn under it, and it is drawn afterwards.
+  minute();
   Object.assign(customers[2], { appliedTotal: 5 });
   hear('cat');
   page.document.body.classList.add('gh-menu-open');
@@ -440,6 +445,15 @@ assert.deepEqual(await news(zero), { id: zero, all: false, changes: [], runs: []
   page.document.body.classList.remove('gh-menu-open');
   await page.until(() => page.button('Jobs applied (5)'), 'the late answer');
   assert.deepEqual(asked(), [], 'and nothing is asked twice');
+  // One line reads every role of that customer, and the engine writes a line for each role it works on: once a minute is enough.
+  Object.assign(customers[2], { appliedTotal: 6 });
+  for (let n = 0; n < 4; n += 1) { hear('cat'); win.dispatchEvent(new Event('gh:live')); await page.settle(); }
+  assert.deepEqual(asked(), []);
+  minute();
+  win.dispatchEvent(new Event('gh:live'));
+  await page.until(() => page.button('Jobs applied (6)'), 'the number a minute later');
+  assert.deepEqual(asked(), ['GET /api/staff/progress?customer=cat']);
+  minute();
   // Words that are marked, to copy them, wait as well: a minute, not for ever.
   const words = { type: 'Range', anchorNode: cards()[0] };
   globalThis.getSelection = () => words;
@@ -450,25 +464,32 @@ assert.deepEqual(await news(zero), { id: zero, all: false, changes: [], runs: []
   words.type = 'Caret';
   await new Promise((done) => setTimeout(done, 1100));
   assert.deepEqual(asked(), ['GET /api/staff/progress?customer=cat']);
-  // A question that fails is asked again as soon as the server is heard again: news is told only once.
-  for (const [who, more] of [['ben', { appliedTotal: 6 }], [null, { appliedTotal: 7 }]]) {
+  // A question that fails is asked again a minute later: news is told only once.
+  for (const [who, more] of [['ben', { appliedTotal: 8 }], [null, { appliedTotal: 9 }]]) {
+    minute();
     Object.assign(customers[1], more);
     down = true;
     win.dispatchEvent(new CustomEvent('gh:customer-changed', { detail: { id: who, live: true, all: !who } }));
     await page.settle();
     down = false;
-    assert.equal(page.button('Jobs applied (' + more.appliedTotal + ')'), null);
+    assert.equal(Boolean(page.button('Jobs applied (' + more.appliedTotal + ')')), false);
     asked();
+    minute();
     for (let n = 0; n < 3; n += 1) { win.dispatchEvent(new Event('gh:live')); await page.settle(); }
     assert.deepEqual([asked(), Boolean(page.button('Jobs applied (' + more.appliedTotal + ')'))], [['GET /api/staff/progress' + (who ? '?customer=' + who : '')], true]);
   }
   // News about many of them is one question for the whole list, and so is "too much to name".
+  minute();
   page.document.body.classList.add('gh-menu-open');
   for (const { id } of customers) hear(id);
   page.document.body.classList.remove('gh-menu-open');
   await new Promise((done) => setTimeout(done, 1100));
   assert.deepEqual(asked(), ['GET /api/staff/progress']);
   win.dispatchEvent(new CustomEvent('gh:customer-changed', { detail: { id: null, live: true, all: true } }));
+  await page.settle();
+  assert.deepEqual(asked(), [], 'the whole list goes through every role of everybody: not twice in a minute');
+  minute();
+  win.dispatchEvent(new Event('gh:live'));
   await page.settle();
   assert.deepEqual(asked(), ['GET /api/staff/progress']);
   // Another tab is open: nothing is asked until somebody comes back to this one.
@@ -480,6 +501,7 @@ assert.deepEqual(await news(zero), { id: zero, all: false, changes: [], runs: []
   page.show('customers');
   await page.until(() => page.requests.length, 'the question of the opened tab');
   assert.deepEqual(asked(), ['GET /api/staff/progress?customer=dan']);
+  Date.now = now;
 }
 // Every tab with a list of its own listens. A list that nobody told about news stays as old as the moment it was opened.
 {

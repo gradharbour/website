@@ -210,26 +210,30 @@ const reload = (ask) => load(ask).then(() => say(feedback, ''), (error) => say(f
 // One customer changed, here or in their window: only their line is asked for again. A line that says the same is not drawn again.
 async function changed(id, since, free = null) {
   let row = null; // the account is deleted
-  // The list keeps what it had. News is told once, so this line is asked for again when the server is heard again.
+  // The list keeps what it had. News is told once, so this line is asked for again a little later.
   try { row = await customerRow(id, since); } catch (error) { if (error.status !== 404) { news.set(id, performance.now()); return; } }
   const at = cd.rows.findIndex((item) => item.id === id);
   if (JSON.stringify(cd.rows[at] || null) === JSON.stringify(row)) return;
-  if (free && !free()) { news.set(id, since); followNews(); return; }
+  if (free && !free()) { news.set(id, since); readAt.delete(id); followNews(); return; }
   if (at < 0) cd.rows.push(row); else cd.rows.splice(at, 1, ...(row ? [row] : []));
   keepPlace(byId('customers'), () => { paintTotals(); paintControls(); paintList(); });
 }
 
 // What a colleague or the engine changed (live.js): the lines of these customers, when the list is on screen and nobody is at work in it. For
 // many of them, and after half an hour (today's jobs, the days that are left), the whole list is one question.
+// The answers go through every role of these customers, the engine writes a line for each role it works on, and the free plan of the database
+// counts the rows. So one customer is asked for at most once a minute, and the list with one more minute for every 20 customers. What has to
+// wait is looked at with the next answer of live.js. Somebody who opens the tab waits for nothing.
 const news = new Map(); // customer: when it changed
 let everything = false;
-function followNews() {
+const readAt = new Map(); // customer: when their line was asked for
+const often = () => 60 * Math.min(15, 1 + Math.floor(cd.total / 20));
+function followNews(opened = false) {
   if (!cd.rows.length || !(everything || news.size) && !isOld(askedAt, 1800)) return;
   whenFree('customers', () => {
-    const lines = [...news];
-    if (everything || lines.length > 5 || isOld(askedAt, 1800)) { everything = false; news.clear(); load(api, free).catch(() => { everything = true; }); return; }
-    news.clear();
-    for (const [id, since] of lines) changed(id, since, free);
+    const lines = [...news].filter(([id]) => opened || isOld(readAt.get(id))).slice(0, 5);
+    if ((everything || news.size > 5 || isOld(askedAt, 1800)) && (opened || isOld(askedAt, often()))) { everything = false; news.clear(); load(api, free).catch(() => { everything = true; }); return; }
+    for (const [id, since] of lines) { news.delete(id); readAt.set(id, Date.now()); changed(id, since, free); }
   });
 }
 function hear({ detail: { id, live, all }, timeStamp }) {
@@ -283,7 +287,7 @@ function start() {
   byId('cd-new-open').addEventListener('click', newCustomer);
   byId('refresh-progress').addEventListener('click', () => reload());
   window.addEventListener('gh:customer-changed', hear);
-  onTabOpen(byId('customers'), followNews);
+  onTabOpen(byId('customers'), () => followNews(true));
   window.addEventListener('gh:live', () => { if ((everything || news.size) && onScreen(byId('customers'))) followNews(); });
   reload(firstLoad); // Today asks the same at the start
 }
