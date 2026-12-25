@@ -58,7 +58,7 @@
   // retention limits and deletion reminders (opsHourly in server/ops-alerts.mjs, docs/OPERATIONS.md). Four of the 5 crons
   // the Workers free plan allows.
   "triggers": { "crons": ["0 8 * * *", "0 7 * * *", "*/5 * * * *", "15 * * * *"] },
-  // Cloudflare Browser Run for the Apply Desk cloud browser (server/applydesk-browser.mjs, docs/APPLYDESK-CLOUD.md). On the
+  // Cloudflare Browser Run for the ApplyJet cloud browser (server/applydesk-browser.mjs, docs/APPLYDESK-CLOUD.md). On the
   // Free plan: 10 browser minutes a day, 3 at once. Nothing opens a browser until an owner turns on cloud applying.
   "browser": { "binding": "BROWSER" },
   // Plain settings only. Secrets and owner emails are set with `npx wrangler secret put <NAME>`.
