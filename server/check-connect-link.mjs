@@ -186,10 +186,12 @@ const mailbox = async (id, address, { send = 0, since = iso(-3), token = 'refres
 
 // ---------- The link: to Google and back without a log-in ----------
 let links = 0;
+const given = []; // every link that was given out here
 // A link as our email carries it, asked for some days ago.
 async function link(id, { days = 0 } = {}) {
   const mail = 'connect-' + id + '-' + ++links, [token] = await inside.tokens(env, mail);
   write('INSERT OR REPLACE INTO connect_links (candidate_id, token_hash, mail_id, asked_at, asked_by) VALUES (?, ?, ?, ?, ?)', id, await inside.hash(token), mail, iso(-days), 'owner@example.com');
+  given.push(token);
   return token;
 }
 const place = (token) => '/connect-email/' + token;
@@ -556,6 +558,21 @@ const readAll = async () => { write("DELETE FROM automation_state WHERE key LIKE
   assert.deepEqual([full.customers.map(({ id }) => id), codes(full)], [['many3'], { many5: 'full' }]);
   assert.equal((await control()).used, 100);
   await call('/api/staff/connect-emails', { method: 'POST', data: { customers: null, preview: true }, using: { ...env, GRADHARBOUR_GOOGLE_CLIENT_ID: '' } }, 503);
+}
+
+// ---------- Nothing leaks ----------
+// Everything above, looked at once more: no link, no permission of Google and no value of ours is in an answer, the log or the activity log, and no address of a wrong Gmail anywhere.
+{
+  const activity = JSON.stringify(list('SELECT * FROM staff_activity')), tokens = [...given, ...sent.map(({ text }) => /\/connect-email\/([\w-]{43})/.exec(text || '')?.[1]).filter(Boolean)], secrets = /refresh-[a-z]|access-[a-z]|client-secret|v{40}|c{40}/;
+  assert.ok(answers.length > 200 && logged.length && tokens.length > 10);
+  for (const [where, text] of [['answers', answers.join('\n')], ['log', logged.join('\n')], ['activity', activity]]) {
+    assert.ok(!secrets.test(text), where + ': ' + secrets.exec(text)?.[0]);
+    // The page itself has its own address in its form; that is the only place.
+    const open = where === 'answers' ? text.split('\n').filter((line) => !line.startsWith('/connect-email/') && !line.startsWith('/api/application-service/mailbox/callback')).join('\n') : text;
+    for (const token of tokens) assert.ok(!open.includes(token), where + ' has a link');
+  }
+  assert.ok(!/@gmail\.com/.test(logged.join('\n') + activity));
+  assert.ok(!/another@gmail\.com/.test(JSON.stringify(list("SELECT name FROM sqlite_master WHERE type = 'table'").map(({ name }) => list('SELECT * FROM "' + name + '"')))));
 }
 
 say('Connecting a Gmail by a link: the key, reading only, the expected address, to Google and back, the page, the email, what arrives, when it stops, many at once and the limit of 100');

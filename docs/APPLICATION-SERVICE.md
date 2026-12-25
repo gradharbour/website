@@ -8,11 +8,7 @@ Application data export is a JSON record. Original and tailored documents are av
 
 ## Connect a dedicated Gmail mailbox
 
-Enable Gmail API in a GradHarbour-owned Google Cloud project. Create a Web OAuth client, set the exact published callback to
-`https://gradharbour.com/api/application-service/mailbox/callback` and add a controlled test mailbox.
-Set the host secrets GRADHARBOUR_GOOGLE_CLIENT_ID, GRADHARBOUR_GOOGLE_CLIENT_SECRET and GRADHARBOUR_JOB_MAILBOX_KEY
-(the last is a stable random encryption secret of at least 32 characters). Complete Google's consent and verification requirements before letting customers connect.
-The site requests gmail.send and gmail.readonly. It reads only tracked application threads or searches Sent for an exact message ID when delivery is uncertain.
+The set-up at Google and the email with the button are in `docs/JOB-MAILBOX.md`. The site asks for `gmail.readonly` and nothing else, so a mailbox that is connected now is never sent from; one that was connected before 25 December 2026 keeps what it was given (`can_send`). It reads only tracked application threads or searches Sent for an exact message ID when delivery is uncertain.
 Refresh tokens are encrypted at rest and removed from the local grant on disconnect. Employer-sent Gmail updates need a tracked thread, the employer-listed recipient
 and a matching DMARC pass. Uncertain replies appear in Operations. The Gmail path does not infer a meeting time from free text. For an authenticated reply in a tracked thread, a standing availability answer can be sent only when the customer approves it, the automated submission and availability switches are enabled, and the request is general. Date-specific requests stay with the customer.
 
@@ -31,7 +27,7 @@ In the GradHarbour Google Cloud project, enable Gmail API. In Google Auth Platfo
 https://gradharbour-ireland-pilot.akshaykumardbs1.chatgpt.site/api/application-service/mailbox/callback
 ```
 
-In Data Access add `https://www.googleapis.com/auth/gmail.send` and `https://www.googleapis.com/auth/gmail.readonly`. Enter the client ID and secret directly in the pilot Site's protected settings using the names above. Generate a separate stable mailbox encryption secret. External test-user grants for these scopes expire after seven days.
+In Data Access add `https://www.googleapis.com/auth/gmail.readonly`. Enter the client ID and secret directly in the pilot Site's protected settings using the names above. External test-user grants for these scopes expire after seven days.
 
 Set `GRADHARBOUR_MODE=pilot`, `GRADHARBOUR_SUBMISSIONS_ENABLED=false`, and `GRADHARBOUR_AVAILABILITY_REPLIES_ENABLED=false`. Set `GRADHARBOUR_CONTROLLED_PILOT` as protected JSON with `candidate`, `mailbox`, `recruiter` (the company Gmail), `board` (intercom), `jobId` (8336999 while open) and `employer` (Fin). The public board is read-only. Enable pilot delivery with `GRADHARBOUR_PILOT_DELIVERY_ENABLED=true` after the accounts and open vacancy are verified. Enable notices with `GRADHARBOUR_PILOT_COMPANY_MAIL=true` after confirming the three permitted founder addresses and shared dashboard access. Configure those addresses in `GRADHARBOUR_INTERVIEW_RECIPIENTS`, and grant owner or booking access for each.
 
