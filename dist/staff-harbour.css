@@ -245,7 +245,6 @@ body.staff-page .aq-form input[type="text"] { min-height: 40px; padding: 6px 12p
 /* The preview under a row needs room: in a lane and on a phone only Open and Download stand beside the CV. */
 .aq-board .cv-view-btn[aria-expanded] { display: none; }
 .aq-board { grid-auto-columns: min(84vw, 252px); }
-@media (max-width: 720px), (max-height: 560px) { body.staff-page .aq-status:not([hidden]) { top: calc(var(--s-top-h, 60px) + 70px); } }
 @media (max-width: 699px) {
   .aq-row .cv-view-btn[aria-expanded] { display: none; }
   .aq-board { grid-auto-columns: 76vw; }

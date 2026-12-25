@@ -221,7 +221,7 @@ globalThis.fetch = async () => new Response('{}', { status: 200 });
 const put = (query, ...args) => sql.prepare(query).run(...args);
 const rows = (query, ...args) => sql.prepare(query).all(...args).map((row) => ({ ...row }));
 const count = (query, ...args) => rows(query, ...args)[0].n;
-let clock = Date.now() - 86400000; // Everything below happens on one made-up day that moves on by itself.
+let clock = Date.parse(new Date(Date.now() - 86400000).toISOString().slice(0, 10) + 'T06:00:00Z'); // Everything below happens on one made-up day that moves on by itself. It begins early: no midnight comes in between.
 const time = (minutes = 0) => new Date(clock += minutes * 60000).toISOString();
 const irish = (ms = Date.now()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Dublin' }).format(new Date(ms));
 

@@ -27,70 +27,126 @@ body.staff-page .s-badge {
   body.staff-page .shell.portal-main { width: calc(100% - 24px); padding-bottom: 28px; }
 }
 
-/* ---------- Side menu (staff-side.js) ---------- */
-/* The tabs sit in a menu on the left, open with their names or minimized to icons (the choice is remembered on this
-   device; tablets start minimized), as in HubSpot, Pipedrive and Linear. The top bar keeps the logo and account. Phones,
-   and screens too short for the menu (a phone turned sideways), keep the tabs as one scrolling row under the top bar. */
+/* ---------- The menu (staff-side.js, staff-menu.js) ---------- */
+/* The pages stand in a menu on the left, open with their names or minimized to icons (the choice is remembered on this device; tablets start
+   minimized), as in HubSpot, Pipedrive and Linear. The top bar keeps the logo and account. Where there is no room at the side, or where the
+   person wants it so, html has the class s-side-off: then the menu is a panel that a round button opens. */
 body.staff-page .c-top-row { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "brand . actions"; }
 body.staff-page .s-side svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-body.staff-page .s-side .s-tabs > a { gap: 8px; }
-body.staff-page .s-side-toggle { display: none; }
+body.staff-page .s-side .s-tabs > a { gap: 8px; -webkit-user-select: none; user-select: none; }
 body.staff-page .s-frame:has(.s-tabs[hidden]) > .s-side { display: none; }
+@media (min-width: 721px) { body.staff-page .c-top-row { width: calc(100% - 32px); } }
 
-@media (max-width: 720px), (max-height: 560px) {
-  body.staff-page .s-side {
-    position: sticky; top: var(--s-top-h, 60px); z-index: 2; padding: 2px 12px 8px;
-    background: color-mix(in srgb, var(--canvas) 86%, transparent); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
-  }
-  body.staff-page .s-side .s-tabs { justify-self: stretch; }
-  body.staff-page .s-side .s-tabs svg { width: 18px; height: 18px; }
+/* At the side. */
+html:not(.s-side-off) body.staff-page { --s-side-w: 236px; }
+html.s-side-min:not(.s-side-off) body.staff-page { --s-side-w: 76px; }
+html:not(.s-side-off) body.staff-page .s-frame { display: grid; grid-template-columns: var(--s-side-w) minmax(0, 1fr); align-items: start; }
+html:not(.s-side-off) body.staff-page .s-frame:has(.s-tabs[hidden]) { grid-template-columns: minmax(0, 1fr); }
+html:not(.s-side-off) body.staff-page .s-side {
+  position: sticky; top: var(--s-top-h, 64px); z-index: 2; display: flex; flex-direction: column; gap: 10px;
+  height: calc(100dvh - var(--s-top-h, 64px)); padding: 4px 8px 12px 16px;
+}
+/* All sixteen pages are in sight on a small laptop too: with a mouse the lines are lower there. What still does not fit scrolls. */
+html:not(.s-side-off) body.staff-page .s-side .s-tabs {
+  --row: clamp(30px, calc((100dvh - var(--s-top-h, 64px) - var(--below, 100px)) / 16), 44px);
+  flex: 0 1 auto; flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: 1px; min-height: 0; max-width: none; padding: 6px; border-radius: 20px;
+  overflow: hidden auto; scrollbar-width: none;
+}
+@media (pointer: coarse) { html:not(.s-side-off) body.staff-page .s-side .s-tabs { --row: 44px; } }
+html:not(.s-side-off) body.staff-page .s-side .s-tabs > a { flex: none; gap: 12px; height: var(--row); min-height: 0; padding: 0 12px; border-radius: 14px; font-size: 14px; }
+html:not(.s-side-off) body.staff-page .s-side .s-tabs > :is(.c-seg-ink, .c-tab-ghost) { width: calc(100% - 12px) !important; border-radius: 14px; }
+html:not(.s-side-off) body.staff-page .s-side .s-tabs .s-count { margin-left: auto; }
+/* A page that is dragged to another place (staff-menu.js) stands over the others. */
+html body.customer-page.dash.staff-page .s-side .s-tabs > a.is-carried.is-dragging { z-index: 3; background: var(--g-solid); color: var(--ink); box-shadow: var(--g-float); cursor: grabbing; }
+html body.customer-page.dash.staff-page .s-side .s-tabs > a.is-carried.is-dragging svg { color: var(--g-accent-text); }
+body.staff-page .s-side .s-tabs:has(> .is-carried) > .c-tab-ghost { visibility: hidden; } /* its shadow stayed at the old place */
+/* On the dark pill of the open tab, the count flips to light so it stays readable. */
+body.staff-page .s-side .s-tabs > a[aria-current] .s-count { background: var(--canvas); color: var(--ink); }
+body.staff-page .s-side-end { display: flex; align-items: center; gap: 2px; margin: auto 6px 0; }
+body.staff-page .s-side-toggle, body.staff-page .s-side-arrange {
+  display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 0 12px; border: 0; border-radius: 12px;
+  background: transparent; color: var(--muted); font: 600 13px/1 var(--font); cursor: pointer;
+}
+body.staff-page .s-side-toggle { flex: 1; }
+body.staff-page .s-side-arrange { justify-content: center; width: 40px; padding: 0; }
+body.staff-page :is(.s-side-toggle, .s-side-arrange):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (hover: hover) and (pointer: fine) { body.staff-page :is(.s-side-toggle, .s-side-arrange):hover { background: var(--hover-surface); color: var(--ink); } }
+body.staff-page .s-side-toggle .s-chev { transform-box: fill-box; transform-origin: center; }
+html:not(.s-side-off) body.staff-page .s-side-foot { display: none; }
+
+/* Minimized: icons only. A page's name shows beside it on hover or keyboard focus (data-tip, staff-side.js), and screen readers still read it. */
+html.s-side-min body.staff-page .s-side { padding-inline: 10px 8px; }
+html.s-side-min body.staff-page :is(.s-side .s-tabs > a, .s-side-toggle) { justify-content: center; padding: 0; }
+html.s-side-min body.staff-page .s-side { --below: 142px; }
+html.s-side-min body.staff-page .s-side-end { flex-direction: column-reverse; align-items: stretch; } /* the button that folds stays where it was */
+html.s-side-min body.staff-page :is(.s-side-toggle, .s-side-arrange) { flex: none; width: auto; }
+html.s-side-min body.staff-page .s-side-toggle .s-chev { transform: scaleX(-1); }
+html.s-side-min body.staff-page .s-side .s-tab-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+html.s-side-min body.staff-page .s-side-toggle { position: relative; }
+html.s-side-min body.staff-page .s-side .s-tabs .s-count {
+  position: absolute; top: 3px; right: 5px; min-width: 16px; margin: 0; padding: 0 4px; font-size: 10px; line-height: 16px;
+  box-shadow: 0 0 0 2px var(--surface);
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not(.s-side-off) body.staff-page .s-frame { transition: grid-template-columns .22s cubic-bezier(.2, .8, .2, 1); }
 }
 
-@media (min-width: 721px) and (min-height: 561px) {
-  body.staff-page { --s-side-w: 236px; }
-  html.s-side-min body.staff-page { --s-side-w: 76px; }
-  body.staff-page .c-top-row { width: calc(100% - 32px); }
-  body.staff-page .s-frame { display: grid; grid-template-columns: var(--s-side-w) minmax(0, 1fr); align-items: start; }
-  body.staff-page .s-frame:has(.s-tabs[hidden]) { grid-template-columns: minmax(0, 1fr); }
-  body.staff-page .s-side {
-    position: sticky; top: var(--s-top-h, 64px); z-index: 2; display: flex; flex-direction: column; gap: 10px;
-    height: calc(100dvh - var(--s-top-h, 64px)); padding: 4px 8px 16px 16px;
-  }
-  body.staff-page .s-side .s-tabs {
-    flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: 2px; max-width: none; padding: 6px; border-radius: 20px; overflow: visible;
-  }
-  body.staff-page .s-side .s-tabs > a { gap: 12px; min-height: 44px; padding: 0 12px; border-radius: 14px; font-size: 14px; }
-  body.staff-page .s-side .s-tabs > :is(.c-seg-ink, .c-tab-ghost) { width: calc(100% - 12px) !important; border-radius: 14px; }
-  body.staff-page .s-side .s-tabs .s-count { margin-left: auto; }
-  /* On the dark pill of the open tab, the count flips to light so it stays readable. */
-  body.staff-page .s-side .s-tabs > a[aria-current] .s-count { background: var(--canvas); color: var(--ink); }
-  body.staff-page .s-side-toggle {
-    display: flex; align-items: center; gap: 12px; min-height: 40px; margin: auto 6px 0; padding: 0 12px; border: 0; border-radius: 12px;
-    background: transparent; color: var(--muted); font: 600 13px/1 var(--font); cursor: pointer;
-  }
-  body.staff-page .s-side-toggle:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-  @media (hover: hover) and (pointer: fine) { body.staff-page .s-side-toggle:hover { background: var(--hover-surface); color: var(--ink); } }
-  body.staff-page .s-side-toggle .s-chev { transform-box: fill-box; transform-origin: center; }
-
-  /* Minimized: icons only. A tab's name shows beside it on hover or keyboard focus, and screen readers still read it. */
-  html.s-side-min body.staff-page .s-side { padding-inline: 10px 8px; }
-  html.s-side-min body.staff-page :is(.s-side .s-tabs > a, .s-side-toggle) { justify-content: center; padding: 0; }
-  html.s-side-min body.staff-page .s-side-toggle { margin-inline: 6px; }
-  html.s-side-min body.staff-page .s-side-toggle .s-chev { transform: scaleX(-1); }
-  html.s-side-min body.staff-page .s-side .s-tab-name {
-    position: absolute; top: 50%; left: calc(100% + 12px); z-index: 5; padding: 6px 10px; border-radius: 8px; background: var(--ink); color: var(--canvas);
-    font: 600 13px/1.2 var(--font); white-space: nowrap; transform: translateY(-50%); opacity: 0; pointer-events: none; transition: opacity .12s ease;
-  }
-  html.s-side-min body.staff-page :is(.s-side .s-tabs > a, .s-side-toggle):is(:hover, :focus-visible) .s-tab-name { opacity: 1; }
-  html.s-side-min body.staff-page .s-side-toggle { position: relative; }
-  html.s-side-min body.staff-page .s-side .s-tabs .s-count {
-    position: absolute; top: 3px; right: 5px; min-width: 16px; margin: 0; padding: 0 4px; font-size: 10px; line-height: 16px;
-    box-shadow: 0 0 0 2px var(--surface);
-  }
-  @media (prefers-reduced-motion: no-preference) {
-    body.staff-page .s-frame { transition: grid-template-columns .22s cubic-bezier(.2, .8, .2, 1); }
-  }
+/* Behind the round button. --menu-at says how far down it stands: 0 under the top bar, 1 at the lower edge. It is dragged there, or moved with
+   the arrow keys, and html.s-menu-left has it at the left. Sheets, windows and the bar of what is ticked lie over it. */
+body.staff-page .s-fab {
+  position: fixed; z-index: 28; top: calc(var(--s-top-h, 60px) + 8px + var(--menu-at, .97) * (100dvh - var(--s-top-h, 60px) - 72px)); right: 12px;
+  display: none; place-items: center; width: 56px; height: 56px; padding: 0; cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
 }
+html body.customer-page.dash.staff-page .s-fab { border-radius: 50%; }
+html.s-side-off body.staff-page .s-fab:not([hidden]) { display: grid; }
+html.s-side-off body.staff-page :is(.ct-bulk, .aq-bar, .s-pipeline .d-bulk) { z-index: 29; }
+html.s-menu-left body.staff-page .s-fab { right: auto; left: 12px; }
+body.staff-page .s-fab svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+body.staff-page .s-fab:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+body.staff-page .s-fab.is-dragging { cursor: grabbing; transform: scale(1.08); }
+/* Something waits on one of the pages: the numbers stand in the panel, a dot stands on the button. */
+html:has(#staff-tabs a:not([hidden]) .s-count:not([hidden])) body.staff-page .s-fab::after { content: ''; position: absolute; top: 11px; right: 11px; width: 10px; height: 10px; border-radius: 50%; background: var(--g-accent); box-shadow: 0 0 0 2px var(--g-solid); }
+@media (prefers-reduced-motion: no-preference) { body.staff-page .s-fab { transition: transform .16s ease; } }
+/* The panel opens where the button stands and always fits on the screen: it is as far down as the button is, measured in its own height too. */
+html.s-side-off body.staff-page .s-side { display: none; }
+html.s-side-off body.staff-page .s-side:popover-open {
+  position: fixed; inset: calc(12px + var(--menu-at) * (100dvh - 24px)) 12px auto auto; translate: 0 calc(var(--menu-at) * -100%); display: flex; flex-direction: column; gap: 8px;
+  width: min(400px, calc(100vw - 24px)); height: auto; max-height: calc(100dvh - 24px); margin: 0; padding: 10px; overflow: hidden auto; overscroll-behavior: contain;
+}
+html.s-side-off.s-menu-left body.staff-page .s-side:popover-open { right: auto; left: 12px; }
+html body.customer-page.dash.staff-page .s-side[popover] { border-radius: 26px; }
+html body.customer-page.dash.staff-page .s-side[popover] .s-tabs {
+  display: grid; flex: none; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 2px; max-width: none; padding: 0; border: 0; border-radius: 0; overflow: visible;
+  background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none;
+}
+html body.customer-page.dash.staff-page .s-side[popover] .s-tabs > a { gap: 10px; min-height: 46px; padding: 0 10px; border: 0; border-radius: 14px; background: none; box-shadow: none; font-size: 15px; }
+html body.customer-page.dash.staff-page .s-side[popover] .s-tabs > a[aria-current] { background: var(--g-accent); }
+html body.customer-page.dash.staff-page .s-side[popover] .s-tabs > :is(.c-seg-ink, .c-tab-ghost) { display: none; }
+body.staff-page .s-side[popover] .s-count { margin-left: auto; }
+body.staff-page .s-side[popover] .s-side-end { display: none; }
+body.staff-page .s-side-foot { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 4px 2px; border-top: 1px solid var(--line); }
+body.staff-page .s-side-foot p { flex: 1 1 160px; margin: 0; }
+@media (max-height: 560px) { html.s-side-off body.staff-page .s-side:popover-open { width: min(680px, calc(100vw - 24px)); } }
+/* The last line of a page can be scrolled out from under the button. */
+html.s-side-off body.staff-page .shell.portal-main { padding-bottom: 112px; }
+
+/* The list "Arrange the menu". */
+body.staff-page .s-arrange { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 14px; }
+body.staff-page .s-arrange label { display: grid; flex: 1 1 200px; gap: 4px; font-size: 13px; font-weight: 600; }
+body.staff-page .s-arrange label[hidden] { display: none; }
+body.staff-page .s-order { position: relative; display: grid; gap: 1px; margin: 12px 0; padding: 4px; border: 1px solid var(--d-line); border-radius: 16px; list-style: none; }
+body.staff-page .s-order li { display: flex; align-items: center; gap: 10px; min-height: 48px; border-radius: 12px; background: var(--g-card); }
+body.staff-page .s-order li.is-carried { position: relative; z-index: 1; box-shadow: var(--g-float); }
+body.staff-page .s-order strong { flex: 1; min-width: 0; font-size: 15px; font-weight: 600; }
+body.staff-page .s-order svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+body.staff-page .s-order li > svg { color: var(--g-accent-text); }
+body.staff-page .s-grip { display: grid; place-items: center; width: 40px; height: 48px; color: var(--muted); cursor: grab; touch-action: none; }
+body.staff-page .s-grip svg { stroke-width: 2.6; }
+body.staff-page .s-grip.is-dragging { cursor: grabbing; }
+body.staff-page .s-move { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 12px; background: none; color: var(--ink); cursor: pointer; }
+body.staff-page .s-move:disabled { opacity: .28; cursor: default; }
+body.staff-page .s-move:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+@media (hover: hover) and (pointer: fine) { body.staff-page .s-move:not(:disabled):hover { background: var(--hover-surface); } }
 
 /* On a phone the top bar keeps the search: it finds a customer, their jobs and their dashboard from any tab. */
 @media (max-width: 600px) {
@@ -415,7 +471,7 @@ body.staff-page .s-agent-key input { flex: 1 1 260px; min-width: 0; font: 13px/1
 body.staff-page .s-log code { font: 600 12.5px/1 ui-monospace, SFMono-Regular, Consolas, monospace; letter-spacing: .02em; user-select: all; }
 body.staff-page #more-activity { margin-top: 8px; }
 /* The log scrolls in its own box so 50 rows never stretch the page. Wide screens: one line per event. */
-body.staff-page #staff-activity { max-height: 420px; overflow-y: auto; overscroll-behavior: contain; border-block: 1px solid var(--d-line); }
+body.staff-page #staff-activity { max-height: 420px; overflow-y: auto; border-block: 1px solid var(--d-line); }
 @media (min-width: 700px) {
   body.staff-page #staff-activity > li { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 12px; padding: 6px 0; }
   body.staff-page #staff-activity p { margin: 0; }

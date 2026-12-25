@@ -3,9 +3,10 @@ import { createHash, randomBytes } from 'node:crypto';
 import { readFile, readdir, unlink, writeFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 
-// The log-in check reads session, account and role in one statement (accountStanding, account-auth.mjs). Before 25 Dec 2026 they were three,
-// one after the other. Nobody may see more or less than with the three: here every kind of person asks for every kind of page, once at the
-// worker as it is and once at the same worker with the old three functions put back, and the two answers must be the same.
+// The log-in check reads session, account and role in one statement (accountStanding, account-auth.mjs), and with them the order a teammate gave
+// the menu. Before 25 Dec 2026 they were three, one after the other. Nobody may see more or less than with the three: here every kind of person
+// asks for every kind of page, once at the worker as it is and once at the same worker with the old three functions put back, and the two
+// answers must be the same.
 const source = (await readFile(new URL('../dist/server/index.js', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
 const OLD = {
   accountUser: `async function accountUser(request,env,url) {
@@ -172,7 +173,7 @@ async function compare(settings, askers, label) {
   // What it saves: calls of the log-in check alone.
   const cost = async (name, path) => { const out = []; for (const side of ['before', 'now']) { calls = 0; await answer(workers[side], { ...google, DB: homes[side].DB }, path, cookie(name)); out.push(calls); } return out; };
   const [was, is] = await cost('an admin', '/api/session');
-  assert.deepEqual([was, is], [3, 1], 'session, account and role: three calls before, one now');
+  assert.deepEqual([was, is], [4, 1], 'session, account, role and the order of the menu: four calls before, one now');
   assert.deepEqual(await cost('an admin', '/staff-tasks.js'), [2, 1], 'each script of the team page');
 }
 // With the hosting platform's log-in there is no session of ours: account and role in one statement.

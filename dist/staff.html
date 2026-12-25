@@ -28,7 +28,6 @@
   <link rel="stylesheet" href="/harbour.css">
   <link rel="stylesheet" href="/staff-harbour.css">
   <link rel="stylesheet" href="/glass.css">
-<script type="module" src="/workspace-nav.js"></script>
 </head>
 <body class="portal-page customer-page staff-page dash">
 <a class="skip-link" href="#main">Skip to content</a>
@@ -78,7 +77,7 @@
     <a href="#settings" data-need="settings" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg><span class="s-tab-name">Settings</span></a>
     <a href="#control"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3 5.5 13.5h5.5L10 21l8-10.5h-5.5z"/></svg><span class="s-tab-name">Control</span></a>
   </nav>
-  <button type="button" class="s-side-toggle" id="staff-side-toggle"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M9.5 4.5v15"/><path class="s-chev" d="m15.5 10-2 2 2 2"/></svg><span class="s-tab-name">Collapse menu</span></button>
+  <div class="s-side-end"><button type="button" class="s-side-toggle" id="staff-side-toggle"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M9.5 4.5v15"/><path class="s-chev" d="m15.5 10-2 2 2 2"/></svg><span class="s-tab-name">Collapse menu</span></button><button type="button" class="s-side-arrange" id="staff-side-arrange" aria-label="Arrange the menu" data-tip="Arrange the menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M8 19l-3-3M8 19l3-3M16 19V5M16 5l-3 3M16 5l3 3"/></svg></button></div>
 </aside>
 <main class="shell portal-main" id="main" tabindex="-1">
 <h1 class="c-sr">GradHarbour operations</h1>
@@ -344,8 +343,8 @@
     <summary><h3>Funnel, last 30 days</h3><span class="crm-summary">Fit check to customer, leads by source</span></summary>
     <div class="set-body is-wide"><p>Step counts are anonymous totals from the site.</p>
       <div class="growth-pair">
-        <div class="gh-table-scroll"><table class="gh-founder-table"><thead><tr><th scope="col">Step</th><th scope="col">Count</th><th scope="col">From previous step</th></tr></thead><tbody id="funnel-steps"></tbody></table></div>
-        <div class="gh-table-scroll"><table class="gh-founder-table"><thead><tr><th scope="col">Source</th><th scope="col">Leads</th><th scope="col">Customers</th></tr></thead><tbody id="funnel-sources"></tbody></table></div>
+        <div class="gh-table-scroll" tabindex="0" role="region" aria-label="Steps to a customer"><table class="gh-founder-table"><thead><tr><th scope="col">Step</th><th scope="col">Count</th><th scope="col">From previous step</th></tr></thead><tbody id="funnel-steps"></tbody></table></div>
+        <div class="gh-table-scroll" tabindex="0" role="region" aria-label="Leads by source"><table class="gh-founder-table"><thead><tr><th scope="col">Source</th><th scope="col">Leads</th><th scope="col">Customers</th></tr></thead><tbody id="funnel-sources"></tbody></table></div>
       </div>
     </div>
   </details>
@@ -364,7 +363,7 @@
   <button class="button secondary" id="refresh-channels" type="button">Refresh channels</button>
   <div class="crm-toolbar"><span id="channel-dates"></span></div>
   <p id="channel-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
-  <div class="gh-table-scroll"><table class="gh-founder-table"><thead><tr><th scope="col">Channel</th><th scope="col">Forms</th><th scope="col">Calls booked</th><th scope="col">Fit checks</th></tr></thead><tbody id="channel-rows"></tbody></table></div>
+  <div class="gh-table-scroll" tabindex="0" role="region" aria-label="Forms by channel"><table class="gh-founder-table"><thead><tr><th scope="col">Channel</th><th scope="col">Forms</th><th scope="col">Calls booked</th><th scope="col">Fit checks</th></tr></thead><tbody id="channel-rows"></tbody></table></div>
   <div class="set-list">
   <details class="set-row" id="tracked-links">
     <summary><h3>Make a tracked link</h3><span class="crm-summary">For a post, a bio or a message</span></summary>

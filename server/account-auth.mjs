@@ -65,14 +65,15 @@ async function accountUser(request,env,url) {
   return await accountPilotAccess(env,identity) ? identity : null;
 }
 
-// What one statement said about this person: the id of the customer record that has their email, and their line in the team list. It stays
-// beside the person's object, never in it, because that object is sent to the page. It is as old as the request: after a second it counts
-// for nothing and is read again, so a role taken away while a request waits for something slow is gone for it too.
+// What one statement said about this person: the id of the customer record that has their email, their line in the team list and the order
+// they gave the menu of Operations. It stays beside the person's object, never in it, because that object is sent to the page. It is as old
+// as the request: after a second it counts for nothing and is read again, so a role taken away while a request waits for something slow is
+// gone for it too.
 const accountStandingSql=(email,id)=>`(SELECT c.id FROM candidates c WHERE c.email=${email} COLLATE NOCASE AND c.id<>${id} LIMIT 1) AS canonicalId,
-    b.email IS NOT NULL AS granted,b.enabled,b.role`;
+    b.email IS NOT NULL AS granted,b.enabled,b.role,(SELECT p.menu FROM staff_people p WHERE p.email=${email}) AS menu`;
 const accountStanding={
   known:new WeakMap(),
-  keep(user,row) { this.known.set(user,{canonicalId:row.canonicalId,grant:row.granted ? {enabled:row.enabled,role:row.role} : null,at:Date.now()}); return user; },
+  keep(user,row) { this.known.set(user,{canonicalId:row.canonicalId,grant:row.granted ? {enabled:row.enabled,role:row.role} : null,menu:row.menu,at:Date.now()}); return user; },
   move(from,to) { this.known.set(to,this.known.get(from)); return to; },
   async of(env,user) {
     const row=this.known.get(user);
