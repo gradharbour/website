@@ -8,14 +8,17 @@
 //
 // Routes, agent key:
 //   POST /api/agent/jobs           { event: 'jobs', jobs, gone, read_since?, open?, full?, end? } or { event: 'ping' } -> { ok, counts, rejected, asks, full? }
+//                                  { event: 'seen', links } adverts that were seen open -> { ok, received }
 //   GET  /api/agent/jobs           ?status=open|closed|dropped|all &since= &after= &limit= -> { jobs, next }
 //   GET  /api/agent/scrapes        -> { asks } the requests nobody has taken yet
-//   POST /api/agent/scrapes/:id    { state: 'taken' | 'done' | 'failed', message?, found? } -> { ask }
+//   POST /api/agent/scrapes/:id    { state: 'taken' | 'done' | 'failed', message?, found?, done?, total? } -> { ask }
 // Routes, team ('ops'):
-//   GET    /api/staff/jobs-found             ?q= &place= &status= &customer= &offset= -> { jobs, total, counts, studio, asks, customers?, customer? }
+//   GET    /api/staff/jobs-found             ?q= &place= &employer= &level= &status= &customer= &offset= -> { jobs, total, counts, studio, asks, customers?, closed?, customer? }
 //   GET    /api/staff/jobs-found/contacts    ?q= &site= &offset= -> { contacts, total }
-//   POST   /api/staff/scrapes                { kind, value?, place? } -> { ask }
-//   DELETE /api/staff/scrapes/:id            -> { ask } cancelled
+//   GET    /api/staff/scrapes                -> { asks } how the last requests go
+//   POST   /api/staff/scrapes                { kind, value?, place?, ask?, repeat?, preview? } -> { ask }, with preview: true { leaves } and nothing is asked
+//   DELETE /api/staff/scrapes/:id            -> { ask } cancelled, and it does not come back by itself
+// The jobs for one customer (suggested, added, skipped) are in job-fits.mjs.
 // Reading and checking 50 jobs takes about 2 of the Free plan's 10 ms of processor time.
 const JF_POST_JOBS = 50;
 const JF_POST_BYTES = 131072;
@@ -29,6 +32,8 @@ const JF_STATUSES = ['open', 'closed', 'dropped'];
 const JF_KINDS = ['project', 'employer', 'search', 'contacts'];
 const JF_ROLES = 8;
 const JF_ROLE_WORDS = 6;
+const JF_SEEN = 500;
+const JF_HANGS_HOURS = 24;
 
 // ---------- One job ----------
 function jfText(value, max) {
@@ -68,6 +73,14 @@ function jfWords(...texts) {
   return words ? ' ' + words + ' ' : ' ';
 }
 
+// What an advert says about itself: its level, the languages it asks for and is written in (codes, "de nl"), and sponsorship of a work permit.
+// All of it may be missing. A field that is not in the record at all (an older Scrape Studio) leaves what is known as it is; an empty one says
+// that the advert does not tell. An empty "visa" is never shown as a no.
+const JF_LEVELS = ['intern', 'graduate', 'junior', 'mid', 'senior', 'lead', 'head'];
+const jfCodes = (value) => { const text = String(value ?? '').trim().toLowerCase(); return /^[a-z]{2}(?: [a-z]{2}){0,9}$/.test(text) ? text : null; };
+const JF_FACTS = [['level', 'level', (value) => (JF_LEVELS.includes(value) ? value : null)], ['needs_language', 'needsLanguage', jfCodes], ['written_in', 'writtenIn', jfCodes],
+  ['visa', 'visa', (value) => (['offers', 'refuses'].includes(value) ? value : null)]];
+
 // One record of a post checked. Returns { ok: true, row } or { ok: false, id, reason }. Pure: no database.
 function jfCheckJob(record, today) {
   const id = jfText(record?.id, 120);
@@ -88,18 +101,21 @@ function jfCheckJob(record, today) {
   return { ok: true, row: { link: agentUrlKey(url), id, title, company, site: site || null, place: jfText(record.place, 160), mode: jfText(record.mode, 40),
     type: jfText(record.type, 40), pay: jfText(record.pay, 120), department: jfText(record.department, 120), url, applyUrl: jfLink(record.apply_url) || null,
     postedOn, validUntil: jfDay(record.until), foundOn: jfText(record.found_on, 60), system: jfText(record.system, 40), agency: record.agency === true ? 1 : 0,
-    freshOn: fresh > today ? today : fresh, checkedAt: jfTime(record.checked_at) } };
+    freshOn: fresh > today ? today : fresh, checkedAt: jfTime(record.checked_at),
+    ...Object.fromEntries(JF_FACTS.filter(([name]) => record[name] !== undefined).map(([name, key, read]) => [key, read(record[name])])) } };
 }
 
 // ---------- Jobs in ----------
 const JF_FIELDS = [['title', 'title'], ['company', 'company'], ['company_site', 'site'], ['place', 'place'], ['mode', 'mode'], ['type', 'type'], ['pay', 'pay'],
-  ['department', 'department'], ['url', 'url'], ['apply_url', 'applyUrl'], ['posted_on', 'postedOn'], ['valid_until', 'validUntil'], ['system', 'system'], ['agency', 'agency']];
+  ['department', 'department'], ['url', 'url'], ['apply_url', 'applyUrl'], ['posted_on', 'postedOn'], ['valid_until', 'validUntil'], ['system', 'system'], ['agency', 'agency'],
+  ...JF_FACTS];
 // Kept too, but a change in them alone is no news.
 const JF_MORE = [['studio_id', 'id'], ['found_on', 'foundOn'], ['fresh_on', 'freshOn'], ['checked_at', 'checkedAt'], ['title_words', 'titleWords'], ['more_words', 'moreWords']];
 const JF_COLUMNS = [...JF_FIELDS, ...JF_MORE];
 // The whole post is one statement over one JSON list, so fifty jobs cost one database call.
 const JF_UPSERT = `INSERT INTO job_finds (link, ${JF_COLUMNS.map(([column]) => column).join(', ')}, sent_by, received_at, updated_at)
-  SELECT json_extract(value, '$.link'), ${JF_COLUMNS.map(([, key]) => `json_extract(value, '$.${key}')`).join(', ')}, ?2, ?3, ?3 FROM json_each(?1) WHERE true
+  SELECT json_extract(value, '$.link'), ${JF_COLUMNS.map(([column, key]) => (JF_FACTS.some(([name]) => name === column)
+    ? `CASE WHEN json_type(value, '$.${key}') IS NULL THEN (SELECT o.${column} FROM job_finds o WHERE o.link = json_extract(value, '$.link')) ELSE json_extract(value, '$.${key}') END` : `json_extract(value, '$.${key}')`)).join(', ')}, ?2, ?3, ?3 FROM json_each(?1) WHERE true
   ON CONFLICT(link) DO UPDATE SET ${JF_COLUMNS.map(([column]) => `${column} = excluded.${column}`).join(', ')}, status = 'open', closed_at = NULL, closed_reason = NULL,
     sent_by = excluded.sent_by, updated_at = excluded.updated_at
   WHERE job_finds.status <> 'open' OR (${JF_FIELDS.map(([column]) => 'job_finds.' + column).join(', ')}) IS NOT (${JF_FIELDS.map(([column]) => 'excluded.' + column).join(', ')})
@@ -113,7 +129,30 @@ const JF_LISTED = "UPDATE job_finds SET listed_at = max(COALESCE(listed_at, ''),
 const JF_HERE = "SELECT COUNT(*) AS n FROM job_finds WHERE status = 'open' AND listed_at = ?1";
 const JF_MISSING = `UPDATE job_finds SET status = 'dropped', closed_at = ?2, closed_reason = 'It is not in the whole list of Scrape Studio any more.', updated_at = ?2
   WHERE status = 'open' AND COALESCE(listed_at, '') < ?1 AND updated_at < ?1 AND (${JF_HERE}) >= ?3 RETURNING status`;
-const JF_ASKS_OPEN = `SELECT id, kind, value, place, asked_at AS askedAt FROM scrape_requests WHERE state = 'waiting' ORDER BY id LIMIT ${JF_ASKS_WAITING}`;
+const JF_ASKS_OPEN = `SELECT id, kind, value, place, asked_at AS askedAt, ask_json AS ask FROM scrape_requests WHERE state = 'waiting' ORDER BY id LIMIT ${JF_ASKS_WAITING}`;
+// A request as it leaves this server: what to look for, and when it was asked. Never who asked, for whom, or that it repeats.
+const jfAskOut = ({ ask, ...row }) => ({ ...row, ...(ask ? { ask: JSON.parse(ask) } : {}) });
+// Before Scrape Studio reads what is asked for: a request that repeats and is due waits again, and so does one that was taken over a day ago
+// and has not been heard of since. With neither it writes nothing.
+const jfAsksDue = (db, at) => stmt(db, `UPDATE scrape_requests SET state = 'waiting', taken_at = NULL, done_at = NULL, next_at = NULL, progress_done = NULL, progress_total = NULL, progress_at = NULL
+  WHERE (state IN ('done', 'failed') AND repeat IS NOT NULL AND next_at <= ?1) OR (state = 'taken' AND max(COALESCE(progress_at, ''), COALESCE(taken_at, '')) < ?2)`, at, new Date(Date.parse(at) - JF_HANGS_HOURS * 3600000).toISOString());
+async function jfAsksFor(db) {
+  const [, open] = await batch(db, [jfAsksDue(db, now()), stmt(db, JF_ASKS_OPEN)]);
+  return (open.results || []).map(jfAskOut);
+}
+
+// Adverts the last run saw open. The roles we have with one of them count as "seen open" (applydeskOpenKey), if the team wants that (team.studioOpen).
+// The answer says only how many links came in, so nobody outside learns which adverts matter here, or that any does.
+async function jfSeen(env, data) {
+  if (!Array.isArray(data.links) || data.links.length > JF_SEEN) fail(422, `links must be a list of at most ${JF_SEEN} addresses.`);
+  const at = now(), links = [...new Set(data.links.map(jfLink).filter(Boolean).flatMap((link) => [link, agentUrlKey(link)]))];
+  if (links.length) await run(stmt(env.DB, `INSERT INTO automation_state (key, value, updated_at) SELECT DISTINCT 'applydesk-open:' || m.id, 'Scrape Studio', ?2
+    FROM (SELECT value AS url FROM json_each(?1) UNION SELECT u.value FROM json_each(?1) l JOIN job_finds j ON j.link = l.value, json_each(json_array(j.url, j.apply_url)) u WHERE u.value IS NOT NULL) s
+      CROSS JOIN matches m ON m.url = s.url JOIN applydesk_queue q ON q.match_id = m.id AND q.state IN ('ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer')
+    WHERE m.closed_at IS NULL AND m.decision <> 'declined' AND COALESCE((SELECT value ->> '$.team.studioOpen' FROM crm_settings WHERE key = 'engine'), 1) = 1
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, JSON.stringify(links), at));
+  return json({ ok: true, received: data.links.length });
+}
 
 async function jfReceive(request, env, agent) {
   const db = env.DB;
@@ -124,8 +163,9 @@ async function jfReceive(request, env, agent) {
     if (error?.status === 413) fail(413, `This post is too large. Send at most ${JF_POST_JOBS} jobs, without the text of the adverts.`);
     throw error;
   }
-  if (data.event === 'ping') return json({ ok: true, asks: await all(stmt(db, JF_ASKS_OPEN)) });
-  if (data.event !== 'jobs') fail(422, 'Send the event "jobs" or "ping".');
+  if (data.event === 'ping') return json({ ok: true, asks: await jfAsksFor(db) });
+  if (data.event === 'seen') return jfSeen(env, data);
+  if (data.event !== 'jobs') fail(422, 'Send the event "jobs", "seen" or "ping".');
   const jobs = data.jobs ?? [];
   const gone = data.gone ?? [];
   if (!Array.isArray(jobs) || !Array.isArray(gone)) fail(422, 'jobs and gone must be lists.');
@@ -162,7 +202,9 @@ async function jfReceive(request, env, agent) {
     stmt(db, JF_ASKS_OPEN),
     ...(full ? [stmt(db, JF_LISTED, list, full), stmt(db, JF_HERE, full)] : []),
     ...(end ? [stmt(db, JF_MISSING, full, at, data.open)] : []),
+    ...fitGoneStatements(db, at), // last: they look at what is closed now
   ]);
+  await fitClosedRoles(db, (results.at(-1).results || []).map((row) => row.id), at);
   const written = results[0].results || [];
   const ended = [...(results[1].results || []), ...(end ? results[6].results || [] : [])];
   const created = written.filter((row) => row.created).length;
@@ -170,13 +212,13 @@ async function jfReceive(request, env, agent) {
     dropped: ended.filter((row) => row.status === 'dropped').length, rejected: rejected.length };
   // One entry for a post that brought news, with numbers only. Sending the same post again changes nothing and logs nothing.
   if (written.length || ended.length) await run(trackActivity(db, 'agent', agent, 'Jobs received from Scrape Studio', agent.name, at, { details: counts }));
-  return json({ ok: true, counts, rejected, asks: results[3].results || [], ...(full ? { full: { here: results[5].results[0].n } } : {}) });
+  return json({ ok: true, counts, rejected, asks: (results[3].results || []).map(jfAskOut), ...(full ? { full: { here: results[5].results[0].n } } : {}) });
 }
 
 // ---------- Jobs out, for the agents that prepare applications ----------
 const JF_SELECT = `j.id, j.title, j.company, j.company_site AS companySite, j.place, j.mode, j.type, j.pay, j.department, j.url, j.apply_url AS applyUrl,
   j.posted_on AS postedOn, j.valid_until AS validUntil, j.found_on AS foundOn, j.system, j.agency, j.fresh_on AS freshOn, j.checked_at AS checkedAt, j.status, j.closed_reason AS closedReason,
-  j.updated_at AS updatedAt`;
+  j.level, j.needs_language AS needsLanguage, j.written_in AS writtenIn, j.visa, j.updated_at AS updatedAt`;
 const jfView = (row) => ({ ...row, agency: Boolean(row.agency), byHand: applydeskIsBoard(row.url, row.applyUrl) });
 
 async function jfAgentJobs(env, url) {
@@ -196,17 +238,35 @@ async function jfAgentJobs(env, url) {
 
 // ---------- Requests ----------
 const JF_ASK_SELECT = `id, kind, value, place, state, message, found, asked_at AS askedAt, taken_at AS takenAt, done_at AS doneAt`;
+const JF_ASK_STAFF = JF_ASK_SELECT + ', asked_by AS askedBy, ask_json AS ask, repeat, next_at AS nextAt, progress_done AS done, progress_total AS total, progress_at AS progressAt';
+const JF_ASKS_LAST = `SELECT ${JF_ASK_STAFF} FROM scrape_requests ORDER BY state IN ('waiting', 'taken') DESC, repeat IS NOT NULL DESC, id DESC LIMIT ${JF_ASKS_SHOWN}`;
+
+// When a request comes back by itself: weekdays at these times, Irish time. The clock is here and not in Scrape Studio, whose computer may be off:
+// what was due meanwhile waits until it looks.
+const JF_REPEATS = { morning: [[6, 30]], twice: [[6, 30], [13, 0]] };
+function jfNextAt(repeat, at) {
+  for (let day = dublinDay(new Date(at)), n = 0; n < 5; n++, day = crmNextDay(day)) {
+    if ([0, 6].includes(new Date(day + 'T12:00:00Z').getUTCDay())) continue;
+    for (const [hour, minute] of JF_REPEATS[repeat]) {
+      const time = dublinToUtc(day, hour, minute).toISOString();
+      if (time > at) return time;
+    }
+  }
+}
 
 async function jfAgentTells(request, env, agent, id) {
   const db = env.DB;
   const data = await readJson(request, 4096);
   if (!['taken', 'done', 'failed'].includes(data.state)) fail(422, 'state must be taken, done or failed.');
   const over = data.state !== 'taken';
-  const found = Number.isInteger(data.found) && data.found >= 0 ? data.found : null;
-  const at = now();
+  const count = (value) => (Number.isInteger(value) && value >= 0 && value <= 1e9 ? value : null);
+  const found = count(data.found), at = now();
   const [saved, stands] = await batch(db, [
-    stmt(db, `UPDATE scrape_requests SET state = ?2, message = COALESCE(?3, message), found = COALESCE(?4, found), taken_at = COALESCE(taken_at, ?5), done_at = ?6
-      WHERE id = ?1 AND state IN ('waiting', 'taken') RETURNING ${JF_ASK_SELECT}`, id, data.state, jfText(data.message, 300), found, at, over ? at : null),
+    // "taken" said again with done and total is how far it is.
+    stmt(db, `UPDATE scrape_requests SET state = ?2, message = COALESCE(?3, CASE WHEN state = 'taken' THEN message END), found = COALESCE(?4, found), taken_at = COALESCE(taken_at, ?5), done_at = ?6,
+        progress_done = COALESCE(?7, progress_done), progress_total = COALESCE(?8, progress_total), progress_at = CASE WHEN ?7 IS NULL AND ?8 IS NULL THEN progress_at ELSE ?5 END,
+        next_at = CASE WHEN ?6 IS NULL THEN NULL WHEN repeat = 'morning' THEN ?9 WHEN repeat = 'twice' THEN ?10 END
+      WHERE id = ?1 AND state IN ('waiting', 'taken') RETURNING ${JF_ASK_SELECT}`, id, data.state, jfText(data.message, 300), found, at, over ? at : null, count(data.done), count(data.total), jfNextAt('morning', at), jfNextAt('twice', at)),
     stmt(db, 'SELECT state FROM scrape_requests WHERE id = ?', id),
   ]);
   const ask = saved.results?.[0];
@@ -217,6 +277,45 @@ async function jfAgentTells(request, env, agent, id) {
   }
   if (over) await run(trackActivity(db, 'agent', agent, 'Scrape Studio answered a request', String(id), at, { details: { state: ask.state, kind: ask.kind, found: ask.found } }));
   return json({ ask });
+}
+
+// A search in full: exactly these fields, with these limits, on both sides (docs/SCRAPE-STUDIO.md). Never anything about a customer.
+const JF_WAYS = ['remote', 'hybrid', 'office'];
+const JF_LOOK = ['sources', 'companies', 'sites'];
+const JF_ASK_LISTS = { titles: ['Job titles', 60, 120], places: ['Places', 40, 120], levels: ['Level', JF_LEVELS], ways: ['Way of working', JF_WAYS], skills: ['Skills', 40, 120], skip: ['Never titles with', 60, 120], languages: ['Languages', 20, 40],
+  employers: ['Employers', 200, 600], look: ['Where to look', JF_LOOK] };
+const JF_ASK_NUMBERS = { days: ['Posted in the last days', 0, 365], fresh: ['Hours before a source is read again', 0, 168], most: ['Most jobs', 0, 1000] };
+const JF_ASK_STANDARD = { look: ['sources', 'companies'], most: 200 }; // always said. Job sites only when a person ticks them
+function jfAskFull(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) fail(422, 'Say what to look for.');
+  const ask = {};
+  for (const key of Object.keys(data)) if (!(key in JF_ASK_LISTS) && !(key in JF_ASK_NUMBERS) && !['similar', 'unsaid', 'need_skill'].includes(key)) fail(422, 'A request has no field ' + key.slice(0, 40) + '.');
+  for (const [key, [label, most, length]] of Object.entries(JF_ASK_LISTS)) {
+    if (data[key] === undefined) continue;
+    if (!Array.isArray(data[key]) || data[key].some((one) => typeof one !== 'string')) fail(422, label + ' must be a list.');
+    const list = [...new Set(data[key].map((one) => one.replace(/[\u0000-\u001f\u007f]+|\s+/g, ' ').trim()).filter(Boolean))];
+    if (Array.isArray(most) ? list.some((one) => !most.includes(one)) : list.length > most || list.some((one) => one.length > length)) fail(422, label + (Array.isArray(most) ? ': choose from the list.' : `: at most ${most}, each up to ${length} characters.`));
+    if (list.length) ask[key] = list;
+  }
+  for (const [key, [label, least, most]] of Object.entries(JF_ASK_NUMBERS)) {
+    if (data[key] === undefined || data[key] === null) continue;
+    if (!Number.isInteger(data[key]) || data[key] < least || data[key] > most) fail(422, `${label}: a whole number from ${least} to ${most}.`);
+    ask[key] = data[key];
+  }
+  for (const key of ['similar', 'unsaid', 'need_skill']) if (typeof data[key] === 'boolean') ask[key] = data[key];
+  if (!ask.titles) fail(422, 'Enter a job title.');
+  if (ask.titles.some((title) => title.length < 2)) fail(422, 'A job title has at least 2 letters.');
+  for (const one of ask.employers || []) if (!hcDomain(one) || hcWebmail(hcDomain(one)) || applydeskIsBoard(/^https:/i.test(one) ? one : 'https://' + one)) fail(422, 'Employers: enter their own websites. LinkedIn, Indeed and Glassdoor are not read.');
+  const full = { ...JF_ASK_STANDARD, ...ask };
+  const text = JSON.stringify(full);
+  if (text.length > 4000) fail(422, 'This request is too long. Take some titles or employers out.');
+  return { ask: text, texts: [...(full.titles), ...(full.places || []), ...(full.skills || []), ...(full.skip || []), ...(full.employers || []), ...(full.languages || [])] };
+}
+// Whole entries joined with ", " as long as they fit: what a Scrape Studio that does not know the full request looks for.
+function jfShort(list, most) {
+  let text = '';
+  for (const one of list || []) { const next = text ? text + ', ' + one : one; if (next.length > most) break; text = next; }
+  return text;
 }
 
 // What the team typed, for each kind of request. It leaves this system, so a customer's details never go in: an email address is refused.
@@ -237,6 +336,11 @@ function jfAskFrom(data) {
     if (!domain || hcWebmail(domain) || HC_JOB_HOST.test(domain)) fail(422, 'Enter the employer’s own website, for example their .com or .ie address.');
     return { kind: 'contacts', value: domain, place: '' };
   }
+  if (data.ask !== undefined) {
+    const { ask, texts } = jfAskFull(data.ask), { titles, places } = JSON.parse(ask);
+    if (texts.some((text) => text.includes('@'))) fail(422, 'Enter only job titles, places and employers. Never a customer’s name or email address.');
+    return { kind: 'search', value: jfShort(titles, 200), place: jfShort(places, 80), ask, texts };
+  }
   if (typed.length < 2) fail(422, 'Enter a job title.');
   if (/@/.test(typed + place)) fail(422, 'Enter only a job title and a place. Never a customer’s name or email address.');
   return { kind: 'search', value: typed, place };
@@ -244,19 +348,27 @@ function jfAskFrom(data) {
 
 async function jfStaffAsk(request, env, user) {
   const db = env.DB;
-  const ask = jfAskFrom(await readJson(request, 4096));
-  const at = now();
-  const [made, , same, waiting] = await batch(db, [
-    stmt(db, `INSERT INTO scrape_requests (kind, value, place, asked_by, asked_at) SELECT ?1, ?2, ?3, ?4, ?5
-      WHERE NOT EXISTS (SELECT 1 FROM scrape_requests WHERE kind = ?1 AND value = ?2 AND place = ?3 AND state IN ('waiting', 'taken'))
-        AND (SELECT COUNT(*) FROM scrape_requests WHERE state = 'waiting') < ${JF_ASKS_WAITING} RETURNING ${JF_ASK_SELECT}, asked_by AS askedBy`,
-    ask.kind, ask.value, ask.place, user.email, at),
-    trackActivity(db, 'staff', user, 'Asked Scrape Studio', ask.kind, at, { details: ask, afterWrite: true }),
-    stmt(db, `SELECT ${JF_ASK_SELECT}, asked_by AS askedBy FROM scrape_requests WHERE kind = ?1 AND value = ?2 AND place = ?3 AND state IN ('waiting', 'taken')`, ask.kind, ask.value, ask.place),
+  const data = await readJson(request, 32768), { texts, ask: full = null, ...ask } = jfAskFrom(data);
+  const repeat = data.repeat || null;
+  if (repeat && !Object.hasOwn(JF_REPEATS, repeat)) fail(422, 'Choose when it repeats: once, weekday mornings, or twice on weekdays.');
+  if (repeat && !['search', 'project'].includes(ask.kind)) fail(422, 'Only a search and reading every employer can repeat.');
+  // The words of a request are looked through for the names of our customers: no request says for whom it is.
+  const words = jfWords(...(texts || [ask.value, ask.place])), at = now();
+  const named = await stmt(db, "SELECT 1 AS yes FROM candidate_profiles WHERE instr(trim(name), ' ') > 0 AND instr(?1, ' ' || lower(trim(name)) || ' ') > 0 LIMIT 1", words).first();
+  if (named) fail(422, 'This holds the name of a customer. Enter only job titles, places and employers.');
+  if (data.preview === true) return json({ leaves: jfAskOut({ kind: ask.kind, value: ask.value, place: ask.place, ask: full }) });
+  const same = "kind = ?1 AND value = ?2 AND place = ?3 AND COALESCE(ask_json, '') = COALESCE(?4, '') AND (state IN ('waiting', 'taken') OR repeat IS NOT NULL)";
+  const [made, , there, waiting] = await batch(db, [
+    stmt(db, `INSERT INTO scrape_requests (kind, value, place, ask_json, asked_by, asked_at, repeat) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7
+      WHERE NOT EXISTS (SELECT 1 FROM scrape_requests WHERE ${same})
+        AND (SELECT COUNT(*) FROM scrape_requests WHERE state = 'waiting') < ${JF_ASKS_WAITING} RETURNING ${JF_ASK_STAFF}`,
+    ask.kind, ask.value, ask.place, full, user.email, at, repeat),
+    trackActivity(db, 'staff', user, 'Asked Scrape Studio', ask.kind, at, { details: { ...ask, ...(repeat ? { repeat } : {}) }, afterWrite: true }),
+    stmt(db, `SELECT ${JF_ASK_STAFF} FROM scrape_requests WHERE ${same}`, ask.kind, ask.value, ask.place, full),
     stmt(db, "SELECT COUNT(*) AS n FROM scrape_requests WHERE state = 'waiting'"),
   ]);
-  if (made.results?.length) return json({ ask: made.results[0] }, 201);
-  if (same.results?.length) return json({ ask: same.results[0] });
+  if (made.results?.length) return json({ ask: jfAskOut(made.results[0]) }, 201);
+  if (there.results?.length) return json({ ask: jfAskOut(there.results[0]) });
   fail(409, `${waiting.results[0].n} requests are waiting already. Scrape Studio takes them when it next runs. Cancel one, or try again later.`);
 }
 
@@ -264,11 +376,12 @@ async function jfStaffCancel(env, user, id) {
   const db = env.DB;
   const at = now();
   const [saved, , stands] = await batch(db, [
-    stmt(db, `UPDATE scrape_requests SET state = 'cancelled', done_at = ?2 WHERE id = ?1 AND state IN ('waiting', 'taken') RETURNING ${JF_ASK_SELECT}, asked_by AS askedBy`, id, at),
+    // One that repeats can be cancelled at any time. It loses its repeat, so it never comes back and is cleared away like the others (retention.mjs).
+    stmt(db, `UPDATE scrape_requests SET state = 'cancelled', done_at = ?2, repeat = NULL, next_at = NULL WHERE id = ?1 AND (state IN ('waiting', 'taken') OR repeat IS NOT NULL) RETURNING ${JF_ASK_STAFF}`, id, at),
     trackActivity(db, 'staff', user, 'Cancelled a Scrape Studio request', String(id), at, { afterWrite: true }),
     stmt(db, 'SELECT state FROM scrape_requests WHERE id = ?', id),
   ]);
-  if (saved.results?.length) return json({ ask: saved.results[0] });
+  if (saved.results?.length) return json({ ask: jfAskOut(saved.results[0]) });
   if (!stands.results?.length) fail(404, 'This request was not found.');
   fail(409, 'This request is over already.');
 }
@@ -317,12 +430,19 @@ async function jfStaffList(env, url) {
     const start = value(' ' + word);
     where.push(`(instr(j.title_words, ${start}) > 0 OR instr(j.more_words, ${start}) > 0)`);
   }
+  // The employer by its own name, not by a word anywhere: "Meta" finds "Meta" and "Meta Ireland, Ltd." and no "Metalworks".
+  const employer = field(ask.get('employer'), 'Employer', 100);
+  if (employer) where.push(`(j.company = ${value(employer)} OR instr(' ' || replace(replace(lower(j.company), ',', ' '), '.', ' ') || ' ', ${value(' ' + employer.toLowerCase().replace(/[,.]/g, ' ').trim() + ' ')}) > 0)`);
+  // The level the advert says, or its title when the advert does not say one.
+  const level = ask.get('level');
+  if (level && !JF_LEVELS.includes(level)) fail(422, 'Choose a level from the list.');
+  if (level) where.push(`(j.level = ${value(level)} OR (j.level IS NULL AND EXISTS (SELECT 1 FROM json_each(${value(JSON.stringify(FIT_LEVEL_SIGNS[level].map((word) => ' ' + word + ' ')))}) w WHERE instr(j.title_words, w.value) > 0)))`);
   const place = field(ask.get('place'), 'Place', 80);
   if (place) where.push(`(lower(COALESCE(j.mode, '')) = 'remote' OR ${searchIn('j.place', value(searchWays(place)))})`);
   const { one, list } = readTogether(db);
   const filter = where.join(' AND ');
   const at = now();
-  const [jobs, total, counts, state, key, asks, customers] = await Promise.all([
+  const [jobs, total, counts, state, key, asks, customers, closed] = await Promise.all([
     list(`SELECT ${JF_SELECT}, j.closed_at AS closedAt, j.received_at AS receivedAt,
         (SELECT COUNT(*) FROM hiring_contacts h WHERE h.company_domain = j.company_site) AS contacts,
         (SELECT COUNT(*) FROM matches m WHERE m.url = j.url) AS onLists
@@ -332,16 +452,17 @@ async function jfStaffList(env, url) {
         COALESCE(SUM(status = 'closed' AND closed_at >= ?2), 0) AS closedWeek FROM job_finds`, agentDayStart(), new Date(Date.parse(at) - 7 * 86400000).toISOString()),
     one('SELECT value FROM automation_state WHERE key = ?', JF_STATE),
     one("SELECT COUNT(*) AS n FROM agent_keys WHERE scope = 'scraper' AND revoked_at IS NULL"),
-    list(`SELECT ${JF_ASK_SELECT}, asked_by AS askedBy FROM scrape_requests ORDER BY id DESC LIMIT ${JF_ASKS_SHOWN}`),
+    list(JF_ASKS_LAST),
     // Whom new roles may be found for today: the service is on, a paid one covers finding jobs, and they are not leaving.
-    offset ? null : list(`SELECT c.id, COALESCE(NULLIF(trim(p.name), ''), c.email) AS name FROM application_permissions s JOIN candidates c ON c.id = s.candidate_id
+    offset ? null : list(`SELECT c.id, COALESCE(NULLIF(trim(p.name), ''), c.email) AS name, ${fitWaiting('c.id')} AS suggested FROM application_permissions s JOIN candidates c ON c.id = s.candidate_id
       LEFT JOIN candidate_profiles p ON p.candidate_id = c.id WHERE s.mode = 'active' AND EXISTS (SELECT 1 FROM customer_services x WHERE x.candidate_id = c.id
         AND x.removed_at IS NULL AND x.expires_on >= ? AND x.service IN ('${AGENT_KIND_SERVICES.match.join("', '")}'))
       AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = c.id) ORDER BY name COLLATE NOCASE LIMIT 500`, todayInDublin()),
+    offset ? null : fitClosedLately(list, at),
   ]);
   const studio = jfState(state?.value);
-  return json({ jobs: jobs.map(jfView), total: total.n, counts, studio: { at: studio.at || null, readSince: studio.readSince || null, open: studio.open ?? null, key: key.n > 0 }, asks,
-    ...(customers ? { customers } : {}), ...(customer ? { customer } : {}) });
+  return json({ jobs: jobs.map(jfView), total: total.n, counts, studio: { at: studio.at || null, readSince: studio.readSince || null, open: studio.open ?? null, key: key.n > 0 }, asks: asks.map(jfAskOut),
+    ...(customers ? { customers, closed } : {}), ...(customer ? { customer } : {}) });
 }
 
 function jfState(value) {
@@ -394,7 +515,7 @@ async function scrapeStudioAgentRoute(request, env, url, agent) {
   }
   if (pathname === '/api/agent/scrapes') {
     if (method !== 'GET') fail(405, 'Use GET to read the requests.');
-    return json({ asks: await all(stmt(env.DB, JF_ASKS_OPEN)) });
+    return json({ asks: await jfAsksFor(env.DB) });
   }
   const one = pathname.match(/^\/api\/agent\/scrapes\/([^/]+)$/);
   if (one) {
@@ -410,6 +531,7 @@ async function scrapeStudioStaffRoute(request, env, url, user) {
   const method = request.method;
   if (pathname === '/api/staff/jobs-found' && method === 'GET') return jfStaffList(env, url);
   if (pathname === '/api/staff/jobs-found/contacts' && method === 'GET') return jfStaffContacts(env, url);
+  if (pathname === '/api/staff/scrapes' && method === 'GET') return json({ asks: (await all(stmt(env.DB, JF_ASKS_LAST))).map(jfAskOut) });
   if (pathname === '/api/staff/scrapes' && method === 'POST') return jfStaffAsk(request, env, user);
   const one = pathname.match(/^\/api\/staff\/scrapes\/([^/]+)$/);
   if (one && method === 'DELETE') return jfStaffCancel(env, user, jfNumber(one[1]));

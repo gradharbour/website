@@ -8,7 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 const bundle = new URL('../dist/server/index.js', import.meta.url);
 const probeFile = new URL('../dist/server/job-fits-probe.mjs', import.meta.url);
 await writeFile(probeFile, (await readFile(bundle, 'utf8')).replace('export default createWorker(',
-  'export const __probe = { fit: fitJob, person: fitPerson, needles: fitNeedles, words: jfWords, declined: fitDeclinedKeys, tick: jobsFillTick, cron: automationTick };\nexport default createWorker('));
+  'export const __probe = { fit: fitJob, person: fitPerson, needles: fitNeedles, words: jfWords, declined: fitDeclinedKeys, tick: jobsFillTick, sieve: fitSieve, forCustomer: fitJobsFor };\nexport default createWorker('));
 const { __probe: P, default: worker } = await import(probeFile.href);
 await rm(probeFile);
 
@@ -189,8 +189,8 @@ let number = 0;
 function find(title, extra = {}) {
   number++;
   const job = { company: 'Employer ' + number, place: 'Dublin, Ireland', mode: 'hybrid', url: 'https://jobs.example.com/' + number, level: null, visa: null, until: null, status: 'open', ...extra };
-  put(`INSERT INTO job_finds (id, link, studio_id, title, company, place, mode, url, fresh_on, title_words, more_words, level, visa, valid_until, status, sent_by, received_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, 'scrape-studio', ?, ?)`,
-    number, job.url, 'x:' + number, title, job.company, job.place, job.mode, job.url, day(1), P.words(title), job.level, job.visa, job.until, job.status, time(), time());
+  put(`INSERT INTO job_finds (id, link, studio_id, title, company, place, mode, url, fresh_on, title_words, more_words, level, visa, valid_until, status, sent_by, received_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'scrape-studio', ?, ?)`,
+    number, job.url, 'x:' + number, title, job.company, job.place, job.mode, job.url, day(1), P.words(title), P.words(job.company, job.place), job.level, job.visa, job.until, job.status, time(), time());
   return number;
 }
 // One run, and how many calls and written rows it took.
@@ -279,7 +279,7 @@ for (let i = 0; i < 90; i++) find('Data Analyst', { company: 'Many ' + i });
 for (let i = 0; i < 40 && (await tick()).result; i++);
 for (const id of ['anna', 'c1', 'c6']) assert.equal(count("SELECT COUNT(*) AS n FROM job_fits f JOIN job_finds j ON j.id = f.job_id WHERE f.candidate_id = ? AND j.company LIKE 'Many %'", id), 90, id);
 // A job that changes is looked at again: now it says the level.
-put("UPDATE job_finds SET level = 'junior', title = 'Junior Nurse', title_words = ' junior nurse ', place = 'Cork', updated_at = ? WHERE company = 'Employer 6'", time());
+put("UPDATE job_finds SET level = 'junior', title = 'Junior Nurse', title_words = ' junior nurse ', more_words = ' employer 6 cork ', place = 'Cork', updated_at = ? WHERE company = 'Employer 6'", time());
 await tick();
 for (let i = 0; i < 4; i++) await tick();
 assert.ok(suggested('ben').includes('Junior Nurse'));
@@ -330,4 +330,217 @@ await tick(24 * 60);
 for (let i = 0; i < 3; i++) await tick();
 assert.equal(count("SELECT COUNT(*) AS n FROM matches WHERE candidate_id = 'c3'"), 10, 'enough roles wait for a decision: none is added');
 
-console.log('Jobs for a customer: which jobs fit and the step of the 5-minute check are right.');
+// The database sorts out only what the score would stop too: 9 kinds of customers, 24 titles in 22 places, asked both ways.
+{
+  sql.exec('BEGIN');
+  sql.exec('DELETE FROM job_fits');
+  sql.exec('DELETE FROM job_finds');
+  const titles = ['Data Analyst', 'Senior Data Analyst', 'Data Analyst Intern', 'Graduate Data Analyst', 'Junior Data Analyst', 'Data Analyst II', 'Lead Data Analyst', 'Principal Data Analyst', 'Head of Data Analyst Team', 'Trainee Data Analyst',
+    'Junior/Senior Data Analyst', 'Data Analyst (Remote)', 'Entry Level Data Analyst', 'Data Analyst, Lead Generation', 'Senior Graduate Data Analyst', 'Director, Data Analyst', 'Data Analyst Internship', 'Sr Data Analyst', 'Data Analyst - Hybrid', 'Mid Level Data Analyst', 'Experienced Data Analyst'];
+  const places = ['', 'Dublin', 'Dublin, Ireland', 'Dublin, Ohio', 'Cork', 'Cork, Ireland', 'Cork or Dublin', 'Ireland', 'Remote', 'Remote, Ireland', 'Remote, United States', 'Europe', 'London', 'Belfast, Northern Ireland', 'München', 'Berlin, Germany', 'Germany', 'Hybrid', 'On site', 'Springfield', 'Dublin 2', 'Galway / London'];
+  for (const title of titles) for (const place of places) for (const mode of ['', 'remote', 'hybrid', 'office']) for (const level of [null, ...(place === 'Dublin' ? ['intern', 'senior', 'lead', 'junior'] : [])]) find(title, { place, mode, level });
+  const everyJob = rows('SELECT id, title, company, place, mode, level, fresh_on AS freshOn FROM job_finds');
+  let sorted = 0;
+  for (const extra of [{}, { seniority: 'mid' }, { seniority: 'senior' }, { seniority: 'lead' }, { seniority: '', roles: 'Data Analyst, Senior Data Analyst' }, { locations: 'Ireland' }, { locations: 'Cork, London' }, { locations: 'Berlin', city: 'Berlin', relocate: 'yes' }, { locations: 'Anywhere' }, { locations: 'Munich', city: 'Galway' }]) {
+    const who = customer(extra);
+    const asked = await P.forCustomer((query, ...args) => new Statement(query).bind(...args).read().results, 'anna', who, false, {}, { at: '9999', id: 0 }, 100000);
+    const kept = new Set(asked.map((row) => row.id));
+    for (const row of everyJob) if (!kept.has(row.id)) assert.ok(P.fit(row, who).stop, JSON.stringify([extra, row, P.fit(row, who)]));
+    sorted += everyJob.length - kept.size;
+  }
+  assert.ok(sorted > everyJob.length * 3, 'and it sorts out many: ' + sorted + ' of ' + everyJob.length * 10);
+  sql.exec('ROLLBACK');
+}
+
+// ---------- Part 3: the team adds, skips and takes back ----------
+// The site as a browser and Scrape Studio see it. Two customers stand beside each other in every step: Vera is worked on, Will must stay as he is.
+const origin = 'https://gradharbour.example';
+const as = (id) => ({ 'oai-authenticated-user-id': id, 'oai-authenticated-user-email': id + '@example.com' });
+let ip = 1;
+async function call(path, { method = 'GET', data, headers = as('admin') } = {}, status = 200) {
+  calls = 0;
+  const response = await worker.fetch(new Request(origin + path, { method, headers: { origin, ...headers, 'CF-Connecting-IP': '192.0.2.' + (ip++ % 250 + 1), ...(data ? { 'content-type': 'application/json' } : {}) }, body: data ? JSON.stringify(data) : undefined }), env);
+  const text = await response.text();
+  used = calls;
+  assert.equal(response.status, status, method + ' ' + path + ' ' + text.slice(0, 300));
+  return text ? JSON.parse(text) : {};
+}
+for (const id of ['owner', 'admin', 'desk']) await call('/api/account', { method: 'POST', headers: as(id) });
+await call('/api/staff/access', { method: 'PUT', headers: as('owner'), data: { email: 'admin@example.com', role: 'admin', enabled: true } });
+await call('/api/staff/access', { method: 'PUT', headers: as('owner'), data: { email: 'desk@example.com', role: 'bookings', enabled: true } });
+sql.exec("UPDATE application_permissions SET mode = 'paused'"); // everybody of part 2 rests
+clock = Date.now() - 3600000;
+const wishes = { roles: 'Chemist', locations: 'Cork', city: 'Cork' };
+person('vera', wishes);
+person('will', wishes);
+for (let i = 1; i <= 12; i++) find('Chemist', { company: 'Lab ' + i, place: 'Cork, Ireland' });
+await tick();
+for (let i = 0; i < 3; i++) await tick(1);
+const fits = (customer, state = '') => call('/api/staff/job-fits?customer=' + customer + (state ? '&state=' + state : ''));
+const change = (data, status, headers) => call('/api/staff/job-fits', { method: 'POST', data, headers }, status);
+// A day has a limit of rows the step may read, so a first look at many customers never eats what the pages need. The next day it goes on.
+const full = JSON.parse(rows("SELECT value FROM automation_state WHERE key = 'jobs-fill'")[0].value);
+put("UPDATE automation_state SET value = ? WHERE key = 'jobs-fill'", JSON.stringify({ ...full, more: true, read: 2000000 }));
+assert.deepEqual(await tick(), { result: null, wrote: 0 });
+put("UPDATE automation_state SET value = ? WHERE key = 'jobs-fill'", JSON.stringify({ ...full, more: true, read: 1999999 }));
+assert.ok((await tick()).result);
+// Who may: owners and admins. Nobody else learns anything.
+await call('/api/staff/job-fits?customer=vera', { headers: {} }, 401);
+for (const who of ['vera', 'desk']) { await call('/api/staff/job-fits?customer=vera', { headers: as(who) }, 403); await change({ customer: 'vera', action: 'skip', jobs: [1] }, 403, as(who)); }
+await call('/api/staff/job-fits', {}, 422);
+await call('/api/staff/job-fits?customer=nobody', {}, 404);
+await call('/api/staff/job-fits?customer=vera&state=odd', {}, 422);
+await call('/api/staff/job-fits', { method: 'PUT', data: {} }, 405);
+const willBefore = JSON.stringify([await fits('will'), rows("SELECT * FROM job_fits WHERE candidate_id = 'will' ORDER BY job_id")]);
+const pageOf = async (id) => JSON.stringify([await call('/api/progress', { headers: as(id) }), await call('/api/me/details', { headers: as(id) })]);
+const veraPage = await pageOf('vera');
+let view = await fits('vera');
+assert.ok(used <= 5, 'one customer in few calls: ' + used);
+assert.deepEqual([view.counts, view.jobs.length, view.last, view.customer.why, view.customer.mode, view.customer.minFit], [{ suggested: 12, added: 0, skipped: 0 }, 12, null, null, 'suggest', 70]);
+assert.deepEqual([view.customer.name, view.customer.roles, view.customer.places], ['vera@example.com', ['Chemist'], ['Cork']]);
+assert.ok(view.jobs.every((job) => job.score >= 70 && job.why[0] === 'Title fits' && job.blocked === null));
+assert.equal((await call('/api/staff/jobs-found')).customers.find((one) => one.id === 'vera').suggested, 12, 'the number beside her name');
+const ids = view.jobs.map((job) => job.id);
+
+// Add eight. A second press adds nothing, and nobody decided anything.
+let answer = await change({ customer: 'vera', action: 'add', jobs: ids.slice(0, 8) });
+assert.ok(used <= 7, 'adding took ' + used + ' calls');
+assert.deepEqual([answer.added.length, answer.left], [8, []]);
+const batchId = answer.batch;
+const again = await change({ customer: 'vera', action: 'add', jobs: ids.slice(0, 8) });
+assert.deepEqual([again.added, again.batch, new Set(again.left.map((one) => one.why)).size, again.left[0].why], [[], null, 1, 'It is on the list already.']);
+const roles = () => rows("SELECT m.id, m.decision, m.closed_at AS closed, m.closed_reason AS why, m.source, m.notes, q.state, q.note FROM matches m LEFT JOIN applydesk_queue q ON q.match_id = m.id WHERE m.candidate_id = 'vera' ORDER BY m.rowid");
+assert.equal(roles().length, 8);
+assert.ok(roles().every((role) => role.decision === 'pending' && role.state === 'ready-to-decide' && role.source === 'Jobs found' && role.notes === '' && role.note === null));
+assert.equal(count("SELECT COUNT(*) AS n FROM application_cv_versions"), 0);
+view = await fits('vera', 'added');
+assert.deepEqual([view.counts, view.last.batch, view.last.n, view.last.who], [{ suggested: 4, added: 8, skipped: 0 }, batchId, 8, 'admin@example.com']);
+assert.ok(view.jobs.every((job) => job.match && job.queue === 'ready-to-decide'));
+assert.equal(await pageOf('vera'), veraPage, 'the customer sees nothing of it: the page is the same as before');
+
+// The team works on three of them. Undo takes the other five off and leaves those.
+const [decided, withCv, taken] = roles();
+put("UPDATE matches SET decision = 'approved', decided_at = ? WHERE id = ?", time(), decided.id);
+put("INSERT INTO application_cv_versions (id, candidate_id, match_id, filename, bytes, created_at) VALUES ('cv-v', 'vera', ?, 'cv.pdf', 10, ?)", withCv.id, time());
+put("UPDATE applydesk_queue SET taken_by = 'owner@example.com', taken_at = ? WHERE match_id = ?", new Date().toISOString(), taken.id);
+assert.deepEqual(await change({ customer: 'vera', action: 'undo', batch: batchId }), { done: 5, stay: 3 });
+assert.deepEqual(roles().map((role) => [role.closed ? 'closed' : 'open', role.why, role.state]), [...Array(3).fill(['open', null, 'ready-to-decide']), ...Array(5).fill(['closed', 'Taken off the list again.', 'closed'])]);
+assert.deepEqual(await change({ customer: 'vera', action: 'undo', batch: batchId }), { done: 0, stay: 3 }, 'a second press takes nothing more');
+assert.equal(rows('SELECT decision FROM matches WHERE id = ?', decided.id)[0].decision, 'approved');
+assert.equal((await fits('vera', 'skipped')).counts.skipped, 5);
+const offNames = rows("SELECT company FROM matches WHERE candidate_id = 'vera' AND closed_at IS NOT NULL").map((row) => '"' + row.company + '"'), veraNow = await pageOf('vera');
+assert.ok(offNames.length === 5 && !/Taken off/.test(veraNow) && !offNames.some((name) => veraNow.includes(name)), 'and a role that was taken off is not there either');
+// What was taken off does not come back by itself, also not when the advert changes, but a person can add it again: it is the same role.
+for (let i = 0; i < 2; i++) await tick();
+const off = (await fits('vera', 'skipped')).jobs[0];
+assert.equal(off.fit, 'undone');
+answer = await change({ customer: 'vera', action: 'add', jobs: [off.id] });
+assert.deepEqual([answer.added.length, answer.added[0].match, roles().length], [1, off.match, 8]);
+assert.deepEqual(roles().find((role) => role.id === off.match), { id: off.match, decision: 'pending', closed: null, why: null, source: 'Jobs found', notes: '', state: 'ready-to-decide', note: null });
+assert.deepEqual(await change({ customer: 'vera', action: 'undo', jobs: [off.id] }), { done: 1, stay: 0 }, 'one alone can be taken off as well');
+// Skipped, and back.
+const skipped = ids.slice(8, 10);
+assert.deepEqual(await change({ customer: 'vera', action: 'skip', jobs: skipped }), { done: 2 });
+assert.deepEqual((await fits('vera')).counts, { suggested: 2, added: 3, skipped: 7 });
+for (let i = 0; i < 2; i++) await tick();
+assert.equal((await fits('vera')).counts.suggested, 2, 'a skipped job does not come back by itself');
+assert.deepEqual(await change({ customer: 'vera', action: 'back', jobs: [skipped[0], off.id] }), { done: 2 });
+assert.deepEqual((await fits('vera')).counts, { suggested: 4, added: 3, skipped: 5 });
+assert.equal((await fits('vera')).jobs.find((job) => job.id === off.id).blocked, null);
+assert.equal((await change({ customer: 'vera', action: 'add', jobs: [off.id] })).added[0].match, off.match, 'suggested again and added again is still the same role');
+for (const [bad, status] of [[{ action: 'odd', jobs: [1] }, 422], [{ action: 'add' }, 422], [{ action: 'add', jobs: [] }, 422], [{ action: 'add', jobs: ['1'] }, 422], [{ action: 'add', jobs: Array.from({ length: 101 }, (_, i) => i + 1) }, 422], [{ action: 'undo' }, 422]]) await change({ customer: 'vera', ...bad }, status);
+assert.equal((await change({ customer: 'vera', action: 'add', jobs: [999999] })).left[0].why, 'This job was not found.');
+
+// From the list of all jobs: one that was not suggested. It is the team's choice, so a stop does not hold it back. The same job on another site gets a note.
+const strange = find('Senior Chemist', { company: 'Far Lab', place: 'Berlin' }), double = find('Chemist', { company: rows('SELECT company FROM matches WHERE id = ?', decided.id)[0].company, place: 'Cork', url: 'https://other.example.org/lab' });
+answer = await change({ customer: 'vera', action: 'add', jobs: [strange, double] });
+assert.equal(answer.added.length, 2);
+assert.match(answer.added.find((one) => one.job === double).note, /Looks like a duplicate/);
+assert.deepEqual(rows("SELECT score, why_json AS why FROM job_fits WHERE candidate_id = 'vera' AND job_id = ?", strange), [{ score: 0, why: '["Added by hand: level senior"]' }]);
+// The same job for at most two customers (team.sameJob).
+person('xena', wishes); person('yann', wishes);
+for (let i = 0; i < 4; i++) await tick();
+const popular = (await fits('xena')).jobs.find((job) => !job.others).id;
+for (const id of ['xena', 'yann']) assert.equal((await change({ customer: id, action: 'add', jobs: [popular] })).added.length, 1);
+answer = await change({ customer: 'will', action: 'add', jobs: [popular] });
+assert.deepEqual([answer.added, answer.left], [[], [{ job: popular, why: '2 other customers have it on the list.' }]]);
+assert.equal((await fits('will')).jobs.find((job) => job.id === popular).blocked, '2 others have it');
+// Paused, and leaving: nothing new is begun. Taking off and skipping still work.
+put("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'yann'");
+assert.match((await change({ customer: 'yann', action: 'add', jobs: [ids[0]] }, 409)).error, /paused\. Nothing was changed/);
+assert.equal((await fits('yann')).customer.why, 'Their application service is paused.');
+assert.deepEqual(await change({ customer: 'yann', action: 'undo', jobs: [popular] }), { done: 1, stay: 0 });
+put("INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES ('xena', ?)", time());
+assert.match((await change({ customer: 'xena', action: 'add', jobs: [ids[0]] }, 409)).error, /delete their data/);
+// Will: nobody touched his list. (The number of others who have a job is the only thing that moved.)
+assert.deepEqual(rows("SELECT * FROM job_fits WHERE candidate_id = 'will' AND job_id <= ? ORDER BY job_id", Math.max(...ids)), JSON.parse(willBefore)[1].map((row) => ({ ...row })));
+assert.equal(count("SELECT COUNT(*) AS n FROM matches WHERE candidate_id = 'will'"), 0);
+// Every action is in the log, under the customer's name and with who did it.
+assert.deepEqual(rows("SELECT DISTINCT action, actor_email AS who FROM staff_activity WHERE candidate_id = 'vera' AND action LIKE 'Jobs found%' ORDER BY action"),
+  ['Jobs found added to the list', 'Jobs found skipped', 'Jobs found suggested again', 'Jobs found taken off the list'].map((action) => ({ action, who: 'admin@example.com' })));
+
+// ---------- Part 4: an advert closes ----------
+const studio = (await call('/api/staff/agents', { method: 'POST', headers: as('owner'), data: { name: 'scrape-studio', scope: 'scraper' } }, 201)).key;
+const said2 = [];
+async function studioSays(data) {
+  const response = await worker.fetch(new Request(origin + '/api/agent/jobs', { method: 'POST', headers: { authorization: 'Bearer ' + studio, 'content-type': 'application/json' }, body: JSON.stringify(data) }), env);
+  const text = await response.text();
+  assert.equal(response.status, 200, text);
+  said2.push(text);
+  return JSON.parse(text);
+}
+const gone = (job, how) => ({ id: 'x:' + job, how, reason: 'The page says so.', url: rows('SELECT url FROM job_finds WHERE id = ?', job)[0].url });
+person('zoe', { ...wishes, roles: 'Pilot' }); person('abe', { ...wishes, roles: 'Pilot' });
+const [shut, lost, held, chosen2, spare] = ['A', 'B', 'C', 'D', 'E'].map((name) => find('Pilot', { company: 'Air ' + name, place: 'Cork' }));
+for (let i = 0; i < 3; i++) await tick();
+await change({ customer: 'zoe', action: 'add', jobs: [shut, lost, held, chosen2] });
+const roleOf = (job, id = 'zoe') => rows('SELECT m.id, m.closed_at IS NOT NULL AS closed, m.closed_reason AS why, m.decision, q.state FROM matches m JOIN job_finds j ON j.url = m.url LEFT JOIN applydesk_queue q ON q.match_id = m.id WHERE j.id = ? AND m.candidate_id = ?', job, id)[0];
+put("UPDATE applydesk_queue SET taken_by = 'owner@example.com', taken_at = ? WHERE match_id = ?", new Date().toISOString(), roleOf(held).id);
+put("UPDATE matches SET decision = 'approved', decided_at = ? WHERE id = ?", time(), roleOf(chosen2).id);
+assert.equal((await fits('abe')).counts.suggested, 5);
+// Off from the start: the suggestions go, the roles stay.
+await studioSays({ event: 'jobs', gone: [gone(shut, 'closed')] });
+assert.equal((await fits('abe')).counts.suggested, 4, 'the suggestion for a closed advert is gone at once');
+assert.equal(roleOf(shut).closed, 0, 'no role closes by itself until the team wants it');
+// On. The advert opens again and closes again; one is only "dropped".
+put("INSERT INTO crm_settings (key, value, updated_by, updated_at) VALUES ('engine', '{\"team\":{\"autoClose\":true}}', 'owner@example.com', ?)", time());
+const record = (job) => { const row = rows('SELECT * FROM job_finds WHERE id = ?', job)[0]; return { id: row.studio_id, title: row.title, company: row.company, place: row.place, mode: row.mode, url: row.url, posted: row.fresh_on }; };
+await studioSays({ event: 'jobs', jobs: [record(shut)] });
+await studioSays({ event: 'jobs', gone: [gone(shut, 'closed'), gone(lost, 'dropped'), gone(held, 'closed'), gone(chosen2, 'closed')] });
+assert.deepEqual([roleOf(shut), roleOf(lost).closed, roleOf(held).closed, roleOf(chosen2).closed], [{ id: roleOf(shut).id, closed: 1, why: 'The advert is closed.', decision: 'pending', state: 'closed' }, 0, 0, 0], '"dropped", a role somebody holds and a decided one stay');
+assert.equal((await fits('abe')).counts.suggested, 1, 'all four suggestions of the other customer are gone');
+assert.deepEqual(rows("SELECT actor_kind AS kind, subject_id AS role, candidate_id AS customer FROM staff_activity WHERE action = 'Role closed with its advert'"), [{ kind: 'system', role: roleOf(shut).id, customer: 'zoe' }]);
+const { closed } = await call('/api/staff/jobs-found');
+assert.deepEqual(closed.map((one) => [one.match, one.customer, one.company, one.role]), [[roleOf(shut).id, 'zoe', 'Air A', 'Pilot']]);
+// Put back for a day, by the right customer only, and once.
+await change({ customer: 'abe', action: 'reopen', match: roleOf(shut).id }, 409);
+assert.deepEqual(await change({ customer: 'zoe', action: 'reopen', match: roleOf(shut).id }), { done: 1 });
+assert.deepEqual(roleOf(shut), { id: roleOf(shut).id, closed: 0, why: null, decision: 'pending', state: 'ready-to-decide' });
+await change({ customer: 'zoe', action: 'reopen', match: roleOf(shut).id }, 409);
+await studioSays({ event: 'jobs', gone: [gone(shut, 'closed')] });
+assert.equal(roleOf(shut).closed, 0, 'told once more that it is closed: it stays as the person left it');
+put("UPDATE matches SET closed_at = ?, closed_reason = 'The advert is closed.' WHERE id = ?", new Date(Date.now() - 25 * 3600000).toISOString(), roleOf(shut).id);
+await change({ customer: 'zoe', action: 'reopen', match: roleOf(shut).id }, 409);
+// Nobody acts for a paused customer, not even to close something.
+await studioSays({ event: 'jobs', jobs: [record(spare)] });
+await change({ customer: 'zoe', action: 'add', jobs: [spare] });
+put("UPDATE applydesk_autopilot SET running = 0 WHERE candidate_id = 'zoe'");
+await studioSays({ event: 'jobs', gone: [gone(spare, 'closed')] });
+assert.equal(roleOf(spare).closed, 0);
+// A change of an advert: its suggestions go and the next look says whether it still fits.
+const willHas = async () => (await fits('will')).jobs.map((job) => job.id);
+const moved = (await willHas()).find((job) => job !== popular), moving = record(moved);
+await studioSays({ event: 'jobs', jobs: [{ ...moving, place: 'Berlin, Germany' }] });
+assert.ok(!(await willHas()).includes(moved));
+clock = Date.now() + 120000;
+for (let i = 0; i < 4; i++) await tick();
+assert.ok(!(await willHas()).includes(moved), 'in another country it does not fit');
+
+// Nothing that leaves for Scrape Studio holds a customer: no name, email, id or number of them.
+const everything = said2.join('\n');
+assert.ok(said2.length >= 7 && !/vera|will|xena|yann|zoe|abe|Marked|example\.com|candidate|customer/i.test(everything), 'an answer names a customer');
+// And the customer's own copy of their data holds the log of what the team did, not what we suggested to ourselves.
+const copyOf = JSON.stringify(await call('/api/application-service/export', { headers: as('vera') }));
+assert.ok(copyOf.includes('Jobs found added to the list') && !/why_json|Title fits|Added by hand|minFit|"score"/.test(copyOf), 'their copy says that the team worked on their list, never a score or a reason');
+
+console.log('Jobs for a customer: which jobs fit, the step of the 5-minute check, adding, skipping, taking back and closed adverts are right.');

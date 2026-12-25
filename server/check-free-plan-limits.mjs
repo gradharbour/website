@@ -97,7 +97,7 @@ const READS = ['/api/session', '/api/staff/changes', '/api/staff/changes?since=1
   '/api/staff/crm/deals', '/api/staff/crm/lists', '/api/staff/crm/imports', '/api/staff/crm/settings', '/api/staff/crm/templates', `/api/staff/crm/channels?from=${from}&to=${today}`, '/api/staff/crm/person?email=customer0@example.net',
   '/api/staff/crm/export', '/api/staff/crm/export?sheet=People', '/api/staff/contact', '/api/staff/support', '/api/staff/employer-inbox', '/api/staff/whatsapp', '/api/staff/mail-drafts', '/api/staff/tasks', `/api/staff/calendar?from=${today}&to=${to}`,
   '/api/staff/workflow', '/api/staff/workflow?customer=c0', '/api/staff/workflow/customers', '/api/staff/workflow/layout', '/api/staff/automations', '/api/staff/automation-keys', '/api/staff/knowledge', '/api/staff/knowledge/export',
-  '/api/staff/access', '/api/staff/agents', '/api/staff/launch', '/api/staff/company',
+  '/api/staff/jobs-found', '/api/staff/jobs-found?customer=c0', '/api/staff/jobs-found/contacts', '/api/staff/job-fits?customer=c0', '/api/staff/scrapes', '/api/staff/access', '/api/staff/agents', '/api/staff/launch', '/api/staff/company',
   '/api/staff/engine', '/api/staff/engine?customer=c0', '/api/staff/engine/runs', '/api/staff/engine/runs?customer=c0&state=done', '/api/staff/engine/runs/r-limits-0000', '/api/staff/engine/defaults', '/api/staff/candidates/c0/engine', '/api/staff/candidates/c0/facts'];
 const heavy = [];
 for (const path of READS) {
@@ -225,7 +225,7 @@ assert.equal(signups(), 1, 'one run for one sign-up');
 // day, and until 24 Dec 2026 one run read about 330,000 at 20,000 roles. The database's own plan says SCAN for that. What is due once an
 // hour (follow-ups, the lights of the steps) may.
 const GROWING = ['matches', 'applications', 'applydesk_queue', 'applydesk_runs', 'engine_runs', 'engine_orders', 'staff_activity', 'staff_tasks', 'application_cv_versions', 'application_updates', 'application_status_events',
-  'automation_state', 'automation_runs', 'support_messages', 'agent_records', 'service_mail', 'job_finds'];
+  'automation_state', 'automation_runs', 'support_messages', 'agent_records', 'service_mail', 'job_finds', 'job_fits'];
 const scans = (statements) => [...new Set(statements.flatMap(({ query, args }) => {
   const names = new Map([...query.matchAll(/\b(?:FROM|JOIN|UPDATE)\s+(\w+)(?:\s+(?:AS\s+)?(\w+))?/gi)].flatMap(([, table, alias]) => [[table, table], [alias, table]]));
   return sql.prepare('EXPLAIN QUERY PLAN ' + query).all(...args).map((row) => row.detail.match(/^SCAN (\w+)/)?.[1]).filter((name) => GROWING.includes(names.get(name)))
