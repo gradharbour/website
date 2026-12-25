@@ -186,7 +186,7 @@ function jobs(pane, { applications, cvLimits }) {
   if (wanted) setTimeout(() => {
     const row = list.querySelector('[data-role="' + CSS.escape(wanted.id) + '"]');
     row?.classList.add('is-focus');
-    row?.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    row?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   });
   return part('', el('div', { class: 'cd-ws-tools' }, el('label', {}, 'Show', select), el('label', { class: 'cd-ws-find' }, 'Find', search)), count, list);
 }

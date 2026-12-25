@@ -419,6 +419,9 @@ try {
     // An address with a role in it, as the customer's dashboard and the Apply queue link to; then a link to another screen closes the window.
     await page.goto('/staff#customers?customer=ada&tab=jobs&job=a-' + acme);
     await page.sees('.cd-ws .cd-role.is-focus[open]', 'Acme GmbH');
+    // Its name stands under the tabs, however long the opened role is: the tabs cover what is behind them.
+    await page.until(`(() => { const tabs = document.querySelector('.cd-ws-tabs').getBoundingClientRect().bottom, name = document.querySelector('.cd-role.is-focus summary').getBoundingClientRect().top;
+      return document.querySelector('.cd-role.is-focus .st-role') && name >= tabs && name < tabs + 60; })()`, 'the name of the role under the tabs');
     await page.run(`location.hash = '#tasks'`);
     await page.gone('.cd-ws');
     await place(page, '#tasks');
