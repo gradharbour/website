@@ -353,7 +353,7 @@ class Hour(Engine):
         if d["eval_verdict"] == "build":
             for name in ("resume", "letter"):
                 demo = base.DEMO / json.loads((base.DEMO / "data" / "applications.json").read_text(encoding="utf-8"))["fernway-digital-marketing-executive"][name]
-                (folder / "resumes" / f"{name}-{code}.docx").write_bytes(base.word(demo.read_bytes(), id, role["company"]))
+                (folder / "resumes" / f"{name}-{code}.docx").write_bytes(base.word(demo.read_bytes(), id, role["company"], ("Digital Marketing Executive", d["role"])))
             (folder / "resumes" / f"resume-{code}.pdf").write_bytes(base.pdf(f"{id} {code} {role.get('step')}"))
             (folder / "resumes_md" / f"{code}_v8.md").write_text("# CV", encoding="utf-8")
             self.edit(cid, job, status="tailored", resume=f"resumes/resume-{code}.docx", letter=f"resumes/letter-{code}.docx", resume_md=f"resumes_md/{code}_v8.md", keywords="email",

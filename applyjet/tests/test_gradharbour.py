@@ -238,11 +238,16 @@ def theirs(data, id):
     return data
 
 
-def word(data, id, company):
+def word(data, id, company, *changes):
+    """The same Word file for another person and another company. A letter names the company, and says nothing that the facts do not have."""
+    changes = (("Fernway Software", company), ("I can start 4 weeks after an offer. ", ""), *changes)
     out = io.BytesIO()
     with zipfile.ZipFile(io.BytesIO(data)) as old, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as new:
         for item in old.infolist():
-            new.writestr(item, theirs(old.read(item), id) if item.filename.endswith(".xml") else old.read(item))
+            text = theirs(old.read(item), id) if item.filename.endswith(".xml") else old.read(item)
+            for a, b in changes if item.filename == "word/document.xml" else ():
+                text = text.replace(a.encode(), b.encode())
+            new.writestr(item, text)
         new.comment = f"{id} {company}".encode()                 # so that every file is different
     return out.getvalue()
 
@@ -719,6 +724,21 @@ class Limits(World):
         self.assertEqual(did, {("close", second): "updated"})    # results still go
         self.assertTrue(any("gets no new work now: paused" in w for w in waits), waits)
         self.assertEqual(len(self.there("p-nora")["cvs"]), 2)
+
+    def test_untrue_letter(self):
+        """a letter that says something the facts do not have, or that was written for another company, stays here with the reason, however it got its place"""
+        self.customers("p-nora")
+        for company, change, reason in (("Acme Foods", ("31%", "71%"), "not in the facts: 71%"), ("Globex", ("join Globex", "join Initech"), "it does not name the company (Globex)")):
+            with self.subTest(company):
+                job = self.job("p-nora", company)
+                letter = self.home / "clients" / "nora-byrne" / self.get("p-nora", job)["letter"]
+                good = letter.read_bytes()
+                letter.write_bytes(word(good, "p-nora", company, change))
+                did, waits, _ = self.push("nora-byrne", "--job", job)
+                self.assertEqual(did, {("match", job): "created"})
+                self.assertIn(reason, " ".join(waits))
+                letter.write_bytes(good)
+                self.assertEqual(self.push("nora-byrne", "--job", job)[0], {("cv", job): "created"})
 
     def test_job_search_only(self):
         """a customer who bought only the search for jobs: the role goes, no CV goes, and nobody here goes on with it"""

@@ -1142,6 +1142,11 @@ class Job:
         if score is None and new:
             raise Waits("the CV has no ATS score yet: python tools/applyjet.py gates")
         self.checked(docx)
+        if "letter" in need and not self.past:                   # whoever wrote it, and however it got its place
+            with ws.acting(self.run.cid):
+                wrong = truth.untrue(letter, self.d.get("role") or "", self.d.get("company") or "")
+            if wrong:
+                raise Waits(f"the cover letter: {'; '.join(wrong)[:300]}. Correct it and build it again: python tools/applyjet.py letter")
         if new and not self.past:
             mark = self.kept(source)
             if not mark:
