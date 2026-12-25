@@ -290,6 +290,11 @@ function lastPart(item) {
       toast('Stopped. We will not apply for this role.');
     } catch (error) { tell(said, error.message, true); }
     await read('progress', { fresh: true }).catch(() => {});
+    if (said.hidden || said.isConnected || open?.item.id !== item.id) return;
+    // It was not stopped, and the role was drawn again as it is now (we had just sent it, for example): the answer goes with it.
+    open.content.querySelector('[data-part="last"]')?.append(said);
+    said.tabIndex = -1;
+    said.focus();
   } });
   return el('section', { class: 'cp-stop', 'data-part': 'last' }, el('div', { class: 'cp-actions' }, ask, stop), box, said);
 }

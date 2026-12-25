@@ -547,6 +547,16 @@ try {
     await page.gone('.d-sheet');
     assert.deepEqual(page.problems, [], DOWN);
     await page.close();
+    // The team sent it a moment before "Yes, stop": the role is drawn as it is now, and the page says that it was not stopped.
+    const late = await show('ada', '/dashboard#applications?job=p-2');
+    await late.click('.cp-stop > .cp-actions > button');
+    write("INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at, submitted_on) VALUES ('late', 'p-2', 'submitted', '', '', ?, ?, ?)", iso(0), iso(0), iso(0).slice(0, 10));
+    await late.click('.d-sheet .c-confirm button', 'Yes, stop');
+    await late.sees('.d-sheet .cp-next', 'We watch for an answer.');
+    await late.sees('.d-sheet .cp-stop [role="status"]', 'We already applied for this role, so it cannot be stopped here. Send us a message if you want to withdraw.');
+    await late.until(`document.activeElement.textContent.startsWith('We already applied')`, 'the answer in view');
+    write("DELETE FROM applications WHERE id = 'late'");
+    await late.close();
     console.log('Passed Jobs: search, steps, one role with its papers and history, stopped with a second step.');
   }
 
