@@ -54,12 +54,14 @@ jobs:
           PYTHONUTF8: '1'
         run: |
           python tests/run_tests.py
+          failed=0
           for test in tests/test_*.py; do
             echo "== $test"
-            python "$test" 2>&1 | tee "$RUNNER_TEMP/said.log"
+            python "$test" 2>&1 | tee "$RUNNER_TEMP/said.log" || failed=1
             # Without a built Worker these would quietly talk to the small stand-in, or leave everything out.
-            case "$test" in tests/test_gradharbour*) grep -q "GradHarbour's real code, on this computer" "$RUNNER_TEMP/said.log";; esac
+            case "$test" in tests/test_gradharbour*) grep -q "GradHarbour's real code, on this computer" "$RUNNER_TEMP/said.log" || failed=1;; esac
           done
+          exit $failed # after all of them, so that one run shows everything that is wrong
       - name: The two self checks
         working-directory: applyjet
         run: |

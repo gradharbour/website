@@ -204,6 +204,7 @@ class Repairs(Engine):
         self.assertEqual(self.there("p-nora")["cvs"], [])
         path = self.home / "clients" / "nora-byrne" / "resumes" / "CV-acme-foods.docx"
         path.write_bytes(base.word(path.read_bytes(), "p-nora", "a newer version"))
+        path.with_suffix(".pdf").write_bytes(base.pdf("p-nora a newer version"))     # with its PDF: not every computer has LibreOffice
         self.checked("p-nora", job)
         self.assertEqual(self.push()[0], {("cv", job): "created"})
         second = self.job("p-nora", "Globex")
