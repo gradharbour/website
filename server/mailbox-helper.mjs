@@ -8,12 +8,7 @@
 const MAILBOX_ASK_MINUTES = 120;
 const MAILBOX_SEEN = 300;
 
-// ---------- For the HR emails (part 18). Until then nothing is handed out. ----------
-// mailbox: { candidateId, address, provenAddress, name, connectedAt, canSend, consentAt, forwardingOk }. provenAddress is what the helper read from its own Google account in this very question.
-// outreachNext answers { mail, askAgainAt } or { look, askAgainAt }: at most one email, { id, to, subject, text, html, messageId, thread, sendBefore, cv }.
-async function outreachNext() { return null; }
-// report: { id, act, result, gmailId, threadId, rfcId, error }. An id of another customer is refused.
-async function outreachReport() { return null; }
+// outreachNext and outreachReport are in server/outreach.mjs.
 
 const mailboxGone = () => json({ error: 'This key is not valid any more. The helper stops.', stop: true }, 410);
 
@@ -39,7 +34,7 @@ async function mailboxNext(env, box, sent, at) {
   const later = (minutes) => new Date(Date.parse(at) + minutes * 60000).toISOString();
   // An account that is being deleted: nothing leaves in its name. The key ends with the account.
   if (box.deleting) return json({ askAgainAt: later(24 * 60) });
-  if (!sameMailbox(provenAddress, address)) return json({ askAgainAt: later(24 * 60), wrongMailbox: true });
+  if (!sameMailbox(provenAddress, address)) { await outreachWrongMailbox(env, box.id, at); return json({ askAgainAt: later(24 * 60), wrongMailbox: true }); }
   const mailbox = { candidateId: box.id, address, provenAddress, connectedAt: box.helperSince, canSend: true, forwardingOk: Boolean(box.heardAt && box.heardAt > applydeskHoursAgo(at, JOBS_SILENT_DAYS * 24)) };
   const next = await outreachNext(env, mailbox, at);
   return json({ askAgainAt: later(MAILBOX_ASK_MINUTES), ...(next || {}) });
@@ -70,12 +65,13 @@ async function mailboxReport(request, env, box, at) {
 }
 
 async function mailboxHelperRoute(request, env, url) {
-  const route = /^\/api\/mailbox\/(hello|next|report)$/.exec(url.pathname)?.[1];
+  const cv = /^\/api\/mailbox\/cv\/([\w-]{8,60})$/.exec(url.pathname)?.[1], route = cv ? 'cv' : /^\/api\/mailbox\/(hello|next|report)$/.exec(url.pathname)?.[1];
   if (!route) fail(404, 'Not found.');
-  if (request.method !== 'POST') fail(405, 'Use POST.');
+  if (cv ? request.method !== 'GET' : request.method !== 'POST') fail(405, 'Use POST.');
   if (route === 'hello') return mailboxHello(request, env);
   const key = /^Bearer ([a-z0-9]{40})$/.exec(request.headers.get('Authorization') || '')?.[1], at = now();
   const box = key && await stmt(env.DB, MAILBOX_ROW + ' WHERE i.helper_key_hash = ?', await mailboxHash('key:' + key)).first();
   if (!box) return mailboxGone();
+  if (cv) return outreachCvFile(env, box, cv);
   return route === 'next' ? mailboxNext(env, box, await readJson(request, 1000), at) : mailboxReport(request, env, box, at);
 }

@@ -803,6 +803,7 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
     put('support_messages',{id:'question-'+tag,candidate_id:c,message:note,match_id:m});
     put('support_replies',{message_id:'question-'+tag});
     put('hiring_contact_sends',{id:'sent-'+tag,email:'hr@employer.example',match_id:m,candidate_id:c});
+    put('outreach_mails',{id:team+'-mail',email:'hr@employer.example',company:'Employer',candidate_id:c,match_id:m,step:1,state:'sent',subject:'About the role',body:'Hello, this is '+name,taken_at:at,sent_at:at,answer:'interested',answer_text:'Dear '+name,answer_from:email});
     put('automation_runs',{id:'auto-'+tag,event_id:'support:question-'+tag,candidate_id:c,event_json:JSON.stringify({candidateId:c,name})});
     put('mail_drafts',{id:'draft-'+tag,source_key:'draft:'+c,kind:'reply',candidate_id:c,to_email:email});
     // What they sent without an account, and what the team wrote about them.
@@ -849,7 +850,7 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
       .filter(({value})=>words.some(word=>String(value??'').toLowerCase().includes(word))).map(()=>table+'.'+column));
   });
   // Whose column it is when it is not the customer's.
-  const notTheirs=['booking_access.email','staff_people.email','staff_notices.email','hiring_contacts.email','hiring_contact_optouts.email','hiring_contact_sends.email','availability_replies.address'];
+  const notTheirs=['booking_access.email','staff_people.email','staff_notices.email','hiring_contacts.email','hiring_contact_optouts.email','hiring_contact_sends.email','outreach_mails.email','availability_replies.address'];
   const holds=tables.flatMap(table=>columns[table].map(column=>table+'.'+column.name))
     .filter(place=>/\.(candidate_id|match_id|application_id|work_id|account_id|email|recipient|address|phone|wa_id|reply_email|to_email|from_address|contact_email|login_email)$/.test(place)&&!notTheirs.includes(place));
   put('service_deletion_requests',{candidate_id:gone.id});

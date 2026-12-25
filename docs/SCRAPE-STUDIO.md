@@ -206,8 +206,9 @@ away: the team reads "Offers sponsorship" or "Sponsorship not stated".
 
 They come through `POST /api/agent/contacts`, with the do-not-contact list back from `GET /api/agent/contacts/optouts`
 ([AGENT-LINK.md](AGENT-LINK.md)). Send the do-not-contact list first, in both directions. Only one tool may send contacts.
-**Jobs found > HR emails** shows all of them. Nobody is written to by software: a team member writes, by hand, about a role that was
-sent (**Hiring contacts** has the drafts).
+**Jobs found > HR emails** shows all of them. Send `country`, `source_url` and `source_on`
+with each one: the email says where the address is from, and without them nobody writes to that person. Emails leave only from
+the customer's own job mailbox, in a round that a teammate looked at and started (**Hiring contacts**).
 
 ## Jobs out: `GET /api/agent/jobs`
 

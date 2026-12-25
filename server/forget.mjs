@@ -93,6 +93,7 @@ function forgetElsewhere(db, { account, emails, outside }, user) {
     stmt(db, `UPDATE hiring_contacts SET full_name = NULL, title = NULL WHERE lower(email) IN ${list(1)}`, away),
     stmt(db, `UPDATE hiring_contact_sends SET email = 'deleted contact ' || id
       WHERE lower(email) IN ${list(1)} AND lower(email) NOT IN (SELECT lower(email) FROM hiring_contacts)`, away),
+    ...outreachForgetPerson(db, list(1), away, now()),
     // shared: somebody who stays uses one of their addresses too. It is that customer's job mailbox, has drafts or emails filed under that
     // customer, or it is the job mailbox of the person who goes and was left out of emails (forgetContacts).
     stmt(db, `SELECT 'list' AS stays WHERE EXISTS (SELECT 1 FROM hiring_contact_optouts WHERE lower(email) IN ${list(2)})

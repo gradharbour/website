@@ -1,6 +1,6 @@
 // Operations > Control: every customer the tool works for in one list, to start, pause and set them up one by one or up to 100 at once, with
 // the runs (staff-control-runs.js) and the values for everybody (staff-engine-sheet.js). What has a home on another screen is linked.
-//   #control   #control?view=runs&customer=&state=   #control?run=   #control?view=defaults   #control?settings=
+//   #control   #control?view=runs&customer=&state=   #control?run=   #control?view=defaults   #control?view=outreach   #control?settings=
 // The list is read when the tab opens. After that a save changes its line from its own answer, a change by somebody else reads only that
 // customer, and what the tool does now comes with the page's own live answer (live.js). The whole list is never read by a clock.
 import { api, plainText } from '/portal-shared.js';
@@ -15,7 +15,7 @@ import { changeOf, defaultsView, openSettings, place, problemOf, settingBox, set
 import { orderName, quiet, runsView, runSheet, stepText } from '/staff-control-runs.js';
 
 const ENGINE = '/api/staff/engine';
-const VIEWS = [['customers', 'Customers'], ['runs', 'Runs'], ['defaults', 'Defaults']];
+const VIEWS = [['customers', 'Customers'], ['runs', 'Runs'], ['defaults', 'Defaults'], ['outreach', 'HR outreach']];
 const ROWS = 50, MOST = 100, FEW = 5; // drawn at once, changed at once (server/engine-staff.mjs), read one by one after somebody else's change
 const byId = (id) => document.getElementById(id);
 const panel = byId('control-panel'), root = byId('control-root'), feedback = byId('control-feedback');
@@ -149,8 +149,9 @@ function paintStrip() {
 }
 function paintTool() {
   const { agents, reads, runsToday, runsMost } = s.tool, tool = agents.find((one) => one.version) || agents[0];
-  const words = !tool ? ['No tool is connected yet. Make its key under Team.'] : [[tool.name, tool.version].filter(Boolean).join(' '), tool.lastSeenAt ? 'last seen ' + shortWhen(tool.lastSeenAt) : 'never seen', tool.nextRunAt && Date.parse(tool.nextRunAt) > Date.now() ? 'next run ' + shortWhen(tool.nextRunAt) : '',
-    reads ? '' : 'it does not read these settings yet', runsToday ? runsToday + ' of ' + plural(runsMost, 'cloud run') + ' today' : ''];
+  const on = agents.filter((one) => Date.now() - Date.parse(one.lastSeenAt || 0) < 5 * 60000 || Date.parse(one.nextRunAt || 0) > Date.now()).length;
+  const words = !tool ? ['No tool is connected yet. Add a computer under Team.'] : [[tool.name, tool.version].filter(Boolean).join(' '), tool.lastSeenAt ? 'last seen ' + shortWhen(tool.lastSeenAt) : 'never seen', tool.nextRunAt && Date.parse(tool.nextRunAt) > Date.now() ? 'next run ' + shortWhen(tool.nextRunAt) : '',
+    reads ? '' : 'it does not read these settings yet', runsToday ? runsToday + ' of ' + plural(runsMost, 'cloud run') + ' today' : '', on > 1 ? on + ' computers are on' : on ? '' : 'no computer is on, an order waits up to 24 hours'];
   // More than fit in one question: first those who can be asked for now and were not asked for yet, so the next press takes the rest.
   const running = s.rows.filter((row) => row.running), free = running.length > MOST ? running.filter((row) => row.state === 'running' && !row.now && !row.orders.length) : [], next = free.length ? free : running;
   keepFocus(part.tool, () => part.tool.replaceChildren(el('p', { class: 'cd-ws-sub', text: words.filter(Boolean).join(' · ') }),
@@ -439,6 +440,7 @@ function show({ customer = '', state = '' } = {}) {
   if (s.view === 'customers') { if (s.rows) { paint(); follow(); } else load(); }
   else if (s.view === 'runs') withCustomers(() => { const box = el('div'); root.replaceChildren(box); s.runs = runsView(box, { customers: s.rows, customer, state, opened: openRun, filtered: (now) => stay(now) }); });
   // A value for everybody can move every line, so the list is read again when it is opened.
+  else if (s.view === 'outreach') { const box = el('div'); root.replaceChildren(box); import('/staff-outreach.js').then((screen) => screen.outreachControl(box, { owner: s.me.can.has('settings') }), (error) => say(feedback, error.message, true)); }
   else { const box = el('div'); root.replaceChildren(box); defaultsView(box, { owner: s.me.can.has('settings'), changed: () => { s.all = true; } }); }
 }
 // The runs are filtered by a customer of the list, so it is read first.

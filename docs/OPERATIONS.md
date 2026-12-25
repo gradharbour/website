@@ -162,6 +162,20 @@ Start works only when the customer has a CV, Application Support turned on, a li
 
 Operations > Jobs found (owners and admins) has what Scrape Studio, the team's own scraper, brings: open jobs from employers' own sites, their hiring contacts, and the team's requests to it. Jobs that suit a customer are suggested by the 5-minute check. Choose the customer under **Jobs for**, tick the ones you want and press **Add 4 roles**: they become normal roles in the Apply queue, where somebody decides them. **Skip** takes the ticked ones away, **Undo** takes the last ones off again. Nothing is added by itself unless a person sets "Jobs found" to **Add** in Settings. Under **Requests** ask for a search in full, an employer, the hiring contacts of an employer, or a full read, once or on weekdays; you read what is sent before it goes. Set-up, contract and what to do when it stops: [SCRAPE-STUDIO.md](SCRAPE-STUDIO.md).
 
+### HR emails
+
+Operations > Hiring contacts (owners and admins). The team writes to people who hire, from each customer's own job mailbox. Three locks stand before every email, and publishing the site opens none of them:
+
+1. The helper sits in that customer's mailbox and says that it may send.
+2. An owner pressed **Allow sending** in Control > HR outreach, with three ticks: the privacy page is live, the solicitor has answered about the licence, and a test email arrived.
+3. A teammate looked at a round and pressed **Start**.
+
+**People > Upload** takes a CSV file or pasted rows. Only Ireland is open. Nobody is written to without a country, a link and a day of the source. **Rounds > New round** has three steps: who, look, start. **Answers** has what came back; one press says what an answer means. A no counts for every customer, for ever. **By role** makes one email for one job, to copy and send by hand.
+
+**Stop all** (Rounds and Control) works at once and may be pressed by every owner and admin. Only an owner allows sending again. What a mailbox took in the last 3 minutes may still arrive. The site stops by itself when more than 4 in 100 emails of a week come back.
+
+Before a database is restored, press **Stop all**: an older copy does not know which emails left after it was made. After the restore, stop every round that runs and make new ones. The older copy also does not know who said no after it was made: before the restore, save the table `hiring_contact_optouts` (an address, or `*@website` for a whole company), and upload it again afterwards (**People > Upload**, "People never to write to").
+
 ### Apply queue
 
 Operations > Apply queue (owners and admins). The red count on the tab is the roles waiting for a person that nobody holds.
@@ -209,6 +223,10 @@ Open a customer and go to **Account**. **Add** a site's login (the password box 
 - The team's reminder is one email to the owner of the queue for all roles that wait. It says how many wait for each customer (to decide, to apply for, need a person) and links to the Apply queue. It goes when the oldest role has waited 4 hours, and again every 4 hours while roles wait, but only in the support hours (Settings > Support) and never on an Irish public holiday. The number of hours is a setting for everybody (`team.remindHours`: 2, 3, 4, 8 or 24). Not counted: roles of customers whose service is paused, stopped or over, whose permission to work has expired or who asked for deletion, and a role somebody took in the last 2 hours. Until 24 December 2026 each role had an email of its own, after 24 hours.
 - A customer who was asked for a detail gets one reminder after 24 hours, unless their service is paused, stopped or over. A reminder that fails is tried three times, then one owner task "ApplyJet reminders failing". Three failed runs in a row for a customer make an owner task, and so does a tool that is missed (Alerts, below). A disconnected job mailbox is reported to the customer.
 - Each customer gets one weekly email on Monday and one monthly email on the 1st, whether ApplyJet or a person sent the applications. The 08:00 UTC run on Monday makes the first 20 weekly reports, the hourly run makes the rest and the monthly ones, 20 a run, and the 5-minute job sends four at a time. `docs/CRM.md` ("Customers: weekly and monthly reports") says who gets one. ApplyJet has no weekly email of its own any more.
+
+### Computers of the team
+
+Team > Computers shows which computers work, for whom, and what stops one. Each owner and admin adds their own with one line; an owner allows those of the admins ([COMPUTERS.md](COMPUTERS.md)).
 
 ### Cloud run
 
@@ -298,6 +316,7 @@ An alert that is no longer found is marked resolved. The owners (`GRADHARBOUR_OW
 - Confirmation screenshots: 12 months after the cloud session closed (proof an application was sent, for Interview Guarantee claims).
 - Job-site logins of a customer with no paid service: 30 days after they were last saved.
 - Hiring contacts at employers: 24 months after the record last changed, unless a customer's application record still names them (a "sent by hand" mark, which goes when that customer is deleted). The do-not-contact list is kept for ever.
+- HR emails (`OUTREACH_KEEP`, `server/outreach-keep.mjs`): sent ones and their answers 365 days, ones that never left 30 days after the round, rounds 365 days. A first email that still waits 45 days after Start, and a second one 10 days after its day, is stopped. A named person from an upload to whom nobody wrote: 30 days, also when an email still waits for them. A person who got an email: 365 days after the last one.
 - Jobs from Scrape Studio: closed ones 60 days, open ones 180 days after the last change or whole list. Finished requests to it: 90 days.
 - The lines of the bell, and the news for the team: 60 days.
 - Job runs, error counts and resolved alerts: 90 days.
@@ -316,7 +335,7 @@ Somebody who is also in Hiring contacts (a work address at an employer) goes fro
 
 "Download my records" in their dashboard holds what belongs to the account and what was sent from its own address, without passwords, tokens or the team's notes. The file has no setting of the tool and no draft. The scores that were in it before are in it (the ATS score of each CV with its missing keywords, the average score of a run, the score of a fit check), and so is the daily limit. The facts for the CV are in it once the team has confirmed them. Two things are not in it, so add them by hand when somebody asks for a copy of everything: what was sent from an address the team merged into theirs, and their WhatsApp chat. A chat is known only by its number, and anybody can type any number on the website: first make sure that the number is theirs.
 
-**Restore (manual, a founder with the Cloudflare login).**
+**Restore (manual, a founder with the Cloudflare login).** First press **Stop all** in Control > HR outreach.
 
 1. Download the export: `npx wrangler r2 object get gradharbour-backups/d1/<date>.ndjson.gz --file backup.ndjson.gz --remote`.
 2. Unzip it and turn each line into an `INSERT` into a fresh local D1 made from the `drizzle/` migrations; check it there first.

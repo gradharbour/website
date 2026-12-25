@@ -10,7 +10,7 @@
 const CODE = '';
 
 const SITE = 'https://gradharbour.com';
-const VERSION = '1';
+const VERSION = '2';
 const EVERY_MINUTES = 15;
 const REMEMBERED = 500;
 const RAW_LIMIT = 500000;
@@ -67,14 +67,22 @@ function send(store, mail) {
     file = got.getBlob();
   }
   if (MailApp.getRemainingDailyQuota() < 1) return { id: mail.id, act: mail.act, result: 'limit' };
+  const thread = mail.thread ? GmailApp.getThreadById(mail.thread) : null;
+  const said = thread ? thread.getMessages().filter(function (one) { return !one.isDraft(); }) : [];
+  // A second email only goes to somebody who has said nothing. The answer may have come in the last minutes.
+  if (mail.follow && said.some(function (one) { return !mine(one); })) return { id: mail.id, act: mail.act, result: 'answered' };
   save(store, 'began', done.concat(mail.id).slice(-REMEMBERED));
   if (!(Date.parse(mail.sendBefore) > Date.now())) return { id: mail.id, act: mail.act, result: 'late' };
   const more = { htmlBody: mail.html || undefined, attachments: file ? [file] : [], name: mail.name || undefined };
   try {
-    const thread = mail.thread ? GmailApp.getThreadById(mail.thread) : null;
-    if (thread) {
-      const last = thread.getMessages()[thread.getMessageCount() - 1];
-      last.createDraftReply(mail.text, more).send();
+    if (said.length) {
+      // An answer to an email of our own would go to ourselves. "All" are then the people it was written to.
+      const last = said[said.length - 1], draft = mine(last) ? last.createDraftReplyAll(mail.text, more) : last.createDraftReply(mail.text, more);
+      if (draft.getMessage().getTo().toLowerCase().indexOf(String(mail.to).toLowerCase()) < 0) {
+        draft.deleteDraft();
+        return { id: mail.id, act: mail.act, result: 'refused', error: 'The conversation belongs to another address.' };
+      }
+      draft.send();
     } else {
       GmailApp.createDraft(mail.to, mail.subject, mail.text, more).send();
     }
@@ -94,6 +102,8 @@ function lookFor(mail) {
     const messages = threads[t].getMessages();
     for (let m = messages.length - 1; m >= 0; m--) {
       const one = messages[m];
+      // Not the first email of the same conversation, which has the same subject.
+      if (mail.since && one.getDate().getTime() < Date.parse(mail.since) - 120000) continue;
       if (one.isDraft() || plain(one.getSubject()) !== plain(mail.subject) || one.getTo().toLowerCase().indexOf(String(mail.to).toLowerCase()) < 0) continue;
       return { id: mail.id, act: mail.act, result: 'sent', gmailId: one.getId(), threadId: threads[t].getId(), rfcId: one.getHeader('Message-ID') };
     }
@@ -157,6 +167,7 @@ function fetchSite(route, options, store) {
 }
 
 function myAddress() { return Session.getEffectiveUser().getEmail(); }
+function mine(one) { return one.getFrom().toLowerCase().indexOf(myAddress().toLowerCase()) >= 0; }
 function plain(text) { return String(text || '').replace(/^(?:\s*re:)+/i, '').replace(/\s+/g, ' ').trim().toLowerCase(); }
 function list(store, name) { try { return JSON.parse(store.getProperty(name)) || []; } catch (error) { return []; } }
 function save(store, name, value) {

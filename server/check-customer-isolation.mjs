@@ -20,7 +20,9 @@ for (const name of sqlFiles) {
   assert.doesNotMatch(text, /\bRENAME\b/i, name + ' renames something');
 }
 const journal = JSON.parse(await readFile(new URL('meta/_journal.json', migrations), 'utf8')).entries;
-assert.deepEqual(journal.map((entry) => entry.tag + '.sql'), sqlFiles, 'the journal lists every migration, in order');
+// Two parts were built at the same time, so 0061 stands after 0062: the journal keeps the order of the release, and each entry is later than the one before.
+assert.deepEqual(journal.map((entry) => entry.tag + '.sql').sort(), sqlFiles, 'the journal lists every migration');
+journal.forEach((entry, index) => assert.ok(!index || entry.when > journal[index - 1].when, entry.tag + ' is later than the one before'));
 journal.forEach((entry, index) => assert.equal(entry.idx, index, entry.tag + ' has the next number'));
 assert.equal(new Set(sqlFiles.map((name) => name.slice(0, 4))).size, sqlFiles.length, 'no two migrations share a number');
 

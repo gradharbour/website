@@ -19,7 +19,7 @@ const TIMELINE_LOG = Object.fromEntries(Object.entries({
   cvs: ['CV uploaded', 'CV deleted', 'Tailored Word CV added', 'Cover letter added', 'Facts '],
   applications: ['Application updated', 'ApplyJet moved a role', 'ApplyJet took a role', 'ApplyJet released a role', 'ApplyJet recorded an application', 'ApplyJet started a cloud', 'ApplyJet continued a cloud', 'ApplyJet closed a',
     'ApplyJet submit', 'Portal ', 'Login collect link', 'Roles given'],
-  employer: ['Employer update', 'Employer email', 'ApplyJet found the portal'],
+  employer: ['Employer update', 'Employer email', 'Outreach', 'ApplyJet found the portal'],
   messages: ['Support mail', 'Email ', 'Asked the customer', 'WhatsApp', 'Replied on WhatsApp', 'Weekly report', 'Monthly report', 'Service email', 'Application service email', 'Customer message given'],
   runs: ['ApplyJet started', 'ApplyJet paused', 'ApplyJet daily cap', 'Changed the engine settings', 'Took an order back'],
   service: ['Application service', 'Data deletion', 'Customer set-up', ...['Gave ', 'Changed ', 'Removed ', 'Updated '].flatMap((verb) => [...SERVICE_ACCESS.values(), ...DELIVERABLES.values()].map((name) => verb + name))],
@@ -28,7 +28,7 @@ const TIMELINE_LOG = Object.fromEntries(Object.entries({
 // Lines that say again what a record says. "Application updated" and the decisions are read: they
 // name who did it, and an update that changed something else than the status or the note is nowhere else.
 const TIMELINE_AGAIN = timelineNames(['Match added', 'Application recorded', 'Past application imported', 'Application submitted by the engine', 'Application emailed to the employer', 'Employer update recorded', 'Support message sent', 'Support reply sent',
-  'Tailored CV added', 'Asked the engine', 'Run summary', 'ApplyJet moved a role to Applied', 'Session booked', 'Created task', 'Task moved to', 'Automation: created task', 'ApplyJet: created', 'Hiring contact email sent by hand', 'Job closed',
+  'Tailored CV added', 'Asked the engine', 'Run summary', 'ApplyJet moved a role to Applied', 'Session booked', 'Created task', 'Task moved to', 'Automation: created task', 'ApplyJet: created', 'Hiring contact email sent by hand', 'Outreach email sent', 'Outreach answer read', 'Outreach answer decided', 'Job closed',
   'Role closed with its advert', 'Customer stopped the application', 'Application withdrawn', 'Note added to a role', 'Jobs found added', 'Advert kept']);
 // Who only looked: with the log-ins, and in no other list.
 const TIMELINE_LOOKS = ['Customer file opened', 'Customer dashboard viewed', 'CV downloaded', 'Base CV read'];
@@ -63,7 +63,7 @@ async function timelineEntries(base, { customer, role = null, before = null, top
   const mine = 'm.candidate_id = ?1 AND (?2 IS NULL OR m.id = ?2)';
   // Many roles that came or were decided in one minute are one entry.
   const together = (at, columns, from, where) => `SELECT MAX(${at}) AS at, COUNT(DISTINCT m.id) AS n, MIN(m.id) AS role, MIN(m.role) AS title, MIN(m.company) AS company, ${columns} FROM ${from} WHERE ${mine} AND ${where} GROUP BY substr(${at}, 1, 16)`;
-  const [found, decided, over, sent, steps, cvs, updates, mail, notes, runs, orders, contacts, messages, replies, calls, tasks, services, log] = await Promise.all([
+  const [found, decided, over, sent, steps, cvs, updates, mail, notes, runs, orders, contacts, outreach, messages, replies, calls, tasks, services, log] = await Promise.all([
     read(['jobs'], together('m.created_at', 'MIN(m.run_id) AS run', 'matches m', '1')),
     read(['jobs'], together('e.occurred_at', `e.decision, MIN(m.decline_reason) AS why${role ? `, MIN((SELECT s.actor_email FROM staff_activity s WHERE s.candidate_id = ?1 AND s.occurred_at = e.occurred_at AND (${TIMELINE_DECIDED.map((start) => `substr(s.action, 1, ${start.length}) = '${start}'`).join(' OR ')}))) AS who` : ''}`, 'match_decision_events e JOIN matches m ON m.id = e.match_id', '1') + ', e.decision'),
     read(['jobs'], together('m.closed_at', 'm.closed_reason AS why', 'matches m', 'm.closed_at IS NOT NULL') + ', m.closed_reason'),
@@ -87,6 +87,7 @@ async function timelineEntries(base, { customer, role = null, before = null, top
     read(['runs'], `SELECT o.asked_at AS at, o.kind, o.note, o.state, o.message, o.run_id AS run, o.asked_by AS who, m.id AS role, m.role AS title, m.company FROM engine_orders o LEFT JOIN matches m ON m.id = o.match_id
       WHERE o.candidate_id = ?1 AND (?2 IS NULL OR o.match_id = ?2)`),
     read(['employer'], `SELECT s.sent_at AS at, s.email, s.sent_by AS who, m.id AS role, m.role AS title, m.company FROM hiring_contact_sends s JOIN matches m ON m.id = s.match_id WHERE s.candidate_id = ?1 AND ${mine}`),
+    read(['employer'], OUTREACH_TIMELINE),
     read(['messages'], 'SELECT s.created_at AS at, s.id, s.message AS text, s.match_id AS role FROM support_messages s WHERE s.candidate_id = ?1 AND (?2 IS NULL OR s.match_id = ?2)'),
     read(['messages'], `SELECT r.created_at AS at, s.id, r.reply AS text, r.actor_email AS who, s.match_id AS role FROM support_messages s JOIN support_replies r ON r.message_id = s.id WHERE s.candidate_id = ?1 AND (?2 IS NULL OR s.match_id = ?2)`),
     role ? [] : read(['messages'], 'SELECT i.starts_at AS at, i.kind, i.status, i.duration_min AS minutes, i.assignee_email AS who FROM intro_calls i WHERE i.candidate_id = ?1 AND ?2 IS NULL'),
@@ -140,6 +141,7 @@ async function timelineEntries(base, { customer, role = null, before = null, top
   for (const row of orders) add('runs', row, named('Asked for: ' + (ENGINE_ORDER_KINDS[row.kind]?.label || row.kind).toLowerCase(), row), { who: timelineWho(row.who), kind: row.state === 'failed' ? 'bad' : '', ...(row.run ? { ref: '#control?run=' + encodeURIComponent(row.run) } : {}),
     text: [timelineLine(row.note), row.state === 'done' ? '' : timelineLine(row.message)].filter(Boolean).join('. ') });
   for (const row of contacts) add('employer', row, named('Email to an HR contact', row), { who: timelineWho(row.who), text: row.email, ref: '#hiring-contacts?role=' + encodeURIComponent(row.role) });
+  for (const row of outreach) { const { title, ...more } = outreachEntry(row); add('employer', row, title, { ...more, who: timelineWho(row.who), ref: row.what === 'sent' ? '#hiring-contacts' + (row.role ? '?role=' + encodeURIComponent(row.role) : '') : '#hiring-contacts?answer=' + encodeURIComponent(row.id) }); }
   const messagesTab = '#customers?customer=' + encodeURIComponent(customer) + '&tab=messages';
   for (const row of messages) add('messages', row, 'Message from the customer', { text: row.text, ref: messagesTab });
   for (const row of replies) add('messages', row, 'Reply to the customer', { text: row.text, who: timelineWho(row.who), ref: messagesTab });

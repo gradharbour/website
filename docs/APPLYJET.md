@@ -6,6 +6,8 @@ them, and puts them into Operations > Apply queue. A person of the team decides,
 It takes the place of the older toolkit, whose folder `apply-desk/` left this repository. **Never let both work at once:** switch off the old cloud run
 (every 2 hours) before you begin with "Start it".
 
+**The shortest way for a teammate's own computer is one line: [COMPUTERS.md](COMPUTERS.md).** What follows is the way by hand, for the owner.
+
 ## Start it
 
 Best on a computer that stays on: there a model starts only when there is work for it. The cloud way below starts one every hour.

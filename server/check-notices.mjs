@@ -284,7 +284,7 @@ const lines = (where = '1') => one('SELECT COUNT(*) AS n FROM staff_notices WHER
   // Older than 60 days goes in the daily run.
   sql.prepare('UPDATE staff_notices SET created_at = ? WHERE email IN (?, ?)').run(iso(24 * 61), '', mail('ben'));
   const { retentionRun } = await inner(['retentionRun']);
-  await retentionRun(env, new Date(clock)); assert.deepEqual(many('SELECT email FROM staff_notices ORDER BY email').map(({ email }) => email), [mail('anna'), mail('bea')]);
+  await retentionRun(env, new Date(clock).toISOString()); assert.deepEqual(many('SELECT email FROM staff_notices ORDER BY email').map(({ email }) => email), [mail('anna'), mail('bea')]);
 }
 
 // ---------- 7. Somebody with "Applications" ----------

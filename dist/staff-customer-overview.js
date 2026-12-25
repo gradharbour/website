@@ -1,6 +1,6 @@
 // The Overview tab of a customer's window (staff-customer-window.js): the path from CV to offer, this week against the goal, what waits for the
 // team, the switch of the applying tool, how to reach the customer, the team's tasks, and what they sent before they had an account.
-import { dateLabel } from '/portal-shared.js';
+import { api, dateLabel } from '/portal-shared.js';
 import { newTask, whatsappLink } from '/staff-crm-kit.js';
 import { givesWork, openLeads, whose, workName } from '/staff-give.js';
 import { scorer, scoreText } from '/staff-scores.js';
@@ -159,6 +159,7 @@ export function overviewTab(pane) {
     later(() => pane.ask('progress'), (detail) => path(pane, detail), 'the numbers'),
     el('div', { class: 'cd-ws-grid' }, week(pane), todo(pane)),
     el('div', { class: 'cd-ws-grid' }, engineShown(row) ? later(() => pane.ask('autopilot'), (auto) => engine(pane, auto), 'the switch') : null, later(() => pane.ask('file'), (file) => contact(pane, file), 'the contact details')),
+    engineShown(row) ? later(() => Promise.all([import('/staff-outreach.js'), api('/api/staff/outreach/customers/' + encodeURIComponent(pane.id))]), ([screen, card]) => screen.outreachCard(card), 'the HR emails') : null,
     later(() => pane.ask('file'), (file) => [tasks(pane, file.tasks), before(file.before)], 'tasks'),
   ];
 }

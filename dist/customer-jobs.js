@@ -1,6 +1,6 @@
 // Jobs: every role we applied for, and the ones in preparation. One line for each role; the line opens everything about it (customer-job.js).
 import { byId, plainText } from '/portal-shared.js';
-import { el, have, plural, problem, toast, use } from '/customer-kit.js';
+import { el, have, plural, problem, time, toast, use } from '/customer-kit.js';
 import { STAGE, applied, closeRole, jobRow, jobSheet, lastDate, roleInAddress, roleIsOpen, stageOf } from '/customer-job.js';
 
 const list = byId('job-list');
@@ -34,7 +34,16 @@ function paint() {
   const focused = document.activeElement?.dataset?.job;
   list.replaceChildren(...(rows.length ? rows.map((item) => jobRow(item)) : [nothing(kind, all.length > 0)]));
   if (focused) [...list.querySelectorAll('[data-job]')].find((row) => row.dataset.job === focused)?.focus({ preventScroll: true });
+  drawWrote(have('progress').wroteTo);
   byId('job-count').textContent = words || picked ? plural(rows.length, 'role') + ' of ' + all.length : '';
+}
+
+// The employers we wrote to for them, under the list. Without one there is no line.
+const wrote = el('details', { class: 'cp-fold', hidden: true });
+function drawWrote(rows = []) {
+  wrote.hidden = !rows.length;
+  if (!wrote.isConnected) list.after(wrote);
+  wrote.replaceChildren(el('summary', {}, el('h3', { text: 'We wrote to ' + plural(rows.length, 'employer') + ' for you' })), el('ul', { class: 'cp-lines' }, rows.map((row) => el('li', {}, el('strong', { text: row.company }), row.role ? ' · ' + row.role : '', ' · ', time(row.day)))));
 }
 
 function nothing(kind, filtered) {

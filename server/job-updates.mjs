@@ -129,6 +129,7 @@ function reportMailCopy(kind,data,hi,origin) {
     ...(reportShare(share)?[reportShare(share)]:[]),
     ...list('Applications sent '+when,roles,data.moreRoles,'dashboard'),
     ...list('Answers from employers',answers,data.moreReplies,'dashboard'),
+    ...(data.wroteTo?[outreachWroteWords(data.wroteTo)+'.']:[]),
     ...list('Finished for you '+when,data.finished||[]),
     ...list('What happens next',next),
     'Open this report (log in first): '+report+'\nAll your reports: '+origin+'/dashboard#reports'].join('\n\n')];

@@ -1,0 +1,94 @@
+# Computers of the team
+
+A teammate adds their own computer once. While it is on, it finds roles and writes CVs for the customers by itself, with the Claude account of
+that person. Ten computers work beside each other: none takes a customer that another one works for. A person still decides on every role and
+presses Submit.
+
+## Add a computer
+
+1. **Operations > Team > Computers > Add a computer**, then **Windows** or **Mac**.
+2. On that computer open PowerShell (Windows) or Terminal (Mac), paste the line and press Enter. The line is good once and for 30 minutes.
+3. The line gets what is missing (Python, LibreOffice, Claude) and asks before each. Then log in to Claude with your own account, in the window that opens.
+4. It asks Claude about a made-up advert. When that works, the computer is on the list and begins.
+
+The line is always for the person who made it. An owner's computer begins at once. The computer of an admin waits until an owner presses **Allow** in the
+same panel, for 7 days at most; the owners also see it under the alerts. Only owners and admins have computers. Ten lines a day for each person.
+
+**Claude accounts.** The customers' CVs go through the account that is logged in. A Claude Team plan has a contract for that and never learns from it.
+With a personal plan, "Help improve Claude" has to be off at claude.ai/settings/data-privacy-controls: the program asks for that and does not go on
+without a yes.
+
+## What the panel says
+
+| Word | Meaning |
+| --- | --- |
+| On | It waits for work, and says when it looks again |
+| At work | For which customer, and what it does |
+| Needs you | Something stops it, in one sentence |
+| Waits for Claude | The limit of that Claude account is reached. Nothing to do: the panel says when it goes on |
+| Off | No sign for 5 minutes. Its orders go back to the others after 15 minutes |
+| Paused | Somebody paused it here |
+
+**By itself** does the hourly work and the orders. **Only when asked** does orders only (the buttons in Control and in a customer's window). **Paused**
+does nothing, and what it held goes back at once. The person of the computer and the owners can change, rename and remove it.
+
+## On the computer
+
+Everything is in one folder: `%LOCALAPPDATA%\GradHarbour`, on a Mac `~/Library/Application Support/GradHarbour`. In it, `gradharbour <word>`:
+
+| Word | What it does |
+| --- | --- |
+| `start`, `stop` | Work, and with the computer from now on; no more work until `start` |
+| `status` | What it does, and what is wrong |
+| `pause`, `resume` | No new work, and on again |
+| `test` | Asks Claude about a made-up advert |
+| `update` | The newest program now. Otherwise it comes by itself |
+| `remove` | Sends what is ready, then takes everything of GradHarbour off the computer |
+
+It starts when the person logs in (Windows: an entry in the start-up list; Mac: a LaunchAgent). A timer of the system looks every 15 minutes whether it
+still runs. It has no window. It works while the computer is awake and does not keep it awake.
+
+**Claude has no hands here.** It gets text and answers with text. It starts without tools, connectors and skills, in an empty folder, and the program checks
+that before it sends anything about a customer. So an advert that tells it to do something can do nothing. The program itself writes the files, runs the
+checks (`run.py check`) and sends the CV.
+
+**Nothing of a customer stays.** Their folder is deleted when their work is sent, and always when the program starts. A paper that could not be sent waits
+24 hours at most. The log and `state.json` name no customer. The key stands beside the other keys in the home folder, readable by that person only.
+
+## One key for each computer
+
+The computer makes its key itself. The website keeps only the SHA-256, with the person it belongs to. The key ends after 90 days and gets a new
+one by itself 30 days before. A computer that was off for longer than that is added again. It stops at once when the computer is removed, when the person is no owner or admin any more, or when `remove` runs.
+A computer whose key is gone deletes what it has of customers at once, and everything else ten minutes later when the answer is still no.
+Keys without a person (Scrape Studio, a routine) stay in **Keys for ApplyJet and Scrape Studio** ([AGENT-LINK.md](AGENT-LINK.md)).
+
+## When something is wrong
+
+| The panel or the window says | Do this |
+| --- | --- |
+| Claude is not logged in | On that computer run `claude auth login` |
+| Claude's limit is reached | Nothing. The order went back to the others, and the computer goes on when the limit ends |
+| Claude or LibreOffice is missing | Paste a new line, it installs what is missing |
+| The line was used or is too old | Make a new one. Half a setup goes on where it stopped |
+| The new version did not start | Nothing. The old one goes on, and the next version is tried |
+| An advert is marked as not readable | Claude gave no usable answer three times. A person reads the advert, the other roles went on |
+| Off, but the computer is on | `gradharbour status`, then `gradharbour start` |
+
+## How it gets a new version
+
+`server/pack-computers.mjs` packs the files of `applyjet/` that Git knows into one zip with every build. Each beat answers with its version. A computer
+that has an older one finishes its customer, takes the zip with its key, checks the SHA-256, lets the new program send one
+real sign of life and only then uses it. One that did not arrive whole is loaded again after six hours. The old one stays
+beside it until then. So a release of the website is a release of the program.
+
+## Left out for now
+
+There is no run in the cloud from this panel: no button, no `cloud.sh` and no secrets for it. A customer's order waits until a computer is on, 24 hours at
+most. The way with a Claude Code cloud routine is in [APPLYJET.md](APPLYJET.md) and works as before. Linux has no line either: `pc.py run` works there by
+hand, but nobody has tried it.
+
+## Not tried yet
+
+A Mac, a real log-in and a real answer of Claude, the start-up entry and the timer of a real system, and the installers (winget, claude.ai). The tests use
+a stand-in for Claude and made-up home folders (`applyjet/tests/test_gradharbour_pc.py`, `server/check-computers.mjs`). Try one Windows computer and one
+Mac first, with `gradharbour test`, before the whole team adds theirs.

@@ -219,7 +219,7 @@ await section('The name opens the customer window on their emails; the dashboard
 });
 
 // ---------- What is asked from the server, and when (QA 23 Dec 2026) ----------
-const DESK = ['staff-crm.js', 'staff-support.js', 'staff-inbox.js', 'staff-mail-drafts.js', 'staff-mail.js', 'staff-whatsapp.js', 'staff-contacts.js', 'staff-tasks.js', 'staff-hiring-contacts.js'];
+const DESK = ['staff-crm.js', 'staff-support.js', 'staff-inbox.js', 'staff-mail-drafts.js', 'staff-mail.js', 'staff-whatsapp.js', 'staff-contacts.js', 'staff-tasks.js', 'staff-hiring-contacts.js', 'staff-outreach.js'];
 const VIEWS = ['contacts', 'hiring-contacts', 'messages', 'tasks', 'whatsapp', 'growth'];
 // Every desk tab as the page has it, signed in as this teammate, with none of them open. staff.js shows what the role may use and then
 // says that the page is ready.
@@ -294,7 +294,7 @@ await section('At the start only the two menu numbers are read; a tab asks when 
   await opens('whatsapp', []); // "All in one" read the chats a moment ago
   await opens('growth', ['/api/staff/crm/channels', '/api/staff/crm/templates', '/api/staff/leads']);
   await opens('contacts', ['/api/staff/crm/lists', '/api/staff/crm/meta', '/api/staff/crm/people']);
-  await opens('hiring-contacts', ['/api/staff/hiring-contacts']);
+  await opens('hiring-contacts', ['/api/staff/outreach']); // the rounds stand first, the list by role asks when somebody opens it
   await opens('tasks', []);
   await opens('messages', []);
 });
@@ -2024,6 +2024,7 @@ await section('Refresh keeps the keyboard focus, and older messages go on with t
   await refreshed('tasks', byId('refresh-tasks'));
   await refreshed('growth', byId('refresh-leads'));
   await refreshed('growth', byId('refresh-channels'));
+  page.go('#hiring-contacts?view=roles');
   await refreshed('hiring-contacts', () => page.button('Refresh', page.document.getElementById('hc-root')));
   await refreshed('whatsapp', byId('wa-refresh'));
   // Older ones: the button goes when there are no more, so the first new message has the focus.

@@ -29,6 +29,8 @@ const ENGINE_BEAT_RUNS = 8; // as many as customers at once
 const ENGINE_CHANGES = 200;
 const ENGINE_EVALS = 20;
 const ENGINE_FACTS_MAX = 60000;
+// The last run of a customer (c.id) that looked for roles and ended well, through the index by customer, and no further back than three days.
+const ENGINE_LOOKED = `(SELECT MAX(e.finished_at) FROM engine_runs e WHERE e.candidate_id = c.id AND e.started_at > strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-3 days') AND e.state = 'done' AND instr(e.steps_json, '"step":"find"') > 0)`;
 const engineLater = (at, minutes) => new Date(Date.parse(at) + minutes * 60000).toISOString();
 
 // ---------- Is the tool still there? ----------
@@ -162,8 +164,10 @@ async function engineBeat(request, env, agent) {
   if (data.nextRunAt && !nextRunAt) fail(422, 'Send nextRunAt as a date and time.');
   const since = data.since === undefined || data.since === null ? null : data.since;
   if (since !== null && (!Number.isSafeInteger(since) || since < 0)) fail(422, 'Send since as the number of the last answer.');
-  const take = data.take ?? ENGINE_TAKE;
+  let take = data.take ?? ENGINE_TAKE;
   if (!Number.isInteger(take) || take < 0 || take > ENGINE_TAKE) fail(422, 'Send take as a whole number from 0 to ' + ENGINE_TAKE + '.');
+
+  const problem = computerProblem(data.problem, at);
 
   const { one, list } = readTogether(db);
   const [newest, lines, people, waiting, working, spend, usage] = await Promise.all([
@@ -197,8 +201,12 @@ async function engineBeat(request, env, agent) {
   const busy = new Set(working.filter((run) => run.agent !== agent.name && run.beatAt > silent).map((run) => run.candidateId));
   const open = waiting.filter((order) => byId.has(order.candidateId) && !barred.has(order.candidateId) && !busy.has(order.candidateId)).map((order) => order.id);
 
+  // A computer that is paused, or that says something stops it, gets no order. The ones it holds go back at once (computers.mjs).
+  const idle = agent.works === 'paused' || computerStopped(problem, at);
+  if (idle) take = 0;
   const results = await batch(db, [
     ...(ends.length ? [engineEndOrders(db, agent, ends, at)] : []),
+    ...(idle ? [computerGivesBack(db, agent.name)] : []),
     engineTidyOrders(db, at),
     stmt(db, "UPDATE engine_orders SET lease_until = ?1 WHERE state = 'taken' AND taken_by = ?2 AND candidate_id NOT IN (SELECT value FROM json_each(?3))", engineLater(at, ENGINE_LEASE_MINUTES), agent.name, JSON.stringify([...barred])),
     ...(open.length && take ? [stmt(db, `UPDATE engine_orders SET state = 'taken', taken_by = ?2, taken_at = ?3, lease_until = ?4, tries = tries + 1, message = NULL WHERE state = 'waiting' AND id IN (
@@ -218,6 +226,9 @@ async function engineBeat(request, env, agent) {
           waits_json = excluded.waits_json, settings_rev = excluded.settings_rev, beat_at = excluded.beat_at
         WHERE engine_runs.state = 'working' AND engine_runs.agent = excluded.agent AND engine_runs.candidate_id = excluded.candidate_id`, rows, agent.name, at)] : []),
     ...(app || nextRunAt ? [stmt(db, 'UPDATE agent_keys SET app_version = COALESCE(?2, app_version), next_run_at = ?3 WHERE name = ?1 AND (app_version IS NOT COALESCE(?2, app_version) OR next_run_at IS NOT ?3)', agent.name, app, nextRunAt)] : []),
+    // Only when it changes: the same problem with every beat is one write. undefined (an older tool) changes nothing.
+    ...(problem === undefined ? [] : [stmt(db, `UPDATE agent_keys SET problem_json = ?2 WHERE name = ?1 AND (problem_json IS NULL) + (?2 IS NULL) <> 2 AND (problem_json IS NULL OR ?2 IS NULL OR problem_json ->> 'code' IS NOT ?2 ->> 'code'
+      OR problem_json ->> 'text' IS NOT ?2 ->> 'text' OR problem_json ->> 'until' IS NOT ?2 ->> 'until')`, agent.name, problem && JSON.stringify(problem))]),
     stmt(db, `SELECT id, candidate_id AS candidateId, kind, match_id AS matchId, note, lease_until AS leaseUntil FROM engine_orders WHERE state = 'taken' AND taken_by = ? ORDER BY id`, agent.name),
     stmt(db, "SELECT id, candidate_id AS candidateId, agent FROM engine_runs WHERE state = 'working'"),
   ]);
@@ -234,7 +245,8 @@ async function engineBeat(request, env, agent) {
   const all = since === null || since > last || lines.length > ENGINE_CHANGES || lines.some((line) => !line.id && line.subject === 'engine');
   return json({ at, everySeconds: held.length || known.some((run) => mine.has(run.candidateId + ' ' + run.id)) ? 60 : 120, since: last,
     changed: all ? null : [...new Set(lines.filter((line) => line.id && line.who !== agent.email).map((line) => line.id))],
-    stop, orders: held.map((order) => ({ ...order, note: order.note || '' })), runsLeftToday: Math.max(0, cap - (usage?.used || 0)) });
+    stop, orders: held.map((order) => ({ ...order, note: order.note || '' })), runsLeftToday: Math.max(0, cap - (usage?.used || 0)),
+    works: agent.works, app: computerApp() });
 }
 
 // ---------- The end of a run (POST /api/agent/runs, agentRun in agents.mjs) ----------

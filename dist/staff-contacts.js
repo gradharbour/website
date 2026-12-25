@@ -4,6 +4,7 @@
 // strings), for the site's Content-Security-Policy and Trusted Types. Presentation only: the server checks every request.
 // Lists are short: 15 rows and "Show more", with the filters in a drop-down. Everything else about a person is in their sheet.
 import { api, byId, dateLabel, link, button, refocus } from '/portal-shared.js';
+import { csvText, parseCsv } from '/staff-csv.js';
 import { openSheet, closeSheet, sheetIsOpen } from '/dash-detail.js';
 import { el, chip, say, answerList, when, dayLabel, dublinDay, whenStaffReady, templates, gmailCompose, linkedinSearch, copy, draggable, dropTarget, whatStays } from '/staff-crm-kit.js';
 import { customerLine, foldFilters, forget, goOn, inSight, isOld, longText, noContact, oneLine, onTabOpen, redraw, sayWhy, shortList, shortWhen, time } from '/staff-desk.js';
@@ -1027,36 +1028,6 @@ async function fillDeal(content, id, message = '') {
 }
 
 // ---------- Imports ----------
-// RFC 4180 CSV: quoted cells, doubled quotes, line breaks inside quotes, a byte-order mark, and comma, semicolon or tab.
-export function parseCsv(text) {
-  const source = text.replace(/^﻿/, '');
-  const firstLine = source.split(/\r?\n/, 1)[0] || '';
-  const count = (character) => firstLine.split(character).length - 1;
-  const delimiter = count('\t') > count(',') && count('\t') > count(';') ? '\t' : count(';') > count(',') ? ';' : ',';
-  const rows = [];
-  let row = [];
-  let cell = '';
-  let quoted = false;
-  for (let i = 0; i < source.length; i++) {
-    const character = source[i];
-    if (quoted) {
-      if (character === '"' && source[i + 1] === '"') { cell += '"'; i++; } else if (character === '"') quoted = false; else cell += character;
-    } else if (character === '"' && cell.trim() === '') { quoted = true; cell = ''; }
-    else if (character === delimiter) { row.push(cell); cell = ''; }
-    else if (character === '\n' || character === '\r') {
-      if (character === '\r' && source[i + 1] === '\n') i++;
-      row.push(cell); rows.push(row); row = []; cell = '';
-    } else cell += character;
-  }
-  if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
-  return rows.map((cells) => cells.map((value) => value.trim())).filter((cells) => cells.some(Boolean));
-}
-
-// The text of a CSV file. Excel's plain "CSV" is Windows-1252, not UTF-8: read as UTF-8, "Seán" lost its fada (QA 23 Dec 2026).
-export function csvText(bytes) {
-  try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { return new TextDecoder('windows-1252').decode(bytes); }
-}
-
 // The server holds the same limit (REC_IMPORT_MAX in crm-records.mjs).
 const IMPORT_MAX = 5000;
 const FIELDS = { '': 'Leave out', email: 'Email', firstName: 'First name', lastName: 'Last name', name: 'Full name', phone: 'Phone', jobTitle: 'Job title',

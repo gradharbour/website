@@ -258,7 +258,7 @@ const work = (who, runId, more = {}) => ({ runId, ...who, startedAt: minutes(-5)
   const log = get('SELECT MAX(id) AS id FROM staff_activity').id;
   const idle = await beat({ app: '2026.12.24+b2d7988', nextRunAt: '2026-12-24T15:00:00Z' });
   assert(calls <= 6, 'a beat takes ' + calls + ' calls');
-  assert.deepEqual({ ...idle, at: '' }, { at: '', everySeconds: 120, since: log, changed: null, stop: [], orders: [], runsLeftToday: 48 }, 'without since the tool reads everything');
+  assert.deepEqual({ ...idle, at: '', app: null }, { at: '', everySeconds: 120, since: log, changed: null, stop: [], orders: [], runsLeftToday: 48, works: 'auto', app: null }, 'without since the tool reads everything');
   assert.equal(get('SELECT MAX(id) AS id FROM staff_activity').id, log);
   assert.deepEqual({ ...get("SELECT app_version AS app, next_run_at AS next FROM agent_keys WHERE name = 'desk-1'") }, { app: '2026.12.24+b2d7988', next: '2026-12-24T15:00:00.000Z' });
   await beat({ app: '2026.12.24+b2d7988' });

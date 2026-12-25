@@ -76,6 +76,8 @@ async function retentionRun(env, at = now()) {
     stmt(db, 'DELETE FROM engine_runs WHERE COALESCE(finished_at, beat_at) < ?', before(RETENTION.opsDays)),
     stmt(db, 'DELETE FROM job_inbox_ids WHERE heard_at < ?', before(RETENTION.mailIdDays)),
     stmt(db, 'DELETE FROM staff_notices WHERE created_at < ?', before(RETENTION.noticeDays)),
+    stmt(db, 'DELETE FROM agent_invites WHERE expires_at < ?', before(RETENTION.opsDays)),
+    ...outreachNightly(db, at), // HR emails, their rounds and the people of an upload (OUTREACH_KEEP, outreach-keep.mjs)
     stmt(db, `SELECT id, proof_key AS proofKey FROM applydesk_cloud_sessions WHERE proof_key IS NOT NULL
       AND COALESCE(closed_at, updated_at) < ? ORDER BY COALESCE(closed_at, updated_at) LIMIT ?`, before(RETENTION.proofDays), RETENTION_PROOFS_PER_RUN),
     // Job-site logins of customers who never had a paid service (applydeskVaultPurge covers those whose service ended).
@@ -84,7 +86,7 @@ async function retentionRun(env, at = now()) {
       ORDER BY v.updated_at, v.id LIMIT ?`, before(RETENTION.vaultNoServiceDays), RETENTION_VAULT_PER_RUN),
   ]);
   const [oldProofs, oldLogins] = results.slice(-2).map((result) => result.results || []);
-  const [whatsappMessages, whatsappChats, whatsappOptOuts, activity, imports, inboundRefused, inboundCustomer, hiringContacts, jobsFound, scrapeRequests, opsRuns, opsErrors, opsAlerts, toolOrders, toolRuns, mailIds, notices] = results.map(retentionChanges);
+  const [whatsappMessages, whatsappChats, whatsappOptOuts, activity, imports, inboundRefused, inboundCustomer, hiringContacts, jobsFound, scrapeRequests, opsRuns, opsErrors, opsAlerts, toolOrders, toolRuns, mailIds, notices, ...outreach] = results.slice(0, -2).map(retentionChanges);
   // Screenshots: the file first, then the key, so a file that can not be removed is tried again tomorrow.
   const removed = [];
   for (const row of oldProofs) {
@@ -102,7 +104,7 @@ async function retentionRun(env, at = now()) {
   if (writes.length) await batch(db, writes);
   return { detail: { whatsappMessages, whatsappChats, whatsappOptOuts, activity, imports, inboundRefused, inboundCustomer, hiringContacts, jobsFound, scrapeRequests,
     proofs: removed.length, logins: oldLogins.length,
-    opsRuns, opsErrors, opsAlerts, toolOrders, toolRuns, mailIds, notices } };
+    opsRuns, opsErrors, opsAlerts, toolOrders, toolRuns, mailIds, notices, outreach: outreach.reduce((sum, n) => sum + n, 0) } };
 }
 
 // Day 21 of a deletion request: one task for the first owner, due at day 28, naming no customer. Made once per request (the

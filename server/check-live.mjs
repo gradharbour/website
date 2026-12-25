@@ -55,6 +55,7 @@ function starts(source) {
 const sites = made.CONNECTION_SITES.map((site) => site.label).concat('Portal');
 const lines = (list) => list.map((words) => [words, false]);
 const VALUES = {
+  'outreach.mjs what': [['Outreach round started', false], ['Outreach round stopped', false]],
   'activity.mjs action': lines([...made.ACTIVITY_LABELS.map(([, label]) => label), 'Application service turned on', 'Application service paused', 'Application service stopped', 'Signed in', 'Signed out', 'POST /api/support/:id/replies',
     'PUT /api/staff/candidates/x/services', 'PATCH /api/staff/x', 'DELETE /api/staff/x', 'POST /api/intro-call/manage']),
   "activity.mjs label || 'Email sent: ' + String(row.kind).replace(/-/g, ' ')": lines(['Weekly report sent', 'Monthly report sent', 'Service email sent', 'Application service email sent', 'Account set-up email sent', 'Email sent: welcome']),

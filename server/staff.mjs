@@ -62,6 +62,8 @@ function roleCan(role) {
 function staffNeed(pathname, method) {
   if (pathname === '/api/staff/access') return 'team';
   if (pathname === '/api/staff/activity') return 'audit';
+  // The team's computers (computers.mjs): owners and admins see and add them, the handler looks whose it is. Allowing the one of an admin is for owners.
+  if (pathname.startsWith('/api/staff/computers/requests/')) return 'team';
   if (pathname === '/api/staff/agents' || pathname.startsWith('/api/staff/agents/')) return method === 'GET' ? 'audit' : 'team';
   if (pathname === '/api/staff/application-service') return method === 'GET' ? 'service' : 'service-control';
   if (pathname.startsWith('/api/staff/application-service/') || pathname === '/api/staff/cv-cleanup') return 'service-control';
@@ -109,6 +111,10 @@ function staffNeed(pathname, method) {
   if (pathname === '/api/staff/applydesk/settings') return method === 'GET' ? 'ops' : 'settings';
   // Control (engine-staff.mjs): everyone with 'ops' reads the values for everybody, only owners change them. Its other routes, CVs and jobs that fit are 'ops'.
   if (pathname === '/api/staff/engine/defaults') return method === 'GET' ? 'ops' : 'settings';
+  // HR emails (outreach.mjs): owners and admins plan and start rounds; only owners change the settings, allow sending, ask for a test and take somebody off the list of never.
+  if (pathname === '/api/staff/outreach/never' && method === 'DELETE') return 'settings';
+  if (['settings', 'allow', 'test'].some((name) => pathname === '/api/staff/outreach/' + name)) return 'settings';
+  if (pathname === '/api/staff/outreach' || pathname.startsWith('/api/staff/outreach/')) return 'ops';
   // Employers' emails and what they say (employer-mail.mjs): 'ops', as every decision on a role.
   if (pathname === '/api/staff/employer-emails' || pathname.startsWith('/api/staff/employer-emails/')) return 'ops';
   // The page to prepare an interview (interview-pages.mjs): owners and admins.
@@ -168,8 +174,9 @@ async function operationsRole(env, user) {
 
 async function listStaffAccess(env, owner) {
   const members = new Map(legacyBookingAccounts(env).map((email) => [email, { email, role: 'bookings', enabled: true, source: 'settings', grantedBy: null, updatedAt: null }]));
-  const rows = await all(stmt(env.DB, 'SELECT email, enabled, role, access, granted_by AS grantedBy, updated_at AS updatedAt FROM booking_access'));
-  for (const row of rows) members.set(row.email, { email: row.email, role: staffLevel(row), enabled: row.enabled === 1, source: 'team', grantedBy: row.grantedBy, updatedAt: row.updatedAt });
+  const rows = await all(stmt(env.DB, `SELECT email, enabled, role, access, granted_by AS grantedBy, updated_at AS updatedAt,
+    (SELECT COUNT(*) FROM agent_keys k WHERE k.holder = booking_access.email AND k.revoked_at IS NULL) AS computers FROM booking_access`));
+  for (const row of rows) members.set(row.email, { email: row.email, role: staffLevel(row), enabled: row.enabled === 1, source: 'team', grantedBy: row.grantedBy, updatedAt: row.updatedAt, ...(row.computers ? { computers: row.computers } : {}) });
   members.delete(owner.email);
   for (const email of ownerEmails(env)) members.delete(email);
   // The owners stand in the list for the screen, beside the members and never among them: nobody changes them here.
@@ -214,6 +221,8 @@ async function updateStaffAccess(request, env, owner) {
     over = workHandOver(db, owner, team, email, to, lost, !input.enabled, at);
   }
   owner.tracked = true; // The batch below writes its own activity row, only when access really changes.
+  // Their computers stop at once (computers.mjs). Only an owner or an admin has one.
+  const computers = left.includes('ops') ? [] : computersEnd(db, { holder: email }, at);
   let results;
   try {
     // The first statement fails, and with it the whole batch, when the row is not the one read above any more: two owners never mix.
@@ -234,6 +243,7 @@ async function updateStaffAccess(request, env, owner) {
     ...(left.includes('apply') ? [] : applyLetGo(db, owner, email, at)),
     // Somebody who left gets no line of the bell any more (notices.mjs), and starts with an empty one when they come back.
     ...(input.enabled && level !== 'none' ? [] : [stmt(db, 'DELETE FROM staff_notices WHERE email = ?', email)]),
+    ...computers,
     accessRow(db, email),
     ]);
   } catch (error) {
@@ -242,7 +252,8 @@ async function updateStaffAccess(request, env, owner) {
     throw error;
   }
   const [saved] = results.at(-1).results;
-  return json({ saved: true, member: { email, role: staffLevel(saved), enabled: saved.enabled === 1 }, ...(over ? { given: over.given(results.slice(2)) } : {}) });
+  const stopped = computers.length ? results.at(-1 - computers.length).results.length : 0;
+  return json({ saved: true, ...(stopped ? { computers: stopped } : {}), member: { email, role: staffLevel(saved), enabled: saved.enabled === 1 }, ...(over ? { given: over.given(results.slice(2)) } : {}) });
 }
 
 const ENQUIRY_STATES = new Map([
@@ -656,6 +667,7 @@ async function staffRoute(request, env, url, user) {
   if (crmResponse) return crmResponse;
   const launchResponse = await launchRoute(request, env, url, user);
   if (launchResponse) return launchResponse;
+  if (pathname === '/api/staff/computers' || pathname.startsWith('/api/staff/computers/')) return staffComputersRoute(request, env, url, user);
   const alertsResponse = await opsAlertsRoute(request, env, url);
   if (alertsResponse) return alertsResponse;
   if (method === 'GET') {
@@ -708,7 +720,7 @@ async function staffRoute(request, env, url, user) {
   if (hiringContactsResponse) return hiringContactsResponse;
   const studioResponse = await scrapeStudioStaffRoute(request, env, url, user);
   if (studioResponse) return studioResponse;
-  const engineResponse = await engineStaffRoute(request, env, url, user) || await cvPanelRoute(request, env, url, user) || await interviewPageRoute(request, env, url, user) || await jobFitsRoute(request, env, url, user) || await liveStaffRoute(request, env, url, user) || await workRoute(request, env, url, user) || await roleTimelineRoute(request, env, url, user) || await employerMailRoute(request, env, url, user);
+  const engineResponse = await engineStaffRoute(request, env, url, user) || await cvPanelRoute(request, env, url, user) || await interviewPageRoute(request, env, url, user) || await jobFitsRoute(request, env, url, user) || await outreachStaffRoute(request, env, url, user) || await liveStaffRoute(request, env, url, user) || await workRoute(request, env, url, user) || await roleTimelineRoute(request, env, url, user) || await employerMailRoute(request, env, url, user);
   if (engineResponse) return engineResponse;
   const noticesResponse = await noticesRoute(request, env, url, user);
   if (noticesResponse) return noticesResponse;

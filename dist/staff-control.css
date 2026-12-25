@@ -167,3 +167,9 @@ body.staff-page .cd-fact-lines { max-height: 320px; margin-top: 4px; padding: 8p
 body.staff-page .cd-fact-lines:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 body.staff-page .cd-fact-lines p { min-height: .6em; margin: 0 0 2px; }
 body.staff-page .cd-fact-lines mark { padding: 1px 3px; border-radius: 4px; background: var(--d-warn-soft); color: inherit; }
+/* Four parts stand in one row on a phone, also with wide letters. */
+@media (max-width: 640px) {
+  body.staff-page #control-views { width: 100%; }
+  html body.customer-page.dash.staff-page #control-views .cd-seg { display: flex; }
+  body.staff-page #control-views .cd-seg button { flex: 1 0 auto; min-height: 44px; padding: 0 6px; font-size: 13px; }
+}

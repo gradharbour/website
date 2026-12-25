@@ -21,7 +21,7 @@ async function servicePrivateRoute(request, env, url, user) {
     const [profile, cv, cvs, work, permission, permissionEvents, applications, support, supportReplies, searchPreferences, matches,
       decisionEvents, applicationUpdates, jobMail, feedback, availabilityReplies, mailbox, draft, deliverables, sessions, links, services,
       enquiries, leads, introCalls, jobAccounts, collectLinks, roleSteps, applicationSupport, applicationSessions, workRuns, setups, inboundMail,
-      contactRecord, activity, checklist, statusEvents, emails, formEntries, applicationNotes, facts, employerEmails, addresses, interviewPages] = await Promise.all([
+      contactRecord, activity, checklist, statusEvents, emails, formEntries, applicationNotes, facts, employerEmails, addresses, interviewPages, emailsToEmployers, employerWords] = await Promise.all([
       getProfile(reads,user.id),getCv(reads,user.id),listTailoredCvs(reads,user.id),
       all(stmt(reads,'SELECT * FROM delegated_work WHERE candidate_id=?',user.id)),
       stmt(reads,'SELECT * FROM application_permissions WHERE candidate_id=?',user.id).first(),
@@ -67,7 +67,7 @@ async function servicePrivateRoute(request, env, url, user) {
       // What the team did on the account (the log names no team member here).
       // Not what the team asked the tool for, that it weighed roles or drafted facts, what it did with a job that was only suggested, who read which employer's email, and no change of its settings: how we work with it is ours.
       mine(`SELECT action,actor_kind AS by,occurred_at AS occurredAt FROM staff_activity WHERE (candidate_id=?1 OR subject_id=?1) AND action NOT LIKE 'Asked the engine:%'
-        AND action NOT LIKE 'Changed the engine settings%' AND action NOT LIKE 'Employer email%' AND action NOT LIKE 'Job mailbox: %' AND action NOT IN ('Took an order back from the engine','Roles evaluated','Facts drafted','Jobs found skipped','Jobs found suggested again','Link scored for a customer','Link could not be scored','Changed CV checked','Changed CV not kept','Interview page written','Interview page not written','Interview page saved')
+        AND action NOT LIKE 'Changed the engine settings%' AND action NOT LIKE 'Employer email%' AND action NOT LIKE 'Job mailbox: %' AND ${OUTREACH_LOG_OURS} AND action NOT IN ('Took an order back from the engine','Roles evaluated','Facts drafted','Jobs found skipped','Jobs found suggested again','Link scored for a customer','Link could not be scored','Changed CV checked','Changed CV not kept','Interview page written','Interview page not written','Interview page saved')
         ORDER BY occurred_at LIMIT 5000`),
       mine(`SELECT key,value,updated_at AS updatedAt FROM automation_state WHERE substr(key,1,length('details-tick:'||?1||':'))='details-tick:'||?1||':'
         OR key='account-access:'||?1`),
@@ -84,6 +84,8 @@ async function servicePrivateRoute(request, env, url, user) {
       stmt(reads,'SELECT jobs_email AS emailForApplications,jobs_at AS emailForApplicationsSince,personal_email AS personalEmail,personal_at AS personalEmailSince,personal_proven_at AS personalEmailConfirmedAt FROM customer_addresses WHERE candidate_id=?',user.id).first(),
       // The pages to prepare an interview that they can read. A page the team has not shown is a draft.
       mine(`SELECT p.match_id AS matchId,p.page_json AS page,p.shown_at AS shownAt FROM matches m JOIN applications a ON a.match_id=m.id JOIN interview_pages p ON ${INTERVIEW_SHOWN} WHERE m.candidate_id=?`),
+      // Emails we sent to employers for them, and what they told us for those.
+      all(outreachDownload(reads,user.id)),outreachDownloadWords(reads,user.id).first(),
     ]);
     return new Response(JSON.stringify({exportedAt:now(),account:{email,name:user.name||null},addresses,profile,searchPreferences,links,permission,
       permissionEvents,draft,cv,cvs,matches,decisionEvents,work,
@@ -91,7 +93,7 @@ async function servicePrivateRoute(request, env, url, user) {
       applications:applications.map(({recorded_by,offer_terms,offer_until,...row})=>row),statusEvents,
       applicationUpdates:applicationUpdates.map(({meeting_json,...row})=>({...row,meeting:meeting_json ? JSON.parse(meeting_json) : null})),jobMail,employerEmails,feedback,availabilityReplies,mailbox,
       services,deliverables,sessions,support,supportReplies,emails,forms:{enquiries,leads,introCalls},jobAccounts,collectLinks,roleSteps,applicationSupport,
-      applicationSessions:applicationSessions.map(row=>({...row,proofScreenshot:Boolean(row.proofScreenshot)})),formEntries,applicationNotes,workRuns,setups,checklist,inboundMail,facts,interviewPages:interviewPages.map(row=>({...row,page:JSON.parse(row.page)})),
+      applicationSessions:applicationSessions.map(row=>({...row,proofScreenshot:Boolean(row.proofScreenshot)})),formEntries,applicationNotes,workRuns,setups,checklist,inboundMail,facts,interviewPages:interviewPages.map(row=>({...row,page:JSON.parse(row.page)})),emailsToEmployers,emailsToEmployersWords:outreachOwnWords(employerWords),
       contactRecord,activity:activity.map(row=>({...row,action:ourTools(row.action),by:row.by==='agent'?'system':row.by}))},null,2),{headers:{
       'content-type':'application/json','content-disposition':'attachment; filename="GradHarbour-account.json"','cache-control':'private, no-store',
     }});
@@ -238,6 +240,7 @@ async function serviceApproveDeletion(request,env,user) {
   const inFlight = await stmt(db,"SELECT id FROM delegated_work WHERE candidate_id=? AND state='checking' LIMIT 1",id).first();
   const lease = await stmt(db,"SELECT key FROM service_control WHERE key='lease' AND substr(value,1,24)>?",now()).first();
   if (inFlight || lease) fail(409,'Wait for active work and uncertain submissions to finish before deleting.');
+  await outreachMayDelete(db,id);
   // Audit item 83: what they sent before they were a customer (website messages, fit checks, call bookings, mail to support@,
   // WhatsApp chats) goes too, found by every address and phone number of theirs (forget.mjs). Read before anything is removed.
   const ours = await forgetOurs(env);
@@ -258,6 +261,7 @@ async function serviceApproveDeletion(request,env,user) {
   const elsewhere = forgetElsewhere(db,gone,user);
   const queries = [
     ...elsewhere,
+    ...outreachForgetCustomer(db,id,now()),
     ...forgetChatRows(db,chats.ids),
     ...texts.queries,
     ...contacts.apart.map(row=>stmt(db,'UPDATE crm_people SET merged_into=NULL,candidate_id=? WHERE id=?',row.account,row.id)),
