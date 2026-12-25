@@ -458,7 +458,10 @@ class Nurse(unittest.TestCase):
         """the page of a nurse has a part for certifications, also when the facts name neither "certificate" nor "licence\""""
         plain = NURSE.replace("## Licences and certificates\n", "")
         with mock.patch.object(one_role, "facts", lambda: plain), mock.patch.object(truth, "setting", lambda key: truth.STANDARD[key]):
-            self.assertIn("## Certifications", one_role.shape(truth.record(plain), ""))
+            page = one_role.shape(truth.record(plain), "")
+        self.assertIn("## Certifications", page)
+        for part in ("Education", "Certifications"):             # tools/resume_audit.py takes "A | B | 2025" without a dash for the heading of a job
+            self.assertRegex(page, rf"## {part}\n- <")
 
     def test_true_in_other_words(self):
         """what the facts say, written in another way, stays"""
@@ -467,7 +470,7 @@ class Nurse(unittest.TestCase):
         for old, new in (("- Registered General Nurse, NMBI | October 2021", "- NMBI Registered General Nurse | since October 2021"), ("- Basic Life Support | valid until June 2026", "- Basic Life Support (valid until June 2026), Manual handling (March 2025)"),
                          (degree, "- MSc in Nursing (Advanced Practice), in progress | Example College Dublin | started September 2025\n" + degree), (degree, "- BSc General Nursing"), ("September 2017 \u2013 May 2021", "2021"),
                          ("June 2017 \u2013 September 2021", "2017 \u2013 2021"), ("MN-CMS,", "MN-CMS, German (B1), French (basic),"), ("## Education", "## Languages\n\nEnglish (native), German (intermediate)\n\n## Education"),
-                         (notes, "- Kept the daily care notes up to date for every resident."), (notes, "- Works with the nurse manager of the ward on falls risk assessment."), ("Supervised 2 student", "Supervised two student")):
+                         (notes, "- Kept the daily care notes up to date for every resident."), ("care planning,", "care plans,"), (notes, "- Works with the nurse manager of the ward on falls risk assessment."), ("Supervised 2 student", "Supervised two student")):
             with self.subTest(new=new):
                 self.assertEqual(self.found(old, new), [])
 

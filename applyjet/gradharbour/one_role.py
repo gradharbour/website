@@ -159,10 +159,10 @@ def shape(rec, jd):
                 f"- <{'one line' if most == 1 else f'{most - 2 if most > 2 else 1} to {most} bullets'}>", ""]
     if re.search(r"^##+ .*project", facts(), re.I | re.M):
         out += ["## Projects", "<only a project that answers this advert: **name (kind, year):** what was made, with what, and what came of it. Else leave this part out>", ""]
-    out += ["## Education", "<degree | school | dates, as in the facts>",
+    out += ["## Education", "- <degree | school | dates, as in the facts>",
             *(["<Modules: only those that answer this advert, on a line of their own>"] if re.search(r"^\W*modules\W*:", facts(), re.I | re.M) else [])]
     if re.search(r"certificat|licen[cs]e", facts(), re.I) or truth.LICENCE.search(facts()):
-        out += ["", "## Certifications", "<name | issuer | year, as in the facts>"]
+        out += ["", "## Certifications", "- <name | issuer | year, as in the facts>"]
     return "\n".join([*out, "", "## Key Optimizations Summary", "Missing from the customer: <what the advert wants and only they can tell, or: nothing>"])
 
 

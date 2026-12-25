@@ -318,7 +318,7 @@ def skill_proven(skill, rec):
     for tool in tools_in("x " + skill):
         if tool_proven(tool, rec):
             skill = re.sub(_tool(tool), " ", skill, flags=re.I)
-    return all(re.search(r"(?<!\w)" + re.escape(w.removesuffix("ership")[:5]), rec.text) for w in re.findall(r"[^\W\d_]{3,}", normal(skill)) if w not in PLAIN)
+    return all(re.search(r"(?<!\w)" + re.escape((w[:-1] if len(w) == 5 and re.search("[^s]s$", w) else w.removesuffix("ership"))[:5]), rec.text) for w in re.findall(r"[^\W\d_]{3,}", normal(skill)) if w not in PLAIN)
 
 
 def sections_of(md):
