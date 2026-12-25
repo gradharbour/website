@@ -107,7 +107,7 @@ for (const path of READS) {
 assert.deepEqual(heavy, [], 'staff pages over the Free plan budget');
 
 // Opening Operations as an owner: what the browser asks when My work opens, when the Overview opens first (its address was kept), and when
-// Control does. Counted in a real browser, 25 December 2026: 21, 25 and 24 calls. A question that is added here, or that asks its lists one by
+// Control does. Counted in a real browser, 25 December 2026: 20, 25 and 23 calls. A question that is added here, or that asks its lists one by
 // one again, is seen.
 {
   const ALWAYS = ['/api/session', '/api/staff/changes', '/api/staff/apply-queue/count', '/api/staff/contact?status=all&form=all&spam=hide', '/api/staff/tasks', '/api/staff/funnel', '/api/staff/progress'];

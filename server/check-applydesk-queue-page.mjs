@@ -51,7 +51,7 @@ const place = { hash: '', origin: 'https://queue.invalid', href: 'https://queue.
 let said = [];
 let yes = true;
 Object.assign(globalThis, { document: { createElement: (tag) => new Node(tag), getElementById: (id) => (id === 'aq-root' ? root : null), querySelector: (selector) => (selector.includes('#staff-tabs') ? menu : null), body: new Node('body'), addEventListener() {} },
-  window: Object.assign(page, { confirm: () => yes, location: place }), location: place });
+  window: Object.assign(page, { confirm: () => yes, location: place }), location: place, addEventListener: page.addEventListener.bind(page) });
 const timers = [];
 const realTimeout = globalThis.setTimeout;
 globalThis.setTimeout = (run, ms, ...args) => { if (ms >= 60000) { timers.push({ run, ms }); return { unref() {} }; } return realTimeout(run, ms, ...args); };
