@@ -295,6 +295,9 @@ try {
     write("INSERT OR REPLACE INTO automation_state (key, value, updated_at) VALUES ('google-connections', '82', ?)", iso(0));
     page = await start('owner', '/staff#control', shape);
     await page.sees('.ctl-google[data-tone=warn]', '82 of 100 Gmail connections used');
+    await fits(page, '.ctl-tool', phone);
+    assert.ok(await page.run("document.querySelector('.ctl-tool > p').getBoundingClientRect().width >= 190"), 'the words keep their room beside the buttons');
+    await picture(page, 'control-used-' + size);
     await page.click('.ctl-tool .button', 'Send connect emails');
     await page.sees('.ctl-sentence', 'Send it to 1 customer.');
     await page.sees('.ctl-outcome .cd-cv-list', dan + '.jobs@gmail.com');

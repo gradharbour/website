@@ -13,11 +13,9 @@ body.staff-page .ctl-strip button[aria-pressed="true"] { background: var(--g-acc
 body.staff-page .ctl-strip button[aria-pressed="true"] strong { color: inherit; }
 body.staff-page .ctl :is(.ctl-strip button, .ctl-box input, .crm-link, select):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 body.staff-page .ctl-tool { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
-body.staff-page .ctl-tool > p { flex: 1; }
 body.staff-page .ctl-tool > .ctl-new { flex: 1 0 100%; order: 1; }
 body.staff-page .ctl-tool > .button { flex: none; white-space: nowrap; }
-body.staff-page .ctl-tool > p:first-child { flex: 1 1 0; min-width: 0; }
-body.staff-page .ctl-tool:has(.ctl-google) { flex-wrap: wrap; }
+body.staff-page .ctl-tool > p:first-child { flex: 1 1 12rem; min-width: 0; }
 body.staff-page .ctl-google { flex: 1 0 100%; }
 body.staff-page .ctl-google[data-tone='warn'] { color: var(--d-warn); }
 body.staff-page .ctl .crm-toolbar { margin: 0; }
