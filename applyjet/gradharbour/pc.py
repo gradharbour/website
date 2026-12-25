@@ -901,8 +901,8 @@ def setup(a):
 
 def join(pc, ticket, version):
     """This computer makes its own key and sends only the code of it. The key is on the disk before, so a lost answer costs nothing."""
-    path = pc.key_file("joining")
-    key = pc.read_key(path) or "gha_" + secrets.token_urlsafe(32)
+    path, before = pc.key_file("joining"), pc.key_file() if pc.state.get("ticket") else None       # before: it waits for an owner already, with this key
+    key = pc.read_key(path) or before and pc.read_key(before) or "gha_" + secrets.token_urlsafe(32)
     pc.save_key(path, key)
     for n in range(5):
         try:
@@ -919,6 +919,8 @@ def join(pc, ticket, version):
         raise SystemExit("GradHarbour's answer could not be read.")
     pc.note(name=said["name"], state="waiting" if said["state"] == "waiting" else "on", ticket=ticket if said["state"] == "waiting" else None, key_seen=time.time(), gone=None)
     os.replace(path, pc.key_file())
+    if before and before != pc.key_file():
+        drop(before)
 
 
 def claude_ready(pc):

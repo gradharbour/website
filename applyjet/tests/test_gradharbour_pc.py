@@ -393,6 +393,9 @@ class Computers(day.Day):
         self.ready("p-nora", "p-omar")
         a, b = self.computer(), self.computer("Mac", "mate")
         self.assertEqual((self.turn(b), b.state["state"]), (pc.BEAT, "waiting"))
+        with self.at(b.folder), unittest.mock.patch.object(pc.platform, "node", lambda: "Mac"):       # a second line on the same computer, because the first one waits
+            pc.join(b, self.op("line", person="mate")["ticket"], "0")
+        self.assertEqual((len(self.op("computers")["requests"]), len(list(b.folder.rglob("*.env")))), (1, 1))
         self.op("allow")
         self.turn(b)
         self.assertEqual(b.state["state"], "on")

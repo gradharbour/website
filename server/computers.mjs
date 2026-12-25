@@ -83,7 +83,7 @@ async function computerJoinRoute(request, env, url) {
   }
   if (over) fail(404, COMPUTER_SPENT);
   if (!computerHolderMay(env, invite.holder, invite)) fail(403, 'Only an owner or an admin can add a computer.');
-  if (part === 'app') return method === 'GET' ? computerAppFile(request, env, url) : fail(405, 'Use GET.');
+  if (part === 'app') return method !== 'GET' ? fail(405, 'Use GET.') : invite.usedAt ? fail(404, COMPUTER_SPENT) : computerAppFile(request, env, url);
   const answer = (row, status = 200) => json({ name: row.name, state: !row.usedAt ? 'open' : row.allowed === null ? 'waiting' : row.allowed ? 'allowed' : 'refused' }, status);
   if (method === 'GET') return answer(invite);
   if (method !== 'POST') fail(405, 'Use GET or POST.');
@@ -94,6 +94,17 @@ async function computerJoinRoute(request, env, url) {
   const known = (row) => (row.keyHash === code ? answer(row) : fail(409, COMPUTER_SPENT));
   if (invite.usedAt) return known(invite);
   const label = computerLabel(data.label), owner = isOwnerEmail(env, invite.holder);
+  // The answer to an earlier line was lost, and the person made a new one: the computer keeps its one key and its name. A key that was taken away,
+  // or that belongs to somebody else, comes in with no line.
+  const had = await stmt(db, 'SELECT name, holder, revoked_at AS revokedAt FROM agent_keys WHERE key_hash = ?', code).first();
+  if (had) {
+    if (had.revokedAt || had.holder !== invite.holder) fail(409, COMPUTER_SPENT);
+    const moved = (await batch(db, [
+      stmt(db, 'DELETE FROM agent_invites WHERE name = ?1 AND ticket_hash <> ?2 AND EXISTS (SELECT 1 FROM agent_invites i WHERE i.ticket_hash = ?2 AND i.used_at IS NULL)', had.name, hash),
+      stmt(db, 'UPDATE agent_invites SET used_at = ?2, key_hash = ?3, label = ?4, name = ?5, allowed = 1, decided_at = ?2, decided_by = holder WHERE ticket_hash = ?1 AND used_at IS NULL RETURNING name', hash, at, code, label, had.name),
+    ]))[1].results?.length;
+    return moved ? answer({ usedAt: at, name: had.name, allowed: 1 }) : known(await read());
+  }
   const base = (invite.holder.split(/[@.+_-]/)[0] + '-' + label).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^[^a-z]+/, '').slice(0, 36).replace(/-+$/, '') || 'computer';
   const who = { id: 'agent:' + base, email: invite.holder, isAgent: true };
   for (let tries = 0; ; tries += 1) {
@@ -106,6 +117,8 @@ async function computerJoinRoute(request, env, url) {
           WHERE ticket_hash = ?1 AND used_at IS NULL RETURNING id`, hash, at, code, label, engineLine(data.app, 60) || null, name, owner ? 1 : null, owner ? at : null, owner ? invite.holder : null, engineLater(at, COMPUTER_WAIT_DAYS * 1440)),
         trackActivity(db, 'staff', who, owner ? 'Computer added' : 'Computer asks to be added', name, at, { afterWrite: true }),
         ...(owner ? [computerKey(db, 'ticket_hash', hash, code, at)] : []),
+        // A second line on a computer that waits already: the owners see one request, the newest.
+        stmt(db, 'DELETE FROM agent_invites WHERE key_hash = ?1 AND holder = ?2 AND allowed IS NULL AND ticket_hash <> ?3 AND EXISTS (SELECT 1 FROM agent_invites i WHERE i.ticket_hash = ?3 AND i.key_hash = ?1)', code, invite.holder, hash),
       ]);
       if (used.results?.length) return answer({ usedAt: at, name, allowed: owner ? 1 : null }, 201);
       return known(await read());

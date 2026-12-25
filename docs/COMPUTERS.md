@@ -56,8 +56,8 @@ checks (`run.py check`) and sends the CV.
 
 ## One key for each computer
 
-The computer makes its key itself. The website keeps only the SHA-256, with the person it belongs to. The key ends after a year at most and gets a new
-one by itself 30 days before. It stops at once when the computer is removed, when the person is no owner or admin any more, or when `remove` runs.
+The computer makes its key itself. The website keeps only the SHA-256, with the person it belongs to. The key ends after 90 days and gets a new
+one by itself 30 days before. A computer that was off for longer than that is added again. It stops at once when the computer is removed, when the person is no owner or admin any more, or when `remove` runs.
 A computer whose key is gone deletes what it has of customers at once, and everything else ten minutes later when the answer is still no.
 Keys without a person (Scrape Studio, a routine) stay in **Keys for ApplyJet and Scrape Studio** ([AGENT-LINK.md](AGENT-LINK.md)).
 
@@ -70,12 +70,14 @@ Keys without a person (Scrape Studio, a routine) stay in **Keys for ApplyJet and
 | Claude or LibreOffice is missing | Paste a new line, it installs what is missing |
 | The line was used or is too old | Make a new one. Half a setup goes on where it stopped |
 | The new version did not start | Nothing. The old one goes on, and the next version is tried |
+| An advert is marked as not readable | Claude gave no usable answer three times. A person reads the advert, the other roles went on |
 | Off, but the computer is on | `gradharbour status`, then `gradharbour start` |
 
 ## How it gets a new version
 
 `server/pack-computers.mjs` packs the files of `applyjet/` that Git knows into one zip with every build. Each beat answers with its version. A computer
-that has an older one finishes its customer, takes the zip with its key, checks the SHA-256, tries the new program and only then uses it. The old one stays
+that has an older one finishes its customer, takes the zip with its key, checks the SHA-256, lets the new program send one
+real sign of life and only then uses it. One that did not arrive whole is loaded again after six hours. The old one stays
 beside it until then. So a release of the website is a release of the program.
 
 ## Left out for now

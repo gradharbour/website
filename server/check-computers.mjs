@@ -77,6 +77,7 @@ const first = await line(owner);
 assert.equal(first.line, 'irm ' + origin + '/api/agent/join/' + first.ticket + '/windows | iex');
 assert.match((await line(owner, 'mac')).line, /^curl -fsSL https:\/\/\S+\/mac \| bash$/);
 await line(owner, 'linux', 422);
+assert.equal((await raw('/api/agent/join/' + first.ticket + '/app')).status, 200);
 assert(!JSON.stringify(sql.prepare('SELECT * FROM agent_invites').all()).includes(first.ticket), 'the ticket is not stored');
 const script = await raw('/api/agent/join/' + first.ticket + '/windows');
 assert.equal(script.headers.get('cache-control'), 'no-store');
@@ -92,6 +93,12 @@ assert.deepEqual(await join(first.ticket, key1, 'Desk PC'), { name: 'owner-desk-
 assert.deepEqual(await join(first.ticket, key1, 'Desk PC', 200), { name: 'owner-desk-pc', state: 'allowed' }, 'the same code again gets the same answer');
 await join(first.ticket, newKey(), 'Thief', 409);
 assert.match(await (await raw('/api/agent/join/' + first.ticket + '/windows')).text(), /was used already/);
+await call('/api/agent/join/' + first.ticket + '/app', {}, 404); // a line from a shell history or a screenshot loads no program either
+// The answer to the first line was lost, so the person makes a new one. The same computer stays one computer, under the name that it has.
+const again = await line(owner);
+assert.deepEqual(await join(again.ticket, key1, 'Desk PC', 200), { name: 'owner-desk-pc', state: 'allowed' });
+assert.equal(get("SELECT COUNT(*) AS n FROM agent_keys WHERE holder = 'owner@example.com'").n, 1);
+await join((await line(mate)).ticket, key1, 'Copied', 409); // the key of somebody else opens no second door
 const me = await agent('me', key1);
 assert.deepEqual([me.holder, me.label, me.works, me.system], ['owner@example.com', 'Desk PC', 'auto', 'windows']);
 const twin = newKey();
@@ -113,8 +120,11 @@ for (const [who, status] of [[{}, 404], [customer, 404], [booker, 200]]) assert.
 assert(bytes.length < 3e6 && !/clients\/demo|\/tests\/|gradharbour\/join|\.env|confirmations/.test(bytes.toString('latin1')), 'no made-up people, no tests, no keys');
 
 // ---------- An admin's computer waits for an owner ----------
-const asked = await line(mate, 'mac'), key2 = newKey();
-assert.deepEqual(await join(asked.ticket, key2, 'MacBook von Mate'), { name: 'mate-macbook-von-mate', state: 'waiting' });
+const key2 = newKey();
+assert.deepEqual(await join((await line(mate, 'mac')).ticket, key2, 'MacBook von Mate'), { name: 'mate-macbook-von-mate', state: 'waiting' });
+const asked = await line(mate, 'mac'); // pasted a second line while the first one waits: one request, not two
+assert.equal((await join(asked.ticket, key2, 'MacBook von Mate')).state, 'waiting');
+put("UPDATE agent_invites SET name = 'mate-macbook-von-mate' WHERE name = 'mate-macbook-von-mate-2'");
 await agent('me', key2, {}, 401);
 assert.equal((await call('/api/agent/join/' + asked.ticket)).state, 'waiting');
 const ownersList = await call(LIST, { headers: owner });
@@ -133,7 +143,7 @@ await join(no.ticket, noKey, 'Second');
 await post(LIST + '/requests/' + get('SELECT id FROM agent_invites WHERE allowed IS NULL AND used_at IS NOT NULL').id, owner, { allow: false });
 assert.equal((await call('/api/agent/join/' + no.ticket)).state, 'refused');
 await agent('me', noKey, {}, 401);
-for (let n = 0; n < 8; n += 1) await line(mate);
+for (let n = 0; n < 7; n += 1) await line(mate);
 await line(mate, 'windows', 429);
 
 // ---------- Work: orders, pause, problems, two computers and one customer ----------
@@ -232,4 +242,9 @@ await page.until(() => /Office is added/.test(page.document.body.textContent), '
 assert.match(at$('computer-list').textContent, /Office.*Not seen yet.*Yours · Windows/s);
 page.button('Remove', at$('computer-list').children.find((row) => row.textContent.startsWith('Office'))).click();
 await page.until(() => at$('computer-feedback').textContent === 'Office is removed.', 'it is taken away');
+// What stops a computer and when it goes on are two sentences.
+put("UPDATE agent_keys SET last_seen_at = ?, problem_json = ? WHERE name = 'owner-desk-pc-2'", minutes(0), JSON.stringify(limit));
+put("UPDATE agent_keys SET revoked_at = NULL WHERE name = 'owner-desk-pc-2'");
+await page.modules.staffComputers.openComputers();
+assert.match(at$('computer-list').textContent, /limit is reached\. It goes on by itself (at|on) /);
 console.log('Passed the computers of the team: the line, the requests, orders and pause, the key, taking away, and who sees nothing of it.');
