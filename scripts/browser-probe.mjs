@@ -7,6 +7,7 @@
 //   await page.click('.c-tabs a', 'Jobs');            as a person does it: the element is in sight, stands still and nothing covers it
 //   await page.until('document.title', 'a title');    waits until the expression is true, and returns its value
 //   await page.quiet();                               every answer the page asked for is here and drawn
+//   await page.drag('.c-tabs a', 'Jobs', 0, 90);      takes hold of it and lets it go 90 px further down: a finger on a phone, the mouse on a computer
 //   page.problems                                     script errors, refused requests, whatever the console shows in red
 //   page.dialogs                                      questions of the browser itself ("beforeunload"), each answered with yes
 //   page.requests                                     what the page asked its server for: "GET /api/progress"
@@ -152,7 +153,8 @@ export async function openBrowser(check, { worker, env, people }) {
         if (performance.now() > end) throw new Error(who + ': waited in vain for ' + label + ' (' + JSON.stringify(last) + '). The page says: ' + (await run("(document.querySelector('dialog[open]') ?? document.body).innerText").catch(() => '')).replace(/\s+/g, ' ').slice(0, 1200));
       }
     }
-    async function click(css, text) {
+    // Where to press: the middle of the element, once it is in sight, stands still and nothing covers it.
+    async function spotOf(css, text) {
       let before = '';
       let spot;
       for (const end = performance.now() + PATIENCE; ; await sleep(40)) {
@@ -164,14 +166,29 @@ export async function openBrowser(check, { worker, env, people }) {
           return node.matches(':disabled') ? { why: 'is switched off' } : node.contains(top) ? { x, y } : { why: 'is covered by ' + (top?.className || top?.tagName) };
         })()`).catch((error) => ({ why: error.message }));
         const now = spot.why ? '' : spot.x + ' ' + spot.y;
-        if (now && now === before) break; // twice at the same place: it does not move any more
+        if (now && now === before) return spot; // twice at the same place: it does not move any more
         before = now;
         if (performance.now() > end) throw new Error(who + ': ' + css + (text ? ' "' + text + '"' : '') + ' ' + (spot.why || 'does not stand still'));
       }
-      const at = { x: spot.x, y: spot.y, button: 'left', clickCount: 1 };
-      await ask('Input.dispatchMouseEvent', { type: 'mouseMoved', x: spot.x, y: spot.y });
+    }
+    async function click(css, text) {
+      const { x, y } = await spotOf(css, text);
+      const at = { x, y, button: 'left', clickCount: 1 };
+      await ask('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
       await ask('Input.dispatchMouseEvent', { type: 'mousePressed', ...at });
       await ask('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at });
+    }
+    // Takes hold of an element and lets it go somewhere else, in small steps as a hand does it. halfway() runs before it is let go.
+    async function drag(css, text, across, down, halfway = null) {
+      const { x, y } = await spotOf(css, text), steps = 12;
+      const go = (part) => { const at = { x: x + across * part, y: y + down * part }; return phone ? ask('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [at] })
+        : ask('Input.dispatchMouseEvent', { type: 'mouseMoved', button: 'left', buttons: 1, ...at }); };
+      if (phone) await ask('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+      else { await ask('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }); await ask('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 }); }
+      for (let step = 1; step <= steps; step += 1) { await go(step / steps); await sleep(12); }
+      await halfway?.();
+      if (phone) await ask('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      else await ask('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x + across, y: y + down, button: 'left', clickCount: 1 });
     }
     async function press(key) {
       const code = { key, code: key, windowsVirtualKeyCode: KEYS[key] };
@@ -179,7 +196,7 @@ export async function openBrowser(check, { worker, env, people }) {
       await ask('Input.dispatchKeyEvent', { type: 'keyUp', ...code });
     }
     const page = {
-      problems, dialogs, requests, run, until, click, press,
+      problems, dialogs, requests, run, until, click, drag, press,
       sees: (css, text) => until(`Boolean(sight(${quote(css, text)}))`, css + (text === undefined ? '' : ' "' + text + '"')),
       async quiet() {
         for (const end = performance.now() + PATIENCE; ; await sleep(30)) {

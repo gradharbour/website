@@ -1,0 +1,259 @@
+// The menu of Operations as each person wants it (docs/CRM.md, The menu).
+// The order of the pages: they are dragged with the mouse where they stand, or put in order in the list "Arrange the menu" with a finger, the
+// mouse or two buttons. It is kept with the account (PUT /api/staff/work/menu), so it is the same on every device, and the page that stands
+// first opens first (staff-views.js).
+// The round button, which a phone always has and a computer when the person wants it: it is dragged to where it is out of the way, and opens all
+// pages in its place. Where it stands is kept on this device (staff-side.js).
+import { api } from '/portal-shared.js';
+import { openSheet } from '/dash-detail.js';
+import { el } from '/staff-crm-kit.js';
+import { workToast } from '/staff-give.js';
+
+const root = document.documentElement, side = document.getElementById('staff-side'), nav = document.getElementById('staff-tabs');
+const calm = matchMedia('(prefers-reduced-motion: reduce)'), small = matchMedia('(max-width: 720px), (max-height: 560px)');
+const pageOf = (link) => link.hash.slice(1);
+const nameOf = (link) => link.querySelector('.s-tab-name').textContent.trim();
+const links = () => [...nav.querySelectorAll('a:not([hidden])')];
+const STANDARD = [...nav.querySelectorAll('a')].map(pageOf);
+function drawing(...paths) {
+  const [box, line] = ['svg', 'path'].map((tag) => document.createElementNS('http://www.w3.org/2000/svg', tag));
+  box.setAttribute('viewBox', '0 0 24 24');
+  box.setAttribute('aria-hidden', 'true');
+  line.setAttribute('d', paths.join(''));
+  box.append(line);
+  return box;
+}
+const tell = (detail) => dispatchEvent(new CustomEvent('gh:menu', { detail }));
+
+// ---------- The order ----------
+let kept = null; // what the server has; null is the standard order
+let list = null; // the open list "Arrange the menu"
+function arrange(own) {
+  const all = new Map([...nav.querySelectorAll('a')].map((link) => [pageOf(link), link]));
+  const order = (own || []).filter((page) => all.has(page));
+  // A page that this person never placed, because it is new or came with another role, stands behind the one it follows in the standard order.
+  STANDARD.forEach((page, index) => { if (!order.includes(page)) order.splice(index ? order.indexOf(STANDARD[index - 1]) + 1 : 0, 0, page); });
+  nav.append(...order.map((page) => all.get(page)));
+  dispatchEvent(new Event('resize')); // the mark under the open page measures again (dash-premium.js)
+}
+export function orderMenu(own) { kept = own ?? null; arrange(kept); }
+
+// One save at a time. What is moved meanwhile goes in the next one, so an older order never comes after a newer one.
+let waiting, saving = false;
+async function save(order) {
+  waiting = order;
+  if (saving) return;
+  saving = true;
+  while (waiting !== undefined) {
+    const pages = waiting;
+    waiting = undefined;
+    try {
+      await api('/api/staff/work/menu', { method: 'PUT', data: { pages } });
+      kept = pages;
+    } catch (error) {
+      if (waiting !== undefined) continue; // the next one says whether it is kept
+      arrange(kept);
+      list?.draw();
+      workToast('The order of the menu was not saved. ' + error.message, { bad: true });
+    }
+  }
+  saving = false;
+}
+// The menu has another order now: the standard one is kept as "none", so that it stays the standard one when a page is added.
+function changed() {
+  const now = links().map(pageOf), standard = STANDARD.filter((page) => now.includes(page));
+  save(now.join() === standard.join() ? null : now);
+}
+
+// ---------- Dragging one entry of a list ----------
+// The entry goes with the pointer and its neighbours step aside one by one. It is never taken out of the page itself, so it keeps the pointer
+// and the keyboard. Escape puts everything back. done(true) when it stands somewhere else than before.
+let muted = 0; // the press that ends a drag is not a press on what was dragged
+addEventListener('click', (event) => {
+  if (performance.now() < muted && event.detail && event.target.closest?.('#staff-tabs a, #staff-menu-button')) { event.preventDefault(); event.stopImmediatePropagation(); }
+}, true);
+addEventListener('pointerdown', () => { muted = 0; }, true); // a new press is meant
+const letGo = () => { muted = performance.now() + 400; };
+function follow(down, target, { from, move, end }) {
+  let held = false;
+  const go = (event) => {
+    if (event.pointerId !== down.pointerId) return;
+    if (!held) {
+      if (Math.hypot(event.clientX - down.clientX, event.clientY - down.clientY) < 7) return;
+      held = true;
+      target.setPointerCapture(down.pointerId);
+      target.classList.add('is-dragging');
+      from?.();
+    }
+    move(event);
+  };
+  const stop = (event) => {
+    if (event.type === 'keydown' ? event.key !== 'Escape' || !held : event.pointerId !== down.pointerId) return;
+    for (const name of ['pointermove', 'pointerup', 'pointercancel']) removeEventListener(name, name === 'pointermove' ? go : stop);
+    removeEventListener('keydown', stop, true);
+    if (!held) return;
+    if (event.type === 'keydown') { event.preventDefault(); event.stopImmediatePropagation(); muted = Infinity; addEventListener('pointerup', letGo, { once: true }); } else letGo();
+    target.classList.remove('is-dragging');
+    end(event.type === 'pointerup');
+  };
+  addEventListener('pointermove', go);
+  addEventListener('pointerup', stop);
+  addEventListener('pointercancel', stop);
+  addEventListener('keydown', stop, true);
+}
+function carry(down, entry, handle, entries, done) {
+  const scroller = entry.closest('.d-sheet, .s-tabs'), top = entry.offsetTop, start = down.clientY + scroller.scrollTop, before = entries();
+  let y = down.clientY, frame = 0;
+  const step = (other, move) => {
+    const was = other.offsetTop;
+    move();
+    if (!calm.matches) other.animate([{ translate: '0 ' + (was - other.offsetTop) + 'px' }, { translate: '0 0' }], { duration: 160, easing: 'ease-out' });
+  };
+  const draw = () => {
+    const at = top + y + scroller.scrollTop - start;
+    for (;;) {
+      const now = entries(), index = now.indexOf(entry), above = now[index - 1], below = now[index + 1];
+      if (above && at < above.offsetTop + above.offsetHeight / 2) step(above, () => entry.after(above));
+      else if (below && at + entry.offsetHeight > below.offsetTop + below.offsetHeight / 2) step(below, () => entry.before(below));
+      else break;
+    }
+    entry.style.setProperty('translate', '0 ' + (at - entry.offsetTop) + 'px');
+  };
+  // Near the upper or lower edge of a list that scrolls, it scrolls.
+  const edge = () => {
+    const box = scroller.getBoundingClientRect(), was = scroller.scrollTop;
+    scroller.scrollTop += y < box.top + 50 ? -9 : y > box.bottom - 50 ? 9 : 0;
+    if (scroller.scrollTop !== was) draw();
+    frame = requestAnimationFrame(edge);
+  };
+  follow(down, handle, {
+    from: () => { entry.classList.add('is-carried'); frame = requestAnimationFrame(edge); },
+    move: (event) => { y = event.clientY; draw(); },
+    end: (keep) => {
+      cancelAnimationFrame(frame);
+      entry.classList.remove('is-carried');
+      entry.style.removeProperty('translate');
+      const place = before.indexOf(entry);
+      if (!keep) { entry.before(...before.slice(0, place)); entry.after(...before.slice(place + 1)); }
+      done(keep && entries().indexOf(entry) !== place);
+    },
+  });
+}
+
+// At the side: the mouse takes a page where it stands. A finger scrolls there, and uses the list.
+nav.addEventListener('dragstart', (event) => event.preventDefault());
+nav.addEventListener('pointerdown', (event) => {
+  const link = event.target.closest('a');
+  if (!link || event.button || event.pointerType !== 'mouse' || event.ctrlKey || event.metaKey || event.shiftKey || side.hasAttribute('popover')) return;
+  carry(event, link, link, links, (elsewhere) => {
+    dispatchEvent(new Event('resize'));
+    if (elsewhere) changed();
+  });
+});
+
+// ---------- The list "Arrange the menu" ----------
+const UP = 'm6 14.5 6-6 6 6', DOWN = 'm6 9.5 6 6 6-6', GRIP = 'M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01';
+const PLACES = { 'right high': 'Right, at the top', 'right middle': 'Right, in the middle', 'right low': 'Right, at the bottom', 'left high': 'Left, at the top', 'left middle': 'Left, in the middle', 'left low': 'Left, at the bottom' };
+const HEIGHTS = { high: 0.05, middle: 0.5, low: 0.86 };
+const standsAt = () => [root.classList.contains('s-menu-left') ? 'left' : 'right', Number(getComputedStyle(root).getPropertyValue('--menu-at'))];
+function openArrange(event) {
+  const said = el('p', { class: 'c-sr', role: 'status' }), rows = el('ol', { class: 's-order' });
+  const pages = () => [...rows.children];
+  const paint = () => pages().forEach((row, index, all) => { row.querySelector('[data-by="-1"]').disabled = index === 0; row.querySelector('[data-by="1"]').disabled = index === all.length - 1; });
+  const moved = (row) => {
+    arrange(pages().map((other) => other.dataset.page));
+    paint();
+    said.textContent = row.dataset.name + ' is now number ' + (pages().indexOf(row) + 1) + ' of ' + pages().length + '.';
+    changed();
+  };
+  const arrow = (row, by, path, words) => el('button', { type: 'button', class: 's-move', 'data-by': by, 'aria-label': 'Move ' + row.dataset.name + ' ' + words, onclick: ({ currentTarget }) => {
+    const other = by < 0 ? row.previousElementSibling : row.nextElementSibling;
+    if (by < 0) row.after(other); else row.before(other);
+    moved(row);
+    // At the end of the list this button can do no more: the keyboard goes to the other one.
+    if (currentTarget.disabled) row.querySelector('.s-move:not(:disabled)')?.focus();
+    row.scrollIntoView({ block: 'nearest' });
+  } }, drawing(path));
+  const line = (link) => {
+    const row = el('li', { 'data-page': pageOf(link), 'data-name': nameOf(link) });
+    const grip = el('span', { class: 's-grip', 'aria-hidden': 'true' }, drawing(GRIP));
+    grip.addEventListener('pointerdown', (down) => { if (!down.button) { down.preventDefault(); carry(down, row, grip, pages, (elsewhere) => { if (elsewhere) moved(row); }); } });
+    row.append(grip, link.querySelector('svg').cloneNode(true), el('strong', { text: nameOf(link) }), arrow(row, -1, UP, 'up'), arrow(row, 1, DOWN, 'down'));
+    return row;
+  };
+  const draw = () => {
+    const at = document.activeElement.closest?.('.s-order li')?.dataset.page, by = document.activeElement.dataset?.by; // the keyboard stays with its page
+    rows.replaceChildren(...links().map(line));
+    paint();
+    if (at) rows.querySelector('[data-page="' + at + '"] ' + (by ? '[data-by="' + by + '"]' : 'button') + ':not(:disabled)')?.focus();
+  };
+  list = { draw };
+  draw();
+  const choice = el('select', { name: 'menu', onchange: () => { tell({ choice: choice.value }); where(); } }, new Option('At the side, with names', 'open'), new Option('At the side, icons only', 'min'), new Option('A round button that can be moved', 'float'));
+  choice.value = root.classList.contains('s-side-off') ? 'float' : root.classList.contains('s-side-min') ? 'min' : 'open';
+  const place = el('select', { name: 'place', onchange: () => { const [at, height] = place.value.split(' '); tell({ place: at + ' ' + HEIGHTS[height] }); where(); } });
+  const placed = el('label', {}, 'Place of the round button', place);
+  const where = () => {
+    const [at, down] = standsAt(), named = Object.keys(HEIGHTS).find((height) => Math.abs(HEIGHTS[height] - down) < 0.02);
+    place.replaceChildren(...Object.entries(PLACES).map(([value, words]) => new Option(words, value)));
+    if (!named) { const own = new Option('Where you put it', ''); own.disabled = true; place.prepend(own); }
+    place.value = named ? at + ' ' + named : '';
+    placed.hidden = !root.classList.contains('s-side-off');
+  };
+  where();
+  openSheet({ title: 'Arrange the menu', opener: event?.currentTarget, closed: () => {
+    list = null;
+    // The menu went to another place meanwhile, and the button that opened this list went with it.
+    setTimeout(() => { if (document.activeElement === document.body || !document.activeElement.checkVisibility()) (root.classList.contains('s-side-off') ? button : arrangeIcon).focus(); });
+  }, body: [
+    el('div', { class: 's-arrange' }, small.matches ? null : el('label', {}, 'Menu', choice), placed),
+    el('p', { class: 'd-sub', text: 'Drag a page, or use the arrows. The first page opens first. The order is yours alone, on every device.' }), rows, said,
+    el('button', { type: 'button', class: 'button secondary compact', text: 'Back to the standard order', onclick: () => { arrange(null); draw(); said.textContent = 'The menu has its standard order.'; changed(); } })] });
+}
+
+// ---------- The round button ----------
+const hint = el('p', { class: 'd-sub', text: 'Drag the round button to where you like it.' });
+const button = el('button', { type: 'button', id: 'staff-menu-button', class: 's-fab g-float', popovertarget: side.id, 'aria-label': 'Menu', 'aria-description': 'Drag it, or move it with the arrow keys', hidden: true },
+  drawing('M5 7.5h14M5 12h14M5 16.5h14'));
+const arrangeIcon = document.getElementById('staff-side-arrange');
+arrangeIcon.addEventListener('click', openArrange);
+const inPanel = el('div', { class: 's-side-foot' }, el('button', { type: 'button', class: 'button secondary compact', text: 'Arrange the menu', onclick: () => { side.hidePopover(); openArrange({ currentTarget: button }); } }), hint);
+side.append(inPanel);
+document.body.append(button);
+document.addEventListener('gh:staff-ready', () => { button.hidden = false; });
+// A page is chosen: the panel goes. So does it when an address opens a page.
+nav.addEventListener('click', (event) => { if (event.target.closest('a') && side.matches(':popover-open')) side.hidePopover(); });
+side.addEventListener('toggle', () => dispatchEvent(new Event('resize')));
+side.addEventListener('beforetoggle', () => { let own = null; try { own = localStorage.getItem('gh-menu-button'); } catch { /* private mode */ } hint.hidden = Boolean(own); });
+
+// How far down the button stands, from its upper edge: the other way round of what staff-premium.css does with --menu-at.
+const header = () => document.querySelector('.c-top')?.offsetHeight || 0;
+const downOf = (top) => Math.min(1, Math.max(0, (top - header() - 8) / Math.max(1, innerHeight - header() - 72)));
+const put = (at, down) => tell({ place: at + ' ' + Number(down.toFixed(3)) });
+button.addEventListener('pointerdown', (down) => {
+  if (down.button) return;
+  const start = button.getBoundingClientRect(), within = (value, low, high) => Math.min(high, Math.max(low, value));
+  let last = start;
+  follow(down, button, {
+    from: () => { if (side.matches(':popover-open')) side.hidePopover(); },
+    move: (event) => {
+      const x = within(event.clientX - down.clientX, 4 - start.left, innerWidth - 4 - start.right), y = within(event.clientY - down.clientY, header() + 4 - start.top, innerHeight - 4 - start.bottom);
+      button.style.setProperty('translate', x + 'px ' + y + 'px');
+      last = new DOMRect(start.left + x, start.top + y, start.width, start.height);
+    },
+    end: (keep) => {
+      button.style.removeProperty('translate');
+      if (!keep) return;
+      put(last.left + last.width / 2 < innerWidth / 2 ? 'left' : 'right', downOf(last.top));
+      const to = button.getBoundingClientRect(); // it glides to the side from where it was let go
+      if (!calm.matches) button.animate([{ translate: (last.left - to.left) + 'px ' + (last.top - to.top) + 'px' }, { translate: '0 0' }], { duration: 240, easing: 'cubic-bezier(.2, .8, .2, 1)' });
+    },
+  });
+});
+button.addEventListener('keydown', (event) => {
+  const [at, down] = standsAt();
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') put(event.key === 'ArrowLeft' ? 'left' : 'right', down);
+  else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') put(at, Math.min(1, Math.max(0, down + (event.key === 'ArrowUp' ? -0.1 : 0.1))));
+  else return;
+  event.preventDefault();
+});

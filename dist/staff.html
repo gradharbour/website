@@ -28,7 +28,6 @@
   <link rel="stylesheet" href="/harbour.css">
   <link rel="stylesheet" href="/staff-harbour.css">
   <link rel="stylesheet" href="/glass.css">
-<script type="module" src="/workspace-nav.js"></script>
 </head>
 <body class="portal-page customer-page staff-page dash">
 <a class="skip-link" href="#main">Skip to content</a>
@@ -78,7 +77,7 @@
     <a href="#settings" data-need="settings" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg><span class="s-tab-name">Settings</span></a>
     <a href="#control"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3 5.5 13.5h5.5L10 21l8-10.5h-5.5z"/></svg><span class="s-tab-name">Control</span></a>
   </nav>
-  <button type="button" class="s-side-toggle" id="staff-side-toggle"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M9.5 4.5v15"/><path class="s-chev" d="m15.5 10-2 2 2 2"/></svg><span class="s-tab-name">Collapse menu</span></button>
+  <div class="s-side-end"><button type="button" class="s-side-toggle" id="staff-side-toggle"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M9.5 4.5v15"/><path class="s-chev" d="m15.5 10-2 2 2 2"/></svg><span class="s-tab-name">Collapse menu</span></button><button type="button" class="s-side-arrange" id="staff-side-arrange" aria-label="Arrange the menu" data-tip="Arrange the menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M8 19l-3-3M8 19l3-3M16 19V5M16 5l-3 3M16 5l3 3"/></svg></button></div>
 </aside>
 <main class="shell portal-main" id="main" tabindex="-1">
 <h1 class="c-sr">GradHarbour operations</h1>

@@ -719,6 +719,20 @@ async function workPersonRoute(request, env, user, can, email) {
   return saved.results?.length ? json(workPersonView(saved.results[0], team, email, can)) : stale(await stmt(db, 'SELECT * FROM staff_people WHERE email = ?1', email).first());
 }
 
+// The order in which a teammate has put the pages of their own menu (dist/staff-menu.js), or null for the standard one. It stands in the same row
+// as the settings above, and is nobody else's: a save here leaves their version alone, so an open form of those settings is not out of date.
+const MENU_PAGE = /^[a-z][a-z-]{0,29}$/;
+async function workMenuRoute(request, env, user) {
+  if (request.method !== 'PUT') fail(405, 'Use PUT to save the order of the menu.');
+  const { pages, ...more } = await readJson(request, 2048);
+  const listed = Array.isArray(pages) && pages.length > 0 && pages.length <= 40 && pages.every((page) => typeof page === 'string' && MENU_PAGE.test(page)) && new Set(pages).size === pages.length;
+  if (Object.keys(more).length || !(pages === null || (listed && pages.join().length <= 400))) fail(422, 'Send the pages of the menu, each of them once.');
+  await stmt(env.DB, `INSERT INTO staff_people (email, menu, version, updated_by, updated_at) VALUES (?1, ?2, 0, ?1, ?3)
+    ON CONFLICT(email) DO UPDATE SET menu = excluded.menu`, user.email, pages && pages.join(), now()).run();
+  return json({ menu: pages });
+}
+const workMenuOf = async (env, user) => (await stmt(env.DB, 'SELECT menu FROM staff_people WHERE email = ?1', user.email).first())?.menu?.split(',') ?? null;
+
 const WORK_CHOICE_TEXTS = { roleDays: 'A role is due the same day or after 1, 2 or 3 working days.', messageDays: 'A message is due the same day or after 1 or 2 working days.', daysOff: 'Choose the days off, and leave at least one working day.',
   roleLimit: 'Roles a day: no limit, or 5 to 30.', mail: 'The morning email is on or off.', mailHour: 'The morning email goes at 8, 9 or 10 in the morning.', needsMail: 'The email for roles that need a person is on or off.' };
 async function workSettingsRoute(request, env, user) {
@@ -750,6 +764,7 @@ async function workRoute(request, env, url, user) {
   if (path === '') { need('tasks'); return get ? workMine(env, user, role, url.searchParams) : fail(405, 'Use GET to read the work.'); }
   user.tracked = true; // A change here writes its own lines, and a request that changes nothing writes none.
   if (path === '/settings') { need(get ? 'tasks' : 'settings'); return workSettingsRoute(request, env, user); }
+  if (path === '/menu') { need('tasks'); return workMenuRoute(request, env, user); }
   if (path.startsWith('/people/')) { need('tasks'); return workPersonRoute(request, env, user, can, cleanEmail(decodePath(path.slice(8)))); }
   const post = () => { if (request.method !== 'POST') fail(405, 'Use POST to give work.'); };
   if (path === '/assign') { need('tasks'); post(); return workAssignRoute(request, env, user, can); }

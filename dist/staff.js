@@ -2,6 +2,7 @@
 // The CRM screens (Messages, the Growth pipeline and channels, Tasks and Settings, docs/CRM.md) start once staffReady
 // hands them the signed-in teammate. Contacts, Settings, Workflow and Control are read when they are opened (see below).
 import '/staff-views.js';
+import { orderMenu } from '/staff-menu.js';
 import '/staff-my-work.js';
 import '/staff-agents.js';
 import '/staff-apply-queue.js';
@@ -227,6 +228,7 @@ async function init() {
   for (const element of document.querySelectorAll('[data-need]')) element.hidden = !can.has(element.dataset.need);
   byId('staff-workspace').hidden = false;
   byId('staff-loading').hidden = true;
+  orderMenu(user.menu);
   staffReady({ role: user.role, email: user.email, can: user.can });
   document.dispatchEvent(new CustomEvent('gh:staff-ready', { detail: { role: user.role } }));
   // The bookings role sees only the older engine in Control, and no script of the rest is asked for.

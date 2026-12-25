@@ -1,6 +1,6 @@
 // Operations views: one tab at a time (My work, Overview, Pipeline, Customers, Messages, Tasks, Workflow, Growth, Team, Settings, Control).
 // The hash names a view (#today) or any element inside one (#enquiries, #cc-pipeline). With no usable hash the
-// first tab the signed-in role can see opens: My work. So do the old addresses of lists it took the place of (#cc-actions, #founder-actions). Views and tabs a role cannot use stay hidden: staff.js shows each
+// first page of the person's own menu opens (staff-menu.js), as standard My work. So do the old addresses of lists it took the place of (#cc-actions, #founder-actions). Views and tabs a role cannot use stay hidden: staff.js shows each
 // [data-need] element the role allows and then fires gh:staff-ready. Presentation only; the server checks every request.
 
 // A link such as /staff#tasks keeps its place through the log-in: login.js keeps it in this browser tab (QA 23 Dec 2026, I7).
@@ -53,7 +53,7 @@ function route() {
     else target.scrollIntoView({ block: 'start' });
     return;
   }
-  const first = views().find(usable);
+  const first = [...(tabs?.querySelectorAll('a:not([hidden])') || [])].map((link) => document.getElementById(link.hash.slice(1))).find((page) => page && usable(page)) || views().find(usable);
   if (first) showView(first);
 }
 
