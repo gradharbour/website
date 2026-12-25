@@ -284,7 +284,7 @@ const AUTOMATION_RUN_CALLS = 4;
 const AUTOMATION_WAITING = 'tick_waiting';
 const AUTOMATION_STEPS = { mail: 'Job emails and follow-ups', purge: 'Portal password clean-up', watchdog: 'Apply Desk watchdog', mailboxes: 'Job mailbox check',
   needs: 'Needs a person digest', cloud: 'Cloud session clean-up', start: 'Ready customers start by themselves', 'customer-mail': 'Customer emails', pause: 'Apply Desk start and pause emails',
-  drafts: 'Email drafts', support: 'Support AI drafts' };
+  drafts: 'Email drafts', support: 'Support AI drafts', 'jobs-fill': 'Jobs found for customers' };
 
 // Wraps env.DB for one tick so every D1 call (a batch counts once) adds to meter.used; fetches are added by the runner.
 function automationMeter(env) {
@@ -710,6 +710,8 @@ async function automationTick(env) {
   // The Apply Desk "paused" email after a pause of 10 minutes, and "started" when many were started together (applydesk-autopilot.mjs): one
   // query when there is none, then up to 5 calls for each email.
   await step('pause', left() >= 6, 'Apply Desk start and pause emails', () => applydeskPauseMails(meter.env, at, { limit: Math.min(4, Math.floor((left() - 1) / 5)) }));
+  // Jobs found that suit a customer are suggested to the team (jobsFillTick, job-fits.mjs): one call that reads four rows when nothing is new, else up to 7.
+  await step('jobs-fill', left() >= 8, 'Jobs found for customers', () => jobsFillTick(meter.env, at));
   await step('drafts', left() >= 12, 'Email drafts step', () => mailDraftsTick(meter.env, at));
   // AI draft answers to support@ mail (support-drafts.mjs): one mail a tick, up to 10 calls with its model fetch. Without the
   // model key it makes no call; with the key but the owner's switch off, one.
