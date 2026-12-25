@@ -68,6 +68,8 @@ def checkout(folder):
         files[p], at = norm(out[end + 1:end + 1 + size]), end + size + 2
     commit, date = git(folder, "log", "-1", "--format=%H %cI").decode().split()
     url = subprocess.run(["git", "-C", folder, "remote", "get-url", "origin"], capture_output=True, text=True).stdout.strip()
+    if not re.match(r"(?:https|ssh)://|git@", url):              # a folder of this computer: its path is nobody's business
+        url = ""
     return files, dict(repository=re.sub(r"//[^/@]+@", "//", url), commit=commit, date=date)
 
 
@@ -372,6 +374,7 @@ def update(source, folder, check=False, words=(), tests=True, say=print):
     upstream, origin = checkout(source)
     say(f"ApplyJet {origin['commit'][:7]} of {origin['date'][:10]}: {len(upstream)} files")
     last = unchanged(folder, lists)
+    origin["repository"] = origin["repository"] or (last or {}).get("repository", "")
     taken, own = build(upstream, lists, changes), own_files(folder, lists)
     say(f"{len(taken)} files come in, {len(changes)} changes, {len(own)} files are our own")
     everything = {**taken, **own}

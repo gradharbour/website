@@ -125,6 +125,14 @@ class Update(unittest.TestCase):
         self.assertNotIn("OURS.md", state["files"])
         U.verify(self.folder)
 
+    def test_clone_of_a_clone(self):
+        """a clone of a folder on this computer: its path, with the name of a person in it, never comes into the folder"""
+        git(self.source, "remote", "add", "origin", "https://github.com/example/applyjet.git")
+        self.run_it()
+        git(self.source, "remote", "set-url", "origin", "C:/Users/" + "Somebody/src/applyjet")
+        self.run_it()
+        self.assertEqual(U.verify(self.folder)[0]["repository"], "https://github.com/example/applyjet.git")
+
     def test_a_later_version(self):
         """new words come in, a file that left the list goes, a changed setting is named, and ours stay"""
         self.change({"tools/one.py": "import two\n\nprint(two.WORD, 2)\n", "config/applyjet.json": '{"limits": {"day": 12, "week": 40}}\n'})
