@@ -544,7 +544,7 @@ const fitClosedLately = (list, at) => list(`SELECT m.id AS match, m.role, m.comp
   WHERE q.state = 'closed' AND q.state_at >= ? AND m.closed_reason = '${FIT_ADVERT_CLOSED}' ORDER BY m.closed_at DESC LIMIT 50`, new Date(Date.parse(at) - FIT_BACK_HOURS * 3600000).toISOString());
 
 // ---------- For the team: /api/staff/job-fits ----------
-//   GET  ?customer=&state=suggested|added|skipped&offset=   -> { customer, counts, jobs, last }, last.free: how many of the last batch can still be taken off   1 call
+//   GET  ?customer=&state=suggested|added|skipped&offset=&show=   -> { customer, counts, jobs, last }, last.free: how many of the last batch can still be taken off   1 call
 //   POST { customer, action, ... }                                                                                         2 to 4 calls
 //     add    { jobs }            their list gets them, each as a role that waits for a decision -> { added, left, batch }
 //     skip   { jobs }            not for them; it does not come back by itself -> { done }
@@ -552,6 +552,7 @@ const fitClosedLately = (list, at) => list(`SELECT m.id AS match, m.role, m.comp
 //     undo   { batch } or { jobs }   off the list again, only what nobody has worked on -> { done, stay }
 //     reopen { match }           a role that closed with its advert comes back, for a day or as long as the advert is open again -> { done }
 const FIT_PAGE = 25;
+const FIT_SHOW = 200; // the most in one answer: the page reads again as many as it shows
 const FIT_MOST = 100;
 const FIT_STATES = { suggested: ['suggested'], added: ['added'], skipped: ['skipped', 'undone'] };
 const fitPersonSql = () => `SELECT c.id, COALESCE(NULLIF(trim(p.name), ''), c.email) AS name, s.mode, s.profile_json AS profile, e.settings_json AS own, COALESCE(a.daily_cap, ${AUTOPILOT_DEFAULT_CAP}) AS cap,
@@ -565,14 +566,16 @@ const fitWhyNot = (row) => (row.acting ? null : row.leaving ? 'They asked us to 
 async function fitStaffList(env, url) {
   const id = field(url.searchParams.get('customer'), 'Customer', 200, true), state = url.searchParams.get('state') || 'suggested', offset = jfOffset(url.searchParams);
   if (!Object.hasOwn(FIT_STATES, state)) fail(422, 'Choose suggested, added or skipped.');
+  const show = Number(url.searchParams.get('show') ?? FIT_PAGE);
+  if (!Number.isInteger(show) || show < 1 || show > FIT_SHOW) fail(422, `show must be a whole number from 1 to ${FIT_SHOW}.`);
   const { one, list } = readTogether(env.DB), today = todayInDublin();
   const [row, shared, counts, jobs, last] = await Promise.all([one(fitPersonSql(), id), one("SELECT value FROM crm_settings WHERE key = 'engine'"),
     list('SELECT state, COUNT(*) AS n FROM job_fits WHERE candidate_id = ?1 GROUP BY state', id),
     list(`SELECT ${JF_SELECT}, f.score, f.why_json AS why, f.state AS fit, f.changed_by AS changedBy, f.updated_at AS changedAt, m.id AS match, m.decision, m.closed_at AS roleClosedAt, m.closed_reason AS roleClosedWhy, q.state AS queue, ${fitOthers('j.url', '?1')} AS others,
         (SELECT COUNT(*) FROM hiring_contacts h WHERE h.company_domain = j.company_site) AS contacts
       FROM job_fits f JOIN job_finds j ON j.id = f.job_id LEFT JOIN matches m ON m.id = COALESCE(f.match_id, (SELECT x.id FROM matches x WHERE x.url = j.url AND x.candidate_id = ?1)) LEFT JOIN applydesk_queue q ON q.match_id = m.id
-      WHERE f.candidate_id = ?1 AND f.state IN (SELECT value FROM json_each(?2)) ORDER BY ${state === 'suggested' ? 'f.score DESC, j.fresh_on DESC, f.job_id DESC' : 'f.updated_at DESC, f.job_id DESC'} LIMIT ${FIT_PAGE} OFFSET ?3`,
-    id, JSON.stringify(FIT_STATES[state]), offset),
+      WHERE f.candidate_id = ?1 AND f.state IN (SELECT value FROM json_each(?2)) ORDER BY ${state === 'suggested' ? 'f.score DESC, j.fresh_on DESC, f.job_id DESC' : 'f.updated_at DESC, f.job_id DESC'} LIMIT ?4 OFFSET ?3`,
+    id, JSON.stringify(FIT_STATES[state]), offset, show),
     // What was added last, and how many of them nobody has worked on: only those can be taken off.
     one(`SELECT l.*, (SELECT COUNT(*) FROM job_fits f WHERE f.batch_id = l.batch AND f.candidate_id = ?1 AND f.state = 'added' AND ${fitFree('f.match_id', '?2')}) AS free
       FROM (SELECT batch_id AS batch, MAX(updated_at) AS at, changed_by AS who, COUNT(*) AS n FROM job_fits WHERE candidate_id = ?1 AND state = 'added' AND batch_id IS NOT NULL GROUP BY batch_id ORDER BY 2 DESC LIMIT 1) l`, id, takeCutoff())]);

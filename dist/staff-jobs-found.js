@@ -382,9 +382,10 @@ function start(session) {
     lastAdded.hidden = !last?.free || part === 'all';
     if (last) lastAdded.replaceChildren(el('span', { text: number(last.n) + ' added for ' + customer.name + (last.who === 'system' ? ' by itself' : '') + ', ' + when(last.at) }), action('Undo', (event) => one(event.target, { action: 'undo', batch: last.batch })));
   }
-  // next: the page after what is shown. Without it the list starts again; what was ticked and is still there stays ticked.
+  // next: the page after what is shown. Without it as many as are shown are read again (the server gives 200 at most), and what was ticked and is
+  // still there stays ticked.
   function loadFits(next = false, quiet = null) {
-    const path = '/api/staff/job-fits?customer=' + encodeURIComponent(forWhom.field.value) + (part === 'suggested' || part === 'all' ? '' : '&state=' + part) + (next ? '&offset=' + fitsShown : '');
+    const path = '/api/staff/job-fits?customer=' + encodeURIComponent(forWhom.field.value) + (part === 'suggested' || part === 'all' ? '' : '&state=' + part) + (next ? '&offset=' + fitsShown : fitsShown > PAGE && part !== 'all' ? '&show=' + Math.min(200, fitsShown) : '');
     return askJobs(path, jobs, (answer) => {
       if (quiet && !quiet()) return;
       if (next) looked = { ...answer, jobs: [...looked.jobs, ...answer.jobs] };
@@ -405,6 +406,7 @@ function start(session) {
   function turn(name) {
     part = name;
     ticked.clear();
+    fitsShown = 0;
     const customer = who();
     seg.hidden = !customer;
     jobForm.hidden = Boolean(customer) && part !== 'all';

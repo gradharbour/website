@@ -442,6 +442,9 @@ await call('/api/staff/job-fits', {}, 422);
 await call('/api/staff/job-fits?customer=nobody', {}, 404);
 await call('/api/staff/job-fits?customer=vera&state=odd', {}, 422);
 await call('/api/staff/job-fits', { method: 'PUT', data: {} }, 405);
+// The page reads again as many as it shows, so what somebody ticked further down stays.
+assert.deepEqual([(await call('/api/staff/job-fits?customer=vera&show=5')).jobs.length, (await call('/api/staff/job-fits?customer=vera&show=200')).jobs.length], [5, 12]);
+for (const odd of ['0', '201', 'x', '1.5']) await call('/api/staff/job-fits?customer=vera&show=' + odd, {}, 422);
 const willBefore = JSON.stringify([await fits('will'), rows("SELECT * FROM job_fits WHERE candidate_id = 'will' ORDER BY job_id")]);
 const pageOf = async (id) => JSON.stringify([await call('/api/progress', { headers: as(id) }), await call('/api/me/details', { headers: as(id) })]);
 const veraPage = await pageOf('vera');
