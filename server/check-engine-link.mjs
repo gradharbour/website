@@ -308,6 +308,9 @@ const work = (who, runId, more = {}) => ({ runId, ...who, startedAt: minutes(-5)
   assert.deepEqual([news.changed, news.since], [['brian'], since + 4]);
   assert.deepEqual((await beat({ since }, { key: key2 })).changed.sort(), ['aoife', 'brian']);
   assert.equal((await beat({ since: since + 999 })).changed, null);
+  // Who of the team does what is no news for the tool, else one share-out would make it read every customer again.
+  put("INSERT INTO staff_activity (actor_kind, actor_id, actor_email, action, subject_id, occurred_at, candidate_id) VALUES ('staff', 'mate', 'mate@example.com', 'Roles given to a teammate', 'aoife', ?, 'aoife'), ('staff', 'mate', 'mate@example.com', 'Responsible teammate changed', 'aoife', ?, 'aoife')", minutes(0), minutes(0));
+  assert.deepEqual((await beat({ since })).changed, ['brian']);
   line('owner@example.com', null, 'engine');
   assert.equal((await beat({ since: since + 4 })).changed, null, 'values for everybody touch every customer');
   const many = get('SELECT MAX(id) AS id FROM staff_activity').id;

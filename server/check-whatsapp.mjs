@@ -364,7 +364,7 @@ assert.equal(kimChat.windowOpen, false);
 await call('/api/staff/whatsapp/chats/' + kimChat.id, { method: 'POST', headers: desk, data: { action: 'reply', text: 'Hello', version: kimChat.version } }, 422);
 await call('/api/staff/whatsapp/chats/wa-00000000-0000-0000-0000-000000000000', { headers: desk }, 404);
 await call('/api/staff/whatsapp/chats/' + kimChat.id, { headers: stranger }, 403);
-assert.ok(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action IN ('Took a WhatsApp chat', 'Replied on WhatsApp', 'Gave a WhatsApp chat to akshay@example.com')").get().n >= 3);
+assert.ok(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action IN ('Took a WhatsApp chat', 'Replied on WhatsApp', 'WhatsApp chat given to a teammate')").get().n >= 3);
 
 // ---------- 7. AI answers (only when turned on and a key is set) ----------
 view = await call('/api/staff/whatsapp', { headers: owner });

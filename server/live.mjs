@@ -18,9 +18,12 @@ const LIVE_AREAS = [
     'Facts drafted', 'Facts confirmed', 'Facts changed', 'Agent key', 'Engine integration switched', 'Resumed integration', 'Paused integration'] },
   { area: 'jobs', words: ['Jobs received from Scrape Studio', 'Scrape Studio answered a request', 'Asked Scrape Studio', 'Cancelled a Scrape Studio request'] },
   { area: 'messages', need: 'bookings', words: ['Website message', 'Reopened website message', 'Closed website message', 'Marked website message', 'Deleted website message', 'Booking enquiry received', 'Fit check received',
-    'CV check request received', 'Intro call booked', 'Replied on WhatsApp', 'Took a WhatsApp chat', 'Gave a WhatsApp chat', 'Handed a WhatsApp chat', 'Closed a WhatsApp chat'] },
+    'CV check request received', 'Intro call booked', 'Replied on WhatsApp', 'Took a WhatsApp chat', 'WhatsApp chat given to a teammate', 'Handed a WhatsApp chat', 'Closed a WhatsApp chat'] },
   { area: 'messages', words: ['Email draft'], page: ['Support message sent', 'Support reply sent', 'POST /api/support/', 'Support mail receipt', 'Asked the customer to update', 'Email draft approved and sent: support-answer'] },
   { area: 'tasks', need: 'tasks', words: ['Created task', 'Updated task', 'Deleted task', 'Commented on task', 'Task moved to', 'Created project', 'Updated project', 'Deleted project', 'Automation: created task', 'Apply Desk: created'] },
+  // Who does what (team-work.mjs): for the team only.
+  { area: 'work', need: 'bookings', words: ['Website message given to a teammate', 'Task given to a teammate', 'Work of a teammate given on', 'Work settings of a teammate changed', 'Team work settings changed'] },
+  { area: 'work', words: ['Roles given to a teammate', 'Responsible teammate changed', 'Customer message given to a teammate', 'Call given to a teammate'] },
   { area: 'other', words: ['Account opened', 'Application service email sent', 'Service email sent', 'Account set-up email sent', 'Email sent', 'Email not sent', 'Email closed unsent', 'Booking email closed unsent',
     'Early access sign-up', 'POST /', 'PUT /', 'PATCH /', 'DELETE /', 'Lead status changed', 'Marked fit check lead', 'Reopened fit check lead', 'Closed fit check lead', 'Call outcome', 'Quote sent',
     'Login collect link', 'Portal password saved', 'Portal password deleted', '* login received from the customer', '* account marked', 'Automation key', 'Automation rule', 'Automation test run', 'Starter automation',
@@ -65,9 +68,10 @@ async function liveStaffRoute(request, env, url, user) {
   for (const line of lines) {
     const { area, need } = liveArea(line.action);
     if (!area || !can.includes(need)) continue;
-    // The booking role gets the messages it answers. Of a task it learns that something moved: whose task it is, it may not know.
+    // The booking role gets the messages it answers. Of a task it learns that something moved: whose task it is, it may not know. The same
+    // holds for a task that is given to somebody. An email address never passes: who changed their days away stays out.
     const full = can.includes('ops');
-    const change = { area, customer: full ? line.customer : null, subject: (full || area === 'messages') && /^[\w:.-]{1,120}$/.test(line.subject) ? line.subject : '' };
+    const change = { area, customer: full ? line.customer : null, subject: (full || (need === 'bookings' && line.action !== WORK_GIVEN.task)) && /^[\w:.-]{1,120}$/.test(line.subject) ? line.subject : '' };
     const key = JSON.stringify(change);
     changes.set(key, { ...change, own: line.who === user.id && changes.get(key)?.own !== false });
   }
@@ -83,7 +87,7 @@ async function liveCustomerRoute(request, env, url, user) {
   if (request.method !== 'GET') fail(405, 'Use GET to ask what is new.');
   let before = Number.MAX_SAFE_INTEGER;
   for (const most of [40, 400]) {
-    const lines = await all(stmt(env.DB, 'SELECT id, action, tracking_id AS code FROM staff_activity WHERE candidate_id = ?1 AND id < ?2 ORDER BY id DESC LIMIT ?3', user.id, before, most));
+    const lines = await all(stmt(env.DB, `SELECT id, action, tracking_id AS code FROM staff_activity WHERE candidate_id = ?1 AND id < ?2 AND action NOT IN (${workActions()}) ORDER BY id DESC LIMIT ?3`, user.id, before, most));
     const found = lines.find((line) => liveArea(line.action).page);
     if (found) return json({ id: liveNumber(found) });
     if (lines.length < most) break;

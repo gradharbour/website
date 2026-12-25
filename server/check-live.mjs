@@ -14,12 +14,12 @@ const names = (await readdir(here)).filter((name) => name.endsWith('.mjs') && !/
 const sources = new Map(await Promise.all(names.map(async (name) => [name, await readFile(new URL(name, here), 'utf8')])));
 const probe = new URL('../dist/server/_live-probe.mjs', import.meta.url);
 await writeFile(probe, (await readFile(new URL('../dist/server/index.js', import.meta.url), 'utf8')).replace('export default createWorker(',
-  'export const __probe = { LIVE_AREAS, liveArea, liveTable, CONNECTION_SITES, ACTIVITY_LABELS, ENQUIRY_STATES, LEAD_STATES, SERVICE_ACCESS, DELIVERABLES, DETAILS_STAFF_TICKS, DETAILS_CUSTOMER_TICKS };\nexport default createWorker('));
+  'export const __probe = { LIVE_AREAS, liveArea, liveTable, CONNECTION_SITES, ACTIVITY_LABELS, ENQUIRY_STATES, LEAD_STATES, SERVICE_ACCESS, DELIVERABLES, DETAILS_STAFF_TICKS, DETAILS_CUSTOMER_TICKS, WORK_ACTIONS };\nexport default createWorker('));
 const { __probe: made, default: worker } = await import(probe.href).finally(() => unlink(probe));
 const { LIVE_AREAS, liveArea, liveTable } = made;
 
 // Which argument of each of these is the action.
-const WRITERS = { trackActivity: 3, auditStaff: 2, systemActivity: 2, applydeskLog: 1, vaultAudit: 2, connectionAudit: 2, trackAccountEvent: 3, trackLook: 3 };
+const WRITERS = { trackActivity: 3, auditStaff: 2, systemActivity: 2, applydeskLog: 1, vaultAudit: 2, connectionAudit: 2, trackAccountEvent: 3, trackLook: 3, workLog: 2, workLogMany: 2 };
 function calls(text, name) {
   const found = [];
   for (const match of text.matchAll(new RegExp('\\b' + name + '\\(', 'g'))) {
@@ -67,6 +67,7 @@ const VALUES = {
   "applydesk-connections.mjs connectionLabelOf(link) + ' login received from the customer'": lines(sites.map((site) => site + ' login received from the customer')),
   "customer-mail.mjs label + ' turned ' + (data[name] ? 'on' : 'off')": lines([...sources.get('customer-mail.mjs').matchAll(/_SWITCH, '([^']+)'\]/g)].map((match) => match[1] + ' turned on')),
   'customer-file.mjs FILE_OPENED': lines(['Customer file opened']), 'customer-view.mjs VIEW_OPENED': lines(['Customer dashboard viewed']), 'customer-file.mjs action': [], // trackAccountEvent itself
+  'team-work.mjs action': [], 'team-work.mjs WORK_GIVEN[kind]': lines(made.WORK_ACTIONS), // workLog itself, and one line for each kind of work
   'details-checklist.mjs action': lines([...made.DETAILS_STAFF_TICKS.values()].flatMap((text) => ['Marked ' + text, 'Cleared ' + text]).concat([...made.DETAILS_CUSTOMER_TICKS.values()].flatMap((text) => ['Customer marked ' + text, 'Customer cleared ' + text]))),
   'service-access.mjs': lines([...made.SERVICE_ACCESS.values()].flatMap((name) => ['Gave ' + name + ' access (bought', 'Changed ' + name + ' access (bought', 'Removed ' + name + ' access'])),
   'customer-services.mjs': lines([...made.DELIVERABLES.values()].map((name) => 'Updated ' + name + ' to delivered')),
@@ -103,7 +104,7 @@ assert.deepEqual(unread, [], 'log lines whose words this check can not read: lis
 const many = /INSERT INTO staff_activity/.test(sources.get('applydesk-autopilot.mjs')) ? ['applydesk-autopilot.mjs'] : [];
 if (many.length) add(lines(['Apply Desk team declined a role', 'Apply Desk declined a role after the block: ']), 'applydesk-autopilot.mjs, many at once');
 // Lines written without one of the helpers. A new place belongs in the list above.
-assert.deepEqual([...sources].flatMap(([name, text]) => [...text.matchAll(/INSERT INTO staff_activity/g)].map(() => name)).sort(), [...many, 'common.mjs', 'customer-view.mjs', 'engine-staff.mjs', 'engine-staff.mjs', 'staff.mjs']);
+assert.deepEqual([...sources].flatMap(([name, text]) => [...text.matchAll(/INSERT INTO staff_activity/g)].map(() => name)).sort(), [...many, 'common.mjs', 'customer-view.mjs', 'engine-staff.mjs', 'engine-staff.mjs', 'staff.mjs', 'team-work.mjs']);
 const engineLabels = /const label = \{([\s\S]*?)\}\[kind\]/.exec(sources.get('engine-staff.mjs'))?.[1] || '';
 for (const [, words] of engineLabels.matchAll(/'([A-Z][^']*)'/g)) assert(!liveArea(words).unknown, 'engine-staff.mjs writes "' + words + '"');
 const table = liveTable();
@@ -115,7 +116,7 @@ const general = /^(POST|PUT|PATCH|DELETE) \/|^Apply Desk$|^\*/;
 const unused = table.filter(({ start }) => !general.test(start) && ![...expected.values()].some(({ words }) => words.startsWith(start) || start.startsWith(words)));
 assert.deepEqual(unused.map(({ start }) => start), [], 'words in LIVE_AREAS that no action starts with');
 assert.equal(new Set(table.map(({ start }) => start)).size, table.length, 'each beginning stands in one area');
-assert(LIVE_AREAS.every(({ area }) => ['queue', 'engine', 'jobs', 'messages', 'tasks', 'other', null].includes(area)));
+assert(LIVE_AREAS.every(({ area }) => ['queue', 'engine', 'jobs', 'messages', 'tasks', 'work', 'other', null].includes(area)));
 
 // ---------- A small copy of the site ----------
 const sql = new DatabaseSync(':memory:');
@@ -219,6 +220,17 @@ assert.deepEqual(await news(zero), { id: zero, all: false, changes: [], runs: []
   assert.equal((await news(gone - 1)).all, true, 'a deleted customer leaves the open lists');
 }
 
+// ---------- Who does what (team-work.mjs) ----------
+{
+  // The team learns which customer or item. The booking role: a website message, that some task moved, that somebody's settings changed. No address.
+  const start = log('Roles given to a teammate', { customer: 'cara', subject: 'cara' }) - 1;
+  for (const [action, subject, customer] of [['Responsible teammate changed', 'dan', 'dan'], ['Customer message given to a teammate', 's-9', 'cara'], ['Call given to a teammate', 'k-9'], ['Website message given to a teammate', 'e-9'], ['Task given to a teammate', 't-9', 'cara'],
+    ['Work settings of a teammate changed', 'desk@example.com']]) log(action, { subject, customer: customer || null });
+  const told = (answer) => answer.changes.map(({ area, customer, subject }) => [area, customer, subject]);
+  assert.deepEqual(told(await news(start)), [['work', 'cara', 'cara'], ['work', 'dan', 'dan'], ['work', 'cara', 's-9'], ['work', null, 'k-9'], ['work', null, 'e-9'], ['work', 'cara', 't-9'], ['work', null, '']]);
+  assert.deepEqual(told(await news(start, desk)), [['work', null, 'e-9'], ['work', null, '']]);
+}
+
 // ---------- The customer ----------
 {
   await call('/api/changes', null, 401);
@@ -236,6 +248,8 @@ assert.deepEqual(await news(zero), { id: zero, all: false, changes: [], runs: []
     'LinkedIn login received from the customer', 'Hiring contacts synced', 'Email draft approved and sent: reminder', 'Base CV read']) log(action, { customer: 'cara', subject: 'cara' });
   log('Application updated', { customer: 'dan', subject: 'a-2' });
   assert.deepEqual(await call('/api/changes', cara), { id: about });
+  for (const action of made.WORK_ACTIONS) log(action, { customer: 'cara', subject: 'cara' });
+  assert.deepEqual(await call('/api/changes', cara), { id: about }, 'who of the team does what is not told to a customer');
   for (let n = 0; n < 45; n += 1) log('Apply Desk took a role', { customer: 'cara', subject: 'm-1' });
   assert.deepEqual(await call('/api/changes', cara), { id: about }, 'also when many of them came since');
   assert(dbCalls <= 3, 'three database calls at the most: ' + dbCalls);
