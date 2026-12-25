@@ -621,6 +621,7 @@ try {
   // ---------- 9. Support and booking ----------
   {
     const page = await show('ada', '/dashboard#support');
+    assert.ok(await page.run(`document.querySelector('#support-form select').getBoundingClientRect().height >= 40`), 'the list of roles looks like the other lists');
     await page.type('#support-form textarea', 'When does my next report come?');
     await page.click('#support-form button');
     await page.sees('#support-said', 'Sent to the GradHarbour team.');

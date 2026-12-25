@@ -206,7 +206,7 @@ function interviewPart(item) {
   return el('section', { class: 'cp-box', 'data-part': 'interview' }, el('h3', { text: cancelled ? 'Interview cancelled' : coming ? (state === 'moved' ? 'Your interview, at a new time' : 'Your interview') : 'Interview' }),
     el('p', { class: 'cp-big' + (cancelled ? ' is-off' : ''), text: span(interview) }),
     el('p', { text: [zone(timeZone), format, location].filter(Boolean).join(' · ') }),
-    timeZone === 'Europe/Dublin' || cancelled ? null : el('p', { text: moment(start) + ' in Irish time' }),
+    cancelled || moment(start) === moment(start, timeZone) ? null : el('p', { text: moment(start) + ' in Irish time' }),
     interview.with ? el('p', { text: 'With ' + interview.with }) : null,
     coming ? el('div', { class: 'cp-actions' },
       el('a', { class: 'button secondary compact', href: own('/api/application-service/' + role + '/interview.ics'), text: 'Add to calendar' }),
