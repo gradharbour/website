@@ -210,7 +210,8 @@ const reload = (ask) => load(ask).then(() => say(feedback, ''), (error) => say(f
 // One customer changed, here or in their window: only their line is asked for again. A line that says the same is not drawn again.
 async function changed(id, since, free = null) {
   let row = null; // the account is deleted
-  try { row = await customerRow(id, since); } catch (error) { if (error.status !== 404) return; } // the list keeps what it had; Refresh asks again
+  // The list keeps what it had. News is told once, so this line is asked for again when the server is heard again.
+  try { row = await customerRow(id, since); } catch (error) { if (error.status !== 404) { news.set(id, performance.now()); return; } }
   const at = cd.rows.findIndex((item) => item.id === id);
   if (JSON.stringify(cd.rows[at] || null) === JSON.stringify(row)) return;
   if (free && !free()) { news.set(id, since); followNews(); return; }
@@ -226,7 +227,7 @@ function followNews() {
   if (!cd.rows.length || !(everything || news.size) && !isOld(askedAt, 1800)) return;
   whenFree('customers', () => {
     const lines = [...news];
-    if (everything || lines.length > 5 || isOld(askedAt, 1800)) { everything = false; news.clear(); load(api, free).catch(() => {}); return; }
+    if (everything || lines.length > 5 || isOld(askedAt, 1800)) { everything = false; news.clear(); load(api, free).catch(() => { everything = true; }); return; }
     news.clear();
     for (const [id, since] of lines) changed(id, since, free);
   });
@@ -283,6 +284,7 @@ function start() {
   byId('refresh-progress').addEventListener('click', () => reload());
   window.addEventListener('gh:customer-changed', hear);
   onTabOpen(byId('customers'), followNews);
+  window.addEventListener('gh:live', () => { if ((everything || news.size) && onScreen(byId('customers'))) followNews(); });
   reload(firstLoad); // Today asks the same at the start
 }
 

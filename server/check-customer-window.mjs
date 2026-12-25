@@ -449,6 +449,16 @@ try {
     await page.click('.cd-ws-status button', 'Show it');
     await page.sees('.cd-ws .cd-role', 'Interview');
     assert.equal(await said(), '');
+    // The server is away for a moment: the change is shown when it is heard again.
+    status('offer');
+    await page.run(`globalThis.real = fetch; globalThis.fetch = async () => new Response('{}', { status: 500 })`);
+    await page.run(news);
+    await settle();
+    await page.run(`globalThis.fetch = real; dispatchEvent(new Event('gh:live'))`);
+    await page.sees('.cd-ws .cd-role', 'Offer');
+    status('interview');
+    await page.run(news);
+    await page.sees('.cd-ws .cd-role', 'Interview');
     // News that changes nothing in this tab says nothing, and an open list of the head stays open.
     await page.type('.cd-ws-body input[type="search"]', 'acme');
     await page.click('.cd-ws-side .cd-drop', '2 services');

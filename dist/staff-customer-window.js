@@ -205,23 +205,27 @@ async function open({ id = '', email = '', row = null, tab = 'overview', job = '
 // that it stays as it is, with what was typed and opened in it, and a line under the tabs offers what is new.
 const needs = () => TABS.find(([id]) => id === win.tab)[3];
 const answersOf = (pane, parts) => Promise.all(parts.map((part) => pane.ask(part).then(JSON.stringify, () => null)));
-window.addEventListener('gh:customer-changed', async (event) => {
+async function follow({ detail, timeStamp }, old = null) {
   const { pane } = win;
-  if (!pane?.row || (event.detail?.id !== pane.id && !event.detail?.all)) return;
-  const [tab, parts] = [win.tab, event.detail.live ? needs() : []];
+  if (!pane?.row || (detail?.id !== pane.id && !detail?.all)) return;
+  const [tab, parts] = [win.tab, detail.live ? needs() : []];
   const rowOf = () => (tab === 'overview' ? JSON.stringify(pane.row) : ''); // the Overview shows the line itself too
-  const before = [rowOf(), ...await answersOf(pane, parts)];
+  const before = old?.tab === tab ? old.before : [rowOf(), ...await answersOf(pane, parts)];
+  // News is told once. When the server does not answer now, it is asked again as soon as it is heard again.
+  const later = () => { if (detail.live) window.addEventListener('gh:live', () => follow({ detail, timeStamp: performance.now() }, { tab, before }), { once: true }); };
   pane.forget();
-  try { pane.row = await customerRow(pane.id, event.timeStamp); } catch { return; }
+  try { pane.row = await customerRow(pane.id, timeStamp); } catch { later(); return; }
   if (win.pane !== pane) return;
   paintHeadAgain(pane);
-  if (!event.detail.live) return;
+  if (!detail.live) return;
   const now = [rowOf(), ...await answersOf(pane, parts)];
-  if (win.pane !== pane || win.tab !== tab || now.includes(null) || now.every((answer, index) => answer === before[index])) return;
+  if (now.includes(null)) { later(); return; }
+  if (win.pane !== pane || win.tab !== tab || now.every((answer, index) => answer === before[index])) return;
   if (!win.used && !at('body').scrollTop) { paintBody(); return; }
   say('Something changed here meanwhile.');
   at('status').append(' ', act('Show it', () => { say(''); paintBody(); at('body').focus({ preventScroll: true }); }, { class: 'button secondary compact' }));
-});
+}
+window.addEventListener('gh:customer-changed', (event) => follow(event));
 
 function fromAddress() {
   if (location.hash.startsWith(PLACE)) {

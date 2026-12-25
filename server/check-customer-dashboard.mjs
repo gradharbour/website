@@ -652,6 +652,18 @@ try {
     assert.equal(await page.run(`document.querySelector('#support-history').textContent.includes('Question 10')`), false, 'nothing moves under somebody who types');
     await page.run(`document.activeElement.blur()`);
     await page.sees('#support-history', 'Question 10');
+    // A question that fails is asked again as soon as the server is heard again, and only then.
+    browser.answer('ada', 'GET /api/support', 500, { error: 'Try again.' });
+    await page.run(news);
+    await settle();
+    browser.answer('ada', 'GET /api/support', 200, { messages: [old(11), old(10)], next: null });
+    await page.run(`dispatchEvent(new Event('gh:live'))`);
+    await page.sees('#support-history', 'Question 11');
+    await settle();
+    const calm = asked('/api/progress');
+    await page.run(`dispatchEvent(new Event('gh:live'))`);
+    await settle();
+    assert.equal(asked('/api/progress'), calm);
     for (const path of ['support', 'support/m-9/replies']) browser.answer('ada', 'GET /api/' + path);
 
     // The reports: a quiet question that fails leaves the numbers, and one that says the same leaves the rows and the keyboard.

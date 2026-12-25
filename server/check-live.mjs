@@ -397,9 +397,11 @@ assert.deepEqual(await news(zero), { id: zero, all: false, changes: [], runs: []
     appliedThisWeek: 0, interviews: 0, offers: 0, weeklyGoal: 0, atsAverage: null, matchAverage: null, team: false, ...more });
   const customers = ['ann', 'ben', 'cat', 'dan', 'eve', 'fin', 'gus'].map((id) => row(id));
   const win = Object.assign(new EventTarget(), { scrollTo() {} });
+  let down = false;
   const page = await openPage({ html: ['customers'], modules: ['staff-customers.js'], extra: { window: win, addEventListener: win.addEventListener.bind(win), matchMedia: () => ({ matches: false }), innerHeight: 800,
     ResizeObserver: class { observe() {} }, sessionStorage: { getItem: () => null, setItem() {} } },
     fetch: async (path) => { const id = new URLSearchParams(path.split('?')[1]).get('customer');
+      if (down) return Response.json({ error: 'no' }, { status: 500 });
       return Response.json({ customers: id ? customers.filter((item) => item.id === id) : customers, actions: [], totalAccounts: customers.length }); } });
   page.start();
   page.show('customers');
@@ -448,6 +450,18 @@ assert.deepEqual(await news(zero), { id: zero, all: false, changes: [], runs: []
   words.type = 'Caret';
   await new Promise((done) => setTimeout(done, 1100));
   assert.deepEqual(asked(), ['GET /api/staff/progress?customer=cat']);
+  // A question that fails is asked again as soon as the server is heard again: news is told only once.
+  for (const [who, more] of [['ben', { appliedTotal: 6 }], [null, { appliedTotal: 7 }]]) {
+    Object.assign(customers[1], more);
+    down = true;
+    win.dispatchEvent(new CustomEvent('gh:customer-changed', { detail: { id: who, live: true, all: !who } }));
+    await page.settle();
+    down = false;
+    assert.equal(page.button('Jobs applied (' + more.appliedTotal + ')'), null);
+    asked();
+    for (let n = 0; n < 3; n += 1) { win.dispatchEvent(new Event('gh:live')); await page.settle(); }
+    assert.deepEqual([asked(), Boolean(page.button('Jobs applied (' + more.appliedTotal + ')'))], [['GET /api/staff/progress' + (who ? '?customer=' + who : '')], true]);
+  }
   // News about many of them is one question for the whole list, and so is "too much to name".
   page.document.body.classList.add('gh-menu-open');
   for (const { id } of customers) hear(id);

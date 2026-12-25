@@ -41,11 +41,13 @@ addEventListener('hashchange', () => navigate(!byId('workspace').hidden));
 
 // ---------- The answers ----------
 let registered = false;
+let missed = false; // an answer did not come
 async function load(news = null) {
   const asks = ['progress', 'details', 'support'].map((name) => read(name, { fresh: true, news }));
   // A first visit after a Google log-in: this makes the account.
   if (!registered && !me.fixed) asks.push(api('/api/account', { method: 'POST' }).then(() => { registered = true; }));
   const results = await Promise.allSettled(asks);
+  missed = results.slice(0, 3).some((result) => result.status === 'rejected');
   return results.every((result) => result.status === 'fulfilled');
 }
 
@@ -64,8 +66,8 @@ for (const button of refreshers) button.addEventListener('click', refresh);
 
 // ---------- Something is new ----------
 // The page hears it by itself (live.js) and reads its answers again without a word. Nothing is drawn under a finger: while a sheet, a menu or
-// a question is open, a box has the keyboard, words are marked or the finger is down, it waits. What did not load is asked for with the next
-// news, or by Refresh.
+// a question is open, a box has the keyboard, words are marked or the finger is down, it waits. News is told once, so what did not load is
+// asked for again when the server is heard again.
 let held = false;
 addEventListener('pointerdown', () => { held = true; }, true);
 for (const name of ['pointerup', 'pointercancel']) addEventListener(name, () => setTimeout(() => { held = false; }, 50), true);
@@ -93,6 +95,7 @@ async function follow() {
   if (late) follow();
 }
 addEventListener('gh:changed', () => { if (me.user) follow(); });
+addEventListener('gh:live', () => { if (me.user && missed) { missed = false; follow(); } });
 
 // Pull down at the top of the page on a phone.
 function pullToRefresh() {

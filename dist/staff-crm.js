@@ -568,6 +568,7 @@ async function loadLeads(append = false, news = null) {
     leads.failed = false;
     paintLeads();
   } catch (error) {
+    if (news) leads.askedAt = 0; // asked again when the tab is opened
     if (ticket !== leads.ticket || news) return;
     // Nothing from the earlier dates stays on screen under dates that did not load.
     if (!append) {
