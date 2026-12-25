@@ -415,7 +415,7 @@ def start(a):
         for cid in [c for c in orders if rows[c]["hard"] and c not in busy and c not in unsent]:
             for o in orders.pop(cid):
                 progress.end_order(gh, store, o["id"], "failed", f"No work for this customer now: {rows[cid]['why']}")
-        due = [c for c in rows if c not in busy and c not in unsent and not rows[c]["hard"] and (c in orders or answer.get("works", "auto") == "auto" and {"find", "tailor"} & set(rows[c]["for"]))]
+        due = [c for c in rows if c not in busy and c not in unsent and not rows[c]["hard"] and (c in orders or c not in few.late() and answer.get("works", "auto") == "auto" and {"find", "tailor"} & set(rows[c]["for"]))]
         due = [] if answer.get("works") == "paused" else due       # the team paused this computer (Operations > Team > Computers)
         due.sort(key=lambda c: c not in orders)                  # what the team asked for comes first, else the order of tools/batch.py
         free = min(batch.places(list(rows.values()), a.customers), data.get("parallel") or 8)

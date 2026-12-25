@@ -15,6 +15,7 @@ import argparse
 import contextlib
 import datetime as dt
 import hashlib
+import http.client
 import json
 import os
 import pathlib
@@ -41,6 +42,7 @@ BEAT = 100                     # seconds between two signs of life
 ANSWER = 600                   # seconds that one answer of Claude may take
 OVERLOAD = (300, 300, 300)     # waits when Claude is too busy
 TRIES = 3                      # answers in a wrong shape before a role is given up
+AWAY = 3                       # exit code of "try" when GradHarbour can't be reached
 RENEW = 30 * DAY               # the key gets a new one when it ends sooner than this
 OLDEST_CLAUDE = (2, 1, 259)    # knows --safe-mode and --tools ""
 MODEL = "sonnet"
@@ -69,6 +71,20 @@ class Trouble(Exception):
 
 class Failed(Exception):
     """This customer's work can't go on. The others can."""
+
+
+class Broken(Failed):
+    """A new program that arrived whole and does not work here."""
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """The key goes to the address of the line and nowhere else, and no program comes from another place."""
+
+    def redirect_request(self, *_):
+        return None
+
+
+OPEN = urllib.request.build_opener(NoRedirect).open
 
 
 # ------------------------------------------------------------------ places, files -------
@@ -319,7 +335,7 @@ class Computer:
         self.work, self.state_path = self.home / "work", self.home / "state.json"
         self.state = self.load()
         self.due, self.seen, self.problem, self.told, self.quitting, self.restart = 0, {}, None, 0, False, False
-        self.works, self.newest, self.failed_at = "auto", None, {}
+        self.works, self.newest, self.late = "auto", None, {}
 
     # ---- what we remember
     def load(self):
@@ -361,16 +377,16 @@ class Computer:
             raise SystemExit("The address of GradHarbour has to begin with https.")
         head = {"Accept": "application/json", "User-Agent": "ApplyJet-GradHarbour/1", **({"Authorization": "Bearer " + key} if key else {}), **({"Content-Type": "application/json"} if body is not None else {})}
         try:
-            with urllib.request.urlopen(urllib.request.Request(url + path, None if body is None else json.dumps(body).encode(), head, method=method), timeout=timeout) as r:
+            with OPEN(urllib.request.Request(url + path, None if body is None else json.dumps(body).encode(), head, method=method), timeout=timeout) as r:
                 data = r.read()
                 return r.status, data if raw else json.loads(data or b"{}")
         except urllib.error.HTTPError as e:
-            if e.code >= 500 or e.code == 429:
+            if e.code >= 500 or e.code == 429 or e.code < 400:
                 raise Away(f"GradHarbour answered {e.code}") from None
             with contextlib.suppress(ValueError, OSError):
                 return e.code, json.loads(e.read())
             return e.code, {}
-        except (OSError, ValueError, urllib.error.URLError) as e:
+        except (OSError, ValueError, http.client.HTTPException) as e:       # the last one: half an answer
             raise Away(f"GradHarbour can not be reached ({type(e).__name__})") from None
 
     def ask(self, method, path, body=None, raw=False, timeout=30):
@@ -405,7 +421,7 @@ class Computer:
     def env(self):
         tmp = str(self.work / "tmp")
         return {**{k: v for k, v in os.environ.items() if not k.startswith(("APPLYJET_", "GRADHARBOUR_"))}, "GRADHARBOUR_AGENT": self.state["name"],
-                "GRADHARBOUR_FEW": "4" if self.works == "auto" else "0", "APPLYJET_CLIENTS": str(self.work / "clients"), "APPLYJET_DB": str(self.work / "applyjet.db"),
+                "GRADHARBOUR_FEW": str(4 + len(self.late)) if self.works == "auto" else "0", "GRADHARBOUR_LATE": ",".join(self.late), "APPLYJET_CLIENTS": str(self.work / "clients"), "APPLYJET_DB": str(self.work / "applyjet.db"),
                 "TMP": tmp, "TEMP": tmp, "TMPDIR": tmp, "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1"}
 
     def program(self, name, *words, stdin=None, timeout=1800):
@@ -416,9 +432,13 @@ class Computer:
         out, asked = [], threading.Thread(target=lambda: out.append(child.communicate(stdin)[0]), daemon=True)
         asked.start()
         end = time.monotonic() + timeout
-        while asked.is_alive() and time.monotonic() < end:
-            asked.join(1)
-            self.alive()
+        try:
+            while asked.is_alive() and time.monotonic() < end:
+                asked.join(1)
+                self.alive()
+        except BaseException:                                    # this computer was taken away: nothing of ours goes on writing
+            kill(child)
+            raise
         if asked.is_alive():
             kill(child)
             raise Failed(f"{name} {words[0]} did not end")
@@ -530,10 +550,12 @@ class Computer:
                 return {"page": "", "stop": "stopped"}
             want = "LETTER" if re.search(r"letter", said, re.I) and "LETTER" in got else want
             message = f"NOT READY YET: {self.plain(said, cid)[:1500]}\nAnswer with the whole corrected part === {want} ===, then the line === END ==="
-        raise Failed("Claude gave no answer that could be used")
+        self.program("few.py", "give", cid, role, want)          # a person takes this role. The others go on
+        return self.program("run.py", "next", cid, "--json")[1]
 
     def round(self):
         """One look: a customer from the start to the end, or nothing to do. True when there was one."""
+        self.late = {k: at for k, at in self.late.items() if at > time.time()}
         with awake():
             code, plan = self.program("run.py", "start", "--customers", "1", "--json")
             if code not in (0, 3):
@@ -548,6 +570,7 @@ class Computer:
                 self.customer(cid)
             except Trouble as e:                                 # first the website hears it: an order goes back at once, then this run ends
                 trouble, why = e, str(e)
+                e.until = e.until or time.time() + HOUR / 2      # able() did not see it, so only a new try can tell. Not at once: each one costs a CV
                 self.wrong(e.code, e.text, e.until)
                 with contextlib.suppress(Away):
                     self.beat()
@@ -560,8 +583,10 @@ class Computer:
                 self.tidy()
         if trouble:
             raise trouble
-        if why:
-            raise Failed(why)
+        if why:                                                  # the others do not wait for this customer, and this customer waits for a better hour
+            self.late[cid] = time.time() + 3 * HOUR
+        else:
+            self.note(last=iso(time.time()))
         return True
 
     def tidy(self):
@@ -599,11 +624,11 @@ class Computer:
             self.renew()
         stopped = bool(self.problem and self.problem["code"] != "update")
         said = self.beat(0 if stopped or self.works == "paused" else 1)
-        if self.newest and self.newest != self.version() and self.state.get("bad") != self.newest:
+        if self.wants_update(now):
             if self.update():
                 self.quitting = self.restart = True
                 return 0
-        if self.problem and self.problem["code"] in ("claude-missing", "claude-signed-out", "office-missing"):
+        if self.problem and self.problem["code"] != "update" and not self.problem.get("until") and self.problem.get("text") != "Paused on this computer":
             with contextlib.suppress(Trouble):                   # somebody may have put it right
                 self.able()
                 self.wrong()
@@ -618,7 +643,6 @@ class Computer:
             self.able()
             if self.round():
                 self.due = 0                                     # there may be another one
-                self.note(last=iso(time.time()))
             return 1
         except Trouble as e:
             self.wrong(e.code, e.text, e.until)
@@ -652,18 +676,18 @@ class Computer:
                     pause = 60
                     self.note(seen=iso(time.time()), away=None)
                 except Gone:
-                    if time.time() - self.state.get("refused", time.time()) >= 600 or self.state.get("state") == "waiting":
+                    if drop(self.work) and (time.time() - self.state.get("refused", time.time()) >= 600 or self.state.get("state") == "waiting"):
                         self.log("this computer was taken away")
                         self.forget("This computer is not on GradHarbour's list any more. To add it again: Operations > Team > Computers.")
                         return 0
                     self.note(refused=self.state.get("refused") or time.time())
-                    self.tidy()
+                    drop(self.work)
                     after = 610
                 except Away as e:
                     after, pause = pause, min(900, pause * 2)
                     self.note(away=str(e))
                     self.log(str(e))
-                except (Failed, OSError, ValueError, KeyError) as e:       # never a loop without a pause, and never a name in the log
+                except Exception as e:                           # whatever it is: never the end, never a loop without a pause, and never a name in the log
                     self.log(str(e) if isinstance(e, Failed) else f"{type(e).__name__} in line {traceback.extract_tb(e.__traceback__)[-1].lineno}")
                     self.due, after = time.time() + HOUR, BEAT
                 self.wait(after)
@@ -700,6 +724,10 @@ class Computer:
             self.log("the key was renewed")
         self.note(key_seen=time.time())
 
+    def wants_update(self, now):
+        """A version that did not work here is not tried again. One that did not arrive, or whose packages did not, is tried again some hours later."""
+        return bool(self.newest and self.newest != self.version() and (self.state.get("bad") != self.newest or now >= (self.state.get("bad_until") or 1e12)))
+
     def update(self):
         """Load, compare, unpack beside the old one, try it, and only then use it. True when the next start is the new version."""
         said = self.ask("GET", "/api/agent/me")["app"]
@@ -712,11 +740,11 @@ class Computer:
             version = install(self.home, path, try_it=True)
         except (Failed, OSError, ValueError, zipfile.BadZipFile, subprocess.SubprocessError) as e:
             self.log(f"the update failed: {e if isinstance(e, Failed) else type(e).__name__}")
-            self.note(bad=said["version"])
+            self.note(bad=said["version"], bad_until=None if isinstance(e, Broken) else time.time() + 6 * HOUR)
             self.wrong("update")
             return False
         self.log(f"updated to {version}")
-        self.note(bad=None)
+        self.note(bad=None, bad_until=None)
         return True
 
     def forget(self, said):
@@ -768,8 +796,10 @@ def install(where, archive, try_it=False):
         subprocess.run([str(python(where)), "-m", "pip", "install", "--quiet", "--no-cache-dir", "--disable-pip-version-check", "-r", str(new / "requirements.txt")], check=True, capture_output=True, timeout=1200, **QUIET)
         mark.write_bytes(needs)
     if try_it:
-        for name in ("pc.py", "run.py", "few.py"):
-            subprocess.run([str(python(where)), "-X", "utf8", str(new / "gradharbour" / name), "--help"], check=True, capture_output=True, timeout=120, cwd=new, **QUIET)
+        for name, word in (("run.py", "--help"), ("few.py", "--help"), ("pc.py", "try")):
+            code = subprocess.run([str(python(where)), "-X", "utf8", str(new / "gradharbour" / name), word], capture_output=True, timeout=120, cwd=new, **QUIET).returncode
+            if code:
+                raise Failed("GradHarbour did not answer the new program") if code == AWAY else Broken(f"{name} of the new program does not work")
     if version != before or not there.exists():
         drop(there)
         os.replace(new, there)
@@ -845,6 +875,7 @@ def setup(a):
         (pc.home / "stopped").touch()
     with lock(pc.home / "worker.lock", 90) as free:
         if not free:
+            drop(pc.home / "stopped")                            # it goes on with its work
             print("This computer is at work just now. Try again in a few minutes, or run: gradharbour stop")
             return 1
         version = install(pc.home, a.zip)
@@ -977,6 +1008,7 @@ def main(argv=None):
     for name, what in (("start", "work, and with the computer from now on"), ("stop", "no more work until start"), ("status", "what it does and what is wrong"), ("pause", "no new work until resume"),
                        ("resume", "work again"), ("test", "ask Claude about a made-up advert"), ("update", "the newest program, now"), ("remove", "take everything of GradHarbour off this computer")):
         sub.add_parser(name, help=what)
+    sub.add_parser("try")                                        # what an older program asks a newer one before it hands over: one real sign of life
     a = ap.parse_args(argv)
     if a.cmd == "setup":
         return setup(a)
@@ -987,7 +1019,12 @@ def main(argv=None):
         return status(pc)
     if not pc.state.get("name"):
         return status(pc)
-    if a.cmd == "start":
+    if a.cmd == "try":
+        try:
+            pc.beat()
+        except Away:
+            return AWAY
+    elif a.cmd == "start":
         drop(pc.home / "stopped")
         starts_with_system(True)
         launch("run")

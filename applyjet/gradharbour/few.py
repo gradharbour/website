@@ -2,6 +2,7 @@
 
   python gradharbour/few.py put <client> <role>     writes the parts of an answer ({"EVALUATION", "CV", "LETTER"} on stdin) into the files of this role
   python gradharbour/few.py old <client> <role>     prints the CV of this role that is there already
+  python gradharbour/few.py give <client> <role> <part>   a person takes this role, because no answer could be used. A letter alone is left out
   python gradharbour/few.py clear                   deletes every customer whose papers have arrived, and everybody after 24 hours
 
 run.py start asks picked() and looked(). The names of the files come from one_role.py, never from an answer.
@@ -34,6 +35,11 @@ def most():
     """GRADHARBOUR_FEW: how many customers this computer may read of those who are due (0: only orders of the team). None: everybody, as on a computer of our own."""
     said = os.environ.get("GRADHARBOUR_FEW")
     return int(said) if said and said.isdigit() else None
+
+
+def late():
+    """GRADHARBOUR_LATE: the customers whose work broke off here a short while ago. They wait for a better hour, an order of the team aside."""
+    return set(os.environ.get("GRADHARBOUR_LATE", "").split(","))
 
 
 def picked(gh, store, data, orders):
@@ -81,6 +87,13 @@ def clear(a):
     return {"ok": True, "left": len(left), "ends": ends}
 
 
+def give(a):
+    import run
+    code, said = run.tool(a.name, "applyjet.py", "set", a.role, "letter_needed=false" if a.part == "LETTER" else
+                          "handoff=unreadable: Claude gave no answer about this advert that could be used. Read it and decide")
+    return {"ok": not code}
+
+
 def files(a):
     import clients
     import db
@@ -103,14 +116,16 @@ def files(a):
 def main(argv=None):
     ap = argparse.ArgumentParser(description="For a computer of the team. See COMPUTERS.md in the docs of the website")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("put", "old"):
+    for name in ("put", "old", "give"):
         p = sub.add_parser(name)
         p.add_argument("name")
         p.add_argument("role")
+        if name == "give":
+            p.add_argument("part")
     sub.add_parser("clear")
     a = ap.parse_args(argv)
     with contextlib.redirect_stdout(sys.stderr):                 # only our own answer goes out
-        said = clear(a) if a.cmd == "clear" else files(a)
+        said = {"clear": clear, "give": give}.get(a.cmd, files)(a)
     print(json.dumps(said, ensure_ascii=False))
     return 0
 
