@@ -38,10 +38,13 @@ says what works and what is missing.
 their facts from the form and their CV. In Control open "Facts to check", read it against the CV, correct it and confirm it. No CV is
 written before that. The next `start` finds jobs and prints a plan.
 
-**4. Every hour.** Save this one line as `C:\ApplyJet\agent.cmd`:
+**4. Every hour.** Save this as `C:\ApplyJet\agent.cmd`. The model may use these commands and write in the customers' folder, and nothing else. Keep
+it so: an advert is the text of a stranger, and it can hold orders for a model.
 
 ```
-claude -p "Read gradharbour/rules/RUN.md and do it. start has run already: begin with step 2." --add-dir C:\ApplyJet\clients --allowedTools "Bash(python:*)" Read Write Edit
+claude -p "Read gradharbour/rules/RUN.md and do it. start has run already: begin with step 2." --add-dir C:\ApplyJet\clients --allowedTools ^
+ "Bash(python gradharbour/run.py next:*)" "Bash(python gradharbour/run.py fit:*)" "Bash(python gradharbour/run.py check:*)" ^
+ "Bash(python gradharbour/run.py finish:*)" "Bash(python tools/applyjet.py set:*)" "Edit(//c/ApplyJet/clients/**)"
 ```
 
 Then start this and leave the window open. It looks once an hour, and within a minute when somebody presses "Run now" or asks for a new CV:

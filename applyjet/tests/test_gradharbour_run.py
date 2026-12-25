@@ -164,6 +164,9 @@ class Repairs(Engine):
             path = self.home / "clients" / "nora-byrne" / "data" / "checks" / f"{job}.json"
             path.write_text(path.read_text(encoding="utf-8").replace('"docx": "', '"docx": "0'), encoding="utf-8")      # another file was checked
             self.assertIn("this file has not been through our own checks: python tools/applyjet.py gates", self.push()[1])
+            self.checked("p-nora", job, 90)                      # "gates_passed" can be set by hand (tools/applyjet.py set). What the checks wrote down counts
+            path.write_text(path.read_text(encoding="utf-8").replace('"passed"', '"not passed"'), encoding="utf-8")
+            self.assertIn("this CV has not passed our own checks: python tools/applyjet.py gates", self.push()[1])
             self.checked("p-nora", job, 79, "one date is missing")
             self.assertEqual(self.push()[0], {("cv", job): "created"})
         self.assertEqual(self.there("p-nora")["cvs"][0]["ats"], 64)

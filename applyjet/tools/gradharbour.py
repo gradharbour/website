@@ -1162,6 +1162,8 @@ class Job:
             mark = self.kept(source)
             if not mark:
                 raise Waits("this file has not been through our own checks: python tools/applyjet.py gates")
+            if mark.get("verdict") != "passed":                  # "gates_passed" of the job can be set by hand, this can not
+                raise Waits("this CV has not passed our own checks: python tools/applyjet.py gates")
             if not truth.enough(mark["score"], mark["asks"], own):
                 raise Waits(f"our own check of the CV gives {mark['score']} and it needs {own}: python tools/applyjet.py gates")
             if t["id"] not in self.run.ordered:                  # what the team asked for does not count
