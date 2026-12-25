@@ -1,0 +1,89 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+// One drawing for every timeline (dist/timeline.js): the strip of steps and the list. Tested here without a browser, on a page made of plain
+// objects; the customer's page draws it in a real one (check-customer-dashboard).
+class Thing {
+  constructor(tag) { this.tagName = tag.toUpperCase(); this.kids = []; this.dataset = {}; this.attributes = {}; this.handlers = {}; this.hidden = false; this.own = ''; }
+  set textContent(value) { this.own = String(value); this.kids = []; }
+  get textContent() { return this.own + this.kids.map((kid) => kid.textContent).join(' '); }
+  setAttribute(name, value) { this.attributes[name] = value; }
+  append(...kids) { this.kids.push(...kids); }
+  addEventListener(name, run) { this.handlers[name] = run; }
+  click() { this.handlers.click(); }
+  focus() { focused = this; }
+  all(name) { return this.kids.flatMap((kid) => [...(` ${kid.className || ''} `.includes(` ${name} `) || kid.tagName === name ? [kid] : []), ...kid.all(name)]); }
+}
+let focused = null;
+globalThis.document = { createElement: (tag) => new Thing(tag) };
+const { arrange, dublinDay, listState, strip, timeline, whenText } = await import('../dist/timeline.js');
+const now = Date.parse('2026-12-25T12:00:00Z');
+const titles = (box) => box.all('tl-title').map((title) => title.textContent);
+
+// ---------- The strip ----------
+const steps = [['Preparing', 'done'], ['Applied', 'now'], ['Reply', 'todo'], ['Interview', 'todo'], ['Offer', 'todo']].map(([label, state]) => ({ label, state }));
+const drawn = strip(steps, { label: 'Where it stands' });
+assert.deepEqual([drawn.tagName, drawn.attributes['aria-label'], drawn.kids.map((item) => item.dataset.state)], ['OL', 'Where it stands', ['done', 'now', 'todo', 'todo', 'todo']]);
+assert.deepEqual(drawn.kids.map((item) => item.attributes['aria-current'] || ''), ['', 'step', '', '', ''], 'one step is the current one');
+assert.match(drawn.textContent, /Preparing , done.*Applied , now.*Reply , not yet/, 'the state is told in words, not by colour alone');
+// Ended: the steps it reached and one cross.
+const ended = strip([{ label: 'Preparing', state: 'done' }, { label: 'Applied', state: 'done' }, { label: 'Reply', state: 'todo' }, { label: 'Unsuccessful', state: 'end' }, { label: 'Interview', state: 'todo' }]);
+assert.deepEqual(ended.all('tl-name').map((name) => name.textContent), ['Preparing', 'Applied', 'Unsuccessful']);
+assert.equal(ended.kids.filter((item) => item.dataset.state === 'end').length, 1);
+
+// ---------- The days are Dublin days ----------
+assert.equal(dublinDay('2026-07-01T23:30:00Z'), '2026-07-02', 'half past midnight in Dublin is the next day');
+assert.equal(dublinDay('2026-12-01T23:30:00Z'), '2026-12-01');
+assert.equal(dublinDay('2026-12-01'), '2026-12-01');
+assert.equal(whenText({ at: '2026-07-01T23:30:00Z', timed: true }, now), '2 Jul, 00:30');
+assert.equal(whenText({ at: '2026-12-01T10:00:00Z' }, now), '1 Dec', 'no time is made up');
+assert.equal(whenText({ at: '2025-12-01' }, now), '1 Dec 2025', 'another year is named');
+assert.match(whenText({ at: '2027-01-05T14:00:00Z', timed: true, next: true }, now), /^Tue,? 5 Jan 2027, 14:00$/);
+
+// ---------- The order ----------
+const entry = (title, at, extra = {}) => ({ title, at, timed: at.length > 10, ...extra });
+assert.deepEqual(arrange([entry('found', '2026-12-01T09:00:00Z'), entry('sent', '2026-12-03'), entry('invited', '2026-12-10T08:00:00Z'), entry('second call', '2027-01-09T10:00:00Z', { next: true }),
+  entry('follow up', '2026-12-20T10:00:00Z', { next: true, late: true }), entry('call', '2027-01-05T14:00:00Z', { next: true }), entry('answered', '2026-12-10T11:00:00Z')]).map(({ title }) => title),
+['follow up', 'call', 'second call', 'answered', 'invited', 'sent', 'found'], 'what comes next first, the soonest on top, then the newest first');
+assert.deepEqual(arrange([entry('found', '2026-12-03T09:00:00Z'), entry('sent', '2026-12-03'), entry('received', '2026-12-03T10:00:00Z')]).map(({ title }) => title), ['received', 'sent', 'found'],
+  'on a day where one time is not known, the order that was given stands');
+
+// ---------- The list ----------
+const many = Array.from({ length: 30 }, (_, index) => entry('step ' + index, '2026-11-' + String(index + 1).padStart(2, '0') + 'T10:00:00Z'));
+const state = listState();
+const long = 'The employer writes a lot. '.repeat(12).trim();
+const box = timeline([...many, entry('call', '2027-01-05T14:00:00Z', { next: true, topic: 'Employer', who: 'Mary', ref: '/dashboard#book' }), entry('follow up', '2026-12-20T10:00:00Z', { next: true, late: true, text: long })], { state, now });
+assert.deepEqual(titles(box), ['follow up', 'call', 'step 29', 'step 28', 'step 27', 'step 26'], 'six entries at first');
+const [late, call, last] = box.all('LI');
+assert.deepEqual([late.dataset, call.dataset, last.dataset], [{ next: '', late: '' }, { next: '' }, {}]);
+assert.deepEqual([late, call].map((item) => item.all('tl-small')[0].textContent), ['Late', 'Next · Employer · Mary'], 'late is a word too, not only red');
+assert.deepEqual(call.all('tl-title').map((title) => [title.tagName, title.href]), [['A', '/dashboard#book']], 'an entry with an address is a link to its record');
+assert.equal(last.all('tl-title')[0].tagName, 'SPAN');
+// A long text is folded, at a word, and opens.
+const text = late.all('tl-text')[0];
+const [fold] = late.all('tl-link');
+assert.ok(text.textContent.length <= 141 && /\w…$|\.…$/.test(text.textContent), text.textContent);
+assert.deepEqual([fold.textContent, fold.attributes['aria-expanded']], ['Show all', 'false']);
+fold.click();
+assert.deepEqual([text.textContent, fold.textContent, fold.attributes['aria-expanded']], [long, 'Show less', 'true']);
+// Show more: 20 more, then the rest. The keyboard goes to the first new entry.
+const [more] = box.all('tl-more');
+more.click();
+assert.deepEqual([titles(box).length, more.hidden], [26, false]);
+assert.equal(focused.all('tl-title')[0].textContent, 'step 25');
+more.click();
+assert.deepEqual([titles(box).length, more.hidden], [32, true]);
+// Drawn again with the same state: what the reader opened stays open.
+const again = timeline([...many, entry('new', '2026-12-24T10:00:00Z'), entry('follow up', '2026-12-20T10:00:00Z', { next: true, late: true, text: long })], { state, now });
+assert.deepEqual([titles(again).length, titles(again).slice(0, 2), again.all('tl-text')[0].textContent], [32, ['follow up', 'new'], long]);
+// Few entries need no button, and none at all says so.
+assert.equal(timeline(many.slice(0, 6), { now }).all('tl-more')[0].hidden, true);
+assert.equal(timeline([], { empty: 'No steps yet.' }).textContent, 'No steps yet.');
+
+// ---------- Both pages use the files, so they name no tool and load nothing of the team ----------
+for (const name of ['timeline.js', 'timeline.css']) {
+  const file = await readFile(new URL('../dist/' + name, import.meta.url), 'utf8');
+  assert.doesNotMatch(file, /applyjet|apply desk|applydesk|scrape studio|ats hound|\bAI\b|robot|\/staff/i, name);
+  assert.doesNotMatch(file, /^import /m, name + ' stands alone');
+}
+console.log('Passed: one drawing for every timeline. The strip with one cross at the end, the list with what comes next first, Dublin days, six entries, folded texts.');
