@@ -5,7 +5,7 @@
 import { api } from '/portal-shared.js';
 import { cvPages, cvText, openLarge } from '/staff-cv-view.js';
 import { act, copyButton, el, labelled, meter, miniForm, note, outLink, person, plural, when } from '/staff-customer-kit.js';
-import { limitsOf, points, scorer, scoreTone, scoreWord } from '/staff-scores.js';
+import { KEPT_MISSING, limitsOf, points, scorer, scoreTone, scoreWord, wordsGained } from '/staff-scores.js';
 
 const WORDS = 10; // words shown before "Show all N"
 // What the tool calls its checks. A name that is not here is shown as it came.
@@ -67,9 +67,6 @@ function details({ parts, keywords, matched, missing, checks, audit, pages }) {
 
 // ---------- Two CVs beside each other ----------
 const key = (word) => word.toLowerCase().trim();
-const lacks = (cv) => new Set((cv.score.missing || []).map(key));
-// The advert is the same for both, so a word that only one of them lacks is a word the other one has.
-const only = (words, other) => words.filter((word) => !other.has(key(word)));
 // The words of the advert that stand in a text, whole words only: "R" is not in "Reporting".
 const inText = (text, word) => new RegExp('(?<![\\p{L}\\p{N}])' + key(word).replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+') + '(?![\\p{L}\\p{N}])', 'u').test(text);
 
@@ -88,8 +85,10 @@ async function comparison(cv, other, names) {
   const change = now.value - then.value;
   return [el('p', { class: 'cvp-change' }, el('strong', { text: !both ? 'No score for both' : now.kind !== then.kind ? 'Two different scorers' : change ? (change > 0 ? '+' : '−') + points(Math.abs(change), now.kind) : 'Same score' }),
     both ? ' ' + mine + ' has ' + points(now.value, now.kind) + ', ' + theirs + ' has ' + points(then.value, then.kind) + '.' : ''),
-  ...(now.missing && then.missing ? [wordList('Won: only in ' + mine, only(then.missing, lacks(cv)), 'No word.'), wordList('Lost: only in ' + theirs, only(now.missing, lacks(other)), 'No word.')]
-    : [note('The words of ' + (now.missing ? theirs : mine) + ' were not kept, so only the scores can be compared.')])];
+  ...(!now.missing || !then.missing ? [note('The words of ' + (now.missing ? theirs : mine) + ' were not kept, so only the scores can be compared.')]
+    : now.kind !== then.kind ? [note('The two scorers look for different words, so the words are not compared.')]
+      : [wordList('Won: only in ' + mine, wordsGained(now, then), 'No word.'), wordList('Lost: only in ' + theirs, wordsGained(then, now), 'No word.'),
+        Math.max(now.missing.length, then.missing.length) >= KEPT_MISSING ? note('Only the first ' + KEPT_MISSING + ' missing words of a version are kept. What is not sure is left out.') : null])];
 }
 
 // ---------- The panel ----------
