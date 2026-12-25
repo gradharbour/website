@@ -74,6 +74,7 @@ let codeAnswer = { code: '447755', from: 'no-reply@workday.example.invalid', rec
 let sentToServer = [];
 let answerWaits = null; // a promise: a saved choice is on its way back until it resolves
 let listFails = false;
+let listWaits = null; // a promise: the list was read on the server, and its answer is on its way until it resolves
 const HANDS = ['ready-to-decide', 'ready-to-apply', 'needs-person'];
 const hands = () => everything.filter((item) => HANDS.includes(item.state) && !item.takenBy && !item.blocked).length;
 globalThis.fetch = async (path, { method = 'GET', body } = {}) => {
@@ -94,10 +95,13 @@ globalThis.fetch = async (path, { method = 'GET', body } = {}) => {
       && [item.customer, item.role, item.company, item.takenBy].join(' ').toLowerCase().includes(asked('search').toLowerCase()));
     if (asked('sort') === 'fit') found.sort((a, b) => (b.fitScore ?? -1) - (a.fitScore ?? -1));
     const counts = {}; for (const item of found) counts[item.state] = (counts[item.state] || 0) + 1;
+    if (!asked('customer') && !asked('search') && counts.closed > 1000) counts.closed = 1001; // QUEUE_COUNTED on the server
     const [from, limit, states] = [Number(asked('from') || 0), Number(asked('limit') || 200), asked('state') ? [asked('state')] : [...new Set(found.map((item) => item.state))]];
     const names = new Map(everything.map((item) => [item.candidateId, item.customer]));
-    return answer({ items: states.flatMap((state) => found.filter((item) => item.state === state).slice(from, from + limit)), counts, hands: hands(),
+    const list = answer({ items: states.flatMap((state) => found.filter((item) => item.state === state).slice(from, from + limit)), counts, hands: hands(),
       ...(asked('state') ? {} : { customers: [...names].map(([id, name]) => ({ id, name, open: 1 })) }) });
+    await listWaits;
+    return list;
   }
   const [, id, verb] = /^\/api\/staff\/apply-queue\/([^/]+)(?:\/([a-z]+))?/.exec(url.pathname) || [];
   const one = everything.find((item) => item.matchId === id);
@@ -598,6 +602,39 @@ await qa('nothing moves under a finger: a row only says it, and the rest comes w
   assert.equal(chipFor('needs-person').textContent, 'Needs a person 3');
   mate.state = 'needs-person'; await refresh();
 });
+await qa('an answer that was read before this person decided does not bring the role back', async () => {
+  everything.push(make('mine-now', 'ready-to-decide', { cvId: 'cv-9' }));
+  await refresh(); await showState('ready-to-decide'); await rest();
+  let comes; listWaits = new Promise((done) => { comes = done; });
+  await changed([{ area: 'queue', customer: 'c-1', subject: 'free' }]);
+  Object.assign(everything.find((item) => item.matchId === 'mine-now'), { state: 'ready-to-apply' });
+  await press('mine-now', 'Approve');
+  assert.ok(!rows().includes('mine-now'), 'it left the list');
+  listWaits = null; comes(); await settle();
+  assert.ok(!rows().includes('mine-now'), 'and it stays away when the older answer comes in');
+  everything.pop(); await refresh(); await showState('needs-person');
+});
+await qa('more than 100 chosen: the first 100 are declined and the others stay chosen', async () => {
+  for (let i = 0; i < 120; i += 1) everything.push(make('lot-' + i, 'ready-to-decide', { cvId: 'cv-9' }));
+  await refresh(); await showState('ready-to-decide');
+  for (const text of ['Show 50 more', 'Show 50 more', 'Show all 120']) { await button(root, text).fire('click'); await settle(); }
+  const bar = root.querySelector('.aq-bar');
+  await button(bar, 'Choose all').fire('click');
+  assert.deepEqual([bar.querySelector('strong').textContent, Boolean(button(bar, 'Decline 100 roles'))], ['120 chosen, 100 at a time', true], 'the button and the text say why they differ');
+  bar.querySelector('select').value = 'location';
+  await bar.fire('submit'); await settle();
+  assert.equal(status(), 'Declined 100 roles.');
+  assert.deepEqual([bar.hidden, bar.querySelector('strong').textContent, Boolean(button(bar, 'Decline 20 roles'))], [false, '20 chosen', true]);
+  await button(bar, 'Clear').fire('click');
+  everything.splice(-120); await refresh(); await showState('needs-person');
+});
+await qa('more than 1,000 finished roles: the number says so', async () => {
+  for (let i = 0; i < 1100; i += 1) everything.push(make('past-' + i, 'closed'));
+  await refresh(); await showState('closed');
+  assert.equal(chipFor('closed').textContent, 'Closed 1,000+');
+  assert.match(root.querySelector('.aq-foot').textContent, /^Show 50 more10 of 1,000\+ shown$/);
+  everything.splice(-1100); await refresh(); await showState('needs-person');
+});
 
 const ask = async (detail) => { await page.fire('gh:apply-queue', { detail }); await settle(); };
 await qa('gh:apply-queue opens a state or a role', async () => {
@@ -651,6 +688,19 @@ await qa('what an owner may do beside Take waits under More', async () => {
   await rest.fire('keydown', { key: 'Escape' });
   assert.equal(rest.hidden, true, 'Escape folds it');
   assert.equal(document.activeElement, more, 'and the keyboard is back on More');
+});
+await qa('while More is open its choices stay under the finger, and the row says what a colleague did', async () => {
+  const free = everything.find((item) => item.matchId === 'free'), before = row('free');
+  await button(before, 'More').fire('click');
+  await rest();
+  free.takenBy = 'mate@example.invalid';
+  await changed([{ area: 'queue', customer: 'c-1', subject: 'free' }]);
+  assert.equal(row('free'), before, 'not drawn again');
+  assert.equal(before.querySelector('.aq-news')?.textContent, 'mate@example.invalid took this role.');
+  await button(before, 'More').fire('click'); await settle();
+  assert.ok(row('free') !== before && !row('free').querySelector('.aq-news'), 'folded: now the row is drawn as it is');
+  assert.match(row('free').textContent, /Taken by mate@example\.invalid/);
+  free.takenBy = null; await refresh();
 });
 await qa('an owner may close a role the team may not work on, also in Ready to decide', async () => {
   everything.push(make('off-owner', 'ready-to-decide', { blocked: 'This job was closed.' }));

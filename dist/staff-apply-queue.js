@@ -30,7 +30,9 @@ const root = document.getElementById('aq-root');
 const tab = document.querySelector('#staff-tabs a[href="#apply-queue"]');
 let me = { email: '', owner: false, dashboards: false };
 let items = []; // the rows read so far, in the order of the server
-let counts = {}; // how many there are of each state, for the customer and the search
+let counts = {}; // how many there are of each state, for the customer and the search. Finished roles are counted up to 1,000 (QUEUE_COUNTED on the server)
+const COUNTED = 1000;
+const numberOf = (count) => (count > COUNTED ? '1,000+' : String(count));
 let hands = 0; // the number in the menu: roles of all customers that wait for a person
 let customers = []; // for the filter
 let filter = 'needs-person';
@@ -166,6 +168,7 @@ async function readOne(id) {
 // Puts a role in the place of the one that is shown, and keeps the numbers right without asking for them.
 async function put(id, fresh) {
   const old = roleById(id);
+  saves += 1;
   news.delete(id);
   if (!old) return;
   hands += Number(Boolean(fresh && needsHands(fresh))) - Number(needsHands(old));
@@ -333,7 +336,7 @@ function actionParts(item) {
   const kept = leftOn(item);
   const rest = el('div', { class: 'portal-actions aq-more', hidden: !kept.more }, all.filter((one) => !one.main).map((one) => one.node));
   const more = el('button', { type: 'button', class: 'button secondary compact', 'aria-expanded': String(kept.more), text: 'More', onclick: () => unfold(!kept.more) });
-  const unfold = (open) => { kept.more = open; rest.hidden = !open; more.setAttribute('aria-expanded', String(open)); };
+  const unfold = (open) => { kept.more = open; rest.hidden = !open; more.setAttribute('aria-expanded', String(open)); if (!open) settleNews(item.matchId); };
   rest.addEventListener('keydown', (event) => { if (event.key === 'Escape') { unfold(false); more.focus(); } });
   bar.append(more);
   return [bar, rest];
@@ -515,7 +518,8 @@ function declineBar() {
     send.disabled = true;
     try {
       const { declined, refused } = await api(BASE + '/decline', { method: 'POST', data: { roles, reason: why.value } });
-      clear();
+      for (const id of roles) ticked.delete(id);
+      paintBar();
       why.value = '';
       if (roles.includes(opened)) opened = null;
       const reasons = new Map();
@@ -532,7 +536,7 @@ function paintBar() {
   const { bar, list } = parts;
   const n = ticked.size;
   bar.hidden = !n || boardMode || filter !== 'ready-to-decide';
-  bar.count.textContent = n + ' chosen';
+  bar.count.textContent = n + ' chosen' + (n > MANY ? ', ' + MANY + ' at a time' : '');
   bar.send.textContent = 'Decline ' + plural(Math.min(n, MANY), 'role');
   for (const box of list.querySelectorAll('.aq-box')) box.checked = ticked.has(box.closest('.aq-row').getAttribute('data-match'));
 }
@@ -573,9 +577,10 @@ function otherwise() {
 
 // Reads what is on the screen: the first rows of every state, more of a state that shows more, and the linked or opened role when it stands
 // further down. quiet: nobody asked for it (gh:changed), so a role that is in use here stays as it is and says what happened to it.
-// Returns false when a newer read is on its way.
+// Returns false when a newer read is on its way. What this person changed while the answer was on its way is newer than the answer: asked again.
+let saves = 0;
 async function readQueue({ quiet = false } = {}) {
-  const ticket = ++reading;
+  const [ticket, before] = [++reading, saves];
   for (const state of limits.keys()) if (!boardMode && state !== filter) limits.delete(state);
   const [first, ...more] = await Promise.all([api(address({ limit: SHOWN + 1 })), ...[...limits].map(([state, limit]) => api(address({ state, limit: Math.min(limit + 1, MOST) })))]);
   if (ticket !== reading) return false;
@@ -585,6 +590,7 @@ async function readQueue({ quiet = false } = {}) {
   const far = [...new Set([focus, opened, ...inUse])].filter((id) => id && !fresh.some((item) => item.matchId === id));
   const found = (await Promise.all(far.map((id) => readOne(id).catch(() => roleById(id))))).filter(Boolean);
   if (ticket !== reading) return false;
+  if (before !== saves) return readQueue({ quiet });
   fresh = [...found, ...fresh];
   if (quiet && !calm()) { // somebody is working in the list: only the rows they look at say what happened, and the rest waits
     const seen = items.filter((item) => rowOf(item.matchId));
@@ -600,8 +606,8 @@ async function readQueue({ quiet = false } = {}) {
     if (!tellNews(old, fresh.find((item) => item.matchId === id))) continue;
     const place = items.filter((item) => item.state === old.state).indexOf(old);
     fresh = fresh.filter((item) => item !== old && item.matchId !== id);
-    const before = fresh.filter((item) => item.state === old.state)[place];
-    fresh.splice(before ? fresh.indexOf(before) : fresh.length, 0, old);
+    const next = fresh.filter((item) => item.state === old.state)[place];
+    fresh.splice(next ? fresh.indexOf(next) : fresh.length, 0, old);
   }
   for (const id of [...news.keys()]) if (!inUse.includes(id)) news.delete(id);
   items = fresh;
@@ -648,9 +654,10 @@ let pressed = false;
 let later = 0;
 const QUIET = 1500;
 const calm = () => !pressed && Date.now() - touched > QUIET && !document.querySelector('dialog[open]') && parts.customer.opener.getAttribute('aria-expanded') !== 'true';
-// A role with an open form, or whose CV panel has the keyboard in a box, is not taken away from the person who is writing.
+// A role with an open form or an open "More", or whose CV panel has the keyboard in a box, is not taken away from the person who works in it.
 function isUsed(item) {
-  if (left.get(item.matchId)?.form || busy.has(item.matchId)) return true;
+  const kept = left.get(item.matchId);
+  if (kept?.form || kept?.more || busy.has(item.matchId)) return true;
   const active = document.activeElement;
   return Boolean(active && active.type !== 'checkbox' && ['TEXTAREA', 'SELECT', 'INPUT'].includes(active.tagName) && rowOf(item.matchId)?.contains(active));
 }
@@ -667,7 +674,7 @@ function tellNews(old, now) {
   if (drawn.has(old.matchId)) drawn.get(old.matchId).from = drawnFrom(old);
   return true;
 }
-// The form is closed: now the row may show the role as it is.
+// The form or "More" is closed: now the row may show the role as it is.
 async function settleNews(id) {
   if (!news.has(id)) return;
   try { await put(id, await readOne(id)); } catch { /* the next change, or Refresh, brings it */ }
@@ -714,17 +721,17 @@ function paintLane(state) {
   const shown = total <= limit + 1 ? rows : rows.slice(0, limit);
   const linked = focus && rows.find((item) => item.matchId === focus);
   if (linked && !shown.includes(linked)) shown.unshift(linked);
-  count.textContent = String(total);
+  count.textContent = numberOf(total);
   const others = !rows.length && asked() && !boardMode ? STATES.filter((other) => counts[other]) : [];
   arrange(list, rows.length ? shown.map(rowNode) : [el('li', { class: 'empty' }, asked() ? 'No matching roles in ' + LABELS[state] + '.' : 'No roles in ' + LABELS[state] + '.',
-    others.length ? ' Found in ' : null, others.map((other) => el('button', { type: 'button', class: 'crm-link', text: LABELS[other] + ' ' + counts[other], onclick: () => showState(other) })))]);
+    others.length ? ' Found in ' : null, others.map((other) => el('button', { type: 'button', class: 'crm-link', text: LABELS[other] + ' ' + numberOf(counts[other]), onclick: () => showState(other) })))]);
   const rest = total - shown.length;
-  foot.replaceChildren(...[rest > 0 ? el('button', { type: 'button', class: 'button secondary gh-more', text: rest <= NEXT ? 'Show all ' + total : 'Show ' + NEXT + ' more', onclick: () => showMore(state, shown) }) : null,
+  foot.replaceChildren(...[rest > 0 ? el('button', { type: 'button', class: 'button secondary gh-more', text: rest <= NEXT && total <= COUNTED ? 'Show all ' + total : 'Show ' + NEXT + ' more', onclick: () => showMore(state, shown) }) : null,
     limits.has(state) && shown.length > usual ? el('button', { type: 'button', class: 'button secondary gh-more', text: 'Show fewer', onclick: () => {
       limits.delete(state);
       paintRows();
       list.querySelector('.aq-name')?.focus();
-    } }) : null, rest > NEXT ? el('span', { class: 'cd-ws-sub', text: shown.length + ' of ' + total + ' shown' }) : null].filter(Boolean));
+    } }) : null, rest > NEXT ? el('span', { class: 'cd-ws-sub', text: shown.length + ' of ' + numberOf(total) + ' shown' }) : null].filter(Boolean));
   return box;
 }
 function drawRows() {
@@ -755,7 +762,7 @@ function paint() {
   chips.hidden = boardMode;
   for (const button of chips.querySelectorAll('button')) {
     const state = button.getAttribute('data-state');
-    button.textContent = LABELS[state] + ' ' + (counts[state] ?? 0);
+    button.textContent = LABELS[state] + ' ' + numberOf(counts[state] ?? 0);
     button.setAttribute('aria-pressed', String(filter === state));
     // On a phone the states are one sideways row: the chosen one is moved to its middle.
     if (filter === state) chips.scrollLeft = button.offsetLeft - (chips.clientWidth - button.offsetWidth) / 2;
