@@ -59,6 +59,7 @@ const VALUES = {
     'PUT /api/staff/candidates/x/services', 'PATCH /api/staff/x', 'DELETE /api/staff/x', 'POST /api/intro-call/manage']),
   "activity.mjs label || 'Email sent: ' + String(row.kind).replace(/-/g, ' ')": lines(['Weekly report sent', 'Monthly report sent', 'Service email sent', 'Application service email sent', 'Account set-up email sent', 'Email sent: welcome']),
   'staff.mjs action': [], // auditStaff itself
+  'job-inbox.mjs action': [], // the log of mailboxStaffRoute: its calls are read below
   'staff.mjs ENQUIRY_STATES.get(status)': lines([...made.ENQUIRY_STATES.values()]),
   'funnel.mjs LEAD_STATES.get(status)': lines([...made.LEAD_STATES.values()]),
   'applydesk-vault.mjs action': [], 'applydesk-connections.mjs action': [], // vaultAudit and connectionAudit themselves
@@ -97,7 +98,7 @@ for (const [name, text] of sources) {
   }
 }
 for (const args of calls(sources.get('customer-setup.mjs'), 'setupActivity')) add([['Customer set-up: ' + (starts(args[2])?.[0][0] ?? ''), true]], 'customer-setup.mjs');
-for (const name of ['applydesk-autopilot.mjs', 'employer-mail.mjs']) for (const args of calls(sources.get(name), 'log')) add(starts(args[0]) || [], name);
+for (const name of ['applydesk-autopilot.mjs', 'employer-mail.mjs', 'job-inbox.mjs']) for (const args of calls(sources.get(name), 'log')) add(starts(args[0]) || [], name);
 add(lines(['Granted admin access', 'Granted booking access', 'Removed admin access', 'Removed booking access']), 'staff.mjs, straight into the table');
 add([['Asked the engine: ', true], ['ApplyJet started', false], ['ApplyJet paused', false], ['ApplyJet daily cap set to ', true], ['Set the weekly goal to ', true], ['Removed the weekly goal', false], ['Changed the engine settings', false]], 'engine-staff.mjs, straight into the table');
 assert.deepEqual(unread, [], 'log lines whose words this check can not read: list them in VALUES');

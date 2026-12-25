@@ -170,14 +170,14 @@ async function autopilotState(db, env, candidateId) {
     stmt(db, 'SELECT mode, profile_json FROM application_permissions WHERE candidate_id = ?', candidateId).first(),
     agentLiveServices(db, candidateId),
     stmt(db, 'SELECT candidate_id FROM service_deletion_requests WHERE candidate_id = ?', candidateId).first(),
-    jobMailboxRow(db, candidateId),
+    jobAddressRow(db, candidateId),
     applydeskSettings(db),
     stmt(db, 'SELECT finished_at AS finishedAt, found, built, avg_ats AS avgAts, errors_json AS problems FROM applydesk_runs WHERE candidate_id = ? ORDER BY finished_at DESC LIMIT 1', candidateId).first(),
   ]);
   const { state, missing } = autopilotAssess({ row, cv, permission, deletion, liveApply: services.some((live) => AGENT_STAGE_SERVICES.apply.includes(live.service)) });
   const visaExpired = Boolean(permission && applydeskVisaExpired(permission.profile_json));
   return { state, running: row?.running === 1, lastRun: lastRun ? { ...lastRun, problems: runProblems(lastRun.problems) } : null, missing, visaExpired, dailyCap: row?.daily_cap ?? AUTOPILOT_DEFAULT_CAP, version: row?.version ?? 0,
-    mailbox: Boolean(mailbox && !mailbox.disconnected_at), mailboxReconnect: Boolean(mailbox?.disconnected_at), mailboxAction: mailbox?.disconnected_at ? APPLYDESK_RECONNECT : null };
+    mailbox: Boolean(mailbox?.heard), mailboxReconnect: Boolean(mailbox?.disconnected_at), mailboxAction: mailbox?.disconnected_at ? APPLYDESK_RECONNECT : null };
 }
 
 async function autopilotSave(request, env, user, id) {
@@ -1452,6 +1452,20 @@ function applydeskMailQuery(apps, after) {
   return '-in:sent -in:trash after:' + after + (terms.size ? ' (' + [...terms].join(' OR ') + ')' : '');
 }
 
+// The applications that an email can be about: the ones that wait, and the ones that ended in the last 30 days, by id. Then the interviews of those that have one.
+const applydeskMailApps = (db, candidateId, at) => stmt(db, `SELECT a.id, a.status, a.created_at AS createdAt, COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) AS sentOn, m.id AS roleId, m.company, m.role, m.url, m.location, COALESCE(${CUSTOMER_NAME}, 'A customer') AS customer,
+      (SELECT MAX(e.received_at) FROM employer_mails e WHERE e.application_id = a.id AND e.state = 'done' AND e.answer NOT IN ('receipt', 'nothing')) AS answeredAt
+    FROM applications a JOIN matches m ON m.id = a.match_id LEFT JOIN applydesk_queue q ON q.match_id = m.id
+    ${customerNameJoins('m.candidate_id')}
+    WHERE m.candidate_id = ?1 AND ((a.status IN ('submitted', 'interview', 'offer') AND COALESCE(q.state, 'applied') <> 'closed') OR a.updated_at >= ?2)
+    ORDER BY a.status IN ('submitted', 'interview') DESC, a.created_at DESC LIMIT 500`, candidateId, applydeskHoursAgo(at, APPLYDESK_MAIL_ENDED_DAYS * 24));
+const applydeskMailAppsOf = (rows) => new Map(rows.map((app) => [app.id, { ...app, since: Math.min(Date.parse(app.createdAt), Date.parse(app.sentOn)) }]));
+async function applydeskMailMeetings(db, apps) {
+  const about = [...apps.values()].filter((app) => ['interview', 'offer'].includes(app.status));
+  const interviews = await interviewsOf(gatherReads(db), about.map((app) => app.roleId));
+  for (const app of about) app.meeting = interviews.get(app.roleId);
+}
+
 // Mail about this customer's applications: the ones that wait, and the ones that ended in the last 30 days. room(): calls left under the cap. load: what this run may still
 // read, all mailboxes together. Searches from the mailbox's read point (automation_state applydesk-mail-cursor:<candidate>, one hour of overlap), a few applications in each
 // search, and pages through every result; a message is looked at once (applydesk-seen marker: the time it was done, or try:<n> while it is not). When the budget cuts it short,
@@ -1460,13 +1474,8 @@ function applydeskMailQuery(apps, after) {
 async function applydeskReadApplied(env, db, candidateId, at, room, load) {
   if (room() < APPLYDESK_MAIL_MESSAGE_CALLS) return false;
   const cursorKey = 'applydesk-mail-cursor:' + candidateId, passKey = 'applydesk-mail-pass:' + candidateId;
-  const [sent, points] = await batch(db, [stmt(db, `SELECT a.id, a.status, a.created_at AS createdAt, COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) AS sentOn, m.id AS roleId, m.company, m.role, m.url, m.location, COALESCE(${CUSTOMER_NAME}, 'A customer') AS customer,
-      (SELECT MAX(e.received_at) FROM employer_mails e WHERE e.application_id = a.id AND e.state = 'done' AND e.answer NOT IN ('receipt', 'nothing')) AS answeredAt
-    FROM applications a JOIN matches m ON m.id = a.match_id LEFT JOIN applydesk_queue q ON q.match_id = m.id
-    ${customerNameJoins('m.candidate_id')}
-    WHERE m.candidate_id = ?1 AND ((a.status IN ('submitted', 'interview', 'offer') AND COALESCE(q.state, 'applied') <> 'closed') OR a.updated_at >= ?2)
-    ORDER BY a.status IN ('submitted', 'interview') DESC, a.created_at DESC LIMIT 500`, candidateId, applydeskHoursAgo(at, APPLYDESK_MAIL_ENDED_DAYS * 24)), stmt(db, 'SELECT key, value FROM automation_state WHERE key IN (?, ?)', cursorKey, passKey)]);
-  const apps = new Map(sent.results.map((app) => [app.id, { ...app, since: Math.min(Date.parse(app.createdAt), Date.parse(app.sentOn)) }]));
+  const [sent, points] = await batch(db, [applydeskMailApps(db, candidateId, at), stmt(db, 'SELECT key, value FROM automation_state WHERE key IN (?, ?)', cursorKey, passKey)]);
+  const apps = applydeskMailAppsOf(sent.results);
   if (!apps.size) return true;
   const kept = Object.fromEntries(points.results.map((row) => [row.key, row.value]));
   const cursor = kept[cursorKey] ? Date.parse(kept[cursorKey]) : 0, pass = { at, after: '', failed: false, ...jsonOr(kept[passKey], {}) };
@@ -1480,7 +1489,7 @@ async function applydeskReadApplied(env, db, candidateId, at, room, load) {
     return false;
   };
   const searches = list.filter((app) => app.id > pass.after).sort((a, b) => (a.id < b.id ? -1 : 1));
-  let interviews = null;
+  let interviews = false;
   while (searches.length) {
     const group = searches.splice(0, APPLYDESK_MAIL_APPS), query = applydeskMailQuery(group, Math.floor(since / 1000));
     let pageToken = null;
@@ -1503,11 +1512,7 @@ async function applydeskReadApplied(env, db, candidateId, at, room, load) {
         try {
           // Marked before it is opened: an email that is too much for one run would stop every run after it as well.
           await marks('try:' + (tries + 1)).run();
-          if (!interviews) {
-            const about = list.filter((app) => ['interview', 'offer'].includes(app.status));
-            interviews = await interviewsOf(gatherReads(db), about.map((app) => app.roleId));
-            for (const app of about) app.meeting = interviews.get(app.roleId);
-          }
+          if (!interviews) { await applydeskMailMeetings(db, apps); interviews = true; }
           const mail = await applydeskReadMessage(env, candidateId, account, stub.id, tries >= APPLYDESK_MAIL_TRIES);
           load.mails -= 1; load.letters -= mail?.body.length || 0;
           if (mail) await employerMailTake(env, candidateId, mail, apps, { at, owner: load.owner ??= await applydeskNotifyOwner(db, env), seen: marks(at) });
@@ -1631,7 +1636,7 @@ async function applydeskMailTick(env, at = now(), { limit = APPLYDESK_MAIL_BOXES
     result.followUps = done.made;
     if (!done.more) {
       const told = items();
-      if (told < 1 || await applydeskUnread(env, db, at, told) === told) done.more = true;
+      if (told < 1 || await applydeskUnread(env, db, at, told) === told || items() < 1 || await mailboxSilent(env, db, at, items()) >= APPLYDESK_FOLLOW_ITEMS) done.more = true;
     }
     // Not stamped while the limit cut the list short: the next run carries on instead of waiting an hour.
     if (!done.more) {

@@ -89,12 +89,12 @@ function vaultTarget(data) {
   return { site: connectionSiteOf(host), host };
 }
 
-// The login email for a site: any valid address on a named job site; the customer's connected job mailbox on an employer portal.
+// The login email for a site: any valid address on a named job site; the customer's email for applications on an employer portal.
 async function vaultLoginEmail(db, candidateId, site, value) {
   const loginEmail = cleanEmail(value);
   if (!loginEmail || loginEmail.length > 254 || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(loginEmail)) fail(422, 'Enter a valid login email.');
   if (site === 'other') {
-    const mailbox = await jobMailboxRow(db, candidateId);
+    const mailbox = await jobAddressRow(db, candidateId);
     if (!mailbox || mailbox.disconnected_at) fail(409, 'Connect the customer\'s job email first.');
     if (cleanEmail(mailbox.address) !== loginEmail) fail(422, 'Use the customer\'s job email for portal accounts.');
   }

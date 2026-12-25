@@ -1,0 +1,170 @@
+// GradHarbour: the helper inside one job mailbox.
+// It belongs to the mailbox it runs in. It sends the emails that GradHarbour hands it, from this address, and once a day it
+// brings the mails of the last two days that did not reach GradHarbour by forwarding. It deletes nothing and changes no setting.
+//
+// Set-up, about five minutes (docs/JOB-MAILBOX.md):
+//   1. Open script.google.com, logged in with the customer's address for applications, and make a new project.
+//   2. Paste this whole text over what is there.
+//   3. Put the code from Operations between the quotes in the next line. It is good for 30 minutes and once.
+//   4. Choose "start" in the bar at the top, press Run, and allow what Google asks for.
+const CODE = '';
+
+const SITE = 'https://gradharbour.com';
+const VERSION = '1';
+const EVERY_MINUTES = 15;
+const REMEMBERED = 500;
+const RAW_LIMIT = 500000;
+
+function start() {
+  const store = PropertiesService.getScriptProperties();
+  const answer = call('hello', { code: CODE, address: myAddress(), version: VERSION }, null);
+  if (answer.status !== 200) throw new Error(answer.body.error || 'GradHarbour did not take the code.');
+  store.setProperty('key', answer.body.key);
+  store.deleteProperty('askAgainAt');
+  stopClock();
+  ScriptApp.newTrigger('tick').timeBased().everyMinutes(EVERY_MINUTES).create();
+  tick();
+  Logger.log('Connected: ' + answer.body.address);
+}
+
+// Every 15 minutes. It asks only when the time that GradHarbour named has come.
+function tick() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(1000)) return;
+  try {
+    const store = PropertiesService.getScriptProperties();
+    if (!store.getProperty('key')) return stopClock();
+    reportLeft(store);
+    const askAt = Number(store.getProperty('askAgainAt') || 0);
+    if (Date.now() >= askAt) ask(store);
+    const lookedAt = Number(store.getProperty('lookedAt') || 0);
+    if (store.getProperty('key') && Date.now() - lookedAt > 24 * 3600000) bringMissing(store);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// ---------- Sending ----------
+function ask(store) {
+  const answer = call('next', { address: myAddress(), version: VERSION }, store);
+  if (answer.status !== 200) return;
+  const next = answer.body, at = Date.parse(next.askAgainAt || '');
+  store.setProperty('askAgainAt', String(at > Date.now() ? at : Date.now() + EVERY_MINUTES * 60000));
+  if (next.look) note(store, lookFor(next.look));
+  if (next.mail) note(store, send(store, next.mail));
+  reportLeft(store);
+}
+
+// One email, never twice: its id is written down before anything is sent, and an id that stands there is not sent again.
+function send(store, mail) {
+  const done = list(store, 'began');
+  if (done.indexOf(mail.id) >= 0) return lookFor(mail);
+  if (!(Date.parse(mail.sendBefore) > Date.now())) return { id: mail.id, act: mail.act, result: 'late' };
+  let file = null;
+  if (mail.cv) {
+    const got = UrlFetchApp.fetch(mail.cv, { headers: { Authorization: 'Bearer ' + store.getProperty('key') }, muteHttpExceptions: true, followRedirects: false });
+    if (got.getResponseCode() !== 200) return { id: mail.id, act: mail.act, result: 'never-began', error: 'The CV could not be read.' };
+    file = got.getBlob();
+  }
+  if (MailApp.getRemainingDailyQuota() < 1) return { id: mail.id, act: mail.act, result: 'limit' };
+  save(store, 'began', done.concat(mail.id).slice(-REMEMBERED));
+  if (!(Date.parse(mail.sendBefore) > Date.now())) return { id: mail.id, act: mail.act, result: 'late' };
+  const more = { htmlBody: mail.html || undefined, attachments: file ? [file] : [], name: mail.name || undefined };
+  try {
+    const thread = mail.thread ? GmailApp.getThreadById(mail.thread) : null;
+    if (thread) {
+      const last = thread.getMessages()[thread.getMessageCount() - 1];
+      last.createDraftReply(mail.text, more).send();
+    } else {
+      GmailApp.createDraft(mail.to, mail.subject, mail.text, more).send();
+    }
+  } catch (error) {
+    // Google can have sent it all the same. Only a look into Sent says so.
+    const found = lookFor(mail);
+    return found.result === 'sent' ? found : { id: mail.id, act: mail.act, result: 'refused', error: String(error && error.message || error).slice(0, 200) };
+  }
+  return lookFor(mail);
+}
+
+// Whether an email of ours is in Sent or in Trash: to this person, with this subject, in the last days.
+function lookFor(mail) {
+  const words = 'in:anywhere from:me to:(' + mail.to + ') newer_than:7d';
+  const threads = GmailApp.search(words, 0, 20);
+  for (let t = 0; t < threads.length; t++) {
+    const messages = threads[t].getMessages();
+    for (let m = messages.length - 1; m >= 0; m--) {
+      const one = messages[m];
+      if (one.isDraft() || plain(one.getSubject()) !== plain(mail.subject) || one.getTo().toLowerCase().indexOf(String(mail.to).toLowerCase()) < 0) continue;
+      return { id: mail.id, act: mail.act, result: 'sent', gmailId: one.getId(), threadId: threads[t].getId(), rfcId: one.getHeader('Message-ID') };
+    }
+  }
+  return { id: mail.id, act: mail.act, result: 'not-found' };
+}
+
+// What happened is written down first and told after that, so an answer that got lost is told again.
+function note(store, result) {
+  save(store, 'results', list(store, 'results').concat(result).slice(-20));
+}
+function reportLeft(store) {
+  const results = list(store, 'results');
+  if (!results.length) return;
+  if (call('report', { results: results }, store).status === 200) save(store, 'results', []);
+}
+
+// ---------- Mails that never reached GradHarbour ----------
+function bringMissing(store) {
+  const after = Math.floor((Date.now() - 2 * 86400000) / 1000);
+  // Newsletters and alerts are left out, and Spam is looked at: forwarding leaves it out.
+  const threads = GmailApp.search('in:anywhere -in:sent -in:trash -in:drafts -category:promotions -category:social after:' + after, 0, 100);
+  const mails = {};
+  threads.forEach(function (thread) {
+    thread.getMessages().forEach(function (one) {
+      const id = String(one.getHeader('Message-ID') || '').trim();
+      if (id && !one.isDraft() && !one.isInTrash() && one.getDate().getTime() / 1000 > after) mails[id] = one;
+    });
+  });
+  const answer = call('report', { seen: Object.keys(mails).slice(0, 300) }, store);
+  if (answer.status !== 200) return;
+  let whole = true;
+  (answer.body.missing || []).slice(0, 40).forEach(function (id) {
+    const one = mails[id], raw = one.getRawContent();
+    const got = fetchSite('report', { contentType: 'message/rfc822', payload: Utilities.newBlob(raw.slice(0, RAW_LIMIT)).getBytes(),
+      headers: { 'X-Mail-At': one.getDate().toISOString(), 'X-Mail-Spam': one.isInSpam ? (one.isInSpam() ? '1' : '0') : (one.getThread().isInSpam() ? '1' : '0'), 'X-Mail-Cut': raw.length > RAW_LIMIT ? '1' : '0' } }, store);
+    if (got.status !== 200) whole = false;
+  });
+  // One that did not go through is tried again in three hours, not in a day.
+  store.setProperty('lookedAt', String(whole ? Date.now() : Date.now() - 21 * 3600000));
+}
+
+// ---------- GradHarbour ----------
+function call(route, data, store) {
+  return fetchSite(route, { contentType: 'application/json', payload: JSON.stringify(data), headers: {} }, store);
+}
+function fetchSite(route, options, store) {
+  if (store) options.headers.Authorization = 'Bearer ' + store.getProperty('key');
+  options.method = 'post';
+  options.muteHttpExceptions = true;
+  options.followRedirects = false;
+  const response = UrlFetchApp.fetch(SITE + '/api/mailbox/' + route, options);
+  let body = {};
+  try { body = JSON.parse(response.getContentText()) || {}; } catch (error) { body = {}; }
+  // The key was taken back, or the customer was deleted: the helper ends itself and forgets everything.
+  if (response.getResponseCode() === 410) {
+    if (store) store.deleteAllProperties();
+    stopClock();
+  }
+  return { status: response.getResponseCode(), body: body };
+}
+
+function myAddress() { return Session.getEffectiveUser().getEmail(); }
+function plain(text) { return String(text || '').replace(/^(?:\s*re:)+/i, '').replace(/\s+/g, ' ').trim().toLowerCase(); }
+function list(store, name) { try { return JSON.parse(store.getProperty(name)) || []; } catch (error) { return []; } }
+function save(store, name, value) {
+  // One property holds at most 9 KB, so long lists keep their newest part.
+  let kept = value;
+  while (JSON.stringify(kept).length > 8500 && kept.length > 1) kept = kept.slice(Math.ceil(kept.length / 10));
+  store.setProperty(name, JSON.stringify(kept));
+}
+function stopClock() {
+  ScriptApp.getProjectTriggers().forEach(function (one) { if (one.getHandlerFunction() === 'tick') ScriptApp.deleteTrigger(one); });
+}

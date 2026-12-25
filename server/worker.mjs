@@ -77,6 +77,10 @@ async function api(request, env, url) {
   if (pathname === '/api/intro-call') return visitor(bookIntroCall(request, env));
   // The unsubscribe link of a marketing email (customer-mail.mjs): no log-in, the signed link is the key.
   if (pathname === '/api/unsubscribe') return mailUnsubscribe(request, env, url);
+  // The link that confirms a customer's personal address, or takes it off (job-inbox.mjs): no log-in, the link is the key.
+  if (pathname === '/api/personal-email') return personalEmailLink(request, env, url);
+  // The helper inside a job mailbox (mailbox-helper.mjs): its own key for that one mailbox.
+  if (pathname.startsWith('/api/mailbox/')) return mailboxHelperRoute(request, env, url);
   // The one-time collect-login form (applydesk-connections.mjs): no sign-in; the link's token is the only key.
   if (pathname === '/api/collect-login' || pathname === '/api/collect-login/check') return collectLoginRoute(request, env, url);
   if (pathname === '/api/background/health') return pilotHealthRoute(request,env);
@@ -360,7 +364,15 @@ export function createWorker(assets) {
     // Mail to support@gradharbour.com from Cloudflare Email Routing (support-inbox.mjs). Never throws back to the router.
     // When it fails (the database is down), the mail is not lost (QA 17 Dec 2026): it goes to the owner as it came, and with
     // no owner, or a forward that fails too, it is refused, so the sender's mail server reports it to the sender.
+    // Mail to a job mailbox's own address, jobs+...@ (job-inbox.mjs), belongs to one customer: when it fails it is refused and never forwarded to anybody.
     async email(message, env, ctx) {
+      try {
+        if (await jobInboxMail(message, env)) return;
+      } catch (error) {
+        console.error('Job mailbox mail failed:', error?.name || 'Error');
+        try { message.setReject('GradHarbour could not take this email just now. Please send it again later.'); } catch { /* nothing more to do */ }
+        return;
+      }
       try {
         await supportInbound(message, env);
       } catch (error) {

@@ -112,7 +112,7 @@ const cookies = { owner: sessionFor('google-owner', 'owner@example.com'), admin:
 const view = (id, path) => '/api/staff/candidates/' + encodeURIComponent(id) + '/view/' + path;
 
 // Every address the customer's dashboard reads. The list is made from the page's own scripts below, so a new one cannot be forgotten.
-const reads = (tag) => ['progress', 'me/details', 'cv/' + tag + '-cv', 'cv/' + tag + '-v1', 'me/reports', 'report/weekly',
+const reads = (tag) => ['progress', 'me/details', 'cv/' + tag + '-cv', 'cv/' + tag + '-v1', 'me/addresses', 'me/reports', 'report/weekly',
   'report/weekly?week=' + at(-10080).slice(0, 10), 'report/monthly', 'sessions/slots', 'changes', 'support', 'support/' + tag + '-s1/replies',
   ...['cover', 'interview-prep', 'interview.ics'].map((paper) => 'application-service/' + tag + '-m1/' + paper)];
 // Everything stored, table by table, except the activity log (checked on its own).

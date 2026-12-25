@@ -254,6 +254,18 @@
           </div>
           <p class="portal-feedback" id="mode-said" role="status" hidden></p>
           <label class="cp-set-row">Application emails<select id="mail-choice" name="mail"><option value="each">Each submitted application</option><option value="digest">Daily digest</option><option value="none">Reports only</option></select></label>
+          <details class="cp-fold" id="your-emails">
+            <summary><h3>Your email addresses</h3></summary>
+            <form id="addresses" class="portal-form" hidden>
+              <label>Email for applications<input name="jobsEmail" type="email" autocomplete="off" maxlength="254" spellcheck="false" autocapitalize="off"></label>
+              <p class="cp-small">It stands on your CV and in application forms, and employers answer there. Empty means the address you log in with.</p>
+              <label>Personal email (optional)<input name="personalEmail" type="email" autocomplete="off" maxlength="254" spellcheck="false" autocapitalize="off"></label>
+              <p class="cp-small">It gets a copy of your weekly and monthly reports.</p>
+              <div class="cp-set-row" id="personal-waits" hidden><span>Not confirmed</span><button type="button" class="button secondary compact" id="personal-again">Send the link again</button></div>
+              <div class="cp-save"><button class="button primary" type="submit">Save</button></div>
+            </form>
+            <p class="portal-feedback" id="addresses-said" role="status" hidden></p>
+          </details>
           <details class="cp-fold" id="mailbox" hidden>
             <summary><h3>Job-search mailbox</h3><span class="cp-fold-now" id="mailbox-now"></span></summary>
             <p>A separate Gmail address for employer conversations. You keep control of the account.</p>

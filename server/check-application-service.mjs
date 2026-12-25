@@ -766,6 +766,9 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
       meeting_json:JSON.stringify({start:later,with:'Interviewer of '+tag,state:'confirmed'})});
     put('role_notes',{id:'note-'+tag,match_id:m,candidate_id:c,kind:'application',body:'They rang about '+name,written_by:'mate@example.com',created_at:at});
     put('role_adverts',{match_id:m,body:'The advert for '+name,read_at:at});
+    put('customer_addresses',{candidate_id:c,jobs_email:'apply-'+tag+'@mail.example',jobs_at:at,jobs_by:'customer',personal_email:'home-'+tag+'@mail.example',personal_at:at,personal_by:'customer'});
+    put('job_inboxes',{candidate_id:c,secret_hash:'hash-'+tag,made_at:at,made_by:'owner@example.com',proven_from:'apply-'+tag+'@mail.example',proven_at:at});
+    put('job_inbox_ids',{id:tag.padStart(32,'1'),candidate_id:c,heard_at:at});
     put('employer_mails',{id:tag.padStart(32,'0'),candidate_id:c,message_id:'gmail-'+tag,application_id:a,choices_json:JSON.stringify([a]),sender:'hr@employer.example',subject:'Answer for '+name,said:'Dear '+name+', we decided',
       label:'unclear',why:'unclear',before_json:'{"status":"submitted"}',update_id:'upd-'+tag,task_id:'mail-task',decided_by:'owner@example.com'});
     put('applydesk_autopilot',{candidate_id:c,running:1,daily_cap:17,team_decides:1,team_consent_at:at,team_consent_channel:'email',team_confirmed_at:at,started_at:at});

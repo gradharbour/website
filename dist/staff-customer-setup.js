@@ -120,6 +120,7 @@ function details(pane, list, service, known) {
     part('', el('div', { class: 'cd-ws-row' }, el('h3', { text: 'Their details' }), missing ? chip(missing + ' needed', 'warn') : list.open ? chip('Out of date', 'warn') : chip('Complete', 'good')),
       el('div', { class: 'cd-ws-tools' }, el('label', {}, 'Details came by', channel), el('label', { class: 'cd-ws-find' }, 'Note for the team', remark)),
       cvFold(pane, cv, needed('CV'), channel, again), factsFold(pane, known), groups,
+      fold('Email addresses', '', () => later(() => api(person(pane.id, 'addresses')), (given) => addressForm(pane, given), 'the addresses'), { open: pane.options.part === 'Email addresses' }),
       fold('Job mailbox and log-ins', items.find((item) => item.key === 'job-email')?.status === 'done' ? 'Connected' : 'Not connected', () => el('ul', { class: 'cd-cv-list' }, items.filter((item) => item.group === 'Job email').map((item) => mailboxLine(pane, item)))),
       fold('Set-up history', plural(service.setups.length, 'step'), () => shortList(service.setups.map((item) => line(DONE[item.action] || item.action, [when(item.at) + ' · ' + item.staffEmail + ' · ' + (service.channels.find((one) => one.value === item.channel)?.label || item.channel), item.note])), 'The team did nothing here yet.'))),
   ];
@@ -218,6 +219,31 @@ function factsView(pane, page) {
   ].flat().filter(Boolean);
 }
 
+// The two addresses of a customer, the same boxes as on their page. The personal one gets nothing before its owner used the link we send there.
+const LINK = { sent: 'Saved. A link to confirm it went to the personal address.', wait: 'A link went there already. Please wait before the next one.', failed: 'The link was not sent. Please try again later.' };
+function addressForm(pane, given) {
+  const place = el('div', { class: 'cd-later' });
+  const show = (now, said = '') => {
+    const state = now.personalEmail ? el('div', { class: 'cd-ws-row' }, chip(now.personalConfirmed ? 'Confirmed' : 'Not confirmed', now.personalConfirmed ? 'good' : 'warn'), now.personalConfirmed ? null : again) : null;
+    place.replaceChildren(...[miniForm('Email addresses', [el('div', { class: 'cd-fields' },
+      labelled('Email for applications', 'jobsEmail', { kind: 'email', value: now.jobsEmail, maxlength: '254', hint: 'On the CV and in forms. Empty means the address they log in with.' }),
+      labelled('Personal email (optional)', 'personalEmail', { kind: 'email', value: now.personalEmail, maxlength: '254', hint: 'Gets a copy of the weekly and monthly reports.' })), state], 'Save', async (form) => {
+      const answer = await api(person(pane.id, 'addresses'), { method: 'PUT', data: { jobsEmail: form.elements.jobsEmail.value.trim(), personalEmail: form.elements.personalEmail.value.trim() } });
+      show(answer, answer.mail ? LINK[answer.mail] : 'Saved.');
+      pane.changed();
+    }), said ? note(said) : null].filter(Boolean));
+    if (said) { const line = place.lastElementChild; line.setAttribute('role', 'status'); line.tabIndex = -1; line.focus({ preventScroll: true }); }
+  };
+  const again = act('Send the link again', async () => {
+    again.disabled = true;
+    try { const answer = await api(person(pane.id, 'addresses/again'), { method: 'POST', data: {} }); show(answer, answer.personalConfirmed ? 'It is confirmed.' : answer.mail === 'sent' ? 'The link went out again.' : LINK[answer.mail]); }
+    catch (error) { pane.say(error.message, true); }
+    again.disabled = false;
+  });
+  show(given);
+  return place;
+}
+
 // The mailbox is connected by the customer (Google asks its owner). The team ticks the one thing it tests itself.
 function mailboxLine(pane, item) {
   const done = item.status === 'done';
@@ -226,5 +252,5 @@ function mailboxLine(pane, item) {
     try { await api(person(pane.id, 'details-checklist/tick'), { method: 'POST', data: { item: item.key, done: !done } }); await pane.again('details-checklist'); pane.go('details'); pane.say('Saved.'); }
     catch (error) { tick.disabled = false; pane.say(error.message, true); }
   }, { 'aria-label': (done ? 'Clear: ' : 'Done: ') + item.label }) : null;
-  return line(item.label, done ? null : item.key === 'job-email' ? 'The customer connects it on their dashboard, under Details.' : item.why, chip(done ? 'Done' : 'Open', done ? 'good' : 'muted'), tick);
+  return line(item.label, done ? null : item.key === 'job-email' ? 'Connect it under Account, "Job mailbox".' : item.why, chip(done ? 'Done' : 'Open', done ? 'good' : 'muted'), tick);
 }

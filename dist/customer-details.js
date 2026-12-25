@@ -1,5 +1,5 @@
 // Details: the customer's CV, the answers our team needs for application forms, and the settings: applications on or off, which emails to get,
-// the job-search mailbox, and the account's data. Each part of the form is saved on its own (PUT /api/me/details saves what is sent). Saving is
+// the email addresses, the job-search mailbox, and the account's data. Each part of the form is saved on its own (PUT /api/me/details saves what is sent). Saving is
 // all the customer does: our team decides on every role and every CV. The save that completes the details turns applications on.
 import { api, byId, dateLabel, own, run, tell, viewing } from '/portal-shared.js';
 import { chip, el, have, me, plural, problem, read, set, sure, toast, use, weApply } from '/customer-kit.js';
@@ -264,6 +264,39 @@ mail.addEventListener('change', async () => {
   }
   mail.disabled = me.fixed;
   mail.focus();
+});
+
+// The two addresses, read when the part is opened. A personal one gets nothing before the link we sent there was used.
+const addresses = byId('addresses');
+const addressesSaid = byId('addresses-said');
+const waits = byId('personal-waits');
+const LINK = { sent: 'We sent a link to your personal address. Open it there to confirm.', wait: 'A link is on its way already. Please look in your mailbox, also under spam.', failed: 'We could not send the link. Please try again later.' };
+function showAddresses(answer) {
+  for (const name of ['jobsEmail', 'personalEmail']) addresses.elements[name].value = answer[name];
+  waits.hidden = !answer.personalEmail || answer.personalConfirmed;
+  addresses.hidden = false;
+}
+byId('your-emails').addEventListener('toggle', async (event) => {
+  if (!event.target.open || !addresses.hidden) return;
+  try { showAddresses(await api('/api/me/addresses')); addressesSaid.hidden = true; } catch (error) { tell(addressesSaid, error.message, true); }
+});
+addresses.addEventListener('submit', (event) => {
+  event.preventDefault();
+  run(addresses, addressesSaid, async () => {
+    const answer = await api('/api/me/addresses', { method: 'PUT', data: { jobsEmail: addresses.elements.jobsEmail.value.trim(), personalEmail: addresses.elements.personalEmail.value.trim() } });
+    showAddresses(answer);
+    tell(addressesSaid, answer.mail ? 'Saved. ' + LINK[answer.mail] : 'Saved.', answer.mail === 'failed');
+    read('details', { fresh: true }).catch(() => {});
+  });
+});
+byId('personal-again').addEventListener('click', async ({ target }) => {
+  target.disabled = true;
+  try {
+    const answer = await api('/api/me/addresses/again', { method: 'POST', data: {} });
+    waits.hidden = answer.personalConfirmed;
+    tell(addressesSaid, answer.personalConfirmed ? 'It is confirmed.' : LINK[answer.mail], answer.mail === 'failed');
+  } catch (error) { tell(addressesSaid, error.message, true); }
+  target.disabled = false;
 });
 
 const boxSaid = byId('mailbox-said');

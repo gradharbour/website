@@ -363,6 +363,16 @@ async function mailUnsubscribeHeaders(env, lead) {
   return { 'List-Unsubscribe': '<' + await mailUnsubscribeUrl(env, lead) + '>', 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' };
 }
 
+// The small page behind a link in an email: a title, a sentence and mostly one button.
+function mailLinkPage(request, status, title, lines) {
+  const headers = { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'x-robots-tag': 'noindex' };
+  return new Response(request.method === 'HEAD' ? null : '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+    + '<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>' + title + ' | GradHarbour</title>'
+    + '<style>body{font:17px/1.5 system-ui,sans-serif;max-width:34rem;margin:12vh auto;padding:0 1.25rem;color:#1c1c1e}'
+    + 'button{font:inherit;padding:.6rem 1.2rem;border:0;border-radius:10px;background:#0a66c2;color:#fff;cursor:pointer}</style></head><body>'
+    + '<h1>' + title + '</h1>' + lines.join('') + '</body></html>\n', { status, headers });
+}
+
 // The unsubscribe link of a marketing email: no log-in, the signed link is the key. QA 17 Dec 2026 (H9): opening the link
 // (GET or HEAD) only shows a page with one button, because mail scanners open every link in an email. The button posts to
 // the same link, and so does a mail app's one-click unsubscribe (RFC 8058, no Origin). The post stops tips and offers for
@@ -374,12 +384,7 @@ async function mailUnsubscribe(request, env, url) {
   const lead = String(url.searchParams.get('lead') || '').slice(0, 80);
   const token = String(url.searchParams.get('t') || '');
   const expected = lead ? await crmSign(env, 'unsubscribe:' + lead) : null;
-  const headers = { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'x-robots-tag': 'noindex' };
-  const page = (status, title, ...lines) => new Response(request.method === 'HEAD' ? null : '<!doctype html><html lang="en"><head><meta charset="utf-8">'
-    + '<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>' + title + ' | GradHarbour</title>'
-    + '<style>body{font:17px/1.5 system-ui,sans-serif;max-width:34rem;margin:12vh auto;padding:0 1.25rem;color:#1c1c1e}'
-    + 'button{font:inherit;padding:.6rem 1.2rem;border:0;border-radius:10px;background:#0a66c2;color:#fff;cursor:pointer}</style></head><body>'
-    + '<h1>' + title + '</h1>' + lines.join('') + '</body></html>\n', { status, headers });
+  const page = (status, title, ...lines) => mailLinkPage(request, status, title, lines);
   if (!expected || token !== expected) {
     return page(400, 'Link not valid', '<p>This unsubscribe link is not valid. Reply to any GradHarbour email and we will take you off the list.</p>');
   }

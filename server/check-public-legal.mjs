@@ -12,7 +12,7 @@ const page = Object.fromEntries(await Promise.all([...legalPages, 'faq.html', 's
   .map(async (name) => [name, await read('dist/' + name)])));
 
 // G18. Every legal page says when it was last updated, in the same place: a muted line right under the heading.
-const updated = { 'refunds.html': ['2026-12-17', '17 December 2026'] };
+const updated = { 'refunds.html': ['2026-12-17', '17 December 2026'], 'privacy.html': ['2026-12-25', '25 December 2026'] };
 for (const name of legalPages) {
   const [day, words] = updated[name] || ['2026-12-23', '23 December 2026'];
   assert.match(page[name], new RegExp('</h1>\\n\\s*<p class="v3-updated">Last updated: <time datetime="' + day + '">' + words + '</time></p>'), name + ' last updated');

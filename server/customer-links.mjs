@@ -235,17 +235,18 @@ function serviceMailReplyTo(env) {
 
 // headers: extra email headers (List-Unsubscribe on marketing drafts, customer-mail.mjs). Only Resend is given them; with the
 // other senders the email goes without, and its body still has the unsubscribe link.
-async function serviceMailSend(env, { idempotencyKey, to, subject: title, body: text, headers = null }) {
+// cc: a second address that gets a copy (reportCopy, job-inbox.mjs).
+async function serviceMailSend(env, { idempotencyKey, to, cc = null, subject: title, body: text, headers = null }) {
   const sender = serviceMailSender(env);
   const subject = outsideWords(title);
   const body = outsideWords(text);
   if (sender === 'gateway') {
-    const receipt = await serviceGateway(env, 'email', { idempotencyKey, to, subject, body });
+    const receipt = await serviceGateway(env, 'email', { idempotencyKey, to, ...(cc ? { cc } : {}), subject, body });
     if (receipt.state !== 'accepted') throw new Error('Mail not accepted');
     return;
   }
   if (sender === 'cloudflare') {
-    const message = { to, from: { email: cleanEmail(env.GRADHARBOUR_MAIL_FROM), name: 'GradHarbour' }, subject, text: body, replyTo: serviceMailReplyTo(env) };
+    const message = { to, ...(cc ? { cc } : {}), from: { email: cleanEmail(env.GRADHARBOUR_MAIL_FROM), name: 'GradHarbour' }, subject, text: body, replyTo: serviceMailReplyTo(env) };
     await env.MAIL.send(message);
     return;
   }
@@ -256,7 +257,7 @@ async function serviceMailSend(env, { idempotencyKey, to, subject: title, body: 
     const response = await fetch(ACCOUNT_EMAIL_RESEND, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(10000),
       headers: { authorization: 'Bearer ' + serviceMailResendKey(env), 'content-type': 'application/json', 'user-agent': 'gradharbour-site',
         'idempotency-key': String(idempotencyKey).slice(0, 256) },
-      body: JSON.stringify({ from: 'GradHarbour <noreply@' + host + '>', to: [to], reply_to: serviceMailReplyTo(env), subject: String(subject).slice(0, 180), text: body,
+      body: JSON.stringify({ from: 'GradHarbour <noreply@' + host + '>', to: [to], ...(cc ? { cc: [cc] } : {}), reply_to: serviceMailReplyTo(env), subject: String(subject).slice(0, 180), text: body,
         ...(headers ? { headers } : {}) }) });
     if (!response.ok) throw Object.assign(new Error('Resend answered ' + response.status), { code: 'resend ' + response.status });
     return;
@@ -281,8 +282,8 @@ const weeklyGap = () => new Date(Date.now() - 6 * 86400000).toISOString();
 // set-up reminder only from the last 2 (a reminder only while there is still no CV), never to an account being deleted. maxAttempts: the tries this sender may use.
 function serviceMailDue(db, onlyId, maxAttempts, limit) {
   const at = now();
-  return all(stmt(db, `SELECT m.*, c.email, ${CUSTOMER_NAME} AS name FROM service_mail m JOIN candidates c ON c.id = m.candidate_id
-    ${CUSTOMER_NAME_JOINS}
+  return all(stmt(db, `SELECT m.*, c.email, ${CUSTOMER_NAME} AS name, ${REPORT_COPY} FROM service_mail m JOIN candidates c ON c.id = m.candidate_id
+    ${CUSTOMER_NAME_JOINS} ${reportCopyJoin('m')}
     WHERE m.kind IN (${CUSTOMER_MAIL_KINDS}) AND m.sent_at IS NULL AND m.attempts < ?5 AND m.next_at >= ?1 AND m.next_at <= ?2 AND (?3 IS NULL OR m.id = ?3)
       AND (m.kind NOT IN ('welcome', 'onboarding') OR m.next_at >= ?4) AND (m.bridge_until IS NULL OR m.bridge_until < ?2)
       AND (m.kind <> 'onboarding' OR NOT EXISTS (SELECT 1 FROM application_permissions ap WHERE ap.candidate_id = m.candidate_id AND ap.cv_id <> ''))
@@ -328,7 +329,8 @@ async function deliverWeekly(env, origin, onlyId = null, { limit = 50 } = {}) {
     if (!claimed) continue;
     const [subject, body] = jobMailCopy(row, origin);
     try {
-      await serviceMailSend(env, { idempotencyKey: row.id, to: serviceMailTo(row), subject, body: body + customerSignOff() });
+      const copy = await reportCopy(env, row);
+      await serviceMailSend(env, { idempotencyKey: row.id, to: serviceMailTo(row), cc: copy?.cc, subject, body: body + (copy?.line || '') + customerSignOff() });
       const at = now();
       await batch(db, [stmt(db, 'UPDATE service_mail SET sent_at = ? WHERE id = ? AND sent_at IS NULL', at, row.id), mailActivity(db, row, at)]);
       sent += 1;
@@ -365,14 +367,14 @@ async function crmBridgeWeekly(env, lease, leaseUntil, at, limit, site) {
         AND (bridge_until IS NULL OR bridge_until < ?) AND ${weeklyOnce('service_mail', `'${weeklyGap()}'`, `'${at}'`)}
         AND ${serviceMailKept('service_mail')} ORDER BY next_at LIMIT ?)`,
     lease, leaseUntil, at, new Date(Date.now() - 8 * 86400000).toISOString(), at, limit),
-    stmt(db, `SELECT m.*, c.email, ${CUSTOMER_NAME} AS name FROM service_mail m JOIN candidates c ON c.id = m.candidate_id ${CUSTOMER_NAME_JOINS}
+    stmt(db, `SELECT m.*, c.email, ${CUSTOMER_NAME} AS name, ${REPORT_COPY} FROM service_mail m JOIN candidates c ON c.id = m.candidate_id ${CUSTOMER_NAME_JOINS} ${reportCopyJoin('m')}
       WHERE m.bridge_lease = ? ORDER BY m.next_at`, lease),
   ]);
-  return leased.results.map((row) => {
-    const [subject, body] = jobMailCopy(row, site.origin);
-    return { id: 'w-' + row.bridge_job, kind: 'mail', topic: row.kind === 'weekly' ? 'weekly-update' : 'service-update', to: [serviceMailTo(row)], replyTo: site.email,
-      subject: subject.slice(0, 180), text: body + customerSignOff() };
-  });
+  return Promise.all(leased.results.map(async (row) => {
+    const [subject, body] = jobMailCopy(row, site.origin), copy = await reportCopy(env, row);
+    return { id: 'w-' + row.bridge_job, kind: 'mail', topic: row.kind === 'weekly' ? 'weekly-update' : 'service-update', to: [serviceMailTo(row), ...(copy ? [copy.cc] : [])], replyTo: site.email,
+      subject: subject.slice(0, 180), text: body + (copy?.line || '') + customerSignOff() };
+  }));
 }
 
 // The bridge's answer about one customer email: sent (marked and logged), or an error (tried again later, five tries in all).

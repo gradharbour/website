@@ -84,12 +84,12 @@ const connectionEmpty = (site) => ({ site: site.key, label: site.label, host: si
 async function connectionsFor(db, candidateId) {
   const [rows, mailbox, uses] = await Promise.all([
     all(stmt(db, 'SELECT * FROM applydesk_portal_accounts WHERE candidate_id = ? ORDER BY host', candidateId)),
-    jobMailboxRow(db, candidateId),
+    jobAddressRow(db, candidateId),
     connectionUses(db, candidateId),
   ]);
   const gmail = connectionEmpty(CONNECTION_SITES[0]);
   if (mailbox) {
-    Object.assign(gmail, { loginEmail: mailbox.address, updatedAt: mailbox.connected_at, status: mailbox.disconnected_at ? 'needs-attention' : 'connected',
+    Object.assign(gmail, { loginEmail: mailbox.address, updatedAt: mailbox.connected_at, status: mailbox.disconnected_at ? 'needs-attention' : mailbox.heard ? 'connected' : 'not-set-up',
       attentionReason: mailbox.disconnected_at ? 'Disconnected from Google. Connect it again.' : null, attentionAt: mailbox.disconnected_at || null });
   }
   const list = [gmail];

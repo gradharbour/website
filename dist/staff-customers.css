@@ -276,6 +276,14 @@ body.staff-page .cd-languages > div { display: grid; grid-template-columns: minm
 body.staff-page .cd-secret { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--d-neutral-soft); }
 body.staff-page .cd-secret code { font: 600 13.5px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace; user-select: all; overflow-wrap: anywhere; }
 body.staff-page .cd-secret small { color: var(--d-ink-2); font-size: 12.5px; }
+/* Account, Job mailbox: what somebody does step by step. */
+body.staff-page .cd-steps-box { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; justify-items: start; min-width: 0; }
+body.staff-page .cd-steps-box > p { margin: 0; overflow-wrap: anywhere; }
+body.staff-page .cd-steps { display: grid; gap: 14px; margin: 0; padding: 0 0 0 22px; }
+body.staff-page .cd-steps > li { padding-left: 4px; }
+body.staff-page .cd-steps > li::marker { font-weight: 650; }
+body.staff-page .cd-steps p { margin: 0 0 6px; overflow-wrap: anywhere; }
+body.staff-page .cd-steps p:last-child { margin: 0; }
 
 @media (hover: hover) {
   body.staff-page .cd-kpi:not([aria-pressed="true"]):hover, body.staff-page :is(.cd-stat, .cd-pop-item, .cd-path button, .cd-role > summary):hover { background: var(--d-accent-soft); }
