@@ -637,6 +637,7 @@ try {
     await page.until(ready, 'the dashboard');
     await page.goto('/dashboard#book');
     await page.sees('#session-days button');
+    await page.pick('#session-form [name="matchId"]', 'j-1');
     await page.click('#session-form button[type="submit"]');
     await page.sees('#session-said', 'Choose a day and a time first.');
     await page.click('#session-days button:nth-child(2)');
@@ -645,8 +646,11 @@ try {
     await page.sees('#session-said', 'Booked for ');
     await page.sees('#session-booked', 'To move it, reply');
     await page.gone('#session-form');
-    const booked = one("SELECT kind, status, starts_at AS startsAt FROM intro_calls WHERE candidate_id = 'ada'");
+    const booked = one("SELECT kind, status, starts_at AS startsAt, enquiry_id AS enquiry FROM intro_calls WHERE candidate_id = 'ada'");
     assert.deepEqual([booked.kind, booked.status, Date.parse(booked.startsAt) > Date.now()], ['session', 'booked', true]);
+    assert.ok(one('SELECT message FROM public_enquiries WHERE id = ?', booked.enquiry).message.endsWith('\nNote: About Data Analyst at Company j-1'), 'our team reads which role the 1-on-1 is about');
+    // A role of somebody else is not a choice.
+    assert.match(said(await call('/api/sessions', { method: 'POST', headers: person('cat'), data: { startsAt: booked.startsAt, note: '', matchId: 'j-1' } }, 422)), /Choose one of your roles, or General/);
     await page.click('.c-tabs a', 'Overview');
     await page.sees('.c-next-item', '1-on-1 with our team');
     assert.deepEqual(page.problems, [], DOWN);
@@ -764,9 +768,68 @@ try {
       await settle();
       assert.deepEqual(await page.run(`[document.querySelector('#reports').innerText, document.activeElement.marked === true]`), [words, true], 'the reports after a quiet question: ' + status);
     }
+    // From 13 reports on there is a list of months. A new report does not change the month that was chosen.
+    const many = (extra = 0) => ({ current: { week: { href: '/api/report/weekly', counts: { submitted: 1 } }, month: { href: '/api/report/monthly', counts: { submitted: 2 } } },
+      reports: Array.from({ length: 13 + extra }, (_, n) => ({ kind: 'weekly', label: 'Week ' + (13 + extra - n), from: n < 5 + extra ? '2026-11-0' + (n + 1) : '2026-10-1' + (n - 5 - extra), href: '/api/report/weekly?n=' + n, counts: { submitted: 1 }, state: 'ready' })) });
+    const lines = () => page.run(`document.querySelectorAll('#reports-list > li').length`);
+    assert.equal(await page.run(`sight('#reports-period')`), null, 'a short list has no list of months');
+    browser.answer('ada', 'GET /api/me/reports', 200, many());
+    await page.run(news);
+    await page.sees('.cp-pick', 'October 2026');
+    assert.equal(await lines(), 13);
+    await page.pick('#reports-period', '2026-10');
+    assert.equal(await lines(), 8);
+    await page.run(`document.activeElement.blur()`);
+    browser.answer('ada', 'GET /api/me/reports', 200, many(1));
+    const before13 = reports();
+    await page.run(news);
+    for (let n = 0; n < 30 && reports() === before13; n += 1) await settle();
+    await settle();
+    assert.deepEqual([await page.run(`document.querySelector('#reports-period').value`), await lines()], ['2026-10', 8]);
+    await page.pick('#reports-period', '');
+    assert.equal(await lines(), 14);
     browser.answer('ada', 'GET /api/me/reports');
     await page.close();
-    console.log('Passed something new on an open page: what is opened, loaded, marked or typed stays.');
+
+    // One role is open and its news comes in: it is drawn there. What was unfolded stays open, what the reader looks at stays where it is,
+    // the keyboard stays on its control, and a paper that is being read stays until the reader goes back.
+    const sheet = await show('ada', '/dashboard#applications?job=j-1', { width: 1000, height: 520 });
+    await sheet.sees('.d-sheet', 'History');
+    const real = await call('/api/progress', { headers: person('ada') });
+    const told = (count, more = {}) => ({ ...real, applications: real.applications.map((item) => (item.id === 'j-1' ? { ...item, ...more, timeline: [...item.timeline,
+      ...Array.from({ length: count }, (_, n) => ({ stage: 'reply', date: iso(-4 + n / 10), note: 'employer reply', kind: 'employer', sender: 'Company j-1', subject: 'Message ' + (n + 1) }))] } : item)) });
+    const tell = (answer) => { browser.answer('ada', 'GET /api/progress', 200, answer); return sheet.run(news); };
+    await tell(told(8));
+    await sheet.sees('.d-sheet .tl-list', 'Message 8');
+    await sheet.click('.d-sheet .tl-more');
+    await sheet.sees('.d-sheet .tl-list', 'Message 1');
+    const rows = () => sheet.run(`document.querySelectorAll('.d-sheet .tl-list > li').length`);
+    const long = await rows();
+    await sheet.run(`globalThis.link = [...document.querySelectorAll('.d-sheet a')].find((node) => node.textContent === 'Ask about this role'); link.scrollIntoView({ block: 'center' }); link.focus()`);
+    const stand = () => sheet.run(`(() => { const node = [...document.querySelectorAll('.d-sheet a')].find((one) => one.textContent === 'Ask about this role'); const part = document.querySelector('.d-sheet [data-part="history"]');
+      return [document.activeElement === node, Math.round(part.getBoundingClientRect().top)]; })()`);
+    const stood = await stand();
+    // The new line is the preparation for the interview, which stands above the place that is read.
+    await tell(told(8, { prep: true }));
+    await sheet.until(`document.querySelector('.d-sheet [data-paper="Interview preparation"]')`, 'the new line');
+    const stands = await stand();
+    assert.equal(await rows(), long, 'the unfolded history stays unfolded');
+    assert.deepEqual([stands[0], Math.abs(stands[1] - stood[1]) <= 1], [true, true], 'the keyboard and the place that is read: ' + stood + ' and ' + stands);
+    assert.equal(await sheet.run('location.hash'), '#applications?job=j-1');
+    await sheet.click('.d-sheet [data-paper="The CV we sent"]');
+    await sheet.until(`document.querySelector('.d-sheet .cp-pages canvas')`, 'the CV');
+    await sheet.run(`document.querySelector('.d-sheet canvas').marked = true`);
+    const count = sheet.requests.filter((line) => line === 'GET /api/progress').length;
+    await tell(told(9, { prep: true }));
+    for (let n = 0; n < 30 && sheet.requests.filter((line) => line === 'GET /api/progress').length === count; n += 1) await sheet.run('new Promise((done) => setTimeout(done, 500))');
+    await sheet.run('new Promise((done) => setTimeout(done, 500))');
+    assert.equal(await sheet.run(`document.querySelector('.d-sheet canvas').marked`), true, 'the paper that is read stays');
+    await sheet.click('.d-sheet .cp-back');
+    await sheet.sees('.d-sheet .tl-list', 'Message 9');
+    browser.answer('ada', 'GET /api/progress');
+    assert.deepEqual(sheet.problems, [], DOWN);
+    await sheet.close();
+    console.log('Passed something new on an open page: what is opened, loaded, marked or typed stays, and an open role shows its news in place.');
   }
 
   // ---------- 11. The team's look ----------
