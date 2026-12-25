@@ -139,12 +139,28 @@ try {
   await olga.gone(card('ben', 'ada'));
   assert.equal(who('ada'), 'a-1 -, a-2 -, a-3 -');
   await olga.quiet();
+  // An answer from before the move that comes after it does not put the card back.
+  browser.late('olga', 'GET /api/staff/work/team', 2500);
+  await olga.click(TEAM + ' button', 'Refresh');
+  await wait(150);
+  browser.late('olga', 'GET /api/staff/work/team');
+  await olga.click(card('anna', 'ada') + ' button', 'Move to');
+  await olga.click(option, 'Ben');
+  await olga.click(option, 'These 3 roles');
+  await olga.sees(card('ben', 'ada'));
+  await wait(3000);
+  await olga.quiet();
+  assert.equal(await olga.run(`document.querySelectorAll('${card('ben', 'ada')}, ${card('anna', 'ada')}').length === 1 && Boolean(document.querySelector('${card('ben', 'ada')}'))`), true, 'the older answer put the card back');
+  await olga.click('.wk-undo');
+  await olga.sees(card('anna', 'ada'));
+  await olga.quiet();
   await drag(olga, card('anna', 'ada'), column('ben') + ' .crm-cards');
   await olga.sees(option, 'These 3 roles');
   await olga.press('Escape');
   await olga.gone(option);
   await olga.sees(card('anna', 'ada'));
   assert.equal(await olga.run(`document.querySelectorAll('${TEAM} .tw-card[data-customer="ada"]').length`), 1, 'Escape puts the card back');
+  assert.equal(await olga.run(`document.activeElement === document.querySelector('${card('anna', 'ada')} .tw-move')`), true, 'and the keyboard is on it');
   assert.equal(who('ada'), 'a-1 -, a-2 -, a-3 -');
   await drag(olga, card('anna', 'ada'), column('ben') + ' .crm-cards');
   await olga.click(option, 'These 3 roles');
@@ -219,6 +235,10 @@ try {
   // ---------- What a colleague changes: the page says so ----------
   await switchTo(olga, 'Team');
   await olga.sees(card('ben', 'hal'));
+  await caughtUp(olga); // what was moved on the phone above
+  await olga.click(TEAM + ' .wk-tools button', 'Refresh');
+  const upToDate = () => olga.until(`!/Changed/.test(document.querySelector('${TEAM} .tw-stamp').textContent)`, 'a page that is up to date');
+  await upToDate();
   const ben = await browser.open('ben', '/staff');
   await switchTo(ben, 'Team');
   await ben.click(card('ben', 'ivy') + ' button', 'Move to');
@@ -234,11 +254,37 @@ try {
   await ben.sees(card('ben', 'ivy'));
   await fits(ben, 'the team of Ben');
   await ben.close();
+  // The browser takes the pointer away when a drag begins. News that come meanwhile wait: the card in the hand stays.
+  await caughtUp(olga);
+  await olga.click(TEAM + ' .wk-tools button', 'Refresh');
+  await upToDate();
+  const news = () => olga.run("dispatchEvent(new CustomEvent('gh:work-changed', { detail: { changed: [], leads: [], refused: [] } }))"), inHand = `document.querySelector('${card('anna', 'ada')}')`;
+  await olga.run(`(() => { const node = ${inHand}, send = (event) => node.dispatchEvent(event); node.dataset.before = 'yes'; send(new PointerEvent('pointerdown', { bubbles: true })); send(new DragEvent('dragstart', { bubbles: true, dataTransfer: new DataTransfer() })); send(new PointerEvent('pointercancel', { bubbles: true })); })()`);
+  await wait(200);
+  await news();
+  await wait(1500);
+  assert.equal(await olga.run(inHand + '.dataset.before'), 'yes', 'the columns were drawn anew under a drag');
+  await olga.run(inHand + ".dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer: new DataTransfer() }))");
+  await olga.until('!' + inHand + '.dataset.before', 'the news after the drag');
+  // The answer counts all open work: a page that nobody uses says that something changed, and asks when somebody is back.
+  await upToDate();
+  await olga.run("globalThis.clock = Date.now; Date.now = () => clock() + 6 * 60000");
+  const asked = () => olga.requests.filter((request) => request === 'GET /api/staff/work/team').length, before5 = asked();
+  await olga.run("dispatchEvent(new CustomEvent('gh:changed', { detail: { all: false, runs: [], changes: [{ area: 'work', customer: 'ada', subject: '', own: false }] } })); dispatchEvent(new Event('gh:live'))");
+  await olga.sees(TEAM + ' .tw-stamp', 'Changed just now');
+  await wait(1200);
+  assert.equal(asked(), before5, 'a page that nobody uses asked for all work');
+  await olga.press('ArrowDown');
+  await olga.run("dispatchEvent(new Event('gh:live'))");
+  await upToDate();
+  assert.equal(asked(), before5 + 1);
+  await olga.run('Date.now = clock');
 
   // ---------- Sharing out ----------
   const SHEET = '.d-sheet', lines = () => olga.run("[...document.querySelectorAll('.d-sheet .sh-line')].map((node) => node.textContent)");
   await olga.click(TEAM + ' .wk-tools button', 'Refresh');
   await olga.sees(card('ben', 'ivy'));
+  await olga.press('Escape');
   await olga.click(TEAM + ' .wk-tools button', 'Share out');
   await olga.sees(SHEET + ' .sh-line');
   assert.equal(await olga.run("document.querySelector('.d-sheet select[name=what]').selectedOptions[0].text"), 'Customers without a lead (1)', 'offered first, because it lasts');

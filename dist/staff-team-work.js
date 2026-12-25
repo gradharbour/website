@@ -13,7 +13,7 @@ import { openShare } from '/staff-share-out.js';
 
 const root = document.getElementById('team-work');
 const NONE = 'none'; // the column of what nobody has
-const AGAIN = 10 * 60, QUIET = 5 * 60; // seconds
+const AGAIN = 10 * 60, QUIET = 5 * 60, USED = 2 * 60; // seconds
 const KIND = { role: 'Roles', support: 'Messages', website: 'Website', chat: 'WhatsApp', call: 'Calls', task: 'Tasks', 'follow-up': 'Follow-ups', draft: 'Emails', service: 'Service work' };
 
 let me = { email: '' };
@@ -21,6 +21,8 @@ let team = null; // the last answer, kept in step by what is moved here
 let askedAt = 0;
 let changedAt = 0; // when the first change of a colleague came that is not shown yet
 let stale = false; // changed here: it is read again at the next chance
+let saves = 0, reads = 0; // an answer counts only when nothing was changed here and nothing was asked again since its question
+let usedAt = 0; // when somebody last moved, pressed or typed something on the page
 let problem = '';
 let parts = null;
 let now = NONE; // the column a phone shows
@@ -34,24 +36,28 @@ const columnOf = (who) => (who === NONE ? team.none : team.people.find(({ email 
 // An answer is drawn over columns that stand here only when nobody is at work in them by then, whoever asked for it.
 const mayDraw = () => !team || !inUse(parts.board) || (catchUp(), false);
 async function read({ news = false } = {}) {
-  const at = Date.now(), known = changedAt;
+  const at = Date.now(), known = changedAt, before = saves, ticket = ++reads;
   stale = false; // what changes while the answer is on its way is asked for again
   const resume = news ? () => {} : pause(parts.refresh);
   try {
     const answer = structuredClone(await staffTeam(true));
+    if (ticket !== reads) return;
+    if (before !== saves) { stale = true; if (team) catchUp(); else await read({ news }); return; }
     if (!mayDraw()) { stale = true; return; }
     [team, askedAt, problem] = [answer, at, ''];
     if (changedAt === known) changedAt = 0; // what changed while it was asked for is not in it
-  } catch (error) { stale = Boolean(team); if (news) return; problem = error.message; } finally { resume(); }
+  } catch (error) { if (ticket !== reads) return; stale = Boolean(team); if (news) return; problem = error.message; } finally { resume(); }
   paint();
 }
 const catchUp = () => whenFree('team-work', () => { if (onScreen(root)) read({ news: true }); }, parts.board);
+const newsIsDue = () => isOld(askedAt, QUIET) && !isOld(usedAt, USED);
 function heard() {
   changedAt ||= Date.now();
   if (!team || !onScreen(root)) return;
-  if (isOld(askedAt, QUIET)) catchUp(); else stamp();
+  if (newsIsDue()) catchUp(); else stamp();
 }
 function mine() {
+  saves += 1;
   stale = true;
   if (team && onScreen(root)) catchUp();
 }
@@ -107,7 +113,10 @@ async function dropped(id, to) {
   if (!card || from === to) return;
   const [list, next, target] = [card.parentElement, card.nextElementSibling, [...parts.board.children].find(({ dataset }) => dataset.who === to).querySelector('.crm-cards')];
   target.prepend(card);
-  if (!await move(card.querySelector('.tw-move'), from, customer, to) && card.isConnected && card.parentElement === target) list.insertBefore(card, next?.parentElement === list ? next : null);
+  if (await move(card.querySelector('.tw-move'), from, customer, to) || !card.isConnected || card.parentElement !== target) return;
+  const at = card.contains(document.activeElement) ? document.activeElement : null;
+  list.insertBefore(card, next?.parentElement === list ? next : null);
+  at?.focus({ preventScroll: true }); // a node that is moved loses the keyboard
 }
 
 // More roles for today than the limit: the least urgent ones of today, exactly as many as it is too much, to the others.
@@ -185,7 +194,8 @@ whenStaffReady((session) => {
   root.addEventListener('gh:open', build, { once: true });
   onTabOpen(root, () => { if (!team || stale || changedAt || isOld(askedAt, AGAIN)) read(); else paint(); });
   addEventListener('gh:changed', ({ detail }) => { if (detail.all || detail.changes.some(({ area }) => ['work', 'queue', 'messages', 'tasks', 'engine', 'other'].includes(area))) heard(); });
-  addEventListener('gh:live', () => { if (!team || !onScreen(root)) return; if (stale || (changedAt && isOld(askedAt, QUIET))) catchUp(); else stamp(); });
+  addEventListener('gh:live', () => { if (!team || !onScreen(root)) return; if (stale || (changedAt && newsIsDue())) catchUp(); else stamp(); });
+  for (const name of ['pointermove', 'pointerdown', 'keydown', 'wheel', 'touchstart']) addEventListener(name, () => { usedAt = Date.now(); }, { capture: true, passive: true });
   for (const name of ['gh:work-changed', 'gh:roles-done']) addEventListener(name, mine);
   addEventListener('gh:customer-changed', ({ detail }) => { if (!detail.live) mine(); });
   for (const name of ['gh:inbox-changed', 'gh:task-saved']) document.addEventListener(name, mine);
