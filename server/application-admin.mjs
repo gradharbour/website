@@ -65,9 +65,9 @@ async function servicePrivateRoute(request, env, url, user) {
         lead_status AS leadStatus,consent,consent_at AS consentAt,do_not_contact AS doNotContact,source,created_at AS createdAt
         FROM crm_people WHERE candidate_id=?1 OR lower(email)=?2`),
       // What the team did on the account (the log names no team member here).
-      // Not what the team asked the tool for, that it weighed roles or drafted facts, and no change of its settings: how we work with it is ours.
+      // Not what the team asked the tool for, that it weighed roles or drafted facts, what it did with a job that was only suggested, and no change of its settings: how we work with it is ours.
       mine(`SELECT action,actor_kind AS by,occurred_at AS occurredAt FROM staff_activity WHERE (candidate_id=?1 OR subject_id=?1) AND action NOT LIKE 'Asked the engine:%'
-        AND action NOT LIKE 'Changed the engine settings%' AND action NOT IN ('Took an order back from the engine','Roles evaluated','Facts drafted')
+        AND action NOT LIKE 'Changed the engine settings%' AND action NOT IN ('Took an order back from the engine','Roles evaluated','Facts drafted','Jobs found skipped','Jobs found suggested again')
         ORDER BY occurred_at LIMIT 5000`),
       mine(`SELECT key,value,updated_at AS updatedAt FROM automation_state WHERE substr(key,1,length('details-tick:'||?1||':'))='details-tick:'||?1||':'
         OR key='account-access:'||?1`),

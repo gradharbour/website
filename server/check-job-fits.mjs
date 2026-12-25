@@ -634,6 +634,6 @@ const everything = said2.join('\n');
 assert.ok(said2.length >= 7 && !/vera|will|xena|yann|zoe|abe|Marked|example\.com|candidate|customer/i.test(everything), 'an answer names a customer');
 // And the customer's own copy of their data holds the log of what the team did, not what we suggested to ourselves.
 const copyOf = JSON.stringify(await call('/api/application-service/export', { headers: as('vera') }));
-assert.ok(copyOf.includes('Jobs found added to the list') && !/why_json|Title fits|Added by hand|minFit|"score"/.test(copyOf), 'their copy says that the team worked on their list, never a score or a reason');
+assert.ok(copyOf.includes('Jobs found added to the list') && !/why_json|Title fits|Added by hand|minFit|"score"|skipped|suggested/.test(copyOf), 'their copy says that the team worked on their list, never a score or a reason, and nothing of what was only suggested');
 
 console.log('Jobs for a customer: which jobs fit, the step of the 5-minute check, adding, skipping, taking back and closed adverts are right.');
