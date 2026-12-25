@@ -27,6 +27,8 @@ To go back, `npx wrangler deployments list` lists the earlier versions and `npx 
 
 Going back to `2396c5a` (24 December 2026, #132) or an older version needs no SQL for the reminders. Those versions write an email about each waiting role. The version that is live marks the waiting roles every 3 hours, so they find nothing to write about. Only a role that came in the last 3 hours is not marked yet, and gets their own reminder when its time comes.
 
+Going back to a version from before migration `0049` (who does what) needs one line of SQL, directly after the rollback. The customer's own export of those versions copies every column of `applications`, so it would show them the email of the teammate who recorded an application: `UPDATE applications SET recorded_by = NULL WHERE recorded_by IS NOT NULL`. The activity log still says who did it. Leads and own persons stay in the database and are only not seen.
+
 ### Which commit is live
 
 - https://gradharbour.com/api/version: `commit` is the GitHub commit the live worker was built from. `"dirty": true` means the build had changes that were not committed, so the live site matches no commit.
