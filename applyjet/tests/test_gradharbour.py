@@ -310,10 +310,10 @@ class OneCustomer(World):
     def test_pull(self):
         """pull: record, answers, wishes, schedule, confirmed facts, roles, decisions, employer news; newer work here stays"""
         cid, = self.customers("p-nora")
-        desk = gh.Link(self.url, self.op("agent", name="apply-desk")["key"])
+        desk = gh.Link(self.url, self.op("agent", name="other-run")["key"])
         nora = gh.Person(desk, "p-nora", "nora.byrne@example.com")
         roles = {}
-        for company in ("Acme Foods", "Globex", "Initech"):      # roles that Apply Desk found
+        for company in ("Acme Foods", "Globex", "Initech"):      # roles that the other run found
             url = f"https://jobs.example.com/{db.slug(company)}/1"
             r, = nora.sync("match", [{"key": gh.record_key("p-nora", "match", url), "url": url, "company": company, "role": "Marketing Executive", "location": "Cork"}])
             roles[company] = r["id"]
@@ -513,8 +513,8 @@ class OneCustomer(World):
         self.assertEqual(there["Acme Foods"]["closedReason"], "The advert is closed: The page says: this job is filled")
         self.assertNotIn("Globex", there)
         self.assertEqual((there["Wayne Foods"]["closedReason"], there["Wayne Foods"]["fit"]["score"]), ("Left out by ApplyJet", 48))
-        desk = gh.Person(gh.Link(self.url, self.op("agent", name="apply-desk")["key"]), "p-nora", "nora.byrne@example.com")
-        url = there["Initech"]["url"]                            # Apply Desk saw that this one is closed
+        desk = gh.Person(gh.Link(self.url, self.op("agent", name="other-run")["key"]), "p-nora", "nora.byrne@example.com")
+        url = there["Initech"]["url"]                            # the other run saw that this one is closed
         desk.sync("close", [{"key": gh.record_key("p-nora", "close", url), "url": url, "reason": "No longer listed"}])
         desk.release()
         self.tool("pull", "--all")
@@ -598,7 +598,7 @@ class ManyCustomers(World):
             return state, c["status"], c["end"]
         self.op("service", id="p-omar", service="application-support", expiresOn="2027-02-28")
         self.assertEqual(omar(), ("back", "active", "2027-02-28"))
-        self.op("desk", id="p-omar", on=False)                   # the team pressed Pause Apply Desk
+        self.op("desk", id="p-omar", on=False)                   # the team pressed Pause ApplyJet
         self.assertEqual([omar(), omar()], [("paused", "paused", "2027-02-28")] * 2)
         self.op("desk", id="p-omar", on=True)
         self.assertEqual([omar(), omar()], [("back", "active", "2027-02-28"), ("same", "active", "2027-02-28")])
@@ -757,12 +757,12 @@ class Limits(World):
         """another agent has the step, the service ends in the middle, the daily limits there, a refused record: clear, and tried again"""
         self.customers("p-nora")
         job = self.job("p-nora", "Acme Foods")
-        desk = gh.Link(self.url, self.op("agent", name="apply-desk")["key"])
+        desk = gh.Link(self.url, self.op("agent", name="other-run")["key"])
         nora = gh.Person(desk, "p-nora", "nora.byrne@example.com")
         nora.lease("cv")
         did, waits, _ = self.push()
         self.assertEqual(did, {("match", job): "created"})
-        self.assertRegex(waits[0], "apply-desk holds the tailor step")
+        self.assertRegex(waits[0], "other-run holds the tailor step")
         nora.release()
         ends = unittest.mock.patch.object(gh.Push, "cvs", autospec=True, side_effect=lambda run, ready, go=gh.Push.cvs: (
             self.op("service", id="p-nora", service="application-support", expiresOn="2026-12-10"), go(run, ready)))
@@ -794,7 +794,7 @@ class Limits(World):
         """a CV of another agent stays unless the job is named, and an approved CV always stays"""
         self.customers("p-nora")
         job = self.job("p-nora", "Acme Foods")
-        desk = gh.Link(self.url, self.op("agent", name="apply-desk")["key"])
+        desk = gh.Link(self.url, self.op("agent", name="other-run")["key"])
         nora, url = gh.Person(desk, "p-nora", "nora.byrne@example.com"), "https://www.jobs.example.com/acme-foods/1/"
         r, = nora.sync("match", [{"key": gh.record_key("p-nora", "match", url), "url": url, "company": "Acme Foods Ltd", "role": "Executive", "location": "Cork"}])
         file = pdf("their CV")
@@ -952,17 +952,10 @@ class Rest(World):
         self.assertNotIn("example", mei["id"])                   # the folder is not called after an email address
         self.assertIn("name", dict(self.missing(mei["id"])))     # and no work starts before there is one
 
-    def test_same_keys_as_apply_desk(self):
-        """the key of a record is the one that Apply Desk makes, so both know the same job"""
-        links = ["https://www.Example.com/Jobs/1/?utm_source=x&b=2&a=1#top", "https://boards.example.com/acme/jobs/4012?gh_src=abc", "https://example.com/a%20b/?q=caf\u00e9",
-                 "https://jobs.example.com:443/x//?a=&b", "http://example.com/#/job/12", "https://example.com/stelle/m\u00fcnchen?ref=1", "not a link"]
-        self.assertEqual(gh.record_key("p-1", "match", links[0]), sha(b"v2|p-1|match|https://example.com/jobs/1?a=1&b=2")[:32])
-        desk = pathlib.Path(CODE) / "apply-desk"
-        if not (CODE and desk.is_dir()):
-            self.skipTest("needs GRADHARBOUR_CODE")
-        out = subprocess.run([sys.executable, "-c", "import json,sys; from applydesk import sync; print(json.dumps([sync.record_key('p-1', k, u, e) for u in json.loads(sys.argv[1]) "
-                              "for k, e in (('match', ''), ('cv', '|abc'), ('status', '|offer'))]))", json.dumps(links)], cwd=desk, capture_output=True, text=True, timeout=30)
-        self.assertEqual(json.loads(out.stdout or out.stderr), [gh.record_key("p-1", k, u, e) for u in links for k, e in (("match", ""), ("cv", "|abc"), ("status", "|offer"))])
+    def test_record_key(self):
+        """the key of a record does not depend on how the link was written, so a job that is sent twice is known as the same job"""
+        link = "https://www.Example.com/Jobs/1/?utm_source=x&b=2&a=1#top"
+        self.assertEqual(gh.record_key("p-1", "match", link), sha(b"v2|p-1|match|https://example.com/jobs/1?a=1&b=2")[:32])
 
 
 class Table(unittest.TextTestResult):

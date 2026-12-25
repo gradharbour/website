@@ -1,8 +1,0 @@
-{"total": 3, "jobPostings": [
-  {"title": "Sales Development Representative", "externalPath": "/job/Dublin-Ireland/Sales-Development-Representative_R-101",
-   "locationsText": "Dublin, Ireland", "postedOn": "Posted 2 Days Ago", "bulletFields": ["R-101"]},
-  {"title": "Inside Sales Representative", "externalPath": "/job/Austin-TX/Inside-Sales-Representative_R-102",
-   "locationsText": "2 Locations", "postedOn": "Posted Today", "bulletFields": ["R-102"]},
-  {"title": "Business Development Representative", "externalPath": "/job/Berlin-Germany/Business-Development-Representative_R-103",
-   "locationsText": "Berlin, Germany", "postedOn": "Posted Yesterday", "bulletFields": ["R-103"]}
-], "facets": []}

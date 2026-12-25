@@ -267,7 +267,8 @@ const PAGES = [...(await readdir(new URL('../dist/', import.meta.url))).filter((
   ...['service-access', 'customer-setup', 'customer-dashboard', 'customer-view', 'job-updates', 'funnel-emails', 'candidates', 'activity', 'knowledge-seed',
     'application-service', 'details-checklist', 'application-jobs', 'applydesk-autopilot', 'agents', 'form-details', 'founder-ops']
     .map((name) => 'server/' + name + '.mjs'),
-  ...['applydesk/gate.py', 'applydesk/sync.py', 'push/AGENT-LINK.md', 'README.md', 'CLAUDE.md', 'method/workflow.md', 'AUTOPILOT.md'].map((name) => 'apply-desk/' + name)];
+  ...['CLAUDE.md', 'docs/gradharbour.md', 'tools/gradharbour.py', 'gradharbour/run.py', 'gradharbour/rules/COMPANY.md', 'gradharbour/rules/CV-RULES.md',
+    'gradharbour/rules/PLAYBOOK.md', 'gradharbour/rules/RUN.md'].map((name) => 'applyjet/' + name)];
 const found = [];
 for (const path of PAGES) {
   const lines = (await read(path)).split('\n');

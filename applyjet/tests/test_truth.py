@@ -3,7 +3,7 @@
   python tests/test_truth.py [-v]
 
 The customer is made up. No network. The tests that need the pages of a CV are left out where LibreOffice is not installed. Many cases come from
-the tests of the older toolkit (apply-desk/tests/test_cv_truth_and_score.py and test_human_cv.py), so that nothing of them is lost.
+the tests of the older toolkit (tests/test_cv_truth_and_score.py and test_human_cv.py there), so that nothing of them is lost.
 """
 import datetime as dt
 import json
@@ -322,9 +322,6 @@ class Words(unittest.TestCase):
         for said in ("spearheaded", "leveraged", "utilised", "orchestrated", "seamless", "robust", "cutting-edge", "dynamic", "synergy", "passionate", "results-driven", "proven track record",
                      "meticulous", "adept", "pivotal", "instrumental", "holistic", "streamlined", "innovative", "game-changer", "delve", "foster", "empower", "elevate", "in today's fast-paced"):
             self.assertTrue(any(w in said for w in words), said)
-        old = ROOT.parent / "apply-desk" / "applydesk" / "vendor" / "ai_tells.txt"
-        if old.exists():                                         # as long as the older toolkit is there: nothing of its list is lost
-            self.assertEqual([w for w in (x.strip().lower() for x in old.read_text(encoding="utf-8").splitlines()) if w and not w.startswith("#") and w not in words], [])
 
     def test_letter(self):
         """a letter names the role and the company and says only what the facts prove. "I" is right"""

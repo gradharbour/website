@@ -455,8 +455,8 @@ assert.equal(tasks(), tasksBefore + 1, 'one task for the owner, not one for each
 globalThis.fetch = answer;
 globalThis.Date = RealDate;
 
-// ---------- The agent link: one full batch of the Apply Desk client, and the 50 records an older copy of it sends (D2) ----------
-const SYNC_LIMIT = Number((await readFile(new URL('../apply-desk/applydesk/link.py', import.meta.url), 'utf8')).match(/^SYNC_LIMIT = (\d+)/m)[1]);
+// ---------- The agent link: one full batch of ApplyJet, and the 50 records an older copy of it sends (D2) ----------
+const SYNC_LIMIT = Number((await readFile(new URL('../applyjet/tools/gradharbour.py', import.meta.url), 'utf8')).match(/^FEW, EVALS = (\d+), /m)[1]);
 const { key: agentKey } = await call('/api/staff/agents', { method: 'POST', data: { name: 'desk-limits' } }, 201);
 async function agent(path, data, headers = {}) {
   calls = 0;

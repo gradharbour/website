@@ -73,7 +73,7 @@ async function site(method, path, who, data) { // one call to the website as a s
 
 const faults = [];
 const OPS = {
-  // A customer: account, profile, preferences, the service form, paid services ({service: last day}), Apply Desk switch and daily cap.
+  // A customer: account, profile, preferences, the service form, paid services ({service: last day}), ApplyJet switch and daily cap.
   async person({ id, name, email, mode = 'active', services = { 'application-support': '2099-12-31' }, autopilot = true, dailyCap = 12, joinedOn, profile, preferences, form }) {
     const who = as(id, email);
     await site('POST', '/api/account', who, {});
@@ -115,7 +115,7 @@ const OPS = {
   async withdraw({ id, email, match }) { await site('POST', `/api/matches/${match}/decision`, as(id, email), { decision: 'withdraw' }); },
   mode({ id, mode }) { sql.prepare('UPDATE application_permissions SET mode = ? WHERE candidate_id = ?').run(mode, id); },
   deletion({ id }) { sql.prepare('INSERT INTO service_deletion_requests VALUES (?, ?)').run(id, now()); },
-  // The team's button Start or Pause Apply Desk for one customer.
+  // The team's button Start or Pause ApplyJet for one customer.
   desk({ id, on }) { sql.prepare('UPDATE applydesk_autopilot SET running = ?, version = version + 1 WHERE candidate_id = ?').run(on ? 1 : 0, id); },
   cap({ id, dailyCap }) { sql.prepare('UPDATE applydesk_autopilot SET daily_cap = ?, version = version + 1 WHERE candidate_id = ?').run(dailyCap, id); },
   // Operations > Control, with the real routes: the list of all settings, one customer's settings ({ key: value }), the facts, and orders.

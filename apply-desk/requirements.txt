@@ -1,5 +1,0 @@
-requests
-python-docx
-pypdf
-pytest
-tzdata; sys_platform == "win32"
