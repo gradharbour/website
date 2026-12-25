@@ -473,6 +473,13 @@ assert.deepEqual(await news(zero), { id: zero, all: false, changes: [], runs: []
   const listens = (await Promise.all(['staff-crm.js', 'staff-support.js', 'staff-inbox.js', 'staff-whatsapp.js', 'staff-mail-drafts.js', 'staff-tasks.js'].map(read)))
     .flatMap((text) => [...text.matchAll(/onNews\([\s\S]*?key: '([\w-]+)'/g)].map((match) => match[1]));
   assert.deepEqual(listens.sort(), ['all-in-one', 'leads', 'mail-drafts', 'support', 'tasks', 'website', 'whatsapp']);
+  // Today, Pipeline and the engine's tab: which areas make which answer old. The log lines are those that change the answer.
+  const about = /const ABOUT = \{(.*?)\};/.exec(await read('staff-command.js'))[1];
+  const areas = (name) => [...new RegExp('\\[' + name + '\\]: \\[([^\\]]*)\\]').exec(about)[1].matchAll(/'(\w+)'/g)].map((match) => match[1]);
+  for (const [name, actions] of Object.entries({ OVERVIEW: ['Application updated', 'Support message sent', 'Weekly report sent'], PROGRESS: ['Match added', 'Apply Desk started', 'Apply Desk paused', 'Apply Desk daily cap set to 6', 'Set the weekly goal to 10'],
+    FUNNEL: ['Fit check received', 'Lead status changed'], ENGINE: ['Apply Desk paused', 'Account opened', 'Data deletion requested', 'Email not sent: welcome', 'Jobs received from Scrape Studio: 3'] })) {
+    for (const action of actions) assert(areas(name).includes(liveArea(action).area), name + ' is old after "' + action + '"');
+  }
 }
 // The Tasks tab: a task of a colleague comes in by itself, a question that fails leaves the board, and the number in the menu follows too.
 {

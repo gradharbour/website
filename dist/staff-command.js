@@ -7,7 +7,7 @@
 import { api, byId, dateLabel, plainText as plain } from '/portal-shared.js';
 import { bindTips, clickable, openSheet, closeSheet, hideTip, sheetIsOpen } from '/dash-detail.js';
 import { customerChanged, customerDashboard, dayLabel, draggable, dropTarget, dublinDay, firstLoad, openCustomer, openPerson, realName, shiftDay, whatsappLink, whatsappText, whenStaffReady } from '/staff-crm-kit.js';
-import { inUse } from '/staff-desk.js';
+import { inUse, whenFree } from '/staff-desk.js';
 import { showViewFor } from '/staff-views.js';
 import { SCORERS, points, scorer, scoreText, scoreTip, scoreTone } from '/staff-scores.js';
 
@@ -280,7 +280,7 @@ function ask(path) {
 // The page hears by itself what changed (live.js). Each of these answers is old when one of its areas (server/live.mjs) is among the news. As
 // long as the server is heard, an answer nothing happened to lasts a quarter of an hour (the day, and calls that are over); without it the
 // clock below decides alone, as it did before.
-const ABOUT = { [OVERVIEW]: ['queue', 'messages', 'other'], [PROGRESS]: ['queue', 'messages', 'tasks', 'other'], [FUNNEL]: ['messages', 'other'], [ENGINE]: ['engine', 'queue', 'jobs'] };
+const ABOUT = { [OVERVIEW]: ['queue', 'messages', 'other'], [PROGRESS]: ['queue', 'engine', 'messages', 'tasks', 'other'], [FUNNEL]: ['messages', 'other'], [ENGINE]: ['engine', 'queue', 'jobs', 'other'] };
 const outdated = new Set();
 let heard = 0;
 const isHeard = () => Date.now() - heard < 1.5 * MINUTE;
@@ -291,7 +291,7 @@ function tellNews({ all, changes }) {
   }
 }
 // These two answers go through every application there is, and the free plan of the database counts each row it reads. So one more minute
-// lies between two questions for every 500 applications: 1 minute today, 11 minutes at 5,000. Refresh and the person's own change ask at once.
+// lies between two questions for every 500 applications: 1 minute today, 11 minutes at 5,000. Refresh asks at once.
 const often = () => Math.min(15, 1 + Math.floor((known(OVERVIEW)?.pipelineTotal || 0) / 500));
 // What a tab shows, and how many minutes lie at least between two questions while the tab stays open (0: once is enough).
 const NEEDS = {
@@ -308,23 +308,25 @@ const isOld = ([path, minutes]) => {
 const VIEWS = { today: root, pipeline: pipelineRoot, engine: engineRoot };
 const viewOf = (name) => VIEWS[name]?.closest('.s-view');
 const openView = () => Object.keys(VIEWS).find((name) => viewOf(name)?.classList.contains('is-active'));
-// Draws a tab from what is known, asks for what is missing or old, and draws it again. again: ask now, whatever the age (Refresh).
-async function show(name = openView(), { again = false } = {}) {
+// Draws a tab from what is known, asks for what is missing or old, and draws it again. again: ask now, whatever the age (Refresh). quiet:
+// nobody asked for it, so what comes while somebody is at work is drawn afterwards.
+async function show(name = openView(), { again = false, quiet = false } = {}) {
   if (!name) return;
   // The questions go out first, so what is drawn can say that they are on their way.
   const asks = NEEDS[name]().filter((need) => (again && need[1]) || isOld(need)).map(([path]) => ask(path));
   DRAW[name]();
   if (!asks.length) return;
   await Promise.all(asks);
-  DRAW[name]();
+  if (quiet) drawWhenFree(name); else DRAW[name]();
 }
+const drawWhenFree = (name) => whenFree('command-centre', () => { if (busy()) setTimeout(drawWhenFree, 1000, name); else DRAW[name](); });
 // A refresh waits while a change is being made or saved, or something is open over the page (the rules of all screens: staff-desk.js).
 const busy = () => waiting.size || saving || pipeline?.busy() || menuIsOpen() || inUse();
 function lookAtTheClock() {
   const name = document.hidden ? '' : openView();
   if (!name) return;
   setStamp();
-  if (!paused && !busy() && NEEDS[name]().some(isOld)) show(name);
+  if (!paused && !busy() && NEEDS[name]().some(isOld)) show(name, { quiet: true });
 }
 // Draws a part of the page again without losing the place in it: the keyboard stays on the control it was on. A part that
 // reads the same, from the same answers, is left alone. The answers count too: the note of a call, a name behind "+2" and a
