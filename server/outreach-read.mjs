@@ -68,8 +68,10 @@ async function outreachArrived(env, box, mail, { at, seen }) {
     const raw = String(mail.rest || '').slice(0, 200000), low = raw.toLowerCase();
     hit = hit || wrote.find((one) => low.includes(one.email.toLowerCase()));
     if (!hit) return false;
-    const code = /\b([245])\.(\d{1,3})\.(\d{1,3})\b/.exec(raw);
+    const code = /^\s*Status:\s*([245])\.(\d{1,3})\.(\d{1,3})\b/im.exec(raw) || /(?<![\d.])([245])\.(\d{1,3})\.(\d{1,3})(?![\d.]*\d)/.exec(raw);
     if (code?.[1] === '2') return false;
+    // Their mail program says that the email was read: no answer, and the address works.
+    if (/disposition-notification/i.test(header('content-type'))) { await seen.run(); return true; }
     await seen.run();
     if (code?.[1] === '5' && code[2] === '7' || /message blocked|limit for sending|sending limit|reached a limit|rate limit/i.test(raw)) { await outreachStopMailbox(env, box.id, 'Google or the other side blocked an email.', at); return true; }
     if (code?.[1] === '4' || (!code && /delay|temporar|will (?:keep trying|retry)/i.test(raw) && !/address not found|not (?:be )?delivered|undeliverable|does not exist/i.test(raw))) return true;

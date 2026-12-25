@@ -351,6 +351,10 @@ assert.deepEqual([(await ask('eva')).mail, one('SELECT state FROM outreach_mails
 await fresh({ perDay: 25 }); customer('eva'); for (const name of ['Alpha', 'Bravo']) { application('eva', name); contact(name); }
 for (let i = 0; i < 27; i++) { const id = 'z' + i; customer(id, { name: 'Zed ' + String.fromCharCode(65 + i % 26) + 'ox' + i, out: i % 3 ? { yesOn: null } : { on: true } }); application(id, 'Firmz' + i); contact('Firmz' + i); if (i % 3 === 0) insert('automation_state', { key: 'outreach-stop:' + id, value: 'x', updated_at: at() }); }
 await round(); mail = (await ask('eva')).mail; await tell('eva', mail); minutes(20); assert.ok((await ask('eva')).mail, 'the second place of the day');
+// The code of a bounce is the status, not a piece of an IP address in front of it, and "your email was read" is no bounce.
+mail = await begin(); await arrives('eva', bounce('5.1.1', 'nora@acme.ie', 'Address not found\nReporting-MTA: dns; [10.2.15.7]\nReceived: from [192.2.16.4]')); assert.equal(state(mail.id).state, 'bounced');
+mail = await begin(); await arrives('eva', { from: 'nora@acme.ie', subject: 'Read: hello', type: 'multipart/report; report-type=disposition-notification; boundary=b', headers: reply(mail), text: '--b\nContent-Type: text/plain\n\nYour message was read.\n\n--b\nContent-Type: message/disposition-notification\n\nFinal-Recipient: rfc822;nora@acme.ie\nDisposition: manual-action/MDN-sent-manually; displayed\n\n--b--\n' });
+assert.deepEqual([state(mail.id).state, state(mail.id).answer, one('SELECT state FROM outreach_mails WHERE step = 2').state], ['sent', null, 'planned']);
 // ---------- Nothing left the Worker by itself ----------
 assert.deepEqual(outside, []);
 assert.deepEqual(sql.prepare('PRAGMA foreign_key_check').all().map((row) => row.table), []);
