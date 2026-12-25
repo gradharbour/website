@@ -11,7 +11,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       # Actions are pinned to exact commits, so a moved tag can not change what runs here. Dependabot proposes updates.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -22,10 +22,10 @@ jobs:
         with:
           node-version-file: .nvmrc
       # The same file as on a local computer: the syntax of every script, the build, and every server/check-*.mjs by its name, so a new
-      # check runs without a line here. One at a time, with the slow browser check beside them; the whole job takes about 4 minutes.
+      # check runs without a line here. Two at a time, with the slowest browser check beside them: one at a time took ten minutes.
       - name: Build and verify the Worker
         env:
-          JOBS: 1
+          JOBS: 3
           TAIL: 200
         run: sh scripts/run-checks.sh .
 

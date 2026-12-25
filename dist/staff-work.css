@@ -4,7 +4,7 @@ body.staff-page .wk-head h2 { margin: 0; }
 body.staff-page .wk-head h2 .d-sub { margin-left: 6px; font-weight: 500; }
 body.staff-page .wk-tools { display: flex; align-items: center; gap: 8px 12px; }
 body.staff-page .wk-tools .d-sub { font-size: 13px; }
-body.staff-page #my-work-switch:empty { display: none; }
+body.staff-page #my-work > .is-off { display: none; }
 body.staff-page .wk-sums { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin: 10px 0 4px; }
 body.staff-page .wk-sums p { margin: 0; color: var(--d-ink-2); font-size: 14.5px; }
 body.staff-page .wk-sums strong { color: var(--ink); }
@@ -100,13 +100,57 @@ body.staff-page .wk-float > label { position: absolute; }
 body.staff-page .wk-float .pick-pop { opacity: 1; pointer-events: auto; }
 body.staff-page .wk-day .button { margin-top: 8px; }
 
+/* ---------- The Team view (staff-team-work.js): the board of the leads and tasks, one column for each person ---------- */
+body.staff-page .tw-board { margin-top: 14px; }
+body.staff-page .wk-switch { flex: none; margin-left: auto; }
+body.staff-page .tw-facts { margin: 0 4px 2px; color: var(--d-ink-2); font-size: 13.5px; font-variant-numeric: tabular-nums; }
+body.staff-page .tw-facts > span { white-space: nowrap; }
+body.staff-page .tw-facts [data-tone="bad"] { color: var(--d-bad); }
+body.staff-page .tw-facts [data-over] { color: var(--ink); font-weight: 650; }
+body.staff-page .tw-limit { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+body.staff-page .tw-col > .crm-cards { margin-top: 8px; }
+body.staff-page .customer-content .tw-col > h3 { margin-bottom: 4px; }
+body.staff-page .tw-col > h3::before { display: none; }
+html body.customer-page.dash.staff-page :is(.tw-name, .tw-card h4 .crm-link) { min-width: 0; min-height: 0; margin: 0; padding: 0; border: 0; background: none; color: var(--ink); font: 650 15px/1.35 var(--font); text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+@media (hover: hover) { html body.customer-page.dash.staff-page :is(.tw-name, .tw-card h4 .crm-link):hover { text-decoration: underline; text-underline-offset: 3px; } }
+body.staff-page .tw-name:focus-visible { border-radius: 6px; outline: 2px solid var(--focus); outline-offset: 2px; }
+body.staff-page .tw-card .tw-move { margin-top: 6px; }
+@media (min-width: 721px) { body.staff-page #team-work .wk-pick { display: none; } }
+
+/* "Share out" (staff-share-out.js) and the settings of a teammate, in the sheet */
+body.staff-page .sh-form { gap: 14px; }
+body.staff-page .sh-form [hidden] { display: none; }
+body.staff-page .sh-form fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+body.staff-page .sh-form legend { padding: 0 0 2px; font-size: 13.5px; font-weight: 600; }
+body.staff-page .sh-who { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 0 12px; }
+body.staff-page .sh-who label > span { display: grid; min-width: 0; overflow-wrap: anywhere; }
+body.staff-page .sh-who label:has(input:disabled) { color: var(--d-ink-2); cursor: default; }
+body.staff-page .sh-told { min-height: 48px; padding: 10px 14px; border-radius: 12px; background: var(--g-card-2, var(--g-fill)); font-size: 14.5px; font-variant-numeric: tabular-nums; }
+body.staff-page .sh-told[aria-busy] { opacity: .6; }
+body.staff-page .sh-lines { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+body.staff-page .sh-lines + .sh-why { margin: 8px 0 0; }
+/* What somebody has who leaves the team, in the question about it. */
+body.staff-page .ws-has { margin: 0; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
+/* Days away of one teammate: from and until beside each other. */
+body.staff-page .ws-days { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 12px; }
+body.staff-page .ws-days > button { grid-column: 1 / -1; justify-self: start; min-height: 44px; }
+
 /* How a call went is two buttons: "was 12 minutes ago" beside them stays on one line. */
 body.staff-page .wk-line:has(.wk-main + .wk-main) { grid-template-columns: 24px minmax(0, 1.5fr) minmax(0, 1fr) max-content auto; }
 @media (max-width: 1080px) { body.staff-page .wk-line { grid-template-columns: 24px minmax(0, 1fr) minmax(0, .8fr) 84px auto; } }
 @media (max-width: 720px) {
   body.staff-page .wk-seg { display: none; }
+  /* One column at a time, chosen above it. Nothing is dragged with a finger: "Move to" does it. */
+  body.staff-page .tw-board { display: block; overflow: visible; }
+  body.staff-page .tw-board > .tw-col:not(.is-now) { display: none; }
+  html body.customer-page.dash.staff-page #team-work .wk-pick { width: 100%; margin-top: 10px; }
+  html body.customer-page.dash.staff-page :is(.tw-name, .tw-card h4 .crm-link) { min-height: 44px; }
+  /* A card is two lines here: "Move to" stands beside them, so more customers fit on the screen. */
+  body.staff-page .tw-card:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 12px; }
+  body.staff-page .tw-card .tw-move { grid-area: 1 / 2 / span 2; margin-top: 0; }
   html body.customer-page.dash.staff-page .wk-pick { display: block; flex: 1 1 140px; min-height: 44px; margin: 0; }
-  body.staff-page .wk-head { flex-wrap: nowrap; }
+  body.staff-page .wk-switch { display: flex; order: 3; flex: 1 1 100%; }
+  body.staff-page .wk-switch button { flex: 1; min-height: 44px; }
   body.staff-page .wk-head h2 .d-sub { display: block; margin: 0; }
   body.staff-page .wk-tools { gap: 6px; }
   body.staff-page .wk-tools .d-sub { display: none; }

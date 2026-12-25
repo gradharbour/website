@@ -506,6 +506,57 @@ try {
     console.log('Passed two people and a bad connection: nothing is drawn under a finger, nothing typed is lost, what changed after the look is refused, and a silent tool is told by itself.');
   }
 
+  // ---------- Who is the lead ----------
+  // Not a setting of the tool: it is said and changed like on Customers (staff-give.js), and stands in the answer of the list for this.
+  {
+    const leads = () => sql.prepare('SELECT id, lead_email AS lead FROM candidates WHERE lead_email IS NOT NULL ORDER BY id').all().map(({ id: who, lead }) => who + ' ' + lead.split('@')[0]);
+    put("UPDATE candidates SET lead_email = 'mate@example.com' WHERE id = 'c001'");
+    const answer = await call(mate, '/api/staff/engine');
+    assert.deepEqual(answer.customers.filter((row) => row.lead).map((row) => [row.id, row.lead]), [['c001', 'mate@example.com']]);
+    assert.equal((await call(mate, '/api/staff/engine?customer=c002')).customers[0].lead, null);
+    for (const [size, shape] of Object.entries({ desktop: { width: 1280, height: 900 }, phone: { width: 390, height: 844 } })) {
+      const page = await browser.open('owner', '/staff#control', shape), option = '.wk-float [role="option"]';
+      await page.sees(line('c001') + ' .ctl-lead', 'Mate');
+      await page.type('.ctl-customers input[type=search]', 'c00');
+      let from = page.requests.length;
+      await page.click(line('c002') + ' .ctl-lead button');
+      await page.click(option, 'Mate');
+      await page.sees('.wk-toast', 'Person 002, lead: Mate.');
+      await page.sees(line('c002') + ' .ctl-lead', 'Mate');
+      assert.deepEqual(asks(page, from), [], 'the line comes from the answer, without another question');
+      assert.equal(await page.run('document.activeElement.dataset.id'), 'c002:lead', 'the keyboard is back at the name');
+      // The filter, then many at once.
+      await page.pick('.ctl-customers select[name=lead]', 'mate@example.com');
+      await page.until("document.querySelectorAll('tr[data-customer]').length === 2");
+      await page.pick('.ctl-customers select[name=lead]', 'nobody');
+      await page.until("document.querySelectorAll('tr[data-customer]').length === 7");
+      await page.click('.ctl-table thead .ctl-box');
+      from = page.requests.length;
+      await page.click('.ctl-bulk button', 'Lead');
+      await page.click(option, 'Owner (you)');
+      await page.sees('.wk-toast', '7 customers, lead: Owner.');
+      await page.until("document.querySelector('.ctl-bulk').hidden");
+      await page.sees('.ctl-customers [role=status]', 'No customer fits this search.');
+      assert.deepEqual(leads(), ['c001 mate', 'c002 mate', ...[3, 4, 5, 6, 7, 8, 9].map((n) => id(n) + ' owner')]);
+      assert.equal(asks(page, from).length, 0);
+      await page.click('.wk-undo');
+      await page.sees('.wk-toast', 'Undone.');
+      await page.until("document.querySelectorAll('tr[data-customer]').length === 7");
+      await page.pick('.ctl-customers select[name=lead]', '');
+      // A colleague changes one: only that line is read.
+      from = page.requests.length;
+      await call(mate, '/api/staff/work/leads', { method: 'POST', data: { customers: [{ id: 'c002', was: 'mate@example.com' }], to: null } });
+      await look(page);
+      await page.sees(line('c002') + ' .ctl-lead', 'Nobody');
+      assert.deepEqual(asks(page, from), ['GET /api/staff/engine?customer=c002']);
+      assert.equal(await page.run('document.documentElement.scrollWidth <= innerWidth'), true, size);
+      assert.deepEqual(page.problems, []);
+      await page.close();
+    }
+    put('UPDATE candidates SET lead_email = NULL');
+    console.log('Passed the lead in Control: in its line, as a filter, for many at once with Undo, and after a colleague’s change.');
+  }
+
   // ---------- Who sees what ----------
   {
     // The owner of the queue lost their access: the value stays in sight, and says so.

@@ -3,12 +3,15 @@
 //   openGive(button, items)        the menu at the pressed button: the lead first, then who has the least open, "Nobody" last
 //   openDue(button, items)         the due day of roles and tasks
 //   openLeads(button, customers)   who is the lead of these customers: [{ id, name, lead }]
+//   leadButton(row), leadFilter, hasLead   the lead in a list of customers and its filter (Customers, Control)
 //   workBadge(item)                "Anna (lead)" on a line of any screen, which follows what is given on this page by itself; workMenu(item) its button
 //   paintWorkBar(bar, …)            the bar of what is ticked on a page: how many, its buttons, and × to choose nothing
 //   giveItems, giveLeads           the same without a menu, for a button that says already who gets it
+//   chooseAt(button, null, label, choices)  the menu itself, for another question about work
 // items: { kind, id, own, lead, person, title, customer: { id, name } }, a line of GET /api/staff/work or made by the screen. Every one of them
 // answers with what the server says ({ changed, refused, undo }, or null when nothing was chosen), shows it in one message with Undo, and
 // tells the page with gh:work-changed: { changed: [{ kind, id, own, person, due, customer }], leads: [{ id, lead, person }], refused }.
+// teamChanged() (staff-crm-kit.js) says with the same event, and team: true in it, that somebody is away or back, has another limit or left.
 import { api } from '/portal-shared.js';
 import { dayLabel, el, whenStaffReady } from '/staff-crm-kit.js';
 import { hang } from '/staff-customer-kit.js';
@@ -30,6 +33,7 @@ export function workName(email) {
   all.add(email);
   return all.size > 1 ? email : short;
 }
+export const you = (email) => (email === me.email ? ' (you)' : '');
 // own: its own person, or assignee as a task says it. person: who does it today, which is somebody else while its person is away.
 export function whose({ own, assignee, lead, person }) {
   const its = own ?? assignee ?? null;
@@ -63,6 +67,7 @@ export function moveWork(item, { changed, leads }, kind = item.kind, customer = 
   return Boolean(mine || lead);
 }
 window.addEventListener('gh:work-changed', ({ detail }) => {
+  if (detail.team) known = null;
   for (const ref of badges) { const badge = ref.deref(); if (!badge) badges.delete(ref); else if (moveWork(badge.item, detail)) drawBadge(badge); }
 });
 
@@ -88,11 +93,11 @@ export const nextRoles = () => { try { return JSON.parse(sessionStorage.getItem(
 // The answer counts all open work, so it is kept for ten minutes and what is given here moves in it meanwhile.
 let known = null;
 let askedAt = 0;
-export function staffTeam() {
-  if (!known || Date.now() - askedAt > 600000) {
+export function staffTeam(fresh = false) {
+  if (fresh || !known || Date.now() - askedAt > 600000) {
     askedAt = Date.now();
-    known = api('/api/staff/work/team').then((answer) => { answer.people.forEach(({ email }) => workName(email)); return answer; });
-    known.catch(() => { known = null; });
+    const asked = known = api('/api/staff/work/team').then((answer) => { answer.people.forEach(({ email }) => workName(email)); return answer; });
+    asked.catch(() => { if (known === asked) known = null; });
   }
   return known;
 }
@@ -112,10 +117,11 @@ const region = () => {
 };
 export function workToast(text, { undo = null, bad = false, seconds = undo ? 30 : 8 } = {}) {
   const back = undo ? el('button', { type: 'button', class: 'wk-undo', text: 'Undo' }) : null;
-  const toast = el('div', { class: 'd-toast wk-toast' + (bad ? ' is-error' : '') }, el('span', { text }), back,
+  const kept = seconds > 60; // what was shared out can be taken back for ten minutes, also when something else is done meanwhile
+  const toast = el('div', { class: 'd-toast wk-toast' + (bad ? ' is-error' : '') + (kept ? ' is-kept' : '') }, el('span', { text }), back,
     el('button', { type: 'button', class: 'wk-toast-x', 'aria-label': 'Close this message', text: '×', onclick: () => toast.remove() }));
   const box = region();
-  document.querySelectorAll('.wk-toast').forEach((other) => other.remove()); // the newest one only: its Undo is about what was pressed last
+  document.querySelectorAll(kept ? '.wk-toast' : '.wk-toast:not(.is-kept)').forEach((other) => other.remove()); // the newest one only: its Undo is about what was pressed last
   box.append(toast);
   const timer = setTimeout(() => toast.remove(), seconds * 1000);
   back?.addEventListener('click', async () => {
@@ -189,6 +195,8 @@ async function giveChats(chats, to) {
   }
   return answer;
 }
+// Somebody who is away gets it too, and the one who covers does it. person: who does the work of `to` today.
+const standIn = (to, person) => (person === to ? '' : person ? ' (' + workName(person) + ' covers)' : ' (away)');
 // to: an address, null for nobody (back to the lead), or undefined when only the due day changes.
 export async function giveItems(items, to, { due } = {}) {
   const dated = due !== undefined, chosen = items.filter(dated ? hasDue : canGive), chats = chosen.filter(({ kind }) => kind === 'chat');
@@ -205,8 +213,7 @@ export async function giveItems(items, to, { due } = {}) {
   for (const row of answer.changed) if (!dated) change(known_.get(keyOf(row)).person, row.person);
   tellPage({ changed: answer.changed, refused: answer.refused });
   const done = answer.changed.map((row) => known_.get(keyOf(row))), people = [...new Set(answer.changed.map(({ person }) => person))];
-  // Somebody who is away gets it too, and the one who covers does it.
-  const who = to ? workName(to) + (people.length > 1 || people[0] === to ? '' : people[0] ? ' (' + workName(people[0]) + ' covers)' : ' (away)') : people.length > 1 ? 'their leads' : people[0] ? workName(people[0]) : 'nobody';
+  const who = to ? workName(to) + (people.length > 1 ? '' : standIn(to, people[0])) : people.length > 1 ? 'their leads' : people[0] ? workName(people[0]) : 'nobody';
   const where = dated ? due ? ', now due ' + dayLabel(due) : ', the due day is the usual one again' : ', now with ' + who;
   const back = answer.undo.length || more.undo.length ? async () => {
     const again = await inParts(answer.undo, 500, (some) => post('assign', { items: some }));
@@ -228,7 +235,7 @@ export async function giveLeads(customers, to) {
   known = null; // all open work of these customers moved
   tellPage({ leads: answer.changed, refused: answer.refused.map((row) => ({ kind: 'customer', ...row })) });
   const n = answer.changed.length, what = n === 1 ? names.get(answer.changed[0].id) || 'One customer' : count(n, 'customer');
-  workToast((n ? what + (to ? ', lead: ' + workName(to) : ', no lead now') + '.' : 'Nothing was changed.') + whyNot(answer.refused, customers.length), { bad: !n, undo: answer.undo.length ? async () => {
+  workToast((n ? what + (to ? ', lead: ' + workName(to) + standIn(to, answer.changed[0].person) : ', no lead now') + '.' : 'Nothing was changed.') + whyNot(answer.refused, customers.length), { bad: !n, undo: answer.undo.length ? async () => {
     const again = await inParts(answer.undo, 200, (some) => send({ customers: some }));
     known = null;
     tellPage({ leads: again.changed, refused: again.refused.map((row) => ({ kind: 'customer', ...row })) });
@@ -237,11 +244,28 @@ export async function giveLeads(customers, to) {
   return answer;
 }
 
+// Shares out what the preview showed (staff-share-out.js): choice is its question with its plan. Throws with the new preview when it is not true any more.
+export async function shareWork(choice) {
+  const roles = choice.what === 'roles', tell = (answer) => tellPage(roles ? { changed: answer.changed, refused: answer.refused } : { leads: answer.changed, refused: answer.refused.map((row) => ({ kind: 'customer', ...row })) });
+  const answer = await post('share', { ...choice, preview: false }), n = answer.changed.length, gets = new Map();
+  known = null;
+  for (const { person } of answer.changed) gets.set(person, (gets.get(person) || 0) + 1);
+  tell(answer);
+  workToast((n ? count(n, roles ? 'role' : 'customer') + ' shared out: ' + [...gets].sort().map(([person, m]) => workName(person) + ' ' + m).join(', ') + '.' : 'Nothing was changed.') + whyNot(answer.refused, n + answer.refused.length), { bad: !n, ...(answer.undo.length ? { seconds: 600, undo: async () => {
+    const again = await (roles ? inParts(answer.undo, 500, (items) => post('assign', { items })) : inParts(answer.undo, 200, (customers) => post('leads', { customers })));
+    known = null;
+    tell(again);
+    workToast(undone(again), { bad: !again.changed.length });
+  } } : {}) });
+  return answer;
+}
+
 // ---------- The menu ----------
 const NOBODY = 'nobody';
 // The drop-down of staff-pick.js, opened at the button that was pressed. Resolves with the choice, or with null when it was closed.
-// place: where it stood when it was pressed. It can be drawn anew while the team is on its way.
-function chooseAt(button, place, label, choices, value) {
+// place: where it stood when it was pressed (placeOf). It can be drawn anew while the team is on its way. Null: nothing was waited for.
+export function chooseAt(button, place, label, choices, value = '') {
+  place ??= placeOf(button);
   return new Promise((done) => {
     const here = button.isConnected, before = document.activeElement, at = here ? button.getBoundingClientRect() : place.at, root = pick(label, 'work', { value, choices, required: true });
     let chosen = null;
@@ -262,10 +286,11 @@ function chooseAt(button, place, label, choices, value) {
   });
 }
 // How much somebody has: "31 open, 7 of 10 today", or who works for them.
-const load = ({ away, open, rolesToday, limit }) => (away ? 'away: ' + (away.cover ? workName(away.cover) + ' covers' : 'nobody covers') : open + ' open' + (limit ? ', ' + rolesToday + ' of ' + limit + ' today' : ''));
+export const load = ({ away, open, rolesToday, limit }) => (away ? 'away: ' + (away.cover ? workName(away.cover) + ' covers' : 'nobody covers') : open + ' open' + (limit ? ', ' + rolesToday + ' of ' + limit + ' today' : ''));
+const placeOf = (button) => ({ at: button.getBoundingClientRect(), inside: button.closest('dialog, .d-sheet') });
 // Who is on the team, and the place of the pressed button. Null when that did not load, or when somebody went on with something else and the button is gone.
 async function teamFor(button) {
-  const place = { at: button.getBoundingClientRect(), inside: button.closest('dialog, .d-sheet') }, page = location.hash;
+  const place = placeOf(button), page = location.hash;
   let wentOn = false;
   const goOn = () => { wentOn = true; };
   for (const name of ['pointerdown', 'keydown']) document.addEventListener(name, goOn, true);
@@ -282,7 +307,7 @@ const oneOf = (values) => { const all = new Set(values.map((value) => value ?? n
 function choicesOf(people, lead) {
   const byOpen = [...people].sort((a, b) => Boolean(a.away) - Boolean(b.away) || a.open - b.open || (a.email < b.email ? -1 : 1));
   const first = byOpen.filter(({ email }) => email === lead);
-  return [...first, ...byOpen.filter(({ email }) => email !== lead)].map((person) => ({ value: person.email, label: (person.email === lead ? 'Lead: ' : '') + workName(person.email) + (person.email === me.email ? ' (you)' : ''), more: load(person) }));
+  return [...first, ...byOpen.filter(({ email }) => email !== lead)].map((person) => ({ value: person.email, label: (person.email === lead ? 'Lead: ' : '') + workName(person.email) + you(person.email), more: load(person) }));
 }
 export async function openGive(button, items) {
   const team = await teamFor(button);
@@ -300,6 +325,17 @@ export async function openLeads(button, customers) {
   const to = await chooseAt(button, team.place, 'Lead', [...choicesOf(team.people.filter(({ role }) => role !== 'bookings'), null), { value: NOBODY, label: 'Nobody' }], lead || (customers.every((row) => !row.lead) ? NOBODY : ''));
   return to === null || (to === NOBODY ? null : to) === lead && customers.every((row) => (row.lead ?? null) === lead) ? null : giveLeads(customers, to === NOBODY ? null : to);
 }
+// The filter "Lead" over a list of customers: the leads there are, the own name first, and those without one. Answers with what is chosen now.
+export function leadFilter(select, rows, value) {
+  const leads = [...new Set(rows.map((row) => row.lead).filter(Boolean))].sort((a, b) => Number(b === me.email) - Number(a === me.email) || a.localeCompare(b));
+  select.replaceChildren(el('option', { value: '', text: 'Anybody' }), ...leads.map((email) => el('option', { value: email, text: workName(email) + you(email) })), el('option', { value: NOBODY, text: 'Nobody' }));
+  select.value = leads.includes(value) || value === NOBODY ? value : '';
+  return select.value;
+}
+export const hasLead = (row, value) => !value || (value === NOBODY ? !row.lead && !row.team : row.lead === value); // a team account has none
+// The lead of one customer in a list: the name is a button that changes it. rows: for many at once.
+export const chooseLead = (button, rows) => openLeads(button, rows.map((row) => ({ id: row.id, name: row.name || row.email, lead: row.lead })));
+export const leadButton = (row, more = {}) => (row.team ? null : el('button', { type: 'button', class: 'cd-drop is-quiet cd-lead', 'aria-haspopup': 'listbox', 'data-tone': row.lead ? null : 'muted', 'aria-label': 'Lead of ' + (row.name || row.email) + ': ' + workName(row.lead) + '. Change', text: workName(row.lead), onclick: ({ currentTarget }) => chooseLead(currentTarget, [row]), ...more }));
 export async function openDue(button, items) {
   const team = await teamFor(button);
   if (!team) return null;
