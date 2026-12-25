@@ -1,5 +1,5 @@
-// Scrape Studio and Operations (docs/SCRAPE-STUDIO.md). Scrape Studio is the team's own scraper. It runs on a team computer and
-// nobody can call it, so it brings its jobs here, takes the team's requests along, and says when one is done. Rules:
+// Scrape Studio and Operations (docs/SCRAPE-STUDIO.md). Scrape Studio is the team's own scraper. Nobody can
+// call it from here, so it brings its jobs here, takes the team's requests along, and says when one is done. Rules:
 //   - Its key (Operations > Team > Agents, scope "scraper") opens jobs, requests and hiring contacts. Never a customer.
 //   - A job is a line in a list. It becomes a customer's role only when a team member or an agent puts it on their list.
 //   - Nothing about a customer goes back: an answer has counts, refused jobs and waiting requests, nothing else.

@@ -4,19 +4,21 @@ Scrape Studio is the team's own scraper (repository `deepakshebani/scrape-studio
 systems, checks that each job is really open, and finds the hiring contacts of those employers. This page is the contract between
 the two: what Scrape Studio sends, what it gets back, and what the team does with it in **Operations > Jobs found**.
 
-Code: `server/scrape-studio.mjs`, `dist/staff-jobs-found.js`, migration `0047`. Check: `server/check-scrape-studio.mjs`.
+Code: `server/scrape-studio.mjs` (the contract, the list, the requests), `server/job-fits.mjs` (which job suits which customer),
+`dist/staff-jobs-found.js` and `dist/staff-jobs-ask.js`, migrations `0047` and `0050`. Checks: `server/check-scrape-studio.mjs` and
+`server/check-job-fits.mjs`.
 
 ## Who does what
 
 | Part | Does | Never does |
 | --- | --- | --- |
-| Scrape Studio (a team computer) | Finds jobs and hiring contacts, checks them, sends them here, fetches the team's requests | Sees a customer, writes to anybody, applies for a job |
-| Operations | Keeps the list, shows it to the team, takes requests, puts a job on a customer's list | Scrapes, sends anything about a customer back |
+| Scrape Studio (its own server, or a team computer) | Finds jobs and hiring contacts, checks them, sends them here, fetches the team's requests | Sees a customer, writes to anybody, applies for a job |
+| Operations | Keeps the list, suggests jobs for each customer to the team, takes requests | Scrapes, sends anything about a customer back, decides a role |
 | The team | Decides which job goes to which customer | |
 | The agent that prepares applications | Reads the same list (`GET /api/agent/jobs`) and prepares roles that fit a customer | Applies on LinkedIn, Indeed or Glassdoor |
 
-Scrape Studio runs on a team computer that nobody can call from outside. So it always makes the call: it brings jobs, and takes the
-team's requests along in the answer.
+Nobody can call Scrape Studio from outside. So it always makes the call: it brings jobs, takes the team's requests along in the
+answer, and looks for new requests in between.
 
 ## The key
 
@@ -53,10 +55,20 @@ stay in.
 | `place`, `mode`, `type`, `pay`, `department`, `apply_url`, `found_on`, `system`, `agency` | as sent, shortened | |
 | `posted`, `until`, `first_seen` | days | The newest come first: `posted`, else `first_seen` |
 | `checked_at` | time | A later look alone is no change |
+| `level` | `intern`, `graduate`, `junior`, `mid`, `senior`, `lead` or `head` | What the advert says. Empty when it does not say it |
+| `needs_language` | codes with a space between them, `de nl` | The languages it asks for, when it names them; one of them is enough. `xx` is another language it does not name |
+| `written_in` | codes, `en` | The language of the text |
+| `visa` | `offers` or `refuses` | What it says about sponsoring a work permit ([below](#what-counts-as-sponsorship)). Empty or left out when it says nothing |
+
+The last four say what the advert says about itself. **Left out** (an older Scrape Studio) keeps what is known; **empty** (`""`) says that
+the advert does not tell. A value that is not in the table counts as empty and never makes the job refused. Empty is never shown or
+counted as a no.
 
 `gone` says that a job is over: `how` is `closed` (the employer closed it) or `dropped` (it no longer counts). It is found by its
 `url`. When a customer's role in the Apply queue has the same advert and is still to do, its row says "Advert closed" (only for
-`closed`), until somebody sees the posting open again. No role closes by itself.
+`closed`), until somebody sees the posting open again. A role closes by itself only when an owner turned on "Close a role nobody decided
+when its advert is closed" (`team.autoClose`, off from the start), only for `closed`, and only while nobody has decided it, made an
+application of it or holds it. **Put back** on the page undoes it for 24 hours.
 
 `read_since` is the time since when every source has been read. `open` is how many open jobs should be here now, without the refused
 ones. When the two sides differ by more than 2 percent (and more than 5), Operations says so on the page.
@@ -64,13 +76,25 @@ ones. When the two sides differ by more than 2 percent (and more than 5), Operat
 **Say "I was here" at least once a day**, also when there is nothing new: an empty post (`jobs: []`) with `read_since` and `open`.
 After three days without a word the owners get an alert.
 
-The Test button: `{"event": "ping"}` answers `{"ok": true, "asks": [...]}` and changes nothing.
+The Test button: `{"event": "ping"}` answers `{"ok": true, "asks": [...]}` and changes no job.
+
+### Seen open: `{"event": "seen"}`
+
+```json
+{"event": "seen", "links": ["https://acme.ie/jobs/101", "https://boards.greenhouse.io/globex/jobs/7"]}
+```
+
+After a run: the addresses of all jobs it saw open, as they were sent, at most **500** in one post (and 128 KB). The answer is
+`{"ok": true, "received": 2}`, nothing else, so nobody outside learns which adverts matter here. A customer's role with one of these
+adverts then counts as looked at and open, unless an owner turned off "Scrape Studio's look counts as advert open" (`team.studioOpen`). This is only
+about roles that are on a list already. A new or changed job still comes with `event: "jobs"`.
 
 ### The answer
 
 ```json
 {"ok": true, "counts": {"created": 12, "updated": 3, "unchanged": 35, "closed": 1, "dropped": 0, "rejected": 1},
- "rejected": [{"id": "x", "reason": "no-link"}], "asks": [{"id": 7, "kind": "search", "value": "Data Analyst", "place": "Galway", "askedAt": "..."}]}
+ "rejected": [{"id": "x", "reason": "no-link"}], "asks": [{"id": 7, "kind": "search", "value": "Data Analyst", "place": "Galway", "askedAt": "...",
+   "ask": {"look": ["sources", "companies"], "most": 200, "titles": ["Data Analyst"], "places": ["Galway"]}}]}
 ```
 
 A post can be sent again as it is: nothing is doubled. Reasons in `rejected`: `no-id`, `no-title`, `no-company`, `no-link` (not https,
@@ -102,22 +126,78 @@ Jobs that came or changed after the time in `full` stay. A list that started ear
 ## The team's requests: `asks`
 
 The team asks in **Jobs found > Requests**. Waiting requests come with every answer of `POST /api/agent/jobs`, and from
-`GET /api/agent/scrapes` (`{"asks": [...]}`), at most 20.
+`GET /api/agent/scrapes` (`{"asks": [...]}`), at most 20. Look there every 2 minutes; every 10 minutes works too.
 
 | `kind` | `value` | `place` | Do this |
 | --- | --- | --- | --- |
 | `project` | empty | empty | Read every source of the project again, then send the whole list |
 | `employer` | a website (`acme.ie`) or the https address of a careers page | empty | Add this employer to the project and read it |
-| `search` | a job title | a place, or empty | Search for this job |
+| `search` | job titles, with commas | places, with commas, or empty | Search for these jobs, by `ask` when it is there |
 | `contacts` | a website | empty | Find the hiring contacts of this employer and send them |
 
-Say how it goes with `POST /api/agent/scrapes/<id>`: `{"state": "taken"}` when you start, then `{"state": "done", "found": 14,
-"message": "..."}` or `{"state": "failed", "message": "The site does not let robots in."}`. The team reads the message, so write it in
-plain words (up to 300 characters). `409` means that the request was cancelled or is over: stop. A request that is not taken keeps
-coming; one that was taken does not come again.
+### A search in full: `ask`
 
-A request never holds a customer's name or email address: the form refuses an email address and says why. Scrape Studio does not read
-LinkedIn, Indeed or Glassdoor, and the form refuses their addresses.
+`value` and `place` are the short form, cut at 200 and 80 characters, for a Scrape Studio that does not know `ask`. When `ask` is there,
+it is the whole request and the two are not needed. It has these fields and no others. A field that is left out is as the project has it.
+
+| Field | Kind | Limit |
+| --- | --- | --- |
+| `titles` | list, always there | 1 to 60 job titles, each 2 to 120 characters |
+| `similar` | true or false | also similar job titles |
+| `places` | list | 40, each up to 120 |
+| `levels` | list | `intern`, `graduate`, `junior`, `mid`, `senior`, `lead`, `head` |
+| `ways` | list | `remote`, `hybrid`, `office` |
+| `unsaid` | true or false | keep jobs that do not say their level or way of work |
+| `days` | whole number | posted in the last 0 to 365 days, 0 is any time |
+| `skills`, `need_skill` | list; true or false | 40, each up to 120; only jobs that name one of them |
+| `skip` | list | 60, each up to 120: never titles with one of these words |
+| `languages` | list | 20, each up to 40: only jobs in these languages |
+| `employers` | list | 200, each up to 600: also these employers' own sites |
+| `look` | list, always there | `sources` (the project's own list), `companies` (every company's own job board), `sites` (job sites). `sites` only when a person ticked it |
+| `fresh` | whole number | 0 to 168: do not read a source again within so many hours |
+| `most` | whole number, always there | 0 to 1,000 jobs, 0 is all |
+
+The whole `ask` has at most 4,000 characters.
+
+### How it goes
+
+`POST /api/agent/scrapes/<id>`:
+
+| When | Send |
+| --- | --- |
+| You start | `{"state": "taken"}` |
+| Now and then, at most every 15 seconds | `{"state": "taken", "done": 120, "total": 480, "message": "Reading employers"}`, the page shows "120 of 480" |
+| It is over | `{"state": "done", "found": 14, "message": "14 open jobs fit, 3 of them new."}` or `{"state": "failed", "message": "..."}` |
+
+The team reads the message, so write it in plain words (up to 300 characters). `409` means that the request was cancelled or is over:
+stop. What was found until then stays and is sent. A request that is not taken keeps coming. One that was taken and has not been heard
+of for 24 hours comes again.
+
+**Again on weekdays.** A search or a full read can repeat: at 06:30, or at 06:30 and 13:00, Irish time, Monday to Friday. A person
+turns that on for one request; it is off from the start. The clock is here: at its time the same request is waiting again, with the same
+number, and Scrape Studio does it like any other. It is not told that it repeats.
+
+**What leaves.** Before a request goes, the team sees it word for word under "This is sent to Scrape Studio". It has what to look for and when it
+was asked, never who asked, for whom, or that it repeats. The form refuses an email address, the name of a customer, and the addresses of LinkedIn,
+Indeed and Glassdoor, which Scrape Studio does not read. Starting a request from a customer fills in only their job titles.
+
+## What counts as sponsorship
+
+`visa` says what the advert itself says about sponsoring a work permit. English adverts only, sentence by sentence.
+
+| Value | It says that this employer does | Examples |
+| --- | --- | --- |
+| `offers` | | "Visa sponsorship is available for this role." "We can sponsor your work permit." "This role is eligible for a Critical Skills Employment Permit." "Visa sponsorship: Yes" |
+| `refuses` | not | "We are unable to offer visa sponsorship." "You must be able to work in Ireland without sponsorship." "Sponsorship is not available." "Visa sponsorship: No" "Stamp 4 or EU passport required." |
+| empty | say nothing, or nothing clear | "You need the right to work in Ireland." "You must hold a valid work permit." "EU citizens only." "Stamp 1G holders are welcome." "Will you require sponsorship?" "Sponsorship may be considered." |
+
+- **The right to work alone is no refusal.** Our customers have that right for some time. Only a sentence about sponsorship or a permit counts.
+- "Sponsor" has other meanings: sponsored products, a clinical trial's sponsor, an event's sponsors, a job that sells sponsorship.
+- A job about visas is no offer: "You will advise clients on visa sponsorship."
+- An advert that says both, "may", "usually" or "case by case" is empty.
+
+`refuses` takes the job away from a customer who will need sponsorship, so say it only when it is certain. `offers` and empty take nothing
+away: the team reads "Offers sponsorship" or "Sponsorship not stated".
 
 ## Hiring contacts
 
@@ -134,18 +214,48 @@ list, keep the last `next` or the `updatedAt` of the last job, and ask with `sta
 new status. `byHand` is true for adverts on LinkedIn, Indeed and Glassdoor: only a person applies there.
 
 A job here is a line in a list, not a match. It becomes a customer's role when the agent syncs it as a `match` for that person, with
-the rules of [AGENT-LINK.md](AGENT-LINK.md), or when a team member presses **Add to ...'s list**.
+the rules of [AGENT-LINK.md](AGENT-LINK.md), or when a team member adds it.
+
+## Jobs for a customer
+
+The last step of the 5-minute check (`jobs-fill`) compares the open jobs with every customer whose service is running, is not paused and
+finds jobs, and who has target roles. What fits is kept in `job_fits` as a **suggestion for the team**. The customer sees nothing of it.
+
+**First the stops.** A job is never suggested when: the title is another job; the employer is on the customer's list to leave out; it asks
+for, or is written in, a language they do not speak; it refuses sponsorship and they need it; its level is two steps away; it is in
+another place (and they would not move); it is past its date; they had a role with this employer and title in the last 90 days, or it is on
+their list already; or as many customers have it as "Same job for at most" allows (`team.sameJob`, 2).
+
+**Then a score** of 0 to 100: title 50, level 15, place 15, a skill in the title 15, how new it is 5. Something the advert does not say
+costs a few points and is said in words ("Level not stated"). A job that looks like one the team declined loses up to 25. Under the customer's
+**Lowest fit** (70) nothing is kept. Score and reasons are for the team only.
+
+| "Jobs found" (Settings, for everybody or for one customer) | What happens |
+| --- | --- |
+| Suggest (the standard) | The jobs are listed, a teammate adds or skips them |
+| Off | Nothing is suggested |
+| Add | The best ones go on the list by themselves, up to the day's number. Off until a person chooses it |
+
+An added job is a role "to decide" in the Apply queue. Nothing here decides a role, makes a CV or tells the customer anything.
+
+A skipped job does not come back by itself. A suggestion goes when its job closes or changes; a changed one is compared again. A changed
+role, place or setting of a customer makes a new comparison. The step reads at most 2 million rows a day (the database gives 5 million), so
+after a big change, or on the first days, the last customers wait until the next day.
 
 ## What the team sees
 
 **Operations > Jobs found** (owner and admin):
 
-- **Jobs:** search, place, and **For**: one customer with a live service that finds jobs. Then only jobs whose title has all words of
-  one of their target roles are shown, without the ones on their list. Their town is offered as a filter, never applied by itself.
-  **Add to ...'s list** makes a normal role in the Apply queue, where the team decides. Its notes stay empty, because the customer
-  reads them. A job they applied for before is closed at once and the page says so.
+- **Jobs:** search, place, employer and level. The best way through a day: choose a customer under **Jobs for**, where the
+  number of suggestions stands beside each name.
+  - **Suggested** has their jobs, best first, with the reasons. Tick some, then **Add 4 roles** or **Skip 4**. Nothing is ticked at the start.
+    **Undo** takes the last ones off again. A role that somebody decided, holds, or made a CV or an application for stays.
+  - **Added** and **Skipped** show what was done: **Open role**, **Take off**, **Suggest again**.
+  - **All jobs** has every open job whose title has all words of one of their target roles, also those the stops hold back. Adding one is the
+    team's decision, and the page says what speaks against it.
+  - **Closed with their advert** lists the roles that closed by themselves in the last 24 hours, with **Put back**.
 - **HR emails:** every hiring contact, people before shared inboxes, with how sure the address is.
-- **Requests:** ask Scrape Studio, see how it went, cancel.
+- **Requests:** ask Scrape Studio, read what is sent before it goes, see how far it is, cancel, or stop one that repeats.
 
 ## When something is wrong
 
@@ -154,10 +264,16 @@ the rules of [AGENT-LINK.md](AGENT-LINK.md), or when a team member presses **Add
 | "No key" on the page | No live key of the kind "Scrape Studio only" | An owner makes one and pastes it in Scrape Studio |
 | Alert "Scrape Studio has not sent anything since ..." | Three days without a post | Open Scrape Studio on the team computer and look at its GradHarbour connection |
 | "Scrape Studio has 1,400" beside our number | The two lists differ | Requests: **Read every employer again** |
-| A request stays "Waiting" | Scrape Studio has not run since | Start it, or look at its schedule |
+| A request stays "Waiting" | Scrape Studio has not looked since | Start it, or look at its connection |
+| A request stays "Being done" with no news | It stopped in the middle | After 24 hours it is asked for again by itself. Sooner: **Cancel**, then ask again |
+| A customer has no suggestions | The page says why: paused, no target roles, jobs found is off, or nothing fits yet | Add target roles, or look at **All jobs** |
+| New jobs came and a customer has no new suggestions | Nothing fits them, or the step has read its rows of the day (it goes on after midnight, Irish time) | **All jobs** shows them at once; the suggestions follow |
 
 ## What is stored
 
-`job_finds` (one row per advert, never its text), `scrape_requests`, and `agent_keys.scope`. None of it is customer data. The daily
+`job_fits` is customer data: which job suits which person, with the reasons. It is never sent to Scrape Studio, is not on the customer's
+page, and is not in the daily backup, because it is worked out again. Deleting a customer deletes it.
+
+`job_finds` (one row per advert, never its text), `scrape_requests`, and `agent_keys.scope` hold no customer data. The daily
 clean-up deletes closed and dropped jobs after 60 days, open ones that no change and no whole list has named for 180 days, and
 finished requests after 90 days (`server/retention.mjs`). `job_finds` is not in the daily backup: a whole list brings it back.
