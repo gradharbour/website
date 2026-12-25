@@ -35,7 +35,7 @@ const engineAskedVersion = (value) => {
 
 // ---------- What is read about customers ----------
 // One row for each customer `c`: the switch, the goal, the own settings and the state of the facts. check: a draft newer than the confirmed text.
-const ENGINE_STAFF_ROW = `c.id, c.email, COALESCE(${CUSTOMER_NAME}, c.email) AS name, a.version AS switchVersion, a.updated_by AS switchBy, a.updated_at AS switchAt, a.running, a.started_at AS startedAt,
+const ENGINE_STAFF_ROW = `c.id, c.email, c.lead_email AS lead, COALESCE(${CUSTOMER_NAME}, c.email) AS name, a.version AS switchVersion, a.updated_by AS switchBy, a.updated_at AS switchAt, a.running, a.started_at AS startedAt,
   COALESCE(a.daily_cap, ${AUTOPILOT_DEFAULT_CAP}) AS dailyCap, sp.weekly_goal AS goal, e.settings_json AS settingsJson, e.version AS settingsVersion, e.updated_by AS settingsBy, e.updated_at AS settingsAt,
   CASE WHEN f.draft_at IS NOT NULL AND (f.confirmed_at IS NULL OR f.draft_at > f.confirmed_at) AND f.draft_text IS NOT f.confirmed_text THEN 'check' WHEN f.confirmed_text IS NOT NULL THEN 'confirmed' ELSE 'none' END AS facts,
   EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = c.id) AS deleting
@@ -88,7 +88,7 @@ async function engineOverview(env, customer) {
     const own = engineParse(row.settingsJson), merged = engineMerge(forAll, own), { state, missing } = states.get(row.id), about = moreOf.get(row.id);
     const counts = Object.fromEntries((queueOf.get(row.id) || []).map((item) => [item.state, item.n]));
     const running = workOf.get(row.id), report = reportOf.get(row.id);
-    return { id: row.id, name: row.name, email: row.email, version: engineVersion(row), state, missing, running: row.running === 1, deleting: Boolean(row.deleting),
+    return { id: row.id, name: row.name, email: row.email, lead: row.lead, version: engineVersion(row), state, missing, running: row.running === 1, deleting: Boolean(row.deleting),
       now: running ? engineRunView(running) : null, lastRun: report ? engineRunView(report) : null, orders: ordersOf.get(row.id) || [],
       toDecide: counts['ready-to-decide'] || 0, toApply: counts['ready-to-apply'] || 0, needsPerson: counts['needs-person'] || 0, appliedThisWeek: weekOf.get(row.id)?.n || 0, goal: row.goal ?? null,
       builtToday: todayOf.get(row.id)?.n || 0, dailyCap: row.dailyCap, minFit: merged['schedule.min_fit'], jobs: { ...jobFitsPlan(merged, row.dailyCap), waiting: about.jobs }, ownSettings: Object.keys(own).filter((key) => ENGINE_BY_KEY.has(key)).length,

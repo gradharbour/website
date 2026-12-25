@@ -7,6 +7,7 @@ import { api, plainText } from '/portal-shared.js';
 import { bindTips, closeSheet, openSheet } from '/dash-detail.js';
 import { customerChanged, customerDashboard, openCustomer, say, whenStaffReady } from '/staff-crm-kit.js';
 import { pick } from '/staff-pick.js';
+import { chooseLead, hasLead, leadButton, leadFilter } from '/staff-give.js';
 import { inUse, keepFocus, onScreen, onTabOpen, shortWhen, whenFree } from '/staff-desk.js';
 import { act, chip, drop, el, note, person, plural, shortList } from '/staff-customer-kit.js';
 import { scoreTone, scoreWord } from '/staff-scores.js';
@@ -19,7 +20,7 @@ const ROWS = 50, MOST = 100, FEW = 5; // drawn at once, changed at once (server/
 const byId = (id) => document.getElementById(id);
 const panel = byId('control-panel'), root = byId('control-root'), feedback = byId('control-feedback');
 
-const s = { me: null, view: '', rows: null, catalogue: [], tool: null, more: false, state: '', q: '', shown: ROWS, picked: new Set(), stale: new Set(), all: false, mine: new Set(), runs: null };
+const s = { me: null, view: '', rows: null, catalogue: [], tool: null, more: false, state: '', lead: '', q: '', shown: ROWS, picked: new Set(), stale: new Set(), all: false, mine: new Set(), runs: null };
 const part = {}; // the places of the customers' view
 
 // ---------- What the numbers mean ----------
@@ -35,7 +36,7 @@ const startable = (row) => !row.running && ['ready', 'paused'].includes(row.stat
 // ---------- The lines ----------
 const seen = () => {
   const words = plainText(s.q).trim().split(/\s+/).filter(Boolean);
-  return s.rows.filter((row) => (!s.state || TESTS[s.state](row)) && words.every((word) => plainText(row.name + ' ' + row.email).includes(word)));
+  return s.rows.filter((row) => (!s.state || TESTS[s.state](row)) && hasLead(row, s.lead) && words.every((word) => plainText(row.name + ' ' + row.email).includes(word)));
 };
 const rowOf = (id) => s.rows?.find((row) => row.id === id);
 const entryOf = (key) => s.catalogue.find((entry) => entry.key === key);
@@ -101,7 +102,7 @@ function tr(row) {
     td('who', '', el('button', { type: 'button', class: 'cd-name', 'data-id': row.id + ':name', text: who, onclick: () => go(row, 'overview') }),
       problem ? el('button', { type: 'button', class: 'crm-link ctl-problem', 'data-id': row.id + ':problem', text: problem[0], 'aria-label': problem[0] + '. Open it for ' + who, onclick: () => go(row, problem[1], { part: problem[2] }) }) : null,
       row.said ? el('p', { class: 'cd-said', role: 'alert', 'data-error': true, text: row.said }) : null),
-    td('state', '', stateCell(row)), td('now', 'Now', nowCell(row)),
+    td('state', '', stateCell(row)), td('lead', 'Lead', leadButton(row, { 'data-id': row.id + ':lead' })), td('now', 'Now', nowCell(row)),
     td('decide', 'To decide', row.toDecide ? el('button', { type: 'button', class: 'crm-link', 'data-id': row.id + ':decide', text: String(row.toDecide), 'aria-label': plural(row.toDecide, 'role') + ' of ' + who + ' to decide', onclick: () => go(row, 'jobs', { filter: 'waiting' }) }) : el('span', { text: '0' })),
     td('week', 'This week', row.appliedThisWeek + (row.goal ? ' of ' + row.goal : '')),
     td('cap', 'CVs a day', cell(row, 'dailyCap', row.dailyCap, 'CVs a day saved')),
@@ -116,11 +117,12 @@ function tr(row) {
 const found = (row) => window.dispatchEvent(new CustomEvent('gh:jobs-for', { detail: { id: row.id } }));
 
 // ---------- Drawing ----------
-const HEADS = ['Customer', 'State', 'Now', 'To decide', 'Week', 'A day', 'Fit', 'Jobs found', 'CVs', ''];
+const HEADS = ['Customer', 'State', 'Lead', 'Now', 'To decide', 'Week', 'A day', 'Fit', 'Jobs found', 'CVs', ''];
 function buildCustomers() {
   part.strip = el('div', { class: 'ctl-strip', role: 'group', 'aria-label': 'What stands where' });
   part.tool = el('div', { class: 'ctl-tool' });
   part.state = el('select', { onchange: () => setFilter(part.state.value) }, FILTERS.map(([value, text]) => el('option', { value, text })));
+  part.lead = el('select', { name: 'lead', onchange: () => { s.lead = part.lead.value; s.shown = ROWS; paintRows(); } });
   part.find = el('input', { type: 'search', autocomplete: 'off', maxlength: '120', value: s.q, oninput: () => { s.q = part.find.value; s.shown = ROWS; paintRows(); } });
   part.all = el('input', { type: 'checkbox', 'aria-label': 'Choose all customers shown', onchange: () => { chooseShown(part.all.checked); } });
   part.body = el('tbody');
@@ -129,7 +131,7 @@ function buildCustomers() {
   part.empty = el('p', { class: 'cd-ws-sub', role: 'status', hidden: true });
   part.more = act('Show more', () => { s.shown += ROWS; paintRows(); });
   part.bulk = el('div', { class: 'ct-bulk ctl-bulk', hidden: true, role: 'region', 'aria-label': 'Change the chosen customers' });
-  part.box = el('div', { class: 'ctl-customers' }, part.strip, part.tool, el('form', { class: 'crm-toolbar', role: 'search', onsubmit: (event) => event.preventDefault() }, el('label', {}, 'State', part.state), el('label', { class: 'crm-grow' }, 'Search a name', part.find)),
+  part.box = el('div', { class: 'ctl-customers' }, part.strip, part.tool, el('form', { class: 'crm-toolbar', role: 'search', onsubmit: (event) => event.preventDefault() }, el('label', {}, 'State', part.state), el('label', {}, 'Lead', part.lead), el('label', { class: 'crm-grow' }, 'Search a name', part.find)),
     el('div', { class: 'd-table-wrap ctl-wrap' }, part.table), part.empty, part.more, part.bulk);
 }
 
@@ -165,6 +167,7 @@ function paint() {
   if (!part.box) buildCustomers();
   if (!part.box.isConnected) root.replaceChildren(part.box);
   part.state.value = s.state;
+  s.lead = leadFilter(part.lead, s.rows, s.lead);
   paintStrip(); paintTool(); paintRows();
 }
 function setFilter(state) { s.state = state; s.shown = ROWS; paint(); }
@@ -228,7 +231,7 @@ function hear({ detail }) {
   if (!s.rows) return;
   if (detail.all) { s.all = true; s.mine.clear(); } // too much to name: what this page changed is not told again either
   for (const { area, customer, own } of detail.changes) {
-    if (!['engine', 'queue', 'jobs', 'other'].includes(area)) continue;
+    if (!['engine', 'queue', 'jobs', 'work', 'other'].includes(area)) continue;
     if (own && s.mine.delete(customer)) continue; // a change for many, which this list has read already
     if (customer) { if (rowOf(customer) || area !== 'jobs') s.stale.add(customer); } else if (area === 'engine') s.all = true;
     if (customer) settingsChanged(customer);
@@ -389,10 +392,12 @@ function paintBulk() {
   part.bulk.hidden = !count;
   if (!count) { part.bulk.replaceChildren(); return; }
   const ids = [...s.picked], many = count > MOST;
-  const button = (kind, text) => el('button', { type: 'button', class: 'button secondary compact', 'data-id': 'bulk:' + kind, text, disabled: many, onclick: () => askMany(kind, ids) });
+  const button = (kind, text, run = () => askMany(kind, ids)) => el('button', { type: 'button', class: 'button secondary compact', 'data-id': 'bulk:' + kind, text, disabled: many, onclick: run });
+  // Who is the lead is no setting of the tool, so it has no preview: the menu of all screens, and Undo in its message.
+  const lead = async ({ currentTarget }) => { if (await chooseLead(currentTarget, ids.map(rowOf))) { s.picked.clear(); paintRows(); } };
   keepFocus(part.bulk, () => part.bulk.replaceChildren(el('strong', { class: 'ct-bulk-count', role: 'status', text: many ? count + ' chosen, at most ' + MOST : count + ' chosen' }),
     el('div', { class: 'ctl-bulk-row' }, on < shown.length ? el('button', { type: 'button', class: 'button secondary compact', 'data-id': 'bulk:all', text: 'All ' + shown.length + ' shown', onclick: () => chooseShown(true) }) : null,
-      button('start', 'Start'), button('pause', 'Pause'), button('run', 'Run now'), button('change', 'Change'), button('copy', 'Copy from'), button('clear', 'Use shared values')),
+      button('start', 'Start'), button('pause', 'Pause'), button('run', 'Run now'), button('change', 'Change'), button('lead', 'Lead', lead), button('copy', 'Copy from'), button('clear', 'Use shared values')),
     el('button', { type: 'button', class: 'button secondary compact ctl-clear', 'data-id': 'bulk:none', text: 'Clear', 'aria-label': 'Choose nobody', onclick: () => { s.picked.clear(); paintRows(); part.all.focus(); } })));
 }
 
@@ -458,7 +463,15 @@ whenStaffReady((session) => {
   onTabOpen(panel, follow);
   window.addEventListener('gh:changed', hear);
   window.addEventListener('gh:live', watch);
+  // The lead, given on this page: the answer says it already.
+  window.addEventListener('gh:work-changed', ({ detail: { leads } }) => {
+    if (!s.rows || !leads.length) return;
+    s.saves += 1; // an answer that is on its way can be older
+    for (const { id, lead } of leads) { const row = rowOf(id); if (row) row.lead = lead; }
+    paint();
+  });
   window.addEventListener('gh:customer-changed', ({ detail }) => {
+    if (detail.all) s.all = true; // somebody left the team, and their customers have another lead
     if (detail.live || !detail.id || !s.rows) return;
     s.saves += 1;
     if (detail.engine) { apply(detail.id, detail.engine); paint(); } else { s.stale.add(detail.id); follow(); }

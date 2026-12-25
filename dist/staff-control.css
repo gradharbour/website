@@ -122,7 +122,10 @@ html body.customer-page.dash.staff-page .ctl-older > .portal-panel { margin: 0; 
   body.staff-page .ctl-table td.ctl-tick .ctl-box { width: 44px; min-height: 44px; }
   body.staff-page .ctl-table td.ctl-who { grid-area: 1 / 2 / auto / span 2; align-self: center; min-width: 0; max-width: none; }
   body.staff-page .ctl-table td.ctl-state { grid-area: 1 / 4; justify-self: end; align-self: start; }
-  body.staff-page .ctl-table td.ctl-now { grid-area: 2 / 2 / auto / span 3; max-width: none; }
+  body.staff-page .ctl-table td.ctl-now { grid-area: 2 / 2 / auto / span 2; align-self: center; max-width: none; margin-right: 32px; }
+  body.staff-page .ctl-table td.ctl-lead { display: flex; grid-area: 2 / 4; align-items: center; justify-self: end; width: max-content; max-width: 124px; gap: 4px; font-size: 13.5px; }
+  body.staff-page .ctl-lead .cd-lead { min-width: 0; white-space: normal; overflow-wrap: anywhere; text-align: right; }
+  body.staff-page .ctl-table td.ctl-lead::before { content: attr(data-label); color: var(--d-ink-2); font-size: 12.5px; }
   body.staff-page .ctl-table td:is(.ctl-decide, .ctl-week, .ctl-score) { display: grid; align-content: start; font-size: 15px; font-weight: 600; }
   body.staff-page .ctl-table td:is(.ctl-decide, .ctl-week, .ctl-score)::before { content: attr(data-label); color: var(--d-ink-2); font-size: 12.5px; font-weight: 500; }
   body.staff-page .ctl-table td.ctl-decide .crm-link { justify-self: start; padding: 0 16px 21px 0; }

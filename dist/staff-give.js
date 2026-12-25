@@ -3,6 +3,7 @@
 //   openGive(button, items)        the menu at the pressed button: the lead first, then who has the least open, "Nobody" last
 //   openDue(button, items)         the due day of roles and tasks
 //   openLeads(button, customers)   who is the lead of these customers: [{ id, name, lead }]
+//   leadButton(row), leadFilter, hasLead   the lead in a list of customers and its filter (Customers, Control)
 //   workBadge(item)                "Anna (lead)" on a line of any screen, which follows what is given on this page by itself; workMenu(item) its button
 //   paintWorkBar(bar, …)            the bar of what is ticked on a page: how many, its buttons, and × to choose nothing
 //   giveItems, giveLeads           the same without a menu, for a button that says already who gets it
@@ -323,6 +324,17 @@ export async function openLeads(button, customers) {
   const to = await chooseAt(button, team.place, 'Lead', [...choicesOf(team.people.filter(({ role }) => role !== 'bookings'), null), { value: NOBODY, label: 'Nobody' }], lead || (customers.every((row) => !row.lead) ? NOBODY : ''));
   return to === null || (to === NOBODY ? null : to) === lead && customers.every((row) => (row.lead ?? null) === lead) ? null : giveLeads(customers, to === NOBODY ? null : to);
 }
+// The filter "Lead" over a list of customers: the leads there are, the own name first, and those without one. Answers with what is chosen now.
+export function leadFilter(select, rows, value) {
+  const leads = [...new Set(rows.map((row) => row.lead).filter(Boolean))].sort((a, b) => Number(b === me.email) - Number(a === me.email) || a.localeCompare(b));
+  select.replaceChildren(el('option', { value: '', text: 'Anybody' }), ...leads.map((email) => el('option', { value: email, text: workName(email) + you(email) })), el('option', { value: NOBODY, text: 'Nobody' }));
+  select.value = leads.includes(value) || value === NOBODY ? value : '';
+  return select.value;
+}
+export const hasLead = (row, value) => !value || (value === NOBODY ? !row.lead && !row.team : row.lead === value); // a team account has none
+// The lead of one customer in a list: the name is a button that changes it. rows: for many at once.
+export const chooseLead = (button, rows) => openLeads(button, rows.map((row) => ({ id: row.id, name: row.name || row.email, lead: row.lead })));
+export const leadButton = (row, more = {}) => (row.team ? null : el('button', { type: 'button', class: 'cd-drop is-quiet cd-lead', 'aria-haspopup': 'listbox', 'data-tone': row.lead ? null : 'muted', 'aria-label': 'Lead of ' + (row.name || row.email) + ': ' + workName(row.lead) + '. Change', text: workName(row.lead), onclick: ({ currentTarget }) => chooseLead(currentTarget, [row]), ...more }));
 export async function openDue(button, items) {
   const team = await teamFor(button);
   if (!team) return null;

@@ -6,7 +6,7 @@ import { api, byId } from '/portal-shared.js';
 import { customerDashboard, firstLoad, openCustomer, say, whenStaffReady } from '/staff-crm-kit.js';
 import { act, applyStatus, chip, customerChanged, drop, el, engineSave, engineShown, engineStep, hang, initials, labelled, meter, miniForm, nameOf, paying, plural, servicesDrop } from '/staff-customer-kit.js';
 import { customerRow, inUse, isOld, keepPlace, onScreen, onTabOpen, whenFree, withLeads } from '/staff-desk.js';
-import { openLeads, paintWorkBar, workName } from '/staff-give.js';
+import { chooseLead, hasLead, leadButton, leadFilter, paintWorkBar } from '/staff-give.js';
 import { points, scorer } from '/staff-scores.js';
 import { openShare } from '/staff-share-out.js';
 import '/staff-customer-window.js';
@@ -28,9 +28,8 @@ const SORTS = [['attention', 'Most to do first', (a, b) => b.behind.length - a.b
 const MODES = ['active', 'paused', 'withdrawn', 'off'];
 const CHANNELS = [['whatsapp-call', 'WhatsApp call'], ['whatsapp', 'WhatsApp message'], ['phone', 'Phone call'], ['email', 'Email'], ['in-person', 'In person']]; // SETUP_CHANNELS in server/customer-setup.mjs
 const GROUP_LIMIT = 6;
-const NO_LEAD = 'nobody';
 
-const cd = { rows: [], total: 0, show: 'customers', mode: '', service: '', lead: '', sort: 'attention', q: '', view: 'cards', open: new Set(), ticked: new Set(), me: '', others: [] };
+const cd = { rows: [], total: 0, show: 'customers', mode: '', service: '', lead: '', sort: 'attention', q: '', view: 'cards', open: new Set(), ticked: new Set(), others: [] };
 const feedback = byId('progress-feedback');
 const open = (row, tab = 'overview', more = {}) => openCustomer({ row, tab, ...more });
 
@@ -91,11 +90,7 @@ function paintControls() {
   if (!services.some(([id]) => id === cd.service)) cd.service = '';
   service.value = cd.service;
   mode.value = cd.mode;
-  // The leads there are, the own name first, and those without one.
-  const leads = [...new Set(cd.rows.map((row) => row.lead).filter(Boolean))].sort((a, b) => Number(b === cd.me) - Number(a === cd.me) || a.localeCompare(b));
-  if (cd.lead && cd.lead !== NO_LEAD && !leads.includes(cd.lead)) cd.lead = '';
-  lead.replaceChildren(el('option', { value: '', text: 'Anybody' }), ...leads.map((email) => el('option', { value: email, text: workName(email) + (email === cd.me ? ' (you)' : '') })), el('option', { value: NO_LEAD, text: 'Nobody' }));
-  lead.value = cd.lead;
+  cd.lead = leadFilter(lead, cd.rows, cd.lead);
   byId('cd-sort').value = cd.sort;
   const filters = [cd.service, cd.mode, cd.lead].filter(Boolean).length;
   byId('cd-filters-count').textContent = filters ? String(filters) : '';
@@ -106,12 +101,9 @@ function paintControls() {
 const found = (row) => { const text = [row.name, row.email, ...(row.services || []).map((item) => item.label)].join(' ').toLowerCase(); return cd.q.toLowerCase().split(/\s+/).every((word) => text.includes(word)); };
 const matches = (row) => (cd.q ? found(row) : SHOW.find(([id]) => id === cd.show)[2](row)
   && (!cd.mode || (cd.mode === 'off' ? !MODES.includes(row.serviceMode) : row.serviceMode === cd.mode)) && (!cd.service || (row.services || []).some((item) => item.service === cd.service))
-  && (!cd.lead || (cd.lead === NO_LEAD ? !row.lead && !row.team : row.lead === cd.lead)));
+  && hasLead(row, cd.lead));
 
 // ---------- A customer ----------
-// Who is the lead: the name is a button that changes it. A team account has none.
-const chooseLead = (button, rows) => openLeads(button, rows.map((row) => ({ id: row.id, name: nameOf(row), lead: row.lead })));
-const leadButton = (row) => (row.team ? null : el('button', { type: 'button', class: 'cd-drop is-quiet cd-lead', 'aria-haspopup': 'listbox', 'data-tone': row.lead ? null : 'muted', 'aria-label': 'Lead of ' + nameOf(row) + ': ' + workName(row.lead) + '. Change', text: workName(row.lead), onclick: ({ currentTarget }) => chooseLead(currentTarget, [row]) }));
 const tickOf = (row) => (row.team ? null : el('label', { class: 'wk-tick' }, el('input', { type: 'checkbox', checked: cd.ticked.has(row.id), 'aria-label': 'Choose ' + nameOf(row), onchange: ({ target }) => { if (target.checked) cd.ticked.add(row.id); else cd.ticked.delete(row.id); paintBar(); } })));
 function paintBar() {
   const shown = new Set([...byId('founder-customers').querySelectorAll('tr[data-customer]')].map((line) => line.dataset.customer)); // what is ticked is in sight, or not ticked
@@ -320,4 +312,4 @@ function start() {
 byId('cd-sort').replaceChildren(...SORTS.map(([id, label]) => el('option', { value: id, text: label })));
 // For owners and admins (the 'ops' permission). A bookings teammate never asks for it, so their console shows no refused requests
 // (QA 17 Dec H15); the server refuses them anyway.
-whenStaffReady((staff) => { if (staff.can.has('ops')) { cd.me = staff.email; start(); } });
+whenStaffReady((staff) => { if (staff.can.has('ops')) start(); });
