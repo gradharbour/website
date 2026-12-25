@@ -125,6 +125,10 @@ assert.equal(customer.filter((item) => item.text.startsWith('Mail ')).length, 13
 assert.equal(customer.find((item) => item.title.startsWith('Approved')).title, 'Approved: Analyst at Company r1', 'here the role has its name');
 assert.equal(customer.find((item) => item.title.startsWith('Approved')).ref, '#customers?customer=alice&tab=jobs&job=r1');
 await call('/api/staff/candidates/alice/timeline?before=yesterday', {}, 422);
+// Messages that have only a day stand in the order in which they were written down.
+role('r7');
+for (const [n, category] of ['received', 'assessment', 'rejection'].entries()) table('application_updates', { id: 'z' + n, application_id: 'a-r7', candidate_id: 'alice', source: 'team', category, sender: '', subject: 'Letter ' + n, received_at: day(-2) + 'T12:00:00.000Z', added_by: 'owner@example.com', created_at: at(-1, '0' + (n + 1) + ':00') });
+assert.deepEqual((await roleOf('r7')).entries.filter((item) => item.topic === 'Employer').map((item) => item.text), ['Letter 0', 'Letter 1', 'Letter 2']);
 console.log('Passed the pages: 130 messages, 230 lines of the log and 70 notes of one moment, nothing twice and nothing missing.');
 
 // ---------- 3. Topics ----------

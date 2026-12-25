@@ -47,9 +47,10 @@ const timelineTimed = (at) => at.length > 10 && !at.endsWith('T12:00:00.000Z');
 async function timelineEntries(base, { customer, role = null, before = null, topic = '' }) {
   const db = gatherReads(base);
   const ends = []; // up to where each table that has more is complete
+  // tie: a column that says which of two rows of one moment is the newer one, such as two letters of one day.
   const read = async (of, sql, most = TIMELINE_ROWS) => {
     if (topic && !of.includes(topic)) return [];
-    const rows = await all(stmt(db, `SELECT * FROM (${sql}) WHERE ?3 IS NULL OR at < ?3 ORDER BY at DESC LIMIT ${most + 1}`, customer, role, before));
+    const rows = await all(stmt(db, `SELECT * FROM (${sql}) WHERE ?3 IS NULL OR at < ?3 ORDER BY at DESC${sql.includes(' AS tie') ? ', tie DESC' : ''} LIMIT ${most + 1}`, customer, role, before));
     if (rows.length <= most) return rows.reverse();
     // Rows of the same moment stay together, unless there are more of them than fit in one answer.
     const last = rows[most].at;
@@ -67,14 +68,14 @@ async function timelineEntries(base, { customer, role = null, before = null, top
     read(['applications'], `SELECT s.occurred_at AS at, s.status, m.id AS role, m.role AS title, m.company FROM matches m JOIN applications a ON a.match_id = m.id JOIN application_status_events s ON s.application_id = a.id WHERE ${mine}`),
     read(['cvs'], `SELECT v.created_at AS at, v.id, v.filename, v.ats_score AS score, ${cvAtsKind('v')} AS kind, v.cover_letter_text > '' AS letter, v.run_id AS run, m.id AS role, m.role AS title, m.company
       FROM matches m JOIN application_cv_versions v ON v.match_id = m.id WHERE ${mine}`),
-    read(['employer'], `SELECT u.received_at AS at, u.category, u.sender, u.subject, u.meeting_json AS meeting, u.added_by AS who, m.id AS role, m.role AS title, m.company
+    read(['employer'], `SELECT u.received_at AS at, u.category, u.sender, u.subject, u.meeting_json AS meeting, u.added_by AS who, m.id AS role, m.role AS title, m.company, u.created_at AS tie
       FROM application_updates u JOIN applications a ON a.id = u.application_id JOIN matches m ON m.id = a.match_id WHERE u.candidate_id = ?1 AND ${mine}`),
     read(['employer'], `SELECT e.received_at AS at, e.category, e.subject, e.meeting_json AS meeting, m.id AS role, m.role AS title, m.company FROM matches m JOIN job_mail_events e ON e.work_id = m.id WHERE ${mine} AND e.category <> 'review'`),
     // A note that no row was made of yet stands only where it always stood. When it was written is not known.
-    read(['team'], `SELECT n.created_at AS at, n.id, n.body, n.written_by AS who, m.id AS role, m.role AS title, m.company FROM role_notes n JOIN matches m ON m.id = n.match_id WHERE n.candidate_id = ?1 AND ${mine}
-      UNION ALL SELECT a.created_at, 'application', a.notes, '', m.id, m.role, m.company FROM matches m JOIN applications a ON a.match_id = m.id WHERE ${mine} AND a.notes <> ''
+    read(['team'], `SELECT n.created_at AS at, n.id, n.body, n.written_by AS who, m.id AS role, m.role AS title, m.company, n.rowid AS tie FROM role_notes n JOIN matches m ON m.id = n.match_id WHERE n.candidate_id = ?1 AND ${mine}
+      UNION ALL SELECT a.created_at, 'application', a.notes, '', m.id, m.role, m.company, 0 FROM matches m JOIN applications a ON a.match_id = m.id WHERE ${mine} AND a.notes <> ''
         AND NOT EXISTS (SELECT 1 FROM role_notes n WHERE n.match_id = m.id AND n.body = a.notes)
-      UNION ALL SELECT q.state_at, 'queue', q.note, '', m.id, m.role, m.company FROM applydesk_queue q JOIN matches m ON m.id = q.match_id WHERE q.candidate_id = ?1 AND ${mine} AND q.note <> ''
+      UNION ALL SELECT q.state_at, 'queue', q.note, '', m.id, m.role, m.company, 0 FROM applydesk_queue q JOIN matches m ON m.id = q.match_id WHERE q.candidate_id = ?1 AND ${mine} AND q.note <> ''
         AND NOT EXISTS (SELECT 1 FROM role_notes n WHERE n.match_id = m.id AND (substr(n.body, 1, 500) = q.note OR (n.kind = 'application' AND instr(n.body, q.note) > 0)))
         AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id AND instr(a.notes, q.note) > 0)`),
     read(['runs'], `SELECT r.started_at AS at, r.id, r.state, r.done, r.total, r.note FROM engine_runs r WHERE r.candidate_id = ?1 AND (?2 IS NULL OR r.id IN (SELECT run_id FROM matches WHERE id = ?2
