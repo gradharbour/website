@@ -1636,7 +1636,9 @@ async function applydeskMailTick(env, at = now(), { limit = APPLYDESK_MAIL_BOXES
     result.followUps = done.made;
     if (!done.more) {
       const told = items();
-      if (told < 1 || await applydeskUnread(env, db, at, told) === told || items() < 1 || await mailboxSilent(env, db, at, items()) >= APPLYDESK_FOLLOW_ITEMS) done.more = true;
+      if (told < 1 || await applydeskUnread(env, db, at, told) === told) done.more = true;
+      // Silence is counted in days, so once a day is enough: in every run its call would be missing where the mailboxes are read.
+      else if (at.slice(11, 13) === MAILBOX_SILENT_HOUR && (items() < 1 || await mailboxSilent(env, db, at, items()) >= APPLYDESK_FOLLOW_ITEMS)) done.more = true;
     }
     // Not stamped while the limit cut the list short: the next run carries on instead of waiting an hour.
     if (!done.more) {
