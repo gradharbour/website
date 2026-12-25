@@ -106,7 +106,7 @@ const ROUTES = {
   OAB: ['GET application-service', 'GET contact', 'PATCH contact/x', 'POST contact/x/spam', 'GET crm/person', 'GET crm/templates', 'GET whatsapp', 'GET whatsapp/x', 'POST whatsapp/x', 'GET apply-queue/free/cloud', 'POST apply-queue/free/cloud/start',
     'POST apply-queue/free/cloud/continue', 'POST apply-queue/free/cloud/approve', 'POST apply-queue/free/cloud/close'],
   OAP: ['GET apply-queue', 'GET apply-queue/count', 'GET apply-queue/free', 'GET apply-queue/free/pack', 'POST apply-queue/free/take', 'POST apply-queue/free/release', 'POST apply-queue/free/move', 'POST apply-queue/free/open', 'GET cvs/cv-free', 'GET cvs/cv-free/word', 'GET cvs/cv-free/letter.pdf', 'GET cvs/cv-free/letter.docx',
-    'GET candidates/c2/cv/cv-free', 'GET roles/free', 'GET roles/free/timeline', 'GET roles/free/advert', 'POST roles/free/notes'],
+    'GET candidates/c2/cv/cv-free', 'GET roles/free', 'GET roles/free/timeline', 'GET roles/free/advert', 'POST roles/free/notes', 'GET candidates/c2/connect-email', 'POST candidates/c2/connect-email'],
   OAPB: ['GET work', 'GET work/settings', 'GET work/board', 'GET work/history', 'POST work/assign', 'POST work/status', 'GET work/people/x', 'PATCH work/people/x', 'PUT work/menu', 'GET notices', 'POST notices/read', 'GET changes', 'GET tasks', 'POST tasks', 'PATCH tasks/x', 'POST apply-queue/free/code', 'POST candidates/c2/portal-accounts/x/reveal'],
 };
 const LEVELS = { O: olga, A: anna, P: ava, B: bea };

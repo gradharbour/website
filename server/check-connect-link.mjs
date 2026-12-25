@@ -40,7 +40,7 @@ const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', GRADHARBOUR_OWNER_EMAI
   MAIL: { async send(mail) { sent.push(mail); return { messageId: 'm' + sent.length }; } }, GRADHARBOUR_MAIL_FROM: 'updates@gradharbour.example',
   GRADHARBOUR_GOOGLE_CLIENT_ID: 'client-id', GRADHARBOUR_GOOGLE_CLIENT_SECRET: 'client-secret', GRADHARBOUR_PORTAL_VAULT_KEY: 'v'.repeat(40) };
 const bundle = new URL('../dist/server/index.js', import.meta.url), probe = new URL('../dist/server/_connect-link-probe.mjs', import.meta.url);
-await writeFile(probe, (await readFile(bundle, 'utf8')).replace('export default createWorker(', `export const inside = { enabled: jobMailboxEnabled, encrypt: jobEncrypt, decrypt: jobDecrypt, access: jobMailboxAccess, mailCall: jobMailCall, tokens: connectTokens, hash: connectHash };
+await writeFile(probe, (await readFile(bundle, 'utf8')).replace('export default createWorker(', `export const inside = { enabled: jobMailboxEnabled, encrypt: jobEncrypt, decrypt: jobDecrypt, access: jobMailboxAccess, mailCall: jobMailCall, tokens: connectTokens, hash: connectHash, deliver: deliverWeekly };
 export default createWorker(`));
 const { default: worker, inside } = await import(probe.href);
 await unlink(probe);
@@ -66,7 +66,7 @@ async function call(path, options = {}, status = 200) {
   assert.equal(response.status, status, (options.method || '') + ' ' + path + ' ' + text.slice(0, 400));
   return /json/.test(response.headers.get('content-type') || '') ? JSON.parse(text) : text;
 }
-const write = (query, ...args) => sql.prepare(query).run(...args), one = (query, ...args) => sql.prepare(query).get(...args), list = (query, ...args) => sql.prepare(query).all(...args).map((row) => ({ ...row }));
+const write = (query, ...args) => sql.prepare(query).run(...args), one = (query, ...args) => { const row = sql.prepare(query).get(...args); return row && { ...row }; }, list = (query, ...args) => sql.prepare(query).all(...args).map((row) => ({ ...row }));
 const iso = (days) => new Date(Date.now() + days * 86400000).toISOString();
 const day = (days) => new Date(Date.now() + days * 86400000).toLocaleDateString('en-CA', { timeZone: 'Europe/Dublin' });
 async function customer(id, { service = true, jobs = '' } = {}) {
@@ -244,4 +244,133 @@ const DEAD = /<h1>This link does not work any more<\/h1><p>Ask us for a new one\
   write('DELETE FROM connect_links');
 }
 
-say('Connecting a Gmail by a link: the key, reading only, the expected address, to Google and back');
+// ---------- The page behind the link ----------
+{
+  const token = await link('aoife'), before = JSON.stringify(['job_mailbox_states', 'job_mailboxes', 'staff_activity', 'staff_tasks'].map((table) => list('SELECT * FROM ' + table)));
+  const { status, headers, text } = await raw(place(token));
+  assert.equal(status, 200);
+  assert.deepEqual(['referrer-policy', 'x-robots-tag', 'cache-control'].map((name) => headers.get(name)), ['no-referrer', 'noindex', 'no-store']);
+  assert.match(headers.get('content-security-policy'), /default-src 'none'.*form-action 'self' https:\/\/accounts\.google\.com;.*frame-ancestors 'none'/);
+  assert.match(text, /<strong>aoife\.jobs@gmail\.com<\/strong>/);
+  assert.match(text, /We do not send, change or delete anything in your mailbox/);
+  assert.match(text, /People of our team read those emails/);
+  assert.match(text, /Google has not reviewed our app yet, so it shows a warning first\. Choose "Advanced", then "Continue to gradharbour\.com"\./);
+  assert.ok(text.includes('<form method="post" action="' + place(token) + '"><button type="submit">Continue with Google</button></form>'));
+  assert.ok(!/<script|https?:|ApplyJet|Apply Desk|software|automatic|\bAI\b/i.test(text), 'no file of anybody else, and nothing about how we work');
+  // A scanner opens the link ten times: the first time is kept, and nothing else happens.
+  const { opened } = linkRow('aoife');
+  for (let n = 0; n < 10; n += 1) assert.equal((await raw(place(token))).status, 200);
+  assert.deepEqual(linkRow('aoife'), { ...linkRow('aoife'), opened, wrong: null, used: null, ended: null });
+  assert.equal(JSON.stringify(['job_mailbox_states', 'job_mailboxes', 'staff_activity', 'staff_tasks'].map((table) => list('SELECT * FROM ' + table))), before);
+  assert.equal((await raw(place(token), { method: 'PUT' })).status, 405);
+
+  // Guessed, foreign, older than 7 days, ended, without a service, paused, being deleted: the same page, and no word about whose it was.
+  const dead = async (one, why) => { const page = await raw(place(one)); assert.deepEqual([page.status, DEAD.test(page.text), page.text.includes('aoife')], [404, true, false], why); assert.equal((await raw(place(one), { method: 'POST' })).status, 404, why); return page.text; };
+  const texts = [await dead('x'.repeat(43), 'guessed'), await dead('short', 'no token'), await dead(token + 'a', 'longer')];
+  texts.push(await dead(await link('aoife', { days: 7.01 }), 'after 7 days'));
+  const alive = await link('aoife', { days: 6.9 });
+  assert.equal((await raw(place(alive))).status, 200);
+  for (const [why, off, on] of [['ended', "UPDATE connect_links SET ended_at = 'x'", 'UPDATE connect_links SET ended_at = NULL'], ['paused', "UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'aoife'", "UPDATE application_permissions SET mode = 'active' WHERE candidate_id = 'aoife'"],
+    ['without a service', `UPDATE customer_services SET expires_on = '${day(-5)}' WHERE candidate_id = 'aoife'`, `UPDATE customer_services SET expires_on = '${day(60)}' WHERE candidate_id = 'aoife'`],
+    ['being deleted', `INSERT INTO service_deletion_requests VALUES ('aoife', '${iso(0)}')`, 'DELETE FROM service_deletion_requests']]) { sql.exec(off); texts.push(await dead(alive, why)); sql.exec(on); }
+  assert.equal(new Set(texts).size, 1);
+  // It counts from the day the email went out, not from the day somebody asked for it.
+  const waited = await link('aoife', { days: 9 });
+  write("INSERT INTO service_mail (id, candidate_id, kind, next_at, sent_at) SELECT mail_id, 'aoife', 'connect', ?1, ?1 FROM connect_links WHERE candidate_id = 'aoife'", iso(-3));
+  assert.equal((await raw(place(waited))).status, 200);
+  // A mailbox that was connected another way ends the link too. And without the two values of Google there is no button.
+  assert.deepEqual([(await raw(place(waited), { using: { ...env, GRADHARBOUR_GOOGLE_CLIENT_ID: '' } })).status], [503]);
+  await mailbox('aoife', 'aoife.jobs@gmail.com', { since: iso(-1) });
+  await dead(waited, 'connected on the dashboard');
+  write('DELETE FROM job_mailboxes'); write('DELETE FROM connect_links'); write('DELETE FROM service_mail');
+  // Ten presses in 15 minutes from one network.
+  const busy = await link('bob'), codes = [];
+  for (let n = 0; n < 12; n += 1) codes.push((await raw(place(busy), { method: 'POST', from: '198.51.100.7' })).status);
+  assert.deepEqual([codes.filter((code) => code === 303).length, codes.at(-1)], [10, 429]);
+  assert.equal(list('SELECT * FROM job_mailbox_states').length, 1);
+  write('DELETE FROM connect_links');
+}
+
+// ---------- The email ----------
+const LINK = /https:\/\/gradharbour\.example(\/connect-email\/[\w-]{43})/;
+{
+  const path = '/api/staff/candidates/aoife/connect-email', mails = () => list("SELECT id, kind, sent_at IS NOT NULL AS sent, attempts, bridge_error AS why FROM service_mail WHERE kind IN ('connect', 'reconnect') ORDER BY rowid");
+  assert.deepEqual(await call(path), { ready: true, address: 'aoife.jobs@gmail.com', left: null, connect: null });
+  sent.length = 0;
+  const answer = await call(path, { method: 'POST' });
+  assert.equal(sent.length, 1);
+  const { to, subject, text, html } = sent[0], [, first] = LINK.exec(text);
+  assert.deepEqual([to, subject], ['aoife@example.com', 'Connect your job email']);
+  assert.match(text, /We apply for you with aoife\.jobs@gmail\.com\..*we never ask for your password\.\n\nhttps:.*\n\nChoose aoife\.jobs@gmail\.com at Google, no other address\. The link works for 7 days\./s);
+  assert.deepEqual([html.match(/<a /g).length, html.includes('href="' + origin + first + '"'), />Connect my Gmail<\/a>/.test(html), html.replace(/href="[^"]*"/, '').includes(first)], [1, true, true, false], 'one button, and the link is only in it');
+  assert.ok(!/ApplyJet|software|\u2014/.test(text + html));
+  assert.equal(answer.connect.state, 'sent');
+  assert.equal((await raw(first)).status, 200);
+  assert.equal((await call(path)).connect.word, 'Opened');
+  // No list, log or table of ours has the link.
+  const token = first.split('/').at(-1), dump = JSON.stringify(list("SELECT name FROM sqlite_master WHERE type = 'table'").map(({ name }) => list('SELECT * FROM "' + name + '"')));
+  assert.ok(!dump.includes(token) && dump.includes(await inside.hash(token)));
+  assert.ok(!JSON.stringify([answer, await call('/api/staff/candidates/aoife/job-mailbox'), await call('/api/staff/activity')]).includes(token));
+  // Not again within 10 minutes, and two people at once ask for one email.
+  assert.match((await call(path, { method: 'POST' }, 409)).error, /last 10 minutes/);
+  write("UPDATE connect_links SET asked_at = ? WHERE candidate_id = 'aoife'", iso(-11 / 1440));
+  const both = await Promise.all([owner, admin].map((headers) => raw(path, { method: 'POST', headers })));
+  assert.deepEqual([both.map(({ status }) => status).sort(), sent.length], [[200, 409], 2]);
+  // "Send again" ended the old link.
+  const [, second] = LINK.exec(sent[1].text);
+  assert.deepEqual([(await raw(first)).status, (await raw(second)).status], [404, 200]);
+  assert.deepEqual(list("SELECT action FROM staff_activity WHERE action LIKE 'Job mailbox: connect%'").length, 2);
+  // The sender is down: the email waits and goes on a later run, with the same link.
+  const refused = { ...env, MAIL: { async send() { throw new Error('down'); } } };
+  write("UPDATE connect_links SET asked_at = ? WHERE candidate_id = 'aoife'", iso(-1));
+  assert.equal((await call(path, { method: 'POST', using: refused })).connect.state, 'waiting');
+  write('UPDATE service_mail SET next_at = ?', iso(0));
+  await inside.deliver(env, origin);
+  assert.equal((await raw(LINK.exec(sent.at(-1).text)[1])).status, 200);
+  // Paused before it goes: it does not go at all, and the team reads that.
+  write("UPDATE connect_links SET asked_at = ? WHERE candidate_id = 'aoife'", iso(-1));
+  await call(path, { method: 'POST', using: refused });
+  write("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'aoife'"); write('UPDATE service_mail SET next_at = ? WHERE sent_at IS NULL', iso(0));
+  const count = sent.length;
+  await inside.deliver(env, origin); await inside.deliver(env, origin);
+  assert.deepEqual([sent.length, mails().at(-1).why], [count, 'Not sent: its link has ended.']);
+  assert.deepEqual((await call(path)).left, "The customer's applications are paused.");
+  assert.equal((await call(path)).connect.word, 'Connect email not sent');
+  await call(path, { method: 'POST' }, 409);
+  write("UPDATE application_permissions SET mode = 'active' WHERE candidate_id = 'aoife'");
+  // Each word of the team, from the row itself.
+  const words = async (set, ...args) => { write('UPDATE service_mail SET sent_at = ?, bridge_error = NULL', iso(-2)); write("UPDATE connect_links SET opened_at = NULL, wrong_at = NULL, used_at = NULL, ended_at = NULL, asked_at = ?", iso(-2)); if (set) write(set, ...args); return (await call('/api/staff/candidates/aoife/job-mailbox')).word; };
+  assert.deepEqual([await words(), await words('UPDATE connect_links SET opened_at = ?', iso(-1)), await words('UPDATE connect_links SET opened_at = ?1, wrong_at = ?1', iso(-1)), await words('UPDATE connect_links SET ended_at = ?', iso(-1)), await words('UPDATE service_mail SET sent_at = ?', iso(-8))],
+    ['Connect email sent', 'Opened', 'Wrong Gmail chosen', 'Link ended', 'Link ended']);
+  await mailbox('aoife', 'aoife.jobs@gmail.com', { since: iso(-1) });
+  const block = await call('/api/staff/candidates/aoife/job-mailbox');
+  assert.deepEqual([block.connect.word, block.word, (await call(path)).left], ['Connected', 'Connected', 'This Gmail is connected already.']);
+  write('DELETE FROM job_mailboxes'); write('DELETE FROM connect_links'); write('DELETE FROM service_mail');
+
+  // Who gets none: without a service, being deleted, not at Gmail, an address of the team. And without the two values of Google nobody.
+  await customer('dora', { service: false });
+  await customer('eve', { jobs: 'eve.jobs@outlook.com' });
+  await customer('finn', { jobs: 'admin@example.com' });
+  await customer('gail', { jobs: 'gail@gail.example' });
+  const left = async (id) => (await call('/api/staff/candidates/' + id + '/connect-email')).left;
+  assert.deepEqual([await left('dora'), await left('eve'), await left('finn'), await left('gail')], ["This customer's service has ended.", 'This address is not at Gmail. Use forwarding.', 'This address belongs to the team or the company.', null]);
+  write("INSERT INTO service_deletion_requests VALUES ('gail', ?)", iso(0));
+  assert.equal(await left('gail'), 'This customer asked for their data to be deleted.');
+  for (const id of ['dora', 'eve', 'finn', 'gail']) await call('/api/staff/candidates/' + id + '/connect-email', { method: 'POST' }, 409);
+  assert.match((await call(path, { method: 'POST', using: { ...env, GRADHARBOUR_GOOGLE_CLIENT_SECRET: '' } }, 503)).error, /^Google connection is not set up yet/);
+  write('DELETE FROM service_deletion_requests');
+  assert.deepEqual([sent.length, list('SELECT * FROM connect_links').length], [count, 0]);
+
+  // "Applications" for the customers of their roles, "Bookings" and a customer never.
+  await call(path, { headers: applier }, 404); await call(path, { method: 'POST', headers: applier }, 404);
+  write("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at, decided_at) VALUES ('r1', 'aoife', 'Acme', 'Analyst', 'Dublin', 'https://acme.example/1', '', 'approved', ?1, ?1)", iso(-1));
+  write("INSERT INTO applydesk_queue (match_id, candidate_id, state, state_at, updated_at) VALUES ('r1', 'aoife', 'ready-to-apply', ?1, ?1)", iso(-1));
+  assert.equal((await call(path, { method: 'POST', headers: applier })).connect.state, 'sent');
+  await call('/api/staff/candidates/bob/connect-email', { headers: applier }, 404);
+  await call('/api/staff/candidates/aoife/job-mailbox', { headers: applier }, 403);
+  for (const headers of [bookings, aoife]) { await call(path, { headers }, 403); await call(path, { method: 'POST', headers }, 403); }
+  await call(path, { method: 'DELETE' }, 405);
+  write('DELETE FROM connect_links'); write('DELETE FROM service_mail');
+}
+
+say('Connecting a Gmail by a link: the key, reading only, the expected address, to Google and back, the page, the email');

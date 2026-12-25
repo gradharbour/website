@@ -85,6 +85,8 @@ function staffNeed(pathname, method) {
   if (/^\/api\/staff\/application-updates\/[^/]+$/.test(pathname)) return 'delete';
   // A customer's paid services (service-access.mjs): the team sees them; only owners give, change or remove them.
   if (/^\/api\/staff\/candidates\/[^/]+\/services(\/[^/]+)?$/.test(pathname)) return method === 'GET' ? 'ops' : 'service-access';
+  // The email that connects a customer's Gmail (connect-link.mjs): also for the access "Applications", for the customers of their roles (applyGate).
+  if (/^\/api\/staff\/candidates\/[^/]+\/connect-email$/.test(pathname)) return 'apply';
   // ApplyJet autopilot Start / Pause (applydesk-autopilot.mjs): owners and admins.
   if (/^\/api\/staff\/candidates\/[^/]+\/autopilot$/.test(pathname)) return 'ops';
   // Details checklist (details-checklist.mjs): read it, ask the customer to update, tick the LinkedIn item: 'ops'.
@@ -724,7 +726,7 @@ async function staffRoute(request, env, url, user) {
   if (engineResponse) return engineResponse;
   const noticesResponse = await noticesRoute(request, env, url, user);
   if (noticesResponse) return noticesResponse;
-  const detailsResponse = await detailsStaffRoute(request, env, url, user) || await staffWeeklyGoal(request, env, url, user) || await staffDetails(request, env, url, user) || await mailboxStaffRoute(request, env, url, user);
+  const detailsResponse = await detailsStaffRoute(request, env, url, user) || await staffWeeklyGoal(request, env, url, user) || await staffDetails(request, env, url, user) || await connectStaffRoute(request, env, url, user) || await mailboxStaffRoute(request, env, url, user);
   if (detailsResponse) return detailsResponse;
   const whatsappResponse = await whatsappStaffRoute(request, env, url, user);
   if (whatsappResponse) return whatsappResponse;

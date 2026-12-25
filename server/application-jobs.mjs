@@ -295,7 +295,8 @@ async function serviceDeliver(env, origin) {
       await run(stmt(db,'DELETE FROM service_mail WHERE id=?',row.id));
       continue;
     }
-    const specialized=jobMailCopy(row,origin);
+    const specialized=await serviceMailCopy(env,row,origin);
+    if (row.kind==='connect' && !specialized) continue;
     if (specialized) [subject,body]=specialized;
     if (row.kind === 'action') {
       subject = 'An application needs your input: ' + role;

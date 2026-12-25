@@ -206,8 +206,8 @@ function customerSignOff() {
   return '\n\nIf you have a question, reply to this email. We reply ' + CRM_DEFAULTS.support.replyTime + '.\n\nThanks,\nThe GradHarbour team';
 }
 // The customer emails this sender handles: the weekly and monthly report (customer-reports.mjs), the service emails (service-access.mjs), the
-// team's account set-up email (customer-setup.mjs), the welcome, the set-up reminder and the job mailbox reconnect email.
-const CUSTOMER_MAIL_KINDS = "'weekly', 'monthly', 'access', 'service-mode', 'account-setup', 'welcome', 'onboarding', 'reconnect'";
+// team's account set-up email (customer-setup.mjs), the welcome, the set-up reminder and the two emails about the job mailbox (connect-link.mjs).
+const CUSTOMER_MAIL_KINDS = "'weekly', 'monthly', 'access', 'service-mode', 'account-setup', 'welcome', 'onboarding', 'reconnect', 'connect'";
 // A welcome and a set-up reminder are sent within 2 days of being queued, or not at all: a late welcome is no welcome. A set-up
 // reminder also goes only while the person still has no CV, checked when it is sent, not only when it was queued.
 const WELCOME_MAIL_DAYS = 2;
@@ -233,10 +233,25 @@ function serviceMailReplyTo(env) {
   return cleanEmail(env.GRADHARBOUR_PUBLIC_EMAIL) || COMPANY_EMAIL_DEFAULT;
 }
 
+// The words of one queued email: [subject, text, button]. The two emails about the job mailbox carry a link that is made now and stands nowhere else, so it is read
+// here. null: a connect email whose link is over, or whose customer nobody may work for now. It is closed and does not go.
+async function serviceMailCopy(env, row, origin) {
+  if (!['connect', 'reconnect'].includes(row.kind)) return jobMailCopy(row, origin);
+  const made = await connectMailLink(env, row, origin);
+  if (made) return [...jobMailCopy({ ...row, ...made }, origin), made.link ? { link: made.link, text: 'Connect my Gmail' } : null];
+  await run(stmt(env.DB, 'UPDATE service_mail SET attempts = ?2, bridge_error = ?3, bridge_lease = NULL, bridge_until = NULL WHERE id = ?1 AND sent_at IS NULL', row.id, SERVICE_MAIL_TRIES, SERVICE_MAIL_ENDED + 'its link has ended.'));
+  return null;
+}
+// The same text as a page of HTML with one button in the place of the link. Only for the two emails above.
+const serviceMailHtml = (text, button) => '<div style="font:16px/1.5 system-ui,sans-serif;color:#1c1c1e;max-width:34rem">' + outsideWords(text).split('\n\n').map((part) => (part === button.link
+  ? '<p style="margin:1.5rem 0"><a href="' + outreachHtml(button.link) + '" style="display:inline-block;padding:.7rem 1.4rem;border-radius:10px;background:#0a66c2;color:#fff;text-decoration:none">' + outreachHtml(button.text) + '</a></p>'
+  : '<p>' + outreachHtml(part).replaceAll('\n', '<br>') + '</p>')).join('') + '</div>';
+
+// html: the same email with a button. Cloudflare and Resend take it; with the others the text goes alone, and it has the link.
 // headers: extra email headers (List-Unsubscribe on marketing drafts, customer-mail.mjs). Only Resend is given them; with the
 // other senders the email goes without, and its body still has the unsubscribe link.
 // cc: a second address that gets a copy (reportCopy, job-inbox.mjs).
-async function serviceMailSend(env, { idempotencyKey, to, cc = null, subject: title, body: text, headers = null }) {
+async function serviceMailSend(env, { idempotencyKey, to, cc = null, subject: title, body: text, html = null, headers = null }) {
   const sender = serviceMailSender(env);
   const subject = outsideWords(title);
   const body = outsideWords(text);
@@ -246,7 +261,7 @@ async function serviceMailSend(env, { idempotencyKey, to, cc = null, subject: ti
     return;
   }
   if (sender === 'cloudflare') {
-    const message = { to, ...(cc ? { cc } : {}), from: { email: cleanEmail(env.GRADHARBOUR_MAIL_FROM), name: 'GradHarbour' }, subject, text: body, replyTo: serviceMailReplyTo(env) };
+    const message = { to, ...(cc ? { cc } : {}), from: { email: cleanEmail(env.GRADHARBOUR_MAIL_FROM), name: 'GradHarbour' }, subject, text: body, ...(html ? { html } : {}), replyTo: serviceMailReplyTo(env) };
     await env.MAIL.send(message);
     return;
   }
@@ -257,7 +272,7 @@ async function serviceMailSend(env, { idempotencyKey, to, cc = null, subject: ti
     const response = await fetch(ACCOUNT_EMAIL_RESEND, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(10000),
       headers: { authorization: 'Bearer ' + serviceMailResendKey(env), 'content-type': 'application/json', 'user-agent': 'gradharbour-site',
         'idempotency-key': String(idempotencyKey).slice(0, 256) },
-      body: JSON.stringify({ from: 'GradHarbour <noreply@' + host + '>', to: [to], ...(cc ? { cc: [cc] } : {}), reply_to: serviceMailReplyTo(env), subject: String(subject).slice(0, 180), text: body,
+      body: JSON.stringify({ from: 'GradHarbour <noreply@' + host + '>', to: [to], ...(cc ? { cc: [cc] } : {}), reply_to: serviceMailReplyTo(env), subject: String(subject).slice(0, 180), text: body, ...(html ? { html } : {}),
         ...(headers ? { headers } : {}) }) });
     if (!response.ok) throw Object.assign(new Error('Resend answered ' + response.status), { code: 'resend ' + response.status });
     return;
@@ -327,11 +342,13 @@ async function deliverWeekly(env, origin, onlyId = null, { limit = 50 } = {}) {
     const claimed = await stmt(db, `UPDATE service_mail SET bridge_until = ?1 WHERE id = ?2 AND sent_at IS NULL AND (bridge_until IS NULL OR bridge_until < ?3) RETURNING id`,
       new Date(Date.parse(claimAt) + 10 * 60000).toISOString(), row.id, claimAt).first();
     if (!claimed) continue;
-    const [subject, body] = jobMailCopy(row, origin);
+    const words = await serviceMailCopy(env, row, origin);
+    if (!words) continue;
+    const [subject, body, button] = words;
     try {
       const copy = await reportCopy(env, row);
       // Without its copy it is another mail: the sender (Resend) refuses the same key with another content.
-      await serviceMailSend(env, { idempotencyKey: row.copyTo && !copy ? row.id + '-alone' : row.id, to: serviceMailTo(row), cc: copy?.cc, subject, body: body + (copy?.line || '') + customerSignOff() });
+      await serviceMailSend(env, { idempotencyKey: row.copyTo && !copy ? row.id + '-alone' : row.id, to: serviceMailTo(row), cc: copy?.cc, subject, body: body + (copy?.line || '') + customerSignOff(), html: button && serviceMailHtml(body + customerSignOff(), button) });
       const at = now();
       await batch(db, [stmt(db, 'UPDATE service_mail SET sent_at = ? WHERE id = ? AND sent_at IS NULL', at, row.id), mailActivity(db, row, at)]);
       sent += 1;
@@ -371,11 +388,13 @@ async function crmBridgeWeekly(env, lease, leaseUntil, at, limit, site) {
     stmt(db, `SELECT m.*, c.email, ${CUSTOMER_NAME} AS name, ${REPORT_COPY} FROM service_mail m JOIN candidates c ON c.id = m.candidate_id ${CUSTOMER_NAME_JOINS} ${reportCopyJoin('m')}
       WHERE m.bridge_lease = ? ORDER BY m.next_at`, lease),
   ]);
-  return Promise.all(leased.results.map(async (row) => {
-    const [subject, body] = jobMailCopy(row, site.origin), copy = await reportCopy(env, row);
+  return (await Promise.all(leased.results.map(async (row) => {
+    const words = await serviceMailCopy(env, row, site.origin);
+    if (!words) return null;
+    const [subject, body] = words, copy = await reportCopy(env, row);
     return { id: 'w-' + row.bridge_job, kind: 'mail', topic: row.kind === 'weekly' ? 'weekly-update' : 'service-update', to: [serviceMailTo(row), ...(copy ? [copy.cc] : [])], replyTo: site.email,
       subject: subject.slice(0, 180), text: body + (copy?.line || '') + customerSignOff() };
-  }));
+  }))).filter(Boolean);
 }
 
 // The bridge's answer about one customer email: sent (marked and logged), or an error (tried again later, five tries in all).

@@ -213,6 +213,7 @@ async function reportCopy(env, row) {
 const mailboxStateSql = (customer) => `(SELECT json_object('made', i.made_at, 'heard', i.heard_at, 'asked', i.asked_from, 'proven', i.proven_from, 'key', i.helper_key_hash IS NOT NULL, 'helper', i.helper_heard_at) FROM job_inboxes i WHERE i.candidate_id = ${customer}.id) AS inboxJson,
   (SELECT json_object('since', g.connected_at, 'read', s.value, 'send', g.can_send) FROM job_mailboxes g LEFT JOIN automation_state s ON s.key = 'applydesk-mail-cursor:' || g.candidate_id WHERE g.candidate_id = ${customer}.id AND g.disconnected_at IS NULL AND g.encrypted_token <> '') AS googleJson,
   EXISTS (SELECT 1 FROM matches rm JOIN applications ra ON ra.match_id = rm.id WHERE rm.candidate_id = ${customer}.id AND ra.created_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-14 days')) AS appliedLately,
+  ${connectStateSql(customer)},
   EXISTS (SELECT 1 FROM automation_state sw WHERE sw.key = '${JOBS_ON}') AS inboxOn`;
 function mailboxStateOf(row, at = now()) {
   const inbox = jsonOr(row.inboxJson, null), google = jsonOr(row.googleJson, null), made = Boolean(inbox?.made);
@@ -220,7 +221,9 @@ function mailboxStateOf(row, at = now()) {
   // Its helper asks four times an hour when it has something to ask, and at least every few hours.
   const canSend = Boolean(google?.send || (inbox?.key && inbox.helper > applydeskHoursAgo(at, 24)));
   const say = (state, word) => ({ state, word, heardAt, canSend, by: google ? 'google' : made ? 'forward' : null, asked: inbox?.asked || null });
-  if (!made && !google) return say('none', 'Not connected');
+  // The email with the button is the first way (connect-link.mjs): as long as nothing else is set up, the state is the one of that email.
+  const connect = connectStateOf(row.connectJson, at);
+  if (!made && !google) return connect && connect.state !== 'connected' ? say(connect.state === 'ended' ? 'none' : 'asked', connect.word) : say('none', 'Not connected');
   if (!google && !row.inboxOn) return say('off', 'Not switched on yet');
   if (!heardAt && inbox?.asked) return say('check', 'Mail came from another mailbox');
   if (!heardAt) return say('waiting', 'Waiting for the first mail');
@@ -405,7 +408,7 @@ async function mailboxBlock(env, id) {
   const keys = vaultKeys(env), secret = keys && await mailboxOpened(keys, 'job-inbox', id, row.secretEnc, row.keyVersion);
   const confirm = keys && row.confirmUntil > at ? jsonOr(await mailboxOpened(keys, 'job-inbox-confirm', id, row.confirmEnc, row.confirmVersion), null) : null;
   const state = mailboxStateOf(row, at);
-  return { ...state, address: row.address, ownAddress: Boolean(row.own), gmail: /@(?:gmail|googlemail)\.com$/i.test(row.address), secret: secret ? JOBS_ADDRESS(secret) : null, secretLost: Boolean(row.secretEnc && !secret), ready: Boolean(keys), googleSet: jobMailboxEnabled(env), on: Boolean(row.inboxOn), test: JOBS_ADDRESS(JOBS_TEST),
+  return { ...state, connect: connectStateOf(row.connectJson, at), address: row.address, ownAddress: Boolean(row.own), gmail: /@(?:gmail|googlemail)\.com$/i.test(row.address), secret: secret ? JOBS_ADDRESS(secret) : null, secretLost: Boolean(row.secretEnc && !secret), ready: Boolean(keys), googleSet: jobMailboxEnabled(env), on: Boolean(row.inboxOn), test: JOBS_ADDRESS(JOBS_TEST),
     confirm, mails: row.mails || 0, others: row.others || 0, helper: row.helper ? { since: row.helperSince, heardAt: row.helperHeardAt, version: row.helperVersion } : null, deleting: Boolean(row.deleting) };
 }
 const mailboxRowMade = (db, id) => stmt(db, 'INSERT OR IGNORE INTO job_inboxes (candidate_id) VALUES (?)', id);
