@@ -1,0 +1,537 @@
+"""run.py: the hour of work for all customers of GradHarbour in one command. The agent only does what the plan says.
+
+  python gradharbour/run.py start [--customers 4]     what the team asked for, then who is due: get ready and print the plan
+  python gradharbour/run.py next <client>             what comes next for this customer (no network)
+  python gradharbour/run.py finish <client>|--all [--failed "what went wrong"] [--cloud]
+                                                      send the roles, scores and CVs, report the run and give the customer back
+  python gradharbour/run.py watch [--run "command"]   on a computer that stays on: listens to the team, and starts the command for an order
+
+start, without a model: GradHarbour's list, stops and orders, runs that broke off, what waited for the network, changed customers, one
+search of the open job boards for everybody (no word about any customer goes into the question), then each customer's own rules. When
+nothing is left for a model the run is reported and over: nobody is held at GradHarbour, and no model is needed. Exit code 3 says that.
+finish --cloud also deletes the customer's folder and data here, once GradHarbour has everything. For a computer that is thrown away.
+
+Fixed, whatever a setting says: a person of the team sends every application. Nothing here submits, signs in, reads a mailbox or writes
+to anybody. A customer whom the team paused gets no work: the next command for them refuses (progress.py). In plain words: docs/gradharbour.md.
+"""
+import argparse
+import contextlib
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import uuid
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path[:0] = [os.path.join(ROOT, "tools"), os.path.join(ROOT, "gradharbour")]
+import batch  # noqa: E402
+import clients  # noqa: E402
+import companies  # noqa: E402
+import db  # noqa: E402
+import gradharbour as gh  # noqa: E402  tools/gradharbour.py
+import progress  # noqa: E402
+import run_schedule  # noqa: E402
+import sources_ie  # noqa: E402
+import tracker  # noqa: E402
+import world  # noqa: E402
+import ws  # noqa: E402
+
+HOUR = 3600
+POOL_TIME, POOL_DAYS, POOL_TEXT = 2 * HOUR, 7, 8000      # the jobs of all boards are read again after two hours; an advert is cut to so many characters
+MOST_ROLES = 15                                          # roles for one customer in one plan
+OTHERS = ("followup", "apply", "ready_to_submit", "close", "skip")    # steps of tools/tracker.py that no agent does here: the team does them, or clean_up()
+CV_STEPS = ("keywords", "write", "build", "gates", "fix-resume")
+NOTHING = 3                                              # exit code of start: no model is needed
+SITES = {"greenhouse": r"greenhouse\.io", "ashby": r"ashbyhq\.com", "lever": r"lever\.co", "linkedin": r"linkedin\.com", "indeed": r"indeed\.",
+         "workday": r"myworkday(jobs|site)\.com", "irishjobs": r"irishjobs\.ie", "jobsie": r"(//|\.)jobs\.ie",
+         "workable": r"workable\.com", "personio": r"personio\.(de|com)"}
+
+
+def tool(cid, *words, timeout=300):
+    """One of our tools for this customer, in a process of its own. Returns (exit code, what it printed)."""
+    hidden = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+    try:
+        p = subprocess.run([sys.executable, "-X", "utf8", os.path.join(ROOT, "tools", words[0]), *words[1:]], stdin=subprocess.DEVNULL, capture_output=True,
+                           text=True, encoding="utf-8", errors="replace", timeout=timeout, env=ws.env(cid), cwd=ROOT, **hidden)
+    except subprocess.TimeoutExpired:
+        return None, f"stopped after {timeout} seconds"
+    return p.returncode, p.stdout if p.returncode == 0 or p.stdout.strip() else p.stderr
+
+
+# ------------------------------------------------------------------ one search for everybody --
+def boards():
+    """The jobs of the open boards. The question is the same for everybody: the board's own list."""
+    import ats_boards
+    yield from ats_boards.scan(POOL_DAYS, all_roles=True)
+
+
+def employers(store):
+    """The jobs in Ireland that employers list themselves (sources_ie.py). A site that no customer has switched on is not read. Without
+    a word from GradHarbour, Workday is off and the two others are on, as in its list of settings."""
+    team = [gh.engine(cid) for cid in gh.linked(store)]
+    yield from sources_ie.scan(POOL_DAYS, [s for s in sources_ie.LISTS if any(x.get(f"sources.sites.{s}.on", s != "workday") for x in team)])
+
+
+def jobs_found(link):
+    """The open jobs of GradHarbour's page Jobs found."""
+    after = {"since": "", "after": ""}
+    for _ in range(40):
+        page = link.call("GET", "/api/agent/jobs?status=open&limit=300" + (f"&since={gh.urllib.parse.quote(after['since'])}&after={after['after']}" if after["since"] else ""))
+        for j in page.get("jobs") or []:
+            place = j.get("place") or ""
+            mode = {"onsite": "On-site", "hybrid": "Hybrid", "remote": "Remote"}.get(re.sub(r"\W", "", str(j.get("mode") or "")).lower(), "")
+            yield {"company": j.get("company"), "title": j.get("title"), "url": j.get("url"), "posted": (j.get("postedOn") or j.get("posted") or "")[:10],
+                   "location": f"{mode}, {place}" if mode and mode.lower() not in place.lower() else place, "source": "Jobs found", "text": j.get("text") or ""}
+        after = page.get("next")
+        if not after:
+            return
+
+
+def pool(link, store, problems):
+    """Every job that is open somewhere, read once in two hours for everybody. The file is beside the database and holds nothing about a customer."""
+    path = os.path.join(os.path.dirname(os.path.abspath(ws.db_path())), "gradharbour-jobs.json")
+    kept = ws.read_json(path) or {}
+    if 0 <= time.time() - kept.get("at", 0) < POOL_TIME:
+        return kept["jobs"]
+    rows, seen, whole = [], set(), True
+    for name, read in (("Jobs found", lambda: jobs_found(link)), ("the job boards", boards), ("the lists of employers", lambda: employers(store))):        # Jobs found first: a person looked at those
+        try:
+            for j in read():
+                key = db.job_link(j.get("url"))
+                if j.get("company") and j.get("title") and key and key not in seen:
+                    seen.add(key)
+                    rows.append({**{k: j.get(k) or "" for k in ("company", "title", "location", "url", "posted", "source")}, "text": str(j.get("text") or "")[:POOL_TEXT]})
+        except gh.LinkError as e:
+            problems.append(f"{name}: {e}")
+            whole = False
+    if rows and whole:                                           # read only in part: the next run asks again
+        ws.save_json(path, {"at": time.time(), "jobs": rows})
+    return rows
+
+
+def wanted(store, cid, rows):
+    """The jobs of the pool from the sites that the team switched on for this customer, with a title in the field of their search, and not at
+    an employer where they never want to work."""
+    never = {gh.employer(x) for x in (store.get(cid, "settings", gh.CONN) or {}).get("never_apply_to") or []} - {""}
+    team = gh.engine(cid)
+    off = [rx for site, rx in SITES.items() if team.get(f"sources.sites.{site}.on") is False]
+    with ws.acting(cid):
+        return [j for j in rows if not any(re.search(rx, j["url"], re.I) for rx in off) and not (j["source"] == "Jobs found" and team.get("gh.jobs") == "off")
+                and gh.employer(j["company"]) not in never and companies.wanted(j["title"], None, None)]
+
+
+def search(store, cid, rows, most):
+    """Find the customer's jobs in the pool and put the best on their list. Returns {why: how many were left out}."""
+    path = ws.path("jobs", "found.json", cid=cid)
+    wanted_here = wanted(store, cid, rows)
+    ws.save_json(path, wanted_here)
+    code, said = tool(cid, "find_jobs.py", "--import", path, "--offline", "--json", "--max", "1000")
+    if code != 0:
+        raise ws.WsError(f"The search did not work: {said.strip()[-200:]}")
+    left = {}
+    for j in json.loads(said)["jobs"]:
+        flags = [f for f in j["flags"] if not f.startswith("tracked as")]
+        if flags:
+            why = gh.why_out(" ".join(flags))
+            left[why] = left.get(why, 0) + 1
+    progress.note(gh, store, cid, "find", count=len(wanted_here))
+    code, said = tool(cid, "applyjet.py", "shortlist", "--top", str(most), "--json")
+    if code != 0:
+        raise ws.WsError(f"The list was not made: {said.strip()[-200:]}")
+    return left
+
+
+# ------------------------------------------------------------------ what is there to do --
+def steps(store, cid, run):
+    """The roles that need an agent, in the order of the work: [{id, company, role, link, step, do, asked, note}]. What the team asked for is first."""
+    asked, apps, own = {o["job"]: o for o in run.get("orders") or [] if o.get("job")}, clients.rows(cid, store), clients.schedule(cid, store) or {}
+    out = []
+    with ws.acting(cid):
+        me = world.me(plan=own)
+        for r in tracker.actionable(apps):
+            d, order = apps[r["id"]], asked.get(r["id"])
+            if r["step"] not in OTHERS and (order or r["id"] not in (run.get("leave") or []) and run_schedule.job_ok(d, own, me)[0]):
+                out.append({"id": r["id"], "company": d.get("company"), "role": d.get("role"), "link": d.get("link"), "step": r["step"],
+                            "do": tracker.for_client(r["hint"]), "asked": order["kind"] if order else None, "note": order.get("note") if order else None})
+    made = sum(bool((apps.get(x) or {}).get("gates_passed")) for x in run.get("ready") or [] if x not in asked)
+    if made >= run.get("cvs", 0):
+        out = [x for x in out if x["asked"] or x["step"] not in CV_STEPS]
+    return sorted(out, key=lambda x: not x["asked"])[:MOST_ROLES]
+
+
+def plan_of(store, cid):
+    """What the agent needs for one customer: the plan, in one record."""
+    run, c = gh.run_now(store, cid), store.client(cid)
+    team = gh.engine(cid)
+    return {"client": cid, "name": c["name"], "run": run["id"], "folder": ws.root(cid), "stop": progress.halted(gh, store, cid), "cvs": run.get("cvs", 0),
+            "ready": len(run.get("ready") or []), "roles": steps(store, cid, run), "settings": {k[3:]: v for k, v in sorted(team.items()) if k.startswith("gh.") and v not in gh.EMPTY},
+            "finish": f"{progress.RUN} finish {cid}"}
+
+
+def tell(p):
+    """The plan of one customer in words."""
+    head = f"\n{p['name']} ({p['client']}), folder {p['folder']}"
+    if p["stop"]:
+        return f"{head}\n  STOP: {p['stop']}. Do nothing more. Then: {p['finish']}"
+    lines = [head, f"  At most {db.count(p['cvs'], 'new CV')} in this run. Every command below is for {p['client']} only.",
+             "  Rules of the team: " + ", ".join(f"{k} {v}" for k, v in p["settings"].items() if k in ("titles", "headline", "length", "order", "summary", "skills", "bullets", "letter"))]
+    lines += [f"  Note for the writer: {p['settings']['note']}"] if p["settings"].get("note") else []
+    for n, r in enumerate(p["roles"], 1):
+        lines.append(f"  {n}. {r['company']}, {r['role']} ({r['id']}): {r['step']}" + (f". THE TEAM ASKED FOR THIS: {r['asked']}" + (f", \"{r['note']}\"" if r["note"] else "") if r["asked"] else ""))
+        lines.append(f"     do: {r['do']}")
+    return "\n".join([*lines, f"  After each step: {progress.RUN} next {p['client']}", f"  When no role is left: {p['finish']}"])
+
+
+# ------------------------------------------------------------------ orders of the team --
+def sent_cv(store, cid, job):
+    return ((store.remote(cid, gh.CONN, "applications", job) or {}).get("base") or {}).get("cv") or {}
+
+
+def take_order(store, cid, order):
+    """Put an order of the team into the customer's list. Returns the order as the run keeps it. An order that can't be done raises Waits."""
+    out = {k: order.get(k) for k in ("id", "kind", "matchId", "note")}
+    if not order.get("matchId"):
+        return out
+    job = next((d for d in store.list(cid, "applications") if (store.remote(cid, gh.CONN, "applications", d["id"]) or {}).get("remote_id") == order["matchId"]), None)
+    if not job:
+        raise gh.Waits("This role is not on the customer's list here.")
+    if job["status"] in gh.SENT or job["status"] in gh.ENDED:
+        raise gh.Waits(f"This role is {job['status']} already.")
+    note, had = gh.plain(order.get("note")), sent_cv(store, cid, job["id"])
+    change = {}
+    if order["kind"] == "cv":                                    # a CV that is there already is written again
+        change = {"eval_reason": progress.ASKED + (f": {note}" if note else ""), "eval_verdict": "build", "priority": "high", "handoff": None,
+                  **({"resume_md": None, "gates_passed": False} if job.get("resume") else {})}
+    elif order["kind"] == "letter":
+        change = {"letter_needed": True, "letter": None, "handoff": None, "priority": "high"}
+    if change:
+        store.put(cid, "applications", {"id": job["id"], **change}, gh.ACTOR)
+    return {**out, "job": job["id"], "had": had.get("letter" if order["kind"] == "letter" else "sha256")}
+
+
+def end_orders(store, cid, run, rows):
+    """Tell GradHarbour for each order that is not about the whole run how it went. rows: what the push said."""
+    for o in run.get("orders") or []:
+        if o["kind"] in progress.OF_RUN:
+            continue
+        if not o.get("job"):                                     # look at all adverts again
+            seen = [d for d in store.list(cid, "applications") if d.get("open_checked") == ws.today(cid)]
+            closed = sum(d.get("open_check") == "closed" for d in seen)
+            progress.end_order(gh, store, o["id"], "done", f"{db.count(len(seen), 'advert')} looked at, {closed} closed.", run["id"])
+            continue
+        d, now = store.get(cid, "applications", o["job"]) or {}, sent_cv(store, cid, o["job"])
+        new = now.get("letter" if o["kind"] == "letter" else "sha256")
+        said = [x["why"] for x in rows["waits"] if x["job"] == o["job"]] + [x["text"] for x in rows["did"] if x["job"] == o["job"] and x["state"] in ("rejected", "ignored")]
+        good = o["kind"] == "open-check" or bool(new) and new != o.get("had")
+        what = {"cv": "The new CV", "letter": "The new letter"}.get(o["kind"])
+        progress.end_order(gh, store, o["id"], "done" if good else "failed", (f"{what} is with the role." if what else f"The advert: {d.get('open_check')}.") if good else
+                           f"{what} was not made: " + (run.get("stop") or run.get("failed") or next(iter(said), None) or d.get("handoff") or "no version passed our checks"), run["id"])
+
+
+# ------------------------------------------------------------------ start ----------
+def new_id():
+    return time.strftime("r-%Y%m%d%H%M-", time.gmtime()) + uuid.uuid4().hex[:6]
+
+
+def start(a):
+    if ws.client() != ws.ME:
+        raise gh.LinkError(f"This run works for {ws.client()} only, and start is about everybody.")
+    link, store, problems, left = gh.Link(*gh.settings(a.agent)), db.Store(), [], []
+    with contextlib.closing(store), gh.claimed(store, ws.ME) as alive:
+        data = gh.on_roster(link)
+        for r in gh.roster(link, store, True, data):
+            if r["state"] in ("delete", "unsure"):
+                problems.append(f"{r['client'] or r['name']}: {r['why']}")
+        progress.keep(gh, store, next=progress.clock(HOUR))
+        answer, _ = progress.beat(link, store, force=True)
+        people = {p["candidateId"]: p for p in data["people"]}
+        here = {cid: people[g["id"]] for cid, g in gh.linked(store).items() if g["id"] in people}
+        for cid in here:                                         # what broke off, and what waited for the network
+            run = gh.run_now(store, cid)
+            if run.get("id") and (run.get("ended") or not at_work(store, cid, run)):
+                problems += finish_one(link, store, cid, None if run.get("ended") else "The agent stopped without a word.")["problems"]
+            else:
+                with contextlib.suppress(gh.LinkError):
+                    gh.send_calls(link, store, cid)
+        problems += pull_changed(link, store, here)
+        orders = {}
+        for o in answer.get("orders") or []:
+            cid = next((c for c, p in here.items() if p["candidateId"] == o["candidateId"]), None)
+            if cid:
+                orders.setdefault(cid, []).append(o)
+            else:
+                progress.end_order(gh, store, o["id"], "failed", "This customer is not on the list of the tool.")
+        rows = {x["client"]: x for x in batch.plan(store) if x["client"] in here}
+        busy = [cid for cid, x in rows.items() if x["worker"]]
+        for cid in [c for c in orders if rows[c]["hard"] and c not in busy]:
+            for o in orders.pop(cid):
+                progress.end_order(gh, store, o["id"], "failed", f"No work for this customer now: {rows[cid]['why']}")
+        due = [c for c in rows if c not in busy and not rows[c]["hard"] and (c in orders or {"find", "tailor"} & set(rows[c]["for"]))]
+        due.sort(key=lambda c: c not in orders)                  # what the team asked for comes first, else the order of tools/batch.py
+        free = min(batch.places(list(rows.values()), a.customers), data.get("parallel") or 8)
+        ready = []
+        for cid in due:
+            alive()
+            if len(ready) >= free:
+                left.append({"client": cid, "why": f"the next run: {free} customers at the same time"})
+                continue
+            try:
+                got = begin(link, store, cid, rows[cid], orders.get(cid) or [], here[cid], problems)
+            except (gh.LinkError, db.DbError, SystemExit, OSError, ValueError) as e:       # a problem with one customer never stops the others
+                problems.append(f"{cid}: {e}")
+                if gh.run_now(store, cid).get("id"):
+                    problems += finish_one(link, store, cid, str(e))["problems"]
+                continue
+            ready += [cid] if got else []
+        if ready or progress.kept(gh, store).get("ends"):
+            progress.beat(link, store, take=0, force=True)       # the team sees at once who is at work, and we hear a stop before any work
+        for cid in [c for c in ready if progress.halted(gh, store, c)]:
+            ready.remove(cid)
+            problems += finish_one(link, store, cid)["problems"]
+        left += [{"client": cid, "why": x["why"] or "nothing to do now"} for cid, x in rows.items() if cid not in due and cid not in busy]
+        out = {"ok": True, "plan": [plan_of(store, cid) for cid in ready], "at_work": busy, "not_now": left, "problems": problems, "runs_left_today": answer.get("runsLeftToday")}
+    if a.json:
+        print(json.dumps(out, ensure_ascii=False, indent=1))
+    else:
+        print("\n".join([f"{db.count(len(ready), 'customer')} to work for, one after the other in this order." if ready else "Nothing to do for a model now.",
+                         *(tell(p) for p in out["plan"]), "",
+                         *(f"At work already: {c}: {progress.RUN} next {c}" for c in busy), *(f"Not now: {x['client']}: {x['why']}" for x in left), *(f"PROBLEM: {x}" for x in problems)]).rstrip())
+    return 0 if ready else NOTHING
+
+
+def at_work(store, cid, run):
+    return any(x["client"] == cid and x["step"] == batch.WORK and x["worker"] == run["id"] for x in store.leases())
+
+
+def pull_changed(link, store, here):
+    """Read again whom GradHarbour changed since we read them last. Returns the problems."""
+    revs = {cid: {"settings": p.get("settingsRev"), "jobs": p.get("jobsRev")} for cid, p in here.items()}
+    seen = lambda cid: (store.remote(cid, gh.CONN, "agent_runs", "seen") or {}).get("base")
+    rows = gh.each(store, [cid for cid in here if revs[cid] != seen(cid)], lambda cid, out, alive: gh.pull(link, store, cid, out, here[cid]), ws.limit("parallel"))
+    for r in rows:
+        if r["ok"]:
+            store.set_remote(r["client"], gh.CONN, "agent_runs", "seen", None, "", revs[r["client"]])
+    return [f"{r['client']}: {r['error']}" for r in rows if r["error"]]
+
+
+def begin(link, store, cid, row, orders, person, problems):
+    """Everything for one customer that needs no model. True when there is work for a model: then the customer is ours, here and at GradHarbour.
+    Else the run is reported and over already."""
+    kinds, id, began = {o["kind"] for o in orders}, new_id(), time.time()
+    batch.claim(store, id, cid, seconds=progress.WORK_TIME, any_time=True)
+    kept = []
+    for o in orders:
+        try:
+            kept.append(take_order(store, cid, o))
+        except gh.Waits as e:
+            progress.end_order(gh, store, o["id"], "failed", str(e))
+    most = clients.schedule(cid, store).get("max_per_run") or batch.MANY
+    room = max(0, person.get("dailyCap", 0) - person.get("builtToday", 0))
+    new = kinds & {"run"} or {"find", "tailor"} & set(row["for"])  # an order about one role brings no other CV with it
+    gh.set_run(store, cid, lambda run: run.update(
+        id=id, started=progress.clock(), last=began, rev=person.get("settingsRev"), orders=kept, leave=[x["id"] for x in row["left_out"]], leases=[], total=0,
+        cvs=min(most, room, row["need"] or (most if "run" in kinds else 0)) if new else 0, only_orders=bool(kept) and not new))
+    clients.sync(store, cid)
+    if kinds & {"run", "find"} or row["for"].get("find"):
+        dropped = search(store, cid, wanted_pool(link, store, problems), max(5, min(MOST_ROLES, 3 * (row["need"] or most))))
+        gh.set_run(store, cid, lambda run: run.update(dropped=dropped))
+    for o in [o for o in kept if o["kind"] == "open-check"]:
+        for k, d in clients.rows(cid, store).items():
+            if d.get("link") and d.get("status") in ("shortlisted", "tailored") and o.get("job") in (None, k):
+                tool(cid, "applyjet.py", "open-check", d["link"], "--id", k)
+                progress.note(gh, store, cid, "open-check", k)
+    clean_up(store, cid)
+    clients.sync(store, cid)
+    todo = steps(store, cid, gh.run_now(store, cid))
+    if not todo:
+        problems += finish_one(link, store, cid)["problems"]
+        return False
+    known = {d["id"] for d in store.list(cid, "applications") if (store.remote(cid, gh.CONN, "applications", d["id"]) or {}).get("remote_id")}
+    who = {"candidateId": person["candidateId"], "email": person["email"]}
+    try:
+        for stage in (["find"] if any(x["id"] not in known for x in todo) else []) + ["tailor"]:
+            link.call("POST", "/api/agent/leases", {**who, "stage": stage, "seconds": gh.LEASE})
+            gh.set_run(store, cid, lambda run: run["leases"].append(stage))
+    except gh.LinkError as e:
+        if e.status not in (403, 409, 429):
+            raise
+        problems.append(f"{cid}: {e}")                           # another agent has them, or no more runs today: the order waits for the next hour
+        give_back(link, store, cid, who)
+        gh.set_run(store, cid, None)
+        batch.finish(store, id, cid, None, "given back")
+        return False
+    gh.set_run(store, cid, lambda run: run.update(total=len(todo), leased=time.time(), last=time.time()))
+    return True
+
+
+POOL = []                                                # the pool of this process, read when the first customer needs it
+
+
+def wanted_pool(link, store, problems):
+    if not POOL:
+        POOL.append(pool(link, store, problems))
+    return POOL[0]
+
+
+def clean_up(store, cid):
+    """Roles that are closed, or whose fit is under the team's lowest: that needs no model."""
+    apps = clients.rows(cid, store)
+    with ws.acting(cid):
+        rows = [r for r in tracker.actionable(apps) if r["step"] in ("close", "skip")]
+    for r in rows:
+        tool(cid, "applyjet.py", "log", r["id"], *(["closed"] if r["step"] == "close" else ["skipped", "--note", f"fit {apps[r['id']].get('fit')}"]))
+
+
+# ------------------------------------------------------------------ finish ---------
+def give_back(link, store, cid, who):
+    for stage in gh.run_now(store, cid).get("leases") or []:
+        with contextlib.suppress(gh.LinkError):                  # without an answer it ends by itself after an hour
+            link.call("POST", "/api/agent/leases/release", {**who, "stage": stage}, waits=(1,))
+
+
+def finish_one(link, store, cid, failed=None, cloud=False):
+    """The end of a run: send everything, say how each order went, report the numbers, give the customer back. When GradHarbour can't be
+    reached the run stays noted as ended, and the next start does the rest. Returns {client, sent, waits, report, problems}."""
+    run = gh.run_now(store, cid)
+    out = {"client": cid, "sent": [], "waits": [], "report": None, "problems": []}
+    if not run.get("id"):
+        out["problems"] = [f"{cid}: no run is at work for them."]
+        return out
+    who = gh.linked(store)[cid]
+    who = {"candidateId": who["id"], "email": who["email"]}
+    failed = failed or run.get("failed")
+    if not run.get("ended"):
+        if not progress.halted(gh, store, cid):
+            clean_up(store, cid)
+        gh.set_run(store, cid, lambda r: r.update(ended=True, failed=failed))
+        try:
+            batch.finish(store, run["id"], cid, "failed" if failed else "done", failed or f"{len(run.get('ready') or [])} roles finished", len(run.get("ready") or []))
+        except SystemExit as e:                                  # a file that can't be read, for example: the rest is still sent
+            out["problems"].append(f"{cid}: {e}")
+    row = next((p for p in gh.on_roster(link)["people"] if p["candidateId"] == who["candidateId"]), {})
+    rows, = gh.each(store, [cid], lambda _, said, alive: gh.Push(link, store, cid, said, alive, True, set(), row).run(), 1)
+    out["sent"], out["waits"] = rows["did"], rows["waits"]
+    if rows["error"]:
+        out["problems"].append(f"{cid}: {rows['error']}")
+        return out
+    try:
+        progress.note(gh, store, cid, "push", count=len(rows["did"]))
+        end_orders(store, cid, gh.run_now(store, cid), rows)
+        if not run.get("stop"):
+            gh.set_run(store, cid, lambda r: r.pop("ended", None))
+            progress.beat(link, store, take=0, force=True)       # the last look at the steps, and how the orders went
+            gh.set_run(store, cid, lambda r: r.update(ended=True))
+        errors = ([failed] if failed else []) + [f"{x['job']}: {x['text']}" for x in rows["did"] if x["state"] == "rejected"]
+        with gh.claimed(store, cid):
+            out["report"] = gh.run_report(link, store, cid, errors, True, "failed" if failed else "done")
+        out["problems"] += [f"{cid}: {x}" for x in out["report"]["refused"]]
+        give_back(link, store, cid, who)
+    except (gh.LinkError, db.DbError) as e:
+        out["problems"].append(f"{cid}: {e}")
+        return out
+    gh.set_run(store, cid, None)
+    papers = [x for x in out["waits"] if x["kind"] != "match"]   # a role that nobody has read is found again
+    if cloud and papers:
+        out["problems"].append(f"{cid}: not deleted, because GradHarbour does not have everything yet ({papers[0]['job']}: {papers[0]['why']}). Settle that, then: "
+                               f"python tools/gradharbour.py push {cid} --send, and python tools/clients.py delete {cid} --yes")
+    if cloud and not out["problems"]:
+        if progress.kept(gh, store).get("ends"):
+            progress.beat(link, store, take=0, force=True)
+        clients.cmd_delete(argparse.Namespace(id=cid, yes=True))
+        out["deleted"] = True
+    return out
+
+
+def finish(a):
+    link = gh.Link(*gh.settings(a.agent))
+    with contextlib.closing(db.Store()) as store:
+        mine = [cid for cid in gh.linked(store) if gh.run_now(store, cid).get("id")]
+        if not a.all and a.name not in mine:
+            raise gh.LinkError(f"No run is at work for {a.name or 'nobody'}. At work: {', '.join(mine) or 'nobody'}.")
+        rows = [finish_one(link, store, cid, a.failed, a.cloud) for cid in (mine if a.all else [a.name])]
+    ok = not any(r["problems"] for r in rows)
+    if a.json:
+        print(json.dumps({"ok": ok, "clients": rows}, ensure_ascii=False, indent=1))
+        return 0 if ok else 1
+    for r in rows:
+        n = r["report"] or {}
+        print(f"{r['client']}: " + (f"found {n['found']}, built {n['built']}. The customer is given back." if n else "not finished yet.") + (" Everything about them is deleted here." if r.get("deleted") else ""))
+        print("\n".join([*(f"  {x['kind']:<12}{x['state']:<10}{x['job']}" for x in r["sent"]), *(f"  waits       {x['job']}: {x['why']}" for x in r["waits"]),
+                         *(f"  PROBLEM     {x}" for x in r["problems"])]))
+    return 0 if ok else 1
+
+
+# ------------------------------------------------------------------ next, watch ----
+def after(a):
+    with contextlib.closing(db.Store()) as store:
+        if a.name not in gh.linked(store) or not gh.run_now(store, a.name).get("id"):
+            raise gh.LinkError(f"No run is at work for {a.name}. Begin with: {progress.RUN} start")
+        p = plan_of(store, a.name)
+    print(json.dumps({"ok": True, **p}, ensure_ascii=False, indent=1) if a.json else tell({**p, "roles": p["roles"][:1]}))
+    return 1 if p["stop"] else 0
+
+
+def watch(a):
+    """Listen until Ctrl+C. An order starts the command once; it is not started again for the same order within an hour."""
+    link, command, child, given, told = gh.Link(*gh.settings(a.agent)), a.run or os.environ.get("APPLYJET_RUN"), None, {}, None
+    print(f"Listening to {link.url}. " + ("An order starts: " + command if command else "Orders wait for the next start: there is no command (--run or APPLYJET_RUN)."), flush=True)
+    wait = 0
+    while not gh.STOP.wait(wait):
+        busy, wait = child is not None and child.poll() is None, 120
+        try:
+            with contextlib.closing(db.Store()) as store:
+                answer, lines = progress.beat(link, store, take=5 if command and not busy else 0, force=True)
+        except (gh.LinkError, db.DbError) as e:
+            if str(e) != told:
+                print(e, file=sys.stderr, flush=True)
+            told = str(e)
+            if getattr(e, "status", None) == 401:
+                return 1
+            continue
+        told, wait = None, answer.get("everySeconds") or 60
+        for line in lines:
+            print(line, flush=True)
+        new = [o["id"] for o in answer.get("orders") or [] if time.time() - given.get(o["id"], 0) > HOUR]
+        if new and command and not busy:
+            given.update(dict.fromkeys(new, time.time()))
+            hidden = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+            child = subprocess.Popen(command, shell=True, cwd=ROOT, stdin=subprocess.DEVNULL, **hidden)        # the owner of this computer wrote this command
+            print(f"Started for {db.count(len(new), 'order')} of the team.", flush=True)
+    return 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="The hour of work for GradHarbour's customers. In plain words: docs/gradharbour.md")
+    every = argparse.ArgumentParser(add_help=False)
+    every.add_argument("--json", action="store_true")
+    every.add_argument("--agent", metavar="NAME", help="use the key in .gradharbour/agents/NAME.env")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("start", parents=[every], help="get everything ready and print the plan")
+    p.add_argument("--customers", type=int, metavar="N", help="at most so many customers in this run")
+    p = sub.add_parser("next", parents=[every], help="what comes next for this customer")
+    p.add_argument("name", metavar="client")
+    p = sub.add_parser("finish", parents=[every], help="send, report and give the customer back")
+    p.add_argument("name", nargs="?", metavar="client")
+    p.add_argument("--all", action="store_true", help="every customer with a run on this computer")
+    p.add_argument("--failed", metavar="TEXT", help="the run did not work: what went wrong")
+    p.add_argument("--cloud", action="store_true", help="delete the customer's folder and data here afterwards")
+    p = sub.add_parser("watch", parents=[every], help="listen to the team")
+    p.add_argument("--run", metavar="COMMAND", help="what an order starts (default: APPLYJET_RUN)")
+    a = ap.parse_args(argv)
+    POOL.clear()
+    try:
+        return {"start": start, "next": after, "finish": finish, "watch": watch}[a.cmd](a)
+    except (gh.LinkError, db.DbError, SystemExit) as e:
+        problem = str(e)
+    except KeyboardInterrupt:
+        problem = "Stopped. What is done stays done."
+    print(json.dumps({"ok": False, "error": problem}, ensure_ascii=False) if a.json else problem, file=sys.stdout if a.json else sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8", errors="replace")
+    sys.exit(main())

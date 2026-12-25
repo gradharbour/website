@@ -116,9 +116,10 @@ Notes on the diagram:
 | `server/` | The Worker source, 52 `.mjs` modules plus `build.mjs`. Grouped below. |
 | `drizzle/` | D1 migrations `0000` to `0034`, add-only. |
 | `apply-desk/` | Apply Desk: the team's Python toolkit and Claude Code agents. See section 3.2. |
+| `applyjet/` | GradHarbour's copy of ApplyJet, tools and agent guides that prepare applications and never send one. Not in use by the website yet. `scripts/update-applyjet.py` brings in a later version. See `docs/APPLYJET.md`. |
 | `docs/` | Operating docs. `docs/superpowers/` holds the autopilot spec, plan, progress ledger, HANDOFF and TESTING-GUIDE. `docs/design/` and `docs/qa/` hold design and QA notes. `docs/*.gs` are Google Apps Scripts (see section 9). |
 | `scripts/` | `run-checks.sh` (every check, here and in CI) and two small queue tests. `_live-test.mjs` is a live-site test helper. |
-| `.github/` | `workflows/checks.yml` (CI), `CODEOWNERS` (both founders), `dependabot.yml`. |
+| `.github/` | `workflows/checks.yml` and `workflows/applyjet.yml` (CI), `CODEOWNERS` (both founders), `dependabot.yml`. |
 | `operations/` | Pilot-era files: `ireland-pilot.gs`, `ireland-pilot-cloudflare.gs`, `pilot-scheduler.mjs`, `pilot-schema.sql`, `cloudflare-test-wrapper.mjs`, `cloudflare-static/`. Legacy pilot tooling; its production relevance is unclear. |
 | Root files | `AGENTS.md`, `CLAUDE.md` (one line: `@AGENTS.md`), `README.md`, `PROJECT_CONTEXT.md`, `PROGRESS.md`, `ROADMAP.md`, `QA_TEST_PLAN.md`, `wrangler.jsonc`, `.nvmrc` (Node 24). `.dev.vars` is local and git-ignored. |
 
@@ -177,6 +178,8 @@ CI (`.github/workflows/checks.yml`, actions pinned to commit SHAs):
 | --- | --- |
 | `build` | `sh scripts/run-checks.sh .`: `node --check` on every script, `node server/build.mjs`, then every `server/check-*.mjs`. A new check needs no line anywhere |
 | `apply-desk` | Python 3.12, `pip install -r requirements.txt`, `python -m pytest -q tests` |
+
+`.github/workflows/applyjet.yml` has one more job for `applyjet/`. It runs only when `applyjet/`, `server/`, the update script or that file changed.
 
 ## 5. Request lifecycle
 

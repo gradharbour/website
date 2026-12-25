@@ -21,9 +21,11 @@ Customer and Secret data never go in git, in a chat, in an email to the team or 
 | Website code, `server/`, `dist/`, `docs/` | Code | This repo | Team with repo access |
 | Apply Desk code: `apply-desk/` (scripts, `applydesk/`, `prompts/`, `tests/`) | Code | This repo | Team with repo access |
 | Demo client `apply-desk/clients/demo-*` | Code (made-up person, `example.test` emails) | This repo | Team with repo access |
+| ApplyJet code and its demo client: `applyjet/` | Code (made-up people only) | This repo | Team with repo access |
 | Accounts, profiles, services, matches, applications, statuses, activity log | Customer | Cloudflare D1 database `DB` | The customer (their own), owners and admins in Operations, Apply Desk agents (by candidate id and email) |
 | Uploaded and tailored CVs (PDF) | Customer | Cloudflare R2 bucket `gradharbour-uploads` | Same as above; downloads are attachments, never public links |
 | Real client folders `apply-desk/clients/<client-id>/`: `profile.md`, `record.md`, `base_resume.md`, `answers.md`, `status.csv`, `shortlist.csv`, `jobs/`, `linkedin/`, `deliverables/` | Customer | Only on the agent computer that works for that client, inside its `apply-desk/clients/` | The team member at that computer |
+| ApplyJet's client folders and database | Customer | Only on the agent computer, outside the repo, where `APPLYJET_CLIENTS` and `APPLYJET_DB` point (`docs/APPLYJET.md`) | The team member at that computer |
 | Sync output: `sync/`, `sync.lock`, `approvals.json`, `weekly/` | Customer | Only on that agent computer | The team member at that computer |
 | Apply Desk agent key (`gha_` + 43 characters) | Secret | `%USERPROFILE%\.gradharbour\agent.env`, or `agents\<name>.env` for several agents on one computer | That computer's user. The website keeps only a hash |
 | Website secrets and settings (mail, Google, Resend, owner emails) | Secret | Cloudflare secrets and variables | Owners with Cloudflare access |
@@ -34,7 +36,7 @@ Customer and Secret data never go in git, in a chat, in an email to the team or 
   output and CV files, and every `*.env` file.
 - `server/check-apply-desk-data.mjs` runs in GitHub with the other checks. It fails when git tracks a real client
   folder, demo sync output or CV files, an env file, any text containing an agent key, or a demo client with a real
-  email domain. It reads only what git tracks, so it passes on a computer whose `clients/` holds real folders.
+  email domain. The same for `applyjet/`, and there also a profile, data, CVs or a database outside `clients/`. It reads only what git tracks, so it passes on a computer whose `clients/` holds real folders.
 - The `apply-desk` job in `.github/workflows/checks.yml` runs Apply Desk's tests on every pull request.
 - Apply Desk refuses a key stored inside its own folder (`applydesk/link.py`).
 

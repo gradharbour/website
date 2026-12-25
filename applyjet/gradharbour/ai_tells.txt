@@ -1,0 +1,78 @@
+# Words that make a CV read as if a machine wrote it. gradharbour/truth.py flags each one in a CV or a letter (upper or lower case, also as a
+# part of a word: "leverag" finds leverage, leveraged and leveraging). A word that the advert itself uses is allowed. One entry for each line.
+# Add a word when a person of the team finds a new one. Take one out only with a reason in the commit message.
+# This list and the shorter one in tools/humanize_check.py both count. Neither is a setting.
+
+# verbs
+spearhead
+leverag
+utilis
+utiliz
+orchestrat
+champion
+foster
+elevat
+empower
+streamlin
+harness
+unlock
+revolutioni
+delve
+navigate the complexities
+underscor
+showcas
+embark
+# adjectives and nouns
+synerg
+cutting-edge
+cutting edge
+seamless
+robust
+tapestry
+transformative
+holistic
+meticulous
+dynamic
+impactful
+pivotal
+unparalleled
+ever-evolving
+paradigm
+visionary
+multifaceted
+intricate
+commendable
+testament to
+realm
+adept
+instrumental
+innovative
+# phrases that people say about themselves
+passionate
+results-driven
+results driven
+detail-oriented
+self-starter
+hard-working
+go-getter
+thought leader
+game-changer
+game changer
+best-in-class
+world-class
+fast-paced world
+in today's
+proactive approach
+drive impactful
+strategic mindset
+proven ability to
+proven track record
+track record of success
+team player
+think outside the box
+# a duty, not a result
+responsible for
+duties included
+# words that only fill
+furthermore
+moreover

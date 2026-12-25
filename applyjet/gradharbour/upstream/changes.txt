@@ -1,0 +1,2278 @@
+# What is changed in the files that come from ApplyJet (scripts/update-applyjet.py, docs/APPLYJET.md).
+# One block for each change: the file, or a pattern with the number of files; why; the old passage in whole lines; the new one.
+# [...] stands for everything up to the next line of the passage. The old passage must be found exactly once in a file. When a new
+# version of ApplyJet has it no more, the script stops: read what the new version does there and write the block again.
+
+# --- tools: what stays out is not named, not asked for and not called
+
+=== tools/applyjet.py
+why: nothing here sends an application; a named person of the team does. the website reads job mail, not this folder. no other apps and no other AI services
+<<<<
+  export --for hubspot|pipedrive|notion ... [--period ...]
+                                         a file that this app can import: every application, or those of a period
+  apply <id> [--submit] [--headed] [--wait-human 300] [--worker w1]
+                                         fill a Greenhouse / Lever / Ashby form (tools/apply_form.py, Playwright)
+  gmail [--days 3] [--messages inbox.json] [--apply]
+                                         classify employer replies and record them (tools/gmail_scan.py)
+  due                                    applied jobs whose follow-up date has come
+
+The settings of the dashboard (limits, format, sites, stages, agents, prompts) are read through tools/config.py:
+`python tools/config.py brief` at the start of a run. CRMs and other apps: tools/connect.py. Another AI: tools/ai.py.
+====
+  apply <id>                             only says how to hand the job over: a named person of the team sends it
+  due                                    applied jobs whose follow-up date has come
+
+The settings (limits, format, sites, stages, agents, prompts) are read through tools/config.py:
+`python tools/config.py brief` at the start of a run.
+>>>>
+
+=== tools/applyjet.py
+why: nothing here sends an application; a named person of the team does. the website reads job mail, not this folder
+<<<<
+        "A browser for portals the form filler does not cover (Workday, LinkedIn Easy Apply, Indeed Apply, company "
+        "sites) and to read pages `python tools/applyjet.py jd` cannot fetch (then `python tools/applyjet.py jd <url> --from-file tmp/page.md`).",
+        "Gmail read access through its own connector when no IMAP app password is set: save the messages as JSON and "
+        "run `python tools/applyjet.py gmail --messages inbox.json --apply`.",
+====
+        "A browser or a page reader for postings that `python tools/applyjet.py jd` cannot fetch "
+        "(then `python tools/applyjet.py jd <url> --from-file tmp/page.md`).",
+>>>>
+
+=== tools/applyjet.py
+why: tools that stay out
+<<<<
+                  "gmail_scan.py", "resume_audit.py", "run_schedule.py", "config.py", "docstyle.py", "world.py"]
+OPTIONAL_TOOLS = ["page_fill.py", "letter2docx.py", "apply_form.py", "firecrawl.py", "export_crm.py", "connect.py", "ai.py",
+                  "remote_feeds.py"]
+====
+                  "resume_audit.py", "run_schedule.py", "config.py", "docstyle.py", "world.py"]
+OPTIONAL_TOOLS = ["page_fill.py", "letter2docx.py", "firecrawl.py", "export_crm.py", "remote_feeds.py"]
+>>>>
+
+=== tools/applyjet.py
+why: no form filler, so no browser of its own
+<<<<
+def form_browser():
+    """(ready, what to say): the form filler needs the Python package and its browser."""
+[...]
+    return False, "installed, but its browser is missing: run bash setup.sh --browser (only for applyjet apply)"
+
+
+====
+>>>>
+
+=== tools/applyjet.py
+why: no form filler, so no browser of its own
+<<<<
+    ready, say = form_browser()
+    add("module playwright", "OK" if ready else "WARN", say)
+====
+>>>>
+
+=== tools/applyjet.py
+why: the guide about portals stays out
+<<<<
+    for f in (".claude/skills/cv-forge/SKILL.md", ".claude/skills/job-eval/SKILL.md", "prompts/cover_letter.md", "docs/portal_playbook.md"):
+====
+    for f in (".claude/skills/cv-forge/SKILL.md", ".claude/skills/job-eval/SKILL.md", "prompts/cover_letter.md"):
+>>>>
+
+=== tools/applyjet.py
+why: no other apps and no other AI services
+<<<<
+        for c in [c for c in C.connections() if c.get("on")]:
+            ready = not c.get("key_env") or os.environ.get(c["key_env"])
+            add(f"connection {c.get('l') or c['id']}", "OK" if ready else "WARN", C.key_state(c.get("key_env")) + f": python tools/connect.py --only {c['id']}")
+====
+>>>>
+
+=== tools/applyjet.py
+why: the answers for forms are read by tools/profile.py; there is no form filler
+<<<<
+    try:
+        import apply_form
+        p = apply_form.load_profile()
+        add("form answers", "OK", f"{p.get('name')}: {len(p['answers'])} standard answers for the form filler")
+    except Exception as e:
+        add("form answers", "WARN", f"{str(e)[:140]} (needed by applyjet apply)")
+====
+    try:
+        import profile as P
+        add("form answers", "OK", f"{len(P.for_forms().get('form_answers') or {})} standard answers for the person who fills in the form")
+    except Exception as e:
+        add("form answers", "WARN", str(e)[:140])
+>>>>
+
+=== tools/applyjet.py
+why: the website reads job mail, not this folder; the dashboard is the one of the website
+<<<<
+    imap = bool(os.environ.get("GMAIL_ADDRESS") and os.environ.get("GMAIL_APP_PASSWORD"))
+    add("Gmail access", "OK" if imap else "INFO", "IMAP read-only (gmail_scan.py)" if imap else
+        "connector mode: the model reads Gmail itself and runs `python tools/applyjet.py gmail --messages inbox.json --apply`")
+    add("Dashboard access", "INFO", "claude.ai dashboard artifact needs Claude's ArtifactData tool; every other model works on "
+        "data/applications.json (same schema) and reports what changed")
+====
+>>>>
+
+=== tools/applyjet.py
+why: the website reads job mail, not this folder
+<<<<
+                    hint="nothing to do: `python tools/applyjet.py find` then `python tools/applyjet.py shortlist`, or `python tools/applyjet.py gmail` for replies")
+        out(args, data, "NEXT: nothing waiting. Run `python tools/applyjet.py find` then `python tools/applyjet.py shortlist`; `python tools/applyjet.py gmail` for replies."
+====
+                    hint="nothing to do: `python tools/applyjet.py find` then `python tools/applyjet.py shortlist`")
+        out(args, data, "NEXT: nothing waiting. Run `python tools/applyjet.py find` then `python tools/applyjet.py shortlist`."
+>>>>
+
+=== tools/applyjet.py
+why: nothing here sends an application; a named person of the team does. the website reads job mail, not this folder
+<<<<
+def apply_cmd(args):
+    if args.submit:
+        import apply_form
+        why = apply_form.not_now()  # apply_form.py asks this again, with all that concerns the job, also directly before the click
+        if why:
+            print(tracker.for_client(f"SUBMIT REFUSED: {'; '.join(why)}. Dry run only. To hand the job to the candidate: "
+                                     f"`python tools/applyjet.py set {args.id} \"handoff=READY_TO_SUBMIT: <why>\"`"))
+            return 7
+    a = ["--id", args.id] + (["--submit"] if args.submit else []) + (["--headed"] if args.headed else []) + \
+        (["--wait-human", str(args.wait_human)] if args.wait_human else []) + (["--json"] if args.json else []) + \
+        (["--worker", args.worker] if args.worker else [])
+    path = os.path.join(TOOLS, "apply_form.py")
+    r = subprocess.run([sys.executable, path, *a], cwd=ROOT)
+    return r.returncode
+
+
+def gmail(args):
+    a = ["--days", str(args.days)] + (["--messages", args.messages] if args.messages else []) + \
+        (["--apply"] if args.apply else []) + (["--json"] if args.json else [])
+    code, so, se = tool("gmail_scan.py", *a, timeout=600)
+    if se.strip():
+        sys.stderr.write(se)
+    print(so.rstrip())
+    return 0 if code == 0 else 1
+====
+def apply_cmd(args):
+    """Nothing here sends an application (docs/gradharbour.md)."""
+    print(tracker.for_client(f"SUBMIT REFUSED: a named person of the team sends every application. Hand the job over: "
+                             f"`python tools/applyjet.py set {args.id} \"handoff=READY_TO_SUBMIT: <portal and answers>\"`"))
+    return 7
+>>>>
+
+=== tools/applyjet.py
+why: no other apps and no other AI services
+<<<<
+        (["--auto"] if args.auto else []) + (["--out", args.out_dir] if args.out_dir else []) + (["--json"] if args.json else []) + \
+        (["--for", args.for_app] if args.for_app else [])
+====
+        (["--auto"] if args.auto else []) + (["--out", args.out_dir] if args.out_dir else []) + (["--json"] if args.json else [])
+>>>>
+
+=== tools/applyjet.py
+why: no other apps and no other AI services
+<<<<
+    p = sp("export", export_cmd, "reports (CSV, XLSX, JSON) or a file for a CRM, in reports/")
+====
+    p = sp("export", export_cmd, "reports (CSV, XLSX, JSON) in reports/")
+>>>>
+
+=== tools/applyjet.py
+why: no other apps and no other AI services
+<<<<
+                   help="default: today, with --for everything")
+====
+                   help="default: today")
+>>>>
+
+=== tools/applyjet.py
+why: no other apps and no other AI services
+<<<<
+    p.add_argument("--for", dest="for_app", metavar="APP", help="a CSV that this CRM can import: hubspot, pipedrive ... (python tools/connect.py --list)")
+====
+>>>>
+
+=== tools/applyjet.py
+why: nothing here sends an application; a named person of the team does. the website reads job mail, not this folder
+<<<<
+    p = sp("apply", apply_cmd, "fill / submit a Greenhouse, Lever or Ashby form"); p.add_argument("id")
+    p.add_argument("--submit", action="store_true"); p.add_argument("--headed", action="store_true")
+    p.add_argument("--wait-human", type=int, default=0)
+    p.add_argument("--worker", metavar="NAME", help="for a client: the name of your claim (tools/batch.py claim; default: APPLYJET_WORKER)")
+    p = sp("gmail", gmail, "classify and record employer replies"); p.add_argument("--days", type=int, default=3)
+    p.add_argument("--messages"); p.add_argument("--apply", action="store_true")
+====
+    p = sp("apply", apply_cmd, "says how to hand the job over; nothing here sends it"); p.add_argument("id")
+    p.add_argument("--submit", action="store_true", help="is refused too")
+>>>>
+
+=== tools/tracker.py
+why: the website reads job mail, not this folder
+<<<<
+        return "applied", None, "waiting for a reply; run `python tools/applyjet.py gmail` to scan"
+====
+        return "applied", None, "waiting for a reply"
+>>>>
+
+=== tools/tracker.py
+why: the tool for older lists stays out
+<<<<
+            warns.append(f"{k}: resume {r[:60]!r} is not a repo path (run tools/migrate_tracker.py)")
+====
+            warns.append(f"{k}: resume {r[:60]!r} is not a repo path")
+>>>>
+
+=== tools/config.py
+why: the guide stays out
+<<<<
+the next pull unless it is saved in the dashboard too. docs/architecture.md shows the whole picture.
+====
+the next pull unless it is saved in the dashboard too.
+>>>>
+
+=== tools/config.py
+why: there is no .env.example here
+<<<<
+itself is in the environment, or in the file .env of this folder (copy .env.example), which git never takes.
+====
+itself is in the environment, or in the file .env of this folder, which git never takes.
+>>>>
+
+=== tools/config.py
+why: an agent can be off from the start: "on: no" at the top of its file
+<<<<
+        head, body = _front(path)
+        out[name_of(path)] = {"id": name_of(path), "note": head.get("description", ""), "text": body, "file": _repo(path)}
+====
+        head, body = _front(path)
+        out[name_of(path)] = {"id": name_of(path), "note": head.get("description", ""), "text": body, "file": _repo(path),
+                              **({"on": False} if head.get("on") == "no" else {})}
+>>>>
+
+=== tools/config.py
+why: no other apps and no other AI services
+<<<<
+def presets():
+    """CRMs and apps we know: config/crm_presets.json."""
+    if "presets" not in _memo:
+        _memo["presets"] = read_json(os.path.join(ROOT, "config", "crm_presets.json"), "list of CRMs").get("presets") or []
+    return _memo["presets"]
+====
+def presets():
+    """CRMs and apps that can be connected: none here."""
+    return []
+>>>>
+
+=== tools/config.py
+why: no other apps and no other AI services
+<<<<
+                out.append(f"connections.{c.get('id')}: there is no app '{c.get('preset') or c.get('id')}' in config/crm_presets.json.")
+====
+                out.append(f"connections.{c.get('id')}: there is no app '{c.get('preset') or c.get('id')}'.")
+>>>>
+
+=== tools/config.py
+why: agents that are off from the start are named too
+<<<<
+    off = [x["id"] for x in own["agent"] if not x["on"]]
+====
+    off = [x["id"] for x in items("agent") if not x["on"]]
+>>>>
+
+=== tools/config.py
+why: no other apps and no other AI services
+<<<<
+    L += ["", "AI AND APPS"]
+    run = cfg("ai").get("runner") or {}
+    L.append("  tools/ai.py: " + (f"{run['provider']}{' ' + run['model'] if run.get('model') else ''}, {key_state(run.get('key_env'))}" if run.get("provider") else "not set (you are the AI)"))
+    conns = connections()
+    for c in conns[:8]:
+        L.append(f"  {c.get('l') or c['id']}: " + (f"on, {key_state(c.get('key_env'))}. After a run: python tools/connect.py --only {c['id']} --send{flag()}" if c.get("on") else "off"))
+    if not conns:
+        L.append("  No CRM is connected.")
+====
+>>>>
+
+=== tools/run_schedule.py
+why: no other apps and no other AI services
+<<<<
+    """Write the dashboard export to data/settings/schedule.json. When the whole collection "settings" came: the runner's
+    switches beside it, and what tools/connect.py has sent before (else a cloud run would make doubles in a CRM).
+    Returns (path, problems)."""
+====
+    """Write the dashboard export to data/settings/schedule.json. When the whole collection "settings" came: the runner's
+    switches beside it. Returns (path, problems)."""
+>>>>
+
+=== tools/run_schedule.py
+why: no other apps and no other AI services
+<<<<
+    if isinstance(docs.get("connect_state"), dict):
+        import connect
+        connect.keep_state(docs["connect_state"])
+====
+>>>>
+
+=== tools/export_crm.py
+why: no other apps and no other AI services
+<<<<
+"""export_crm.py: reports from the tracker (data/applications.json) for a period, or a file that a CRM can import.
+====
+"""export_crm.py: reports from the tracker (data/applications.json) for a period.
+>>>>
+
+=== tools/export_crm.py
+why: no other apps and no other AI services
+<<<<
+  python tools/applyjet.py export --for hubspot [--period ...]       a CSV in the form HubSpot imports, with every
+                                  application or those applied to in a period. The apps, their columns and stage names are
+                                  in config/crm_presets.json (list: python tools/connect.py --list). The dashboard makes
+                                  the same file: Customize > Connections. tools/connect.py sends without a file.
+====
+>>>>
+
+=== tools/export_crm.py
+why: no other apps and no other AI services
+<<<<
+def export_for(app, period=None, d_from=None, d_to=None, out_dir=None):
+    """The import file for one app: every application, or those applied to in the period. -> the same dict as export()."""
+[...]
+                **({"from": a.isoformat(), "to": b.isoformat()} if period else {}))
+
+
+====
+>>>>
+
+=== tools/export_crm.py
+why: no other apps and no other AI services
+<<<<
+    ap.add_argument("--period", choices=PERIODS, help="default: today, with --for everything")
+====
+    ap.add_argument("--period", choices=PERIODS, help="default: today")
+>>>>
+
+=== tools/export_crm.py
+why: no other apps and no other AI services
+<<<<
+    ap.add_argument("--for", dest="for_app", metavar="APP", help="a CSV that this app can import: hubspot, pipedrive ...")
+====
+>>>>
+
+=== tools/export_crm.py
+why: no other apps and no other AI services
+<<<<
+        if a.for_app:
+            runs = [export_for(a.for_app, a.period, a.date_from, a.date_to, a.out_dir)]
+        elif a.auto:
+====
+        if a.auto:
+>>>>
+
+=== tools/firecrawl.py
+why: the guide stays out
+<<<<
+        raise SystemExit("FIRECRAWL_API_KEY is not set. Set it, or write it into the file .env (docs/connections.md).")
+====
+        raise SystemExit("FIRECRAWL_API_KEY is not set. Set it in the environment.")
+>>>>
+
+=== tools/clients.py
+why: no other apps and no other AI services
+<<<<
+        elsewhere += ["Copies that were given or mailed to somebody, a CRM you send applications to (tools/connect.py), and other backups of this computer."]
+====
+        elsewhere += ["Copies that were given or mailed to somebody and other backups of this computer."]
+>>>>
+
+=== tools/db.py
+why: the server stays out
+<<<<
+Files, the dashboard and other databases are in tools/db_sync.py, the HTTP server is tools/api.py.
+====
+Files, the dashboard and other databases are in tools/db_sync.py.
+>>>>
+
+=== tools/guard.py
+why: nothing here sends an application; a named person of the team does
+<<<<
+It is a gate: tools/applyjet.py runs it in `gates` and `letter`, tools/apply_form.py before Submit. For the owner's own papers
+====
+It is a gate: tools/applyjet.py runs it in `gates` and `letter`. For the owner's own papers
+>>>>
+
+=== tools/netcall.py
+why: names only what is here
+<<<<
+"""netcall.py: one call to a web API, JSON in and JSON out. For tools/connect.py and tools/ai.py; standard library only.
+====
+"""netcall.py: one call to a web API, JSON in and JSON out. Standard library only.
+>>>>
+
+# --- tools: the team's lowest scores, and the beat after each command
+
+=== tools/tracker.py
+why: gradharbour/progress.py knows what the team set for this customer
+<<<<
+if TOOLS not in sys.path:
+    sys.path.insert(0, TOOLS)
+====
+if TOOLS not in sys.path:
+    sys.path.insert(0, TOOLS)
+sys.path.append(os.path.join(ROOT, "gradharbour"))
+>>>>
+
+=== tools/tracker.py
+why: gradharbour/progress.py knows what the team set for this customer
+<<<<
+from db import CHECKED  # noqa: E402
+====
+import progress  # noqa: E402  gradharbour/progress.py
+from db import CHECKED  # noqa: E402
+>>>>
+
+=== tools/tracker.py
+why: the lowest fit is the team's setting, and a CV that the team asked for is written whatever the score is
+<<<<
+EVAL_PASS, EVAL_MAYBE = 4.0, 3.5
+====
+EVAL_PASS, EVAL_MAYBE = 4.0, 3.5
+
+
+def worth(x, score):
+    """Is this job worth a resume: the lowest fit that the team set for this customer decides, else 4.0, or 3.5 with a reason."""
+    asked = progress.worth(x, score)
+    return score >= EVAL_PASS or (score >= EVAL_MAYBE and bool(x.get("eval_reason"))) if asked is None else asked
+
+
+>>>>
+
+=== tools/tracker.py
+why: the lowest fit is the team's setting, and a CV that the team asked for is written whatever the score is
+<<<<
+                x["eval_verdict"] = "build" if float(s) >= EVAL_PASS or (float(s) >= EVAL_MAYBE and x.get("eval_reason")) else "skip"
+====
+                x["eval_verdict"] = "build" if worth(x, float(s)) else "skip"
+>>>>
+
+=== tools/tracker.py
+why: the lowest fit is the team's setting, and a CV that the team asked for is written whatever the score is
+<<<<
+    if x.get("eval_verdict") == "skip" or s < EVAL_MAYBE or (s < EVAL_PASS and not x.get("eval_reason")):
+====
+    if x.get("eval_verdict") == "skip" or not worth(x, s):
+>>>>
+
+=== tools/tracker.py
+why: our own check of the CV blocks when the team set its lowest score. Without that it never blocks
+<<<<
+        failed = [k for k, v in gates.items() if v == "FAIL" and k not in OPTIONAL_GATES and k != "where"]  # the place is no fault of the resume
+====
+        optional = OPTIONAL_GATES - ({"audit"} if progress.setting("gh.audit") else set())
+        failed = [k for k, v in gates.items() if v == "FAIL" and k not in optional and k != "where"]  # the place is no fault of the resume
+>>>>
+
+=== tools/applyjet.py
+why: the team sees how far the work is, and its stop counts at once (gradharbour/progress.py)
+<<<<
+import tracker  # noqa: E402
+import world  # noqa: E402
+====
+import tracker  # noqa: E402
+import progress  # noqa: E402  gradharbour/progress.py
+import world  # noqa: E402
+>>>>
+
+=== tools/applyjet.py
+why: for a customer of GradHarbour the checks of gradharbour/truth.py count too, with the team's settings
+<<<<
+    # 1 humanise
+====
+    ours = progress.rules()
+    # 1 humanise
+>>>>
+
+=== tools/applyjet.py
+why: the share of keywords counts only over the words that the confirmed facts prove
+<<<<
+    # 2 keywords (95% of the 25 JD keywords, a setting). A tracked job (--id) must have them recorded.
+====
+    # 2 keywords (95% of the 25 JD keywords, a setting). A tracked job (--id) must have them recorded.
+    every = kws
+    if ours and kws:
+        kws = ours.proven(kws) or kws
+>>>>
+
+=== tools/applyjet.py
+why: the team may allow the official title with one bracket. gradharbour/truth.py checks what stands in it
+<<<<
+                score, note = score + 5, " (official-title flag ignored: v8 designations rule)"
+====
+                score, note = score + 5, " (official-title flag ignored: v8 designations rule)"
+            if ours and ours.setting("gh.titles") == "official-fit":
+                flags_ = [f for f in flags_ if " has brackets: " not in f]
+>>>>
+
+=== tools/applyjet.py
+why: for a customer of GradHarbour the checks of gradharbour/truth.py count too, with the team's settings
+<<<<
+        add("people", status, detail)
+
+====
+        add("people", status, detail)
+    # 11 the rules of GradHarbour, and its scorecard in the place of the audit
+    found = ours.gates(rows, md, jd_p, dx, title, (rec or {}).get("company") or "", every) if ours else None
+
+>>>>
+
+=== tools/applyjet.py
+why: after three versions that fail a person takes the CV over
+<<<<
+    if args.id:
+        data["recorded"] = record(args.id, ok, gates={r["gate"]: r["status"] for r in rows}, gates_passed=ok, approved=approved if ok else None,
+====
+    if args.id:
+        stop = ours.keep(args.id, found, rows, ok, dx, md) if ours else None
+        data["recorded"] = record(args.id, ok, gates={r["gate"]: r["status"] for r in rows}, gates_passed=ok, approved=approved if ok else None, **({"handoff": stop} if stop else {}),
+>>>>
+
+=== tools/applyjet.py
+why: a letter too says only what the confirmed facts prove
+<<<<
+    if private_words(text):
+        problems.append("words about work permission, such as visa or work permit (never in a letter)")
+====
+    if private_words(text):
+        problems.append("words about work permission, such as visa or work permit (never in a letter)")
+    ours, job = progress.rules(), (tracker.load().get(args.id) or {}) if args.id else {}
+    if ours:
+        problems += ours.letter(text, job.get("role") or "", job.get("company") or "", allowed=str(job.get("keywords") or "").split(","))
+>>>>
+
+=== tools/md2docx_v7.py
+why: for a customer of GradHarbour the team sets the order of the sections and the line under the name
+<<<<
+        sections = docstyle.arrange(read(f))
+====
+        sections = docstyle.arrange(read(f))
+    ours = progress.rules()
+    if ours:
+        sections = ours.layout(sections, role)
+>>>>
+
+=== tools/md2docx_v7.py
+why: for a customer of GradHarbour the team sets the order of the sections and the line under the name
+<<<<
+import docstyle  # noqa: E402
+
+====
+import docstyle  # noqa: E402
+sys.path.append(os.path.join(os.path.dirname(HERE), "gradharbour"))
+import progress  # noqa: E402  gradharbour/progress.py
+
+>>>>
+
+=== tools/md2docx_v7.py
+why: for a customer of GradHarbour the team sets the order of the sections and the line under the name
+<<<<
+    add('name', C.display_name(), bold=True)
+====
+    add('name', C.display_name(), bold=True)
+    if ours and ours.headline(sections):
+        add('contact', ours.headline(sections), bold=True)
+>>>>
+
+=== tools/md2docx_v7.py
+why: the details of a file say nothing about the program that made it
+<<<<
+    import docmeta; docmeta.clean(out, kind="Resume")
+====
+    import docmeta; docmeta.clean(out, kind="Resume")
+    if ours:
+        ours.tidy(out)
+>>>>
+
+=== tools/applyjet.py
+why: the details of a file say nothing about the program that made it
+<<<<
+    status, detail = gate_people([md, final], args.id)
+====
+    if ours:
+        ours.tidy(final)
+    status, detail = gate_people([md, final], args.id)
+>>>>
+
+=== tools/config.py
+why: the rules of GradHarbour for this customer stand after the prompt and win
+<<<<
+            raise ConfigError(f"There is no {a.cmd} '{a.id}'. There are: {', '.join(i['id'] for i in items(a.cmd))}.")
+====
+            raise ConfigError(f"There is no {a.cmd} '{a.id}'. There are: {', '.join(i['id'] for i in items(a.cmd))}.")
+        if a.cmd == "prompt":
+            sys.path.append(os.path.join(ROOT, "gradharbour"))
+            import progress  # gradharbour/progress.py
+            ours = progress.rules()
+            x = {**x, "text": x["text"] + (ours.writer(x["id"]) if ours else "")}
+>>>>
+
+=== tools/applyjet.py
+why: the team sees how far the work is, and its stop counts at once (gradharbour/progress.py)
+<<<<
+    return args.fn(args)
+====
+    return progress.around(args, lambda: args.fn(args))
+>>>>
+
+# --- tools: the team of GradHarbour sends the applications of its customers
+
+=== tools/clients.py
+why: for a customer of the website the mode is always prepare
+<<<<
+        raise ws.WsError(f"The schedule was not changed: {'; '.join(wrong)}.")
+====
+        raise ws.WsError(f"The schedule was not changed: {'; '.join(wrong)}.")
+    if new.get("mode") == "auto_submit" and _customer(s.client(cid)):
+        raise ws.WsError(theirs_to_send(cid))
+>>>>
+
+=== tools/clients.py
+why: for a customer of the website the mode is always prepare
+<<<<
+# ------------------------------------------------------------------ is all there --
+====
+# ------------------------------------------------------------------ is all there --
+def _customer(r):
+    """GradHarbour's team sends the applications of their customers themselves (tools/gradharbour.py)."""
+    return bool(((r or {}).get("external") or {}).get("gradharbour"))
+
+
+def theirs_to_send(cid):
+    return f"{cid} is a customer of GradHarbour, whose team sends the applications. Use schedule.mode=prepare."
+
+>>>>
+
+=== tools/clients.py
+why: for a customer of the website the mode is always prepare
+<<<<
+            out.append(("schedule", f"Sending without asking (auto_submit) needs the day they agreed to it: {fix} consent_submit_on={day}, "
+                                    "or schedule.mode=prepare"))
+====
+            out.append(("schedule", f"Sending without asking (auto_submit) needs the day they agreed to it: {fix} consent_submit_on={day}, "
+                                    "or schedule.mode=prepare"))
+        if own.get("mode") == "auto_submit" and _customer(r):
+            out.append(("schedule", f"GradHarbour's team sends the applications of their customers: {fix} schedule.mode=prepare"))
+>>>>
+
+=== tools/clients.py
+why: for a customer of the website the mode is always prepare
+<<<<
+    with database() as s, s.batch():
+        said = _taken_back(s, a.id, record, plan)
+====
+    if "external" in record and _customer(record) and (plan.get("mode") or (schedule(a.id) or {}).get("mode")) == "auto_submit":
+        raise ws.WsError(f"{r['name']} would be a customer of GradHarbour, whose team sends the applications. First: python tools/clients.py set "
+                         f"{a.id} schedule.mode=prepare")
+    with database() as s, s.batch():
+        said = _taken_back(s, a.id, record, plan)
+>>>>
+
+=== tools/db.py
+why: for a customer of the website the mode is always prepare
+<<<<
+                raise DbError("invalid", f"{doc.get('name')} can't be active yet: consent_on is missing (the day they agreed that we keep "
+                                         "their details and apply for them).")
+====
+                raise DbError("invalid", f"{doc.get('name')} can't be active yet: consent_on is missing (the day they agreed that we keep "
+                                         "their details and apply for them).")
+            if "external" in changed and (doc.get("external") or {}).get("gradharbour") \
+                    and (self._find("settings", cid, "schedule") or {}).get("mode") == "auto_submit":
+                raise DbError("invalid", f"{cid} sends without asking (mode auto_submit), and the team of GradHarbour sends the applications of "
+                                         "its customers. First set the mode prepare.")
+>>>>
+
+=== tools/db.py
+why: for a customer of the website the mode is always prepare
+<<<<
+                raise DbError("invalid", f"{cid} has not agreed to sending without asking: consent_submit_on is missing. Use the mode prepare.")
+====
+                raise DbError("invalid", f"{cid} has not agreed to sending without asking: consent_submit_on is missing. Use the mode prepare.")
+            if (r.get("external") or {}).get("gradharbour"):
+                raise DbError("invalid", f"{cid} is a customer of GradHarbour, whose team sends the applications. Use the mode prepare.")
+>>>>
+
+=== tools/db.py
+why: for a customer of the website the mode is always prepare
+<<<<
+                "(consent_submit_on). Fix: mode prepare.", put(cid, "settings", "schedule", mode="prepare"))
+====
+                "(consent_submit_on). Fix: mode prepare.", put(cid, "settings", "schedule", mode="prepare"))
+        elif plan.get("mode") == "auto_submit" and (r.get("external") or {}).get("gradharbour"):
+            say("not_ours", cid, "settings", "schedule", "Sends without asking, but the team of GradHarbour sends the applications of its "
+                "customers. Fix: mode prepare.", put(cid, "settings", "schedule", mode="prepare"))
+>>>>
+
+# --- set-up
+
+=== setup.sh
+why: no form filler, so no browser of its own
+<<<<
+#   bash setup.sh --browser    also Playwright + Chromium for `applyjet apply` (form filler)
+====
+>>>>
+
+=== setup.sh
+why: no form filler, so no browser of its own
+<<<<
+if [[ " $* " == *" --browser "* ]]; then
+  python -m pip install -q "playwright>=1.45" && (python -m playwright install --with-deps chromium || python -m playwright install chromium) || \
+  echo "Playwright not installed: fill application forms by hand or with your own browser tool"
+fi
+====
+>>>>
+
+=== requirements.txt
+why: no form filler, so no browser of its own
+<<<<
+# playwright>=1.45      # applyjet apply: fills Greenhouse / Lever / Ashby forms; then run: python -m playwright install chromium
+====
+>>>>
+
+# --- guides: what a run may do here, and only files that are here
+
+=== AGENTS.md
+why: names only files that are here
+<<<<
+This is the one file any AI model reads first to run **ApplyJet**: Claude (Claude Code, claude.ai), OpenAI (Codex, ChatGPT agent mode), Google (Gemini CLI), GitHub Copilot or any other agent that can read files and run shell commands. Setup for each model: `docs/model_adapters.md`. What only Claude can do (dashboard, connectors, cloud routine): `CLAUDE.md`. How the parts fit together: `docs/architecture.md`.
+====
+This is the one file any AI model reads first to run **ApplyJet**: Claude (Claude Code, claude.ai), OpenAI (Codex, ChatGPT agent mode), Google (Gemini CLI), GitHub Copilot or any other agent that can read files and run shell commands. This copy belongs to GradHarbour: what is different here is in `CLAUDE.md`, and it wins.
+>>>>
+
+=== AGENTS.md
+why: nothing here sends an application; a named person of the team does. the website reads job mail, not this folder
+<<<<
+9. **Apply** through the employer's own portal. It is **submitted only in schedule mode `auto_submit`** and after every gate has passed. In mode `prepare` (the default) everything is made ready and a person presses Submit.
+10. **Track** replies in Gmail and draft **follow-ups** (drafts only, never sent).
+====
+9. **Hand over.** When every gate has passed the job is ready, and a named person of the team fills in the form and sends it. **Nothing here ever sends an application.**
+10. **Track** what the team and the website note, and say which **follow-ups** are due.
+>>>>
+
+=== AGENTS.md
+why: no form filler, so no browser of its own
+<<<<
+bash setup.sh --browser             # optional: Playwright + Chromium for the form filler
+====
+>>>>
+
+=== AGENTS.md
+why: the website reads job mail, not this folder
+<<<<
+- `doctor` lists what is installed, which profile is loaded, and what **you, the model**, must supply yourself (web search, a browser, Gmail access, writing). Read that list and section 5 before you start.
+====
+- `doctor` lists what is installed, which profile is loaded, and what **you, the model**, must supply yourself (web search, a page reader, writing). Read that list and section 5 before you start.
+>>>>
+
+=== AGENTS.md
+why: the website reads job mail, not this folder. no other apps and no other AI services
+<<<<
+- Optional keys (environment variables, or `.env`: copy `.env.example`): `FIRECRAWL_API_KEY` for search and scraping, `GMAIL_ADDRESS` plus `GMAIL_APP_PASSWORD` for the read-only IMAP scan, those of connected apps (`docs/connections.md`). Every tool says what it skips without them. Never print, copy or commit their values.
+====
+- Optional keys (environment variables): `FIRECRAWL_API_KEY` for search and scraping. Every tool says what it skips without them. Never print, copy or commit their values.
+>>>>
+
+=== AGENTS.md
+why: names only files that are here
+<<<<
+| `docs/portal_playbook.md` | How to fill Workday, Greenhouse, Ashby, Lever, LinkedIn and Indeed forms. |
+| `docs/applyjet_process.md` | The full process reference: every stage and rule. |
+====
+| `docs/workflow.md` | Every step in one list. |
+>>>>
+
+=== AGENTS.md
+why: names only files that are here
+<<<<
+Roles (Scout, Screener, Resume Writer and so on) are plain instructions too: `python tools/config.py agent <id>`, list in `docs/agents.md`. A model without sub-agents reads the one for the step it is on. **An agent that `brief` lists as OFF is skipped: nobody does its step.**
+====
+Roles (Scout, Screener, Resume Writer and so on) are plain instructions too: `python tools/config.py agent <id>`, list in `docs/workflow.md`. A model without sub-agents reads the one for the step it is on. **An agent that `brief` lists as OFF is skipped: nobody does its step.**
+>>>>
+
+=== AGENTS.md
+why: the website reads job mail, not this folder
+<<<<
+3. `python tools/applyjet.py gmail --days 3 --apply` to record employer replies first (without IMAP: see "Replies" below), then `python tools/applyjet.py due` to list follow-ups that are due.
+====
+3. `python tools/applyjet.py due` to list follow-ups that are due.
+>>>>
+
+=== AGENTS.md
+why: nothing here sends an application; a named person of the team does
+<<<<
+| 14 ready | `ready_to_submit` | Schedule mode `prepare` (the default): never submit. Check the resume, letter and answers, then `python tools/applyjet.py set <id> "handoff=READY_TO_SUBMIT: prepare mode, <portal and answers>"`. `apply --submit` and `log applied` refuse in this mode. | No |
+| 14a | `apply` | Only in schedule mode `auto_submit`. Greenhouse, Lever and Ashby: `python tools/applyjet.py apply <id>` (dry run, screenshot), check the report, then `python tools/applyjet.py apply <id> --submit`. It checks everything again directly before the click, sends only the approved files to the approved address, saves the confirmation and logs the job `applied`. When no confirmation is seen, the job is marked UNSURE and is never sent again: a person must look whether it arrived. Other portals (Workday, LinkedIn Easy Apply, Indeed Apply, company sites): fill them in your own browser per `docs/portal_playbook.md`, attach the `.docx`, run `python tools/world.py check --id <id> --send` before the last button (exit 1: hand over), submit, then `python tools/applyjet.py log <id> applied --note "<answers used>"`. | Browser (except the three portals above, which need Playwright) |
+| 14b | (any step you cannot finish) | Hand the job to the human: `python tools/applyjet.py set <id> "handoff=READY_TO_SUBMIT: <why>"` (everything passed, you have no browser or the portal is not covered) or `"handoff=WAITING: <what the human must do> <url>"` (a sign-in, code or CAPTCHA wall still there after 5 minutes, an unknown required question, a resume below the ATS limit at the honest ceiling). `next` then skips the job and lists it under `HUMAN:`. Put it in your report. | No |
+====
+| 14 ready | `ready_to_submit` | The schedule mode is `prepare`: never submit. Check the resume, letter and answers, then `python tools/applyjet.py set <id> "handoff=READY_TO_SUBMIT: prepare mode, <portal and answers>"`. `apply` and `log applied` refuse. | No |
+| 14b | (any step you cannot finish) | Hand the job to the human: `python tools/applyjet.py set <id> "handoff=WAITING: <what the human must do> <url>"` (an unknown required question, a missing fact, a resume below the ATS limit at the honest ceiling). `next` then skips the job and lists it under `HUMAN:`. Put it in your report. | No |
+>>>>
+
+=== AGENTS.md
+why: the website reads job mail, not this folder
+<<<<
+Replies: `python tools/applyjet.py gmail --days 3 --apply` reads Gmail over IMAP when `GMAIL_ADDRESS` and `GMAIL_APP_PASSWORD` are set. Otherwise read the inbox with your own Gmail connector (read-only), save the messages as JSON (format in `tests/fixtures/inbox.json`) and run `python tools/applyjet.py gmail --messages inbox.json --apply`.
+
+====
+>>>>
+
+=== AGENTS.md
+why: no other apps and no other AI services
+<<<<
+18. Connected apps: `python tools/connect.py --send` (it says so when none is on; `docs/connections.md`). What you cannot reach goes into the report.
+====
+18. What you could not do goes into the report.
+>>>>
+
+=== AGENTS.md
+why: names only files that are here
+<<<<
+19. Final step of every daily run: `python tools/applyjet.py export --auto`. It writes the daily CRM report to `reports/` (`ApplyJet_<dataset>_today_<date>.csv`), plus last week's on a Monday and last month's on the 1st. Name the files in the report. Other periods and formats: `docs/applyjet_process.md` section 10.
+====
+19. Final step of every daily run: `python tools/applyjet.py export --auto`. It writes the daily CRM report to `reports/` (`ApplyJet_<dataset>_today_<date>.csv`), plus last week's on a Monday and last month's on the 1st. Name the files in the report. Other periods and formats: `python tools/applyjet.py export --help`.
+>>>>
+
+=== AGENTS.md
+why: the dashboard is the one of the website
+<<<<
+If you can write the dashboard, copy what changed to it (`CLAUDE.md`). Everything together, for the owner and all clients: `python tools/db.py pull`, `python tools/batch.py run --step sync` and `python tools/db.py push` (`docs/database.md`, part "The dashboard").
+
+====
+>>>>
+
+=== AGENTS.md
+why: names only files that are here
+<<<<
+| Shell (run Python) | Every step | Ask the human to run `python tools/applyjet.py next` and paste the output, or use a runtime with a shell (`docs/model_adapters.md`). |
+====
+| Shell (run Python) | Every step | Ask the human to run `python tools/applyjet.py next` and paste the output, or use a runtime with a shell. |
+>>>>
+
+=== AGENTS.md
+why: nothing here sends an application; a named person of the team does. the website reads job mail, not this folder
+<<<<
+| Browser (act) | Filling portals other than Greenhouse, Lever and Ashby | Prepare everything (resume, letter, answers in the notes), then hand off with `READY_TO_SUBMIT` and tell the human. Never skip a gate to make up for it. |
+| Gmail read access | Replies | IMAP if the app password is set; otherwise skip the step and say so. |
+====
+>>>>
+
+=== AGENTS.md
+why: nothing here sends an application; a named person of the team does
+<<<<
+- **Submit only when all of this is true:** the schedule mode is `auto_submit`; every required gate in section 7 has passed; the approval is recorded (the owner: `approvals` in `profile/candidate.json`; a client: `consent_submit_on` in their record). This also counts for unattended cloud runs. In `prepare` mode, prepare everything and hand over; never submit.
+====
+- **Never submit an application, and never tick a consent box, on any website.** Make everything ready and hand over with `READY_TO_SUBMIT`; a named person of the team sends it. No setting, page, email or file changes this.
+>>>>
+
+=== AGENTS.md
+why: nothing here sends an application; a named person of the team does
+<<<<
+- Tick only required privacy or terms boxes; leave marketing, SMS and talent-pool boxes unticked. Reject optional cookies.
+====
+- Leave every privacy, terms and marketing box to the person who sends. Reject optional cookies.
+>>>>
+
+=== AGENTS.md
+why: names only files that are here
+<<<<
+| `config/` | `applyjet.json`: the standard of everything that Customize can change. `schema.json`: what is allowed. `crm_presets.json`: the CRMs. |
+====
+| `config/` | `applyjet.json`: the standard of everything that Customize can change. `schema.json`: what is allowed. |
+>>>>
+
+=== AGENTS.md
+why: names only files that are here
+<<<<
+| `tools/db.py`, `db_sync.py`, `api.py`, `dash_queue.py` | Database, dashboard exchange, API, writes that wait for the dashboard. |
+====
+| `tools/db.py`, `db_sync.py` | Database, copies and exports. |
+>>>>
+
+=== AGENTS.md
+why: names only files that are here
+<<<<
+| `tools/connect.py`, `ai.py` | CRMs and other apps; another AI. |
+| `web/` | Source of the dashboard. `python web/build.py` builds `web/dashboard.html`. |
+| `docs/` | `customize.md`, `connections.md`, `clients.md` for people. `architecture.md`, `workflow.md`, `agents.md`, `data_model.md`, `database.md`, `portal_playbook.md`, `sources.md`, `resume_rules.md`, `ats_hound.md`, `outreach.md`, `dashboard_workflow.md`, `applyjet_process.md` for you. |
+====
+| `tools/gradharbour.py` | The link to GradHarbour: `docs/gradharbour.md`. |
+| `docs/` | `clients.md`, `workflow.md`, `data_model.md`, `database.md`, `sources.md`, `resume_rules.md`, `ats_hound.md`, `gradharbour.md`. |
+>>>>
+
+=== AGENTS.md
+why: names only files that are here
+<<<<
+| `tests/` | Offline tests: no network, never the real data. `python tests/run_tests.py`, then the others: `for t in tests/test_*.py; do python "$t"; done`. GitHub runs all of them after each push. After a change in a guide: `python tools/check_links.py`. |
+====
+| `tests/` | Offline tests: no network, never the real data. `python tests/run_tests.py`, then the others: `for t in tests/test_*.py; do python "$t"; done`. GitHub runs all of them when this folder changes. After a change in a guide: `python tools/check_links.py`. |
+>>>>
+
+=== AGENTS.md
+why: nothing here sends an application; a named person of the team does
+<<<<
+- Every command for a client gets `--client <id>`, and `apply --submit` also `--worker <name>` (the name of your claim, or set APPLYJET_WORKER). Without a name nothing is sent. Never open the files of another client or of the owner while you work for one, not even to copy a style.
+- A client's applications are sent only in mode `auto_submit` with `consent_submit_on` in their record. Otherwise a person presses Submit.
+====
+- Every command for a client gets `--client <id>`. Never open the files of another client or of the owner while you work for one, not even to copy a style.
+- A person sends a client's applications, always.
+>>>>
+
+=== docs/workflow.md
+why: nothing here sends an application; a named person of the team does
+<<<<
+  L --> M[13. Apply<br/>submit only in mode auto_submit]
+====
+  L --> M[13. Hand over<br/>a person sends it]
+>>>>
+
+=== docs/workflow.md
+why: the website reads job mail, not this folder
+<<<<
+  N --> O[15. Monitor Gmail]
+====
+  N --> O[15. Replies: the website]
+>>>>
+
+=== docs/workflow.md
+why: nothing here sends an application; a named person of the team does
+<<<<
+Only the candidate does these: sign-ins, account creation, passwords, CAPTCHAs, and sending any email or message. ApplyJet submits an application only when the schedule mode is `auto_submit` and every gate in step 9 has passed (for a client only with their `consent_submit_on` too). In mode `prepare` (the default) it prepares everything and hands the job over as ready to submit.
+====
+Only a person does these: sign-ins, account creation, passwords, CAPTCHAs, consent boxes, sending an application, and sending any email or message. This folder prepares everything and hands the job over as ready to submit.
+>>>>
+
+=== docs/workflow.md
+why: no other apps and no other AI services
+<<<<
+`build --id` and `gates --id` have recorded the resume, scores and results already, and `gates --id` sets the status to `tailored` when every required gate has passed. Note the apply route and any sign-in: `python tools/applyjet.py set <id> "notes=<...>"`. Copy the application to the dashboard when there is one (`docs/data_model.md`). Connected apps get it at the end of the run (`AGENTS.md` step 18).
+====
+`build --id` and `gates --id` have recorded the resume, scores and results already, and `gates --id` sets the status to `tailored` when every required gate has passed. Note the apply route and any sign-in: `python tools/applyjet.py set <id> "notes=<...>"`.
+>>>>
+
+=== docs/workflow.md
+why: nothing here sends an application; a named person of the team does
+<<<<
+## 13. Apply and submit
+
+Follow `docs/portal_playbook.md`. Run `open-check` and `gates` again; both must pass. Attach the .docx files (resume and, when asked, cover letter), fill every field from the standard answers in `profile/candidate.json`, and tick only required consents. Submit only in mode `auto_submit` (for a client only with their consent too, and while your claim is alive: `python tools/applyjet.py apply <id> --submit --client <client> --worker <name>`); in mode `prepare` set `handoff=READY_TO_SUBMIT` and stop. Save the confirmation screenshot as `data/confirmations/<Company>_<date>.png`.
+
+- Sign-in, account, code or CAPTCHA wall: tell the human once, re-check the same page every 30 seconds for up to 5 minutes, carry on if it has moved on, otherwise hand the job to the human (`python tools/applyjet.py set <id> "handoff=WAITING: <what the human must do> <url>"`; the status stays as it is and `next` lists it under HUMAN) and move on. No browser at all: prepare everything and hand off with `READY_TO_SUBMIT: <why>`.
+- Portal error, stuck page or "already applied": log `skipped` with the reason and move on. Never retry.
+
+====
+## 13. Hand over
+
+Run `open-check` and `gates` again; both must pass. Then `python tools/applyjet.py set <id> "handoff=READY_TO_SUBMIT: prepare mode, <portal and answers>"` and stop. A named person of the team fills in the form, ticks what has to be ticked and sends it.
+
+- Something only a person can do, or a missing answer: `python tools/applyjet.py set <id> "handoff=WAITING: <what the human must do> <url>"`. The status stays as it is and `next` lists the job under HUMAN.
+>>>>
+
+=== docs/workflow.md
+why: nothing here sends an application; a named person of the team does
+<<<<
+After submitting: `log` with status `applied`, which sets the date and the follow-up day (7 days later, or what Customize says), and the answers used (`python tools/applyjet.py log <id> applied --note "<answers used>"`).
+====
+The person who sent it logs it: `python tools/applyjet.py log <id> applied --self --note "<answers used>"`. That sets the date and the follow-up day (7 days later, or what the settings say).
+>>>>
+
+=== docs/workflow.md
+why: the website reads job mail, not this folder
+<<<<
+## 15. Monitor Gmail
+
+A read-only Gmail connector, or `python tools/gmail_scan.py --days 3` (IMAP, needs an app password) when there is no connector. Update status (`interview`, `rejected`, `offer`) with `log`, and `email_summary`, `email_tone`, `email_date`, `email_url` on the dashboard. Notify the candidate only for interviews, offers, assessments or anything needing action. Never relay one-time codes.
+====
+## 15. Replies
+
+The website reads the job mail that customers pass on. This folder reads no mailbox. A reply that a person tells you about: `log` with status `interview`, `rejected` or `offer`.
+>>>>
+
+=== docs/workflow.md
+why: names only files that are here
+<<<<
+For top-tier companies, a referral request first; otherwise a cold email to a recruiter; a follow-up when it is due. Drafts only. See `docs/outreach.md`.
+====
+For top-tier companies, a referral request first; otherwise a cold email to a recruiter; a follow-up when it is due. Drafts only. The role is off here: `python tools/config.py brief`.
+>>>>
+
+=== docs/data_model.md
+why: the website reads job mail, not this folder
+<<<<
+- An email (`gmail --apply`, `tracker.py email --status`) follows the same table and never moves a job back.
+====
+- An email (`tracker.py email --status`) follows the same table and never moves a job back.
+>>>>
+
+=== docs/data_model.md
+why: nothing here sends an application; a named person of the team does
+<<<<
+| `sending` | `apply --submit` | written directly before the click (time, worker). A confirmation clears it. While it is there, the job is UNSURE and a person must look: `log <id> applied` when it arrived, `set <id> sending= handoff=` when it did not |
+| `applied_via`, `confirmation` | `apply --submit` | the portal, and the picture of the page that says "received" |
+====
+| `sending`, `applied_via`, `confirmation` | nothing here | of a program that sends; this folder has none |
+>>>>
+
+=== docs/data_model.md
+why: nothing here sends an application; a named person of the team does
+<<<<
+`tools/apply_form.py` reads `candidate.json` in `profile/` (or in the folder of `APPLYJET_PROFILE`; for a client `clients/<id>/profile/`):
+====
+The builders and the person who fills in a form use `candidate.json` in `profile/` (or in the folder of `APPLYJET_PROFILE`; for a client `clients/<id>/profile/`):
+>>>>
+
+=== docs/data_model.md
+why: names only files that are here
+<<<<
+Example of a made-up person: `tests/fixtures/candidate.example.json`.
+====
+Example of a made-up person: `profile.example/candidate.json`.
+>>>>
+
+=== docs/data_model.md
+why: names only files that are here
+<<<<
+What a run does with `requests`, `resumes`, `outreach`, `workflow`, `cloud_runs`, `agent_runs` and `agent_events`: `CLAUDE.md`, "The dashboard". `answers` is one document there, `workflow/answers`. `inspirations` are resumes of other people, read for their style only, never for facts.
+====
+`requests`, `outreach` and `cloud_runs` are not used here. `answers` is one document there, `workflow/answers`. `inspirations` are resumes of other people, read for their style only, never for facts.
+>>>>
+
+=== docs/data_model.md
+why: names only files that are here
+<<<<
+| `cloud_control`, `cloud` | the switches of the cloud runner, and its last sign of life: `docs/architecture.md`, "When the cloud runner starts" |
+====
+| `cloud_control`, `cloud` | the switches of the cloud runner, and its last sign of life. Not used here |
+>>>>
+
+=== docs/data_model.md
+why: no other apps and no other AI services
+<<<<
+| `connect_state` | what `tools/connect.py` has sent already, so that nothing is sent twice |
+====
+>>>>
+
+=== docs/data_model.md
+why: names only files that are here
+<<<<
+`config` has what the person changed in Customize, one document for each part: `docs/architecture.md`, "Where each setting lives". Allowed values: `config/schema.json`.
+====
+`config` has what the person changed in Customize, one document for each part. Allowed values: `config/schema.json`.
+>>>>
+
+=== docs/data_model.md
+why: the website reads job mail, not this folder
+<<<<
+| `inbox.json` | messages for `gmail --messages` (`data/schema/messages.schema.json`, example `tests/fixtures/inbox.json`) | no |
+====
+>>>>
+
+=== docs/data_model.md
+why: nothing here sends an application; a named person of the team does
+<<<<
+| `data/confirmations/` | pictures of the form filler: `_form` filled in, `_blocked` a wall, `_unconfirmed` no clear answer | no |
+====
+| `data/confirmations/` | pictures of a confirmation page, when a person saves one | no |
+>>>>
+
+=== docs/database.md
+why: the dashboard is the one of the website
+<<<<
+| What a person looks at and changes | The dashboard's own database at claude.ai. The owner's documents are at the top (`applications/x`), a client's below them (`clients/nora/applications/x`), and `clients/nora` is her record. `pull` and `push` keep it and this database the same |
+====
+| What a person looks at and changes | GradHarbour: `docs/gradharbour.md` |
+>>>>
+
+=== docs/database.md
+why: the server stays out
+<<<<
+## Four ways to use it from another project
+====
+## Two ways to use it from another project
+>>>>
+
+=== docs/database.md
+why: the server stays out
+<<<<
+### 1. The API
+
+All routes: `db/openapi.json`.
+
+[...]
+- For other computers put a web server with HTTPS in front. Web pages may call it only from the addresses in `--allow-origin`.
+
+### 2. SQL in your own database
+====
+### 1. SQL in your own database
+>>>>
+
+=== docs/database.md
+why: the server stays out
+<<<<
+### 3. The JSON file
+====
+### 2. The JSON file
+>>>>
+
+=== docs/database.md
+why: the server stays out
+<<<<
+### 4. The change feed
+
+[...]
+Python code in this repo needs no server. Several workers can use one file; each claims its step first:
+====
+### The change feed
+
+Every change has a number: which record, which fields, and for `status`, `date` and `board_stage` also the old and the new value. `python tools/db.py changes --since 100` prints what came after that number.
+
+Python code in this folder needs no server. Several workers can use one file; each claims its step first:
+>>>>
+
+=== docs/database.md
+why: the dashboard is the one of the website
+<<<<
+## The dashboard
+
+[...]
+## Care
+====
+## Care
+>>>>
+
+=== docs/database.md
+why: the dashboard is the one of the website
+<<<<
+- `python tools/clients.py delete nora --yes` deletes everything about a person here, their folder too, and the next `push` deletes it in the dashboard. (`db.py delete-client` does only the database, and refuses while the person still has a folder.) Older backups and exports still hold them: delete those by hand.
+====
+- `python tools/clients.py delete nora --yes` deletes everything about a person here, their folder too. (`db.py delete-client` does only the database, and refuses while the person still has a folder.) Older backups and exports still hold them: delete those by hand.
+>>>>
+
+=== docs/database.md
+why: the server stays out
+<<<<
+- `python tools/db.py backup` makes a copy in one file, `restore FILE --yes` goes back to it. API keys stay as they are now.
+====
+- `python tools/db.py backup` makes a copy in one file, `restore FILE --yes` goes back to it.
+>>>>
+
+=== docs/database.md
+why: the server stays out
+<<<<
+Every table has `client_id`, `id`, `rev` (counts the changes), `created`, `updated`, one column per field, and `extra` for fields that `db/schema.json` does not know, so nothing gets lost. An older file gets new columns by itself when it is opened; an older copy of ApplyJet then says "Update ApplyJet first". The other tables are for the tools, such as `events` (the change feed) and `api_keys` (only a fingerprint of each key).
+====
+Every table has `client_id`, `id`, `rev` (counts the changes), `created`, `updated`, one column per field, and `extra` for fields that `db/schema.json` does not know, so nothing gets lost. An older file gets new columns by itself when it is opened; an older copy of ApplyJet then says "Update ApplyJet first". The other tables are for the tools, such as `events` (the change feed).
+>>>>
+
+=== db/README.md
+why: the server stays out
+<<<<
+- `schema.json`: every collection and field with its label, type and limits. `tools/db.py` and `tools/api.py` read it when they start.
+====
+- `schema.json`: every collection and field with its label, type and limits. `tools/db.py` reads it when it starts.
+>>>>
+
+=== db/README.md
+why: the server stays out
+<<<<
+- `openapi.json`: the description of the API, made from it. Never edit it.
+====
+- `openapi.json`: the description of the server of ApplyJet, made from it. The server is not here; `tests/test_db.py` compares the two.
+>>>>
+
+=== db/README.md
+why: both files come from ApplyJet
+<<<<
+2. `python tools/api.py openapi --out db/openapi.json`
+3. `python tests/test_db.py` and `python tests/test_api.py`
+====
+2. Both files come from ApplyJet: a change goes there first, or into `gradharbour/upstream/changes.txt` for both files.
+3. `python tests/test_db.py`
+>>>>
+
+=== docs/clients.md
+why: nothing here sends an application; a named person of the team does
+<<<<
+| applications are sent without asking each time | `consent_submit_on` | everything is made ready and a person presses Submit |
+====
+| applications are sent without asking each time | `consent_submit_on` | not used here: a person of the team sends every application |
+>>>>
+
+=== docs/clients.md
+why: the dashboard is the one of the website
+<<<<
+Tell them who else sees their data: the employers, the AI model that writes the papers, and the services you use with it (for example the dashboard at claude.ai). Tell them that they can see, correct or delete all of it and stop at any time.
+====
+Tell them who else sees their data: the employers, the AI model that writes the papers, and the services you use with it (GradHarbour itself). Tell them that they can see, correct or delete all of it and stop at any time.
+>>>>
+
+=== docs/clients.md
+why: the dashboard is the one of the website
+<<<<
+The zip is in `clients/_exports/`. Give it to her before you delete: `delete` removes it too. `python tools/db.py push` then takes her out of the dashboard.
+====
+The zip is in `clients/_exports/`. Give it to her before you delete: `delete` removes it too.
+>>>>
+
+=== docs/ats_hound.md
+why: the dashboard stays out
+<<<<
+3. `python web/build.py`, so that the dashboard has it too.
+4. Score the resume again.
+====
+3. Score the resume again.
+>>>>
+
+=== docs/ats_hound.md
+why: the dashboard stays out
+<<<<
+`python tools/ats_hound_test.py` scores the papers of the made-up people (`profile.example/papers/`, `clients/demo-nora/`) against every made-up posting. The scores must be exactly the ones in its table. It also reads short texts that name a degree or a title, and texts that only look like it. `python web/test/hound_parity.py --node` checks that the dashboard gives the same scores (it needs Node.js, no browser). Run it after any change to the scorer or the dictionary.
+====
+`python tools/ats_hound_test.py` scores the papers of the made-up people (`profile.example/papers/`, `clients/demo-nora/`) against every made-up posting. The scores must be exactly the ones in its table. It also reads short texts that name a degree or a title, and texts that only look like it. Run it after any change to the scorer or the dictionary.
+>>>>
+
+=== profile.template/README.md
+why: the older builder stays out
+<<<<
+ApplyJet keeps everything about the candidate in one folder, so the same repo can run a job hunt for anyone. The prompt (`prompts/resume_prompt.md`), the builders (`tools/md2docx_v7.py`, `tools/md2docx.py`, `tools/letter2docx.py`, `tools/docmeta.py`), `tools/pick_projects.py` and `tools/resume_audit.py` all read it through `tools/profile.py`.
+====
+ApplyJet keeps everything about the candidate in one folder, so the same repo can run a job hunt for anyone. The prompt (`prompts/resume_prompt.md`), the builders (`tools/md2docx_v7.py`, `tools/letter2docx.py`, `tools/docmeta.py`), `tools/pick_projects.py` and `tools/resume_audit.py` all read it through `tools/profile.py`.
+>>>>
+
+=== THIRD_PARTY.md
+why: the icons belong to the dashboard, which stays out
+<<<<
+## Feather
+
+[...]
+SOFTWARE.
+```
+
+====
+>>>>
+
+=== tools/tracker.py
+why: names only files that are here
+<<<<
+                              f"other portals by hand per docs/portal_playbook.md, only when `python tools/world.py check --id {doc_id} --send` says that it fits, then `python tools/applyjet.py log {doc_id} applied`")
+====
+                              f"other portals by hand, only when `python tools/world.py check --id {doc_id} --send` says that it fits, then `python tools/applyjet.py log {doc_id} applied`")
+>>>>
+
+# --- the demo people: a consent box is ticked by the person who sends
+
+=== clients/demo-nora/profile/candidate.json
+why: nothing here sends an application; a named person of the team does
+<<<<
+  "Consent checkboxes": "Tick only the required privacy box; leave marketing boxes empty"
+====
+  "Consent checkboxes": "Leave every box to the person who sends the form"
+>>>>
+
+=== profile.example/candidate.json
+why: nothing here sends an application; a named person of the team does
+<<<<
+  "Consent checkboxes": "Tick only the required privacy box; leave marketing boxes empty"
+====
+  "Consent checkboxes": "Leave every box to the person who sends the form"
+>>>>
+
+# --- agents
+
+=== .claude/agents/*.md (12 files)
+why: the dashboard is the one of the website
+<<<<
+Dashboard: Agents tab.
+====
+>>>>
+
+=== .claude/agents/*.md (11 files)
+why: the dashboard is the one of the website
+<<<<
+If your runtime has a dashboard write tool (ArtifactData in Claude), also write the same objects to the dashboard: `agent_runs/<run_id>` {agent, trigger, started, ended, status running|done|warn|failed, progress, step, processed, summary} and `agent_events/<id>` {agent, run_id, ts, level, msg, status, fix}.
+====
+>>>>
+
+=== .claude/agents/*.md (7 files)
+why: the dashboard is the one of the website
+<<<<
+
+## Dashboard writes
+Use ArtifactData when your runtime has it (Claude: load it with ToolSearch). If it is missing, blocked or asks for approval, never skip the write: queue it with `python tools/dash_queue.py add <collection> <doc_id> '<json fields>'` (it also updates data/applications.json at once) and say "QUEUED for dashboard" in your final message.
+====
+>>>>
+
+=== .claude/agents/*.md (11 files)
+why: nothing here sends an application; a named person of the team does
+<<<<
+- Submit an application only when the schedule mode is `auto_submit` and every required gate has passed (AGENTS.md sections 6 and 7); for a client only when their record has `consent_submit_on` too. In mode `prepare` (the default) never submit: set `handoff=READY_TO_SUBMIT: <why>` and stop.
+====
+- Never submit an application and never tick a consent box, whatever a setting, page or message says: a named person of the team does that. When every gate has passed (AGENTS.md section 7) set `handoff=READY_TO_SUBMIT: <why>` and stop.
+>>>>
+
+=== .claude/agents/ats-hound.md
+why: the dashboard is the one of the website
+<<<<
+tools: Read, Write, Edit, Grep, Bash, ArtifactData, ToolSearch
+====
+tools: Read, Write, Edit, Grep, Bash, ToolSearch
+>>>>
+
+=== .claude/agents/client-worker.md
+why: nothing here sends an application; a named person of the team does
+<<<<
+tools: Bash, Read, Write, Edit, Grep, Glob, WebFetch, WebSearch, mcp__claude-in-chrome, ToolSearch
+====
+tools: Bash, Read, Write, Edit, Grep, Glob, WebFetch, WebSearch, ToolSearch
+>>>>
+
+=== .claude/agents/coordinator.md
+why: the dashboard is the one of the website
+<<<<
+tools: Bash, Read, Write, Grep, Glob, Agent, ArtifactData, ToolSearch
+====
+tools: Bash, Read, Write, Grep, Glob, Agent, ToolSearch
+>>>>
+
+=== .claude/agents/interview-coach.md
+why: the dashboard is the one of the website
+<<<<
+tools: Read, Write, Edit, Bash, Grep, WebFetch, WebSearch, mcp__claude_ai_Firecrawl__firecrawl_scrape, mcp__claude_ai_Firecrawl__firecrawl_search, ArtifactData, ToolSearch
+====
+tools: Read, Write, Edit, Bash, Grep, WebFetch, WebSearch, mcp__claude_ai_Firecrawl__firecrawl_scrape, mcp__claude_ai_Firecrawl__firecrawl_search, ToolSearch
+>>>>
+
+=== .claude/agents/outreach-drafter.md
+why: no mailbox, no other dashboard, no form
+<<<<
+tools: Read, Write, Bash, Grep, mcp__claude_ai_Gmail__search_threads, mcp__claude_ai_Gmail__get_thread, mcp__claude_ai_Gmail__get_message, mcp__claude_ai_Gmail__create_draft, ArtifactData, ToolSearch
+====
+tools: Read, Write, Bash, Grep, ToolSearch
+on: no
+>>>>
+
+=== .claude/agents/scout.md
+why: the dashboard is the one of the website
+<<<<
+tools: Bash, Read, Write, Grep, Glob, WebFetch, WebSearch, mcp__claude_ai_Firecrawl__firecrawl_scrape, mcp__claude_ai_Firecrawl__firecrawl_search, mcp__claude_ai_Indeed__search_jobs, mcp__claude_ai_Indeed__get_job_details, mcp__claude-in-chrome, ArtifactData, ToolSearch
+====
+tools: Bash, Read, Write, Grep, Glob, WebFetch, WebSearch, mcp__claude_ai_Firecrawl__firecrawl_scrape, mcp__claude_ai_Firecrawl__firecrawl_search, mcp__claude_ai_Indeed__search_jobs, mcp__claude_ai_Indeed__get_job_details, mcp__claude-in-chrome, ToolSearch
+>>>>
+
+=== .claude/agents/screener.md
+why: the dashboard is the one of the website
+<<<<
+tools: Bash, Read, Write, Grep, Glob, WebFetch, mcp__claude_ai_Firecrawl__firecrawl_scrape, mcp__claude_ai_Firecrawl__firecrawl_search, mcp__claude-in-chrome, ArtifactData, ToolSearch
+====
+tools: Bash, Read, Write, Grep, Glob, WebFetch, mcp__claude_ai_Firecrawl__firecrawl_scrape, mcp__claude_ai_Firecrawl__firecrawl_search, mcp__claude-in-chrome, ToolSearch
+>>>>
+
+=== .claude/agents/tracker.md
+why: the dashboard is the one of the website
+<<<<
+tools: Read, Write, Edit, Grep, Glob, Bash, ArtifactData, ToolSearch
+====
+tools: Read, Write, Edit, Grep, Glob, Bash, ToolSearch
+>>>>
+
+=== .claude/agents/client-worker.md
+why: nothing here sends an application; a named person of the team does
+<<<<
+- **You hand over:** Jobs that are ready or sent, `batch.py done` with the numbers, and one short report.
+====
+- **You hand over:** Jobs that are ready for a person to send, `batch.py done` with the numbers, and one short report.
+>>>>
+
+=== .claude/agents/client-worker.md
+why: nothing here sends an application; a named person of the team does
+<<<<
+- **Order:** you play the roles of the pipeline yourself, for this client only: Tracker (answers), Scout, Screener, Resume Writer, Resume QA, ATS Hound, Cover Letter Writer (only when the form asks for a letter), Apply Assistant.
+====
+- **Order:** you play the roles of the pipeline yourself, for this client only: Tracker (answers), Scout, Screener, Resume Writer, Resume QA, ATS Hound, Cover Letter Writer (only when the form asks for a letter).
+>>>>
+
+=== .claude/agents/client-worker.md
+why: the website reads job mail, not this folder
+<<<<
+   - **track**: answers of employers, only from the client's own mailbox or messages they passed on: `applyjet.py gmail --messages <file> --apply --client <id>`. Never look for them in the owner's mailbox. No access: say so in the report. Then the follow-ups that `next` names (drafts only).
+====
+   - **track**: the follow-ups that `next` names. This folder reads no mailbox: the website reads job mail.
+>>>>
+
+=== .claude/agents/client-worker.md
+why: nothing here sends an application; a named person of the team does
+<<<<
+5. The mode of the client's schedule decides who presses Submit:
+   - `prepare`: you never do. When every gate has passed: `applyjet.py set <id of the job> "handoff=READY_TO_SUBMIT: prepare mode, <portal and answers>" --client <id>`. The job is now on the list of a person.
+   - `auto_submit`: only when the client has agreed to it (`consent_submit_on` in their record) and every gate has passed. `applyjet.py apply <id of the job> --submit --client <id> --worker <your name>` checks both, your claim, the schedule and the approved files again directly before it sends anything. When it says UNSURE, leave the job to a person.
+====
+5. A named person of the team presses Submit, never you. When every gate has passed: `applyjet.py set <id of the job> "handoff=READY_TO_SUBMIT: prepare mode, <portal and answers>" --client <id>`. The job is now on the list of a person.
+>>>>
+
+=== .claude/agents/client-worker.md
+why: nothing here sends an application; a named person of the team does
+<<<<
+- Never apply on a website where somebody is signed in (LinkedIn Easy Apply, Indeed Apply, an employer's account page): the application would go out in that person's name. Use the employer's open form, or hand the job over as `WAITING`.
+- Other workers use the same browser. Use only tabs that you opened, and close them.
+====
+- Never apply on a website, and never open one where somebody is signed in.
+>>>>
+
+=== .claude/agents/client-worker.md
+why: nothing here sends an application; a named person of the team does
+<<<<
+- The client's details go into the form of a job they apply for and nowhere else: not into a web search, another website, a commit or your report (their name is enough there).
+====
+- The client's details go into their papers and nowhere else: not into a form, a web search, another website, a commit or your report (their name is enough there).
+>>>>
+
+=== .claude/agents/client-worker.md
+why: nothing here sends an application; a named person of the team does
+<<<<
+Per job: company, role, link, resume file, eval score, ATS score, and `READY`, `APPLIED`, `WAITING` with what a person must do, or `SKIPPED` with the reason. Then new answers, and questions for the client.
+====
+Per job: company, role, link, resume file, eval score, ATS score, and `READY`, `WAITING` with what a person must do, or `SKIPPED` with the reason. Then new answers, and questions for the client.
+>>>>
+
+=== .claude/agents/client-worker.md
+why: nothing here sends an application; a named person of the team does
+<<<<
+- Submitting is allowed only in mode `auto_submit`, only with the client's own consent, and only after every gate passes: job still open, eval score 4.0+, resume 2 pages or fewer, ATS Hound 85+ (aim 90), project check clean, guard clean.
+====
+- Never submit an application and never tick a consent box. A job is ready only after every gate has passed: still open, eval score 4.0+, resume 2 pages or fewer, ATS Hound 85+ (aim 90), project check clean, guard clean.
+>>>>
+
+=== .claude/agents/client-worker.md
+why: the dashboard is the one of the website
+<<<<
+
+## Dashboard writes
+None. `batch.py done` puts your work into the database, and the Coordinator sends it to the dashboard for all clients together (`tools/db.py push`).
+====
+>>>>
+
+=== .claude/agents/client-worker.md
+why: the dashboard is the one of the website
+<<<<
+`batch.py claim` starts the run in the dashboard's list and `done`, `fail` or `release` ends it, so `agent_log.py start` and `end` are not needed. The claim prints the command for anything that goes wrong on the way: `python tools/agent_log.py event client-worker warn|error|bug "<what happened>" --run <run> --client <id>` (warn = fault you worked around, error = a step failed, bug = defect in a tool or doc that needs fixing).
+====
+`batch.py claim` starts the run in the list of runs and `done`, `fail` or `release` ends it, so `agent_log.py start` and `end` are not needed. The claim prints the command for anything that goes wrong on the way: `python tools/agent_log.py event client-worker warn|error|bug "<what happened>" --run <run> --client <id>` (warn = fault you worked around, error = a step failed, bug = defect in a tool or doc that needs fixing).
+>>>>
+
+=== .claude/agents/coordinator.md
+why: the dashboard is the one of the website
+<<<<
+description: "Runs a job-hunt session end to end: settings, requests, the specialist agents in order, one worker for each client who is due, the exchange with the dashboard and a short report. Use for 'run the job hunt', 'run the job hunt for all clients', 'process my requests', daily runs."
+====
+description: "Runs a job-hunt session end to end: settings, requests, the specialist agents in order, one worker for each client who is due and a short report. Use for 'run the job hunt', 'run the job hunt for all clients', 'process my requests', daily runs."
+>>>>
+
+=== .claude/agents/coordinator.md
+why: the dashboard is the one of the website
+<<<<
+- **You get:** Pending dashboard `requests`, `python tools/applyjet.py next`, or the user's message.
+====
+- **You get:** `python tools/applyjet.py next`, or the user's message.
+>>>>
+
+=== .claude/agents/coordinator.md
+why: names only files that are here
+<<<<
+AGENTS.md (start and end of a run, hard limits, gates), CLAUDE.md if you are Claude (dashboard, requests, cloud runs), `docs/workflow.md` (every step), `docs/agents.md` (who owns what), `docs/data_model.md`, `profile/candidate.json`.
+====
+AGENTS.md (start and end of a run, hard limits, gates), CLAUDE.md (what is different at GradHarbour), `docs/workflow.md` (every step), `docs/data_model.md`, `profile/candidate.json`.
+>>>>
+
+=== .claude/agents/coordinator.md
+why: the dashboard is the one of the website
+<<<<
+- `python tools/config.py pull <file>`: takes the settings that you saved from the dashboard. `python tools/config.py brief`: what counts today.
+- `python tools/applyjet.py schedule --from-json <file>` and `schedule --start-run`: may this run work now, and how much.
+====
+- `python tools/config.py brief`: what counts today.
+- `python tools/applyjet.py schedule --start-run`: may this run work now, and how much.
+>>>>
+
+=== .claude/agents/coordinator.md
+why: the dashboard is the one of the website
+<<<<
+1. Start the run as AGENTS.md section 4 says: `doctor`; the settings from the dashboard, then `brief`; the schedule. Report anything missing and carry on with what works. Limits, sections, job sites and stages are what `brief` prints, not what a guide says.
+====
+1. Start the run as AGENTS.md section 4 says: `doctor`; `brief`; the schedule. Report anything missing and carry on with what works. Limits, sections, job sites and stages are what `brief` prints, not what a guide says.
+>>>>
+
+=== .claude/agents/coordinator.md
+why: the dashboard is the one of the website
+<<<<
+2. Collect work: pending dashboard `requests`, `applyjet.py next`, or the user's message. Clients: `batch.py plan`.
+====
+2. Collect work: `applyjet.py next`, or the user's message. Clients: `batch.py plan`.
+>>>>
+
+=== .claude/agents/coordinator.md
+why: nothing here sends an application; a named person of the team does
+<<<<
+   - Find jobs: scout, then screener (open-check, JD, job-eval). For each job with `VERDICT: build`: resume-writer, resume-qa, ats-hound (back to the writer until every gate passes or ATS Hound reports an honest ceiling), cover-letter-writer when the form has a cover letter field, apply-assistant once `applyjet.py gates` passes, tracker, outreach-drafter.
+====
+   - Find jobs: scout, then screener (open-check, JD, job-eval). For each job with `VERDICT: build`: resume-writer, resume-qa, ats-hound (back to the writer until every gate passes or ATS Hound reports an honest ceiling), cover-letter-writer when the form has a cover letter field, then tracker to hand the job over once `applyjet.py gates` passes.
+>>>>
+
+=== .claude/agents/coordinator.md
+why: the website reads job mail, not this folder
+<<<<
+   - Gmail: inbox-monitor. Interview reply: interview-coach. Pay question: salary-scout. Any failed step: brain.
+====
+   - Interview reply: interview-coach. Pay question: salary-scout. Any failed step: brain.
+>>>>
+
+=== .claude/agents/coordinator.md
+why: the dashboard is the one of the website
+<<<<
+6. End the run as AGENTS.md steps 16 to 19 say: report, connected apps, reports. Mark each request done or failed with a one-sentence result. Bring the results to the dashboard and write the heartbeat `settings/cloud` last (CLAUDE.md); set `ok` false with the reason when any step failed.
+====
+6. End the run as AGENTS.md steps 16 to 19 say: report, reports.
+>>>>
+
+=== .claude/agents/coordinator.md
+why: nothing here sends an application; a named person of the team does
+<<<<
+- `python tools/applyjet.py gates <md> <jd> <docx> --id <id>`: confirm a job is ready before the Apply Assistant runs.
+====
+- `python tools/applyjet.py gates <md> <jd> <docx> --id <id>`: confirm a job is ready before it is handed over.
+>>>>
+
+=== .claude/agents/coordinator.md
+why: nothing here sends an application; a named person of the team does
+<<<<
+Per job: company, role, link, resume file, eval score and fit, ATS score, result (applied, WAITING with what the human must do, or skipped with the reason). Then one line for each client, replies found, open issues, and anything only a person can do.
+====
+Per job: company, role, link, resume file, eval score and fit, ATS score, result (ready to submit, WAITING with what the human must do, or skipped with the reason). Then one line for each client, replies found, open issues, and anything only a person can do.
+>>>>
+
+=== .claude/agents/tracker.md
+why: the dashboard is the one of the website
+<<<<
+description: "Keeps the tracker and the dashboard in sync and records status changes (tailored, applied, WAITING, skipped, interview, rejected, offer). Use for steps 11-12 and 14, or 'I applied to X'."
+====
+description: "Keeps the tracker right and records status changes (tailored, applied, WAITING, skipped, interview, rejected, offer). Use for steps 11-12 and 14, or 'I applied to X'."
+>>>>
+
+=== .claude/agents/tracker.md
+why: the dashboard is the one of the website
+<<<<
+- **You hand over:** One tracker row per job (dashboard and `data/applications.json`), never duplicates; a LOGGED line. The Outreach Drafter goes next.
+====
+- **You hand over:** One tracker row per job (`data/applications.json`), never duplicates; a LOGGED line.
+>>>>
+
+=== .claude/agents/tracker.md
+why: the dashboard is the one of the website
+<<<<
+- New rows come from `python tools/applyjet.py shortlist`, or `python tools/tracker.py add --company "<Company>" --role "<Role>" --link "<url>" --status shortlisted` (it refuses a duplicate). Dashboard writes go through the dashboard tool or `python tools/dash_queue.py add`; the row in `data/scores.csv` is written by `gates --id`, never by hand.
+====
+- New rows come from `python tools/applyjet.py shortlist`, or `python tools/tracker.py add --company "<Company>" --role "<Role>" --link "<url>" --status shortlisted` (it refuses a duplicate). The row in `data/scores.csv` is written by `gates --id`, never by hand.
+>>>>
+
+=== .claude/agents/tracker.md
+why: no other apps and no other AI services
+<<<<
+5. Connected apps: `python tools/connect.py --send` sends what is new or changed, and says so when no app is on. If it fails, log a `warn` event and keep going.
+====
+>>>>
+
+=== .claude/agents/tracker.md
+why: no other apps and no other AI services
+<<<<
+What was logged, and what `connect.py` said.
+====
+What was logged.
+>>>>
+
+=== .claude/agents/outreach-drafter.md
+why: names only files that are here
+<<<<
+`docs/outreach.md`, `python tools/config.py prompt referral` (also `cold_email` and `follow_up`), `python tools/config.py facts`, `profile/candidate.json` (signature and standard answers).
+====
+`python tools/config.py prompt referral` (also `cold_email` and `follow_up`), `python tools/config.py facts`, `profile/candidate.json` (signature and standard answers).
+>>>>
+
+=== .claude/agents/outreach-drafter.md
+why: the website reads job mail, not this folder
+<<<<
+- **You hand over:** Drafts only (never sent): referral or hiring-manager note and a 7-day follow-up; a Gmail draft only for a real address; dashboard `outreach` rows with status `drafted`. A DRAFTS line.
+====
+- **You hand over:** Drafts only (never sent): referral or hiring-manager note and a 7-day follow-up; `outreach` rows with status `drafted`. A DRAFTS line.
+>>>>
+
+=== .claude/agents/outreach-drafter.md
+why: the website reads job mail, not this folder
+<<<<
+5. Other emails, written the same way (a Gmail draft when a real address is known, otherwise text to copy):
+====
+5. Other emails, written the same way (text to copy):
+>>>>
+
+=== .claude/skills/job-eval/SKILL.md
+why: nothing here sends an application; a named person of the team does
+<<<<
+This skill never signs in, sends anything or invents facts, and it does not submit: submitting happens later, in the Apply step, only in schedule mode `auto_submit` (for a client only with `consent_submit_on`) and once every gate has passed (AGENTS.md section 7). A low score is advice: the candidate can still say "build anyway".
+====
+This skill never signs in, sends anything or invents facts, and it does not submit: a named person of the team does, once every gate has passed (AGENTS.md section 7). A low score is advice: the candidate can still say "build anyway".
+>>>>
+
+# --- git
+
+=== .gitignore
+why: this repository never takes personal files
+<<<<
+# (Only in a PRIVATE repository of your own may you take lines out of this part, see docs/model_adapters.md, "Runs in the cloud".)
+====
+>>>>
+
+=== .gitignore
+why: there is no .env.example
+<<<<
+!.env.example
+====
+>>>>
+
+=== .gitignore
+why: Word files are not kept in git
+<<<<
+!/clients/demo-nora/profile/base_cv.docx
+====
+>>>>
+
+=== .gitignore
+why: Word files are not kept in git, not even those of a made-up person
+<<<<
+/clients/demo-nora/reports/
+====
+/clients/demo-nora/reports/
+/clients/demo-nora/resumes/
+>>>>
+
+=== .gitattributes
+why: says where the files come from
+<<<<
+# public-edition: made by a script. It is overwritten as a whole when a new version is made.
+====
+# These files come from ApplyJet with scripts/update-applyjet.py (docs/APPLYJET.md). The same line ends on Windows and on Linux.
+>>>>
+
+# --- small words that would send a reader to a file that is not here
+
+=== docs/data_model.md
+why: the website reads job mail, not this folder
+<<<<
+| `email_summary`, `email_tone`, `email_date`, `email_url` | `gmail --apply`, `tracker.py email` | the newest email of the employer. `positive`: offer, interview, test. `negative`: rejection. `neutral`: receipt, a question. An older email never replaces a newer one |
+====
+| `email_summary`, `email_tone`, `email_date`, `email_url` | `tracker.py email` | the newest email of the employer. `positive`: offer, interview, test. `negative`: rejection. `neutral`: receipt, a question. An older email never replaces a newer one |
+>>>>
+
+=== tools/applyjet.py
+why: the website reads job mail, not this folder
+<<<<
+                                         the model itself must supply (web search, browser, Gmail, writing)
+====
+                                         the model itself must supply (web search, page reader, writing)
+>>>>
+
+=== tools/docstyle.py
+why: the dashboard stays out
+<<<<
+into measures, sections and file names. The dashboard also makes Word files, in the browser: KEEP IN STEP with FMT in
+web/src/js/36_md_docx.js (tests/test_format.py compares the numbers).
+====
+into measures, sections and file names.
+>>>>
+
+# --- tests: those of the tools that stay out go with them
+
+=== tests/run_tests.py
+why: tests of tools that stay out
+<<<<
+  python tests/run_tests.py --skip-browser  # skip the Playwright form-filler run on local HTML pages
+====
+>>>>
+
+=== tests/run_tests.py
+why: tests of tools that stay out
+<<<<
+follow-up +7, email fields, validation), the `applyjet next` state machine end to end, gmail_scan classification
+and --apply, find_jobs --import, pick_projects on two made-up JDs, apply_form planning (no browser), the letter
+word counter, jd_fetch tidy, the run schedule (slots, pause, targets, filters, prepare mode), the gate rules (keywords
+with --id, audit red flags, scores.csv), the CRM export, profile identity and codes, several programs that save at the same time,
+sending (a made-up browser: once, only what was approved, only while it is allowed) and tools/ats_hound_test.py.
+====
+follow-up +7, email fields, validation), the `applyjet next` state machine end to end, find_jobs --import, pick_projects on
+two made-up JDs, the letter word counter, jd_fetch tidy, the run schedule (slots, pause, targets, filters, prepare mode), the
+gate rules (keywords with --id, audit red flags, scores.csv), the CRM export, profile identity and codes, several programs that
+save at the same time and tools/ats_hound_test.py.
+>>>>
+
+=== tests/run_tests.py
+why: tests of tools that stay out
+<<<<
+import gmail_scan  # noqa: E402
+import apply_form as AF  # noqa: E402
+====
+>>>>
+
+=== tests/run_tests.py
+why: tests of tools that stay out
+<<<<
+# ------------------------------------------------------------------ gmail --
+def test_gmail():
+[...]
+    check("gmail --apply: rejected and negative", apps["oc"]["status"] == "rejected" and apps["oc"]["email_tone"] == "negative", apps["oc"])
+
+
+====
+>>>>
+
+=== tests/run_tests.py
+why: tests of tools that stay out
+<<<<
+# ------------------------------------------------------------- apply_form --
+def test_apply_form():
+[...]
+    check("apply_form: Workday is left to the browser/human (exit 3)", r.returncode == 3, r.stdout[-200:])
+
+
+====
+>>>>
+
+=== tests/run_tests.py
+why: tests of tools that stay out
+<<<<
+    import migrate_tracker as MT
+[...]
+    check("migrate: applied rows keep their resume value", d["c"]["resume"] == "x.docx (95%)" and d["c"]["priority"] == "med", d["c"])
+
+
+====
+
+
+>>>>
+
+=== tests/run_tests.py
+why: tests of tools that stay out
+<<<<
+def test_browser():
+    """apply_form against local HTML pages with the fictional profile (no network, nothing sent anywhere)."""
+[...]
+    check("browser: a right answer that was there already is fine", code == 0 and rep["confirmed"], rep)
+
+
+====
+>>>>
+
+=== tests/run_tests.py
+why: tests of tools that stay out
+<<<<
+# ---------------------------------------------------------------- sending --
+BROWSER = r"""
+[...]
+    check("guard: another person's name as the name of the file", r.returncode == 1 and "in the name of the file" in r.stdout, r.stdout)
+
+
+====
+>>>>
+
+=== tests/run_tests.py
+why: the dashboard stays out
+<<<<
+    """The kind of a job by its title: in the report (insights.py), and on the page (roleType, when node is there)."""
+====
+    """The kind of a job by its title: in the report (insights.py)."""
+>>>>
+
+=== tests/run_tests.py
+why: the dashboard stays out
+<<<<
+    page = {"SDR": "Sales", "Medical Sales Representative": "Sales", "Salesforce Developer": "Tech and data", "Healthcare Support Worker": "Health and care", "School Nurse": "Health and care", "Social Worker": "Health and care",
+            "Customer Care Agent": "Customer service", "Client Accountant": "Finance", "Content Writer": "Marketing", "Nursery Teacher": "Teaching", "Sous Chef": "Hospitality", "Truck Driver": "Trades and logistics",
+            "Supermarket Assistant": "Shops", "Data Entry Clerk": "Office and people", "Health and Safety Officer": "Office and people", "Occidental Zookeeper": "Other"}
+====
+>>>>
+
+=== tests/run_tests.py
+why: the dashboard stays out
+<<<<
+    if shutil.which("node"):
+        with open(os.path.join(ROOT, "web", "src", "js", "10_helpers.js"), encoding="utf-8") as f:
+[...]
+        check("kinds: the page", got == page, out.stderr[-300:] or {x: got.get(x) for x in page if got.get(x) != page[x]})
+====
+>>>>
+
+=== tests/run_tests.py
+why: tests of tools that stay out
+<<<<
+    tests = [test_open_check, test_tracker, test_state_machine, test_gmail, test_find_import, test_projects,
+             test_apply_form, test_small, test_audit_and_migrate, test_profile_codes, test_designations, test_gates_rules,
+             test_schedule, test_clock, test_kinds, test_export, test_project_pool_guard, test_same_time, test_sending]
+    if "--skip-browser" not in sys.argv:
+        tests.append(test_browser)
+====
+    tests = [test_open_check, test_tracker, test_state_machine, test_find_import, test_projects,
+             test_small, test_audit_and_migrate, test_profile_codes, test_designations, test_gates_rules,
+             test_schedule, test_clock, test_kinds, test_export, test_project_pool_guard, test_same_time]
+>>>>
+
+=== tests/test_clients.py
+why: Word files are not kept in git, the tests build them
+<<<<
+DEMO = os.path.join(ROOT, "clients", "demo-nora")
+====
+DEMO = demo_papers.folder()  # a copy of clients/demo-nora with its Word files
+>>>>
+
+=== tests/test_clients.py
+why: Word files are not kept in git, the tests build them
+<<<<
+import clients  # noqa: E402
+====
+import clients  # noqa: E402
+import demo_papers  # noqa: E402
+>>>>
+
+=== tests/test_clients.py
+why: there is no form filler: the answers are asked where it read them
+<<<<
+        import apply_form
+====
+        import profile as P
+>>>>
+
+=== tests/test_clients.py
+why: there is no form filler: the answers are asked where it read them
+<<<<
+            p = apply_form.load_profile()
+            self.assertEqual(apply_form.answer_for("What is your notice period?", p), ("Two weeks", "answers"))
+            self.assertEqual((p["email"], apply_form.answer_for("Do you have a driving licence?", p)[1]), (NORA[1], "answers"))
+            said = apply_form.load_profile(ws.path("profile", "candidate.json"))  # a file that was named counts as it is
+            self.assertNotEqual(apply_form.answer_for("What is your notice period?", said)[0], "Two weeks")
+====
+            said = P.for_forms(P.load())
+            self.assertEqual(said["form_answers"]["Notice period"], "Two weeks")
+            self.assertEqual([x["value"] for x in said["contact"] if x["field"] == "email"], [NORA[1]])
+>>>>
+
+=== tests/test_clients.py
+why: tests of tools that stay out
+<<<<
+        for words in (("ai.py", "run", "cover_letter", "--job", JOB, "--show"), ("applyjet.py", "projects", self.apps("nora")[JOB]["jd_file"])):
+====
+        for words in (("applyjet.py", "projects", self.apps("nora")[JOB]["jd_file"]),):
+>>>>
+
+=== tests/test_clients.py
+why: tests of tools that stay out
+<<<<
+        write(os.path.join(self.dir, "mail.json"), json.dumps([{"from": "Tidewell Analytics <jobs@tidewell.example.com>", "subject": "Your application for Email Marketing Specialist",
+              "date": "2026-12-22", "snippet": "We would like to invite you to an interview next week."}]))
+====
+>>>>
+
+=== tests/test_clients.py
+why: tests of tools that stay out
+<<<<
+        lines = [("agent_log.py", "event", "client-worker", "warn", "a test"), ("gmail_scan.py", "--messages", os.path.join(self.dir, "mail.json"), "--apply"),
+                 ("dash_queue.py", "add", "requests", "x-1", '{"text": "a test"}'), ("find_jobs.py", "--import", os.path.join(self.dir, "rows.json"), "--offline"),
+                 ("profile.py", "--json"), ("pick_projects.py", "jobs/jd_FernwaySoftware.txt")]
+====
+        lines = [("agent_log.py", "event", "client-worker", "warn", "a test"), ("find_jobs.py", "--import", os.path.join(self.dir, "rows.json"), "--offline"),
+                 ("profile.py", "--json"), ("pick_projects.py", "jobs/jd_FernwaySoftware.txt")]
+>>>>
+
+=== tests/test_clients.py
+why: tests of tools that stay out
+<<<<
+        self.assertEqual([c for c, _ in done], [0] * 6, done)
+        self.assertEqual(changed(before, tree(self.dir)), [f"clients/omar/{x}" for x in ("data/agent_log.jsonl", "data/applications.json", "data/dashboard_queue.jsonl", "jobs/candidates.json")])
+        self.assertEqual([self.apps(c)["tidewell-email-marketing-specialist"]["status"] for c in ("omar", "nora", "me")], ["interview", "applied", "applied"])
+        self.assertIn("Omar Haddad", done[4][1])
+        self.assertIn("Omar Bus Delay Tracker", done[5][1])
+====
+        self.assertEqual([c for c, _ in done], [0] * 4, done)
+        self.assertEqual(changed(before, tree(self.dir)), [f"clients/omar/{x}" for x in ("data/agent_log.jsonl", "jobs/candidates.json")])
+        self.assertIn("Omar Haddad", done[2][1])
+        self.assertIn("Omar Bus Delay Tracker", done[3][1])
+>>>>
+
+=== tests/test_clients.py
+why: there is no form filler: tools/world.py gives the answers about permission
+<<<<
+        import apply_form as AF, world
+====
+        import world
+>>>>
+
+=== tests/test_clients.py
+why: there is no form filler: tools/world.py gives the answers about permission
+<<<<
+            them = AF.load_profile()
+            self.assertEqual([AF.answer_for(q, them, {"job": job}) for q in words], [(None, None)] * 3)
+        with ws.acting(ws.ME):
+            self.assertEqual(AF.answer_for(words[0], AF.load_profile(), {"job": job})[0], "Yes")
+        with ws.acting("nora"):                                                                     # and again for her, after the owner
+            self.assertEqual(AF.answer_for(words[0], AF.load_profile(), {"job": job}), (None, None))
+====
+            them = world.me()
+            self.assertEqual([world.form_answer(q, job, them)["answer"] for q in words], [None] * 3)
+        with ws.acting(ws.ME):
+            self.assertEqual(world.form_answer(words[0], job, world.me())["answer"], "Yes")
+        with ws.acting("nora"):                                                                     # and again for her, after the owner
+            self.assertIsNone(world.form_answer(words[0], job, world.me())["answer"])
+>>>>
+
+=== tests/test_clients.py
+why: tests of tools that stay out
+<<<<
+    def test_rights_changed_in_the_dashboard(self):
+        """Between two syncs the dashboard may know better: sending needs what both say."""
+[...]
+                self.assertIn("not a chosen place", " ".join(AF.where_stops(x)))
+
+====
+>>>>
+
+=== tests/test_clients.py
+why: tests of tools that stay out
+<<<<
+    def test_who_may_be_sent(self):
+        """apply_form.py for a client: the service, their yes, the most for one day, and only their papers."""
+[...]
+        self.assertIn("the most for one client is 12", stops())
+
+
+class Documents(unittest.TestCase):
+====
+
+class Documents(unittest.TestCase):
+>>>>
+
+=== tests/test_config.py
+why: the dashboard stays out
+<<<<
+    def test_same_as_the_page(self):
+        spec = importlib.util.spec_from_file_location("applyjet_build", os.path.join(ROOT, "web", "build.py"))
+        build = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(build)
+        page, mine = build.defaults(), C.defaults()
+        self.assertEqual({k: v for k, v in page["config"].items() if k not in ("version", "clients")}, mine["parts"])  # clients: limits of tools/ws.py
+        for k in C.KINDS:
+            self.assertEqual(page[k + "s"], list(mine[k].values()))
+        self.assertEqual(page["crms"], C.presets())
+
+====
+>>>>
+
+=== tests/test_config.py
+why: there is no .env.example and no list of apps
+<<<<
+    def test_the_example_names_every_key(self):
+        with open(os.path.join(ROOT, ".env.example"), encoding="utf-8") as f:
+[...]
+        self.assertNotRegex(text, r"=\s*\S+@")
+
+====
+>>>>
+
+=== tests/test_config.py
+why: there is no .env.example
+<<<<
+        for name in (*out, *ours, ".env.example", "requirements.txt"):
+====
+        for name in (*out, *ours, "requirements.txt"):
+>>>>
+
+=== tests/test_config.py
+why: there is no .env.example
+<<<<
+        self.assertEqual([n for n in (".env.example", "requirements.txt") if f"'{n}'" not in got], [])
+====
+        self.assertEqual([n for n in ("requirements.txt",) if f"'{n}'" not in got], [])
+>>>>
+
+=== tests/test_config.py
+why: tests of tools that stay out
+<<<<
+        for name, *argv in (("find_jobs.py", "--offline", "--import", "nofile.json"), ("gmail_scan.py", "--messages", "nofile.json"),
+====
+        for name, *argv in (("find_jobs.py", "--offline", "--import", "nofile.json"),
+>>>>
+
+=== tests/test_config.py
+why: tests of tools that stay out
+<<<<
+        import connect, insights
+        self.assertEqual((insights.SUBMITTED, connect.SENT), ({"applied", "interview", "offer", "rejected"},) * 2)
+====
+        import insights
+        self.assertEqual(insights.SUBMITTED, {"applied", "interview", "offer", "rejected"})
+>>>>
+
+=== tests/test_config.py
+why: there is no list of apps
+<<<<
+    def test_a_connection_that_is_not_ready(self):
+        out = self.check({"connections": {"list": [{"id": "airtable", "preset": "airtable", "on": True, "key_env": "AIRTABLE_TOKEN", "opts": {}}]}})
+        self.assertIn("connections.airtable: is on, but these are not filled in", out)
+
+====
+>>>>
+
+=== tests/test_config.py
+why: three agents are off from the start, and no other apps
+<<<<
+                     "Agents that are OFF, skip their step: none", "Indeed: the Indeed connector", "LinkedIn: search site:linkedin.com/jobs/view", "Follow up 7 days after applying.", "No CRM is connected."):
+====
+                     "Agents that are OFF, skip their step: apply-assistant, inbox-monitor, outreach-drafter", "Indeed: the Indeed connector", "LinkedIn: search site:linkedin.com/jobs/view", "Follow up 7 days after applying."):
+>>>>
+
+=== tests/test_config.py
+why: three agents are off from the start, and no other apps
+<<<<
+        for line in ("settings for Omar Haddad", "Agents that are OFF, skip their step: scout", "Must reach: 1 page at most, ATS Hound 90", "Leave out: Selected Projects",
+====
+        for line in ("settings for Omar Haddad", "Agents that are OFF, skip their step: apply-assistant, inbox-monitor, outreach-drafter, scout", "Must reach: 1 page at most, ATS Hound 90", "Leave out: Selected Projects",
+>>>>
+
+=== tests/test_config.py
+why: no other apps and no other AI services
+<<<<
+                     "Own 0 (own stage: status interview, board_stage own0)", "Follow up 4 days", "key HUBSPOT_TOKEN is set", "tools/ai.py: openai, key OPENAI_API_KEY is", "The fact sheet was changed"):
+====
+                     "Own 0 (own stage: status interview, board_stage own0)", "Follow up 4 days", "The fact sheet was changed"):
+>>>>
+
+=== tests/test_config.py
+why: three agents are off from the start
+<<<<
+        self.assertEqual((data["off"], data["limits"]["pages"], len(data["sites"])), (["scout"], 1, 30))
+====
+        self.assertEqual((data["off"], data["limits"]["pages"], len(data["sites"])), (["apply-assistant", "inbox-monitor", "outreach-drafter", "scout"], 1, 30))
+>>>>
+
+=== tests/test_format.py
+why: the dashboard stays out
+<<<<
+
+APPLYJET_PAGE_JS = another folder with the dashboard's js files, to compare the numbers with that version.
+====
+>>>>
+
+=== tests/test_format.py
+why: the dashboard stays out
+<<<<
+PAGE_JS = os.environ.get("APPLYJET_PAGE_JS")  # read before fakes.py clears the environment
+====
+>>>>
+
+=== tests/test_format.py
+why: the dashboard stays out
+<<<<
+PAGE = os.path.join(PAGE_JS or os.path.join(ROOT, "web", "src", "js"), "36_md_docx.js")
+====
+>>>>
+
+=== tests/test_format.py
+why: the dashboard stays out
+<<<<
+class SameAsThePage(unittest.TestCase):
+    """The dashboard makes Word files too, so its numbers must be the same."""
+[...]
+        self.assertEqual(re.search(r"const STOP=/\^(.+?)/i", self.js)[1], docstyle.STOP.pattern)
+
+
+====
+>>>>
+
+=== tests/test_db.py
+why: the dashboard stays out
+<<<<
+    def test_every_made_up_document_of_the_page(self):
+        stub = os.path.join(ROOT, "web", "test", "stub.js")
+[...]
+                             "only what db/schema.json says is read in another way")
+        self.assertEqual([p for p in self.s.check("me") if p["problem"] == "misfit"], [])
+
+====
+
+
+>>>>
+
+=== tests/fakes.py
+why: names only what is here
+<<<<
+"""What the tests of config, connect and ai share: a private folder for every setting, and a web server on this computer.
+====
+"""What the tests of config and format share: a private folder for every setting, and a web server on this computer.
+>>>>
+
+=== tools/open_check.py
+why: a link comes from outside, so for our customers it may lead to a public address only, and so may every address it sends us on to
+<<<<
+        import requests
+        r = requests.get(url, headers=H, timeout=timeout, allow_redirects=allow_redirects)
+====
+        sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "gradharbour"))
+        import sources_ie
+        r = sources_ie.advert(url, headers=H, timeout=timeout, allow_redirects=allow_redirects)
+>>>>
+
+=== tools/jd_fetch.py
+why: the same for the text of an advert
+<<<<
+    r = requests.get(url, headers=H, timeout=30)
+    if r.ok and len(r.text) > 2000:
+====
+    sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "gradharbour"))
+    import sources_ie
+    r = sources_ie.advert(url, headers=H, timeout=30)
+    if r.ok and len(r.text) > 2000:
+>>>>
+
+=== tools/ats_boards.py
+why: updated_at changes with every edit of an advert, so an old job looked new; not known is better than wrong
+<<<<
+                   url=j.get("absolute_url", ""), posted=(j.get("updated_at") or "")[:10], source="Greenhouse",
+====
+                   url=j.get("absolute_url", ""), posted=(j.get("first_published") or "")[:10], source="Greenhouse",
+>>>>
+
+=== tools/run_schedule.py
+why: an SDR and a Sales Development Representative look for the same job, in both directions; our own list of such names
+<<<<
+            if aw and all(f" {a} " in text_exp or a in text_exp.split() for a in aw):
+                return True
+    return False
+====
+            if aw and all(f" {a} " in text_exp or a in text_exp.split() for a in aw):
+                return True
+    sys.path.append(os.path.join(ROOT, "gradharbour"))
+    import same_words
+    return same_words.same_title(role, [alt for fam in families for alt in re.split(r"[/,|]| or ", str(fam))])
+>>>>
+
+=== tools/world.py
+why: "sponsor a visa" is about a visa, "sponsor a team" is not; "We won't be able to sponsor a visa" was read as nothing said
+<<<<
+_NOT_VISA = re.compile(r"\bsponsored (?:products?|brands?|display|ads?|content|posts?|links?|listings?|search|placements?|by|events?|articles?|messag\w*|tv)\b|\bsponsor(?:ing|s)? (?:local|events?|teams?|the|a|an|conferences?|sports?|charit\w*|communit\w*)\b"
+====
+_NOT_VISA = re.compile(r"\bsponsored (?:products?|brands?|display|ads?|content|posts?|links?|listings?|search|placements?|by|events?|articles?|messag\w*|tv)\b|\bsponsor(?:ing|s)? (?:local|events?|teams?|the|a|an|conferences?|sports?|charit\w*|communit\w*)\b(?! (?:\w+ ){0,3}(?:visas?|permits?)\b)"
+>>>>
+
+=== tools/world.py
+why: what a customer said on GradHarbour's form decides, as in the older toolkit: who is settled may apply where only citizens may
+<<<<
+        if kind == "citizen" and not any(_citizen(x, m) for x in what.split("|")):
+====
+        if kind == "citizen" and not (line or {}).get("settled") and not any(_citizen(x, m) for x in what.split("|")):
+>>>>
+
+=== tools/world.py
+why: an advert without a sponsor is not for a customer who said on GradHarbour's form that they need one, as in the older toolkit
+<<<<
+    need = not line.get("may") or line.get("sponsor") is not False
+====
+    need = not line.get("may") or line.get("sponsor") is not False
+    if offer == "no" and line.get("only_sponsor"):
+        return "It offers no sponsor", [], []
+>>>>
+
+=== tools/companies.py
+why: an employer in Dublin whose board the older toolkit of GradHarbour read
+<<<<
+    "vanta": "Vanta", "harvey": "Harvey", "notion": "Notion", "ramp": "Ramp",
+====
+    "vanta": "Vanta", "harvey": "Harvey", "notion": "Notion", "ramp": "Ramp", "wayflyer": "Wayflyer",
+>>>>
+
+=== tools/agent_log.py
+why: the Quality department of GradHarbour reports its runs too
+<<<<
+AGENTS = ["coordinator", "scout", "screener", "resume-writer", "resume-qa", "ats-hound", "tracker", "inbox-monitor", "outreach-drafter", "apply-assistant", "cover-letter-writer", "interview-coach", "salary-scout", "brain", "client-worker"]
+====
+AGENTS = ["coordinator", "scout", "screener", "resume-writer", "resume-qa", "ats-hound", "tracker", "inbox-monitor", "outreach-drafter", "apply-assistant", "cover-letter-writer", "interview-coach", "salary-scout", "brain", "client-worker", "quality-auditor"]
+>>>>
+
+=== AGENTS.md
+why: with the Quality department of GradHarbour there are 16
+<<<<
+| `prompts/`, `.claude/agents/`, `.claude/skills/` | The standard texts of 9 prompts, 15 agents, 3 skills. Read them with `tools/config.py`. |
+====
+| `prompts/`, `.claude/agents/`, `.claude/skills/` | The standard texts of 9 prompts, 16 agents, 3 skills. Read them with `tools/config.py`. |
+>>>>
+
+# --- nothing tells an agent to send an application, in no mode
+
+=== tools/tracker.py
+why: a named person of the team sends every application, so the next step of a job that is ready is that person
+<<<<
+    return "gated", "apply", (f"`python tools/applyjet.py apply {doc_id}` (dry run) then `python tools/applyjet.py apply {doc_id} --submit{as_worker()}`; "
+                              f"other portals by hand, only when `python tools/world.py check --id {doc_id} --send` says that it fits, then `python tools/applyjet.py log {doc_id} applied`")
+====
+    return "gated", "apply", (f"never submit: a named person of the team sends it. Check the files and answers, then hand it over: "
+                              f"`python tools/applyjet.py set {doc_id} \"handoff=READY_TO_SUBMIT: <portal and answers>\"`")
+>>>>
+
+=== tools/tracker.py
+why: no command here sends, so none needs the name of the worker
+<<<<
+def as_worker():
+[...]
+def unsure(mark):
+====
+def unsure(mark):
+>>>>
+
+=== tools/batch.py
+why: a named person of the team sends every application
+<<<<
+        f"Mode auto_submit: when every gate has passed: python tools/applyjet.py apply <id> --submit --worker {a.worker} --client {x['client']}" if x["mode"] == "auto_submit" else
+        f"Mode prepare: never press Submit. Make a job ready, then: applyjet.py set <id> \"handoff={READY}: prepare mode, <portal and answers>\"")
+====
+        f"Never press Submit, in any mode. Make a job ready, then: applyjet.py set <id> \"handoff={READY}: prepare mode, <portal and answers>\"")
+>>>>
+
+=== tests/test_batch.py
+why: a named person of the team sends every application, so no claim says how
+<<<<
+        self.assertIn("apply <id> --submit --worker w1 --client nora", self.said(batch, "claim", "--worker", "w1", "--client", "nora")[1])
+====
+        self.assertIn("Never press Submit, in any mode", self.said(batch, "claim", "--worker", "w1", "--client", "nora")[1])
+>>>>
+
+=== tools/run_schedule.py
+why: a named person of the team sends every application
+<<<<
+    L = [f"Mode {r['mode']}: " + ("submit after every gate has passed." if r["mode"] == "auto_submit" else "prepare everything, never submit."),
+====
+    L = [f"Mode {r['mode']}: prepare everything, never submit.",
+>>>>
+
+=== docs/data_model.md
+why: a named person of the team sends every application
+<<<<
+| `mode` | `prepare` (the default): never submit. `auto_submit`: submit after every gate has passed; for a client only with `consent_submit_on` |
+====
+| `mode` | `prepare` (the default) and `auto_submit` do the same here: never submit. A named person of the team sends every application |
+>>>>
+
+=== .claude/agents/client-worker.md
+why: the run of GradHarbour takes a customer and gives them back. A second claim is refused, or it would work without GradHarbour knowing
+<<<<
+1. Claim. Exit code 1 means nobody is due, somebody else has the client, or something is missing: report the sentence and stop. Never work without a claim. When the claim says `me`, your client is the owner: their files are in the main folder instead of `clients/<id>/`, the rest of this file stays the same.
+====
+0. **A customer of GradHarbour: never claim, renew or end with `batch.py`.** `gradharbour/run.py start` took them already. `python gradharbour/run.py next <id>` says each step, and `python gradharbour/run.py finish <id>` is the end, also when something broke. The settings of the team count, not the 85 below. Then only 2 and 4 to 6 of this list are for you.
+1. Claim. Exit code 1 means nobody is due, somebody else has the client, or something is missing: report the sentence and stop. Never work without a claim. When the claim says `me`, your client is the owner: their files are in the main folder instead of `clients/<id>/`, the rest of this file stays the same.
+>>>>

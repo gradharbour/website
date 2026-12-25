@@ -1,0 +1,222 @@
+# What of ApplyJet comes into applyjet/ (scripts/update-applyjet.py, docs/APPLYJET.md). One line for each file, so that a new file
+# stops the script until a person has read it and put it on a list.
+#
+#   take <file>        comes in, with the changes of changes.txt
+#   out <file> <why>   stays out; also a folder/ or a pattern
+#   own <file>         is ours. ApplyJet's file of the same name does not come in; also a folder/
+#   ok <text>          the search for personal data lets this text pass: it is made up, or it is a name of a service
+
+# --- Our own files
+own gradharbour/
+own tools/gradharbour.py
+own docs/gradharbour.md
+own tests/test_folder.py
+own tests/test_gradharbour.py
+own tests/test_gradharbour_run.py
+own tests/test_truth.py
+own tests/test_sources_ie.py
+own tests/test_linkedin_profile.py
+own tests/test_carried_over.py
+own tests/gradharbour/
+own tests/demo_papers.py
+own CLAUDE.md
+own .claude/agents/apply-assistant.md
+own .claude/agents/inbox-monitor.md
+own .claude/agents/quality-auditor.md
+
+# --- What stays out: nothing here may send, sign in, or read a mailbox, and there is one dashboard, the one of the website
+out tools/apply_form.py it presses Submit and ticks boxes; a named person of the team does that
+out tools/gmail_scan.py it reads a mailbox; the website reads job mail by itself
+out tools/api.py a server of its own
+out tools/connect.py it sends data to other apps
+out config/crm_presets.json belongs to connect.py
+out tools/ai.py it calls other AI services
+out tools/dash_queue.py writes for a dashboard that we do not use
+out tools/migrate_tracker.py for lists of an older version
+out tools/md2docx.py the older builder; md2docx_v7.py is used
+out web/ the dashboard of ApplyJet
+out .github/ this repository has its own workflow
+out .env.example keys are not kept in files of this repository
+out README.md docs/APPLYJET.md says what the folder is
+out GEMINI.md for other AI programs
+out docs/agents.md about the dashboard
+out docs/applyjet_process.md the long text of sending and the dashboard; docs/workflow.md is the short one
+out docs/architecture.md about the dashboard and the cloud runner
+out docs/connections.md belongs to connect.py
+out docs/customize.md about the dashboard
+out docs/dashboard_workflow.md about the dashboard
+out docs/dashboard.png a picture of the dashboard
+out docs/model_adapters.md for other AI programs
+out docs/outreach.md messages to other people are not part of this
+out docs/portal_playbook.md how to fill in and send forms
+out clients/demo-nora/profile/*.docx Word files are not kept in git; tests/demo_papers.py builds them
+out clients/demo-nora/resumes/*.docx the same
+out tests/test_api.py belongs to api.py
+out tests/test_ai.py belongs to ai.py
+out tests/test_connect.py belongs to connect.py
+out tests/fixtures/forms/ belongs to apply_form.py
+out tests/fixtures/candidate.example.json belongs to apply_form.py
+out tests/fixtures/inbox.json belongs to gmail_scan.py
+out data/schema/messages.schema.json belongs to gmail_scan.py
+
+# --- What comes in
+take .claude/agents/ats-hound.md
+take .claude/agents/brain.md
+take .claude/agents/client-worker.md
+take .claude/agents/coordinator.md
+take .claude/agents/cover-letter-writer.md
+take .claude/agents/interview-coach.md
+take .claude/agents/outreach-drafter.md
+take .claude/agents/resume-qa.md
+take .claude/agents/resume-writer.md
+take .claude/agents/salary-scout.md
+take .claude/agents/scout.md
+take .claude/agents/screener.md
+take .claude/agents/tracker.md
+take .claude/skills/ats-hound/SKILL.md
+take .claude/skills/cv-forge/SKILL.md
+take .claude/skills/cv-forge/references/ats-and-ireland.md
+take .claude/skills/cv-forge/references/bullet-recipes.md
+take .claude/skills/cv-forge/references/expert-playbook-2026.md
+take .claude/skills/cv-forge/references/research.md
+take .claude/skills/cv-forge/references/sales-roles.md
+take .claude/skills/cv-forge/scripts/resume_audit.py
+take .claude/skills/cv-forge/scripts/resume_coach.py
+take .claude/skills/job-eval/SKILL.md
+take .gitattributes
+take .gitignore
+take AGENTS.md
+take LICENSE
+take THIRD_PARTY.md
+take clients/README.md
+take clients/demo-nora/client.json
+take clients/demo-nora/data/applications.json
+take clients/demo-nora/data/settings/schedule.json
+take clients/demo-nora/jobs/jd_FernwaySoftware.txt
+take clients/demo-nora/jobs/jd_TidewellAnalytics.txt
+take clients/demo-nora/profile/candidate.json
+take clients/demo-nora/profile/facts.md
+take clients/demo-nora/profile/projects_certs.md
+take clients/demo-nora/resumes_md/FernwaySoftware_DigitalMarketing_CoverLetter.md
+take clients/demo-nora/resumes_md/FernwaySoftware_v8.md
+take clients/demo-nora/resumes_md/TidewellAnalytics_v8.md
+take config/applyjet.json
+take config/places.json
+take config/schema.json
+take data/ats_hound_dict.json
+take data/confirmations/.keep
+take data/schema/applications.schema.json
+take data/schema/candidates.schema.json
+take data/settings/schedule.example.json
+take db/README.md
+take db/openapi.json
+take db/schema.json
+take docs/ats_hound.md
+take docs/clients.md
+take docs/data_model.md
+take docs/database.md
+take docs/resume_rules.md
+take docs/sources.md
+take docs/workflow.md
+take profile.example/README.md
+take profile.example/candidate.json
+take profile.example/facts.md
+take profile.example/papers/Lanternworks_CoverLetter.md
+take profile.example/papers/Lanternworks_v8.md
+take profile.example/papers/jd_Lanternworks.txt
+take profile.example/papers/jd_Pinefield.txt
+take profile.example/projects_certs.md
+take profile.template/README.md
+take profile.template/candidate.json
+take profile.template/facts.md
+take profile.template/projects_certs.md
+take prompts/assistant.md
+take prompts/cold_email.md
+take prompts/cover_letter.md
+take prompts/follow_up.md
+take prompts/humanise.md
+take prompts/inspiration_analysis.md
+take prompts/jd_analysis.md
+take prompts/referral.md
+take prompts/resume_prompt.md
+take reports/.keep
+take requirements.txt
+take setup.sh
+take tests/fakes.py
+take tests/fixtures/feeds/himalayas.json
+take tests/fixtures/feeds/jobicy.json
+take tests/fixtures/feeds/weworkremotely.rss
+take tests/fixtures/import_rows.json
+take tests/fixtures/open_check/ashby_board.json
+take tests/fixtures/open_check/generic_filled.html
+take tests/fixtures/open_check/generic_open.html
+take tests/fixtures/open_check/generic_unclear.html
+take tests/fixtures/open_check/indeed_expired.html
+take tests/fixtures/open_check/linkedin_closed.html
+take tests/fixtures/open_check/linkedin_open.html
+take tests/fixtures/open_check/workday_noapply.json
+take tests/fixtures/open_check/workday_open.json
+take tests/fixtures/world.json
+take tests/run_tests.py
+take tests/test_agents.py
+take tests/test_batch.py
+take tests/test_clients.py
+take tests/test_config.py
+take tests/test_db.py
+take tests/test_format.py
+take tests/test_search.py
+take tests/test_world.py
+take tools/agent_log.py
+take tools/applyjet.py
+take tools/ats_boards.py
+take tools/ats_hound.py
+take tools/ats_hound_test.py
+take tools/batch.py
+take tools/check_agents.py
+take tools/check_links.py
+take tools/clients.py
+take tools/companies.py
+take tools/config.py
+take tools/db.py
+take tools/db_sync.py
+take tools/docmeta.py
+take tools/docstyle.py
+take tools/export_crm.py
+take tools/find_jobs.py
+take tools/firecrawl.py
+take tools/guard.py
+take tools/humanize_check.py
+take tools/insights.py
+take tools/jd_fetch.py
+take tools/keyword_score.py
+take tools/letter2docx.py
+take tools/linkedin_scan.py
+take tools/md2docx_v7.py
+take tools/netcall.py
+take tools/open_check.py
+take tools/page_fill.py
+take tools/pagecount.py
+take tools/pick_projects.py
+take tools/profile.py
+take tools/remote_feeds.py
+take tools/resume_audit.py
+take tools/run_schedule.py
+take tools/selfcheck.py
+take tools/tracker.py
+take tools/world.py
+take tools/ws.py
+
+# --- Made up, or the name of a service
+# Phone numbers: Ireland keeps 020 91x xxxx free for films and made-up people, 555 01xx is the same in other places
+ok +353 20 91
+ok 020 91
+ok 00353-20-91
+ok +353 1 555 01
+ok 01 555 01
+ok +353 20 920 0666
+ok +351 000 000
+ok 031403142
+# an address that a test expects the tool to refuse
+ok pass@gradharbour.com
+# the address on the website's own contact page
+ok support@gradharbour.com
