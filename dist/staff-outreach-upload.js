@@ -11,6 +11,7 @@ const GUESS = [[/source.*(day|date|on)|found on|day of the source/i, 'sourceOn']
   [/web|domain|url/i, 'website'], [/company|organi[sz]ation|employer|firm/i, 'company'], [/^(full ?)?name$|contact/i, 'name'], [/country/i, 'country'], [/field|function|department|team/i, 'field'], [/tag|label/i, 'tag'], [/note|comment/i, 'note']];
 const PILES = [['new', 'New'], ['here', 'Already here'], ['parked', 'Saved, but not written to yet'], ['refused', 'Refused']];
 const hasAddress = (text) => /[^\s@<>]+@[^\s@<>]+\.[a-z]{2,}/i.test(text || '');
+const isWebsite = (text) => /^\s*(?:https?:\/\/)?(?:[\p{L}\p{N}-]+\.)+\p{L}{2,}(?:\/\S*)?\s*$/iu.test(text || '');
 
 export function uploadSheet({ opener, done }) {
   const said = el('p', { class: 'portal-feedback', role: 'status', tabindex: '-1', hidden: true }), area = el('div');
@@ -31,13 +32,14 @@ export function uploadSheet({ opener, done }) {
     say(said, '');
     let rows = parseCsv(text);
     if (!rows.length) { stop('There are no rows.'); return; }
-    // Without a first line of names the columns are found by what stands in them.
-    const heads = rows[0].some(hasAddress) ? rows[0].map((_, index) => 'Column ' + (index + 1)) : rows.shift();
+    // Without a first line of names the columns are found by what stands in them. A list of websites only is such a list too: its first company must not get lost.
+    const heads = rows[0].some((text) => hasAddress(text) || isWebsite(text)) ? rows[0].map((_, index) => 'Column ' + (index + 1)) : rows.shift();
     if (rows.length > MOST) { stop(rows.length.toLocaleString('en-IE') + ' rows are too many. Split the file into parts of ' + MOST.toLocaleString('en-IE') + '.'); return; }
     if (!rows.length) { stop('There is only a line of names.'); return; }
     const taken = new Set(), selects = heads.map((head, index) => {
       let guess = GUESS.find(([pattern, key]) => pattern.test(head) && !taken.has(key))?.[1] || '';
       if (!taken.has('email') && !guess && rows.slice(0, 20).filter((row) => hasAddress(row[index])).length > 10 * Math.min(1, rows.length / 20)) guess = 'email';
+      if (!taken.has('website') && !guess && rows.slice(0, 20).filter((row) => isWebsite(row[index])).length > 10 * Math.min(1, rows.length / 20)) guess = 'website';
       if (guess) taken.add(guess);
       return el('select', { 'aria-label': 'Column ' + (index + 1) + ', ' + head }, Object.entries(FIELDS).map(([value, label]) => el('option', { value, text: label, selected: value === guess || null })));
     });

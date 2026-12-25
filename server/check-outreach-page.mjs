@@ -58,6 +58,19 @@ try {
     await fits(page, '#outreach-panel', phone);
     await picture(page, 'people-' + size);
 
+    // A list of websites without a line of names above it: the first company counts too.
+    await page.click('#outreach-panel button', 'Upload');
+    await page.pick('.d-sheet:not([hidden]) .or-form select', 'never');
+    await page.type('.d-sheet:not([hidden]) textarea', 'first' + site + '\nsecond' + site);
+    await page.click('.d-sheet:not([hidden]) button', 'Read the pasted rows');
+    await page.sees('.d-sheet:not([hidden]) h3', '2 rows');
+    await page.click('.d-sheet:not([hidden]) button', 'Check the rows');
+    await page.sees('.d-sheet:not([hidden]) summary', '2 new');
+    await page.click('.d-sheet:not([hidden]) button', 'Save');
+    await page.sees('.d-sheet:not([hidden]) [role=status]', 'Saved.');
+    await page.press('Escape');
+    await page.gone('.d-sheet:not([hidden])');
+
     // ---------- 2 A round: who, look, start ----------
     await page.click('#outreach-bar button', 'Rounds');
     await page.sees('#outreach-bar', 'Sending is off');
@@ -69,6 +82,9 @@ try {
     await page.sees('.d-sheet:not([hidden]) .or-mail h3', 'Nora Byrne, ' + firm);
     await page.sees('.d-sheet:not([hidden]) strong', '2 emails for 1 customer');
     await page.sees('.d-sheet:not([hidden])', 'Sending is off');
+    await page.click('.d-sheet:not([hidden]) summary', 'Where they work now');
+    await page.sees('.d-sheet:not([hidden]) .or-names', 'Harbour Cafe');
+    await page.click('.d-sheet:not([hidden]) summary', 'Where they work now');
     await fits(page, '.d-sheet:not([hidden])', phone);
     await picture(page, 'look-' + size);
     assert.equal(list('SELECT 1 FROM outreach_mails WHERE taken_at IS NOT NULL').length, 0);
