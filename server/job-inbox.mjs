@@ -27,6 +27,7 @@ const JOBS_SILENT_DAYS = 2;
 const JOBS_SILENT_KEY = 'mailbox-silent:';
 const JOBS_SILENT_TASK = 'Job mailbox is silent: ';
 const JOBS_CODE_MINUTES = 30;
+const JOBS_ASKS_A_DAY = 20; // tasks "Read this email" of one mailbox in 24 hours
 const PERSONAL_PROOF_DAYS = 7;
 const PERSONAL_PROOFS_A_DAY = 5;
 const mailboxHash = async (text) => (await serviceHex(jobEncoder.encode('job-mailbox:' + text)));
@@ -349,7 +350,8 @@ async function gmailConfirmation(env, db, box, parsed, whole, at) {
 async function mailboxTake(env, box, parsed, { at, millis, whole, fits, heard, proven, spam }) {
   const db = env.DB, { headers } = parsed, header = (name) => String(headers.first(name) || '').slice(0, 1000);
   const rfcId = header('message-id').trim().slice(0, 500), mark = await mailboxMailId(box.id, rfcId || [header('from'), header('date'), header('subject')].join('\n'));
-  const [before, sent] = await batch(db, [stmt(db, 'SELECT 1 AS yes FROM job_inbox_ids WHERE id = ?', mark), applydeskMailApps(db, box.id, at)]);
+  const [before, sent, asked] = await batch(db, [stmt(db, 'SELECT 1 AS yes FROM job_inbox_ids WHERE id = ?', mark), applydeskMailApps(db, box.id, at),
+    stmt(db, "SELECT COUNT(*) AS n FROM staff_tasks WHERE candidate_id = ?1 AND created_at > ?2 AND substr(id, 1, 5) = 'mail-' AND substr(title, 1, 15) = 'Read this email'", box.id, applydeskHoursAgo(at, 24))]);
   const count = (kept) => batch(db, [stmt(db, `UPDATE job_inboxes SET ${kept ? 'mails = mails + 1' : 'others = others + 1'}${heard ? ', heard_at = ?1' : ''} WHERE candidate_id = ?2 AND ?1 = ?1`, at, box.id),
     ...(heard && !box.heardAt ? [trackActivity(db, 'system', applydeskSystem(), 'Job mailbox: first mail arrived', box.id, at, { candidateId: box.id })] : []),
     ...(heard ? [stmt(db, `UPDATE staff_tasks SET status = 'done', done_at = ?1, updated_at = ?1 WHERE candidate_id = ?2 AND status <> 'done' AND substr(title, 1, ${JOBS_SILENT_TASK.length}) = '${JOBS_SILENT_TASK}'
@@ -367,7 +369,7 @@ async function mailboxTake(env, box, parsed, { at, millis, whole, fits, heard, p
   const mail = { id: 'cf-' + mark, rfcId: rfcId || 'none:' + mark, sender, author, subject, body: body.slice(0, JOBS_MAX_TEXT), calendar, millis, proven: Boolean(fits && proven(sender)), spam, tooLarge: Boolean(state.cut || (!whole && !state.text)), robot: /^auto-replied/i.test(header('auto-submitted')) };
   // A log-in code of a job site stands in the text. An invitation can have one too: only what the rules understand is kept then, and codes are hidden in it.
   if (applydeskLooksLikeCode(subject + '\n' + body)) { const read = employerMailDecide(mail, apps, at); if (!read?.answer || read.why) return other(); }
-  const answer = await employerMailTake(env, box.id, mail, apps, { at, owner: await applydeskNotifyOwner(db, env), seen });
+  const answer = await employerMailTake(env, box.id, mail, apps, { at, owner: await applydeskNotifyOwner(db, env), seen, quiet: asked.results[0].n >= JOBS_ASKS_A_DAY });
   await count(answer !== null);
   return answer || 'other';
 }

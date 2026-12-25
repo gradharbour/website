@@ -181,8 +181,9 @@ async function employerMailAsks(env, mail, app, { at, owner }) {
     .map((item) => (Array.isArray(item) ? stmt(env.DB, ...item) : item));
 }
 
-// One email out of a mailbox. seen: the statement that marks it as read. Returns the answer it acted on, 'ask', or null when it is about no application.
-async function employerMailTake(env, candidateId, mail, apps, { at, owner, seen }) {
+// One email out of a mailbox. seen: the statement that marks it as read. quiet: this mailbox gave the team enough tasks for a day, so an email that is not clear
+// only stands in the list. Returns the answer it acted on, 'ask', or null when it is about no application.
+async function employerMailTake(env, candidateId, mail, apps, { at, owner, seen, quiet = false }) {
   const db = env.DB, found = employerMailDecide(mail, apps, at);
   if (!found) { await run(seen); return null; }
   const { app, answer, why } = found, id = (await serviceHex(jobEncoder.encode(candidateId + ':' + (mail.rfcId || mail.id)))).slice(0, 32);
@@ -205,7 +206,7 @@ async function employerMailTake(env, candidateId, mail, apps, { at, owner, seen 
     await batch(db, [stmt(db, "UPDATE employer_mails SET why = 'over' WHERE id = ? AND why = ''", id), ...await employerMailAsks(env, row, app, { at, owner })]);
     return 'ask';
   }
-  await batch(db, [insert, ...await employerMailAsks(env, row, app, { at, owner }), seen]);
+  await batch(db, [insert, ...(quiet ? [] : await employerMailAsks(env, row, app, { at, owner })), seen]);
   return 'ask';
 }
 
