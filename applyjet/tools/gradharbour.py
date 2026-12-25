@@ -869,10 +869,12 @@ def apply_settings(store, cid, new, rev, out, writer=None):
             rest = [(k, v) for k, v in new.items() if k.startswith(("resume.", "sources.")) and k != "resume.template" and k not in only_ours]
             for key, value in [*look, *rest, ("resume.limits.pages", 1 if new.get("gh.length") == "1" else 2)]:
                 if value is not None:
-                    try:
+                    config._memo.pop("key", None)                # read the file again: two writes within one tick of the clock look like one,
+                    try:                                         # and the value before this one would be lost
                         config.put(key, value)
                     except config.ConfigError as e:              # a setting that is newer than this tool, or a value of it: the work goes on without it
                         say(out, "settings", cid, "new", f"this ApplyJet does not know {key} yet, so it is not used here: {plain(e, 160)}")
+            config._memo.pop("key", None)
         plan = {k: new[f"schedule.{k}"] for k in RHYTHM if new.get(f"schedule.{k}") is not None}
         store.put(cid, "settings", {"id": "schedule", "enabled": True, "timezone": "Europe/Dublin", **plan, "mode": "prepare"}, ACTOR)
         changed = [k for k in sorted({*new, *(old.get("settings") or {})}) if new.get(k) != (old.get("settings") or {}).get(k)]

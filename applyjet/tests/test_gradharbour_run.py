@@ -122,6 +122,11 @@ class Repairs(Engine):
             run.progress.keep(gh, self.store, at=0)
         run.progress.beat(link, self.store)
         self.assertNotIn("settings", sent[1], "not with every beat")
+        # Many values are written one after the other. A slow clock gives two files the same time, and none may be lost.
+        with unittest.mock.patch.object(config, "_stamp", os.path.exists):
+            gh.apply_settings(self.store, cid, {**there, "resume.size.name": 17, "resume.size.heading": 13, "resume.margin.top": 1.4, "resume.margin.side": 1.2}, "last", out)
+            with ws.acting(cid):
+                self.assertEqual([config.get("resume." + key) for key in ("size.name", "size.heading", "margin.top", "margin.side")], [17, 13, 1.4, 1.2])
 
     def test_writers_rules(self):
         """what an owner publishes is what the writer reads, a CV keeps the number it was written with, also when that text is taken back meanwhile"""
