@@ -352,6 +352,8 @@ function start(session) {
     feedback.focus();
   }
 
+  // "“Manager” is" or "“Manager” and “Engineer” are".
+  const wideRoles = (names) => names.map((name) => '“' + name + '”').join(' and ') + (names.length === 1 ? ' is' : ' are');
   // The words over the list of one customer.
   function paintFits() {
     const { customer, counts, last } = looked;
@@ -363,10 +365,13 @@ function start(session) {
     }
     const lines = [];
     if (customer.why) lines.push(el('p', {}, chip(customer.why, 'warn'), ' Nothing can be added for them.'));
-    else if (!customer.roles.length) lines.push(el('p', { text: 'They have no target role yet, so nothing can be compared.' }));
+    else if (!customer.roles.length && !customer.tooWide.length) lines.push(el('p', { text: 'They have no target role yet, so nothing can be compared.' }));
+    else if (!customer.roles.length) lines.push(el('p', { text: wideRoles(customer.tooWide) + ' too general to compare jobs with. Ask them which kind, and change it in their details.' }));
     else {
       lines.push(el('p', { text: 'Looks for ' + customer.roles.join(', ') + (customer.places.length ? ' in ' + customer.places.join(', ') : '') + '.' }));
-      if (customer.mode === 'off') lines.push(el('p', { text: 'Jobs found is off for them in Control, so nothing new is suggested.' }));
+      if (customer.tooWide.length) lines.push(el('p', { text: wideRoles(customer.tooWide) + ' too general to compare and left out.' }));
+      if (customer.permissionEnded) lines.push(el('p', {}, chip('Permission to work ended ' + day(customer.permissionEnded), 'warn'), ' Nothing new is suggested until their details have a new date.'));
+      else if (customer.mode === 'off') lines.push(el('p', { text: 'Jobs found is off for them in Control, so nothing new is suggested.' }));
       else if (customer.mode === 'add') lines.push(el('p', { text: 'The best ones are added by themselves: that is on for them in Control.' }));
       else if (!customer.lookedAt) lines.push(el('p', { text: 'The first suggestions come with one of the next checks, every 5 minutes.' }));
     }

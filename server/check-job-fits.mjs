@@ -517,6 +517,26 @@ for (const id of ['xena', 'yann']) assert.equal((await change({ customer: id, ac
 answer = await change({ customer: 'will', action: 'add', jobs: [popular] });
 assert.deepEqual([answer.added, answer.left], [[], [{ job: popular, why: '2 other customers have it on the list.' }]]);
 assert.equal((await fits('will')).jobs.find((job) => job.id === popular).blocked, '2 others have it');
+// An employer writes its own name in more than one way. What was skipped does not come back as "Weld & Co Ltd", and two runs do not suggest it twice.
+{
+  person('wes', { roles: 'Welder' }); person('wyn', { roles: 'Welder' });
+  const one = find('Welder', { company: 'The Weld & Co' });
+  for (let i = 0; i < 3; i++) await tick();
+  await change({ customer: 'wes', action: 'skip', jobs: [one] });
+  find('Welder', { company: 'Weld and Co. Ltd' }); find('Welder', { company: 'Weldon' });
+  for (let i = 0; i < 3; i++) await tick();
+  const seen = async (id) => (await fits(id)).jobs.map((job) => job.company).sort();
+  assert.deepEqual([await seen('wes'), await seen('wyn')], [['Weldon'], ['The Weld & Co', 'Weldon']]);
+}
+// Why nothing comes is said, when it is their wish or their permission to work and not the jobs.
+{
+  person('wide', { roles: 'Manager' }); person('over', { ...wishes, visaExpiry: '2026-01-31' }); person('soon', { ...wishes, visaExpiry: '2199-01-31' });
+  const about = async (id) => { const { customer } = await fits(id); return [customer.roles, customer.tooWide, customer.permissionEnded, customer.why]; };
+  assert.deepEqual(await about('wide'), [[], ['Manager'], null, null]);
+  assert.deepEqual(await about('over'), [['Chemist'], [], '2026-01-31', null]);
+  assert.deepEqual(await about('soon'), [['Chemist'], [], null, null]);
+  for (const id of ['wide', 'over', 'soon', 'wes', 'wyn']) put("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = ?", id);
+}
 // Paused, and leaving: nothing new is begun. Taking off and skipping still work.
 put("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'yann'");
 assert.match((await change({ customer: 'yann', action: 'add', jobs: [ids[0]] }, 409)).error, /paused\. Nothing was changed/);

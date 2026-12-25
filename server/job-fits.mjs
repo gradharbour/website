@@ -372,9 +372,12 @@ const fitJobsFor = (list, id, person, again, { since = '', after = 0 }, newest, 
   ORDER BY j.updated_at, j.id LIMIT ?8`, since, after, newest.at, newest.id, person.today, JSON.stringify(needles), id, most, again ? 1 : 0, JSON.stringify(fitSieve(person)));
 const fitDeclinedFor = (list, id) => list(`SELECT company, role, location, decline_reason AS reason FROM matches WHERE candidate_id = ?1 AND decision = 'declined' AND decline_reason IS NOT NULL
   ORDER BY decided_at DESC LIMIT ${FIT_DECLINED_READ}`, id);
-// What was suggested to them before, as jobs to compare a new one with: the same job is often advertised twice.
+// What was suggested to them before, as jobs to compare a new one with: the same job is often advertised twice, and the employer's name is then
+// written another way ("Acme", "Acme Ireland Ltd"). So the first word of the name finds them, and applydeskDuplicateIn compares the whole name.
+const fitFirstWord = (company) => jfWords(company).split(' ').find((word) => word && word !== '&' && word.replace(APPLYDESK_COMPANY_NOISE, ''));
 const fitBefore = (list, id, again, companies) => list(`SELECT j.company, j.title AS role, j.url FROM job_fits f JOIN job_finds j ON j.id = f.job_id
-  WHERE f.candidate_id = ?1 AND j.company IN (SELECT value FROM json_each(?2)) AND (?3 = 0 OR f.state <> 'suggested') LIMIT 300`, id, JSON.stringify(companies), again ? 1 : 0);
+  WHERE f.candidate_id = ?1 AND EXISTS (SELECT 1 FROM json_each(?2) w WHERE instr(j.more_words, w.value) > 0) AND (?3 = 0 OR f.state <> 'suggested') ORDER BY f.job_id DESC LIMIT 300`, id,
+  JSON.stringify([...new Set(companies.map(fitFirstWord).filter(Boolean).map((word) => ' ' + word + ' '))]), again ? 1 : 0);
 
 // ---------- The step of the 5-minute check: suggestions for the customers that waited longest ----------
 // At most 7 calls: what is new, whom it is for, their jobs, what they had before, saving; and with the setting "Add" the best ones and putting
@@ -574,8 +577,8 @@ async function fitStaffList(env, url) {
       FROM (SELECT batch_id AS batch, MAX(updated_at) AS at, changed_by AS who, COUNT(*) AS n FROM job_fits WHERE candidate_id = ?1 AND state = 'added' AND batch_id IS NOT NULL GROUP BY batch_id ORDER BY 2 DESC LIMIT 1) l`, id, takeCutoff())]);
   if (!row) fail(404, 'This customer was not found.');
   const settings = engineMerge(engineShared(shared?.value), engineParse(row.own)), { sameJob } = engineTeamValues(engineShared(shared?.value)), sum = (names) => counts.filter((one) => names.includes(one.state)).reduce((total, one) => total + one.n, 0);
-  const person = fitPerson(fitRows(row.profile), today), looked = fitRows(row.looked);
-  return json({ customer: { id: row.id, name: row.name, roles: person.roles.map((role) => role.name), places: person.places.map((one) => one.name), why: fitWhyNot(row), mode: settings['gh.jobs'], minFit: settings['schedule.min_fit'], lookedAt: looked.since === undefined ? null : row.lookedAt },
+  const profile = fitRows(row.profile), person = fitPerson(profile, today), ended = String(profile.visaExpiry || '').slice(0, 10), looked = fitRows(row.looked);
+  return json({ customer: { id: row.id, name: row.name, roles: person.roles.map((role) => role.name), places: person.places.map((one) => one.name), tooWide: person.tooWide, permissionEnded: ended && ended < today ? ended : null, why: fitWhyNot(row), mode: settings['gh.jobs'], minFit: settings['schedule.min_fit'], lookedAt: looked.since === undefined ? null : row.lookedAt },
     counts: Object.fromEntries(Object.entries(FIT_STATES).map(([name, states]) => [name, sum(states)])),
     // blocked: why it can not be ticked. A teammate sees it and can still skip it.
     jobs: jobs.map((job) => ({ ...jfView(job), why: JSON.parse(job.why), blocked: state !== 'suggested' ? null : job.match && !job.roleClosedAt ? 'On the list already' : job.match && job.roleClosedWhy !== FIT_TAKEN_OFF ? 'Was on the list before' : job.others >= sameJob ? job.others + ' others have it' : null })), last: last || null });
