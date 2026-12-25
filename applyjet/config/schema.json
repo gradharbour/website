@@ -38,6 +38,8 @@
        "cc": {"type": "string", "pattern": "^([A-Z]{2}|EEA|\\*)$", "means": "a country code such as DE, EU, EEA, or * for every other country"},
        "may": {"type": "boolean", "description": "May work there today"},
        "sponsor": {"type": "boolean", "description": "Needs a sponsor there, now or later"},
+       "only_sponsor": {"type": "boolean", "description": "An advert that says no sponsor is not for them"},
+       "settled": {"type": "boolean", "description": "An advert for citizens only is for them too"},
        "citizen": {"type": "boolean"},
        "note": {"type": "string", "maxLength": 200, "description": "For the person only: never in a resume, a letter, a log or a text for an AI"}
       },

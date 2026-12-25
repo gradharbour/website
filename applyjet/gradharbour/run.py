@@ -1,12 +1,13 @@
 """run.py: the hour of work for all customers of GradHarbour in one command. The agent only does what the plan says.
 
   python gradharbour/run.py start [--customers 4]     what the team asked for, then who is due: get ready and print the plan
-  python gradharbour/run.py next <client>             reads the next advert and prints everything about it on one page
+  python gradharbour/run.py next [<client>]           reads the next advert and prints everything about it on one page. No client: whoever has work left
   python gradharbour/run.py fit <client> <role>       takes the judgement of the model about it, and prints what to write
   python gradharbour/run.py check <client> <role>     builds the CV (and the letter), runs every check and prints only what is wrong, else the next page
   python gradharbour/run.py finish <client>|--all [--failed "what went wrong"] [--cloud]
                                                       send the roles, scores and CVs, report the run and give the customer back
-  python gradharbour/run.py watch [--run "command"]   on a computer that stays on: listens to the team, and starts the command for an order
+  python gradharbour/run.py watch --run "command"     on a computer that stays on: `start` every hour and for every order of the team, and the
+                                                      command (the agent) only when start leaves work for a model
 
 start, without a model: GradHarbour's list, stops and orders, runs that broke off, what waited for the network, changed customers, one
 search of the open job boards for everybody (no word about any customer goes into the question), then each customer's own rules. When
@@ -164,7 +165,8 @@ def steps(store, cid, run):
     made = sum(bool((apps.get(x) or {}).get("gates_passed")) for x in run.get("ready") or [] if x not in asked)
     if made >= run.get("cvs", 0):
         out = [x for x in out if x["asked"] or x["step"] not in CV_STEPS]
-    return sorted(out, key=lambda x: not x["asked"])[:MOST_ROLES]
+    no = {x["id"] for x in out if one_role.declined(apps[x["id"]], apps.values())}      # like a role that the team declined: last
+    return sorted(out, key=lambda x: (not x["asked"], x["id"] in no))[:MOST_ROLES]
 
 
 def plan_of(store, cid):
@@ -185,7 +187,7 @@ def tell(p):
              *([f"  Note of the team: {p['settings']['note']}"] if p["settings"].get("note") else [])]
     for n, r in enumerate(p["roles"], 1):
         lines.append(f"  {n}. {r['company']}, {r['role']} ({r['id']}): {r['step']}" + (f". THE TEAM ASKED FOR THIS: {r['asked']}" + (f", \"{r['note']}\"" if r["note"] else "") if r["asked"] else ""))
-    return "\n".join([*lines, f"  Begin: {progress.RUN} next {p['client']}", f"  When no role is left: {p['finish']}"])
+    return "\n".join([*lines, f"  Begin: {progress.RUN} next {p['client']}"])
 
 
 # ------------------------------------------------------------------ orders of the team --
@@ -559,7 +561,7 @@ def go_on(store, cid):
         p = plan_of(store, cid)
         r = p["roles"][0] if p["roles"] else None
         if p["stop"] or not r:
-            return "\n".join([*notes, tell(p) if p["stop"] else f"No role is left for {p['name']}. Then: {p['finish']}"]), p
+            return "\n".join([*notes, tell(p) if p["stop"] else f"No role is left for {p['name']}. Then, for whoever has work left: {progress.RUN} next"]), p
         d = clients.rows(cid, store)[r["id"]]
         if r["step"] in NO_MODEL:
             if (r["id"], r["step"]) in seen:                     # it would go round for ever
@@ -572,7 +574,7 @@ def go_on(store, cid):
         now = {"step": NOW.get(r["step"], "write"), "note": gh.plain(f"{r['company']}, {r['role']}", 200)}
         with ws.acting(cid):
             if r["step"] == "evaluate":
-                page = one_role.to_read(r["id"], d, team.get("schedule.min_fit"), team.get("gh.letter") or "asked", cid, had)
+                page = one_role.to_read(r["id"], d, team.get("schedule.min_fit"), team.get("gh.letter") or "asked", cid, had, one_role.declined(d, clients.rows(cid, store).values()))
             elif r["step"] == "letter":
                 page = one_role.to_write_letter(r["id"], d, cid, r["note"], new, had)
             else:
@@ -604,6 +606,12 @@ def tell_next(store, a, said=()):
 
 def after(a):
     with contextlib.closing(db.Store()) as store:
+        if not a.name:
+            here = [cid for cid in gh.linked(store) if gh.run_now(store, cid).get("id")]
+            a.name = next((cid for cid in here if not progress.halted(gh, store, cid) and plan_of(store, cid)["roles"]), None)
+            if not a.name:
+                print(json.dumps({"ok": True, "roles": [], "page": ""}) if a.json else f"Nothing is left for a model. Then: {progress.RUN} finish --all" if here else f"No run is at work. Begin with: {progress.RUN} start")
+                return 0 if here else 1
         try:
             ours(store, a)
         except gh.LinkError as e:
@@ -684,13 +692,31 @@ def check(a):
         return tell_next(store, a, said)
 
 
+def own(a):
+    """How the programs that watch starts are started: no window, and the same key."""
+    return {"cwd": ROOT, "stdin": subprocess.DEVNULL, "env": {**os.environ, **({"GRADHARBOUR_AGENT": a.agent} if a.agent else {})},
+            **({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {})}
+
+
+def here(a, *words):
+    """One of the commands of this file, in a process of its own. Returns its exit code."""
+    return subprocess.run([sys.executable, "-X", "utf8", os.path.abspath(__file__), *words], **own(a)).returncode
+
+
 def watch(a):
-    """Listen until Ctrl+C. An order starts the command once; it is not started again for the same order within an hour."""
-    link, command, child, given, told = gh.Link(*gh.settings(a.agent)), a.run or os.environ.get("APPLYJET_RUN"), None, {}, None
-    print(f"Listening to {link.url}. " + ("An order starts: " + command if command else "Orders wait for the next start: there is no command (--run or APPLYJET_RUN)."), flush=True)
+    """Until Ctrl+C: `start` every hour and for an order of the team, once for each order within an hour. The command, which starts the agent,
+    only when start leaves something for a model. An agent that ended without finish: what it made is sent, and its customers are given back."""
+    link, command, child, given, told, due = gh.Link(*gh.settings(a.agent)), a.run or os.environ.get("APPLYJET_RUN"), None, {}, None, 0
+    print(f"Listening to {link.url}. " + (f"The agent: {command}" if command else "Orders wait for the next start: there is no command (--run or APPLYJET_RUN)."), flush=True)
     wait = 0
     while not gh.STOP.wait(wait):
         busy, wait = child is not None and child.poll() is None, 120
+        if child is not None and not busy:
+            with contextlib.closing(db.Store()) as store:
+                left = any(gh.run_now(store, cid).get("id") for cid in gh.linked(store))
+            if left:
+                here(a, "finish", "--all", "--failed", f"The agent ended without finish (code {child.returncode})")
+            child = None
         try:
             with contextlib.closing(db.Store()) as store:
                 answer, lines = progress.beat(link, store, take=5 if command and not busy else 0, force=True)
@@ -705,11 +731,13 @@ def watch(a):
         for line in lines:
             print(line, flush=True)
         new = [o["id"] for o in answer.get("orders") or [] if time.time() - given.get(o["id"], 0) > HOUR]
-        if new and command and not busy:
+        if command and not busy and (new or a.every and time.time() >= due):
             given.update(dict.fromkeys(new, time.time()))
-            hidden = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
-            child = subprocess.Popen(command, shell=True, cwd=ROOT, stdin=subprocess.DEVNULL, **hidden)        # the owner of this computer wrote this command
-            print(f"Started for {db.count(len(new), 'order')} of the team.", flush=True)
+            due = time.time() + a.every * 60
+            print(f"\n{time.strftime('%H:%M')} " + (f"{db.count(len(new), 'order')} of the team." if new else "The hour."), flush=True)
+            if here(a, "start") == 0:
+                child = subprocess.Popen(command, shell=True, **own(a))        # the owner of this computer wrote this command
+                print("The agent is started.", flush=True)
     return 0
 
 
@@ -721,8 +749,8 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("start", parents=[every], help="get everything ready and print the plan")
     p.add_argument("--customers", type=int, metavar="N", help="at most so many customers in this run")
-    p = sub.add_parser("next", parents=[every], help="the next page for this customer")
-    p.add_argument("name", metavar="client")
+    p = sub.add_parser("next", parents=[every], help="the next page for this customer, or for whoever has work left")
+    p.add_argument("name", nargs="?", metavar="client")
     for name, what in (("fit", "take the judgement about a role, then the next page"), ("check", "build and check what was written, then the next page")):
         p = sub.add_parser(name, parents=[every], help=what)
         p.add_argument("name", metavar="client")
@@ -732,8 +760,9 @@ def main(argv=None):
     p.add_argument("--all", action="store_true", help="every customer with a run on this computer")
     p.add_argument("--failed", metavar="TEXT", help="the run did not work: what went wrong")
     p.add_argument("--cloud", action="store_true", help="delete the customer's folder and data here afterwards")
-    p = sub.add_parser("watch", parents=[every], help="listen to the team")
-    p.add_argument("--run", metavar="COMMAND", help="what an order starts (default: APPLYJET_RUN)")
+    p = sub.add_parser("watch", parents=[every], help="on a computer that stays on: every hour, and for every order of the team")
+    p.add_argument("--run", metavar="COMMAND", help="starts the agent when there is work for a model (default: APPLYJET_RUN)")
+    p.add_argument("--every", type=int, default=60, metavar="MINUTES", help="how often without an order (default 60, 0: only for orders)")
     a = ap.parse_args(argv)
     POOL.clear()
     try:

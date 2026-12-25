@@ -85,6 +85,17 @@ class Pages(unittest.TestCase):
             self.assertEqual(bool(run.tracker.find_dup(have, "Acme Foods", title)), same, (status, title))
 
 
+    def test_declined(self):
+        """a role like one that the team declined is named with the reason, and comes last"""
+        def like(why, title="Data Analyst", company="Another Firm", place="Dublin"):
+            old = {"id": "a", "role": "Senior Data Analyst", "company": "Acme Foods", "location": "Cork", "external": {"gradharbour": {"declined": why}}}
+            return one_role.declined({"id": "b", "role": title, "company": company, "location": place}, [old, {"id": "c", "role": title, "company": company}])
+        self.assertEqual(like("level"), ["Senior Data Analyst at Acme Foods (wrong level)"])
+        self.assertEqual([like("level", "Accountant"), like("employer"), like("location"), like(None)], [[]] * 4)
+        self.assertTrue(like("employer", "Accountant", "Acme Foods") and like("other", company="Acme Foods") and like("location", place="cork"))
+        self.assertIn("The team declined roles like this one: X at Y (pay too low).", one_role.to_read("b", {"role": "X"}, 70, "asked", "saoirse", True, ["X at Y (pay too low)"]))
+
+
 class Day(hours.Agent):
     """The hours of a day. make() stands for LibreOffice and the ten checks."""
 

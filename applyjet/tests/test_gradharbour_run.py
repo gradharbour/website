@@ -680,28 +680,44 @@ class Hour(Agent):
             self.assertEqual(len(self.there("p-nora")["cvs"]), hour)
 
     def test_watch(self):
-        """watch hears an order, starts the command once, and tells GradHarbour that somebody listens"""
+        """watch asks for work first and starts the agent once, only when there is some, and tells GradHarbour that somebody listens"""
         self.customers("p-nora")
         self.op("order", customers=["p-nora"], kind="find")
-        started, waits = [], []
+        started, waits, asked, answer = [], [], [], [0]
 
         class Child:
+            returncode = 1
+
             def __init__(self, command, **_):
                 started.append(command)
 
             def poll(self):
                 return None if len(waits) < 3 else 0
 
+        def here(a, *words):
+            asked.append(words)
+            return answer[0]
+
         def wait(seconds):
             waits.append(seconds)
             return len(waits) > 4
         out = io.StringIO()
-        with unittest.mock.patch.object(run.subprocess, "Popen", Child), unittest.mock.patch.object(gh.STOP, "wait", wait), contextlib.redirect_stdout(out):
+        with unittest.mock.patch.object(run.subprocess, "Popen", Child), unittest.mock.patch.object(gh.STOP, "wait", wait), unittest.mock.patch.object(run, "here", here), \
+                contextlib.redirect_stdout(out):
             self.assertEqual(run.main(["watch", "--run", "an-agent start"]), 0)
-        self.assertEqual((started, waits), (["an-agent start"], [0, 60, 60, 60, 60]))
+            self.assertEqual((started, asked, waits), (["an-agent start"], [("start",)], [0, 60, 60, 60, 60]))
+            waits[:], answer[0] = [], run.NOTHING
+            self.assertEqual(run.main(["watch", "--run", "an-agent start"]), 0)
+        self.assertEqual((started, asked), (["an-agent start"], [("start",)] * 2), "nothing to do for a model: no agent")
         self.assertEqual(self.op("state")["orders"][0]["state"], "taken")
         self.go("start")
-        self.assertEqual(self.go("next", "nora-byrne")["cvs"], 1)
+        got = self.go("next")                                 # without a name: whoever has work left
+        self.assertEqual((got["client"], got["cvs"]), ("nora-byrne", 1))
+        waits[:], answer[0], asked[:] = [], 0, []
+        with unittest.mock.patch.object(run.subprocess, "Popen", Child), unittest.mock.patch.object(gh.STOP, "wait", wait), unittest.mock.patch.object(run, "here", here), \
+                contextlib.redirect_stdout(out):
+            run.main(["watch", "--run", "an-agent start"])
+        self.assertEqual(asked, [("start",), ("finish", "--all", "--failed", "The agent ended without finish (code 1)")])
         self.go("finish", "nora-byrne")
         self.assertEqual(self.op("state")["orders"][0]["state"], "done")
 

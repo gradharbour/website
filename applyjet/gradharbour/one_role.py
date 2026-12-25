@@ -9,6 +9,7 @@ import re
 import profile
 import truth
 import ws
+from same_words import same_title
 
 RUN = "python gradharbour/run.py"
 MOST = 9000                    # characters of an advert that are shown
@@ -64,6 +65,23 @@ def month(day, end=False):
 
 
 # ------------------------------------------------------------------ the page to read -------
+WHY = {"level": "wrong level", "field": "wrong kind of role", "location": "wrong place", "employer": "not this employer", "pay": "pay too low",
+       "permission": "right to work", "language": "needs another language", "other": "no reason of its own"}      # the reasons of server/applydesk-forms.mjs
+
+
+def declined(d, apps):
+    """The roles like this one that the team declined, with the reason. An employer that they do not want counts for every role there, a level or a
+    kind of role also at other employers, a place only in the same place."""
+    here, out = short(d.get("company")).lower(), []
+    for x in apps:
+        why = ((x.get("external") or {}).get("gradharbour") or {}).get("declined")
+        same, like = short(x.get("company")).lower() == here, same_title(d.get("role"), [x.get("role")]) or same_title(x.get("role"), [d.get("role")])
+        far = why in ("employer", "other") or why == "location" and (x.get("location") or "").lower() != (d.get("location") or "").lower()
+        if why and x.get("id") != d.get("id") and (same and why == "employer" or like and (same or not far)):
+            out.append(f"{x.get('role')} at {x.get('company')} ({WHY.get(why, why)})")
+    return out[:5]
+
+
 def sources(d, had=False):
     """The advert and the facts. had: this customer's facts were printed in this run already."""
     return [f"Place: {d.get('location') or 'not stated'}. {d.get('notes') or ''}".rstrip(), "",
@@ -71,13 +89,14 @@ def sources(d, had=False):
             *(["The confirmed facts of this customer stand above, with an earlier role."] if had else ["--- THE CONFIRMED FACTS OF THIS CUSTOMER ---", facts(), "--- end of the facts ---"]), ""]
 
 
-def to_read(id, d, least, letter, cid, had=False):
-    """The advert, the facts and the questions about them."""
+def to_read(id, d, least, letter, cid, had=False, no=()):
+    """The advert, the facts and the questions about them. no: roles like it that the team declined."""
     f = names(d)
     first = f"Lowest score for a CV: {bar(least)}. " if least else ""
     return "\n".join((
         f"READ: {d.get('role')} at {d.get('company')} ({id})",
         *sources(d, had),
+        *([f"The team declined roles like this one: {'; '.join(no)}. Is the same true here? Then VERDICT: skip, and Why names it.", ""] if no else []),
         f"First list what the advert wants. Only then look at the facts. Write {ws.path(f['eval'])}, exactly in this shape:", "",
         "SCORE: 4.2/5 | Confidence: High | Legitimacy: High Confidence", "VERDICT: build", "Why: one sentence, why this score",
         "Letter: no", "Words: sql, excel, power bi", "Top gaps: 1. first gap; 2. second gap", "Lead with: best proof; second proof", "",
