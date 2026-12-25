@@ -360,12 +360,18 @@ async function jfStaffAsk(request, env, user) {
   if (names.some(({ name }) => { const own = jfWords(name); return own.trim().includes(' ') && words.includes(own); })) fail(422, 'This holds the name of a customer. Enter only job titles, places and employers.');
   if (data.preview === true) return json({ leaves: jfAskOut({ kind: ask.kind, value: ask.value, place: ask.place, ask: full }) });
   const same = "kind = ?1 AND value = ?2 AND place = ?3 AND COALESCE(ask_json, '') = COALESCE(?4, '') AND (state IN ('waiting', 'taken') OR repeat IS NOT NULL)";
-  const [made, , there, waiting] = await batch(db, [
+  const noted = () => trackActivity(db, 'staff', user, 'Asked Scrape Studio', ask.kind, at, { details: { ...ask, ...(repeat ? { repeat } : {}) }, afterWrite: true });
+  const [made, , , , there, waiting] = await batch(db, [
     stmt(db, `INSERT INTO scrape_requests (kind, value, place, ask_json, asked_by, asked_at, repeat) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7
       WHERE NOT EXISTS (SELECT 1 FROM scrape_requests WHERE ${same})
         AND (SELECT COUNT(*) FROM scrape_requests WHERE state = 'waiting') < ${JF_ASKS_WAITING} RETURNING ${JF_ASK_STAFF}`,
     ask.kind, ask.value, ask.place, full, user.email, at, repeat),
-    trackActivity(db, 'staff', user, 'Asked Scrape Studio', ask.kind, at, { details: { ...ask, ...(repeat ? { repeat } : {}) }, afterWrite: true }),
+    noted(),
+    // It is there already: one that repeats and is over for now is wanted now, and a repeat that was chosen counts from now on.
+    stmt(db, `UPDATE scrape_requests SET repeat = COALESCE(?5, repeat), next_at = NULL,
+        ${['taken_at', 'done_at', 'progress_done', 'progress_total', 'progress_at'].map((column) => `${column} = CASE WHEN state = 'taken' THEN ${column} END`).join(', ')}, state = CASE WHEN state = 'taken' THEN state ELSE 'waiting' END
+      WHERE ${same} AND (state NOT IN ('waiting', 'taken') OR repeat IS NOT COALESCE(?5, repeat))`, ask.kind, ask.value, ask.place, full, repeat),
+    noted(),
     stmt(db, `SELECT ${JF_ASK_STAFF} FROM scrape_requests WHERE ${same}`, ask.kind, ask.value, ask.place, full),
     stmt(db, "SELECT COUNT(*) AS n FROM scrape_requests WHERE state = 'waiting'"),
   ]);

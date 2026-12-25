@@ -383,6 +383,19 @@ sql.exec("DELETE FROM scrape_requests WHERE value LIKE 'Role %'");
   await tell(full.id, { state: 'taken' });
   await tell(full.id, { state: 'failed', message: 'No internet.' });
   assert.ok(row().next_at, 'after a failure it is tried at the next time too');
+  // Asked for once more by a person: now, and not at its next time. It goes on repeating, and it is still one request.
+  assert.deepEqual((({ id, state, repeat }) => ({ id, state, repeat }))((await ask({ kind: 'search', ask: wanted }, 200)).ask), { id: full.id, state: 'waiting', repeat: 'twice' });
+  assert.equal(row().next_at, null);
+  assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Asked Scrape Studio' AND details LIKE '%Business Analyst%'").get().n, 2, 'and the log says that somebody asked');
+  assert.equal((await agent('/api/agent/scrapes')).asks.filter((a) => a.id === full.id).length, 1);
+  await tell(full.id, { state: 'taken' });
+  assert.equal((await ask({ kind: 'search', ask: wanted }, 200)).ask.state, 'taken', 'one that runs is left alone');
+  await tell(full.id, { state: 'done', found: 1 });
+  // The same search with another repeat, or with one for the first time: what the person chose last counts.
+  assert.equal((await ask({ kind: 'search', ask: wanted, repeat: 'morning' }, 200)).ask.repeat, 'morning');
+  const once = (await ask({ kind: 'search', value: 'Once only' })).ask, twice = (await ask({ kind: 'search', value: 'Once only', repeat: 'twice' }, 200)).ask;
+  assert.deepEqual([once.repeat, twice.id === once.id, twice.repeat, twice.state], [null, true, 'twice', 'waiting']);
+  await call('/api/staff/scrapes/' + once.id, { method: 'DELETE' });
   // Cancelled: also between two times, and then it never comes back.
   assert.equal((await call('/api/staff/scrapes/' + full.id, { method: 'DELETE' })).ask.state, 'cancelled');
   assert.deepEqual([row().repeat, row().next_at], [null, null]);

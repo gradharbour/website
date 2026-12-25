@@ -153,7 +153,7 @@ export function jobRequests({ onDone = () => {} } = {}) {
         value.value = '';
         for (const [key, one] of Object.entries(boxes)) one.fill(key === 'look' ? 'sources, companies' : '');
         [repeat.value, days.value, most.value, similar.checked] = ['', '30', '200', false];
-        say(feedback, made.state === 'taken' ? 'Scrape Studio is working on this already.' : made.state === 'waiting' ? 'Asked. Scrape Studio takes it along when it next runs.' : 'This is asked for already and repeats.');
+        say(feedback, made.state === 'taken' ? 'Scrape Studio is working on this already.' : 'Asked. Scrape Studio takes it along when it next runs.');
       } catch (error) {
         say(feedback, error.message, true);
         go.disabled = false;
