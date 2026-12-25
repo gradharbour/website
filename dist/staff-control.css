@@ -60,6 +60,7 @@ body.staff-page .ctl-runs > li > .button { justify-self: end; }
 body.staff-page .ctl-runs > li.empty { display: block; }
 body.staff-page .ctl-runs .crm-meta { margin: 0; }
 body.staff-page .ctl-run-who { display: grid; justify-items: start; min-width: 0; }
+body.staff-page .ctl-run-who .crm-link { font: 600 14.5px/1.35 var(--font); text-align: left; overflow-wrap: anywhere; }
 body.staff-page .ctl-run-what { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
 body.staff-page .ctl-part .crm-link { justify-self: start; text-align: left; }
 body.staff-page .ctl-part { display: grid; gap: 4px; }

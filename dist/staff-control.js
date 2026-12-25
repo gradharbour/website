@@ -60,9 +60,9 @@ const item = (text, run, more = {}) => el('button', { type: 'button', class: 'cd
 
 // A setting in the list: the browser's own list, saved as soon as it is chosen.
 function cell(row, key, value, change) {
-  const { label, choices, kind } = entryOf(key), at = choices.findIndex((choice) => choice.value === value);
+  const { label, choices } = entryOf(key), at = choices.findIndex((choice) => choice.value === value);
   const select = el('select', { 'data-id': row.id + ':' + key, 'aria-label': label + ' of ' + row.name }, choices.map((choice, index) => el('option', { value: String(index), text: choice.label })));
-  if (at < 0) select.append(el('option', { value: '-1', text: (kind === 'number' ? '' : 'Other: ') + value }));
+  if (at < 0) select.append(el('option', { value: '-1', text: (typeof value === 'number' ? '' : 'Other: ') + value }));
   select.value = String(at);
   // Nothing is drawn anew while its list is open.
   for (const type of ['pointerdown', 'keydown']) select.addEventListener(type, () => { s.choosing = true; });
