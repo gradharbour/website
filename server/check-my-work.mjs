@@ -258,6 +258,23 @@ try {
   await calm.click('.wk-undo');
   await calm.sees('.wk-toast', 'Nothing was undone: 1 was changed since.');
 
+  // ---------- An answer that was asked for before I gave something is older than what I gave: it takes nothing back ----------
+  put('public_enquiries', { id: 'second', reply_email: 'second@example.com', customer_name: 'Sam Second', message: 'Hello again', created_at: iso(1) });
+  await calm.click('#my-work .wk-tools button', 'Refresh');
+  await calm.sees('[data-part="shared"] .wk-line[data-id="website second"]');
+  const oldAnswer = async (page, press, get, give) => {
+    browser.late('olga', get, 1500);
+    page.requests.length = 0;
+    await page.run(`document.querySelector('${press}').click()`);
+    while (!page.requests.some((text) => text.startsWith(get))) await wait(20);
+    await wait(100); // the site has worked out its answer
+    await give();
+    browser.late('olga', get);
+    await wait(2500);
+  };
+  await oldAnswer(calm, '#my-work .wk-tools > button', 'GET /api/staff/work', () => calm.click(line('website second') + ' .wk-main', 'Give to me'));
+  assert.deepEqual(await calm.run(`[...document.querySelectorAll('${line('website second')}')].map((node) => node.closest('[data-part]').dataset.part).filter((part) => part === 'shared')`), [], 'an older answer put what I took back on the shared list');
+
   // ---------- "Next" when the next role was decided by somebody a second ago, with an order from yesterday; a due day alone ends nothing ----------
   for (const id of ['n-1', 'n-2', 'n-3']) role(id, 'ada', { due_on: day(-1) });
   role('free', 'ben', { due_on: day(0) });
@@ -302,7 +319,25 @@ try {
   browser.late('olga', 'GET /api/staff/apply-queue/free/cloud');
   await slow.click('.wk-undo');
   await slow.sees('.wk-toast', 'Undone.');
-  await fits(slow, 'the Apply queue with slow answers');
+  // Two older answers: of the whole queue, and of the list of customers.
+  await oldAnswer(slow, '#apply-queue h2 ~ .button', 'GET /api/staff/apply-queue', async () => {
+    await slow.click(queued('free') + ' button', 'More');
+    await slow.click(queued('free') + ' button', 'Give to');
+    await slow.click(option, 'Anna');
+    await slow.sees('.wk-toast', 'now with Anna');
+  });
+  assert.match(await slow.text(queued('free')), /Anna/, 'an older answer of the queue took back what was given');
+  await slow.run("location.hash = '#customers'");
+  await slow.click('#cd-view-table');
+  await slow.sees('#customers tr[data-customer="ben"] .cd-lead');
+  await oldAnswer(slow, '#refresh-progress', 'GET /api/staff/progress', async () => {
+    await slow.click('#customers tr[data-customer="ben"] .cd-lead');
+    await slow.click(option, 'Anna');
+    await slow.sees('.wk-toast', 'lead: Anna');
+  });
+  assert.match(await slow.text('#customers tr[data-customer="ben"] .cd-lead'), /Anna/, 'an older answer of the customers took back the lead');
+  sql.exec("UPDATE candidates SET lead_email = NULL WHERE id = 'ben'");
+  await fits(slow, 'the Apply queue and Customers with slow answers');
   await slow.close();
   calm.problems.length = 0; // the refused answer
 

@@ -111,9 +111,14 @@ function forgetMessages() { for (const path of ['/api/staff/contact', '/api/staf
 
 // One customer's line on the lists. since: when it changed (the time of the event), so the list and the window share one question.
 const customers = new Map();
+// A lead given on this page is newer than an answer that was asked for before: lines asked for at that time say the new one.
+const leads = new Map();
+addEventListener('gh:work-changed', ({ detail }) => { for (const { id, lead } of detail.leads) leads.set(id, { lead, at: performance.now() }); });
+export const withLeads = (rows, asked) => rows.map((row) => (row && leads.get(row.id)?.at >= asked ? { ...row, lead: leads.get(row.id).lead } : row));
 export function customerRow(id, since = performance.now()) {
   if (!(customers.get(id)?.at >= since)) {
-    const asked = { at: performance.now(), answer: api('/api/staff/progress?customer=' + encodeURIComponent(id)).then((answer) => answer.customers[0]), here: false };
+    const at = performance.now();
+    const asked = { at, answer: api('/api/staff/progress?customer=' + encodeURIComponent(id)).then((answer) => withLeads(answer.customers, at)[0]), here: false };
     const come = () => { asked.here = true; };
     asked.answer.then(come, come);
     customers.set(id, asked);

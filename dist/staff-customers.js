@@ -5,7 +5,7 @@
 import { api, byId } from '/portal-shared.js';
 import { customerDashboard, firstLoad, openCustomer, say, whenStaffReady } from '/staff-crm-kit.js';
 import { act, applyStatus, chip, customerChanged, drop, el, engineSave, engineShown, engineStep, hang, initials, labelled, meter, miniForm, nameOf, paying, plural, servicesDrop } from '/staff-customer-kit.js';
-import { customerRow, inUse, isOld, keepPlace, onScreen, onTabOpen, whenFree } from '/staff-desk.js';
+import { customerRow, inUse, isOld, keepPlace, onScreen, onTabOpen, whenFree, withLeads } from '/staff-desk.js';
 import { openLeads, paintWorkBar, workName } from '/staff-give.js';
 import { points, scorer } from '/staff-scores.js';
 import '/staff-customer-window.js';
@@ -212,9 +212,10 @@ const free = () => !inUse();
 let askedAt = 0;
 async function load(ask = api, free = null) {
   askedAt = Date.now();
+  const asked = performance.now();
   const data = await ask('/api/staff/progress');
   if (free && !free()) { everything = true; followNews(); return; }
-  Object.assign(cd, { rows: data.customers || [], total: Math.max(data.totalAccounts || 0, (data.customers || []).length) });
+  Object.assign(cd, { rows: withLeads(data.customers || [], asked), total: Math.max(data.totalAccounts || 0, (data.customers || []).length) });
   keepPlace(byId('customers'), () => { paintTotals(); paintControls(); paintList(); });
 }
 const reload = (ask) => load(ask).then(() => say(feedback, ''), (error) => say(feedback, error.message, true));

@@ -71,7 +71,10 @@ function putIn(answer, part, about) {
   answer.items = [...answer.items.filter((item) => !about(item)), ...part.items];
   for (const key of ['done', 'sent']) if (part.counts[key] !== undefined) answer.counts[key] = part.counts[key];
 }
+// What I gave or saved on this page since an answer was asked for is newer than that answer: it is asked for again.
+let saves = 0;
 async function read({ news = null, quiet = false } = {}) {
+  const before = saves;
   const at = Date.now();
   const all = !own || old.all || isOld(askedAt, AGAIN) || old.customers.size > 60;
   const [customers, kinds] = [[...old.customers], [...old.kinds]];
@@ -81,21 +84,25 @@ async function read({ news = null, quiet = false } = {}) {
   const wantShared = sharedOpen || (shared && sharedOpen !== false);
   // Cleared before asking: what changes while the answer is on its way is asked again.
   [old.all, old.customers, old.kinds] = [false, new Set(), new Set()];
+  const again = () => { old.all ||= all; customers.forEach((id) => old.customers.add(id)); kinds.forEach((kind) => old.kinds.add(kind)); };
+  // False: this answer is not used, and what it is about is asked for again, at once or when nobody is at work.
+  const good = () => { if (before === saves && (!news || news())) return true; again(); return false; };
+  const askAgain = () => (before === saves ? undefined : read({ news, quiet }));
   const resume = parts && !quiet && !news ? pause(parts.refresh) : () => {};
   try {
     if (all) {
-      const [mine, theirs] = await Promise.all([own ? api(PATH) : firstLoad(PATH), wantShared ? api(PATH + '?person=shared') : null]);
-      if (news && !news()) { old.all = true; return; }
+      const [mine, theirs] = await Promise.all([own || saves ? api(PATH) : firstLoad(PATH), wantShared ? api(PATH + '?person=shared') : null]);
+      if (!good()) return await askAgain();
       [own, shared, askedAt] = [mine, theirs, at];
     } else {
       const answers = await Promise.all(about.map(({ query }) => Promise.all([api(PATH + '?' + query), shared ? api(PATH + '?person=shared&' + query) : null])));
-      if (news && !news()) { customers.forEach((id) => old.customers.add(id)); kinds.forEach((kind) => old.kinds.add(kind)); return; }
+      if (!good()) return await askAgain();
       answers.forEach(([mine, theirs], index) => { putIn(own, mine, about[index].of); if (shared && theirs) putIn(shared, theirs, about[index].of); });
     }
     leave();
     problem = '';
   } catch (error) {
-    if (!all) { customers.forEach((id) => old.customers.add(id)); kinds.forEach((kind) => old.kinds.add(kind)); } else old.all = Boolean(own);
+    if (own) again();
     if (news) return;
     problem = error.message;
   } finally { resume(); }
@@ -105,7 +112,12 @@ async function read({ news = null, quiet = false } = {}) {
 async function readShared() {
   if (askingShared) return;
   askingShared = true;
-  try { shared = await api(PATH + '?person=shared'); leave(); problem = ''; } catch (error) { problem = error.message; }
+  try {
+    let before;
+    do { before = saves; shared = await api(PATH + '?person=shared'); } while (before !== saves);
+    leave();
+    problem = '';
+  } catch (error) { problem = error.message; }
   askingShared = false;
   paint();
 }
@@ -212,7 +224,7 @@ function outcome(item, status, words) {
   const key = keyOf(item);
   let back = () => {};
   workLater(callName(item) + ': ' + words + '.', { apply: () => { leaving.add(key); back = take(item); paint(); }, revert: () => { leaving.delete(key); back(); paint(); },
-    save: () => api('/api/staff/intro-calls/' + encodeURIComponent(item.id), { method: 'PATCH', keepalive: true, data: { status } }).then(() => { leaving.delete(key); stale(item.customer?.id, 'call'); catchUp(); }) });
+    save: () => api('/api/staff/intro-calls/' + encodeURIComponent(item.id), { method: 'PATCH', keepalive: true, data: { status } }).then(() => { saves += 1; leaving.delete(key); stale(item.customer?.id, 'call'); catchUp(); }) });
 }
 async function taskDone(item) {
   const save = (status, updatedAt) => api('/api/staff/tasks/' + encodeURIComponent(item.id), { method: 'PATCH', data: { status, updatedAt } });
@@ -229,6 +241,7 @@ async function taskDone(item) {
 }
 // What was given, here or on another screen of this page: the line moves by the answer it got. What is not here is read.
 function given({ changed, leads, refused }) {
+  saves += 1;
   if (!own) return;
   for (const change of changed) {
     const item = byKey(change.kind + ' ' + change.id);
@@ -434,9 +447,9 @@ whenStaffReady((session) => {
   addEventListener('gh:changed', ({ detail }) => follow(detail));
   addEventListener('gh:live', () => { if (own && onScreen(root) && (isOld(askedAt, AGAIN) || own.today !== dublinDay())) { old.all = true; catchUp(); } else if (own?.items.some(({ kind }) => kind === 'call') && onScreen(root)) whenFree('my-work-clock', () => paint(), parts?.body); });
   // What this page saved itself on another screen. The news of the server leaves it out (live.js).
-  addEventListener('gh:customer-changed', ({ detail }) => { if (detail.live) return; if (detail.id) stale(detail.id); else old.all = true; catchUp(); });
-  document.addEventListener('gh:inbox-changed', () => { ['website', 'call', 'chat'].forEach((kind) => old.kinds.add(kind)); for (const item of own?.items || []) if (['support', 'draft'].includes(item.kind)) stale(item.customer?.id); catchUp(); });
-  document.addEventListener('gh:task-saved', () => { old.kinds.add('task'); catchUp(); });
+  addEventListener('gh:customer-changed', ({ detail }) => { if (detail.live) return; saves += 1; if (detail.id) stale(detail.id); else old.all = true; catchUp(); });
+  document.addEventListener('gh:inbox-changed', () => { saves += 1; ['website', 'call', 'chat'].forEach((kind) => old.kinds.add(kind)); for (const item of own?.items || []) if (['support', 'draft'].includes(item.kind)) stale(item.customer?.id); catchUp(); });
+  document.addEventListener('gh:task-saved', () => { saves += 1; old.kinds.add('task'); catchUp(); });
   addEventListener('gh:work-changed', ({ detail }) => given(detail));
   addEventListener('gh:roles-done', ({ detail }) => { for (const id of detail.ids) { const item = byKey('role ' + id); if (item) take(item); } if (own) paint(); });
 });

@@ -259,6 +259,7 @@ async function giveFrom(button, menu, roles) {
 }
 // What was given, here or on another screen of this page.
 function given({ changed, leads, refused }) {
+  saves += 1;
   const roles = changed.filter(({ kind }) => kind === 'role');
   // A due day alone changes nobody's work, so it offers nothing.
   const gone = roles.filter(({ id, person }) => person !== me.email && roleById(id)?.person !== person).map(({ id }) => id);
@@ -270,10 +271,12 @@ function given({ changed, leads, refused }) {
 // Somebody else gave roles of these customers: only who has them is read again.
 async function followWork(ids) {
   const here = [...new Set(ids)].filter((id) => items.some((item) => item.candidateId === id));
+  const before = saves;
   if (!onScreen() || !here.length || whose || here.length > 3 || !calm()) { if (!onScreen()) readAt = 0; else if (here.length || whose) follow(); return; }
   try {
     for (const id of here) {
       const { items: rows } = await api(BASE + '?' + new URLSearchParams({ customer: id, limit: MOST }));
+      if (before !== saves) { followWork(ids); return; }
       for (const row of rows) { const item = roleById(row.matchId); if (item) Object.assign(item, { own: row.own, lead: row.lead, person: row.person, dueOn: row.dueOn }); }
     }
     paintRows();
