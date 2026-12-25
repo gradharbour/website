@@ -51,6 +51,9 @@ class Text(unittest.TestCase):
             self.assertNotIn("<", got)
         short = "<html><title>Clerk</title><nav>Home Jobs</nav><h1>Clerk</h1><p>Requirements: one year of experience with stock. Salary 30,000. " + "We work in Naas and Kildare. " * 11 + "</p></html>"
         self.assertEqual((ie.text_of(short, plain).count("Clerk"), "Home" in ie.text_of(short, plain)), (1, False))
+        plainly = "<main><h1>Team Manager</h1><p>We bring food to restaurants from our site in Naas.</p><ul>" + "<li>Plan the loading of 22 vans and the routes</li>" * 6 + \
+                  "</ul><h2>You need</h2><p>Three years as a team leader in a warehouse, and good spoken English.</p></main>"
+        self.assertIn("Three years as a team leader", ie.text_of(plainly, plain))
         for page in ("", "<script>app()</script>", '<script type="application/ld+json">{broken</script>', "<p>We use cookies. Read more about them here.</p>" * 10):
             self.assertIsNone(ie.text_of(page, plain), page[:40])
 

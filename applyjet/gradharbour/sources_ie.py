@@ -119,7 +119,7 @@ def advert(url, **how):
     return (get if progress.rules() else requests.get)(url, **how)
 
 
-ADVERT = re.compile(r"\b(?:experience|requirements?|responsibilit\w+|salary|qualifications?|about you|you will|your role|degree)\b", re.I)
+ADVERT = re.compile(r"\b(?:experience|requirements?|responsibilit\w+|salary|qualifications?|about you|you will|you need|your (?:role|tasks|profile)|duties|years?|degree)\b", re.I)
 
 
 def text_of(page, plain):
