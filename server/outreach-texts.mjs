@@ -62,6 +62,8 @@ function outreachLastLines({ firm, sourceUrl, sourceOn, link }) {
 const OUTREACH_NEVER = ['i hope this email finds you well', 'i am writing to express', 'just checking in', 'at your earliest convenience', 'excited', 'thrilled', 'passionate', 'delighted', 'leverage', 'synergy', 'spearheaded', 'delve', 'seamless',
   'robust', 'dynamic', 'cutting-edge', 'results-driven', 'impactful', 'pivotal'];
 const OUTREACH_PRIVATE = /\b(?:visas?|permits?|stamp\s?[1-6]\w?|sponsorship|right to work|work authori[sz]ation|residence|nationality|years old|my age|pregnan\w*|disab\w*|illness|medical condition|my health)\b/i;
+// How the team works is not for employers. "I automated a report" is a skill of the customer and stays.
+const OUTREACH_TOOLS = /\b(?:applyjet|apply desk|scrape studio|ats hound)\b|\b(?:this|an?) automat(?:ed|ic) (?:e-?mail|message|application)\b(?=\s*(?:[.,;:!?]|$|from\b|sent\b))|\b(?:e-?mail|message|application|letter|text)\b[^.!?\n]{0,30}\b(?:by|from) (?:an? |our |the )?(?:ai|artificial intelligence|software|bot|robot|chatgpt|tool|system|automation)\b|\b(?:our|an?|the|this|my) (?:ai|software|tool|bot|robot|system)\b[^.!?\n]{0,20}\b(?:(?:wrote|writes|sent|sends) (?:this|you|it)|appl(?:ied|ies) (?:for|on behalf))\b/i;
 const outreachEscape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const OUTREACH_NEVER_SAY = new RegExp('(?<![\\p{L}\\p{N}])(?:' + OUTREACH_NEVER.map(outreachEscape).join('|') + ')(?![\\p{L}\\p{N}])', 'giu');
 // The full names of all other customers, by their first word: a text of 120 words is compared with 200 names in 120 steps. A first name alone is no reason, because the
@@ -95,6 +97,7 @@ function outreachCheck({ subject, body }, facts) {
   for (const problem of copyProblems(plain, 'email')) say(problem);
   for (const [words] of plain.matchAll(OUTREACH_NEVER_SAY)) say('Do not write "' + words.toLowerCase() + '"');
   if (OUTREACH_PRIVATE.test(plain)) say('No word about a visa, a permit, age or health');
+  if (OUTREACH_TOOLS.test(plain)) say('No word about our tools, a robot or an automatic email');
   if (!facts.file && /\b(?:attached|attachment|attaching|enclosed)\b/i.test(plain)) say('It says something is attached, and there is no file');
   const known = new Set((facts.lines || []).join(' ').match(/\d+/g) || []);
   for (const number of whole.replace(/https?:\/\/\S+/gi, ' ').replaceAll(facts.mailbox || '\u0000', ' ').match(/\d+/g) || []) if (!known.has(number)) say('The number ' + number + ' stands in none of the facts');
