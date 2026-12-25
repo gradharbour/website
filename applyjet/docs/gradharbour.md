@@ -55,7 +55,7 @@ An agent (Claude Code, Codex or a person) starts the first one once an hour, doe
 - **The team's settings count, not the numbers in the guides.** The lowest fit, the lowest ATS score, our own check of the CV, titles, length, order, the note for the writer: `pull` writes them into the customer's folder, the tools use them, and the plan names them. The team changes them in Operations.
 - **An order from the team** ("write this CV again", "find jobs now", "a letter", "look at the adverts") is marked in the plan and comes first. A CV the team asked for is written whatever its score is.
 - **`finish --failed "what went wrong"`** when it did not work. An agent that stops without a word is found by the next `start`, once its hour is over.
-- **On a computer that is thrown away** (a cloud run): `finish nora-byrne --cloud` deletes her folder and her data there, after GradHarbour has everything.
+- **On a computer that is thrown away** (a cloud run): `finish nora-byrne --cloud` deletes her folder and her data there, after GradHarbour has everything. When a paper still waits, it deletes nothing and says what to do.
 - **On a computer that stays on:** `python gradharbour/run.py watch --run "<the command that starts your agent>"` listens to the team and starts the agent for an order. Without `--run` it only listens.
 
 ## The CV: what is checked, and what the team sees

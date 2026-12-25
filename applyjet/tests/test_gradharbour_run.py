@@ -621,6 +621,29 @@ class Hour(Engine):
         self.assertEqual((there["working"][0]["state"], len(there["cvs"]), self.op("state")["leases"]), ("failed", 1, []))
         self.assertIn("stopped without a word", there["runs"][0]["errors"])
 
+    def test_cloud_with_papers_that_wait(self):
+        """a CV that GradHarbour does not have yet is not deleted with the rest: the run is told, and it says what to do first"""
+        self.customers("p-nora")
+        role = self.go("start")["plan"][0]["roles"][0]
+        self.work("p-nora", role)
+        letter = self.home / "clients" / "nora-byrne" / self.folder("nora-byrne")[role["id"]]["letter"]
+        good = letter.read_bytes()
+        letter.write_bytes(base.word(good, "p-nora", role["company"], ("31%", "71%")))
+        said = self.go("finish", "nora-byrne", "--cloud", code=1)["clients"][0]
+        self.assertEqual((said.get("deleted"), letter.exists(), self.there("p-nora")["cvs"]), (None, True, []))
+        self.assertIn("not deleted", " ".join(said["problems"]))
+        letter.write_bytes(good)
+        self.assertEqual((len(self.there("p-nora")["runs"]), self.op("state")["leases"], self.store.leases()), (1, [], []))
+        self.assertIn(("cv", role["id"]), self.push("nora-byrne")[0])
+
+    def test_jobs_found_does_not_answer(self):
+        """a list that was read only in part is not kept for two hours: the next run asks again"""
+        self.customers("p-nora")
+        self.op("fault", path="/api/agent/jobs", status=503, times=8)
+        self.assertIn("Jobs found", " ".join(self.go("start")["problems"]))
+        self.assertFalse((self.home / "gradharbour-jobs.json").exists())
+        self.go("finish", "nora-byrne")
+
     def test_cloud(self):
         """after a run in the cloud nothing of the customer is left on that computer, and the next run there finds everything again"""
         self.customers("p-nora")

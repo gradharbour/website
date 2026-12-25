@@ -95,7 +95,7 @@ def pool(link, store, problems):
     kept = ws.read_json(path) or {}
     if 0 <= time.time() - kept.get("at", 0) < POOL_TIME:
         return kept["jobs"]
-    rows, seen = [], set()
+    rows, seen, whole = [], set(), True
     for name, read in (("Jobs found", lambda: jobs_found(link)), ("the job boards", boards), ("the lists of employers", lambda: employers(store))):        # Jobs found first: a person looked at those
         try:
             for j in read():
@@ -105,7 +105,8 @@ def pool(link, store, problems):
                     rows.append({**{k: j.get(k) or "" for k in ("company", "title", "location", "url", "posted", "source")}, "text": str(j.get("text") or "")[:POOL_TEXT]})
         except gh.LinkError as e:
             problems.append(f"{name}: {e}")
-    if rows:
+            whole = False
+    if rows and whole:                                           # read only in part: the next run asks again
         ws.save_json(path, {"at": time.time(), "jobs": rows})
     return rows
 
@@ -431,6 +432,10 @@ def finish_one(link, store, cid, failed=None, cloud=False):
         out["problems"].append(f"{cid}: {e}")
         return out
     gh.set_run(store, cid, None)
+    papers = [x for x in out["waits"] if x["kind"] != "match"]   # a role that nobody has read is found again
+    if cloud and papers:
+        out["problems"].append(f"{cid}: not deleted, because GradHarbour does not have everything yet ({papers[0]['job']}: {papers[0]['why']}). Settle that, then: "
+                               f"python tools/gradharbour.py push {cid} --send, and python tools/clients.py delete {cid} --yes")
     if cloud and not out["problems"]:
         if progress.kept(gh, store).get("ends"):
             progress.beat(link, store, take=0, force=True)
