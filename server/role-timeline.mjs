@@ -171,13 +171,16 @@ const timelineTopicSql = (topic, list) => ({ sql: (topic === 'team' ? 'NOT ' : '
 const TIMELINE_LOG_ROLE = `COALESCE(CASE WHEN json_valid(s.details) THEN json_extract(s.details, '$.role') END,
       (SELECT id FROM matches WHERE id = s.subject_id), (SELECT match_id FROM applications WHERE id = s.subject_id), (SELECT match_id FROM application_cv_versions WHERE id = s.subject_id))`;
 
+// The same, cheaper: a line that names neither the role nor its application or a CV is left out before its words are compared.
+const TIMELINE_LOG_NAMES = `s.subject_id IN (SELECT ?2 UNION ALL SELECT id FROM applications WHERE match_id = ?2 UNION ALL SELECT id FROM application_cv_versions WHERE match_id = ?2) OR instr(s.details, ?2) > 0`;
+
 // The lines of the log that no record says. More are read than shown, because the ones about a decision are used for their name only.
 async function timelineLog(db, { customer, role, before, topic }, ends) {
   const most = 2 * TIMELINE_ROWS;
   const about = timelineTopicSql(topic, '?6');
   const rows = await all(stmt(db, `SELECT s.occurred_at AS at, s.action, s.actor_kind AS kind, s.actor_email AS who, s.details, m.id AS role, m.role AS title, m.company
     FROM staff_activity s LEFT JOIN matches m ON m.id = ${TIMELINE_LOG_ROLE} AND m.candidate_id = s.candidate_id
-    WHERE s.candidate_id = ?1 AND (?2 IS NULL OR m.id = ?2) AND (?3 IS NULL OR s.occurred_at < ?3) AND NOT ${timelineStarts('?4')}
+    WHERE s.candidate_id = ?1 AND (?2 IS NULL OR m.id = ?2 AND (${TIMELINE_LOG_NAMES})) AND (?3 IS NULL OR s.occurred_at < ?3) AND NOT ${timelineStarts('?4')}
       AND (?5 = '' OR ${about.sql})
     ORDER BY s.id DESC LIMIT ${most + 1}`, customer, role, before, JSON.stringify(topic === 'account' ? TIMELINE_AGAIN : [...TIMELINE_AGAIN, ...TIMELINE_LOOKS]), topic, about.words));
   if (rows.length > most) ends.push(rows[0].at === rows[most].at ? rows[most].at : rows[most].at + '~');

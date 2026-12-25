@@ -105,9 +105,13 @@ async function roleDays(read, roleIds) {
 }
 const interviewZone = (zone) => (zone === 'Europe/Dublin' ? 'Irish time' : zone === 'UTC' ? 'UTC' : zone.split('/').at(-1).replaceAll('_', ' ') + ' time');
 // "Tuesday 5 January 2027, 14:00 (Irish time)": in the zone the employer used, as the customer's page says it.
+// To make the two formats takes far more time than to use them, so they are kept by zone: a timeline can name a hundred interviews.
+const interviewFormats = new Map();
 function interviewWhen({ start, timeZone }) {
-  const part = (options) => new Intl.DateTimeFormat('en-IE', { timeZone, ...options }).format(new Date(start));
-  return part({ weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).replace(',', '') + ', ' + part({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) + ' (' + interviewZone(timeZone) + ')';
+  if (!interviewFormats.has(timeZone)) interviewFormats.set(timeZone, [{ weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }]
+    .map((options) => new Intl.DateTimeFormat('en-IE', { timeZone, ...options })));
+  const [day, time] = interviewFormats.get(timeZone).map((format) => format.format(new Date(start)));
+  return day.replace(',', '') + ', ' + time + ' (' + interviewZone(timeZone) + ')';
 }
 
 // The lines of an email about it.

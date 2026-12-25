@@ -58,7 +58,6 @@ export const customerChanged = (id, more = {}) => window.dispatchEvent(new Custo
 // Somebody on the team is away or back, has another limit or left, or the values for everybody are new: My work, the Team view and the menu
 // "Give to" ask again what everybody has.
 export const teamChanged = () => window.dispatchEvent(new CustomEvent('gh:work-changed', { detail: { changed: [], leads: [], refused: [], team: true } }));
-// The customer's own dashboard as they see it, read only (server/customer-view.mjs; owners and admins).
 // A role in the window of its customer.
 export const roleAddress = (customer, role) => '#customers?' + new URLSearchParams({ customer, tab: 'jobs', job: role });
 // The customer's own dashboard as they see it, read only (server/customer-view.mjs; owners and admins).
