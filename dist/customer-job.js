@@ -3,7 +3,7 @@
 import { api, own, tell, viewing } from '/portal-shared.js';
 import { closeSheet, openSheet } from '/dash-detail.js';
 import { chip, el, go, have, moment, read, sure, time, toast, use, zone } from '/customer-kit.js';
-import { listState, strip, timeline } from '/timeline.js';
+import { dublinDay, listState, strip, timeline } from '/timeline.js';
 
 // The steps in their order, as the server counts them (PROGRESS_REACH): a later step also counts as the earlier ones.
 export const ORDER = ['shortlisted', 'approved', 'submitted', 'reply', 'interview', 'offer'];
@@ -46,7 +46,7 @@ export function stepText(item, step) {
 // What the employer wrote and what our team noted about it on the same day is one thing. It is told once, in the employer's words.
 const SAID = { interview: 'Interview invitation', offer: 'Offer', rejected: 'Not progressing' };
 export function stepsOf(item) {
-  const told = item.timeline.map((step) => ({ step, text: stepText(item, step), day: String(step.date).slice(0, 10) }));
+  const told = item.timeline.map((step) => ({ step, text: stepText(item, step), day: dublinDay(step.date) }));
   // Only the bare step goes: "Interview rescheduled" is news of its own. Two messages with the same name are two when their subjects differ;
   // of two that are one, the line that says more stays.
   const bare = (one) => one.text === STAGE[one.step.stage]?.[0];
@@ -76,23 +76,38 @@ function working() {
 const ENDED = ['rejected', 'withdrawn', 'declined', 'closed'];
 const PREPARING = ['shortlisted', 'approved'];
 const ended = (item) => ENDED.includes(item.stage);
-const stands = (item) => item.interview && item.interview.state !== 'cancelled' && !ended(item);
-const ahead = (item) => stands(item) && Date.parse(item.interview.start) > Date.now();
 const TESTS = ['assessment']; // the kind of message in which the employer sets a test
+const REFUSALS = ['rejection', 'rejected']; // and says no, also before our team set the status
+const INVITES = ['interview', 'interview-rescheduled'];
+const newest = (item) => item.timeline.filter((step) => step.kind).at(-1);
+const refused = (item) => REFUSALS.includes(newest(item)?.kind);
+const stands = (item) => item.interview && item.interview.state !== 'cancelled' && !ended(item) && !refused(item);
+const HOUR = 3600000; // an interview without a known end counts as over after this time
+// It is still to come or runs now: somebody who is late still finds the link of the call.
+export const ahead = (item) => stands(item) && (Date.parse(item.interview.end) || Date.parse(item.interview.start) + HOUR) > Date.now();
+// The interview step is reached and the interview is not over: a time that is still to come, or none known yet. A second invitation counts again.
+export const toPrepare = (item) => item.stage === 'interview' && !refused(item) && (item.interview ? ahead(item) || invitedAgain(item) : true);
+const after = (item) => Boolean(item.interview) && dublinDay(newest(item)?.date || item.interview.start) > dublinDay(item.interview.start);
+const invitedAgain = (item) => after(item) && INVITES.includes(newest(item).kind);
 
 // What happens next, in one sentence. ask: the words at its end that open a message to us about this role.
 export function nextText(item) {
   const on = working();
-  const said = item.timeline.filter((step) => step.kind).at(-1);
-  if (ended(item)) return { text: (STAGE[stageOf(item)]?.[2] || 'This one is finished.') + (on ? ' Work on your other roles goes on.' : '') };
+  const others = on ? ' Work on your other roles goes on.' : '';
+  if (ended(item)) return { text: (STAGE[stageOf(item)]?.[2] || 'This one is finished.') + others };
+  if (refused(item)) return { text: STAGE.rejected[2] + others };
   if (item.stage === 'offer') return { text: 'Congratulations. ', ask: 'Talk to us before you answer, if you like.' };
-  if (ahead(item)) return { text: 'Your interview is on ' + moment(item.interview.start, item.interview.timeZone) + '.' };
-  if (stands(item)) return { text: 'We wait for the result. How did it go? ', ask: 'Tell us.' };
+  if (ahead(item)) {
+    const { start, timeZone } = item.interview;
+    return { text: 'Your interview is on ' + moment(start, timeZone) + (moment(start) === moment(start, timeZone) ? '' : ', ' + zone(timeZone)) + '.' };
+  }
+  // What the employer wrote after the interview says more than the interview.
+  if (stands(item) && !after(item)) return { text: 'We wait for the result. How did it go? ', ask: 'Tell us.' };
+  if (TESTS.includes(newest(item)?.kind)) return { text: 'The employer asks you to take a test. Check your email for the link.' };
   if (item.interview?.state === 'cancelled') return { text: 'The employer cancelled the interview.' + (on ? ' We tell you if they name a new day.' : '') };
   if (PREPARING.includes(item.stage)) return { text: on ? 'We are preparing this application.' : 'We are not working on this application right now. ', ask: on ? '' : 'Ask us about it.' };
-  if (TESTS.includes(said?.kind)) return { text: 'The employer asks you to take a test. Check your email for the link.' };
-  if (item.stage === 'interview') return { text: 'The employer wants to talk to you. Check your email for the day and time.' };
-  if (item.stage === 'reply') return { text: on ? 'We read the message and tell you if you need to do something.' : 'The employer replied. Check your email for the message.' };
+  if (item.stage === 'interview' && (!after(item) || invitedAgain(item))) return { text: 'The employer wants to talk to you. Check your email for the day and time.' };
+  if (['reply', 'interview'].includes(item.stage)) return { text: on ? 'We read the message and tell you if you need to do something.' : 'The employer replied. Check your email for the message.' };
   if (item.unconfirmed) return { text: STAGE.unconfirmed[2] };
   if (item.appliedBy === 'customer') return { text: 'You applied for this role yourself.' };
   return { text: on ? 'We watch for an answer.' : 'We applied for this role for you.' };
@@ -198,7 +213,7 @@ function nextPart(item) {
 
 function interviewPart(item) {
   const { id, interview } = item;
-  if (!interview) return null;
+  if (!interview || (!ahead(item) && interview.state !== 'cancelled' && Date.parse(interview.start) > Date.now())) return null; // refused before it took place
   const { start, timeZone, format, location, link, state } = interview;
   const cancelled = state === 'cancelled';
   const coming = ahead(item);

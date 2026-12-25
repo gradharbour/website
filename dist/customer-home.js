@@ -4,7 +4,7 @@
 import { byId, viewing } from '/portal-shared.js';
 import { clickable, closeSheet, openSheet } from '/dash-detail.js';
 import { chip, el, go, have, me, moment, plural, problem, time, use, weApply, zone } from '/customer-kit.js';
-import { STAGE, firstReach, jobRow, jobSheet, stepText, stepsOf } from '/customer-job.js';
+import { STAGE, ahead, firstReach, jobRow, jobSheet, stepText, stepsOf, toPrepare } from '/customer-job.js';
 
 const DAY = 86400000;
 const root = byId('customer-home');
@@ -111,7 +111,7 @@ function nextSteps() {
       if (!details.service.mode && details.complete) add('Start your applications', 'We have everything we need.', '#applying', 'is-key');
     }
   }
-  for (const item of applications.filter((role) => role.interview && role.interview.state !== 'cancelled' && !['rejected', 'withdrawn'].includes(role.stage) && Date.parse(role.interview.start) > now)
+  for (const item of applications.filter(ahead)
     .sort((a, b) => Date.parse(a.interview.start) - Date.parse(b.interview.start))) {
     add('Interview with ' + item.company, moment(item.interview.start, item.interview.timeZone) + ', ' + zone(item.interview.timeZone),
       (event) => jobSheet(item, { opener: event.currentTarget }), 'is-key');
@@ -119,9 +119,9 @@ function nextSteps() {
   const booked = sessions.filter((item) => item.status === 'booked' && Date.parse(item.startsAt) > now).sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt))[0];
   if (booked) add('1-on-1 with our team', moment(booked.startsAt) + ', ' + zone(), '#book');
   if (details?.deletion) return steps; // they asked us to delete the account: nothing to prepare, to book or to renew
-  // An application reached the interview step in the last three weeks: a 1-on-1 helps to prepare for it.
-  const interviews = applications.filter((item) => item.stage === 'interview' && firstReach(item, 'interview') > now - 21 * DAY);
-  if (!booked && interviews.length) add(interviews.length === 1 ? 'Prepare for ' + interviews[0].company : 'Prepare for ' + plural(interviews.length, 'interview'), 'Book a 1-on-1 with our team.', '#book');
+  // An application reached the interview step in the last three weeks and the interview is not over: a 1-on-1 helps to prepare for it.
+  const interviews = applications.filter((item) => toPrepare(item) && firstReach(item, 'interview') > now - 21 * DAY);
+  if (!booked && interviews.length) add(interviews.length === 1 ? 'Prepare for ' + interviews[0].company : 'Prepare for ' + plural(interviews.length, 'interview'), 'Book a 1-on-1 with our team.', '#book' + (interviews.length === 1 ? '?job=' + encodeURIComponent(interviews[0].id) : ''));
   if (permission.daysLeft !== null && permission.daysLeft <= 60) {
     add(permission.daysLeft < 0 ? 'Your permission date has passed' : 'Your permission ends in ' + plural(permission.daysLeft, 'day'), 'From the date you gave us.', '#your-right-to-work', 'is-warn');
   }

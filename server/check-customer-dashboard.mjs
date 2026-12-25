@@ -833,6 +833,49 @@ try {
     console.log('Passed something new on an open page: what is opened, loaded, marked or typed stays, and an open role shows its news in place.');
   }
 
+  // One role in every state it can be in: the sentence, the interview and "Next for you" are true for each of them.
+  {
+    const real = await call('/api/progress', { headers: person('ada') });
+    const [role] = real.applications.filter((item) => item.id === 'j-6');
+    const [found, sent] = role.timeline;
+    const at = (hours, more = {}) => ({ start: iso(hours / 24), end: null, timeZone: 'Europe/Dublin', format: '', location: '', link: 'https://meet.example.com/y', with: '', state: 'confirmed', ...more });
+    const told = (kind, stage, days, note = 'Employer update', subject = 'A message') => ({ stage, date: iso(days), note, kind, subject });
+    const invited = told('interview', 'interview', -9, 'Interview invitation');
+    const cases = [
+      ['a test after the interview', { stage: 'interview', interview: at(-100), timeline: [found, sent, invited, told('assessment', 'reply', -1, 'Assessment')] }, 'The employer asks you to take a test. Check your email for the link.', 'Interview'],
+      ['a second invitation without a time', { stage: 'interview', interview: at(-100), timeline: [found, sent, invited, told('interview', 'interview', -1, 'Interview invitation', 'Round two')] }, 'The employer wants to talk to you. Check your email for the day and time.', 'Interview', 'Prepare for Company j-6'],
+      ['a message after the interview', { stage: 'interview', interview: at(-100), timeline: [found, sent, invited, told('info', 'reply', -1)] }, 'We read the message and tell you if you need to do something.', 'Interview'],
+      ['after the interview', { stage: 'interview', interview: at(-100), timeline: [found, sent, invited] }, 'We wait for the result. How did it go? Tell us.', 'Interview'],
+      ['a refusal that is only a message', { stage: 'interview', interview: at(-100), timeline: [found, sent, invited, told('rejection', 'reply', -1, 'Not progressing')] }, 'The employer did not go ahead with this application. Work on your other roles goes on.', 'Interview'],
+      ['a refusal before the interview', { stage: 'rejected', interview: at(50), timeline: [found, sent, invited, { stage: 'rejected', date: iso(-1) }] }, 'The employer did not go ahead with this application. Work on your other roles goes on.', null],
+      ['the interview began ten minutes ago', { stage: 'interview', interview: at(-1 / 6), timeline: [found, sent, invited] }, /^Your interview is on /, 'Your interview', 'Interview with Company j-6'],
+      ['an interview in New York', { stage: 'interview', interview: at(50, { timeZone: 'America/New_York' }), timeline: [found, sent, invited] }, /^Your interview is on .*, \d\d:\d\d, New York time\.$/, 'Your interview', 'Interview with Company j-6'],
+      ['a cancelled interview', { stage: 'interview', interview: at(50, { state: 'cancelled' }), timeline: [found, sent, invited, told('info', 'reply', -1, 'Interview cancelled')] }, 'The employer cancelled the interview. We tell you if they name a new day.', 'Interview cancelled'],
+      ['a time that is not known yet', { stage: 'interview', timeline: [found, sent, invited] }, 'The employer wants to talk to you. Check your email for the day and time.', null, 'Prepare for Company j-6'],
+    ];
+    const page = await show('ada', '/dashboard');
+    for (const [name, change, sentence, title, next] of cases) {
+      const { interview, ...rest } = role;
+      browser.answer('ada', 'GET /api/progress', 200, { ...real, sessions: [], applications: [{ ...rest, ...change }] });
+      await page.goto('/dashboard');
+      await page.reload();
+      await page.sees('.c-next');
+      const steps = (await values(page, '.c-next-item strong')).filter((text) => text.includes('Company j-6'));
+      assert.deepEqual(steps, next ? [next, ...(next.startsWith('Interview') ? ['Prepare for Company j-6'] : [])] : [], name + ': next for you');
+      if (next) assert.deepEqual(await page.run(`[...document.querySelectorAll('a.c-next-item')].filter((link) => link.textContent.includes('Prepare')).map((link) => link.getAttribute('href'))`), ['#book?job=j-6'], name);
+      await page.goto('/dashboard#applications?job=j-6');
+      await page.sees('.d-sheet', 'History');
+      const said = await page.text('.d-sheet .cp-next');
+      if (typeof sentence === 'string') assert.equal(said, sentence, name); else assert.match(said, sentence, name);
+      assert.equal((await values(page, '.d-sheet .cp-box h3'))[0] || null, title, name);
+      assert.equal((await page.text('.d-sheet')).includes('Open the call link'), title === 'Your interview', name + ': the way into the call stays while it runs');
+    }
+    browser.answer('ada', 'GET /api/progress');
+    assert.deepEqual(page.problems, [], DOWN);
+    await page.close();
+    console.log('Passed one role in ten states: what happens next, its interview and "Next for you" say the same and what is true.');
+  }
+
   // ---------- 11. The team's look ----------
   {
     const before = JSON.stringify([permission('ada'), one("SELECT COUNT(*) AS n FROM matches WHERE candidate_id = 'ada' AND withdrawn_at IS NOT NULL").n]);
