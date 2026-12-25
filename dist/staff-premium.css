@@ -99,6 +99,7 @@ body.staff-page .s-fab {
 }
 html body.customer-page.dash.staff-page .s-fab { border-radius: 50%; }
 html.s-side-off body.staff-page .s-fab:not([hidden]) { display: grid; }
+html.s-side-off body.staff-page :is(.ct-bulk, .aq-bar, .s-pipeline .d-bulk) { z-index: 29; }
 html.s-menu-left body.staff-page .s-fab { right: auto; left: 12px; }
 body.staff-page .s-fab svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 body.staff-page .s-fab:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }

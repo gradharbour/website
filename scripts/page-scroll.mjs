@@ -35,7 +35,7 @@ function look() {
     const style = getComputedStyle(node), box = node.getBoundingClientRect(), down = node.scrollHeight - node.clientHeight, across = node.scrollWidth - node.clientWidth;
     if (box.width <= 2 && box.height <= 2) continue; // only for screen readers
     const own = [...node.childNodes].filter((child) => child.nodeType === 3).map((child) => child.data.trim()).join(' ').trim();
-    if (own.length > 3 && style.clipPath === 'none' && box.width < 20 && node.scrollWidth > box.width + 8) found.push('SQUEEZED to ' + Math.round(box.width) + ' px: ' + place(node) + ' "' + own.slice(0, 30) + '"');
+    if (own.length > 3 && style.clipPath === 'none' && box.width < 34 && node.scrollWidth > box.width + 8) found.push('SQUEEZED to ' + Math.round(box.width) + ' px: ' + place(node) + ' "' + own.slice(0, 30) + '"');
     if (!node.clientHeight || !node.clientWidth || FIELD.test(node.tagName) || style.webkitLineClamp !== 'none') continue;
     if (/auto|scroll/.test(style.overflowY) && down > 2) boxes.push([node, true]);
     else if (/hidden|clip/.test(style.overflowY) && down > 6 && lost(node, true)) found.push('CUT below: ' + place(node) + ' "' + lost(node, true) + '"');

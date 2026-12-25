@@ -52,6 +52,8 @@ NAMES.forEach((name, n) => {
   }
   put('support_messages', { id: 'message-' + n, candidate_id: id, message: 'When do you send the next one? I have changed my telephone number.', created_at: iso(n) });
   put('public_enquiries', { id: 'visitor-' + n, reply_email: 'visitor' + n + '@example.com', customer_name: 'Vera Visitor ' + n, message: 'Hello, what do you offer?', created_at: iso(n) });
+  put('wa_chats', { id: 'chat-' + n, wa_id: '35387000000' + n, name, state: ['waiting', 'human', 'bot'][n % 3], assigned_to: n % 3 === 1 ? 'anna.with-a-long-name@example.com' : null, handoff_reason: n % 3 ? '' : 'Asked for a person', last_in_at: iso(n), created_at: iso(90), updated_at: iso(n) });
+  put('wa_messages', { id: 'chat-line-' + n, chat_id: 'chat-' + n, direction: 'in', author: 'customer', body: 'I want to talk to a person about my application.', created_at: iso(n) });
   put('staff_tasks', { id: 'task-' + n, title: 'Call the college about the letter of ' + name, status: ['todo', 'doing', 'waiting', 'done'][n % 4], priority: 'normal', assignee_email: n % 2 ? 'olga@example.com' : null, due_on: day(n - 3), created_by: 'olga@example.com', created_at: iso(9), updated_at: iso(9) });
 });
 let turn = 0;
@@ -70,6 +72,7 @@ try {
   async function walk(what, size, menu) {
     const page = await browser.open('olga', '/staff', size);
     await page.sees('#my-work .wk-line');
+    if (menu === 'open' && size.width < 1024) await page.click('#staff-side-toggle');
     assert.equal(await page.run("['s-side-off', 's-side-min'].find((name) => document.documentElement.classList.contains(name)) ?? 'open'"), menu, what);
     const pages = await page.run("[...document.querySelectorAll('#staff-tabs a:not([hidden])')].map((link) => link.hash.slice(1))");
     assert.ok(pages.length >= 16, pages.join());
@@ -78,6 +81,16 @@ try {
       await page.until(`document.querySelector('.s-view.is-active')?.id === '${at}'`, what + ': ' + at);
       await page.quiet();
       for (const line of await page.run(LOOK)) wrong.push(what + ', ' + at + ': ' + line);
+      // What is ticked: its bar lies over the round button, wherever that stands.
+      if (menu === 's-side-off' && at === 'contacts') {
+        await page.click('#contacts .ct-people input[type="checkbox"]');
+        await page.sees('.ct-bulk button', 'Clear');
+        for (const line of await page.run(`[...document.querySelectorAll('.ct-bulk button')].filter((node) => node.checkVisibility()).flatMap((node) => {
+          const { right, top, height } = node.getBoundingClientRect(), over = document.elementFromPoint(right - 8, top + height / 2);
+          return node.contains(over) ? [] : [node.textContent + ' lies under ' + (over?.id || over?.className)];
+        })`)) wrong.push(what + ', ' + at + ': ' + line);
+        await page.click('.ct-bulk button', 'Clear');
+      }
       if (size.width < 500 || at !== 'customers' && at !== 'contacts') continue;
       // The wheel over the page, over the header and over the menu moves the page.
       for (const [where, x, y] of [['the page', size.width * .6, size.height * .6], ['the header', size.width * .5, 20], ...(menu === 's-side-off' ? [] : [['the menu', 34, size.height * .5]])]) {
@@ -92,7 +105,7 @@ try {
   }
   await Promise.all([walk('a computer', { width: 1280, height: 800 }, 'open'), walk('a tablet, menu folded', { width: 768, height: 1024 }, 's-side-min')]);
   await Promise.all([walk('a low laptop', { width: 1366, height: 600 }, 'open'), walk('a phone', { width: 390, height: 844 }, 's-side-off')]);
-  await walk('a small phone', { width: 340, height: 640 }, 's-side-off');
+  await Promise.all([walk('a small phone', { width: 340, height: 640 }, 's-side-off'), walk('a tablet, menu open', { width: 768, height: 1024 }, 'open')]);
 } finally { await browser.close(); }
 assert.deepEqual([...new Set(wrong)], [], 'scrolling');
 console.log('Passed the scrolling of every page of Operations: a computer, a low laptop, a tablet and two phones.');
