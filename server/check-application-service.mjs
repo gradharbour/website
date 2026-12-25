@@ -353,7 +353,7 @@ const appointment=await calendar.text();
 assert.match(appointment,/DTSTART:20270105T140000Z/);
 assert.match(appointment,/SEQUENCE:1/);
 assert.equal((await request('/api/application-service/'+successful.id+'/interview.ics',{headers:owner})).status,404);
-assert([...mail.values()].some(entry=>entry.body.includes('Europe/Dublin') && entry.body.includes('Reply by:')));
+assert([...mail.values()].some(entry=>entry.body.includes('14:00 to 14:30 (Irish time)') && entry.body.includes('Reply by:')));
 employerUpdate={status:'interview-cancelled',eventId:'time-cancel'};
 sql.exec("UPDATE delegated_work SET next_at='2000-01-01' WHERE state='submitted'");
 await tick();

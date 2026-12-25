@@ -15,7 +15,7 @@ const LINKEDIN_HINT = 'Enter a LinkedIn profile link, such as https://www.linked
 const UPDATE_CATEGORIES = new Map([['received', 'Application received'], ['assessment', 'Assessment'], ['interview', 'Interview invitation'],
   ['offer', 'Offer'], ['rejection', 'Not progressing'], ['info', 'Employer update']]);
 const UPDATE_COLUMNS = `u.id, u.application_id AS applicationId, u.source, u.category, u.sender, u.subject, u.received_at AS receivedAt,
-  u.added_by AS addedBy, u.created_at AS createdAt`;
+  u.added_by AS addedBy, u.created_at AS createdAt, u.meeting_json AS meeting`;
 
 // A profile link on linkedin.com (or a country subdomain), as https://www.linkedin.com/in/<name>. Company pages, posts
 // and other sites are refused. An empty value removes the link.
@@ -92,8 +92,14 @@ function updateReceivedAt(value) {
   return date.toISOString();
 }
 
-function updateView(row) {
-  return { ...row, label: UPDATE_CATEGORIES.get(row.category) || 'Employer update' };
+// meeting: the interview the message announces (interviews.mjs). A change of it has its own name, and the team's form gets it as interview.
+const UPDATE_INTERVIEW = { moved: 'Interview time changed', cancelled: 'Interview cancelled' };
+function updateLabel({ category, meeting }) {
+  return UPDATE_INTERVIEW[jsonOr(meeting, null)?.state] || UPDATE_CATEGORIES.get(category) || 'Employer update';
+}
+function updateView({ meeting, ...row }) {
+  const interview = interviewForm(meeting);
+  return { ...row, label: updateLabel({ ...row, meeting }), ...(interview ? { interview } : {}) };
 }
 
 // Saves one update. A record key already used returns null (the agent's sync answers "duplicate").
@@ -120,7 +126,7 @@ async function updatesFor(db, candidateId, applicationIds = null) {
   const rows = await all(stmt(db, `SELECT ${UPDATE_COLUMNS} FROM application_updates u WHERE u.candidate_id = ?
     ORDER BY u.received_at DESC, u.created_at DESC LIMIT 500`, candidateId));
   const wanted = applicationIds ? new Set(applicationIds) : null;
-  return rows.filter((row) => !wanted || wanted.has(row.applicationId)).map(updateView);
+  return rows.filter((row) => !wanted || wanted.has(row.applicationId)).map((row) => ({ ...row, label: updateLabel(row) }));
 }
 
 // The newest update of each application, for the trackers.
@@ -135,7 +141,10 @@ async function staffAddUpdate(request, db, user, applicationId) {
   const application = await stmt(db, `SELECT a.id, m.candidate_id AS candidateId FROM applications a JOIN matches m ON m.id = a.match_id
     WHERE a.id = ?`, applicationId).first();
   if (!application) fail(404, 'This application was not found.');
-  const id = await addApplicationUpdate(db, user, application, data, { source: 'team' });
+  // The interview it announces can come with it (interviews.mjs).
+  const meeting = data.interview ? interviewText(data.interview) : null;
+  if (meeting && !INTERVIEW_KINDS.includes(data.category)) fail(422, 'Only an interview invitation or an employer update can have an interview.');
+  const id = await addApplicationUpdate(db, user, application, data, { source: 'team', meeting });
   const [update] = await all(stmt(db, `SELECT ${UPDATE_COLUMNS} FROM application_updates u WHERE u.id = ?`, id));
   return json({ update: updateView(update) }, 201);
 }
@@ -147,6 +156,7 @@ async function staffDeleteUpdate(db, user, id) {
   await batch(db, [
     stmt(db, 'DELETE FROM application_updates WHERE id = ?', id),
     trackActivity(db, 'staff', user, 'Employer update deleted', row.applicationId, at, { candidateId: row.candidateId, afterWrite: true }),
+    mailUpdateDrop(db, id), // the email about it that still waited for a teammate goes with it
   ]);
   return new Response(null, { status: 204 });
 }
@@ -473,5 +483,7 @@ async function staffLinksRoute(request, env, url, user) {
   if (updates && method === 'POST') return staffAddUpdate(request, env.DB, user, decodePath(updates[1]));
   const update = pathname.match(/^\/api\/staff\/application-updates\/([^/]+)$/);
   if (update && method === 'DELETE') return staffDeleteUpdate(env.DB, user, decodePath(update[1]));
+  const interview = pathname.match(/^\/api\/staff\/application-updates\/([^/]+)\/interview$/);
+  if (interview) return staffInterviewRoute(request, env, user, decodePath(interview[1]));
   return null;
 }

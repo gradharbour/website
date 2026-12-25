@@ -149,7 +149,7 @@ assert.deepEqual([extra('r-ready'), extra('r-approved'), extra('r-closed')], [[]
 assert.deepEqual(extra('r-stopped'), ['stoppedByCustomer']);
 assert.equal(roles.get('r-interview').cvId, 'v-r-interview');
 assert.deepEqual(roles.get('r-interview').update, { label: 'Interview invitation', category: 'interview', sender: 'jobs@company.example', subject: 'Interview with us', receivedAt: roles.get('r-interview').update.receivedAt });
-assert.deepEqual(roles.get('r-engine').interview, { start: meeting.start, end: meeting.end, timeZone: 'Europe/Dublin', format: 'Video call', location: '', link: 'https://meet.example.com/x', cancelled: true },
+assert.deepEqual(roles.get('r-engine').interview, { start: meeting.start, end: meeting.end, timeZone: 'Europe/Dublin', format: 'Video call', location: '', link: 'https://meet.example.com/x', with: '', state: 'cancelled', cancelled: true },
   'the time comes from the newest email that has one, and the newest email says whether it is still on');
 assert.equal(roles.get('r-self').appliedBy, 'customer');
 for (const item of home.applications) assert.ok(!item.timeline.some((step) => step.stage === 'approved'), 'the decision of the team is no step of the customer');

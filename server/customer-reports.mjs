@@ -127,6 +127,11 @@ async function customerReport(db, id, kind, period, { today = todayInDublin(), w
   }
   const nextSteps = [];
   if (recent) {
+    // The interviews to come, the nearest first, as the customer's page says them (interviews.mjs).
+    const invited = roles.filter((role) => role.interview && role.interview.state !== 'cancelled' && role.interview.start > now() && !['rejected', 'withdrawn'].includes(role.stage));
+    for (const { role, company, interview } of invited.sort((a, b) => (a.interview.start < b.interview.start ? -1 : 1)).slice(0, 5)) {
+      nextSteps.push('Your interview for ' + role + ' at ' + company + ' is on ' + interviewWhen(interview) + '.');
+    }
     if (customer?.mode === 'paused') nextSteps.push('Your applications are paused. You can start them again in your dashboard.');
     else if (preparing.total) nextSteps.push('We are preparing ' + preparing.total + ' more application' + (preparing.total === 1 ? '' : 's') + ' for you.');
     for (const item of deliverables) if (item.status === 'in_progress') nextSteps.push('We are working on your ' + item.label + '.');

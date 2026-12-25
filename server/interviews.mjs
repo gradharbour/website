@@ -1,0 +1,190 @@
+// The interview of an application, said in one place. The customer's page, the calendar file, the emails and the reports ask here, so all of
+// them name the same day, time and place. An interview is always part of a message from the employer:
+//   application_updates.meeting_json   a message our team wrote down or the job tool sent (kind 'interview', or 'info' for a change of it)
+//   job_mail_events.meeting_json       a message the older mailbox reader sorted (interview, interview-rescheduled, interview-cancelled)
+// The messages are read from the oldest to the newest. The newest one that names a time says when it is, and the newest one about it says
+// whether it still stands. A message without a time changes nothing, except after a cancellation or for a new time: then the old time is no
+// longer true and there is none until a message names one.
+//   PUT /api/staff/application-updates/:id/interview   body { interview: { state, day, time, minutes, timeZone, format, location, link, with } or null }
+// The team writes or corrects the interview on the message that announced it. day, time and timeZone are what the employer wrote, so nobody
+// counts hours; minutes is left out when the employer did not say how long it takes. { state: 'cancelled' } alone cancels the interview that
+// an earlier message named. null takes it off this message. Whoever may write down a message may do this (staffNeed, staff.mjs). A message of
+// the older mailbox reader is not changed: write down the employer's message again, with its interview (POST …/updates takes the same field).
+const INTERVIEW_MAIL = { interview: 'confirmed', 'interview-rescheduled': 'moved', 'interview-cancelled': 'cancelled' };
+const INTERVIEW_KINDS = ['interview', 'info']; // the kinds of a written-down message that can carry one
+const INTERVIEW_MINUTES = 60; // the room a calendar entry takes when the employer did not say how long
+
+// messages: { at, category, meeting (JSON text or null), mail: true for one of the mailbox reader }, the oldest first. On one day a message
+// that somebody wrote down comes after the ones of the mailbox reader, because it has no time of day of its own.
+function interviewFrom(messages) {
+  const about = messages.map((item) => ({ ...item, said: jsonOr(item.meeting, null), place: todayInDublin(Date.parse(item.at)) + (item.mail ? 0 : 1) + item.at }))
+    .filter((item) => (item.mail ? INTERVIEW_MAIL[item.category] : INTERVIEW_KINDS.includes(item.category) && (item.said || item.category === 'interview')))
+    .sort((a, b) => (a.place < b.place ? -1 : Number(a.place > b.place)));
+  let known = null;
+  let changes = -1; // how often it changed, for calendars: they take a file only when its number is higher than the last one
+  for (const { said, category, mail, at } of about) {
+    changes += 1 + (said?.changes || 0);
+    const state = said?.state || (mail ? INTERVIEW_MAIL[category] : 'confirmed');
+    if (said?.start) known = { ...said, state };
+    else if (state === 'cancelled') known = known && { ...known, state };
+    else if (state === 'moved' || known?.state === 'cancelled') known = null;
+    if (known) known.at = at;
+  }
+  if (!known) return null;
+  const { start, end, noEnd, timeZone, format = '', location = '', link = '', deadline = null, state, at } = known;
+  return { start, end: noEnd ? null : end, timeZone, format, location, link, with: known.with || '', state, deadline, changes, at };
+}
+// What the customer reads of it.
+function interviewView(interview) {
+  if (!interview) return null;
+  const { start, end, timeZone, format, location, link, state } = interview;
+  return { start, end, timeZone, format, location, link, with: interview.with, state };
+}
+
+// The interviews of these roles (matches.id, as a JSON list in one bound value): Map of role id -> what interviewFrom says. A message that the
+// mailbox reader took for an invitation and the team put back is none (employerMisread, customer-services.mjs).
+async function interviewsOf(db, roleIds) {
+  if (!roleIds.length) return new Map();
+  const ids = JSON.stringify(roleIds);
+  const [messages, mail] = await Promise.all([all(stmt(db, `SELECT a.match_id AS id, u.received_at AS at, u.category, u.meeting_json AS meeting, 0 AS mail
+      FROM application_updates u JOIN applications a ON a.id = u.application_id
+      WHERE a.match_id IN (SELECT value FROM json_each(?1)) AND u.category IN ('interview', 'info') ORDER BY u.received_at, u.created_at`, ids)),
+    all(stmt(db, `SELECT e.work_id AS id, e.received_at AS at, e.category, e.meeting_json AS meeting, 1 AS mail FROM job_mail_events e LEFT JOIN applications a ON a.match_id = e.work_id
+      WHERE e.work_id IN (SELECT value FROM json_each(?1)) AND (e.category = 'interview-cancelled' OR (e.category IN ('interview', 'interview-rescheduled')
+        AND (a.id IS NULL OR a.first_interview_at IS NOT NULL OR (a.status <> 'submitted' AND NOT EXISTS (SELECT 1 FROM application_status_events s
+          WHERE s.application_id = a.id AND s.status = 'submitted' AND s.occurred_at >= e.received_at)))))
+      ORDER BY e.received_at, e.provider_id`, ids))]);
+  const of = new Map(roleIds.map((id) => [id, []]));
+  for (const message of [...mail, ...messages]) of.get(message.id)?.push(message);
+  return new Map([...of].map(([id, list]) => [id, interviewFrom(list)]));
+}
+
+// ---------- In words ----------
+const interviewZone = (zone) => (zone === 'Europe/Dublin' ? 'Irish time' : zone === 'UTC' ? 'UTC' : zone.split('/').at(-1).replaceAll('_', ' ') + ' time');
+// "Tuesday 5 January 2027, 14:00 (Irish time)": in the zone the employer used, as the customer's page says it.
+function interviewWhen({ start, timeZone }) {
+  const part = (options) => new Intl.DateTimeFormat('en-IE', { timeZone, ...options }).format(new Date(start));
+  return part({ weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).replace(',', '') + ', ' + part({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) + ' (' + interviewZone(timeZone) + ')';
+}
+
+// The lines of an email about it.
+function interviewLines(interview) {
+  if (!interview?.start) return '';
+  const { start, end, timeZone, format, location, link, deadline } = interview;
+  const words = (moment) => interviewWhen({ start: moment, timeZone });
+  const [from, until] = [words(start), end && !interview.noEnd ? words(end) : null];
+  const clock = (text) => text.match(/, (\d\d:\d\d) /)[1];
+  return ['Interview: ' + (until ? from.replace(' (', ' to ' + (until.split(',')[0] === from.split(',')[0] ? clock(until) : until.replace(/ \(.*$/, '')) + ' (') : from),
+    format && 'Format: ' + format, location && 'Place: ' + location, link && 'Link: ' + link, interview.with && 'With: ' + interview.with, deadline && 'Reply by: ' + words(deadline)].filter(Boolean).join('\n');
+}
+
+// One entry for a calendar, at most 75 bytes a line as calendars want it.
+function interviewCalendar(role, interview) {
+  const clean = (value) => String(value).replaceAll('\\', '\\\\').replace(/\r?\n/g, '\\n').replaceAll(';', '\\;').replaceAll(',', '\\,');
+  const date = (value) => new Date(value).toISOString().replaceAll(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+  const cancelled = interview.state === 'cancelled';
+  const end = interview.end || new Date(Date.parse(interview.start) + INTERVIEW_MINUTES * 60000);
+  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//GradHarbour//Interview//EN', 'METHOD:' + (cancelled ? 'CANCEL' : 'PUBLISH'), 'BEGIN:VEVENT', 'UID:' + role.id + '@gradharbour',
+    'DTSTAMP:' + date(interview.at), 'SEQUENCE:' + interview.changes, 'DTSTART:' + date(interview.start), 'DTEND:' + date(end), 'SUMMARY:' + clean('Interview for ' + role.role + ' at ' + role.company),
+    'DESCRIPTION:' + clean(interviewLines(interview)), 'STATUS:' + (cancelled ? 'CANCELLED' : 'CONFIRMED'), ...(interview.location || interview.link ? ['LOCATION:' + clean(interview.location || interview.link)] : []),
+    'END:VEVENT', 'END:VCALENDAR', ''];
+  const encoder = new TextEncoder();
+  return lines.map((line) => {
+    const parts = [];
+    let part = '';
+    for (const letter of line) {
+      if (encoder.encode(part + letter).length > 75) { parts.push(part); part = ' '; }
+      part += letter;
+    }
+    return [...parts, part].join('\r\n');
+  }).join('\r\n');
+}
+
+// The calendar file of a role, for its customer only.
+async function interviewCalendarRoute(env, user, roleId) {
+  const role = await stmt(env.DB, 'SELECT id, company, role FROM matches WHERE id = ? AND candidate_id = ?', roleId, user.id).first();
+  if (!role) fail(404, 'Interview calendar entry not found.');
+  const interview = (await interviewsOf(gatherReads(env.DB), [role.id])).get(role.id);
+  if (!interview) fail(404, 'Interview time has not been confirmed.');
+  return new Response(interviewCalendar(role, interview), {
+    headers: { 'content-type': 'text/calendar; charset=utf-8', 'content-disposition': 'attachment; filename="GradHarbour-interview.ics"', 'cache-control': 'private, no-store' },
+  });
+}
+
+// ---------- The team writes it ----------
+// The moment a clock in this zone shows this day and time. Null when it never does: the hour that is left out when summer time starts.
+function interviewMoment(day, time, timeZone) {
+  const wall = (date) => {
+    const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' })
+      .formatToParts(new Date(date)).map((part) => [part.type, Number(part.value)]));
+    return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute);
+  };
+  const wanted = Date.parse(day + 'T' + time + ':00Z');
+  let moment = wanted - (wall(wanted) - wanted);
+  moment -= wall(moment) - wanted;
+  return wall(moment) === wanted ? new Date(moment) : null;
+}
+
+// One interview as the team sends it, as the JSON text of meeting_json. before: what the message said until now.
+function interviewText(input, before = null) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) fail(422, 'Send the interview with its day, time and time zone.');
+  const state = input.state ?? 'confirmed';
+  if (!ENGINE_MEETING_STATES.includes(state)) fail(422, 'Choose whether the interview is confirmed, moved or cancelled.');
+  const { day = '', time = '' } = input;
+  if (state === 'cancelled' && !day && !time) return JSON.stringify(before?.start ? { ...before, state } : { state });
+  const date = /^\d{4}-\d\d-\d\d$/.test(day) ? new Date(day + 'T12:00:00Z') : null;
+  if (!date || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== day || Math.abs(date.getTime() - Date.now()) > 2 * 366 * 86400000) fail(422, 'Enter the day of the interview.');
+  if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)) fail(422, 'Enter the time of the interview, such as 14:30.');
+  const zone = field(input.timeZone, 'Time zone', 80) || 'Europe/Dublin';
+  let timeZone;
+  try { timeZone = new Intl.DateTimeFormat('en-IE', { timeZone: zone }).resolvedOptions().timeZone; } catch { fail(422, 'Choose a time zone from the list, such as Europe/Dublin.'); }
+  const start = interviewMoment(day, time, timeZone);
+  if (!start) fail(422, 'The clocks change at that time, so it does not exist on this day. Check the time.');
+  const noEnd = input.minutes === undefined || input.minutes === null || input.minutes === '';
+  const minutes = noEnd ? INTERVIEW_MINUTES : Number(input.minutes);
+  if (!Number.isInteger(minutes) || minutes < 5 || minutes > 720) fail(422, 'Enter how long the interview takes, from 5 to 720 minutes, or leave it empty.');
+  const line = (value, label, max) => field(value, label, max).replace(/\s+/g, ' ');
+  const text = JSON.stringify({ start: start.toISOString(), end: new Date(start.getTime() + minutes * 60000).toISOString(), ...(noEnd ? { noEnd: true } : {}), timeZone,
+    format: line(input.format, 'Format', 100), location: line(input.location, 'Place', 250), link: httpsUrl(input.link, 'Link'), deadline: before?.deadline || null,
+    with: line(input.with, 'With whom', 200), state });
+  if (text.length > 1950) fail(422, 'This link is too long to keep. Send the short link of the meeting.');
+  return text;
+}
+// The interview of a message as the team's form shows it, or null.
+function interviewForm(text) {
+  const meeting = jsonOr(text, null);
+  if (!meeting) return null;
+  const { start, end, noEnd, timeZone, format = '', location = '', link = '', state = 'confirmed' } = meeting;
+  if (!start) return { state };
+  const [day, time] = new Intl.DateTimeFormat('sv-SE', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(start)).split(' ');
+  return { state, day, time, minutes: noEnd || !end ? null : Math.round((Date.parse(end) - Date.parse(start)) / 60000), timeZone, format, location, link, with: meeting.with || '' };
+}
+
+// An email about the message says the interview as it is now (mailUpdateAgain, customer-mail.mjs).
+async function staffInterviewRoute(request, env, user, updateId) {
+  if (request.method !== 'PUT') fail(405, 'Use PUT to write the interview of a message.');
+  const db = env.DB;
+  const data = await readJson(request, 8192);
+  if (!('interview' in data)) fail(422, 'Send the interview, or null to take it off this message.');
+  const row = await stmt(db, `SELECT u.id, u.application_id AS applicationId, u.candidate_id AS candidateId, u.category, u.meeting_json AS meeting, a.match_id AS roleId
+    FROM application_updates u JOIN applications a ON a.id = u.application_id WHERE u.id = ?`, updateId).first();
+  if (!row) fail(404, 'This message was not found.');
+  if (data.interview !== null && !INTERVIEW_KINDS.includes(row.category)) fail(422, 'Only an interview invitation or an employer update can have an interview. Write down the employer’s message as one of them.');
+  const before = jsonOr(row.meeting, null);
+  const wanted = data.interview === null ? null : JSON.parse(interviewText(data.interview, before));
+  const plain = (meeting) => JSON.stringify(interviewForm(meeting && JSON.stringify(meeting)));
+  if (plain(before) !== plain(wanted)) {
+    const next = wanted && { ...wanted, changes: (before?.changes || 0) + (before ? 1 : 0) };
+    const at = now();
+    const [saved] = await batch(db, [
+      // Only over what was read here: two people who correct it at once do not lose each other's words.
+      stmt(db, 'UPDATE application_updates SET meeting_json = ?1 WHERE id = ?2 AND meeting_json IS ?3 RETURNING id', next && JSON.stringify(next), row.id, row.meeting),
+      trackActivity(db, user.isAgent ? 'agent' : 'staff', user, next ? 'Employer update interview saved' : 'Employer update interview removed', row.applicationId, at,
+        { candidateId: row.candidateId, afterWrite: true, details: { state: next?.state || null, start: next?.start || null, before: before?.start || null } }),
+    ]);
+    if (!saved.results?.length) fail(409, 'A teammate just changed this interview. Load it again and check it.');
+    try { await mailUpdateAgain(env, row.id); } catch (error) { console.error('The email about an interview was not written again:', error?.name || 'Error'); }
+  }
+  const update = await stmt(db, `SELECT ${UPDATE_COLUMNS} FROM application_updates u WHERE u.id = ?`, row.id).first();
+  return json({ update: updateView(update), interview: interviewView((await interviewsOf(gatherReads(db), [row.roleId])).get(row.roleId)) });
+}

@@ -101,7 +101,7 @@ async function servicePrivateRoute(request, env, url, user) {
     return json({requested:true},202);
   }
   const calendar=path.match(/^\/api\/application-service\/([^/]+)\/interview\.ics$/);
-  if(calendar && request.method==='GET') return pilotCalendarRoute(env,user,decodePath(calendar[1]));
+  if(calendar && request.method==='GET') return interviewCalendarRoute(env,user,decodePath(calendar[1]));
   const prep = path.match(/^\/api\/application-service\/([^/]+)\/interview-prep$/);
   if (prep && request.method==='GET') {
     const row=await stmt(db,"SELECT d.vacancy_json,a.cv_version_id FROM delegated_work d JOIN applications a ON a.id=d.id WHERE d.id=? AND d.candidate_id=? AND a.first_interview_at IS NOT NULL",decodePath(prep[1]),user.id).first();

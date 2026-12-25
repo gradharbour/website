@@ -79,6 +79,7 @@ function employerUpdateCopy(category,role,company,greeting) {
   if (category==='interview') return ['Interview invitation: '+at,greeting+'Good news: '+company+' has invited you to an interview for the '+role+' role. Well done.'];
   if (category==='interview-rescheduled') return ['Interview time changed: '+at,greeting+company+' has changed the time of your interview for the '+role+' role. Please check the new time below.'];
   if (category==='interview-cancelled') return ['Interview cancelled: '+at,greeting+company+' has cancelled your interview for the '+role+' role. We know that is disappointing. We keep applying for roles that fit you.'];
+  if (category==='interview-details') return ['Your interview: '+at,greeting+company+' has sent the details of your interview for the '+role+' role.'];
   if (category==='offer') return ['Job offer: '+at,greeting+'Congratulations. '+company+' has made you an offer for the '+role+' role. Read the offer carefully and take the time you need before you answer. If you would like to talk it through, reply to this email or book a session from your dashboard.'];
   if (category==='rejected'||category==='rejection') return ['Update on your '+role+' application',greeting+company+' has told us they are not moving forward with your application for the '+role+' role. We are sorry. This happens to almost everyone in a job search, and it does not change your plan: we keep applying for roles that fit you.'];
   const step={assessment:'an assessment',availability:'your availability',documents:'some documents'}[category]||'a next step';
@@ -145,7 +146,7 @@ function jobMailCopy(row,origin) {
     if (row.kind==='interview-staff') return ['GradHarbour interview update: '+role,'There is an '+category+' update for '+row.email+' for '+role+'.\n\nReview in Operations: '+origin+'/staff#service-operations'];
     const [subject,opening]=employerUpdateCopy(String(data.category),job.role,job.company,hi);
     return [subject,opening+
-      (data.meeting?'\n\n'+pilotMeetingText(data.meeting):'')+
+      (data.meeting?'\n\n'+interviewLines(data.meeting):'')+
       (data.details?'\n\n'+data.details:'\n\nOpen the original message in your job-search mailbox for the full details.')+
       (data.link?'\n\nRecruiter link: '+data.link:'')+
       (data.meeting && pilotMeetingStates.includes(data.category)?'\n\nCalendar entry: '+origin+'/api/application-service/'+encodeURIComponent(row.work_id)+'/interview.ics':'')+

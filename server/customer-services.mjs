@@ -267,14 +267,19 @@ async function customerProgress(db, candidateId, { staff = false, mine = false, 
     if (row.applicationId) timeline.push({ stage: 'submitted', date: row.submittedOn });
     else if (row.workState === 'emailed') timeline.push({ stage: 'submitted', date: row.deliveryDay, note: 'Application email sent, awaiting employer confirmation' });
     const changes = eventsOf.get(row.applicationId) || [];
+    const about = []; // the messages that can say something about an interview (interviews.mjs)
     for (const reply of repliesOf.get(row.id) || []) {
       const step = employerStep(reply.category);
       const misread = employerMisread(step, row, reply.date, changes);
+      if (!misread) about.push({ at: reply.date, category: reply.category, meeting: reply.meeting, mail: true });
       // Taken back by the team: the customer reads "Employer replied", not "Offer". The team still sees what the engine read.
       timeline.push({ stage: misread ? 'reply' : step, date: reply.date, note: misread && !staff ? undefined : reply.category.replaceAll('-', ' ') });
     }
     const updates = (row.applicationId && updatesOf.get(row.applicationId)) || [];
-    for (const update of [...updates].reverse()) timeline.push({ stage: employerStep(update.category), date: update.receivedAt, note: update.label });
+    for (const update of [...updates].reverse()) {
+      timeline.push({ stage: employerStep(update.category), date: update.receivedAt, note: update.label });
+      about.push({ at: update.receivedAt, category: update.category, meeting: update.meeting });
+    }
     // A step that the team put back was a mistake, so the customer does not see it (statusSteps, tracking.mjs).
     const steps = row.applicationId ? statusSteps([{ status: 'submitted' }, ...changes], row.status, { interview: row.interviewAt, offer: row.offerAt }) : [];
     for (const step of steps) if (step.status !== 'submitted') timeline.push({ stage: step.status, date: step.date });
@@ -289,7 +294,9 @@ async function customerProgress(db, candidateId, { staff = false, mine = false, 
     if (!row.applicationId && row.workState === 'emailed') item.unconfirmed = true;
     // The customer stopped this role: the stage stays 'declined', and the pages say who stopped it.
     if (row.withdrawnAt) item.stoppedByCustomer = true;
-    if (mine) return customerRole(item, row, updates, repliesOf.get(row.id) || []);
+    const interview = about.length ? interviewView(interviewFrom(about)) : null;
+    if (interview) item.interview = interview;
+    if (mine) return customerRole(item, row, updates);
     if (!staff) return item;
     // The Apply queue dropped it, such as a duplicate: it waits for nobody (matchWaitingSql).
     const dropped = stage === 'shortlisted' && row.queue === 'closed';
@@ -299,7 +306,7 @@ async function customerProgress(db, candidateId, { staff = false, mine = false, 
       atsDetail: jsonOr(row.atsDetail, null), fit: jsonOr(row.fit, null), coverLetter: row.coverLetter, evidenceUrl: row.evidenceUrl || null,
       queue: row.queue, closedAt: row.closedAt || (dropped ? row.queueAt : null), closedReason: row.closedReason || (dropped ? row.queueNote : null), status: row.status || null, submittedOn: row.applicationId ? row.submittedOn : null,
       notes: row.notes || '', followUpOn: row.followUpOn || null, updatedAt: row.updatedAt || null,
-      updates: updates.map(({ id, category, label, sender, subject, receivedAt, source, addedBy }) => ({ id, category, label, sender, subject, receivedAt, source, addedBy })) };
+      updates: updates.map(updateView).map(({ id, category, label, sender, subject, receivedAt, source, addedBy, interview }) => ({ id, category, label, sender, subject, receivedAt, source, addedBy, ...(interview ? { interview } : {}) })) };
   });
 }
 

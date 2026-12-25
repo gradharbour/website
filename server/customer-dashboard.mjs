@@ -46,9 +46,9 @@ async function customerHome(db, candidateId) {
 }
 
 // One role as the customer sees it: the job, where it stands and its dated steps. item and row: the role as customerProgress built and read it;
-// updates: the employer's messages, newest first; emails: what the job-search mailbox had about it, oldest first. The team's decision is no
-// step: a role in preparation is being prepared, decided or not. The CV, the letter and the proof show once they were sent.
-function customerRole(item, row, updates, emails) {
+// updates: the employer's messages, newest first. The team's decision is no step: a role in preparation is being prepared, decided or not. The
+// CV, the letter and the proof show once they were sent.
+function customerRole(item, row, updates) {
   const steps = item.timeline.filter((step) => step.stage !== 'approved');
   // Found and sent first, then what came back in the order of its dates (the day of sending has no time of day).
   const head = steps[1]?.stage === 'submitted' ? 2 : 1;
@@ -63,20 +63,10 @@ function customerRole(item, row, updates, emails) {
     const { label, category, sender, subject, receivedAt } = updates[0];
     mine.update = { label, category, sender, subject, receivedAt };
   }
-  const interview = customerInterview(emails);
-  if (interview) mine.interview = interview;
+  // cancelled: for a page that was open before the interview had a state.
+  if (item.interview) mine.interview = { ...item.interview, ...(item.interview.state === 'cancelled' ? { cancelled: true } : {}) };
   if (row.applicationId === row.id && row.interviewAt) mine.prep = true; // /api/application-service/:id/interview-prep has a page for it
   return mine;
-}
-
-// The interview of a role: the time is in the newest email that names one, and the newest email of all says whether it is still on, as in
-// the calendar file (pilotInterviewEvents).
-function customerInterview(emails) {
-  const about = emails.filter((email) => pilotMeetingStates.includes(email.category));
-  const meeting = jsonOr(about.findLast((email) => email.meeting)?.meeting, null);
-  if (!meeting?.start) return null;
-  const { start, end, timeZone, format = '', location = '', link = '' } = meeting;
-  return { start, end, timeZone, format, location, link, cancelled: about.at(-1).category === 'interview-cancelled' };
 }
 
 // "Stop this application", for a role in preparation. The role, its Apply queue row and the task about it end together, so nobody goes on with
