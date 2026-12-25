@@ -46,6 +46,7 @@ import humanize_check  # noqa: E402
 import keyword_score  # noqa: E402
 import progress  # noqa: E402
 import resume_audit  # noqa: E402
+import same_words  # noqa: E402
 import world  # noqa: E402
 import ws  # noqa: E402
 
@@ -59,7 +60,7 @@ ONE_PAGE = 5                   # years of work that fit on one page
 OLD = 10                       # a job that ended more than so many years ago gets one line
 MOST_IN_GROUP = 9              # skills in one group
 BULLETS = {"full": (6, 5, 1), "short": (5, 5, 2)}     # the most bullets for the job now, for another recent one, for an old one
-SENIOR = re.compile(r"\b(?:senior|sr|lead|principal|head of|head|director|vp|vice president|chief|manager)\b", re.I)
+SENIOR = re.compile(r"\b(?:senior|sr|lead(?! (?:generation|qualification|nurturing|scoring|time))|principal|head of|head|director|vp|vice president|chief|manager)\b", re.I)
 
 
 def setting(key):
@@ -80,6 +81,23 @@ def normal(text):
     text = unicodedata.normalize("NFKC", text).casefold().replace("\u2013", "-").replace("\u2014", "-").replace("\u2019", "'")
     text = re.sub(r"\b(jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?(?=\s+\d{4}\b)", r"\1", text)
     return " ".join(re.sub(r"(?<=\d),(?=\d{3}\b)", "", text).split())
+
+
+ONES = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
+TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
+WORTH = {**{w: n for n, w in enumerate(ONES, 1)}, **{w: n * 10 for n, w in enumerate(TENS, 2)}, "k": 1e3, "m": 1e6, "mn": 1e6, "bn": 1e9, "dozen": 12, "hundred": 100, "thousand": 1e3,
+         "million": 1e6, "billion": 1e9}
+IN_WORDS = rf"(?:{'|'.join(TENS)})(?:[- ](?:{'|'.join(ONES[:9])}))?|{'|'.join(ONES)}"
+TIMES = "k|m|mn|bn|dozen|hundred|thousand|million|billion"
+
+
+def figures(text):
+    """normal(), and every number in one way: "twenty-five percent" is 25%, 30k is 30000, "EUR 2 million" is \u20ac2000000."""
+    text = re.sub(rf"\ban? (?=(?:{TIMES})\b)", "1 ", normal(text))
+    text = re.sub(rf"\b(?:{IN_WORDS})\b", lambda m: str(sum(WORTH[w] for w in re.split("[- ]", m[0]))), text)
+    text = re.sub(rf"\b(\d+(?:\.\d+)?)\s*({TIMES})\b", lambda m: f"{float(m[1]) * WORTH[m[2]]:.10g}", text)
+    text = re.sub(r"\b(?:eur|euros?)\s*(?=\d)", "\u20ac", re.sub(r"\b(\d[\d.]*)\s*(?:eur|euros?)\b", "\u20ac\\1", text))
+    return re.sub(r"(?<=\d)\s*(?:%|percent\b|per cent\b)", "%", re.sub(r"(?<=[\u20ac\u00a3$])\s+(?=\d)", "", text))
 
 
 def has(phrase, text):
@@ -152,11 +170,12 @@ def record(text=None):
     lines = confirmed_lines(text or "")
     jobs = jobs_of(lines)
     raw = "\n".join(lines)
-    return SimpleNamespace(raw=raw, text=normal(raw), jobs=jobs, years=years_of(jobs), licensed=bool(LICENCE.search(raw)))
+    return SimpleNamespace(raw=raw, text=normal(raw), figures=figures(raw), jobs=jobs, years=years_of(jobs), licensed=bool(LICENCE.search(raw)))
 
 
 # ------------------------------------------------------------------ the facts gate -------
-QUANTITY = re.compile(r"(?<![\w.])(?:[\u20ac\u00a3$]\s*)?\d+(?:[.,]\d+)*(?:\s*%|\+|\s+(?:years?|months?|weeks?|days?))?(?!\w)", re.I)
+QUANTITY = re.compile(r"(?<![\w.])(?:[\u20ac\u00a3$]\s*)?\d+(?:[.,]\d+)*"
+                      rf"(?:\s*%|\s+(?:percent|per cent|years?|months?|weeks?|days?|{TIMES})\b|[a-z]{{1,8}}\b)?\+?(?!\w)", re.I)
 DATE = re.compile(r"\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|"
                   r"Dec(?:ember)?)\s+\d{4}\b|\b\d{4}[-/]\d{1,2}(?:[-/]\d{1,2})?\b", re.I)
 CREDENTIAL = re.compile(r"\b(?:BSc|BA|BEng|MSc|MA|MEng|MBA|PhD|ISTQB|PMP|CPA|CFA|ACCA|AWS Certified)\b"
@@ -164,7 +183,13 @@ CREDENTIAL = re.compile(r"\b(?:BSc|BA|BEng|MSc|MA|MEng|MBA|PhD|ISTQB|PMP|CPA|CFA
 _CAP = r"[A-Z](?:[A-Za-z0-9+#]|\.(?=\w))+"
 CAPS = re.compile(rf"\b{_CAP}(?:\s+{_CAP})+(?!\w)|\b[A-Z]{{2,}}[A-Za-z0-9+#]*\b")
 NAMED = re.compile(r"\b(?:at|for|with|from|by)\s+([A-Z][\w+#-]*(?:\s+[A-Z][\w+#-]*)*)")
-NUMBER_WORDS = re.compile(r"\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(?:percent|years?|months?|weeks?|days?)\b", re.I)
+UNIT = rf"(?:percent|per cent|years?|months?|weeks?|days?|{TIMES})"
+NUMBER_WORDS = re.compile(rf"\b(?:one\s+{UNIT}|(?!one\b)(?:{IN_WORDS})(?:\s+{UNIT})?)\b", re.I)           # "one" alone says nothing
+ROUGHLY = re.compile(r"\b(?:(?:hundreds|thousands|millions|dozens) of|(?:doubl|tripl|trebl|quadrupl|halv)(?:ed|ing)|(?:two|three|four|five|ten)fold|decades?)\b", re.I)
+# A grade, a certificate or a prize is a claim too. The facts must have the word.
+HONOUR = re.compile(r"\b(?:(?:first|upper second|lower second|second)[- ]class|honours|distinction|cum laude|gpa|dean's|diploma|certifi(?:ed|cates?|cations?)|chartered|accredited|awards?|prizes?|winner)\b", re.I)
+_DAYS = "January February March April May June July August September October November December Monday Tuesday Wednesday Thursday Friday Saturday Sunday".split()
+INSIDE = re.compile(rf"(?<=[a-z,;&] )(?!(?:{'|'.join(_DAYS)})\b)[A-Z][a-z][\w+#-]*")                  # a name inside a sentence: "clients like Guinness"
 # A CV may name a tool only when the facts do. Names that are everyday words too (Go, Excel, Spark) count only with their capital, and not as the
 # first word of a sentence.
 TOOLS = (
@@ -213,6 +238,19 @@ def tool_proven(tool, rec):
     return any(re.search(_tool(n), rec.text, re.I) for n in (names - {low} if tool in WORDLIKE else names))
 
 
+PLAIN = {"and", "the", "for", "with", "from", "into", "other", "skills", "skill"}
+
+
+def skill_proven(skill, rec):
+    """Does every word of this skill stand in the facts, in any form ("reporting" for "reports")?"""
+    if has(skill, rec.text):
+        return True
+    for tool in tools_in("x " + skill):
+        if tool_proven(tool, rec):
+            skill = re.sub(_tool(tool), " ", skill, flags=re.I)
+    return all(re.search(r"(?<!\w)" + re.escape(w[:5]), rec.text) for w in re.findall(r"[^\W\d_]{3,}", normal(skill)) if w not in PLAIN)
+
+
 def sections_of(md):
     """[(title, [(kind, text)])] of a .md, as the builder of the Word file reads it."""
     import md2docx_v7
@@ -225,16 +263,18 @@ def unsupported(md, rec, role="", company=""):
         return ["the customer has no confirmed facts"]
     out = []
 
-    def claim(*values):
+    def claim(*values, known=rec.text, way=normal):
         for v in values:
             v = v.strip(" .,;")
-            if v and not has(v, rec.text) and v not in out and not (re.fullmatch(r"[A-Z]{2,}s", v) and has(v[:-1], rec.text)):
+            if v and not has(way(v), known) and v not in out and not (re.fullmatch(r"[A-Z]{2,}s", v) and has(v[:-1], rec.text)):
                 out.append(v)
     for title, lines in sections_of(md):
         keys = docstyle.keys_of(title)
-        for kind, text in lines:
+        for n, (kind, text) in enumerate(lines):
             text = text.replace("**", "").strip()
             if kind == "job":
+                if [k for k, _ in lines[n + 1:n + 2]] != ["co"]:         # not the heading of a job, so titles() does not look at it
+                    claim(text)
                 continue
             if kind == "co":                                     # the company, its place, the dates
                 who, _, dates = text.partition("\t")
@@ -245,6 +285,8 @@ def unsupported(md, rec, role="", company=""):
                 continue
             if "skills" in keys and ":" in text:                 # the name of a group is ours, what stands in it is the customer's
                 text = text.split(":", 1)[1]
+            if "skills" in keys:
+                claim(*[x for x in re.split(r"[,;|]", re.sub(r"\([^()]*\)", "", text)) if not skill_proven(x, rec) and not world.language(x)])
             if "summary" in keys:                                # the job they apply for may be named, but not as a place they worked at
                 if company and re.search(r"\b(?:worked|employed|served|interned)\b[^.\n]*\b" + re.escape(company) + r"\b", text, re.I):
                     claim(company)
@@ -254,7 +296,9 @@ def unsupported(md, rec, role="", company=""):
                 claim(*text.split("|")[:2])
             elif "projects" in keys and ":" in text:
                 claim(re.sub(r"\(.*?\)", "", text.split(":", 1)[0]))
-            claim(*DATE.findall(text), *CREDENTIAL.findall(text), *NUMBER_WORDS.findall(text), *(m.group() for m in QUANTITY.finditer(DATE.sub("", text))))
+            claim(*DATE.findall(text), *CREDENTIAL.findall(text), *HONOUR.findall(text))
+            claim(*NUMBER_WORDS.findall(text), *(m.group() for m in QUANTITY.finditer(DATE.sub("", text))), known=rec.figures, way=figures)
+            claim(*[m.group() for m in ROUGHLY.finditer(text) if not re.search(r"\b" + m.group().lower().removesuffix(" of")[:5], rec.text)])
             tools = tools_in(text)
             claim(*[t for t in tools if not tool_proven(t, rec)])
             plain = DATE.sub(" ", text)
@@ -266,8 +310,9 @@ def unsupported(md, rec, role="", company=""):
                         continue
                 if name.casefold() not in map(str.casefold, tools):    # a tool under its other name
                     claim(name)
-            claim(*NAMED.findall(plain))
-    return out
+            claim(*NAMED.findall(plain), *([] if "skills" in keys else INSIDE.findall(plain)))
+    spoken = same_words.languages_in(re.split(r"^##\s+key optimi[sz]ations", md, maxsplit=1, flags=re.I | re.M)[0]) - same_words.languages_in(rec.raw) - {"English"}
+    return out + [f"the language {x}" for x in sorted(spoken)]
 
 
 # Names of degrees a CV may use, in small letters. The score of the advert gives points for one, so it has to be the customer's own.
@@ -358,8 +403,12 @@ def official(company, dates, rec):
     return sorted(same, key=lambda j: not (when and j["start"] and when[0][0] == j["start"][0]))
 
 
-def titles(sections, rec, mode="official"):
-    """Every heading of a job is the official title. With "official-fit" one bracket behind it may say what of the work fits, in words that the
+LED = re.compile(r"\b(?:promoted|promotion to|team lead(?:er)?s?|line manag\w+|direct reports|acting (?:head|manager|lead|director|supervisor)"
+                 r"|(?:managed|manages|managing|led|leads|leading|supervis(?:ed|es|ing)) (?:an? |the )?(?:[\w-]+ ){0,2}(?:team|staff|people|employees))\b", re.I)
+
+
+def titles(sections, rec, mode="official", role=""):
+    """Every heading of a job is the official title, and nobody is called something else or leads people without a word of it in the facts. With "official-fit" one bracket behind it may say what of the work fits, in words that the
     facts prove and without a rank."""
     out, known = [], normal(" ".join(j["title"] for j in rec.jobs))
     for heading, company, dates, _ in job_blocks(sections):
@@ -380,7 +429,14 @@ def titles(sections, rec, mode="official"):
             strange = [w for w in re.findall(r"[A-Za-z][\w+#-]{2,}", bracket) if w.lower() not in ("and", "the", "for") and not re.search(r"\b" + re.escape(w.lower()[:6]), rec.text)]
             if SENIOR.search(bracket) or strange or len(bracket.split()) > 6:
                 out.append(f"the bracket ({bracket}) at {company} " + ("names a rank" if SENIOR.search(bracket) else "says more than the facts prove" if strange else "is too long"))
+    for title, lines in sections:
+        if "experience" in docstyle.keys_of(title):
+            out += [f"\"{t}\" stands without company, place and dates in the line below it" for (kind, t), below in zip(lines, [*lines[1:], ("", "")]) if kind == "job" and below[0] != "co"]
+    if not LED.search(rec.raw):
+        out += [f"\"{m.group()}\": a step up or people to lead that nobody confirmed" for m in [LED.search(" \n".join(prose(sections)))] if m]
     first = next((" ".join(t for _, t in lines).replace("**", "") for title, lines in sections if "summary" in docstyle.keys_of(title)), "")
+    if role and not has(role, known) and re.match(r"(?:[\w-]+ ){0,2}" + re.escape(normal(role)) + r"(?!\w)", normal(first)):
+        out.append(f"the summary calls the customer \"{role}\", which is the job in the advert and no official title")
     rank = SENIOR.search(" ".join(first.split()[:6]))
     if rank and not has(rank.group(), known):
         out.append(f"the summary calls the customer \"{rank.group()}\", and no official title does")
@@ -545,6 +601,13 @@ def read_back(docx, sections):
         out.append("signs of a symbol font, which a system reads as boxes")
     if NOTES.search(text):
         out.append(f"a note of ours is in the file: {NOTES.search(text).group()[:40]}")
+    # the other way round: a Word file that was not built again still says what was taken out of the text
+    known = squash(" ".join([config.author(), config.display_name(), headline(sections), docstyle.contact_line(True), *(t.replace("**", "") for title, lines in sections for t in (title, *(t for _, t in lines)))]))
+    out += [f"in the Word file and not in the text, build it again: {x.strip()[:60]}" for x in re.sub(r"^- ", "", text, flags=re.M).splitlines() if squash(x) and squash(x) not in known and not NOTES.search(x)]
+    with zipfile.ZipFile(docx) as z:
+        parts = {n: z.read(n) for n in z.namelist() if re.fullmatch(r"word/(?:document|header\d*|footer\d*|footnotes|endnotes|comments)\.xml", n)}
+    if any(re.search(rb"<w:tbl>|<w:txbxContent" if n == "word/document.xml" else rb"<w:t[ >]", x) for n, x in parts.items()):
+        out.append("a table, a header or a text box that the builder does not make")
     return out
 
 
@@ -698,7 +761,7 @@ def gates(rows, md_path, jd_path, docx, role="", company="", keywords=""):
     rec, sections = record(), sections_of(md)
     printed, text = layout(docstyle.arrange(sections), role, rec), ats_hound.read(docx)
     allowed = [k for k in keywords.split(",") if k.strip()]
-    bad = {"facts": unsupported(md, rec, role, company) + degrees(text, rec), "titles": titles(sections, rec, setting("gh.titles"))}
+    bad = {"facts": unsupported(md, rec, role, company) + degrees(text, rec), "titles": titles(sections, rec, setting("gh.titles"), role)}
     bad["words"] = [f"in the CV and not in the facts: {', '.join(x)}" for x in [unproven(text, jd, rec)] if x] + \
                    [f"in the facts and not in the CV: {', '.join(x)}" for x in [missing(text, jd, rec)] if x]
     bad["read_back"] = read_back(docx, printed)
@@ -757,19 +820,28 @@ def keep(id, found, rows, ok, docx, md_path, handoff=None):
 
 
 # ------------------------------------------------------------------ the letter -------
-def letter(text, role="", company="", rec=None, allowed=()):
-    """What is wrong with a cover letter, on top of its length and the words about work permission: [text]. "I" is right in a letter."""
-    rec, out = rec or record(), []
-    low = normal(text)
-    out += [f"it does not name {what} ({value})" for what, value in (("the role", role), ("the company", company)) if value and normal(value) not in low]
+def body_of(text):
+    """The lines of a letter without its greeting, its close and the name below. A line after the close counts too: "P.S. ..."."""
     greeting = re.search(r"^\s*(?:dear|hello|hi)\b.*$", text, re.I | re.M)
     body = [x.strip() for x in (text[greeting.end():] if greeting else text).splitlines()]
-    end = next((n for n, x in enumerate(body) if re.match(r"(?:kind regards|best regards|regards|yours\b|sincerely|many thanks,?$|thank you,?$)", x, re.I)), len(body))
-    lines = [re.sub(r"\bI\b", "i", s) for x in body[:end] if x for s in re.split(r"(?<=[.!?])\s+", x) if s.strip()]     # "Example Ltd I answered" is no name
+    end = next((n for n, x in enumerate(body) if len(x.split()) < 4 and re.match(r"(?:kind regards|best regards|regards|yours\b|sincerely|many thanks,?$|thank you,?$)", x, re.I)), len(body))
+    return [x for x in body[:end] + [x for x in body[end + 1:] if len(x.split()) > 5 or re.search(r"\d", x)] if x]
+
+
+def untrue(text, role="", company="", rec=None):
+    """What a cover letter must not say to this employer: [text]. tools/gradharbour.py asks this again before a letter leaves."""
+    rec, body, low = rec or record(), body_of(text), normal(text)
+    out = [f"it does not name {what} ({value})" for what, value in (("the role", role), ("the company", company)) if value and normal(value) not in low]
+    lines = [re.sub(r"\bI\b", "i", s) for x in body for s in re.split(r"(?<=[.!?])\s+", x) if s.strip()]     # "Example Ltd I answered" is no name
     strange = unsupported("## Summary\n" + "\n".join("- " + s for s in lines), rec, role, company)
     if strange:
         out.append("not in the facts: " + ", ".join(strange))
-    return out + degrees(" ".join(lines), rec) + [x for x in wording([x for x in body[:end] if x], allowed) if " begin with " not in x]
+    return out + degrees(" ".join(lines), rec)
+
+
+def letter(text, role="", company="", rec=None, allowed=()):
+    """What is wrong with a cover letter, on top of its length and the words about work permission: [text]. "I" is right in a letter."""
+    return untrue(text, role, company, rec) + [x for x in wording(body_of(text), allowed) if " begin with " not in x]
 
 
 # ------------------------------------------------------------------ what the writer is told -------

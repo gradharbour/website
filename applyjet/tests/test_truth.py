@@ -167,6 +167,32 @@ class Words(unittest.TestCase):
         self.assertIn("Brightwater Example", truth.unsupported(TRUE.replace("who answers", "who worked at Brightwater Example and answers"), self.rec, company="Brightwater Example"))
         self.assertEqual(truth.unsupported(TRUE, truth.record("")), ["the customer has no confirmed facts"])
 
+    def test_numbers(self):
+        """a number counts however it is written: with a letter behind it, in words, or as "doubled". Only one that the facts have passes"""
+        line = lambda text, facts=FACTS: truth.unsupported(TRUE.replace("- Built weekly", f"- {text}\n- Built weekly"), truth.record(facts))
+        for bad, said in (("Looked after a budget of \u20ac2m.", "\u20ac2m"), ("Wrote to 30k people.", "30k"), ("Grew the list 10x.", "10x"), ("Helped five people to learn it.", "five"),
+                          ("Cut the waiting time by twenty percent.", "twenty percent"), ("Cut it by 60 percent.", "60 percent"), ("Trained twenty-five people.", "twenty-five"), ("Doubled the sales.", "doubled"),
+                          ("Helped hundreds of people.", "hundreds of"), ("Did it for a decade.", "decade"), ("Came 1st of all.", "1st")):
+            with self.subTest(line=bad):
+                self.assertIn(said, [x.lower() for x in line(bad)])
+        more = FACTS.replace("- Ran the Friday training.", "- Ran the Friday training for 5 people.\n- Budget of EUR 2 million, 30,000 readers, 25% fewer calls, sales doubled.")
+        for good in ("Taught five people.", "Budget of \u20ac2m.", "Budget of \u20ac2,000,000.", "Wrote to 30k readers.", "Took twenty-five percent fewer calls.", "Took 25 per cent fewer calls.", "Sales doubled.", "Answered sixty tickets.",
+                     "Wrote one report for one team."):
+            with self.subTest(line=good):
+                self.assertEqual(line(good, more), [])
+
+    def test_more_than_the_facts(self):
+        """a customer, a language, a grade, a certificate, a skill or people to lead that nobody confirmed"""
+        for old, new, said in (("- Built weekly", "- Ran the calls of clients like Guinness and Lidl.\n- Built weekly", {"Guinness", "Lidl"}), ("- Built weekly", "- Speaks fluent German with customers.\n- Built weekly", {"German"}),
+                               ("Salesforce, Excel", "Salesforce, Excel, German (B2)", {"the language German"}), ("Salesforce, Excel", "Salesforce, Excel, event procurement", {"event procurement"}),
+                               ("| 2021", "| 2021 | first class honours", {"first class", "honours"}), ("| 2021", "| 2021\n- Winner of the Dean's prize", {"Winner", "Dean's", "prize"}), ("| 2021", "| 2021\n- Diploma in digital marketing", {"Diploma"}),
+                               ("## Education", "### Head of Growth, Silver Lane Agency\n- Ran the clients.\n## Education", {"Head of Growth, Silver Lane Agency"})):
+            with self.subTest(new=new):
+                self.assertLessEqual(said, set(truth.unsupported(TRUE.replace(old, new), self.rec)))
+        more = truth.record(FACTS.replace("- Ran the Friday training.", "- Speaks German (C1). Second class honours, a certificate in first aid and the staff award 2023. Bought stock for events."))
+        for good in (TRUE.replace("Excel\n", "Excel, German, event stock, account notes\n"), TRUE.replace("| 2021", "| 2021\n- Second class honours, Certificate in first aid, staff award 2023")):
+            self.assertEqual(truth.unsupported(good, more), [])
+
     def test_not_confirmed(self):
         """a line that says it is not confirmed, a list under such a line, the customer's own CV and work permission are no facts"""
         self.assertNotRegex(self.rec.raw, "Kubernetes|Tableau|Python|Stamp")
@@ -212,6 +238,15 @@ class Words(unittest.TestCase):
         for bad in ("Customer Success Associate (Lead)", "Customer Success Associate (Cloud security)", "Account Associate (Churn reports)"):
             self.assertTrue(check(bad, "official-fit"), bad)
         self.assertTrue(truth.titles(truth.sections_of(TRUE.replace("Customer Success Associate who", "Senior associate who")), self.rec))
+        for bad in ("Promoted after a year.", "Worked as team lead.", "Managed a small team.", "Supervised 3 people.", "Acting manager of the shop."):
+            self.assertIn("nobody confirmed", " ".join(truth.titles(truth.sections_of(TRUE.replace("- Built weekly", f"- {bad}\n- Built weekly")), self.rec)), bad)
+        led = truth.record(FACTS.replace("- Ran the Friday training.", "- Team lead for 3 people."))
+        self.assertEqual(truth.titles(truth.sections_of(TRUE.replace("- Built weekly", "- Led a team of 3 people.\n- Built weekly")), led), [])
+        self.assertEqual(truth.titles(truth.sections_of(TRUE.replace("who answers", "for lead generation who answers")), self.rec), [])
+        wants = truth.sections_of(TRUE.replace("Customer Success Associate who", "Experienced Data Analyst who"))
+        self.assertIn("Data Analyst", " ".join(truth.titles(wants, self.rec, role="Data Analyst")))
+        self.assertEqual(truth.titles(truth.sections_of(TRUE), self.rec, role="Customer Success Associate"), [])
+        self.assertIn("without company, place and dates", " ".join(truth.titles(truth.sections_of(TRUE.replace("Example Software Ltd | Dublin", "Example Software Ltd, Dublin")), self.rec)))
         self.assertIn("no table of official titles", truth.titles(truth.sections_of(TRUE), truth.record("## Proof I can use\n\n- Example Software Ltd"))[0])
 
     def test_years(self):
@@ -286,7 +321,8 @@ class Words(unittest.TestCase):
                "I have not managed a budget yet.\n\nKind regards,\nAoife Example"
         self.assertEqual(truth.letter(good, "Account Manager", "Brightwater Example", self.rec), [])
         for bad, said in ((good.replace("Account Manager", "colleague"), "name the role"), (good.replace("Brightwater Example", "your team"), "name the company"), (good.replace("60", "90"), "90"),
-                          (good.replace("Zendesk", "Tableau"), "Tableau"), (good.replace("I have not", "I am passionate and have not"), "passionate"), (good.replace("yet", "yet, but I have an MBA"), "MBA")):
+                          (good.replace("Zendesk", "Tableau"), "Tableau"), (good.replace("I have not", "I am passionate and have not"), "passionate"), (good.replace("yet", "yet, but I have an MBA"), "MBA"),
+                          (good + "\n\nP.S. In my last job I answered 90 tickets a day.", "90"), (good.replace("I have not", "Yours is a team I like. I led 90 people.\nI have not"), "90")):
             with self.subTest(said=said):
                 self.assertIn(said, " ".join(truth.letter(bad, "Account Manager", "Brightwater Example", self.rec)))
 
@@ -411,6 +447,23 @@ class Files(unittest.TestCase):
             d.add_paragraph("Key Optimizations Summary")
             d.save(path)
             self.assertIn("a note of ours", truth.read_back(str(path), s)[0])
+
+    def test_old_word_file(self):
+        """a line that was taken out of the text and still stands in the Word file is found: the file was not built again"""
+        (self.home / "resumes_md" / "Fernway.md").write_text(CV.replace("- Scheduled", "- Lifted sales by 300% with Marketo.\n- Scheduled"), encoding="utf-8")
+        path = self.build()
+        with ws.acting(ME):
+            said = truth.read_back(str(path), truth.sections_of(CV))
+            self.assertEqual(said, ["in the Word file and not in the text, build it again: Lifted sales by 300% with Marketo."])
+            clean = docx.Document(self.build_of(CV))
+            clean.add_table(1, 1).cell(0, 0).text = "Head of Marketing"
+            clean.sections[0].header.paragraphs[0].text = "Head of Marketing"
+            clean.save(path)
+            self.assertIn("a table, a header or a text box that the builder does not make", truth.read_back(str(path), truth.sections_of(CV)))
+
+    def build_of(self, text):
+        (self.home / "resumes_md" / "Fernway.md").write_text(text, encoding="utf-8", newline="\n")
+        return self.build()
 
     def test_twins(self):
         """a line that stands in another customer's CV is found, and nobody is named"""
