@@ -8,7 +8,7 @@
 const VIEW_OPENED = 'Customer dashboard viewed';
 const customerLook = (id) => '/dashboard?customer=' + encodeURIComponent(id);
 const VIEW_READS = [
-  /^(?:progress|me\/(?:details|reports)|report\/(?:weekly|monthly)|sessions\/slots|support|support\/[^/]+\/replies|cv\/[^/]+)$/,
+  /^(?:progress|changes|me\/(?:details|reports)|report\/(?:weekly|monthly)|sessions\/slots|support|support\/[^/]+\/replies|cv\/[^/]+)$/,
   /^application-service\/[^/]+\/(?:cover|interview-prep|interview\.ics)$/,
 ];
 
@@ -44,5 +44,6 @@ async function customerViewRoute(request, env, url, user) {
   const address = new URL(url);
   address.pathname = '/api/' + match[2];
   // look: a page with a link back to the dashboard leads back to this look at it, not to the teammate's own.
-  return outsideAnswer(await candidateRoute(new Request(address, { headers: request.headers }), env, address, { ...customer, look: customerLook(person.id) }));
+  const read = new Request(address, { headers: request.headers }), as = { ...customer, look: customerLook(person.id) };
+  return outsideAnswer(await liveCustomerRoute(read, env, address, as) || await candidateRoute(read, env, address, as));
 }

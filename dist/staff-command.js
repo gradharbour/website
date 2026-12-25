@@ -2,11 +2,12 @@
 // Pipeline (applications across customers) and the engine cards. Each tab asks only for what it shows, when it is opened.
 // A customer's name opens the customer window over whatever tab is open (openCustomer in staff-crm-kit.js).
 // Convenience layer: command palette (Ctrl/Cmd+K), keyboard shortcuts with a "?" window, saved views, inline edits, bulk
-// changes, an undo toast for every change, filters kept in the address, a refresh every minute and a CSV export.
+// changes, an undo toast for every change, filters kept in the address, a refresh when something changed (live.js) and a CSV export.
 // Every write goes through existing owner-guarded routes; the server checks access on every call.
 import { api, byId, dateLabel, plainText as plain } from '/portal-shared.js';
 import { bindTips, clickable, openSheet, closeSheet, hideTip, sheetIsOpen } from '/dash-detail.js';
-import { customerDashboard, dayLabel, draggable, dropTarget, dublinDay, firstLoad, openCustomer, openPerson, realName, shiftDay, whatsappLink, whatsappText, whenStaffReady } from '/staff-crm-kit.js';
+import { customerChanged, customerDashboard, dayLabel, draggable, dropTarget, dublinDay, firstLoad, openCustomer, openPerson, realName, shiftDay, whatsappLink, whatsappText, whenStaffReady } from '/staff-crm-kit.js';
+import { inUse, whenFree } from '/staff-desk.js';
 import { showViewFor } from '/staff-views.js';
 import { SCORERS, points, scorer, scoreText, scoreTip, scoreTone } from '/staff-scores.js';
 
@@ -201,6 +202,7 @@ async function sendRow(row) {
       data: { status: row.saved.status, ...Object.assign({}, ...changes.map((change) => change.values)), previousUpdatedAt: row.updatedAt } });
     row.saved = savedPart(application);
     row.updatedAt = application.updatedAt;
+    customerChanged(row.candidateId); // their line on Customers follows, and this change is no news when it comes back
   } catch (error) { failure = error; }
   row.sending = false;
   sending -= 1;
@@ -266,6 +268,7 @@ const data = {
 // Asks one address. The first answer is shared with the other screens (firstLoad). When a refresh fails, the last answer stays.
 function ask(path) {
   if (!asking.has(path)) {
+    outdated.delete(path); // what changes from here on is news again
     const before = answers.get(path);
     asking.set(path, (before ? api : firstLoad)(path).then((value) => {
       const text = JSON.stringify(value);
@@ -274,36 +277,56 @@ function ask(path) {
   }
   return asking.get(path);
 }
-// What a tab shows, and after how many minutes it is asked again while the tab stays open (0: once is enough).
+// The page hears by itself what changed (live.js). Each of these answers is old when one of its areas (server/live.mjs) is among the news. As
+// long as the server is heard, an answer nothing happened to lasts a quarter of an hour (the day, and calls that are over); without it the
+// clock below decides alone, as it did before.
+const ABOUT = { [OVERVIEW]: ['queue', 'messages', 'other'], [PROGRESS]: ['queue', 'engine', 'messages', 'tasks', 'other'], [FUNNEL]: ['messages', 'other'], [ENGINE]: ['engine', 'queue', 'jobs', 'other'] };
+const outdated = new Set();
+let heard = 0;
+const isHeard = () => Date.now() - heard < 1.5 * MINUTE;
+function tellNews({ all, changes }) {
+  for (const path of answers.keys()) {
+    const areas = ABOUT[path] || (path === ACTIVITY ? null : ABOUT[OVERVIEW]);
+    if (all || changes.some(({ area }) => !areas || areas.includes(area))) outdated.add(path);
+  }
+}
+// These two answers go through every application there is, and the free plan of the database counts each row it reads. So one more minute
+// lies between two questions for every 500 applications: 1 minute today, 11 minutes at 5,000. Refresh asks at once.
+const often = () => Math.min(15, 1 + Math.floor((known(OVERVIEW)?.pipelineTotal || 0) / 500));
+// What a tab shows, and how many minutes lie at least between two questions while the tab stays open (0: once is enough).
 const NEEDS = {
-  today: () => [[OVERVIEW, 1], [PROGRESS, 1], [FUNNEL, 5], [ENGINE, 5], ...(folds.has('activity') ? [[ACTIVITY, 1]] : [])],
-  pipeline: () => [[listPath(), 1], [PROGRESS, 0]],
+  today: () => [[OVERVIEW, often()], [PROGRESS, often()], [FUNNEL, 5], [ENGINE, 5], ...(folds.has('activity') ? [[ACTIVITY, 1]] : [])],
+  pipeline: () => [[listPath(), often()], [PROGRESS, 0]],
   engine: () => [[ENGINE, 1], [OVERVIEW, 5]],
 };
 const isOld = ([path, minutes]) => {
   const answer = answers.get(path);
-  return !answer || (Date.now() - answer.at >= (answer.error ? 1 : minutes) * MINUTE && Boolean(minutes || answer.error));
+  if (!answer) return true;
+  const least = answer.error ? 1 : isHeard() && !outdated.has(path) ? Math.max(15, minutes) : minutes;
+  return Boolean(minutes || answer.error) && Date.now() - answer.at >= least * MINUTE;
 };
 const VIEWS = { today: root, pipeline: pipelineRoot, engine: engineRoot };
 const viewOf = (name) => VIEWS[name]?.closest('.s-view');
 const openView = () => Object.keys(VIEWS).find((name) => viewOf(name)?.classList.contains('is-active'));
-// Draws a tab from what is known, asks for what is missing or old, and draws it again. again: ask now, whatever the age (Refresh).
-async function show(name = openView(), { again = false } = {}) {
+// Draws a tab from what is known, asks for what is missing or old, and draws it again. again: ask now, whatever the age (Refresh). quiet:
+// nobody asked for it, so what comes while somebody is at work is drawn afterwards.
+async function show(name = openView(), { again = false, quiet = false } = {}) {
   if (!name) return;
   // The questions go out first, so what is drawn can say that they are on their way.
   const asks = NEEDS[name]().filter((need) => (again && need[1]) || isOld(need)).map(([path]) => ask(path));
   DRAW[name]();
   if (!asks.length) return;
   await Promise.all(asks);
-  DRAW[name]();
+  if (quiet) drawWhenFree(name); else DRAW[name]();
 }
-// A refresh waits while a change is being made or saved, or something is open over the page.
-const busy = () => waiting.size || saving || pipeline?.busy() || menuIsOpen() || sheetIsOpen() || document.querySelector('dialog[open]');
+const drawWhenFree = (name) => whenFree('command-centre', () => { if (busy()) setTimeout(drawWhenFree, 1000, name); else DRAW[name](); });
+// A refresh waits while a change is being made or saved, or something is open over the page (the rules of all screens: staff-desk.js).
+const busy = () => waiting.size || saving || pipeline?.busy() || menuIsOpen() || inUse();
 function lookAtTheClock() {
   const name = document.hidden ? '' : openView();
   if (!name) return;
   setStamp();
-  if (!paused && !busy() && NEEDS[name]().some(isOld)) show(name);
+  if (!paused && !busy() && NEEDS[name]().some(isOld)) show(name, { quiet: true });
 }
 // Draws a part of the page again without losing the place in it: the keyboard stays on the control it was on. A part that
 // reads the same, from the same answers, is left alone. The answers count too: the note of a call, a name behind "+2" and a
@@ -443,14 +466,14 @@ function setStamp() {
   if (!today || !answer?.value) return;
   const minutes = Math.floor((Date.now() - answer.at) / MINUTE);
   const text = asking.has(OVERVIEW) ? 'Refreshing…' : answer.error?.status === 401 ? 'Not refreshed. Reload the page to log in again'
-    : (paused ? 'Paused · ' : '') + (answer.error ? 'Not refreshed' + (paused ? '' : '. Trying again in a minute') : minutes < 1 ? 'Updated just now' : 'Updated ' + minutes + ' min ago');
+    : (paused ? 'Paused · ' : '') + (answer.error ? 'Not refreshed' + (paused ? '' : '. Trying again in a minute') : isHeard() && !outdated.has(OVERVIEW) ? 'Up to date' : minutes < 1 ? 'Updated just now' : 'Updated ' + minutes + ' min ago');
   if (today.stamp.textContent !== text) today.stamp.textContent = text;
 }
 function togglePause() {
   paused = !paused;
   localStorage.setItem('gh-cc-paused', paused ? '1' : '0');
   setStamp();
-  announce(paused ? 'Auto-refresh paused' : 'Auto-refresh every minute');
+  announce(paused ? 'Auto-refresh paused' : 'Auto-refresh is on');
 }
 function skeleton(box) {
   if (box.childElementCount) return;
@@ -1372,6 +1395,10 @@ whenStaffReady((session) => {
   for (const name of Object.keys(VIEWS)) if (viewOf(name)) opened.observe(viewOf(name), { attributes: true, attributeFilter: ['class'] });
   show();
   setInterval(lookAtTheClock, 5000);
+  addEventListener('gh:live', () => { heard = Date.now(); });
+  addEventListener('gh:changed', (event) => tellNews(event.detail));
+  // Saved in the customer's window or here: the numbers follow.
+  addEventListener('gh:customer-changed', ({ detail }) => { if (!detail.live) tellNews({ changes: [{ area: 'queue' }, { area: 'other' }] }); });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) return saveAll();
     sendAtOnce = 6;

@@ -86,8 +86,9 @@ put("INSERT INTO engine_runs (id, candidate_id, agent, started_at, beat_at) VALU
 sql.exec('COMMIT');
 
 // ---------- Every page's data answers inside the budget ----------
+const measured = [];
 const from = day(-30), to = day(14), today = day();
-const READS = ['/api/session', '/api/staff/overview', '/api/staff/progress', `/api/staff/reporting?from=${from}&to=${today}`, '/api/staff/alerts', '/api/staff/application-service', '/api/staff/funnel', '/api/staff/leads',
+const READS = ['/api/session', '/api/staff/changes', '/api/staff/changes?since=1', '/api/changes', '/api/staff/candidates/c0/view/changes', '/api/staff/overview', '/api/staff/progress', `/api/staff/reporting?from=${from}&to=${today}`, '/api/staff/alerts', '/api/staff/application-service', '/api/staff/funnel', '/api/staff/leads',
   '/api/staff/activity', '/api/staff/candidates', '/api/staff/candidates?q=customer', '/api/staff/candidates/c0', '/api/staff/candidates/c0/file', '/api/staff/candidates/c0/timeline', '/api/staff/candidates/c0/progress',
   '/api/staff/candidates/c0/services', '/api/staff/candidates/c0/application-service', '/api/staff/candidates/c0/autopilot', '/api/staff/candidates/c0/details-checklist', '/api/staff/candidates/c0/portal-accounts',
   '/api/staff/candidates/c0/connections', '/api/staff/candidates/c0/weekly', '/api/staff/matches?candidateId=c0', '/api/staff/applications?candidateId=c0', '/api/staff/service-access?view=all', '/api/staff/apply-queue',
@@ -104,6 +105,20 @@ for (const path of READS) {
   if (calls > ROUTE_BUDGET) heavy.push(`${path}: ${calls} database calls, the budget is ${ROUTE_BUDGET}`);
 }
 assert.deepEqual(heavy, [], 'staff pages over the Free plan budget');
+
+// Opening Operations as an owner: what the browser asks when Today opens (counted in a real browser, 25 December 2026: 79 calls before, 25 or
+// fewer now). A question that is added here, or that asks its lists one by one again, is seen.
+{
+  const OPENING = ['/api/session', '/api/staff/changes', '/api/staff/apply-queue', '/api/staff/contact?status=all&form=all&spam=hide', '/api/staff/tasks', '/api/staff/funnel', '/api/staff/progress',
+    '/api/staff/alerts', '/api/staff/overview', '/api/staff/application-service'];
+  put('INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES (?, ?)', 'c9', iso(1)); // the owner also reads what goes with an account
+  const each = [];
+  for (const path of OPENING) { await call(path); each.push(calls); }
+  sql.exec("DELETE FROM service_deletion_requests WHERE candidate_id = 'c9'");
+  const total = each.reduce((sum, n) => sum + n, 0);
+  assert.ok(total <= 25, 'Opening Operations used ' + total + ' database calls, the budget is 25: ' + OPENING.map((path, i) => path + ' ' + each[i]).join(', '));
+  measured.push('Opening Operations ' + total);
+}
 
 // The Apply queue still says why each customer is blocked, and only for that customer.
 const queue = await call('/api/staff/apply-queue');
@@ -290,7 +305,6 @@ async function runs(cron, time, useEnv = nightly) {
   } finally { [console.log, console.error] = [log, error]; }
   return { calls, mails, errors };
 }
-const measured = [];
 const inBudget = (label, run, budget = RUN_BUDGET) => { measured.push(label + ': ' + run.calls + (run.mails ? ' and ' + run.mails + ' emails' : '')); assert.ok(run.calls + run.mails <= budget,
   label + ' used ' + run.calls + ' database calls and sent ' + run.mails + ' emails; the budget is ' + budget + '. ' + run.errors.join(' | ')); };
 const lastRun = (job) => sql.prepare('SELECT status, detail FROM ops_runs WHERE job = ? ORDER BY started_at DESC, rowid DESC LIMIT 1').get(job);

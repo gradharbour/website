@@ -53,7 +53,7 @@
   // docs/HOSTING.md, Weekly updates).
   // 07:00 UTC daily: emails for paid services that ended (accessScheduled in server/service-access.mjs).
   // Every 5 minutes: built-in automations scan for new events and run their actions (automationTick in
-  // server/automations.mjs).
+  // server/automations.mjs). Every 2 minutes would read too many rows for the free plan (docs/OPERATIONS.md, counted 25 Dec 2026).
   // 15 minutes past every hour: the self-check that emails the owners about open alerts; at 03:15 UTC first the daily backup,
   // retention limits and deletion reminders (opsHourly in server/ops-alerts.mjs, docs/OPERATIONS.md). Four of the 5 crons
   // the Workers free plan allows.

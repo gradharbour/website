@@ -65,29 +65,48 @@ function paint() {
   list.replaceChildren(...(rows.length ? rows.map(reportRow) : [node('li', 'Your first report comes on the Monday after your applications start.', 'empty')]));
 }
 
-async function load() {
+// free: the page asks by itself because something is new (portal.js). Then nothing is said, an answer that says the same is not drawn again,
+// and one that comes while somebody is at work waits.
+let last = '';
+async function load({ free = null } = {}) {
   loaded = true;
-  view.setAttribute('aria-busy', 'true');
-  feedback.hidden = true;
+  if (!free) {
+    view.setAttribute('aria-busy', 'true');
+    feedback.hidden = true;
+  }
   try {
     const result = await api('/api/me/reports');
+    const text = JSON.stringify(result);
+    if (free && text === last) return;
+    if (free && !free()) { loaded = false; later(free); return; }
+    last = text;
+    feedback.hidden = true;
+    const at = view.contains(document.activeElement) && document.activeElement.href;
     reports = result.reports;
     now.replaceChildren(nowCard('This week', result.current.week), nowCard('This month', result.current.month));
     paint();
+    if (at) [...view.querySelectorAll('a')].find((link) => link.href === at)?.focus({ preventScroll: true });
   } catch (error) {
     loaded = false;
+    if (free && last) return; // what is here stays; the next news, or Refresh, asks again
+    last = '';
     now.replaceChildren();
     tell(feedback, error.message + ' ', true);
-    feedback.append(button('Try again', load));
+    feedback.append(button('Try again', () => load()));
   } finally {
     view.removeAttribute('aria-busy');
   }
 }
 
-const check = () => { if (!view.hidden && !loaded) load(); };
+const check = (how) => { if (!view.hidden && !loaded) load(how); };
+let waits = 0;
+function later(free) {
+  clearTimeout(waits);
+  waits = setTimeout(() => (free() ? check({ free }) : later(free)), 1000);
+}
 if (view) {
-  new MutationObserver(check).observe(view, { attributes: true, attributeFilter: ['hidden'] });
+  new MutationObserver(() => check()).observe(view, { attributes: true, attributeFilter: ['hidden'] });
   check();
-  // "Refresh" loads the tab again, now or when it opens next.
-  document.addEventListener('gh:refresh', () => { loaded = false; check(); });
+  // "Refresh", or something new, loads the tab again: now or when it opens next.
+  document.addEventListener('gh:refresh', ({ detail }) => { loaded = false; check(detail || {}); });
 }

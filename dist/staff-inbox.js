@@ -5,7 +5,7 @@
 import { api, byId, plainText } from '/portal-shared.js';
 import { chip, el, say, templates, when, whenStaffReady } from '/staff-crm-kit.js';
 import { messageRow, previewOf, showWaiting } from '/staff-crm.js';
-import { chatRow, customerButtons, foldFilters, goOn, isOld, keepFocus, onScreen, onTabOpen, pause, shared } from '/staff-desk.js';
+import { chatRow, customerButtons, foldFilters, goOn, isOld, keepFocus, onNews, onScreen, onTabOpen, pause, shared, whenFree } from '/staff-desk.js';
 import { supportMessages, supportRow } from '/staff-support.js';
 import { aboutChat, whatsappChats, whatsappConversation } from '/staff-whatsapp.js';
 
@@ -153,19 +153,26 @@ function startAllInOne(session) {
   }
 
   // True when the channel is loaded. After a failure the rows from before stay, and the line above the list says so.
-  async function loadChannel(key, { append = false, fresh = true } = {}) {
+  // news: read by itself, so the older ones that were loaded stay. It says whether the answer may be drawn (onNews).
+  async function loadChannel(key, { append = false, fresh = true, news = null } = {}) {
     const feed = feeds.get(key);
     if (append && (!feed.next || feed.pending)) return false;
     const mine = ++feed.ticket;
     feed.pending = true;
     feed.failed = false;
+    let draw = true;
     paint();
     try {
       const data = await feed.ask(String(new URLSearchParams({ ...feed.params, ...(append ? feed.next : null) })), fresh);
       if (mine !== feed.ticket) return false;
+      draw = !news || news();
+      if (!draw) return false;
+      const page = data[feed.items];
+      const last = page.length && Date.parse(feed.describe(page.at(-1), session.email).at);
+      const older = news && data.next ? [...feed.rows.values()].filter((row) => Date.parse(feed.describe(row, session.email).at) < last) : [];
       if (!append) feed.rows.clear();
-      for (const row of data[feed.items]) feed.rows.set(row.id, row);
-      feed.next = data.next;
+      for (const row of [...page, ...older]) feed.rows.set(row.id, row);
+      if (!older.length) feed.next = data.next;
       feed.data = data;
       if (key === 'website') showWaiting(data.waiting);
       if (selection?.channel === key && !feed.rows.has(selection.id)) closeConversation(false);
@@ -176,7 +183,7 @@ function startAllInOne(session) {
       askedAt = 0;
       return false;
     } finally {
-      if (mine === feed.ticket) { feed.pending = false; paint(); }
+      if (mine === feed.ticket) { feed.pending = false; if (draw) paint(); }
     }
   }
   const loadVisible = (how) => Promise.all(shown().map(([key]) => loadChannel(key, how)));
@@ -230,7 +237,7 @@ function startAllInOne(session) {
             await loadChannel(channel, { fresh: false });
             const fresh = feeds.get(channel).rows.get(row.id);
             if (fresh && mine === opening) await openConversation(channel, fresh);
-          }, notice);
+          }, notice, focus);
         });
       } else {
         show(updateCard(row));
@@ -258,14 +265,19 @@ function startAllInOne(session) {
   });
   document.addEventListener('gh:task-saved', ({ detail }) => { if (detail?.created && onScreen(root)) say(notice, detail.created); });
   closeConversation(false);
-  onTabOpen(root, async () => {
-    if (!isOld(askedAt)) return;
+  async function readAll(how) {
     askedAt = Date.now();
-    await Promise.all([...feeds.keys()].map((key) => loadChannel(key, { fresh: false })));
-    // The open conversation changed somewhere else meanwhile: draw it again. If not it stays, with an answer that is being typed.
-    const now = selection && feeds.get(selection.channel).rows.get(selection.id);
-    if (now && stateOf(now) !== selection.state) openConversation(selection.channel, now, { focus: false });
-  });
+    await Promise.all([...feeds.keys()].map((key) => loadChannel(key, { fresh: false, ...how })));
+    // The open conversation changed somewhere else meanwhile: draw it again. If not it stays, with an answer that is being typed. Somebody
+    // who types in it now goes on first.
+    const changed = () => {
+      const now = selection && feeds.get(selection.channel).rows.get(selection.id);
+      return now && stateOf(now) !== selection.state ? now : null;
+    };
+    if (changed()) whenFree('open-conversation', () => { if (changed()) openConversation(selection.channel, changed(), { focus: false }); }, pane);
+  }
+  onTabOpen(root, () => { if (isOld(askedAt)) readAll(); });
+  onNews(root, { key: 'all-in-one', about: (change) => change.area === 'messages', read: (news) => readAll({ news }), off: () => { askedAt = 0; }, askedAt: () => askedAt, drawn: list });
 }
 
 whenStaffReady((session) => {

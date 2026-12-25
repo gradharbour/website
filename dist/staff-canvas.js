@@ -257,11 +257,13 @@ function render() {
   if (!root || !cv.steps.length) return;
   if (cv.gesture) { cv.pending = true; return; }
   const edges = [...CANVAS_EDGES, ...cv.extras.edges];
+  const here = root.contains(document.activeElement) ? document.activeElement.closest('.wf-node')?.dataset.id : null; // who is on a card stays on it
   root.replaceChildren(
     svg('g', { class: 'wf-lanes' }, CANVAS_LANES.map(lane)),
     svg('g', { class: 'wf-edges' }, edges.map(edgeNode)),
     svg('g', { class: 'wf-nodes' }, CANVAS_LANES.flatMap(([, , ids]) => ids).map((id) => cv.byId[id]).filter(Boolean).map(stepNode),
       cv.extras.nodes.map(extraNode)));
+  if (here) root.querySelector(`.wf-node[data-id="${CSS.escape(here)}"]`)?.focus({ preventScroll: true });
   cv.painted = true;
   fitTexts(root);
   if (!cv.fitted) firstLook();

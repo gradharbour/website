@@ -25,8 +25,10 @@ let pages = 0;
 for (const [path, entry] of assets) {
   const body = text(entry);
   if (/\.m?js$/.test(path)) {
-    for (const match of body.matchAll(/(?:\bfrom\s*|\bimport\s*)(['"])([^'"\n]+)\1/g)) {
+    // import('/staff-contacts.js') as well: a screen of Operations that is read when it is opened. The PDF reader has its version in its name.
+    for (const match of body.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*)(['"])([^'"\n]+)\1/g)) {
       const found = LOCAL.exec(match[2]);
+      if (/^\/pdf-reader-[\d.]+\.mjs$/.test(match[2])) continue;
       if (!found || !assets.has('/' + found[1])) continue;
       imports += 1;
       assert.equal(match[2], `/${found[1]}?v=${hashOf(found[1])}`, `${path} imports ${match[2]}: an import must name /${found[1]} with its content hash`);
@@ -34,7 +36,7 @@ for (const [path, entry] of assets) {
     }
   } else if (entry.type.startsWith('text/html')) {
     pages += 1;
-    for (const match of body.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g)) {
+    for (const match of body.matchAll(/<(?:script\b[^>]*\bsrc|link rel="modulepreload" href)="([^"]+)"/g)) {
       const found = LOCAL.exec(match[1]);
       if (found && assets.has('/' + found[1])) note(found[1], match[1].replace(/^(?!\/)/, '/'), path);
     }
@@ -57,7 +59,27 @@ for (const name of ['staff.js', 'staff-whatsapp.js', 'staff-views.js']) {
   assert.equal(by.some((file) => file.endsWith('.js')), name !== 'staff.js', `${name} and the scripts that import it`);
 }
 const support = [...named.get('staff-support.js')][0];
-assert.deepEqual([support[0], support[1].sort()], [`/staff-support.js?v=${hashOf('staff-support.js')}`, ['/staff-inbox.js', '/staff.js']]);
+assert.deepEqual([support[0], support[1].filter((by) => by.endsWith('.js')).sort()], [`/staff-support.js?v=${hashOf('staff-support.js')}`, ['/staff-inbox.js', '/staff.js']]);
+
+// The two pages behind the log-in name every script they start with, so the browser asks for all of them at once instead of one step of
+// imports after the other. A screen that is read when it is opened is not among them, nor on the page: import() in staff.js names it.
+const importsOf = (name) => [...text(assets.get('/' + name)).matchAll(/(?:\bfrom\s*|\bimport\s*)['"]\/([A-Za-z0-9._-]+\.m?js)\?v=/g)].map((match) => match[1]);
+const startOf = (page) => {
+  const html = text(assets.get('/' + page));
+  const scripts = [...html.matchAll(/<script type="module" src="\/?([A-Za-z0-9._-]+)\?v=/g)].map((match) => match[1]);
+  const preloaded = [...html.matchAll(/<link rel="modulepreload" href="\/([A-Za-z0-9._-]+)\?v=/g)].map((match) => match[1]);
+  const tree = new Set(scripts);
+  for (const name of tree) importsOf(name).forEach((other) => tree.add(other));
+  assert.deepEqual([...scripts, ...preloaded].sort(), [...tree].sort(), page + ' names each script it starts with once');
+  assert.ok(html.indexOf('modulepreload') < html.indexOf('<script type="module"'), 'before the first of them runs');
+  return tree;
+};
+const [customerStart, staffStart] = ['dashboard.html', 'staff.html'].map(startOf);
+assert.ok(customerStart.has('portal-shared.js') && ![...customerStart].some((name) => name.startsWith('staff-')), 'no script of the team on the page of the customer');
+const LATER = ['staff-contacts.js', 'staff-settings.js', 'staff-canvas.js', 'staff-canvas-model.js', 'staff-workflow.js', 'staff-automations.js'];
+for (const name of LATER) assert.ok(assets.has('/' + name) && !staffStart.has(name), name + ' is read when its tab is opened');
+assert.deepEqual([...text(assets.get('/staff.js')).matchAll(/\bimport\('\/([\w-]+\.js)\?v=/g)].map((match) => match[1]).sort(),
+  ['staff-automations.js', 'staff-contacts.js', 'staff-settings.js', 'staff-workflow.js']);
 
 // The hash in an import is the hash of the file as served, so the year-long cache rule in the worker applies to it.
 // (The team's own scripts are for the team alone: check-team-only.mjs.)
@@ -65,5 +87,37 @@ const worker = (await import(new URL('dist/server/index.js?module-urls', root).h
 const response = await worker.fetch(new Request(`https://gradharbour.com/portal-shared.js?v=${hashOf('portal-shared.js')}`), {});
 assert.equal(response.status, 200);
 assert.equal(response.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+
+// A screen whose script does not come says so and has "Try again"; it is never an empty page. Real source of staff.js, with a stand-in for import().
+{
+  const { openPage } = await import('../scripts/page-probe.mjs');
+  const page = await openPage({ html: ['contacts', 'settings'], modules: ['portal-shared.js'], fetch: async () => Response.json({ user: null }) });
+  const { byId, node, tell, button, api } = page.modules.portalShared;
+  const source = (await readFile(new URL('dist/staff.js', root), 'utf8')).replace(/\r/g, '');
+  const part = source.slice(source.indexOf('const LATER = {'), source.indexOf('async function init()')).replace(/\bimport\(/g, 'load(');
+  let [lost, reloads] = [true, 0];
+  const read = [];
+  const load = async (name) => { if (lost) throw new TypeError('Failed to fetch dynamically imported module: ' + name); read.push(name); };
+  const openScreen = new Function('byId', 'node', 'tell', 'button', 'api', 'location', 'load', part + ';return openScreen;')(byId, node, tell, button, api, { reload: () => { reloads += 1; } }, load);
+  const said = (name) => page.document.getElementById(name).querySelectorAll('.portal-feedback').filter((item) => !item.hidden).map((item) => item.textContent.trim());
+  const asked = [];
+  page.document.addEventListener('gh:open-contact', (event) => asked.push(event.detail.email));
+  page.document.dispatchEvent(new CustomEvent('gh:open-contact', { detail: { email: 'ann@example.com' } }));
+  for (const name of ['contacts', 'settings']) {
+    await openScreen(name);
+    assert.deepEqual(said(name), ['This screen could not be opened. Check your connection. Try again'], name);
+  }
+  // It fails again while the site answers: some browsers keep a failed script as failed, so the page is loaded anew.
+  page.button('Try again').click();
+  await page.settle();
+  assert.deepEqual([reloads, said('contacts').length, read], [1, 1, []]);
+  lost = false;
+  for (const name of ['contacts', 'settings']) {
+    page.button('Try again', page.document.getElementById(name)).click();
+    await page.settle();
+    assert.deepEqual(said(name), [], name);
+  }
+  assert.deepEqual([reloads, read, asked], [1, ['/staff-contacts.js', '/staff-settings.js', '/staff-automations.js'], ['ann@example.com', 'ann@example.com']], 'the person who was asked for meanwhile is opened');
+}
 
 console.log(`module urls: ${imports} imports and ${pages} pages name ${named.size} scripts with one hashed address each`);

@@ -97,7 +97,8 @@
     if (/\/api\/auth\/sign-out$/.test(event.target.getAttribute('action') || '')) clearDashboardData();
   }, true);
 
-  // A page shown again from the back/forward cache re-checks the session and leaves if it has ended.
+  // A page shown again from the back/forward cache re-checks the session and leaves if it has ended. A page that is loaded needs no check
+  // here: without a session the server sends the log-in page, and the page's own script asks who is logged in.
   async function recheck() {
     try {
       const response = await fetch('/api/session', { credentials: 'same-origin', cache: 'no-store' });
@@ -107,6 +108,4 @@
     } catch {}
   }
   addEventListener('pageshow', (event) => { if (event.persisted) { closeAll(); recheck(); } });
-  if (document.body?.hasAttribute('data-session-guard')) recheck();
-  else document.addEventListener('DOMContentLoaded', () => { if (document.body.hasAttribute('data-session-guard')) recheck(); });
 })();

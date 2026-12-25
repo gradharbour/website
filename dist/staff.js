@@ -1,17 +1,12 @@
 // The tab router must be listening before init() announces the role (gh:staff-ready), however the modules load.
 // The CRM screens (Messages, the Growth pipeline and channels, Tasks and Settings, docs/CRM.md) start once staffReady
-// hands them the signed-in teammate.
+// hands them the signed-in teammate. Contacts, Settings and Workflow are read when they are opened (see below).
 import '/staff-views.js';
 import '/staff-agents.js';
 import '/staff-apply-queue.js';
 import '/staff-crm.js';
 import '/staff-support.js';
-import '/staff-contacts.js';
 import '/staff-tasks.js';
-import '/staff-settings.js';
-import '/staff-canvas.js';
-import '/staff-workflow.js';
-import '/staff-automations.js';
 import { api, node, button, byId, tell, showList } from './portal-shared.js';
 import { staffReady, whenViewOpens } from '/staff-crm-kit.js';
 
@@ -157,6 +152,51 @@ accessForm.addEventListener('submit', (event) => {
   saveStaffAccess(accessForm.elements.email.value.trim(), accessForm.elements.role.value, true);
 });
 
+// ---------- Screens that are read when they are opened ----------
+// Their scripts are a quarter of all scripts here and nobody needs them to begin with. The keys of the outside tools stand in Settings and
+// come from staff-automations.js; the Workflow tab reads that one too, with the map (staff-workflow.js).
+const LATER = {
+  contacts: () => import('/staff-contacts.js'),
+  settings: () => Promise.all([import('/staff-settings.js'), import('/staff-automations.js')]),
+  workflow: () => import('/staff-workflow.js'),
+};
+const isRead = new Set();
+let contactAsked = null; // somebody pressed "Open in Contacts" before Contacts was there
+document.addEventListener('gh:open-contact', (event) => { if (!isRead.has('contacts')) contactAsked = event.detail; });
+
+async function openScreen(name, again = false) {
+  const panel = byId(name).querySelector('.portal-panel');
+  const said = byId(name + '-feedback') || panel.querySelector('.portal-feedback') || node('p', '', 'portal-feedback');
+  if (!said.parentNode) panel.append(said);
+  said.setAttribute('role', 'status');
+  said.tabIndex = -1;
+  // Said only when it takes a moment, so a quick answer does not flash.
+  const slow = setTimeout(() => tell(said, 'Opening…'), 400);
+  try {
+    await LATER[name]();
+    clearTimeout(slow);
+    isRead.add(name);
+    if (said.id) said.hidden = true; else said.remove();
+    if (again) panel.querySelector('button:not([hidden])')?.focus();
+    if (name === 'contacts' && contactAsked) document.dispatchEvent(new CustomEvent('gh:open-contact', { detail: contactAsked }));
+  } catch (error) {
+    clearTimeout(slow);
+    // The browser's own words for a script that did not come are for programmers.
+    tell(said, /new version/.test(error.message) ? error.message : 'This screen could not be opened. Check your connection.', true);
+    said.append(' ', button('Try again', () => tryAgain(name)));
+    if (again) said.focus();
+  }
+}
+
+// Some browsers keep a script that failed as failed until the page is loaded anew. So when the second try fails while the site does
+// answer, the page is loaded again: it comes back to the same tab.
+async function tryAgain(name) {
+  await openScreen(name, true);
+  if (isRead.has(name)) return;
+  const answers = await api('/api/session').then(() => true, () => false);
+  if (answers) location.reload();
+}
+
 async function init() {
   const { user } = await api('/api/session');
   if (!user) {
@@ -187,6 +227,7 @@ async function init() {
   byId('staff-loading').hidden = true;
   staffReady({ role: user.role, email: user.email, can: user.can });
   document.dispatchEvent(new CustomEvent('gh:staff-ready', { detail: { role: user.role } }));
+  for (const name of Object.keys(LATER)) if (!byId(name).hidden) whenViewOpens(byId(name), () => openScreen(name));
   // Who has access and the activity log are only on the Team tab, so they are read when it opens.
   whenViewOpens(byId('access'), () => {
     if (can.has('team')) openStaffAccess();

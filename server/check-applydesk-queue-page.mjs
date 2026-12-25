@@ -577,6 +577,27 @@ await qa('what others change: only the row that changed is drawn again', async (
   Object.assign(everything.find((item) => item.matchId === 'free'), { takenBy: null });
   await changed([{ area: 'queue', customer: 'c-1', subject: 'free' }]);
 });
+// dist/live.js leaves out what this page saved itself (gh:customer-changed without live), so the queue has to hear it here.
+await qa('what this person saves in the customer window comes in, and their own step here is told to the other screens and not read again', async () => {
+  await rest();
+  const free = everything.find((item) => item.matchId === 'free');
+  free.takenBy = 'mate@example.invalid';
+  sentToServer = [];
+  await page.fire('gh:customer-changed', { detail: { id: 'c-1', live: true } }); await settle();
+  assert.deepEqual(sentToServer, [], 'with live it came with gh:changed, which is heard already');
+  await page.fire('gh:customer-changed', { detail: { id: 'c-1' } }); await settle();
+  assert.deepEqual(sentToServer, ['GET /api/staff/apply-queue?limit=11']);
+  assert.match(row('free').textContent, /Taken by mate@example\.invalid/);
+  Object.assign(free, { takenBy: null, postingOpen: true }); await refresh(); // seen open today, so Take asks nothing first
+  const told = [];
+  const hear = (event) => told.push(event.detail);
+  page.addEventListener('gh:customer-changed', hear);
+  sentToServer = [];
+  await press('free', 'Take');
+  assert.deepEqual(told, [{ id: 'c-1' }], 'the lists and the window of this customer ask again, and live.js knows that it is no news here');
+  assert.ok(!sentToServer.includes('GET /api/staff/apply-queue?limit=11'), 'the row came with the answer: ' + sentToServer.join(' | '));
+  free.postingOpen = false; await refresh();
+});
 await qa('a role that is in use stays as it is, and says that somebody else took it', async () => {
   const login = everything.find((item) => item.matchId === 'login');
   await press('login', 'Ask the customer');

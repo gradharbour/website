@@ -57,16 +57,19 @@ const people = {
 };
 let ip = 10;
 const servers = {};
+let over = false; // an open page asks for news by itself (dist/live.js), so a question can still be on its way when everything closes
 for (const [who, identity] of Object.entries(people)) {
   const server = createServer(async (request, response) => {
-    const chunks = [];
-    for await (const chunk of request) chunks.push(chunk);
-    const origin = 'http://127.0.0.1:' + server.address().port;
-    const answer = await worker.fetch(new Request(origin + request.url, { method: request.method,
-      headers: { ...request.headers, ...identity, origin, 'CF-Connecting-IP': '192.0.2.' + (ip++ % 200 + 20) },
-      body: ['GET', 'HEAD'].includes(request.method) ? undefined : Buffer.concat(chunks) }), env);
-    response.writeHead(answer.status, Object.fromEntries(answer.headers));
-    response.end(Buffer.from(await answer.arrayBuffer()));
+    try {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const origin = 'http://127.0.0.1:' + server.address().port;
+      const answer = await worker.fetch(new Request(origin + request.url, { method: request.method,
+        headers: { ...request.headers, ...identity, origin, 'CF-Connecting-IP': '192.0.2.' + (ip++ % 200 + 20) },
+        body: ['GET', 'HEAD'].includes(request.method) ? undefined : Buffer.concat(chunks) }), env);
+      response.writeHead(answer.status, Object.fromEntries(answer.headers));
+      response.end(Buffer.from(await answer.arrayBuffer()));
+    } catch (error) { if (!over) throw error; response.destroy(); }
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   servers[who] = server;
@@ -295,6 +298,7 @@ try {
   socket.close();
   console.log(`ops look: one segmented control, stat tiles on one line, empty chart message, a line that opens wherever it is pressed, Undo in view; ${views} views in Chrome`);
 } finally {
+  over = true;
   chrome.kill();
   for (const server of Object.values(servers)) server.close();
   await new Promise((resolve) => setTimeout(resolve, 500));

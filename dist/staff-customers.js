@@ -3,8 +3,9 @@
 // /api/staff/progress (customer-services.mjs) holds up to 200 accounts, those with a paid service first; the search also asks for the others.
 // Presentation only: the server decides who may see and change what.
 import { api, byId } from '/portal-shared.js';
-import { customerDashboard, openCustomer, say, whenStaffReady } from '/staff-crm-kit.js';
+import { customerDashboard, firstLoad, openCustomer, say, whenStaffReady } from '/staff-crm-kit.js';
 import { act, applyStatus, chip, customerChanged, drop, el, engineSave, engineShown, engineStep, hang, initials, labelled, meter, miniForm, nameOf, paying, plural, servicesDrop } from '/staff-customer-kit.js';
+import { customerRow, inUse, isOld, keepPlace, onScreen, onTabOpen, whenFree } from '/staff-desk.js';
 import { points, scorer } from '/staff-scores.js';
 import '/staff-customer-window.js';
 import '/staff-access.js';
@@ -194,21 +195,52 @@ function paintList() {
 }
 
 // ---------- Load ----------
-async function load() {
-  const data = await api('/api/staff/progress');
+// free: nobody pressed anything, so an answer that comes while somebody is at work is not drawn, and asked for again afterwards.
+const free = () => !inUse();
+let askedAt = 0;
+async function load(ask = api, free = null) {
+  askedAt = Date.now();
+  const data = await ask('/api/staff/progress');
+  if (free && !free()) { everything = true; followNews(); return; }
   Object.assign(cd, { rows: data.customers || [], actions: data.actions || [], total: Math.max(data.totalAccounts || 0, (data.customers || []).length) });
-  paintTotals(); paintToday(); paintControls(); paintList();
+  keepPlace(byId('customers'), () => { paintTotals(); paintToday(); paintControls(); paintList(); });
 }
-const reload = () => load().then(() => say(feedback, ''), (error) => say(feedback, error.message, true));
+const reload = (ask) => load(ask).then(() => say(feedback, ''), (error) => say(feedback, error.message, true));
 
-// One customer changed, here or in their window: only their line is asked for again.
-async function changed(id) {
-  try {
-    const [row] = (await api('/api/staff/progress?customer=' + encodeURIComponent(id))).customers;
-    const at = cd.rows.findIndex((item) => item.id === id);
-    if (at < 0) cd.rows.push(row); else cd.rows[at] = row;
-    paintTotals(); paintControls(); paintList();
-  } catch { /* the list keeps what it had; Refresh asks again */ }
+// One customer changed, here or in their window: only their line is asked for again. A line that says the same is not drawn again.
+async function changed(id, since, free = null) {
+  let row = null; // the account is deleted
+  // The list keeps what it had. News is told once, so this line is asked for again a little later.
+  try { row = await customerRow(id, since); } catch (error) { if (error.status !== 404) { news.set(id, performance.now()); return; } }
+  const at = cd.rows.findIndex((item) => item.id === id);
+  if (JSON.stringify(cd.rows[at] || null) === JSON.stringify(row)) return;
+  if (free && !free()) { news.set(id, since); readAt.delete(id); followNews(); return; }
+  if (at < 0) cd.rows.push(row); else cd.rows.splice(at, 1, ...(row ? [row] : []));
+  keepPlace(byId('customers'), () => { paintTotals(); paintControls(); paintList(); });
+}
+
+// What a colleague or the engine changed (live.js): the lines of these customers, when the list is on screen and nobody is at work in it. For
+// many of them, and after half an hour (today's jobs, the days that are left), the whole list is one question.
+// The answers go through every role of these customers, the engine writes a line for each role it works on, and the free plan of the database
+// counts the rows. So one customer is asked for at most once a minute, and the list with one more minute for every 20 customers. What has to
+// wait is looked at with the next answer of live.js. Somebody who opens the tab waits for nothing.
+const news = new Map(); // customer: when it changed
+let everything = false;
+const readAt = new Map(); // customer: when their line was asked for
+const often = () => 60 * Math.min(15, 1 + Math.floor(cd.total / 20));
+function followNews(opened = false) {
+  if (!cd.rows.length || !(everything || news.size) && !isOld(askedAt, 1800)) return;
+  whenFree('customers', () => {
+    const lines = [...news].filter(([id]) => opened || isOld(readAt.get(id))).slice(0, 5);
+    if ((everything || news.size > 5 || isOld(askedAt, 1800)) && (opened || isOld(askedAt, often()))) { everything = false; news.clear(); load(api, free).catch(() => { everything = true; }); return; }
+    for (const [id, since] of lines) { news.delete(id); readAt.set(id, Date.now()); changed(id, since, free); }
+  });
+}
+function hear({ detail: { id, live, all }, timeStamp }) {
+  const seen = onScreen(byId('customers'));
+  if (!live && seen) { changed(id, timeStamp); return; }
+  if (all) everything = true; else news.set(id, timeStamp);
+  if (seen) followNews();
 }
 
 function newCustomer() {
@@ -253,9 +285,11 @@ function start() {
   for (const view of ['cards', 'table']) byId('cd-view-' + view).addEventListener('click', () => { cd.view = view; refresh(); });
   byId('cd-clear').addEventListener('click', () => { Object.assign(cd, { show: 'customers', mode: '', service: '', q: '', others: [] }); search.value = ''; refresh(); search.focus(); });
   byId('cd-new-open').addEventListener('click', newCustomer);
-  byId('refresh-progress').addEventListener('click', reload);
-  window.addEventListener('gh:customer-changed', (event) => changed(event.detail.id));
-  reload();
+  byId('refresh-progress').addEventListener('click', () => reload());
+  window.addEventListener('gh:customer-changed', hear);
+  onTabOpen(byId('customers'), () => followNews(true));
+  window.addEventListener('gh:live', () => { if ((everything || news.size) && onScreen(byId('customers'))) followNews(); });
+  reload(firstLoad); // Today asks the same at the start
 }
 
 byId('cd-sort').replaceChildren(...SORTS.map(([id, label]) => el('option', { value: id, text: label })));

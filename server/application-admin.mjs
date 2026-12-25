@@ -122,13 +122,14 @@ async function servicePrivateRoute(request, env, url, user) {
   fail(404,'This page was not found.');
 }
 
+// The worker gives it a database that sends its reads together (READ_TOGETHER, worker.mjs): one call each made 21.
 async function serviceOperations(env,user,role) {
-  const db = env.DB;
+  const db=env.DB;
   const pilot=controlledPilot(env);
   const pilotFounder=pilot && (await pilotNoticeFounders(env,pilot)).includes(user.email);
   const canReview=role==='owner' || role==='admin' || pilotFounder;
   const pilotCandidate=pilot?.candidate||null;
-  const [customers,work,email,last,issues,deletions,mailboxes,interviews,applicationTiming,files] = await Promise.all([
+  const [customers,work,email,last,issues,deletions,mailboxes,interviews,applicationTiming,files,integrations,unfinished,health,sources,connected,ours] = await Promise.all([
     stmt(db,'SELECT COUNT(*) AS total FROM candidates').first(),
     all(stmt(db,'SELECT state, COUNT(*) AS total FROM delegated_work GROUP BY state')),
     stmt(db,'SELECT COUNT(sent_at) AS accepted, COUNT(*)-COUNT(sent_at) AS pending, COALESCE(SUM(CASE WHEN attempts>0 AND sent_at IS NULL THEN 1 ELSE 0 END),0) AS retrying FROM service_mail').first(),
@@ -153,21 +154,25 @@ async function serviceOperations(env,user,role) {
       FROM sent JOIN consent USING(candidate_id) JOIN candidates c ON c.id=consent.candidate_id
       WHERE sent.first_at>=consent.first_at AND (? IS NULL OR c.email=?)`,pilotCandidate,pilotCandidate).first(),
     stmt(db,FILES_WAITING).first(),
+    jobSwitches(db),
+    stmt(db,"SELECT COUNT(*) AS total FROM candidates c WHERE NOT EXISTS (SELECT 1 FROM application_permissions p WHERE p.candidate_id=c.id AND p.cv_id<>'')").first(),
+    pilotHealth(env),
+    all(stmt(db,"SELECT COALESCE(json_extract(d.vacancy_json,'$.source'),'Provider') AS name,COUNT(*) AS found,SUM(CASE WHEN d.state IN ('submitted','emailed') THEN 1 ELSE 0 END) AS applications,"+`COUNT(${firstReachSql('interview')})`+" AS interviews FROM delegated_work d LEFT JOIN applications a ON a.id=d.id GROUP BY name ORDER BY found DESC")),
+    stmt(db,'SELECT COUNT(*) AS total FROM job_mailboxes WHERE disconnected_at IS NULL').first(),
+    role==='owner' ? forgetOurs(env) : null,
   ]);
   // The other addresses that go with an account (merged in Contacts, or the job mailbox they connected): the owner reads them before the deletion.
-  const reads=gatherReads(db);
-  const ours=deletions.length ? await forgetOurs(env) : [];
   await Promise.all(deletions.map(async request=>{
-    const {emails,goes}=await forgetContacts(reads,request.id,request.email.toLowerCase(),ours);
+    const {emails,goes}=await forgetContacts(db,request.id,request.email.toLowerCase(),ours);
     request.also=emails.filter(email=>email!==request.email.toLowerCase()).map(email=>({email,name:goes.find(row=>row.email===email)?.name||''}));
   }));
-  return json({customers:customers.total,work,email,integrations:await jobSwitches(db),canToggle:role==='owner',mailboxAvailable:jobMailboxEnabled(env),
-    unfinished:(await stmt(db,"SELECT COUNT(*) AS total FROM candidates c WHERE NOT EXISTS (SELECT 1 FROM application_permissions p WHERE p.candidate_id=c.id AND p.cv_id<>'')").first()).total,
-    health:await pilotHealth(env),
+  return json({customers:customers.total,work,email,integrations,canToggle:role==='owner',mailboxAvailable:jobMailboxEnabled(env),
+    unfinished:unfinished.total,
+    health,
     interviews,mailboxes,applicationTiming,
     sourceCapabilities:jobSourceStatus(env),
-    sources:await all(stmt(db,"SELECT COALESCE(json_extract(d.vacancy_json,'$.source'),'Provider') AS name,COUNT(*) AS found,SUM(CASE WHEN d.state IN ('submitted','emailed') THEN 1 ELSE 0 END) AS applications,"+`COUNT(${firstReachSql('interview')})`+" AS interviews FROM delegated_work d LEFT JOIN applications a ON a.id=d.id GROUP BY name ORDER BY found DESC")),
-    connectedMailboxes:(await stmt(db,"SELECT COUNT(*) AS total FROM job_mailboxes WHERE disconnected_at IS NULL").first()).total,last:last?JSON.parse(last.value):null,
+    sources,
+    connectedMailboxes:connected.total,last:last?JSON.parse(last.value):null,
     pilot:Boolean(pilot),connected:Boolean(env.GRADHARBOUR_SERVICE_RUN_KEY && (pilot || jobGatewayReady(env))),
     // Files of deleted accounts that storage has not removed yet: the owner's "Retry file removal" button shows while there are any (G4).
     pendingFiles:files.pending,

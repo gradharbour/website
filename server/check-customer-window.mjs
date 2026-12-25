@@ -428,6 +428,52 @@ try {
     console.log('Passed the window: from a name, an address and another screen, with the keyboard, two customers in a row, and back to where it was opened.');
   }
 
+  // ---------- A colleague changes something while the window is open (dist/live.js) ----------
+  {
+    const status = (to) => put('UPDATE applications SET status = ? WHERE id = ?', to, 'a-' + acme);
+    const news = `dispatchEvent(new CustomEvent('gh:customer-changed', { detail: { id: 'ada', live: true } }))`;
+    const said = () => page.run(`document.querySelector('.cd-ws-status').textContent`);
+    const settle = () => page.run('new Promise((done) => setTimeout(done, 600))');
+    await page.click(card('ada') + ' .button', 'Jobs applied (3)');
+    await page.sees('.cd-ws .cd-role', 'Interview');
+    // Nobody touched the tab: it shows the change by itself, and the keyboard stays on the button it was on.
+    await page.run(`document.querySelector('.cd-ws-close').focus()`);
+    status('offer');
+    await page.run(news);
+    await page.sees('.cd-ws .cd-role', 'Offer');
+    assert.deepEqual([await page.run(`document.activeElement.className.includes('cd-ws-close')`), await said()], [true, '']);
+    // Somebody typed in it: it stays, and a line offers what is new.
+    await page.type('.cd-ws-body input[type="search"]', 'acme');
+    status('interview');
+    await page.run(news);
+    await page.sees('.cd-ws-status', 'Something changed here meanwhile.');
+    assert.deepEqual(await page.run(`[document.querySelector('.cd-ws-body input[type="search"]').value, document.querySelector('.cd-ws .cd-role').innerText.includes('Offer')]`), ['acme', true]);
+    await page.click('.cd-ws-status button', 'Show it');
+    await page.sees('.cd-ws .cd-role', 'Interview');
+    assert.equal(await said(), '');
+    // The server is away for a moment: the change is shown when it is heard again.
+    status('offer');
+    await page.run(`globalThis.real = fetch; globalThis.fetch = async () => new Response('{}', { status: 500 })`);
+    await page.run(news);
+    await settle();
+    await page.run(`globalThis.fetch = real; dispatchEvent(new Event('gh:live'))`);
+    await page.sees('.cd-ws .cd-role', 'Offer');
+    status('interview');
+    await page.run(news);
+    await page.sees('.cd-ws .cd-role', 'Interview');
+    // News that changes nothing in this tab says nothing, and an open list of the head stays open.
+    await page.type('.cd-ws-body input[type="search"]', 'acme');
+    await page.click('.cd-ws-side .cd-drop', '2 services');
+    await page.run(news);
+    await settle();
+    assert.deepEqual([await said(), await page.run(`Boolean(document.querySelector('.cd-ws-side [popover]:popover-open'))`)], ['', true]);
+    await page.press('Escape');
+    await page.click('.cd-ws-close');
+    await page.gone('.cd-ws');
+    assert.deepEqual(page.problems, []);
+    console.log('Passed a change by a colleague: the open tab shows it, or offers it when somebody is at work in it.');
+  }
+
   // ---------- 6. Overview: the goal, the way from CV to offer, the engine ----------
   {
     sql.prepare(`INSERT INTO applydesk_runs (id, candidate_id, agent, started_at, finished_at, found, built, avg_ats, errors_json)
@@ -819,6 +865,17 @@ try {
     await owner.reload();
     const openRule = async (id) => { await owner.until(`document.querySelector('.wf-node[data-id="rule:${id}"]')`, 'the automation'); await owner.run(`document.querySelector('.wf-node[data-id="rule:${id}"]').focus()`); await owner.press('Enter'); await owner.sees('.wf-rule-form'); };
     const save = async () => { await owner.click('.d-sheet .button', 'Save changes'); await owner.sees('.wf-rule-form .portal-feedback', 'Saved.'); await owner.press('Escape'); await owner.gone('.d-sheet .wf-rule-form'); };
+    // The map draws all its cards again whenever something of it is read again. Somebody who is on a card with the keyboard stays on it: before,
+    // the next Enter went nowhere, and since the parts of this screen come later that happened while it was still filling up.
+    await owner.until(`document.querySelector('.wf-node[data-id="rule:${ids[0]}"]')`, 'the automation');
+    assert.deepEqual(await owner.run(`(async () => {
+      const card = () => document.querySelector('.wf-node[data-id="rule:${ids[0]}"]');
+      const old = card();
+      old.focus();
+      document.getElementById('refresh-workflow').click();
+      for (let i = 0; i < 200 && card() === old; i += 1) await new Promise((done) => setTimeout(done, 50));
+      return [card() !== old, document.activeElement === card()];
+    })()`), [true, true], 'the map was drawn again, and the keyboard is still on the same card');
     await openRule(ids[0]);
     assert.equal(await owner.run(`document.querySelector('.wf-rule-form select[name="filterValue"]').selectedOptions[0].text`), 'LinkedIn');
     await owner.pick('.wf-rule-form [name="filterValue"]', 'whatsapp');

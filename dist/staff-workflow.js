@@ -10,6 +10,9 @@ import { api, byId, dateLabel, plainText, refocus } from '/portal-shared.js';
 import { openSheet, clickable } from '/dash-detail.js';
 import { whenStaffReady, whenViewOpens, openCustomer, customerDashboard, el, chip, say, when } from '/staff-crm-kit.js';
 import { canvasAge, canvasWaited } from '/staff-canvas-model.js';
+// The map and its automations hear the steps from this script (gh:workflow-steps), so they are there before it asks for them.
+import '/staff-canvas.js';
+import '/staff-automations.js';
 
 const LIGHTS = { green: ['Moving', 'good'], amber: ['Slow', 'warn'], red: ['Stuck', 'bad'], grey: ['Not measured', 'muted'] };
 const KINDS = { faq: 'FAQ answer', fact: 'Fact', policy: 'Policy', service: 'Service', template: 'Reply template' };

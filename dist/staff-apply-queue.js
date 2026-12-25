@@ -6,7 +6,7 @@
 // searches and counts. After an action one row is replaced, from the server's own answer. What others change comes in by the event gh:changed
 // (dist/live.js): only a row that reads differently is drawn again, and never one that somebody is using.
 import { api, dateLabel } from './portal-shared.js';
-import { whenStaffReady, whenViewOpens, firstLoad, openCustomer, customerDashboard, el, chip, say, copy, answerList } from '/staff-crm-kit.js';
+import { whenStaffReady, whenViewOpens, firstLoad, openCustomer, customerChanged, customerDashboard, el, chip, say, copy, answerList } from '/staff-crm-kit.js';
 import { plural, scoreChip } from '/staff-customer-kit.js';
 import { cvPanel } from '/staff-cv-panel.js';
 import { pick } from '/staff-pick.js';
@@ -136,6 +136,13 @@ function packPanel(item) {
 // the role is asked for, so a role that somebody else took says so. It stays busy until its new row is drawn: a second press in between sent
 // the choice once more, and the refusal it got took the place of the good message (QA 23 Dec 2026).
 // follow: false when the caller goes on. Returns the server's answer, null when it refused, undefined when an earlier choice is still being saved.
+let ownStep = false;
+// The customer's window and the lists ask for these customers again, and dist/live.js knows that the step is no news on this page.
+function stepTaken(ids) {
+  ownStep = true;
+  for (const id of new Set(ids.filter(Boolean))) customerChanged(id);
+  ownStep = false;
+}
 async function act(item, verb, data, done, follow = true) {
   if (busy.has(item.matchId)) return undefined;
   busy.add(item.matchId);
@@ -145,6 +152,7 @@ async function act(item, verb, data, done, follow = true) {
   try {
     saved = await api(path(item, verb), { method: 'POST', data: data ?? {} });
     tell(saved.already ? 'Somebody decided this role before you. It was ' + saved.match.decision + '.' : done);
+    stepTaken([item.candidateId]);
   } catch (error) {
     tell(error.message, true);
   }
@@ -519,6 +527,7 @@ function declineBar() {
     const typed = bar.contains(document.activeElement); // the bar goes away, so the keyboard needs another place
     try {
       const { declined, refused } = await api(BASE + '/decline', { method: 'POST', data: { roles, reason: why.value } });
+      stepTaken(declined.map((id) => roleById(id)?.candidateId));
       for (const id of roles) ticked.delete(id);
       paintBar();
       why.value = '';
@@ -911,4 +920,6 @@ whenStaffReady((session) => {
     const { all, changes = [] } = event.detail || {};
     if (all || changes.some(({ area }) => FOLLOWED.includes(area))) follow();
   });
+  // Saved by this person in the customer's window or on another screen: dist/live.js leaves that out, so the queue asks here.
+  window.addEventListener('gh:customer-changed', ({ detail }) => { if (!detail.live && !ownStep) follow(); });
 });

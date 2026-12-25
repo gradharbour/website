@@ -12,7 +12,7 @@ function legacyBookingAccounts(env) {
 //   admin    : the whole operations dashboard and every task, except team access, permanent deletion, engine switches,
 //              CRM settings, exports, publishing library entries and giving or removing a customer's paid services (admins see them)
 //   bookings : website messages and booking enquiries, their own tasks, plus engine status
-// The role is read again on every request, so a change or removal applies to the person's next request.
+// The role is read again on every request (with the session, account-auth.mjs), so a change or removal applies to the person's next request.
 const STAFF_ROLES = ['admin', 'bookings'];
 const ROLE_CAN = {
   owner: ['ops', 'bookings', 'service', 'audit', 'team', 'delete', 'service-control', 'settings', 'export', 'tasks', 'tasks-all', 'service-access',
@@ -95,7 +95,7 @@ function staffNeed(pathname, method) {
 async function operationsRole(env, user) {
   if (user.isOwner) return 'owner';
   if (isRetiredOperator(env, user.email)) return null;
-  const grant = await stmt(env.DB, 'SELECT enabled, role FROM booking_access WHERE email = ?', user.email).first();
+  const { grant } = await accountStanding.of(env, user);
   if (grant) return grant.enabled === 1 && STAFF_ROLES.includes(grant.role) ? grant.role : null;
   return legacyBookingAccounts(env).includes(user.email) ? 'bookings' : null;
 }

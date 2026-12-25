@@ -122,20 +122,21 @@ const FUNNEL_NOT_SPAM = "NOT EXISTS (SELECT 1 FROM public_enquiries s WHERE s.id
 // intro call also ends when the lead became a customer, or was closed after that call was booked; a customer's missed
 // 1-on-1 session stays.
 async function founderFunnel(db, at = new Date()) {
+  const { one, list } = readTogether(db);
   const since = new Date(at.getTime() - 30 * 86400000).toISOString();
   const sinceDay = since.slice(0, 10);
   const [events, counts, sources, followUps, calls] = await Promise.all([
-    all(stmt(db, 'SELECT event, SUM(total) AS total FROM funnel_events WHERE day >= ? GROUP BY event', sinceDay)),
-    stmt(db, `SELECT
+    list('SELECT event, SUM(total) AS total FROM funnel_events WHERE day >= ? GROUP BY event', sinceDay),
+    one(`SELECT
         (SELECT COUNT(*) FROM funnel_leads l WHERE l.created_at >= ?1 AND l.source = 'fit-check' AND ${FUNNEL_NOT_SPAM}) AS quizLeads,
         (SELECT COUNT(*) FROM funnel_leads l WHERE l.created_at >= ?1 AND ${FUNNEL_NOT_SPAM}) AS leads,
         (SELECT COUNT(*) FROM intro_calls WHERE created_at >= ?1 AND kind = 'intro') AS callsBooked,
         (SELECT COUNT(*) FROM intro_calls WHERE created_at >= ?1 AND kind = 'intro' AND status = 'done') AS showedUp,
-        (SELECT COUNT(*) FROM funnel_leads l WHERE l.created_at >= ?1 AND l.status = 'converted' AND ${FUNNEL_NOT_SPAM}) AS customers`, since).first(),
-    all(stmt(db, `SELECT COALESCE(NULLIF(l.utm_source, ''), 'Direct or unknown') AS source, COUNT(*) AS leads,
+        (SELECT COUNT(*) FROM funnel_leads l WHERE l.created_at >= ?1 AND l.status = 'converted' AND ${FUNNEL_NOT_SPAM}) AS customers`, since),
+    list(`SELECT COALESCE(NULLIF(l.utm_source, ''), 'Direct or unknown') AS source, COUNT(*) AS leads,
         SUM(CASE WHEN l.status = 'converted' THEN 1 ELSE 0 END) AS customers
-      FROM funnel_leads l WHERE l.created_at >= ? AND ${FUNNEL_NOT_SPAM} GROUP BY 1 ORDER BY leads DESC LIMIT 20`, since)),
-    all(stmt(db, `SELECT 'Booking not completed' AS reason, l.id, l.name, l.email, l.created_at AS since FROM funnel_leads l
+      FROM funnel_leads l WHERE l.created_at >= ? AND ${FUNNEL_NOT_SPAM} GROUP BY 1 ORDER BY leads DESC LIMIT 20`, since),
+    list(`SELECT 'Booking not completed' AS reason, l.id, l.name, l.email, l.created_at AS since FROM funnel_leads l
         WHERE l.source = 'fit-check' AND l.status = 'new' AND l.created_at <= ?2 AND l.created_at >= ?1 AND ${FUNNEL_NOT_SPAM}
           AND NOT EXISTS (SELECT 1 FROM intro_calls c WHERE c.lead_id = l.id OR c.email = l.email)
       UNION ALL SELECT 'No-show', c.lead_id, c.name, c.email, c.starts_at FROM intro_calls c
@@ -145,9 +146,9 @@ async function founderFunnel(db, at = new Date()) {
             AND (l.status = 'converted' OR (l.status = 'closed' AND l.updated_at >= c.created_at))))
       UNION ALL SELECT 'Quote sent over 3 days ago', l.id, l.name, l.email, l.quote_sent_at FROM funnel_leads l
         WHERE l.quote_sent_at IS NOT NULL AND l.quote_sent_at <= ?3 AND l.status NOT IN ('converted', 'closed') AND ${FUNNEL_NOT_SPAM}
-      ORDER BY 5 LIMIT 100`, since, new Date(at.getTime() - BOOKING_GRACE_MS).toISOString(), new Date(at.getTime() - QUOTE_FOLLOW_UP_MS).toISOString())),
-    all(stmt(db, `SELECT id, kind, name, email, starts_at AS startsAt FROM intro_calls WHERE status = 'booked' AND starts_at <= ? AND starts_at >= ?
-      ORDER BY starts_at DESC LIMIT 50`, at.toISOString(), since)),
+      ORDER BY 5 LIMIT 100`, since, new Date(at.getTime() - BOOKING_GRACE_MS).toISOString(), new Date(at.getTime() - QUOTE_FOLLOW_UP_MS).toISOString()),
+    list(`SELECT id, kind, name, email, starts_at AS startsAt FROM intro_calls WHERE status = 'booked' AND starts_at <= ? AND starts_at >= ?
+      ORDER BY starts_at DESC LIMIT 50`, at.toISOString(), since),
   ]);
   const event = (name) => Number(events.find((row) => row.event === name)?.total || 0);
   return json({
