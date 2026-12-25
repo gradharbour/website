@@ -86,10 +86,11 @@ async function customerReport(db, id, kind, period, { today = todayInDublin(), w
   const readFrom = shareFrom < before.startDay ? shareFrom : before.startDay;
   // Next steps are about now, so only the report that is running or the last one has them.
   const recent = period.endDay > today || period.startDay === reportLast(kind, today).startDay;
-  const [customer, roles, deliverables, preparing, permission, sessions] = await Promise.all([
+  const [customer, roles, deliverables, wroteTo, preparing, permission, sessions] = await Promise.all([
     stmt(db, `SELECT c.email, c.created_at AS createdAt, ap.mode, ${CUSTOMER_NAME} AS name FROM candidates c ${CUSTOMER_NAME_JOINS} WHERE c.id = ?`, id).first(),
     customerProgress(db, id, { moved: { startDay: readFrom, endDay: period.endDay, start: dublinMidnight(readFrom), end: period.end } }),
     listDeliverables(db, id),
+    outreachWrote(db, id, period.start, period.end),
     ...(recent ? [customerPreparing(db, id), customerPermission(db, id), customerSessions(db, id)] : []),
   ]);
   const reach = reportReach(roles);
@@ -145,7 +146,7 @@ async function customerReport(db, id, kind, period, { today = todayInDublin(), w
     joined: customer?.createdAt || null, counts: reportCounts(reach, period),
     // Nothing to compare the first week or month of a customer with.
     before: customer && customer.createdAt < before.end ? { ...reportCounts(reach, before), name: kind === 'monthly' ? reportMonthName(before) : null } : null,
-    roles: list, answers, share, weeks, finished: deliverables.filter((item) => item.status === 'delivered' && item.updatedAt >= period.start && item.updatedAt < period.end).map((item) => item.label),
+    roles: list, answers, share, weeks, ...(wroteTo.length ? { wroteTo } : {}), finished: deliverables.filter((item) => item.status === 'delivered' && item.updatedAt >= period.start && item.updatedAt < period.end).map((item) => item.label),
     nextSteps };
 }
 
@@ -157,7 +158,7 @@ function reportPayload(report) {
     unconfirmed: report.roles.filter((role) => role.status === 'emailed').length, share,
     roles: report.roles.slice(0, REPORT_EMAIL_ROLES).map(({ day, id, ...role }) => role), moreRoles: Math.max(0, report.roles.length - REPORT_EMAIL_ROLES),
     replies: report.answers.slice(0, REPORT_EMAIL_ANSWERS).map(({ day, ...answer }) => answer), moreReplies: Math.max(0, report.answers.length - REPORT_EMAIL_ANSWERS),
-    finished, nextSteps };
+    ...(report.wroteTo ? { wroteTo: report.wroteTo.length } : {}), finished, nextSteps };
 }
 
 // ---------- Who gets one ----------
@@ -352,6 +353,7 @@ ${share ? `<div class="r-card"><p>${escape(share)}</p></div>` : ''}
 ${weeks}
 ${roles.length ? section('Applications sent ' + report.when, list(roles)) : `<section class="r-card"><h2>Applications sent ${escape(report.when)}</h2><p>No applications went out ${escape(report.when)}.</p></section>`}
 ${answers.length ? section('Answers from employers', list(answers)) : ''}
+${report.wroteTo ? `<details class="r-card r-more"><summary>${outreachWroteWords(report.wroteTo.length)}</summary><ul class="r-list">${report.wroteTo.map((item) => `<li>${day(item.day)} <span class="r-role"><strong>${escape(item.company)}</strong> <span>${escape(item.role || '')}</span></span></li>`).join(' ')}</ul></details>` : ''}
 ${report.finished.length ? section('Finished for you ' + report.when, bullets(report.finished)) : ''}
 ${report.nextSteps.length ? section('What happens next', bullets(report.nextSteps)) : ''}
 <details class="r-card r-more"><summary>How we count</summary><p>An application counts on the day it was sent, and a reply, an interview or an offer on the day we heard. An automatic “we received your application” is not a reply. These numbers are up to date, so they can be a little higher than in the email we sent you.</p></details>

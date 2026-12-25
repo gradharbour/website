@@ -103,7 +103,7 @@ async function opsProblems(env, at) {
   const add = (key, level, title, detail = '') => problems.push({ key, level, title: title.slice(0, 200), detail: detail.slice(0, 1000) });
   const day = (iso) => String(iso).slice(0, 10);
   const service = typeof env.GRADHARBOUR_SERVICE_RUN_KEY === 'string' && env.GRADHARBOUR_SERVICE_RUN_KEY;
-  const [latest, automationFails, errors, deletions, keys, pendingFiles, mailFails, heartbeat, firstCheck, stepRuns, customerFails, waiting, bridge, stepWaits, studio, health, spend, life, computers] = await Promise.all([
+  const [latest, automationFails, errors, deletions, keys, pendingFiles, mailFails, heartbeat, firstCheck, stepRuns, customerFails, waiting, bridge, stepWaits, studio, health, spend, life, computers, outreach] = await Promise.all([
     all(stmt(db, `SELECT r.job, r.status, r.started_at AS startedAt, r.detail FROM ops_runs r
       WHERE r.job NOT IN ('self-check', 'automations', 'automation-steps') AND r.started_at = (SELECT MAX(x.started_at) FROM ops_runs x WHERE x.job = r.job)`)),
     stmt(db, "SELECT COUNT(*) AS n FROM ops_runs WHERE job = 'automations' AND status = 'failed' AND started_at >= ?", opsHoursAgo(at, 24)).first(),
@@ -131,6 +131,7 @@ async function opsProblems(env, at) {
     spendProblems({ DB: db }, at),
     engineLife(db, at),
     all(stmt(db, 'SELECT id, holder, label FROM agent_invites WHERE used_at IS NOT NULL AND allowed IS NULL AND expires_at > ?', at)),
+    outreachHealth(db, at),
   ]);
   for (const row of computers) add('computer:' + row.id, 'amber', workName(row.holder) + ' wants to add a computer: ' + row.label, 'Allow or refuse it in Operations > Team > Computers (' + automationOrigin(env) + '/staff#team).');
   const ran = new Set(latest.map((row) => row.job));
@@ -204,6 +205,7 @@ async function opsProblems(env, at) {
   }
   const studioLate = jfProblem(studio?.value, keys, at);
   if (studioLate) add(...studioLate);
+  for (const found of outreachProblems(outreach)) add(...found);
   const errorTotal = errors.reduce((sum, row) => sum + row.n, 0);
   if (errorTotal >= OPS_ERROR_ALERT) {
     add('errors', 'amber', errorTotal + ' server errors in the last 24 hours',

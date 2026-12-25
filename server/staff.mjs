@@ -112,6 +112,10 @@ function staffNeed(pathname, method) {
   // Control (engine-staff.mjs): everyone with 'ops' reads the values for everybody, only owners change them. Its other routes, CVs and jobs that fit are 'ops'.
   if (pathname === '/api/staff/engine/defaults') return method === 'GET' ? 'ops' : 'settings';
   // Employers' emails and what they say (employer-mail.mjs): 'ops', as every decision on a role.
+  // HR emails (outreach.mjs): owners and admins plan and start rounds; only owners change the settings, allow sending, ask for a test and take somebody off the list of never.
+  if (pathname === '/api/staff/outreach/never' && method === 'DELETE') return 'settings';
+  if (['settings', 'allow', 'test'].some((name) => pathname === '/api/staff/outreach/' + name)) return 'settings';
+  if (pathname === '/api/staff/outreach' || pathname.startsWith('/api/staff/outreach/')) return 'ops';
   if (pathname === '/api/staff/employer-emails' || pathname.startsWith('/api/staff/employer-emails/')) return 'ops';
   // The page to prepare an interview (interview-pages.mjs): owners and admins.
   if (/^\/api\/staff\/roles\/[^/]+\/interview-page$/.test(pathname)) return 'ops';
@@ -716,7 +720,7 @@ async function staffRoute(request, env, url, user) {
   if (hiringContactsResponse) return hiringContactsResponse;
   const studioResponse = await scrapeStudioStaffRoute(request, env, url, user);
   if (studioResponse) return studioResponse;
-  const engineResponse = await engineStaffRoute(request, env, url, user) || await cvPanelRoute(request, env, url, user) || await interviewPageRoute(request, env, url, user) || await jobFitsRoute(request, env, url, user) || await liveStaffRoute(request, env, url, user) || await workRoute(request, env, url, user) || await roleTimelineRoute(request, env, url, user) || await employerMailRoute(request, env, url, user);
+  const engineResponse = await engineStaffRoute(request, env, url, user) || await cvPanelRoute(request, env, url, user) || await interviewPageRoute(request, env, url, user) || await jobFitsRoute(request, env, url, user) || await outreachStaffRoute(request, env, url, user) || await liveStaffRoute(request, env, url, user) || await workRoute(request, env, url, user) || await roleTimelineRoute(request, env, url, user) || await employerMailRoute(request, env, url, user);
   if (engineResponse) return engineResponse;
   const noticesResponse = await noticesRoute(request, env, url, user);
   if (noticesResponse) return noticesResponse;

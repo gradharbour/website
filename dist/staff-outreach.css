@@ -1,0 +1,46 @@
+/* Operations > Hiring contacts: Rounds, People and Answers, the panel HR outreach in Control and the card in a customer's window (staff-outreach.js). */
+body.staff-page .or-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 0 0 12px; }
+body.staff-page .or-bar .or-state { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; color: var(--muted); font-size: 13px; }
+body.staff-page :is(#outreach-panel, #hc-root).is-off { display: none; }
+body.staff-page .or-numbers { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 2px 0 4px; }
+body.staff-page .or-numbers:empty { display: none; }
+body.staff-page .or-numbers .crm-link { min-height: 32px; font-size: 13px; font-weight: 600; }
+body.staff-page .or-mail > details > summary > .or-first { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body.staff-page .or-mail > details[open] > summary > .or-first { display: none; }
+body.staff-page :is(.or-row, .or-answer) > .portal-actions { margin-left: 0; }
+body.staff-page .or-answer > details > summary { align-items: center; min-height: 44px; font-size: 14px; font-weight: 600; }
+body.staff-page .or-text { padding: 10px 14px; border-radius: 12px; background: var(--g-card-2); }
+body.staff-page .or-text > p { margin: 0 0 8px; }
+body.staff-page .or-text > p:last-child { margin: 0; }
+body.staff-page .or-text .or-last { color: var(--muted); font-size: 12px; }
+body.staff-page .or-said { margin: 6px 0; padding: 8px 14px; border-left: 3px solid var(--g-accent); background: var(--g-card-2); font-size: 14px; white-space: pre-line; overflow-wrap: anywhere; }
+body.staff-page .or-start { margin: 12px 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; }
+body.staff-page .or-start > p { margin: 0 0 8px; }
+body.staff-page .or-names { display: grid; gap: 6px; margin: 6px 0; padding: 0; list-style: none; font-size: 13px; overflow-wrap: anywhere; }
+body.staff-page .or-names > li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+body.staff-page .or-form { max-width: 720px; }
+body.staff-page .or-form [hidden], body.staff-page .or-fill[hidden] { display: none; }
+body.staff-page .or-boxes { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 2px 12px; max-height: 260px; margin: 0; padding: 8px 12px; overflow: auto; border: 1px solid var(--line); border-radius: 12px; }
+body.staff-page .or-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; align-items: end; }
+body.staff-page .portal-form .crm-check { display: flex; }
+body.staff-page .or-fill { margin: 8px 0 14px; padding: 12px 14px; border-radius: 12px; background: var(--g-card-2); }
+body.staff-page .or-fill h3 { margin: 0; }
+body.staff-page .or-person { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 4px; }
+body.staff-page .or-mark { display: grid; place-items: center; min-width: 36px; min-height: 44px; }
+body.staff-page .or-mark input { width: 18px; height: 18px; min-height: 0; margin: 0; accent-color: var(--g-accent); }
+body.staff-page .or-columns { display: grid; gap: 8px; margin: 10px 0; padding: 0; list-style: none; }
+body.staff-page .or-columns > li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(130px, 200px); align-items: center; gap: 10px; }
+body.staff-page .or-columns span { min-width: 0; }
+body.staff-page .or-columns small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body.staff-page .or-columns select { min-height: 44px; min-width: 0; }
+body.staff-page .or-allow { display: grid; gap: 4px; margin: 8px 0; }
+body.staff-page .or-inline { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin: 10px 0; }
+body.staff-page .or-inline label { display: grid; gap: 4px; font-size: 13px; font-weight: 650; }
+body.staff-page .or-wording { display: grid; gap: 8px; margin: 8px 0 14px; }
+body.staff-page :is(.or-wording, .or-form) h4 { margin: 0; font-size: 14px; }
+@media (max-width: 640px) {
+  body.staff-page .or-bar .crm-switch { width: 100%; overflow-x: auto; }
+  body.staff-page :is(.or-mail, .or-row, .or-answer, .or-person, .or-bar, .or-card, .or-fill) .button.compact { min-height: 44px; }
+  body.staff-page .or-numbers .crm-link, body.staff-page .cd-ws .s-fold > summary { min-height: 44px; }
+  body.staff-page .or-columns > li { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+}

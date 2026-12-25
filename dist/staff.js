@@ -180,6 +180,7 @@ const LATER = {
   settings: () => Promise.all([import('/staff-settings.js'), import('/staff-automations.js')]),
   workflow: () => import('/staff-workflow.js'),
   control: () => import('/staff-control.js'),
+  'hiring-contacts': () => import('/staff-outreach.js'),
 };
 const isRead = new Set();
 let contactAsked = null; // somebody pressed "Open in Contacts" before Contacts was there

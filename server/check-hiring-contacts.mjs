@@ -3,14 +3,15 @@ import { readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 
 // Hiring contacts (job engine v2, spec section 6, master plan Contract 3). Part 1: the rules (webmail, one-person firms, work
-// addresses, verification words, linking a role to its employer's contacts, the draft and its opt-out line). Part 2: the worker:
-// the agent push and opt-out routes, the staff list, "Mark sent by hand" (one message per contact per role), "Do not contact",
+// addresses, verification words, linking a role to its employer's contacts). Part 2: the worker:
+// the agent push and opt-out routes, the staff list, "Do not contact",
 // the audit log, roles and permissions, and that nothing is ever sent. Fictional people and companies only.
+// The emails themselves are made by server/outreach.mjs since December 2026 and checked in check-outreach.mjs and check-outreach-send.mjs.
 const bundle = new URL('../dist/server/index.js', import.meta.url);
 const probeFile = new URL('../dist/server/hiring-contacts-probe.mjs', import.meta.url);
 await writeFile(probeFile, (await readFile(bundle, 'utf8')).replace('export default createWorker(',
   'export const __probe = { webmail: hcWebmail, site: hcSite, domain: hcDomain, roleDomain: hcRoleDomain, companyKey: hcCompanyKey, fn: hcFunction,'
-  + ' check: hcCheckContact, link: hcRoleContacts, draft: hcDraft, OPT_OUT: HC_OPT_OUT, VERIFY: HC_VERIFICATION, KINDS: HC_KINDS };\nexport default createWorker('));
+  + ' check: hcCheckContact, link: hcRoleContacts, VERIFY: HC_VERIFICATION, KINDS: HC_KINDS };\nexport default createWorker('));
 const { __probe: P, default: worker } = await import(probeFile.href);
 await rm(probeFile);
 
@@ -40,7 +41,10 @@ const rec = (extra = {}) => ({ email: 'nora.hr@acme.ie', full_name: 'Nora Byrne'
 const ok = P.check(rec());
 assert.equal(ok.ok, true, JSON.stringify(ok));
 assert.deepEqual(ok.contact, { email: 'nora.hr@acme.ie', fullName: 'Nora Byrne', title: 'Talent Partner', company: 'Acme Ltd', companyDomain: 'acme.ie',
-  kind: 'talent', jobFunction: null, verification: 'vendor', source: 'Enrow' });
+  kind: 'talent', jobFunction: null, verification: 'vendor', source: 'Enrow', country: null, sourceUrl: null, sourceOn: null });
+// Where the address is from, when the sender knows it. A value that is none is left out and the row still counts.
+assert.deepEqual(Object.values(P.check(rec({ country: 'ie', source_url: 'https://acme.ie/team', source_on: '2026-12-01' })).contact).slice(-3), ['IE', 'https://acme.ie/team', '2026-12-01']);
+assert.deepEqual(Object.values(P.check(rec({ country: 'Ireland', source_url: 'javascript:1', source_on: 'May' })).contact).slice(-3), [null, null, null]);
 const why = (extra) => P.check(rec(extra)).reason;
 assert.equal(why({ do_not_contact: true }), 'do-not-contact');
 assert.equal(P.check(rec({ do_not_contact: true })).optOut, true, 'a do-not-contact record goes on the list');
@@ -79,24 +83,6 @@ assert.deepEqual(P.link({ ...salesRole, url: 'https://boards.greenhouse.io/acme/
   ['talent', 'hr-guess', 'sales-mgr', 'inbox'], 'a role on a hiring system is linked by the company name');
 assert.deepEqual(P.link({ ...salesRole, url: 'https://boards.greenhouse.io/x/1', company: 'Initech' }, pool), [], 'no employer match: no contacts');
 assert.deepEqual(P.link({ ...salesRole, role: 'Barista' }, pool).map((c) => c.id), ['talent', 'hr-guess', 'inbox'], 'no function: no hiring manager');
-
-// The draft: the record's facts only, never guessed, always the opt-out line, never as the customer.
-const role = { company: 'Acme', role: 'Sales Development Representative' };
-const draft = P.draft({ customer: { name: 'Eva Example', educationLevel: 'MSc Marketing', skills: 'Sales, CRM, Cold calling, Excel, Spanish', location: 'Dublin' },
-  role, contact: { fullName: 'Nora Byrne' }, staffName: 'Sam Staff' });
-assert.equal(draft.subject, 'Sales Development Representative application: Eva Example');
-assert.match(draft.body, /^Hello Nora,\n/);
-assert.match(draft.body, /Eva Example recently applied for the Sales Development Representative role at Acme\./);
-assert.match(draft.body, /- Education: MSc Marketing\n- Skills: Sales, CRM, Cold calling, Excel\n- Based in: Dublin/);
-assert.ok(draft.body.endsWith(P.OPT_OUT.replace('{company}', 'Acme')), 'the opt-out line closes every draft');
-assert.match(draft.body, /Sam Staff\nGradHarbour/);
-assert.ok(!/\bI am Eva\b|\bmy CV\b|\bI applied\b/i.test(draft.body), 'never written as the customer');
-const bare = P.draft({ customer: { name: 'Eva Example' }, role, contact: {}, staffName: 'sam@gradharbour.example' });
-assert.match(bare.body, /^Hello,\n/);
-assert.ok(!bare.body.includes('In short:') && !bare.body.includes('Education'), 'a fact the record lacks is left out');
-assert.match(bare.body, /The GradHarbour team\nGradHarbour/, 'an email address is never used as a signature');
-assert.ok(bare.body.includes('reply "no thanks"'));
-assert.equal(P.draft({ customer: { name: '  ' }, role, contact: {} }), null, 'no customer name: no draft');
 
 // ---------- Part 2: the worker ----------
 const sql = new DatabaseSync(':memory:');
@@ -269,28 +255,22 @@ const nora = byMatch('m-acme').contacts[0];
 assert.deepEqual([nora.kindLabel, nora.verificationLabel, byMatch('m-acme').contacts[2].verificationLabel, byMatch('m-acme').contacts[1].verificationLabel],
   ['Talent', 'Printed on their site', 'Pattern guess', 'Unknown']);
 assert.equal(nora.sent, null);
-// The text of a draft is read when it is opened, not in the list (QA 23 Dec 2026, H5): the same rules, one contact at a time.
-const draftOf = async (matchId, contactId, status = 200, headers = owner) => call('/api/staff/hiring-contacts/draft?' + new URLSearchParams({ matchId, contactId }), { headers }, status);
-const noraDraft = (await draftOf('m-acme', nora.id)).draft;
-assert.match(noraDraft.body, /^Hello Nora,/);
-assert.match(noraDraft.body, /Eva Example recently applied for the Sales Development Representative role at Acme\./);
-assert.match(noraDraft.body, /\n- Education: Master's\n- Skills: Sales, CRM, Cold calling\n- Based in: Dublin\n/,
-  'the facts are the ones the customer saved in the form');
-let drafts = 0;
-for (const r of data.roles) for (const c of r.contacts) {
-  const { draft: text } = await draftOf(r.matchId, c.id);
-  assert.equal(Boolean(text), c.canDraft, 'canDraft says if there is a draft');
-  if (text) { assert.ok(text.body.endsWith(P.OPT_OUT.replace('{company}', r.company)), 'opt-out line in every draft'); drafts++; }
-}
-assert.equal(drafts, 9);
-assert.ok(byMatch('m-noname').contacts.every((c) => c.canDraft === false), 'a customer with no name in the record gets no draft');
-await draftOf('m-acme', nora.id, 403, as('desk'));
-await draftOf('m-acme', nora.id, 403, as('eva'));
-await draftOf('m-pending', nora.id, 404);
-await draftOf('m-acme', 'no-such-contact', 404);
-await draftOf('m-acme', byMatch('m-globex').contacts[0].id, 422);
-await call('/api/staff/hiring-contacts/draft', { headers: owner }, 422);
-await call('/api/staff/hiring-contacts/draft', { method: 'POST', headers: owner, data: {} }, 405);
+// Nobody is written to before somebody has said where the address is from, and never on a guess.
+assert.deepEqual([nora.missing, byMatch('m-acme').contacts[2].missing], ['Missing: country, source link, source day', 'Missing: country, source link, source day']);
+sql.exec("UPDATE hiring_contacts SET country = 'IE', source_url = 'https://' || company_domain || '/team', source_on = '2026-12-01'");
+data = await list();
+assert.deepEqual(byMatch('m-acme').contacts.map((c) => c.missing), ['', '', 'The address is only guessed', '']);
+// The Ops Console does not take that away again, and what a person uploaded keeps their words.
+await push([rec({ email: 'nora@acme.ie', kind: 'talent', verification: 'printed', title: 'Senior Talent Partner' })]);
+assert.equal(sql.prepare("SELECT source_url FROM hiring_contacts WHERE email = 'nora@acme.ie'").get().source_url, 'https://acme.ie/team');
+sql.exec("UPDATE hiring_contacts SET upload_id = 'list', title = 'Typed by us' WHERE email = 'nora@acme.ie'");
+await push([rec({ email: 'nora@acme.ie', kind: 'talent', verification: 'printed', title: 'Another title' })]);
+assert.equal(sql.prepare("SELECT title FROM hiring_contacts WHERE email = 'nora@acme.ie'").get().title, 'Typed by us');
+sql.exec("UPDATE hiring_contacts SET upload_id = NULL, title = 'Senior Talent Partner' WHERE email = 'nora@acme.ie'");
+// The old routes for drafts and for "sent by hand" are gone: one place makes an email.
+await call('/api/staff/hiring-contacts/draft?matchId=m-acme&contactId=' + nora.id, { headers: owner }, 404);
+await call('/api/staff/hiring-contacts/sent', { method: 'POST', headers: owner, data: { matchId: 'm-acme', contactId: nora.id } }, 404);
+data = await list();
 assert.deepEqual(data.counts, { roles: 4, withContacts: 4, contacts: 7, sent: 0, doNotContact: 3 });
 // The customer never sees any of it.
 const theirPage = await call('/api/progress', { headers: as('eva') });
@@ -299,31 +279,24 @@ for (const answer of [theirPage, await call('/api/me/details', { headers: as('ev
   assert.doesNotMatch(JSON.stringify(answer), /nora@|hiring/i, 'nothing of its contacts on the customer\'s pages');
 }
 
-// Mark sent by hand: once per contact per role, only a linked contact, only a sent role.
-const sent = (matchId, contactId, status = 200, headers = owner) => call('/api/staff/hiring-contacts/sent', { method: 'POST', headers, data: { matchId, contactId } }, status);
-await sent('m-acme', nora.id, 403, as('desk'));
-const done = await sent('m-acme', nora.id);
-assert.equal(done.sent.by, 'owner@example.com');
-assert.match((await sent('m-acme', nora.id, 409)).error, /^One message per contact per role: owner@example\.com already sent this one on /);
-await sent('m-pending', nora.id, 404);
-await sent('m-gone', nora.id, 404);
-await sent('m-nope', nora.id, 404);
-await sent('m-acme', 'no-such-contact', 404);
+// What was sent for this role, by hand before or by the new page, stands at the contact.
+const mail = await call('/api/staff/outreach/mails', { method: 'POST', headers: owner, data: { matchId: 'm-acme', contactId: nora.id } }, 409);
+assert.match(mail.error, /First an owner writes the name and address of the firm/);
+await call('/api/staff/outreach/settings', { method: 'PUT', headers: owner, data: { firm: 'GradHarbour', legal: '', address: '1 Quay Street, Dublin 1', rest: 30, perMailbox: 5, perDay: 50, follow: 7, everybody: false, mornings: false, wordings: {}, version: '' } });
+const made = async (matchId, contactId, status = 201, headers = owner) => call('/api/staff/outreach/mails', { method: 'POST', headers, data: { matchId, contactId } }, status);
+await made('m-acme', nora.id, 403, as('desk'));
+const written = (await made('m-acme', nora.id)).mail;
+assert.match(written.body, /^Hello Nora,/);
+assert.deepEqual([written.state, written.round, (await made('m-acme', nora.id, 200)).mail.id === written.id], ['held', null, true], 'nothing takes it by itself, and a second press shows the same one');
+await made('m-pending', nora.id, 404);
+await made('m-gone', nora.id, 404);
+await made('m-acme', 'no-such-contact', 404);
 const ciara = byMatch('m-acme-gh').contacts.find((c) => c.email === 'ciara@acme.ie');
-assert.match((await sent('m-acme', ciara.id, 422)).error, /not linked/, 'the engineering manager is not a contact for the sales role');
-await call('/api/staff/hiring-contacts/sent', { method: 'POST', headers: owner, data: { matchId: 'm-acme' } }, 422);
-await call('/api/staff/hiring-contacts/sent', { method: 'GET', headers: owner }, 405);
-// The same contact for another role is a new message.
-await sent('m-acme-gh', nora.id);
+assert.match((await made('m-acme', ciara.id, 422)).error, /not linked/, 'the engineering manager is not a contact for the sales role');
+sql.prepare("UPDATE outreach_mails SET state = 'sent', by_hand = 1, taken_at = ?1, sent_at = ?1, changed_by = 'owner@example.com' WHERE id = ?2").run(at, written.id);
+sql.prepare("INSERT INTO hiring_contact_sends (id, email, match_id, candidate_id, sent_by, sent_at) VALUES ('old-way', 'nora@acme.ie', 'm-acme-gh', 'liam', 'owner@example.com', ?)").run(at);
 data = await list();
-assert.deepEqual(byMatch('m-acme').contacts[0].sent.by, 'owner@example.com');
-assert.equal(byMatch('m-acme').contacts[0].canDraft, false, 'sent: no second draft');
-assert.ok(byMatch('m-acme').contacts[1].canDraft, 'the other contacts keep their drafts');
-assert.equal(data.counts.sent, 2);
-const sentLog = sql.prepare("SELECT actor_email, subject_id, candidate_id, details FROM staff_activity WHERE action = 'Hiring contact email sent by hand' ORDER BY occurred_at").all();
-assert.deepEqual(sentLog.map((r) => [r.actor_email, r.subject_id, r.candidate_id]), [['owner@example.com', 'm-acme', 'eva'], ['owner@example.com', 'm-acme-gh', 'liam']],
-  'each mark is audited, a refused one is not');
-assert.ok(!sentLog.some((r) => r.details.includes('@')), 'no address in the log');
+assert.deepEqual([byMatch('m-acme').contacts[0].sent.by, byMatch('m-acme-gh').contacts[0].sent.by, data.counts.sent], ['owner@example.com', 'owner@example.com', 2]);
 
 // Do not contact: off the list for good, here and (through the opt-out route) in the Ops Console.
 const sean = byMatch('m-acme').contacts.find((c) => c.email === 'sean@acme.ie');
@@ -333,28 +306,31 @@ assert.ok(!stored().includes('sean@acme.ie'));
 await call('/api/staff/hiring-contacts/do-not-contact', { method: 'POST', headers: owner, data: { contactId: sean.id } }, 404);
 await call('/api/staff/hiring-contacts/do-not-contact', { method: 'POST', headers: owner, data: { email: 'Someone.Else@Initech.ie' } });
 await call('/api/staff/hiring-contacts/do-not-contact', { method: 'POST', headers: owner, data: { email: 'nope' } }, 422);
-await sent('m-acme', sean.id, 404);
+// A whole company: nobody there stays, nobody comes back, and the Ops Console gets no line that is not an address.
+await push([rec({ email: 'pam@umbrella.ie', company: 'Umbrella', company_domain: 'umbrella.ie' })]);
+await call('/api/staff/hiring-contacts/do-not-contact', { method: 'POST', headers: owner, data: { contactId: sql.prepare("SELECT id FROM hiring_contacts WHERE email = 'pam@umbrella.ie'").get().id, company: true } });
+assert.deepEqual([stored().includes('pam@umbrella.ie'), Boolean(sql.prepare("SELECT 1 FROM hiring_contact_optouts WHERE email = '*@umbrella.ie'").get())], [false, true]);
+await made('m-acme', sean.id, 404);
 const opt = await agent('/api/agent/contacts/optouts?since=' + encodeURIComponent(at));
-assert.deepEqual(opt.optouts.filter((o) => o.source === 'gradharbour').map((o) => o.email).sort(), ['sean@acme.ie', 'someone.else@initech.ie'],
+assert.deepEqual(opt.optouts.filter((o) => o.source === 'gradharbour').map((o) => o.email).sort(), ['sean@acme.ie', 'someone.else@initech.ie', 'pam@umbrella.ie'].sort(),
   'our opt-outs go back to the Ops Console');
 assert.equal(sql.prepare("SELECT reason, recorded_by FROM hiring_contact_optouts WHERE email = 'sean@acme.ie'").get().recorded_by, 'owner@example.com');
 assert.equal((await push([rec({ email: 'sean@acme.ie', kind: 'hiring-manager', title: 'Head of Sales' })])).results[0].reason, 'opted-out',
   'the Ops Console cannot bring the address back');
-assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Hiring contact set to do not contact'").get().n, 2);
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Hiring contact set to do not contact'").get().n, 3);
 data = await list();
 assert.ok(!data.roles.some((r) => r.contacts.some((c) => c.email === 'sean@acme.ie')));
-assert.equal(data.counts.doNotContact, 5);
+assert.equal(data.counts.doNotContact, 7);
 
 // Software never sends: no outside call was made by any of the above.
 assert.equal(outside, 0, 'no email or other outside call');
 const page = await readFile(new URL('../dist/staff-hiring-contacts.js', import.meta.url), 'utf8');
-for (const words of ['Mark sent by hand', 'Do not contact', "chip('Draft'", 'nothing is sent', 'One message per contact per role']) assert.ok(page.includes(words), words);
+for (const words of ['Do not contact', 'Nobody at this company', "text: 'Write'", 'Nothing is sent from here']) assert.ok(page.includes(words), words);
 assert.ok(!/mail-drafts|\/send\b|resend|mailto:/i.test(page), 'the page has no send action');
-assert.equal(page.split('One message per contact per role').length, 2, 'said once: on a draft that is closed for that reason');
 // Files may be checked out with CRLF line ends (Windows); the check reads staff.html with LF.
 const html = (await readFile(new URL('../dist/staff.html', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
 assert.match(html, /<a href="#hiring-contacts" data-need="ops" hidden>/);
-assert.match(html, /<div class="s-view" id="hiring-contacts" data-need="ops" hidden>\n<section class="portal-panel" id="hc-root"/);
+assert.match(html, /<div class="s-view" id="hiring-contacts" data-need="ops" hidden>\n<div class="or-bar" id="outreach-bar"><\/div>\n<section class="portal-panel" id="outreach-panel"[^\n]*\n<section class="portal-panel is-off" id="hc-root"/, 'Rounds is what opens first since December 2026, By role is the fourth part');
 assert.match(html, /<script type="module" src="\/staff-hiring-contacts\.js"><\/script>/);
 // Account deletion removes the customer's sent marks.
 assert.match(await readFile(new URL('./application-admin.mjs', import.meta.url), 'utf8'), /'hiring_contact_sends'/);
@@ -365,17 +341,13 @@ async function section(name, run) {
   try { await run(); console.log('Passed ' + name); } catch (error) { failed.push(name); console.error('FAILED ' + name + '\n  ' + (error?.stack || error).split('\n').slice(0, 14).join('\n  ')); }
 }
 const contactOf = (list, matchId, email) => list.roles.find((r) => r.matchId === matchId)?.contacts.find((c) => c.email === email);
-await section('C7: the opt-out line does not promise one message, and a contact says when we last wrote to them.', async () => {
-  assert.match(P.OPT_OUT, /^You are getting this message because /);
-  const before = await list();
-  const ciaraNow = contactOf(before, 'm-acme-gh', 'ciara@acme.ie');
-  assert.deepEqual([ciaraNow.sent, ciaraNow.lastSent], [null, null]);
+await section('C7: a contact says when we last wrote to them, whatever the role.', async () => {
+  assert.deepEqual([contactOf(await list(), 'm-acme-gh', 'ciara@acme.ie').sent, contactOf(await list(), 'm-acme-gh', 'ciara@acme.ie').lastSent], [null, null]);
   const mark = sql.prepare("INSERT INTO hiring_contact_sends (id, email, match_id, candidate_id, sent_by, sent_at) VALUES (?, 'aoife@acme.ie', ?, ?, ?, ?)");
   mark.run('older', 'm-noname', 'noname', 'admin@example.com', '2026-12-01T09:00:00.000Z');
   mark.run('newer', 'm-acme-gh', 'liam', 'owner@example.com', '2026-12-05T09:00:00.000Z');
   const open = contactOf(await list(), 'm-acme', 'aoife@acme.ie');
-  assert.equal(open.sent, null, 'still one message per contact per role: this role is open');
-  assert.equal(open.canDraft, true, 'and still has its draft');
+  assert.equal(open.sent, null, 'this role is open');
   assert.deepEqual(open.lastSent, { by: 'owner@example.com', at: '2026-12-05T09:00:00.000Z' }, 'the latest one, for any role');
 });
 
@@ -384,10 +356,9 @@ const { openPage } = await import('../scripts/page-probe.mjs');
 await import('../scripts/page-focus.mjs');
 const site = (path, init) => worker.fetch(new Request(origin + path, { method: init.method, body: init.body, headers: { origin, ...owner, ...init.headers,
   'CF-Connecting-IP': '192.0.2.' + (ip++ % 250 + 1) } }), env);
-let held = null; // a promise that the next change waits for: time for what a person does meanwhile
 const hiringPage = async () => {
-  const probe = await openPage({ views: { today: 'cc-today', 'hiring-contacts': 'hc-root' }, modules: ['staff-hiring-contacts.js'],
-    fetch: async (path, init) => { if (init?.method === 'POST') await held; return site(path, init); },
+  const probe = await openPage({ views: { today: 'cc-today', 'hiring-contacts': 'hc-root' }, modules: ['staff-hiring-contacts.js'], opened: ['staff-outreach.js'],
+    fetch: site,
     session: { role: 'owner', email: 'owner@example.com', can: ['ops', 'audit'] } });
   probe.start();
   probe.show('today');
@@ -420,89 +391,54 @@ await section('C7 on screen: "Already written to" on a contact with an open draf
   assert.doesNotMatch(probe.item(SALES, 'nora@acme.ie').textContent, /Already written to/, 'sent for this role: it says so already');
 });
 
-// Opens a draft like a click on it does, and waits for its text.
-const readDraft = async (probe, role, email) => {
-  const details = probe.item(role, email).querySelector('details');
-  details.open = true;
-  details.dispatchEvent(new Event('toggle'));
-  return probe.until(() => !details.querySelector('textarea').disabled && details.querySelector('textarea'), 'the draft text');
+// Presses Write and waits for the email of this role and person.
+const write = async (probe, role, email) => {
+  probe.button('Write', probe.item(role, email)).click();
+  await probe.until(() => probe.item(role, email).querySelector('.or-text'), 'the email');
+  return probe.item(role, email);
 };
 
-await section('Whoever reads or writes one draft stays there while another contact is marked sent.', async () => {
+await section('Whoever writes at one email stays there while another contact changes, and after Refresh and the tick box.', async () => {
   const probe = await hiringPage();
   probe.show('hiring-contacts');
   await probe.until(() => probe.item(SALES, 'aoife@acme.ie'), 'the list');
-  const text = await readDraft(probe, SALES, 'aoife@acme.ie');
-  const mark = async (meanwhile) => {
-    let answer;
-    held = new Promise((resolve) => { answer = resolve; });
-    const button = probe.button('Mark sent by hand', probe.item(SALES, 'hr@acme.ie'));
-    button.focus();
-    button.click();
-    meanwhile();
-    answer();
-    await probe.until(() => probe.item(SALES, 'hr@acme.ie').textContent.includes('Sent by hand'), 'the mark');
-    await probe.settle();
-    sql.prepare("DELETE FROM hiring_contact_sends WHERE email = 'hr@acme.ie' AND match_id = 'm-acme'").run();
-  };
-  // Only read: the draft is still open, and the focus is on the line that says what the button did.
-  await mark(() => {});
-  assert.equal(text.isConnected && text.closest('details').open, true, 'the open draft stays open');
-  assert.match(probe.document.activeElement.textContent, /^Marked as sent by you\./);
+  const item = await write(probe, SALES, 'aoife@acme.ie');
+  assert.match(item.textContent, /Hello Aoife,/);
+  assert.equal(probe.button('Write', item), null, 'one email for one role and one person');
+  probe.button('Change', item).click();
+  const text = item.querySelector('textarea');
+  text.write('My own words');
   probe.button('Refresh').click();
-  await probe.until(() => probe.button('Mark sent by hand', probe.item(SALES, 'hr@acme.ie')), 'the contact again');
-  // Written in meanwhile: still there, with what was typed.
-  await mark(() => { text.focus(); text.write('My own words'); });
-  assert.ok(probe.document.activeElement === text && text.isConnected, 'still in the box');
-  assert.equal(text.value, 'My own words');
-  // This contact changed itself: drawn again, open, with what was typed.
-  sql.prepare("INSERT INTO hiring_contact_sends (id, email, match_id, candidate_id, sent_by, sent_at) VALUES ('newest', 'aoife@acme.ie', 'm-other', 'liam', 'owner@example.com', '2026-12-20T09:00:00.000Z')").run();
-  probe.button('Refresh').click();
-  const item = () => probe.item(SALES, 'aoife@acme.ie');
-  await probe.until(() => /20 Dec 2026/.test(item().textContent), 'the later message');
-  assert.equal(item().querySelector('textarea').value, 'My own words');
-  assert.equal(item().querySelector('details').open, true);
-  sql.prepare("DELETE FROM hiring_contact_sends WHERE id = 'newest'").run();
-});
-
-await section('C13: edits in the other drafts stay after Mark sent, Do not contact, Refresh and the tick box.', async () => {
-  const probe = await hiringPage();
-  probe.show('hiring-contacts');
-  await probe.until(() => probe.item(SALES, 'aoife@acme.ie'), 'the list');
-  const boxes = (email) => { const item = probe.item(SALES, email); return [item?.querySelector('input'), item?.querySelector('textarea')]; };
-  const openDraft = (role, email) => readDraft(probe, role, email);
-  const first = boxes('aoife@acme.ie')[1];
-  assert.equal(first.disabled, true, 'no typing before the text is there');
-  await openDraft(SALES, 'aoife@acme.ie');
-  assert.match(first.value, /^Hello Aoife,/);
-  boxes('aoife@acme.ie')[0].write('My own subject');
-  first.write('My own words');
-  (await openDraft(SALES, 'hr@acme.ie')).write('Words for the inbox');
-  const kept = async (what) => {
-    await probe.until(() => boxes('aoife@acme.ie')[1] && !probe.button('Refresh').disabled, what);
-    assert.deepEqual(boxes('aoife@acme.ie').map((box) => box.value), ['My own subject', 'My own words'], what);
-    assert.equal(probe.item(SALES, 'aoife@acme.ie').querySelector('details').open, true, 'an edited draft is shown open');
-  };
-  probe.button('Refresh').click();
-  await kept('Refresh');
-  const tick = probe.document.getElementById('hc-only-with');
-  tick.dispatchEvent(new Event('change'));
-  await kept('the tick box');
-  probe.button('Mark sent by hand', probe.item(SALES, 'hr@acme.ie')).click();
-  await probe.until(() => probe.item(SALES, 'hr@acme.ie').textContent.includes('Sent by hand'), 'the mark');
-  await kept('Mark sent');
-  // Another role of the same contact has its own draft.
-  assert.match((await openDraft('Software Engineer at ACME', 'hr@acme.ie')).value, /Software Engineer role/);
-  // Do not contact on another person keeps it; on this person the edits go with the contact.
+  await probe.until(() => !probe.button('Refresh').disabled, 'the list again');
+  probe.document.getElementById('hc-only-with').dispatchEvent(new Event('change'));
   probe.button('Do not contact', probe.item(SALES, 'hr@acme.ie')).click();
   await probe.until(() => !probe.item(SALES, 'hr@acme.ie'), 'the removal');
-  await kept('Do not contact');
-  probe.button('Mark sent by hand', probe.item(SALES, 'aoife@acme.ie')).click();
-  await probe.until(() => probe.item(SALES, 'aoife@acme.ie').textContent.includes('Sent by hand'), 'the second mark');
-  sql.prepare("DELETE FROM hiring_contact_sends WHERE email = 'aoife@acme.ie' AND match_id = 'm-acme'").run();
+  assert.deepEqual([text.isConnected, text.value], [true, 'My own words']);
+  // The text is checked and kept by the server, and its last lines stay.
+  text.write('Hello Aoife,\n\nCould you tell me who looks after my application?\n\nEva Example');
+  probe.button('Save the text', item).click();
+  await probe.until(() => /Saved\./.test(item.textContent), 'the saved text');
+  const kept = sql.prepare("SELECT body FROM outreach_mails WHERE email = 'aoife@acme.ie' AND match_id = 'm-acme'").get().body;
+  assert.match(kept, /who looks after my application/);
+  assert.match(kept, /answer "no"/);
+  probe.button('Leave out', item).click();
+  await probe.until(() => probe.button('Write', probe.item(SALES, 'aoife@acme.ie')), 'Write again');
+});
+
+await section('Why the server refuses an email stands beside that contact, where the focus goes.', async () => {
+  const probe = await hiringPage();
+  probe.show('hiring-contacts');
+  await probe.until(() => probe.item(SALES, 'aoife@acme.ie'), 'the list');
+  sql.exec("UPDATE hiring_contacts SET country = NULL WHERE email = 'aoife@acme.ie'");
+  const button = probe.button('Write', probe.item(SALES, 'aoife@acme.ie'));
+  button.click();
+  button.click();
+  await probe.until(() => /fill what is missing/.test(probe.item(SALES, 'aoife@acme.ie').textContent), 'the reason');
+  assert.equal(probe.requests.filter((line) => line.startsWith('POST')).length, 1, 'one press, one request');
+  assert.equal(probe.document.activeElement.hasAttribute('data-error'), true, probe.document.activeElement.textContent);
   probe.button('Refresh').click();
-  await probe.until(() => boxes('aoife@acme.ie')[1], 'the draft again');
-  assert.match((await openDraft(SALES, 'aoife@acme.ie')).value, /^Hello Aoife,/, 'a sent draft leaves no old edit behind');
+  await probe.until(() => /Missing: country/.test(probe.item(SALES, 'aoife@acme.ie').textContent), 'what is missing');
+  sql.exec("UPDATE hiring_contacts SET country = 'IE' WHERE email = 'aoife@acme.ie'");
 });
 
 // ---------- The look of the list (QA 23 Dec 2026): short rows that open, the customer one click away, words beside what was pressed ----------
@@ -535,28 +471,6 @@ await section('From a role there is one click to the customer, on this role, and
   assert.deepEqual(opened.map(({ id, tab, job }) => ({ id, tab, job })), [{ id: role.candidateId, tab: 'jobs', job: 'm-acme' }]);
   assert.equal(probe.link('Dashboard', row).getAttribute('href'), '/dashboard?customer=' + role.candidateId + '#jobs');
   assert.equal(probe.link('Job advert', row).getAttribute('href'), role.url);
-});
-
-await section('What a button did is said beside that contact, where the focus goes; a colleague who was faster is named.', async () => {
-  const probe = await hiringPage();
-  probe.show('hiring-contacts');
-  await probe.until(() => probe.item(SALES, 'aoife@acme.ie'), 'the list');
-  const mark = probe.button('Mark sent by hand', probe.item(SALES, 'aoife@acme.ie'));
-  mark.click();
-  mark.click();
-  await probe.until(() => /Marked as sent by you/.test(probe.item(SALES, 'aoife@acme.ie').textContent), 'the words');
-  assert.equal(probe.requests.filter((line) => line.startsWith('POST')).length, 1, 'one press, one request');
-  assert.match(probe.document.activeElement.textContent, /^Marked as sent by you/);
-  assert.equal(probe.button('Mark sent by hand', probe.item(SALES, 'aoife@acme.ie')), null);
-  // The same contact on another page that was read before: the server refuses, the row shows how it stands now.
-  sql.prepare("DELETE FROM hiring_contact_sends WHERE email = 'aoife@acme.ie' AND match_id = 'm-acme'").run();
-  probe.button('Refresh').click();
-  await probe.until(() => probe.button('Mark sent by hand', probe.item(SALES, 'aoife@acme.ie')), 'the draft again');
-  sql.prepare("INSERT INTO hiring_contact_sends (id, email, match_id, candidate_id, sent_by, sent_at) VALUES ('faster', 'aoife@acme.ie', 'm-acme', ?, 'admin@example.com', ?)")
-    .run((await list()).roles.find((item) => item.matchId === 'm-acme').candidateId, new Date().toISOString());
-  probe.button('Mark sent by hand', probe.item(SALES, 'aoife@acme.ie')).click();
-  await probe.until(() => /sent by admin@example\.com/.test(probe.item(SALES, 'aoife@acme.ie').textContent), 'the mark of the colleague');
-  assert.equal(probe.document.activeElement.hasAttribute('data-error'), true, probe.document.activeElement.textContent);
 });
 
 await section('The search looks at the role, the employer, the customer and the contact.', async () => {

@@ -33,17 +33,18 @@ const CUSTOMER_WORK = { cv: ['cv-rewrite', 'career-launch'], linkedin: ['linkedi
 
 async function customerHome(db, candidateId) {
   const reads = gatherReads(db);
-  const [applications, deliverables, sessions, permission, services, wishes] = await Promise.all([
+  const [applications, deliverables, sessions, permission, services, wishes, wroteTo] = await Promise.all([
     customerProgress(reads, candidateId, { mine: true }), listDeliverables(reads, candidateId), customerSessions(reads, candidateId),
     customerPermission(reads, candidateId), serviceAccessFor(reads, candidateId),
     stmt(reads, 'SELECT weekly_goal AS goal FROM candidate_search_preferences WHERE candidate_id = ?', candidateId).first(),
+    outreachWrote(reads, candidateId),
   ]);
   // week: this week as the reports count it (customerWeek), Monday 00:00 Irish time to the next Monday.
   const { start, end } = customerWeek(todayInDublin());
   const included = new Set(services.filter((item) => item.state === 'active').map((item) => item.service));
   const work = deliverables.filter((item) => item.status !== 'not_started' || CUSTOMER_WORK[item.service]?.some((service) => included.has(service)));
   return { applications, deliverables: work.map(({ detail, ...item }) => item), sessions, services,
-    permission: { end: permission.end, daysLeft: permission.daysLeft }, goal: wishes?.goal ?? null, week: { start, end } };
+    permission: { end: permission.end, daysLeft: permission.daysLeft }, goal: wishes?.goal ?? null, week: { start, end }, ...(wroteTo.length ? { wroteTo } : {}) };
 }
 
 // One role as the customer sees it: the job, where it stands and its dated steps. item and row: the role as customerProgress built and read it.

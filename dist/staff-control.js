@@ -1,6 +1,6 @@
 // Operations > Control: every customer the tool works for in one list, to start, pause and set them up one by one or up to 100 at once, with
 // the runs (staff-control-runs.js) and the values for everybody (staff-engine-sheet.js). What has a home on another screen is linked.
-//   #control   #control?view=runs&customer=&state=   #control?run=   #control?view=defaults   #control?settings=
+//   #control   #control?view=runs&customer=&state=   #control?run=   #control?view=defaults   #control?view=outreach   #control?settings=
 // The list is read when the tab opens. After that a save changes its line from its own answer, a change by somebody else reads only that
 // customer, and what the tool does now comes with the page's own live answer (live.js). The whole list is never read by a clock.
 import { api, plainText } from '/portal-shared.js';
@@ -15,7 +15,7 @@ import { changeOf, defaultsView, openSettings, place, problemOf, settingBox, set
 import { orderName, quiet, runsView, runSheet, stepText } from '/staff-control-runs.js';
 
 const ENGINE = '/api/staff/engine';
-const VIEWS = [['customers', 'Customers'], ['runs', 'Runs'], ['defaults', 'Defaults']];
+const VIEWS = [['customers', 'Customers'], ['runs', 'Runs'], ['defaults', 'Defaults'], ['outreach', 'HR outreach']];
 const ROWS = 50, MOST = 100, FEW = 5; // drawn at once, changed at once (server/engine-staff.mjs), read one by one after somebody else's change
 const byId = (id) => document.getElementById(id);
 const panel = byId('control-panel'), root = byId('control-root'), feedback = byId('control-feedback');
@@ -440,6 +440,7 @@ function show({ customer = '', state = '' } = {}) {
   if (s.view === 'customers') { if (s.rows) { paint(); follow(); } else load(); }
   else if (s.view === 'runs') withCustomers(() => { const box = el('div'); root.replaceChildren(box); s.runs = runsView(box, { customers: s.rows, customer, state, opened: openRun, filtered: (now) => stay(now) }); });
   // A value for everybody can move every line, so the list is read again when it is opened.
+  else if (s.view === 'outreach') { const box = el('div'); root.replaceChildren(box); import('/staff-outreach.js').then((screen) => screen.outreachControl(box, { owner: s.me.can.has('settings') }), (error) => say(feedback, error.message, true)); }
   else { const box = el('div'); root.replaceChildren(box); defaultsView(box, { owner: s.me.can.has('settings'), changed: () => { s.all = true; } }); }
 }
 // The runs are filtered by a customer of the list, so it is read first.

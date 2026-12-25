@@ -1,20 +1,15 @@
-// Operations > Hiring contacts (server/applydesk-contacts.mjs). Team only. For each role the team has sent, the employer's
+// Operations > Hiring contacts > By role (server/applydesk-contacts.mjs). Team only. For each role the team has sent, the employer's
 // HR and talent contacts first, then the hiring manager for the role's function, then the hiring inbox, each with how sure
-// we are of the address in words. Each role is one short row that opens. Each contact has an email draft written from the
-// customer's record and the role, marked Draft. Nothing here sends email: a team member copies the draft, edits it and sends it
-// by hand from a GradHarbour address, then presses "Mark sent by hand" (one message per contact per role). "Do not contact" puts
-// the address on the do-not-contact list for good, here and in the DSM Ops Console. The list loads when the tab opens, a draft
-// when it is opened.
+// we are of the address in words. Each role is one short row that opens. "Write" makes the email for this role and this person from
+// the customer's record (server/outreach.mjs), to look at, to change and to send by hand. Nothing here sends email. "Do not contact" puts
+// the address on the do-not-contact list for good, here and in the DSM Ops Console. The list loads when By role is opened.
 import { api, byId, link, plainText, refocus } from '/portal-shared.js';
-import { chip, copy, el, say, when, whenStaffReady } from '/staff-crm-kit.js';
+import { chip, el, say, when, whenStaffReady } from '/staff-crm-kit.js';
 import { customerButtons, isOld, keepFocus, onTabOpen, pause, shortList, time } from '/staff-desk.js';
 
 const root = byId('hc-root');
-// What the team typed in a draft, by role and contact: a contact that changed is drawn again, and without this an edit in its draft was
-// lost (QA 23 Dec 2026). It lasts until this page is closed.
-const edits = new Map();
-// Every contact as it was last drawn, by role and contact. One that did not change stays as it is, with its draft open, so marking one
-// email as sent leaves whoever reads or writes another one where they are.
+// Every contact as it was last drawn, by role and contact. One that did not change stays as it is, with its email open, so a change
+// at one leaves whoever reads or writes another one where they are.
 const items = new Map();
 // The roles someone opened, for the same reason, and the line under each role and contact that says what a button did there: the top of
 // the page can be far away.
@@ -35,82 +30,50 @@ function contactItem(role, contact, press) {
   return items.get(key).item;
 }
 function drawContact(role, contact, key, press) {
-  const ids = { matchId: role.matchId, contactId: contact.id };
   const who = [contact.fullName, contact.title].filter(Boolean).join(', ');
   const note = noteFor(key);
   // Written to before, about another role: the team decides if a second message is right.
   const before = !contact.sent && contact.lastSent
     ? chip('Already written to on ' + when(contact.lastSent.at), 'warn', 'By ' + contact.lastSent.by + ', about another role') : null;
   const head = [el('p', { class: 'crm-msg-head' }, el('strong', { text: who || contact.kindLabel }), el('span', { class: 'crm-chips' },
-    contact.sent ? chip('Sent by hand', 'good') : null, chip(contact.verificationLabel, VERIFY_TONE[contact.verification] || 'muted', 'How sure we are of this address'), before)),
-  el('p', { class: 'crm-meta', text: [who ? contact.kindLabel : '', contact.email, contact.sent ? 'sent by ' + contact.sent.by + ', ' + when(contact.sent.at) : ''].filter(Boolean).join(' · ') })];
+    contact.sent ? chip('Written to', 'good') : null, chip(contact.verificationLabel, VERIFY_TONE[contact.verification] || 'muted', 'How sure we are of this address'), before)),
+  el('p', { class: 'crm-meta', text: [who ? contact.kindLabel : '', contact.email, contact.sent ? 'written to for this job by ' + contact.sent.by + ', ' + when(contact.sent.at) : ''].filter(Boolean).join(' · ') })];
   const optOut = el('button', { type: 'button', class: 'button secondary', text: 'Do not contact', onclick: () => {
     if (!window.confirm('Put ' + contact.email + ' on the do-not-contact list for good? This removes the contact here and in the DSM Ops Console.')) return;
-    press(optOut, '/api/staff/hiring-contacts/do-not-contact', { contactId: contact.id }, note, () => {
-      for (const kept of [...edits.keys()]) if (kept.endsWith('|' + contact.id)) edits.delete(kept);
-      return [role.matchId, contact.email + ' is on the do-not-contact list.'];
-    });
+    press(optOut, '/api/staff/hiring-contacts/do-not-contact', { contactId: contact.id }, note, () => [role.matchId, contact.email + ' is on the do-not-contact list.']);
   } });
-  if (contact.sent || !contact.canDraft) {
-    return el('li', {}, head, contact.sent ? null : el('p', { class: 'crm-why', text: 'No draft: the customer\'s record has no name.' }),
-      note, el('div', { class: 'portal-actions' }, optOut));
-  }
-  const edited = edits.get(key);
-  const subject = el('input', { name: 'subject', maxlength: '180', value: edited?.subject || '' });
-  const body = el('textarea', { name: 'body', rows: '12', maxlength: '6000' });
-  body.value = edited?.body || '';
-  // The text comes when the draft is first opened or copied. The boxes stay closed to typing until it is there.
-  const wait = el('p', { class: 'crm-meta', role: 'status', hidden: true });
-  let ready = Boolean(edited);
-  let loading = null;
-  subject.disabled = body.disabled = !ready;
-  const load = () => loading ||= (async () => {
-    if (ready) return true;
-    say(wait, 'Loading…');
+  const firm = el('button', { type: 'button', class: 'button secondary', text: 'Nobody at this company', onclick: () => {
+    if (!window.confirm('Never write to anybody at ' + role.company + ' again, for every customer?')) return;
+    press(firm, '/api/staff/hiring-contacts/do-not-contact', { contactId: contact.id, company: true }, note, () => [role.matchId, 'Nobody at ' + role.company + ' gets an email any more.']);
+  } });
+  const buttons = el('div', { class: 'portal-actions' }, optOut, firm), place = el('div');
+  if (contact.sent || contact.missing) return el('li', {}, head, contact.sent ? null : el('p', { class: 'crm-why', text: contact.missing + '. Fill it in under People.' }), note, buttons);
+  // The email is made when somebody asks for it, and the same one is there again for the next person who opens it.
+  const write = el('button', { type: 'button', class: 'button secondary', text: 'Write', onclick: async () => {
+    write.disabled = true;
+    say(note, '');
     try {
-      const { draft } = await api('/api/staff/hiring-contacts/draft?' + new URLSearchParams(ids));
-      subject.value = draft?.subject || '';
-      body.value = draft?.body || '';
-      ready = true;
-      subject.disabled = body.disabled = false;
-      say(wait, '');
-    } catch (error) {
-      say(wait, error.message + ' Close this draft and open it again to retry.', true);
-      loading = null;
-    }
-    return ready;
-  })();
-  const keep = () => edits.set(key, { subject: subject.value, body: body.value });
-  subject.addEventListener('input', keep);
-  body.addEventListener('input', keep);
-  const draft = el('details', { class: 's-fold', open: Boolean(edited) || null }, el('summary', {}, chip('Draft', 'warn'), 'Read and edit'),
-    el('div', { class: 'portal-form crm-draft-form' }, wait, el('label', {}, 'Subject', subject), el('label', {}, 'Email text', body)));
-  draft.addEventListener('toggle', () => { if (draft.open) load(); });
-  const copied = el('button', { type: 'button', class: 'button secondary', text: 'Copy draft', onclick: async () => {
-    if (!await load()) { say(note, 'The draft did not load. Try again.', true); return; }
-    const done = await copy('To: ' + contact.email + '\nSubject: ' + subject.value + '\n\n' + body.value);
-    // Some browsers copy only right after a press, and the text may have come later than that: it is on screen then, to copy by hand.
-    if (!done) draft.open = true;
-    say(note, done ? 'Draft copied. Send it yourself from your GradHarbour address, then press Mark sent by hand.'
-      : 'Copy did not work in this browser. Select the text and copy it by hand.', !done);
+      const [{ mail }, { mailCard }] = await Promise.all([api('/api/staff/outreach/mails', { method: 'POST', data: { matchId: role.matchId, contactId: contact.id } }), import('/staff-outreach.js')]);
+      place.replaceChildren(mailCard(mail, { tag: 'div', head: false, byHand: true, changed: (now) => { if (['sent', 'stopped'].includes(now.state)) press.again(key, now.state === 'sent' ? 'Noted as sent by you.' : 'Left out. Write makes a new one.'); } }));
+      write.remove();
+      place.tabIndex = -1;
+      place.focus({ preventScroll: true });
+    } catch (error) { say(note, error.message, true); write.disabled = false; refocus(write, note, true); }
   } });
-  const sent = el('button', { type: 'button', class: 'button secondary', text: 'Mark sent by hand', onclick: () => press(sent, '/api/staff/hiring-contacts/sent', ids, note, () => {
-    edits.delete(key);
-    return [key, 'Marked as sent by you. One message per contact per role, so this draft is closed.'];
-  }) });
-  return el('li', {}, head, draft, note, el('div', { class: 'portal-actions' }, copied, sent, optOut));
+  buttons.prepend(write);
+  return el('li', {}, head, place, note, buttons);
 }
 
 // How far this role is: who still has to be written to, or that it is done.
 function roleState(role) {
-  const toWrite = role.contacts.filter((contact) => contact.canDraft).length;
+  const toWrite = role.contacts.filter((contact) => !contact.sent && !contact.missing).length;
   if (toWrite) return chip(toWrite + ' to write', 'info');
   if (!role.contacts.length) return chip('No contact yet');
-  return role.contacts.every((contact) => contact.sent) ? chip('Written', 'good') : chip('No draft', 'warn');
+  return role.contacts.every((contact) => contact.sent) ? chip('Written', 'good') : chip('Something is missing', 'warn');
 }
 
 function roleRow(role, press) {
-  const details = el('details', { open: opened.has(role.matchId) || [...edits.keys()].some((key) => key.startsWith(role.matchId + '|')) || null },
+  const details = el('details', { open: opened.has(role.matchId) || null },
     el('summary', {}, el('span', { class: 'crm-msg-head' }, el('h3', { text: role.role + ' at ' + role.company }), el('span', { class: 'crm-chips' }, roleState(role))),
       el('span', { class: 'crm-meta' }, (role.customerName || 'Customer') + ' · applied ', time(role.appliedAt), role.status === 'interview' ? ' · interview' : '')),
     el('div', { class: 'crm-draft-form' }, noteFor(role.matchId),
@@ -169,7 +132,7 @@ function start(session) {
         paint();
       });
       const c = data.counts;
-      totals.textContent = [c.withContacts + ' of ' + c.roles + (c.roles === 1 ? ' sent role' : ' sent roles') + ' with a contact', c.sent + ' sent by hand',
+      totals.textContent = [c.withContacts + ' of ' + c.roles + (c.roles === 1 ? ' sent role' : ' sent roles') + ' with a contact', c.sent + (c.sent === 1 ? ' email' : ' emails'),
         c.doNotContact ? c.doNotContact + ' on the do-not-contact list' : ''].filter(Boolean).join(' · ');
       if (feedback.hasAttribute('data-error')) say(feedback, '');
     } catch (error) {
@@ -201,13 +164,21 @@ function start(session) {
     const line = notes.get(place[0]);
     const at = line?.isConnected ? line : feedback;
     say(at, place[1], failed);
-    refocus(button, at, true); // whoever is writing in another draft by now stays there
+    refocus(button, at, true); // whoever is writing in another email by now stays there
   }
+  // An email was marked as sent, or left out: the list shows how it stands now.
+  press.again = async (key, words) => {
+    items.delete(key);
+    await reload();
+    const line = notes.get(key), at = line?.isConnected ? line : feedback;
+    say(at, words);
+    at.focus({ preventScroll: true });
+  };
   search.addEventListener('input', paint);
   onlyWith.addEventListener('change', paint);
   refresh.addEventListener('click', () => { say(feedback, ''); reload(); });
-  root.replaceChildren(el('h2', { text: 'Hiring contacts' }),
-    el('p', { text: 'Every email is a draft, nothing is sent from here: copy it, send it from your GradHarbour address, then mark it sent.' }), refresh,
+  root.replaceChildren(el('h2', { text: 'By role' }),
+    el('p', { text: 'For one job and one person. Nothing is sent from here: copy the email, send it from the customer\'s own mailbox, then say here that it was sent.' }), refresh,
     el('div', { class: 'crm-toolbar', role: 'search', 'aria-label': 'Find a role' }, el('label', { class: 'crm-grow' }, 'Search', search),
       el('label', { class: 'crm-check' }, onlyWith, 'Only roles with contacts')), totals, feedback, list);
   // The list waits for the tab: most console visits never open it.

@@ -271,6 +271,8 @@ export function createWorker(assets) {
           return failed;
         }
       }
+      // The link under an HR email (outreach-read.mjs): its button is a POST, and nothing in the page needs a script.
+      if (url.pathname.startsWith('/w/')) return await outreachLinkPage(request, env, url);
       if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405 });
       // The one-time collect-login page (applydesk-connections.mjs): never stored, never indexed, and no address is sent on as a referrer.
       if (url.pathname === '/collect-login.html') return new Response(null, { status: 308, headers: { Location: '/collect-login', 'Cache-Control': 'no-store' } });

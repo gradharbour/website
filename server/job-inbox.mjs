@@ -362,6 +362,8 @@ async function mailboxTake(env, box, parsed, { at, millis, whole, fits, heard, p
   const seen = stmt(db, 'INSERT OR IGNORE INTO job_inbox_ids (id, candidate_id, heard_at) VALUES (?1, ?2, ?3)', mark, box.id, at);
   const other = async () => { await seen.run(); await count(false); return 'other'; };
   const author = inboundWords(header('from')).slice(0, 500), sender = inboundAddress(header('from')), subject = inboundWords(header('subject')).replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 200);
+  // An answer to an HR email (outreach-read.mjs) is asked for first, and nothing below reads it.
+  if (await outreachArrived(env, box, { headers, rest: parsed.rest, whole, author, sender, subject, spam, proven: Boolean(fits && sender && proven(sender)) }, { at, seen })) { await count(true); return 'outreach'; }
   // Our own mail, the customer's own, and codes are never kept.
   if (!sender || sender.length > 200 || inboundOwnDomain(sender) || [box.email, box.jobsEmail, box.provenFrom].some((own) => sameMailbox(own, sender)) || applydeskLooksLikeCode(subject)) return other();
   const apps = applydeskMailAppsOf(sent.results);

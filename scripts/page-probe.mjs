@@ -164,7 +164,8 @@ function markup(html, page) {
 // views: { 'view id': 'the id of the element the module draws in' } (or several ids, or [id, tag] pairs). Nothing is on screen until show(view).
 // extra: more of the browser for a module that needs it, such as a window that carries events ({ window, history, matchMedia }).
 // late: modules that are still loading when the page says it is ready, as on a slow connection. They run with arrive().
-export async function openPage({ views = {}, html = [], modules, late = [], fetch, extra = {}, session = { role: 'owner', email: 'owner@example.com', can: ['ops', 'delete', 'bookings', 'tasks'] } }) {
+// opened: modules that a page reads with import('/x.js') when somebody presses something. They are there from the beginning here.
+export async function openPage({ views = {}, html = [], modules, late = [], opened = [], fetch, extra = {}, session = { role: 'owner', email: 'owner@example.com', can: ['ops', 'delete', 'bookings', 'tasks'] } }) {
   observers = [];
   const page = new EventTarget();
   page.createElement = (tag) => new Element(tag, page);
@@ -204,16 +205,17 @@ export async function openPage({ views = {}, html = [], modules, late = [], fetc
   for (const [name, value] of Object.entries(globals)) Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
   // The page's modules import each other by site address ("/staff-crm-kit.js"): copy them to one folder, by file name.
   const folder = await mkdtemp(join(tmpdir(), 'gh-page-'));
-  const wanted = [...modules, ...late];
+  const wanted = [...modules, ...late, ...opened];
   for (const name of wanted) {
     const source = await readFile(new URL(name, dist), 'utf8');
-    await writeFile(join(folder, name.replace(/\.js$/, '.mjs')), source.replace(/(from\s+|import\s+)'\/([\w-]+)\.js'/g, (_, word, file) => {
+    await writeFile(join(folder, name.replace(/\.js$/, '.mjs')), source.replace(/\bimport\('\/([\w-]+\.js)'\)/g, (all, file) => (opened.includes(file) ? `Promise.resolve(globalThis.ghOpened['${file}'])` : all)).replace(/(from\s+|import\s+)'\/([\w-]+)\.js'/g, (_, word, file) => {
       if (!wanted.includes(file + '.js')) wanted.push(file + '.js');
       return word + "'./" + file + ".mjs'";
     }));
   }
   const load = (name) => import(pathToFileURL(join(folder, name.replace(/\.js$/, '.mjs'))).href);
   const loaded = Object.fromEntries(await Promise.all(modules.map(async (name) => [camel(name.replace(/\.js$/, '')), await load(name)])));
+  globalThis.ghOpened = Object.fromEntries(await Promise.all(opened.map(async (name) => [name, await load(name)])));
   const kit = wanted.includes('staff-crm-kit.js') ? await load('staff-crm-kit.js') : null; // null: a page of the customer
   const tidy = () => rm(folder, { recursive: true, force: true });
   if (!late.length) await tidy();
