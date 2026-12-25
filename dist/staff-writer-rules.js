@@ -14,22 +14,24 @@ const nameOf = (kind) => (kind.standard ? 'the standard text' : 'version ' + kin
 export async function rulesView(box, { owner }) {
   const content = el('div', { class: 'wr' }, note('Loading the rules…')), said = el('p', { class: 'cd-said', role: 'status', tabindex: '-1' });
   let model = null, at = 'cv', busy = false;
-  box.replaceChildren(content, said);
-  const tell = (text, error = false) => { said.textContent = text; said.toggleAttribute('data-error', error); };
+  box.replaceChildren(content);
+  const tell = (text, error = false) => { said.textContent = text; said.toggleAttribute('data-error', error); if (text) said.scrollIntoView({ block: 'nearest' }); };
   const now = () => model.kinds.find((kind) => kind.id === at);
 
   async function save(path, method, data, told, after = () => {}) {
     if (busy) return;
     busy = true;
     tell('Saving…');
-    try { model = await api(ADDRESS + '/' + at + path, { method, data: { version: now().version, ...data } }); after(); tell(told); }
+    let answer;
+    try { model = await api(ADDRESS + '/' + at + path, { method, data: { version: now().version, ...data } }); after(); answer = [told]; }
     catch (error) {
       const newer = error.answer?.current?.kinds;
       if (newer) model = error.answer.current;
-      tell(newer && typed.has(at) ? 'Somebody else changed this text meanwhile. What you typed is still in the box and is not saved. If you save it now, it takes the place of their draft.' : error.message, true);
+      answer = [newer && typed.has(at) ? 'Somebody else changed this text meanwhile. What you typed is still in the box and is not saved. If you save it now, it takes the place of their draft.' : error.message, true];
     }
     busy = false;
     draw();
+    tell(...answer);
   }
 
   async function read(number) {
@@ -67,7 +69,7 @@ export async function rulesView(box, { owner }) {
       el('p', { class: 'wr-now' }, chip(kind.standard ? 'Standard in use' : 'Version ' + kind.number + ' in use', 'good'), last ? el('span', { class: 'cd-ws-sub', text: 'Since ' + shortWhen(last.at) + ', by ' + last.actor }) : null),
       el('div', { class: 'wr-locked' }, el('h3', { text: 'Always added after the text, and stronger than it' }), el('ul', {}, model.locked.map((line) => el('li', { text: line })))),
       el('label', { class: 'es-field' }, kind.draft ? 'The draft' : 'The text', text),
-      el('div', { class: 'es-under' }, keep, count),
+      el('div', { class: 'es-under' }, keep, count), said,
       Object.keys(kind.words).length ? el('p', { class: 'cd-ws-sub wr-words' }, 'Filled in from the settings: ', Object.entries(kind.words).map(([word, label], index) => [index ? ', ' : '', el('code', { text: '{' + word + '}' }), ' ' + label]).flat()) : null,
       kind.draft ? el('section', { class: 'wr-draft' }, el('h3', { text: 'What the draft changes' }), note('Saved ' + shortWhen(kind.draftAt) + ' by ' + kind.draftBy + '. Until it is published, ' + nameOf(kind) + ' counts.'), changes(kind),
         owner ? el('label', { class: 'es-field' }, 'What changed, in a few words', why) : note('An owner publishes it.'),

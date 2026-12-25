@@ -141,12 +141,14 @@ if (!browser) { console.log('Skipped the page of the rules: no Chrome on this co
 try {
   for (const [size, shape] of Object.entries({ desktop: { width: 1280, height: 900 }, phone: { width: 390, height: 844 } })) {
     const wide = async (page) => assert.equal(await page.run('document.documentElement.scrollWidth <= innerWidth'), true, 'no wider than the page');
+    const inSight = (page, what) => page.until("(() => { const { top, bottom } = document.querySelector('.cd-said').getBoundingClientRect(); return top >= 64 && bottom <= innerHeight; })()", what + ': the answer stands where one can read it');
     const [first, second] = [await browser.open('mate', '/staff#control?view=rules', shape), await browser.open('owner', '/staff#control?view=rules', shape)];
     await first.sees('.wr-now', 'in use');
     await wide(first);
     await first.run("(() => { const box = document.querySelector('.wr textarea'); box.value = '- One line of " + size + ".'; box.dispatchEvent(new Event('input', { bubbles: true })); })()");
     await first.click('.wr button', 'Save the draft');
     await first.sees('.wr-draft', 'An owner publishes it.');
+    await inSight(first, 'saved');
     assert.equal(await first.run("[...document.querySelectorAll('.wr button')].some((one) => /Publish|again|standard/.test(one.textContent))"), false, 'an admin has no such button');
     // The owner's page is from before the draft. Reload shows it.
     await second.reload();
@@ -157,6 +159,7 @@ try {
     await second.click('.wr button', 'Publish');
     await second.sees('.cd-said', 'Published.');
     await second.sees('.wr-versions', 'Shorter for ' + size);
+    await inSight(second, 'published');
     await wide(second);
     if (size === 'phone') assert.deepEqual(await second.run("[...document.querySelectorAll('.wr :is(button, select, input)')].filter((item) => item.checkVisibility() && item.getBoundingClientRect().height < 43.5).map((item) => item.textContent.slice(0, 30))"), [], 'big enough for a finger');
     await second.click('.wr button', 'Back to the standard');

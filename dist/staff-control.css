@@ -117,6 +117,7 @@ body.staff-page .wr-now { display: flex; flex-wrap: wrap; align-items: center; g
 body.staff-page .wr-locked { display: grid; gap: 6px; padding: 12px 14px; border-radius: 12px; background: var(--g-fill); font-size: 14px; }
 body.staff-page .wr-locked ul, body.staff-page .wr-lines { display: grid; gap: 6px; padding-left: 18px; font-size: 14px; line-height: 1.45; }
 body.staff-page .wr-lines li { overflow-wrap: anywhere; }
+body.staff-page .wr > .cd-said { scroll-margin: 96px; }
 body.staff-page .wr textarea { min-height: 260px; resize: vertical; }
 body.staff-page .wr-words code { font-size: 13px; overflow-wrap: anywhere; }
 body.staff-page :is(.wr-draft, .wr-versions) { display: grid; gap: 10px; justify-items: start; padding-top: 14px; border-top: 1px solid var(--line); }
