@@ -9,7 +9,7 @@
 
 // ---------- Words of a job title ----------
 // Other ways to write the same job, for finding it: the title must hold all words of one of them.
-const FIT_SAME_JOB = [['sales development representative', 'sdr', 'business development representative', 'bdr'], ['customer success manager', 'csm'],
+const FIT_SAME_JOB = [['sales development representative', 'sdr', 'business development representative', 'bdr', 'business development executive'], ['customer success manager', 'csm'],
   ['software engineer', 'software developer', 'swe'], ['front end developer', 'frontend developer', 'front end engineer', 'frontend engineer'],
   ['back end developer', 'backend developer', 'back end engineer', 'backend engineer'], ['full stack developer', 'fullstack developer', 'full stack engineer', 'fullstack engineer'],
   ['human resources', 'hr'], ['user experience', 'ux'], ['quality assurance', 'qa']];
@@ -31,7 +31,29 @@ const FIT_PLAIN = new Set(('intern internship placement graduate grad trainee ap
 const FIT_OTHER_JOB = new Set(('manager director supervisor recruiter recruitment trainer teacher tutor lecturer coordinator administrator assistant consultant engineer analyst developer specialist executive '
   + 'representative officer technician architect designer scientist planner buyer clerk partner advisor adviser operator instructor researcher agent support').split(' '));
 
-const FIT_JOB_WORD = /(?:er|or|ist|yst|ant|ian|ive|ect|sdr|ae|csm|swe|nurse|clerk|associate|chef|admin|partner)$/;
+const FIT_JOB_WORD = /(?:er|or|ist|ista|yst|ant|ian|ive|ect|sdr|ae|csm|swe|nurse|clerk|associate|chef|admin|partner|secretary|paralegal)$/;
+// Words a hundred kinds of jobs end with. Alone they name none ("Administrator" does).
+const FIT_WIDE = new Set('manager engineer analyst developer specialist executive representative officer coordinator administrator assistant consultant scientist designer architect technician associate advisor adviser'.split(' '));
+// Two words with "and" that are one field.
+const FIT_ONE_FIELD = /^(?:health|research|learning|training|food|mergers|trust|data|environment(?:al)?)\b/i;
+
+// The jobs a customer wishes for, one by one. The form is free text: "Data/Business Analyst" is two, "Software Engineer or Developer" too, and what
+// stands in brackets is no job ("Data Analyst (SQL, Python)"), only a level is kept from there.
+function fitWishes(text) {
+  const bare = String(text || '').slice(0, 1000).replace(/\(([^()]*)\)?/g, (all, inside) => (!/,/.test(inside) && fitLevelOf(inside) ? ' ' + inside + ' ' : ' '));
+  const last = (one) => one.split(' ').at(-1), job = (one) => FIT_JOB_WORD.test(last(one).toLowerCase()), wide = (one) => FIT_WIDE.has(last(one).toLowerCase());
+  return [...new Set(jfRoles(bare).flatMap((name) => {
+    const wish = name.replace(/^(?:any(?:thing)?|something|all)\s+(?:in\s+)?/i, '').replace(/^(?:jobs?|roles?|positions?|work)\s+in\s+/i, '');
+    const parts = wish.split(/\s*\/\s*|\s+or\s+/i).map((one) => one.trim()).filter(Boolean);
+    return parts.flatMap((one, at) => {
+      // "Data/Business Analyst": the first one is an analyst too. "Software Engineer or Developer": the second one is for software too.
+      if (at < parts.length - 1 && !job(one) && wide(parts.at(-1)) && parts.at(-1).includes(' ')) return [one + ' ' + last(parts.at(-1))];
+      if (at && !one.includes(' ') && wide(one) && parts[0].includes(' ') && wide(parts[0])) return [parts[0].slice(0, parts[0].lastIndexOf(' ')) + ' ' + one];
+      const both = one.split(/\s+(?:and|&)\s+/i);
+      return both.length === 2 && job(both[0]) === job(both[1]) && !FIT_ONE_FIELD.test(one) ? both : [one];
+    });
+  }))].slice(0, FIT_WISHES);
+}
 
 const fitJoined = (text) => jfWords(String(text || '').slice(0, 200).replace(/\s*(?:\/|\band\b)\s*/gi, ' & '));
 // The words of a title in their order, the short forms and plurals folded as for duplicates (applydeskRoleKey). "&" stays: it says that what is
@@ -67,10 +89,11 @@ function fitPart(part, wanted) {
   return other ? (behind.includes('manager') ? 30 : 40) : 50 - Math.min(8, 3 * (before.length + behind.length + fitCore(between).length));
 }
 
-function fitTitle(title, roles) {
+function fitTitle(title, roles, level) {
   const cut = fitParts(title), jobs = fitWordsOf(cut, false);
   let best = { points: 0, role: null };
   for (const role of roles) {
+    if (role.only && role.only !== level) continue;
     const parts = role.field ? fitWordsOf(cut, true) : jobs;
     for (const part of parts) {
       const points = fitPart(part, role.wanted);
@@ -117,10 +140,44 @@ const FIT_LANDS = [
   ['ca', ['canada', 'ontario', 'quebec', 'british columbia'], ['toronto', 'vancouver', 'montreal', 'ottawa']], ['au', ['australia'], ['sydney', 'melbourne', 'brisbane', 'perth']], ['nz', ['new zealand'], ['auckland', 'wellington']]];
 const FIT_REGIONS = /^ (?:.* )?(?:europe|emea|eu|eea|worldwide|anywhere|global|globally) /;
 const fitHas = (line, words) => line.includes(' ' + words + ' ');
-// The country a place names itself ("Dublin, Ireland") and the ones its towns lie in. "Northern Ireland" is not Ireland.
-function fitLand(line) {
-  const plain = line.replace(/ northern ireland /g, ' gb ');
-  return { named: FIT_LANDS.find(([, names]) => names.some((name) => fitHas(plain, name)))?.[0] ?? null, towns: FIT_LANDS.filter(([, , towns]) => towns.some((town) => fitHas(plain, town))).map(([land]) => land) };
+// Parts of a town that adverts name alone. They count as the town.
+const FIT_SUBURBS = [['dublin', ['sandyford', 'leopardstown', 'blanchardstown', 'tallaght', 'dun laoghaire', 'swords', 'ballsbridge', 'citywest', 'cherrywood', 'parkwest', 'park west', 'dundrum', 'clondalkin', 'lucan', 'malahide', 'santry', 'finglas', 'ballymount',
+  'ballycoolin', 'grand canal dock', 'grand canal square', 'sandymount', 'stillorgan', 'blackrock', 'dublin airport', 'damastown', 'mulhuddart', 'clonskeagh', 'donnybrook', 'ringsend', 'ifsc']],
+['cork', ['ringaskiddy', 'little island', 'carrigtwohill', 'ballincollig', 'blackpool', 'mahon point']], ['galway', ['oranmore', 'parkmore', 'ballybrit']], ['limerick', ['raheen', 'castletroy', 'plassey', 'annacotty']]];
+// The words of an advert's place, without the way of working.
+const fitWhere = (place) => {
+  const line = jfWords(place).replace(/ (?:fully )?(?:remote|hybrid|onsite|on site) /g, ' ');
+  return line + FIT_SUBURBS.filter(([town, parts]) => !fitHas(line, town) && parts.some((part) => fitHas(line, part))).map(([town]) => town + ' ').join('');
+};
+// An American state behind a comma: "Dublin, OH", "Dublin, CA". IN, OR, ME and DE are left out: they are words, or Germany.
+const FIT_US_STATES = /,\s*(?:AZ|CA|CT|FL|GA|IL|MA|MD|MI|MN|MO|NC|NH|NJ|NV|NY|OH|PA|SC|TN|TX|UT|VA|WA|WI)(?![A-Za-z])/;
+// The countries a place names itself ("Dublin, Ireland", "UK or Ireland") and the ones its towns lie in. "Northern Ireland" is not Ireland.
+function fitLand(line, place = '') {
+  const plain = line.replace(/ northern ireland /g, ' gb '), named = FIT_LANDS.filter(([, names]) => names.some((name) => fitHas(plain, name))).map(([land]) => land);
+  if (FIT_US_STATES.test(place) && !named.includes('us')) named.push('us');
+  return { named, towns: FIT_LANDS.filter(([, , towns]) => towns.some((town) => fitHas(plain, town))).map(([land]) => land) };
+}
+// Whether a line says nothing but countries: "Ireland", "UK or Ireland".
+const fitOnlyLands = (line, named) => {
+  let rest = line;
+  for (const [id, names] of FIT_LANDS) if (named.includes(id)) for (const name of [...names].sort((a, b) => b.length - a.length)) rest = rest.replace(' ' + name + ' ', '  ');
+  return /^(?:\s|or|and|&|the)*$/.test(rest);
+};
+// Where a customer wants to work. The form is free text here too: "Greater Dublin Area", "Dublin 2", "All of Ireland", "Dublin or Cork".
+const FIT_BEFORE_PLACE = /^(?:(?:anywhere(?= in)|any county|all(?: over| of)?|greater|central|north|south|west|east|near(?: to)?|around|close to|outside|county|city of|co\.?|in|of|within)\s+)+/i;
+const FIT_BEHIND_PLACE = /(?:[\s,]+(?:city(?: cent(?:re|er))?|cent(?:re|er)|area|region|suburbs?|any county|(?:(?:and|&|or)\s+)?(?:the\s+)?(?:surround(?:s|ing)?(?:\s+(?:areas?|counties))?|nearby)|only|preferred|if possible|\d{1,2}w?))+$/i;
+function fitWherever(text) {
+  const wishes = String(text || '').slice(0, 1000).replace(/[()]/g, ' ').split(/[,;|\n]+/).map((one) => one.replace(/\s+/g, ' ').trim().replace(FIT_BEHIND_PLACE, '')).flatMap((one) => one.split(/\s*\/\s*|\s+(?:or|and|&)\s+/i)).filter(Boolean);
+  const move = (one) => /\b(?:relocat\w*|willing to move|no preference|flexible)\b/i.test(one), places = [];
+  for (const wish of wishes.filter((one) => !move(one))) {
+    const name = wish.replace(FIT_BEFORE_PLACE, '').replace(FIT_BEHIND_PLACE, ''), words = jfWords(name), land = fitLand(words), country = land.named.length && fitOnlyLands(words, land.named) ? land.named[0] : null;
+    // "Dublin, Ireland" is one place: the country only says where the town is. "Ireland, Dublin" and "Dublin, anywhere in Ireland" are two.
+    if (country && name === wish && places.some((place) => !place.country && place.lands.includes(country))) continue;
+    // The town alone, when more was written around it.
+    const town = country ? null : FIT_LANDS.filter(([id]) => !land.named.length || land.named.includes(id)).flatMap(([, , towns]) => towns).find((one) => fitHas(words, one));
+    if (words.trim()) places.push({ name, words: town ? ' ' + town + ' ' : words, country, lands: land.named.length ? land.named : land.towns });
+  }
+  return { places, moves: wishes.some(move) };
 }
 const FIT_REMOTE = / (?:fully )?(?:remote|remotely|work from home|wfh|telecommute|home based) /;
 function fitWay(mode, place, title) {
@@ -136,25 +193,24 @@ function fitWay(mode, place, title) {
 // profile: what they confirmed (application_permissions.profile_json). today: the Irish date. person.declined: fitDeclinedKeys.
 function fitPerson(profile, today) {
   const list = (value) => String(value || '').split(/[,;|\n]+/).map((one) => one.replace(/\s+/g, ' ').trim()).filter(Boolean);
-  const roles = jfRoles(profile.roles).map((name) => ({ name, wanted: [...new Set(fitCore(fitTokens(name)))], level: fitLevelOf(name) })).filter((role) => role.wanted.length)
-    .map((role) => ({ ...role, field: !FIT_JOB_WORD.test(role.wanted.at(-1)) }));
+  const wishes = fitWishes(profile.roles).map((name) => ({ name, wanted: [...new Set(fitCore(fitTokens(name)))].filter((word) => !JF_JOINING.has(word)), level: fitLevelOf(name) }));
+  // "Manager" or "Graduate programme" alone would fit every other job, so they are left out and the page says so.
+  // "Graduate Engineer" is a wish for adverts of that level (only).
+  const bare = ({ wanted }) => wanted.length === 1 && wanted[0] !== 'administrator' && FIT_WIDE.has(wanted[0]), wide = (role) => !role.wanted.length || (bare(role) && !role.level);
+  const roles = wishes.filter((role) => !wide(role)).map((role) => ({ ...role, only: bare(role) ? role.level : null, field: !FIT_JOB_WORD.test(role.wanted.at(-1)) }));
   const chosen = profile.seniority ? FIT_WANTED[detailsLevel(profile.seniority)] : null;
   const named = roles.map((role) => FIT_RANK[role.level]).filter((rank) => rank !== undefined);
   const levels = chosen || named.length ? [Math.min(...(chosen || []), ...named), Math.max(...(chosen || []), ...named)] : null;
-  const wishes = list(profile.locations);
-  const places = wishes.map((name) => {
-    const words = jfWords(name.replace(/^\s*(?:anywhere|all|all of|county|co\.?)\s+(?:in\s+)?/i, '')), land = fitLand(words);
-    return { name: name.replace(/^anywhere in /i, ''), words, country: FIT_LANDS.find(([id, names]) => id === land.named && names.some((one) => words === ' ' + one + ' '))?.[0] ?? null, lands: land.named ? [land.named] : land.towns };
-  });
+  const { places, moves } = fitWherever(profile.locations);
   const skills = list(profile.skills).map((name) => ({ name, words: jfWords(name) })).filter((skill) => skill.words.length > 3 || /[^ a-z]/.test(skill.words)).slice(0, 60);
   const speaks = new Set(['en']);
   for (const entry of Array.isArray(profile.languages) ? profile.languages : []) {
     const known = FIT_LANGUAGES.get(jfWords(entry?.language).trim().split(' ')[0]);
     if (known && !['A1', 'A2'].includes(entry.level)) speaks.add(known.code); // a job that asks for it needs more than the first steps
   }
-  return { roles, levels, speaks, skills, today, places, anywhere: wishes.some((name) => /^(?:anywhere|worldwide|any|everywhere)$/i.test(name)), home: fitLand(jfWords(profile.city)).towns,
+  return { roles, tooWide: wishes.filter(wide).map((role) => role.name), levels, speaks, skills, today, places, anywhere: places.some(({ name }) => /^(?:anywhere|worldwide|any|everywhere)$/i.test(name)), home: fitLand(jfWords(profile.city)).towns,
     ways: new Set([['remote', /remote/i], ['hybrid', /hybrid/i], ['office', /on.?site|office/i]].filter(([, words]) => words.test(profile.workModes || '')).map(([way]) => way)),
-    moves: profile.relocate === 'yes', sponsor: profile.sponsorship === 'needs', leftOut: list(profile.exclusions).map((name) => ({ key: applydeskCompanyKey(name), words: jfWords(name) })).filter(({ key }) => key.length > 1), declined: [] };
+    moves: moves || profile.relocate === 'yes', sponsor: profile.sponsorship === 'needs', leftOut: list(profile.exclusions).map((name) => ({ key: applydeskCompanyKey(name), words: jfWords(name) })).filter(({ key }) => key.length > 1), declined: [] };
 }
 // The roles of a customer the team said no to, newest first ([{ company, role, location, reason }]), as a job is compared with them.
 const fitDeclinedKeys = (roles) => roles.map((role) => ({ reason: role.reason, company: applydeskCompanyKey(role.company), words: fitCore(fitTokens(role.role)).join(' '), level: fitLevelOf(role.role), place: jfTown(role.location).toLowerCase() }));
@@ -163,45 +219,48 @@ const fitDeclinedKeys = (roles) => roles.map((role) => ({ reason: role.reason, c
 // stricter than fitJob, which sees whatever is left (check-job-fits.mjs compares the two). null: no limit.
 const FIT_LEVEL_SIGNS = { intern: ['intern', 'interns', 'internship'], graduate: ['graduate', 'trainee', 'grad'], junior: ['junior', 'jr', 'jnr', 'entry level'], mid: ['mid', 'intermediate', 'ii'], senior: ['senior', 'sr', 'snr', 'iii', 'iv', 'experienced'], lead: ['principal', 'lead', 'leader', 'supervisor'], head: ['director', 'head of', 'vice president', 'vp', 'general manager'] };
 const FIT_UNCLEAR = new Set(['grad', 'graduate', 'lead', 'leader', 'mid', 'ii', 'iii', 'iv', 'experienced', 'vp']); // may mean something else, so they never sort a job out
-const FIT_FAR = ['remote', 'remotely', 'work from home', 'wfh', 'telecommute', 'home based', 'hybrid', 'on site', 'onsite'];
+const FIT_FAR = ['remote', 'remotely', 'work from home', 'wfh', 'telecommute', 'home based', 'hybrid', 'on site', 'onsite', 'multiple', 'various', 'several', 'nationwide', 'countrywide'];
 function fitSieve({ levels, places, home, anywhere, moves }) {
   const whole = (words) => words.map((word) => ' ' + word + ' '), out = (rank) => Boolean(levels) && Math.max(levels[0] - rank, rank - levels[1]) > 1;
   const far = Object.keys(FIT_RANK).filter((level) => out(FIT_RANK[level])), near = Object.keys(FIT_RANK).filter((level) => !out(FIT_RANK[level]));
   const lands = FIT_LANDS.filter(([id]) => home.includes(id) || places.some((place) => place.lands.includes(id))), whichever = moves || places.some((place) => place.country);
+  const suburbs = FIT_SUBURBS.filter(([town]) => (whichever && lands.some(([id]) => id === 'ie')) || places.some(({ words }) => words === ' ' + town + ' ')).flatMap(([, parts]) => parts);
   return { off: far, offWords: whole(far.flatMap((level) => FIT_LEVEL_SIGNS[level]).filter((word) => !FIT_UNCLEAR.has(word))), keepWords: whole(near.flatMap((level) => FIT_LEVEL_SIGNS[level])),
-    ...(anywhere ? {} : { places: [...places.map((place) => place.words), ...whole(FIT_FAR), ...(whichever ? whole(lands.flatMap(([, names, towns]) => [...names, ...towns])) : [])], lands: whole(lands.flatMap(([, names]) => names)), towns: whole(lands.flatMap(([, , towns]) => towns)) }) };
+    ...(anywhere ? {} : { places: [...places.map((place) => place.words), ...whole([...FIT_FAR, ...suburbs]), ...(whichever ? whole(lands.flatMap(([, names, towns]) => [...names, ...towns])) : [])], lands: whole(lands.flatMap(([, names]) => names)), towns: whole(lands.flatMap(([, , towns]) => towns)) }) };
 }
 
 // The words a title must hold to be looked at, as the database looks for them (jfNeedle): one list for every way to write a wanted title.
 function fitNeedles(person) {
   const ways = person.roles.flatMap(({ name }) => {
-    const line = jfWords(name);
+    const line = jfWords(name).replace(/ (?:entry|mid) level /g, ' '); // the level is compared by itself (FIT_LEVELS)
     const same = FIT_SAME_JOB.flatMap((group) => group.filter((one) => fitHas(line, one)).slice(0, 1).flatMap((one) => group.map((other) => line.replace(' ' + one + ' ', ' ' + other + ' '))));
     return [line, ...same].map((one) => [...new Set(one.trim().split(' '))].filter((word) => word !== '&' && !JF_JOINING.has(word) && !FIT_PLAIN.has(word)).slice(0, JF_ROLE_WORDS));
   });
   return [...new Set(ways.filter((words) => words.length).map((words) => JSON.stringify(words.map((word) => jfNeedle(word.length > 4 && word.endsWith('s') && !word.endsWith('ss') ? word.slice(0, -1) : word)))))].map((text) => JSON.parse(text)).slice(0, FIT_WAYS);
 }
 
+const FIT_MANY = / (?:multiple|various|several) (?:locations?|sites?|offices?|cities) | (?:nation|country)wide /;
 function fitPlace(job, person) {
-  const line = jfWords(job.place).replace(/ (?:fully )?(?:remote|hybrid|onsite|on site) /g, ' '), way = fitWay(job.mode, job.place, job.title);
+  const line = fitWhere(job.place), way = fitWay(job.mode, job.place, job.title);
   const onlyRemote = person.ways.size === 1 && person.ways.has('remote');
   if (onlyRemote && way && way !== 'remote') return { stop: 'not remote' };
   const strange = onlyRemote && !way ? 'Remote not stated' : person.ways.size && way && !person.ways.has(way) ? { remote: 'Remote', hybrid: 'Hybrid', office: 'On site' }[way] + ', not what they chose' : '';
   const at = (points, why) => ({ points: strange ? Math.min(points, 8) : points, why: strange ? [why, strange] : [why] });
   if (!line.trim()) return way === 'remote' ? at(15, 'Remote') : at(8, 'Place not stated');
-  const land = fitLand(line);
+  const land = fitLand(line, job.place), { named, towns } = land;
+  if (FIT_MANY.test(line) && !named.length && !towns.length) return at(8, 'Place not stated');
   // "Dublin, Ohio": the town is right and the country is not. Of several places one is enough.
   const several = /[/;|&]|\bor\b|\band\b/i.test(job.place);
-  const hit = person.places.find((place) => (place.country ? land.named === place.country || (!land.named && land.towns.includes(place.country)) || (several && land.towns.includes(place.country))
-    : line.includes(place.words) && (several || !land.named || !place.lands.length || place.lands.includes(land.named))));
+  const hit = person.places.find((place) => (place.country ? named.includes(place.country) || ((several || !named.length) && towns.includes(place.country))
+    : line.includes(place.words) && (several || !named.length || !place.lands.length || place.lands.some((one) => named.includes(one)))));
   if (hit) return at(15, hit.name);
   if (person.anywhere) return at(15, 'Any place');
   const near = new Set([...person.places.flatMap((place) => place.lands), ...person.home]);
-  const lands = land.named ? [land.named, ...(several ? land.towns : [])] : land.towns;
+  const lands = named.length ? [...named, ...(several ? towns : [])] : towns;
   if (way === 'remote') return FIT_REGIONS.test(line) || lands.some((one) => near.has(one)) ? at(15, 'Remote') : lands.length ? { stop: 'remote in another country' } : at(8, 'Remote, country not clear');
   if (!lands.some((one) => near.has(one))) return { stop: 'another place' };
   // Only the country is known, or it is another town and they would move.
-  if (land.named && !land.towns.length && FIT_LANDS.some(([id, names]) => id === land.named && names.some((name) => line === ' ' + name + ' '))) return at(8, 'Town not stated');
+  if (named.length && !towns.length && fitOnlyLands(line, named)) return at(8, 'Town not stated');
   return person.moves ? at(5, 'They would have to move') : { stop: 'another place' };
 }
 
@@ -225,7 +284,7 @@ function fitDeclined(job, person, level) {
 // query (closed, past its date, the title without the words) and the one behind it is the employer and title within 90 days (jobsFillTick).
 function fitJob(job, person) {
   if (job.validUntil && job.validUntil < person.today) return { stop: 'past its date' };
-  const title = fitTitle(job.title, person.roles);
+  const level = job.level || fitLevelOf(job.title), title = fitTitle(job.title, person.roles, level);
   if (!title.points) return { stop: 'another job' };
   if (person.leftOut.some(({ key, words }) => applydeskCompanyKey(job.company) === key || jfWords(job.company).startsWith(words))) return { stop: 'employer left out' };
   const why = [title.points > 44 ? 'Title fits' : 'Title close to ' + title.role.name];
@@ -238,7 +297,6 @@ function fitJob(job, person) {
   if (written.length && !written.some((code) => person.speaks.has(code))) return { stop: 'written in ' + written.map(fitLanguageName).join(' and ') };
   if (person.sponsor && job.visa === 'refuses') return { stop: 'no sponsorship' };
   // Level.
-  const level = job.level || fitLevelOf(job.title);
   let points = 8;
   if (!level || !person.levels) why.push(level ? 'Level: ' + FIT_LEVEL_WORDS[level] : 'Level not stated');
   else {
@@ -273,6 +331,7 @@ function jobFitsPlan(settings, dailyCap) {
 const FIT_MARK = 'jobs-fill';                // automation_state: how far every customer was looked after, and jobs-fill:<customer> for one
 const FIT_CUSTOMERS = 4;                     // looked after in one run of the 5-minute check
 const FIT_WAYS = 40;                         // ways to write the wanted titles that are looked for: D1 takes an expression of 100 levels
+const FIT_WISHES = 12;                       // wanted titles, when one entry held two
 const FIT_JOBS = 60;                         // jobs scored in one run, for all of them together: about 5 of the 10 ms of processor time
 const FIT_ROWS_A_DAY = 2000000;             // rows it may read in a day, of the 5 million the database gives; the first look at 200 customers takes some days
 const FIT_WAIT_MS = 60000;                   // a job is looked at when it is a minute old, so none that is just being saved is passed over

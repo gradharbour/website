@@ -54,6 +54,7 @@ is('Software Engineer Intern', senior, 'level internship');
 // Short forms are found from the long ones and the other way round.
 is('SDR, UK Market', customer({ roles: 'Sales Development Representative' }), 80);
 is('Business Development Representative', customer({ roles: 'SDR' }), 80);
+is('Business Development Executive', customer({ roles: 'Business Development Representative' }), 80);
 is('Human Resources Administrator (Maternity Cover)', customer({ roles: 'HR Administrator' }), 80);
 is('HR/Payroll Administrator', customer({ roles: 'HR Administrator' }), 80);
 is('Front End Developer', customer({ roles: 'Frontend Engineer' }), 80);
@@ -113,6 +114,54 @@ const london = customer({ roles: 'Marketing Manager', locations: 'London', city:
 is('Senior Marketing Manager', london, 90, { place: 'London, United Kingdom' });
 is('Senior Marketing Manager', london, 'another place');
 is('Senior Marketing Manager', london, 'another place', { place: 'London, Ontario' });
+// The form is free text, and people do not write a list the way a computer wants it. Every line here found nothing, or everything, on 25 Dec 2026.
+const names = (roles) => customer({ roles }).roles.map((role) => role.name);
+assert.deepEqual(names('Data Analyst / Business Analyst'), ['Data Analyst', 'Business Analyst']);
+assert.deepEqual(names('Data/Business Analyst'), ['Data Analyst', 'Business Analyst']);
+assert.deepEqual(names('Software Engineer or Developer'), ['Software Engineer', 'Software Developer']);
+assert.deepEqual(names('Data Analyst or Accountant'), ['Data Analyst', 'Accountant'], 'an accountant is a job of its own');
+assert.deepEqual(names('HR / Recruitment, Sales and Marketing'), ['HR', 'Recruitment', 'Sales', 'Marketing']);
+assert.deepEqual(names('Health and Safety Officer, Learning & Development'), ['Health and Safety Officer', 'Learning & Development'], 'one field with two words');
+assert.deepEqual(names('Data Analyst (SQL, Python), Nurse'), ['Data Analyst', 'Nurse'], 'what stands in brackets is no job');
+is('Business Analyst', customer({ roles: 'Data/Business Analyst' }), 80);
+is('Python Developer', customer({ roles: 'Data Analyst (SQL, Python)' }), 'another job');
+is('Sales Development Representative', customer({ roles: 'Sales Development Representative (SDR)' }), 80);
+is('Graduate Data Analyst', customer({ roles: 'Entry level Data Analyst' }), 80, {}, 'the level is not a word of the title');
+is('Graduate Data Analyst', customer({ roles: 'Data Analyst (entry level)', seniority: '' }), 85);
+is('Head of Marketing', customer({ roles: 'Head of Marketing', seniority: 'lead' }), 80);
+is('Digital Marketing Executive', customer({ roles: 'Jobs in marketing' }), 75);
+is('Barista', customer({ roles: 'Barista' }), 80);
+is('Barista Trainer', customer({ roles: 'Barista' }), 'another job');
+// One word that a hundred kinds of jobs end with is no wish: it would suggest all of them.
+for (const roles of ['Manager', 'Engineer', 'Analyst', 'Graduate programme', 'Internship']) {
+  assert.deepEqual([names(roles), customer({ roles }).tooWide], [[], [roles]]);
+  is('Sales Manager', customer({ roles }), 'another job');
+}
+assert.deepEqual([names('Developer, Data Analyst'), customer({ roles: 'Developer, Data Analyst' }).tooWide], [['Data Analyst'], ['Developer']]);
+// With a level it is one, for the adverts that say that level. And "Administrator" is a job of its own (it is on the team's list of roles).
+const graduates = customer({ roles: 'Graduate Engineer' });
+is('Graduate Civil Engineer', graduates, 80);
+is('Civil Engineer', graduates, 80, { level: 'graduate' });
+is('Civil Engineer', graduates, 'another job');
+is('Office Administrator', customer({ roles: 'Administrator' }), 80);
+const { ROLES } = await import('../dist/staff-lists.js');
+for (const roles of ROLES) is(roles, customer({ roles }), 80, { level: null }, 'every role on the team’s list finds itself');
+// Places, the same.
+for (const locations of ['Greater Dublin', 'Greater Dublin Area', 'Dublin 2', 'Dublin City', 'Dublin City Centre', 'Co. Dublin', 'County Dublin', 'Dublin and surrounding areas', 'Dublin or remote', 'Dublin/Cork', 'Cork & Dublin', 'South Dublin', 'Dublin (preferred)', 'All of Ireland', 'Ireland (any county)', 'Anywhere in Ireland', 'Republic of Ireland']) {
+  is('Data Analyst', customer({ locations }), 85, {}, 'for ' + locations);
+  is('Data Analyst', customer({ locations }), 'another place', { place: 'Berlin, Germany' }, 'for ' + locations);
+}
+for (const place of ['Sandyford', 'Blanchardstown', 'D\u00fan Laoghaire', 'Grand Canal Dock', 'Swords, Ireland']) is('Data Analyst', graduate, 85, { place }, 'in ' + place);
+is('Data Analyst', customer({ locations: 'Dublin, Ireland' }), 'another place', { place: 'Cork, Ireland' }, 'the country only says which Dublin');
+is('Data Analyst', customer({ locations: 'Ireland, Dublin' }), 85, { place: 'Cork, Ireland' });
+is('Data Analyst', customer({ locations: 'Dublin, open to relocate' }), 70, { place: 'Cork, Ireland' });
+is('Data Analyst', graduate, 'another place', { place: 'Dublin, CA' }, 'California');
+is('Data Analyst', graduate, 'another place', { place: 'Dublin, OH' });
+is('Data Analyst', graduate, 75, { place: 'Multiple locations' });
+is('Data Analyst', graduate, 'another place', { place: 'Multiple locations, India' });
+is('Data Analyst', graduate, 75, { place: 'UK or Ireland' }, 'which town is not said');
+is('Data Analyst', graduate, 85, { place: 'UK or Ireland', mode: 'remote' });
+is('Data Analyst', customer({ locations: 'Paris', city: 'Paris' }), 85, { place: 'Paris, Île-de-France' });
 // Left out, too late, old.
 is('Data Analyst', customer({ exclusions: 'Acme Ltd; Meta' }), 'employer left out');
 is('Data Analyst', customer({ exclusions: 'Acme Ltd; Meta' }), 80, { company: 'Metalworks' }, 'Metalworks is not Meta');
@@ -337,18 +386,18 @@ assert.equal(count("SELECT COUNT(*) AS n FROM matches WHERE candidate_id = 'c3'"
   sql.exec('DELETE FROM job_finds');
   const titles = ['Data Analyst', 'Senior Data Analyst', 'Data Analyst Intern', 'Graduate Data Analyst', 'Junior Data Analyst', 'Data Analyst II', 'Lead Data Analyst', 'Principal Data Analyst', 'Head of Data Analyst Team', 'Trainee Data Analyst',
     'Junior/Senior Data Analyst', 'Data Analyst (Remote)', 'Entry Level Data Analyst', 'Data Analyst, Lead Generation', 'Senior Graduate Data Analyst', 'Director, Data Analyst', 'Data Analyst Internship', 'Sr Data Analyst', 'Data Analyst - Hybrid', 'Mid Level Data Analyst', 'Experienced Data Analyst'];
-  const places = ['', 'Dublin', 'Dublin, Ireland', 'Dublin, Ohio', 'Cork', 'Cork, Ireland', 'Cork or Dublin', 'Ireland', 'Remote', 'Remote, Ireland', 'Remote, United States', 'Europe', 'London', 'Belfast, Northern Ireland', 'München', 'Berlin, Germany', 'Germany', 'Hybrid', 'On site', 'Springfield', 'Dublin 2', 'Galway / London'];
+  const places = ['', 'Dublin', 'Dublin, Ireland', 'Dublin, Ohio', 'Cork', 'Cork, Ireland', 'Cork or Dublin', 'Ireland', 'Remote', 'Remote, Ireland', 'Remote, United States', 'Europe', 'London', 'Belfast, Northern Ireland', 'München', 'Berlin, Germany', 'Germany', 'Hybrid', 'On site', 'Springfield', 'Dublin 2', 'Galway / London', 'Sandyford', 'Little Island', 'Multiple locations', 'Nationwide', 'Dublin, CA', 'UK or Ireland', 'Paris, Île-de-France'];
   for (const title of titles) for (const place of places) for (const mode of ['', 'remote', 'hybrid', 'office']) for (const level of [null, ...(place === 'Dublin' ? ['intern', 'senior', 'lead', 'junior'] : [])]) find(title, { place, mode, level });
   const everyJob = rows('SELECT id, title, company, place, mode, level, fresh_on AS freshOn FROM job_finds');
   let sorted = 0;
-  for (const extra of [{}, { seniority: 'mid' }, { seniority: 'senior' }, { seniority: 'lead' }, { seniority: '', roles: 'Data Analyst, Senior Data Analyst' }, { locations: 'Ireland' }, { locations: 'Cork, London' }, { locations: 'Berlin', city: 'Berlin', relocate: 'yes' }, { locations: 'Anywhere' }, { locations: 'Munich', city: 'Galway' }]) {
+  for (const extra of [{}, { seniority: 'mid' }, { seniority: 'senior' }, { seniority: 'lead' }, { seniority: '', roles: 'Data Analyst, Senior Data Analyst' }, { locations: 'Ireland' }, { locations: 'Cork, London' }, { locations: 'Berlin', city: 'Berlin', relocate: 'yes' }, { locations: 'Anywhere' }, { locations: 'Munich', city: 'Galway' }, { locations: 'Greater Dublin Area, Remote' }, { locations: 'Dublin, open to relocate' }, { locations: 'Dublin, Ireland' }]) {
     const who = customer(extra);
     const asked = await P.forCustomer((query, ...args) => new Statement(query).bind(...args).read().results, 'anna', who, false, {}, { at: '9999', id: 0 }, 100000);
     const kept = new Set(asked.map((row) => row.id));
     for (const row of everyJob) if (!kept.has(row.id)) assert.ok(P.fit(row, who).stop, JSON.stringify([extra, row, P.fit(row, who)]));
     sorted += everyJob.length - kept.size;
   }
-  assert.ok(sorted > everyJob.length * 3, 'and it sorts out many: ' + sorted + ' of ' + everyJob.length * 10);
+  assert.ok(sorted > everyJob.length * 3, 'and it sorts out many: ' + sorted + ' of ' + everyJob.length * 13);
   sql.exec('ROLLBACK');
 }
 
