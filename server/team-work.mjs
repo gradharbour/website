@@ -4,12 +4,18 @@
 //   GET /api/staff/work          my work. ?person=shared the shared list, ?person=<email> a colleague's (owners and admins),
 //                                ?customers=a,b only these customers again (up to 20), ?kinds=website,call,chat,task only these kinds again
 //   GET /api/staff/work/team     what everybody has, and what nobody has (owners and admins)
+//   GET /api/staff/work/board    the same work in four columns: ?person= me (everybody may), all, none or an email, ?by=me what I gave to others,
+//                                ?kind= one or several kinds, ?done= today, 7 or 30 days of what is finished
+//   GET /api/staff/work/history  what happened with one piece: ?kind=&id=. That of a role is its own timeline (role-timeline.mjs)
 //   POST /api/staff/work/assign  give items to somebody, give them back, set a due day, undo
+//   POST /api/staff/work/status  another status for one or several tasks, undo
 //   POST /api/staff/work/leads   who is the lead of these customers (owners and admins)
 //   POST /api/staff/work/share   share roles or customers out: first a preview, then the same choice with its plan (owners and admins)
 //   GET, PATCH /api/staff/work/people/<email>   days away, who covers, roles a day, morning email: the own ones, an owner everybody's
 //   GET, PATCH /api/staff/work/settings         the values for everybody (an owner changes them)
-// A person with the role "bookings" gets website messages, WhatsApp chats and their own tasks, and nothing about a role, a customer or a lead.
+// A person with the role "bookings" gets website messages, WhatsApp chats and their own tasks, and nothing about a role, a customer or a lead. One with
+// "applications" gets roles to apply for and their own tasks, and no lead by name. Somebody has to decide on a role first: until then a role that was given
+// to a person with "applications" is still with its lead, or on the shared list (workOwn).
 
 // The emails about work: each person gets one in the morning (workMorning). A role that needs a person is told to who has it (workNeedsDigest).
 // The reminder counts only what nobody has (applydeskTeamReminder). A chat or a task given to somebody sends an email only when that is on in
@@ -54,8 +60,9 @@ function workDays(today, days, off) {
 
 // ---------- Who has an item ----------
 // What a person's role must allow to hold a kind of work of their own. A lead can always open customers ('ops').
-const WORK_GROUPS = { role: 'ops', support: 'ops', call: 'ops', 'follow-up': 'ops', draft: 'ops', service: 'ops', website: 'desk', chat: 'desk', task: 'task' };
-const WORK_NEED = { ops: 'ops', desk: 'bookings', task: 'tasks' };
+const WORK_GROUPS = { role: 'apply', support: 'ops', call: 'ops', 'follow-up': 'ops', draft: 'ops', service: 'ops', website: 'desk', chat: 'desk', task: 'task' };
+const WORK_NEED = { ops: 'ops', apply: 'apply', desk: 'bookings', task: 'tasks' };
+const WORK_RIGHTS = ['ops', 'apply', 'bookings']; // what open work asks of a person, beside their own tasks
 
 // The team today: { today, settings, assignMail, people: email -> { email, role, away, limit, mail }, does: group -> email -> who does
 // that person's work today }. Somebody who is away is covered by one person, or by nobody when that one can not act either.
@@ -71,16 +78,18 @@ function workTeamOf(team, rows, saved, today = todayInDublin()) {
     if (!roleCan(role).includes(need)) return [email, null];
     if (!away) return [email, email];
     const cover = people.get(away.cover);
-    // A task may be read by its own person and by those who see every task, so only one of them can cover it.
-    return [email, cover && !cover.away && roleCan(cover.role).includes(group === 'task' ? 'tasks-all' : need) ? cover.email : null];
+    // A task may be read by its own person and by those who see every task, so only one of them can cover it. The roles of an owner or an admin
+    // are also those that wait for a decision, so nobody who only applies covers them.
+    return [email, cover && !cover.away && roleCan(cover.role).includes(group === 'task' ? 'tasks-all' : group === 'apply' && roleCan(role).includes('ops') ? 'ops' : need) ? cover.email : null];
   }))]));
   // The screens name who covers: only somebody who really does this work today, not a colleague who is away as well or who left.
-  for (const { email, role, away } of people.values()) if (away) away.cover = does[roleCan(role).includes('ops') ? 'ops' : 'desk'].get(email) ?? null;
-  return { today, settings, people, rows: own, does, assignMail: crmSettingOf('tasks', saved.get('tasks') ?? null).assignMail };
+  for (const { email, role, away } of people.values()) if (away) away.cover = does[['ops', 'apply', 'desk'].find((group) => roleCan(role).includes(WORK_NEED[group]))].get(email) ?? null;
+  const appliers = new Set([...people.values()].filter(({ role }) => applyOnly(roleCan(role))).map(({ email }) => email));
+  return { today, settings, people, rows: own, does, appliers, assignMail: crmSettingOf('tasks', saved.get('tasks') ?? null).assignMail };
 }
 // The one place that says who has an item: its own person or who covers for them, else the lead of its customer or who covers for the lead,
 // else nobody, which is the shared list. The queries below follow the same rule (workBelongs).
-const workPerson = (own, lead, kind, team) => (own && team.does[WORK_GROUPS[kind]].get(own)) || (lead && team.does.ops.get(lead)) || null;
+const workPerson = (own, lead, kind, team, step = '') => (own && !(step === 'ready-to-decide' && team.appliers.has(own)) && team.does[WORK_GROUPS[kind]].get(own)) || (lead && team.does.ops.get(lead)) || null;
 const workName = (email) => { const name = email.split(/[@.+_-]/)[0]; return name.charAt(0).toUpperCase() + name.slice(1); };
 // Why an item is on the shared list.
 function workNobody(own, lead, team) {
@@ -112,13 +121,15 @@ const WORK_OPEN = "('ready-to-decide', 'ready-to-apply', 'needs-person')";
 // The team's own name for a customer; the longer way round is asked only when the profile has none.
 const workCustomer = () => `c.id AS customer, CASE WHEN c.id IS NOT NULL THEN COALESCE(NULLIF(trim(p.name), ''), (SELECT ${CUSTOMER_NAME} FROM (SELECT 1) ${customerNameJoins('c.id')}), 'A customer') END AS name, c.lead_email AS lead`;
 const workNotLeaving = (id) => `NOT EXISTS (SELECT 1 FROM service_deletion_requests x WHERE x.candidate_id = ${id})`;
+// The own person of a role as far as it counts today: nobody who only applies has a role that is not decided. In SQL for the questions here (workValues).
+const workOwn = "CASE WHEN q.state = 'ready-to-decide' AND q.assignee_email " + workIn('appliers') + ' THEN NULL ELSE q.assignee_email END';
 const WORK_OVER = "(m.decision = 'declined' OR m.withdrawn_at IS NOT NULL OR m.closed_at IS NOT NULL)";
 const workHot = (since) => `(${since} < :message_soon) + (${since} < :message_late)`;
 
 // Each kind of work: who its own person is, which rows are open, and how it is told. hot: 2 late, 1 today, 0 later. The plus signs and the
 // CROSS JOINs keep SQLite from reading all old rows. of: its column with the customer, where that is not c.id. most: how many are sent; the counts are of all.
 const WORK_KINDS = {
-  role: { own: 'q.assignee_email', most: 300, order: "stopped, hot DESC, step <> 'needs-person', COALESCE(due, since)",
+  role: { own: 'q.assignee_email', person: workOwn, most: 300, order: "stopped, hot DESC, step <> 'needs-person', COALESCE(due, since)",
     what: () => `q.match_id AS id, m.role || ' at ' || m.company AS title, q.state AS step, q.reason, q.due_on AS due, q.state_at AS since,
       CASE WHEN q.taken_at > :cut THEN q.taken_by END AS taken, q.taken_at AS takenAt,
       CASE WHEN q.due_on IS NOT NULL THEN (q.due_on <= :today) + (q.due_on < :today) ELSE (q.state_at < :role_soon) + (q.state_at < :role_late) END AS hot,
@@ -150,19 +161,20 @@ const WORK_KINDS = {
 };
 const WORK_NAMES = 'LEFT JOIN candidate_profiles p ON p.candidate_id = c.id';
 // Which roles, by the shortest way to them: those of the people whose work this is, those of their customers, and those this person has open.
-const WORK_MY_ROLES = `SELECT match_id FROM applydesk_queue WHERE assignee_email ${workIn('mine_ops')} AND state IN ${WORK_OPEN}
-  UNION SELECT o.match_id FROM candidates l CROSS JOIN applydesk_queue o ON o.candidate_id = l.id AND o.state IN ${WORK_OPEN} WHERE l.lead_email ${workIn('mine_ops')} AND (o.assignee_email IS NULL OR o.assignee_email NOT ${workIn('does_ops')})
+const WORK_MY_ROLES = `SELECT match_id FROM applydesk_queue WHERE assignee_email ${workIn('mine_apply')} AND state IN ${WORK_OPEN}
+  UNION SELECT o.match_id FROM candidates l CROSS JOIN applydesk_queue o ON o.candidate_id = l.id AND o.state IN ${WORK_OPEN} WHERE l.lead_email ${workIn('mine_ops')} AND (o.assignee_email IS NULL OR o.assignee_email NOT ${workIn('does_apply')} OR (o.state = 'ready-to-decide' AND o.assignee_email ${workIn('appliers')}))
   UNION SELECT match_id FROM applydesk_queue WHERE taken_by = :me AND taken_at > :cut AND state IN ${WORK_OPEN}`;
 const WORK_THEIR_ROLES = `SELECT match_id FROM applydesk_queue WHERE candidate_id ${workIn('customers')} AND state IN ${WORK_OPEN}`;
 
 // The open items of one kind that a person has (or the shared list), the most urgent first, with the counts of all beside them. A role this
 // person has open now although it is somebody else's stands in the list and in no count.
-function workList(kind, { shared = false, customers = false } = {}) {
-  const { own, of = 'c.id', most, what, from, where, order } = WORK_KINDS[kind], group = WORK_GROUPS[kind], role = kind === 'role';
-  const place = (shared ? workShared : workBelongs)(own, group), only = customers ? ` AND ${of} ${workIn('customers')}` : '';
+// decides: false for a person who only applies, who reads no role that waits for a decision.
+function workList(kind, { shared = false, customers = false, decides = true } = {}) {
+  const { own, person = own, of = 'c.id', most, what, from, where, order } = WORK_KINDS[kind], group = WORK_GROUPS[kind], role = kind === 'role';
+  const place = (shared ? workShared : workBelongs)(person, group), only = customers ? ` AND ${of} ${workIn('customers')}` : '';
   const rows = !role ? customers : shared ? null : customers ? WORK_THEIR_ROLES : WORK_MY_ROLES;
   const inner = `SELECT ${what()}, ${own} AS own, ${workCustomer()}, ${role && !shared ? place : '1'} AS mine FROM ${from(rows)} ${WORK_NAMES}
-    WHERE ${where}${role && !shared ? customers ? ` AND (${place} OR (q.taken_by = :me AND q.taken_at > :cut))` : '' : ' AND ' + place}${only}`;
+    WHERE ${where}${role && !shared ? customers ? ` AND (${place} OR (q.taken_by = :me AND q.taken_at > :cut))` : '' : ' AND ' + place}${only}${role && !decides ? " AND q.state <> 'ready-to-decide'" : ''}`;
   const open = role ? 'mine AND NOT stopped' : 'mine';
   return `WITH w AS MATERIALIZED (${inner}) SELECT *, SUM(${open}) OVER () AS allOpen, SUM((${open}) AND hot = 2) OVER () AS allLate, SUM((${open}) AND hot = 1) OVER () AS allSoon, ${role ? 'SUM(mine AND stopped) OVER ()' : '0'} AS allStopped
     FROM w ORDER BY ${order || 'hot DESC, since'}, id LIMIT ${most}`;
@@ -170,13 +182,15 @@ function workList(kind, { shared = false, customers = false } = {}) {
 // The same rows, only counted, for everybody: by own person and lead, and roles by customer too. dueOn: also how many roles are due that day.
 function workCounted(kind) {
   const { own, what, from, where } = WORK_KINDS[kind], role = kind === 'role';
-  return `SELECT ${role ? 'customer, name,' : ''} own, lead, MIN(since) AS first, SUM(${role ? 'NOT stopped' : '1'}) AS open, SUM(${role ? 'NOT stopped AND ' : ''}hot = 2) AS late, SUM(${role ? 'NOT stopped AND ' : ''}hot = 1) AS soon, SUM(${role ? 'stopped' : '0'}) AS stopped
-    FROM (SELECT ${what()}, ${own} AS own, ${role ? workCustomer() : 'c.lead_email AS lead'} FROM ${from(null)} ${role ? WORK_NAMES : ''} WHERE ${where}) GROUP BY ${role ? 'customer, ' : ''}own, lead`;
+  return `SELECT ${role ? "customer, name, CASE WHEN step = 'ready-to-decide' THEN step END AS step," : ''} own, lead, MIN(since) AS first, SUM(${role ? 'NOT stopped' : '1'}) AS open, SUM(${role ? 'NOT stopped AND ' : ''}hot = 2) AS late, SUM(${role ? 'NOT stopped AND ' : ''}hot = 1) AS soon, SUM(${role ? 'stopped' : '0'}) AS stopped
+    FROM (SELECT ${what()}, ${own} AS own, ${role ? workCustomer() : 'c.lead_email AS lead'} FROM ${from(null)} ${role ? WORK_NAMES : ''} WHERE ${where}) GROUP BY ${role ? "customer, step = 'ready-to-decide', " : ''}own, lead`;
 }
-// What each person finished today.
+// What each person finished today. A task counts for who ticked it, not for who had it.
 const WORK_DONE = {
   role: 'SELECT recorded_by AS person, COUNT(*) AS n FROM applications WHERE created_at >= :day_start AND recorded_by IS NOT NULL GROUP BY +recorded_by',
-  task: "SELECT COALESCE(t.assignee_email, c.lead_email) AS person, COUNT(*) AS n FROM staff_tasks t LEFT JOIN candidates c ON c.id = t.candidate_id WHERE t.done_at >= :day_start AND +t.status = 'done' AND COALESCE(t.assignee_email, c.lead_email) IS NOT NULL GROUP BY 1",
+  task: "SELECT done_by AS person, COUNT(*) AS n FROM staff_tasks WHERE done_at >= :day_start AND +status = 'done' AND done_by IS NOT NULL GROUP BY +done_by",
+  call: "SELECT done_by AS person, COUNT(*) AS n FROM intro_calls WHERE done_at >= :day_start AND +status IN ('done', 'no_show') AND done_by IS NOT NULL GROUP BY +done_by",
+  'follow-up': 'SELECT followed_up_by AS person, COUNT(*) AS n FROM applications WHERE followed_up_at >= :day_start AND followed_up_by IS NOT NULL GROUP BY +followed_up_by',
   support: 'SELECT actor_email AS person, COUNT(DISTINCT message_id) AS n FROM support_replies WHERE created_at >= :day_start AND actor_email IS NOT NULL GROUP BY +actor_email',
   website: 'SELECT replied_by AS person, COUNT(*) AS n FROM public_enquiries WHERE created_at >= :month_ago AND replied_at >= :day_start AND replied_by IS NOT NULL GROUP BY +replied_by',
 };
@@ -187,24 +201,25 @@ function workValues(team, me = null, customers = null) {
   const role = workDays(today, settings.roleDays, settings.daysOff), message = workDays(today, settings.messageDays, settings.daysOff);
   const lists = Object.entries(team.does).flatMap(([group, does]) => [['mine_' + group, JSON.stringify([...does].filter(([, who]) => who && who === me).map(([email]) => email))],
     ['does_' + group, JSON.stringify([...does].filter(([, who]) => who).map(([email]) => email))]]);
-  return { ...Object.fromEntries(lists), me, today, cut: takeCutoff(), role_soon: role.soon, role_late: role.late, message_soon: message.soon, message_late: message.late,
+  return { ...Object.fromEntries(lists), appliers: JSON.stringify([...team.appliers]), me, today, cut: takeCutoff(), role_soon: role.soon, role_late: role.late, message_soon: message.soon, message_late: message.late,
     day_start: dublinToUtc(today, 0, 0).toISOString(), day_end: dublinToUtc(crmNextDay(today), 0, 0).toISOString(), month_ago: before(30 * 24), call_late: before(1), call_from: before(14 * 24), call_until: before(-7 * 24),
     customers: customers && JSON.stringify(customers), may: team.may && JSON.stringify([...team.may].filter(([, may]) => may.ok).map(([id]) => id)) };
 }
 
 // ---------- My work, a colleague's, and the shared list ----------
-// A row as the screens get it. For somebody who may not open customers nothing says whose customer it is about.
+// A row as the screens get it. For somebody who may not open customers nothing says whose customer it is about, except of a role they apply for.
 // why: held is a role in this person's hands that is somebody else's or nobody's. It stands in the list and in no count.
 function workItem(kind, row, team, me, full) {
-  const { settings, does } = team, first = row.own && does[WORK_GROUPS[kind]].get(row.own), person = workPerson(row.own, row.lead, kind, team);
+  const { settings, does } = team, own = kind === 'role' && row.step === 'ready-to-decide' && team.appliers.has(row.own) ? null : row.own;
+  const first = own && does[WORK_GROUPS[kind]].get(own), person = workPerson(own, row.lead, kind, team);
   const days = { role: settings.roleDays, support: settings.messageDays, website: settings.messageDays, draft: settings.messageDays }[kind];
   const came = row.since && row.since.length > 10 ? todayInDublin(Date.parse(row.since)) : row.since;
-  const item = { kind, id: row.id, customer: full && row.customer ? { id: row.customer, name: row.name } : null, title: kind === 'service' ? DELIVERABLES.get(row.step) || row.step : row.title,
+  const item = { kind, id: row.id, customer: (full || kind === 'role') && row.customer ? { id: row.customer, name: row.name } : null, title: kind === 'service' ? DELIVERABLES.get(row.step) || row.step : row.title,
     due: row.due ?? (days === undefined ? kind === 'call' ? came : null : workDue(came, days, settings.daysOff)), when: ['later', 'today', 'late'][row.hot], since: row.since, own: row.own ?? null,
-    why: !me ? 'shared' : person !== me ? 'held' : first ? first === row.own ? 'own' : 'cover' : person === row.lead ? 'lead' : 'cover' };
+    why: !me ? 'shared' : person !== me ? 'held' : first ? first === own ? 'own' : 'cover' : person === row.lead ? 'lead' : 'cover' };
   if (full) item.lead = row.lead ?? null;
   // Why nobody has it. Without the right to open customers a lead is not named.
-  if (!person) item.nobody = workNobody(row.own, full ? row.lead : null, team);
+  if (!person) item.nobody = workNobody(own, full ? row.lead : null, team);
   if (row.taken) item.held = { by: row.taken, until: new Date(Date.parse(row.takenAt) + TAKE_MS).toISOString() };
   for (const key of ['step', 'reason', 'who', 'link', 'version', 'priority', 'role']) if (row[key] !== undefined && row[key] !== null) item[key] = row[key];
   return item;
@@ -225,31 +240,31 @@ function workOrder(items) {
 
 const WORK_AGAIN_KINDS = ['website', 'call', 'chat', 'task'];
 async function workMine(env, user, role, asked) {
-  const can = roleCan(role), full = can.includes('ops');
+  const can = roleCan(role), full = can.includes('ops'), applies = can.includes('apply');
   const ids = [...new Set((asked.get('customers') || '').split(',').filter(Boolean))], again = [...new Set((asked.get('kinds') || '').split(',').filter(Boolean))];
   if (ids.length > 20) fail(422, 'Ask for up to 20 customers at a time.');
   if (again.some((kind) => !WORK_AGAIN_KINDS.includes(kind))) fail(422, 'Choose kinds from: ' + WORK_AGAIN_KINDS.join(', ') + '.');
   if (ids.length && again.length) fail(422, 'Ask for customers or for kinds, not for both.');
-  if (ids.length && !full) fail(403, 'Your team role does not include this.');
+  if (ids.length && !applies) fail(403, 'Your team role does not include this.');
   const shared = asked.get('person') === 'shared', me = shared ? null : asked.get('person') ? cleanEmail(asked.get('person')) : user.email;
   if (!shared && me !== user.email && !can.includes('tasks-all')) fail(403, 'Your team role does not include this.');
-  const team = await workTeam(env, ids.length ? ids : !again.length && full);
+  const team = await workTeam(env, ids.length ? ids : !again.length && applies);
   const person = team.people.get(me);
   if (!shared && !person) fail(404, 'This person is not on the team.');
   // The shared list holds what the reader may do, a person's list what that person may do.
-  const may = roleCan(shared ? role : person.role);
+  const may = roleCan(shared || me === user.email ? role : person.role);
   const kinds = Object.keys(WORK_KINDS).filter((kind) => may.includes(shared && kind === 'task' ? 'tasks-all' : WORK_NEED[WORK_GROUPS[kind]]) && (!again.length || again.includes(kind)) && !(ids.length && kind === 'chat'));
   const values = workValues(team, me, ids.length ? ids : null), { list } = readTogether(env.DB), part = ids.length || again.length;
-  const [rows, done] = await Promise.all([Promise.all(kinds.map((kind) => list(...workQuery(workList(kind, { shared, customers: Boolean(ids.length) }), values)))),
+  const [rows, done] = await Promise.all([Promise.all(kinds.map((kind) => list(...workQuery(workList(kind, { shared, customers: Boolean(ids.length), decides: may.includes('ops') }), values)))),
     shared ? [] : Promise.all(Object.entries(WORK_DONE).map(async ([kind, sql]) => [kind, (await list(...workQuery(sql, values))).find((row) => row.person === me)?.n || 0]))]);
-  const counts = { late: 0, today: 0, open: 0, stopped: 0, ...(shared ? {} : { done: done.reduce((sum, [, n]) => sum + n, 0), ...(may.includes('ops') ? { sent: done.find(([kind]) => kind === 'role')[1] } : {}) }), kinds: {} };
+  const counts = { late: 0, today: 0, open: 0, stopped: 0, ...(shared ? {} : { done: done.reduce((sum, [, n]) => sum + n, 0), ...(may.includes('apply') ? { sent: done.find(([kind]) => kind === 'role')[1] } : {}) }), kinds: {} };
   const items = [], more = [], waits = {};
   kinds.forEach((kind, index) => {
     const [first] = rows[index];
     if (!first) return;
     counts.late += first.allLate; counts.today += first.allSoon; counts.open += first.allOpen; counts.stopped += first.allStopped;
     if (first.allOpen) counts.kinds[kind] = first.allOpen;
-    if (full) for (const row of rows[index]) if (row.stopped && row.mine) waits[row.customer] = (waits[row.customer] || 0) + 1;
+    if (applies) for (const row of rows[index]) if (row.stopped && row.mine) waits[row.customer] = (waits[row.customer] || 0) + 1;
     const shown = rows[index].filter((row) => !row.stopped);
     if (shown.filter((row) => row.mine).length < first.allOpen) more.push(kind);
     items.push(...shown.map((row) => workItem(kind, row, team, me, full && may.includes('ops'))));
@@ -257,10 +272,83 @@ async function workMine(env, user, role, asked) {
   const answer = { today: team.today, counts, more, items: workOrder(items) };
   // How many of the roles that wait or are over belong to which customer, when all of them are in the answer: a screen that asks about one
   // customer again moves its number by the difference.
-  if (full && Object.values(waits).reduce((sum, n) => sum + n, 0) === counts.stopped) answer.waits = waits;
+  if (applies && Object.values(waits).reduce((sum, n) => sum + n, 0) === counts.stopped) answer.waits = waits;
   if (shared || part) return json({ ...answer, person: me ?? 'shared' });
   return json({ ...answer, person: me, me: { email: me, mail: person.mail, away: person.away, next: person.next, covers: [...new Set(Object.values(team.does).flatMap((does) => [...does].filter(([email, who]) => who === me && email !== me).map(([email]) => email)))].map((email) => ({ email, until: team.people.get(email).away.until })),
-    ...(may.includes('ops') ? { limit: person.limit } : {}) } });
+    ...(may.includes('apply') ? { limit: person.limit } : {}) } });
+}
+
+// ---------- The board ----------
+// To do, Doing, Waiting and Done. A task has a status of its own. Every other card stands where its record stands, so nothing is written down
+// twice: a role is Doing while somebody has it open, and Waiting while it needs a person or an answer of the customer.
+const WORK_BOARD_MOST = 60; // cards in one column, the most urgent first; the counts are of all
+const WORK_BOARD_DAYS = { today: 0, 7: 6, 30: 29 };
+const WORK_BOARD_PLACE = { role: "CASE WHEN q.taken_at > :cut THEN 'doing' WHEN q.state IN ('needs-person', 'waiting-customer') THEN 'waiting' ELSE 'todo' END", chat: "CASE w.state WHEN 'human' THEN 'doing' ELSE 'todo' END", task: 't.status', service: "'doing'" };
+const WORK_GIVER = { role: 'q.given_by', support: 's.given_by', website: 'e.given_by', call: 'k.given_by', chat: 'w.given_by', task: 't.given_by' };
+const workBoardRoles = () => `q.state IN (${QUEUE_OPEN.map((state) => `'${state}'`).join(', ')}) AND ${workNotLeaving('q.candidate_id')}`;
+// The open pieces of one kind. who: 'all', 'none', or one person (:me). given: only what :giver gave to somebody else. decides: as in workList.
+function workBoardOpen(kind, who, given, decides) {
+  const { own, person = own, what, from, where } = WORK_KINDS[kind], group = WORK_GROUPS[kind], role = kind === 'role', giver = WORK_GIVER[kind];
+  const has = who === 'all' ? '1' : who === 'none' ? workShared(person, group) : role ? `(${workBelongs(person, group)} OR (q.taken_by = :me AND q.taken_at > :cut))` : workBelongs(person, group);
+  // What waits for the customer is late only when somebody gave it a day.
+  const hot = role ? "CASE WHEN step = 'waiting-customer' AND due IS NULL THEN 0 ELSE hot END" : 'hot', dated = ['role', 'task', 'follow-up'].includes(kind);
+  return `WITH w AS MATERIALIZED (SELECT ${what()}, ${own} AS own, c.id AS customer, c.lead_email AS lead, ${giver || 'NULL'} AS given, ${WORK_BOARD_PLACE[kind] || "'todo'"} AS place${kind === 'follow-up' ? ', a.status AS step, a.updated_at AS version' : ''}
+      FROM ${from(null)} WHERE ${role ? workBoardRoles() : where} AND ${has}${role && !decides ? " AND q.state <> 'ready-to-decide'" : ''}${given ? ` AND ${giver} = :giver AND COALESCE(${own}, c.lead_email, '') <> :giver` : ''}),
+    r AS (SELECT *, ${hot} AS heat, ${role ? "CASE WHEN stopped THEN 'stopped' ELSE place END" : 'place'} AS col FROM w),
+    n AS (SELECT *, ROW_NUMBER() OVER (PARTITION BY col ORDER BY heat DESC, ${dated ? 'COALESCE(due, since)' : 'since'}, id) AS nth, COUNT(*) OVER (PARTITION BY col) AS n, SUM(heat = 2) OVER (PARTITION BY col) AS late FROM r)
+    SELECT n.*, ${workCustomer().replace(/^c\.id AS customer, /, '').replace(/, c\.lead_email AS lead$/, '')} FROM n LEFT JOIN candidates c ON c.id = n.customer ${WORK_NAMES} WHERE nth <= CASE col WHEN 'stopped' THEN 1 ELSE ${WORK_BOARD_MOST} END ORDER BY nth`;
+}
+// What was finished since :done_from, by whom and when. Work the software finished has nobody. :done_old: such a record can not be older.
+const WORK_BOARD_DONE = {
+  role: "SELECT m.id, m.role || ' at ' || m.company AS title, NULL AS who, a.created_at AS at, a.recorded_by AS doer, m.candidate_id AS customer, q.given_by AS given, NULL AS role FROM applications a CROSS JOIN matches m ON m.id = a.match_id LEFT JOIN applydesk_queue q ON q.match_id = m.id WHERE a.created_at >= :done_from AND a.recorded_by IS NOT NULL",
+  support: 'SELECT s.id, substr(s.message, 1, 140) AS title, NULL AS who, MAX(r.created_at) AS at, r.actor_email AS doer, s.candidate_id AS customer, s.given_by AS given, NULL AS role FROM support_replies r CROSS JOIN support_messages s ON s.id = r.message_id WHERE r.created_at >= :done_from AND r.actor_email IS NOT NULL GROUP BY s.id',
+  website: "SELECT e.id, substr(e.message, 1, 140) AS title, e.customer_name AS who, e.replied_at AS at, e.replied_by AS doer, NULL AS customer, e.given_by AS given, NULL AS role FROM public_enquiries e WHERE e.created_at >= :done_old AND e.replied_at >= :done_from AND +e.workflow_status = 'replied'",
+  call: "SELECT k.id, NULL AS title, k.name AS who, k.done_at AS at, k.done_by AS doer, k.candidate_id AS customer, k.given_by AS given, NULL AS role FROM intro_calls k WHERE k.done_at >= :done_from AND +k.status IN ('done', 'no_show')",
+  task: "SELECT t.id, t.title, NULL AS who, t.done_at AS at, t.done_by AS doer, t.candidate_id AS customer, t.given_by AS given, NULL AS role, t.updated_at AS version, t.due_on AS due, t.assignee_email AS own FROM staff_tasks t WHERE t.done_at >= :done_from AND +t.status = 'done'",
+  'follow-up': "SELECT a.id, m.role || ' at ' || m.company AS title, NULL AS who, a.followed_up_at AS at, a.followed_up_by AS doer, m.candidate_id AS customer, NULL AS given, m.id AS role FROM applications a CROSS JOIN matches m ON m.id = a.match_id WHERE a.followed_up_at >= :done_from",
+  draft: "SELECT d.id, d.subject AS title, NULL AS who, d.sent_at AS at, d.decided_by AS doer, d.candidate_id AS customer, NULL AS given, NULL AS role FROM mail_drafts d WHERE d.state = 'sent' AND d.created_at >= :done_old AND d.sent_at >= :done_from",
+  service: "SELECT x.candidate_id || ':' || x.service AS id, x.service AS title, NULL AS who, x.updated_at AS at, x.updated_by AS doer, x.candidate_id AS customer, NULL AS given, NULL AS role FROM service_deliverables x WHERE x.status = 'delivered' AND x.updated_at >= :done_from",
+};
+const workBoardDone = (kind, who, given) => `WITH w AS (${WORK_BOARD_DONE[kind]}) SELECT w.*, ${workCustomer().replace(/^c\.id AS customer, /, '')}, COUNT(*) OVER () AS n FROM w LEFT JOIN candidates c ON c.id = w.customer ${WORK_NAMES}
+  WHERE ${who === 'all' ? '1' : 'w.doer = :me'}${given ? " AND w.given = :giver AND COALESCE(w.doer, '') <> :giver" : ''} AND (w.customer IS NULL OR ${workNotLeaving('w.customer')}) ORDER BY w.at DESC, w.id LIMIT ${WORK_BOARD_MOST}`;
+
+async function workBoard(env, user, role, asked) {
+  const can = roleCan(role), full = can.includes('ops'), total = can.includes('tasks-all');
+  const person = asked.get('person') || 'me', given = asked.get('by') === 'me', kind = [...new Set((asked.get('kind') || '').split(',').filter(Boolean))], since = asked.get('done') || 'today';
+  if (!['', 'me'].includes(asked.get('by') || '')) fail(422, 'Given by anyone or by me.');
+  if (kind.some((one) => !Object.hasOwn(WORK_KINDS, one))) fail(422, 'Choose kinds from: ' + Object.keys(WORK_KINDS).join(', ') + '.');
+  if (!Object.hasOwn(WORK_BOARD_DAYS, since)) fail(422, 'Choose today, 7 or 30 days.');
+  const whom = person === 'me' ? user.email : ['all', 'none'].includes(person) ? person : cleanEmail(person);
+  if (!total && (whom !== user.email || given)) fail(403, 'Your team role does not include this.');
+  const team = await workTeam(env, can.includes('apply') || null);
+  if (!['all', 'none'].includes(whom) && !team.people.has(whom)) fail(404, 'This person is not on the team.');
+  const kinds = Object.keys(WORK_KINDS).filter((one) => can.includes(WORK_NEED[WORK_GROUPS[one]])), wanted = kinds.filter((one) => !kind.length || kind.includes(one));
+  const from = dublinToUtc(crmNextDay(team.today, -WORK_BOARD_DAYS[since]), 0, 0).toISOString();
+  const values = { ...workValues(team, ['all', 'none'].includes(whom) ? null : whom), giver: user.email, done_from: from, done_old: new Date(Date.parse(from) - 90 * 86400000).toISOString() };
+  const { list } = readTogether(env.DB), ask = (sql) => list(...workQuery(sql, values));
+  const [open, done] = await Promise.all([Promise.all(wanted.filter((one) => !given || WORK_GIVER[one]).map(async (one) => [one, await ask(workBoardOpen(one, whom, given, full))])),
+    whom === 'none' ? [] : Promise.all(wanted.filter((one) => WORK_BOARD_DONE[one] && (!given || WORK_GIVER[one])).map(async (one) => [one, await ask(workBoardDone(one, whom, given))]))]);
+  const columns = Object.fromEntries(['todo', 'doing', 'waiting', 'done'].map((name) => [name, { kinds: {}, items: [] }])); // kinds: how many of each, and how many of those are late
+  let stopped = 0;
+  for (const [one, rows] of open) for (const row of rows) {
+    if (row.col === 'stopped') { stopped = row.n; continue; }
+    const column = columns[row.col], { why: _, ...item } = workItem(one, { ...row, hot: row.heat }, team, null, full);
+    if (row.nth === 1) column.kinds[one] = [row.n, row.late];
+    item.person = workPerson(row.own, row.lead, one, team, row.step);
+    if (row.step === 'waiting-customer' && !row.due) item.due = null;
+    if (row.given) item.given = row.given;
+    column.items.push(item);
+  }
+  for (const [one, rows] of done) for (const row of rows) {
+    columns.done.kinds[one] = [row.n, 0];
+    columns.done.items.push({ kind: one, id: row.id, customer: full && row.customer ? { id: row.customer, name: row.name } : null, title: one === 'service' ? DELIVERABLES.get(row.title) || row.title : row.title, at: row.at, doneBy: row.doer || null,
+      ...Object.fromEntries(['given', 'who', 'role', 'version', 'due', 'own'].filter((key) => row[key]).map((key) => [key, row[key]])) });
+  }
+  const hot = { late: 0, today: 1, later: 2 }, order = (item) => [hot[item.when], item.due || (item.kind === 'task' ? '9' : item.since) || '9', item.since || '9', item.id].join(' ');
+  for (const name of ['todo', 'doing', 'waiting']) columns[name].items.sort((a, b) => (order(a) < order(b) ? -1 : 1));
+  columns.done.items.sort((a, b) => (a.at === b.at ? a.id < b.id ? -1 : 1 : a.at < b.at ? 1 : -1));
+  for (const column of Object.values(columns)) column.items = column.items.slice(0, WORK_BOARD_MOST);
+  return json({ today: team.today, person: whom === user.email ? 'me' : whom, by: given ? 'me' : '', done: since, kinds, columns, stopped, people: total ? [...team.people.values()].map(({ email, role: its, away }) => ({ email, role: its, away })) : [] });
 }
 
 // ---------- The team ----------
@@ -275,7 +363,7 @@ async function workColumns(env, team) {
   const columns = new Map([...team.people.keys(), null].map((email) => [email, column()]));
   kinds.forEach((kind, index) => {
     for (const row of rows[index]) {
-      const person = workPerson(row.own, row.lead, kind, team), to = columns.get(person);
+      const person = workPerson(row.own, row.lead, kind, team, row.step), to = columns.get(person);
       to.open += row.open; to.late += row.late; to.today += row.soon; to.stopped += row.stopped;
       if (row.open) to.kinds[kind] = (to.kinds[kind] || 0) + row.open;
       if (row.late + row.soon) to.now[kind] = (to.now[kind] || 0) + row.late + row.soon;
@@ -310,6 +398,55 @@ const workLog = (db, user, action, subject, at, more) => trackActivity(db, user.
 const workLogMany = (db, user, action, at, items, { subject, customer, details, from }) => stmt(db, `INSERT INTO staff_activity (actor_kind, actor_id, actor_email, action, occurred_at, subject_id, candidate_id, details)
   SELECT ?2, ?3, ?4, ?5, ?6, ${subject}, ${customer}, ${details} FROM json_each(?1) j ${from}`, items, user.isAgent ? 'agent' : 'staff', user.id, user.email, action, at);
 
+const WORK_NEW_DAY = "(j.value->>'due' IS NOT j.value->>'had')"; // the day was changed with it
+const WORK_DAY_SET = `CASE WHEN ${WORK_NEW_DAY} THEN j.value->>'due' END`;
+
+// ---------- What happened with one piece of work ----------
+// Out of the records and of the lines of the log about it. The index staff_activity_work (0054) has the same words, so the log is not read through.
+const WORK_STORY_LINES = "('Updated task', 'Task moved to To do', 'Task moved to In progress', 'Task moved to Waiting', 'Task moved to Done', 'Task given to a teammate', 'Customer message given to a teammate', 'Website message given to a teammate', 'Call given to a teammate', 'WhatsApp chat given to a teammate', 'Took a WhatsApp chat', 'Handed a WhatsApp chat back to the assistant', 'Closed a WhatsApp chat', 'Reopened website message', 'Marked website message replied', 'Closed website message', 'Call outcome: Showed up', 'Call outcome: No-show', 'Call outcome: Cancelled')";
+const WORK_STORY_NEED = { task: 'tasks', website: 'bookings', chat: 'bookings', support: 'ops', call: 'ops', draft: 'ops', service: 'ops' };
+// What a line about giving says: to whom, or only the day. The numbers of the roles stand in the line of a customer.
+function workGivenWords(details) {
+  const one = (value) => [value].flat()[0] ?? null, to = one(details.to), from = one(details.from), day = details.day ? details.due ? 'due ' + timelineDay(details.due) : 'due on the usual day again' : '';
+  return to === from && day ? 'Now ' + day : (to ? 'Given to ' + workName(to) : 'Given back') + (day ? ', ' + day : '');
+}
+const WORK_STORY_ABOUT = {
+  task: `SELECT t.id, t.title, t.notes AS text, t.created_at AS came, t.created_by AS made, t.done_at AS done, t.done_by AS doer, t.assignee_email AS own FROM staff_tasks t WHERE t.id = ?1`,
+  website: "SELECT e.id, e.customer_name AS title, e.message AS text, e.created_at AS came, '' AS made, e.replied_at AS done, e.replied_by AS doer FROM public_enquiries e WHERE e.id = ?1",
+  support: `SELECT s.id, '' AS title, s.message AS text, s.created_at AS came, '' AS made, NULL AS done FROM support_messages s WHERE s.id = ?1 AND ${workNotLeaving('s.candidate_id')}`,
+  call: `SELECT k.id, k.name AS title, NULL AS text, k.created_at AS came, '' AS made, k.done_at AS done, k.done_by AS doer, k.starts_at AS starts FROM intro_calls k WHERE k.id = ?1 AND (k.candidate_id IS NULL OR ${workNotLeaving('k.candidate_id')})`,
+  chat: 'SELECT w.id, w.name AS title, w.handoff_reason AS text, COALESCE(w.handoff_at, w.created_at) AS came, w.handoff_at AS asked, NULL AS done FROM wa_chats w WHERE w.id = ?1',
+  draft: `SELECT d.id, d.subject AS title, NULL AS text, d.created_at AS came, '' AS made, d.sent_at AS done, d.decided_by AS doer FROM mail_drafts d WHERE d.id = ?1 AND (d.candidate_id IS NULL OR ${workNotLeaving('d.candidate_id')})`,
+  service: `SELECT ?1 AS id, v.service AS title, NULL AS text, v.updated_at AS came, v.updated_by AS made, NULL AS done FROM service_deliverables v WHERE v.candidate_id || ':' || v.service = ?1 AND v.candidate_id = substr(?1, 1, instr(?1, ':') - 1) AND ${workNotLeaving('v.candidate_id')}`,
+};
+const WORK_STORY_CAME = { task: 'Task made', website: 'Message came', support: 'Message from the customer', call: 'Call booked', chat: 'Waits for a person', draft: 'Email written', service: 'In progress' };
+async function workStory(env, user, can, asked) {
+  const kind = asked.get('kind'), id = asked.get('id');
+  if (!Object.hasOwn(WORK_STORY_NEED, kind) || !workId(id)) fail(422, 'Choose a piece of work.');
+  if (!can.includes(WORK_STORY_NEED[kind])) fail(403, 'Your team role does not include this.');
+  const { one, list } = readTogether(env.DB);
+  const [about, lines, said] = await Promise.all([one(WORK_STORY_ABOUT[kind], id), ['draft', 'service'].includes(kind) ? [] : list(`SELECT occurred_at AS at, action, actor_kind AS kind, actor_email AS who, details FROM staff_activity WHERE subject_id = ?1 AND action IN ${WORK_STORY_LINES} ORDER BY id DESC LIMIT 200`, id),
+    kind === 'task' ? list('SELECT created_at AS at, author_email AS who, body FROM staff_task_comments WHERE task_id = ?1 ORDER BY created_at DESC, id LIMIT 200', id) : kind === 'support' ? list('SELECT created_at AS at, actor_email AS who, reply AS body FROM support_replies WHERE message_id = ?1 ORDER BY id DESC LIMIT 200', id) : []]);
+  if (!about || (kind === 'task' && !can.includes('tasks-all') && about.own !== user.email)) fail(404, 'This was not found. It may have been deleted.');
+  const entries = [], add = (at, title, { who = '', ...more } = {}) => at && entries.push({ at, day: todayInDublin(Date.parse(at)), timed: true, topic: '', kind: '', title, text: '', who: who && workName(who), ref: null, ...more });
+  add(about.came, WORK_STORY_CAME[kind], { who: timelineWho(about.made), text: kind === 'service' ? DELIVERABLES.get(about.title) || about.title : timelineLine(about.text, 600) });
+  for (const { at, who, body } of said) add(at, kind === 'task' ? 'Comment' : 'Answer', { who: timelineWho(who), text: body, kind: kind === 'task' ? '' : 'good' });
+  let ended = false;
+  for (const line of lines) {
+    const details = jsonOr(line.details, null) || {}, more = { who: timelineActor(line) }, given = 'to' in details || details.day;
+    if (line.action === 'Updated task') { const words = [given ? workGivenWords(details) : '', ...(details.changed || []).map((name) => WORK_STORY_CHANGED[name]).filter(Boolean)].filter(Boolean); if (words.length) add(line.at, words.join('. '), more); continue; }
+    if (line.action.endsWith(' given to a teammate')) { add(line.at, workGivenWords(details), more); continue; }
+    const over = /( to Done| replied|: Showed up|: No-show)$/.test(line.action);
+    ended ||= over;
+    add(line.at, WORK_STORY_WORDS[line.action] || line.action.replace(/^Task moved/, 'Moved').replace('In progress', 'Doing').replace(/^Call outcome: /, ''), { ...more, kind: over ? 'good' : '', text: given ? workGivenWords(details) : '' });
+  }
+  if (about.done && !ended && kind !== 'support') add(about.done, kind === 'draft' ? 'Sent' : 'Done', { kind: 'good', who: about.doer ? timelineWho(about.doer) : kind === 'task' ? 'Software' : '' });
+  if (about.starts) add(about.starts, about.starts > now() ? 'The call begins' : 'The call began', { next: about.starts > now(), late: false });
+  return json({ entries: entries.sort((a, b) => (a.at < b.at ? -1 : Number(a.at > b.at))), before: null });
+}
+const WORK_STORY_CHANGED = { title: 'Title changed', notes: 'Notes changed', priority: 'Priority changed', checklist: 'Checklist changed', projectId: 'Project changed', contactEmail: 'Person changed' };
+const WORK_STORY_WORDS = { 'Task moved to Done': 'Done', 'Marked website message replied': 'Answered', 'Closed website message': 'Closed', 'Reopened website message': 'Opened again', 'Took a WhatsApp chat': 'Taken', 'Handed a WhatsApp chat back to the assistant': 'Given back to the assistant', 'Closed a WhatsApp chat': 'Closed' };
+
 // ---------- Giving ----------
 // Where the own person of an item stands. open: it can still be given; the plus signs let SQLite find each row by its key. done: said when it can not.
 const WORK_GIVE = {
@@ -326,7 +463,7 @@ const workLead = (kind) => kind === 'website' ? 'c.email = t.reply_email COLLATE
 // The items as they are now, by their ids.
 function workNowSql(kind) {
   const { table, key, open } = WORK_GIVE[kind], role = kind === 'role';
-  return `SELECT t.${key} AS id, t.assignee_email AS own, ${WORK_DATED.includes(kind) ? 't.due_on' : 'NULL'} AS due, (${open}) AS open, c.id AS customer, c.lead_email AS lead, ${role ? `NOT (${workNotLeaving('t.candidate_id')})` : '0'} AS leaving, ${role ? WORK_OVER : '0'} AS over
+  return `SELECT t.${key} AS id, t.assignee_email AS own, ${role ? 't.state' : 'NULL'} AS step, t.given_by AS given, ${WORK_DATED.includes(kind) ? 't.due_on' : 'NULL'} AS due, (${open}) AS open, c.id AS customer, c.lead_email AS lead, ${role ? `NOT (${workNotLeaving('t.candidate_id')})` : '0'} AS leaving, ${role ? WORK_OVER : '0'} AS over
     FROM json_each(?1) j CROSS JOIN ${table} t ON t.${key} = j.value LEFT JOIN candidates c ON ${workLead(kind)} ${role ? 'JOIN matches m ON m.id = t.match_id' : ''}`;
 }
 async function workNow(db, ids) {
@@ -344,6 +481,10 @@ function workRefusal(kind, row, was, team) {
   return row.over ? 'This role is over.' : may?.ok ? null : may?.reason || BLOCK_SERVICE_OFF;
 }
 
+// A role that waits for a decision is given to nobody who only applies. An Undo does not take away the day a colleague chose since.
+const workTooEarly = (item, row, team) => item.undo ? (item.due !== undefined && item.had !== undefined && item.had !== row.due ? 'A colleague chose another day a moment ago.' : null)
+  : item.to !== row.own && row.step === 'ready-to-decide' && team.appliers.has(item.to) ? 'Somebody has to decide on this role first.' : null;
+
 // Gives each item to somebody (to: null gives it back to the lead or the shared list) when it still has the own person the screen showed (was).
 // Nobody is the own person of what is theirs as the lead, so all work of a lead moves with the customer. known: rows read a moment ago.
 async function workGive(env, user, team, items, known = null) {
@@ -351,10 +492,10 @@ async function workGive(env, user, team, items, known = null) {
   const rows = known || await workNow(db, ids(items)), refused = [], changed = [], undo = [], writes = [];
   const refuse = ({ kind, id }, row, why) => refused.push({ kind, id, now: row?.own ?? null, why });
   for (const item of items) {
-    const row = rows.get(item.kind + ' ' + item.id), why = item.why || workRefusal(item.kind, row, item.was, team);
+    const row = rows.get(item.kind + ' ' + item.id), why = item.why || workRefusal(item.kind, row, item.was, team) || workTooEarly(item, row, team);
     if (why) { refuse(item, row, why); continue; }
     const own = item.to === row.lead && item.kind !== 'task' ? null : item.to, due = item.due === undefined ? row.due : item.due;
-    if (own === row.own && due === row.due) changed.push({ kind: item.kind, id: item.id, own, person: workPerson(own, row.lead, item.kind, team), due });
+    if (own === row.own && due === row.due) changed.push({ kind: item.kind, id: item.id, own, person: workPerson(own, row.lead, item.kind, team, row.step), due });
     else writes.push({ item, row, due });
   }
   const statements = [], mine = [];
@@ -362,13 +503,15 @@ async function workGive(env, user, team, items, known = null) {
     const some = writes.filter(({ item }) => item.kind === kind);
     if (!some.length) continue;
     const { table, key, open } = WORK_GIVE[kind], dated = WORK_DATED.includes(kind), role = kind === 'role', task = kind === 'task';
-    const list = JSON.stringify(some.map(({ item, row, due }) => ({ id: item.id, was: row.own, to: item.to, had: row.due, due })));
+    const list = JSON.stringify(some.map(({ item, row, due }) => ({ id: item.id, was: row.own, to: item.to, had: row.due, due, by: item.to === null ? null : item.to === row.own ? row.given ?? null : item.by === undefined ? user.email : item.by })));
     const still = `t.${key} = j.value->>'id' AND ${open} AND t.assignee_email IS (j.value->>'was')${dated ? " AND t.due_on IS (j.value->>'had')" : ''}`;
     statements.push(workLogMany(db, user, WORK_GIVEN[kind], at, list, { subject: role ? 't.candidate_id' : 't.' + key, customer: kind === 'website' ? 'NULL' : 't.candidate_id',
-      details: role ? "json_object('roles', COUNT(*), 'from', json(json_group_array(DISTINCT j.value->>'was')), 'to', json(json_group_array(DISTINCT j.value->>'to')))" : "json_object('from', j.value->>'was', 'to', j.value->>'to')",
-      from: `CROSS JOIN ${table} t ON ${still}${role ? ' GROUP BY t.candidate_id' : ''}` }));
+      details: role ? `json_object('roles', COUNT(*), 'from', json(json_group_array(DISTINCT j.value->>'was')), 'to', json(json_group_array(DISTINCT j.value->>'to')), 'ids', json(json_group_array(j.value->>'id')), 'day', ${WORK_NEW_DAY}, 'due', ${WORK_DAY_SET})`
+        : `json_object('from', j.value->>'was', 'to', j.value->>'to'${dated ? `, 'day', ${WORK_NEW_DAY}, 'due', ${WORK_DAY_SET}` : ''})`,
+      // One line for each customer, person before and after, and day, with the numbers of its roles: at most 40, so that the line stays short enough.
+      from: `CROSS JOIN ${table} t ON ${still}${role ? ` GROUP BY t.candidate_id, j.value->>'was', j.value->>'to', ${WORK_NEW_DAY}, ${WORK_DAY_SET}, j.key / 40` : ''}` }));
     mine.push([kind, statements.length]);
-    statements.push(stmt(db, `UPDATE ${table} AS t SET assignee_email = ${task ? "j.value->>'to'" : `NULLIF(j.value->>'to', (SELECT c.lead_email FROM candidates c WHERE ${workLead(kind)}))`}${dated ? ", due_on = j.value->>'due'" : ''}${task ? ', updated_at = ?2' : ''}
+    statements.push(stmt(db, `UPDATE ${table} AS t SET assignee_email = ${task ? "j.value->>'to'" : `NULLIF(j.value->>'to', (SELECT c.lead_email FROM candidates c WHERE ${workLead(kind)}))`}${dated ? ", due_on = j.value->>'due'" : ''}, given_by = j.value->>'by'${task ? ', updated_at = ?2' : ''}
       FROM json_each(?1) j WHERE ${still} RETURNING ${key} AS id, assignee_email AS own`, ...task ? [list, at] : [list]));
     // As with one task (crmTaskMailJob): who is given a task by somebody else hears of it by email, when that is on in Settings.
     if (task && team.assignMail && crmBridgeOn(env) && !items.some((item) => item.undo)) {
@@ -382,8 +525,8 @@ async function workGive(env, user, team, items, known = null) {
   for (const { item: { kind, id }, row, due } of writes) {
     if (!got.has(kind + ' ' + id)) continue;
     const own = got.get(kind + ' ' + id);
-    changed.push({ kind, id, own, person: workPerson(own, row.lead, kind, team), due });
-    undo.push({ kind, id, was: own, to: row.own, ...(due !== row.due ? { due: row.due } : {}), undo: true });
+    changed.push({ kind, id, own, person: workPerson(own, row.lead, kind, team, row.step), due });
+    undo.push({ kind, id, was: own, to: row.own, ...(due !== row.due ? { due: row.due, had: due } : {}), ...(row.given ? { by: row.given } : {}), undo: true });
   }
   // Somebody was a moment faster: what it is now.
   if (missed.length) {
@@ -402,11 +545,14 @@ async function workAssignRoute(request, env, user, can) {
   if (!Array.isArray(items) || !items.length || items.length > 500) fail(422, 'Choose 1 to 500 items.');
   if (items.some((item) => !item || typeof item !== 'object' || !Object.hasOwn(WORK_GIVE, item.kind) || !workId(item.id))) fail(422, 'Choose roles, messages, calls or tasks.');
   if (new Set(items.map(({ kind, id }) => kind + ' ' + id)).size !== items.length) fail(422, 'Send each item once.');
-  const team = await workTeam(env, items.some(({ kind }) => kind === 'role') || null), clean = items.map(({ kind, id, was = null, to = null, due, undo }) => {
+  const team = await workTeam(env, items.some(({ kind }) => kind === 'role') || null), clean = items.map(({ kind, id, was = null, to = null, due, had, undo, by }) => {
     if (was !== null && typeof was !== 'string') fail(422, 'Send who had the item when you saw it.');
     // Without the right to see everybody's work: take a website message for yourself or put your own back, and nothing else.
-    if (!total && (kind !== 'website' || (to !== null && to !== user.email) || (was !== null && was !== user.email))) fail(403, 'Your team role does not include this.');
+    if (!total && (kind !== 'website' || !can.includes('bookings') || (to !== null && to !== user.email) || (was !== null && was !== user.email))) fail(403, 'Your team role does not include this.');
     const item = { kind, id, was, to, undo: undo === true };
+    // Undo: who gave it before stays who gave it.
+    if (item.undo && team.people.has(by)) item.by = by;
+    if (item.undo && had !== undefined) item.had = had;
     if (due !== undefined) {
       if (!WORK_DATED.includes(kind)) fail(422, 'Only a role or a task has a due day.');
       item.due = crmDay(due, 'Due day');
@@ -421,6 +567,42 @@ async function workAssignRoute(request, env, user, can) {
   // "bookings" learns nothing about leads: who a message went back to stays out.
   if (!full) answer.changed.forEach((item) => { item.person = item.own && team.does.desk.get(item.own); });
   return json(answer);
+}
+
+// ---------- The status of tasks ----------
+// items: { id, was, to }. was: the version of the task the screen showed, so of two people only the first one moves it. One batch for all of them.
+// Undo sends back who had finished it and when (doneAt, doneBy), so what was done stays with who did it.
+async function workStatusRoute(request, env, user, can) {
+  const { items } = await readJson(request, WORK_BODY), db = env.DB, at = now();
+  if (!Array.isArray(items) || !items.length || items.length > 500) fail(422, 'Choose 1 to 500 tasks.');
+  if (items.some((item) => !item || typeof item !== 'object' || !workId(item.id) || typeof item.was !== 'string' || !CRM_TASK_STATUS.has(item.to))) fail(422, 'Choose tasks and one of the listed statuses.');
+  if (new Set(items.map(({ id }) => id)).size !== items.length) fail(422, 'Send each task once.');
+  const total = can.includes('tasks-all'), before = async (some) => new Map((await all(stmt(db, `SELECT t.id, t.status, t.updated_at AS version, t.assignee_email AS own, t.done_at AS doneAt, t.done_by AS doneBy
+    FROM json_each(?1) j CROSS JOIN staff_tasks t ON t.id = j.value WHERE ?2 = 1 OR t.assignee_email = ?3`, JSON.stringify(some.map(({ id }) => id)), Number(total), user.email))).map((row) => [row.id, row]));
+  const rows = await before(items), refused = [], changed = [], writes = [];
+  const refuse = (id, row) => refused.push({ kind: 'task', id, now: row?.own ?? null, why: row ? 'A colleague changed this task a moment ago.' : 'This was not found.' });
+  for (const { id, was, to, undo, doneAt, doneBy } of items) {
+    const row = rows.get(id);
+    if (!row || row.version !== was) refuse(id, row);
+    else if (row.status === to) changed.push({ kind: 'task', id, status: to, version: was, doneBy: row.doneBy });
+    else writes.push({ id, was, to, at: undo === true && /^\d{4}-\d\d-\d\dT[\d:.]{8,12}Z$/.test(doneAt) && doneAt <= at ? doneAt : at, by: undo === true && typeof doneBy === 'string' ? cleanEmail(doneBy) || null : user.email });
+  }
+  if (!rows.size) fail(404, 'This was not found. It may have been deleted.');
+  const statements = [], mine = [], still = `t.id = j.value->>'id' AND t.updated_at = j.value->>'was' AND (${total ? '1' : 't.assignee_email = '}`;
+  for (const [status, name] of CRM_TASK_STATUS) {
+    const some = writes.filter(({ to }) => to === status);
+    if (!some.length) continue;
+    const list = JSON.stringify(some);
+    statements.push(workLogMany(db, user, 'Task moved to ' + name, at, list, { subject: 't.id', customer: 't.candidate_id', details: 'NULL', from: `CROSS JOIN staff_tasks t ON ${still}${total ? '' : '?4'})` }));
+    mine.push(statements.length);
+    statements.push(stmt(db, `UPDATE staff_tasks AS t SET status = ?2, updated_at = ?3, done_at = ${status === 'done' ? "j.value->>'at'" : 'NULL'}, done_by = ${status === 'done' ? "j.value->>'by'" : 'NULL'}
+      FROM json_each(?1) j WHERE ${still}${total ? '' : '?4'}) RETURNING id, status, done_by AS doneBy`, ...[list, status, at, ...(total ? [] : [user.email])]));
+  }
+  const answers = statements.length ? await batch(db, statements) : [], got = new Map(mine.flatMap((index) => answers[index].results.map((row) => [row.id, row])));
+  for (const { id } of writes) if (got.has(id)) changed.push({ kind: 'task', ...got.get(id), version: at });
+  const missed = writes.filter(({ id }) => !got.has(id)), later = missed.length ? await before(missed) : null;
+  for (const { id } of missed) refuse(id, later.get(id));
+  return json({ changed, refused, undo: [...got.keys()].map((id) => { const row = rows.get(id); return { id, was: at, to: row.status, undo: true, ...(row.doneAt ? { doneAt: row.doneAt, doneBy: row.doneBy } : {}) }; }) });
 }
 
 // ---------- Leads ----------
@@ -478,7 +660,7 @@ async function workLeadsRoute(request, env, user) {
 function workDivide(groups, people) {
   const by = (a, b) => a.open - b.open || (a.email < b.email ? -1 : 1), pairs = [], left = [];
   const give = (person, items, weight) => { for (const id of items) pairs.push([id, person.email]); person.gets += items.length; person.open += weight; person.room -= items.length; };
-  for (const person of people) person.gets = 0;
+  for (const person of people) person.gets ??= 0;
   for (const { items, weight = items.length } of [...groups].sort((a, b) => (b.weight ?? b.items.length) - (a.weight ?? a.items.length) || (a.customer < b.customer ? -1 : 1))) {
     const whole = people.filter((person) => person.room >= items.length).sort(by)[0];
     if (whole) { give(whole, items, weight); continue; }
@@ -498,21 +680,21 @@ async function workShareRoute(request, env, user) {
   if (!Array.isArray(chosen) || !chosen.length || chosen.length > 100 || new Set(chosen).size !== chosen.length) fail(422, 'Choose who gets the work.');
   const team = await workTeam(env, true), day = roles && due !== undefined && due !== null ? crmDay(due, 'Due day') || team.today : team.today;
   if (day < team.today) fail(422, 'Choose a due day from today on.');
-  for (const email of chosen) { const wrong = workReceiver(team, email, 'ops'); if (wrong) fail(422, wrong); }
+  for (const email of chosen) { const wrong = workReceiver(team, email, roles ? 'apply' : 'ops'); if (wrong) fail(422, wrong); }
   if (roles && !ids && from !== 'shared' && !team.people.has(from)) fail(422, 'Choose somebody from the team.');
 
   // Everything is counted as it will be on that day.
   const then = workDays(day, team.settings.roleDays, team.settings.daysOff), usual = workValues(team, !ids && from !== 'shared' ? from : null);
   const values = { ...usual, today: day, role_soon: then.soon, role_late: then.late, ids: ids && JSON.stringify(ids), from, ops: JSON.stringify([...team.people.values()].filter(({ role }) => roleCan(role).includes('ops')).map(({ email }) => email)), service_day: team.today };
   const { list } = readTogether(env.DB), ask = (sql, with_ = values) => list(...workQuery(sql, with_)), { what: told, from: where, where: open } = WORK_KINDS.role;
-  const pool = roles ? `SELECT id, customer, own, lead, given AS due, hot, taken, stopped FROM (SELECT ${told()}, q.due_on AS given, q.assignee_email AS own, c.id AS customer, c.lead_email AS lead FROM ${where(ids ? `SELECT value AS match_id FROM json_each(:ids)` : from === 'shared' ? null : WORK_MY_ROLES)}
-      WHERE ${open}${ids ? '' : ' AND ' + (from === 'shared' ? workShared : workBelongs)('q.assignee_email', 'ops')}) ORDER BY hot DESC, COALESCE(due, since), id`
+  const pool = roles ? `SELECT id, customer, own, lead, step, given AS due, hot, taken, stopped FROM (SELECT ${told()}, q.due_on AS given, q.assignee_email AS own, c.id AS customer, c.lead_email AS lead FROM ${where(ids ? `SELECT value AS match_id FROM json_each(:ids)` : from === 'shared' ? null : WORK_MY_ROLES)}
+      WHERE ${open}${ids ? '' : ' AND ' + (from === 'shared' ? workShared : workBelongs)('q.assignee_email', 'apply')}) ORDER BY hot DESC, COALESCE(due, since), id`
     : `SELECT c.id, c.lead_email AS lead, (SELECT COUNT(*) FROM applydesk_queue q WHERE q.candidate_id = c.id AND q.state IN ${WORK_OPEN}) AS weight FROM candidates c WHERE c.id IN (SELECT candidate_id FROM customer_services WHERE removed_at IS NULL AND expires_on >= :service_day)
       AND ${workNotLeaving('c.id')} AND ${ids ? `c.id ${workIn('ids')}` : from === 'shared' ? `(c.lead_email IS NULL OR c.lead_email NOT ${workIn('ops')})` : 'c.lead_email = :from'} ORDER BY weight DESC, c.id`;
   const [rows, counted, sent] = await Promise.all([ask(pool), ask(workCounted('role')), day === team.today ? ask(WORK_DONE.role, usual) : []]);
 
   const load = new Map(chosen.map((email) => [email, { email, open: 0, used: 0 }])), why = [], today = day === team.today;
-  for (const row of counted) { const to = load.get(workPerson(row.own, row.lead, 'role', team)); if (to) { to.open += row.open; to.used += row.soon + (today ? row.late : 0); } }
+  for (const row of counted) { const to = load.get(workPerson(row.own, row.lead, 'role', team, row.step)); if (to) { to.open += row.open; to.used += row.soon + (today ? row.late : 0); } }
   for (const { person, n } of sent) if (load.has(person)) load.get(person).used += n;
   const ready = [...load.values()].filter(({ email }) => {
     const person = team.people.get(email), away = [person.away, person.next].some((days) => days && days.from <= day && day <= days.until);
@@ -521,10 +703,13 @@ async function workShareRoute(request, env, user) {
   });
   const taken = rows.filter((row) => row.taken && !row.stopped), stopped = rows.filter((row) => row.stopped), free = rows.filter((row) => !row.taken && !row.stopped), now_ = free.slice(0, most);
   // What is shared out again is not counted with who has it now.
-  for (const row of now_) { const had = load.get(roles ? workPerson(row.own, row.lead, 'role', team) : row.lead); if (had) { had.open -= roles ? 1 : row.weight; if (roles) had.used -= row.hot === 1 || (today && row.hot === 2) ? 1 : 0; } }
+  for (const row of now_) { const had = load.get(roles ? workPerson(row.own, row.lead, 'role', team, row.step) : row.lead); if (had) { had.open -= roles ? 1 : row.weight; if (roles) had.used -= row.hot === 1 || (today && row.hot === 2) ? 1 : 0; } }
   for (const person of ready) { person.limit = roles ? team.people.get(person.email).limit : null; person.room = person.limit ? Math.max(0, person.limit - person.used) : Infinity; }
-  const groups = roles ? [...now_.reduce((map, row) => map.set(row.customer, [...(map.get(row.customer) || []), row.id]), new Map())].map(([customer, items]) => ({ customer, items })) : now_.map((row) => ({ customer: row.id, items: [row.id], weight: row.weight + 1 }));
-  const { pairs, left } = workDivide(groups, ready);
+  const groups = (some) => roles ? [...some.reduce((map, row) => map.set(row.customer, [...(map.get(row.customer) || []), row.id]), new Map())].map(([customer, items]) => ({ customer, items })) : some.map((row) => ({ customer: row.id, items: [row.id], weight: row.weight + 1 }));
+  // Roles that wait for a decision come first, and only to who may decide.
+  const decide = ready.filter(({ email }) => !team.appliers.has(email)), early = decide.length < ready.length ? now_.filter(({ step }) => step === 'ready-to-decide') : [];
+  const first = workDivide(groups(early), decide), rest = workDivide(groups(now_.filter((row) => !early.includes(row))), ready), pairs = [...first.pairs, ...rest.pairs], left = [...first.left, ...rest.left];
+  if (first.left.length && !decide.length) why.push(workCountWord(first.left.length, 'role waits', 'roles wait') + ' for a decision of an owner or an admin');
   if (left.length) for (const { email, limit, room } of ready) if (room < 1) why.push(workName(email) + ' reached ' + limit + ' for that day');
   if (free.length > most) why.push('At most ' + most + ' at a time');
   if (taken.length) why.push(workCountWord(taken.length, 'role is open with somebody now', 'roles are open with somebody now'));
@@ -540,20 +725,21 @@ async function workShareRoute(request, env, user) {
   return json({ changed: answer.changed, refused: answer.refused, undo: answer.undo });
 }
 
-// ---------- When somebody leaves the team or gets the role "bookings" ----------
-// All open work of `from` goes to `to`, in the batch that ends the access (updateStaffAccess, staff.mjs). leaves: false when the person stays with
-// "bookings" and so keeps website messages, chats and tasks. A `to` with the role "bookings" gets only those three.
+// ---------- When somebody leaves the team or may do less ----------
+// The open work of `from` goes to `to`, in the batch that changes the access (updateStaffAccess, staff.mjs). lost: the rights this person had and has no
+// more; what they still may do stays with them. leaves: they are off the team, so all of it goes. `to` gets what their own role allows.
 // Returns { statements, given }: given reads the numbers out of the results of these statements.
-function workHandOver(db, user, team, from, to, leaves, at) {
-  const full = roleCan(team.people.get(to).role).includes('ops'), kinds = Object.keys(WORK_GIVE).filter((kind) => WORK_GROUPS[kind] === 'ops' ? full : leaves);
+function workHandOver(db, user, team, from, to, lost, leaves, at) {
+  const goes = (right) => (leaves || lost.includes(right)) && roleCan(team.people.get(to).role).includes(right);
+  const full = goes('ops'), chats = goes('bookings'), kinds = Object.keys(WORK_GIVE).filter((kind) => goes(WORK_NEED[WORK_GROUPS[kind]]));
   const names = { role: 'roles', support: 'messages', website: 'website', call: 'calls', task: 'tasks' }, pair = JSON.stringify([{ from, to }]), who = "json_extract(?1, '$[0].from')";
   const theirs = (kind) => `t.assignee_email = ${kind === null ? '?1' : who} AND `;
   const counts = [...(full ? [['customers', `SELECT COUNT(*) FROM candidates WHERE lead_email = ${who}`]] : []), ...kinds.map((kind) => [names[kind], `SELECT COUNT(*) FROM ${WORK_GIVE[kind].table} t WHERE ${theirs(kind)}${workMoves(kind).replaceAll('+', '')}`]),
-    ...(leaves ? [['chats', `SELECT COUNT(*) FROM wa_chats WHERE assigned_to = ${who} AND state IN ('waiting', 'human')`]] : [])];
+    ...(chats ? [['chats', `SELECT COUNT(*) FROM wa_chats WHERE assigned_to = ${who} AND state IN ('waiting', 'human')`]] : [])];
   const moves = [...(full ? [['customers', stmt(db, 'UPDATE candidates SET lead_email = ?2 WHERE lead_email = ?1 RETURNING id', from, to)]] : []),
-    ...kinds.map((kind) => [names[kind], stmt(db, `UPDATE ${WORK_GIVE[kind].table} AS t SET assignee_email = ${kind === 'task' ? '?2, updated_at = ?3' : `NULLIF(?2, (SELECT c.lead_email FROM candidates c WHERE ${workLead(kind)}))`}
-      WHERE ${theirs(null)}${workMoves(kind).replaceAll('+', '')} RETURNING ${WORK_GIVE[kind].key}`, ...kind === 'task' ? [from, to, at] : [from, to])]),
-    ...(leaves ? [['chats', stmt(db, "UPDATE wa_chats SET assigned_to = ?2, updated_at = ?3, version = version + 1 WHERE assigned_to = ?1 AND state IN ('waiting', 'human') RETURNING id", from, to, at)]] : [])];
+    ...kinds.map((kind) => [names[kind], stmt(db, `UPDATE ${WORK_GIVE[kind].table} AS t SET given_by = ?3, assignee_email = ${kind === 'task' ? '?2, updated_at = ?4' : `NULLIF(?2, (SELECT c.lead_email FROM candidates c WHERE ${workLead(kind)}))`}
+      WHERE ${theirs(null)}${workMoves(kind).replaceAll('+', '')} RETURNING ${WORK_GIVE[kind].key}`, ...kind === 'task' ? [from, to, user.email, at] : [from, to, user.email])]),
+    ...(chats ? [['chats', stmt(db, "UPDATE wa_chats SET assigned_to = ?2, given_by = ?4, updated_at = ?3, version = version + 1 WHERE assigned_to = ?1 AND state IN ('waiting', 'human') RETURNING id", from, to, at, user.email)]] : [])];
   return {
     statements: [
       workLogMany(db, user, 'Work of a teammate given on', at, pair, { subject: "j.value->>'from'", customer: 'NULL', details: `json_object('to', j.value->>'to', ${counts.map(([name]) => `'${name}', n.${name}`).join(', ')})`,
@@ -575,12 +761,13 @@ function workWhose(team, asked, user, { kind, own, lead } = WORK_ROLE_ROWS) {
   if (asked !== 'none' && !team.people.has(email)) fail(422, 'Choose somebody from the team.');
   const of = (group) => [...team.does[group]].filter(([, who]) => who), mine = (all) => all.filter(([, who]) => who === email), just = (all) => JSON.stringify(all.map(([one]) => one));
   const [does, leads] = [of(WORK_GROUPS[kind]), of('ops')], among = (list) => `IN (SELECT value FROM json_each(??, '$.${list}'))`;
-  const free = `(${own} IS NULL OR ${own} NOT ${among('does')})`;
-  return [asked === 'none' ? `${free} AND COALESCE(${lead}, '') NOT ${among('leads')}` : `(${own} ${among('mine')} OR (${free} AND ${lead} ${among('led')}))`,
-    `{"does":${just(does)},"mine":${just(mine(does))},"leads":${just(leads)},"led":${just(mine(leads))}}`];
+  const who = kind === 'role' ? `CASE WHEN q.state = 'ready-to-decide' AND ${own} ${among('appliers')} THEN NULL ELSE ${own} END` : own; // as workOwn
+  const free = `(${who} IS NULL OR ${who} NOT ${among('does')})`;
+  return [asked === 'none' ? `${free} AND COALESCE(${lead}, '') NOT ${among('leads')}` : `(${who} ${among('mine')} OR (${free} AND ${lead} ${among('led')}))`,
+    `{"does":${just(does)},"mine":${just(mine(does))},"leads":${just(leads)},"led":${just(mine(leads))},"appliers":${JSON.stringify([...team.appliers])}}`];
 }
 // Who can have a role.
-const workRoleTeam = (team) => [...team.people.values()].filter(({ role }) => roleCan(role).includes('ops')).map(({ email }) => email);
+const workRoleTeam = (team) => [...team.people.values()].filter(({ role }) => roleCan(role).includes('apply')).map(({ email }) => email);
 // Who does each row of an answer today. The rows and the team are read at the same time. full: false for somebody who may not open customers,
 // who gets no lead by name.
 async function workNamed(env, answer, known = workTeam(env), { kind = 'role', rows = 'items', full = true } = {}) {
@@ -588,7 +775,7 @@ async function workNamed(env, answer, known = workTeam(env), { kind = 'role', ro
   for (const item of shown?.[rows] || [shown]) {
     if (!item) continue;
     if (!full) delete item.lead;
-    item.person = workPerson(item.own, item.lead, kind, team);
+    item.person = workPerson(item.own, item.lead, kind, team, item.state);
   }
   return shown;
 }
@@ -676,7 +863,7 @@ async function workNeedsDigest(env, at) {
 // ---------- What one teammate set, and the values for everybody ----------
 
 // Who may cover for somebody: everybody whose role allows the same work.
-const workMayCover = (team, email) => [...team.people.values()].filter((person) => person.email !== email && (roleCan(person.role).includes('ops') || !roleCan(team.people.get(email).role).includes('ops'))).map((person) => person.email);
+const workMayCover = (team, email) => [...team.people.values()].filter((person) => person.email !== email && WORK_RIGHTS.every((right) => !roleCan(team.people.get(email).role).includes(right) || roleCan(person.role).includes(right))).map((person) => person.email);
 // Which of them are away now or later, so nobody is chosen who is not there.
 const workCoverAway = (team, email) => Object.fromEntries(workMayCover(team, email).map((who) => [who, team.people.get(who).away || team.people.get(who).next]).filter(([, days]) => days).map(([who, { from, until }]) => [who, { from, until }]));
 // Days that are over are not shown and not kept: with them in the boxes, somebody who enters only a new last day would be away from the old first one.
@@ -773,8 +960,11 @@ async function workRoute(request, env, url, user) {
   if (path.startsWith('/people/')) { need('tasks'); return workPersonRoute(request, env, user, can, cleanEmail(decodePath(path.slice(8)))); }
   const post = () => { if (request.method !== 'POST') fail(405, 'Use POST to give work.'); };
   if (path === '/assign') { need('tasks'); post(); return workAssignRoute(request, env, user, can); }
+  if (path === '/status') { need('tasks'); post(); return workStatusRoute(request, env, user, can); }
   if (path === '/leads') { need('ops'); post(); return workLeadsRoute(request, env, user); }
   if (path === '/share') { need('tasks-all'); need('ops'); post(); return workShareRoute(request, env, user); }
+  if (path === '/history') { need('tasks'); return get ? workStory(env, user, can, url.searchParams) : fail(405, 'Use GET to read what happened.'); }
+  if (path === '/board') { need('tasks'); return get ? workBoard(env, user, role, url.searchParams) : fail(405, 'Use GET to read the board.'); }
   if (path === '/team') { need('tasks-all'); return get ? workTeamView(env) : fail(405, 'Use GET to read the work of the team.'); }
   fail(404, 'This page was not found.');
 }

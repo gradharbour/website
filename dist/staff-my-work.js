@@ -2,7 +2,8 @@
 // together, and one button on each line that opens the place where the work is done. This page takes no role and answers nothing by itself.
 // GET /api/staff/work gives the list (server/team-work.mjs). It is read once and then kept in step: a change of a colleague or of my own reads
 // only that customer or that kind again. Giving work to somebody is staff-give.js, the same menu as everywhere.
-// From the Team view (staff-team-work.js), the other part of this page, it shows the list of a colleague or the shared list the same way.
+// From the Team view (staff-team-work.js), another part of this page, it shows the list of a colleague or the shared list the same way. The third
+// part is the board (staff-work-board.js).
 import { api } from '/portal-shared.js';
 import { REASONS } from '/staff-apply-queue-rules.js';
 import { chip, dayLabel, daysSince, dublinDay, el, firstLoad, openCustomer, teamChanged, whenStaffReady } from '/staff-crm-kit.js';
@@ -13,6 +14,7 @@ import { openWorkSettings } from '/staff-work-settings.js';
 
 const root = document.getElementById('my-work-list');
 const team = document.getElementById('team-work');
+const board = document.getElementById('work-board');
 const PATH = '/api/staff/work';
 const HOUR = 3600000;
 const SHOWN = matchMedia('(max-width: 720px)').matches ? 8 : 15; // lines of a part before "Show all"
@@ -147,7 +149,7 @@ const send = (name, detail) => document.dispatchEvent(new CustomEvent(name, { de
 // The line opens after its page is shown: what is hidden can not get the focus.
 const goToLine = (hash, detail) => { window.addEventListener('hashchange', () => send('gh:open-line', detail), { once: true }); goTo(hash); };
 const minutesTo = (item) => Math.round((Date.parse(item.since) - Date.now()) / 60000);
-const callName = (item) => (item.step === 'session' ? '1-on-1 session' : 'Intro call') + ' with ' + (item.who || item.customer?.name || 'a visitor');
+export const callName = (item) => (item.step === 'session' ? '1-on-1 session' : 'Intro call') + ' with ' + (item.who || item.customer?.name || 'a visitor');
 // Where the work is done: the pack of a role, the message, the task. Nothing is taken by opening it.
 const OPEN = {
   role: (item) => goTo('#apply-queue?match=' + encodeURIComponent(item.id)),
@@ -161,6 +163,9 @@ const OPEN = {
   draft: (item) => goToLine('#mail-drafts', { kind: 'draft', id: item.id }),
   service: (item) => openCustomer({ id: item.customer.id, tab: 'services' }),
 };
+export const openWork = (item) => OPEN[item.kind](item);
+// What is late and due for me, for the bell: from the list that stands here, or asked for when that is old or somebody else's.
+export const workCounts = async () => (own && !whom && !isStale() && !isOld(askedAt, 300) ? own : await api(PATH)).counts;
 const LABEL = { support: 'Message', website: 'Message', chat: 'WhatsApp', call: 'Call', task: 'Task', 'follow-up': 'Follow up', draft: 'Email to approve', service: 'Service work' };
 const BUTTON = { support: 'Answer', website: 'Answer', chat: 'Answer', draft: 'Read' };
 // "Done" takes the line away and the next one moves up under the pointer: the second click of a double click would answer for that one.
@@ -296,10 +301,10 @@ function given({ changed, leads, refused, team: everybody }) {
 
 // ---------- The page ----------
 const day = () => new Date(own.today + 'T12:00:00Z').toLocaleDateString('en-IE', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
-// "My work | Team", in the head of both parts. Only who may see the work of colleagues has a Team view.
-export const workSwitch = (now) => (givesWork() ? el('div', { class: 'crm-seg wk-switch', role: 'group', 'aria-label': 'Whose work' },
-  [['list', 'My work'], ['team', 'Team']].map(([part, text]) => el('button', { type: 'button', text, 'aria-pressed': String(part === now), onclick: () => showWork(part) }))) : null);
-// Shows one of the two. person: whose list, as his() reads it; the switch goes back to my own.
+// "My work | Board | Team", in the head of each part. Only who may see the work of colleagues has a Team view.
+export const workSwitch = (now) => el('div', { class: 'crm-seg wk-switch', role: 'group', 'aria-label': 'Show the work as' },
+  [['list', 'My work'], ['board', 'Board'], ...(givesWork() ? [['team', 'Team']] : [])].map(([part, text]) => el('button', { type: 'button', text, 'aria-pressed': String(part === now), onclick: () => showWork(part) })));
+// Shows one of the three. person: whose list, as his() reads it; the switch goes back to my own.
 export function showWork(part, person = null) {
   const list = part === 'list';
   if (list && (person !== whom || !parts)) {
@@ -310,14 +315,15 @@ export function showWork(part, person = null) {
   }
   const open = list && onScreen(root);
   root.classList.toggle('is-off', !list);
-  team.classList.toggle('is-off', list);
+  team.classList.toggle('is-off', part !== 'team');
+  board.classList.toggle('is-off', part !== 'board');
   if (open && !own) read({ quiet: true }); // else it is read because it comes on screen
-  const shown = list ? root : team;
-  if (!list) team.dispatchEvent(new Event('gh:open')); // its head is made the first time, and the keyboard goes there
+  const shown = { list: root, team, board }[part];
+  if (!list) shown.dispatchEvent(new Event('gh:open')); // its head is made the first time, and the keyboard goes there
   (shown.querySelector(person ? '.wk-back' : '.wk-switch [aria-pressed="true"]') || shown).focus({ preventScroll: true });
 }
 function build() {
-  const kinds = me.can.has('ops') ? FILTERS : FILTERS.filter(([key]) => ['all', 'messages', 'tasks'].includes(key));
+  const kinds = me.can.has('ops') ? FILTERS : FILTERS.filter(([key]) => ['all', 'tasks', me.can.has('apply') ? 'roles' : 'messages'].includes(key));
   const choose = (key) => { filter = key; paint(); };
   parts = {
     day: el('span', { class: 'd-sub' }), stamp: el('span', { class: 'd-sub' }), refresh: el('button', { type: 'button', class: 'button secondary compact', text: 'Refresh', onclick: () => { old.all = true; read(); } }),
@@ -330,7 +336,7 @@ function build() {
   el('div', { class: 'wk-sums' }, parts.counts, parts.limit, parts.seg, parts.select), parts.notes, parts.said, parts.body, parts.bar);
 }
 // Own settings: a sheet of its own (staff-work-settings.js).
-const settings = () => [el('button', { type: 'button', class: 'cd-pop-item', text: 'Days away and morning email', onclick: () => openWorkSettings(root.querySelector('.wk-tools .cd-drop'), { email: me.email, own: true, roles: me.can.has('ops') }) }),
+const settings = () => [el('button', { type: 'button', class: 'cd-pop-item', text: 'Days away and morning email', onclick: () => openWorkSettings(root.querySelector('.wk-tools .cd-drop'), { email: me.email, own: true, roles: me.can.has('apply') }) }),
   el('p', { class: 'wk-keys', text: 'Keys in the list: up and down, Enter opens' + (givesWork() ? ', Space chooses, G gives to somebody' : '') + '.' })];
 async function iAmBack(event) {
   const resume = pause(event.currentTarget), path = PATH + '/people/' + encodeURIComponent(me.email);
@@ -344,7 +350,7 @@ function part(name, title, items, kids = []) {
   let last = null;
   shown.forEach(({ item }, index) => {
     const group = item.kind === 'role' && items.filter((other) => other.item.kind === 'role' && other.item.customer.id === item.customer.id).length;
-    if (group > 1 && last !== item.customer.id) list.append(el('li', { class: 'wk-group' }, el('strong', { text: item.customer.name + ', ' + group + ' roles' }), el('button', { type: 'button', class: 'gh-link-button', text: 'Open customer', 'aria-label': 'Open customer ' + item.customer.name, onclick: () => openCustomer({ id: item.customer.id }) })));
+    if (group > 1 && last !== item.customer.id) list.append(el('li', { class: 'wk-group' }, el('strong', { text: item.customer.name + ', ' + group + ' roles' }), me.can.has('ops') ? el('button', { type: 'button', class: 'gh-link-button', text: 'Open customer', 'aria-label': 'Open customer ' + item.customer.name, onclick: () => openCustomer({ id: item.customer.id }) }) : null));
     last = group > 1 ? item.customer.id : index;
     list.append(row(item, group > 1));
   });
@@ -391,7 +397,7 @@ function paint() {
   const open = Boolean(sharedOpen) && !whom;
   if (open && !shared && !problem) readShared();
   const free = shared ? inOrder(shared.items).filter(wanted) : [];
-  if (!whom) sections.push(part('shared', me.can.has('ops') ? 'Shared list, work nobody has' : 'Messages nobody has', open ? free : [], [!open && shared ? el('span', { class: 'crm-col-count', text: String(shared.counts.open) }) : null, foldButton(open, () => { sharedOpen = !open; sharedOpen && !shared ? readShared() : paint(); }, 'the shared list')]));
+  if (!whom) sections.push(part('shared', me.can.has('ops') ? 'Shared list, work nobody has' : me.can.has('apply') ? 'Roles nobody has' : 'Messages nobody has', open ? free : [], [!open && shared ? el('span', { class: 'crm-col-count', text: String(shared.counts.open) }) : null, foldButton(open, () => { sharedOpen = !open; sharedOpen && !shared ? readShared() : paint(); }, 'the shared list')]));
   if (open && shared && !free.length) sections.push(el('p', { class: 'wk-grey', text: 'Nothing here.' }));
   if (open && shared?.more.length) sections.push(el('p', { class: 'wk-grey', text: 'Only the first ones are listed here, of ' + shared.counts.open + '.' }));
   keepLine(() => parts.body.replaceChildren(...sections.filter(Boolean)));
@@ -453,7 +459,7 @@ function keys(event) {
 // ---------- In step ----------
 // Only what changed is read again: the customer of a line, or its kind when it has none.
 function stale(customer, kind = null) {
-  if (customer && me.can.has('ops')) old.customers.add(customer);
+  if (customer && me.can.has('apply')) old.customers.add(customer);
   else if (FREE.includes(kind)) old.kinds.add(kind);
   else if (!kind) FREE.forEach((one) => old.kinds.add(one));
 }
@@ -468,6 +474,7 @@ function follow({ all: everything, changes }) {
   for (const { area, customer, subject } of changes) {
     if (!AREAS[area]) continue;
     if (customer) stale(customer);
+    else if (area === 'queue' && !me.can.has('ops')) old.all = true; // the server does not say whose role moved
     else if (area === 'work' && !subject) old.all = true; // somebody is away, is back, or left the team
     else if (area === 'tasks') old.kinds.add('task');
     else if (area === 'work') stale(null, lines().find((item) => item.id === subject)?.kind || null);

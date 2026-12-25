@@ -91,13 +91,13 @@ async function api(request, env, url) {
   if (pathname.startsWith('/api/agent/')) return agentRoute(request, env, url);
   // Outside tools (Zapier, Make) sign each call with an owner-made automation key (automation-api.mjs).
   if (pathname.startsWith('/api/automation/')) return automationApiRoute(request, env, url);
-  const user = await canonicalUser(env, await accountUser(request, env, url));
+  const user = seeAs(request, await canonicalUser(env, await accountUser(request, env, url)));
   if (pathname === '/api/session') {
     if (request.method !== 'GET') fail(405, 'Use GET to check your session.');
     if (!user) return json({ user: null });
     if (!usesDirectAccountSignIn(env)) await trackSignIn(env, user, 'platform', 'Signed in', request);
     const role = await operationsRole(env, user);
-    return json({ user: { ...user, role, can: roleCan(role), isStaff: Boolean(role), canManageAccount: !isRetiredOperator(env, user.email), ...(role ? { menu: await workMenuOf(env, user) } : {}) } });
+    return json({ user: { ...user, role, can: roleCan(role), isStaff: Boolean(role), canManageAccount: !isRetiredOperator(env, user.email), ...(seenAs.has(user) ? { seeing: role } : role ? { menu: await workMenuOf(env, user) } : {}) } });
   }
   if (!user) {
     const place = mailLinkPlace(request, pathname);
@@ -113,6 +113,8 @@ async function api(request, env, url) {
     if (!roleCan(role).includes(need)) {
       fail(403, ['team', 'delete', 'service-control', 'settings', 'export', 'knowledge-publish'].includes(need) ? 'Primary owner access is required.' : 'Your team role does not include this.');
     }
+    // With 'apply' alone (the access "Applications") a role must be this person's to work on (apply-level.mjs).
+    if (need === 'apply' && applyOnly(roleCan(role))) await applyGate(env, url, user);
     const answering = request.method === 'GET' && READ_TOGETHER.has(pathname) ? { ...env, DB: gatherReads(env.DB) } : env;
     const response = pathname === '/api/staff/application-service' && request.method === 'GET' ? await serviceOperations(answering, user, role)
       : pathname === '/api/staff/application-service/deletion' ? await serviceApproveDeletion(request, env, user)

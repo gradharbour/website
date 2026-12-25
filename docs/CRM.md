@@ -8,21 +8,36 @@ The bridge is optional. Without it, Operations, the spam checks, the leads board
 
 The server checks the role on every request, so a hidden page or button is never the only protection. The first page of the menu is the one that opens first; until somebody arranges it, that is My work.
 
-| View | What it holds | Owner | Admin | Bookings |
-| --- | --- | --- | --- | --- |
-| My work | The first page: everything one person has to do, late first, and the shared list of what nobody has. "Bookings" sees website messages, chats and own tasks | Yes | Yes | Yes |
-| Overview (its address stays `#today`) | The numbers, what belongs to the firm and not to one person ("For the firm"), who is behind, the calls of the next 7 days, alerts and recent activity | Yes | Yes | No |
-| Pipeline | Applications across customers, with the CV each one used and its score | Yes | Yes | No |
-| Customers | Customer progress with the lead of each customer and LinkedIn links, service access (owners give and remove paid services), the customer’s window (jobs, CVs and scores, employer emails, weekly and monthly reports) | Yes | Yes | No |
-| Contacts | Everyone GradHarbour knows in segments, companies, deals, imports and the scraper feed | Yes | Yes | No |
-| Messages | Every website form, the person sheet, reply templates; the support inbox for owners and admins | Yes | Yes | Yes |
-| Tasks | Task board and list, projects with progress | All tasks | All tasks | Own tasks |
-| Growth | Leads pipeline, where leads come from, tracked links, the 30-day funnel | Yes | Yes | No |
-| Team | Team access (owners only), ApplyJet agents, activity log | Yes | Yes | No |
-| Settings | Bridge status, alerts, AI spend caps, booking hours, templates, social pages, team work, task emails, Google Sheet, old CV files, export | Yes | No | No |
-| Control | Every customer the applying tool works for: start, pause and set up one or up to 100 at once, its runs, the values for everybody (only owners change these), and the older engine folded as the last row | Yes | Yes | Only the older engine |
+| View | What it holds | Owner | Admin | Applications | Bookings |
+| --- | --- | --- | --- | --- | --- |
+| My work | The first page: everything one person has to do, late first, and the shared list of what nobody has. "Bookings" sees website messages, chats and own tasks | Yes | Yes | Own roles, the roles nobody has, own tasks | Yes |
+| Overview (its address stays `#today`) | The numbers, what belongs to the firm and not to one person ("For the firm"), who is behind, the calls of the next 7 days, alerts and recent activity | Yes | Yes | No | No |
+| Pipeline | Applications across customers, with the CV each one used and its score | Yes | Yes | No | No |
+| Apply queue | Every role to decide, to apply for or to check, with its CV, letter, answers and log-in | Yes | Yes | The roles they have or may take, from Ready to apply on | No |
+| Customers | Customer progress with the lead of each customer and LinkedIn links, service access (owners give and remove paid services), the customer’s window (jobs, CVs and scores, employer emails, weekly and monthly reports) | Yes | Yes | No | No |
+| Contacts | Everyone GradHarbour knows in segments, companies, deals, imports and the scraper feed | Yes | Yes | No | No |
+| Messages | Every website form, the person sheet, reply templates; the support inbox for owners and admins | Yes | Yes | No | Yes |
+| Tasks | Task board and list, projects with progress | All tasks | All tasks | Own tasks | Own tasks |
+| Growth | Leads pipeline, where leads come from, tracked links, the 30-day funnel | Yes | Yes | No | No |
+| Team | Team access (owners only), ApplyJet agents, activity log | Yes | Yes | No | No |
+| Settings | Bridge status, alerts, AI spend caps, booking hours, templates, social pages, team work, task emails, Google Sheet, old CV files, export | Yes | No | No | No |
+| Control | Every customer the applying tool works for: start, pause and set up one or up to 100 at once, its runs, the values for everybody (only owners change these), and the older engine folded as the last row | Yes | Yes | No | Only the older engine |
 
 Only an owner deletes tasks or projects, exports data or changes settings. Admins see every customer's profile, CVs and applications, so Operations asks before granting that role.
+
+### Access
+
+Under Team, Team access, each person has one choice, **Access**: Admin, Applications, Bookings or No access. Choosing saves nothing: a line says what changes, with Save and Cancel. Owners stand first and locked, because they are set in the site settings. When another owner changed the same person meanwhile, nothing is saved and the list shows the newer choice. Less access first asks who gets the open work.
+
+**Applications** is for somebody who only applies (`server/apply-level.mjs`). They work on the roles that were given to them, that they cover for a colleague, that they hold, or that nobody has, while the role is Ready to apply, Needs a person or Waiting on customer. A role of a customer with a lead is theirs only when somebody gives it. With such a role they open its CV, letter, advert and timeline, write a note, and while they hold it the pack, the log-in code and the password of that one job site. They mark it as sent, ask the customer a question or say why a person is needed. They do not decide whether a role is applied for, close no role, record no reply, start no cloud session and change no CV: owners and admins do. They get no list of customers, no customer's window, no messages, contacts, reports or export. Their board has their roles and tasks, a task does not say whose email address it is about, and their bell names a role or a customer only while the role is theirs to open. When this access is taken away or changed to Bookings, the roles they hold are free again at once.
+
+**Where the queue opens:** the Apply queue starts on the first of Needs a person, Ready to apply and Ready to decide that has a role this person can work on now. A link to a role, or a number pressed on another page, still opens its own state.
+
+**What each access opens** under the list is one table, folded: every permission in plain words, and Yes, Some or No for each access. The server makes it from the same list it checks every request with (`ROLE_CAN`, `RIGHT_NAMES` and `accessOpens` in `server/staff.mjs`), so it can not say something else. A new permission needs a plain name there; `check-staff-levels` stops without one.
+
+**See Operations as** (owners, under the same table) opens the pages as Admin, Applications or Bookings sees them. A bar at the bottom says so, with **Back to your own**. The choice belongs to that one browser tab. The server answers with the rights of that access and refuses every change, so nothing is saved, and a line of the bell stays new; opening a customer's CV is still written to the activity log. The work shown is the owner's own, not that of a teammate.
+
+`check-staff-levels` asks for every address with every access, and `check-staff-pages` opens every page as each of them in a real browser.
 
 ### The menu
 
@@ -88,9 +103,11 @@ The rules are in `docs/OPERATIONS.md`, Team work. On the screen:
 - **My work** (`staff-my-work.js`) lists roles, messages, calls, chats, tasks, follow-ups, emails to approve and service work under Within the hour, Late, Today and Later, with the roles of one customer together. The title opens the place where the work is done, the button does the next step. After an answer in the Apply queue, **Next** opens the next role of the own list; a role that was decided, paused, closed or given away in the meantime is passed over.
 - **Employer emails not read: (customer)** comes once when a job mailbox was not read to its end for a day while an application waits for an answer. It closes by itself when the mailbox is read again, and the emails that came meanwhile are read then.
 - **Read this email: what does it say?** is an employer's email that is not clear (`staff-mail.js`, also in Messages > Employer emails). The box has its sentences, why it needs a person, and one button for each answer: No, Interview, Test, Offer, They need something, Only a receipt, Nothing. The button does what a clear email does by itself. Below it stands what followed, with **This was wrong** to take it back and, for an interview, a form for the day.
-- **Give to**, **Due day** and **Give back** (`staff-give.js`) are the same menu everywhere: My work, Apply queue, Messages, Tasks, Customers and the customer's window. Each acts at once and can be undone. Several lines are ticked first.
+- **Give to**, **Due day** and **Give back** (`staff-give.js`) are the same menu everywhere: My work, Apply queue, Messages, Tasks, Customers and the customer's window. Each acts at once and can be undone. A role that waits for a decision is not offered to somebody with Applications. Several lines are ticked first.
 - Every screen says who has something: "Anna", or "Anna (lead)" when it comes with the customer. **Mine** in Messages and **Whose** in the Apply queue show one person's work.
 - **Lead** on the Customers page, in Control and in a customer's window chooses the teammate responsible for the customer.
+- **Board** (`staff-work-board.js`), beside My work for everybody, shows the same work in four columns: To do, Doing, Waiting and Done. Person, Given by, Kind and the time of Done are chosen above it and stay on the device. A task is dragged, or moved with the Status box on its card. Every other card stands where its record stands and says what moves it: a role is Doing while somebody has it open, Waiting while it needs a person or the customer, and Done with a recorded application. Done belongs to who finished it; a role that somebody with Applications has sent stays in their Done, but only owners and admins open it. On a phone one column is shown at a time. A card opens with its facts and its history, and several cards can be ticked and given, dated or moved together.
+- **The bell** (`staff-bell.js`), at the top right for everybody, lists what somebody else did that concerns this person: work given, taken or with a new day, a comment on a task they have or gave, work they gave that is done, and a message or an interview of a customer they lead or cover for today. A line opens its record and is read by that. A line names a customer or a role only to who may open it at that moment, so a smaller access or a role given on hides the names in older lines too. Above the lines stand what is late or due today and, for owners, open alerts. Owners and admins write short news for everybody or one person there, see who has read it and can take it back. Nothing of the bell is sent by email.
 - **Team** (`staff-team-work.js`), beside My work for owners and admins, has one column for each person and "Without a person" first. A card is a customer with the roles this person has, late ones first. Dragging it or pressing "Move to" asks the same: these roles, or the customer for good. Somebody with more roles than their number for a day has "Share N out". On a phone one column shows, chosen from a list. When a colleague changes something a line says so; the page reads it with Refresh, or by itself at most every five minutes while somebody uses it. Nobody is compared with anybody.
 - **Share out** (`staff-share-out.js`) gives many roles, or customers without a lead, to several people. It shows who gets how much before anything is written, and Undo stays for 10 minutes. When something changed since the preview, nothing is written and the new preview is shown. "Share out" is in the Team view and on Customers for the chosen ones without a lead.
 - **Days away, who covers, the morning email** (`staff-work-settings.js`): everybody sets their own under "…" on My work. An owner sets those of a colleague, and how many roles a day, under Team, Team access, "Work".
@@ -98,7 +115,7 @@ The rules are in `docs/OPERATIONS.md`, Team work. On the screen:
 
 ## Tasks and projects
 
-Tasks sit on a board (To do, In progress, Waiting, Done) or in a list. Drag a card to change its status.
+Tasks sit on a board (To do, Doing, Waiting, Done) or in a list. Drag a card to change its status.
 
 - Filters: assigned to, due (overdue, today, the next 7 days, this month, no due date, or custom dates), project and search.
 - The task sheet edits the title, notes, project, assignee, due date, priority (Low, Normal, High, Urgent), status, a checklist, and the person it is about, and holds the comments. For a customer it also offers their roles; the chosen one is kept as a link in the notes.

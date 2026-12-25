@@ -187,6 +187,9 @@ assert.doesNotMatch(aoifeText, /brian/i, 'Aoife’s export holds nothing of Bria
     }
     assert.doesNotMatch(text, /Zebra|min_fit|settingsRev|r-iso-0000/, path);
     assert.equal((await request('/api/staff/engine', { headers: who })).status, 403);
+    // The board of the work and the bell are the team's alone.
+    for (const closed of ['/api/staff/work/board', '/api/staff/work/history?kind=role&id=iso-role', '/api/staff/notices', '/api/staff/notices/news']) assert.equal((await request(closed, { headers: who })).status, 403, closed);
+    assert.doesNotMatch(text, /staff_notices|notices|givenBy|given_by|done_by/, path);
   }
 }
 

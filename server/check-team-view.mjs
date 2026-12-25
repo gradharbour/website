@@ -111,6 +111,32 @@ try {
   await olga.click(TEAM + ' button', 'Refresh');
   await olga.sees(column('cleo'), 'Anna covers');
 
+  // ---------- The board and the bell, with two people at work: each follows the other, and nothing that somebody types or reads is taken ----------
+  {
+    const [one_, two] = [await browser.open('olga', '/staff'), await browser.open('anna', '/staff')], BELL = '#s-bell-list', at = 'todo';
+    for (const id of ['live-1', 'live-2']) put('staff_tasks', { id, title: 'Task ' + id, status: at, priority: 'urgent', assignee_email: 'anna@example.com', given_by: 'olga@example.com', created_by: 'olga@example.com', due_on: day(-3), created_at: iso(9), updated_at: iso(9) });
+    for (const page of [one_, two]) { await switchTo(page, 'Board'); await page.sees('#work-board .wb-choice'); }
+    await two.sees('#work-board .wb-card[data-id="task live-1"]');
+    await two.click('#work-board .wb-card[data-id="task live-2"] h4 button'); await two.sees('.d-sheet textarea');
+    await two.run("(() => { const box = document.querySelector('.d-sheet textarea'); box.focus(); box.value = 'Half a sentence'; box.dispatchEvent(new Event('input', { bubbles: true })); })()");
+    const say = (page, path, method, data) => page.run(`fetch('${path}', { method: '${method}', headers: { 'content-type': 'application/json' }, body: ${JSON.stringify(JSON.stringify(data))} }).then((r) => r.status)`);
+    assert.equal(await say(one_, '/api/staff/work/status', 'POST', { items: ['live-1', 'live-2'].map((id) => ({ id, was: one('SELECT updated_at AS at FROM staff_tasks WHERE id = ?', id).at, to: 'doing' })) }), 200);
+    assert.equal(await say(one_, '/api/staff/tasks/live-2/comments', 'POST', { body: 'Ring after ten.' }), 201);
+    await wait(3100); await caughtUp(two);
+    assert.equal(await two.run("document.querySelector('.d-sheet textarea').value"), 'Half a sentence', 'what is typed stays while a colleague moves the card');
+    await two.run("(() => { const box = document.querySelector('.d-sheet textarea'); box.value = ''; box.dispatchEvent(new Event('input', { bubbles: true })); })()");
+    await two.click('.d-sheet button', 'Close');
+    await two.sees('#work-board .wb-col[data-stage="doing"] .wb-card[data-id="task live-1"]');
+    // The bell: the number, the line, read by opening it, and the focus back after Escape.
+    await two.sees('#s-bell .s-bell-n', '1'); await two.click('#s-bell'); await two.sees(BELL + ' .nb-line', 'Olga wrote a comment on the task “Task live-2”');
+    await two.press('Escape'); assert.equal(await two.run("document.activeElement.id + document.querySelector('#s-bell-list').matches(':popover-open')"), 's-bellfalse');
+    await two.click('#s-bell'); await two.click(BELL + ' .nb-line', 'Olga wrote a comment'); await two.sees('.d-sheet', 'Task live-2');
+    await two.until("document.querySelector('#s-bell .s-bell-n').hidden", 'no number when all is read');
+    await fits(two, 'the board and the bell');
+    sql.exec("DELETE FROM staff_task_comments; DELETE FROM staff_tasks WHERE id LIKE 'live-%'; DELETE FROM staff_notices");
+    await one_.close(); await two.close();
+  }
+
   // ---------- Refresh, and a menu that is opened before the answer is there: nothing is drawn under it ----------
   browser.late('olga', 'GET /api/staff/work/team', 900);
   await olga.click(TEAM + ' button', 'Refresh');
@@ -526,10 +552,10 @@ try {
   await fits(anna, 'the own settings');
   await anna.close();
 
-  // ---------- "Bookings" has no Team view, and own settings without roles ----------
+  // ---------- "Bookings" has the board and no Team view, and own settings without roles ----------
   const bea = await browser.open('bea', '/staff', { width: 390, height: 844 });
   await bea.sees('#my-work-list h2', 'My work');
-  assert.equal(await bea.run("document.querySelectorAll('.wk-switch').length"), 0);
+  assert.deepEqual(await bea.run("[...document.querySelectorAll('#my-work-list .wk-switch button')].map((button) => button.textContent)"), ['My work', 'Board']);
   await bea.click('#my-work-list .wk-tools button', '…');
   await bea.click('#my-work-list .cd-pop-item', 'Days away and morning email');
   await bea.sees(SHEET + ' select[name=mail]');
@@ -543,9 +569,22 @@ try {
 
   // ---------- Somebody leaves or gets "bookings": the question names the work and asks who gets it ----------
   const access = (email) => one('SELECT enabled, role FROM booking_access WHERE email = ?', email + '@example.com');
+  // One choice "Access" for each person. Choosing saves nothing; Save asks who gets the work.
+  const choose = async (who, level) => { await olga.pick(member(who) + ' select[name=access]', level); await olga.click(member(who) + ' .s-access-change button', 'Save'); };
   await olga.run("location.hash = '#team'");
-  await olga.click(member('ben') + ' button', 'Make Bookings');
-  await olga.sees(SHEET + ' h2', 'Give Ben the role Bookings');
+  assert.deepEqual(await olga.run("[...document.querySelectorAll('#booking-members li')].map((row) => [row.dataset.email.split('@')[0], row.querySelector('select').value, row.querySelector('select').disabled])"),
+    [['olga', 'owner', true], ['anna', 'admin', false], ['bea', 'bookings', false], ['ben', 'admin', false], ['cleo', 'admin', false]]);
+  await olga.sees(member('olga') + ' p', 'Owners are set in the site settings');
+  await olga.pick(member('ben') + ' select[name=access]', 'none');
+  await olga.sees(member('ben') + ' .s-access-change', 'Admin to No access. They can not open Operations any more');
+  await olga.pick(member('bea') + ' select[name=access]', 'admin');
+  await olga.gone(member('ben') + ' .s-access-change');
+  assert.equal(await olga.run(`document.querySelector('${member('ben')} select').value`), 'admin', 'one open choice at a time');
+  await olga.click(member('bea') + ' .s-access-change button', 'Cancel');
+  await olga.gone(member('bea') + ' .s-access-change');
+  assert.deepEqual([access('ben').role, access('bea').role], ['admin', 'bookings'], 'choosing changes nothing by itself');
+  await choose('ben', 'bookings');
+  await olga.sees(SHEET + ' h2', 'Give Ben the access Bookings');
   await olga.sees(SHEET + ' .ws-has', 'Ben is the lead of 2 customers and has 7 open roles, messages and calls.');
   assert.deepEqual(await choices(olga, 'giveTo'), ['Nobody, all goes to the shared list', 'Anna', 'Cleo, away', 'Olga (you)']);
   await olga.press('Escape');
@@ -564,13 +603,13 @@ try {
   await list.click('#cd-view-table');
   await list.sees('#customers tr[data-customer="hal"] .cd-lead', 'Ben');
   for (const page of [control, list]) { await page.quiet(); await caughtUp(page); }
-  await olga.click(member('ben') + ' button', 'Make Bookings');
+  await choose('ben', 'bookings');
   await olga.pick(SHEET + ' select[name=giveTo]', 'anna@example.com');
   await olga.click(SHEET + ' button[type=submit]', 'Make Bookings');
   await olga.gone(SHEET);
   await olga.sees('#access-feedback', 'Bookings access for ben@example.com. Anna got 2 customers.');
   assert.deepEqual([access('ben').role, leadOf('hal'), leadOf('ivy')], ['bookings', 'anna@example.com', 'anna@example.com']);
-  await olga.sees(member('ben') + ' button', 'Make Admin');
+  assert.equal(await olga.run(`document.querySelector('${member('ben')} select').value`), 'bookings');
   await wait(3100); // the least time between two questions
   for (const page of [control, list]) await caughtUp(page);
   await control.sees('#control-panel [data-customer="hal"] .ctl-lead', 'Anna');
@@ -579,13 +618,13 @@ try {
   await control.close();
   await list.close();
   // Nothing to give: the question has no list. Without a choice the work shows on the shared list, and the Team view has it at once.
-  await olga.click(member('ben') + ' button', 'Remove access');
+  await choose('ben', 'none');
   await olga.sees(SHEET + ' .ws-has', 'Ben has no open work.');
   assert.equal(await olga.run("document.querySelectorAll('.d-sheet select').length"), 0);
   await olga.click(SHEET + ' button[type=submit]', 'Remove access');
   await olga.sees('#access-feedback', 'Access removed for ben@example.com.');
   assert.equal(access('ben').enabled, 0);
-  await olga.click(member('anna') + ' button', 'Remove access');
+  await choose('anna', 'none');
   await olga.sees(SHEET + ' .ws-has', 'Anna is the lead of 3 customers and has ');
   await olga.click(SHEET + ' button[type=submit]', 'Remove access');
   await olga.sees('#access-feedback', 'Access removed for anna@example.com. The open work is on the shared list.');

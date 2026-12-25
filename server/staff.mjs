@@ -9,18 +9,51 @@ function legacyBookingAccounts(env) {
 }
 
 // Operations roles. Owners come from GRADHARBOUR_OWNER_EMAIL (one email, or several separated by commas) and are never changed here.
-// The owner grants each teammate one role, stored in booking_access (the table is older than the admin role):
-//   admin    : the whole operations dashboard and every task, except team access, permanent deletion, engine switches,
-//              CRM settings, exports, publishing library entries and giving or removing a customer's paid services (admins see them)
-//   bookings : website messages and booking enquiries, their own tasks, plus engine status
+// The owner grants each teammate one access, stored in booking_access (the table is older than the admin role):
+//   admin        : the whole operations dashboard and every task, except team access, permanent deletion, engine switches,
+//                  CRM settings, exports, publishing library entries and giving or removing a customer's paid services (admins see them)
+//   applications : the Apply queue for the roles this person has or may take (apply-level.mjs), and their own tasks. Stored as role 'bookings'
+//                  with access 'applications' beside it, so a version of the site that does not know the column never gives more than Bookings
+//   bookings     : website messages and booking enquiries, their own tasks, plus engine status
 // The role is read again on every request (with the session, account-auth.mjs), so a change or removal applies to the person's next request.
-const STAFF_ROLES = ['admin', 'bookings'];
+const STAFF_ROLES = ['admin', 'applications', 'bookings'];
 const ROLE_CAN = {
-  owner: ['ops', 'bookings', 'service', 'audit', 'team', 'delete', 'service-control', 'settings', 'export', 'tasks', 'tasks-all', 'service-access',
+  owner: ['ops', 'apply', 'bookings', 'service', 'audit', 'team', 'delete', 'service-control', 'settings', 'export', 'tasks', 'tasks-all', 'service-access',
     'workflow', 'knowledge', 'knowledge-publish', 'automations'],
-  admin: ['ops', 'bookings', 'service', 'audit', 'tasks', 'tasks-all', 'workflow', 'knowledge'],
+  admin: ['ops', 'apply', 'bookings', 'service', 'audit', 'tasks', 'tasks-all', 'workflow', 'knowledge'],
+  applications: ['apply', 'tasks'],
   bookings: ['bookings', 'service', 'tasks'],
 };
+// What each permission opens, in the words of the team. The table "What each access opens" on the Team page is made from this and from ROLE_CAN,
+// so it says what the server does. A permission without a line here stops check-staff-levels.
+const RIGHT_NAMES = {
+  apply: 'The Apply queue: a role with its CV, letter, answers, log-in and code',
+  tasks: 'Their own tasks and their own list in My work',
+  bookings: 'Website messages and WhatsApp chats',
+  service: 'How the service runs, to read',
+  ops: 'Customers with profile, CVs, applications and messages, deciding on roles, Contacts and reports',
+  'tasks-all': 'Everybody’s tasks and work, projects, and sharing work out',
+  audit: 'The activity log, the agents and a customer’s whole history',
+  workflow: 'Workflow, and the runs and tests of automations',
+  knowledge: 'Drafts for the library',
+  'knowledge-publish': 'Publishing and archiving in the library',
+  automations: 'Making and changing automations and their keys',
+  'service-access': 'Giving, changing and taking away a customer’s services',
+  settings: 'Settings and the values for everybody',
+  export: 'Exporting messages, tasks, applications and contacts as a file',
+  delete: 'Deleting contacts, tasks, projects and website messages',
+  'service-control': 'The main switches, and approving that a customer’s data is deleted',
+  team: 'Team access and the keys of agents',
+};
+const APPLY_SAYS = 'only the roles this person has or may take, while they are still to be applied for';
+// One line for each permission: its name, and for each level 'yes', 'some' or 'no'. some: "apply" without the customers (apply-level.mjs).
+function accessOpens() {
+  const rights = [...new Set([...Object.keys(RIGHT_NAMES), ...Object.values(ROLE_CAN).flat()])];
+  const has = (level, right) => (!ROLE_CAN[level].includes(right) ? 'no' : right === 'apply' && applyOnly(ROLE_CAN[level]) ? 'some' : 'yes');
+  return rights.map((right) => ({ name: RIGHT_NAMES[right] || right, by: Object.fromEntries(Object.keys(ROLE_CAN).map((level) => [level, has(level, right)])), ...(right === 'apply' ? { some: APPLY_SAYS } : {}) }));
+}
+// The access a row of booking_access stands for, or null for a role the app does not know. Nothing else reads role and access.
+const staffLevel = ({ role, access }) => (role === 'admin' ? 'admin' : role === 'bookings' ? access || 'bookings' : null);
 function roleCan(role) {
   return ROLE_CAN[role] || [];
 }
@@ -54,18 +87,23 @@ function staffNeed(pathname, method) {
   if (/^\/api\/staff\/candidates\/[^/]+\/autopilot$/.test(pathname)) return 'ops';
   // Details checklist (details-checklist.mjs): read it, ask the customer to update, tick the LinkedIn item: 'ops'.
   if (/^\/api\/staff\/candidates\/[^/]+\/details-checklist(\/(ask|tick))?$/.test(pathname)) return 'ops';
-  // Portal accounts vault (applydesk-vault.mjs): list, save and delete are 'ops'; the reveal route is open to any team role and
+  // Portal accounts vault (applydesk-vault.mjs): list, save and delete are 'ops'; the reveal route is open to any team role ('tasks') and
   // the handler decides (owner, admin, or a live take on the customer).
-  if (/^\/api\/staff\/candidates\/[^/]+\/portal-accounts\/[^/]+\/reveal$/.test(pathname)) return 'bookings';
+  if (/^\/api\/staff\/candidates\/[^/]+\/portal-accounts\/[^/]+\/reveal$/.test(pathname)) return 'tasks';
   if (/^\/api\/staff\/candidates\/[^/]+\/portal-accounts(\/[^/]+)?$/.test(pathname)) return 'ops';
   // Connections panel, needs-attention marks and collect-login links (applydesk-connections.mjs): owners and admins.
   if (/^\/api\/staff\/candidates\/[^/]+\/portal-accounts\/[^/]+\/attention$/.test(pathname)) return 'ops';
   if (/^\/api\/staff\/candidates\/[^/]+\/(?:connections|collect-links(?:\/[^/]+)?)$/.test(pathname)) return 'ops';
   // Sign-in code for a role (applydesk-autopilot.mjs): any team role may ask; the handler allows only the person who holds the role, or an owner.
-  if (/^\/api\/staff\/apply-queue\/[^/]+\/code$/.test(pathname)) return 'bookings';
+  if (/^\/api\/staff\/apply-queue\/[^/]+\/code$/.test(pathname)) return 'tasks';
   // Cloud session of a role (applydesk-cloud.mjs): any team role may call; the handler allows only the person who holds the role, or an owner (view and close: or an admin).
   if (/^\/api\/staff\/apply-queue\/[^/]+\/cloud(\/(start|continue|approve|close))?$/.test(pathname)) return 'bookings';
-  // Apply queue (list, take, release, move, decide): 'ops'.
+  // Apply queue: reading it and working on a role is 'apply'. Deciding, declining, closing a job for good and the results are 'ops'. With 'apply'
+  // alone every one of these also asks which role it is about (applyGate, apply-level.mjs), and so do the CV, the timeline and the notes of a role.
+  if (['/api/staff/apply-queue/decline', '/api/staff/apply-queue/results'].includes(pathname)) return 'ops';
+  if (method === 'GET' && (/^\/api\/staff\/apply-queue(\/[^/]+(\/pack)?)?$/.test(pathname) || /^\/api\/staff\/cvs\/[^/]+(\/word)?$/.test(pathname)
+    || /^\/api\/staff\/candidates\/[^/]+\/cv\/[^/]+$/.test(pathname) || /^\/api\/staff\/roles\/[^/]+(\/(timeline|advert))?$/.test(pathname))) return 'apply';
+  if (method === 'POST' && (/^\/api\/staff\/apply-queue\/[^/]+\/(take|release|move|open)$/.test(pathname) || /^\/api\/staff\/roles\/[^/]+\/notes$/.test(pathname))) return 'apply';
   if (pathname === '/api/staff/apply-queue' || pathname.startsWith('/api/staff/apply-queue/')) return 'ops';
   // ApplyJet settings: everyone with 'ops' reads them, only owners change them. The team's approval of a queued role is 'ops'.
   if (pathname === '/api/staff/applydesk/settings') return method === 'GET' ? 'ops' : 'settings';
@@ -80,7 +118,10 @@ function staffNeed(pathname, method) {
   if (pathname === '/api/staff/work/settings') return method === 'GET' ? 'tasks' : 'settings';
   if (pathname === '/api/staff/work' || pathname.startsWith('/api/staff/work/')) return 'tasks';
   // What is new (live.mjs): every team role, and the answer leaves out what a role may not open.
-  if (pathname === '/api/staff/changes') return 'bookings';
+  if (pathname === '/api/staff/changes') return 'tasks';
+  // The bell (notices.mjs): everybody reads their own lines, owners and admins write news.
+  if (pathname === '/api/staff/notices' || pathname === '/api/staff/notices/read') return 'tasks';
+  if (pathname.startsWith('/api/staff/notices/')) return 'tasks-all';
   // A customer's whole file and timeline, sign-ins and account security included (customer-file.mjs): owners and admins.
   if (/^\/api\/staff\/candidates\/[^/]+\/(file|timeline)$/.test(pathname)) return 'audit';
   // The customer's own dashboard, read only (customer-view.mjs): owners and admins.
@@ -101,26 +142,47 @@ function staffNeed(pathname, method) {
   return 'ops';
 }
 
+// "See Operations as": an owner looks at the pages with a smaller access. The page sends the level with every request while it is on
+// (dist/staff-see-as.js). It only makes less: it counts for an owner alone, the copy of the person is no owner any more, so a place that reads
+// neither the level nor the role gives nothing, and whatever is not a read is refused before it is looked at.
+const seenAs = new WeakMap();
+function seeAs(request, user) {
+  const level = request.headers.get('x-gh-see');
+  if (!level || !user?.isOwner || !STAFF_ROLES.includes(level)) return user;
+  if (!['GET', 'HEAD'].includes(request.method)) fail(403, 'You are only looking, as ' + level[0].toUpperCase() + level.slice(1) + '. Nothing was saved. Press Back to your own to work.');
+  const looking = { ...user, isOwner: false };
+  seenAs.set(looking, level);
+  return looking;
+}
+
 async function operationsRole(env, user) {
+  if (seenAs.has(user)) return seenAs.get(user);
   if (user.isOwner) return 'owner';
   if (isRetiredOperator(env, user.email)) return null;
   const { grant } = await accountStanding.of(env, user);
-  if (grant) return grant.enabled === 1 && STAFF_ROLES.includes(grant.role) ? grant.role : null;
+  if (grant) return grant.enabled === 1 ? staffLevel(grant) : null;
   return legacyBookingAccounts(env).includes(user.email) ? 'bookings' : null;
 }
 
 async function listStaffAccess(env, owner) {
   const members = new Map(legacyBookingAccounts(env).map((email) => [email, { email, role: 'bookings', enabled: true, source: 'settings', grantedBy: null, updatedAt: null }]));
-  const rows = await all(stmt(env.DB, 'SELECT email, enabled, role, granted_by AS grantedBy, updated_at AS updatedAt FROM booking_access'));
-  for (const row of rows) members.set(row.email, { email: row.email, role: row.role, enabled: row.enabled === 1, source: 'team', grantedBy: row.grantedBy, updatedAt: row.updatedAt });
+  const rows = await all(stmt(env.DB, 'SELECT email, enabled, role, access, granted_by AS grantedBy, updated_at AS updatedAt FROM booking_access'));
+  for (const row of rows) members.set(row.email, { email: row.email, role: staffLevel(row), enabled: row.enabled === 1, source: 'team', grantedBy: row.grantedBy, updatedAt: row.updatedAt });
   members.delete(owner.email);
   for (const email of ownerEmails(env)) members.delete(email);
-  return json({ roles: STAFF_ROLES, members: [...members.values()].filter((member) => !isRetiredOperator(env, member.email))
+  // The owners stand in the list for the screen, beside the members and never among them: nobody changes them here.
+  const owners = [...new Set([owner.email, ...ownerEmails(env)])].map((email) => ({ email, you: email === owner.email }));
+  return json({ roles: STAFF_ROLES, opens: accessOpens(), owners, members: [...members.values()].filter((member) => !isRetiredOperator(env, member.email))
     .sort((first, second) => Number(second.enabled) - Number(first.enabled) || first.email.localeCompare(second.email)) });
 }
 
 // Grant, change or remove a teammate's role (owner only, checked in worker.mjs). Removing keeps the last role on
 // record, so the list still shows who had which access. Only a real change writes a row and an audit entry.
+// was: the access the screen showed ('none' for no access). When another owner changed it meanwhile, nothing is written and the answer is 409.
+const accessNow = (env, email, row) => (row ? (row.enabled === 1 ? staffLevel(row) : 'none') : legacyBookingAccounts(env).includes(email) ? 'bookings' : 'none');
+const accessRow = (db, email) => stmt(db, 'SELECT enabled, role, access FROM booking_access WHERE email = ?', email);
+const accessText = (row) => row && row.enabled + ' ' + row.role + ' ' + row.access;
+const accessChanged = (env, email, row) => json({ error: 'Somebody changed this access a moment ago. The list shows it as it is now.', current: accessNow(env, email, row) }, 409);
 async function updateStaffAccess(request, env, owner) {
   const input = await readJson(request, 1024);
   const email = cleanEmail(input.email);
@@ -128,38 +190,57 @@ async function updateStaffAccess(request, env, owner) {
   if (!email || email.length > 254 || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || typeof input.enabled !== 'boolean') {
     fail(422, 'Enter a valid email address and choose an access action.');
   }
-  if (!STAFF_ROLES.includes(role)) fail(422, 'Choose Admin or Bookings.');
+  if (!STAFF_ROLES.includes(role)) fail(422, 'Choose Admin, Applications or Bookings.');
   if (email === owner.email || isOwnerEmail(env, email) || isRetiredOperator(env, email)) {
     fail(422, 'Access for this account is managed through the site settings.');
   }
   const db = env.DB;
   const at = now();
-  // giveTo: who gets the open work of somebody who leaves the team or gets the role "bookings". Without it the work shows on the shared list.
+  const before = await accessRow(db, email).first(), stood = accessText(before), level = accessNow(env, email, before);
+  if (input.was !== undefined && input.was !== level) return accessChanged(env, email, before);
+  // What this person may not do any more.
+  const left = input.enabled ? roleCan(role) : [], lost = roleCan(level).filter((right) => !left.includes(right));
+  // giveTo: who gets the open work of somebody who leaves the team or may do less. Without it the work shows on the shared list.
   let over = null;
   if (input.giveTo !== undefined && input.giveTo !== null) {
-    if (input.enabled && role !== 'bookings') fail(422, 'This person keeps their work.');
+    if (input.enabled && !lost.some((right) => WORK_RIGHTS.includes(right))) fail(422, 'This person keeps their work.');
     const to = cleanEmail(input.giveTo), team = await workTeam(env);
     if (to === email) fail(422, 'Choose somebody else for the work.');
-    // Only the work of somebody with "bookings" can go to somebody with "bookings".
-    const wrong = workReceiver(team, to, team.people.get(email)?.role === 'bookings' && !input.enabled ? 'bookings' : 'ops');
+    // It goes to somebody who may do all of it.
+    const wrong = (level === 'none' ? ['ops'] : WORK_RIGHTS.filter((right) => lost.includes(right))).map((right) => workReceiver(team, to, right)).find(Boolean);
     if (wrong) fail(422, wrong);
-    over = workHandOver(db, owner, team, email, to, !input.enabled, at);
+    over = workHandOver(db, owner, team, email, to, lost, !input.enabled, at);
   }
   owner.tracked = true; // The batch below writes its own activity row, only when access really changes.
-  const results = await batch(db, [
-    stmt(db, `INSERT INTO booking_access (email, enabled, role, granted_by, updated_at) VALUES (?, ?, ?, ?, ?)
+  let results;
+  try {
+    // The first statement fails, and with it the whole batch, when the row is not the one read above any more: two owners never mix.
+    [, ...results] = await batch(db, [
+    stmt(db, `SELECT json(CASE WHEN (SELECT enabled || ' ' || role || ' ' || access FROM booking_access WHERE email = ?1) IS ?2 THEN '{}' ELSE 'changed' END) AS same`, email, stood),
+    stmt(db, `INSERT INTO booking_access (email, enabled, role, access, granted_by, updated_at) VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT(email) DO UPDATE SET enabled = excluded.enabled,
         role = CASE WHEN excluded.enabled = 1 THEN excluded.role ELSE booking_access.role END,
+        access = CASE WHEN excluded.enabled = 1 THEN excluded.access ELSE booking_access.access END,
         granted_by = excluded.granted_by, updated_at = excluded.updated_at
-      WHERE booking_access.enabled <> excluded.enabled OR (excluded.enabled = 1 AND booking_access.role <> excluded.role)`,
-    email, input.enabled ? 1 : 0, role, owner.email, at),
+      WHERE booking_access.enabled <> excluded.enabled OR (excluded.enabled = 1 AND (booking_access.role <> excluded.role OR booking_access.access <> excluded.access))`,
+    email, input.enabled ? 1 : 0, role === 'admin' ? 'admin' : 'bookings', role === 'applications' ? role : '', owner.email, at),
     stmt(db, `INSERT INTO staff_activity (tracking_id, actor_kind, actor_id, actor_email, action, subject_id, occurred_at)
-      SELECT ?, 'staff', ?, ?, CASE WHEN enabled = 1 THEN 'Granted ' ELSE 'Removed ' END || CASE role WHEN 'admin' THEN 'admin' ELSE 'booking' END || ' access', email, ?
+      SELECT ?, 'staff', ?, ?, CASE WHEN enabled = 1 THEN 'Granted ' ELSE 'Removed ' END || CASE WHEN role = 'admin' THEN 'admin' WHEN access <> '' THEN access ELSE 'booking' END || ' access', email, ?
       FROM booking_access WHERE email = ? AND changes() > 0`, trackingId(at), owner.id, owner.email, at, email),
     ...(over ? over.statements : []),
-  ]);
-  const saved = await stmt(db, 'SELECT enabled, role FROM booking_access WHERE email = ?', email).first();
-  return json({ saved: true, member: { email, role: saved.role, enabled: saved.enabled === 1 }, ...(over ? { given: over.given(results.slice(2)) } : {}) });
+    // Without the queue nobody holds a role: its passwords and codes close for this person at once, and a colleague can take it.
+    ...(left.includes('apply') ? [] : applyLetGo(db, owner, email, at)),
+    // Somebody who left gets no line of the bell any more (notices.mjs), and starts with an empty one when they come back.
+    ...(input.enabled && level !== 'none' ? [] : [stmt(db, 'DELETE FROM staff_notices WHERE email = ?', email)]),
+    accessRow(db, email),
+    ]);
+  } catch (error) {
+    const row = await accessRow(db, email).first();
+    if (accessText(row) !== stood) return accessChanged(env, email, row);
+    throw error;
+  }
+  const [saved] = results.at(-1).results;
+  return json({ saved: true, member: { email, role: staffLevel(saved), enabled: saved.enabled === 1 }, ...(over ? { given: over.given(results.slice(2)) } : {}) });
 }
 
 const ENQUIRY_STATES = new Map([
@@ -394,7 +475,7 @@ const offerTask = (db, user, id, previous, at, status, until) => stmt(db, `INSER
     CASE WHEN c.lead_email IS NULL THEN ?3 END, COALESCE(?6, a.offer_until), '[]', ?7, ?3, ?4, ?4, m.candidate_id, m.id
   FROM applications a JOIN matches m ON m.id = a.match_id JOIN candidates c ON c.id = m.candidate_id
   WHERE a.id = ?1 AND a.updated_at = ?2 AND ?5 = 'offer' AND COALESCE(?6, a.offer_until, '') <> '' AND (a.status <> 'offer' OR a.offer_until IS NOT COALESCE(?6, a.offer_until))
-  ON CONFLICT(id) DO UPDATE SET due_on = excluded.due_on, updated_at = excluded.updated_at, done_at = NULL, status = CASE staff_tasks.status WHEN 'done' THEN 'todo' ELSE staff_tasks.status END`,
+  ON CONFLICT(id) DO UPDATE SET due_on = excluded.due_on, updated_at = excluded.updated_at, done_at = NULL, done_by = NULL, status = CASE staff_tasks.status WHEN 'done' THEN 'todo' ELSE staff_tasks.status END`,
 id, previous, user.email, at, status, until, Date.now());
 
 async function updateApplication(request, db, user, id) {
@@ -416,6 +497,9 @@ async function updateApplication(request, db, user, id) {
   }
   // Each save advances the comparison token, including writes in the same millisecond.
   const at = new Date(Math.max(Date.now(), previousTime + 1)).toISOString();
+  // A follow-up that was due is ticked when its day is taken out or goes further than tomorrow. Tomorrow is only later (Snooze). A day that
+  // is due again takes the tick back (Undo).
+  const followedUp = "?6 IS NOT NULL AND follow_up_on <> '' AND follow_up_on <= ?11 AND (?6 = '' OR ?6 > date(?11, '+1 day'))";
   // The dates go with the status: put back to Submitted there was no interview and no offer, put back to Interview there was no offer
   // yet (a wrong pick that was corrected). Rejected and withdrawn keep them: those can follow an interview or an offer.
   const [, , , updated, , current] = await batch(db, [
@@ -431,11 +515,12 @@ async function updateApplication(request, db, user, id) {
     stmt(db, `UPDATE applications SET status = ?1, notes = coalesce(?2, notes),
       evidence_url = coalesce(?3, evidence_url), updated_at = ?4,
       follow_up_on = CASE WHEN ?6 IS NULL THEN follow_up_on ELSE nullif(?6, '') END,
+      followed_up_at = CASE WHEN ${followedUp} THEN ?4 WHEN ?6 <> '' AND ?6 <= ?11 THEN NULL ELSE followed_up_at END, followed_up_by = CASE WHEN ${followedUp} THEN ?10 WHEN ?6 <> '' AND ?6 <= ?11 THEN NULL ELSE followed_up_by END,
       first_interview_at = CASE ?1 WHEN 'interview' THEN coalesce(first_interview_at, ?4) WHEN 'submitted' THEN NULL ELSE first_interview_at END,
       first_offer_at = CASE WHEN ?1 = 'offer' THEN coalesce(first_offer_at, ?4) WHEN ?1 IN ('submitted', 'interview') THEN NULL ELSE first_offer_at END,
       offer_terms = CASE WHEN ?1 IN ('submitted', 'interview') THEN NULL WHEN ?8 IS NULL THEN offer_terms ELSE nullif(?8, '') END,
       offer_until = CASE WHEN ?1 IN ('submitted', 'interview') THEN NULL WHEN ?9 IS NULL THEN offer_until ELSE nullif(?9, '') END
-      WHERE id = ?5 AND updated_at = ?7 RETURNING id`, data.status, notes, evidenceUrl, at, id, followUpOn, previous, offerTerms, offerUntil),
+      WHERE id = ?5 AND updated_at = ?7 RETURNING id`, data.status, notes, evidenceUrl, at, id, followUpOn, previous, offerTerms, offerUntil, user.isAgent ? null : user.email, todayInDublin()),
     auditStaff(db, user, 'Application updated', id, at, true),
     stmt(db, `SELECT ${APPLICATION_COLUMNS} ${APPLICATION_SOURCE} WHERE a.id = ?`, id),
     // An answer from the employer saved here moves the queue to Reply with it (audited above as the application's update).
@@ -623,6 +708,8 @@ async function staffRoute(request, env, url, user) {
   if (studioResponse) return studioResponse;
   const engineResponse = await engineStaffRoute(request, env, url, user) || await cvPanelRoute(request, env, url, user) || await jobFitsRoute(request, env, url, user) || await liveStaffRoute(request, env, url, user) || await workRoute(request, env, url, user) || await roleTimelineRoute(request, env, url, user) || await employerMailRoute(request, env, url, user);
   if (engineResponse) return engineResponse;
+  const noticesResponse = await noticesRoute(request, env, url, user);
+  if (noticesResponse) return noticesResponse;
   const detailsResponse = await detailsStaffRoute(request, env, url, user) || await staffWeeklyGoal(request, env, url, user) || await staffDetails(request, env, url, user) || await mailboxStaffRoute(request, env, url, user);
   if (detailsResponse) return detailsResponse;
   const whatsappResponse = await whatsappStaffRoute(request, env, url, user);

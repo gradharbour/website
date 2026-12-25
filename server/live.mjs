@@ -1,6 +1,6 @@
 // What is new, told by the numbers of the activity log (staff_activity.id), which only grow. The tool compares the newest number today
 // (the roster and the beat). Open pages ask here whether something changed, and read only that again (dist/live.js):
-//   GET /api/staff/changes?since=<id>   { id, all, changes: [{ area, customer, subject, own }], runs: [{ customer, id, step, done, total, at }] }
+//   GET /api/staff/changes?since=<id>   { id, all, changes: [{ area, customer, subject, own }], runs: [{ customer, id, step, done, total, at }], fresh }
 //   GET /api/changes                    { id }: a number that is another one after something the customer's own page shows changed
 // Answers hold ids only: no name, no email, no text of the log. own: this person's own change, so the screen that made it can skip it.
 const LIVE_LAST = 'SELECT MAX(id) AS id FROM staff_activity';
@@ -33,11 +33,11 @@ const LIVE_AREAS = [
     'Removed a timeline entry', 'Removed a company from Contacts', 'Removed a deal from Contacts', 'Removed a Contacts list', 'Opened a deal', 'Moved a deal to', 'Changed a deal', 'Saved a Contacts list', 'Imported people into Contacts',
     'Undid an import in Contacts', 'Contacts feed sent people', 'Changed CRM settings', 'Changed WhatsApp settings', 'Changed company details', 'Ticked a launch task', 'Unticked a launch task', 'Funnel email drafts', 'AI draft answers',
     'Published knowledge entry', 'Rolled back knowledge entry', 'Archived knowledge entry', 'Acknowledged changed code facts', 'Loaded starter library', 'Copied reply templates', 'Saved workflow layout', 'CV cleanup run',
-    'Granted admin access', 'Granted booking access', 'Removed admin access', 'Removed booking access'],
+    'Granted admin access', 'Granted applications access', 'Granted booking access', 'Removed admin access', 'Removed applications access', 'Removed booking access'],
     page: ['CV uploaded', 'CV deleted', 'Session booked', 'Application service', 'Data deletion requested', 'Account data deletion approved', 'Job mailbox', 'Email for applications', 'Personal email', 'Deliverable saved', 'Details saved', 'Customer set-up', 'Customer marked',
       'Customer cleared', 'Marked job email added', 'Cleared job email added', 'Set the weekly goal', 'Removed the weekly goal', 'LinkedIn link', 'Weekly report', 'Monthly report', 'Unsubscribed from tips and offers'] },
   { area: null, words: ['Signed in', 'Signed out', 'Password ', 'Wrong password entered', 'Sign-in paused', 'Emailed code locked', 'Account created with email', 'Customer file opened', 'Customer dashboard viewed', 'CV downloaded',
-    'Base CV read', 'Exported CRM data', 'Portal password viewed', '* password viewed', 'Portal code viewed', 'LinkedIn code shown'] },
+    'Base CV read', 'News for the team', 'Exported CRM data', 'Portal password viewed', '* password viewed', 'Portal code viewed', 'LinkedIn code shown'] },
 ];
 // Services and the team's work on them are named in their lines. Their lists stand in other files, so the table is put together on first use.
 let liveWords;
@@ -58,20 +58,22 @@ async function liveStaffRoute(request, env, url, user) {
   const asked = url.searchParams.get('since') || '';
   if (asked && !/^\d{1,15}$/.test(asked)) fail(422, 'Send since as the number of the last answer.');
   const since = asked ? Number(asked) : null;
-  const can = roleCan(await operationsRole(env, user));
+  const sight = await noticeSight(env, user), { can } = sight;
   const { one, list } = readTogether(env.DB);
-  const [newest, lines, runs] = await Promise.all([
+  const [newest, lines, runs, bell] = await Promise.all([
     one(LIVE_LAST),
     since === null ? [] : list('SELECT action, actor_id AS who, candidate_id AS customer, subject_id AS subject FROM staff_activity WHERE id > ?1 ORDER BY id LIMIT ' + (LIVE_LINES + 1), since),
     can.includes('ops') ? list("SELECT candidate_id AS customer, id, step, done, total, beat_at AS at FROM engine_runs WHERE state = 'working' ORDER BY candidate_id LIMIT 200") : [],
+    one(...noticeCounted(sight, user)),
   ]);
-  const id = newest?.id || 0;
+  const id = newest?.id || 0, fresh = bell.n; // fresh: the number on the bell (notices.mjs)
   // A number from before a restored copy of the database says nothing any more, and the line of a deleted account no longer says whose it was.
-  if (since !== null && (since > id || lines.length > LIVE_LINES || lines.some(({ action }) => action === 'Account data deletion approved'))) return json({ id, all: true, changes: [], runs });
+  if (since !== null && (since > id || lines.length > LIVE_LINES || lines.some(({ action }) => action === 'Account data deletion approved'))) return json({ id, all: true, changes: [], runs, fresh });
   const changes = new Map();
   for (const line of lines) {
     const { area, need } = liveArea(line.action);
-    if (!area || !can.includes(need)) continue;
+    // Somebody who only applies learns that the queue or somebody's work moved, and not whose.
+    if (!area || !(can.includes(need) || (can.includes('apply') && ['queue', 'work'].includes(area)))) continue;
     // The booking role gets the messages it answers. Of a task it learns that something moved: whose task it is, it may not know. The same
     // holds for a task that is given to somebody. An email address never passes: who changed their days away stays out.
     const full = can.includes('ops');
@@ -79,7 +81,7 @@ async function liveStaffRoute(request, env, url, user) {
     const key = JSON.stringify(change);
     changes.set(key, { ...change, own: line.who === user.id && changes.get(key)?.own !== false });
   }
-  return json({ id, all: false, changes: [...changes.values()], runs });
+  return json({ id, all: false, changes: [...changes.values()], runs, fresh });
 }
 
 // The customer gets a number and nothing else. It moves only with a line about something their own page shows, so what our team does behind

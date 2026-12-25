@@ -95,10 +95,10 @@ function crmSettingOf(key, value) {
 
 // Owners and active teammates: the only people alerts and tasks can go to.
 async function crmTeam(env) {
-  const rows = await all(stmt(env.DB, 'SELECT email, enabled, role FROM booking_access'));
+  const rows = await all(stmt(env.DB, 'SELECT email, enabled, role, access FROM booking_access'));
   const off = new Set(rows.filter((row) => row.enabled !== 1).map((row) => row.email));
   const people = [...ownerEmails(env).map((email) => ({ email, role: 'owner' })),
-    ...rows.filter((row) => row.enabled === 1 && STAFF_ROLES.includes(row.role)).map((row) => ({ email: row.email, role: row.role })),
+    ...rows.filter((row) => row.enabled === 1 && staffLevel(row)).map((row) => ({ email: row.email, role: staffLevel(row) })),
     ...legacyBookingAccounts(env).filter((email) => !off.has(email)).map((email) => ({ email, role: 'bookings' }))];
   const seen = new Set();
   return people.filter((person) => {

@@ -464,18 +464,18 @@ async function waChatAction(request, env, user, id) {
   let change = null;
   let label = '';
   if (action === 'take') {
-    change = { state: 'human', assigned_to: user.email };
+    change = { state: 'human', assigned_to: user.email, given_by: null };
     label = 'Took a WhatsApp chat';
   } else if (action === 'assign') {
     const to = cleanEmail(input.to);
     if (!to || !team.some((person) => person.email === to)) fail(422, 'Choose a teammate from the list.');
-    change = { state: 'human', assigned_to: to };
+    change = { state: 'human', assigned_to: to, given_by: user.email };
     label = 'WhatsApp chat given to a teammate';
   } else if (action === 'release') {
-    change = { state: 'bot', assigned_to: null, handoff_reason: '', handoff_at: null };
+    change = { state: 'bot', assigned_to: null, given_by: null, handoff_reason: '', handoff_at: null };
     label = 'Handed a WhatsApp chat back to the assistant';
   } else if (action === 'close') {
-    change = { state: 'closed', assigned_to: null };
+    change = { state: 'closed', assigned_to: null, given_by: null };
     label = 'Closed a WhatsApp chat';
   } else if (action === 'reply') {
     const text = field(input.text, 'The reply', 4096, true);

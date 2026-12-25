@@ -158,10 +158,10 @@ export function cvPanel(first, { asked = () => {}, story = true } = {}) {
     const row = el('div', { class: 'cd-ws-actions' },
       el('a', { class: 'button secondary compact', href, download: cv.cv.filename, text: 'PDF', 'aria-label': 'Download the CV as a PDF' }),
       cv.cv.word ? el('a', { class: 'button secondary compact', href: '/api/staff/cvs/' + encodeURIComponent(cv.cv.id) + '/word', download: cv.cv.word.filename, text: 'Word', 'aria-label': 'Download the CV as a Word file' }) : null,
-      act('Open large', () => openLarge(href, cv.cv.filename)), letter, improve(cv, opens, place));
+      act('Open large', () => openLarge(href, cv.cv.filename)), letter, cv.improve && improve(cv, opens, place)); // null: this person may not ask for a new one
     const links = [cv.cv.runId && el('a', { class: 'd-link', href: '#control?run=' + encodeURIComponent(cv.cv.runId), text: 'The run that wrote it' }), cv.role.jobUrl && outLink(cv.role.jobUrl, 'Job advert'),
       cv.contacts && el('a', { class: 'd-link', href: '#hiring-contacts?role=' + encodeURIComponent(cv.role.id), text: plural(cv.contacts, 'HR contact') })].filter(Boolean);
-    return [el('div', { class: 'cvp-top' }, versions, compare), el('div', { class: 'cvp-body' }, pages, side), row, cv.improve.no ? note('No new CV can be asked for now. ' + cv.improve.no) : null, place,
+    return [el('div', { class: 'cvp-top' }, versions, compare), el('div', { class: 'cvp-body' }, pages, side), row, cv.improve?.no ? note('No new CV can be asked for now. ' + cv.improve.no) : null, place,
       el('div', { class: 'cd-ws-inline' }, el('span', { class: 'cd-ws-sub', text: cv.cv.filename }), links), story && fold('What happened with this role', '', () => roleStory(cv.role.id))].filter(Boolean);
   }
 

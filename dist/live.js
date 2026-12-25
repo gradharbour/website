@@ -1,6 +1,6 @@
 // Keeps an open page up to date. It asks the server now and then whether something is new (server/live.mjs) and tells the page with
 // events on the window; a screen then reads only what changed. Both pages load this file, so nothing about how we work stands in it.
-//   gh:live              after every answer, also when nothing is new: the page is up to date
+//   gh:live              after every answer, also when nothing is new: the page is up to date. detail: the server's answer
 //   gh:changed           detail: the server's answer: { id, all, changes, runs } for the team, { id } on the customer's page
 //   gh:customer-changed  detail: { id, live: true } for each customer in it; { id: null, live: true, all: true } when there is too much to name
 // The team's page asks every 15 seconds while somebody uses it and every minute when nobody did for 2 minutes, the customer's page every
@@ -40,7 +40,7 @@ export function keepUp({ team, ask = api, page = document, win = window, now = D
     try {
       const answer = await ask(!team ? PATHS.customer : PATHS.team + (id === null ? '' : '?since=' + id));
       if (!Number.isInteger(answer?.id)) over = true;
-      else { tell(answer, at); win.dispatchEvent(new Event('gh:live')); }
+      else { tell(answer, at); win.dispatchEvent(new CustomEvent('gh:live', { detail: answer })); }
       fails = 0;
     } catch (error) {
       if (OVER.includes(error.status)) over = true; else fails = Math.min(fails + 1, 5);

@@ -149,6 +149,8 @@ const FORGET_TEXTS = [
   { table: 'staff_projects', texts: { name: 80, description: 2000 }, about: '0' },
   { table: 'crm_deals', texts: { name: 160, lost_reason: 200 }, about: 't.person_id IN people' },
   { table: 'crm_activities', texts: { subject: 200, body: 4000 }, about: 't.person_id IN people OR t.deal_id IN (SELECT id FROM crm_deals WHERE person_id IN people)' },
+  // News for the team: the rows without an address hold the text (notices.mjs).
+  { table: 'staff_notices', from: "(SELECT id, title, COALESCE(body, '') AS body FROM staff_notices WHERE email = '')", texts: { title: 80, body: 500 }, about: '0' },
   // What the team asks the tool for one customer, and its answer, may name somebody else. Their own orders and notes go with the account.
   { table: 'engine_orders', from: '(SELECT * FROM engine_orders WHERE candidate_id IS NOT ?4)', texts: { note: 500, message: 300 }, about: '0' },
   { table: 'engine_settings', key: 'candidate_id', from: `(SELECT candidate_id AS id, json_extract(settings_json, '$."gh.note"') AS note FROM engine_settings

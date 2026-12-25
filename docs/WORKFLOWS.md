@@ -291,7 +291,7 @@ flowchart TD
 Steps:
 
 1. The owner list lives outside the database: `GRADHARBOUR_OWNER_EMAIL` (one or more emails, comma separated). Owners are changed in the Worker settings by someone with Cloudflare access, not in Operations.
-2. Admin and bookings roles are rows in `booking_access`. `GET /api/staff/access` lists them; `PUT /api/staff/access` with `{email, role, enabled}` grants, changes or removes. Both need the `team` permission, so owners only. Role is `admin` or `bookings` (default `bookings`). `enabled` must be a boolean. Removing access sets `enabled=0` and keeps the row and the old role.
+2. The access Admin, Applications and Bookings are rows in `booking_access`. `GET /api/staff/access` lists them; `PUT /api/staff/access` with `{email, role, enabled}` grants, changes or removes. Both need the `team` permission, so owners only. Role is `admin`, `applications` or `bookings` (default `bookings`). `was`, the access the screen showed, makes the answer 409 when another owner changed it meanwhile. `enabled` must be a boolean. Removing access sets `enabled=0` and keeps the row and the old role.
 3. The route refuses (422) the caller's own email, any owner email and any retired operator. A write that changes nothing writes no audit row.
 4. The role is read from the database on every staff request, so a change takes effect on the next request.
 5. Legacy: an address in `HIREBRIDGE_STAFF_EMAILS` gets role `bookings` without a row. Retired operators (`GRADHARBOUR_RETIRED_OPERATOR_EMAILS`) are never owners, and their account is read-only except deleting CVs and stopping an application.

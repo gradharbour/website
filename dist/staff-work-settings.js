@@ -1,14 +1,14 @@
 // What one teammate sets about their work: days away, who covers, roles a day, the morning email (GET, PATCH /api/staff/work/people/<email>,
 // server/team-work.mjs). Everybody has their own from "…" on My work, an owner those of a colleague from Team access.
-//   openWorkSettings(button, { email, own, roles })   own: it is this person's; roles: does this person apply for customers ("bookings" do not)
-//   askLeaving(button, { email, role, leaves })       before somebody leaves the team or gets the role "bookings": what they have, and who gets it.
+//   openWorkSettings(button, { email, own, roles })   own: it is this person's; roles: does this person apply for customers
+//   askLeaving(button, { email, role, next })         before somebody leaves the team (next: 'none') or may do less: what goes from them, and who gets it.
 //                                                     Resolves with { giveTo } or, when the question was closed, with null.
 // Only what was changed is sent. When somebody else saved meanwhile, nothing is written and the newer values are shown.
 import { closeSheet, openSheet } from '/dash-detail.js';
 import { api } from '/portal-shared.js';
 import { dayLabel, dublinDay, el, teamChanged } from '/staff-crm-kit.js';
 import { labelled, plural } from '/staff-customer-kit.js';
-import { staffTeam, workName, workToast, you } from '/staff-give.js';
+import { mayHave, staffTeam, workName, workToast, you } from '/staff-give.js';
 
 const LIMITS = [5, 8, 10, 12, 15, 20, 25, 30];
 const FIELDS = ['awayFrom', 'awayUntil', 'cover', 'limit', 'mail'];
@@ -68,27 +68,33 @@ export async function openWorkSettings(button, { email, own = false, roles = tru
   openSheet({ title: own ? 'My work settings' : 'Work settings of ' + workName(email), body: form, opener: button });
 }
 
-// leaves: false when the person stays with "bookings" and so keeps website messages, chats and tasks (workHandOver, server/team-work.mjs).
-export async function askLeaving(button, { email, role, leaves }) {
-  const name = workName(email);
+// What goes is what the new access can not have (workHandOver, server/team-work.mjs). The rest stays with the person.
+const GOES = [['role', 'roles'], ['support', 'messages'], ['website', 'messages'], ['chat', 'messages'], ['call', 'calls']];
+const LEVEL = { applications: 'Applications', bookings: 'Bookings' };
+const STAYS = { admin: { applications: 'Roles and tasks stay', bookings: 'Website messages, chats and tasks stay' } };
+const OPENS = { applications: 'Applications can not open customers and messages.', bookings: 'Bookings can not open customers and roles.' };
+export async function askLeaving(button, { email, role, next }) {
+  const name = workName(email), leaves = next === 'none', gone = GOES.filter(([kind]) => mayHave(role, kind) && !mayHave(next, kind));
   let team = null;
   button.setAttribute('aria-busy', 'true');
   try { team = await staffTeam(true); } catch { /* access can be taken away also when the numbers do not come */ } finally { button.removeAttribute('aria-busy'); }
   if (!button.isConnected) return null;
   const has = team?.people.find((person) => person.email === email), kinds = has?.kinds || {};
-  const open = !has ? 0 : leaves ? has.open : (kinds.role || 0) + (kinds.support || 0) + (kinds.call || 0), customers = has?.customers || 0;
+  const open = !has ? 0 : leaves ? has.open : gone.reduce((sum, [kind]) => sum + (kinds[kind] || 0), 0), customers = has?.customers || 0;
+  const named = [...new Set(gone.map(([, word]) => word))], these = named.length > 1 ? named.slice(0, -1).join(', ') + ' and ' + named.at(-1) : named[0];
   // Who is away has nothing now, and it all comes back to them: this is asked as well.
   const any = customers || open || has?.stopped || has?.away;
   const words = !team ? 'How much ' + name + ' has did not load. All of it goes to the shared list, or close this and try again.' : !any ? name + ' has no open work.' : !customers && !open ? name + ' has no open work today.'
-    : name + ' ' + [customers ? 'is the lead of ' + plural(customers, 'customer') : '', open ? 'has ' + (leaves ? plural(open, 'open item') : open + ' open roles, messages and calls') : ''].filter(Boolean).join(' and ') + '.';
-  const may = (person) => person.email !== email && (person.role !== 'bookings' || (leaves && role === 'bookings'));
+    : name + ' ' + [customers ? 'is the lead of ' + plural(customers, 'customer') : '', open ? 'has ' + (leaves ? plural(open, 'open item') : open + ' open ' + these) : ''].filter(Boolean).join(' and ') + '.';
+  // It goes to somebody who can have all of it.
+  const may = (person) => person.email !== email && gone.every(([kind]) => mayHave(person.role, kind)) && (!mayHave(role, 'lead') || mayHave(person.role, 'lead'));
   const to = any ? labelled('Give them to', 'giveTo', { hint: 'What is open, and the customers for good.', options: [['', 'Nobody, all goes to the shared list'],
     ...team.people.filter(may).map((person) => [person.email, workName(person.email) + you(person.email) + (person.away ? ', away' : '')]).sort((a, b) => a[1].localeCompare(b[1]))] }) : null;
   return new Promise((done) => {
     const form = el('form', { class: 'cd-form sh-form' }, el('p', { class: 'ws-has', text: words }),
-      el('p', { class: 'cd-ws-sub', text: leaves ? 'Access ends on their next click. What they did stays in the log.' : 'Bookings can not open customers and roles. Website messages, chats and tasks stay with ' + name + '.' }),
-      to, el('div', { class: 'cd-actions' }, el('button', { type: 'submit', class: 'button primary compact', text: leaves ? 'Remove access' : 'Make Bookings' })));
+      el('p', { class: 'cd-ws-sub', text: leaves ? 'Access ends on their next click. What they did stays in the log.' : OPENS[next] + ' ' + (STAYS[role]?.[next] || 'Tasks stay') + ' with ' + name + '.' }),
+      to, el('div', { class: 'cd-actions' }, el('button', { type: 'submit', class: 'button primary compact', text: leaves ? 'Remove access' : 'Make ' + LEVEL[next] })));
     form.addEventListener('submit', (event) => { event.preventDefault(); done({ giveTo: to?.querySelector('select').value || null, shared: Boolean(any) || !team }); closeSheet(); });
-    openSheet({ title: leaves ? 'Remove the access of ' + name : 'Give ' + name + ' the role Bookings', kicker: email, body: form, opener: button, closed: () => done(null) });
+    openSheet({ title: leaves ? 'Remove the access of ' + name : 'Give ' + name + ' the access ' + LEVEL[next], kicker: email, body: form, opener: button, closed: () => done(null) });
   });
 }

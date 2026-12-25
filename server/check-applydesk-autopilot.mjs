@@ -2233,6 +2233,14 @@ delete env.GRADHARBOUR_RESEND_KEY;
   // Behaviour, not source text: the page's rules module is plain JS, so run it. A regression of #62 (owner Close on blocked rows) fails here.
   const rules = await import('../dist/staff-apply-queue-rules.js');
   assert.match(page, /from '\/staff-apply-queue-rules\.js'/, 'the page uses the rules module');
+  // The queue opens on the first state with something this person can work on.
+  const opens = (items, counts = {}, states = ['ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer']) => rules.firstState(items.map(([state, takenBy = null, blocked = null]) => ({ state, takenBy, blocked })), counts, 'me@x', states);
+  assert.equal(opens([['ready-to-decide'], ['ready-to-apply'], ['needs-person']]), 'needs-person');
+  assert.equal(opens([['needs-person', 'other@x'], ['needs-person', null, 'Paused'], ['ready-to-apply']], { 'needs-person': 2 }), 'ready-to-apply', 'a colleague has one, the other can not be done');
+  assert.equal(opens([['needs-person', 'me@x'], ['ready-to-apply']]), 'needs-person', 'my own counts');
+  assert.equal(opens([['ready-to-decide'], ['waiting-customer']]), 'ready-to-decide');
+  assert.equal(opens([['ready-to-decide'], ['ready-to-apply', 'other@x']], { 'ready-to-apply': 1 }, ['needs-person', 'ready-to-apply', 'waiting-customer']), 'ready-to-apply', 'never a state this person has not');
+  assert.equal(opens([]), 'needs-person');
   // Ready to decide too (second round, 23 Dec 2026): nobody can approve such a role, so without Close it stayed there for ever.
   for (const state of ['ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer', 'applied', 'reply']) {
     assert.equal(rules.canCloseBlocked({ state, blocked: 'Service paused' }, true), true, 'its holder or an owner can Close a blocked ' + state + ' row');

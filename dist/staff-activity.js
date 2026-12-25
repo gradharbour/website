@@ -7,7 +7,7 @@ import { pick } from '/staff-pick.js';
 import { storyList } from '/staff-timeline.js';
 
 const KIND = { customer: 'Customer', staff: 'Team', agent: 'Agent', system: 'System', visitor: 'Website' };
-const ROLE = { owner: 'Owner', admin: 'Admin', bookings: 'Bookings' };
+const ROLE = { owner: 'Owner', admin: 'Admin', applications: 'Applications', bookings: 'Bookings' };
 const windowOf = (row, more) => '#customers?' + new URLSearchParams({ customer: row.candidateId, ...more });
 
 // A line of the log as an entry of the list. It leads to the role it is about, or to the timeline of its customer.

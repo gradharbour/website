@@ -7,6 +7,7 @@
 //   workBadge(item)                "Anna (lead)" on a line of any screen, which follows what is given on this page by itself; workMenu(item) its button
 //   paintWorkBar(bar, …)            the bar of what is ticked on a page: how many, its buttons, and × to choose nothing
 //   giveItems, giveLeads           the same without a menu, for a button that says already who gets it
+//   openStatus(button, tasks)     the statuses, for tasks with their version. moveTasks(tasks, status) moves them without asking
 //   chooseAt(button, null, label, choices)  the menu itself, for another question about work
 // items: { kind, id, own, lead, person, title, customer: { id, name } }, a line of GET /api/staff/work or made by the screen. Every one of them
 // answers with what the server says ({ changed, refused, undo }, or null when nothing was chosen), shows it in one message with Undo, and
@@ -21,6 +22,9 @@ import { pick } from '/staff-pick.js';
 let me = { email: '', can: new Set() };
 whenStaffReady((session) => { me = session; });
 export const givesWork = () => me.can.has('tasks-all'); // the server asks again
+// What somebody with each access can have: the kinds of work, and 'lead' of a customer. Owners and admins can have all of it (ROLE_CAN and WORK_GROUPS on the server).
+const HAS = { applications: ['role', 'task'], bookings: ['website', 'chat', 'task'], none: [] };
+export const mayHave = (role, kind) => !HAS[role] || HAS[role].includes(kind);
 
 // ---------- Names ----------
 // The part before the @, as in Tasks. When two people share it, the whole address says who it is.
@@ -227,6 +231,27 @@ export async function giveItems(items, to, { due } = {}) {
   workToast((done.length ? about(done) + where + '.' : 'Nothing was changed.') + whyNot(answer.refused, items.length), { undo: back, bad: !done.length });
   return answer;
 }
+// tasks: { id, title, version }. Of two people who move the same task only the first one does, and the second one hears of it.
+export const TASK_STATUS = { todo: 'To do', doing: 'Doing', waiting: 'Waiting', done: 'Done' };
+export async function moveTasks(tasks, to, others = 0) {
+  const names = new Map(tasks.map(({ id, title }) => [id, title])), send = (rows) => inParts(rows, 500, (items) => post('status', { items }));
+  const saved = () => document.dispatchEvent(new CustomEvent('gh:task-saved', { detail: { created: '' } }));
+  let answer;
+  try { answer = await send(tasks.map(({ id, version }) => ({ id, was: version, to }))); } catch (error) { workToast(error.message, { bad: true }); return null; }
+  saved();
+  const n = answer.changed.length, left = others ? ' ' + count(others, 'other follows its', 'others follow their') + ' record.' : '';
+  workToast((n ? (n === 1 ? names.get(answer.changed[0].id) || 'One task' : count(n, 'task')) + ': ' + TASK_STATUS[to] + '.' : 'Nothing was changed.') + whyNot(answer.refused, tasks.length) + left, { bad: !n, undo: answer.undo.length ? async () => {
+    const again = await send(answer.undo);
+    saved();
+    workToast(undone(again), { bad: !again.changed.length });
+  } : null });
+  return answer;
+}
+// move: how the screen moves them, when it shows more than a message.
+export async function openStatus(button, items, move = moveTasks) {
+  const tasks = items.filter(({ kind }) => kind === 'task'), to = await chooseAt(button, null, 'Status', Object.entries(TASK_STATUS).map(([value, label]) => ({ value, label })));
+  return to === null ? null : move(tasks, to, items.length - tasks.length);
+}
 // customers: [{ id, name, lead }]. to: an address, or null for no lead.
 export async function giveLeads(customers, to) {
   const names = new Map(customers.map(({ id, name }) => [id, name])), send = (some) => post('leads', some);
@@ -313,7 +338,8 @@ export async function openGive(button, items) {
   const team = await teamFor(button);
   if (!team) return null;
   const lead = oneOf(items.map((item) => item.lead)), has = oneOf(items.map((item) => item.own || item.lead));
-  const people = team.people.filter(({ role }) => role !== 'bookings' || !items.some(({ kind }) => ['role', 'support', 'call'].includes(kind)));
+  // A role that waits for a decision is for somebody who may decide on it, as a lead does.
+  const people = team.people.filter(({ role }) => items.every(({ kind, step }) => mayHave(role, kind) && (kind !== 'role' || step !== 'ready-to-decide' || mayHave(role, 'lead'))));
   const leads = items.some((item) => item.lead);
   const to = await chooseAt(button, team.place, 'Give to', [...choicesOf(people, lead), { value: NOBODY, label: leads ? 'Nobody (back to the lead)' : 'Nobody (shared list)' }], has || '');
   return to === null ? null : giveItems(items, to === NOBODY ? null : to);
@@ -322,7 +348,7 @@ export async function openLeads(button, customers) {
   const team = await teamFor(button);
   if (!team) return null;
   const lead = oneOf(customers.map((row) => row.lead));
-  const to = await chooseAt(button, team.place, 'Lead', [...choicesOf(team.people.filter(({ role }) => role !== 'bookings'), null), { value: NOBODY, label: 'Nobody' }], lead || (customers.every((row) => !row.lead) ? NOBODY : ''));
+  const to = await chooseAt(button, team.place, 'Lead', [...choicesOf(team.people.filter(({ role }) => mayHave(role, 'lead')), null), { value: NOBODY, label: 'Nobody' }], lead || (customers.every((row) => !row.lead) ? NOBODY : ''));
   return to === null || (to === NOBODY ? null : to) === lead && customers.every((row) => (row.lead ?? null) === lead) ? null : giveLeads(customers, to === NOBODY ? null : to);
 }
 // The filter "Lead" over a list of customers: the leads there are, the own name first, and those without one. Answers with what is chosen now.

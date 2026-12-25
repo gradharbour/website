@@ -12,11 +12,12 @@ import { cvPanel } from '/staff-cv-panel.js';
 import { roleStory } from '/staff-timeline.js';
 import { pick } from '/staff-pick.js';
 import { givesWork, keepNext, nextRoles, openDue, openGive, whose as whoseName, workName } from '/staff-give.js';
-import { REASONS, canCloseBlocked, recordsBlocked, needsHands, asksPosting, readsCode, asksCustomer, answerText, wantsPack, canTick, takesAtOnce, newsOf, cloudLive, cloudControls, showLiveView } from '/staff-apply-queue-rules.js';
+import { REASONS, canCloseBlocked, recordsBlocked, needsHands, firstState, asksPosting, readsCode, asksCustomer, answerText, wantsPack, canTick, takesAtOnce, newsOf, cloudLive, cloudControls, showLiveView } from '/staff-apply-queue-rules.js';
 
-const STATES = ['ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer', 'applied', 'reply', 'closed'];
+let STATES = ['ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer', 'applied', 'reply', 'closed'];
 const LABELS = { 'ready-to-decide': 'Ready to decide', 'ready-to-apply': 'Ready to apply', 'needs-person': 'Needs a person', 'waiting-customer': 'Waiting on customer', applied: 'Applied', reply: 'Reply', closed: 'Closed' };
 const DONE = ['applied', 'reply', 'closed']; // nobody waits for these
+const TO_APPLY = ['needs-person', 'ready-to-apply', 'waiting-customer']; // all that somebody with the access Applications has here
 // Why the team declined a role (the server's APPLYDESK_DECLINE_REASONS): kept on the match, so the cloud run ranks similar roles lower.
 const DECLINE_REASONS = { level: 'Wrong level', field: 'Wrong kind of role', location: 'Wrong place', employer: 'Not this employer',
   pay: 'Pay too low', permission: 'Right-to-work wording', language: 'Needs another language', other: 'Other' };
@@ -30,14 +31,14 @@ const GIVEN = ['ready-to-decide', 'ready-to-apply', 'needs-person']; // the stat
 
 const root = document.getElementById('aq-root');
 const tab = document.querySelector('#staff-tabs a[href="#apply-queue"]');
-let me = { email: '', owner: false, dashboards: false };
+let me = { email: '', owner: false, dashboards: false, decides: false }; // decides: owners and admins. The others apply, and close nothing
 let items = []; // the rows read so far, in the order of the server
 let counts = {}; // how many there are of each state, for the customer and the search. Finished roles are counted up to 1,000 (QUEUE_COUNTED on the server)
 const COUNTED = 1000;
 const numberOf = (count) => (count > COUNTED ? '1,000+' : String(count));
 let hands = 0; // the number in the menu: roles of all customers that wait for a person
 let customers = []; // for the filter
-let filter = 'needs-person';
+let filter = 'needs-person'; // when the tab is opened: the first state with something to do (firstState)
 let focus = null; // the role a link or another screen asked for
 let opened = null; // the role whose CV and pack are shown
 const packs = new Map(); // matchId -> apply pack of a role this person holds
@@ -186,6 +187,7 @@ async function readOne(id) {
 // Puts a role in the place of the one that is shown, and keeps the numbers right without asking for them.
 async function put(id, fresh) {
   const old = roleById(id);
+  if (fresh && !STATES.includes(fresh.state)) fresh = null; // sent: this person has nothing more to do with it
   saves += 1;
   news.delete(id);
   if (!old) return;
@@ -252,7 +254,7 @@ const labelled = (text, control) => el('label', {}, text, control);
 // ---------- Who has it ----------
 const canGive = (item) => givesWork() && !item.blocked && GIVEN.includes(item.state);
 // A role as the menu of staff-give.js knows it.
-const asWork = (item) => ({ kind: 'role', id: item.matchId, own: item.own, lead: item.lead, person: item.person, due: item.dueOn, title: item.role + ' at ' + item.company, customer: { id: item.candidateId, name: item.customer } });
+const asWork = (item) => ({ kind: 'role', id: item.matchId, own: item.own, lead: item.lead, person: item.person, due: item.dueOn, step: item.state, title: item.role + ' at ' + item.company, customer: { id: item.candidateId, name: item.customer } });
 async function giveFrom(button, menu, roles) {
   const answer = await menu(button, roles.map(asWork));
   if (answer) for (const { id } of answer.changed) { const kept = left.get(id); if (kept) kept.more = false; }
@@ -343,8 +345,8 @@ const askJobGone = (item) => async () => { if (window.confirm('Close this role b
 // Nothing is sent to an employer for a job that is gone, so a role nobody checked in the last 24 hours asks this first.
 const takeForm = (item) => openForm(item, 'Take', () => [el('p', { text: 'Look at the posting first. Is it still open?' }),
   isLink(item.jobUrl) ? outside('Open the posting', item.jobUrl)
-    : el('button', { type: 'button', class: 'button secondary compact', text: 'Show the job', onclick: () => showJob(item) }),
-  el('button', { type: 'button', class: 'button secondary compact', text: 'No, the job is closed', onclick: askJobGone(item) })], 'Yes, it is open. Take the role', () => async () => {
+    : me.decides ? el('button', { type: 'button', class: 'button secondary compact', text: 'Show the job', onclick: () => showJob(item) }) : null,
+  me.decides ? el('button', { type: 'button', class: 'button secondary compact', text: 'No, the job is closed', onclick: askJobGone(item) }) : null], 'Yes, it is open. Take the role', () => async () => {
   if (await act(item, 'open', {}, 'Posting recorded as open.', false)) await take(item);
 });
 
@@ -366,7 +368,7 @@ function stepsFor(item) {
       : 'Add the confirmation number or tick that you saw the confirmation screen.';
   }), extra);
   // What is left on a role the team may not work on now (see the rules). The server checks it again and keeps the reason in the log.
-  if (item.blocked) return [recordsBlocked(item, mine) ? markApplied({ main: true }) : null, canCloseBlocked(item, mine || me.owner) ? close() : null].filter(Boolean);
+  if (item.blocked) return [recordsBlocked(item, mine) ? markApplied({ main: true }) : null, me.decides && canCloseBlocked(item, mine || me.owner) ? close() : null].filter(Boolean);
   if (item.state === 'closed') return [];
   // Its advert was seen closed, so that is settled before anything else is done for the role.
   const flagged = Boolean(item.advertClosedAt);
@@ -384,7 +386,7 @@ function stepsFor(item) {
     }), { main: true })].filter(Boolean);
   }
   const all = [];
-  if (flagged && (!item.takenBy || mine || me.owner)) all.push(markGone());
+  if (flagged && me.decides && (!item.takenBy || mine || me.owner)) all.push(markGone());
   if (!item.takenBy) {
     all.push(choice('Take', () => (asksPosting(item) ? takeForm(item) : take(item)), { main: true, primary: !flagged }));
   } else if (mine) {
@@ -394,7 +396,7 @@ function stepsFor(item) {
   const found = clouds.get(item.matchId);
   const next = { main: mine };
   if (isLink(item.jobUrl) && wantsPack(item, me.email)) all.push({ main: true, node: outside('Open portal', item.jobUrl, !flagged && !cloudLive(found?.session)) });
-  if (cloudControls({ item, session: found?.session, holder: mine, owner: me.owner }).includes('start')) {
+  if (me.decides && cloudControls({ item, session: found?.session, holder: mine, owner: me.owner }).includes('start')) {
     all.push(choice('Start in the cloud', cloudRun(item, 'start', 'Cloud session started.'), next));
   }
   if (readsCode(item, true)) all.push(choice('Get log-in code', () => readCode(item), next));
@@ -412,6 +414,7 @@ function stepsFor(item) {
   }
   if (item.state === 'ready-to-apply' || item.state === 'needs-person') all.push(markApplied(next));
   if (item.state === 'applied') all.push(choice('Mark reply', move('reply', {}, 'Moved to Reply.'), next));
+  if (!me.decides) return all;
   if (!flagged && !DONE.includes(item.state)) all.push(markGone());
   all.push(close());
   return all;
@@ -529,7 +532,7 @@ function rowFor(item) {
         if (event.target.checked) ticked.add(item.matchId); else ticked.delete(item.matchId);
         paintBar();
       } })) : null,
-      el('button', { type: 'button', class: 'crm-link aq-name', title: 'Open their jobs applied', text: item.customer, onclick: () => showJob(item) }),
+      me.decides ? el('button', { type: 'button', class: 'crm-link aq-name', title: 'Open their jobs applied', text: item.customer, onclick: () => showJob(item) }) : el('span', { class: 'aq-name', tabindex: '-1', text: item.customer }),
       // The list and the lane already say the state. The chip says why a person or an answer is needed.
       item.reason && !DONE.includes(item.state) ? chip(REASONS[item.reason] || item.reason, item.state === 'needs-person' ? 'warn' : 'muted') : null,
       item.advertClosedAt ? chip('Advert closed', 'warn') : null,
@@ -670,7 +673,7 @@ function dropPacks() {
 
 // The cloud session of a role this person holds, or of the opened role (the phone link) for an owner.
 async function readCloud(item) {
-  if (item.blocked || !['ready-to-apply', 'needs-person'].includes(item.state) || !(item.takenBy === me.email || (me.owner && item.matchId === opened))) { clouds.delete(item.matchId); return; }
+  if (!me.decides || item.blocked || !['ready-to-apply', 'needs-person'].includes(item.state) || !(item.takenBy === me.email || (me.owner && item.matchId === opened))) { clouds.delete(item.matchId); return; }
   try { clouds.set(item.matchId, await api(path(item, 'cloud'))); } catch { clouds.delete(item.matchId); /* no session shown; Start still reports why it cannot run */ }
 }
 async function readClouds() {
@@ -996,17 +999,19 @@ async function paintLinked(gone) {
 const linkedRole = () => new URLSearchParams(location.hash.split('?')[1] || '').get('match');
 
 whenStaffReady((session) => {
-  if (!root || !session.can.has('ops')) return;
-  me = { email: session.email, owner: session.role === 'owner', dashboards: session.can.has('audit') };
+  if (!root || !session.can.has('apply')) return;
+  me = { email: session.email, owner: session.role === 'owner', dashboards: session.can.has('audit'), decides: session.can.has('ops') };
+  if (!me.decides) STATES = TO_APPLY;
   // The number alone is read at once, for the menu. The roles wait until the tab is opened.
   readCount(true).catch(() => {});
   const started = new Promise((resolve) => whenViewOpens(root, resolve)).then(async () => {
     const refresh = () => { tell(''); return reload().catch((error) => tell(error.message, true)); };
     root.replaceChildren(el('h2', { text: 'Apply queue' }), el('p', { text: 'Roles ApplyJet hands to the team. Take a role to work on it; the take lasts 2 hours.' }),
-      el('button', { type: 'button', class: 'button secondary', text: 'Refresh queue', onclick: refresh }), frame(), resultsPanel());
+      el('button', { type: 'button', class: 'button secondary', text: 'Refresh queue', onclick: refresh }), frame(), ...(me.decides ? [resultsPanel()] : []));
     try {
       const gone = linkedRole() ? await show({ match: linkedRole() }) : false;
       if (!linkedRole() || !readAt) await readQueue();
+      if (!focus) filter = firstState(items, counts, me.email, STATES); // a link, or the state another page asks for, comes after this and wins
       paintLinked(gone).catch(() => {});
     } catch (error) {
       parts.list.replaceChildren();
@@ -1037,7 +1042,8 @@ whenStaffReady((session) => {
   // Somebody changed something (dist/live.js): a role, a CV or a run. The server is asked once, and only what reads differently is drawn.
   window.addEventListener('gh:changed', (event) => {
     const { all, changes = [] } = event.detail || {};
-    if (all || changes.some(({ area }) => FOLLOWED.includes(area))) follow();
+    // Somebody who only applies hears that work moved, and not whose.
+    if (all || changes.some(({ area }) => FOLLOWED.includes(area) || (area === 'work' && !me.decides))) follow();
     else { const work = changes.filter(({ area, customer: id }) => area === 'work' && id).map(({ customer: id }) => id); if (work.length) followWork(work); }
   });
   window.addEventListener('gh:work-changed', ({ detail }) => given(detail));
