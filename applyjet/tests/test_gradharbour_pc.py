@@ -168,12 +168,12 @@ class Alone(unittest.TestCase):
         code = pathlib.Path(os.environ["GRADHARBOUR_HOME"], "code")
         (code / "gradharbour").mkdir(parents=True)
         late = code / "late.txt"
-        (code / "gradharbour" / "slow.py").write_text(f"import time\ntime.sleep(4)\nopen({str(late)!r}, 'w').close()\n")
+        (code / "gradharbour" / "few.py").write_text(f"import time\ntime.sleep(4)\nopen({str(late)!r}, 'w').close()\n")
 
         def gone():
             raise pc.Gone()
         with unittest.mock.patch.object(pc, "CODE", code), unittest.mock.patch.object(self.box, "alive", gone):
-            self.assertRaises(pc.Gone, self.box.program, "slow.py", "x")
+            self.assertRaises(pc.Gone, self.box.program, "few.py", "x")
         time.sleep(4.5)
         self.assertFalse(late.exists())
 
