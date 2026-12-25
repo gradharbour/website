@@ -40,6 +40,25 @@ const ANSWER_WORDS = {
 };
 export const answerText = ({ key, value }) => ANSWER_WORDS[key]?.[value] ?? value;
 
+// Roles that can go together in one Decline: they wait for a decision, nobody else holds them, and a blocked one is this person's to clear away
+// (the server asks the same again for every role, applydeskDeclineMany).
+export function canTick(item, { email, owner }) {
+  const mine = item.takenBy === email;
+  return item.state === 'ready-to-decide' && (!item.takenBy || mine) && (!item.blocked || canCloseBlocked(item, mine || owner));
+}
+// "Approve and take" in one step: its CV is there, its posting was seen open in the last 24 hours, and nobody else has it.
+export const takesAtOnce = (item, email) => Boolean(item.state === 'ready-to-decide' && !item.blocked && item.cvId && item.postingOpen && !item.advertClosedAt && (!item.takenBy || item.takenBy === email));
+
+// What a person who is using a role reads when somebody else changed it meanwhile; '' when nothing they would care about changed. now: the role
+// as it is, or null when it left the queue.
+export function newsOf(old, now, email, labels) {
+  if (!now) return 'This role left the queue.';
+  if (now.state !== old.state) return 'This role is now in ' + labels[now.state] + '.' + (now.takenBy && now.takenBy !== email ? ' ' + now.takenBy + ' has it.' : '');
+  if (now.takenBy !== old.takenBy) return now.takenBy === email ? 'You took this role on another screen.' : now.takenBy ? now.takenBy + ' took this role.' : 'This role was released. Nobody has it now.';
+  if (now.blocked !== old.blocked) return now.blocked || 'This role can be worked on again.';
+  return now.cvId !== old.cvId ? 'This role has another CV now.' : '';
+}
+
 // The apply pack is kept only for a role this person holds and can apply to now.
 export const wantsPack = (item, email) => item.takenBy === email && !item.blocked && ['ready-to-apply', 'needs-person'].includes(item.state);
 

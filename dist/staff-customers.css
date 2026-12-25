@@ -357,3 +357,52 @@ body.staff-page .cvp[data-compare] .cvp-pages { grid-template-columns: repeat(2,
   body.staff-page .cvp-pages[data-seen="0"] .cvp-one:nth-of-type(3), body.staff-page .cvp-pages[data-seen="1"] .cvp-one:nth-of-type(2) { display: none; }
   body.staff-page .cvp-pick, body.staff-page .cvp-pick select { width: 100%; min-height: 44px; }
 }
+
+/* ---------- The Apply queue: filter, order, scores, an opened role, one Decline for many (staff-apply-queue.js) ---------- */
+body.staff-page .aq-toolbar { align-items: end; }
+body.staff-page .aq-toolbar > :is(label, .pick) { display: grid; flex: 0 1 200px; gap: 4px; min-width: 0; }
+body.staff-page .aq-toolbar > label:first-of-type { flex: 1 1 230px; }
+html body.customer-page.dash.staff-page .aq-toolbar > .pick > label { color: var(--d-ink-2); font-size: 13px; font-weight: 650; }
+body.staff-page .aq-toolbar > label > :is(input, select) { width: 100%; min-height: 40px; }
+@media (pointer: fine) { body.staff-page .aq-toolbar .pick-box { min-height: 40px; } }
+body.staff-page .aq-list-wrap[aria-busy] { opacity: .6; }
+body.staff-page .aq-tick { display: inline-grid; flex: none; place-items: center; width: 24px; height: 24px; margin: 0; cursor: pointer; }
+body.staff-page .aq-tick input { width: 18px; height: 18px; margin: 0; accent-color: var(--action); }
+body.staff-page .aq-scores { display: flex; flex-wrap: wrap; gap: 6px; }
+body.staff-page .aq-news { padding: 8px 12px; border-radius: 10px; background: var(--d-warn-soft); color: var(--d-warn); font-size: 14px; font-weight: 600; }
+body.staff-page .aq-inside { display: grid; gap: 14px; min-width: 0; padding-top: 14px; border-top: 1px solid var(--d-line); }
+body.staff-page .aq-pack > :not(summary) { margin-top: 10px; }
+/* A role that is scrolled to stands clear of the top bar and the message line, and of the bar with the chosen roles. While an opened role
+   grows (its pack, its CV), the browser does not hold on to a row below it and push the opened one out of sight. */
+body.staff-page .aq-row { scroll-margin: 52px 0 96px; }
+body.staff-page .aq-row:has(.aq-inside) ~ .aq-row { overflow-anchor: none; }
+body.staff-page .aq-board .aq-scores .d-chip { white-space: normal; }
+/* In a narrow row the Details button stands in one line with the next steps. */
+body.staff-page .aq-board .aq-actions { display: contents; }
+body.staff-page .aq-board .aq-side { gap: 8px; }
+body.staff-page .aq-board .aq-row[aria-busy="true"] .aq-side { opacity: .5; }
+body.staff-page .aq-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 10px; }
+body.staff-page .aq-foot:empty { display: none; }
+body.staff-page .aq-foot .gh-more { margin: 0; }
+/* What is chosen floats over the lower edge while the list scrolls. */
+body.staff-page .aq-bar { position: sticky; bottom: 8px; z-index: 3; display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; margin-top: 12px; padding: 10px 14px 12px; }
+body.staff-page .aq-bar[hidden] { display: none; }
+body.staff-page .aq-bar > strong { align-self: center; min-width: 74px; }
+body.staff-page .aq-bar > label { display: grid; gap: 4px; min-width: 0; margin: 0; font-size: 13px; font-weight: 600; }
+body.staff-page .aq-bar select { min-height: 40px; }
+@media (max-width: 720px) {
+  body.staff-page .aq-toolbar > :is(label, .pick) { flex: 1 1 140px; }
+  body.staff-page .aq-toolbar > label:first-of-type { flex-basis: 100%; }
+  body.staff-page .aq-toolbar > label > :is(input, select) { min-height: 44px; }
+  body.staff-page .aq-row { scroll-margin: 120px 0 200px; }
+  body.staff-page .aq-actions { display: contents; }
+  body.staff-page .aq-side { gap: 8px; }
+  body.staff-page .aq-row[aria-busy="true"] .aq-side { opacity: .5; }
+  body.staff-page .aq-bar { display: grid; grid-template-columns: 1fr auto auto; }
+  body.staff-page .aq-bar > label { grid-area: 2 / 1 / auto / -1; }
+  body.staff-page .aq-bar > .primary { grid-area: 3 / 1 / auto / -1; }
+}
+@media (pointer: coarse) {
+  body.staff-page .aq-tick { width: 44px; height: 44px; margin: -10px 0 -10px -12px; }
+  body.staff-page .aq-bar :is(select, .button) { min-height: 44px; }
+}
