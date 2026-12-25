@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile, readdir, writeFile, unlink } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
+import { gmailFinds } from '../scripts/gmail-search.mjs';
 
 // A customer connects their Gmail by a button in an email (connect-link.mjs, job-mailbox.mjs; docs/JOB-MAILBOX.md). Google and Gmail are played here: no real address, no
 // real customer, nothing leaves this computer. The order of the sections is the order the parts were built in.
@@ -40,7 +41,7 @@ const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', GRADHARBOUR_OWNER_EMAI
   MAIL: { async send(mail) { sent.push(mail); return { messageId: 'm' + sent.length }; } }, GRADHARBOUR_MAIL_FROM: 'updates@gradharbour.example',
   GRADHARBOUR_GOOGLE_CLIENT_ID: 'client-id', GRADHARBOUR_GOOGLE_CLIENT_SECRET: 'client-secret', GRADHARBOUR_PORTAL_VAULT_KEY: 'v'.repeat(40) };
 const bundle = new URL('../dist/server/index.js', import.meta.url), probe = new URL('../dist/server/_connect-link-probe.mjs', import.meta.url);
-await writeFile(probe, (await readFile(bundle, 'utf8')).replace('export default createWorker(', `export const inside = { enabled: jobMailboxEnabled, encrypt: jobEncrypt, decrypt: jobDecrypt, access: jobMailboxAccess, mailCall: jobMailCall, tokens: connectTokens, hash: connectHash, deliver: deliverWeekly };
+await writeFile(probe, (await readFile(bundle, 'utf8')).replace('export default createWorker(', `export const inside = { enabled: jobMailboxEnabled, encrypt: jobEncrypt, decrypt: jobDecrypt, access: jobMailboxAccess, mailCall: jobMailCall, tokens: connectTokens, hash: connectHash, deliver: deliverWeekly, tick: applydeskMailTick };
 export default createWorker(`));
 const { default: worker, inside } = await import(probe.href);
 await unlink(probe);
@@ -81,7 +82,7 @@ for (const [email, role] of [['admin@example.com', 'admin'], ['applier@example.c
 
 // ---------- Google, as it answers ----------
 // google.is: what a code of a log-in stands for. A code is 'code-' and the name of one of these.
-const google = { asked: [], revoked: [], down: null, dead: new Set(), is: {} };
+const google = { asked: [], revoked: [], boxes: {}, opened: [], down: null, dead: new Set(), is: {} };
 globalThis.fetch = async (input, init = {}) => {
   const url = new URL(String(input?.url || input)), body = new URLSearchParams(String(init.body || ''));
   google.asked.push(url.hostname + url.pathname);
@@ -99,6 +100,14 @@ globalThis.fetch = async (input, init = {}) => {
   const name = init.headers.authorization.slice('Bearer access-'.length), path = url.pathname.split('/users/me/')[1];
   if (path === 'profile') return Response.json({ emailAddress: Object.values(google.is).find((who) => who.name === name).address });
   if (path === 'messages/send') return Response.json({ id: 'sent' });
+  const box = google.boxes[name] || [];
+  if (path === 'messages') return Response.json({ messages: box.filter((mail) => gmailFinds(url.searchParams.get('q'), mail)).map(({ id }) => ({ id, threadId: 't-' + id })) });
+  const mail = box.find(({ id }) => path === 'messages/' + id);
+  if (mail) {
+    const { text, ...message } = mail, full = url.searchParams.get('format') === 'full';
+    if (full) google.opened.push(mail.id);
+    return Response.json(full ? message : { ...message, payload: { headers: message.payload.headers } });
+  }
   return Response.json({}, { status: 404 });
 };
 
@@ -373,4 +382,64 @@ const LINK = /https:\/\/gradharbour\.example(\/connect-email\/[\w-]{43})/;
   write('DELETE FROM connect_links'); write('DELETE FROM service_mail');
 }
 
-say('Connecting a Gmail by a link: the key, reading only, the expected address, to Google and back, the page, the email');
+// ---------- What arrives lands where a forwarded mail lands ----------
+const readAll = async () => { write("DELETE FROM automation_state WHERE key LIKE 'applydesk-mail:%' OR key = 'applydesk_mail_at'"); await inside.tick(env, iso(Math.floor(Date.now() / 300000) % 2 ? -5 / 1440 : 0)); };
+{
+  // Greta connected with Google, Fred forwards. The same three employers write the same words to both.
+  await customer('greta', { jobs: 'greta.jobs@gmail.com' });
+  await customer('fred', { jobs: 'fred.jobs@gmail.com' });
+  write("INSERT INTO automation_state (key, value, updated_at) VALUES ('job-inbox-on', '1', ?)", iso(-1));
+  const { secret } = await call('/api/staff/candidates/fred/job-mailbox/address', { method: 'POST', data: { again: false } });
+  google.is.greta = { name: 'greta', address: 'greta.jobs@gmail.com' };
+  const { state, cookie } = await press(await link('greta'));
+  assert.match((await raw(callback(state, 'greta'), { cookie })).text, /<h1>Connected</);
+  const roles = (id) => { for (const company of ['Northwind', 'Adatum', 'Contoso']) {
+    const role = company + '-' + id, at = iso(-5);
+    write("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at, decided_at) VALUES (?1, ?2, ?3, 'Data Analyst', 'Dublin', ?4, '', 'approved', ?5, ?5)", role, id, company, `https://careers.${company.toLowerCase()}.example/${role}`, at);
+    write("INSERT INTO applydesk_queue (match_id, candidate_id, state, state_at, updated_at) VALUES (?1, ?2, 'applied', ?3, ?3)", role, id, at);
+    write("INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at, submitted_on, follow_up_on) VALUES (?1, ?2, 'submitted', '', '', ?3, ?3, ?4, ?5)", 'a-' + role, role, at, day(-5), day(2));
+  } };
+  roles('greta'); roles('fred');
+  const LETTERS = [['refused', 'talent@northwind.example', 'Your application', 'Thank you for your interest in the Data Analyst role. Unfortunately, you have not been selected for this position.'],
+    ['talk', 'talent@adatum.example', 'Interview invitation', 'We would like to invite you to an interview for the Data Analyst role. Please tell us when you are free next week.'],
+    ['ask', 'talent@contoso.example', 'Your application', 'Thank you for your application for the Data Analyst role. Please provide a copy of your degree and two references.'],
+    ['private', 'mum@family.example', 'Sunday dinner', 'Are you coming on Sunday? Bring the blue folder.']];
+  const gmail = ([id, from, subject, text]) => ({ id, threadId: 't-' + id, internalDate: String(Date.now() - 1800000), labelIds: ['INBOX'], snippet: text, text, payload: { mimeType: 'text/plain', filename: '', body: { data: Buffer.from(text).toString('base64url') },
+    headers: [{ name: 'From', value: `Team <${from}>` }, { name: 'Subject', value: subject }, { name: 'Message-ID', value: `<${id}@mail.example>` }, { name: 'Authentication-Results', value: `mx.google.com; dmarc=pass header.from=${from.split('@')[1]}` }] } });
+  const forward = async (to, mailbox, [id, from, subject, text]) => {
+    const envelope = mailbox.replace('@', '+caf_=' + to.replace('@', '=') + '@');
+    const bytes = new TextEncoder().encode([`Authentication-Results: mx.cloudflare.net; dkim=pass header.d=${from.split('@')[1]} header.s=s1; spf=pass (mx.cloudflare.net: domain of x) smtp.mailfrom=${envelope}`,
+      `From: Team <${from}>`, `To: ${mailbox}`, `Subject: ${subject}`, `Message-ID: <${id}@mail.example>`, 'Content-Type: text/plain; charset=utf-8', '', text].join('\r\n'));
+    await worker.email({ from: envelope, to, rawSize: bytes.length, headers: new Headers(), raw: new Response(bytes).body, setReject(reason) { throw new Error(reason); }, async forward() {} }, env);
+  };
+  google.boxes.greta = LETTERS.map(gmail);
+  await readAll();
+  for (const letter of LETTERS) await forward(secret, 'fred.jobs@gmail.com', letter);
+  const lands = (id) => ({
+    mails: list('SELECT sender, subject, state, answer, said, why FROM employer_mails WHERE candidate_id = ? ORDER BY sender', id),
+    roles: list('SELECT m.company, a.status, a.follow_up_on AS follow, a.first_interview_at IS NOT NULL AS interview, q.state FROM applications a JOIN matches m ON m.id = a.match_id JOIN applydesk_queue q ON q.match_id = m.id WHERE m.candidate_id = ? ORDER BY m.company', id),
+    updates: list("SELECT m.company, u.category, u.sender, u.subject FROM application_updates u JOIN applications a ON a.id = u.application_id JOIN matches m ON m.id = a.match_id WHERE u.candidate_id = ? ORDER BY m.company, u.category", id),
+    tasks: list('SELECT title, due_on AS due, status FROM staff_tasks WHERE candidate_id = ? ORDER BY title', id),
+  });
+  const greta = lands('greta');
+  assert.deepEqual(greta.roles.map(({ company, status, interview, state }) => [company, status, interview, state]), [['Adatum', 'interview', 1, 'reply'], ['Contoso', 'submitted', 0, 'reply'], ['Northwind', 'rejected', 0, 'closed']]);
+  assert.deepEqual([greta.mails.length, greta.updates.length, greta.tasks.map(({ title }) => title)], [3, 3, ['Answer needed: Contoso', 'Write down when: interview at Adatum']]);
+  assert.deepEqual(lands('fred'), greta, 'the same mails, answers, updates and tasks, whichever way they came');
+  // The bell and the timeline of the customer are made out of the same rows. The private mail was never opened in full and nothing of it is kept.
+  assert.deepEqual([...new Set(google.opened)].sort(), ['ask', 'refused', 'talk']);
+  assert.ok(!/mum@family|Sunday/.test(JSON.stringify(list("SELECT name FROM sqlite_master WHERE type = 'table'").map(({ name }) => list('SELECT * FROM "' + name + '"')))));
+  // The same mails once more, by forwarding, for the customer who is connected with Google as well: each counts once.
+  const both = (await call('/api/staff/candidates/greta/job-mailbox/address', { method: 'POST', data: { again: false } })).secret;
+  for (const letter of LETTERS) await forward(both, 'greta.jobs@gmail.com', letter);
+  await readAll();
+  assert.deepEqual(lands('greta'), greta);
+  // Two mailboxes never mix: a mail in the mailbox of Hugo about an employer that only Greta applied to does nothing for either.
+  await customer('hugo', { jobs: 'hugo.jobs@gmail.com' });
+  await mailbox('hugo', 'hugo.jobs@gmail.com');
+  google.boxes.hugo = [gmail(['mixed', 'talent@contoso.example', 'Your application', 'Unfortunately, you have not been selected for the Data Analyst role at Contoso.'])];
+  await readAll();
+  assert.deepEqual([lands('hugo').mails, lands('greta')], [[], greta]);
+  write('DELETE FROM job_mailboxes'); write('DELETE FROM connect_links');
+}
+
+say('Connecting a Gmail by a link: the key, reading only, the expected address, to Google and back, the page, the email, what arrives');

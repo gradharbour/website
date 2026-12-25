@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile, readdir, writeFile, unlink } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
+import { gmailFinds } from '../scripts/gmail-search.mjs';
 
 // An employer's email moves the job by itself (employer-mail.mjs, and the mail part of applydesk-autopilot.mjs), and what is not clear waits for the person who has the
 // customer. 1 what each answer does, once; 2 what never acts by itself; 3 one press for each answer; 4 taking it back; 5 who may, and what a customer sees;
@@ -44,37 +45,9 @@ const { default: worker, inside } = await import(probe.href);
 await unlink(probe);
 
 // ---------- Gmail, as it answers ----------
-// The search words that the mail tick uses: from:, "a phrase", words, OR, { any of these }, ( ), - and after:. A search that Gmail would read in another way must not pass here.
 const inbox = new Map(); // customer -> messages
 let broken = null; // what Gmail answers instead: a status
 const opened = [];
-function gmailFinds(query, mail) {
-  const tokens = query.match(/"[^"]*"|[(){}]|-(?=[({])|[^\s(){}]+/g), head = (name) => (mail.payload.headers.find((item) => item.name === name)?.value || '').toLowerCase();
-  const text = ' ' + (head('From') + ' ' + head('Subject') + ' ' + mail.text).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ') + ' ', labels = mail.labelIds;
-  let at = 0;
-  const one = (token) => {
-    if (token.startsWith('-')) return !one(token.slice(1));
-    const [key, value] = /^([a-z]+):(.*)$/.exec(token) ? [RegExp.$1, RegExp.$2.toLowerCase()] : ['', token];
-    if (key === 'from') return (' ' + head('From').replace(/[^a-z0-9]+/g, ' ') + ' ').includes(' ' + value.replace(/[^a-z0-9]+/g, ' ') + ' ');
-    if (key === 'after') return Number(mail.internalDate) / 1000 > Number(value);
-    if (key === 'in') return labels.includes(value.toUpperCase());
-    return text.includes(' ' + value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim() + ' ');
-  };
-  const group = (end, any) => {
-    const parts = []; let or = false;
-    while (at < tokens.length && tokens[at] !== end) {
-      let token = tokens[at++], not = false;
-      if (token === 'OR') { or = true; continue; }
-      if (token === '-') { not = true; token = tokens[at++]; }
-      const value = token === '(' ? group(')', false) : token === '{' ? group('}', true) : one(token);
-      if (or) parts.push(parts.pop() || value); else parts.push(not ? !value : value);
-      or = false;
-    }
-    at += 1;
-    return any ? parts.some(Boolean) : parts.every(Boolean);
-  };
-  return group(null, false);
-}
 globalThis.fetch = async (input, init = {}) => {
   const url = new URL(String(input?.url || input));
   if (url.hostname === 'oauth2.googleapis.com') return broken === 'token' ? Response.json({ error: 'invalid_grant' }, { status: 400 }) : Response.json({ access_token: 'access-' + new URLSearchParams(init.body).get('refresh_token').slice(8) });
