@@ -9,6 +9,7 @@ import { act, plural } from '/staff-customer-kit.js';
 import { inUse, isOld, keepPlace, onScreen, onTabOpen, pause, shortList, shortWhen, timeOf, whenFree } from '/staff-desk.js';
 import { chooseAt, giveItems, giveLeads, givesWork, load, staffTeam, workName, workToast } from '/staff-give.js';
 import { showWork, workSwitch } from '/staff-my-work.js';
+import { openShare } from '/staff-share-out.js';
 
 const root = document.getElementById('team-work');
 const NONE = 'none'; // the column of what nobody has
@@ -107,6 +108,15 @@ async function dropped(id, to) {
   if (!await move(card.querySelector('.tw-move'), from, customer, to) && card.isConnected && card.parentElement === target) list.insertBefore(card, next?.parentElement === list ? next : null);
 }
 
+// More roles for today than the limit: the least urgent ones of today, exactly as many as it is too much, to the others.
+async function shareRest(button, who, over) {
+  button.setAttribute('aria-busy', 'true');
+  let roles;
+  try { roles = (await api('/api/staff/work?person=' + encodeURIComponent(who))).items.filter(({ kind, why, when, held }) => kind === 'role' && why !== 'held' && when !== 'later' && !held).slice(-over); } catch (error) { workToast(error.message, { bad: true }); return; } finally { button.removeAttribute('aria-busy'); }
+  if (!roles.length) { workToast('These roles are open with somebody now.'); return; }
+  openShare(button, { chosen: { label: (roles.length === 1 ? 'The least urgent role' : 'The ' + roles.length + ' least urgent roles') + ' of ' + workName(who), what: 'roles', from: roles.map(({ id }) => id), without: who } });
+}
+
 // ---------- The columns ----------
 function cardOf(who, { customer, roles, late, why }) {
   const card = el('li', { class: 'crm-card tw-card' + (late ? ' is-late' : ''), 'data-id': who + ' ' + customer.id, 'data-customer': customer.id },
@@ -130,7 +140,7 @@ function columnBox(column) {
     away ? facts(away.cover ? workName(away.cover) + ' covers' : 'Nobody covers', customers ? plural(customers, 'customer') : '')
       : facts(open + ' open', late ? el('span', { 'data-tone': 'bad', text: late + ' late' }) : ''),
     away || none ? null : facts(today + ' today', done + ' done'),
-    limit && !away ? el('p', { class: 'tw-facts tw-limit' }, el('span', { 'data-over': over > 0, text: rolesToday + ' of ' + limit + ' roles' })) : null,
+    limit && !away ? el('p', { class: 'tw-facts tw-limit' }, el('span', { 'data-over': over > 0, text: rolesToday + ' of ' + limit + ' roles' }), over > 0 ? act('Share ' + over + ' out', ({ currentTarget }) => shareRest(currentTarget, who, over)) : null) : null,
     others.length ? facts(...others) : null,
     none && customers ? el('p', { class: 'tw-facts', text: plural(customers, 'customer') + ' without a lead' }) : null,
     cards,
@@ -143,7 +153,7 @@ function build() {
     sub: el('span', { class: 'd-sub' }), stamp: el('span', { class: 'd-sub tw-stamp', role: 'status' }), refresh: act('Refresh', () => read()), said: el('p', { class: 'portal-feedback', role: 'status', hidden: true }),
     pick: el('select', { class: 'wk-pick', 'aria-label': 'Whose column', onchange: ({ target }) => { now = target.value; paint(); } }), board: el('div', { class: 'crm-board tw-board', role: 'group', 'aria-label': 'The team, one column for each person' }),
   };
-  root.replaceChildren(el('div', { class: 'wk-head' }, el('h2', { id: 'team-work-title' }, 'Team ', parts.sub), workSwitch('team'), el('div', { class: 'wk-tools' }, parts.stamp, parts.refresh)), parts.said, parts.pick, parts.board);
+  root.replaceChildren(el('div', { class: 'wk-head' }, el('h2', { id: 'team-work-title' }, 'Team ', parts.sub), workSwitch('team'), el('div', { class: 'wk-tools' }, parts.stamp, parts.refresh, el('button', { type: 'button', class: 'button primary compact', text: 'Share out', onclick: ({ currentTarget }) => openShare(currentTarget) }))), parts.said, parts.pick, parts.board);
 }
 function stamp() {
   const minutes = Math.floor((Date.now() - changedAt) / 60000);

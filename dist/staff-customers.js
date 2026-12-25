@@ -8,6 +8,7 @@ import { act, applyStatus, chip, customerChanged, drop, el, engineSave, engineSh
 import { customerRow, inUse, isOld, keepPlace, onScreen, onTabOpen, whenFree, withLeads } from '/staff-desk.js';
 import { openLeads, paintWorkBar, workName } from '/staff-give.js';
 import { points, scorer } from '/staff-scores.js';
+import { openShare } from '/staff-share-out.js';
 import '/staff-customer-window.js';
 import '/staff-access.js';
 
@@ -116,9 +117,12 @@ function paintBar() {
   const shown = new Set([...byId('founder-customers').querySelectorAll('tr[data-customer]')].map((line) => line.dataset.customer)); // what is ticked is in sight, or not ticked
   for (const id of cd.ticked) if (!shown.has(id)) cd.ticked.delete(id);
   const chosen = cd.rows.filter((row) => cd.ticked.has(row.id));
+  const free = chosen.filter((row) => paying(row) && !row.lead);
   const boxes = () => byId('founder-customers').querySelectorAll('.wk-tick input');
   const tick = (box, on) => { box.checked = on; if (on) cd.ticked.add(box.closest('tr').dataset.customer); };
   paintWorkBar(byId('cd-bar'), chosen.length, [['Lead', async (button) => { if (await chooseLead(button, chosen)) { cd.ticked.clear(); boxes().forEach((box) => tick(box, false)); paintBar(); } }],
+    // The chosen ones without a lead, to several teammates at once. Only a customer with a service needs a lead.
+    ['Share out', (button) => openShare(button, { chosen: { label: free.length + ' chosen ' + (free.length === 1 ? 'customer' : 'customers') + ' without a lead', what: 'customers', from: free.map(({ id }) => id) } }), free.length > 0],
     ['Choose all', () => { boxes().forEach((box) => tick(box, !box.closest('tr').hidden)); paintBar(); }]],
   { clear: () => { cd.ticked.clear(); boxes().forEach((box) => tick(box, false)); paintBar(); }, home: () => boxes()[0] || byId('cd-view-table') });
 }

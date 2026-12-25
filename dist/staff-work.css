@@ -117,6 +117,19 @@ body.staff-page .tw-name:focus-visible { border-radius: 6px; outline: 2px solid 
 body.staff-page .tw-card .tw-move { margin-top: 6px; }
 @media (min-width: 721px) { body.staff-page #team-work .wk-pick { display: none; } }
 
+/* "Share out" (staff-share-out.js) and the settings of a teammate, in the sheet */
+body.staff-page .sh-form { gap: 14px; }
+body.staff-page .sh-form [hidden] { display: none; }
+body.staff-page .sh-form fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+body.staff-page .sh-form legend { padding: 0 0 2px; font-size: 13.5px; font-weight: 600; }
+body.staff-page .sh-who { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 0 12px; }
+body.staff-page .sh-who label > span { display: grid; min-width: 0; overflow-wrap: anywhere; }
+body.staff-page .sh-who label:has(input:disabled) { color: var(--d-ink-2); cursor: default; }
+body.staff-page .sh-told { min-height: 48px; padding: 10px 14px; border-radius: 12px; background: var(--g-card-2, var(--g-fill)); font-size: 14.5px; font-variant-numeric: tabular-nums; }
+body.staff-page .sh-told[aria-busy] { opacity: .6; }
+body.staff-page .sh-lines { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+body.staff-page .sh-lines + .sh-why { margin: 8px 0 0; }
+
 /* How a call went is two buttons: "was 12 minutes ago" beside them stays on one line. */
 body.staff-page .wk-line:has(.wk-main + .wk-main) { grid-template-columns: 24px minmax(0, 1.5fr) minmax(0, 1fr) max-content auto; }
 @media (max-width: 1080px) { body.staff-page .wk-line { grid-template-columns: 24px minmax(0, 1fr) minmax(0, .8fr) 84px auto; } }

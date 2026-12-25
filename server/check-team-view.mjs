@@ -89,7 +89,7 @@ try {
   assert.match(await olga.text(column('none')), /Without a person 3 open · 1 late Roles 2 · Website 1 .*Gus Demo 2 roles, 1 late Move to/);
   assert.match(await olga.text(column('anna')), /Anna 4 open · 2 late/);
   assert.deepEqual(await olga.run(`[...document.querySelectorAll('${column('anna')} .tw-card')].map((node) => node.dataset.customer)`), ['ada', 'kim'], 'late ones first, and the customer she covers');
-  assert.match(await olga.text(column('ben')), /7 of 5 roles/);
+  assert.match(await olga.text(column('ben')), /7 of 5 roles Share 2 out/);
   assert.match(await olga.text(column('cleo')), /Cleo, away to .* Anna covers · 1 customer/);
   assert.doesNotMatch(await olga.text(TEAM), /best|worst|score|rank/i, 'nobody is compared');
   await fits(olga, 'the team at 1280');
@@ -205,6 +205,90 @@ try {
   await ben.sees(card('ben', 'ivy'));
   await fits(ben, 'the team of Ben');
   await ben.close();
+
+  // ---------- Sharing out ----------
+  const SHEET = '.d-sheet', lines = () => olga.run("[...document.querySelectorAll('.d-sheet .sh-line')].map((node) => node.textContent)");
+  await olga.click(TEAM + ' .wk-tools button', 'Refresh');
+  await olga.sees(card('ben', 'ivy'));
+  await olga.click(TEAM + ' .wk-tools button', 'Share out');
+  await olga.sees(SHEET + ' .sh-line');
+  assert.equal(await olga.run("document.querySelector('.d-sheet select[name=what]').selectedOptions[0].text"), 'Customers without a lead (1)', 'offered first, because it lasts');
+  assert.deepEqual(await olga.run("[...document.querySelectorAll('.d-sheet .sh-who input')].map((box) => box.value.split('@')[0] + (box.disabled ? ' off' : box.checked ? ' on' : ''))"), ['anna on', 'ben on', 'cleo off', 'olga on'], 'all who can act today');
+  assert.deepEqual(await lines(), ['Olga 1 customer, then 2 open roles']);
+  assert.equal(leadOf('gus'), null, 'a preview writes nothing');
+  await olga.click(SHEET + ' .sh-who label', 'Olga');
+  await olga.sees(SHEET + ' .sh-line', 'Anna 1 customer');
+  await olga.click(SHEET + ' button[type=submit]', 'Share out');
+  await olga.gone(SHEET);
+  await olga.sees('.wk-toast', '1 customer shared out: Anna 1.');
+  assert.equal(leadOf('gus'), 'anna@example.com');
+  await olga.sees(card('anna', 'gus'));
+  await olga.click('.wk-undo');
+  await olga.sees('.wk-toast', 'Undone.');
+  assert.equal(leadOf('gus'), null);
+  await olga.sees(card('none', 'gus'));
+  await olga.quiet();
+  // Over the limit: exactly what is too much, to the others. Somebody goes away meanwhile, so the preview is not true any more.
+  await olga.click(column('ben') + ' button', 'Share 2 out');
+  await olga.sees(SHEET + ' .sh-line', 'Olga 2, then 2 open');
+  assert.equal(await olga.run("document.querySelector('.d-sheet .sh-who input[value^=ben]').checked"), false, 'not back to the one who has too much');
+  const before = who('ivy') + who('hal');
+  settings('olga', { away_from: day(0), away_until: day(3) });
+  await olga.click(SHEET + ' button[type=submit]', 'Share out');
+  await olga.sees(SHEET + ' [role=alert]', 'Something changed since the preview.');
+  await olga.sees(SHEET + ' .sh-line', 'Anna 2, then 6 open');
+  await olga.sees(SHEET + ' .sh-why', 'Olga is away today');
+  assert.equal(who('ivy') + who('hal'), before, 'nothing is written before somebody saw the new preview');
+  olga.problems.length = 0; // the refused answer
+  await olga.click(SHEET + ' button[type=submit]', 'Share out');
+  await olga.sees('.wk-toast', '2 roles shared out: Anna 2.');
+  assert.equal(one("SELECT COUNT(*) AS n FROM applydesk_queue WHERE assignee_email = 'anna@example.com'").n, 2);
+  // Undo stays when something else is done, and puts back only what nobody changed since.
+  await olga.sees(column('ben'), '5 of 5 roles');
+  sql.exec("DELETE FROM staff_people WHERE email = 'olga@example.com'; UPDATE applydesk_queue SET assignee_email = 'olga@example.com' WHERE match_id = (SELECT match_id FROM applydesk_queue WHERE assignee_email = 'anna@example.com' LIMIT 1)");
+  await olga.click(card('none', 'gus') + ' button', 'Move to');
+  await olga.click(option, 'Anna');
+  await olga.click(option, 'The customer for good');
+  await olga.sees('.wk-toast', 'Gus Demo, lead: Anna.');
+  assert.equal(await olga.run("document.querySelectorAll('.wk-toast').length"), 2, 'the undo of what was shared out is still there');
+  await olga.click('.wk-toast.is-kept .wk-undo');
+  await olga.sees('.wk-toast', 'Undone: 1 back, 1 was changed since.');
+  sql.exec("UPDATE applydesk_queue SET assignee_email = NULL; UPDATE candidates SET lead_email = NULL WHERE id = 'gus'");
+  // Roles of one person, for another day.
+  await olga.click(TEAM + ' .wk-tools button', 'Refresh');
+  await olga.quiet();
+  await olga.click(TEAM + ' .wk-tools button', 'Share out');
+  await olga.pick(SHEET + ' select[name=what]', 'of:ben@example.com');
+  await olga.sees(SHEET + ' .sh-line', 'Olga');
+  await olga.pick(SHEET + ' select[name=day]', 'choose');
+  await olga.type(SHEET + ' input[name=date]', day(4));
+  await olga.sees(SHEET + ' .sh-line', 'Olga');
+  await olga.click(SHEET + ' button[type=submit]', 'Share out');
+  await olga.sees('.wk-toast', '7 roles shared out: ');
+  assert.equal(one("SELECT COUNT(*) AS n FROM applydesk_queue WHERE candidate_id IN ('hal', 'ivy') AND due_on = ? AND assignee_email IS NOT NULL", day(4)).n, 7);
+  await olga.click('.wk-undo');
+  await olga.sees('.wk-toast', 'Undone.');
+  assert.equal(one("SELECT COUNT(*) AS n FROM applydesk_queue WHERE candidate_id IN ('hal', 'ivy') AND due_on = ? AND assignee_email IS NULL", day(0)).n, 7);
+  // Escape leaves the sheet and gives the keyboard back.
+  await olga.click(TEAM + ' .wk-tools button', 'Share out');
+  await olga.sees(SHEET + ' .sh-line');
+  await olga.press('Escape');
+  await olga.gone(SHEET);
+  assert.equal(await olga.run('document.activeElement.textContent'), 'Share out');
+  await fits(olga, 'sharing out');
+  // On Customers: for the chosen ones without a lead.
+  await olga.run("location.hash = '#customers'");
+  await olga.reload(); // the leads were put back behind the page above
+  await olga.click('#cd-view-table');
+  for (const id of ['gus', 'ada']) await olga.click(`#customers tr[data-customer="${id}"] .wk-tick input, #customers tr[data-customer="${id}"] input[type="checkbox"]`);
+  await olga.click('#cd-bar button', 'Share out');
+  await olga.sees(SHEET + ' .sh-line', 'Olga 1 customer');
+  assert.equal(await olga.run("document.querySelector('.d-sheet select[name=what]').selectedOptions[0].text"), '1 chosen customer without a lead');
+  await olga.click(SHEET + ' button[type=submit]', 'Share out');
+  await olga.sees('#customers tr[data-customer="gus"] .cd-lead', 'Olga');
+  assert.deepEqual([leadOf('gus'), leadOf('ada')], ['olga@example.com', 'anna@example.com']);
+  await olga.click('.wk-undo');
+  await olga.sees('#customers tr[data-customer="gus"] .cd-lead', 'Nobody');
 
   // ---------- "Bookings" has no Team view ----------
   const bea = await browser.open('bea', '/staff');

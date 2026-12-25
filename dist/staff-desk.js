@@ -47,7 +47,7 @@ export const isOld = (askedAt, seconds = 60) => Date.now() - (askedAt || 0) > se
 // ---------- News from the server ----------
 // The open page hears by itself what a colleague or the engine changed (live.js), and each screen reads only that again. Nothing is drawn
 // under a finger: an answer that comes by itself waits while a sheet, a window, a list or a menu is open, while the mouse or a finger holds
-// something, and while somebody types or marks words in the part it would change. part: that part of the page. A page nobody sees waits too.
+// something, while a pressed button waits for the answer that opens its menu, and while somebody types or marks words in the part it would change. part: that part of the page. A page nobody sees waits too.
 let held = false;
 document.addEventListener('pointerdown', () => { held = true; }, true);
 // The click comes after the finger is up: what it hits still stands there.
@@ -69,7 +69,7 @@ function marksIn(part) {
   const words = !isOld(marked) && globalThis.getSelection?.();
   return words && words.type === 'Range' && (!part || part.contains(words.anchorNode));
 }
-export const inUse = (part = null) => Boolean(document.hidden || held || asking || sheetIsOpen() || document.body.classList.contains('gh-menu-open') || document.querySelector('dialog[open]')
+export const inUse = (part = null) => Boolean(document.hidden || held || asking || sheetIsOpen() || document.body.classList.contains('gh-menu-open') || document.querySelector('dialog[open], button[aria-busy="true"]')
   || [...lists].some((list) => list.isConnected) || writesIn(part) || marksIn(part));
 
 // Runs run as soon as nobody is at work in part. The same key asked again meanwhile still runs once.

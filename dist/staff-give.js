@@ -113,10 +113,11 @@ const region = () => {
 };
 export function workToast(text, { undo = null, bad = false, seconds = undo ? 30 : 8 } = {}) {
   const back = undo ? el('button', { type: 'button', class: 'wk-undo', text: 'Undo' }) : null;
-  const toast = el('div', { class: 'd-toast wk-toast' + (bad ? ' is-error' : '') }, el('span', { text }), back,
+  const kept = seconds > 60; // what was shared out can be taken back for ten minutes, also when something else is done meanwhile
+  const toast = el('div', { class: 'd-toast wk-toast' + (bad ? ' is-error' : '') + (kept ? ' is-kept' : '') }, el('span', { text }), back,
     el('button', { type: 'button', class: 'wk-toast-x', 'aria-label': 'Close this message', text: '×', onclick: () => toast.remove() }));
   const box = region();
-  document.querySelectorAll('.wk-toast').forEach((other) => other.remove()); // the newest one only: its Undo is about what was pressed last
+  document.querySelectorAll(kept ? '.wk-toast' : '.wk-toast:not(.is-kept)').forEach((other) => other.remove()); // the newest one only: its Undo is about what was pressed last
   box.append(toast);
   const timer = setTimeout(() => toast.remove(), seconds * 1000);
   back?.addEventListener('click', async () => {
@@ -235,6 +236,22 @@ export async function giveLeads(customers, to) {
     tellPage({ leads: again.changed, refused: again.refused.map((row) => ({ kind: 'customer', ...row })) });
     workToast(undone(again), { bad: !again.changed.length });
   } : null });
+  return answer;
+}
+
+// Shares out what the preview showed (staff-share-out.js): choice is its question with its plan. Throws with the new preview when it is not true any more.
+export async function shareWork(choice) {
+  const roles = choice.what === 'roles', tell = (answer) => tellPage(roles ? { changed: answer.changed, refused: answer.refused } : { leads: answer.changed, refused: answer.refused.map((row) => ({ kind: 'customer', ...row })) });
+  const answer = await post('share', { ...choice, preview: false }), n = answer.changed.length, gets = new Map();
+  known = null;
+  for (const { person } of answer.changed) gets.set(person, (gets.get(person) || 0) + 1);
+  tell(answer);
+  workToast((n ? count(n, roles ? 'role' : 'customer') + ' shared out: ' + [...gets].sort().map(([person, m]) => workName(person) + ' ' + m).join(', ') + '.' : 'Nothing was changed.') + whyNot(answer.refused, n + answer.refused.length), { bad: !n, ...(answer.undo.length ? { seconds: 600, undo: async () => {
+    const again = await (roles ? inParts(answer.undo, 500, (items) => post('assign', { items })) : inParts(answer.undo, 200, (customers) => post('leads', { customers })));
+    known = null;
+    tell(again);
+    workToast(undone(again), { bad: !again.changed.length });
+  } } : {}) });
   return answer;
 }
 
