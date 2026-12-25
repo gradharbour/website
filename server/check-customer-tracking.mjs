@@ -292,7 +292,7 @@ assert.equal((await call('/api/staff/candidates/hugo/weekly-email', { method: 'P
 const hugoMail = sent.filter((m) => m.to === 'hugo@example.com').at(-1).text;
 assert.match(hugoMail, /\nApplications sent: 1\nEmployer replies: 2\nInterviews: 1\n/);
 assert.match(hugoMail, /Of the 2 roles applied for in the 30 days to \d+ \w+, 1 has a reply so far \(50%\) and 1 an interview \(50%\)\./);
-assert.match(hugoMail, /\nAnswers from employers:\n(?:- .*\n)*- Analyst at Firm 2 · unsuccessful\n/, 'an answer this week to an application of 40 days ago');
+assert.match(hugoMail, /\nAnswers from employers:\n(?:- .*\n {2}https:.*\n)*- Analyst at Firm 2 · unsuccessful\n {2}https:\/\/\S+\/dashboard#applications\?job=\S+\n/, 'an answer this week to an application of 40 days ago');
 // QA 23 Dec 2026 (B14): no weekly report once the paid service that covers applying has ended. The last paid week is still reported,
 // and a customer with no service on record is not one whose service ended (everyone above).
 const service = (id, name, expires, removed = null) => insert(`INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, granted_by, granted_at, updated_by, updated_at, removed_at, removed_by)

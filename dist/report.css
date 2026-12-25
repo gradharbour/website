@@ -53,6 +53,9 @@ h2 { font-size: 18px; line-height: 1.3; }
 .r-list time { flex: none; width: 104px; color: var(--muted); font-size: 14px; }
 .r-role { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .r-role strong { font-weight: 600; }
+a.r-role { color: inherit; text-decoration: none; }
+a.r-role strong { color: var(--blue); }
+a.r-role:hover strong { text-decoration: underline; }
 .r-role span { color: var(--muted); }
 .r-tag { flex: none; padding: 3px 10px; border-radius: 999px; background: var(--tag); font-size: 13px; line-height: 1.5; white-space: nowrap; }
 .r-tag.r-good { background: var(--good-soft); color: var(--good); font-weight: 600; }

@@ -95,7 +95,7 @@ async function customerReport(db, id, kind, period, { today = todayInDublin(), w
   const reach = reportReach(roles);
   const [from, to] = [Date.parse(period.start), Date.parse(period.end)];
   const list = roles.map((role, index) => ({ role, at: reach[index].submitted })).filter(({ at }) => at !== null && at >= from && at < to)
-    .sort((a, b) => b.at - a.at).map(({ role, at }) => ({ company: role.company, role: role.role, day: todayInDublin(at),
+    .sort((a, b) => b.at - a.at).map(({ role, at }) => ({ id: role.id, company: role.company, role: role.role, day: todayInDublin(at),
       status: role.unconfirmed && role.stage === 'submitted' ? 'emailed' : role.stage,
       ...(role.appliedBy === 'customer' ? { byYou: true } : {}) }));
   // One line for a role and a day: an interview the employer wrote about and the team then set as the status is one answer.
@@ -108,7 +108,7 @@ async function customerReport(db, id, kind, period, { today = todayInDublin(), w
       const day = todayInDublin(time);
       if (!(days.get(day)?.rank >= answer.rank)) days.set(day, { ...answer, time });
     }
-    return [...days].map(([day, { words, time }]) => ({ company: role.company, role: role.role, day, time, category: words }));
+    return [...days].map(([day, { words, time }]) => ({ id: role.id, company: role.company, role: role.role, day, time, category: words }));
   }).sort((a, b) => b.time - a.time).map(({ time, ...answer }) => answer);
   const share = { applied: 0, replies: 0, interviews: 0, when: kind === 'weekly' ? 'in the 30 days to ' + reportRange(accessAddDays(shareTo, -1), accessAddDays(shareTo, -1), false) : reportWhen(kind, period, today) };
   const [shareStart, shareEnd] = [shareFrom, shareTo].map((day) => Date.parse(dublinMidnight(day)));
@@ -129,8 +129,8 @@ async function customerReport(db, id, kind, period, { today = todayInDublin(), w
   if (recent) {
     // The interviews to come, the nearest first, as the customer's page says them (interviews.mjs).
     const invited = roles.filter((role) => role.interview && role.interview.state !== 'cancelled' && role.interview.start > now() && !['rejected', 'withdrawn'].includes(role.stage));
-    for (const { role, company, interview } of invited.sort((a, b) => (a.interview.start < b.interview.start ? -1 : 1)).slice(0, 5)) {
-      nextSteps.push('Your interview for ' + role + ' at ' + company + ' is on ' + interviewWhen(interview) + '.');
+    for (const { id: roleId, role, company, interview } of invited.sort((a, b) => (a.interview.start < b.interview.start ? -1 : 1)).slice(0, 5)) {
+      nextSteps.push({ id: roleId, text: 'Your interview for ' + role + ' at ' + company + ' is on ' + interviewWhen(interview) + '.' });
     }
     if (customer?.mode === 'paused') nextSteps.push('Your applications are paused. You can start them again in your dashboard.');
     else if (preparing.total) nextSteps.push('We are preparing ' + preparing.total + ' more application' + (preparing.total === 1 ? '' : 's') + ' for you.');
@@ -149,12 +149,13 @@ async function customerReport(db, id, kind, period, { today = todayInDublin(), w
     nextSteps };
 }
 
-// The part of a report its email needs, saved with the row (payload_json).
+// The part of a report its email needs, saved with the row (payload_json). An answer and an interview keep the id of their application, so the
+// email links to it. A row from before 25 Dec 2026 has none, and its email then has no such link.
 function reportPayload(report) {
   const { kind, period, label, when, counts, before, share, finished, nextSteps } = report;
   return { [REPORTS[kind].param]: { start: period.startDay, end: period.endDay }, label, when, counts, ...(kind === 'monthly' && before ? { before } : {}),
     unconfirmed: report.roles.filter((role) => role.status === 'emailed').length, share,
-    roles: report.roles.slice(0, REPORT_EMAIL_ROLES).map(({ day, ...role }) => role), moreRoles: Math.max(0, report.roles.length - REPORT_EMAIL_ROLES),
+    roles: report.roles.slice(0, REPORT_EMAIL_ROLES).map(({ day, id, ...role }) => role), moreRoles: Math.max(0, report.roles.length - REPORT_EMAIL_ROLES),
     replies: report.answers.slice(0, REPORT_EMAIL_ANSWERS).map(({ day, ...answer }) => answer), moreReplies: Math.max(0, report.answers.length - REPORT_EMAIL_ANSWERS),
     finished, nextSteps };
 }
@@ -311,8 +312,8 @@ function reportChange(value, before, name) {
   return `<span class="r-change${value > before ? ' r-up' : ''}">${reportEscape(words)}</span>`;
 }
 
-// back: where "All reports" leads: the customer's own dashboard, or the team's read-only look at it.
-function reportPage(report, back) {
+// home: the customer's own dashboard, or the team's read-only look at it. "All reports" and each application lead there.
+function reportPage(report, home) {
   const { kind, period, today, counts, before } = report;
   const escape = reportEscape;
   const current = period.endDay > today;
@@ -326,13 +327,14 @@ function reportPage(report, back) {
     report.weeks.map((week) => `<tr><th scope="row">${escape(week.label)}</th> <td><div class="r-week"><svg viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true" focusable="false"><rect width="${
       Math.round(100 * week.submitted / most)}" height="8" rx="2"></rect></svg><span>${week.submitted}</span></div></td> <td>${week.replies}</td></tr>`).join(' ')}</tbody></table>`) : '';
   const day = (value) => `<time datetime="${value}">${escape(reportRange(value, value, false))}</time>`;
-  const row = (item, status, tone, extra = '') => `<li>${day(item.day)} <span class="r-role"><strong>${escape(item.role)}</strong> <span>${escape(item.company)}</span></span> ${extra}<span class="r-tag${
+  const place = (id) => escape(home + customerRolePlace(id));
+  const row = (item, status, tone, extra = '') => `<li>${day(item.day)} <a class="r-role" href="${place(item.id)}"><strong>${escape(item.role)}</strong> <span>${escape(item.company)}</span></a> ${extra}<span class="r-tag${
     tone ? ' r-' + tone : ''}">${escape(status)}</span></li>`;
   const list = (rows) => `<ul class="r-list">${rows.slice(0, REPORT_PAGE_ROLES).join(' ')}</ul>${rows.length > REPORT_PAGE_ROLES
     ? `<details class="r-more"><summary>Show ${rows.length - REPORT_PAGE_ROLES} more</summary><ul class="r-list">${rows.slice(REPORT_PAGE_ROLES).join(' ')}</ul></details>` : ''}`;
   const roles = report.roles.map((item) => row(item, ...(REPORT_STATUS[item.status] || REPORT_STATUS.submitted), item.byYou ? '<span class="r-tag">Applied by you</span> ' : ''));
   const answers = report.answers.map((item) => row(item, reportCapital(item.category), /^(interview(?! cancelled)|offer)/.test(item.category) ? 'good' : ''));
-  const bullets = (items) => `<ul class="r-points">${items.map((item) => `<li>${escape(item)}</li>`).join(' ')}</ul>`;
+  const bullets = (items) => `<ul class="r-points">${items.map((item) => `<li>${item.id ? `<a href="${place(item.id)}">${escape(item.text)}</a>` : escape(item)}</li>`).join(' ')}</ul>`;
   const steps = [];
   const [earlier, later] = [reportBefore(kind, period), reportPeriod(kind, period.endDay)];
   const short = (other) => (kind === 'monthly' ? reportMonthName(other) : reportRange(other.startDay, accessAddDays(other.endDay, -1), false));
@@ -342,7 +344,7 @@ function reportPage(report, back) {
   return new Response(`<!doctype html><html lang="en-IE"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${PAGE_FADE}
 <meta name="robots" content="noindex"><meta name="theme-color" content="#f2f2f7"><title>Your ${REPORTS[kind].name} | GradHarbour</title><link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <script src="/theme.js"></script><link rel="stylesheet" href="/report.css"></head>
-<body><header class="r-bar"><a href="${escape(back)}"><span aria-hidden="true">‹</span> All reports</a> <a class="r-brand" href="/">GradHarbour</a></header>
+<body><header class="r-bar"><a href="${escape(home)}#reports"><span aria-hidden="true">‹</span> All reports</a> <a class="r-brand" href="/">GradHarbour</a></header>
 <main><div class="r-head"><div><h1>Your ${REPORTS[kind].name}</h1> <p class="r-when">${escape(report.label)}${current ? ' so far' : ''}</p> <p class="r-who">${escape(report.name)}</p></div>
 ${steps.length ? `<nav aria-label="Other reports">${steps.join(' ')}</nav>` : ''}</div>
 <ul class="r-tiles">${tiles}</ul>
@@ -363,7 +365,7 @@ async function customerReportsRoute(request, env, url, user) {
   if (request.method !== 'GET') fail(405, 'Use GET to read your reports.');
   if (!kind) return json(await customerReports(env, user.id));
   // user.look: the team's read-only look at this customer's dashboard (customer-view.mjs).
-  return reportPage(await customerReport(gatherReads(env.DB), user.id, kind, reportParam(kind, url), { weekly: kind === 'monthly' }), (user.look || '/dashboard') + '#reports');
+  return reportPage(await customerReport(gatherReads(env.DB), user.id, kind, reportParam(kind, url), { weekly: kind === 'monthly' }), user.look || '/dashboard');
 }
 
 async function staffReportsRoute(request, env, url, user) {
@@ -378,5 +380,5 @@ async function staffReportsRoute(request, env, url, user) {
   }
   if (request.method !== 'GET') fail(405, 'Use GET to read reports.');
   if (kind === 'reports') return json(await customerReports(env, id, { staff: true }));
-  return reportPage(await customerReport(gatherReads(env.DB), id, kind, reportParam(kind, url), { weekly: kind === 'monthly' }), customerLook(id) + '#reports');
+  return reportPage(await customerReport(gatherReads(env.DB), id, kind, reportParam(kind, url), { weekly: kind === 'monthly' }), customerLook(id));
 }

@@ -67,6 +67,10 @@ async function jobScheduleCustomerUpdates(db,candidateEmail=null,options={}) {
   return reportsQueue(db,'weekly',{email:candidateEmail,...options});
 }
 
+// Where one application stands on the customer's page: '/dashboard' + customerRolePlace(id). Every email and report that speaks of an application
+// links there. The log-in keeps the place (login.js), and an application that is gone shows the list and says so (customer-jobs.js).
+const customerRolePlace = (id) => '#applications' + (id ? '?job=' + encodeURIComponent(id) : '');
+
 // "Hi Aoife," from the name on the profile, or "Hi," when there is none.
 function mailGreeting(row) {
   const first=String(row?.name||'').trim().split(/\s+/)[0]||'';
@@ -110,7 +114,10 @@ function reportMailCopy(kind,data,hi,origin) {
   const list=(title,rows,more=0,what='')=>rows.length?[title+':\n'+[...rows,...(more?['and '+more+' more in your '+what]:[])].map(line=>'- '+line).join('\n')]:[];
   const status={emailed:'sent by email',reply:'employer replied',rejected:'unsuccessful'};
   const roles=(data.roles||[]).map(item=>item.role+' at '+item.company+(item.byYou?' · applied by you':'')+' · '+(status[item.status]||item.status));
-  const answers=(data.replies||[]).map(item=>item.role+' at '+item.company+' · '+item.category.replaceAll('-',' '));
+  // An answer and an interview lead to their application. The applications sent do so on the report page: here they would be up to 50 addresses.
+  const at=(words,id)=>words+(id?'\n  '+origin+'/dashboard'+customerRolePlace(id):'');
+  const answers=(data.replies||[]).map(item=>at(item.role+' at '+item.company+' · '+item.category.replaceAll('-',' '),item.id));
+  const next=(data.nextSteps||data.summary?.nextSteps||[]).map(item=>at(item.text||item,item.id));
   const quiet=!counts.submitted;
   const report=origin+'/api/report/'+kind+(monthly?'?month='+data.month.start.slice(0,7):data.week?'?week='+data.week.start:'');
   return ['Your GradHarbour '+name+(monthly?': '+data.label:''),hi.trimEnd()+'\n\nHere is your '+name+(data.label?', for '+data.label:'')+'.\n\n'+[
@@ -121,7 +128,7 @@ function reportMailCopy(kind,data,hi,origin) {
     ...list('Applications sent '+when,roles,data.moreRoles,'dashboard'),
     ...list('Answers from employers',answers,data.moreReplies,'dashboard'),
     ...list('Finished for you '+when,data.finished||[]),
-    ...list('What happens next',data.nextSteps||data.summary?.nextSteps||[]),
+    ...list('What happens next',next),
     'Open this report (log in first): '+report+'\nAll your reports: '+origin+'/dashboard#reports'].join('\n\n')];
 }
 
@@ -139,7 +146,7 @@ function jobMailCopy(row,origin) {
     +'Your next step: upload your CV in your dashboard. Our team needs it before we can start.\n\n'+cvPage];
   if (row.kind==='onboarding') return ['One step left: upload your CV',hi+'You opened your GradHarbour account but have not uploaded your CV yet. Upload it and save your job preferences in your dashboard, and our team can start.\n\n'+cvPage];
   if (row.kind==='reconnect') return ['Reconnect your job email',hi+'We can no longer read your job-search email, so we cannot see replies from employers. Please reconnect it in your dashboard, under Details. It takes about a minute, and we never ask for your password. Our team keeps preparing roles for you in the meantime.\n\n'+dashboard];
-  if (row.kind==='sent-email') return ['Application sent: '+role,hi+'We sent your application for '+role+' from your job-search email. We will show any reply from the employer in your dashboard.\n\nDownload the CV we sent (log in first): '+origin+'/api/cv/'+encodeURIComponent(row.cv_id)];
+  if (row.kind==='sent-email') return ['Application sent: '+role,hi+'We sent your application for '+role+' from your job-search email. We will show any reply from the employer in your dashboard.\n\nView your application: '+origin+'/dashboard'+customerRolePlace(row.work_id)+'\nDownload the CV we sent (log in first): '+origin+'/api/cv/'+encodeURIComponent(row.cv_id)];
   if (row.kind==='weekly' || row.kind==='monthly') return reportMailCopy(row.kind,data,hi,origin);
   if (['recruiter','interview-staff'].includes(row.kind)) {
     const category=String(data.category).replaceAll('-',' ');
@@ -150,7 +157,7 @@ function jobMailCopy(row,origin) {
       (data.details?'\n\n'+data.details:'\n\nOpen the original message in your job-search mailbox for the full details.')+
       (data.link?'\n\nRecruiter link: '+data.link:'')+
       (data.meeting && pilotMeetingStates.includes(data.category)?'\n\nCalendar entry: '+origin+'/api/application-service/'+encodeURIComponent(row.work_id)+'/interview.ics':'')+
-      (data.category==='interview'?'\n\nInterview preparation: '+origin+'/api/application-service/'+encodeURIComponent(row.work_id)+'/interview-prep':'')+'\n\nView your dashboard: '+origin+'/dashboard#applications'];
+      (data.category==='interview'?'\n\nInterview preparation: '+origin+'/api/application-service/'+encodeURIComponent(row.work_id)+'/interview-prep':'')+'\n\nView your application: '+origin+'/dashboard'+customerRolePlace(row.work_id)];
   }
   return null;
 }

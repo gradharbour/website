@@ -165,7 +165,7 @@ assert.match(updates.jobMailCopy({ kind: 'reconnect', payload_json: '{}' }, orig
 for (const file of ['pilot-notices.mjs', 'application-jobs.mjs']) assert.match(await read('server/' + file), /dashboard#cv/, file);
 // Every part of the page that an email, a page or the server names in a link exists.
 const html = await read('dist/dashboard.html');
-const places = new Set();
+const places = new Set(['applications']); // of customerRolePlace (job-updates.mjs), the one place that names an application
 for (const folder of ['dist', 'server']) for (const name of await readdir(new URL('../' + folder + '/', import.meta.url))) {
   if (/\.(?:mjs|js|html)$/.test(name) && !name.startsWith('check-')) for (const [, place] of (await read(folder + '/' + name)).matchAll(/\/dashboard(?:\?[^#'"`\s]*)?#([a-z-]+)/g)) places.add(place);
 }

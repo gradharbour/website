@@ -128,11 +128,15 @@ async function api(request, env, url) {
 }
 
 // Our emails link straight to a report, a CV and an application's papers. A browser that opens one while logged out goes to the log-in,
-// and then to the part of the dashboard that has it. A script still gets 401.
-const MAIL_LINKS = [[/^\/api\/report\//, '#reports'], [/^\/api\/cv\//, '#cv'], [/^\/api\/application-service\/[^/]+\/[^/]+$/, '#applications']];
+// and then to the part of the dashboard, or the application, that has it. A script still gets 401.
+const MAIL_LINKS = [[/^\/api\/report\//, '#reports'], [/^\/api\/cv\//, '#cv'], [/^\/api\/application-service\/([^/]+)\/[^/]+$/, (id) => customerRolePlace(decodePath(id))]];
 function mailLinkPlace(request, pathname) {
   if (request.method !== 'GET' || !/\btext\/html\b/.test(request.headers.get('Accept') || '')) return null;
-  return MAIL_LINKS.find(([path]) => path.test(pathname))?.[1] || null;
+  for (const [path, place] of MAIL_LINKS) {
+    const found = path.exec(pathname);
+    if (found) return typeof place === 'string' ? place : place(found[1]);
+  }
+  return null;
 }
 
 function privateRedirect(location) {

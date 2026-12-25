@@ -337,7 +337,7 @@ assert.equal((await request('/api/application-service/'+successful.id+'/cover',{
 assert.equal((await jsonCall('/api/staff/application-service',{headers:owner})).email.accepted,4);
 assert.equal([...mail.values()].filter(entry=>entry.subject==='Welcome to GradHarbour').length,1);
 assert.equal([...mail.values()].filter(entry=>entry.subject==='Your GradHarbour Application Support is on').length,0);
-assert([...mail.values()].some(entry=>entry.subject.includes('QA Analyst') && entry.body.includes(successful.cvId)));
+assert([...mail.values()].some(entry=>entry.subject.includes('QA Analyst') && entry.body.includes(successful.cvId) && entry.body.includes('View your application: '+origin+'/dashboard#applications?job='+successful.id)));
 assert.equal(sql.prepare('SELECT status FROM applications').get().status,'interview');
 assert.equal((await request('/api/background/health',{headers:{}})).status,503);
 env.GRADHARBOUR_HEALTH_KEY='h'.repeat(32);
@@ -453,7 +453,8 @@ const newEvents=sql.prepare("SELECT provider_id,source_thread FROM job_mail_even
 assert.equal(newEvents.length,1);
 assert.equal(newEvents[0].source_thread,'thread-verified-new-thread');
 assert.equal(interviewCount().length-existingNotifications,3);
-assert.equal([...mail.values()].filter(x=>x.subject.startsWith('Interview time changed: ') && x.body.includes('changed the time of your interview') && x.to==='candidate@example.com').length,2);
+assert.equal([...mail.values()].filter(x=>x.subject.startsWith('Interview time changed: ') && x.body.includes('changed the time of your interview') && x.to==='candidate@example.com'
+  && /\nView your application: \S+\/dashboard#applications\?job=[\w-]+\n/.test(x.body)).length,2);
 newThreadWork='';
 // Without the team's tick the employer's next question about free times is read, and gets no answer by itself.
 await teamSave({revision:4,dailyLimit:3,availabilityReplies:false});

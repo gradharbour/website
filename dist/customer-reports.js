@@ -14,9 +14,10 @@ let reports = [];
 let chosen = 'all';
 const PERIODS_FROM = 13; // a shorter list needs no dropdown
 const period = byId('reports-period');
+const pick = byId('reports-pick'); // the box with its label
 const monthOf = ({ from }) => from.slice(0, 7);
 const monthName = (month) => new Date(month + '-15T12:00:00Z').toLocaleDateString('en-IE', { month: 'long', year: 'numeric', timeZone: 'UTC' });
-period?.addEventListener('change', () => paint());
+period.addEventListener('change', () => paint());
 let loaded = false;
 
 // "2 replies · 1 interview". A zero is left out, and so is a number that an older report did not count.
@@ -75,8 +76,8 @@ function paint() {
     return option;
   }));
   period.value = picked;
-  period.parentElement.hidden = reports.length < PERIODS_FROM;
-  const rows = reports.filter((item) => (chosen === 'all' || item.kind === chosen) && (!picked || period.parentElement.hidden || monthOf(item) === picked));
+  pick.hidden = reports.length < PERIODS_FROM;
+  const rows = reports.filter((item) => (chosen === 'all' || item.kind === chosen) && (!picked || pick.hidden || monthOf(item) === picked));
   list.replaceChildren(...(rows.length ? rows.map(reportRow) : [node('li', reports.length ? 'No report of this kind in this month.' : 'Your first report comes on the Monday after your applications start.', 'empty')]));
 }
 

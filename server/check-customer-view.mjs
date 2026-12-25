@@ -150,10 +150,10 @@ for (const [id, tag, cookie] of [[alice, 'Alice', cookies.alice], [bob, 'Bob', c
     for (const header of ['content-type', 'content-disposition']) assert.equal(seen.headers.get(header), own.headers.get(header), path + ' ' + header);
     assert.match(seen.headers.get('cache-control') || '', /no-store/, path + ' is never stored by a browser');
     const [mine, theirs] = [await bodyOf(own), await bodyOf(seen)];
-    // Only the way back differs: "All reports" on a report page leads to the look at this customer's dashboard.
-    const back = path.startsWith('report/') ? 'href="/dashboard?customer=' + encodeURIComponent(id) + '#reports"' : null;
+    // Only the ways to the dashboard differ: "All reports" and each application on a report page lead to the look at this customer's dashboard.
+    const back = path.startsWith('report/') ? 'href="/dashboard?customer=' + encodeURIComponent(id) + '#' : null;
     if (back) assert.ok(theirs.includes(back), path + ' leads back to this customer');
-    assert.equal(back ? theirs.replace(back, 'href="/dashboard#reports"') : theirs, mine, 'the team sees exactly what the customer sees at ' + path);
+    assert.equal(back ? theirs.replaceAll(back, 'href="/dashboard#') : theirs, mine, 'the team sees exactly what the customer sees at ' + path);
     for (const secret of [tag === 'Alice' ? 'Bob' : 'Alice', 'team-private@example.com', 'PRIVATE TEAM NOTE', 'SEALED-TOKEN']) {
       assert.ok(!theirs.includes(secret), path + ' must not hold ' + secret);
     }
