@@ -225,6 +225,10 @@ class Words(unittest.TestCase):
         self.assertEqual(truth.missing(TRUE, jd, self.rec), [])
         self.assertEqual(truth.proven("Salesforce, Python, churn reports, Kubernetes", self.rec), "Salesforce,churn reports")
         self.assertEqual(truth.proven("weekly churn reports, reports", truth.record(FACTS.replace("churn reports", "churn report"))), "weekly churn reports,reports")
+        self.assertEqual(truth.proven("degree, Bachelor's degree, third-level degree, experience, internship, Salesforce", self.rec), "Salesforce")      # the CV names the degree itself
+        self.assertTrue(truth.skill_proven("team leadership", truth.record(FACTS.replace("- Built weekly", "- Lead a team of 12 people\n- Built weekly"))))
+        self.assertFalse(truth.skill_proven("team leadership", self.rec))
+        self.assertEqual(truth.proven("baker, cork", truth.record("## Identity\n\n- Name: Aoife Bakerson\n- Location: Cork\n\n" + FACTS)), "")      # her name is no skill
         self.assertNotIn("Kubernetes", truth.clean_advert(jd))
         self.assertIn("Phone and email support", truth.clean_advert("Phone and email support for customers.\nWe are an equal opportunities employer."))
         self.assertNotIn("equal", truth.clean_advert("Phone and email support for customers.\nWe are an equal opportunities employer."))

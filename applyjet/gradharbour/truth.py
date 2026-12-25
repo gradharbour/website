@@ -242,13 +242,13 @@ PLAIN = {"and", "the", "for", "with", "from", "into", "other", "skills", "skill"
 
 
 def skill_proven(skill, rec):
-    """Does every word of this skill stand in the facts, in any form ("reporting" for "reports")?"""
+    """Does every word of this skill stand in the facts, in any form ("reporting" for "reports", "team leadership" for "lead a team")?"""
     if has(skill, rec.text):
         return True
     for tool in tools_in("x " + skill):
         if tool_proven(tool, rec):
             skill = re.sub(_tool(tool), " ", skill, flags=re.I)
-    return all(re.search(r"(?<!\w)" + re.escape(w[:5]), rec.text) for w in re.findall(r"[^\W\d_]{3,}", normal(skill)) if w not in PLAIN)
+    return all(re.search(r"(?<!\w)" + re.escape(w.removesuffix("ership")[:5]), rec.text) for w in re.findall(r"[^\W\d_]{3,}", normal(skill)) if w not in PLAIN)
 
 
 def sections_of(md):
@@ -374,11 +374,17 @@ def missing(cv, jd, rec):
     return sorted((t for t, forms in terms(clean_advert(jd)).items() if _any(forms, rec.raw) and not _any(forms, cv)), key=str.lower)
 
 
+CONTACT = re.compile(r"^\s*(?:#\s|[-*]\s*(?:name|phone|email|e-mail|linkedin|website|location|address)\s*:)", re.I)
+
+
+NO_KEYWORD = re.compile(r"(?:(?:a|third[- ]level|university|bachelor'?s?|master'?s?|honou?rs|relevant) )*(?:degree|diploma|qualifications?|certificates?|bachelor'?s?|master'?s?|internship|experience)", re.I)
+
+
 def proven(keywords, rec=None):
     """Of the keywords "a, b, c" of an advert those that the facts prove. Only they count for the share of keywords."""
     rec = rec or record()
-    low = keyword_score.norm(rec.raw)
-    words = [k.strip() for k in keywords.split(",") if k.strip()]
+    low = keyword_score.norm("\n".join(x for x in rec.raw.splitlines() if not CONTACT.match(x)))         # the name of a person proves no skill
+    words = [k.strip() for k in keywords.split(",") if k.strip() and not NO_KEYWORD.fullmatch(k.strip())]       # a CV names the degree itself: "BSc", not "degree"
     known = lambda k: re.search(r"\b" + re.escape(keyword_score.norm(k)), low)
     return ",".join(k for k in words if known(k) or len(k) > 5 and k.endswith("s") and known(k[:-1]))         # "reports" for "a report"
 
