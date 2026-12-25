@@ -527,7 +527,9 @@ def family_ok(role, families):
             aw = [_SYN.get(t, t) for t in _words(alt)]
             if aw and all(f" {a} " in text_exp or a in text_exp.split() for a in aw):
                 return True
-    return False
+    sys.path.append(os.path.join(ROOT, "gradharbour"))
+    import same_words
+    return same_words.same_title(role, [alt for fam in families for alt in re.split(r"[/,|]| or ", str(fam))])
 
 
 def job_ok(x, sch, me=None):

@@ -62,6 +62,7 @@ import pagecount  # noqa: E402
 import profile  # noqa: E402  tools/profile.py
 import resume_audit  # noqa: E402
 import run_schedule  # noqa: E402
+import same_words  # noqa: E402  gradharbour/same_words.py
 import truth  # noqa: E402  gradharbour/truth.py
 import world  # noqa: E402
 import ws  # noqa: E402
@@ -98,7 +99,7 @@ PAUSED = "the team has paused the daily work for this customer at GradHarbour"
 # is final, so the record is kept as ignored and never sent again.
 ABOUT_THEM = re.compile(r"\bfor them\b|lease for this person first|not switched on|not on\.|has not approved", re.I)
 # why a job was left out, by the words of the reason, for the numbers of a run; every other reason is the fit
-LEFT_OUT = (("right-to-work", r"right to work|work permi|\bvisa\b|sponsor"), ("language", r"\blanguage|fluent|native speaker"), ("closed", r"\bclosed\b|no longer (open|listed)|\bfilled\b"),
+LEFT_OUT = (("right-to-work", r"right to work|work permi|\bvisa\b|sponsor"), ("language", rf"\blanguage|fluent|native speaker|\basks for (?:{'|'.join(world.LANGS)})\b"), ("closed", r"\bclosed\b|no longer (open|listed)|\bfilled\b"),
             ("duplicate", r"duplicate|already (applied|tracked)|the same job"), ("job-board", r"job.?board|\bagency\b"), ("ats", r"\bats\b"))
 DELIVER = {"cv": "tailored CVs", "linkedin": "LinkedIn", "cover-letter": "cover letters", "interview": "interview preparation"}
 KEY = re.compile(r"gha_[A-Za-z0-9_-]{43}")
@@ -583,6 +584,9 @@ def plan_there(ctx):
     places += [f"{p['label']}, {world.LANDS[cc]['n']}" for x in wants["locations"] for p in world.place_of(x) if not known(p)]    # a small town
     spoken = [world.language(x["language"]) for x in form.get("languages") or [] if x.get("language")
               and not re.match(r"\W*(?:basic|beginner|elementary|a1|a2)\b", str(x.get("level") or ""), re.I)]
+    # also what they say in their own words and in the facts that a person confirmed: "German (B2)" on the CV and not on the form
+    more = same_words.languages_in("\n".join([confirmed(ctx), *(v for v in form.values() if isinstance(v, str))])) - {"English"}
+    spoken = [*(spoken or ["English"]), *sorted(more)] if more else spoken
     return {k: v for k, v in {
         "places": list(dict.fromkeys(places)),
         "way": modes and ("onsite" if "remote" not in modes else "any" if re.search(r"hybrid|on.?site|office|person", modes) else "remote"),
@@ -1531,10 +1535,15 @@ class Push:
 
 
 # ------------------------------------------------------------------ the rest --------
+def why_out(said):
+    """GradHarbour's word for a reason to leave a job out."""
+    return next((why for why, rx in LEFT_OUT if re.search(rx, said, re.I)), "fit")
+
+
 def left_out(d):
     """Why this job was left out, in GradHarbour's words."""
     said = " ".join(str(x) for x in (d.get("eval_reason"), str(d.get("notes") or "").split(" | ")[-1], d.get("open_reason")) if x)
-    return "closed" if d["status"] == "closed" else next((why for why, rx in LEFT_OUT if re.search(rx, said, re.I)), "fit")
+    return "closed" if d["status"] == "closed" else why_out(said)
 
 
 def run_report(link, store, cid, errors, send, state="done"):

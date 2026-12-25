@@ -2140,3 +2140,33 @@ why: the same for the text of an advert
     r = sources_ie.advert(url, headers=H, timeout=30)
     if r.ok and len(r.text) > 2000:
 >>>>
+
+=== tools/ats_boards.py
+why: updated_at changes with every edit of an advert, so an old job looked new; not known is better than wrong
+<<<<
+                   url=j.get("absolute_url", ""), posted=(j.get("updated_at") or "")[:10], source="Greenhouse",
+====
+                   url=j.get("absolute_url", ""), posted=(j.get("first_published") or "")[:10], source="Greenhouse",
+>>>>
+
+=== tools/run_schedule.py
+why: an SDR and a Sales Development Representative look for the same job, in both directions; our own list of such names
+<<<<
+            if aw and all(f" {a} " in text_exp or a in text_exp.split() for a in aw):
+                return True
+    return False
+====
+            if aw and all(f" {a} " in text_exp or a in text_exp.split() for a in aw):
+                return True
+    sys.path.append(os.path.join(ROOT, "gradharbour"))
+    import same_words
+    return same_words.same_title(role, [alt for fam in families for alt in re.split(r"[/,|]| or ", str(fam))])
+>>>>
+
+=== tools/world.py
+why: "sponsor a visa" is about a visa, "sponsor a team" is not; "We won't be able to sponsor a visa" was read as nothing said
+<<<<
+_NOT_VISA = re.compile(r"\bsponsored (?:products?|brands?|display|ads?|content|posts?|links?|listings?|search|placements?|by|events?|articles?|messag\w*|tv)\b|\bsponsor(?:ing|s)? (?:local|events?|teams?|the|a|an|conferences?|sports?|charit\w*|communit\w*)\b"
+====
+_NOT_VISA = re.compile(r"\bsponsored (?:products?|brands?|display|ads?|content|posts?|links?|listings?|search|placements?|by|events?|articles?|messag\w*|tv)\b|\bsponsor(?:ing|s)? (?:local|events?|teams?|the|a|an|conferences?|sports?|charit\w*|communit\w*)\b(?! (?:\w+ ){0,3}(?:visas?|permits?)\b)"
+>>>>

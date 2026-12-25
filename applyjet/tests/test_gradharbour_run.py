@@ -426,6 +426,15 @@ class Hour(Engine):
                 self.assertEqual((there["cvs"][-1]["runId"], there["matches"][-1]["fit"]["score"]), (last["id"], 84))
         self.assertEqual({x["company"] for x in self.there("p-omar")["matches"]}, {"Umbra Foods", "Hooli"})
 
+    def test_never_apply_there(self):
+        """an employer on the customer's never list gets no work at all, and a role in a language they do not speak is counted as that"""
+        self.customers("p-nora")
+        self.board += [self.advert("Umbrella (Ireland) Ltd"), self.advert("Wayne Foods", text="Fluent German is required for this role. " * 5)]
+        self.go("start")
+        self.assertFalse({"Umbrella (Ireland) Ltd", "Wayne Foods"} & {d["company"] for d in self.folder("nora-byrne").values()})
+        self.go("finish", "--all")
+        self.assertEqual(json.loads(self.there("p-nora")["runs"][-1]["dropped"]).get("language"), 1)
+
     def test_nothing_to_do(self):
         """nothing for a model: the run is told and over, without a step taken at GradHarbour and without another search"""
         self.customers("p-nora")

@@ -110,19 +110,21 @@ def pool(link, store, problems):
     return rows
 
 
-def wanted(cid, rows):
-    """The jobs of the pool from the sites that the team switched on for this customer, with a title in the field of their search."""
+def wanted(store, cid, rows):
+    """The jobs of the pool from the sites that the team switched on for this customer, with a title in the field of their search, and not at
+    an employer where they never want to work."""
+    never = {gh.employer(x) for x in (store.get(cid, "settings", gh.CONN) or {}).get("never_apply_to") or []} - {""}
     team = gh.engine(cid)
     off = [rx for site, rx in SITES.items() if team.get(f"sources.sites.{site}.on") is False]
     with ws.acting(cid):
         return [j for j in rows if not any(re.search(rx, j["url"], re.I) for rx in off) and not (j["source"] == "Jobs found" and team.get("gh.jobs") == "off")
-                and companies.wanted(j["title"], None, None)]
+                and gh.employer(j["company"]) not in never and companies.wanted(j["title"], None, None)]
 
 
 def search(store, cid, rows, most):
     """Find the customer's jobs in the pool and put the best on their list. Returns {why: how many were left out}."""
     path = ws.path("jobs", "found.json", cid=cid)
-    wanted_here = wanted(cid, rows)
+    wanted_here = wanted(store, cid, rows)
     ws.save_json(path, wanted_here)
     code, said = tool(cid, "find_jobs.py", "--import", path, "--offline", "--json", "--max", "1000")
     if code != 0:
@@ -131,7 +133,7 @@ def search(store, cid, rows, most):
     for j in json.loads(said)["jobs"]:
         flags = [f for f in j["flags"] if not f.startswith("tracked as")]
         if flags:
-            why = next((name for name, rx in gh.LEFT_OUT if re.search(rx, " ".join(flags), re.I)), "fit")
+            why = gh.why_out(" ".join(flags))
             left[why] = left.get(why, 0) + 1
     progress.note(gh, store, cid, "find", count=len(wanted_here))
     code, said = tool(cid, "applyjet.py", "shortlist", "--top", str(most), "--json")

@@ -16,6 +16,7 @@ own tests/test_gradharbour_run.py
 own tests/test_truth.py
 own tests/test_sources_ie.py
 own tests/test_linkedin_profile.py
+own tests/test_carried_over.py
 own tests/gradharbour/
 own tests/demo_papers.py
 own CLAUDE.md
