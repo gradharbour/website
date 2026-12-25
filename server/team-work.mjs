@@ -680,7 +680,7 @@ async function workPersonRoute(request, env, user, can, email) {
 }
 
 const WORK_CHOICE_TEXTS = { roleDays: 'A role is due the same day or after 1, 2 or 3 working days.', messageDays: 'A message is due the same day or after 1 or 2 working days.', daysOff: 'Choose the days off, and leave at least one working day.',
-  roleLimit: 'Roles a day: no limit, or 5 to 30.', mail: 'The morning email is on or off.', mailHour: 'The morning email goes at 08:00, 09:00 or 10:00.', needsMail: 'The email for roles that need a person is on or off.' };
+  roleLimit: 'Roles a day: no limit, or 5 to 30.', mail: 'The morning email is on or off.', mailHour: 'The morning email goes at 8, 9 or 10 in the morning.', needsMail: 'The email for roles that need a person is on or off.' };
 async function workSettingsRoute(request, env, user) {
   const db = env.DB;
   const read = async () => { const row = await stmt(db, "SELECT value, updated_at FROM crm_settings WHERE key = 'work'").first(); return { settings: workSettingsOf(row?.value), version: row?.updated_at || '' }; };
