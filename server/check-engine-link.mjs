@@ -716,7 +716,7 @@ for (const [path, method] of [[E, 'POST'], [E + '/bulk', 'GET'], [E + '/orders',
   assert(calls <= 7, 'the overview: ' + calls + ' calls with the check of the role');
   const names = before.customers.map((row) => row.id);
   assert.deepEqual([...names].sort(), ['aoife', 'brian', 'cara', 'dan']);
-  assert.deepEqual([names.indexOf('cara') > 1, before.totals.ready, before.totals.running], [true, 2, 2]);
+  assert.deepEqual([names.indexOf('cara') > 1, before.customers.filter((row) => row.state === 'ready').length, before.customers.filter((row) => row.running).length, before.totals], [true, 2, 2, undefined]);
   const cara = before.customers.find((row) => row.id === 'cara');
   assert.deepEqual([cara.version, cara.state, cara.running, cara.dailyCap, cara.goal, cara.facts, cara.ownSettings, cara.jobs, cara.minFit], ['0.0', 'ready', false, 12, null, 'none', 0, { mode: 'add', mostToday: 12, waiting: 0 }, 70]);
   // What the grid says beside the numbers: the customer's own limits for a score, how many jobs wait, and what ended when. Of nobody else.
@@ -1018,7 +1018,7 @@ for (const [path, method] of [[E, 'POST'], [E + '/bulk', 'GET'], [E + '/orders',
   await staff(E + '/runs?before=yesterday', {}, 422);
   const row = await grid('cara');
   assert.deepEqual([row.now, row.lastRun.state, row.lastRun.id], [null, 'failed', 'r-cara-0001']);
-  assert.equal((await staff(E)).totals.failed, 1);
+  assert.deepEqual((await staff(E)).customers.filter((item) => item.lastRun?.state === 'failed' && !item.now).map((item) => item.id), ['cara']);
 }
 
 // What the activity log keeps of a change. The log stays when a customer is deleted, so it holds no note and no number of another customer, and
