@@ -378,6 +378,9 @@ function start(session) {
     }
     const actions = el('div', { class: 'portal-actions' }, customer.why ? null : customer.roles.length ? (!counts.suggested && part === 'suggested' ? action('Ask Scrape Studio', () => { open('requests'); asks.begin({ titles: customer.roles }); }) : null)
       : action('Open their details', () => openCustomer({ id: customer.id, tab: 'details' })));
+    // One press to whoever has suggestions next, in the order of the list, so nobody has to remember who was done.
+    const here = customers.findIndex((one) => one.id === customer.id), next = part === 'suggested' ? [...customers.slice(here + 1), ...customers.slice(0, Math.max(here, 0))].find((one) => one.suggested) : null;
+    if (next) actions.append(action('Next: ' + next.name + ', ' + newOnes(next.suggested), () => { forWhom.fill(next.id); turn('suggested').then(() => forWhom.opener.focus()); }));
     found.replaceChildren(...lines, ...(actions.childElementCount ? [actions] : []));
     lastAdded.hidden = !last?.free || part === 'all';
     if (last) lastAdded.replaceChildren(el('span', { text: number(last.n) + ' added for ' + customer.name + (last.who === 'system' ? ' by itself' : '') + ', ' + when(last.at) }), action('Undo', (event) => one(event.target, { action: 'undo', batch: last.batch })));
