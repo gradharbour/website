@@ -726,7 +726,7 @@ async function staffRoute(request, env, url, user) {
   if (engineResponse) return engineResponse;
   const noticesResponse = await noticesRoute(request, env, url, user);
   if (noticesResponse) return noticesResponse;
-  const detailsResponse = await detailsStaffRoute(request, env, url, user) || await staffWeeklyGoal(request, env, url, user) || await staffDetails(request, env, url, user) || await connectStaffRoute(request, env, url, user) || await mailboxStaffRoute(request, env, url, user);
+  const detailsResponse = await detailsStaffRoute(request, env, url, user) || await staffWeeklyGoal(request, env, url, user) || await staffDetails(request, env, url, user) || await connectStaffRoute(request, env, url, user) || await connectManyRoute(request, env, url, user) || await mailboxStaffRoute(request, env, url, user);
   if (detailsResponse) return detailsResponse;
   const whatsappResponse = await whatsappStaffRoute(request, env, url, user);
   if (whatsappResponse) return whatsappResponse;

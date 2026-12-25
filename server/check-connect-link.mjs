@@ -498,4 +498,64 @@ const readAll = async () => { write("DELETE FROM automation_state WHERE key LIKE
   write('DELETE FROM connect_links'); write('DELETE FROM job_mailboxes'); write('DELETE FROM service_mail');
 }
 
-say('Connecting a Gmail by a link: the key, reading only, the expected address, to Google and back, the page, the email, what arrives, when it stops');
+// ---------- Many at once, and the limit of 100 ----------
+{
+  const many = (data, status = 200, headers) => call('/api/staff/connect-emails', { method: 'POST', data, headers: headers || owner }, status), used = () => one("SELECT value FROM automation_state WHERE key = 'google-connections'")?.value;
+  const codes = (answer) => Object.fromEntries(answer.refused.map(({ id, code }) => [id, code]));
+  await many({ customers: null, preview: true }, 403, applier); await many({ customers: null, preview: true }, 403, bookings);
+  for (const data of [{}, { customers: [] }, { customers: 'aoife' }, { customers: null, preview: 'yes' }]) await many(data, 422);
+  for (let i = 0; i < 28; i += 1) await customer('many' + i, { jobs: 'many' + i + '.jobs@gmail.com' });
+  await customer('noservice', { service: false, jobs: 'no.service@gmail.com' });
+  await customer('outlook', { jobs: 'out.look@outlook.com' });
+  await customer('leaves', { jobs: 'leaves.jobs@gmail.com' });
+  write("INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES ('leaves', ?)", iso(0));
+  await mailbox('many0', 'many0.jobs@gmail.com');
+  // First the list, and nothing is written by it.
+  const chosen = ['many0', 'many1', 'noservice', 'outlook', 'leaves', 'nobody'], first = await many({ customers: chosen, preview: true });
+  assert.deepEqual([first.customers, first.rest], [[{ id: 'many1', name: first.customers[0].name, address: 'many1.jobs@gmail.com' }], 0]);
+  assert.deepEqual(codes(first), { many0: 'same', noservice: 'blocked', outlook: 'address', leaves: 'blocked', nobody: 'unknown' });
+  assert.equal(one('SELECT COUNT(*) AS n FROM connect_links').n, 0);
+  // Then one press. Two people who press at the same moment: one email each.
+  const [mine, other] = await Promise.all([many({ customers: chosen }), many({ customers: chosen })]);
+  assert.equal(mine.customers.length + other.customers.length, 1);
+  assert.deepEqual(list("SELECT candidate_id AS id, kind FROM service_mail WHERE kind = 'connect'"), [{ id: 'many1', kind: 'connect' }]);
+  assert.equal(one("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Job mailbox: connect email asked for' AND candidate_id = 'many1'").n, 1);
+  // Everybody without a mailbox: 25 in one time and few calls, whoever waits comes with the next press, and nobody twice while the link works.
+  calls = 0;
+  const all = await many({ customers: null }), rest = await many({ customers: null });
+  assert.ok(calls < 40, 'calls to the database: ' + calls);
+  assert.deepEqual([all.customers.length, all.rest > 0, codes(all).many1], [25, true, 'soon']);
+  assert.ok(rest.customers.length === all.rest && !rest.customers.some(({ id }) => all.customers.some((row) => row.id === id)));
+  write('UPDATE connect_links SET asked_at = ?', iso(-1)); write("UPDATE service_mail SET sent_at = ? WHERE kind = 'connect'", iso(-1));
+  const again = await many({ customers: null, preview: true });
+  assert.deepEqual([again.customers, codes(again).many1], [[], 'asked']);
+  assert.equal((await many({ customers: ['many1'], preview: true })).customers.length, 1, 'one who is chosen can get it again');
+
+  // The count: once for a person, also when the customer is deleted, and it names nobody.
+  write("DELETE FROM automation_state WHERE key = 'google-connections'");
+  const connects = async (id, address) => {
+    google.is[id] = { name: id, address };
+    const { state, cookie } = await press(await link(id));
+    await raw(callback(state, id), { cookie });
+  };
+  await connects('many2', 'many2.jobs@gmail.com'); await connects('many3', 'many3.jobs@gmail.com');
+  await connects('many4', 'another@gmail.com');
+  assert.equal(used(), '2');
+  await call('/api/staff/candidates/many2/job-mailbox/google', { method: 'DELETE' });
+  await connects('many2', 'many2.jobs@gmail.com');
+  assert.equal(used(), '2');
+  write("DELETE FROM job_mailboxes WHERE candidate_id = 'many2'");
+  const control = async () => (await call('/api/staff/engine')).tool.google;
+  assert.deepEqual(await control(), { ready: true, used: 2, most: 100 });
+  // At 100 no email goes out any more, for one or for many. Somebody who was counted already can still come back.
+  write("UPDATE automation_state SET value = '100' WHERE key = 'google-connections'");
+  await call('/api/staff/candidates/many3/job-mailbox/google', { method: 'DELETE' });
+  write('DELETE FROM connect_links'); write("DELETE FROM service_mail WHERE kind = 'connect'");
+  assert.match((await call('/api/staff/candidates/many5/connect-email', { method: 'POST' }, 409)).error, /All 100 Gmail connections are used/);
+  const full = await many({ customers: ['many3', 'many5'] });
+  assert.deepEqual([full.customers.map(({ id }) => id), codes(full)], [['many3'], { many5: 'full' }]);
+  assert.equal((await control()).used, 100);
+  await call('/api/staff/connect-emails', { method: 'POST', data: { customers: null, preview: true }, using: { ...env, GRADHARBOUR_GOOGLE_CLIENT_ID: '' } }, 503);
+}
+
+say('Connecting a Gmail by a link: the key, reading only, the expected address, to Google and back, the page, the email, what arrives, when it stops, many at once and the limit of 100');

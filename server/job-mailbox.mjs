@@ -162,6 +162,8 @@ async function jobMailboxFinish(env,id,{code,verifier,origin}) {
           WHERE job_mailboxes.connected_at=?5 AND job_mailboxes.disconnected_at IS ?6 RETURNING address`,id,address,encrypted,at,before?.connected_at || '',before?.disconnected_at || null)];
         // Another mailbox than before: it is read from its own beginning.
         if (before && !sameMailbox(before.address,address)) writes.push(stmt(db,`DELETE FROM automation_state WHERE key IN ('applydesk-mail-cursor:'||?1,'applydesk-mail-pass:'||?1) AND EXISTS (SELECT 1 FROM job_mailboxes WHERE candidate_id=?1 AND connected_at=?2)`,id,at));
+        // Google counts a person once. Whoever comes with the Gmail they had before has been counted.
+        if (!before || !sameMailbox(before.address,address)) writes.push(connectCount(db,id,at));
         const [saved] = await batch(db,writes);
         if (saved.results.length) is = 'ok';
         // What asked the team for this is done.

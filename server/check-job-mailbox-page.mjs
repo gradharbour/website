@@ -268,6 +268,32 @@ try {
     await picture(page, 'account-none-' + size);
     assert.deepEqual(page.problems, []);
     await page.close();
+
+    // ---------- 7. Connect emails for many ----------
+    Object.assign(env, google);
+    write("INSERT OR REPLACE INTO automation_state (key, value, updated_at) VALUES ('google-connections', '82', ?)", iso(0));
+    page = await start('owner', '/staff#control', shape);
+    await page.sees('.ctl-google[data-tone=warn]', '82 of 100 Gmail connections used');
+    await page.click('.ctl-tool .button', 'Send connect emails');
+    await page.sees('.ctl-sentence', 'Send it to 1 customer.');
+    await page.sees('.ctl-outcome .cd-cv-list', dan + '.jobs@gmail.com');
+    await picture(page, 'control-connect-' + size);
+    const asked = () => one("SELECT COUNT(*) AS n FROM service_mail WHERE kind = 'connect' AND sent_at IS NULL AND candidate_id = ?", dan).n;
+    assert.equal(asked(), 0, 'the list sends nothing');
+    await page.click('.ctl-outcome .button.primary', 'Send connect email for 1 customer');
+    await page.sees('.ctl-sentence', 'Asked for 1 customer.');
+    assert.equal(asked(), 1);
+    await page.click('.ctl-outcome .button', 'Close');
+    await page.sees(line(dan) + ' .ctl-mail', 'Connect email goes out soon');
+    // The chosen ones, with the reason for each who gets none.
+    for (const who of [dan, cleo]) await page.click(line(who) + ' input[type=checkbox]');
+    await page.click('.ctl-bulk .button', 'Send connect email');
+    await page.sees('.ctl-sentence', 'There is nobody to do this for. 2 cannot get one');
+    await page.sees('.ctl-outcome', 'An email went out in the last 10 minutes.');
+    assert.deepEqual(page.problems, []);
+    await page.close();
+    write("DELETE FROM automation_state WHERE key = 'google-connections'");
+    for (const name of Object.keys(google)) delete env[name];
   }
 } finally { await browser.close(); }
 console.log('Passed the screens of the two addresses and of the job mailbox: the customer, Details, Account and Control, on a computer and on a phone.');

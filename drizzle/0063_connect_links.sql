@@ -13,3 +13,6 @@ CREATE TABLE connect_links (
 );
 --> statement-breakpoint
 ALTER TABLE job_mailboxes ADD COLUMN can_send INTEGER NOT NULL DEFAULT 1;
+--> statement-breakpoint
+-- How many people ever connected a Gmail (Google allows 100 before it reviews our app): a number and no names, so it stays when a customer is deleted.
+INSERT OR IGNORE INTO automation_state (key, value, updated_at) SELECT 'google-connections', CAST(COUNT(*) AS TEXT), strftime('%Y-%m-%dT%H:%M:%fZ', 'now') FROM job_mailboxes HAVING COUNT(*) > 0;

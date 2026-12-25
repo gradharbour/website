@@ -1,5 +1,6 @@
 // A customer connects their Gmail by a button in an email (Deepak and Akshay, 25 Dec 2026; docs/JOB-MAILBOX.md). No log-in: the link is the key.
 //   connectStaffRoute   GET, POST /api/staff/candidates/:id/connect-email ('apply'): how it stands for one customer, and "Send connect email"
+//   connectManyRoute    POST /api/staff/connect-emails ('ops'): the same for the chosen customers, or for all without a mailbox, 25 at once
 //   connectMailLink     the link of an email, made in the moment it goes out (serviceMailCopy, customer-links.mjs)
 //   connectLinkPage     GET, POST /connect-email/<token>: what we ask for, and one button. Opening it changes nothing but "Opened", because mail scanners open links
 //   connectCallback     what Google answers to that button. The customer's own button on the dashboard keeps its own way (jobMailboxRoute, job-mailbox.mjs)
@@ -59,21 +60,30 @@ function connectStateOf(json, at = now()) {
   return link.sent ? say('sent', 'Connect email sent', link.sent) : say('waiting', 'Connect email goes out soon', link.asked);
 }
 
-// Customers with the reason why no email can go to each, or null: { id, name, email, address, left, connect }. ids: only these, else everybody who has a service now.
+// While Google has not reviewed our app, 100 people can connect their Gmail, counted over the whole life of the app. So this number only grows, also when a customer is deleted.
+// It says how many and never who. Somebody who connected before has their place already. Added to in jobMailboxFinish, with the save itself.
+const CONNECT_MOST = 100, CONNECT_USED = 'google-connections';
+const connectUsedSql = `COALESCE((SELECT CAST(u.value AS INTEGER) FROM automation_state u WHERE u.key = '${CONNECT_USED}'), 0)`;
+const connectCount = (db, id, at) => stmt(db, `INSERT INTO automation_state (key, value, updated_at) SELECT '${CONNECT_USED}', '1', ?2 WHERE EXISTS (SELECT 1 FROM job_mailboxes WHERE candidate_id = ?1 AND connected_at = ?2)
+  ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(automation_state.value AS INTEGER) + 1 AS TEXT), updated_at = excluded.updated_at`, id, at);
+
+// Customers with the reason why no email can go to each, or null: { id, name, email, address, left, code, forwarded, connect }. ids: only these, else everybody who has a service now.
 async function connectPeople(env, ids, at = now()) {
   const db = env.DB;
   const rows = await all(stmt(db, `SELECT c.id, c.email, ${CUSTOMER_NAME} AS name, ${applicationEmailSql('c')} AS address, (SELECT b.address FROM job_mailboxes b WHERE b.candidate_id = c.id AND b.disconnected_at IS NULL) AS google, ${connectStateSql('c')},
+      (SELECT b.address FROM job_mailboxes b WHERE b.candidate_id = c.id) AS before, ${connectUsedSql} AS used, EXISTS (SELECT 1 FROM job_inboxes i WHERE i.candidate_id = c.id AND i.secret_hash IS NOT NULL AND i.heard_at IS NOT NULL) AS forwarded,
       (SELECT l.asked_at FROM connect_links l WHERE l.candidate_id = c.id) AS askedAt FROM candidates c ${CUSTOMER_NAME_JOINS}
     WHERE CASE WHEN ?1 IS NULL THEN EXISTS (SELECT 1 FROM customer_services v WHERE v.candidate_id = c.id AND v.removed_at IS NULL AND v.expires_on >= ?2) ELSE c.id IN (SELECT value FROM json_each(?1)) END ORDER BY c.created_at, c.id LIMIT 500`,
   ids && JSON.stringify(ids), todayInDublin()));
   if (!rows.length) return [];
   const may = await applydeskEligibleFor(db, rows.map((row) => row.id)), ours = [...await forgetOurs(env)], pilot = controlledPilot(env), soon = new Date(Date.parse(at) - CONNECT_AGAIN_MINUTES * 60000).toISOString();
-  return rows.map(({ google, connectJson, askedAt, ...row }) => {
+  return rows.map(({ google, connectJson, askedAt, before, used, forwarded, ...row }) => {
     const address = pilot?.mailbox || row.address, reason = may.get(row.id)?.reason;
-    const left = google && sameMailbox(google, address) ? 'This Gmail is connected already.' : reason ? reason : !jobMailboxPermitted(env, row) ? 'Only the pilot customer can connect a mailbox now.'
-      : CONNECT_NO_GOOGLE.test(address) ? 'This address is not at Gmail. Use forwarding.' : ours.some((one) => sameMailbox(one, address)) || address.endsWith('@' + INBOUND_DOMAIN) ? 'This address belongs to the team or the company.'
-        : askedAt > soon ? 'An email went out in the last ' + CONNECT_AGAIN_MINUTES + ' minutes.' : null;
-    return { ...row, name: row.name || 'A customer', address, left, connect: connectStateOf(connectJson, at) };
+    const [code, left] = google && sameMailbox(google, address) ? ['same', 'This Gmail is connected already.'] : reason ? ['blocked', reason] : !jobMailboxPermitted(env, row) ? ['blocked', 'Only the pilot customer can connect a mailbox now.']
+      : CONNECT_NO_GOOGLE.test(address) ? ['address', 'This address is not at Gmail. Use forwarding.'] : ours.some((one) => sameMailbox(one, address)) || address.endsWith('@' + INBOUND_DOMAIN) ? ['team', 'This address belongs to the team or the company.']
+        : askedAt > soon ? ['soon', 'An email went out in the last ' + CONNECT_AGAIN_MINUTES + ' minutes.']
+          : used >= CONNECT_MOST && !(before && sameMailbox(before, address)) ? ['full', 'All ' + CONNECT_MOST + ' Gmail connections are used. Google has to review our app first. Use forwarding.'] : [null, null];
+    return { ...row, name: row.name || 'A customer', address, left, code, forwarded: Boolean(forwarded), connect: connectStateOf(connectJson, at) };
   });
 }
 
@@ -138,6 +148,38 @@ async function connectStaffRoute(request, env, url, user) {
     person = await look();
   }
   return json({ ready: jobMailboxEnabled(env), address: person.address, left: person.left, connect: person.connect });
+}
+
+// Many at once: { customers: [ids] or null, preview }. null: everybody with a service whose mailbox we can not read and who has no link that still works. With preview nothing
+// is written. The emails wait in the queue and go out with the next ticks. rest: how many more than fit in one time.
+const CONNECT_MANY = 25;
+async function connectManyRoute(request, env, url, user) {
+  if (url.pathname !== '/api/staff/connect-emails') return null;
+  if (request.method !== 'POST') fail(405, 'Use POST.');
+  user.tracked = true;
+  const { customers, preview } = await readJson(request, 20000), at = now(), db = env.DB;
+  if (customers !== null && (!Array.isArray(customers) || !customers.length || customers.length > 100 || customers.some((id) => typeof id !== 'string' || !id || id.length > 200))) fail(422, 'Choose 1 to 100 customers.'); // "customers" has to be there: left out by mistake it must not mean everybody
+  if (preview !== undefined && typeof preview !== 'boolean') fail(422, 'Send preview as true or false.');
+  if (!jobMailboxEnabled(env)) fail(503, JOB_MAILBOX_NOT_SET + '.');
+  const ids = customers && [...new Set(customers)], rows = await connectPeople(env, ids, at), refused = [], good = [];
+  for (const row of rows) {
+    const no = (code, why) => refused.push({ id: row.id, name: row.name, code, why });
+    if (row.code) no(row.code, row.left);
+    else if (row.forwarded) no('same', 'The emails of this customer are forwarded already.');
+    else if (!ids && ['waiting', 'sent', 'opened'].includes(row.connect?.state)) no('asked', 'The link of the last email still works.');
+    else good.push(row);
+  }
+  for (const id of ids || []) if (!rows.some((row) => row.id === id)) refused.push({ id, code: 'unknown', why: 'This customer was not found.' });
+  const these = good.slice(0, CONNECT_MANY), rest = good.length - these.length, show = (row) => ({ id: row.id, name: row.name, address: row.address });
+  if (preview === true || !these.length) return json({ preview: preview === true, customers: these.map(show), refused, rest });
+  const writes = [];
+  for (const { id } of these) {
+    const [link, queue, older] = await connectWrites(env, id, { by: user.email, at });
+    writes.push(link, queue, trackActivity(db, 'staff', user, 'Job mailbox: connect email asked for', id, at, { candidateId: id, afterWrite: true }), older);
+  }
+  const done = await batch(db, writes), asked = these.filter((row, index) => done[index * 4].results.length);
+  for (const row of these) if (!asked.includes(row)) refused.push({ id: row.id, name: row.name, code: 'soon', why: 'Somebody else asked for this email a moment ago.' });
+  return json({ preview: false, customers: asked.map(show), refused, rest });
 }
 
 // ---------- The page ----------
