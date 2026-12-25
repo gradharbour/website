@@ -232,6 +232,22 @@ try {
   while (one("SELECT status FROM intro_calls WHERE id = 'call'").status !== 'no_show') await wait(200);
   await fits(calm, 'My work after a call');
 
+  // ---------- A customer is paused in Control: their roles go, and what is left says how many wait, as a page that is opened new ----------
+  sql.exec("UPDATE candidates SET lead_email = 'olga@example.com' WHERE id = 'ben'; UPDATE applydesk_queue SET due_on = '" + day(0) + "' WHERE match_id = 'b-1'");
+  await calm.click('#my-work .wk-tools button', 'Refresh');
+  await calm.sees('#my-work .wk-line[data-id="role b-1"][data-when="today"]');
+  const waiting = () => calm.run("[...document.querySelectorAll('#my-work .wk-grey')].map((node) => node.textContent).join(' ')");
+  assert.doesNotMatch(await waiting(), /wait/);
+  sql.exec("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'ben'");
+  await calm.run("window.dispatchEvent(new CustomEvent('gh:customer-changed', { detail: { id: 'ben' } }))");
+  await calm.gone(line('role b-1'));
+  assert.match(await waiting(), /1 role waits or is over/, 'the page that is open says it too');
+  sql.exec("UPDATE application_permissions SET mode = 'active' WHERE candidate_id = 'ben'");
+  await calm.run("window.dispatchEvent(new CustomEvent('gh:customer-changed', { detail: { id: 'ben' } }))");
+  await calm.sees(line('role b-1'));
+  assert.doesNotMatch(await waiting(), /wait/, 'and not any more');
+  sql.exec("UPDATE candidates SET lead_email = NULL WHERE id = 'ben'; UPDATE applydesk_queue SET due_on = '" + day(5) + "' WHERE match_id = 'b-1'");
+
   // A role that is given to somebody whose page does not know yet that they lead the customer is theirs as the lead, and nobody's for no moment.
   sql.prepare("UPDATE applydesk_queue SET assignee_email = NULL, due_on = ? WHERE match_id = 'b-1'").run(day(0));
   await calm.click('#my-work .wk-tools button', 'Refresh');

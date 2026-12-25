@@ -241,17 +241,21 @@ async function workMine(env, user, role, asked) {
   const [rows, done] = await Promise.all([Promise.all(kinds.map((kind) => list(...workQuery(workList(kind, { shared, customers: Boolean(ids.length) }), values)))),
     shared ? [] : Promise.all(Object.entries(WORK_DONE).map(async ([kind, sql]) => [kind, (await list(...workQuery(sql, values))).find((row) => row.person === me)?.n || 0]))]);
   const counts = { late: 0, today: 0, open: 0, stopped: 0, ...(shared ? {} : { done: done.reduce((sum, [, n]) => sum + n, 0), ...(may.includes('ops') ? { sent: done.find(([kind]) => kind === 'role')[1] } : {}) }), kinds: {} };
-  const items = [], more = [];
+  const items = [], more = [], waits = {};
   kinds.forEach((kind, index) => {
     const [first] = rows[index];
     if (!first) return;
     counts.late += first.allLate; counts.today += first.allSoon; counts.open += first.allOpen; counts.stopped += first.allStopped;
     if (first.allOpen) counts.kinds[kind] = first.allOpen;
+    if (full) for (const row of rows[index]) if (row.stopped && row.mine) waits[row.customer] = (waits[row.customer] || 0) + 1;
     const shown = rows[index].filter((row) => !row.stopped);
     if (shown.filter((row) => row.mine).length < first.allOpen) more.push(kind);
     items.push(...shown.map((row) => workItem(kind, row, team, me, full && may.includes('ops'))));
   });
   const answer = { today: team.today, counts, more, items: workOrder(items) };
+  // How many of the roles that wait or are over belong to which customer, when all of them are in the answer: a screen that asks about one
+  // customer again moves its number by the difference.
+  if (full && Object.values(waits).reduce((sum, n) => sum + n, 0) === counts.stopped) answer.waits = waits;
   if (shared || part) return json({ ...answer, person: me ?? 'shared' });
   return json({ ...answer, person: me, me: { email: me, mail: person.mail, away: person.away, next: person.next, covers: [...new Set(Object.values(team.does).flatMap((does) => [...does].filter(([email, who]) => who === me && email !== me).map(([email]) => email)))].map((email) => ({ email, until: team.people.get(email).away.until })),
     ...(may.includes('ops') ? { limit: person.limit } : {}) } });

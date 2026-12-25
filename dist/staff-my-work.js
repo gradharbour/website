@@ -69,6 +69,10 @@ function putIn(answer, part, about) {
   count(answer, gone, -1);
   count(answer, part.items, 1);
   answer.items = [...answer.items.filter((item) => !about(item)), ...part.items];
+  if (answer.waits && part.waits) {
+    for (const [id, n] of Object.entries(answer.waits)) if (about({ customer: { id } })) { answer.counts.stopped -= n; delete answer.waits[id]; }
+    for (const [id, n] of Object.entries(part.waits)) { answer.counts.stopped += n; answer.waits[id] = n; }
+  }
   for (const key of ['done', 'sent']) if (part.counts[key] !== undefined) answer.counts[key] = part.counts[key];
 }
 // What I gave or saved on this page since an answer was asked for is newer than that answer: it is asked for again.
