@@ -297,8 +297,11 @@ try {
     const page = await browser.open('owner', '/staff#customers?customer=ada&tab=details');
     await page.until(loaded, "ada's details");
     const groups = ['Contact', 'Right to work', 'Job wanted', 'Experience and education', 'More answers', 'Only for our team'];
-    for (const name of groups) await page.click('.cd-ws .cd-fold > summary', name);
-    await page.until(`document.querySelectorAll('.cd-ws .cd-form').length === ${groups.length}`, 'every group open');
+    // One after the other: the form of a group moves the groups below it.
+    for (const [n, name] of groups.entries()) {
+      await page.click('.cd-ws .cd-fold > summary', name);
+      await page.until(`document.querySelectorAll('.cd-ws .cd-form').length === ${n + 1}`, name + ' open');
+    }
     const ours = await read(page, '.cd-ws .cd-form :is(input, select, textarea)');
     const teamOnly = ['industries', 'commute', 'employmentTypes', 'programmeTypes', 'availability', 'answers'];
     assert.deepEqual(Object.keys(ours).filter((name) => !(name in theirs)).sort(), [...teamOnly].sort(), 'what only the team writes down');

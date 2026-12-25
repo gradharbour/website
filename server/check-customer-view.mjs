@@ -149,7 +149,8 @@ for (const [id, tag, cookie] of [[alice, 'Alice', cookies.alice], [bob, 'Bob', c
     assert.equal(seen.status, 200, 'the team reads ' + path);
     for (const header of ['content-type', 'content-disposition']) assert.equal(seen.headers.get(header), own.headers.get(header), path + ' ' + header);
     assert.match(seen.headers.get('cache-control') || '', /no-store/, path + ' is never stored by a browser');
-    const [mine, theirs] = [await bodyOf(own), await bodyOf(seen)];
+    // The time of making stands in the calendar file, and the two were made one after the other.
+    const [mine, theirs] = [await bodyOf(own), await bodyOf(seen)].map((body) => typeof body === 'string' ? body.replace(/^(DTSTAMP|SEQUENCE):.*$/gm, '$1') : body);
     // Only the ways to the dashboard differ: "All reports" and each application on a report page lead to the look at this customer's dashboard.
     const back = path.startsWith('report/') ? 'href="/dashboard?customer=' + encodeURIComponent(id) + '#' : null;
     if (back) assert.ok(theirs.includes(back), path + ' leads back to this customer');
