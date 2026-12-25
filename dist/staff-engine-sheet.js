@@ -107,11 +107,13 @@ function hoursBox(entry, { value, disabled, change, hint, name }) {
   return box;
 }
 
-const typed = new Map(); // what was typed and not saved yet, so a save of another setting does not take it away
+// What was typed and not saved yet: a save of another setting, a refusal or a lost connection does not take it away. It goes when it is stored.
+const typed = new Map();
+const stored = (key, value) => { if ((typed.get(key) ?? '').trim() === (value ?? '')) typed.delete(key); };
 function textBox(entry, { value, disabled, change, hint }) {
   const count = el('small', { 'aria-hidden': 'true' });
   const box = el('textarea', { rows: '4', maxlength: entry.max, disabled, 'data-id': entry.key + ':0', value: typed.get(entry.key) ?? value });
-  const press = act('Save the text', () => { typed.delete(entry.key); change(box.value.trim() || null); }, { 'data-id': entry.key + ':1' });
+  const press = act('Save the text', () => change(box.value.trim() || null), { 'data-id': entry.key + ':1' });
   const show = () => {
     if (box.value === value) typed.delete(entry.key); else typed.set(entry.key, box.value);
     press.hidden = !typed.has(entry.key);
@@ -180,7 +182,7 @@ export async function openSettings({ id, name = '', opener = null, tab = 'search
   typed.clear();
   const mine = openFor = { id, answer: (next) => { if (!waiting) { news = next; paint(); } } };
   openSheet({ kicker: 'Settings', title: name || 'Customer', body: [content, said], opener,
-    leave: () => !typed.size || window.confirm('What you typed is not saved. Close anyway?'), closed: () => { if (openFor === mine) openFor = null; closed(); } });
+    leave: () => !typed.size || window.confirm('What you typed is not saved. Close anyway?'), closed: () => { if (openFor === mine) { openFor = null; typed.clear(); } closed(); } });
   const tell = ({ text, error }) => { said.textContent = text; said.toggleAttribute('data-error', error); };
 
   // One save after the other, each with the version the one before it brought.
@@ -191,6 +193,7 @@ export async function openSettings({ id, name = '', opener = null, tab = 'search
       let words = typing(told);
       try {
         model = await api(person(id, 'engine'), { method: 'PUT', data: { version: model.version, change } });
+        for (const [key, value] of Object.entries(change.settings || {})) stored(key, value);
         customerChanged(id, { engine: model });
       } catch (error) {
         if (error.answer?.current) model = error.answer.current;
@@ -305,7 +308,7 @@ export async function defaultsView(box, { owner, changed = () => {} }) {
             base: (entry) => entry.standard, value: (entry) => (team ? model.team[entry.key] : model.customer[entry.key] ?? entry.standard),
             words: { own: 'Set by us', same: '', odd: gone ? 'This person has no access now, so the first site owner gets the tasks' : 'This is no choice any more, so the standard counts', mark: 'set by us', back: 'Use the standard' },
             more: (entry) => (team ? '' : model.own[entry.key] ? plural(model.own[entry.key], 'customer') + (model.own[entry.key] === 1 ? ' has' : ' have') + ' a value of their own' : ''),
-            change: (entry, value) => save(() => put(entry, value)), clear: (keys) => (keys[0] === 'owner' ? save(() => put(shown.find((entry) => entry.key === 'owner'), null)) : clear(keys)) }),
+            change: (entry, value) => save(() => put(entry, value).then((next) => { stored(entry.key, value); return next; })), clear: (keys) => (keys[0] === 'owner' ? save(() => put(shown.find((entry) => entry.key === 'owner'), null)) : clear(keys)) }),
           team ? el('p', { class: 'es-line' }, el('span', { text: 'Cloud applying is ' + (model.desk.cloudLive ? 'on' : 'off') + ' and the wording about account access is ' + (model.desk.accountAccessLive ? 'on' : 'off') + '. Nothing on this page changes these two.' })) : null));
       }))));
   }
