@@ -141,6 +141,9 @@ async function crmVisibleTask(env, user, scope, id) {
   return task;
 }
 
+// The customer a task is about, by the address on it. A task without a person of its own is their lead's (team-work.mjs).
+const CRM_TASK_CUSTOMER = 'SELECT id FROM candidates WHERE email = ? COLLATE NOCASE';
+
 async function crmCreateTask(request, env, user) {
   const scope = await crmTaskScope(env, user);
   const input = await readJson(request, 16384);
@@ -155,9 +158,9 @@ async function crmCreateTask(request, env, user) {
   const at = now();
   await batch(env.DB, [
     stmt(env.DB, `INSERT INTO staff_tasks (id, project_id, title, notes, status, priority, assignee_email, due_on, contact_email, enquiry_id,
-      checklist, position, created_by, created_at, updated_at, done_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      checklist, position, created_by, created_at, updated_at, done_at, candidate_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (${CRM_TASK_CUSTOMER}))`,
     task.id, task.projectId, task.title, task.notes, task.status, task.priority, task.assignee, task.dueOn, task.contactEmail, task.enquiryId,
-    task.checklist, task.position, user.email, at, at, task.status === 'done' ? at : null),
+    task.checklist, task.position, user.email, at, at, task.status === 'done' ? at : null, task.contactEmail),
     auditStaff(env.DB, user, 'Created task', task.id, at),
     ...await crmTaskMailJob(env, task, user, at),
   ]);
@@ -180,6 +183,10 @@ async function crmUpdateTask(request, env, user, id) {
   if ('status' in fields) {
     sets.push("done_at = CASE WHEN ? = 'done' THEN COALESCE(done_at, ?) ELSE NULL END");
     values.push(fields.status, at);
+  }
+  if ('contactEmail' in fields && fields.contactEmail !== current.contactEmail) {
+    sets.push('candidate_id = (' + CRM_TASK_CUSTOMER + ')');
+    values.push(fields.contactEmail);
   }
   const reassigned = 'assignee' in fields && fields.assignee !== current.assignee;
   const next = { ...current, ...fields };

@@ -131,8 +131,19 @@ async function updateStaffAccess(request, env, owner) {
   }
   const db = env.DB;
   const at = now();
+  // giveTo: who gets the open work of somebody who leaves the team or gets the role "bookings". Without it the work shows on the shared list.
+  let over = null;
+  if (input.giveTo !== undefined && input.giveTo !== null) {
+    if (input.enabled && role !== 'bookings') fail(422, 'This person keeps their work.');
+    const to = cleanEmail(input.giveTo), team = await workTeam(env);
+    if (to === email) fail(422, 'Choose somebody else for the work.');
+    // Only the work of somebody with "bookings" can go to somebody with "bookings".
+    const wrong = workReceiver(team, to, team.people.get(email)?.role === 'bookings' && !input.enabled ? 'bookings' : 'ops');
+    if (wrong) fail(422, wrong);
+    over = workHandOver(db, owner, team, email, to, !input.enabled, at);
+  }
   owner.tracked = true; // The batch below writes its own activity row, only when access really changes.
-  await batch(db, [
+  const results = await batch(db, [
     stmt(db, `INSERT INTO booking_access (email, enabled, role, granted_by, updated_at) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(email) DO UPDATE SET enabled = excluded.enabled,
         role = CASE WHEN excluded.enabled = 1 THEN excluded.role ELSE booking_access.role END,
@@ -142,9 +153,10 @@ async function updateStaffAccess(request, env, owner) {
     stmt(db, `INSERT INTO staff_activity (tracking_id, actor_kind, actor_id, actor_email, action, subject_id, occurred_at)
       SELECT ?, 'staff', ?, ?, CASE WHEN enabled = 1 THEN 'Granted ' ELSE 'Removed ' END || CASE role WHEN 'admin' THEN 'admin' ELSE 'booking' END || ' access', email, ?
       FROM booking_access WHERE email = ? AND changes() > 0`, trackingId(at), owner.id, owner.email, at, email),
+    ...(over ? over.statements : []),
   ]);
   const saved = await stmt(db, 'SELECT enabled, role FROM booking_access WHERE email = ?', email).first();
-  return json({ saved: true, member: { email, role: saved.role, enabled: saved.enabled === 1 } });
+  return json({ saved: true, member: { email, role: saved.role, enabled: saved.enabled === 1 }, ...(over ? { given: over.given(results.slice(2)) } : {}) });
 }
 
 const ENQUIRY_STATES = new Map([

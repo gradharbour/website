@@ -406,7 +406,7 @@ const FOUNDER_ACCOUNTS = 200;
 // Active on Today (the tile and its list): a role found in the last 30 days, Irish time.
 const activeSince = (today) => dublinMidnight(accessAddDays(today, -29));
 // What a row of the list is made from; customerRows adds the counts, scores, services and Apply Desk's state to it.
-const customerRowQuery = (rest) => `SELECT c.id, c.email, c.created_at AS joinedAt, ${CUSTOMER_NAME} AS name, s.weekly_goal AS weeklyGoal, s.permission_type AS type, s.permission_end AS endDate,
+const customerRowQuery = (rest) => `SELECT c.id, c.email, c.lead_email AS lead, c.created_at AS joinedAt, ${CUSTOMER_NAME} AS name, s.weekly_goal AS weeklyGoal, s.permission_type AS type, s.permission_end AS endDate,
         json_extract(ap.profile_json, '$.visaType') AS visaType, json_extract(ap.profile_json, '$.visaExpiry') AS visaExpiry,
         ap.mode AS serviceMode, l.linkedin_url AS linkedinSaved, l.updated_at AS linkedinSavedAt, json_extract(ap.profile_json, '$.linkedin') AS linkedinGiven,
         x.candidate_id IS NOT NULL AS deleting
@@ -448,10 +448,10 @@ async function customerRows(db, team, customers, today) {
   const [roleOf, waitingOf, newestOf, emailedOf, updateOf, scoreOf, openOf, sessionOf] = [roles, waiting, newest, emailed, updates, scores, open, sessions].map(by);
   const autopilot = await autopilotStatesFor(db, customers.map((row) => ({ id: row.id, services: access.get(row.id) || [] })));
   const active = activeSince(today);
-  return customers.map(({ id, email, joinedAt, name, weeklyGoal, serviceMode, linkedinSaved, linkedinSavedAt, linkedinGiven, deleting, ...given }) => {
+  return customers.map(({ id, email, lead, joinedAt, name, weeklyGoal, serviceMode, linkedinSaved, linkedinSavedAt, linkedinGiven, deleting, ...given }) => {
     const [role, score] = [roleOf(id), scoreOf(id)];
     const permission = permissionAnswer(given);
-    const row = { id, email, joinedAt, name, weeklyGoal, permissionType: permission.type, permissionEnd: permission.end, serviceMode,
+    const row = { id, email, lead, joinedAt, name, weeklyGoal, permissionType: permission.type, permissionEnd: permission.end, serviceMode,
       appliedTotal: role.appliedTotal || 0, interviews: role.interviews || 0, offers: role.offers || 0,
       lastUpdate: [role.lastUpdate, updateOf(id).lastUpdate].filter(Boolean).sort().at(-1) || null,
       // Nobody decides roles for an account that is being deleted.

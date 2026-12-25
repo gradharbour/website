@@ -494,8 +494,8 @@ async function waChatAction(request, env, user, id) {
     WHERE id = ? AND version = ?`, ...keys.map((key) => change[key]), at, id, chat.version));
   if (!updated.meta?.changes) fail(409, 'Someone else changed this chat. It has been reloaded.');
   await run(trackActivity(env.DB, user.isAgent ? 'agent' : 'staff', user, label, id, at, action === 'assign' ? { details: { from: chat.assignedTo ?? null, to: change.assigned_to } } : {}));
-  // A teammate who is given a chat by someone else gets one email about it.
-  if (action === 'assign' && change.assigned_to !== user.email && change.assigned_to !== chat.assignedTo && crmBridgeOn(env)) {
+  // A teammate who is given a chat by someone else gets one email about it. With WORK_MAIL on (team-work.mjs) only when emails for each task are on.
+  if (action === 'assign' && change.assigned_to !== user.email && change.assigned_to !== chat.assignedTo && crmBridgeOn(env) && (!WORK_MAIL || (await crmSetting(env.DB, 'tasks')).assignMail)) {
     await run(crmJob(env.DB, { topic: 'form-alert', refId: id, recipient: change.assigned_to, dedupe: WA_GIVEN_ALERT + id + ':' + at, at }));
   }
   return json({ chat: await waChatRow(env.DB, id) });
