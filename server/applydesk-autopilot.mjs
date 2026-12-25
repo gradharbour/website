@@ -814,12 +814,6 @@ function applydeskProofOf(extra) {
   fail(422, PROOF_NEEDED);
 }
 
-// A portal confirmation email for an Applied role whose proof was only the screen: the proof is now confirmed (audited once).
-async function applydeskProofFromMail(db, actor, app, at) {
-  const saved = await stmt(db, "UPDATE automation_state SET value = 'mail', updated_at = ?1 WHERE key = ?2 AND value = 'screen' RETURNING key", at, applydeskProofKey(app.matchId)).first();
-  if (saved) await run(auditStaff(db, actor, 'ApplyJet found the portal confirmation email', app.candidateId, at, true));
-}
-
 // The checklist item that holds each portal answer, and the profile key it is read from.
 const APPLYDESK_PACK_ANSWERS = { phone: 'phone', city: 'city', 'visa-type': 'visaType', 'visa-expiry': 'visaExpiry', sponsorship: 'sponsorship', roles: 'roles', locations: 'locations',
   'work-modes': 'workModes', seniority: 'seniority', 'minimum-pay': 'minimumPay', 'expected-pay': 'expectedPay', 'notice-period': 'noticePeriod', 'start-date': 'startDate',
@@ -1373,29 +1367,28 @@ async function applydeskAutopilotRoute(request, env, url, user) {
 // at most once an hour (automation_state key applydesk-mail:<candidate>, stamped before the read so a broken mailbox is not
 // retried for an hour); a tick reads at most `limit` mailboxes, the longest-unread first, so every mailbox is read about hourly.
 // A customer with no connected mailbox is skipped. Per mailbox it (1) runs jobReadReplies for the service's own sends and
-// (2) looks for mail about the customer's Applied roles: from the employer's own domain, or from a known application system
-// (Workday, Greenhouse...) that names the company. Only mail whose sender passes DMARC for its own domain counts. It records
-// one email update per message (addApplicationUpdate, record key from application and message). An interview or information
-// request also moves the role to Reply and makes one owner task, due in 4 hours; that step is driven by "a reply-kind message
-// matched and no applydesk-reply key yet", so a failed move or task (or no owner) is finished by a later hour.
+// (2) looks for mail about the customer's applications (applydeskMailQuery), reads each message once and whole, and hands it to
+// employer-mail.mjs: that decides what it says, moves the role once, or asks the person who has the customer.
 // The global key applydesk_mail_at is the last completed hourly follow-up run: an Applied role whose follow-up day has come with no update gets
-// one "Follow up: <company>" task (key applydesk-follow:<application>, never made twice).
+// one "Follow up: <company>" task (key applydesk-follow:<application>, never made twice for one silence), and a mailbox that nobody could read for a day
+// gets one task for the lead (key applydesk-unread:<candidate>).
 // Budget: with a meter, D1 calls (counted by the metered env) and Gmail calls (counted here) stay under cap; a mailbox is started
 // only with APPLYDESK_MAIL_CALLS left, a message with APPLYDESK_MAIL_MESSAGE_CALLS, a follow-up with APPLYDESK_FOLLOW_CALLS.
 const APPLYDESK_MAIL_MINUTES = 60;
 const APPLYDESK_MAIL_BOXES = 25;
 const APPLYDESK_MAIL_CALLS = 15; // a mailbox: stamp, replies read, applications, token, list, a message or two
-const APPLYDESK_REPLY_ROW_CALLS = 12; // worst case of one delegated_work row in jobReadReplies: token, thread, search, a few messages, D1 writes
-const APPLYDESK_MAIL_MESSAGE_CALLS = 12; // a message: fetch, update, Reply move, task, seen marker
-const APPLYDESK_MAIL_PAGE = 10; // Gmail results per page
-const APPLYDESK_FOLLOW_CALLS = 6; // a follow-up task: owner, key, task batch, task email job
-const APPLYDESK_MAIL_MESSAGES = 5;
+const APPLYDESK_REPLY_ROW_CALLS = 14; // what one delegated_work row needs to come at least one message further in jobReadReplies: token, thread, what is known, a message
+const APPLYDESK_MAIL_MESSAGE_CALLS = 9; // a message: marker, fetch, a calendar file, what follows from it as one batch, the task's email
+const APPLYDESK_MAIL_FULL = 3; // whole emails read in one run, all mailboxes together: one takes about a millisecond of the ten, a long one more
+const APPLYDESK_MAIL_FULL_LETTERS = 25000; // and after so many letters no further one
+const APPLYDESK_MAIL_TRIES = 3; // an email that failed so often is not opened again: a person gets its first words
+const APPLYDESK_MAIL_ENDED_DAYS = 30; // so long after the answer an email about the application is still looked for
+const APPLYDESK_MAIL_PAGE = 500; // Gmail results per page, its most: a run has to get past the ones it has read, and each page takes two calls
+const APPLYDESK_FOLLOW_CALLS = 6; // a follow-up task: the key of the one before, owner, key, task batch, task email job
 const APPLYDESK_FOLLOW_WINDOW = 90; // days: an older application is not chased any more, and need not be looked at every hour
+const APPLYDESK_FOLLOW_LATE = 7; // days
 const APPLYDESK_FOLLOW_ITEMS = 10;
-const APPLYDESK_REPLY_DUE_HOURS = 4;
-const APPLYDESK_REPLY_KINDS = new Set(['interview', 'interview-rescheduled', 'availability', 'documents', 'assessment', 'offer']);
 const APPLYDESK_MAIL_APPS = 20; // Applied roles per Gmail search (the query stays short); every open role is searched, in groups
-const APPLYDESK_UPDATE_KIND = { receipt: 'received', interview: 'interview', 'interview-rescheduled': 'interview', assessment: 'assessment', offer: 'offer', rejected: 'rejection' };
 // Application systems send for many employers: their domain never identifies one, the company name in the mail does.
 const APPLYDESK_ATS_HOSTS = ['myworkday.com', 'myworkdayjobs.com', 'workday.com', 'greenhouse.io', 'greenhouse-mail.io', 'lever.co', 'ashbyhq.com',
   'smartrecruiters.com', 'successfactors.com', 'taleo.net', 'icims.com'];
@@ -1427,36 +1420,6 @@ function applydeskIsEmployer(app, senderDomain) {
   return name.length >= 4 && applydeskRegistrable(senderDomain)?.split('.')[0] === name;
 }
 const applydeskIsAts = (domain) => APPLYDESK_ATS_HOSTS.some((host) => domain === host || domain.endsWith('.' + host));
-// The company's name as whole words in the text (case-insensitive).
-function applydeskNamed(app, text) {
-  const name = String(app.company || '').trim();
-  if (name.length < 3) return false;
-  return new RegExp('(?<![a-z0-9])' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+') + '(?![a-z0-9])', 'i').test(text);
-}
-// What the mail is: the subject first (jobReplyType), then the subject and preview text together: a rejection, an offer, an online test
-// or assessment, a clear interview step (phone screen, call, calendar invitation), a receipt, then the weaker "next steps" (audit item 49).
-// A receipt that only mentions next steps stays a receipt. A rejection closes the role; an offer or an assessment makes the owner task.
-const APPLYDESK_MAIL_REJECTED = /\b(unfortunately|regret to inform|not (be )?(moving|progressing)|unsuccessful|not been selected|not selected|decided to (move|proceed) forward with other|will not be (moving|proceeding|taking))\b/;
-const APPLYDESK_MAIL_OFFER = /\b(pleased|delighted|happy|excited) to (offer|extend an offer)|offer of employment|job offer|offer letter|formal offer|verbal offer\b/;
-const APPLYDESK_MAIL_ASSESSMENT = /\b(online (test|assessment)|assessment (invitation|link|centre|center)|complete (the|an|our|a) (short |online |technical )?(assessment|test|exercise|challenge|task)|coding (challenge|test|exercise)|take[- ]home|hackerrank|codility|testgorilla|hirevue|psychometric|aptitude test|case study (exercise|task))\b/;
-const APPLYDESK_MAIL_INTERVIEW = /\b(invite you to (an? )?(interview|call|chat|phone screen|video call)|invitation to (an? )?(interview|call)|schedule (an? |your |a time for (an? )?)?(interview|call|chat|phone screen)|interview (invitation|confirmed|slot)|phone (screen|screening|interview)|screening call|video (call|interview)|book (a|an|your) (time|slot|call|interview)|calendly\.com|(arrange|set up|organise|organize) (a|an) (short |quick |brief )?(call|chat|interview|conversation)|would (like|love) to (speak|chat|talk|meet) with you)\b/;
-const APPLYDESK_MAIL_RECEIPT = /\b(application (has been |was )?received|thank you for (applying|your application)|successfully (submitted|received)|we have received your application)\b/;
-function applydeskMailKind(subject, snippet) {
-  const kind = jobReplyType(subject);
-  if (kind !== 'review') return kind;
-  const title = String(subject || '').toLowerCase();
-  const text = title + ' \n ' + String(snippet || '').toLowerCase();
-  if (APPLYDESK_MAIL_REJECTED.test(text)) return 'rejected';
-  if (APPLYDESK_MAIL_OFFER.test(text)) return 'offer';
-  if (APPLYDESK_MAIL_ASSESSMENT.test(text)) return 'assessment';
-  // A calendar invitation ("Invitation: <event> @ <time>") is a meeting the employer set up.
-  if (/^invitation: .+ @ /.test(title) || APPLYDESK_MAIL_INTERVIEW.test(text)) return 'interview';
-  if (APPLYDESK_MAIL_RECEIPT.test(text)) return 'receipt';
-  if (/\b(documents? (is |are )?(requested|required)|please (provide|send|upload|share) (us )?(your |the |some )?(documents?|additional information|references|proof)|your availability)\b/.test(text)) return 'documents';
-  if (/\bnext (steps?|stage|round)\b/.test(text)) return 'interview';
-  return 'review';
-}
-
 // One owner task, made once per key: the key is claimed first and given back if the task could not be made.
 async function applydeskKeyedTask(env, db, at, key, title, notes, dueOn, about) {
   if (!await applydeskNotifyOwner(db, env)) return false;
@@ -1471,25 +1434,10 @@ async function applydeskKeyedTask(env, db, at, key, title, notes, dueOn, about) 
   }
 }
 
-// A reply-kind message matched an application with no Reply task yet: move an Applied role to Reply and make the one owner task.
-// due_on is a date: the Dublin day 4 hours from now. Nothing is claimed when there is no owner (logged; the next hour tries again).
-async function applydeskReplyReceived(env, db, app, kind, at) {
-  if (await stmt(db, 'SELECT 1 AS yes FROM automation_state WHERE key = ?', 'applydesk-reply:' + app.id).first()) return;
-  if (!await applydeskNotifyOwner(db, env)) {
-    await applydeskLog(db, 'ApplyJet: reply task not made (no owner set)', { match_id: app.matchId, candidate_id: app.candidateId }, at);
-    throw new Error('No owner for the reply task');
-  }
-  if (app.state === 'applied') {
-    try { await applydeskMove(db, env, applydeskSystem(), app.matchId, 'reply', { note: 'Employer mail: ' + kind }); }
-    catch (error) { if (error?.status !== 409) throw error; }
-  }
-  await applydeskKeyedTask(env, db, at, 'applydesk-reply:' + app.id, 'Reply needed: ' + app.company,
-    `${app.customer} has an employer reply (${kind}) for the ${app.role} role at ${app.company}.\nOpen it in the Apply queue: ${applydeskQueueLink(env, app.matchId)}`,
-    todayInDublin(Date.parse(at) + APPLYDESK_REPLY_DUE_HOURS * 3600000), { customer: app.candidateId, role: app.matchId });
-}
-
-// Gmail search words for the Applied roles: each employer's domain and name, and the company name together with any known
-// application system. Hosts that identify no employer are left out one by one, not the whole filter.
+// Gmail search words for the Applied roles: each employer's domain and name, and the company name together with any known application system, or
+// with a word about applying: a recruiter, another address of the employer and an email that somebody passed on come that way. Newsletters are
+// left out of that last part. Spam is searched as well (includeSpamTrash). Hosts that identify no employer are left out one by one, not the whole filter.
+const APPLYDESK_MAIL_ABOUT = '({application applied interview candidate vacancy} -category:promotions -category:social -category:forums)';
 function applydeskMailQuery(apps, after) {
   const terms = new Set();
   const names = new Set();
@@ -1500,113 +1448,165 @@ function applydeskMailQuery(apps, after) {
     if (slug.length >= 4) terms.add('from:' + slug);
     if (String(app.company || '').trim().length >= 3) names.add('"' + String(app.company).trim().replace(/["\\]/g, '') + '"');
   }
-  if (names.size) terms.add('((' + [...names].join(' OR ') + ') {' + APPLYDESK_ATS_HOSTS.map((host) => 'from:' + host).join(' ') + '})');
-  return '-in:sent after:' + after + (terms.size ? ' (' + [...terms].join(' OR ') + ')' : '');
+  if (names.size) terms.add('((' + [...names].join(' OR ') + ') ({' + APPLYDESK_ATS_HOSTS.map((host) => 'from:' + host).join(' ') + '} OR ' + APPLYDESK_MAIL_ABOUT + '))');
+  return '-in:sent -in:trash after:' + after + (terms.size ? ' (' + [...terms].join(' OR ') + ')' : '');
 }
 
-// Mail about this customer's Applied (or just Replied) roles, recorded on the right application. room(): calls left under the cap.
-// Searches from the mailbox's read point (automation_state applydesk-mail-cursor:<candidate>, one hour of overlap) and pages through
-// every result; a message is looked at once (applydesk-seen marker). The read point moves only when every page was done and no message failed: false is
-// returned when the budget cut it short, and the next tick carries on. Every open role is searched (audit item 41: not only the newest 20),
-// in groups of APPLYDESK_MAIL_APPS so each Gmail query stays short; a message is matched against all of them.
-async function applydeskReadApplied(env, db, candidateId, at, room) {
+// Mail about this customer's applications: the ones that wait, and the ones that ended in the last 30 days. room(): calls left under the cap. load: what this run may still
+// read, all mailboxes together. Searches from the mailbox's read point (automation_state applydesk-mail-cursor:<candidate>, one hour of overlap), a few applications in each
+// search, and pages through every result; a message is looked at once (applydesk-seen marker: the time it was done, or try:<n> while it is not). When the budget cuts it short,
+// false is returned and the next tick carries on after the applications that are done (applydesk-mail-pass:<candidate>: { at, after, failed }): a customer with a hundred
+// applications needs more searches than one run has. The read point moves to the time the first of these runs began, and only when no message failed.
+async function applydeskReadApplied(env, db, candidateId, at, room, load) {
   if (room() < APPLYDESK_MAIL_MESSAGE_CALLS) return false;
-  const apps = await all(stmt(db, `SELECT a.id, a.created_at AS createdAt, m.id AS matchId, m.candidate_id AS candidateId, m.company, m.role, m.url, q.state,
-      COALESCE(${CUSTOMER_NAME}, 'A customer') AS customer
-    FROM applications a JOIN matches m ON m.id = a.match_id JOIN applydesk_queue q ON q.match_id = m.id
+  const cursorKey = 'applydesk-mail-cursor:' + candidateId, passKey = 'applydesk-mail-pass:' + candidateId;
+  const [sent, points] = await batch(db, [stmt(db, `SELECT a.id, a.status, a.created_at AS createdAt, COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) AS sentOn, m.id AS roleId, m.company, m.role, m.url, m.location, COALESCE(${CUSTOMER_NAME}, 'A customer') AS customer,
+      (SELECT MAX(e.received_at) FROM employer_mails e WHERE e.application_id = a.id AND e.state = 'done' AND e.answer NOT IN ('receipt', 'nothing')) AS answeredAt
+    FROM applications a JOIN matches m ON m.id = a.match_id LEFT JOIN applydesk_queue q ON q.match_id = m.id
     ${customerNameJoins('m.candidate_id')}
-    WHERE m.candidate_id = ? AND (q.state = 'applied' OR (q.state = 'reply'
-      AND NOT EXISTS (SELECT 1 FROM automation_state s WHERE s.key = 'applydesk-reply:' || a.id)))
-    ORDER BY a.created_at DESC LIMIT 500`, candidateId));
-  if (!apps.length) return true;
-  const cursorKey = 'applydesk-mail-cursor:' + candidateId;
-  const cursor = await stmt(db, 'SELECT value FROM automation_state WHERE key = ?', cursorKey).first();
-  const oldest = Math.min(...apps.map((app) => Date.parse(app.createdAt)));
-  const since = Math.max(oldest, Date.now() - 30 * 86400000, cursor ? Date.parse(cursor.value) - 3600000 : 0);
+    WHERE m.candidate_id = ?1 AND ((a.status IN ('submitted', 'interview', 'offer') AND COALESCE(q.state, 'applied') <> 'closed') OR a.updated_at >= ?2)
+    ORDER BY a.status IN ('submitted', 'interview') DESC, a.created_at DESC LIMIT 500`, candidateId, applydeskHoursAgo(at, APPLYDESK_MAIL_ENDED_DAYS * 24)), stmt(db, 'SELECT key, value FROM automation_state WHERE key IN (?, ?)', cursorKey, passKey)]);
+  const apps = new Map(sent.results.map((app) => [app.id, { ...app, since: Math.min(Date.parse(app.createdAt), Date.parse(app.sentOn)) }]));
+  if (!apps.size) return true;
+  const kept = Object.fromEntries(points.results.map((row) => [row.key, row.value]));
+  const cursor = kept[cursorKey] ? Date.parse(kept[cursorKey]) : 0, pass = { at, after: '', failed: false, ...jsonOr(kept[passKey], {}) };
+  // An application that somebody wrote down after it was sent: its employer can have answered before the read point.
+  const list = [...apps.values()], from = Math.min(...list.map((app) => (Date.parse(app.createdAt) > cursor ? app.since : Math.max(app.since, cursor - 3600000))));
+  const since = Math.max(from, Date.now() - 30 * 86400000);
   const account = await jobMailboxAccess(env, candidateId);
   if (!account) return true;
-  const actor = { ...applydeskSystem(), name: 'applydesk' };
-  let failed = false;
-  for (let group = 0; group < apps.length; group += APPLYDESK_MAIL_APPS) {
-    const query = applydeskMailQuery(apps.slice(group, group + APPLYDESK_MAIL_APPS), Math.floor(since / 1000));
+  const later = async () => {
+    await stmt(db, `INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, passKey, JSON.stringify(pass), at).run();
+    return false;
+  };
+  const searches = list.filter((app) => app.id > pass.after).sort((a, b) => (a.id < b.id ? -1 : 1));
+  let interviews = null;
+  while (searches.length) {
+    const group = searches.splice(0, APPLYDESK_MAIL_APPS), query = applydeskMailQuery(group, Math.floor(since / 1000));
     let pageToken = null;
     do {
-      if (room() < APPLYDESK_MAIL_MESSAGE_CALLS) return false;
-      const params = new URLSearchParams({ q: query, maxResults: String(APPLYDESK_MAIL_PAGE) });
+      if (room() < APPLYDESK_MAIL_MESSAGE_CALLS) return later();
+      const params = new URLSearchParams({ q: query, includeSpamTrash: 'true', maxResults: String(APPLYDESK_MAIL_PAGE) });
       if (pageToken) params.set('pageToken', pageToken);
       const found = await jobMailCall(env, candidateId, account, 'messages?' + params);
-      const stubs = (found.messages || []).filter((stub) => /^[\w-]{3,200}$/.test(stub.id || ''));
+      // The oldest first, as the employer wrote them.
+      const stubs = (found.messages || []).filter((stub) => /^[\w-]{3,200}$/.test(stub.id || '')).reverse();
       const seenKeys = await Promise.all(stubs.map(async (stub) => 'applydesk-seen:' + (await serviceHex(jobEncoder.encode(candidateId + ':' + stub.id))).slice(0, 32)));
-      const seen = new Set(seenKeys.length ? (await all(stmt(db, `SELECT key FROM automation_state WHERE key IN (${seenKeys.map(() => '?').join(',')})`, ...seenKeys))).map((row) => row.key) : []);
+      // An answer to an application that we sent by email ourselves is read by jobReadReplies: it is claimed there.
+      const seen = new Map(stubs.length ? (await all(stmt(db, `SELECT key, value FROM automation_state WHERE key IN (SELECT value FROM json_each(?1))
+        UNION ALL SELECT message_id, 'claimed' FROM recruiter_message_claims WHERE candidate_id = ?3 AND message_id IN (SELECT value FROM json_each(?2))`, JSON.stringify(seenKeys), JSON.stringify(stubs.map((stub) => stub.id)), candidateId))).map((row) => [row.key, row.value]) : []);
       for (const [index, stub] of stubs.entries()) {
-        if (seen.has(seenKeys[index])) continue;
-        if (room() < APPLYDESK_MAIL_MESSAGE_CALLS) return false;
+        const mark = seen.get(seenKeys[index]), tries = Number(/^try:(\d+)$/.exec(mark || '')?.[1] || 0);
+        if (seen.has(stub.id) || (mark && !tries)) continue;
+        if (room() < APPLYDESK_MAIL_MESSAGE_CALLS || load.mails <= 0 || load.letters <= 0) return later();
+        const marks = (value) => stmt(db, `INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, seenKeys[index], value, at);
         try {
-          await applydeskReadMessage(env, db, candidateId, account, apps, stub, actor, at);
-          await stmt(db, 'INSERT OR IGNORE INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?2)', seenKeys[index], at).run();
-        } catch (error) { failed = true; console.error('ApplyJet mail message failed:', error?.name || 'Error'); }
+          // Marked before it is opened: an email that is too much for one run would stop every run after it as well.
+          await marks('try:' + (tries + 1)).run();
+          if (!interviews) {
+            const about = list.filter((app) => ['interview', 'offer'].includes(app.status));
+            interviews = await interviewsOf(gatherReads(db), about.map((app) => app.roleId));
+            for (const app of about) app.meeting = interviews.get(app.roleId);
+          }
+          const mail = await applydeskReadMessage(env, candidateId, account, stub.id, tries >= APPLYDESK_MAIL_TRIES);
+          load.mails -= 1; load.letters -= mail?.body.length || 0;
+          if (mail) await employerMailTake(env, candidateId, mail, apps, { at, owner: load.owner ??= await applydeskNotifyOwner(db, env), seen: marks(at) });
+          else await marks(at).run();
+        } catch (error) {
+          console.error('ApplyJet mail message failed:', error?.name || 'Error');
+          if (tries >= 2 * APPLYDESK_MAIL_TRIES) await marks(at).run(); else pass.failed = true;
+        }
       }
       pageToken = found.nextPageToken || null;
     } while (pageToken);
+    pass.after = group.at(-1).id;
   }
-  // A message that failed holds the read point back: the next hour looks at it again (the ones done are marked seen).
-  if (!failed) {
-    await stmt(db, `INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?2)
-      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, cursorKey, at).run();
+  // A message that failed holds the read point back: the next hour looks at it again (the ones done are marked seen). When the whole mailbox was read,
+  // what the lead was told about it (applydeskUnread) is over.
+  if (pass.failed) await stmt(db, 'DELETE FROM automation_state WHERE key = ?', passKey).run();
+  else {
+    await batch(db, [stmt(db, `INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?2)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, cursorKey, pass.at), stmt(db, 'DELETE FROM automation_state WHERE key = ?', passKey),
+      stmt(db, `UPDATE staff_tasks SET status = 'done', done_at = ?1, updated_at = ?1 WHERE candidate_id = ?2 AND status <> 'done' AND substr(title, 1, ${APPLYDESK_UNREAD.length}) = '${APPLYDESK_UNREAD}'
+        AND EXISTS (SELECT 1 FROM automation_state WHERE key = 'applydesk-unread:' || ?2)`, at, candidateId),
+      stmt(db, "DELETE FROM automation_state WHERE key = 'applydesk-unread:' || ?", candidateId)]);
   }
   return true;
 }
 
-// One message: verified sender, the role it is about, recorded once; a reply-kind message also moves the role and makes the task.
-// Throws when a step fails (the message is then looked at again next time).
-async function applydeskReadMessage(env, db, candidateId, account, apps, stub, actor, at) {
-  const message = await jobMailCall(env, candidateId, account, 'messages/' + encodeURIComponent(stub.id) + '?' + jobMessageMetadata());
-  if (message.id !== stub.id || message.labelIds?.some((label) => ['SENT', 'DRAFT', 'SPAM', 'TRASH'].includes(label))) return;
-  if (/^auto-replied/i.test(jobHeader(message, 'Auto-Submitted'))) return;
-  const author = jobHeader(message, 'From').trim();
-  const sender = cleanEmail(author.includes('<') ? /<([^<>]+)>$/.exec(author)?.[1] : author);
-  const millis = Number(message.internalDate);
-  if (!sender || !jobVerifiedSender(message, sender) || !Number.isSafeInteger(millis) || millis > Date.now() + 60000) return;
-  const domain = sender.split('@')[1];
-  const subject = jobHeader(message, 'Subject').replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 200);
-  const snippet = String(message.snippet || '').slice(0, 500);
-  const named = `${author.split('<')[0]} ${subject} ${snippet}`;
-  const app = apps.find((item) => Date.parse(item.createdAt) <= millis
-    && (applydeskIsAts(domain) ? applydeskNamed(item, named) : applydeskIsEmployer(item, domain)));
-  if (!app) return;
-  const kind = applydeskMailKind(subject, snippet);
-  const key = (await serviceHex(jobEncoder.encode(app.id + ':' + message.id))).slice(0, 32);
-  await addApplicationUpdate(db, actor, { id: app.id, candidateId }, { category: APPLYDESK_UPDATE_KIND[kind] || 'info', from: sender, subject,
-    receivedAt: new Date(millis).toISOString() }, { source: 'email', key });
-  if (APPLYDESK_REPLY_KINDS.has(kind)) await applydeskReplyReceived(env, db, app, kind, at);
-  if (kind === 'receipt') await applydeskProofFromMail(db, actor, app, at);
-  // The employer said no: the role is closed for the team (the update above is what the customer sees). Never reopened by software.
-  if (kind === 'rejected' && ['applied', 'reply'].includes(app.state)) {
-    try { await applydeskMove(db, env, applydeskSystem(), app.matchId, 'closed', { note: 'Employer mail: rejection (' + subject.slice(0, 120) + ')' }); }
-    catch (error) { if (error?.status !== 409) throw error; }
+// A mailbox that was not read to its end for a day, whatever the reason, while an application waits for an answer: the lead of the customer learns it
+// once, until it is read again. One that is disconnected has a task of its own while ApplyJet runs for the customer (applydeskMailboxHealth). Returns how many.
+const APPLYDESK_UNREAD = 'Employer emails not read: ';
+async function applydeskUnread(env, db, at, limit) {
+  const rows = await all(stmt(db, `SELECT b.candidate_id AS candidateId, b.disconnected_at IS NOT NULL AS gone, s.value AS cursor, COALESCE(s.value, b.connected_at) AS last, COALESCE(${CUSTOMER_NAME}, 'A customer') AS customer
+    FROM job_mailboxes b ${customerNameJoins('b.candidate_id')} LEFT JOIN automation_state s ON s.key = 'applydesk-mail-cursor:' || b.candidate_id
+    WHERE COALESCE(s.value, b.connected_at) <= ?1
+      AND (b.disconnected_at IS NULL OR NOT EXISTS (SELECT 1 FROM applydesk_autopilot r WHERE r.candidate_id = b.candidate_id AND r.running = 1))
+      AND EXISTS (SELECT 1 FROM applications a JOIN matches m ON m.id = a.match_id LEFT JOIN applydesk_queue q ON q.match_id = m.id WHERE m.candidate_id = b.candidate_id
+        AND a.status IN ('submitted', 'interview', 'offer') AND COALESCE(q.state, 'applied') <> 'closed' AND a.created_at <= ?1 AND a.created_at >= ?3)
+      AND NOT EXISTS (SELECT 1 FROM automation_state t WHERE t.key = 'applydesk-unread:' || b.candidate_id)
+      AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = b.candidate_id)
+    ORDER BY last LIMIT ?2`, applydeskHoursAgo(at, 24), limit, applydeskHoursAgo(at, APPLYDESK_FOLLOW_WINDOW * 24)));
+  for (const row of rows) {
+    try {
+      await applydeskKeyedTask(env, db, at, 'applydesk-unread:' + row.candidateId, APPLYDESK_UNREAD + row.customer,
+        `The job email of ${row.customer} was ${row.cursor ? 'last read to its end' : 'connected'} on ${formDate(todayInDublin(Date.parse(row.last)))}${row.cursor ? '' : ' and never read to its end'}, so an answer of an employer can wait there. ${row.gone ? 'It is disconnected: ask them to connect it again in their dashboard, under Details.'
+          : 'It is connected, but Gmail does not let us read it. It is tried again every hour. Look into the mailbox today.'}\nThis task closes by itself when the mailbox was read.`, todayInDublin(Date.parse(at)), { customer: row.candidateId });
+    } catch (error) { console.error('ApplyJet unread mailbox task failed:', error?.name || 'Error'); }
   }
+  return rows.length;
 }
 
-// An Applied role with no recorded update gets one owner task, "Follow up: <company>", once ever,
-// the customer's number of days after it was recorded (gh.follow_days, 7 as standard); "Never" makes none. Only while the
-// application still waits for an answer: one the team marked as rejected, interview, offer or withdrawn is not chased. An
+// The whole mail. One of more than a megabyte (pictures inside it) is not taken over the line, and one that failed before is not opened again: then its first words, and tooLarge.
+async function applydeskWholeMail(env, candidateId, account, id, careful) {
+  const path = 'messages/' + encodeURIComponent(id) + '?';
+  if (!careful) {
+    try { return await jobMailCall(env, candidateId, account, path + 'format=full'); }
+    catch (error) { if (error?.oauthCode !== 'invalid-response' || error.status !== 200) throw error; }
+  }
+  const message = await jobMailCall(env, candidateId, account, path + jobMessageMetadata());
+  return { ...message, tooLarge: true, payload: { ...message.payload, mimeType: 'text/plain', parts: undefined, body: { data: jobBase64Url(jobEncoder.encode(mailUnescaped(String(message.snippet || '')))) } } };
+}
+
+// One message as employerMailTake wants it, or null when nobody has to know what it says: our own, a draft, a sender without an address.
+async function applydeskReadMessage(env, candidateId, account, id, careful) {
+  const message = await applydeskWholeMail(env, candidateId, account, id, careful), labels = message.labelIds || [];
+  if (message.id !== id) throw new Error('Another message came back');
+  if (labels.some((label) => ['SENT', 'DRAFT', 'TRASH'].includes(label))) return null;
+  const author = jobHeader(message, 'From').trim().slice(0, 500), sender = cleanEmail(author.includes('<') ? /<([^<>]+)>$/.exec(author)?.[1] : author), millis = Number(message.internalDate);
+  if (!sender || sender.length > 200 || !Number.isSafeInteger(millis) || millis > Date.now() + 60000) return null;
+  const { body, calendar, calendarFile } = mailOpen(message);
+  const file = calendarFile ? await jobMailCall(env, candidateId, account, 'messages/' + encodeURIComponent(id) + '/attachments/' + encodeURIComponent(calendarFile)) : null;
+  return { id, rfcId: jobHeader(message, 'Message-ID').trim().slice(0, 500), sender, author, subject: jobHeader(message, 'Subject').replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 200), body, calendar: calendar || (file && mailFile(file.data)) || '', millis,
+    proven: mailSenderProven(message, sender), spam: labels.includes('SPAM'), tooLarge: Boolean(message.tooLarge), robot: /^auto-replied/i.test(jobHeader(message, 'Auto-Submitted')) };
+}
+
+// An Applied role gets one owner task, "Follow up: <company>", when nobody heard from the employer for the customer's number of days (gh.follow_days,
+// 7 as standard; "Never" makes none): since it was recorded, or since the last word of the employer, such as a receipt. A new word begins a new silence,
+// and that one can have its own task; a silence that is over for more than APPLYDESK_FOLLOW_LATE days is let go. Only while the application still waits
+// for an answer: one that has an interview, a test, an offer or a no is not chased, nor one with an email that waits for a person to read it. An
 // application that has a follow-up day gets no task: the follow-up itself stands in My work (team-work.mjs).
 // Returns { made, more }: tasks made, and whether the limit cut the list short.
 async function applydeskFollowUps(env, db, at, limit = APPLYDESK_FOLLOW_ITEMS) {
-  const rows = await all(stmt(db, `SELECT a.id, a.created_at AS createdAt, a.submitted_on AS submittedOn, m.id AS matchId, m.candidate_id AS candidateId, m.company, m.role, COALESCE(${CUSTOMER_NAME}, 'A customer') AS customer
-    FROM applications a JOIN matches m ON m.id = a.match_id JOIN applydesk_queue q ON q.match_id = m.id
+  const rows = await all(stmt(db, `SELECT * FROM (SELECT a.id, a.created_at AS createdAt, a.submitted_on AS submittedOn, m.id AS matchId, m.candidate_id AS candidateId, m.company, m.role, COALESCE(${CUSTOMER_NAME}, 'A customer') AS customer,
+      (SELECT MAX(u.received_at) FROM application_updates u WHERE u.application_id = a.id) AS word, ${engineFollowDays('m.candidate_id')} AS days, s.value AS told
+    FROM applications a JOIN matches m ON m.id = a.match_id JOIN applydesk_queue q ON q.match_id = m.id LEFT JOIN automation_state s ON s.key = 'applydesk-follow:' || a.id
     ${customerNameJoins('m.candidate_id')}
-    WHERE q.state = 'applied' AND a.status = 'submitted' AND a.created_at >= ?1 AND a.created_at <= ?3
-      AND a.follow_up_on IS NULL AND datetime(a.created_at, '+' || ${engineFollowDays('m.candidate_id')} || ' days') <= datetime(?3) AND NOT EXISTS (SELECT 1 FROM application_updates u WHERE u.application_id = a.id)
-      AND NOT EXISTS (SELECT 1 FROM automation_state s WHERE s.key = 'applydesk-follow:' || a.id)
-      AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = m.candidate_id)
-    ORDER BY a.created_at, a.id LIMIT ?2`, applydeskHoursAgo(at, APPLYDESK_FOLLOW_WINDOW * 24), limit, at));
+    WHERE q.state = 'applied' AND a.status = 'submitted' AND a.created_at >= ?1 AND a.created_at <= ?3 AND a.follow_up_on IS NULL
+      AND NOT EXISTS (SELECT 1 FROM application_updates u WHERE u.application_id = a.id AND u.category IN ('interview', 'offer', 'rejection', 'assessment'))
+      AND NOT EXISTS (SELECT 1 FROM employer_mails e WHERE e.candidate_id = m.candidate_id AND e.state = 'ask' AND (e.application_id = a.id OR (e.application_id IS NULL AND instr(e.choices_json, '"' || a.id || '"') > 0)))
+      AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = m.candidate_id))
+    WHERE datetime(MAX(createdAt, COALESCE(word, '')), '+' || days || ' days') <= datetime(?3) AND (told IS NULL OR told < word)
+      AND (word IS NULL OR datetime(word, '+' || days || ' days', '+${APPLYDESK_FOLLOW_LATE} days') >= datetime(?3))
+    ORDER BY createdAt, id LIMIT ?2`, applydeskHoursAgo(at, APPLYDESK_FOLLOW_WINDOW * 24), limit, at));
   let made = 0;
   for (const row of rows) {
     try {
-      const days = Math.floor((Date.parse(at) - Date.parse(row.submittedOn || row.createdAt)) / 86400000);
+      const since = (from) => { const days = Math.floor((Date.parse(at) - Date.parse(from)) / 86400000); return days + ` day${days === 1 ? '' : 's'} ago`; };
+      // The task about the silence before this one.
+      if (row.told) await stmt(db, 'DELETE FROM automation_state WHERE key = ? AND value = ?', 'applydesk-follow:' + row.id, row.told).run();
       if (await applydeskKeyedTask(env, db, at, 'applydesk-follow:' + row.id, 'Follow up: ' + row.company,
-        `${row.customer} applied for the ${row.role} role at ${row.company} ${days} day${days === 1 ? '' : 's'} ago and the employer has not replied.\nOpen it in the Apply queue: ${applydeskQueueLink(env, row.matchId)}`, todayInDublin(), { customer: row.candidateId, role: row.matchId })) made += 1;
+        `${row.customer} applied for the ${row.role} role at ${row.company} ${since(row.submittedOn || row.createdAt)} and the employer has not replied${row.word ? '. Their last word was ' + since(row.word) : ''}.\nOpen it in the Apply queue: ${applydeskQueueLink(env, row.matchId)}`, todayInDublin(), { customer: row.candidateId, role: row.matchId })) made += 1;
     } catch (error) { console.error('ApplyJet follow-up failed:', error?.name || 'Error'); }
   }
   return { made, more: rows.length >= limit && made > 0 };
@@ -1617,49 +1617,56 @@ async function applydeskMailTick(env, at = now(), { limit = APPLYDESK_MAIL_BOXES
   const db = env.DB;
   const result = { read: 0, followUps: 0 };
   const room = () => (meter ? cap - meter.used : Infinity);
+  // Without a meter there is no processor time to save either (the checks).
+  const load = meter ? { mails: APPLYDESK_MAIL_FULL, letters: APPLYDESK_MAIL_FULL_LETTERS } : { mails: Infinity, letters: Infinity };
   const before = applydeskHoursAgo(at, APPLYDESK_MAIL_MINUTES / 60);
   // Gmail calls are not D1 calls: they count on the same meter through the env's mailMeter (see jobGoogleJson).
   const menv = meter ? Object.create(env, { mailMeter: { value: meter } }) : env;
+  const items = () => Math.min(APPLYDESK_FOLLOW_ITEMS, Math.floor((room() - 1) / APPLYDESK_FOLLOW_CALLS));
+  const follow = async () => {
+    if (items() < 1) return;
+    const moves = Math.min(APPLYDESK_FOLLOW_ITEMS, room() - 1);
+    const moved = await applydeskFollowSent(db, at, moves);
+    const done = moved === moves || items() < 1 ? { made: 0, more: true } : await applydeskFollowUps(env, db, at, items());
+    result.followUps = done.made;
+    if (!done.more) {
+      const told = items();
+      if (told < 1 || await applydeskUnread(env, db, at, told) === told) done.more = true;
+    }
+    // Not stamped while the limit cut the list short: the next run carries on instead of waiting an hour.
+    if (!done.more) {
+      await stmt(db, `INSERT INTO automation_state (key, value, updated_at) VALUES ('applydesk_mail_at', ?1, ?1)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, at).run();
+    }
+  };
   try {
+    const stamp = await stmt(db, "SELECT value FROM automation_state WHERE key = 'applydesk_mail_at'").first(), followDue = !stamp || stamp.value <= before;
+    // While the hourly follow-ups are due, they go first in every second run: many mailboxes, or a very full one, must not keep them waiting for ever, nor they the mailboxes.
+    const followFirst = followDue && Math.floor(Date.parse(at) / 300000) % 2 === 1;
+    if (followFirst) await follow();
     if (jobMailboxEnabled(env) && limit > 0) {
-      const boxes = await all(stmt(db, `SELECT b.candidate_id AS candidateId, c.email, s.value AS previous FROM job_mailboxes b JOIN candidates c ON c.id = b.candidate_id
+      const boxes = await all(stmt(db, `SELECT b.candidate_id AS candidateId, c.email FROM job_mailboxes b JOIN candidates c ON c.id = b.candidate_id
         LEFT JOIN automation_state s ON s.key = 'applydesk-mail:' || b.candidate_id
         WHERE b.disconnected_at IS NULL AND b.encrypted_token <> '' AND (s.value IS NULL OR s.value <= ?1)
           AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = b.candidate_id)
         ORDER BY s.value IS NOT NULL, s.value, b.candidate_id LIMIT ?2`, before, Math.min(limit, APPLYDESK_MAIL_BOXES)));
       for (const box of boxes) {
-        if (room() < APPLYDESK_MAIL_CALLS) break;
+        // One that could open nothing is not started: it keeps its place at the front of the next run.
+        if (room() < APPLYDESK_MAIL_CALLS || load.mails <= 0 || load.letters <= 0) break;
         await stmt(db, `INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?2)
           ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, 'applydesk-mail:' + box.candidateId, at).run();
         result.read += 1;
-        // The service's own sends first, row by row while a row's worst case still fits; then the Applied roles. Work the budget cut
-        // short leaves the mailbox due again (the previous stamp is put back) so the next tick carries on.
+        // The service's own sends first, row by row while a row's worst case still fits; then the Applied roles. Work the budget cut short leaves
+        // the mailbox due again, behind the ones that wait longer: hundreds of new emails in one mailbox do not keep the others from being read.
         let complete = true;
-        if (!meter || room() >= APPLYDESK_REPLY_ROW_CALLS + 2) {
-          try { if (await jobReadReplies(menv, box.email, 8, meter ? { room, row: APPLYDESK_REPLY_ROW_CALLS } : null)) complete = false; }
-          catch (error) { console.error('ApplyJet mailbox read failed:', error?.name || 'Error'); }
-        } else complete = false;
-        try { if (!await applydeskReadApplied(menv, db, box.candidateId, at, room)) complete = false; }
+        try { if (await jobReadReplies(menv, box.email, 8, meter ? { room, row: APPLYDESK_REPLY_ROW_CALLS } : null)) complete = false; }
+        catch (error) { console.error('ApplyJet mailbox read failed:', error?.name || 'Error'); }
+        try { if (!await applydeskReadApplied(menv, db, box.candidateId, at, room, load)) complete = false; }
         catch (error) { console.error('ApplyJet mail tracking failed:', error?.name || 'Error'); }
-        if (!complete) {
-          if (box.previous) await stmt(db, 'UPDATE automation_state SET value = ?1, updated_at = ?1 WHERE key = ?2', box.previous, 'applydesk-mail:' + box.candidateId).run();
-          else await stmt(db, 'DELETE FROM automation_state WHERE key = ?', 'applydesk-mail:' + box.candidateId).run();
-        }
+        if (!complete) await stmt(db, 'UPDATE automation_state SET value = ?1, updated_at = ?1 WHERE key = ?2', before, 'applydesk-mail:' + box.candidateId).run();
       }
     }
-    const stamp = await stmt(db, "SELECT value FROM automation_state WHERE key = 'applydesk_mail_at'").first();
-    const items = () => Math.min(APPLYDESK_FOLLOW_ITEMS, Math.floor((room() - 1) / APPLYDESK_FOLLOW_CALLS));
-    if ((!stamp || stamp.value <= before) && items() >= 1) {
-      const moves = Math.min(APPLYDESK_FOLLOW_ITEMS, room() - 1);
-      const moved = await applydeskFollowSent(db, at, moves);
-      const done = moved === moves || items() < 1 ? { made: 0, more: true } : await applydeskFollowUps(env, db, at, items());
-      result.followUps = done.made;
-      // Not stamped while the limit cut the list short: the next tick carries on instead of waiting an hour.
-      if (!done.more) {
-        await stmt(db, `INSERT INTO automation_state (key, value, updated_at) VALUES ('applydesk_mail_at', ?1, ?1)
-          ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, at).run();
-      }
-    }
+    if (followDue && !followFirst) await follow();
   } finally { /* nothing to undo: the meter rides on env */ }
   return result;
 }

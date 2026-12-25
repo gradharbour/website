@@ -16,6 +16,7 @@
 <script type="module" src="staff-whatsapp.js"></script>
 <script type="module" src="/staff-inbox.js"></script>
 <script type="module" src="/staff-mail-drafts.js"></script>
+<script type="module" src="/staff-mail.js"></script>
 <script type="module" src="/staff-jobs-found.js"></script>
 <script type="module" src="/staff-hiring-contacts.js"></script>
 <script type="module" src="/staff-reporting.js"></script>
@@ -155,6 +156,7 @@
   <button type="button" data-panel="enquiries" aria-pressed="false"><span>Website</span><span class="crm-col-count" hidden></span></button>
   <button type="button" data-panel="inbox" aria-pressed="false" data-need="ops" hidden><span>Support</span><span class="crm-col-count" hidden></span></button>
   <button type="button" data-panel="mail-drafts" aria-pressed="false" data-need="ops" hidden><span class="crm-long">Emails to approve</span><span class="crm-short">Approve</span><span class="crm-col-count" hidden></span></button>
+  <button type="button" data-panel="employer-emails" aria-pressed="false" data-need="ops" hidden><span class="crm-long">Employer emails</span><span class="crm-short">Employers</span><span class="crm-col-count" hidden></span></button>
 </div>
 <section class="portal-panel" id="unified-inbox" aria-label="All in one" data-need="bookings" hidden></section>
 <section class="portal-panel is-off" id="enquiries" aria-labelledby="enquiries-title">
@@ -191,6 +193,13 @@
     <label class="crm-check"><input type="checkbox" id="drafts-support-ai">Answers to support@ mail, written by AI from the published library</label>
     <p id="drafts-ai-note" class="crm-meta" hidden></p>
   </details>
+</section>
+<section class="portal-panel is-off" id="employer-emails" data-need="ops" hidden aria-labelledby="employer-emails-title">
+  <h2 id="employer-emails-title">Employer emails</h2><p>Answers from employers, out of the customers' job mailboxes. A clear one moves its role by itself. These need a person.</p>
+  <button class="button secondary" id="refresh-employer-emails" type="button">Refresh</button>
+  <p id="employer-emails-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
+  <ul id="employer-emails-list" class="portal-list" data-compact="6"></ul>
+  <details class="s-fold crm-done" id="employer-emails-fold" hidden><summary>Answered lately</summary><ul id="employer-emails-done" class="portal-list" data-compact="6"></ul></details>
 </section>
 <section class="portal-panel is-off" id="inbox" data-need="ops" hidden aria-labelledby="support-title">
   <h2 id="support-title">Support</h2><p>Customers wrote these in their dashboard or by email to support@gradharbour.com.</p>

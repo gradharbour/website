@@ -358,6 +358,13 @@
       "when": 1800547200000,
       "tag": "0053_role_timeline",
       "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "6",
+      "when": 1800633600000,
+      "tag": "0060_employer_emails",
+      "breakpoints": true
     }
   ]
 }

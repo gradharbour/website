@@ -161,7 +161,7 @@ function employerSql(column, steps) {
   const [inside, outside] = [true, false].map((wanted) => Object.keys(EMPLOYER_STEP).filter((kind) => steps.includes(EMPLOYER_STEP[kind]) === wanted));
   return steps.includes('reply') ? `${column} NOT IN (${kinds(outside)})` : `${column} IN (${kinds(inside)})`;
 }
-// The engine sorts messages by their subject. When the team put the status back below what it read, it was none, also when the application
+// The engine can misread a message. When the team put the status back below what it read, it was none, also when the application
 // was refused or withdrawn after that, as in statusSteps. (An update that is wrong is deleted.) An invitation that was cancelled later was
 // one: its date stays with the application. events: the status changes of the application.
 const employerMisread = (step, row, date, events) => Boolean(row.applicationId) && !row[step + 'At'] && [{ status: row.status, date }, ...events]
@@ -180,6 +180,12 @@ function firstReachSql(step, { only = false } = {}) {
       SELECT u.received_at AS at FROM application_updates u WHERE u.application_id = a.id AND ${employerSql('u.category', steps)}
       UNION ALL SELECT e.received_at FROM job_mail_events e WHERE e.work_id = a.match_id AND (${mail})) x)`;
 }
+// When the employer of the application a first said no, in the same record: their message, or the day the team marked it.
+const firstNoSql = () => `(SELECT MIN(x.at) FROM (SELECT u.received_at AS at FROM application_updates u WHERE u.application_id = a.id AND u.category = 'rejection'
+      UNION ALL SELECT e.received_at FROM job_mail_events e WHERE e.work_id = a.match_id AND e.category = 'rejected' AND a.status = 'rejected'
+      UNION ALL SELECT s.occurred_at FROM application_status_events s WHERE s.application_id = a.id AND s.status = 'rejected' AND a.status = 'rejected') x)`;
+// How many days from the day it was sent until the first reply (firstReachSql), never below 0: a reply can carry only a day.
+const replyDaysSql = (reply) => `MAX(0, julianday(${reply}) - julianday(${SENT_DAY}))`;
 // A role still waiting for the team's decision (m: matches). One the Apply queue closed is not waiting for anybody, such as
 // a duplicate it dropped: no screen offers a decision for it (QA 23 Dec 2026, F3). A role the customer stopped is declined, so withdrawn_at
 // changes nothing here: with it the database finds these few roles in an index of their own (matches_waiting) and not among all roles.
@@ -596,7 +602,8 @@ async function founderOverview(db) {
         COUNT(CASE WHEN ${SENT_DAY} >= ?3 AND (COALESCE(a.first_interview_at, a.first_offer_at) IS NOT NULL
           OR EXISTS (SELECT 1 FROM application_updates u WHERE u.application_id = a.id AND ${employerSql('u.category', progressFrom('reply'))})
           OR EXISTS (SELECT 1 FROM job_mail_events e WHERE e.work_id = a.match_id AND ${employerSql('e.category', progressFrom('reply'))})) THEN 1 END) AS replies,
-        COUNT(CASE WHEN ${could} AND ${firstReachSql('interview')} >= ?4 THEN 1 END) AS interviews, COUNT(CASE WHEN ${could} AND ${firstReachSql('offer')} >= ?4 THEN 1 END) AS offers
+        COUNT(CASE WHEN ${could} AND ${firstReachSql('interview')} >= ?4 THEN 1 END) AS interviews, COUNT(CASE WHEN ${could} AND ${firstReachSql('offer')} >= ?4 THEN 1 END) AS offers,
+        COUNT(CASE WHEN ${SENT_DAY} >= ?3 THEN ${firstNoSql()} END) AS noes, ROUND(AVG(CASE WHEN ${SENT_DAY} >= ?3 THEN ${replyDaysSql(firstReachSql('reply'))} END)) AS replyDays
       FROM applications a`, today, week.startDay, sinceDay(29), since(29), since(31)),
     one(`SELECT COUNT(CASE WHEN d.delivery_day >= ?1 THEN 1 END) AS today, COUNT(CASE WHEN d.delivery_day >= ?2 THEN 1 END) AS week, COUNT(CASE WHEN d.delivery_day >= ?3 THEN 1 END) AS month,
         COUNT(CASE WHEN d.delivery_day >= ?3 AND EXISTS (SELECT 1 FROM job_mail_events e WHERE e.work_id = d.id AND ${employerSql('e.category', progressFrom('reply'))}) THEN 1 END) AS replies
@@ -633,6 +640,9 @@ async function founderOverview(db) {
       replyRate: month ? Math.round((replies / month) * 100) : null,
       interviews: own?.interviews || 0,
       offers: own?.offers || 0,
+      // Of the applications sent in the last 30 days, as the reply rate.
+      noes: own?.noes || 0,
+      replyDays: own?.replyDays ?? null,
       newLeads: leads?.total || 0,
       callsToday: calls?.total || 0,
     },

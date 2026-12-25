@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 const bundle = new URL('../dist/server/index.js', import.meta.url);
 const probeFile = new URL('../dist/server/engine-fixes-probe.mjs', import.meta.url);
 await writeFile(probeFile, (await readFile(bundle, 'utf8')).replace('export default createWorker(',
-  'export const __probe = { mailKind: applydeskMailKind, cloudCheck: applydeskCloudCheck, confirmed: applydeskSubmitConfirmed, duplicateOf: applydeskDuplicateOf,'
+  'export const __probe = { mailKind: jobReplyKind, cloudCheck: applydeskCloudCheck, confirmed: applydeskSubmitConfirmed, duplicateOf: applydeskDuplicateOf,'
   + ' cloudInput: applydeskCloudInput, pack: applydeskPack };\nexport default createWorker('));
 const { __probe, default: worker } = await import(probeFile.href);
 await rm(probeFile);
@@ -198,18 +198,22 @@ assert.equal(await __probe.duplicateOf(DB, 'eva', otherTitle), null, 'another jo
 assert.equal(sql.prepare('SELECT state FROM applydesk_queue WHERE match_id = ?').get(sameTitle).state, 'closed');
 assert.equal(sql.prepare('SELECT state FROM applydesk_queue WHERE match_id = ?').get(otherTitle).state, 'ready-to-decide');
 
-// 49: more replies are sorted: next steps, phone screens, calendar invites, online tests, offers.
+// 49: the answers to an application that we sent by email are read by the rules of every employer's email (check-mail-rules.mjs). What those do not say for sure
+// is 'review': a person reads it. The website's own lists of words, which took a phone screen or a calendar title for an interview, are gone.
 for (const [subject, snippet, kind] of [
   ['Next steps for your application', 'We would like to arrange a short call with you.', 'interview'],
-  ['Your application to Acme', 'We would like to invite you to a phone screen with our recruiter.', 'interview'],
-  ['Invitation: Chat with Acme @ Tue 3pm - 3:30pm (IST)', 'You have been invited to the following event.', 'interview'],
+  ['Your application to Acme', 'We would like to invite you to a phone screen with our recruiter.', 'review'],
+  ['Invitation: Chat with Acme @ Tue 3pm - 3:30pm (IST)', 'You have been invited to the following event.', 'review'],
   ['Acme: next stage', 'Please complete the online test by Friday. You will find the HackerRank link below.', 'assessment'],
-  ['Your Codility assessment', '', 'assessment'],
+  ['Your Codility assessment', '', 'review'],
   ['Good news from Acme', 'We are delighted to offer you the position of Data Analyst.', 'offer'],
   ['Thank you for applying', 'Thank you for applying. Next steps: our team will review your application.', 'receipt'],
-  ['Update on your application', 'Unfortunately we will not be moving forward. Thank you for your interest.', 'rejected'],
+  ['Update on your application', 'Unfortunately we will not be moving forward. Thank you for your interest.', 'review'],
+  ['Update on your application', 'Unfortunately, you have not been selected for this position.', 'rejected'],
+  ['Interview cancelled: Data Analyst', 'We have to cancel the interview.', 'interview-cancelled'],
+  ['Your availability', 'When are you free next week?', 'availability'],
   ['Update on your application', 'A note about our office opening hours.', 'review'],
-]) assert.equal(__probe.mailKind(subject, snippet), kind, subject + ' / ' + snippet);
+]) assert.equal(__probe.mailKind({ id: 'a1', company: 'Acme', role: 'Data Analyst' }, 'Acme Talent <talent@acme.example>', subject, snippet), kind, subject + ' / ' + snippet);
 
 // 50: a "Log in" link in the page header is not a sign-in wall; a real wall still is.
 assert.equal(__probe.cloudCheck({ flags: [], text: 'Careers  Jobs  Log in\nData Analyst\nApply for this job\nFirst name\nEmail' }), null);

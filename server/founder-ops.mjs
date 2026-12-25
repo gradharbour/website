@@ -271,9 +271,10 @@ async function founderWeekData(env, at) {
       (SELECT COUNT(*) FROM customer_services WHERE removed_at IS NULL AND purchased_on BETWEEN ?2 AND ?3) AS started,
       (SELECT COUNT(*) FROM applications a WHERE ${SENT_DAY} BETWEEN ?2 AND ?3) AS applications,
       (SELECT COUNT(*) FROM staff_tasks WHERE status <> 'done' AND title = ?4) AS refundChecks`, today, from, to, REFUND_TITLE),
-    // Applications that got their first reply, invitation or offer this week, not messages: two about one interview are one interview.
-    stmt(db, `SELECT ${['reply', 'interview', 'offer'].map((step) => `COUNT(CASE WHEN ${step} >= ?1 AND ${step} < ?2 THEN 1 END) AS ${step}`).join(', ')}
-      FROM (SELECT ${firstReachSql('reply')} AS reply, ${firstReachSql('interview', { only: true })} AS interview, ${firstReachSql('offer')} AS offer FROM applications a)`, start, end),
+    // Applications that got their first reply, interview, offer or no this week, not messages: two about one interview are one interview. The rule is that of the
+    // customer's page, their reports and Overview. Only the refund check below asks for the invitation itself.
+    stmt(db, `SELECT ${['reply', 'interview', 'offer'].map((step) => `COUNT(CASE WHEN ${step} >= ?1 AND ${step} < ?2 THEN 1 END) AS ${step}`).join(', ')}, COUNT(CASE WHEN no >= ?1 AND no < ?2 THEN 1 END) AS noes, ROUND(AVG(CASE WHEN reply >= ?1 AND reply < ?2 THEN days END)) AS days
+      FROM (SELECT *, MAX(0, julianday(reply) - julianday(sent)) AS days FROM (SELECT ${SENT_DAY} AS sent, ${firstReachSql('reply')} AS reply, ${firstReachSql('interview')} AS interview, ${firstReachSql('offer')} AS offer, ${firstNoSql()} AS no FROM applications a))`, start, end),
     stmt(db, `SELECT kind, SUM(used) AS used, SUM(refused) AS refused, SUM(tokens) AS tokens, SUM(cost_cents) AS costCents FROM ops_usage
       WHERE day BETWEEN ? AND ? GROUP BY kind`, from, to),
     // Live Application Support periods that end in the next 14 days: refund risk when they have no interview yet.
@@ -283,7 +284,7 @@ async function founderWeekData(env, at) {
   ])).map((result) => result.results || []);
   const interviews = await refundInterviews(db, ending);
   const of = (kind) => usage.find((row) => row.kind === kind) || { used: 0, refused: 0, tokens: 0, costCents: 0 };
-  return { from, to, ...counts[0], replies: answers[0].reply, interviews: answers[0].interview, offers: answers[0].offer, atRisk: ending.filter((period) => !interviews.get(period.id)).length, ending: ending.length,
+  return { from, to, ...counts[0], replies: answers[0].reply, interviews: answers[0].interview, offers: answers[0].offer, noes: answers[0].noes, replyDays: answers[0].days, atRisk: ending.filter((period) => !interviews.get(period.id)).length, ending: ending.length,
     whatsapp: of('whatsapp-ai'), cloud: of('cloud-run') };
 }
 
@@ -297,8 +298,10 @@ function founderWeekMail(env, data) {
     '', 'Results',
     '- Applications sent: ' + (data.applications || 0),
     '- Employer replies: ' + (data.replies || 0) + ' (reply rate ' + pct(data.replies || 0, data.applications || 0) + ')',
-    '- Interview invitations: ' + (data.interviews || 0) + ' (interview rate ' + pct(data.interviews || 0, data.applications || 0) + ')',
+    '- Days from sending until the first reply, on average: ' + (data.replyDays ?? 'no reply this week'),
+    '- Interviews: ' + (data.interviews || 0) + ' (interview rate ' + pct(data.interviews || 0, data.applications || 0) + ')',
     '- Offers: ' + (data.offers || 0),
+    '- Answers that were a no: ' + (data.noes || 0),
     '', 'Refund risk (Interview Guarantee)',
     '- Application Support periods ending in the next ' + REFUND_ASK_DAYS + ' days with no interview invitation yet: ' + data.atRisk + ' of ' + data.ending,
     '- Refund checks open: ' + (data.refundChecks || 0),
@@ -307,7 +310,7 @@ function founderWeekMail(env, data) {
     '- Cloud runs: ' + (data.cloud.used || 0) + ' customer runs' + (data.cloud.refused ? ', ' + data.cloud.refused + ' stopped by the limit' : ''),
     '- Recorded spend: ' + (cost ? euro(cost) : 'none recorded this week'),
     '- Cost per customer: ' + (cost && data.customers ? euro(Math.round(cost / data.customers)) : 'not enough recorded spend yet'),
-    '', 'Rates count this week\'s replies and invitations against this week\'s applications. Spend counts only what the cloud run reported.',
+    '', 'Rates count this week\'s replies and interviews against this week\'s applications. Spend counts only what the cloud run reported.',
     'Open Operations: ' + automationOrigin(env) + '/staff#today', '', 'This email names no customer.'];
   return { subject: ('GradHarbour weekly report ' + data.from + ' to ' + data.to).slice(0, 140), text: lines.join('\n') };
 }

@@ -2,7 +2,7 @@
 
 Every D1 table, with what it is for, who writes and reads it, whether it holds personal data and how it is removed. Part of the set [ARCHITECTURE.md](ARCHITECTURE.md), [DATA-MODEL.md](DATA-MODEL.md), [WORKFLOWS.md](WORKFLOWS.md). See also [DATA-STORAGE.md](DATA-STORAGE.md).
 
-Sources: the migrations `drizzle/0000` to `drizzle/0053` and a search of `server/*.mjs` for each table name. "Written by" and "read by" name the module (file `server/<name>.mjs`) that has an `INSERT`, `UPDATE` or `DELETE` (write) or a `FROM` or `JOIN` (read) on the table. A module list ending in "and others" is shortened. Column lists show the key columns, not every column. `agent_records` and `agent_records_extra` are written with a table name built in code, so the search shows no writer; their writer is `agents.mjs`.
+Sources: the migrations `drizzle/0000` to `drizzle/0060` and a search of `server/*.mjs` for each table name. "Written by" and "read by" name the module (file `server/<name>.mjs`) that has an `INSERT`, `UPDATE` or `DELETE` (write) or a `FROM` or `JOIN` (read) on the table. A module list ending in "and others" is shortened. Column lists show the key columns, not every column. `agent_records` and `agent_records_extra` are written with a table name built in code, so the search shows no writer; their writer is `agents.mjs`.
 
 State: 99 tables with `0052`, which adds only one column, the order of the menu of a teammate. All of them are on the live database (25 December 2026). The 80 tables up to `0034` are described first here, later ones where they belong. Migrations `0033` (`inbound_mail`) and `0034` (`applydesk_cloud_sessions`) are on the branch `apply-desk-autopilot-design` and not applied to the live database. All other tables are live (migration `0032` applied with PR 46). The ApplyJet autopilot (Tasks 1 to 10 and 13 to 20) is built and reviewed on the branch and adds no table after `0034`; the cloud run writes one `applydesk_runs` row per customer through `POST /api/agent/runs`.
 
@@ -94,6 +94,7 @@ In short: a customer (`candidates`) has a profile, CVs and saved application det
 | `role_adverts` | The text of the advert of a role (`0053`), for the team only, shown as text and never as HTML | `match_id`, `body` (at most 60,000 characters), `agent`, `read_at` | `role-timeline` | `role-timeline` | No | Not in the backup, the tool can send it again. Account deletion; goes with its role |
 | `application_status_events` | Status history of an application | `application_id`, `status`, `occurred_at` | `application-admin` | `tracking`, `customer-services`, `workflow` | Yes | Account deletion |
 | `application_updates` | Replies and follow-ups on an application (sender, subject, time, source) | `application_id`, `candidate_id`, `source`, `category`, `sender`, `subject`, `record_key` | `customer-links`, `interviews`, `application-admin` | `agents`, `applydesk-autopilot`, `customer-links`, `interviews`, `job-updates`, `workflow` and others | Yes | Account deletion |
+| `employer_mails` | What an employer's email said and what followed from it (`0060`): sender, subject, day and the one or two sentences that decided, never the email. Team only; the customer's data download has the sentences | `candidate_id`, `application_id`, `choices_json`, `said`, `why`, `state`, `answer`, `before_json` | `employer-mail` | `employer-mail`, `applydesk-autopilot`, `interviews`, `application-admin` | Yes | Account deletion |
 | `support_messages` | Customer's dashboard messages to the team, with the team's reply | `id`, `candidate_id`, `match_id` (`0048`: the application it is about, when the customer chose one), `message`, `reply`, `replied_at`, `assignee_email` (`0049`: its own person, team only) | `candidates`, `staff`, `team-work`, `support-inbox`, `details-checklist`, `applydesk-autopilot` | `staff`, `crm`, `support-history`, `customer-file`, `workflow` | Yes | Account deletion |
 | `support_replies` | Thread of replies to a support message | `message_id`, `reply`, `actor_email` | `staff`, `candidates`, `details-checklist`, `applydesk-autopilot`, `application-admin` | `staff`, `customer-file`, `support-history` | Yes | `ON DELETE CASCADE` from `support_messages`; also in deletion |
 | `inbound_mail` | Mail received at `support@` (branch, `0033`) | `message_id`, `from_address`, `subject`, `body`, `candidate_id`, `status` | `public`, `support-inbox` | `public`, `support-inbox` | Yes | Mail with no customer (`candidate_id` empty) is deleted after 90 days by the daily cron. A customer's mail goes with account deletion. |
@@ -254,14 +255,16 @@ ApplyJet (`applydesk-autopilot.mjs`, `details-checklist.mjs`):
 | `applydesk-remind-at`, `applydesk-remind-try`, `applydesk-remind-look`, `applydesk-remind-marked` | When the team's reminder about all waiting roles last went, how often it failed since, when the waiting roles were last marked for going back, and the last look that found nothing to say | No (no customer data) |
 | `applydesk-run-fail:<candidateId>` | Three failed runs in a row were told to the owner; gone after a clean run | Yes |
 | `applydesk-mail:<candidateId>` | Mail tick state for the customer's mailbox | Yes |
-| `applydesk-mail-cursor:<candidateId>` | Mail tick cursor | Yes |
+| `applydesk-mail-cursor:<candidateId>` | The job mailbox was read to its end up to this time | Yes |
+| `applydesk-mail-pass:<candidateId>` | Where a reading of the mailbox that took more than one run goes on | Yes |
+| `applydesk-unread:<candidateId>` | The lead was told that the mailbox could not be read for a day. Removed when it is read again | Yes |
 | `applydesk-mbox:<candidateId>`, `applydesk-mbox-try:<candidateId>:<...>`, `applydesk-mbox-task:<candidateId>:<...>` | Mailbox health markers | Yes |
 | `applydesk-weekly:<candidateId>`, `applydesk-weekly-try:<candidateId>:<...>` | Markers of the ApplyJet weekly email, which was removed on 23 Dec 2026. Nothing writes them any more | Yes |
 | `applydesk-pause-mail:<candidateId>` | The email "paused" waits: it goes out when the pause has lasted 10 minutes | Yes |
 | `applydesk-start-mail:<candidateId>` | The email "started" waits after a start in Control: the 5-minute job sends it | Yes |
 | `applydesk-seen:<hash>` | A mail message already handled (hash of candidate and message id) | No (hash only) |
-| `applydesk-reply:<applicationId>` | A reply task already created | Yes |
-| `applydesk-follow:<applicationId>` | The follow-up task already created | Yes |
+| `applydesk-reply:<applicationId>` | Old rows: a reply task was created. Nothing writes them since `employer_mails` (`0060`) | Yes |
+| `applydesk-follow:<applicationId>` | The follow-up task of the last silence of this employer was made at this time | Yes |
 | `applydesk-code-ask:<matchId>:<state_at>` | Old rows: the email asking the customer for a code was sent. Nothing writes them since 23 Dec 2026 | Yes |
 | `applydesk-digest-at`, `applydesk-digest-seen` | When the hourly needs-a-person digest last went and what it listed. One of each for every person, with `:<staff email>` at the end | No (no customer data) |
 | `work-day:<Irish date>:<staff email>` | The morning email of that day for this teammate: the number of tries, then `sent` | No (no customer data) |
@@ -339,5 +342,6 @@ Both use `server/forget.mjs`, which decides what is this person's and what may b
 | `0051` | The list of runs in Control: two indexes, on `applydesk_runs` and `engine_runs` (add-only) |
 | `0052` | The order of the menu of Operations: `menu` on `staff_people` (add-only) |
 | `0053` | Timelines of the team: new `role_notes` with two triggers that keep a note that is written over, new `role_adverts`, `offer_terms` and `offer_until` on `applications` with an index, and two triggers that finish the task to answer an offer (`offer_answered`, `offer_gone`) (add-only) |
+| `0060` | What an employer's email said and what followed from it: new `employer_mails` (add-only) |
 
 The assignment of a few tables to a migration in this list is approximate where one migration also altered older tables. The authoritative source is the SQL in `drizzle/`.

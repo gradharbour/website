@@ -1,5 +1,5 @@
-// Operations > Messages. A switch chooses one of four lists: All in one, Website (staff-crm.js), Support (staff-support.js) and
-// Emails to approve (staff-mail-drafts.js). "All in one" is made here: website messages, support, WhatsApp and employer updates in
+// Operations > Messages. A switch chooses one of five lists: All in one, Website (staff-crm.js), Support (staff-support.js),
+// Emails to approve (staff-mail-drafts.js) and Employer emails (staff-mail.js). "All in one" is made here: website messages, support, WhatsApp and employer updates in
 // one list, newest first, with the chosen one open beside it (on a phone: in its place). It uses the rows of the channels' own lists,
 // so a message is answered or changed the same way in both.
 import { api, byId, plainText } from '/portal-shared.js';
@@ -21,9 +21,16 @@ function showPanel(id) {
     item.setAttribute('aria-pressed', String(chosen));
     byId(item.dataset.panel).classList.toggle('is-off', !chosen);
   }
+  showChosen();
 }
 
-// #enquiries, #inbox, #mail-drafts and #unified-inbox open their list, and so does an address inside one of them: alerts, emails and
+// On a phone the row is wider than the screen: the chosen button comes to its middle, again when a number arrives and moves it.
+function showChosen() {
+  const item = tabs.querySelector('[aria-pressed="true"]');
+  if (item) tabs.scrollLeft += item.getBoundingClientRect().left - tabs.getBoundingClientRect().left - (tabs.clientWidth - item.offsetWidth) / 2;
+}
+
+// #enquiries, #inbox, #mail-drafts, #employer-emails and #unified-inbox open their list, and so does an address inside one of them: alerts, emails and
 // other tabs link to these. #messages keeps the list that was open. staff-views.js opened the tab itself a moment before.
 function follow() {
   const target = byId(location.hash.slice(1).split('?')[0]);
@@ -42,6 +49,7 @@ function startSwitch() {
       history.replaceState(history.state, '', '#' + item.dataset.panel);
     });
   }
+  if (window.ResizeObserver) { const watch = new ResizeObserver(showChosen); for (const item of [tabs, ...tabs.querySelectorAll('button')]) watch.observe(item); }
   window.addEventListener('hashchange', follow);
   // The address the page was opened with: once more after the tab is open (for the scrolling), and now, because this file can finish
   // loading after the page has already said that it is ready.

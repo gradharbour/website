@@ -12,9 +12,9 @@ const LIVE_LINES = 50; // more news than this: the screen reads itself again
 // nothing on a screen. check-live.mjs fails when the server writes an action that is not here.
 const LIVE_AREAS = [
   { area: 'queue', words: ['ApplyJet', 'Match added', 'Tailored Word CV added', 'Roles evaluated', 'Hiring contact', 'Jobs found added to the list', 'Jobs found taken off the list', 'Role closed with its advert', 'Role put back on the list',
-    'Note added to a role', 'Note taken off a role', 'Advert kept'],
+    'Note added to a role', 'Note taken off a role', 'Advert kept', 'Employer email waits', 'Employer email answered'],
     page: ['ApplyJet team approved a role', 'ApplyJet team declined a role', 'ApplyJet moved a role to', 'ApplyJet recorded', 'Tailored CV added', 'Cover letter added', 'Job closed', 'Past application imported',
-      'Application recorded', 'Application updated', 'Application submitted by the engine', 'Application withdrawn', 'Application emailed to the employer', 'Employer update', 'Customer stopped the application'] },
+      'Application recorded', 'Application updated', 'Application submitted by the engine', 'Application withdrawn', 'Application emailed to the employer', 'Employer update', 'Employer email taken back', 'Customer stopped the application'] },
   { area: 'engine', words: ['ApplyJet started', 'ApplyJet paused', 'ApplyJet daily cap', 'Changed ApplyJet settings', 'Changed the engine settings', 'Asked the engine', 'Took an order back from the engine', 'Run summary',
     'Facts drafted', 'Facts confirmed', 'Facts changed', 'Agent key', 'Engine integration switched', 'Resumed integration', 'Paused integration'] },
   { area: 'jobs', words: ['Jobs received from Scrape Studio', 'Scrape Studio answered a request', 'Asked Scrape Studio', 'Cancelled a Scrape Studio request',

@@ -199,6 +199,8 @@ function mainOf(item) {
       ...(left > -60 && item.link ? [join(item)] : [])];
     return left <= 60 && item.link ? [join(item)] : [press('Open', () => OPEN.call(item), callName(item))];
   }
+  // An employer's email that a person has to read is answered in its box (staff-mail.js), and the answer finishes the task.
+  if (item.kind === 'task' && /^mail-[0-9a-f]{32}$/.test(item.id)) return [press('Read', () => OPEN.task(item), about)];
   if (item.kind === 'task') return [press('Done', () => taskDone(item), about)];
   return [press(BUTTON[item.kind] || 'Open', () => OPEN[item.kind](item), about)];
 }

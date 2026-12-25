@@ -232,6 +232,9 @@ async function staffInterviewRoute(request, env, user, updateId) {
       stmt(db, 'UPDATE application_updates SET meeting_json = ?1 WHERE id = ?2 AND meeting_json IS ?3 RETURNING id', wanted && JSON.stringify(wanted), row.id, row.meeting),
       trackActivity(db, user.isAgent ? 'agent' : 'staff', user, wanted ? 'Employer update interview saved' : 'Employer update interview removed', row.applicationId, at,
         { candidateId: row.candidateId, afterWrite: true, details: { state: wanted?.state || null, start: wanted?.start || null, before: before?.start || null } }),
+      // An invitation that named no day made a task to write it down (employer-mail.mjs): that is done now.
+      ...(wanted?.start ? [stmt(db, `UPDATE staff_tasks SET status = 'done', done_at = ?1, updated_at = ?1 WHERE status <> 'done' AND substr(title, 1, 16) = 'Write down when:'
+        AND id = (SELECT task_id FROM employer_mails WHERE update_id = ?2) AND EXISTS (SELECT 1 FROM application_updates WHERE id = ?2 AND meeting_json = ?3)`, at, row.id, JSON.stringify(wanted))] : []),
     ]);
     if (!saved.results?.length) fail(409, 'A teammate just changed this interview. Load it again and check it.');
     try { await mailUpdateAgain(env, row.id); } catch (error) { console.error('The email about an interview was not written again:', error?.name || 'Error'); }

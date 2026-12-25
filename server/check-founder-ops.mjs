@@ -327,7 +327,7 @@ assert(!text.includes('WhatsApp AI answers stopped'), 'a cap alert ends with its
 assert.equal(weekly.headers['idempotency-key'], 'founder-mail:week:2027-01-04');
 assert.equal(weekly.body.subject, 'GradHarbour weekly report 2026-12-28 to 2027-01-03');
 for (const line of ['- With a live paid service today: 5', '- Revenue: not recorded on the site yet (payments are not connected).',
-  '- Applications sent: 4', '- Employer replies: 4 (reply rate 100%)', '- Interview invitations: 3 (interview rate 75%)', '- Offers: 0',
+  '- Applications sent: 4', '- Employer replies: 4 (reply rate 100%)', '- Interviews: 3 (interview rate 75%)', '- Offers: 0', '- Answers that were a no: ',
   '- Application Support periods ending in the next 14 days with no interview invitation yet: 1 of 2', '- Refund checks open: 2',
   '- Cloud runs: 30 customer runs', '- Recorded spend: €2.00', '- Cost per customer: €0.40']) {
   assert(weekly.body.text.includes(line), 'the weekly report has: ' + line + '\n' + weekly.body.text);
