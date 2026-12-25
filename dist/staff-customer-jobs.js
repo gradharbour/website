@@ -8,7 +8,7 @@ import { cvPanel } from '/staff-cv-panel.js';
 import { PLACES } from '/staff-lists.js';
 import { pick } from '/staff-pick.js';
 import { addedText } from '/staff-apply-queue-rules.js';
-import { act, chip, el, facts, fold, labelled, later, line, miniForm, note, outLink, part, reached, scoreChip, shortList, stageChip, STAGE, when, words } from '/staff-customer-kit.js';
+import { act, chip, cvChip, el, facts, fold, labelled, later, line, miniForm, note, outLink, part, reached, shortList, stageChip, STAGE, when, words } from '/staff-customer-kit.js';
 
 const LIMIT = 10;
 const ENDED = ['declined', 'closed', 'withdrawn'];
@@ -31,7 +31,7 @@ export function jobsTab(pane) {
   return [later(() => pane.ask('progress'), (detail) => jobs(pane, detail), 'the roles'), fold('Add a job', '', () => addForm(pane))];
 }
 
-function jobs(pane, { applications }) {
+function jobs(pane, { applications, cvLimits }) {
   let roles = applications;
   const wanted = pane.options.job && roles.find((item) => item.id === pane.options.job || item.applicationId === pane.options.job);
   let filter = FILTERS.some(([id]) => id === pane.options.filter) ? pane.options.filter : 'applied';
@@ -76,7 +76,7 @@ function jobs(pane, { applications }) {
     const last = reached(item).submitted ? (item.submittedOn ? 'Applied ' + dateLabel(item.submittedOn) : 'Sent by email') : 'Found ' + dateLabel(item.timeline[0].date);
     const box = el('details', { class: 'cd-role', 'data-role': item.id, open: open.has(item.id) },
       el('summary', {}, el('span', { class: 'cd-role-what' }, el('strong', { text: item.role }), el('span', { text: item.company + (item.location ? ' · ' + item.location : '') })),
-        el('span', { class: 'cd-role-now' }, el('time', { text: last }), scoreChip(item.atsScore, item.atsKind), stageChip(item))));
+        el('span', { class: 'cd-role-now' }, el('time', { text: last }), cvChip(item, cvLimits), stageChip(item))));
     const fill = () => { if (box.children.length === 1) box.append(...body(item)); };
     box.addEventListener('toggle', () => { if (box.open) { open.add(item.id); fill(); } else open.delete(item.id); });
     if (box.open) fill();

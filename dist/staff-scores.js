@@ -12,7 +12,7 @@ export const points = (score, kind) => score + (SCORERS[kind]?.unit || '');
 export const scoreText = (score, kind) => scorer(kind) + ' ' + points(score, kind);
 // limits: the goal and the lowest score of one customer, when they have their own. What is not in it is the limit for everybody.
 export const limitsOf = (kind, limits = {}) => SCORERS[kind] && { goal: limits.goal ?? SCORERS[kind].goal, lowest: limits.lowest ?? SCORERS[kind].lowest };
-export const scoreTone = (score, kind, limits) => { const own = limitsOf(kind, limits); return !own ? 'muted' : score >= own.goal ? 'good' : score >= own.lowest ? 'warn' : 'bad'; };
+export const scoreTone = (score, kind, limits) => { const own = limitsOf(kind, limits); return !own ? 'muted' : score < own.lowest ? 'bad' : score < own.goal ? 'warn' : 'good'; };
 export const scoreWord = (score, kind, limits) => ({ good: 'Good', warn: 'Below the goal', bad: SCORERS[kind]?.low, muted: '' })[scoreTone(score, kind, limits)];
 export function scoreTip(score, kind) {
   const own = SCORERS[kind];

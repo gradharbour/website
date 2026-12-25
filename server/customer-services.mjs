@@ -327,12 +327,13 @@ async function customerPermission(db, candidateId) {
 
 // One customer for the team. The customer's own page is customerHome (customer-dashboard.mjs).
 async function progressFor(db, candidateId) {
-  const [applications, deliverables, sessions, permission, services] = await Promise.all([
+  const [applications, deliverables, sessions, permission, services, limits] = await Promise.all([
     customerProgress(db, candidateId, { staff: true }), listDeliverables(db, candidateId), customerSessions(db, candidateId), customerPermission(db, candidateId),
-    serviceAccessFor(db, candidateId, { staff: true })]);
+    serviceAccessFor(db, candidateId, { staff: true }), cvLimitsFor(readTogether(db).list, [candidateId])]);
   // week: this week as the dashboard's Week view counts it (customerWeek), Monday 00:00 Irish time to the next Monday.
   const { start, end } = customerWeek(todayInDublin());
-  return { permission, applications, deliverables, sessions, services, week: { start, end } };
+  // cvLimits: the goal and the lowest ATS Hound score of this customer, for the scores of their CVs.
+  return { permission, applications, deliverables, sessions, services, cvLimits: limits.get(candidateId), week: { start, end } };
 }
 
 // 1-on-1 sessions use the intro-call slot engine and the same one-booking-per-slot index.

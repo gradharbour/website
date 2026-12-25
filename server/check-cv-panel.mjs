@@ -118,6 +118,17 @@ put("INSERT INTO engine_settings (candidate_id, settings_json, version, updated_
 const own = await call('/api/staff/cvs/plain');
 assert.deepEqual([own.score.goal, own.score.lowest], [90, 70]);
 assert.equal((await call('/api/staff/cvs/new')).score.goal, 88, 'the goal it was measured against stays');
+// A row of the Apply queue and the tabs of the customer get the same limits as the ring in the panel: one CV has one verdict on a screen.
+const rowLimits = async (id) => (await call('/api/staff/apply-queue/' + id)).item.atsLimits;
+assert.deepEqual(await rowLimits('m1'), { goal: 88, lowest: 70 });
+put("UPDATE matches SET review_cv_id = 'plain' WHERE id = 'm1'");
+assert.deepEqual(await rowLimits('m1'), { goal: 90, lowest: 70 });
+put("UPDATE matches SET review_cv_id = 'new' WHERE id = 'm1'");
+assert.equal(await rowLimits('b1'), null, 'the other scorer has limits of its own');
+assert.deepEqual((await call('/api/staff/apply-queue')).items.map((item) => [item.matchId, item.atsLimits]).sort(), [['b1', null], ['m1', { goal: 88, lowest: 70 }]]);
+assert.deepEqual((await call('/api/staff/candidates/aoife/progress')).cvLimits, { goal: 90, lowest: 70 });
+assert.deepEqual((await call('/api/staff/candidates/brian/progress')).cvLimits, { goal: 85, lowest: 60 });
+assert(!JSON.stringify(await call('/api/progress', { headers: aoife })).includes('cvLimits'), 'not for the customer');
 
 // ---------- "Improve CV": why it cannot be asked for ----------
 const improve = async () => (await call('/api/staff/cvs/new')).improve;

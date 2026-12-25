@@ -13,7 +13,7 @@
 //   POST /api/staff/apply-queue/decline         body { roles: [match ids, up to 100], reason } one no for many -> { declined: [ids], refused: [{ matchId, why }] }
 //   GET  /api/staff/apply-queue/results          results by source and job-site system, recent roles (RESULTS_DAYS, applydesk-forms.mjs)
 //   GET  /api/staff/apply-queue?state=&customer=&search=&sort=&from=&limit=  the first rows of every state, or the next ones of one state
-//        -> { items: [{ matchId, candidateId, customer, company, role, state, reason, route, note, cvId, fitScore, atsScore, atsKind, waitedHours, takenBy, jobUrl?, advertClosedAt }], counts, hands, customers? };
+//        -> { items: [{ matchId, candidateId, customer, company, role, state, reason, route, note, cvId, fitScore, atsScore, atsKind, atsLimits, waitedHours, takenBy, jobUrl?, advertClosedAt }], counts, hands, customers? };
 //        jobUrl only while the role is still to do; counts follow the filter, hands (see below) does not; customers (for the filter) come without a state
 //   GET  /api/staff/apply-queue/count           -> { hands }: the roles that wait for a person and nobody holds, the number in the menu
 //   GET  /api/staff/apply-queue/:matchId        one row, as the list shows it -> { item }
@@ -464,9 +464,9 @@ async function applydeskTaker(db, staffEmail, candidateId) {
 
 const QUEUE_SHOWN = 'NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id)'; // nobody works for a customer who is being deleted
 // The row of a role. fitScore: how well it fits the customer's wishes (the run's own number); atsScore: the score of the CV under review, with the
-// scorer it comes from. Both are null when nobody gave one.
+// scorer it comes from. Both are null when nobody gave one. atsGoal: the goal this CV was measured against, when the tool said it (queueShown).
 const QUEUE_ITEM = `SELECT q.match_id AS matchId, q.candidate_id AS candidateId, COALESCE(${CUSTOMER_NAME}, c.email) AS customer, m.company, m.role, q.state, q.reason, q.route, m.url AS jobUrl, q.note,
-    m.review_cv_id AS cvId, CASE WHEN json_valid(m.fit_json) THEN m.fit_json ->> 'score' END AS fitScore, v.ats_score AS atsScore, ${cvAtsKind('v')} AS atsKind, q.state_at AS stateAt, CASE WHEN q.taken_at > ?1 THEN q.taken_by END AS takenBy, o.updated_at AS openCheckedAt, o.value AS openCheckedBy,
+    m.review_cv_id AS cvId, CASE WHEN json_valid(m.fit_json) THEN m.fit_json ->> 'score' END AS fitScore, v.ats_score AS atsScore, ${cvAtsKind('v')} AS atsKind, CASE WHEN json_valid(v.ats_detail_json) THEN v.ats_detail_json ->> 'goal' END AS atsGoal, q.state_at AS stateAt, CASE WHEN q.taken_at > ?1 THEN q.taken_by END AS takenBy, o.updated_at AS openCheckedAt, o.value AS openCheckedBy,
     CASE WHEN EXISTS (SELECT 1 FROM automation_state sa WHERE sa.key = 'applydesk-self-applied:' || q.match_id) THEN 'customer' END AS appliedBy,
     CASE WHEN m.withdrawn_at IS NOT NULL THEN 'customer' WHEN m.decision = 'declined' THEN 'team' WHEN m.closed_at IS NOT NULL THEN 'employer' END AS stoppedBy
   FROM applydesk_queue q JOIN matches m ON m.id = q.match_id JOIN candidates c ON c.id = q.candidate_id ${CUSTOMER_NAME_JOINS}
@@ -488,20 +488,23 @@ function queueItem(row) {
 // When Scrape Studio saw the adverts of these roles closed (docs/SCRAPE-STUDIO.md): match id -> time. Only 'closed' counts; 'dropped' is
 // about its own list. Somebody who saw the posting open after that knows better. The row says so and a person looks: nothing closes by
 // itself. Adverts are found by their address as it is compared (agentUrlKey, unique in job_finds), all in one call.
-async function queueAdvertsClosed(db, items) {
+async function queueAdvertsClosed(list, items) {
   const links = new Map(items.filter((item) => item.jobUrl).map((item) => [item.matchId, agentUrlKey(item.jobUrl)]));
   if (!links.size) return new Map();
-  const closed = new Map((await all(stmt(db, `SELECT f.link, f.closed_at AS closedAt FROM json_each(?1) asked CROSS JOIN job_finds f ON f.link = asked.value
-    WHERE f.status = 'closed'`, JSON.stringify([...new Set(links.values())])))).map((row) => [row.link, row.closedAt]));
+  const closed = new Map((await list(`SELECT f.link, f.closed_at AS closedAt FROM json_each(?1) asked CROSS JOIN job_finds f ON f.link = asked.value
+    WHERE f.status = 'closed'`, JSON.stringify([...new Set(links.values())]))).map((row) => [row.link, row.closedAt]));
   return new Map(items.map((item) => [item.matchId, closed.get(links.get(item.matchId))]).filter(([, at], i) => at && !(items[i].openCheckedAt >= at)));
 }
 
 // blocked: why the team cannot act on the item now (the same text a 409 would carry), or null; the page hides the buttons.
 // others: customers whose answer the caller needs as well, so all are asked about in one call. eligible holds every answer.
+// atsLimits: the goal and the lowest score an ATS Hound score is judged by here, the same as in the panel of the CV (cvPanel, cv-panel.mjs).
 async function queueShown(db, items, others = []) {
-  const [eligible, adverts] = await Promise.all([applydeskEligibleFor(db, [...items.map((item) => item.candidateId), ...others]), queueAdvertsClosed(db, items)]);
+  const { list } = readTogether(db), scored = items.filter((item) => item.atsKind === 'ats-hound').map((item) => item.candidateId);
+  const [eligible, adverts, limits] = await Promise.all([applydeskEligibleFor(db, [...items.map((item) => item.candidateId), ...others]), queueAdvertsClosed(list, items), scored.length ? cvLimitsFor(list, scored) : null]);
   // A role still open in the queue although it was stopped (rows from before QA 23 Dec 2026) says so; its holder or an owner can close it.
-  return { eligible, items: items.map(({ stoppedBy, ...item }) => ({ ...item, advertClosedAt: adverts.get(item.matchId) ?? null,
+  return { eligible, items: items.map(({ stoppedBy, atsGoal, ...item }) => ({ ...item, advertClosedAt: adverts.get(item.matchId) ?? null,
+    atsLimits: item.atsKind === 'ats-hound' ? { goal: atsGoal ?? limits.get(item.candidateId).goal, lowest: limits.get(item.candidateId).lowest } : null,
     blocked: (QUEUE_OPEN.includes(item.state) && APPLYDESK_STOPPED[stoppedBy]) || (eligible.get(item.candidateId)?.reason ?? null) })) };
 }
 

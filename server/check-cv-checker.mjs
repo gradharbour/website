@@ -133,6 +133,9 @@ for (const [kind, goal, lowest, words] of [['ats-hound', 85, 60, ['Good', 'Below
     assert.deepEqual([scoreTone(score, kind), scoreWord(score, kind)], [['good', 'warn', 'bad'][step], words[step]], kind + ' ' + score);
   }
 }
+// One customer's own limits. Under the lowest score is never good, also when the CV was measured against a lower goal.
+assert.deepEqual([[89, { goal: 90, lowest: 70 }], [90, { goal: 90, lowest: 70 }], [69, { goal: 90, lowest: 70 }], [82, { goal: 80, lowest: 85 }], [85, { goal: 80, lowest: 85 }], [84, {}]].map(([score, own]) => scoreTone(score, 'ats-hound', own)),
+  ['warn', 'good', 'bad', 'bad', 'good', 'warn']);
 // The scorer stands beside every score, so two kinds are never read as one number.
 assert.deepEqual([scoreText(88, 'ats-hound'), scoreText(72, 'requirements'), scoreText(70, null)], ['ATS Hound 88', 'Requirements 72%', 'Unknown scorer 70']);
 assert.deepEqual([scoreTone(90, null), scoreWord(90, null)], ['muted', ''], 'a score without a scorer is not judged');

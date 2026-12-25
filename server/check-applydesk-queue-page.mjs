@@ -469,7 +469,11 @@ await qa('both scores stand on the row, and nothing where nobody gave one', asyn
   await refresh(); await showState('ready-to-decide');
   assert.equal(row('scored').querySelector('.aq-scores').textContent, 'Fit 82 of 100ATS Hound 88 · Good');
   assert.ok(!row('bare').querySelector('.aq-scores'));
-  everything.splice(-2);
+  // The verdict of the customer's own goal and lowest score, as the ring of the panel under it says it.
+  everything.push(make('high-goal', 'ready-to-decide', { cvId: 'cv-9', atsScore: 88, atsKind: 'ats-hound', atsLimits: { goal: 95, lowest: 90 } }));
+  await refresh();
+  assert.equal(row('high-goal').querySelector('.aq-scores').textContent, 'ATS Hound 88 · Not accepted');
+  everything.splice(-3);
 });
 await qa('the queue of one customer, and another order', async () => {
   everything.push(make('hers', 'needs-person', { candidateId: 'c-2', customer: 'Second Tester', fitScore: 40 }), make('hers-too', 'needs-person', { candidateId: 'c-2', customer: 'Second Tester', fitScore: 90 }));

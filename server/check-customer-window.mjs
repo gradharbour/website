@@ -83,6 +83,7 @@ const customer = (id, { name = null, created = at(-60), mode = null, profile = {
 const service = (who, name, bought, ends, removed = null) => put(`INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, note, granted_by, granted_at, updated_by, updated_at, removed_by, removed_at)
   VALUES (?, ?, ?, ?, ?, 'Agreed on the call', 'owner@example.com', ?, 'owner@example.com', ?, ?, ?)`, 'svc-' + who + '-' + name, who, name, day(bought), day(ends), at(bought), at(bought), removed && 'owner@example.com', removed && at(removed));
 customer('ada', { name: 'Ada Demo', mode: 'active', profile: { roles: 'Data Analyst', locations: 'Berlin' } });
+put("INSERT INTO engine_settings (candidate_id, settings_json, version, updated_by, updated_at) VALUES ('ada', '{\"resume.limits.aim\":95}', 1, 'owner@example.com', ?)", at(-20));
 service('ada', 'application-support', -20, 40);
 service('ada', 'linkedin', -20, 5);
 service('ada', 'cv-rewrite', -200, -20);
@@ -477,13 +478,15 @@ try {
 
   // ---------- 7. Jobs applied: everything about a role, and the team's work on it ----------
   {
+    // Ada's own goal is higher than the usual one: the row and the ring of the CV say the same about one score.
     await tab(page, 'Jobs applied');
+    await page.sees('.cd-roles', 'ATS Hound 88 · Below the goal');
     assert.deepEqual(await page.run(`[...document.querySelector('.cd-ws-tools select').options].map((item) => item.text)`), ['Applied (3)', 'Waiting for the team (1)', 'Approved, not sent (1)', 'Employer replied (2)', 'Interviews (1)', 'Unsuccessful (1)', 'All roles (5)']);
     await page.click('.cd-role summary', 'Acme GmbH');
     await page.sees('.cd-role[open]', 'Acme-GmbH-CV.pdf');
     const all = await page.text('.cd-role[open]');
     // The CV and its score are the CV panel's (dist/staff-cv-panel.js): its parts, the words it lacks, and no zero for what was never measured.
-    for (const words of ['Acme-GmbH-CV.pdf', 'ATS Hound 88', 'Good · ATS Hound Goal 85, lowest 60', 'Technical skills 8 of 10', 'In the advert, not in this CV dbt Tableau', 'already applied for. What was sent stays as it is.', 'First talk on Monday', 'Job advert', 'Proof of sending', 'Your interview', 'jobs@acme.example']) assert.ok(all.includes(words), words + ' in ' + all);
+    for (const words of ['Acme-GmbH-CV.pdf', 'ATS Hound 88', 'Below the goal · ATS Hound Goal 95, lowest 60', 'Technical skills 8 of 10', 'In the advert, not in this CV dbt Tableau', 'already applied for. What was sent stays as it is.', 'First talk on Monday', 'Job advert', 'Proof of sending', 'Your interview', 'jobs@acme.example']) assert.ok(all.includes(words), words + ' in ' + all);
     assert.ok(!/Abilities|Other words|Improve CV/.test(all), all);
     await page.until(`document.querySelectorAll('.cd-role[open] .cvp canvas').length === 1`, 'the page of the CV');
     await page.click('.cd-role[open] .button', 'Change');
@@ -710,7 +713,7 @@ try {
   {
     await tab(page, 'CVs');
     const cvs = await page.text('.cd-ws-body');
-    for (const words of ['Ada-CV.pdf', 'In use', 'Data Analyst · Dune GmbH', 'an older version', 'Keywords missing in more than one CV']) assert.ok(cvs.includes(words), words + ' in ' + cvs);
+    for (const words of ['Ada-CV.pdf', 'In use', 'Data Analyst · Dune GmbH', 'an older version', 'ATS Hound 88 · Below the goal', 'Keywords missing in more than one CV']) assert.ok(cvs.includes(words), words + ' in ' + cvs);
     // One press opens a CV with its score under its line, the next one closes it.
     await page.click('.cd-cv-list button[aria-label^="The CV Ada-for-Dune.pdf"]');
     await page.sees('.cd-cv-list .cvp', 'This CV has no score.');

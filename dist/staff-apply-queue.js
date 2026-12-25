@@ -441,7 +441,7 @@ function rowFor(item) {
         'aria-label': 'Dashboard of ' + item.customer + ', opens in a new tab', text: 'Dashboard' }) : null),
     el('p', { class: 'aq-role' }, roleOf(item), facts.map((fact) => el('span', { class: 'aq-fact', text: fact }))),
     Number.isFinite(item.fitScore) || Number.isFinite(item.atsScore) ? el('p', { class: 'aq-scores' },
-      Number.isFinite(item.fitScore) ? chip('Fit ' + item.fitScore + ' of 100') : null, scoreChip(item.atsScore, item.atsKind)) : null,
+      Number.isFinite(item.fitScore) ? chip('Fit ' + item.fitScore + ' of 100') : null, scoreChip(item.atsScore, item.atsKind, item.atsLimits ?? {})) : null,
     item.blocked && item.state !== 'closed' ? el('p', { class: 'aq-blocked', text: item.blocked }) : null,
     item.advertClosedAt ? el('p', { class: 'aq-note', text: 'Scrape Studio saw the advert closed on ' + dateLabel(item.advertClosedAt.slice(0, 10)) + '.' }) : null,
     item.note ? el('p', { class: 'aq-note', text: 'Note: ' + datesInWords(item.note) }) : null));

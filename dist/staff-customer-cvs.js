@@ -2,14 +2,14 @@
 // keywords it lacks, the keywords that are missing again and again, and whether higher scores bring more replies.
 import { cvPanel } from '/staff-cv-panel.js';
 import { cvView } from '/staff-cv-view.js';
-import { act, average, chip, el, later, line, note, part, person, plural, reached, scoreChip, shortList, when } from '/staff-customer-kit.js';
+import { act, average, chip, cvChip, el, later, line, note, part, person, plural, reached, scoreChip, shortList, when } from '/staff-customer-kit.js';
 import { scorer } from '/staff-scores.js';
 
 export function cvsTab(pane) {
-  return [later(() => Promise.all([pane.ask('file'), pane.ask('progress')]), ([file, detail]) => cvs(pane, file.resumes, detail.applications), 'the CVs')];
+  return [later(() => Promise.all([pane.ask('file'), pane.ask('progress')]), ([file, detail]) => cvs(pane, file.resumes, detail), 'the CVs')];
 }
 
-function cvs(pane, { uploaded, tailored }, roles) {
+function cvs(pane, { uploaded, tailored }, { applications: roles, cvLimits }) {
   const view = (cv) => cvView(person(pane.id, 'cv/' + encodeURIComponent(cv.id)), cv.filename);
   // The CV with its pages and its score opens under its line, one press to open and one to close.
   const opens = (cv, row) => { const button = act('See the CV', () => {
@@ -33,11 +33,11 @@ function cvs(pane, { uploaded, tailored }, roles) {
   return [
     part('The CV they gave us', uploaded.length ? shortList(uploaded.map((cv, index) => line(view(cv), 'Uploaded ' + when(cv.createdAt), index ? null : chip('In use', 'info'))), '', 2) : note('No CV yet.'),
       el('div', { class: 'cd-ws-actions' }, act(uploaded.length ? 'Upload a newer one' : 'Upload their CV', () => pane.go('details', { part: 'CV' })))),
-    part('', el('div', { class: 'cd-ws-row' }, el('h3', { text: 'CVs made for a role' }), tailored.length ? el('span', { class: 'cd-ws-inline' }, el('small', { text: plural(tailored.length, 'CV') }), hound.length ? scoreChip(average(hound), 'ats-hound') : null) : null),
+    part('', el('div', { class: 'cd-ws-row' }, el('h3', { text: 'CVs made for a role' }), tailored.length ? el('span', { class: 'cd-ws-inline' }, el('small', { text: plural(tailored.length, 'CV') }), hound.length ? scoreChip(average(hound), 'ats-hound', cvLimits) : null) : null),
       shortList(tailored.map((cv) => {
         const role = roleOf.get(cv.id);
         const row = line(cv.role ? cv.role + ' · ' + cv.company : cv.company || 'The role was removed', [cv.filename, when(cv.createdAt) + (cv.sent ? ' · sent' : cv.current ? ' · not sent yet' : ' · an older version'), cv.atsMissing?.length ? 'Lacks: ' + cv.atsMissing.slice(0, 8).join(', ') + (cv.atsMissing.length > 8 ? '…' : '') : ''],
-          scoreChip(cv.atsScore, cv.atsKind), opens(cv, () => row), role ? act('Role', () => pane.go('jobs', { job: role.id }), { class: 'gh-link-button', 'aria-label': 'See the role ' + role.role }) : null);
+          cvChip(cv, cvLimits), opens(cv, () => row), role ? act('Role', () => pane.go('jobs', { job: role.id }), { class: 'gh-link-button', 'aria-label': 'See the role ' + role.role }) : null);
         return row;
       }), 'None yet. They appear here as they are made.', 8)),
     often.length ? part('Keywords missing in more than one CV', el('ul', { class: 'cd-keywords' }, often.map(([word, times]) => el('li', {}, word, el('b', { text: '×' + times })))), note('Add the ones that are true to their own CV, and every next one starts stronger.')) : null,

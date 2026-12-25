@@ -7,6 +7,20 @@ function cvPanelScore(score, detailJson, missingJson = null) {
     matched: part('matched'), missing: Array.isArray(missing) ? missing : null, checks: part('checks') };
 }
 
+// The goal and the lowest ATS Hound score of a customer, from the settings for all (engineShared) and their own. The other scorer has fixed limits
+// (dist/staff-scores.js).
+function cvLimits(shared, ownText) {
+  const settings = engineMerge(shared, engineParse(ownText));
+  return { goal: settings['resume.limits.aim'], lowest: settings['resume.limits.ats'] };
+}
+// Those of many customers, as a map by id: one read in the batch of the caller (list of readTogether).
+async function cvLimitsFor(list, ids) {
+  const rows = await list(`SELECT '' AS id, value AS saved FROM crm_settings WHERE key = 'engine' UNION ALL
+    SELECT candidate_id, settings_json FROM engine_settings WHERE candidate_id IN (SELECT value FROM json_each(?1))`, JSON.stringify([...new Set(ids)]));
+  const saved = new Map(rows.map((row) => [row.id, row.saved])), shared = engineShared(saved.get(''));
+  return new Map([...new Set(ids)].map((id) => [id, cvLimits(shared, saved.get(id))]));
+}
+
 // ---------- One tailored CV and everything around it ----------
 //   GET /api/staff/cvs/:id        the CV, its role, its score with the parts, the other versions and what stops a new one (dist/staff-cv-panel.js)
 //   GET /api/staff/cvs/:id/word   its Word copy
@@ -56,13 +70,13 @@ async function cvPanel(env, id) {
   ]);
   if (!row) fail(404, 'This CV was not found.');
   const parts = cvPanelScore(row.atsScore, row.detail, row.missing), detail = jsonOr(row.detail, null);
-  const limits = row.atsKind === 'ats-hound' ? engineMerge(engineShared(shared?.value), engineParse(settings?.settingsJson)) : {};
+  const limits = row.atsKind === 'ats-hound' ? cvLimits(engineShared(shared?.value), settings?.settingsJson) : {};
   return json({
     cv: { id: row.id, filename: row.filename, createdAt: row.createdAt, bytes: row.bytes, word: row.wordName ? { filename: row.wordName, bytes: row.wordBytes } : null, letter: row.letter, runId: row.runId, rules: parts.rules },
     customer: { id: row.candidateId, name: row.customerName },
     role: { id: row.matchId, company: row.company, role: row.role, jobUrl: row.url, decision: row.decision, queue: row.queue },
     // The goal it was measured against when the tool said so, else the customer's of today. The other scorer has fixed limits (dist/staff-scores.js).
-    score: { kind: row.atsKind, scorer: parts.scorer, value: parts.score, goal: parts.goal ?? limits['resume.limits.aim'] ?? null, lowest: limits['resume.limits.ats'] ?? null,
+    score: { kind: row.atsKind, scorer: parts.scorer, value: parts.score, goal: parts.goal ?? limits.goal ?? null, lowest: limits.lowest ?? null,
       parts: CV_PANEL_PARTS.filter(([key]) => Number.isInteger(detail?.[key]?.pct)).map(([key, name]) => ({ name, ...detail[key] })),
       keywords: parts.keywords, matched: parts.matched, missing: parts.missing, checks: cvPanelChecks(detail), audit: detail?.audit ?? null, pages: parts.pages },
     versions, own: own?.id ?? null, contacts: hcRoleContacts(row, contacts).length,
