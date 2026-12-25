@@ -7,11 +7,14 @@
   $dir = if ($env:GRADHARBOUR_HOME) { $env:GRADHARBOUR_HOME } else { Join-Path $env:LOCALAPPDATA 'GradHarbour' }
   function Refresh { $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + (Join-Path $env:USERPROFILE '.local\bin') }
   function FindPython {
+    # The path comes back in UTF-8: a person's folder can have letters that the old code page of this window spoils.
+    try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch { }
+    $ErrorActionPreference = 'Continue' # here only: "no Python found" from the launcher is an answer, not the end
     foreach ($try in @(@('py', '-3'), @('python'), @('python3'))) {
       $cmd = Get-Command $try[0] -ErrorAction SilentlyContinue
       if (-not $cmd -or $cmd.Source -like '*\WindowsApps\python*') { continue }
       $more = @($try | Select-Object -Skip 1)
-      $path = & $try[0] @more -c 'import sys; print(sys.executable if sys.version_info >= (3, 10) else str())' 2>$null
+      $path = & $try[0] @more -X utf8 -c 'import sys; print(sys.executable if sys.version_info >= (3, 10) else str())' 2>$null
       if ($LASTEXITCODE -eq 0 -and $path) { return $path.Trim() }
     }
   }
