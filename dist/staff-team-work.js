@@ -1,8 +1,8 @@
 // Operations > My work > Team: who has what, one column for each teammate and "Without a person" first (docs/OPERATIONS.md, Team work).
 // A card is one customer with the roles that person has. Dragging a card and "Move to" ask the same: these roles, or the customer for good.
-// There is no score here, no order of people but the alphabet, and no colour for "few done".
+// There is no score here, no order of people but the alphabet, no colour for "few done", and no "0 done".
 // GET /api/staff/work/team counts all open work, so it is asked for when the page is opened and older than ten minutes, after an own
-// change, and by itself at most every five minutes. In between a line says that something changed.
+// change, and by itself at most every five minutes while somebody uses the page. Else a line says that something changed.
 import { api } from '/portal-shared.js';
 import { draggable, dropTarget, el, openCustomer, whenStaffReady } from '/staff-crm-kit.js';
 import { act, plural } from '/staff-customer-kit.js';
@@ -150,7 +150,7 @@ function columnBox(column) {
     // Somebody who is away has nothing now: it is with who covers.
     away ? facts(away.cover ? workName(away.cover) + ' covers' : 'Nobody covers', customers ? plural(customers, 'customer') : '')
       : facts(open + ' open', late ? el('span', { 'data-tone': 'bad', text: late + ' late' }) : ''),
-    away || none ? null : facts(today + ' today', done + ' done'),
+    away || none || !(today + done) ? null : facts(today ? today + ' today' : '', done ? done + ' done' : ''),
     limit && !away ? el('p', { class: 'tw-facts tw-limit' }, el('span', { 'data-over': over > 0, text: rolesToday + ' of ' + limit + ' roles' }), over > 0 ? act('Share ' + over + ' out', ({ currentTarget }) => shareRest(currentTarget, who, over)) : null) : null,
     others.length ? facts(...others) : null,
     none && customers ? el('p', { class: 'tw-facts', text: plural(customers, 'customer') + ' without a lead' }) : null,

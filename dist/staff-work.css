@@ -145,6 +145,9 @@ body.staff-page .wk-line:has(.wk-main + .wk-main) { grid-template-columns: 24px 
   body.staff-page .tw-board > .tw-col:not(.is-now) { display: none; }
   html body.customer-page.dash.staff-page #team-work .wk-pick { width: 100%; margin-top: 10px; }
   html body.customer-page.dash.staff-page :is(.tw-name, .tw-card h4 .crm-link) { min-height: 44px; }
+  /* A card is two lines here: "Move to" stands beside them, so more customers fit on the screen. */
+  body.staff-page .tw-card:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 12px; }
+  body.staff-page .tw-card .tw-move { grid-area: 1 / 2 / span 2; margin-top: 0; }
   html body.customer-page.dash.staff-page .wk-pick { display: block; flex: 1 1 140px; min-height: 44px; margin: 0; }
   body.staff-page .wk-switch { display: flex; order: 3; flex: 1 1 100%; }
   body.staff-page .wk-switch button { flex: 1; min-height: 44px; }

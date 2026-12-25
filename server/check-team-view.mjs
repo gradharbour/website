@@ -93,6 +93,7 @@ try {
   assert.match(await olga.text(column('anna')), /Anna 4 open · 2 late/);
   assert.deepEqual(await olga.run(`[...document.querySelectorAll('${column('anna')} .tw-card')].map((node) => node.dataset.customer)`), ['ada', 'kim'], 'late ones first, and the customer she covers');
   assert.match(await olga.text(column('ben')), /7 of 5 roles Share 2 out/);
+  assert.doesNotMatch(await olga.text(TEAM), /\b0 (done|today)/, 'nobody is told that they did nothing');
   assert.match(await olga.text(column('cleo')), /Cleo, away to .* Anna covers · 1 customer/);
   assert.doesNotMatch(await olga.text(TEAM), /best|worst|score|rank/i, 'nobody is compared');
   await fits(olga, 'the team at 1280');
