@@ -232,10 +232,13 @@ try {
   await olga.quiet();
   // With the keyboard alone: it goes on with the next card of the same column.
   await olga.run(`document.querySelector('${card('anna', 'ada')} .tw-move').focus()`);
+  const inTheList = () => olga.until("Boolean(document.activeElement?.closest('.wk-float .pick-pop'))", 'the keyboard in the list'); // it comes a moment after the list is seen
   await olga.press('Enter');
   await olga.sees(option, 'Ben');
+  await inTheList();
   await olga.press('Enter');
   await olga.sees(option, 'These 3 roles');
+  await inTheList();
   await olga.press('Enter');
   await olga.sees(card('ben', 'ada'));
   await olga.quiet();
