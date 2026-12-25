@@ -390,7 +390,7 @@ async function jobsFillTick(env, at = now()) {
     stmt(db, `INSERT INTO job_fits (candidate_id, job_id, score, why_json, changed_by, created_at, updated_at) SELECT c.id, j.id, v.value ->> 'score', v.value ->> 'why', 'system', ?2, ?2 FROM json_each(?1) v
       JOIN candidates c ON c.id = v.value ->> 'customer' JOIN job_finds j ON j.id = v.value ->> 'job' AND j.status = 'open' WHERE true ON CONFLICT DO NOTHING RETURNING candidate_id`, JSON.stringify(good), at),
     // One line for the run, so that open screens read the numbers again. It names nobody.
-    trackActivity(db, 'system', applydeskSystem(), 'Jobs found suggested for customers', 'Jobs found', at, { details: { jobs: good.length, customers: some.length }, afterWrite: true }),
+    trackActivity(db, 'system', applydeskSystem(), 'Jobs found suggested for customers', 'jobs-found', at, { details: { jobs: good.length, customers: some.length }, afterWrite: true }),
   ]);
   const added = await fitAddByItself(db, chosen.filter((row) => row.plan.mostToday > 0), sameJob, at, today);
   return { customers: chosen.length, suggested: saved.at(-2).results?.length || 0, added };
@@ -481,7 +481,7 @@ const fitClosedLately = (list, at) => list(`SELECT m.id AS match, m.role, m.comp
   WHERE q.state = 'closed' AND q.state_at >= ? AND m.closed_reason = '${FIT_ADVERT_CLOSED}' ORDER BY m.closed_at DESC LIMIT 50`, new Date(Date.parse(at) - FIT_BACK_HOURS * 3600000).toISOString());
 
 // ---------- For the team: /api/staff/job-fits ----------
-//   GET  ?customer=&state=suggested|added|skipped&offset=   -> { customer, counts, jobs, last }                              1 call
+//   GET  ?customer=&state=suggested|added|skipped&offset=   -> { customer, counts, jobs, last }, last.free: how many of the last batch can still be taken off   1 call
 //   POST { customer, action, ... }                                                                                         2 to 4 calls
 //     add    { jobs }            their list gets them, each as a role that waits for a decision -> { added, left, batch }
 //     skip   { jobs }            not for them; it does not come back by itself -> { done }
@@ -510,7 +510,9 @@ async function fitStaffList(env, url) {
       FROM job_fits f JOIN job_finds j ON j.id = f.job_id LEFT JOIN matches m ON m.id = COALESCE(f.match_id, (SELECT x.id FROM matches x WHERE x.url = j.url AND x.candidate_id = ?1)) LEFT JOIN applydesk_queue q ON q.match_id = m.id
       WHERE f.candidate_id = ?1 AND f.state IN (SELECT value FROM json_each(?2)) ORDER BY ${state === 'suggested' ? 'f.score DESC, j.fresh_on DESC, f.job_id DESC' : 'f.updated_at DESC, f.job_id DESC'} LIMIT ${FIT_PAGE} OFFSET ?3`,
     id, JSON.stringify(FIT_STATES[state]), offset),
-    one(`SELECT batch_id AS batch, MAX(updated_at) AS at, changed_by AS who, COUNT(*) AS n FROM job_fits WHERE candidate_id = ?1 AND state = 'added' AND batch_id IS NOT NULL GROUP BY batch_id ORDER BY 2 DESC LIMIT 1`, id)]);
+    // What was added last, and how many of them nobody has worked on: only those can be taken off.
+    one(`SELECT l.*, (SELECT COUNT(*) FROM job_fits f WHERE f.batch_id = l.batch AND f.candidate_id = ?1 AND f.state = 'added' AND ${fitFree('f.match_id', '?2')}) AS free
+      FROM (SELECT batch_id AS batch, MAX(updated_at) AS at, changed_by AS who, COUNT(*) AS n FROM job_fits WHERE candidate_id = ?1 AND state = 'added' AND batch_id IS NOT NULL GROUP BY batch_id ORDER BY 2 DESC LIMIT 1) l`, id, takeCutoff())]);
   if (!row) fail(404, 'This customer was not found.');
   const settings = engineMerge(engineShared(shared?.value), engineParse(row.own)), { sameJob } = engineTeamValues(engineShared(shared?.value)), sum = (names) => counts.filter((one) => names.includes(one.state)).reduce((total, one) => total + one.n, 0);
   const person = fitPerson(fitRows(row.profile), today), looked = fitRows(row.looked);

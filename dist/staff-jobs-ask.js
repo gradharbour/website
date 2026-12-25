@@ -151,8 +151,8 @@ export function jobRequests({ onDone = () => {} } = {}) {
         const made = await send(data);
         away();
         value.value = '';
-        for (const key of ['titles', 'places', 'skills', 'skip', 'employers']) boxes[key].fill('');
-        repeat.value = '';
+        for (const [key, one] of Object.entries(boxes)) one.fill(key === 'look' ? 'sources, companies' : '');
+        [repeat.value, days.value, most.value, similar.checked] = ['', '30', '200', false];
         say(feedback, made.state === 'taken' ? 'Scrape Studio is working on this already.' : made.state === 'waiting' ? 'Asked. Scrape Studio takes it along when it next runs.' : 'This is asked for already and repeats.');
       } catch (error) {
         say(feedback, error.message, true);
@@ -160,11 +160,11 @@ export function jobRequests({ onDone = () => {} } = {}) {
       }
       feedback.focus();
     }, true);
-    leaves.replaceChildren(el('h3', { text: 'This is sent to Scrape Studio' }), sent.ask ? factList(ask) : el('p', { text: askName(sent) }),
+    leaves.replaceChildren(...[el('h3', { text: 'This is sent to Scrape Studio' }), sent.ask ? factList(ask) : el('p', { text: askName(sent) }),
       data.repeat ? el('p', { class: 'crm-meta', text: 'Asked again on ' + REPEATS[data.repeat].toLowerCase() + ', Irish time, until somebody stops it. This stays here and is not sent.' }) : null,
       el('p', { class: 'crm-meta', text: 'Nothing about a customer, and nothing about who asked.' }),
       el('details', { class: 'jf-asked' }, el('summary', { text: 'Word for word' }), el('pre', { class: 'jf-exact', tabindex: '0', text: JSON.stringify(sent, null, 1) })),
-      el('div', { class: 'portal-actions' }, go, action('Change', () => { away(); (kind.value === 'search' ? boxes.titles.opener : kind).focus(); })));
+      el('div', { class: 'portal-actions' }, go, action('Change', () => { away(); (kind.value === 'search' ? boxes.titles.opener : kind).focus(); }))].filter(Boolean));
     leaves.hidden = false;
     check.hidden = true;
     leaves.focus();

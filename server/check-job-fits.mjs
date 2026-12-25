@@ -384,6 +384,8 @@ put("UPDATE automation_state SET value = ? WHERE key = 'jobs-fill'", JSON.string
 assert.deepEqual(await tick(), { result: null, wrote: 0 });
 put("UPDATE automation_state SET value = ? WHERE key = 'jobs-fill'", JSON.stringify({ ...full, more: true, read: 1999999 }));
 assert.ok((await tick()).result);
+// The line of a run names nobody, and an open page learns of it by that word (dist/staff-jobs-found.js).
+assert.deepEqual(rows("SELECT DISTINCT subject_id AS subject, candidate_id AS customer FROM staff_activity WHERE action = 'Jobs found suggested for customers'"), [{ subject: 'jobs-found', customer: null }]);
 // Who may: owners and admins. Nobody else learns anything.
 await call('/api/staff/job-fits?customer=vera', { headers: {} }, 401);
 for (const who of ['vera', 'desk']) { await call('/api/staff/job-fits?customer=vera', { headers: as(who) }, 403); await change({ customer: 'vera', action: 'skip', jobs: [1] }, 403, as(who)); }
@@ -414,7 +416,7 @@ assert.equal(roles().length, 8);
 assert.ok(roles().every((role) => role.decision === 'pending' && role.state === 'ready-to-decide' && role.source === 'Jobs found' && role.notes === '' && role.note === null));
 assert.equal(count("SELECT COUNT(*) AS n FROM application_cv_versions"), 0);
 view = await fits('vera', 'added');
-assert.deepEqual([view.counts, view.last.batch, view.last.n, view.last.who], [{ suggested: 4, added: 8, skipped: 0 }, batchId, 8, 'admin@example.com']);
+assert.deepEqual([view.counts, view.last.batch, view.last.n, view.last.free, view.last.who], [{ suggested: 4, added: 8, skipped: 0 }, batchId, 8, 8, 'admin@example.com']);
 assert.ok(view.jobs.every((job) => job.match && job.queue === 'ready-to-decide'));
 assert.equal(await pageOf('vera'), veraPage, 'the customer sees nothing of it: the page is the same as before');
 
@@ -426,6 +428,7 @@ put("UPDATE applydesk_queue SET taken_by = 'owner@example.com', taken_at = ? WHE
 assert.deepEqual(await change({ customer: 'vera', action: 'undo', batch: batchId }), { done: 5, stay: 3 });
 assert.deepEqual(roles().map((role) => [role.closed ? 'closed' : 'open', role.why, role.state]), [...Array(3).fill(['open', null, 'ready-to-decide']), ...Array(5).fill(['closed', 'Taken off the list again.', 'closed'])]);
 assert.deepEqual(await change({ customer: 'vera', action: 'undo', batch: batchId }), { done: 0, stay: 3 }, 'a second press takes nothing more');
+assert.deepEqual((({ n, free }) => [n, free])((await fits('vera')).last), [3, 0], 'so Undo is not offered again');
 assert.equal(rows('SELECT decision FROM matches WHERE id = ?', decided.id)[0].decision, 'approved');
 assert.equal((await fits('vera', 'skipped')).counts.skipped, 5);
 const offNames = rows("SELECT company FROM matches WHERE candidate_id = 'vera' AND closed_at IS NOT NULL").map((row) => '"' + row.company + '"'), veraNow = await pageOf('vera');

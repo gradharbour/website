@@ -592,7 +592,7 @@ const askedBefore = sql.prepare('SELECT COUNT(*) AS n FROM scrape_requests').get
 form.submit();
 await page.until(() => !at$('jf-leaves').hidden, 'what is sent');
 assert.match(at$('jf-leaves').textContent, /Job titlesData AnalystPlacesGalwayLevelJunior, Mid level.*"titles": \[\s*"Data Analyst"/s);
-assert.doesNotMatch(at$('jf-leaves').textContent, /eva|admin@example/i);
+assert.doesNotMatch(at$('jf-leaves').textContent, /eva|admin@example|null/i);
 assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM scrape_requests').get().n, askedBefore, 'looking at it asks for nothing');
 form.dispatchEvent(new Event('change'));
 assert.ok(at$('jf-leaves').hidden && !page.button('Check what is sent', form).hidden);

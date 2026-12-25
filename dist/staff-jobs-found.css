@@ -35,10 +35,10 @@ body.staff-page .jf-tick-box { display: grid; place-items: center; width: 44px; 
 body.staff-page .jf-tick-box input { width: 18px; height: 18px; min-height: 0; margin: 0; padding: 0; accent-color: var(--action); cursor: pointer; }
 body.staff-page .jf-why { display: block; margin-top: 2px; color: var(--d-ink-2); font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
 body.staff-page .jf-aside { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 8px; }
-body.staff-page .jf-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+body.staff-page .jf-bar { position: sticky; bottom: 8px; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 6px 14px; }
 body.staff-page .jf-bar[hidden], body.staff-page .jf-last[hidden] { display: none; }
-body.staff-page .jf-bar .crm-check { min-height: 44px; margin-right: auto; padding-left: 15px; }
-body.staff-page .jf-last { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; margin: 0; padding: 4px 6px 4px 14px; border-radius: 12px; background: var(--d-neutral-soft); color: var(--ink); font-size: 14px; }
+body.staff-page .jf-bar .crm-check { min-height: 44px; margin-right: auto; }
+body.staff-page .jf-last { display: flex; align-items: center; justify-content: space-between; gap: 4px 12px; margin: 0; padding: 4px 6px 4px 14px; border-radius: 12px; background: var(--d-neutral-soft); color: var(--ink); font-size: 14px; }
 body.staff-page .jf-closed { padding: 2px 16px; }
 body.staff-page .jf-closed > summary h3 { flex: 0 1 auto; }
 /* Asking Scrape Studio: the boxes in even columns, then what is sent. */
@@ -63,17 +63,22 @@ body.staff-page .jf-facts dt { color: var(--d-ink-2); }
 body.staff-page .jf-facts dd { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
 body.staff-page .jf-exact { max-height: 240px; margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--canvas); color: var(--ink); font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; overflow: auto; overflow-wrap: anywhere; }
 body.staff-page .jf-far { display: flex; align-items: center; gap: 10px; margin: 6px 0 2px; color: var(--d-ink-2); font-size: 13px; font-variant-numeric: tabular-nums; }
+body.staff-page .jf-far span { white-space: nowrap; }
 body.staff-page .jf-far progress { flex: 0 1 240px; height: 6px; accent-color: var(--action); }
 @media (max-width: 720px) {
-  body.staff-page .jf-list > .jf-job.is-fit { grid-template-columns: auto minmax(0, 1fr); }
-  body.staff-page .jf-list > .jf-job.is-fit > :is(.jf-aside, .button) { grid-column: 1 / -1; justify-content: flex-start; }
+  body.staff-page .jf-list > li.jf-job.is-fit:not(.empty) { grid-template-columns: auto minmax(0, 1fr); }
+  body.staff-page .jf-list > .jf-job.is-fit > :is(.jf-aside, .button) { grid-column: 1 / -1; }
+  body.staff-page .jf-aside { justify-content: flex-start; }
   body.staff-page .crm-toolbar.jf-who { display: grid; grid-template-columns: minmax(0, 1fr); }
   body.staff-page .jf-who > .cd-seg { justify-self: stretch; }
-  body.staff-page .jf-who > .cd-seg button { flex: 1 0 auto; min-height: 44px; padding: 0 10px; }
-  body.staff-page .jf-bar .button { flex: 1 1 0; }
-  body.staff-page .jf-bar .crm-check { flex: 1 0 100%; }
+  body.staff-page .jf-who > .cd-seg button { flex: 1 0 auto; min-height: 44px; padding: 0 6px; font-size: 13px; }
+  body.staff-page .jf-who > .cd-seg .jf-count { margin-left: 4px; padding: 0 4px; min-width: 0; }
+  body.staff-page .jf-bar { gap: 4px 8px; padding: 6px 10px; }
+  body.staff-page .jf-bar .button { flex: 1 1 auto; padding: 0 12px; white-space: nowrap; }
+  body.staff-page .jf-bar .crm-check { font-size: 14px; white-space: nowrap; }
+  body.staff-page .jf-bar .crm-check { flex: 0 1 auto; }
   body.staff-page .jf-grid > .pick.is-wide { grid-column: auto; }
-  body.staff-page .jf-list > .jf-job { grid-template-columns: minmax(0, 1fr); }
+  body.staff-page .jf-list > li:is(.jf-job, .jf-request):not(.empty) { grid-template-columns: minmax(0, 1fr); }
   body.staff-page .jf-job > .button { width: 100%; }
   body.staff-page #jf-search > .button { grid-column: 1 / -1; }
   body.staff-page .jf-part .crm-toolbar input { min-height: 44px; }

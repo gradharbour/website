@@ -417,9 +417,11 @@ async function jfStaffList(env, url) {
   const customerId = field(ask.get('customer'), 'Customer', 200);
   let customer = null;
   if (customerId) {
-    const row = await stmt(db, `SELECT c.id, c.email, p.name, p.location, p.target_roles AS targetRoles FROM candidates c
-      LEFT JOIN candidate_profiles p ON p.candidate_id = c.id WHERE c.id = ?`, customerId).first();
+    const row = await stmt(db, `SELECT c.id, c.email, p.name, COALESCE(NULLIF(trim(s.profile_json ->> 'city'), ''), p.location) AS location,
+        COALESCE(NULLIF(trim(s.profile_json ->> 'roles'), ''), p.target_roles) AS targetRoles FROM candidates c
+      LEFT JOIN candidate_profiles p ON p.candidate_id = c.id LEFT JOIN application_permissions s ON s.candidate_id = c.id WHERE c.id = ?`, customerId).first();
     if (!row) fail(404, 'This customer was not found.');
+    // What they look for is what their application service says, as for the suggestions (fitPerson). The older profile only when that is empty.
     customer = { id: row.id, name: row.name || row.email, roles: jfRoles(row.targetRoles), place: jfTown(row.location) };
     const roles = jfRoleWords(row.targetRoles);
     // Without a target role nothing can be compared, so nothing is offered: the page asks for one.

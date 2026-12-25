@@ -156,6 +156,7 @@ function start(session) {
         if (!customer) { say(line, 'Choose the customer first.', true); who.opener.focus(); return; }
         add(job, customer, give, line);
       });
+      who.field.addEventListener('change', () => say(line, ''));
       actions.append(who, give);
     }
     const contacts = el('div', { class: 'jf-contacts' });
@@ -274,7 +275,8 @@ function start(session) {
   const everyLabel = el('label', { class: 'crm-check' }, every, el('span', { text: 'All shown' }));
   const addMany = action('Add', () => many('add'), true);
   const skipMany = action('Skip', () => many('skip'));
-  const bar = el('div', { class: 'jf-bar', hidden: true }, everyLabel, addMany, skipMany);
+  // It stays at the lower edge of the screen while the list is longer, as in the Apply queue.
+  const bar = el('div', { class: 'jf-bar g-float', hidden: true }, everyLabel, addMany, skipMany);
   const lastAdded = el('p', { class: 'jf-last', hidden: true });
 
   function paintBar() {
@@ -371,7 +373,7 @@ function start(session) {
     const actions = el('div', { class: 'portal-actions' }, customer.why ? null : customer.roles.length ? (!counts.suggested && part === 'suggested' ? action('Ask Scrape Studio', () => { open('requests'); asks.begin({ titles: customer.roles }); }) : null)
       : action('Open their details', () => openCustomer({ id: customer.id, tab: 'details' })));
     found.replaceChildren(...lines, ...(actions.childElementCount ? [actions] : []));
-    lastAdded.hidden = !last || part === 'all';
+    lastAdded.hidden = !last?.free || part === 'all';
     if (last) lastAdded.replaceChildren(el('span', { text: number(last.n) + ' added for ' + customer.name + (last.who === 'system' ? ' by itself' : '') + ', ' + when(last.at) }), action('Undo', (event) => one(event.target, { action: 'undo', batch: last.batch })));
   }
   // next: the page after what is shown. Without it the list starts again; what was ticked and is still there stays ticked.
@@ -437,7 +439,7 @@ function start(session) {
   // ---------- The three parts ----------
   let peopleAsked = false;
   const parts = {
-    jobs: ['Jobs', el('div', { id: 'jf-jobs' }, el('div', { class: 'crm-toolbar jf-who' }, forWhom, seg), jobForm, found, lastAdded, bar, jobs, more, closedBox)],
+    jobs: ['Jobs', el('div', { id: 'jf-jobs' }, el('div', { class: 'crm-toolbar jf-who' }, forWhom, seg), jobForm, found, lastAdded, jobs, more, bar, closedBox)],
     people: ['HR emails', el('div', { id: 'jf-people', hidden: true }, peopleForm, peopleFound, people, peopleMore)],
     requests: [['Requests', asks.count], asks.box],
   };
@@ -456,7 +458,7 @@ function start(session) {
   root.replaceChildren(el('h2', { text: 'Jobs found' }), status, refresh, tabs, feedback, ...Object.values(parts).map(([, box]) => box));
   // What a colleague, the check or Scrape Studio changed: the part that is on screen is read again, when nobody is at work in it.
   onNews(root, { key: 'jobs-found', drawn: jobs, read: (free) => (parts.jobs[1].hidden || !who() || part === 'all' || jobs.querySelector('details[open]') ? null : loadFits(false, free)),
-    about: ({ area, customer, subject, own }) => !own && ['jobs', 'queue'].includes(area) && (subject === 'Jobs found' || customer === forWhom.field.value) });
+    about: ({ area, customer, subject, own }) => !own && ['jobs', 'queue'].includes(area) && (subject === 'jobs-found' || customer === forWhom.field.value) });
   // Another part of Operations opens the jobs of one customer: gh:jobs-for, detail { id }.
   let first = null;
   window.addEventListener('gh:jobs-for', async ({ detail }) => {
