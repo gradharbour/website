@@ -205,7 +205,7 @@ async function press(token) {
 }
 const linkRow = (id) => one('SELECT opened_at AS opened, wrong_at AS wrong, used_at AS used, ended_at AS ended FROM connect_links WHERE candidate_id = ?', id);
 const connected = (id) => one('SELECT address FROM job_mailboxes WHERE candidate_id = ? AND disconnected_at IS NULL', id)?.address;
-const DEAD = /<h1>This link does not work any more<\/h1><p>Ask us for a new one\./;
+const DEAD = /<h1>This link does not work any more<\/h1><p>Is your Gmail connected already\? Then there is nothing more to do\. If not, ask us for a new one\./;
 {
   const token = await link('aoife'), first = await press(token);
   assert.match(first.set, /^__Host-gh-connect=[\w-]{43}\.[\w-]{43}; Path=\/; Max-Age=900; HttpOnly; Secure; SameSite=Lax$/);
@@ -216,7 +216,7 @@ const DEAD = /<h1>This link does not work any more<\/h1><p>Ask us for a new one\
   const other = await press(await link('bob'));
   for (const cookie of ['', other.cookie, first.cookie.slice(0, -3) + 'xyz']) {
     const { status, text } = await raw(callback(first.state, 'jobs'), { cookie });
-    assert.deepEqual([status, /<h1>Nothing is connected yet<\/h1>/.test(text)], [400, true]);
+    assert.deepEqual([status, /<h1>This page is over<\/h1>/.test(text)], [400, true]);
   }
   assert.equal(connected('aoife'), undefined);
   // Somebody else is logged in here: the mailbox belongs to the customer of the link.
@@ -226,9 +226,17 @@ const DEAD = /<h1>This link does not work any more<\/h1><p>Ask us for a new one\
   assert.equal(createHash('sha256').update(google.verifier).digest('base64url'), first.asked.get('code_challenge'));
   assert.deepEqual([connected('aoife'), connected('bob'), Boolean(linkRow('aoife').used)], ['aoife.jobs@gmail.com', undefined, true]);
   // The state counts once, and the link has done its work.
-  assert.match((await raw(callback(first.state, 'jobs'), { cookie: first.cookie })).text, /Nothing is connected yet/);
+  // A phone loads the page once more when the customer comes back to it: it may not say that nothing is connected.
+  const reloaded = await raw(callback(first.state, 'jobs'));
+  assert.match(reloaded.text, /<h1>This page is over<\/h1><p>Did it say "Connected" before\? Then all is done\./);
+  assert.match((await raw(callback(first.state, 'jobs'), { cookie: first.cookie })).text, /<h1>This page is over<\/h1>/);
   assert.match((await raw(place(token))).text, DEAD);
   assert.equal((await raw(place(token), { method: 'POST' })).status, 404);
+  // Pressed in two tabs: the page of the first one does not take the cookie of the second one away.
+  write('DELETE FROM job_mailboxes');
+  const twice = await link('aoife'), one1 = await press(twice), two = await press(twice), late1 = await raw(callback(one1.state, 'jobs'), { cookie: two.cookie });
+  assert.deepEqual([late1.status, late1.headers.get('set-cookie')], [400, null]);
+  assert.match((await raw(callback(two.state, 'jobs'), { cookie: two.cookie })).text, /<h1>Connected</);
 
   // What can go wrong at Google: nothing is stored, the link still works, and the page says what to do.
   write('DELETE FROM job_mailboxes');
@@ -246,7 +254,7 @@ const DEAD = /<h1>This link does not work any more<\/h1><p>Ask us for a new one\
   // 15 minutes for Google, and a link that ended in between.
   const slow = await press(again);
   write('UPDATE job_mailbox_states SET created_at = ?', iso(-16 / 1440));
-  assert.match((await raw(callback(slow.state, 'jobs'), { cookie: slow.cookie })).text, /longer than 15 minutes/);
+  assert.match((await raw(callback(slow.state, 'jobs'), { cookie: slow.cookie })).text, /<h1>This page is over<\/h1>.*15 minutes/);
   const late = await press(again);
   write("INSERT INTO service_deletion_requests VALUES ('aoife', ?)", iso(0));
   assert.match((await raw(callback(late.state, 'jobs'), { cookie: late.cookie })).text, DEAD);

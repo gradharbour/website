@@ -193,7 +193,7 @@ function connectPage(request, status, title, lines, more = {}) {
   for (const [name, value] of Object.entries(more)) page.headers.set(name, value);
   return page;
 }
-const connectDead = (request, more) => connectPage(request, 404, 'This link does not work any more', ['<p>Ask us for a new one. ' + CONNECT_ASK + ' or answer our email.</p>'], more);
+const connectDead = (request, more) => connectPage(request, 404, 'This link does not work any more', ['<p>Is your Gmail connected already? Then there is nothing more to do. If not, ask us for a new one. ' + CONNECT_ASK + ' or answer our email.</p>'], more);
 
 async function connectLinkPage(request, env, url) {
   if (!['GET', 'HEAD', 'POST'].includes(request.method)) return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD, POST' } });
@@ -236,11 +236,12 @@ async function connectCallback(request, env, url) {
   if (request.method !== 'GET') fail(405, 'Use GET.');
   const db = env.DB, [, token, word] = /(?:^|;\s*)__Host-gh-connect=([\w-]{43})\.([\w-]{43})(?:;|$)/.exec(request.headers.get('cookie') || '') || [];
   const over = { 'set-cookie': CONNECT_COOKIE + '=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax' };
-  const page = (status, title, text, again = true) => connectPage(request, status, title, ['<p>' + text + '</p>', again && token ? CONNECT_TRY(token) : ''], over);
+  const page = (status, title, text, again = true, more = over) => connectPage(request, status, title, ['<p>' + text + '</p>', again && token ? CONNECT_TRY(token) : ''], more);
   try {
     const state = url.searchParams.get('state'), code = url.searchParams.get('code') || '';
     const claimed = word && /^link\.[\w-]{43}$/.test(state) ? (await batch(db, [stmt(db, 'DELETE FROM job_mailbox_states WHERE state_hash = ? AND created_at >= ? RETURNING candidate_id AS id, verifier', await connectHash(state + ':' + word), serviceFuture(-CONNECT_MINUTES))]))[0].results[0] : null;
-    if (!claimed) return page(400, 'Nothing is connected yet', 'That took longer than 15 minutes, or it went on in another browser. Open the link in our email again and stay in one browser.');
+    // Used already (a phone loads the page again when somebody comes back to it), too late, another browser, or an older tab. The cookie stays: it can belong to a newer tab.
+    if (!claimed) return page(400, 'This page is over', 'Did it say "Connected" before? Then all is done. If not, open the link in our email again. Stay in one browser, and finish at Google within ' + CONNECT_MINUTES + ' minutes.', true, {});
     const link = await connectLinkOf(env, token);
     if (!link || link.id !== claimed.id) return connectDead(request, over);
     if (!code || code.length > 2000) return page(200, 'Nothing is connected', 'You closed the page of Google, or chose Cancel there.');
