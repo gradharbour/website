@@ -57,6 +57,12 @@ async function interviewsBy(read, roleIds) {
   return new Map([...of].map(([id, list]) => [id, interviewFrom(list)]));
 }
 
+// The newest word of the employer on the application a is a no, also when nobody has changed its status yet. The customer's page says the same
+// (refused, dist/customer-job.js); customerProgress has the rule in code. A no that the mailbox reader took from an email sets the status itself.
+const EMPLOYER_REFUSED = `COALESCE((SELECT y.category FROM (SELECT category, received_at AS at, 1 AS place FROM application_updates WHERE application_id = a.id
+        UNION ALL SELECT category, received_at, 0 FROM job_mail_events WHERE work_id = a.match_id AND category NOT IN ('receipt', 'review')) y
+        ORDER BY y.at DESC, y.place DESC LIMIT 1), '') = 'rejection'`;
+
 // The interviews that stand, for the lists of the team (operations-views.mjs, application-admin.mjs): what the customer's page says of them, so
 // a cancelled one is none, and neither is one of a role whose employer said no after it. range: { start, end } keeps the ones that start in that
 // time. Without it the roles that wait for a time are in it too (interview: null). pilot: only the roles of the controlled pilot.
@@ -73,9 +79,7 @@ async function interviewRoles(base, { range = null, pilot = null, customer = nul
     JOIN matches m ON m.id = w.matchId JOIN applications a ON a.match_id = m.id JOIN candidates c ON c.id = m.candidate_id ${CUSTOMER_NAME_JOINS}
     LEFT JOIN delegated_work dw ON dw.id = m.id
     WHERE a.status NOT IN ('rejected', 'withdrawn') AND (?5 IS NULL OR m.candidate_id = ?5) AND (?6 IS NULL OR m.id = ?6) AND (?3 IS NULL OR (c.email = ?3 AND json_extract(dw.vacancy_json, '$.pilotBoard') = ?4))
-      AND COALESCE((SELECT y.category FROM (SELECT category, received_at AS at, 1 AS place FROM application_updates WHERE application_id = a.id
-        UNION ALL SELECT category, received_at, 0 FROM job_mail_events WHERE work_id = m.id AND category NOT IN ('receipt', 'review')) y
-        ORDER BY y.at DESC, y.place DESC LIMIT 1), '') <> 'rejection'
+      AND NOT ${EMPLOYER_REFUSED}
     ORDER BY a.updated_at DESC, a.id LIMIT 500`, range?.start || null, range?.end || null, pilot?.candidate || null, pilot?.board || null, customer, role));
   const found = await interviewsOf(db, rows.map((row) => row.matchId));
   return rows.map((row) => ({ ...row, interview: found.get(row.matchId) })).filter(({ interview }) => {
@@ -95,9 +99,9 @@ const interviewDay = (interview) => (interviewAhead(interview) ? todayInDublin(D
 // role id -> both, only for the roles that have one. read: the list of readTogether, so it goes in the same call as what else is asked for.
 async function roleDays(read, roleIds) {
   if (!roleIds.length) return new Map();
-  const [rows, interviews] = await Promise.all([read(`SELECT a.match_id AS id, a.status, CASE WHEN a.status = 'offer' THEN nullif(a.offer_until, '') END AS offerUntil FROM applications a
+  const [rows, interviews] = await Promise.all([read(`SELECT a.match_id AS id, a.status, CASE WHEN a.status = 'offer' THEN nullif(a.offer_until, '') END AS offerUntil, ${EMPLOYER_REFUSED} AS refused FROM applications a
     WHERE a.match_id IN (SELECT value FROM json_each(?)) AND a.status IN ('submitted', 'interview', 'offer')`, JSON.stringify(roleIds)), interviewsBy(read, roleIds)]);
-  return new Map(rows.map((row) => [row.id, { interviewOn: interviewDay(interviews.get(row.id)), offerUntil: row.offerUntil }]).filter(([, days]) => days.interviewOn || days.offerUntil));
+  return new Map(rows.map((row) => [row.id, { interviewOn: row.refused ? null : interviewDay(interviews.get(row.id)), offerUntil: row.offerUntil }]).filter(([, days]) => days.interviewOn || days.offerUntil));
 }
 const interviewZone = (zone) => (zone === 'Europe/Dublin' ? 'Irish time' : zone === 'UTC' ? 'UTC' : zone.split('/').at(-1).replaceAll('_', ' ') + ' time');
 // "Tuesday 5 January 2027, 14:00 (Irish time)": in the zone the employer used, as the customer's page says it.

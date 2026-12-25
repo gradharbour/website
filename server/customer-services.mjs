@@ -268,9 +268,11 @@ async function customerProgress(db, candidateId, { staff = false, mine = false, 
     else if (row.workState === 'emailed') timeline.push({ stage: 'submitted', date: row.deliveryDay, note: 'Application email sent, awaiting employer confirmation' });
     const changes = eventsOf.get(row.applicationId) || [];
     const about = []; // the messages that can say something about an interview (interviews.mjs)
+    let last = null; // the newest word of the employer: after a no there is no interview (EMPLOYER_REFUSED, interviews.mjs)
     for (const reply of repliesOf.get(row.id) || []) {
       const step = employerStep(reply.category);
       const misread = employerMisread(step, row, reply.date, changes);
+      last = { at: reply.date, no: !misread && ['rejection', 'rejected'].includes(reply.category) };
       if (!misread) about.push({ at: reply.date, category: reply.category, meeting: reply.meeting, mail: true });
       // Taken back by the team: the customer reads "Employer replied", not "Offer". The team still sees what the engine read.
       timeline.push({ stage: misread ? 'reply' : step, date: reply.date, note: misread && !staff ? undefined : reply.category.replaceAll('-', ' '), ...(mine ? { kind: misread ? 'reply' : reply.category, subject: reply.subject } : {}) });
@@ -279,6 +281,7 @@ async function customerProgress(db, candidateId, { staff = false, mine = false, 
     for (const update of [...updates].reverse()) {
       timeline.push({ stage: employerStep(update.category), date: update.receivedAt, note: update.label, ...(mine ? { kind: update.category, sender: update.sender, subject: update.subject } : {}) });
       about.push({ at: update.receivedAt, category: update.category, meeting: update.meeting });
+      if (!last || update.receivedAt >= last.at) last = { at: update.receivedAt, no: update.category === 'rejection' };
     }
     // A step that the team put back was a mistake, so the customer does not see it (statusSteps, tracking.mjs).
     const steps = row.applicationId ? statusSteps([{ status: 'submitted' }, ...changes], row.status, { interview: row.interviewAt, offer: row.offerAt }) : [];
@@ -306,7 +309,7 @@ async function customerProgress(db, candidateId, { staff = false, mine = false, 
       atsDetail: jsonOr(row.atsDetail, null), fit: jsonOr(row.fit, null), coverLetter: row.coverLetter, evidenceUrl: row.evidenceUrl || null,
       queue: row.queue, own: row.own, closedAt: row.closedAt || (dropped ? row.queueAt : null), closedReason: row.closedReason || (dropped ? row.queueNote : null), status: row.status || null, submittedOn: row.applicationId ? row.submittedOn : null,
       notes: row.notes || '', followUpOn: row.followUpOn || null, offerTerms: row.offerTerms || '', offerUntil: row.offerUntil || null,
-      interviewOn: ['rejected', 'withdrawn'].includes(row.status) ? null : interviewDay(interview), updatedAt: row.updatedAt || null,
+      interviewOn: ['rejected', 'withdrawn'].includes(row.status) || last?.no ? null : interviewDay(interview), updatedAt: row.updatedAt || null,
       updates: updates.map(updateView).map(({ id, category, label, sender, subject, receivedAt, source, addedBy, interview }) => ({ id, category, label, sender, subject, receivedAt, source, addedBy, ...(interview ? { interview } : {}) })) };
   });
 }

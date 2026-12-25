@@ -263,6 +263,12 @@ console.log('Passed the reasons: they come with one opened role and with no list
   assert.deepEqual(days((await call('/api/staff/overview')).pipeline, 'id'), both('a-r2', 'a-r3'));
   assert.ok(!/25 days of holiday|offerUntil|interviewOn/.test(JSON.stringify(await call('/api/progress', { headers: alice }))), 'the customer reads none of it');
   assert.ok(!/25 days of holiday|offer_until|offer_terms/.test(JSON.stringify(await call('/api/application-service/export', { headers: alice }))), 'nor in the copy of their data');
+  // The employer said no after the invitation, and nobody has changed the status yet: no list names the interview any more, as on the customer's page.
+  table('application_updates', { id: 'u-no', candidate_id: 'alice', application_id: 'a-r2', category: 'rejection', subject: 'Sorry', received_at: at(0, '00:00'), created_at: at(0, '00:00'), source: 'team', added_by: 'owner@example.com', sender: '' });
+  assert.equal((await call('/api/staff/calendar?from=' + day(0) + '&to=' + day(20))).interviews.some((item) => item.id === 'a-r2'), false);
+  for (const [path, list, key] of [['/api/staff/candidates/alice/progress', 'applications', 'id'], ['/api/staff/apply-queue', 'items', 'matchId'], ['/api/staff/overview', 'pipeline', 'id']])
+    assert.ok(!Object.keys(days((await call(path))[list], key)).some((id) => /r2$/.test(id)), path + ' names no interview after a refusal');
+  write("DELETE FROM application_updates WHERE id = 'u-no'");
   await save('r3', { status: 'offer', offerUntil: '' });
   assert.deepEqual([task().status, task().done, await next()], ['done', true, []], 'answered: the day is taken out');
   await save('r3', { status: 'offer', offerUntil: day(6) });
