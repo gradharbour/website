@@ -4,7 +4,7 @@
 import { api } from '/portal-shared.js';
 import { act, chip, copyButton, el, facts, later, note, outLink, part, person, when } from '/staff-customer-kit.js';
 
-const TONE = { connected: 'good', silent: 'warn', check: 'warn', waiting: 'info', asked: 'info' };
+const TONE = { connected: 'good', silent: 'warn', check: 'warn', waiting: 'info', asked: 'info', stopped: 'warn' };
 export const mailboxTone = (state) => TONE[state] || 'muted';
 export const mailboxPart = (pane) => later(() => pane.ask('job-mailbox'), (data) => block(pane, data), 'the job mailbox');
 
@@ -84,11 +84,17 @@ function block(pane, first) {
       helper = null;
       await send('/key', 'DELETE');
     }) : null;
+    const end = data.by === 'google' ? press('Disconnect', 'end', async () => {
+      if (!window.confirm('Disconnect this Gmail? We can not read answers of employers there any more, and the customer has to connect it again.')) return;
+      await send('/google', 'DELETE');
+      pane.say(data.revoked ? 'Disconnected. Google has taken our access back too.' : 'Disconnected here. Google did not answer: the customer can also remove our access in their Google account.');
+    }) : null;
     const heading = el('h3', { text: 'Job mailbox', tabindex: '-1' });
     box.replaceChildren(...[el('div', { class: 'cd-ws-row' }, heading, chip(data.word, data.state === 'asked' && mail?.state === 'wrong' ? 'warn' : mailboxTone(data.state))),
       facts([['Address', data.address], mail && ['Connect email', mail.word + ', ' + when(mail.at)], ['Last mail heard', data.heardAt ? when(data.heardAt) : 'None yet'], ['Can send', data.canSend ? 'Yes' : 'No'], data.helper && ['Helper last heard', data.helper.heardAt ? when(data.helper.heardAt) : 'Not yet']]),
       data.by === 'google' ? note('Connected with Google\'s permission. No forwarding is needed.' + (data.canSend ? '' : ' We read this mailbox and do not send from it.')) : null,
       !data.ownAddress && data.by !== 'google' && !data.deleting ? note('There is no email for applications yet. This is the address the customer logs in with, and connecting it brings us all of its mail. Better: a new address first, under Details, "Email addresses".') : null,
+      data.state === 'stopped' ? note('Google does not let us read this Gmail any more. An email asked the customer to connect it again.') : null,
       mail?.state === 'wrong' ? note('The customer chose another Gmail. Nothing was connected. They need ' + data.address + '.') : null,
       data.googleSet && data.left && data.by !== 'google' && !data.deleting ? note('No connect email now: ' + data.left) : null,
       data.state === 'silent' ? note('Applications went out in the last 14 days, and no mail came. Look in the mailbox whether the forwarding is still on.') : null,
@@ -96,7 +102,7 @@ function block(pane, first) {
       data.googleSet || data.deleting ? null : note('Google connection is not set up yet. Use forwarding.'),
       data.secretLost && can ? note('The secret address cannot be read any more. Make a new one.') : null,
       data.asked ? stranger() : null, data.on || data.deleting ? null : switchOn(),
-      el('div', { class: 'cd-ws-actions' }, ask, connect, renew, back), open && data.secret && can ? steps() : null].filter(Boolean));
+      el('div', { class: 'cd-ws-actions' }, ask, connect, renew, back, end), open && data.secret && can ? steps() : null].filter(Boolean));
     if (focus) (box.querySelector('[data-id="' + focus + '"]') || heading).focus({ preventScroll: true });
     return heading;
   }

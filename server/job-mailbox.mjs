@@ -164,6 +164,8 @@ async function jobMailboxFinish(env,id,{code,verifier,origin}) {
         if (before && !sameMailbox(before.address,address)) writes.push(stmt(db,`DELETE FROM automation_state WHERE key IN ('applydesk-mail-cursor:'||?1,'applydesk-mail-pass:'||?1) AND EXISTS (SELECT 1 FROM job_mailboxes WHERE candidate_id=?1 AND connected_at=?2)`,id,at));
         const [saved] = await batch(db,writes);
         if (saved.results.length) is = 'ok';
+        // What asked the team for this is done.
+        if (is === 'ok') await run(stmt(db,"UPDATE staff_tasks SET status='done', done_at=?2, updated_at=?2 WHERE candidate_id=?1 AND status<>'done' AND substr(title,1,?4)=?3",id,at,APPLYDESK_RECONNECT_TASK,APPLYDESK_RECONNECT_TASK.length));
         if (is === 'ok' && before?.encrypted_token && !before.disconnected_at && !sameMailbox(before.address,address)) {
           try { await jobGoogleRevoke(await jobDecrypt(env,before)); } catch { /* The new mailbox has taken its place here. */ }
         }
@@ -233,12 +235,18 @@ async function jobMailboxAccess(env,candidateId) {
     if (!token.access_token) throw new Error('No mailbox access');
     return {address:row.address,token:token.access_token,connectedAt:row.connected_at,canSend:Boolean(row.can_send)};
   } catch (error) {
-    if (error.status !== 400 && error.status !== 401) throw error;
-    const at = now();
-    await batch(env.DB,[
-      stmt(env.DB,"UPDATE job_mailboxes SET disconnected_at=?, encrypted_token='' WHERE candidate_id=? AND connected_at=? AND disconnected_at IS NULL",at,candidateId,row.connected_at),
-      stmt(env.DB,"INSERT OR IGNORE INTO service_mail(id,candidate_id,kind,next_at) SELECT ?,?,'reconnect',? WHERE EXISTS (SELECT 1 FROM job_mailboxes WHERE candidate_id=? AND connected_at=? AND disconnected_at=?)",'reconnect-'+candidateId+'-'+row.connected_at,candidateId,at,candidateId,row.connected_at,at),
-    ]);
+    // Only what Google says about this one permission ends it. When our own two values are wrong, it says so in the same way about every mailbox, and none may be lost by that.
+    if (error.oauthCode !== 'invalid_grant') throw error;
+    const db = env.DB, at = now(), mail = 'reconnect-'+candidateId+'-'+row.connected_at;
+    const [stopped] = await batch(db,[stmt(db,"UPDATE job_mailboxes SET disconnected_at=?, encrypted_token='' WHERE candidate_id=? AND connected_at=? AND disconnected_at IS NULL RETURNING candidate_id",at,candidateId,row.connected_at)]);
+    if (!stopped.results.length) return null;
+    // One email with a new link, and one task for the lead, however often this is asked.
+    await batch(db,[...await connectWrites(env,candidateId,{kind:'reconnect',mail,by:'system',at}),
+      stmt(db,"INSERT OR IGNORE INTO service_mail(id,candidate_id,kind,next_at) VALUES (?,?,'reconnect',?)",mail,candidateId,at)]);
+    try {
+      const who = await stmt(db,`SELECT ${CUSTOMER_NAME} AS name FROM candidates c ${CUSTOMER_NAME_JOINS} WHERE c.id=?`,candidateId).first();
+      await applydeskReconnectTask(env,db,at,{candidateId,disconnectedAt:at,customer:who?.name || 'A customer'});
+    } catch (failure) { console.error('Reconnect task failed:',failure?.name || 'Error'); }
     return null;
   }
 }

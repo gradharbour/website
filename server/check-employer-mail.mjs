@@ -442,8 +442,9 @@ const PLAIN = { status: 'submitted', follow: day(2), interview: false, offer: fa
     await read(); await read();
     assert.deepEqual([stands(late), row(lateMail)], [PLAIN, undefined]);
     // The lead learns it once, not every hour.
-    const said = unread();
+    const said = trouble === 'token' ? list("SELECT candidate_id AS customer, assignee_email AS own, notes, status FROM staff_tasks WHERE title LIKE 'ApplyJet: reconnect job email%'") : unread();
     assert.equal(said.filter((task) => task.status !== 'done').length, 1, String(trouble));
+    if (trouble === 'token') assert.ok(unread().every((task) => task.status === 'done'), 'one task for it, not two');
     assert.deepEqual([said.at(-1).customer, said.at(-1).own], ['aoife', null]);
     assert.match(said.at(-1).notes, trouble === 'token' ? /disconnected/ : /Gmail does not let us read it/);
     broken = null;
@@ -452,10 +453,10 @@ const PLAIN = { status: 'submitted', follow: day(2), interview: false, offer: fa
     assert.deepEqual([stands(late).status, row(lateMail).state, unread().every((task) => task.status === 'done')], ['rejected', 'done', true], String(trouble));
     await read();
   }
-  assert.equal(unread().length, 3);
+  assert.equal(unread().length, 2);
   // Not for a customer who waits for no answer, and not before a day has passed.
-  broken = 500; ago(20); await read(); assert.equal(unread().length, 3);
-  write("DELETE FROM automation_state WHERE key = 'applydesk-mail-cursor:bob'"); await read(); assert.equal(unread().length, 3);
+  broken = 500; ago(20); await read(); assert.equal(unread().length, 2);
+  write("DELETE FROM automation_state WHERE key = 'applydesk-mail-cursor:bob'"); await read(); assert.equal(unread().length, 2);
   broken = null; await read();
 
   // 300 new emails in one mailbox: a few in each run, with the calls and the time of the real one, until every one was read. The other customer is not kept waiting.

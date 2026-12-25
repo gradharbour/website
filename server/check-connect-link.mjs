@@ -41,7 +41,7 @@ const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', GRADHARBOUR_OWNER_EMAI
   MAIL: { async send(mail) { sent.push(mail); return { messageId: 'm' + sent.length }; } }, GRADHARBOUR_MAIL_FROM: 'updates@gradharbour.example',
   GRADHARBOUR_GOOGLE_CLIENT_ID: 'client-id', GRADHARBOUR_GOOGLE_CLIENT_SECRET: 'client-secret', GRADHARBOUR_PORTAL_VAULT_KEY: 'v'.repeat(40) };
 const bundle = new URL('../dist/server/index.js', import.meta.url), probe = new URL('../dist/server/_connect-link-probe.mjs', import.meta.url);
-await writeFile(probe, (await readFile(bundle, 'utf8')).replace('export default createWorker(', `export const inside = { enabled: jobMailboxEnabled, encrypt: jobEncrypt, decrypt: jobDecrypt, access: jobMailboxAccess, mailCall: jobMailCall, tokens: connectTokens, hash: connectHash, deliver: deliverWeekly, tick: applydeskMailTick };
+await writeFile(probe, (await readFile(bundle, 'utf8')).replace('export default createWorker(', `export const inside = { enabled: jobMailboxEnabled, encrypt: jobEncrypt, decrypt: jobDecrypt, access: jobMailboxAccess, mailCall: jobMailCall, tokens: connectTokens, hash: connectHash, deliver: deliverWeekly, tick: applydeskMailTick, health: applydeskMailboxHealth, retention: retentionRun };
 export default createWorker(`));
 const { default: worker, inside } = await import(probe.href);
 await unlink(probe);
@@ -383,6 +383,13 @@ const LINK = /https:\/\/gradharbour\.example(\/connect-email\/[\w-]{43})/;
 }
 
 // ---------- What arrives lands where a forwarded mail lands ----------
+// Three applications of a customer, sent 5 days ago.
+const roles = (id) => { for (const company of ['Northwind', 'Adatum', 'Contoso']) {
+  const role = company + '-' + id, at = iso(-5);
+  write("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at, decided_at) VALUES (?1, ?2, ?3, 'Data Analyst', 'Dublin', ?4, '', 'approved', ?5, ?5)", role, id, company, `https://careers.${company.toLowerCase()}.example/${role}`, at);
+  write("INSERT INTO applydesk_queue (match_id, candidate_id, state, state_at, updated_at) VALUES (?1, ?2, 'applied', ?3, ?3)", role, id, at);
+  write("INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at, submitted_on, follow_up_on) VALUES (?1, ?2, 'submitted', '', '', ?3, ?3, ?4, ?5)", 'a-' + role, role, at, day(-5), day(2));
+} };
 const readAll = async () => { write("DELETE FROM automation_state WHERE key LIKE 'applydesk-mail:%' OR key = 'applydesk_mail_at'"); await inside.tick(env, iso(Math.floor(Date.now() / 300000) % 2 ? -5 / 1440 : 0)); };
 {
   // Greta connected with Google, Fred forwards. The same three employers write the same words to both.
@@ -393,12 +400,6 @@ const readAll = async () => { write("DELETE FROM automation_state WHERE key LIKE
   google.is.greta = { name: 'greta', address: 'greta.jobs@gmail.com' };
   const { state, cookie } = await press(await link('greta'));
   assert.match((await raw(callback(state, 'greta'), { cookie })).text, /<h1>Connected</);
-  const roles = (id) => { for (const company of ['Northwind', 'Adatum', 'Contoso']) {
-    const role = company + '-' + id, at = iso(-5);
-    write("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at, decided_at) VALUES (?1, ?2, ?3, 'Data Analyst', 'Dublin', ?4, '', 'approved', ?5, ?5)", role, id, company, `https://careers.${company.toLowerCase()}.example/${role}`, at);
-    write("INSERT INTO applydesk_queue (match_id, candidate_id, state, state_at, updated_at) VALUES (?1, ?2, 'applied', ?3, ?3)", role, id, at);
-    write("INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at, submitted_on, follow_up_on) VALUES (?1, ?2, 'submitted', '', '', ?3, ?3, ?4, ?5)", 'a-' + role, role, at, day(-5), day(2));
-  } };
   roles('greta'); roles('fred');
   const LETTERS = [['refused', 'talent@northwind.example', 'Your application', 'Thank you for your interest in the Data Analyst role. Unfortunately, you have not been selected for this position.'],
     ['talk', 'talent@adatum.example', 'Interview invitation', 'We would like to invite you to an interview for the Data Analyst role. Please tell us when you are free next week.'],
@@ -442,4 +443,59 @@ const readAll = async () => { write("DELETE FROM automation_state WHERE key LIKE
   write('DELETE FROM job_mailboxes'); write('DELETE FROM connect_links');
 }
 
-say('Connecting a Gmail by a link: the key, reading only, the expected address, to Google and back, the page, the email, what arrives');
+// ---------- When it stops ----------
+{
+  await customer('ines', { jobs: 'ines.jobs@gmail.com' });
+  await mailbox('ines', 'ines.jobs@gmail.com', { since: iso(-0.5) });
+  roles('ines');
+  const block = () => call('/api/staff/candidates/ines/job-mailbox'), tasks = () => list("SELECT title, status FROM staff_tasks WHERE candidate_id = 'ines'"), token = () => one("SELECT encrypted_token AS t FROM job_mailboxes WHERE candidate_id = 'ines'").t;
+  // Google is slow, broken or not there, or it does not know our own two values: nothing is lost by that.
+  for (const down of ['never', 500, 401, 400]) { google.down = down; await readAll(); assert.ok(token(), String(down)); }
+  google.down = null;
+  assert.deepEqual([tasks(), (await block()).word], [[], 'Connected']);
+  // The customer took it back at Google: one task for the lead, one email with a new link to our page, however often it is asked.
+  google.dead.add('refresh-ines');
+  await readAll(); await readAll();
+  assert.deepEqual([token(), (await block()).word, (await block()).connect.state, tasks()], ['', 'Stopped', 'waiting', [{ title: 'ApplyJet: reconnect job email for A customer', status: 'todo' }]]);
+  write("DELETE FROM service_mail WHERE kind = 'welcome'");
+  const before = sent.length;
+  await inside.deliver(env, origin); await inside.deliver(env, origin);
+  assert.equal(sent.length, before + 1);
+  assert.deepEqual([sent.at(-1).to, sent.at(-1).subject], ['ines@example.com', 'Reconnect your job email']);
+  assert.ok(!sent.at(-1).text.includes('/dashboard'));
+  const again = LINK.exec(sent.at(-1).text)[1].split('/').at(-1);
+  // While the tool runs, an email a day: the same link, so the one of yesterday still opens.
+  write("INSERT INTO applydesk_autopilot (candidate_id, running, updated_by, updated_at) VALUES ('ines', 1, 'x', ?)", iso(0));
+  await inside.health(env, iso(0.01)); await inside.health(env, iso(1.1));
+  assert.deepEqual([sent.length, LINK.exec(sent.at(-1).text)[1]], [before + 2, place(again)]);
+  assert.equal(tasks().length, 1);
+  google.is.ines = { name: 'ines2', address: 'ines.jobs@gmail.com' };
+  const { state, cookie } = await press(again);
+  assert.match((await raw(callback(state, 'ines'), { cookie })).text, /<h1>Connected</);
+  assert.deepEqual([(await block()).word, tasks()[0].status, one("SELECT can_send AS send FROM job_mailboxes WHERE candidate_id = 'ines'").send], ['Connected', 'done', 0]);
+
+  // "Disconnect" of the team: given back to Google and wiped, and nobody is asked to connect it again.
+  google.revoked.length = 0;
+  const path = '/api/staff/candidates/ines/job-mailbox/google';
+  await call(path, { method: 'DELETE', headers: applier }, 403); await call(path, { method: 'DELETE', headers: bookings }, 403);
+  const ended = await call(path, { method: 'DELETE', headers: admin });
+  assert.deepEqual([ended.revoked, ended.word, ended.by, token(), google.revoked], [true, 'Not connected', null, '', ['refresh-ines2']]);
+  await call(path, { method: 'DELETE' }, 409);
+  const count = sent.length;
+  await inside.health(env, iso(3)); await readAll(); await inside.deliver(env, origin);
+  assert.deepEqual([sent.length, tasks().filter(({ status }) => status !== 'done')], [count, []]);
+
+  // What we keep goes: used and ended links after 30 days, and everything with the customer. Their data file has the days and never the link.
+  const file = JSON.parse((await raw('/api/application-service/export', { headers: person('ines') })).text);
+  assert.deepEqual(Object.keys(file.connectEmail), ['askedAt', 'openedAt', 'connectedAt', 'endedAt']);
+  write("UPDATE connect_links SET used_at = ? WHERE candidate_id = 'ines'", iso(-29));
+  await inside.retention(env);
+  assert.ok(linkRow('ines'));
+  write("UPDATE connect_links SET used_at = ? WHERE candidate_id = 'ines'", iso(-31));
+  await link('bob', { days: 38 }); await link('aoife', { days: 36 });
+  await inside.retention(env);
+  assert.deepEqual(['ines', 'bob', 'aoife'].map((id) => Boolean(linkRow(id))), [false, false, true]);
+  write('DELETE FROM connect_links'); write('DELETE FROM job_mailboxes'); write('DELETE FROM service_mail');
+}
+
+say('Connecting a Gmail by a link: the key, reading only, the expected address, to Google and back, the page, the email, what arrives, when it stops');

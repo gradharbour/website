@@ -41,7 +41,7 @@ async function connectLinkOf(env, token) {
 const CONNECT_AGAIN_MINUTES = 10;
 const CONNECT_NO_GOOGLE = /@(?:outlook|hotmail|live|msn|yahoo|ymail|rocketmail|icloud|me|mac)\.(?:com?\.)?[a-z]{2,3}$/i;
 // customer: the alias of candidates.
-const connectStateSql = (customer) => `(SELECT json_object('asked', l.asked_at, 'opened', l.opened_at, 'wrong', l.wrong_at, 'used', l.used_at, 'ended', l.ended_at, 'sent', s.sent_at,
+const connectStateSql = (customer) => `(SELECT json_object('asked', l.asked_at, 'opened', l.opened_at, 'wrong', l.wrong_at, 'used', l.used_at, 'ended', l.ended_at, 'sent', COALESCE(s.sent_at, CASE WHEN s.id IS NULL THEN l.asked_at END),
   'failed', s.sent_at IS NULL AND (s.attempts >= ${SERVICE_MAIL_TRIES} OR substr(s.bridge_error, 1, ${SERVICE_MAIL_ENDED.length}) = '${SERVICE_MAIL_ENDED}'), 'since', (SELECT b.connected_at FROM job_mailboxes b WHERE b.candidate_id = l.candidate_id))
   FROM connect_links l LEFT JOIN service_mail s ON s.id = l.mail_id WHERE l.candidate_id = ${customer}.id) AS connectJson`;
 // Where the last connect email of a customer stands: { state, at, word }, or null. 'at' is the moment it came there.
@@ -86,6 +86,28 @@ async function connectWrites(env, id, { kind = 'connect', mail = 'connect-' + id
       WHERE connect_links.asked_at <= ?6 RETURNING candidate_id AS id`, id, await connectHash(token), mail, at, by, new Date(Date.parse(at) - CONNECT_AGAIN_MINUTES * 60000).toISOString()),
     stmt(db, `INSERT OR IGNORE INTO service_mail (id, candidate_id, kind, next_at) SELECT mail_id, candidate_id, ?2, ?3 FROM connect_links WHERE mail_id = ?1`, mail, kind, at),
     stmt(db, `DELETE FROM service_mail WHERE candidate_id = ?1 AND kind IN ('connect', 'reconnect') AND sent_at IS NULL AND id <> ?2 AND EXISTS (SELECT 1 FROM connect_links WHERE mail_id = ?2)`, id, mail)];
+}
+// The link for one more email about a mailbox that stopped. The one that still works is used again, so that the email of yesterday does not lead to a dead page.
+async function connectAgainLink(env, id, mail, at) {
+  if (!jobMailboxEnabled(env)) return '';
+  const db = env.DB, link = await stmt(db, `SELECT l.mail_id AS mail, l.token_hash AS hash FROM connect_links l WHERE l.candidate_id = ?1 AND NOT ${CONNECT_ENDED.replace('??', '?2')}`, id, connectDaysAgo(at, CONNECT_DAYS)).first();
+  for (const token of link ? await connectTokens(env, link.mail) : []) if (await connectHash(token) === link.hash) return automationOrigin(env) + CONNECT_PATH + token;
+  const made = await (await connectWrites(env, id, { mail, by: 'system', at }))[0].first();
+  return made ? automationOrigin(env) + CONNECT_PATH + (await connectTokens(env, mail))[0] : '';
+}
+// The team ended the connection itself (automation_state 'mailbox-ended:<customer>', with the day it was connected): nobody is asked to connect it again. b: job_mailboxes.
+const CONNECT_TEAM_ENDED = (b) => `EXISTS (SELECT 1 FROM automation_state e WHERE e.key = 'mailbox-ended:' || ${b}.candidate_id AND e.value = ${b}.connected_at)`;
+// "Disconnect" of the team: given back to Google, and wiped here also when Google does not answer.
+async function connectTeamEnd(env, id, user, at) {
+  const db = env.DB, row = await jobMailboxRow(db, id);
+  if (!row || row.disconnected_at) fail(409, 'No Gmail is connected.');
+  const [done] = await batch(db, [stmt(db, "UPDATE job_mailboxes SET disconnected_at = ?1, encrypted_token = '' WHERE candidate_id = ?2 AND connected_at = ?3 AND disconnected_at IS NULL RETURNING candidate_id", at, id, row.connected_at),
+    trackActivity(db, 'staff', user, 'Job mailbox: Gmail disconnected by the team', id, at, { candidateId: id, afterWrite: true }),
+    stmt(db, `INSERT INTO automation_state (key, value, updated_at) VALUES ('mailbox-ended:' || ?1, ?2, ?3) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, id, row.connected_at, at),
+    stmt(db, 'DELETE FROM job_mailbox_states WHERE candidate_id = ?', id), stmt(db, 'UPDATE connect_links SET ended_at = ?2 WHERE candidate_id = ?1 AND ended_at IS NULL AND used_at IS NULL', id, at),
+    stmt(db, "DELETE FROM service_mail WHERE candidate_id = ? AND kind IN ('connect', 'reconnect') AND sent_at IS NULL", id)]);
+  if (!done.results.length) fail(409, 'Somebody else did this already.');
+  try { return await jobGoogleRevoke(await jobDecrypt(env, row)); } catch { return false; }
 }
 // The address of the button in an email that goes out now: { link, address }. An email for a link that is over: null for a connect email, which then does not go, and no link for a
 // reconnect email, which leads to the dashboard as before.
