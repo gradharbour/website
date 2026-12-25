@@ -36,8 +36,8 @@ const DB = { prepare: (query) => new Statement(query), batch(queries) {
 } };
 const origin = 'https://gradharbour.example';
 const sent = [];
-let refuse = false;
-const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', GRADHARBOUR_OWNER_EMAIL: 'owner@example.com', GRADHARBOUR_ACCOUNT_ORIGIN: origin, MAIL: { async send(message) { if (refuse) throw new Error('down'); sent.push(message); return { messageId: 'm' }; } },
+let refuse = false, refuseCopies = false;
+const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', GRADHARBOUR_OWNER_EMAIL: 'owner@example.com', GRADHARBOUR_ACCOUNT_ORIGIN: origin, MAIL: { async send(message) { if (refuse || (refuseCopies && message.cc)) throw new Error('down'); sent.push(message); return { messageId: 'm' }; } },
   GRADHARBOUR_MAIL_FROM: 'updates@gradharbour.example', GRADHARBOUR_PORTAL_VAULT_KEY: 'v'.repeat(40), GRADHARBOUR_CONTACT_KEY: 'c'.repeat(32) };
 const bundle = new URL('../dist/server/index.js', import.meta.url), probe = new URL('../dist/server/_job-inbox-probe.mjs', import.meta.url);
 await writeFile(probe, (await readFile(bundle, 'utf8')).replace('export default createWorker(', `export const inside = { silent: mailboxSilent, weekly: deliverWeekly, bridge: crmBridgeWeekly, checklist: detailsChecklist, retention: retentionRun };
@@ -122,6 +122,16 @@ const copy = await goes(report('aoife'));
 assert.deepEqual([copy.to, copy.cc], ['aoife@example.com', 'aoife.new@mail.example']);
 assert.equal((await goes(report('aoife', 'monthly'))).cc, 'aoife.new@mail.example');
 for (const kind of ['welcome', 'reconnect']) { const message = await goes(report('aoife', kind)); assert.deepEqual([message.to, message.cc], ['aoife@example.com', undefined], kind); }
+// An address that takes no mail any more does not cost the customer their own report: after two tries it goes without the copy.
+{
+  refuseCopies = true;
+  write('DELETE FROM service_mail');
+  const id = report('aoife', 'weekly', 'no-copy');
+  sent.length = 0;
+  for (let tries = 0; tries < 3; tries++) { write('UPDATE service_mail SET next_at = ? WHERE id = ?', iso(-0.01), id); await inside.weekly(env, origin, id); }
+  assert.deepEqual(sent.map((message) => [message.to, message.cc, /Stop these copies/.test(message.text)]), [['aoife@example.com', undefined, false]]);
+  refuseCopies = false;
+}
 // The company Gmail sends it as a second recipient.
 write('DELETE FROM service_mail');
 report('aoife');
@@ -232,6 +242,19 @@ assert.ok(!list('SELECT name FROM sqlite_master WHERE type = ?', 'table').some((
 calls = 0; role('Proseware'); calls = 0;
 await arrive('talent@proseware.example', 'Your application', NO);
 assert.ok(calls <= 20, calls + ' calls for one mail');
+// Everybody who was ever written to knows the address on the CV. Three hundred mails of a stranger that read like an answer: all are on the list, nothing moves, and the team
+// is not buried in tasks (each of them can be an email to a teammate as well).
+{
+  const asks = () => one("SELECT COUNT(*) AS n FROM staff_tasks WHERE candidate_id = 'aoife' AND title LIKE 'Read this email%'").n;
+  sql.exec("DELETE FROM employer_mails; DELETE FROM staff_tasks WHERE title LIKE 'Read this email%'");
+  for (let index = 0; index < 300; index++) await arrive('joker@evil.example', 'Your application at Litware', 'Thank you for your interest in the Data Analyst role at Litware. Unfortunately, you have not been selected for this position.');
+  assert.deepEqual([kept().length, kept().every((row) => row.state === 'ask'), asks(), stands(litware)], [300, true, 20, ['submitted', 'applied']]);
+  // A real answer in the middle of it acts as always.
+  const quiet = role('Margies');
+  await arrive('talent@margies.example', 'Your application', NO);
+  assert.deepEqual(stands(quiet), ['rejected', 'closed']);
+  sql.exec("DELETE FROM employer_mails; DELETE FROM staff_tasks WHERE title LIKE 'Read this email%'");
+}
 // The database is down: refused, so that the sender hears of it, and not sent on to anybody.
 {
   const message = mail('talent@litware.example', 'Your application', NO), broken = { ...env, DB: { prepare() { throw new Error('down'); }, batch() { throw new Error('down'); } } };
@@ -285,6 +308,15 @@ const bring = (raw, extra = {}, status = 200) => call('/api/mailbox/report', { m
 const asGmail = (from, id, body, auth = 'dkim=pass header.i=@' + from.split('@')[1]) => `Authentication-Results: mx.google.com; ${auth}\r\nFrom: Talent <${from}>\r\nTo: aoife.jobs@gmail.com\r\nSubject: Your application\r\nMessage-ID: ${id}\r\nContent-Type: text/plain\r\n\r\n${body}`;
 await bring(asGmail('talent@fourthcoffee.example', lost, NO));
 assert.deepEqual([stands(fourth), (await helper('report', { seen: [no.id, lost] }, 200, key)).missing], [['rejected', 'closed'], []]);
+// The helper itself, with a mail whose Message-ID is longer than we keep: the others are brought all the same, and it does not begin again every 15 minutes.
+{
+  const long = '<' + 'x'.repeat(700) + '@evil.example>', brought = [], store = new Map([['key', 'k']]);
+  const mails = [long, '<short@mail.example>'].map((id) => ({ getHeader: () => id, isDraft: () => false, isInTrash: () => false, getDate: () => new Date(), getRawContent: () => 'raw ' + id, getThread: () => ({ isInSpam: () => false }) }));
+  const site = { fetch: (url, options) => { const data = options.contentType === 'application/json' ? JSON.parse(options.payload) : null; if (!data) brought.push(options.payload); return { getResponseCode: () => 200, getContentText: () => JSON.stringify(data ? { missing: data.seen.map((one) => one.trim().slice(0, 500)) } : { taken: true }) }; } };
+  const { bringMissing } = new Function('GmailApp', 'UrlFetchApp', 'Utilities', answer.script + '\nreturn { bringMissing };')({ search: () => [{ getMessages: () => mails }] }, site, { newBlob: (text) => ({ getBytes: () => text }) });
+  bringMissing({ getProperty: (name) => store.get(name) ?? null, setProperty: (name, value) => store.set(name, value) });
+  assert.deepEqual([brought.length, store.has('lookedAt')], [2, true]);
+}
 // By both ways: once.
 const wingtip = role('Wingtip'), both = '<both@wingtip.example>';
 await arrive('talent@wingtip.example', 'Your application', NO, { id: both });

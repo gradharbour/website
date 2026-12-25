@@ -119,7 +119,7 @@ function bringMissing(store) {
   const mails = {};
   threads.forEach(function (thread) {
     thread.getMessages().forEach(function (one) {
-      const id = String(one.getHeader('Message-ID') || '').trim();
+      const id = String(one.getHeader('Message-ID') || '').trim().slice(0, 500);
       if (id && !one.isDraft() && !one.isInTrash() && one.getDate().getTime() / 1000 > after) mails[id] = one;
     });
   });

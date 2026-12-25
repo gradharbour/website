@@ -15,7 +15,7 @@ In Cloudflare, gradharbour.com:
 2. **Email > Email Routing > Routing rules:** add `jobs@gradharbour.com`, action **Send to a Worker**, Worker `www`.
 3. **Test:** write any email to `jobs+test@gradharbour.com`. Open a customer, Account. "Not switched on yet" and the two steps are gone.
 
-`GRADHARBOUR_PORTAL_VAULT_KEY` has to be set: it seals the secret address. No other key is needed.
+`GRADHARBOUR_PORTAL_VAULT_KEY` has to be set: it seals the secret address. `GRADHARBOUR_CONTACT_KEY` has to be set as well: it signs the link that stops the copies, and without it no copy goes out.
 
 ## Connect one mailbox: about five minutes
 
@@ -36,6 +36,8 @@ The helper (`scripts/job-mailbox.gs.txt`) sends what we hand it, from that mailb
 | Mail came from another mailbox | Look at the address it names. At Gmail: correct the address, or set the forwarding in the right mailbox. Elsewhere: say whether it is theirs |
 | Silent for 2 days | Applications went out in the last 14 days and no mail came. Look whether the forwarding is still on. The lead gets one task |
 | Connected | Nothing |
+
+More than 20 unclear emails of one mailbox in 24 hours make no more tasks: they stand in Messages, employers' emails, and nothing moves.
 
 - **New secret address:** the old one stops at once, and the forwarding is set again. Use it when the address got into wrong hands.
 - **Take back the key:** the helper stops by itself with its next question. Reading goes on.
