@@ -423,14 +423,15 @@ async function jfStaffList(env, url) {
   const value = (one) => '?' + params.push(one); // its numbered place
   const where = [`j.status = ${value(status)}`];
   const customerId = field(ask.get('customer'), 'Customer', 200);
-  let customer = null;
+  let customer = null, person = null;
   if (customerId) {
-    const row = await stmt(db, `SELECT c.id, c.email, p.name, COALESCE(NULLIF(trim(s.profile_json ->> 'city'), ''), p.location) AS location,
+    const row = await stmt(db, `SELECT c.id, c.email, p.name, s.profile_json AS profile, COALESCE(NULLIF(trim(s.profile_json ->> 'city'), ''), p.location) AS location,
         COALESCE(NULLIF(trim(s.profile_json ->> 'roles'), ''), p.target_roles) AS targetRoles FROM candidates c
       LEFT JOIN candidate_profiles p ON p.candidate_id = c.id LEFT JOIN application_permissions s ON s.candidate_id = c.id WHERE c.id = ?`, customerId).first();
     if (!row) fail(404, 'This customer was not found.');
     // What they look for is what their application service says, as for the suggestions (fitPerson). The older profile only when that is empty.
     customer = { id: row.id, name: row.name || row.email, roles: jfRoles(row.targetRoles), place: jfTown(row.location) };
+    person = fitPerson({ ...fitRows(row.profile), roles: row.targetRoles }, todayInDublin());
     const roles = jfRoleWords(row.targetRoles);
     // Without a target role nothing can be compared, so nothing is offered: the page asks for one.
     where.push(roles.length ? '(' + roles.map((words) => '(' + words.map((word) => `instr(j.title_words, ${value(jfNeedle(word))}) > 0`).join(' AND ') + ')').join(' OR ') + ')' : '0');
@@ -471,7 +472,8 @@ async function jfStaffList(env, url) {
     offset ? null : fitClosedLately(list, at),
   ]);
   const studio = jfState(state?.value);
-  return json({ jobs: jobs.map(jfView), total: total.n, counts, studio: { at: studio.at || null, readSince: studio.readSince || null, open: studio.open ?? null, key: key.n > 0 }, asks: asks.map(jfAskOut),
+  // For one customer every job says what speaks against it, so nobody has to add it to find out.
+  return json({ jobs: jobs.map((job) => ({ ...jfView(job), ...(person?.roles.length ? { against: fitJob(job, person).stop ?? null } : {}) })), total: total.n, counts, studio: { at: studio.at || null, readSince: studio.readSince || null, open: studio.open ?? null, key: key.n > 0 }, asks: asks.map(jfAskOut),
     ...(customers ? { customers, closed } : {}), ...(customer ? { customer } : {}) });
 }
 

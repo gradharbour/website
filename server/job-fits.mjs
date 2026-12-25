@@ -488,7 +488,7 @@ function fitAddStatements(db, user, kind, customer, jobs, batchId, sameJob, at) 
   return [
     stmt(db, `INSERT INTO matches (id, candidate_id, company, role, location, url, notes, source, fit_json, created_at)
       SELECT v.value ->> 'match', f.candidate_id, j.company, j.title, COALESCE(NULLIF(j.place, ''), CASE WHEN lower(j.mode) = 'remote' THEN 'Remote' ELSE 'Not stated' END), j.url, '', '${FIT_SOURCE}',
-        json_object('score', f.score, 'verdict', '', 'flags', json(f.why_json)), ?3
+        CASE WHEN f.score > 0 THEN json_object('score', f.score, 'verdict', '', 'flags', json(f.why_json)) END, ?3
       FROM json_each(?1) v JOIN job_fits f ON f.candidate_id = ?2 AND f.job_id = v.value ->> 'job' JOIN job_finds j ON j.id = f.job_id
       WHERE f.state <> 'added' AND j.status = 'open' AND NOT EXISTS (SELECT 1 FROM matches m WHERE m.candidate_id = ?2 AND m.url = j.url) AND ${fitOthers('j.url', '?2')} < ?4 RETURNING id`, asked, customer, at, sameJob),
     // A role that was taken off by the team comes back as the same one.
@@ -606,9 +606,10 @@ async function fitStaffAdd(env, user, row, shared, ids, at) {
     // The same job on another site: it is added, with a note for whoever decides, as when a role is added by hand (addMatch).
     const own = applydeskJobKeys({ company: job.company, role: job.title, url: job.url }), twin = applydeskDuplicateIn(own, before);
     before.open.push(own);
-    good.push({ job: job.id, match: crypto.randomUUID(), note: twin ? applydeskLooksDuplicate(twin) : null });
-    // Somebody took it from the list of all jobs: it was not suggested, so it has no score yet.
-    if (!job.state) { const fit = fitJob(job, person); fresh.push({ job: job.id, score: fit.score ?? 0, why: fit.why ?? ['Added by hand: ' + fit.stop] }); }
+    // Somebody took it from the list of all jobs: it was not suggested, so it has no score yet. What speaks against it is said to whoever decides.
+    const fit = job.state ? {} : fitJob(job, person);
+    if (!job.state) fresh.push({ job: job.id, score: fit.score ?? 0, why: fit.why ?? ['Added by hand: ' + fit.stop] });
+    good.push({ job: job.id, match: crypto.randomUUID(), note: twin ? applydeskLooksDuplicate(twin) : fit.stop ? 'Added by hand. Against it: ' + fit.stop + '.' : null });
   }
   if (!good.length) return { added: [], left, batch: null };
   const batchId = crypto.randomUUID();

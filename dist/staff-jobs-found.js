@@ -136,7 +136,7 @@ function start(session) {
       const { added, left } = await change(customer, { action: 'add', jobs: [job.id] });
       if (!added.length) throw new Error(left[0]?.why || 'It was not added.');
       button.replaceWith(chip('On ' + listOf(customer.name), added[0].note ? 'warn' : 'good'));
-      say(line, added[0].note ? 'Added. ' + added[0].note : 'Added. The team decides in the Apply queue.');
+      say(line, added[0].note ? 'Added. ' + added[0].note.replace('Added by hand. ', '') : 'Added. The team decides in the Apply queue.');
     } catch (error) {
       say(line, error.message, true);
       button.disabled = false;
@@ -189,7 +189,7 @@ function start(session) {
     const line = el('p', { class: 'portal-feedback', role: 'status', tabindex: '-1', hidden: true });
     const box = el('div', { class: 'jf-more' });
     const details = el('details', {}, el('summary', {}, el('span', { class: 'crm-msg-head' }, el('h3', { text: job.title }), el('span', { class: 'crm-chips' },
-      fit ? chip(String(job.score), job.score >= 85 ? 'good' : 'info', 'How well it fits, of 100. Only the team sees this') : null, job.blocked ? chip(job.blocked, 'warn') : null,
+      fit ? chip(String(job.score), job.score >= 85 ? 'good' : 'info', 'How well it fits, of 100. Only the team sees this') : null, job.blocked ? chip(job.blocked, 'warn') : null, job.against ? chip('Against it: ' + job.against, 'warn', 'What they look for says otherwise. It can still be added') : null,
       job.byHand ? chip('By hand only', 'warn', 'LinkedIn, Indeed and Glassdoor: a person applies there, never software') : null,
       job.agency ? chip('Agency') : null, job.contacts ? chip(words(job.contacts, 'HR email', 'HR emails'), 'info') : null,
       !fit && job.onLists ? chip('On ' + words(job.onLists, 'list', 'lists'), 'good') : null)),

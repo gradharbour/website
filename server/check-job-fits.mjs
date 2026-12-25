@@ -509,6 +509,14 @@ answer = await change({ customer: 'vera', action: 'add', jobs: [strange, double]
 assert.equal(answer.added.length, 2);
 assert.match(answer.added.find((one) => one.job === double).note, /Looks like a duplicate/);
 assert.deepEqual(rows("SELECT score, why_json AS why FROM job_fits WHERE candidate_id = 'vera' AND job_id = ?", strange), [{ score: 0, why: '["Added by hand: level senior"]' }]);
+// Nobody compared it, so the Apply queue shows no "Fit 0 of 100", and whoever decides reads what speaks against it.
+assert.equal(answer.added.find((one) => one.job === strange).note, 'Added by hand. Against it: level senior.');
+assert.deepEqual(rows("SELECT m.fit_json AS fit, q.note FROM matches m JOIN applydesk_queue q ON q.match_id = m.id WHERE m.id = ?", answer.added.find((one) => one.job === strange).match), [{ fit: null, note: 'Added by hand. Against it: level senior.' }]);
+// The list of all jobs says it before anybody presses.
+const far = find('Chemist', { company: 'Far Away', place: 'Berlin, Germany' }), all = await call('/api/staff/jobs-found?customer=will');
+assert.deepEqual([all.jobs.find((job) => job.id === far).against, all.jobs.find((job) => job.company === 'Lab 12').against], ['another place', null]);
+assert.ok(used <= 8, 'the list for one customer took ' + used + ' calls');
+assert.ok(!('against' in (await call('/api/staff/jobs-found')).jobs[0]) && !JSON.stringify(all.customer).includes('profile'));
 // The same job for at most two customers (team.sameJob).
 person('xena', wishes); person('yann', wishes);
 for (let i = 0; i < 4; i++) await tick();
