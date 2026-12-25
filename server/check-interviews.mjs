@@ -113,7 +113,7 @@ mail('p1', 'interview', -2, old);
 assert.equal((await page('r2')).interview, undefined);
 await call('/api/application-service/r2/interview.ics', { headers: alice }, 404);
 write("UPDATE applications SET status = 'interview', first_interview_at = ? WHERE id = 'a-r2'", iso(-2));
-assert.match(await call('/api/application-service/r2/interview.ics', { headers: alice }), /SEQUENCE:0/);
+assert.match(await call('/api/application-service/r2/interview.ics', { headers: alice }), /DTSTART:/);
 assert.deepEqual([(await page('r2')).interview.start, (await page('r2')).interview.state], [old.start, 'confirmed']);
 mail('p2', 'interview-cancelled', -1, null);
 assert.deepEqual([(await page('r2')).interview.start, (await page('r2')).interview.state, (await page('r2')).interview.cancelled], [old.start, 'cancelled', true]);
@@ -138,6 +138,13 @@ await call('/api/staff/application-updates/' + refusal.id, { method: 'DELETE' },
 // The hour that does not exist when the clocks go forward.
 const spring = (() => { for (let n = 1; n < 400; n += 1) { const date = new Date(Date.now() + n * 86400000); if (date.getUTCMonth() === 2 && date.getUTCDay() === 0 && date.getUTCDate() > 24) return date.toISOString().slice(0, 10); } return null; })();
 assert.match((await put(invite.id, { ...typed, day: spring, time: '01:30', timeZone: 'Europe/Dublin' }, 422)).error, /clocks change/);
+// A customer with many applications: hundreds of newer receipts do not push an interview off the page. The calendar file never lost it.
+role('r6');
+await note('r6', { category: 'interview', receivedOn: day(-6), interview: typed });
+const receipts = sql.prepare(`INSERT INTO application_updates (id, application_id, candidate_id, source, category, received_at, added_by, created_at) VALUES (?, 'a-r2', 'alice', 'team', 'received', ?, 'owner@example.com', ?)`);
+for (let n = 0; n < 600; n += 1) receipts.run('receipt-' + n, iso(0), iso(0));
+assert.equal((await page('r6')).interview?.start, saved.interview.start);
+write("DELETE FROM application_updates WHERE id LIKE 'receipt-%'");
 console.log('Passed the interview: the newest message that names a time, moved, cancelled and called off, written and corrected by the team, wrong answers in words.');
 
 // ---------- 3. Who may, and what the log keeps ----------
@@ -167,7 +174,18 @@ assert.match(text(file), /With: Ms Example\\, Head of Data/);
 assert.match(text(file), /LOCATION:https:\/\/meet\.example\.com\/a/);
 const sequence = (ics) => Number(ics.match(/SEQUENCE:(\d+)/)[1]);
 await put(moved.id, { ...typed, state: 'moved', day: day(9) });
-assert.ok(sequence(await call('/api/application-service/r1/interview.ics', { headers: alice })) > sequence(file), 'a calendar takes the corrected time in place of the old one');
+const corrected = await call('/api/application-service/r1/interview.ics', { headers: alice });
+assert.ok(sequence(corrected) >= sequence(file) && corrected.match(/DTSTART:(\S+)/)[1] > file.match(/DTSTART:(\S+)/)[1] && corrected.match(/UID:.*/)[0] === file.match(/UID:.*/)[0],
+  'a calendar takes the corrected time in place of the old one');
+// DTSTAMP is the moment the file was made, as the standard asks. A message that was deleted and written again gives a newer entry, not an older one.
+assert.ok(Math.abs(Date.parse(file.match(/DTSTAMP:(\S+)/)[1].replace(/^(....)(..)(..)T(..)(..)(..)Z$/, '$1-$2-$3T$4:$5:$6Z')) - Date.now()) < 60000);
+role('r7');
+const wrong = await note('r7', { category: 'interview', receivedOn: day(-1), interview: typed });
+await put(wrong.id, { ...typed, time: '15:00' });
+const older = sequence(await call('/api/application-service/r7/interview.ics', { headers: alice }));
+await call('/api/staff/application-updates/' + wrong.id, { method: 'DELETE' }, 204);
+await note('r7', { category: 'interview', receivedOn: day(-1), interview: { ...typed, time: '16:00' } });
+assert.ok(sequence(await call('/api/application-service/r7/interview.ics', { headers: alice })) >= older, 'a calendar leaves an entry with a lower number out');
 await put(moved.id, { ...typed, state: 'cancelled', day: '', time: '' });
 assert.match(await call('/api/application-service/r1/interview.ics', { headers: alice }), /METHOD:CANCEL[\s\S]+STATUS:CANCELLED/);
 await call('/api/application-service/r1/interview.ics', { headers: bob }, 404);

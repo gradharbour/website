@@ -351,7 +351,7 @@ const calendar=await request('/api/application-service/'+successful.id+'/intervi
 assert.equal(calendar.status,200);
 const appointment=await calendar.text();
 assert.match(appointment,/DTSTART:20270105T140000Z/);
-assert.match(appointment,/SEQUENCE:1/);
+assert(Number(appointment.match(/SEQUENCE:(\d+)/)[1])>1,'newer than an entry of the page from before 25 Dec 2026, which counted the messages');
 assert.equal((await request('/api/application-service/'+successful.id+'/interview.ics',{headers:owner})).status,404);
 assert([...mail.values()].some(entry=>entry.body.includes('14:00 to 14:30 (Irish time)') && entry.body.includes('Reply by:')));
 employerUpdate={status:'interview-cancelled',eventId:'time-cancel'};

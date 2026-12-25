@@ -123,8 +123,10 @@ async function addApplicationUpdate(db, actor, application, data, { source, key 
 
 async function updatesFor(db, candidateId, applicationIds = null) {
   if (applicationIds && !applicationIds.length) return [];
-  const rows = await all(stmt(db, `SELECT ${UPDATE_COLUMNS} FROM application_updates u WHERE u.candidate_id = ?
-    ORDER BY u.received_at DESC, u.created_at DESC LIMIT 500`, candidateId));
+  // 500 at most. Interviews and answers stay in before receipts, so an interview to come does not go missing behind hundreds of newer receipts.
+  const rows = await all(stmt(db, `SELECT * FROM (SELECT ${UPDATE_COLUMNS} FROM application_updates u WHERE u.candidate_id = ?
+      ORDER BY u.meeting_json IS NULL, u.category = 'received', u.received_at DESC LIMIT 500)
+    ORDER BY receivedAt DESC, createdAt DESC`, candidateId));
   const wanted = applicationIds ? new Set(applicationIds) : null;
   return rows.filter((row) => !wanted || wanted.has(row.applicationId)).map((row) => ({ ...row, label: updateLabel(row) }));
 }

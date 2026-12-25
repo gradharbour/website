@@ -21,18 +21,15 @@ function interviewFrom(messages) {
     .filter((item) => (item.mail ? INTERVIEW_MAIL[item.category] : INTERVIEW_KINDS.includes(item.category) && (item.said || item.category === 'interview')))
     .sort((a, b) => (a.place < b.place ? -1 : Number(a.place > b.place)));
   let known = null;
-  let changes = -1; // how often it changed, for calendars: they take a file only when its number is higher than the last one
-  for (const { said, category, mail, at } of about) {
-    changes += 1 + (said?.changes || 0);
+  for (const { said, category, mail } of about) {
     const state = said?.state || (mail ? INTERVIEW_MAIL[category] : 'confirmed');
     if (said?.start) known = { ...said, state };
     else if (state === 'cancelled') known = known && { ...known, state };
     else if (state === 'moved' || known?.state === 'cancelled') known = null;
-    if (known) known.at = at;
   }
   if (!known) return null;
-  const { start, end, noEnd, timeZone, format = '', location = '', link = '', deadline = null, state, at } = known;
-  return { start, end: noEnd ? null : end, timeZone, format, location, link, with: known.with || '', state, deadline, changes, at };
+  const { start, end, noEnd, timeZone, format = '', location = '', link = '', deadline = null, state } = known;
+  return { start, end: noEnd ? null : end, timeZone, format, location, link, with: known.with || '', state, deadline };
 }
 // What the customer reads of it.
 function interviewView(interview) {
@@ -78,14 +75,16 @@ function interviewLines(interview) {
     format && 'Format: ' + format, location && 'Place: ' + location, link && 'Link: ' + link, interview.with && 'With: ' + interview.with, deadline && 'Reply by: ' + words(deadline)].filter(Boolean).join('\n');
 }
 
-// One entry for a calendar, at most 75 bytes a line as calendars want it.
+// One entry for a calendar, at most 75 bytes a line as calendars want it. A calendar takes a newer file for the same entry only when its SEQUENCE
+// is not lower than before, so that number is the time the file was made (as crmIcs, crm.mjs): it also goes up when a message was deleted.
 function interviewCalendar(role, interview) {
   const clean = (value) => String(value).replaceAll('\\', '\\\\').replace(/\r?\n/g, '\\n').replaceAll(';', '\\;').replaceAll(',', '\\,');
   const date = (value) => new Date(value).toISOString().replaceAll(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
   const cancelled = interview.state === 'cancelled';
+  const made = new Date();
   const end = interview.end || new Date(Date.parse(interview.start) + INTERVIEW_MINUTES * 60000);
   const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//GradHarbour//Interview//EN', 'METHOD:' + (cancelled ? 'CANCEL' : 'PUBLISH'), 'BEGIN:VEVENT', 'UID:' + role.id + '@gradharbour',
-    'DTSTAMP:' + date(interview.at), 'SEQUENCE:' + interview.changes, 'DTSTART:' + date(interview.start), 'DTEND:' + date(end), 'SUMMARY:' + clean('Interview for ' + role.role + ' at ' + role.company),
+    'DTSTAMP:' + date(made), 'SEQUENCE:' + Math.floor((made - Date.UTC(2026, 0, 1)) / 1000), 'DTSTART:' + date(interview.start), 'DTEND:' + date(end), 'SUMMARY:' + clean('Interview for ' + role.role + ' at ' + role.company),
     'DESCRIPTION:' + clean(interviewLines(interview)), 'STATUS:' + (cancelled ? 'CANCELLED' : 'CONFIRMED'), ...(interview.location || interview.link ? ['LOCATION:' + clean(interview.location || interview.link)] : []),
     'END:VEVENT', 'END:VCALENDAR', ''];
   const encoder = new TextEncoder();
@@ -174,13 +173,12 @@ async function staffInterviewRoute(request, env, user, updateId) {
   const wanted = data.interview === null ? null : JSON.parse(interviewText(data.interview, before));
   const plain = (meeting) => JSON.stringify(interviewForm(meeting && JSON.stringify(meeting)));
   if (plain(before) !== plain(wanted)) {
-    const next = wanted && { ...wanted, changes: (before?.changes || 0) + (before ? 1 : 0) };
     const at = now();
     const [saved] = await batch(db, [
       // Only over what was read here: two people who correct it at once do not lose each other's words.
-      stmt(db, 'UPDATE application_updates SET meeting_json = ?1 WHERE id = ?2 AND meeting_json IS ?3 RETURNING id', next && JSON.stringify(next), row.id, row.meeting),
-      trackActivity(db, user.isAgent ? 'agent' : 'staff', user, next ? 'Employer update interview saved' : 'Employer update interview removed', row.applicationId, at,
-        { candidateId: row.candidateId, afterWrite: true, details: { state: next?.state || null, start: next?.start || null, before: before?.start || null } }),
+      stmt(db, 'UPDATE application_updates SET meeting_json = ?1 WHERE id = ?2 AND meeting_json IS ?3 RETURNING id', wanted && JSON.stringify(wanted), row.id, row.meeting),
+      trackActivity(db, user.isAgent ? 'agent' : 'staff', user, wanted ? 'Employer update interview saved' : 'Employer update interview removed', row.applicationId, at,
+        { candidateId: row.candidateId, afterWrite: true, details: { state: wanted?.state || null, start: wanted?.start || null, before: before?.start || null } }),
     ]);
     if (!saved.results?.length) fail(409, 'A teammate just changed this interview. Load it again and check it.');
     try { await mailUpdateAgain(env, row.id); } catch (error) { console.error('The email about an interview was not written again:', error?.name || 'Error'); }
