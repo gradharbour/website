@@ -168,7 +168,17 @@ try {
     await second.run("(() => { const box = document.querySelector('.wr-which select'); box.value = 'letter'; box.dispatchEvent(new Event('change', { bubbles: true })); })()");
     await second.sees('.wr-versions', 'The standard text was never changed.');
     assert.doesNotMatch(await second.text('.wr'), /\bnull\b/, 'what is not there says nothing');
-    for (const page of [first, second]) { assert.deepEqual(page.problems, []); await page.close(); }
+    // The first page is old by now. What was typed there is not lost, and the page says that it would go over the other text.
+    await first.run("(() => { const box = document.querySelector('.wr textarea'); box.value = '- Typed late.'; box.dispatchEvent(new Event('input', { bubbles: true })); })()");
+    await first.click('.wr button', 'Save the draft');
+    await first.sees('.cd-said', 'What you typed is still in the box');
+    assert.equal(await first.run("document.querySelector('.wr textarea').value"), '- Typed late.');
+    await first.click('.wr button', 'Save the draft');
+    await first.sees('.wr-draft', 'In: Typed late.');
+    await first.click('.wr button', 'Throw the draft away');
+    await first.sees('.cd-said', 'The draft is gone.');
+    assert.deepEqual([first.problems.filter((line) => !line.includes('409 (Conflict)')), first.problems.length, second.problems], [[], 1, []]);
+    for (const page of [first, second]) await page.close();
   }
   console.log('Passed the page on a desktop and a phone: an admin drafts, an owner publishes, reads an old version and goes back to the standard.');
 } finally { await browser.close(); }

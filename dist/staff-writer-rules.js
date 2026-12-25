@@ -23,7 +23,11 @@ export async function rulesView(box, { owner }) {
     busy = true;
     tell('Saving…');
     try { model = await api(ADDRESS + '/' + at + path, { method, data: { version: now().version, ...data } }); after(); tell(told); }
-    catch (error) { if (error.answer?.current?.kinds) model = error.answer.current; tell(error.message, true); }
+    catch (error) {
+      const newer = error.answer?.current?.kinds;
+      if (newer) model = error.answer.current;
+      tell(newer && typed.has(at) ? 'Somebody else changed this text meanwhile. What you typed is still in the box and is not saved. If you save it now, it takes the place of their draft.' : error.message, true);
+    }
     busy = false;
     draw();
   }
