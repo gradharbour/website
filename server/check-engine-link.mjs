@@ -25,7 +25,7 @@ const refused = (work, pattern) => assert.throws(work, (error) => error.status =
   // What ApplyJet's own files know (config/schema.json, and settings/schedule in db/schema.json of version b2d7988, 24 Dec 2026). A fixed copy,
   // because the tool is not in this repository yet. Every value of the list was also set once through its own config.put: none was refused.
   const template = /^([^{}/\\:*?"<>|]|\{(name|code|company|role|date)\})+$/;
-  const sites = ['indeed', 'linkedin', 'greenhouse', 'ashby', 'lever', 'workday', 'irishjobs', 'jobsie', 'himalayas', 'jobicy', 'weworkremotely'];
+  const sites = ['indeed', 'linkedin', 'greenhouse', 'ashby', 'lever', 'workday', 'irishjobs', 'jobsie', 'himalayas', 'jobicy', 'weworkremotely', 'workable', 'personio'];
   const sections = ['summary', 'skills', 'experience', 'projects', 'education', 'certifications'];
   const percent = (value) => Number.isInteger(value) && value >= 0 && value <= 100;
   const knows = {
@@ -47,6 +47,15 @@ const refused = (work, pattern) => assert.throws(work, (error) => error.status =
     assert(knows[entry.key], entry.key + ' is a path the tool knows');
     const values = entry.kind === 'switch' ? [true, false] : entry.kind === 'choice' ? entry.choices.map((choice) => choice.value) : entry.kind === 'list' ? [entry.choices.map((choice) => choice.value)] : [entry.standard];
     for (const value of entry.standard === null ? values : [...values, entry.standard]) assert(knows[entry.key](value), entry.key + ' takes ' + JSON.stringify(value));
+  }
+  // The run of the tool reads the same names, and takes the two that came last as on, like the list (applyjet/gradharbour/run.py).
+  {
+    const run = await readFile(new URL('../applyjet/gradharbour/run.py', import.meta.url), 'utf8');
+    const read = [...run.slice(run.indexOf('SITES = {')).split('}')[0].matchAll(/"(\w+)": r"/g)].map((match) => match[1]);
+    assert(read.length >= 10, 'the sites of the run were found');
+    for (const id of read) assert(own.some((entry) => entry.key === 'sources.sites.' + id + '.on'), id + ' has its switch');
+    for (const id of ['workable', 'personio']) assert.deepEqual(own.filter((entry) => entry.key === 'sources.sites.' + id + '.on').map((entry) => [entry.standard, entry.group, entry.part]), [[true, 'search', 'Where to look']]);
+    assert.match(run, /sources\.sites\.\{s\}\.on", s != "workday"/, 'the run takes a site it has no word for as on, except Workday');
   }
   // Default, then everybody's value, then the own value. A value nobody chose and the look decides is left out.
   const nobody = list.engineShared(null);

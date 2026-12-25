@@ -28,6 +28,7 @@ const ENGINE_CATALOGUE = [
   engineOwn('search', 'gh.jobs_most', 'Most added a day', 'choice', 'same', { choices: [{ value: 'same', label: 'As "CVs a day"' }, ...engineChoices([5, 10, 15, 20])] }),
   engineSite('greenhouse', 'Greenhouse', true), engineSite('ashby', 'Ashby', true), engineSite('lever', 'Lever', true),
   engineSite('linkedin', 'LinkedIn (public lists)', true), engineSite('indeed', 'Indeed (public lists)', true),
+  engineSite('workable', 'Workable', true), engineSite('personio', 'Personio', true),
   engineSite('himalayas', 'Himalayas', true), engineSite('jobicy', 'Jobicy', true), engineSite('weworkremotely', 'We Work Remotely', true),
   engineSite('workday', 'Workday', false), engineSite('irishjobs', 'IrishJobs', false), engineSite('jobsie', 'Jobs.ie', false),
   engineOwn('rhythm', 'dailyCap', 'CVs a day', 'choice', 12, { choices: engineChoices([5, 8, 10, 12, 15, 20]), home: 'applydesk_autopilot.daily_cap' }),
