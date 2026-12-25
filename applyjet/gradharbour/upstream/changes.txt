@@ -206,6 +206,14 @@ why: nothing here sends an application; a named person of the team does. the web
 >>>>
 
 === tools/tracker.py
+why: a role that was closed or left out hides only the same title at this employer: "Data Analyst" that is closed says nothing about "Stock Data Analyst"
+<<<<
+            if rw and aw and len(rw & aw) / len(rw | aw) >= 0.5:
+====
+            if rw and aw and len(rw & aw) / len(rw | aw) >= (1 if a.get("status") in ("closed", "skipped", "dropped") else 0.5):
+>>>>
+
+=== tools/tracker.py
 why: the website reads job mail, not this folder
 <<<<
         return "applied", None, "waiting for a reply; run `python tools/applyjet.py gmail` to scan"

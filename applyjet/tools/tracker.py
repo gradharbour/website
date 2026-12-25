@@ -252,7 +252,7 @@ def find_dup(d, company, role):
     for k, a in d.items():
         if (a.get("company") or "").lower().split(" (")[0].strip() == co:
             rw, aw = words(role), words(a.get("role"))
-            if rw and aw and len(rw & aw) / len(rw | aw) >= 0.5:
+            if rw and aw and len(rw & aw) / len(rw | aw) >= (1 if a.get("status") in ("closed", "skipped", "dropped") else 0.5):
                 return k, a
     return None
 
