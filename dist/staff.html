@@ -343,8 +343,8 @@
     <summary><h3>Funnel, last 30 days</h3><span class="crm-summary">Fit check to customer, leads by source</span></summary>
     <div class="set-body is-wide"><p>Step counts are anonymous totals from the site.</p>
       <div class="growth-pair">
-        <div class="gh-table-scroll"><table class="gh-founder-table"><thead><tr><th scope="col">Step</th><th scope="col">Count</th><th scope="col">From previous step</th></tr></thead><tbody id="funnel-steps"></tbody></table></div>
-        <div class="gh-table-scroll"><table class="gh-founder-table"><thead><tr><th scope="col">Source</th><th scope="col">Leads</th><th scope="col">Customers</th></tr></thead><tbody id="funnel-sources"></tbody></table></div>
+        <div class="gh-table-scroll" tabindex="0" role="region" aria-label="Steps to a customer"><table class="gh-founder-table"><thead><tr><th scope="col">Step</th><th scope="col">Count</th><th scope="col">From previous step</th></tr></thead><tbody id="funnel-steps"></tbody></table></div>
+        <div class="gh-table-scroll" tabindex="0" role="region" aria-label="Leads by source"><table class="gh-founder-table"><thead><tr><th scope="col">Source</th><th scope="col">Leads</th><th scope="col">Customers</th></tr></thead><tbody id="funnel-sources"></tbody></table></div>
       </div>
     </div>
   </details>
@@ -363,7 +363,7 @@
   <button class="button secondary" id="refresh-channels" type="button">Refresh channels</button>
   <div class="crm-toolbar"><span id="channel-dates"></span></div>
   <p id="channel-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
-  <div class="gh-table-scroll"><table class="gh-founder-table"><thead><tr><th scope="col">Channel</th><th scope="col">Forms</th><th scope="col">Calls booked</th><th scope="col">Fit checks</th></tr></thead><tbody id="channel-rows"></tbody></table></div>
+  <div class="gh-table-scroll" tabindex="0" role="region" aria-label="Forms by channel"><table class="gh-founder-table"><thead><tr><th scope="col">Channel</th><th scope="col">Forms</th><th scope="col">Calls booked</th><th scope="col">Fit checks</th></tr></thead><tbody id="channel-rows"></tbody></table></div>
   <div class="set-list">
   <details class="set-row" id="tracked-links">
     <summary><h3>Make a tracked link</h3><span class="crm-summary">For a post, a bio or a message</span></summary>

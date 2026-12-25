@@ -9,6 +9,7 @@ the Word file and the ten checks have tests of their own (tests/test_truth.py), 
 import json
 import pathlib
 import sys
+import time
 import unittest
 import unittest.mock
 import zipfile
@@ -230,6 +231,7 @@ class Day(hours.Agent):
         first = gh.run_now(self.store, cid)
         gh.set_run(self.store, cid, None)                        # the other computer knows nothing of it
         run.batch.finish(self.store, one, cid, None, "given back")
+        time.sleep(1.1)                                          # of two starts in one second the first one keeps the customer
         self.go("start")
         gh.set_run(self.store, cid, lambda now: (now.clear(), now.update(first)))
         self.a_minute()
