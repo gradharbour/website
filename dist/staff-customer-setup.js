@@ -228,7 +228,9 @@ function addressForm(pane, given) {
     place.replaceChildren(...[miniForm('Email addresses', [el('div', { class: 'cd-fields' },
       labelled('Email for applications', 'jobsEmail', { kind: 'email', value: now.jobsEmail, maxlength: '254', hint: 'On the CV and in forms. Empty means the address they log in with.' }),
       labelled('Personal email (optional)', 'personalEmail', { kind: 'email', value: now.personalEmail, maxlength: '254', hint: 'Gets a copy of the weekly and monthly reports.' })), state], 'Save', async (form) => {
-      const answer = await api(person(pane.id, 'addresses'), { method: 'PUT', data: { jobsEmail: form.elements.jobsEmail.value.trim(), personalEmail: form.elements.personalEmail.value.trim() } });
+      // Only the box that was changed is sent, so an old page does not bring an old address back.
+      const changed = ['jobsEmail', 'personalEmail'].map((name) => [name, form.elements[name].value.trim()]).filter(([name, value]) => value !== now[name]);
+      const answer = await api(person(pane.id, 'addresses'), changed.length ? { method: 'PUT', data: Object.fromEntries(changed) } : {});
       show(answer, answer.mail ? LINK[answer.mail] : 'Saved.');
       pane.changed();
     }), said ? note(said) : null].filter(Boolean));

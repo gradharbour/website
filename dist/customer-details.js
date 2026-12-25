@@ -271,7 +271,9 @@ const addresses = byId('addresses');
 const addressesSaid = byId('addresses-said');
 const waits = byId('personal-waits');
 const LINK = { sent: 'We sent a link to your personal address. Open it there to confirm.', wait: 'A link is on its way already. Please look in your mailbox, also under spam.', failed: 'We could not send the link. Please try again later.' };
+let addressesShown = {};
 function showAddresses(answer) {
+  addressesShown = answer;
   for (const name of ['jobsEmail', 'personalEmail']) addresses.elements[name].value = answer[name];
   waits.hidden = !answer.personalEmail || answer.personalConfirmed;
   addresses.hidden = false;
@@ -283,7 +285,9 @@ byId('your-emails').addEventListener('toggle', async (event) => {
 addresses.addEventListener('submit', (event) => {
   event.preventDefault();
   run(addresses, addressesSaid, async () => {
-    const answer = await api('/api/me/addresses', { method: 'PUT', data: { jobsEmail: addresses.elements.jobsEmail.value.trim(), personalEmail: addresses.elements.personalEmail.value.trim() } });
+    // Only the box that was changed is sent: a page that stands open since yesterday does not bring an old address back.
+    const changed = ['jobsEmail', 'personalEmail'].map((name) => [name, addresses.elements[name].value.trim()]).filter(([name, value]) => value !== addressesShown[name]);
+    const answer = changed.length ? await api('/api/me/addresses', { method: 'PUT', data: Object.fromEntries(changed) }) : await api('/api/me/addresses');
     showAddresses(answer);
     tell(addressesSaid, answer.mail ? 'Saved. ' + LINK[answer.mail] : 'Saved.', answer.mail === 'failed');
     read('details', { fresh: true }).catch(() => {});
