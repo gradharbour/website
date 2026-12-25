@@ -3194,6 +3194,19 @@ delete env.GRADHARBOUR_RESEND_KEY;
     assert.equal(decisionOf(mates).decision, 'pending');
     assert.equal(decisionOf(held).decision, 'approved');
   });
+  await qa('what somebody else did to a role between the read and the write stays, and the answer says what it was', async () => {
+    const meantime = async (change) => {
+      const id = inState('ready-to-decide', { candidateId: 'c-ann' }), usual = DB.batch;
+      DB.batch = (queries) => { DB.batch = usual; sql.prepare(change).run(id); return usual(queries); };
+      const answer = await declineMany([id]);
+      DB.batch = usual;
+      return [answer.declined, answer.refused[0]?.why, decisionOf(id).decision, decisionOf(id).state];
+    };
+    assert.deepEqual(await meantime(`UPDATE applydesk_queue SET taken_by = 'ben@example.com', taken_at = '${new Date().toISOString()}' WHERE match_id = ?`), [[], 'ben@example.com is working on this role.', 'pending', 'ready-to-decide']);
+    assert.deepEqual(await meantime("UPDATE applydesk_queue SET state = 'needs-person' WHERE match_id = ?"), [[], 'This role is already Needs a person.', 'pending', 'needs-person']);
+    assert.deepEqual(await meantime(`UPDATE matches SET closed_at = '${at}' WHERE id = ?`), [[], 'This job was closed.', 'pending', 'ready-to-decide']);
+    assert.deepEqual(await meantime(`UPDATE matches SET decision = 'declined', decided_at = '${at}' WHERE id = ?`), [[], 'The team declined this role.', 'declined', 'ready-to-decide']);
+  });
   await qa('nobody declines for a customer who is paused, stopped, over or being deleted', async () => {
     const why = { paused: 'The customer\'s applications are paused.', stopped: 'Application Support is stopped for this customer.', over: 'This customer\'s service has ended.',
       desk: 'Apply Desk is paused for this customer.', deleting: 'This role is not in the Apply queue.' };
@@ -3237,6 +3250,11 @@ delete env.GRADHARBOUR_RESEND_KEY;
     assert.equal(decisionOf(mates).decision, 'pending');
     const bare = inState('ready-to-decide', { candidateId: 'c-ann', cv: false });
     assert.equal(msg(await approveTake(bare, admin, 409)), 'This role has no tailored CV to review yet.');
+    // A role that is applied for already is not worked on again: the same answer as Take gives.
+    const sent = inState('ready-to-decide', { candidateId: 'c-ann' });
+    sql.prepare("INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at) VALUES ('sent-before', ?, 'submitted', '', '', ?, ?)").run(sent, at, at);
+    assert.equal(msg(await approveTake(sent, admin, 409)), 'This role already has an application recorded.');
+    assert.equal(decisionOf(sent).decision, 'pending');
   });
   await qa('every decision answers with the row as it is now', async () => {
     const [yes, no] = [inState('ready-to-decide', { candidateId: 'c-ann' }), inState('ready-to-decide', { candidateId: 'c-ann' })];

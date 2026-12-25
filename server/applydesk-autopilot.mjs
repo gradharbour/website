@@ -356,6 +356,7 @@ async function applydeskTeamDecide(request, env, user, matchId) {
   const take = approve && data.take === true;
   if (take) {
     if (holds(row) && row.taken_by !== user.email) fail(409, row.taken_by + ' is working on this role.');
+    await applydeskRequireJobOpen(db, matchId);
     const seen = await applydeskQueueOne(db, matchId);
     if (!seen?.postingOpen || seen.advertClosedAt) fail(409, BLOCK_NOT_CHECKED);
   }
@@ -363,7 +364,7 @@ async function applydeskTeamDecide(request, env, user, matchId) {
     (at) => [auditStaff(db, user, 'Apply Desk team ' + (approve ? 'approved' : 'declined') + ' a role', row.candidateId, at, true),
       ...(gate.ok ? [] : [auditStaff(db, user, 'Apply Desk declined a role after the block: ' + gate.reason, row.candidateId, at, true)]),
       ...(take ? [stmt(db, `UPDATE applydesk_queue SET taken_by = ?1, taken_at = ?2 WHERE match_id = ?3 AND ${NOT_DELETING} AND (taken_by IS NULL OR taken_by = ?1 OR taken_at <= ?4)
-        AND EXISTS (SELECT 1 FROM matches WHERE id = ?3 AND decision = 'approved' AND decided_at = ?2)`, user.email, at, matchId, takeCutoff()),
+        AND ${APPLYDESK_JOB_OPEN} AND EXISTS (SELECT 1 FROM matches WHERE id = ?3 AND decision = 'approved' AND decided_at = ?2)`, user.email, at, matchId, takeCutoff()),
       auditStaff(db, user, 'Apply Desk took a role', row.candidateId, at, true)] : []),
       // The reason stays with the match for the team and the cloud run only; the customer's pages never show it. It is saved with the
       // decision, after the log rows (each needs the row before it), because a declined role is never asked for its reason again.
@@ -379,16 +380,18 @@ async function applydeskTeamDecide(request, env, user, matchId) {
 }
 
 // One no for many roles, with one reason. Every role is asked the same as when it is declined alone; those that cannot be declined now stay as they
-// are and come back with the reason. A role that somebody else holds is left to them. All are read together and written together, however many.
+// are and come back with the reason. A role that somebody else holds is left to them, also when they took it while this ran: the write asks again.
+// All are read together and written together, however many.
 const DECLINE_MOST = 100;
 async function applydeskDeclineMany(request, db, user) {
   const { roles, reason } = await readJson(request, 12000);
   if (!Array.isArray(roles) || !roles.length || roles.length > DECLINE_MOST || roles.some((id) => typeof id !== 'string' || !id)) fail(422, 'Choose 1 to ' + DECLINE_MOST + ' roles.');
   if (typeof reason !== 'string' || !Object.hasOwn(APPLYDESK_DECLINE_REASONS, reason)) fail(422, 'Say why: ' + Object.keys(APPLYDESK_DECLINE_REASONS).join(', ') + '.');
   const ids = [...new Set(roles)];
-  const rows = new Map((await all(stmt(db, `SELECT q.match_id AS id, q.candidate_id AS candidateId, q.state, q.taken_by, q.taken_at,
+  const read = async (wanted) => new Map((await all(stmt(db, `SELECT q.match_id AS id, q.candidate_id AS candidateId, q.state, q.taken_by, q.taken_at,
       CASE WHEN m.withdrawn_at IS NOT NULL THEN 'customer' WHEN m.decision = 'declined' THEN 'team' WHEN m.closed_at IS NOT NULL THEN 'employer' END AS stoppedBy
-    FROM json_each(?1) asked JOIN applydesk_queue q ON q.match_id = asked.value JOIN matches m ON m.id = q.match_id WHERE ${QUEUE_SHOWN}`, JSON.stringify(ids)))).map((row) => [row.id, row]));
+    FROM json_each(?1) asked JOIN applydesk_queue q ON q.match_id = asked.value JOIN matches m ON m.id = q.match_id WHERE ${QUEUE_SHOWN}`, JSON.stringify(wanted)))).map((row) => [row.id, row]));
+  const rows = await read(ids);
   const eligible = await applydeskEligibleFor(db, [...rows.values()].map((row) => row.candidateId));
   const refusal = (row) => {
     if (!row) return 'This role is not in the Apply queue.';
@@ -413,7 +416,8 @@ async function applydeskDeclineMany(request, db, user) {
     user.tracked = true;
     const [saved] = await batch(db, [
       stmt(db, `UPDATE matches SET decision = 'declined', decided_at = ?2, decline_reason = COALESCE(decline_reason, ?3) WHERE id IN (SELECT value FROM json_each(?1)) AND decision = 'pending' AND closed_at IS NULL
-        AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = matches.candidate_id) RETURNING id`, JSON.stringify(good), at, reason),
+        AND EXISTS (SELECT 1 FROM applydesk_queue q WHERE q.match_id = matches.id AND q.state = 'ready-to-decide' AND (q.taken_by IS NULL OR q.taken_by = ?4 OR q.taken_at <= ?5) AND ${QUEUE_SHOWN})
+        RETURNING id`, JSON.stringify(good), at, reason, user.email, takeCutoff()),
       stmt(db, `INSERT INTO staff_activity (tracking_id, actor_kind, actor_id, actor_email, action, subject_id, occurred_at, candidate_id)
         SELECT l.value ->> 'track', ?3, ?4, ?5, l.value ->> 'action', l.value ->> 'role', ?2, l.value ->> 'customer' FROM json_each(?1) l JOIN matches m ON m.id = l.value ->> 'role' WHERE ${mine}`,
       JSON.stringify(lines), at, user.isAgent ? 'agent' : 'staff', user.id, user.email),
@@ -421,7 +425,11 @@ async function applydeskDeclineMany(request, db, user) {
         AND EXISTS (SELECT 1 FROM matches m WHERE m.id = applydesk_queue.match_id AND ${mine})`, JSON.stringify(good), at, user.email),
     ]);
     const done = new Set((saved.results || []).map((row) => row.id));
-    for (const id of good) if (!done.has(id)) whyNot.set(id, 'Somebody else decided this role a moment ago.');
+    const missed = good.filter((id) => !done.has(id));
+    if (missed.length) {
+      const today = await read(missed);
+      for (const id of missed) whyNot.set(id, refusal(today.get(id)) ?? 'This role changed a moment ago. Try again.');
+    }
   }
   return json({ declined: ids.filter((id) => !whyNot.get(id)), refused: ids.filter((id) => whyNot.get(id)).map((id) => ({ matchId: id, why: whyNot.get(id) })) });
 }
