@@ -4,11 +4,11 @@
 // Only what was changed is sent. When somebody else saved meanwhile, nothing is written and the newer values are shown.
 import { closeSheet, openSheet } from '/dash-detail.js';
 import { api } from '/portal-shared.js';
-import { dayLabel, dublinDay, el } from '/staff-crm-kit.js';
+import { dayLabel, dublinDay, el, teamChanged } from '/staff-crm-kit.js';
 import { labelled } from '/staff-customer-kit.js';
-import { teamChanged, workName, workToast, you } from '/staff-give.js';
+import { workName, workToast, you } from '/staff-give.js';
 
-export const LIMITS = [5, 8, 10, 12, 15, 20, 25, 30];
+const LIMITS = [5, 8, 10, 12, 15, 20, 25, 30];
 const FIELDS = ['awayFrom', 'awayUntil', 'cover', 'limit', 'mail'];
 // How a value stands in its box, and back.
 const TEXT = { limit: (value) => (value === null ? '' : String(value)), mail: (value) => (value === null ? '' : value ? 'on' : 'off') };

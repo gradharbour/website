@@ -10,7 +10,7 @@
 // items: { kind, id, own, lead, person, title, customer: { id, name } }, a line of GET /api/staff/work or made by the screen. Every one of them
 // answers with what the server says ({ changed, refused, undo }, or null when nothing was chosen), shows it in one message with Undo, and
 // tells the page with gh:work-changed: { changed: [{ kind, id, own, person, due, customer }], leads: [{ id, lead, person }], refused }.
-// teamChanged() says with the same event, and team: true in it, that somebody is away or back, has another limit or left.
+// teamChanged() (staff-crm-kit.js) says with the same event, and team: true in it, that somebody is away or back, has another limit or left.
 import { api } from '/portal-shared.js';
 import { dayLabel, el, whenStaffReady } from '/staff-crm-kit.js';
 import { hang } from '/staff-customer-kit.js';
@@ -66,6 +66,7 @@ export function moveWork(item, { changed, leads }, kind = item.kind, customer = 
   return Boolean(mine || lead);
 }
 window.addEventListener('gh:work-changed', ({ detail }) => {
+  if (detail.team) known = null;
   for (const ref of badges) { const badge = ref.deref(); if (!badge) badges.delete(ref); else if (moveWork(badge.item, detail)) drawBadge(badge); }
 });
 
@@ -256,9 +257,6 @@ export async function shareWork(choice) {
   } } : {}) });
   return answer;
 }
-
-// Somebody is away or back, has another limit, or left the team: what everybody has is asked for again.
-export function teamChanged() { known = null; tellPage({ team: true }); }
 
 // ---------- The menu ----------
 const NOBODY = 'nobody';

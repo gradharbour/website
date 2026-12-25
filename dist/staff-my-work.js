@@ -5,10 +5,10 @@
 // From the Team view (staff-team-work.js), the other part of this page, it shows the list of a colleague or the shared list the same way.
 import { api } from '/portal-shared.js';
 import { REASONS } from '/staff-apply-queue-rules.js';
-import { chip, dayLabel, daysSince, dublinDay, el, firstLoad, openCustomer, whenStaffReady } from '/staff-crm-kit.js';
+import { chip, dayLabel, daysSince, dublinDay, el, firstLoad, openCustomer, teamChanged, whenStaffReady } from '/staff-crm-kit.js';
 import { drop, plural } from '/staff-customer-kit.js';
 import { inUse, isOld, onScreen, onTabOpen, pause, shortWhen, timeOf, whenFree } from '/staff-desk.js';
-import { canGive, giveItems, givesWork, hasDue, keepNext, openDue, openGive, paintWorkBar, teamChanged, workLater, workName, workToast } from '/staff-give.js';
+import { canGive, giveItems, givesWork, hasDue, keepNext, openDue, openGive, paintWorkBar, workLater, workName, workToast } from '/staff-give.js';
 import { openWorkSettings } from '/staff-work-settings.js';
 
 const root = document.getElementById('my-work-list');

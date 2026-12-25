@@ -124,7 +124,8 @@ const questions = [];
 let sayYes = true;
 globalThis.HTMLElement = HTMLElement;
 globalThis.document = { body: page, activeElement: page, createElement: (tag) => new HTMLElement(tag), getElementById: (id) => page.querySelector('#' + id) };
-globalThis.window = { confirm: (text) => { questions.push(text); return sayYes; } };
+const told = []; // what the page tells its other screens
+globalThis.window = { confirm: (text) => { questions.push(text); return sayYes; }, dispatchEvent: (event) => { told.push([event.type, event.detail]); } };
 globalThis.localStorage = { getItem: () => null, setItem() {} };
 
 // ---------- The screen's own files, with its requests sent to the Worker ----------
@@ -182,7 +183,7 @@ try {
   refresh.click();
   await until(() => section('switches'), 'the screen opens');
   assert.deepEqual(root.children.map((item) => item.getAttribute('id').replace('setting-', '')),
-    ['export', 'alerts', 'spend', 'booking', 'support', 'templates', 'pages', 'switches', 'applydesk', 'cv-files']);
+    ['export', 'alerts', 'spend', 'booking', 'support', 'templates', 'pages', 'team-work', 'switches', 'applydesk', 'cv-files']);
   // One row per setting: its title and what is set now. The rows are closed and share a name, so a browser keeps one open at a time.
   for (const row of root.children) {
     const id = row.getAttribute('id');
@@ -303,6 +304,44 @@ try {
   await until(() => /^Saved/.test(feedback(section('switches')).textContent), 'the switch saves');
   assert.equal(document.activeElement, flip(), 'a saved switch has the keyboard again');
   assert.deepEqual(stored('tasks'), { assignMail: true });
+
+  // Team work: the values for everybody, by their own route. A list for each, with one line that says what it changes.
+  const team = () => section('team-work'), line = () => team().querySelector('.crm-summary').textContent;
+  assert.equal(line(), 'Roles are due after 1 working day, messages after 1 working day. Days off: Sat, Sun. No limit of roles a day. Morning email at 08:15.');
+  for (const [text, count, now] of [['A role is due after', 4, '1'], ['A message is due after', 3, '1'], ['Roles a day', 27, '0'], ['Morning email', 4, '8'], ['Email when a role needs a person', 2, 'true']]) {
+    const list = labelled(team(), text, 'select');
+    assert.deepEqual([list.children.length, list.value], [count, now], text);
+    assert.ok(labelled(team(), text, 'small').textContent.length > 20, text + ' says what it changes');
+  }
+  const days = () => team().querySelector('fieldset').querySelectorAll('input');
+  assert.deepEqual(days().map((box) => box.checked), [false, false, false, false, false, true, true]);
+  for (const box of days()) box.checked = true;
+  sent.length = 0;
+  assert.equal(await submit('team-work', /^Leave/), 'Leave at least one working day.');
+  assert.deepEqual(sent, []);
+  days().forEach((box, index) => { box.checked = index >= 4; });
+  labelled(team(), 'A role is due after', 'select').value = '2';
+  labelled(team(), 'Roles a day', 'select').value = '10';
+  labelled(team(), 'Morning email', 'select').value = '9';
+  assert.match(await submit('team-work'), /^Saved at/);
+  assert.deepEqual(stored('work'), { roleDays: 2, messageDays: 1, daysOff: [0, 5, 6], roleLimit: 10, mail: true, mailHour: 9, needsMail: true });
+  assert.equal(line(), 'Roles are due after 2 working days, messages after 1 working day. Days off: Fri to Sun. 10 roles a day for each person. Morning email at 09:15.');
+  assert.deepEqual(told.at(-1), ['gh:work-changed', { changed: [], leads: [], refused: [], team: true }], 'My work and the Team view read again what is due');
+  // The other owner saved first: nothing is written over it, and Reload shows theirs with what was typed under it.
+  await pause();
+  const theirWork = await ask('/api/staff/work/settings', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ version: (await (await ask('/api/staff/work/settings')).json()).version, mail: false }) }, 'second');
+  assert.equal(theirWork.status, 200);
+  labelled(team(), 'A message is due after', 'select').value = '0';
+  assert.match(await submit('team-work', /Reload/), /^Someone else changed this setting after you opened it\. What you typed is kept\./);
+  assert.equal(stored('work').messageDays, 1);
+  button(feedback(team()), 'Reload').click();
+  await until(() => labelled(team(), 'Morning email', 'select').value === 'off', 'the version of the other owner');
+  assert.match(line(), /No morning email\.$/);
+  assert.equal(team().querySelector('.crm-typed').querySelectorAll('select')[1].value, '0');
+  labelled(team(), 'A message is due after', 'select').value = '0';
+  assert.match(await submit('team-work'), /^Saved at/);
+  assert.match(line(), /messages the same day/);
+  assert.deepEqual([stored('work').messageDays, stored('work').mail, stored('work').mailHour], [0, false, 9], 'the hour stays for when the email is on again');
 
   // An empty text in a closed template stops the save, and a browser can only point at it when the template opens. Removing a template
   // leaves the keyboard at the button that adds one, and opening a blocked date again leaves it at the date (QA 23 Dec 2026).

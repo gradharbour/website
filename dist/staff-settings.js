@@ -1,16 +1,16 @@
 // Operations > Settings (owners only, docs/CRM.md): the company Gmail bridge's health, then one row per setting:
 // new-form alerts, AI spend caps and the founder digest, call booking hours, support hours, reply templates, the company's social
-// pages, task emails and the Google Sheet, where the values of the applying tool are (Control > Defaults), old CV files,
+// pages, the values of team work, task emails and the Google Sheet, where the values of the applying tool are (Control > Defaults), old CV files,
 // and the data export (one Excel workbook, or one sheet as CSV). Each row says in one line what is set now and folds its
 // form away; one row is open at a time, so the page stays short (QA 23 Dec 2026). The launch checklist, the company details
 // (staff-launch.js) and the automation keys (staff-automations.js) are rows of the same list.
-// Nothing is read before Settings is opened. Each form saves one setting with PUT /api/staff/crm/settings, and the server
+// Nothing is read before Settings is opened. Each form saves one setting with PUT /api/staff/crm/settings (team work with its own route), and the server
 // checks every value again. A save carries the version this page read: when someone else saved first the server refuses it,
 // the form keeps what was typed and offers Reload. Built with DOM calls only (no HTML strings), like the other Operations
 // screens. check-staff-settings.mjs runs this file against the real server.
 import { api, byId, refocus } from '/portal-shared.js';
 import { REPLY_TIMES } from '/staff-lists.js';
-import { whenStaffReady, whenViewOpens, el, chip, say, showAnswer, answerList, when, dayLabel, dublinDay, dateFilter, templates } from '/staff-crm-kit.js';
+import { whenStaffReady, whenViewOpens, el, chip, say, showAnswer, answerList, when, dayLabel, dublinDay, teamChanged, dateFilter, templates } from '/staff-crm-kit.js';
 import { buildXlsx, buildCsv, download, XLSX_TYPE } from '/staff-export.js';
 
 const ROLE = { owner: 'Owner', admin: 'Admin', bookings: 'Bookings' };
@@ -22,7 +22,7 @@ const SHEETS = ['Contact messages', 'Session requests', 'Fit checks', 'CV checks
 const FILL_INS = ['first_name', 'name', 'email', 'booking_link', 'fit_check_link', 'site', ...PAGES.map(([key]) => key)].map((key) => '{' + key + '}');
 
 const s = { root: byId('settings-root'), bridge: byId('bridge-status'), bridgeLine: byId('bridge-summary'), feedback: byId('settings-feedback'), refresh: byId('refresh-settings'),
-  data: null, me: null, loading: false };
+  data: null, work: null, me: null, loading: false };
 
 // ---------- Small builders ----------
 const plural = (count, word) => count + ' ' + word + (count === 1 ? '' : 's');
@@ -490,6 +490,50 @@ function switchesPanel() {
   return section;
 }
 
+// ---------- Team work (docs/OPERATIONS.md) ----------
+// When work is due, the days off, how much one person gets and the emails about it, for everybody. What one person set for themselves
+// (staff-work-settings.js) wins for roles a day and for the morning email. It has its own route, so it does not travel with the settings above.
+const WORK = '/api/staff/work/settings';
+const after = (days) => (days ? 'after ' + plural(days, 'working day') : 'the same day');
+const mailTime = (hour) => String(hour).padStart(2, '0') + ':15'; // the hourly run sends at a quarter past
+function workSummary(value) {
+  return 'Roles are due ' + after(value.roleDays) + ', messages ' + after(value.messageDays) + '. ' + (value.daysOff.length ? 'Days off: ' + dayRuns(value.daysOff) : 'No days off') + '. '
+    + (value.roleLimit ? value.roleLimit + ' roles a day for each person' : 'No limit of roles a day') + '. ' + (value.mail ? 'Morning email at ' + mailTime(value.mailHour) : 'No morning email') + '.';
+}
+function workPanel() {
+  const { settings: value } = s.work, sameDay = (days) => (days ? plural(days, 'working day') : 'The same day');
+  const role = picker([0, 1, 2, 3], value.roleDays, sameDay), message = picker([0, 1, 2], value.messageDays, sameDay);
+  const days = DAYS.map(([day, label]) => ({ day, ...toggle(label, value.daysOff.includes(day)) }));
+  const limit = picker([0, ...Array.from({ length: 26 }, (_, n) => n + 5)], value.roleLimit, (count) => (count ? String(count) : 'No limit'));
+  const mail = picker(['off', 8, 9, 10], value.mail ? value.mailHour : 'off', (hour) => (hour === 'off' ? 'Off' : 'At ' + mailTime(hour)));
+  const needs = picker([true, false], value.needsMail, (on) => (on ? 'On' : 'Off'));
+  const feedback = status();
+  const form = el('form', { class: 'portal-form', 'aria-label': 'Team work' },
+    field('A role is due after', role, 'Counted from the day it came. Later than that it stands under Late. A role can also get a day of its own.'),
+    field('A message is due after', message, 'Counted from the day it came, for customers and for the website.'),
+    el('fieldset', { class: 'crm-fieldset crm-inline' }, el('legend', { text: 'Days off, for everybody' }), days.map((item) => item.label), el('small', { class: 'crm-meta', text: 'Nothing is due on these days and no morning email goes out. Irish public holidays count too.' })),
+    field('Roles a day, for each person', limit, 'My work and the Team view say when somebody has more. Nothing is taken away. One person can have another number: Team, Team access, "Work".'),
+    field('Morning email', mail, 'What is late or due today, to each person who has something. Everybody can turn their own on or off.'),
+    field('Email when a role needs a person', needs, 'Goes to who has the role, at most once an hour. The role stands in My work also without it.'),
+    el('button', { class: 'button primary', type: 'submit', text: 'Save team work' }), feedback);
+  const { section, line } = panel('team-work', 'Team work', 'When work is due, how much one person gets in a day, and the emails about it.', workSummary(value), form);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const daysOff = days.filter((item) => item.input.checked).map((item) => item.day);
+    if (daysOff.length === DAYS.length) return refuse(feedback, 'Leave at least one working day.');
+    const data = { version: s.work.version, roleDays: whole(role), messageDays: whole(message), daysOff, roleLimit: whole(limit), needsMail: needs.value === 'true', mail: mail.value !== 'off', ...(mail.value === 'off' ? {} : { mailHour: whole(mail) }) };
+    const saved = await saving(form, feedback, () => api(WORK, { method: 'PATCH', data }).catch((error) => {
+      if (error.status === 409) error.message = 'Someone else changed this setting after you opened it.'; // the words of the server are for a form that shows the newer values at once
+      throw error;
+    }), async () => { s.work = await api(WORK); swap(feedback, workPanel()); });
+    if (!saved) return;
+    s.work = saved;
+    line.textContent = workSummary(saved.settings);
+    teamChanged();
+  });
+  return section;
+}
+
 // ---------- What moved to Control ----------
 // The owner of the queue, how many customers one run works on and the runs a day are values of the applying tool. They have one place, with its
 // other values: Control > Defaults (staff-engine-sheet.js). This row says where, for who looks here.
@@ -618,9 +662,9 @@ async function load() {
   s.refresh.disabled = true;
   s.root.setAttribute('aria-busy', 'true');
   try {
-    s.data = await api('/api/staff/crm/settings');
+    [s.data, s.work] = await Promise.all([api('/api/staff/crm/settings'), api(WORK)]);
     paintBridge();
-    const panels = [alertsPanel(), spendPanel(), bookingPanel(), supportPanel(), templatesPanel(), pagesPanel(), switchesPanel(), applyingPanel()];
+    const panels = [alertsPanel(), spendPanel(), bookingPanel(), supportPanel(), templatesPanel(), pagesPanel(), workPanel(), switchesPanel(), applyingPanel()];
     if (s.me.can.has('service-control')) panels.push(cvFilesPanel());
     if (s.me.can.has('export')) panels.splice(0, 0, exportPanel());
     s.root.replaceChildren(...panels);

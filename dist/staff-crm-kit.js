@@ -55,6 +55,9 @@ export function whenViewOpens(element, load) {
 export const openCustomer = (detail) => window.dispatchEvent(new CustomEvent('gh:open-customer', { detail }));
 // Something about a customer was saved: their window and the lists they stand in (Customers, Service access) ask for it again.
 export const customerChanged = (id, more = {}) => window.dispatchEvent(new CustomEvent('gh:customer-changed', { detail: { id, ...more } }));
+// Somebody on the team is away or back, has another limit or left, or the values for everybody are new: My work, the Team view and the menu
+// "Give to" ask again what everybody has.
+export const teamChanged = () => window.dispatchEvent(new CustomEvent('gh:work-changed', { detail: { changed: [], leads: [], refused: [], team: true } }));
 // The customer's own dashboard as they see it, read only (server/customer-view.mjs; owners and admins).
 export const customerDashboard = (id, part = '') => '/dashboard?customer=' + encodeURIComponent(id) + (part ? '#' + part : '');
 
