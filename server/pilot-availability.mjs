@@ -30,6 +30,10 @@ async function pilotAvailabilityReplies(env) {
         if(result.messages?.length===1 && result.messages[0].threadId===row.delivery_thread) await finish();
         continue;
       }
+      if(!account.canSend) {
+        await run(stmt(db,"UPDATE availability_replies SET status='manual' WHERE id=? AND status='pending'",row.id));
+        continue;
+      }
       const [claimed]=await batch(db,[stmt(db,"UPDATE availability_replies SET status='checking' WHERE id=? AND status='pending' AND EXISTS (SELECT 1 FROM application_permissions p WHERE p.candidate_id=availability_replies.candidate_id AND p.mode='active' AND p.revision=availability_replies.revision AND json_extract(p.profile_json,'$.availabilityReplies')=1) AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id=availability_replies.candidate_id) RETURNING id",row.id)]);
       if(!claimed.results.length) {
         await run(stmt(db,"UPDATE availability_replies SET status='manual' WHERE id=? AND status='pending'",row.id));

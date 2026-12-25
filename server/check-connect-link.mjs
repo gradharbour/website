@@ -39,7 +39,7 @@ const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', GRADHARBOUR_OWNER_EMAI
   MAIL: { async send(mail) { sent.push(mail); return { messageId: 'm' + sent.length }; } }, GRADHARBOUR_MAIL_FROM: 'updates@gradharbour.example',
   GRADHARBOUR_GOOGLE_CLIENT_ID: 'client-id', GRADHARBOUR_GOOGLE_CLIENT_SECRET: 'client-secret', GRADHARBOUR_PORTAL_VAULT_KEY: 'v'.repeat(40) };
 const bundle = new URL('../dist/server/index.js', import.meta.url), probe = new URL('../dist/server/_connect-link-probe.mjs', import.meta.url);
-await writeFile(probe, (await readFile(bundle, 'utf8')).replace('export default createWorker(', `export const inside = { enabled: jobMailboxEnabled, encrypt: jobEncrypt, decrypt: jobDecrypt };
+await writeFile(probe, (await readFile(bundle, 'utf8')).replace('export default createWorker(', `export const inside = { enabled: jobMailboxEnabled, encrypt: jobEncrypt, decrypt: jobDecrypt, access: jobMailboxAccess, mailCall: jobMailCall };
 export default createWorker(`));
 const { default: worker, inside } = await import(probe.href);
 await unlink(probe);
@@ -78,6 +78,29 @@ await customer('aoife', { jobs: 'aoife.jobs@gmail.com' });
 await customer('bob');
 for (const [email, role] of [['admin@example.com', 'admin'], ['applier@example.com', 'applications'], ['bookings@example.com', 'bookings']]) await call('/api/staff/access', { method: 'PUT', data: { email, role, enabled: true } });
 
+// ---------- Google, as it answers ----------
+// google.is: what a code of a log-in stands for. A code is 'code-' and the name of one of these.
+const google = { asked: [], revoked: [], down: null, dead: new Set(), is: {} };
+globalThis.fetch = async (input, init = {}) => {
+  const url = new URL(String(input?.url || input)), body = new URLSearchParams(String(init.body || ''));
+  google.asked.push(url.hostname + url.pathname);
+  if (url.hostname === 'oauth2.googleapis.com' && url.pathname === '/revoke') { google.revoked.push(body.get('token')); return new Response('{}'); }
+  if (google.down === 'never') throw new TypeError('connection reset');
+  if (typeof google.down === 'number') return Response.json({ error: 'server_error' }, { status: google.down });
+  if (url.hostname === 'oauth2.googleapis.com') {
+    if (body.get('grant_type') === 'refresh_token') return google.dead.has(body.get('refresh_token')) ? Response.json({ error: 'invalid_grant' }, { status: 400 }) : Response.json({ access_token: 'access-' + body.get('refresh_token').slice(8) });
+    const who = google.is[body.get('code').slice(5)];
+    assert.match(body.get('code_verifier'), /^[\w-]{43}$/);
+    google.verifier = body.get('code_verifier');
+    return who ? Response.json({ access_token: 'access-' + who.name, refresh_token: 'refresh-' + who.name, scope: who.scope ?? 'https://www.googleapis.com/auth/gmail.readonly' }) : Response.json({ error: 'invalid_grant' }, { status: 400 });
+  }
+  if (url.hostname !== 'gmail.googleapis.com') return new Response('{}', { status: 500 });
+  const name = init.headers.authorization.slice('Bearer access-'.length), path = url.pathname.split('/users/me/')[1];
+  if (path === 'profile') return Response.json({ emailAddress: Object.values(google.is).find((who) => who.name === name).address });
+  if (path === 'messages/send') return Response.json({ id: 'sent' });
+  return Response.json({}, { status: 404 });
+};
+
 // ---------- The key: two values of Google are enough ----------
 {
   const off = { ...env, GRADHARBOUR_GOOGLE_CLIENT_ID: '' }, own = { ...env, GRADHARBOUR_JOB_MAILBOX_KEY: 'k'.repeat(40) };
@@ -96,4 +119,24 @@ for (const [email, role] of [['admin@example.com', 'admin'], ['applier@example.c
   assert.match((await call('/api/application-service/mailbox/connect', { method: 'POST', headers: aoife, using: off }, 503)).error, /not set up yet/);
 }
 
-say('Connecting a Gmail by a link: the key');
+// ---------- Reading only ----------
+const mailbox = async (id, address, { send = 0, since = iso(-3), token = 'refresh-' + id } = {}) => write('INSERT OR REPLACE INTO job_mailboxes (candidate_id, address, encrypted_token, connected_at, can_send) VALUES (?, ?, ?, ?, ?)', id, address, await inside.encrypt(env, id, address, token), since, send);
+{
+  assert.equal(one("SELECT dflt_value AS d FROM pragma_table_info('job_mailboxes') WHERE name = 'can_send'").d, '1', 'a mailbox that is connected already keeps what it may do');
+  const { url } = await call('/api/application-service/mailbox/connect', { method: 'POST', headers: aoife });
+  assert.equal(new URL(url).searchParams.get('scope'), 'https://www.googleapis.com/auth/gmail.readonly');
+  write('DELETE FROM job_mailbox_states');
+  await mailbox('aoife', 'aoife.jobs@gmail.com');
+  const access = await inside.access(env, 'aoife');
+  assert.equal(access.canSend, false);
+  await assert.rejects(inside.mailCall(env, 'aoife', access, 'messages/send', { method: 'POST' }), /reading only/);
+  assert.deepEqual(google.asked.filter((path) => path.includes('messages/send')), []);
+  const block = await call('/api/staff/candidates/aoife/job-mailbox');
+  assert.deepEqual([block.by, block.canSend, block.state], ['google', false, 'connected']);
+  await mailbox('aoife', 'aoife.jobs@gmail.com', { send: 1 });
+  assert.equal((await call('/api/staff/candidates/aoife/job-mailbox')).canSend, true);
+  assert.deepEqual(await inside.mailCall(env, 'aoife', await inside.access(env, 'aoife'), 'messages/send', { method: 'POST' }), { id: 'sent' });
+  write('DELETE FROM job_mailboxes');
+}
+
+say('Connecting a Gmail by a link: the key, reading only');

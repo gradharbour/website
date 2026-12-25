@@ -1,9 +1,9 @@
 const JOB_GMAIL_READ = 'https://www.googleapis.com/auth/gmail.readonly';
-const JOB_GMAIL_SEND = 'https://www.googleapis.com/auth/gmail.send';
 const JOB_GOOGLE_TOKEN = 'https://oauth2.googleapis.com/token';
 const JOB_OAUTH_ERROR_CODES = new Set(['invalid_request','invalid_client','invalid_grant','unauthorized_client','unsupported_grant_type','invalid_scope','redirect_uri_mismatch']);
 const JOB_GMAIL_API = 'https://gmail.googleapis.com/gmail/v1/users/me/';
-const JOB_MAIL_SCOPE = [JOB_GMAIL_READ, JOB_GMAIL_SEND].join(' ');
+// We ask Google for reading alone. A mailbox that was connected before 25 December 2026 may still send (job_mailboxes.can_send).
+const JOB_MAIL_SCOPE = JOB_GMAIL_READ;
 const jobEncoder = new TextEncoder();
 const jobDecoder = new TextDecoder();
 function jobBase64(bytes) {
@@ -177,7 +177,7 @@ async function jobMailboxRoute(request,env,url,user) {
       const pilot = controlledPilot(env);
       grant = await jobOAuthToken(env,{grant_type:'authorization_code',code,code_verifier:claimed.results[0].verifier,redirect_uri:jobMailboxCallback(url.origin)});
       const scopes = String(grant.scope || '').split(' ');
-      if (!grant.refresh_token || !grant.access_token || ![JOB_GMAIL_READ,JOB_GMAIL_SEND].every(scope=>scopes.includes(scope))) throw new Error('Insufficient grant');
+      if (!grant.refresh_token || !grant.access_token || !scopes.includes(JOB_GMAIL_READ)) throw new Error('Insufficient grant');
       const profile = await jobGoogleJson(JOB_GMAIL_API+'profile',{headers:{authorization:'Bearer '+grant.access_token}});
       const address = cleanEmail(profile.emailAddress);
       if (!address || address === user.email || address === cleanEmail(env.GRADHARBOUR_PUBLIC_EMAIL) ||
@@ -185,7 +185,7 @@ async function jobMailboxRoute(request,env,url,user) {
         (pilot && address!==pilot.mailbox)) throw new Error('Dedicated mailbox required');
       const encrypted = await jobEncrypt(env,user.id,address,grant.refresh_token);
       const at = now();
-      const [saved] = await batch(db,[stmt(db,"INSERT INTO job_mailboxes(candidate_id,address,encrypted_token,connected_at) SELECT ?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM service_deletion_requests WHERE candidate_id=?) ON CONFLICT(candidate_id) DO UPDATE SET address=excluded.address,encrypted_token=excluded.encrypted_token,connected_at=excluded.connected_at,disconnected_at=NULL WHERE job_mailboxes.disconnected_at IS NOT NULL RETURNING address",
+      const [saved] = await batch(db,[stmt(db,"INSERT INTO job_mailboxes(candidate_id,address,encrypted_token,connected_at,can_send) SELECT ?,?,?,?,0 WHERE NOT EXISTS (SELECT 1 FROM service_deletion_requests WHERE candidate_id=?) ON CONFLICT(candidate_id) DO UPDATE SET address=excluded.address,encrypted_token=excluded.encrypted_token,connected_at=excluded.connected_at,can_send=0,disconnected_at=NULL WHERE job_mailboxes.disconnected_at IS NOT NULL RETURNING address",
         user.id,address,encrypted,at,user.id)]);
       if (!saved.results.length) throw new Error('Mailbox connection changed');
       return jobMailboxReturn(url.origin,'connected');
@@ -204,7 +204,7 @@ async function jobMailboxAccess(env,candidateId) {
   try {
     const token = await jobOAuthToken(env,{grant_type:'refresh_token',refresh_token:await jobDecrypt(env,row)});
     if (!token.access_token) throw new Error('No mailbox access');
-    return {address:row.address,token:token.access_token,connectedAt:row.connected_at};
+    return {address:row.address,token:token.access_token,connectedAt:row.connected_at,canSend:Boolean(row.can_send)};
   } catch (error) {
     if (error.status !== 400 && error.status !== 401) throw error;
     const at = now();
@@ -225,6 +225,7 @@ async function jobMailCall(env,candidateId,account,resource,options={},applicati
   }
   const current = await jobMailboxRow(env.DB,candidateId);
   if (!current || current.disconnected_at || current.connected_at !== account.connectedAt) throw new Error('Mailbox disconnected');
+  if (resource==='messages/send' && !current.can_send) throw new Error('This mailbox is connected for reading only');
   return jobGoogleJson(JOB_GMAIL_API+resource,{...options,headers:{...options.headers,authorization:'Bearer '+account.token},meter:env.mailMeter});
 }
 

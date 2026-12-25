@@ -61,7 +61,7 @@ function block(pane, first) {
 
   // focus: the button that was pressed. Is it gone, the keyboard stands at the heading.
   function draw(focus = '') {
-    const done = data.state === 'connected' && (data.canSend || kind === 'outlook'), can = data.ready && !data.deleting;
+    const done = data.state === 'connected' && (data.canSend || data.by === 'google' || kind === 'outlook'), can = data.ready && !data.deleting;
     const connect = can && (data.secret || !data.secretLost) ? press(open ? 'Close the steps' : done ? 'Show the steps' : 'Connect', 'connect', async () => {
       if (!open && !data.secret) await send('/address', 'POST', { again: false });
       open = !open;
@@ -79,7 +79,7 @@ function block(pane, first) {
     const heading = el('h3', { text: 'Job mailbox', tabindex: '-1' });
     box.replaceChildren(...[el('div', { class: 'cd-ws-row' }, heading, chip(data.word, mailboxTone(data.state))),
       facts([['Address', data.address], ['Last mail heard', data.heardAt ? when(data.heardAt) : 'None yet'], ['Can send', data.canSend ? 'Yes' : 'No'], data.helper && ['Helper last heard', data.helper.heardAt ? when(data.helper.heardAt) : 'Not yet']]),
-      data.by === 'google' ? note('Connected with Google\'s permission. No forwarding is needed.') : null,
+      data.by === 'google' ? note('Connected with Google\'s permission. No forwarding is needed.' + (data.canSend ? '' : ' We read this mailbox and do not send from it.')) : null,
       !data.ownAddress && data.by !== 'google' && !data.deleting ? note('There is no email for applications yet. This is the address the customer logs in with, and connecting it brings us all of its mail. Better: a new address first, under Details, "Email addresses".') : null,
       data.state === 'silent' ? note('Applications went out in the last 14 days, and no mail came. Look in the mailbox whether the forwarding is still on.') : null,
       data.deleting ? note('This customer asked us to delete the account. Nothing is connected any more.') : !data.ready ? note('The place for secrets is not set up yet, so nothing can be connected here.') : null,
