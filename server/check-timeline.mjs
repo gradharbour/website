@@ -85,6 +85,19 @@ assert.deepEqual(timeline(pair, { state: both, now }).all('tl-link').slice(0, 2)
 assert.equal(timeline(many.slice(0, 6), { now }).all('tl-more')[0].hidden, true);
 assert.equal(timeline([], { empty: 'No steps yet.' }).textContent, 'No steps yet.');
 
+// ---------- By day ----------
+{
+  const lines = [entry('a day', '2026-12-23'), entry('late', '2026-12-23T23:30:00Z', { timed: true }), entry('summer', '2026-07-01T23:30:00Z', { timed: true }), entry('early', '2026-12-24T08:00:00Z', { timed: true }), entry('now', '2026-12-25T09:05:00Z', { timed: true }),
+    entry('last year', '2025-12-24T10:00:00Z', { timed: true })];
+  const kept = Object.assign(listState(), { shown: 3 });
+  const list = timeline(lines, { days: true, now, state: kept });
+  const seen = () => list.all('LI').map((item) => (item.className === 'tl-day' ? '# ' + item.textContent : item.all('tl-title')[0].textContent + ' ' + item.all('TIME')[0].textContent));
+  assert.deepEqual(seen(), ['# Today', 'now 09:05', '# Yesterday', 'early 08:00', '# Wed 23 Dec', 'late 23:30'], 'each day has its name once');
+  list.all('tl-more')[0].click();
+  assert.deepEqual(seen().slice(6), ['a day 23 Dec', '# Thu 2 Jul', 'summer 00:30', '# Wed 24 Dec 2025', 'last year 10:00'], 'more of the same day comes under the same name, and a day alone is still said');
+  assert.equal(focused.all('tl-title')[0].textContent, 'a day', 'the keyboard goes to an entry, not to the name of a day');
+}
+
 // ---------- A button of an entry, and older entries on request ----------
 {
   let pressed = 0, asked = 0;

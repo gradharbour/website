@@ -553,11 +553,17 @@ try {
     assert.ok(!/Abilities|Other words|Improve CV/.test(all), all);
     await page.until(`document.querySelectorAll('.cd-role[open] .cvp canvas').length === 1`, 'the page of the CV');
     await page.click('.cd-role[open] .button', 'Change');
+    await page.gone('.cd-role-form [name="offerUntil"]');
     await page.pick('.cd-role-form [name="status"]', 'offer');
+    // An offer has its last day to answer and what they offer: on the role, and the day as a task (25 Dec 2026).
+    await page.pick('.cd-role-form [name="offerUntil"]', day(9));
+    await page.type('.cd-role-form [name="offerTerms"]', 'Two days at home');
     await page.type('.cd-role-form [name="note"]', 'They made an offer');
     await page.click('.cd-role-form button', 'Save');
     await page.sees('.cd-ws-status', 'Application for Data Analyst saved.');
     assert.deepEqual(now('SELECT status, notes FROM applications WHERE id = ?', 'a-' + acme), { status: 'offer', notes: 'They made an offer' });
+    assert.deepEqual(now('SELECT status, due_on FROM staff_tasks WHERE id = ?', 'offer-a-' + acme), { status: 'todo', due_on: day(9) });
+    await page.sees('.cd-role[open]', 'Two days at home');
     await page.sees('.cd-role[open] summary', 'Offer');
     // Why it was chosen, what happened with it, and the notes: every one stays, and one can be taken away again (25 Dec 2026).
     await page.sees('.cd-role[open] .st-role', 'Owns the reports (yes): Three years of it');
@@ -944,6 +950,67 @@ try {
     assert.deepEqual(page.problems.filter((item) => !item.includes('/ben/services')), []);
     await page.close();
     console.log('Passed a new customer set up from the page, and an answer that fails with a way to try again.');
+  }
+
+  // ---------- 11b. The activity log of the Team page: by day, with the drawing of every timeline ----------
+  {
+    for (let index = 0; index < 70; index += 1) put("INSERT INTO staff_activity (actor_id, actor_email, actor_kind, action, subject_id, occurred_at) VALUES ('owner', 'owner@example.com', 'staff', 'Filler', 'x', ?)", new Date(clock - 86400000 * 3 - index * 3600000).toISOString());
+    const log = await browser.open('owner', '/staff#access');
+    const rows = () => texts(log, '#staff-activity .tl li:not(.tl-day)');
+    await log.sees('#staff-activity .tl-day');
+    const days = await texts(log, '#staff-activity .tl-day');
+    assert.equal(new Set(days).size, days.length, 'each day has its name once');
+    assert.equal((await rows()).length, 15);
+    assert.ok((await texts(log, '#staff-activity time')).every((text) => /^\d\d:\d\d$/.test(text)), 'the day stands above, the time beside');
+    await log.pick('#activity-search [name="topic"]', 'account');
+    await log.gone('#staff-activity .tl-small', 'Team · ');
+    assert.ok((await texts(log, '#staff-activity .tl-small')).every((text) => text.startsWith('Log-ins')));
+    await log.pick('#activity-search [name="topic"]', '');
+    await choose(log, '#activity-search', 'Ada Demo');
+    await log.quiet();
+    await log.pick('#activity-search [name="kind"]', 'person:owner@example.com');
+    await log.quiet();
+    const hers = await rows();
+    assert.ok(hers.length && hers.every((text) => text.includes('Ada Demo') && text.includes('owner@example.com')), hers[0]);
+    assert.ok(log.requests.at(-1).endsWith('/api/staff/activity?person=owner%40example.com&customer=ada'), log.requests.at(-1));
+    // An entry about a role leads to it, and Back leads to the log.
+    await log.pick('#activity-search [name="topic"]', 'applications');
+    await log.click('#staff-activity a.tl-title', 'Data Analyst');
+    await log.sees('.cd-ws .cd-role[open]');
+    await log.run('history.back()');
+    await log.gone('.cd-ws');
+    await log.reload();
+    // "Show more" goes on with the search on screen, also when other words were typed since.
+    await log.sees('#staff-activity .tl-day');
+    await log.type('#activity-search [name="q"]', 'filler');
+    await log.press('Enter');
+    await log.gone('#staff-activity .tl li:not(.tl-day)', 'Ada Demo');
+    await log.sees('#staff-activity .tl li', 'Filler');
+    await log.type('#activity-search [name="q"]', 'no such words');
+    for (const most of [35, 50, 70]) { await log.click('#staff-activity .tl-more'); await log.until(`document.querySelectorAll('#staff-activity .tl li:not(.tl-day)').length === ${most}`, most + ' entries'); }
+    assert.ok((await rows()).every((text) => text.startsWith('Filler')));
+    // The newest search stands, also when an older one is answered after it.
+    browser.late('owner', 'GET /api/staff/activity', 700);
+    await log.pick('#activity-search [name="kind"]', 'staff');
+    browser.late('owner', 'GET /api/staff/activity');
+    await log.click('#activity-search button', 'Search');
+    await log.sees('#staff-activity .tl-empty', 'Nothing recorded for this search.');
+    await log.quiet();
+    await log.sees('#staff-activity .tl-empty', 'Nothing recorded for this search.');
+    await log.type('#activity-search [name="q"]', 'filler');
+    await log.press('Enter');
+    await log.sees('#staff-activity .tl li', 'Filler');
+    // A search that fails leaves no rows of the one before, and says how to go on.
+    browser.answer('owner', 'GET /api/staff/activity', 500, { error: 'No answer.' });
+    await log.pick('#activity-search [name="kind"]', '');
+    await log.sees('#staff-activity [role="alert"]', 'No answer.');
+    assert.deepEqual(await rows(), []);
+    browser.answer('owner', 'GET /api/staff/activity');
+    await log.click('#staff-activity button', 'Try again');
+    await log.sees('#staff-activity .tl li', 'Filler');
+    assert.deepEqual(log.problems.filter((item) => !item.includes('500')), []);
+    await log.close();
+    console.log('Passed the activity log: by day, a topic, a customer, a teammate, older rows of the same search, and a search that fails or is overtaken.');
   }
 
   // ---------- 12. An admin, a bookings teammate, and a phone ----------

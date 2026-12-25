@@ -29,6 +29,9 @@
 .tl-list > li { position: relative; display: grid; grid-template-columns: 12px minmax(0, 1fr); gap: 12px; margin: 0; padding: 7px 0; border: 0; }
 .tl-list > li:focus { outline: none; }
 .tl-list > li:not(:last-child)::before { content: ''; position: absolute; top: 26px; bottom: -10px; left: 5px; width: 2px; border-radius: 1px; background: var(--d-line); }
+.tl-list > .tl-day { display: block; padding: 14px 0 3px; color: var(--ink); font: 650 13px/1.3 var(--font); }
+.tl-list > .tl-day:first-child { padding-top: 2px; }
+.tl-list > .tl-day::before, .tl-list > li:has(+ .tl-day)::before { content: none; }
 .tl-list .tl-mark { box-sizing: border-box; width: 10px; height: 10px; margin: 5px 1px 0; border: 2px solid var(--d-ink-2); border-radius: 50%; background: var(--d-ink-2); }
 .tl-list [data-kind="good"] .tl-mark { border-color: var(--d-good); background: var(--d-good); }
 .tl-list [data-kind="warn"] .tl-mark { border-color: var(--d-warn); background: var(--d-warn); }

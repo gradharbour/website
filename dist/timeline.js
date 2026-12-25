@@ -55,6 +55,12 @@ export function whenText(entry, now = Date.now()) {
     ...(entry.next ? { weekday: 'short' } : {}), ...(day.slice(0, 4) === dublinDay(now).slice(0, 4) ? {} : { year: 'numeric' }) });
   return entry.timed ? words + ', ' + new Date(entry.at).toLocaleTimeString('en-IE', { timeZone: ZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) : words;
 }
+// "Today", "Yesterday" or "Wed 23 Dec", over the entries of that day.
+export function dayText(day, now = Date.now()) {
+  if (day === dublinDay(now)) return 'Today';
+  if (day === dublinDay(Date.parse(dublinDay(now) + 'T12:00:00Z') - 86400000)) return 'Yesterday';
+  return whenText({ day, next: true }, now).replace(',', '');
+}
 function timeOf(entry, now) {
   const time = make('time', '', whenText(entry, now));
   time.dateTime = entry.timed ? entry.at : dayOf(entry);
@@ -103,7 +109,7 @@ function words(entry, state) {
   return [body, button];
 }
 
-function row(entry, state, now) {
+function row(entry, state, now, days) {
   const item = make('li');
   if (entry.kind) item.dataset.kind = entry.kind;
   if (entry.next) item.dataset.next = '';
@@ -113,7 +119,9 @@ function row(entry, state, now) {
   const title = make(entry.ref ? 'a' : 'span', 'tl-title', entry.title);
   if (entry.ref) title.href = entry.ref;
   const head = make('div', 'tl-head');
-  head.append(title, timeOf(entry, now));
+  const time = timeOf(entry, now);
+  if (days && entry.timed) time.textContent = time.textContent.split(', ').at(-1);
+  head.append(title, time);
   const body = make('div', 'tl-body');
   body.append(head);
   const small = [entry.late ? 'Late' : entry.next ? 'Next' : '', entry.topic, entry.who].filter(Boolean).join(' · ');
@@ -132,8 +140,8 @@ function row(entry, state, now) {
 
 // state: what the reader opened. A page that draws the list again gives the same object back, so nothing folds up under the reader.
 export const listState = () => ({ shown: SHOWN, open: new Set() });
-// older: asks for the entries before these, when there are some. The page then draws the list again, with the same state.
-export function timeline(entries, { label = 'Timeline', empty = 'Nothing yet.', state = listState(), now = Date.now(), older = null } = {}) {
+// days: every day has its name once, over its entries. older: asks for the entries before these, when there are some. The page then draws the list again, with the same state.
+export function timeline(entries, { label = 'Timeline', empty = 'Nothing yet.', state = listState(), now = Date.now(), older = null, days = false } = {}) {
   const box = make('div', 'tl');
   if (!entries.length && !older) {
     box.append(make('p', 'tl-empty', empty));
@@ -145,8 +153,12 @@ export function timeline(entries, { label = 'Timeline', empty = 'Nothing yet.', 
   const more = make('button', 'tl-link tl-more', 'Show more');
   more.type = 'button';
   const draw = (from) => {
-    const rows = sorted.slice(from, state.shown).map((entry) => row(entry, state, now));
-    list.append(...rows);
+    const rows = sorted.slice(from, state.shown).map((entry) => row(entry, state, now, days));
+    rows.forEach((item, index) => {
+      const day = dayOf(sorted[from + index]), at = from + index;
+      if (days && (!at || dayOf(sorted[at - 1]) !== day)) list.append(make('li', 'tl-day', dayText(day, now)));
+      list.append(item);
+    });
     more.hidden = state.shown >= sorted.length && !older;
     return rows;
   };

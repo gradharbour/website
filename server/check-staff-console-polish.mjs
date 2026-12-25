@@ -47,48 +47,9 @@ assert.match(settings, /if \(!day && Date\.now\(\) - addedAt < 2000\) return;/);
 // QA 23 Dec 2026, G3 and E11: changing the reply time in Settings changes neither the website pages nor the emails, and the note says both.
 assert.match(settings, /The website pages and customer emails still have their own text for the reply time\. Change them too if you change this\./);
 
-// QA 23 Dec 2026, G10: "Show earlier" in the activity log brings older rows of the search on screen, also when other words were typed since.
-const auditSource = /\nlet activityBefore = null;[\s\S]*?\nasync function loadAudit\([\s\S]*?\n\}/.exec(staff)[0];
-const asked = [];
-const activitySearch = { elements: { q: { value: ' omar ' }, kind: { value: 'customer' } } };
-const loadAudit = runInNewContext(auditSource + '\nloadAudit', { URLSearchParams, activitySearch, moreActivity: {}, showList() {}, byId: () => ({ append() {} }),
-  api: async (path) => { asked.push(path); return { activity: [], nextBefore: 40 }; } });
-await loadAudit();
-Object.assign(activitySearch.elements, { q: { value: 'typed, not searched' }, kind: { value: 'agent' } });
-await loadAudit(true);
-await loadAudit();
-assert.deepEqual(asked, ['/api/staff/activity?q=omar&kind=customer', '/api/staff/activity?q=omar&kind=customer&before=40', '/api/staff/activity?q=typed%2C+not+searched&kind=agent']);
+// QA 23 Dec 2026, G10: what the activity log promises (older rows go on with the search on screen, a search that fails leaves no old rows, the newest
+// search stands) is proved in a real browser now, in check-customer-window: the log is a timeline by day since 25 Dec 2026 (staff-activity.js).
 
-// QA 23 Dec 2026: a search that fails leaves no rows of the search before it under the new words, and an older search has no say any more.
-{
-  const source = auditSource + /\nlet activityOpened = false;[\s\S]*?\nfunction refreshAudit\([\s\S]*?\n\}/.exec(staff)[0];
-  const log = { rows: ['old'], append(...rows) { this.rows.push(...rows); }, replaceChildren(...rows) { this.rows = rows; } };
-  const [message, earlier, answers] = [{}, {}, []];
-  const refresh = runInNewContext(source + '\nactivityOpened = true; refreshAudit', { URLSearchParams, activitySearch, moreActivity: earlier, byId: (id) => (id === 'activity-feedback' ? message : log),
-    showList: (list, rows) => list.replaceChildren(...rows, 'read'), tell: (element, text) => Object.assign(element, { hidden: false, textContent: text }), api: () => new Promise((resolve, reject) => answers.push({ resolve, reject })) });
-  const [older, newest] = [refresh(), refresh()];
-  answers[1].resolve({ activity: [], nextBefore: 7 }); await newest;
-  answers[0].reject(new Error('Too late.')); await older;
-  assert.deepEqual([message.hidden, earlier.hidden, log.rows.length], [true, false, 1], 'the newest search stands');
-  const more = refresh(true);
-  answers[2].reject(new Error('No answer.')); await more;
-  assert.deepEqual([message.textContent, earlier.hidden, log.rows.length], ['No answer.', false, 1], '"Show earlier" that fails keeps what is shown');
-  const failed = refresh();
-  answers[3].reject(new Error('No answer.')); await failed;
-  assert.deepEqual([message.hidden, earlier.hidden, log.rows.length], [false, true, 0]);
-}
-// QA 23 Dec 2026: the reason stands under the list. A press that fails brings it into view, a reading nobody asked for moves nothing.
-{
-  const line = { hidden: true, shown: 0, scrollIntoView() { this.shown += 1; } };
-  let fails = false;
-  const read = runInNewContext(/\nasync function readAudit\([\s\S]*?\n\}/.exec(staff)[0] + '\nreadAudit', { byId: () => line, refreshAudit: async () => { line.hidden = !fails; } });
-  await read();
-  assert.equal(line.shown, 0);
-  fails = true;
-  await read(true);
-  assert.equal(line.shown, 1);
-  assert.equal(staff.match(/\breadAudit\((true)?\)/g).length, 4, 'Refresh, Show earlier, Search and Who ask with it');
-}
 // QA 23 Dec 2026: Team access has no Refresh, so a first read that fails offers Try again, and the keyboard goes on in the list.
 {
   const source = /\nasync function openStaffAccess\([\s\S]*?\n\}/.exec(staff)[0];

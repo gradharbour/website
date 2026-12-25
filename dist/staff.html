@@ -427,15 +427,18 @@
   </details>
 </section>
 <section class="portal-panel" id="activity" data-need="audit" hidden>
-  <h2>Activity log</h2><p>Every change and log-in by customers, the team, agents and the website, each with a tracking ID.</p>
+  <h2>Activity log</h2><p>Every change and log-in by customers, the team, agents and the website, by day. Each has a tracking ID.</p>
   <button class="button secondary" id="refresh-staff-activity" type="button">Refresh activity</button>
   <form class="portal-form s-activity-form" id="activity-search" role="search">
     <label>Search<input name="q" type="search" maxlength="120" autocomplete="off"></label>
+    <label>Show<select name="topic"><option value="">Everything</option></select></label>
+    <span id="activity-customer"></span>
     <label>Who<select name="kind"><option value="">Everyone</option><option value="customer">Customers</option><option value="staff">Team</option><option value="agent">Agents</option><option value="system">System</option><option value="visitor">Website</option></select></label>
+    <label>From<input name="from" type="date"></label>
+    <label>To<input name="to" type="date"></label>
     <button class="button secondary" type="submit">Search</button>
   </form>
-  <ul id="staff-activity" class="portal-list" data-compact="8" data-compact-pager="more-activity"></ul>
-  <button class="button secondary" id="more-activity" type="button" hidden>Show earlier</button>
+  <div id="staff-activity"></div>
   <p id="activity-feedback" class="portal-feedback" role="status" hidden></p>
 </section>
 </div>

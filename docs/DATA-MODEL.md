@@ -337,6 +337,5 @@ Both use `server/forget.mjs`, which decides what is this person's and what may b
 | `0051` | The list of runs in Control: two indexes, on `applydesk_runs` and `engine_runs` (add-only) |
 | `0052` | The order of the menu of Operations: `menu` on `staff_people` (add-only) |
 | `0053` | Timelines of the team: new `role_notes` with two triggers that keep a note that is written over, new `role_adverts`, `offer_terms` and `offer_until` on `applications` with an index, and two triggers that finish the task to answer an offer (`offer_answered`, `offer_gone`) (add-only) |
-| `0053` | Timelines of the team: new `role_notes` with two triggers that keep a note that is written over, new `role_adverts`, and `offer_terms` and `offer_until` on `applications` with an index (add-only) |
 
 The assignment of a few tables to a migration in this list is approximate where one migration also altered older tables. The authoritative source is the SQL in `drizzle/`.

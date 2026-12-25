@@ -529,25 +529,33 @@ async function replySupport(request, env, user, id, origin) {
 // Activity log search: newest first, 50 a page. q matches a tracking id, an email (actor or person), an action, or a
 // subject or candidate id; kind filters customer, staff, agent, system or visitor rows.
 const ACTIVITY_KINDS = ['customer', 'staff', 'agent', 'system', 'visitor'];
-async function staffActivity(db, query) {
-  const kind = query.get('kind') || '';
+// The log of everything, the newest first, 50 lines at a time. topic: as in the timeline of a customer (role-timeline.mjs). person: what one teammate
+// did. from, to: Irish days. choices=1: also what the page can choose from. Every line has the words and the role that a timeline shows.
+async function staffActivity(env, query) {
+  const db = gatherReads(env.DB);
+  const kind = query.get('kind') || '', topic = query.get('topic') || '';
   if (kind && !ACTIVITY_KINDS.includes(kind)) fail(422, 'Choose a valid activity type.');
-  const q = field(query.get('q'), 'Search', 120);
+  if (topic && !Object.hasOwn(TIMELINE_TOPICS, topic)) fail(422, 'Choose a topic: ' + Object.keys(TIMELINE_TOPICS).join(', ') + '.');
+  const q = field(query.get('q'), 'Search', 120), customer = field(query.get('customer'), 'Customer', 200), person = field(query.get('person'), 'Person', 254);
   const before = query.get('before') ? Number(query.get('before')) : null;
   if (before !== null && !Number.isSafeInteger(before)) fail(422, 'Choose a valid page.');
-  const rows = await all(stmt(db, `SELECT s.id, s.tracking_id AS trackingId, s.actor_kind AS kind, s.actor_id AS actorId, s.actor_email AS actorEmail, s.action,
-      s.subject_id AS subjectId, s.candidate_id AS candidateId, c.email AS candidateEmail, s.details, s.occurred_at AS occurredAt
-    FROM staff_activity s LEFT JOIN candidates c ON c.id = s.candidate_id
-    WHERE (?1 = '' OR s.actor_kind = ?1) AND (?2 IS NULL OR s.id < ?2)
+  const { start, end } = crmRange(query);
+  const about = timelineTopicSql(topic, '?9');
+  const [rows, team, customers] = await Promise.all([all(stmt(db, `SELECT s.id, s.tracking_id AS trackingId, s.actor_kind AS kind, s.actor_id AS actorId, s.actor_email AS actorEmail, s.action,
+      s.subject_id AS subjectId, s.candidate_id AS candidateId, c.email AS candidateEmail, ${CUSTOMER_NAME} AS customer, s.details, s.occurred_at AS occurredAt, m.id AS roleId, m.role, m.company
+    FROM staff_activity s LEFT JOIN candidates c ON c.id = s.candidate_id ${CUSTOMER_NAME_JOINS} LEFT JOIN matches m ON m.id = ${TIMELINE_LOG_ROLE} AND m.candidate_id = s.candidate_id
+    WHERE (?1 = '' OR s.actor_kind = ?1) AND (?2 IS NULL OR s.id < ?2) AND (?5 = '' OR s.candidate_id = ?5) AND (?6 = '' OR (s.actor_kind = 'staff' AND s.actor_email = ?6 COLLATE NOCASE))
+      AND (?7 IS NULL OR s.occurred_at >= ?7) AND (?8 IS NULL OR s.occurred_at < ?8) AND (?9 = '' OR ${about.sql})
       AND (?3 IS NULL OR upper(s.tracking_id) = upper(?4) OR s.subject_id = ?4 OR s.candidate_id = ?4
         OR ${searchIn("concat_ws(' ', s.actor_email, c.email, s.action)", '?3')})
-    ORDER BY s.id DESC LIMIT 51`, kind, before, searchWays(q), q));
-  const page = rows.slice(0, 50).map(({ details, ...row }) => {
-    let parsed = null;
-    try { parsed = details ? JSON.parse(details) : null; } catch { parsed = null; }
-    return { ...row, details: parsed };
+    ORDER BY s.id DESC LIMIT 51`, kind, before, searchWays(q), q, customer, person, start, end, topic ? about.words : '')),
+  ...(query.get('choices') ? [crmTeam({ ...env, DB: db }), all(stmt(db, `SELECT c.id, c.email, ${CUSTOMER_NAME} AS name FROM candidates c ${CUSTOMER_NAME_JOINS} ORDER BY COALESCE(${CUSTOMER_NAME}, c.email) COLLATE NOCASE LIMIT 5000`))] : [])]);
+  const page = rows.slice(0, 50).map((row) => {
+    const details = jsonOr(row.details, null), of = timelineTopicOf(row.action);
+    return { ...row, details, topic: TIMELINE_TOPICS[of], title: timelineWords(row.action), alert: TIMELINE_ALERTS.has(row.action), from: of === 'account' ? [details?.device, timelineCountry(details?.country)].filter(Boolean).join(', ') : '' };
   });
-  return json({ activity: page, nextBefore: rows.length > 50 ? page.at(-1).id : null });
+  return json({ activity: page, nextBefore: rows.length > 50 ? page.at(-1).id : null,
+    ...(team ? { choices: { topics: Object.entries(TIMELINE_TOPICS), people: team.map(({ email }) => email).sort(), customers } } : {}) });
 }
 
 async function staffRoute(request, env, url, user) {
@@ -641,7 +649,7 @@ async function staffRoute(request, env, url, user) {
   if (lead && method === 'PATCH') return changeLeadStatus(request, DB, user, decodePath(lead[1]));
   if (pathname === '/api/staff/cv-cleanup' && method === 'POST') return json(await flushCvCleanup(env));
   if (pathname === '/api/staff/support' && method === 'GET') return messagesOf(env, user, searchParams, staffSupport, WORK_SUPPORT_ROWS, 'messages');
-  if (pathname === '/api/staff/activity' && method === 'GET') return staffActivity(DB, searchParams);
+  if (pathname === '/api/staff/activity' && method === 'GET') return staffActivity(env, searchParams);
   if (pathname === '/api/staff/agents' || pathname.startsWith('/api/staff/agents/')) return staffAgentsRoute(request, env, url, user);
   if (pathname === '/api/staff/matches' && method === 'POST') return addMatch(request, DB, user);
   if (pathname === '/api/staff/applications' && method === 'POST') return recordApplication(request, DB, user);

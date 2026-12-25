@@ -103,7 +103,7 @@ globalThis.fetch = async (path, { method = 'GET', body } = {}) => {
     await listWaits;
     return list;
   }
-  if (url.pathname.startsWith('/api/staff/roles/')) return answer({ role: { id: 'code' }, why: { verdict: 'Good fit', sure: 'high', real: 'yes', missing: ['SAP'], first: ['Excel'], reasons: [{ need: 'Reports', fit: 'strong', proof: 'Three years' }] }, advert: null,
+  if (url.pathname.startsWith('/api/staff/roles/')) return answer({ role: { id: 'code' }, why: { verdict: 'Good fit', sure: 'high', real: 'yes', missing: ['SAP'], first: ['Excel'], reasons: [{ need: 'Reports', fit: 'strong', proof: 'Three years' }] }, advert: null, links: [],
     entries: [{ at: '2026-12-22T10:00:00.000Z', day: '2026-12-22', timed: true, topic: 'Jobs', kind: '', title: 'Role found', text: '', who: '', ref: null }], before: null });
   const [, id, verb] = /^\/api\/staff\/apply-queue\/([^/]+)(?:\/([a-z]+))?/.exec(url.pathname) || [];
   const one = everything.find((item) => item.matchId === id);
@@ -698,7 +698,7 @@ kit.staffReady({ role: 'owner', email: 'boss@example.invalid', can: ['ops', 'aud
 await import('/staff-apply-queue.js?owner'); await settle();
 await qa('the dashboard link opens the read-only page in a new tab', async () => {
   const link = row('code').querySelector('.aq-dash');
-  assert.equal(link?.getAttribute('href'), '/dashboard?customer=c-1#applications');
+  assert.equal(link?.getAttribute('href'), '/dashboard?customer=c-1#applications?job=code');
   assert.equal(link.getAttribute('target'), '_blank');
   assert.match(link.getAttribute('rel'), /noopener/);
   assert.match(link.getAttribute('aria-label'), /Dashboard/);

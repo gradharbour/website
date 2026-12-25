@@ -4,7 +4,7 @@
 //   GET    /api/staff/roles/:id/timeline        ?before=           older entries of the role
 //   GET    /api/staff/roles/:id/advert          the text of the advert
 //   POST   /api/staff/roles/:id/notes           { note }           a note of the team. DELETE .../notes/:noteId takes one away
-//   GET    /api/staff/timeline                  ?from= &to= &topic= &customer= &person=   by day over all customers (the activity log's page)
+// Everything by day, over all customers, is the activity log (staffActivity in staff.mjs), with the topics and words of this file.
 //   PUT    /api/agent/roles/:id/advert          plain text: the tool keeps the advert it read (roleAdvertRoute)
 // An answer holds { entries, before }: the entries as dist/timeline.js draws them, and from where the older ones go on (null: that was all).
 // Each table gives its newest TIMELINE_ROWS rows in one batch. A table that has more says up to where it is complete, and the answer ends at
@@ -161,20 +161,26 @@ function timelineWords(action) {
   return words[0].toUpperCase() + words.slice(1);
 }
 
+// The topic of a line of the log, and the condition that finds the lines of one topic. list: the place of its words.
+const timelineTopicOf = (action) => Object.keys(TIMELINE_LOG).find((name) => TIMELINE_LOG[name].some((start) => action.startsWith(start))) || (action.startsWith(TIMELINE_DECIDED) ? 'jobs' : 'team');
+const timelineStarts = (list) => `EXISTS (SELECT 1 FROM json_each(${list}) w WHERE substr(s.action, 1, length(w.value)) = w.value)`;
+const timelineTopicSql = (topic, list) => ({ sql: (topic === 'team' ? 'NOT ' : '') + timelineStarts(list),
+  words: JSON.stringify(topic === 'team' ? [...Object.values(TIMELINE_LOG).flat(), TIMELINE_DECIDED] : [...(TIMELINE_LOG[topic] || []), ...(topic === 'jobs' ? [TIMELINE_DECIDED] : [])]) });
+// The role a line of the log is about, by what it names.
+const TIMELINE_LOG_ROLE = `COALESCE(CASE WHEN json_valid(s.details) THEN json_extract(s.details, '$.role') END,
+      (SELECT id FROM matches WHERE id = s.subject_id), (SELECT match_id FROM applications WHERE id = s.subject_id), (SELECT match_id FROM application_cv_versions WHERE id = s.subject_id))`;
+
 // The lines of the log that no record says. More are read than shown, because the ones about a decision are used for their name only.
 async function timelineLog(db, { customer, role, before, topic }, ends) {
   const most = 2 * TIMELINE_ROWS;
-  const starts = (list) => `EXISTS (SELECT 1 FROM json_each(${list}) w WHERE substr(s.action, 1, length(w.value)) = w.value)`;
-  const words = topic === 'team' ? Object.values(TIMELINE_LOG).flat() : [...(TIMELINE_LOG[topic] || []), ...(topic === 'jobs' ? [TIMELINE_DECIDED] : [])];
+  const about = timelineTopicSql(topic, '?6');
   const rows = await all(stmt(db, `SELECT s.occurred_at AS at, s.action, s.actor_kind AS kind, s.actor_email AS who, s.details, m.id AS role, m.role AS title, m.company
-    FROM staff_activity s LEFT JOIN matches m ON m.id = COALESCE(CASE WHEN json_valid(s.details) THEN json_extract(s.details, '$.role') END,
-      (SELECT id FROM matches WHERE id = s.subject_id), (SELECT match_id FROM applications WHERE id = s.subject_id), (SELECT match_id FROM application_cv_versions WHERE id = s.subject_id)) AND m.candidate_id = s.candidate_id
-    WHERE s.candidate_id = ?1 AND (?2 IS NULL OR m.id = ?2) AND (?3 IS NULL OR s.occurred_at < ?3) AND NOT ${starts('?4')}
-      AND (?5 = '' OR ${topic === 'team' ? 'NOT ' : ''}${starts('?6')})
-    ORDER BY s.id DESC LIMIT ${most + 1}`, customer, role, before, JSON.stringify(topic === 'account' ? TIMELINE_AGAIN : [...TIMELINE_AGAIN, ...TIMELINE_LOOKS]), topic, JSON.stringify(words)));
+    FROM staff_activity s LEFT JOIN matches m ON m.id = ${TIMELINE_LOG_ROLE} AND m.candidate_id = s.candidate_id
+    WHERE s.candidate_id = ?1 AND (?2 IS NULL OR m.id = ?2) AND (?3 IS NULL OR s.occurred_at < ?3) AND NOT ${timelineStarts('?4')}
+      AND (?5 = '' OR ${about.sql})
+    ORDER BY s.id DESC LIMIT ${most + 1}`, customer, role, before, JSON.stringify(topic === 'account' ? TIMELINE_AGAIN : [...TIMELINE_AGAIN, ...TIMELINE_LOOKS]), topic, about.words));
   if (rows.length > most) ends.push(rows[0].at === rows[most].at ? rows[most].at : rows[most].at + '~');
-  const topicOf = (action) => Object.keys(TIMELINE_LOG).find((name) => TIMELINE_LOG[name].some((start) => action.startsWith(start))) || 'team';
-  return rows.reverse().map((row) => ({ ...row, topic: topicOf(row.action) }));
+  return rows.reverse().map((row) => ({ ...row, topic: timelineTopicOf(row.action) }));
 }
 
 // ---------- What comes next ----------

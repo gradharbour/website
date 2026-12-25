@@ -18,72 +18,17 @@ import { customerChanged, staffReady, teamChanged, whenViewOpens } from '/staff-
 let can = new Set();
 const ROLE_LABEL = { owner: 'Owner', admin: 'Admin', bookings: 'Bookings' };
 
-// Activity log: newest first, 50 at a time. Each row: what, for whom, tracking ID, who did it, Dublin date and time.
-const ACTIVITY_KIND = { customer: 'Customer', staff: 'Team', agent: 'Agent', system: 'System', visitor: 'Website' };
-const activityTime = new Intl.DateTimeFormat('en-IE', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Dublin' });
-const activitySearch = byId('activity-search');
-const moreActivity = byId('more-activity');
-let activityBefore = null;
-let activityTicket = 0;
-// The search whose rows are on screen. "Show earlier" goes on with it, not with words typed since (QA 23 Dec 2026, G10).
-let activityQuery = { q: '', kind: '' };
-async function loadAudit(append = false) {
-  const ticket = ++activityTicket;
-  if (!append) activityQuery = { q: activitySearch.elements.q.value.trim(), kind: activitySearch.elements.kind.value };
-  const query = new URLSearchParams(activityQuery);
-  if (append && activityBefore) query.set('before', activityBefore);
-  const { activity, nextBefore } = await api('/api/staff/activity?' + query);
-  // A newer search started while this one loaded (say, Who changed twice): only the newest one shows.
-  if (ticket !== activityTicket) return;
-  const rows = activity.map((event) => {
-    const row = node('li', '', 's-log');
-    // What the event was about: the person whose data it is, else the subject id when it is not the actor themself.
-    const subject = event.subjectId && !event.subjectId.startsWith('/') && ![event.actorId, event.actorEmail].includes(event.subjectId) ? event.subjectId : '';
-    const about = event.candidateEmail || subject;
-    const line = node('p');
-    const who = [ACTIVITY_KIND[event.kind] || event.kind, event.details?.role ? ROLE_LABEL[event.details.role] || event.details.role : ''];
-    line.append(node('code', event.trackingId), ' · ' + [...who, event.actorEmail].filter(Boolean).join(' · ') + ' · ', node('span', activityTime.format(new Date(event.occurredAt))));
-    row.append(node('h3', event.action + (about && about !== event.actorEmail ? ' · ' + about : '')), line);
-    return row;
-  });
-  if (append) byId('staff-activity').append(...rows);
-  else showList(byId('staff-activity'), rows, 'Nothing recorded for this search.');
-  activityBefore = nextBefore;
-  moreActivity.hidden = !nextBefore;
+// The activity log is read when the Team page is first opened (staff-activity.js). A change made on another page before that has nothing to refresh.
+let refreshAudit = () => {};
+async function openAudit() {
+  const said = byId('activity-feedback');
+  try {
+    refreshAudit = (await import('/staff-activity.js')).openActivity();
+    said.hidden = true;
+  } catch (error) {
+    tell(said, 'The activity log did not open. Reload the page. ' + error.message, true);
+  }
 }
-
-// The log is read when the Team tab is first opened. A change made on another tab before that has nothing to refresh.
-let activityOpened = false;
-function refreshAudit(append = false) {
-  if (!activityOpened) return Promise.resolve();
-  const feedback = byId('activity-feedback');
-  feedback.hidden = true;
-  const load = loadAudit(append === true);
-  const ticket = activityTicket;
-  return load.catch((error) => {
-    if (ticket !== activityTicket) return; // a newer search is on its way
-    tell(feedback, error.message, true);
-    if (append === true) return;
-    // The rows of an earlier search are no answer to this one, and they stood between the search and this message (QA 23 Dec 2026).
-    byId('staff-activity').replaceChildren();
-    moreActivity.hidden = true;
-  });
-}
-
-// A press here that fails: the reason stands under the list and comes into view (QA 23 Dec 2026).
-async function readAudit(append = false) {
-  await refreshAudit(append);
-  const feedback = byId('activity-feedback');
-  if (!feedback.hidden) feedback.scrollIntoView({ block: 'nearest' });
-}
-byId('refresh-staff-activity').addEventListener('click', () => readAudit());
-moreActivity.addEventListener('click', () => readAudit(true));
-activitySearch.addEventListener('submit', (event) => {
-  event.preventDefault();
-  readAudit();
-});
-// Picking whose activity to see shows it at once, as the filters on the other tabs do.
-activitySearch.elements.kind.addEventListener('change', () => readAudit());
 
 const accessForm = byId('booking-access-form');
 const accessFeedback = byId('access-feedback');
@@ -261,7 +206,7 @@ async function init() {
   // Who has access and the activity log are only on the Team tab, so they are read when it opens.
   whenViewOpens(byId('access'), () => {
     if (can.has('team')) openStaffAccess();
-    if (can.has('audit')) { activityOpened = true; refreshAudit(); }
+    if (can.has('audit')) openAudit();
   });
 }
 

@@ -309,6 +309,45 @@ console.log('Passed the reasons: they come with one opened role and with no list
   console.log('Passed the advert: one text for a role, the same twice is no change, and another customer, an ended service or a wrong text is refused.');
 }
 
+// ---------- The activity log: everything by day, over all customers ----------
+{
+  const put = (when, kind, email, action, subject, candidate, details) => write('INSERT INTO staff_activity (actor_id, actor_email, actor_kind, action, subject_id, candidate_id, details, occurred_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    email || kind, email || '', kind, action, subject, candidate, details ? JSON.stringify(details) : null, when);
+  put('2026-07-01T22:59:00.000Z', 'staff', 'mate@example.com', 'Match added', 'r1', 'alice');
+  put('2026-07-01T23:30:00.000Z', 'customer', 'alice@example.com', 'Signed in', 'alice', 'alice', { device: 'Chrome on Windows', country: 'IE' });
+  put('2026-07-02T08:00:00.000Z', 'staff', 'mate@example.com', 'Apply Desk moved a role to Needs a person', 'r1', 'alice');
+  put('2026-07-02T09:00:00.000Z', 'staff', 'owner@example.com', 'Apply Desk team approved', 'x', 'alice');
+  put('2026-07-02T10:00:00.000Z', 'staff', 'owner@example.com', 'Changed the reply time', 'reply', null);
+  put('2026-07-02T11:00:00.000Z', 'visitor', null, 'Wrong password entered', 'bob', 'bob');
+  put('2026-07-02T22:59:00.000Z', 'customer', 'mate@example.com', 'CV uploaded', 'bob', 'bob');
+  put('2026-07-02T23:00:00.000Z', 'staff', 'owner@example.com', 'CV deleted', 'bob', 'bob');
+  const log = async (query, headers, status) => (await call('/api/staff/activity?' + query, { headers }, status)).activity;
+  const day1 = 'from=2026-07-02&to=2026-07-02';
+  const all = await log(day1);
+  assert.deepEqual(all.map((row) => row.action), ['CV uploaded', 'Wrong password entered', 'Changed the reply time', 'Apply Desk team approved', 'Apply Desk moved a role to Needs a person', 'Signed in'], 'an Irish day, the newest first');
+  assert.deepEqual(all.map((row) => row.topic), ['CVs', 'Log-ins', 'Team', 'Jobs', 'Applications', 'Log-ins']);
+  assert.deepEqual([all[1].alert, all[5].alert, all[5].title, all[5].from, all[4].title], [true, false, 'Logged in', 'Chrome on Windows, Ireland', 'Moved to Needs a person'], 'the words of a timeline');
+  const role = all[4];
+  assert.deepEqual([role.roleId, role.role, role.candidateId, all[2].roleId, all[2].customer], ['r1', one("SELECT role FROM matches WHERE id = 'r1'").role, 'alice', null, null], 'the role it is about');
+  // The topics together are the whole log, and each line is in one of them.
+  const { choices } = await call('/api/staff/activity?choices=1&' + day1);
+  const parts = await Promise.all(choices.topics.map(([topic]) => log(day1 + '&topic=' + topic)));
+  assert.deepEqual(parts.flat().map((row) => row.id).sort((a, b) => b - a), all.map((row) => row.id));
+  for (const [index, [, name]] of choices.topics.entries()) assert.ok(parts[index].every((row) => row.topic === name), name);
+  assert.ok(choices.people.includes('mate@example.com') && choices.people.includes('owner@example.com') && !choices.people.includes('alice@example.com'), 'the team to choose from');
+  assert.deepEqual(choices.customers.map((row) => row.id).sort(), sql.prepare('SELECT id FROM candidates').all().map((row) => row.id).sort());
+  assert.equal((await call('/api/staff/activity?' + day1)).choices, undefined, 'read once, not with every search');
+  assert.deepEqual((await log(day1 + '&customer=bob')).map((row) => row.action), ['CV uploaded', 'Wrong password entered']);
+  assert.deepEqual((await log(day1 + '&person=MATE@example.com')).map((row) => row.action), ['Apply Desk moved a role to Needs a person'], 'what a teammate did, not a customer with the same address');
+  assert.deepEqual((await log(day1 + '&customer=alice&topic=account&q=signed&kind=customer')).map((row) => row.action), ['Signed in'], 'all of them together');
+  assert.ok((await log('to=2026-07-01&customer=alice')).every((row) => row.occurredAt < '2026-07-01T23:00'));
+  for (const query of ['topic=nothing', 'topic=constructor', 'from=2026-02-30', 'from=1999-01-01', 'from=2026-07-02&to=2026-07-01']) await log(query, owner, 422);
+  await log(day1, mate);
+  for (const headers of [bookings, alice]) await log(day1 + '&choices=1', headers, 403);
+  write("DELETE FROM staff_activity WHERE occurred_at BETWEEN '2026-07-01' AND '2026-07-03'");
+  console.log('Passed the activity log: Irish days, every line under one topic, one customer, one person of the team, and nobody sees more than before.');
+}
+
 // ---------- 7. Who may ----------
 for (const headers of [bookings, alice]) {
   for (const path of ['/api/staff/roles/r1', '/api/staff/roles/r1/timeline', '/api/staff/candidates/alice/timeline']) await call(path, { headers }, 403);

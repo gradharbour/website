@@ -10,15 +10,15 @@ import { listState, timeline } from '/timeline.js';
 
 const roleAt = (id, part = '') => '/api/staff/roles/' + encodeURIComponent(id) + (part && '/' + part);
 
-// first: the first answer when the page has it already. shown: how many entries at first, where there is room for more than usual. gone(entry): what happens after a note was taken away.
-export function storyList(ask, { label = 'Timeline', empty = 'Nothing yet.', first = null, shown = 0, gone = () => {} } = {}) {
+// first: the first answer when the page has it already. shown: how many entries at first, where there is room for more than usual. days: with the name of every day. gone(entry): what happens after a note was taken away.
+export function storyList(ask, { label = 'Timeline', empty = 'Nothing yet.', first = null, shown = 0, days = false, gone = () => {} } = {}) {
   const box = el('div', { class: 'st' }), said = el('p', { class: 'cd-said', role: 'status', tabindex: '-1' }), list = el('div', {});
   const state = listState();
   if (shown) state.shown = shown;
   let entries = [], before = null, turn = 0;
   const tell = (text, error = false) => { said.textContent = text; said.toggleAttribute('data-error', error); };
 
-  const draw = () => list.replaceChildren(timeline(entries.map((entry) => (entry.note ? { ...entry, action: { text: 'Take away', label: 'Take away the note ' + entry.text.slice(0, 60), run: () => take(entry) } } : entry)), { label, empty, state, older: before ? older : null }));
+  const draw = () => list.replaceChildren(timeline(entries.map((entry) => (entry.note ? { ...entry, action: { text: 'Take away', label: 'Take away the note ' + entry.text.slice(0, 60), run: () => take(entry) } } : entry)), { label, empty, state, days, older: before ? older : null }));
 
   async function older() {
     const mine = turn;

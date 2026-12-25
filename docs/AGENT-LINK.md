@@ -297,8 +297,9 @@ date), `actor_kind` (`customer`, `staff`, `agent`, `system`, `visitor`), actor i
 - Sign-ins and sign-outs: with Google sign-in when they happen; with the hosting platform's sign-in the first visit in
   12 hours counts as the sign-in. Staff rows show the role.
 
-Search it in **Operations > Team > Activity log** by tracking ID, email, action or id, filtered by who; 50 rows a page.
-`GET /api/staff/activity?q=&kind=&before=` (owner and admins).
+Search it in **Operations > Team > Activity log** by tracking ID, email, action or id. It stands by day, and can show one topic,
+one customer, one kind of actor or one person of the team, and some days; 50 rows a page.
+`GET /api/staff/activity?q=&kind=&topic=&customer=&person=&from=&to=&before=` (owner and admins; `choices=1` adds the lists to choose from).
 
 ## Before deploying
 

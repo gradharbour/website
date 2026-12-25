@@ -70,6 +70,7 @@ export class Element extends EventTarget {
   append(...items) { this.nodes.push(...this.take(items)); }
   prepend(...items) { this.nodes.unshift(...this.take(items)); }
   replaceChildren(...items) { for (const node of this.nodes) node.parentNode = null; this.nodes = []; this.append(...items); }
+  before(...items) { const parent = this.parentNode; const fresh = parent.take(items); parent.nodes.splice(parent.nodes.indexOf(this), 0, ...fresh); }
   after(...items) { const parent = this.parentNode; const fresh = parent.take(items); parent.nodes.splice(parent.nodes.indexOf(this) + 1, 0, ...fresh); }
   replaceWith(...items) { const parent = this.parentNode; this.after(...items); parent.drop(this); }
   remove() { this.parentNode?.drop(this); }
