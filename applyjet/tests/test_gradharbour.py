@@ -454,8 +454,8 @@ class OneCustomer(World):
         self.assertIn("nobody has confirmed the customer's facts", " ".join(x["why"] for x in row["waits"]))
         path = self.home / "clients" / "nora-byrne" / "profile" / "facts.md"
         draft = path.read_text(encoding="utf-8")
-        for text in ("**DRAFT, to be confirmed.**", "- Name: Nora Byrne (to be confirmed)", "- Now: Marketing Assistant, Quillstone Media (to be confirmed)", "Missing: a table",
-                     "## From their own CV (to be confirmed)", "\n> Quillstone Media, 2022 to 2025\n"):
+        for text in ("**DRAFT, to be confirmed.**", "## Identity and contact (to be confirmed)\n\n- Name: Nora Byrne\n", "- Missing: one line for each job", "### Marketing Assistant | Quillstone Media | Jan 2024 - Present",
+                     "## What else they wrote (to be confirmed)", "\n- Quillstone Media, 2022 to 2025\n"):
             self.assertIn(text, draft)
         self.assertNotIn("Stamp", draft)                         # the permission itself is only in the record
         theirs_now = self.op("readFacts", id="p-nora")
