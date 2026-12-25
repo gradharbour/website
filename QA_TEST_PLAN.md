@@ -7,9 +7,9 @@ Use a fresh checkout, fictional identities and local storage. Do not copy produc
 Use Node 24 from .nvmrc, Python 3.13 in a virtual environment and Wrangler 4. Install Playwright and Chromium separately for the browser regression, or set CHROME_PATH to local Chrome. Use a parent tools directory for npm packages so they stay outside the repo. On Windows, ensure Git Bash resolves a working Node 24 executable.
 
 ```sh
-python -m pip install -r apply-desk/requirements.txt
+python -m pip install -r applyjet/requirements.txt
 sh scripts/run-checks.sh .
-python -m pytest -q apply-desk/tests
+# The tests of applyjet/: applyjet/gradharbour/upstream/README.md, "Tests"
 node scripts/test-blocked-queue.mjs
 node scripts/test-cloud-queue.mjs
 wrangler d1 migrations apply gradharbour --local

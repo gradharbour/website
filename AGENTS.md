@@ -2,25 +2,25 @@
 
 ## Start here
 
-Before anything else, read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/DATA-MODEL.md](docs/DATA-MODEL.md) and [docs/WORKFLOWS.md](docs/WORKFLOWS.md). For Apply Desk, also read [the handoff](docs/superpowers/HANDOFF-apply-desk-autopilot.md) and [the testing guide](docs/superpowers/TESTING-GUIDE-apply-desk.md).
+Before anything else, read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/DATA-MODEL.md](docs/DATA-MODEL.md) and [docs/WORKFLOWS.md](docs/WORKFLOWS.md). For ApplyJet, also read [docs/APPLYJET.md](docs/APPLYJET.md).
 
 These rules apply to everyone who changes this repository or the live GradHarbour site, including ChatGPT, Codex and Claude.
 
 ## Applying for jobs for a customer
 
 When anyone asks to apply for jobs, search for jobs or tailor CVs for a GradHarbour customer, first read
-[apply-desk/PLAYBOOK.md](apply-desk/PLAYBOOK.md) and follow it from A to Z. It lists every place to search, which jobs
+[applyjet/gradharbour/rules/PLAYBOOK.md](applyjet/gradharbour/rules/PLAYBOOK.md) and follow it from A to Z. It lists every place to search, which jobs
 to apply for, how to fill forms truthfully, what to hand back to the customer, how to record each application and what
 to report. When a founder or Akash asks to change one of those rules, edit PLAYBOOK.md (branch and pull request as below)
 and add a line to its change log.
 
-CVs and cover letters follow [apply-desk/CV-RULES.md](apply-desk/CV-RULES.md). Who does what (job search, screening, CV
+CVs and cover letters follow [applyjet/gradharbour/rules/CV-RULES.md](applyjet/gradharbour/rules/CV-RULES.md). Who does what (job search, screening, CV
 writing, CV checking, applying, tracking, and the Quality department that checks everyone) is in
-[apply-desk/COMPANY.md](apply-desk/COMPANY.md). Change those files the same way when asked.
+[applyjet/gradharbour/rules/COMPANY.md](applyjet/gradharbour/rules/COMPANY.md). Change those files the same way when asked.
 
 ## Shared development handoff
 
-1. Read [project context](PROJECT_CONTEXT.md), [progress](PROGRESS.md), [roadmap](ROADMAP.md) and [local QA](QA_TEST_PLAN.md). For Apply Desk, also read issue #60 and the handoff in docs/superpowers. CLAUDE.md already imports this file.
+1. Read [project context](PROJECT_CONTEXT.md), [progress](PROGRESS.md), [roadmap](ROADMAP.md) and [local QA](QA_TEST_PLAN.md). For ApplyJet, also read docs/APPLYJET.md. CLAUDE.md already imports this file.
 2. Check the issue, pending PRs and current branch tip. Coordinate one writer per task. Start a personal branch from the latest apply-desk-autopilot-design and target that branch in the PR. Never force-push or overwrite another contributor's work.
 3. Use fictional customers, local D1 and mocked providers. Keep real submissions and public wording switches off. The founder who asked for a change approves it (see below).
 4. Record tests, limitations, decisions and remaining work in the issue and PROGRESS.md. Link the PR and hand off the branch and commit. Keep credentials, personal records and private chat transcripts out of all handoffs.

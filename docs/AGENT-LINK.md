@@ -1,6 +1,6 @@
 # Agent link and activity log
 
-Apply Desk agents (Claude Code on a team computer, folder `apply-desk/` in this repo) find jobs, tailor CVs with an ATS Hound score,
+ApplyJet (Claude Code on a team computer or in a cloud routine, folder `applyjet/` in this repo) finds jobs, tailors CVs with an ATS Hound score,
 apply on employer portals, track outcomes and score LinkedIn profile rewrites for each person. They sync every step to
 GradHarbour through `/api/agent/*` (server/agents.mjs). Every change by anyone is in the activity log with a tracking ID.
 
@@ -45,7 +45,7 @@ GradHarbour through `/api/agent/*` (server/agents.mjs). Every change by anyone i
    with a `409` that names the services it needs; outcomes (`status`, `email`, `close`) are still accepted, so nothing
    already sent is lost. The roster lists only people with a live service, and the roster and context give each live
    service with its end date.
-9. **Past applications.** An application sent before the person joined (Apply Desk's own records, or a job hunt the
+9. **Past applications.** An application sent before the person joined (the team's own records, or a job hunt the
    team ran before their account existed) is an `application` with `past: true`. It must be dated on or before the day
    the person joined (`joinedOn` in the context), so it can never replace the approval later applications need. It
    needs the match, the person's service on and Application support live. The job counts as approved on the day it was
@@ -85,7 +85,7 @@ access gate (they check their own key).
 
 | Route | Body | Answer |
 | --- | --- | --- |
-| `GET /api/agent/roster` | | `{weekStart, parallel, sameJob, logId, people:[{candidateId,email,name,weeklyGoal,appliedThisWeek,services,autopilot,paused,dailyCap,builtToday,settingsRev,jobsRev}], leases:[{candidateId,stage,agent,expiresAt}]}`. Only people with the service on, a live paid service and no deletion request. `services` is `[{service,label,expiresOn,daysLeft}]`, the soonest end first. `autopilot` is true only while the team's Apply Desk switch is running for the person; `paused` is true when it was started once and is off now; `dailyCap` is the most applications a day (default 12); `builtToday` counts the tailored CVs agents synced for the person today (Irish date), without those the team asked for with an order. `settingsRev` and `jobsRev` are short texts that only ever have to be compared: another `settingsRev` means the person's settings, answers, CV, facts or services changed, another `jobsRev` that one of their roles or applications did. `sameJob` is how many customers may get the same job. `logId` is the newest number of the activity log, the first `since` of a beat. `parallel` (1 to 8, default 4) is how many customers one run works on at once; the owner sets it. |
+| `GET /api/agent/roster` | | `{weekStart, parallel, sameJob, logId, people:[{candidateId,email,name,weeklyGoal,appliedThisWeek,services,autopilot,paused,dailyCap,builtToday,settingsRev,jobsRev}], leases:[{candidateId,stage,agent,expiresAt}]}`. Only people with the service on, a live paid service and no deletion request. `services` is `[{service,label,expiresOn,daysLeft}]`, the soonest end first. `autopilot` is true only while the team's ApplyJet switch is running for the person; `paused` is true when it was started once and is off now; `dailyCap` is the most applications a day (default 12); `builtToday` counts the tailored CVs agents synced for the person today (Irish date), without those the team asked for with an order. `settingsRev` and `jobsRev` are short texts that only ever have to be compared: another `settingsRev` means the person's settings, answers, CV, facts or services changed, another `jobsRev` that one of their roles or applications did. `sameJob` is how many customers may get the same job. `logId` is the newest number of the activity log, the first `since` of a beat. `parallel` (1 to 8, default 4) is how many customers one run works on at once; the owner sets it. |
 | `GET /api/agent/people/:candidateId?since=<jobsRev>` + header `X-Candidate-Email` | | `{person:{candidateId,email,name,mode,deleting,joinedOn,services,linkedin}, settingsRev, jobsRev, logId, settings, facts, profile, preferences, form, matches, applications}`. `settings` is the finished list of this person's settings (see Settings below). `facts` is `{state,version,text,cvId,draftCvId}` with `state` `none`, `draft` or `confirmed`; `text` holds only what a team member confirmed, never a draft. `since` leaves out the matches and applications that did not change since that `jobsRev`; without it all are there. `form` is the customer's own answers from the service form (city, visa, sponsorship, phone, notice, pay, employers to skip and their saved answers); `{}` when there are none. The run reads these first (audit item 38). `joinedOn` is the Irish date the person's account was made; `services` is their live paid services, `[{service,label,purchasedOn,expiresOn,daysLeft}]`. `linkedin` is the person's saved LinkedIn profile link or null. Each application has `updates`, the employer emails already recorded for it, newest first: `[{category,sender,subject,receivedAt,source}]`. `matches` has the `approvals.json` shape plus `reviewCvSha256` and `reviewCvAtsScore`, `queue` (its state in the Apply queue, or null), `addedBy` (`tool` or `team`), and `declineReason` on a role the team declined with a reason (`level`, `field`, `location`, `employer`, `pay`, `permission`, `language`, `other`): the run ranks similar roles lower (audit item 56). For a person asking for deletion only `person` is returned. |
 | `GET /api/agent/knowledge` | | `{knowledgeVersion, entries:[{id,kind,topic,service,title,question,answer,short,publishedAt}]}`. The published library entries that have **Agents** ticked, with live values filled in. `service` is a catalogue id or null. An entry with a value the site cannot fill is left out. No customer data. |
 | `POST /api/agent/leases` | `{candidateId,email,stage,seconds?}` | `{lease:{candidateId,stage,agent,acquiredAt,expiresAt}}`, or `409` naming the holder and expiry. A new `find` lease starts one customer run and counts against the owner's daily cloud run limit (Operations > Settings > AI spend caps, 50 by default, per Irish day); a renewal does not count. Past the limit: `429` with the reason, and no lease. |
@@ -174,7 +174,7 @@ The server enforces the run's rules (audit item 47):
 
 The report is kept in 4,000 characters. When it is longer, the notes of passed checks go first, then `matched` from the end.
 
-### Record keys (Apply Desk)
+### Record keys (ApplyJet)
 
 `sha256("v2|" + candidateId + "|" + kind + "|" + canonical link + extra)[:32]`, where extra is `|<cv sha256>` for a CV
 `|<status>` for a status and `|<Message-ID>` for an employer email (the email's own Message-ID header), and empty for a match, an application or a closed job. A deliverable has no link:
@@ -261,14 +261,6 @@ The tool that takes over is `applyjet/`: `gradharbour/run.py start`, `next`, `fi
 or in the cloud. How to start and stop it: `docs/APPLYJET.md`. What the agent does: `applyjet/gradharbour/rules/RUN.md`. It decides who is worked on
 by the same roster fields as below, takes the leases itself, reports with a `runId`, and refuses a paper that has details of another customer in it. With
 `finish --all --cloud` it deletes the customers' files on a computer that is thrown away.
-
-**The older run, until it is switched off.** Never let both work at once. The scheduled cloud routine (`apply-desk/AUTOPILOT.md`, every 2 hours) uses these routes through `apply-desk/autopilot.py`
-(commands: `roster`, `workers`, `prepare`, `route`, `guard`, `report`, `cleanup`; its header lists them). The roster fields
-`autopilot`, `dailyCap` and `builtToday` decide who is worked on: only people whose `autopilot` is true and
-whose `builtToday` is under `dailyCap`, the lowest share of the cap built first, at most `parallel` at once, skipping anyone another agent holds a
-lease for. `prepare` reads the base CV (`GET /api/agent/people/:candidateId/cv`) into the customer's own folder under the OS
-temp folder (never inside a repo); `guard` refuses a record that is not that folder's customer; `report` sends the run summary
-(`POST /api/agent/runs`); `cleanup` deletes the folder. The run never approves, submits, signs in or types a password or code.
 
 ## Order of a sync
 

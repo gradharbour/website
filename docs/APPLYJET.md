@@ -3,8 +3,8 @@
 ApplyJet does the job work for our customers. Every hour it finds roles, reads the adverts, writes the CVs from confirmed facts only, checks
 them, and puts them into Operations > Apply queue. A person of the team decides, and a person applies. The tool never sends an application.
 
-It is the successor of `apply-desk/`. **Never let both work at once:** switch off the old cloud run (every 2 hours, `apply-desk/AUTOPILOT.md`)
-before you begin with "Start it".
+It takes the place of the older toolkit, whose folder `apply-desk/` left this repository. **Never let both work at once:** switch off the old cloud run
+(every 2 hours) before you begin with "Start it".
 
 ## Start it
 
@@ -76,8 +76,6 @@ finish --all --cloud." That deletes the customers' files there when the website 
   ready and gives the customers back. An agent that hangs is stopped after an hour.
 - **A customer wants their data deleted:** `start` says `PROBLEM` with the command that deletes their files on this computer. Type it the same day.
   The website cannot do that for you.
-- **Back to Apply Desk:** stop the tool as above, then switch the old cloud run on again. Both use the same records on the website, so roles,
-  CVs, decisions and applications stay as they are. Nothing has to be copied or renamed.
 
 ## What it costs
 

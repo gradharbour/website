@@ -7,16 +7,14 @@ New to the project? Read these in order:
 1. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): what the system is, how a request flows, roles, settings, release rules.
 2. [docs/DATA-MODEL.md](docs/DATA-MODEL.md): every database table, file and key, and how data is deleted.
 3. [docs/WORKFLOWS.md](docs/WORKFLOWS.md): the step-by-step flows with route and code names.
-4. [docs/superpowers/HANDOFF-apply-desk-autopilot.md](docs/superpowers/HANDOFF-apply-desk-autopilot.md): what is live and what is only on the autopilot branch.
-5. [docs/superpowers/TESTING-GUIDE-apply-desk.md](docs/superpowers/TESTING-GUIDE-apply-desk.md): how to test Apply Desk locally.
+4. [docs/APPLYJET.md](docs/APPLYJET.md): ApplyJet, the tool that does the job work.
+5. [applyjet/gradharbour/upstream/README.md](applyjet/gradharbour/upstream/README.md): where `applyjet/` comes from and how to test it.
 
 The paragraph below about Sites sign-in is older. Production sign-in is Google or email and password (see section 5.2 of the architecture doc).
 
 The site provides a private candidate workspace and staff dashboard. The homepage, CV checker and illustrative dashboard assets live in `dist/`. Run `node server/build.mjs` to build the self-contained Sites Worker at `dist/server/index.js`. This file is generated; make source changes in `server/` and `dist/`. `docs/HOSTING.md` covers the Cloudflare site and moving to another host. `docs/CRM.md` covers Operations, the team's CRM, and `docs/BOOKINGS.md` covers call bookings.
 
-`apply-desk/` is Apply Desk, the team's Claude Code toolkit for doing job applications for customers (`apply-desk/README.md`). `docs/DATA-STORAGE.md` says where every kind of data lives: code here, customer data only on the website and the agent computer, keys only in secret settings.
-
-`applyjet/` is the next tool for the same work, GradHarbour's copy of ApplyJet. It is here with its tests and not in use yet (`docs/APPLYJET.md`).
+`applyjet/` is ApplyJet, the tool of the team for doing job applications for customers, GradHarbour's copy of it (`docs/APPLYJET.md`). `docs/DATA-STORAGE.md` says where every kind of data lives: code here, customer data only on the website and the agent computer, keys only in secret settings.
 
 The hosted Worker uses Sites sign-in and requires the dispatch-owned `oai-authenticated-user-id` and `oai-authenticated-user-email` headers on account routes. Set the runtime secret `HIREBRIDGE_STAFF_EMAILS` to a comma-separated list of approved staff email addresses. Staff access is denied if that setting is empty. The public preview is separate from candidate portal sign-in and founder permissions. See docs/RELEASE.md for launch configuration.
 

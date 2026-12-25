@@ -137,7 +137,7 @@ Who does what (`server/team-work.mjs`, migration `0049`). The pages are My work,
 
 ## Apply Desk autopilot
 
-The Apply Desk finds roles for a customer, builds a tailored CV for each and hands the roles to the team through the Apply queue. Software never approves a role, submits an application, solves a CAPTCHA or types a code. It was built on the branch `apply-desk-autopilot-design`, which was merged into `main` on 15 December 2026 (pull request 72). `docs/superpowers/HANDOFF-apply-desk-autopilot.md` is the record from before that, with the design in the spec next to it. The agent routes are in `docs/AGENT-LINK.md`, the hosted browser in `docs/APPLYDESK-CLOUD.md`, the routine prompt in `apply-desk/AUTOPILOT.md`.
+The Apply Desk finds roles for a customer, builds a tailored CV for each and hands the roles to the team through the Apply queue. Software never approves a role, submits an application, solves a CAPTCHA or types a code. It was built on the branch `apply-desk-autopilot-design`, which was merged into `main` on 15 December 2026 (pull request 72). `docs/superpowers/HANDOFF-apply-desk-autopilot.md` is the record from before that, with the design in the spec next to it. The agent routes are in `docs/AGENT-LINK.md`, the hosted browser in `docs/APPLYDESK-CLOUD.md`, what the agent does in `applyjet/gradharbour/rules/RUN.md`.
 
 **Control** (Operations > Control, `/staff#control`; the old address `#engine` still leads there; owners and admins) is where the tool that finds roles and writes CVs is started, paused and set up. `server/engine-staff.mjs` answers it, `docs/AGENT-LINK.md` lists its routes.
 
@@ -210,12 +210,12 @@ Open a customer and go to **Account**. **Add** a site's login (the password box 
 
 ### Cloud run
 
-A Claude Code cloud routine starts every 2 hours (`0 */2 * * *`) and follows `apply-desk/AUTOPILOT.md`: one worker per customer, each in its own temp folder, each ending with `cleanup`. It finishes with counts and short reasons only. Run summaries show in the customer's window.
+A Claude Code cloud routine can start ApplyJet every hour (`docs/APPLYJET.md`, `applyjet/gradharbour/rules/RUN.md`). It finishes with counts and short reasons only. Run summaries show in the customer's window.
 
 ### Open for the founder
 
 - Cloud apply on the job-board route (LinkedIn, Indeed or Glassdoor) pauses for sign-in; a person signs in inside the live view (ruling of 15 Dec 2026). Software never types a password.
-- Settled 15 Dec 2026: the team signs in by hand to the customer's own job accounts with the audited vault reveal; software never types passwords or codes and never auto-applies. `apply-desk/CLAUDE.md` and `apply-desk/README.md` now say the same.
+- Settled 15 Dec 2026: the team signs in by hand to the customer's own job accounts with the audited vault reveal; software never types passwords or codes and never auto-applies. `applyjet/gradharbour/rules/PLAYBOOK.md` says the same.
 
 ## Mail to support@gradharbour.com
 

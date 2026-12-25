@@ -6,6 +6,8 @@ Sources: the migrations `drizzle/0000` to `drizzle/0053` and a search of `server
 
 State: 99 tables with `0052`, which adds only one column, the order of the menu of a teammate. All of them are on the live database (25 December 2026). The 80 tables up to `0034` are described first here, later ones where they belong. Migrations `0033` (`inbound_mail`) and `0034` (`applydesk_cloud_sessions`) are on the branch `apply-desk-autopilot-design` and not applied to the live database. All other tables are live (migration `0032` applied with PR 46). The Apply Desk autopilot (Tasks 1 to 10 and 13 to 20) is built and reviewed on the branch and adds no table after `0034`; the cloud run writes one `applydesk_runs` row per customer through `POST /api/agent/runs`.
 
+Migrations `0044` to `0046` were never used.
+
 Update of 23 December 2026: that branch is merged into `main`, so "branch" here and "branch only" in the list of migrations are history. The migrations after `0034` are in that list too.
 
 Rules for changing the schema (AGENTS.md): migrations only add, an applied migration is never edited, and nobody runs SQL on the live database without a founder's written OK.
