@@ -315,6 +315,8 @@ const WORK_GIVE = {
   call: { table: 'intro_calls', key: 'id', open: "+t.status = 'booked'", done: 'This call is over.' },
   task: { table: 'staff_tasks', key: 'id', open: "+t.status IN ('todo', 'doing', 'waiting')", done: 'This task is done.' },
 };
+// Whose work moves with a new lead or when somebody leaves: what is open, and a role that waits for the customer, because it comes back.
+const workMoves = (kind) => kind === 'role' ? `+t.state IN (${QUEUE_OPEN.map((state) => `'${state}'`).join(', ')})` : WORK_GIVE[kind].open;
 const WORK_DATED = ['role', 'task']; // the kinds with a due day of their own
 const workLead = (kind) => kind === 'website' ? 'c.email = t.reply_email COLLATE NOCASE' : 'c.id = t.candidate_id';
 // The items as they are now, by their ids.
@@ -436,10 +438,10 @@ async function workGiveLeads(env, user, team, items) {
     const [, saved, ...cleared] = await batch(db, [
       workLogMany(db, user, 'Responsible teammate changed', at, list, { subject: 'c.id', customer: 'c.id', details: "json_object('from', j.value->>'was', 'to', j.value->>'to')", from: 'CROSS JOIN candidates c ON ' + still }),
       stmt(db, `UPDATE candidates AS c SET lead_email = j.value->>'to' FROM json_each(?1) j WHERE ${still} RETURNING id`, list),
-      ...WORK_LED_KINDS.map((kind) => stmt(db, `UPDATE ${WORK_GIVE[kind].table} AS t SET assignee_email = NULL WHERE t.candidate_id IN (SELECT value->>'id' FROM json_each(?1)) AND ${WORK_GIVE[kind].open.replaceAll('+', '')}
+      ...WORK_LED_KINDS.map((kind) => stmt(db, `UPDATE ${WORK_GIVE[kind].table} AS t SET assignee_email = NULL WHERE t.candidate_id IN (SELECT value->>'id' FROM json_each(?1)) AND ${workMoves(kind).replaceAll('+', '')}
         AND t.assignee_email = (SELECT c.lead_email FROM candidates c WHERE c.id = t.candidate_id) RETURNING ${WORK_GIVE[kind].key} AS id, candidate_id AS customer`, list)),
       ...(back === '[]' ? [] : WORK_LED_KINDS.map((kind) => stmt(db, `UPDATE ${WORK_GIVE[kind].table} AS t SET assignee_email = j.value->>'own' FROM json_each(?1) j WHERE j.value->>'kind' = '${kind}' AND t.${WORK_GIVE[kind].key} = j.value->>'id' AND t.candidate_id = j.value->>'customer'
-        AND ${WORK_GIVE[kind].open} AND t.assignee_email IS NULL AND EXISTS (SELECT 1 FROM candidates c WHERE c.id = t.candidate_id AND c.lead_email IS (j.value->>'lead'))`, back))),
+        AND ${workMoves(kind)} AND t.assignee_email IS NULL AND EXISTS (SELECT 1 FROM candidates c WHERE c.id = t.candidate_id AND c.lead_email IS (j.value->>'lead'))`, back))),
     ]);
     const got = new Set(saved.results.map(({ id }) => id)), missed = writes.filter(({ id }) => !got.has(id));
     const theirs = WORK_LED_KINDS.flatMap((kind, index) => cleared[index].results.map((row) => ({ kind, ...row })));
@@ -542,11 +544,11 @@ function workHandOver(db, user, team, from, to, leaves, at) {
   const full = roleCan(team.people.get(to).role).includes('ops'), kinds = Object.keys(WORK_GIVE).filter((kind) => WORK_GROUPS[kind] === 'ops' ? full : leaves);
   const names = { role: 'roles', support: 'messages', website: 'website', call: 'calls', task: 'tasks' }, pair = JSON.stringify([{ from, to }]), who = "json_extract(?1, '$[0].from')";
   const theirs = (kind) => `t.assignee_email = ${kind === null ? '?1' : who} AND `;
-  const counts = [...(full ? [['customers', `SELECT COUNT(*) FROM candidates WHERE lead_email = ${who}`]] : []), ...kinds.map((kind) => [names[kind], `SELECT COUNT(*) FROM ${WORK_GIVE[kind].table} t WHERE ${theirs(kind)}${WORK_GIVE[kind].open.replaceAll('+', '')}`]),
+  const counts = [...(full ? [['customers', `SELECT COUNT(*) FROM candidates WHERE lead_email = ${who}`]] : []), ...kinds.map((kind) => [names[kind], `SELECT COUNT(*) FROM ${WORK_GIVE[kind].table} t WHERE ${theirs(kind)}${workMoves(kind).replaceAll('+', '')}`]),
     ...(leaves ? [['chats', `SELECT COUNT(*) FROM wa_chats WHERE assigned_to = ${who} AND state IN ('waiting', 'human')`]] : [])];
   const moves = [...(full ? [['customers', stmt(db, 'UPDATE candidates SET lead_email = ?2 WHERE lead_email = ?1 RETURNING id', from, to)]] : []),
     ...kinds.map((kind) => [names[kind], stmt(db, `UPDATE ${WORK_GIVE[kind].table} AS t SET assignee_email = ${kind === 'task' ? '?2, updated_at = ?3' : `NULLIF(?2, (SELECT c.lead_email FROM candidates c WHERE ${workLead(kind)}))`}
-      WHERE ${theirs(null)}${WORK_GIVE[kind].open.replaceAll('+', '')} RETURNING ${WORK_GIVE[kind].key}`, ...kind === 'task' ? [from, to, at] : [from, to])]),
+      WHERE ${theirs(null)}${workMoves(kind).replaceAll('+', '')} RETURNING ${WORK_GIVE[kind].key}`, ...kind === 'task' ? [from, to, at] : [from, to])]),
     ...(leaves ? [['chats', stmt(db, "UPDATE wa_chats SET assigned_to = ?2, updated_at = ?3, version = version + 1 WHERE assigned_to = ?1 AND state IN ('waiting', 'human') RETURNING id", from, to, at)]] : [])];
   return {
     statements: [
@@ -554,7 +556,7 @@ function workHandOver(db, user, team, from, to, leaves, at) {
         from: `CROSS JOIN (SELECT ${counts.map(([name, sql]) => `(${sql}) AS ${name}`).join(', ')}) n WHERE ${counts.map(([name]) => 'n.' + name).join(' + ')} > 0` }),
       ...moves.map(([, move]) => move),
       // Nobody is the own person of what is theirs as the lead: also what the new lead had of these customers before.
-      ...(full ? WORK_LED_KINDS.map((kind) => stmt(db, `UPDATE ${WORK_GIVE[kind].table} AS t SET assignee_email = NULL WHERE t.assignee_email = ?1 AND ${WORK_GIVE[kind].open.replaceAll('+', '')} AND EXISTS (SELECT 1 FROM candidates c WHERE c.id = t.candidate_id AND c.lead_email = ?1)`, to)) : []),
+      ...(full ? WORK_LED_KINDS.map((kind) => stmt(db, `UPDATE ${WORK_GIVE[kind].table} AS t SET assignee_email = NULL WHERE t.assignee_email = ?1 AND ${workMoves(kind).replaceAll('+', '')} AND EXISTS (SELECT 1 FROM candidates c WHERE c.id = t.candidate_id AND c.lead_email = ?1)`, to)) : []),
     ],
     given: (results) => Object.fromEntries(moves.map(([name], index) => [name, results[index + 1].results.length])),
   };

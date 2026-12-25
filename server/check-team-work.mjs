@@ -446,6 +446,12 @@ const setLead = (who, customers, to, more = {}) => call(who, '/api/staff/work/le
   const back = await call(anna, '/api/staff/work/leads', { data: { customers: first.undo } });
   assert.deepEqual([back.changed.map(({ id, lead }) => [id, lead]), owns()], [[['cust1', null], ['cust2', null]], ['ben', 'ben', 'ben', 'ben', 'ben', 'olga']]);
   await places();
+  // A role that waits for the customer comes back to somebody, so it moves in the same way.
+  own('role', 'r6', 'ben');
+  const waits = await setLead(anna, [{ id: 'cust1', was: null }], 'ben'), r6 = () => one("SELECT assignee_email AS a FROM applydesk_queue WHERE match_id = 'r6'").a;
+  assert.deepEqual([r6(), waits.undo[0].back.map(({ id }) => id).sort()], [null, ['k1', 'r1', 'r6', 's1']]);
+  await call(anna, '/api/staff/work/leads', { data: { customers: waits.undo } });
+  assert.equal(r6(), 'ben@example.com'); own('role', 'r6', null);
   // Two at once, and a second undo.
   await setLead(anna, [{ id: 'cust1', was: null }], 'anna');
   const late = await setLead(ben, [{ id: 'cust1', was: null }, { id: 'cust2', was: null }], 'ben');
@@ -566,6 +572,12 @@ const access = (data, more = {}) => call(olga, '/api/staff/access', { method: 'P
   // His work may now go to somebody with "bookings" too.
   assert.deepEqual((await access({ email: 'ben@example.com', enabled: false, giveTo: 'bea@example.com' })).given, { website: 1, tasks: 1, chats: 1 });
   assert.deepEqual(having(await places(), 'bea'), ['chat c1', 'chat c2', 'task t1', 'task t2', 'website w1']);
+  // Also a role that waits for the customer: it comes back later, and then to who has his work now.
+  everything(); own('role', 'r6', 'ben'); lead('cust1', 'olga');
+  assert.deepEqual((await access({ email: 'ben@example.com', enabled: false, giveTo: 'anna@example.com' })).given, { customers: 0, roles: 2, messages: 1, website: 1, calls: 1, tasks: 1, chats: 1 });
+  assert.equal(given()[0][3].roles, 2, 'the log says the same number');
+  sql.exec("UPDATE applydesk_queue SET state = 'needs-person' WHERE match_id = 'r6'");
+  assert.equal((await places([...EVERY, 'role r6']))['role r6'], 'anna');
   // Refused, and then nothing has changed.
   everything();
   for (const [data, text] of [[{ enabled: true, role: 'admin', giveTo: 'anna@example.com' }, /keeps their work/], [{ enabled: false, giveTo: 'ben@example.com' }, /somebody else/], [{ enabled: false, giveTo: 'bea@example.com' }, /Bea/], [{ enabled: false, giveTo: 'cust1@example.com' }, /./], [{ enabled: false, giveTo: 'nobody' }, /./]])

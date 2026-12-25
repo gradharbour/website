@@ -129,7 +129,7 @@ Who does what (`server/team-work.mjs`, migration `0049`). On 25 December 2026 on
 
 **Two people at once.** Each item is sent with the person it had on the screen. If somebody was faster, that item stays as it is and the answer says who has it now; the others go through. Every change can be undone with the list the answer gives back. Giving never touches a role that somebody has open: it stays open with them.
 
-**Somebody leaves.** `PUT /api/staff/access` with `giveTo` gives all their open work to one colleague in the same request: customers they lead, roles, messages, website messages, calls, chats and tasks. With the role "bookings" they keep website messages, chats and tasks. Without `giveTo` nothing moves and the work shows on the shared list, or with the lead of the customer. The same request again, with `giveTo`, gives it on later.
+**Somebody leaves.** `PUT /api/staff/access` with `giveTo` gives all their open work to one colleague in the same request: customers they lead, roles, messages, website messages, calls, chats and tasks. With the role "bookings" they keep website messages, chats and tasks. A role that waits for the customer goes too, because it comes back. Without `giveTo` nothing moves and the work shows on the shared list, or with the lead of the customer. The same request again, with `giveTo`, gives it on later.
 
 **The activity log** has a line for each item given, each lead changed and each person who left. A customer never sees a name of the team: not on a page, not in their data export, and their page does not even refresh for it.
 
