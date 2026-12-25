@@ -4,6 +4,7 @@
 import '/staff-views.js';
 import { orderMenu } from '/staff-menu.js';
 import '/staff-my-work.js';
+import '/staff-team-work.js';
 import '/staff-agents.js';
 import '/staff-apply-queue.js';
 import '/staff-crm.js';

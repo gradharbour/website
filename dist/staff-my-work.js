@@ -2,6 +2,7 @@
 // together, and one button on each line that opens the place where the work is done. This page takes no role and answers nothing by itself.
 // GET /api/staff/work gives the list (server/team-work.mjs). It is read once and then kept in step: a change of a colleague or of my own reads
 // only that customer or that kind again. Giving work to somebody is staff-give.js, the same menu as everywhere.
+// From the Team view (staff-team-work.js), the other part of this page, it shows the list of a colleague or the shared list the same way.
 import { api } from '/portal-shared.js';
 import { REASONS } from '/staff-apply-queue-rules.js';
 import { chip, dayLabel, daysSince, dublinDay, el, firstLoad, openCustomer, whenStaffReady } from '/staff-crm-kit.js';
@@ -10,6 +11,7 @@ import { inUse, isOld, onScreen, onTabOpen, pause, shortWhen, timeOf, whenFree }
 import { canGive, giveItems, givesWork, hasDue, keepNext, openDue, openGive, paintWorkBar, workLater, workName, workToast } from '/staff-give.js';
 
 const root = document.getElementById('my-work-list');
+const team = document.getElementById('team-work');
 const PATH = '/api/staff/work';
 const HOUR = 3600000;
 const SHOWN = matchMedia('(max-width: 720px)').matches ? 8 : 15; // lines of a part before "Show all"
@@ -20,13 +22,15 @@ const FILTERS = [['all', 'All'], ['roles', 'Roles'], ['messages', 'Messages'], [
 const PRIORITY = { high: ['High', 'warn'], urgent: ['Urgent', 'bad'] };
 
 let me = { email: '', can: new Set() };
-let own = null; // the last answer about me, kept in step
+let whom = null; // whose list this is: null for mine, an address for a colleague's, 'shared' for what nobody has
+let own = null; // the last answer about that person, kept in step
 let shared = null; // and the one about the shared list, read when it is opened
 let sharedOpen = null; // null: nobody chose yet, so it is open when I have nothing to do
 let askingShared = false;
 let laterOpen = false;
 let filter = 'all';
 let askedAt = 0;
+let first = true; // my list is asked for while the page starts (firstLoad)
 let problem = '';
 let picking = false; // on a phone the ticks come with "Select"
 const ticked = new Set();
@@ -38,6 +42,9 @@ let parts = null;
 const keyOf = (item) => item.kind + ' ' + item.id;
 const lines = () => [...(own?.items || []), ...(shared?.items || [])];
 const isShared = (item) => item.why === 'shared';
+const his = () => (whom === null ? me.email : whom === 'shared' ? null : whom);
+// The address of this list, or of a part of it.
+const asks = (query = '') => { const all = [whom ? 'person=' + encodeURIComponent(whom) : '', query].filter(Boolean).join('&'); return PATH + (all ? '?' + all : ''); };
 const counted = (item) => item.why !== 'held';
 const byKey = (key) => lines().find((item) => keyOf(item) === key);
 
@@ -56,7 +63,7 @@ function inOrder(items) {
 }
 // "Next" on the Apply queue goes through these (staff-apply-queue.js). A role somebody else holds is not one of them.
 function keepOrder() {
-  if (!onScreen(root)) return; // the queue goes on in the order it was left with
+  if (whom || !onScreen(root)) return; // the queue goes on in the order it was left with
   const roles = inOrder(own.items).map(({ item }) => item).filter((item) => item.kind === 'role' && !(item.held && item.held.by !== me.email));
   keepNext(roles.map(({ id, title, due, customer }) => ({ id, title, due, name: customer.name })));
 }
@@ -79,13 +86,13 @@ function putIn(answer, part, about) {
 let saves = 0;
 async function read({ news = null, quiet = false } = {}) {
   const before = saves;
-  const at = Date.now();
+  const at = Date.now(), list = whom;
   const all = !own || old.all || isOld(askedAt, AGAIN) || old.customers.size > 60;
   const [customers, kinds] = [[...old.customers], [...old.kinds]];
   const about = [...Array(Math.ceil(customers.length / 20)).keys()].map((n) => ({ query: 'customers=' + customers.slice(n * 20, n * 20 + 20).map(encodeURIComponent).join(','), of: (item) => item.customer && customers.slice(n * 20, n * 20 + 20).includes(item.customer.id) }));
   if (kinds.length) about.push({ query: 'kinds=' + kinds.join(','), of: (item) => kinds.includes(item.kind) });
   if (!all && !about.length) return;
-  const wantShared = sharedOpen || (shared && sharedOpen !== false);
+  const wantShared = !whom && (sharedOpen || (shared && sharedOpen !== false));
   // Cleared before asking: what changes while the answer is on its way is asked again.
   [old.all, old.customers, old.kinds] = [false, new Set(), new Set()];
   const again = () => { old.all ||= all; customers.forEach((id) => old.customers.add(id)); kinds.forEach((kind) => old.kinds.add(kind)); };
@@ -95,34 +102,38 @@ async function read({ news = null, quiet = false } = {}) {
   const resume = parts && !quiet && !news ? pause(parts.refresh) : () => {};
   try {
     if (all) {
-      const [mine, theirs] = await Promise.all([own || saves ? api(PATH) : firstLoad(PATH), wantShared ? api(PATH + '?person=shared') : null]);
+      const [mine, theirs] = await Promise.all([first && !whom && !saves ? firstLoad(PATH) : api(asks()), wantShared ? api(PATH + '?person=shared') : null]);
+      if (list !== whom) return; // another list is asked for by now
+      if (!whom) first = false;
       if (!good()) return await askAgain();
       [own, shared, askedAt] = [mine, theirs, at];
     } else {
-      const answers = await Promise.all(about.map(({ query }) => Promise.all([api(PATH + '?' + query), shared ? api(PATH + '?person=shared&' + query) : null])));
+      const answers = await Promise.all(about.map(({ query }) => Promise.all([api(asks(query)), shared ? api(PATH + '?person=shared&' + query) : null])));
+      if (list !== whom) return;
       if (!good()) return await askAgain();
       answers.forEach(([mine, theirs], index) => { putIn(own, mine, about[index].of); if (shared && theirs) putIn(shared, theirs, about[index].of); });
     }
     leave();
     problem = '';
   } catch (error) {
+    if (list !== whom) return;
     if (own) again();
     if (news) return;
     problem = error.message;
   } finally { resume(); }
-  if (sharedOpen === null && own && !shared && !own.items.length && !problem) { await readShared(); return; }
+  if (sharedOpen === null && !whom && own && !shared && !own.items.length && !problem) { await readShared(); return; }
   paint();
 }
 async function readShared() {
   if (askingShared) return;
   askingShared = true;
   try {
-    let before;
-    do { before = saves; shared = await api(PATH + '?person=shared'); } while (before !== saves);
-    leave();
-    problem = '';
-  } catch (error) { problem = error.message; }
+    let before, answer;
+    do { before = saves; answer = await api(PATH + '?person=shared'); } while (before !== saves);
+    if (!whom) { shared = answer; leave(); problem = ''; } // the list of a teammate has no shared one beside it
+  } catch (error) { if (!whom) problem = error.message; }
   askingShared = false;
+  if (whom) return;
   paint();
 }
 
@@ -159,7 +170,7 @@ function stateOf(item) {
     if (item.held) out.push(el('span', { text: (item.held.by === me.email ? 'You have it open' : workName(item.held.by) + ' has it open') + ' until ' + timeOf(item.held.until) }));
     if (item.why === 'held') out.push(el('span', { text: item.own || item.lead ? workName(item.own || item.lead) + '’s role' : 'Nobody’s own role' }));
   }
-  if (item.why === 'cover') out.push(chip(workName(item.own || item.lead) + '’s', 'info', 'You cover for ' + workName(item.own || item.lead) + '.'));
+  if (item.why === 'cover') out.push(chip(workName(item.own || item.lead) + '’s', 'info', (whom ? workName(whom) + ' covers' : 'You cover') + ' for ' + workName(item.own || item.lead) + '.'));
   if (PRIORITY[item.priority]) out.push(chip(...PRIORITY[item.priority]));
   // Why nobody has it. Only a customer has a lead, so a visitor's message says nothing about one.
   if (isShared(item) && (item.customer || item.nobody !== 'No lead')) out.push(el('span', { class: 'wk-why', text: item.nobody }));
@@ -249,8 +260,9 @@ function given({ changed, leads, refused }) {
   if (!own) return;
   for (const change of changed) {
     const item = byKey(change.kind + ' ' + change.id);
-    if (!item) { if (change.person === me.email || (!change.person && shared)) stale(change.customer?.id, change.kind); continue; }
-    const holds = item.held?.by === me.email; // I have it open now, so it stays in my list whoever gets it, and on the shared list when nobody does
+    // Shared out on this page: the answer names the role and not its customer.
+    if (!item) { if (change.person === his() || (!change.person && shared)) change.kind === 'role' && !change.customer ? old.all = true : stale(change.customer?.id, change.kind); continue; }
+    const holds = !whom && item.held?.by === me.email; // I have it open now, so it stays in my list whoever gets it, and on the shared list when nobody does
     const wasDue = item.due;
     take(item);
     Object.assign(item, { own: change.own }, change.version !== undefined ? { version: change.version } : {});
@@ -258,13 +270,15 @@ function given({ changed, leads, refused }) {
     if (item.kind === 'role' && !item.due) stale(item.customer?.id, item.kind); // the usual day is worked out by the server
     else if (item.due !== wasDue) item.when = !item.due ? 'later' : item.due < own.today ? 'late' : item.due === own.today ? 'today' : 'later';
     delete item.nobody;
-    if (change.person === me.email || holds) {
+    const nobody = change.person ? null : item.own ? workName(item.own) + ' is away' : item.lead ? workName(item.lead) + ' is away' : 'No lead';
+    if (change.person === his() || holds) {
       // Mine without an own person and without a lead that this page knows: somebody made me the lead meanwhile. The customer is read again.
-      if (change.person === me.email && !change.own && !item.lead) { item.lead = me.email; stale(item.customer?.id, item.kind); }
-      item.why = change.person !== me.email ? 'held' : change.own === me.email ? 'own' : change.own ? 'cover' : item.lead === me.email ? 'lead' : 'cover';
+      if (his() && change.person === his() && !change.own && !item.lead) { item.lead = his(); stale(item.customer?.id, item.kind); }
+      item.why = change.person !== his() ? 'held' : !his() ? 'shared' : change.own === his() ? 'own' : change.own ? 'cover' : item.lead === his() ? 'lead' : 'cover';
+      if (nobody) item.nobody = nobody;
       own.items.push(item); count(own, [item], 1);
     }
-    if (!change.person && shared) { const free = { ...item, why: 'shared', nobody: item.own ? workName(item.own) + ' is away' : item.lead ? workName(item.lead) + ' is away' : 'No lead' }; shared.items.push(free); count(shared, [free], 1); }
+    if (!change.person && shared) { const free = { ...item, why: 'shared', nobody }; shared.items.push(free); count(shared, [free], 1); }
     ticked.delete(keyOf(item));
   }
   for (const { id } of leads) stale(id);
@@ -275,6 +289,25 @@ function given({ changed, leads, refused }) {
 
 // ---------- The page ----------
 const day = () => new Date(own.today + 'T12:00:00Z').toLocaleDateString('en-IE', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
+// "My work | Team", in the head of both parts. Only who may see the work of colleagues has a Team view.
+export const workSwitch = (now) => (givesWork() ? el('div', { class: 'crm-seg wk-switch', role: 'group', 'aria-label': 'Whose work' },
+  [['list', 'My work'], ['team', 'Team']].map(([part, text]) => el('button', { type: 'button', text, 'aria-pressed': String(part === now), onclick: () => showWork(part) }))) : null);
+// Shows one of the two. person: whose list, as his() reads it; the switch goes back to my own.
+export function showWork(part, person = null) {
+  const list = part === 'list';
+  if (list && (person !== whom || !parts)) {
+    [whom, own, shared, sharedOpen, laterOpen, filter, picking, problem] = [person, null, null, null, false, 'all', false, ''];
+    [ticked, unfolded].forEach((set) => set.clear());
+    build();
+    parts.body.replaceChildren(el('p', { class: 'wk-grey', text: 'Reading the list…' }));
+  }
+  const open = list && onScreen(root);
+  root.classList.toggle('is-off', !list);
+  team.classList.toggle('is-off', list);
+  if (open && !own) read({ quiet: true }); // else it is read because it comes on screen
+  const shown = list ? root : team;
+  (shown.querySelector(person ? '.wk-back' : '.wk-switch [aria-pressed="true"]') || shown).focus({ preventScroll: true });
+}
 function build() {
   const kinds = me.can.has('ops') ? FILTERS : FILTERS.filter(([key]) => ['all', 'messages', 'tasks'].includes(key));
   const choose = (key) => { filter = key; paint(); };
@@ -284,12 +317,9 @@ function build() {
     seg: el('div', { class: 'crm-seg wk-seg', role: 'group', 'aria-label': 'Show' }, kinds.map(([key, text]) => el('button', { type: 'button', 'data-key': key, text, onclick: () => choose(key) }))),
     select: el('select', { 'aria-label': 'Show', class: 'wk-pick', onchange: ({ target }) => choose(target.value) }, kinds.map(([value, text]) => el('option', { value, text }))),
   };
-  root.replaceChildren(el('div', { class: 'wk-head' }, el('h2', { id: 'my-work-title' }, 'My work ', parts.day),
-    // The switch "My work | Team" stands here once the team view is built (staff-team-work.js fills it).
-    el('div', { class: 'wk-tools' }, el('span', { id: 'my-work-switch' }), parts.stamp, parts.refresh, drop('…', settings, { quiet: true, name: 'More for My work' }))),
+  root.replaceChildren(el('div', { class: 'wk-head' }, el('h2', { id: 'my-work-title' }, (whom === 'shared' ? 'Without a person' : whom ? workName(whom) + '’s work' : 'My work') + ' ', parts.day),
+    workSwitch(whom ? 'team' : 'list'), el('div', { class: 'wk-tools' }, parts.stamp, parts.refresh, whom ? el('button', { type: 'button', class: 'button secondary compact wk-back', text: 'Back to the team', onclick: () => showWork('team') }) : drop('…', settings, { quiet: true, name: 'More for My work' }))),
   el('div', { class: 'wk-sums' }, parts.counts, parts.limit, parts.seg, parts.select), parts.notes, parts.said, parts.body, parts.bar);
-  root.addEventListener('keydown', keys);
-  root.addEventListener('focusin', ({ target }) => { const line = target.closest('.wk-line'); if (line) stand(line); onList = Boolean(line); });
 }
 // Own settings. Days away, who covers and the roles a day join these when their sheet is built.
 const settings = () => [el('button', { type: 'button', class: 'cd-pop-item', text: own?.me?.mail ? 'Stop my morning email' : 'Send me a morning email', onclick: morning }),
@@ -323,24 +353,25 @@ const foldButton = (open, run, about) => el('button', { type: 'button', class: '
 const wanted = ({ item }) => filter === 'all' || GROUP[item.kind] === filter;
 
 function paint() {
-  if (!root || !own) { if (root && problem) root.replaceChildren(el('div', { class: 'd-error', role: 'alert' }, el('span', { text: 'My work did not load. ' + problem }), el('button', { type: 'button', class: 'button secondary compact', text: 'Try again', onclick: () => read() }))); return; }
+  if (!root) return;
+  if (!own) { if (problem) (parts?.body || root).replaceChildren(el('div', { class: 'd-error', role: 'alert' }, el('span', { text: (whom ? 'This list' : 'My work') + ' did not load. ' + problem }), el('button', { type: 'button', class: 'button secondary compact', text: 'Try again', onclick: () => read() }))); return; }
   if (!parts || !root.contains(parts.body)) build();
   root.removeAttribute('aria-busy');
-  const { counts, me: mine } = own;
+  const { counts, me: mine = { covers: [] } } = own; // the shared list is nobody's
   keepOrder();
   for (const key of [...ticked]) if (!byKey(key)) ticked.delete(key);
   parts.day.textContent = day();
   parts.stamp.textContent = timeOf(new Date(askedAt));
   parts.stamp.title = 'The whole list was read at this time. What changes comes by itself.';
   const later = counts.open - counts.late - counts.today;
-  parts.counts.replaceChildren(...[[counts.late, 'late', 'bad'], [counts.today, 'today'], [later, 'later'], [counts.done, 'done today']].flatMap(([n, word, tone], index) => [index ? ' · ' : '', el('span', { 'data-tone': n && tone ? tone : null }, el('strong', { text: String(n) }), ' ' + word)]));
+  parts.counts.replaceChildren(...[[counts.late, 'late', 'bad'], [counts.today, 'today'], [later, 'later'], ...(counts.done === undefined ? [] : [[counts.done, 'done today']])].flatMap(([n, word, tone], index) => [index ? ' · ' : '', el('span', { 'data-tone': n && tone ? tone : null }, el('strong', { text: String(n) }), ' ' + word)]));
   const roles = (counts.sent || 0) + own.items.filter((item) => item.kind === 'role' && counted(item) && item.when !== 'later').length;
   parts.limit.textContent = mine.limit ? roles + ' of ' + mine.limit + ' roles for today' : '';
   parts.limit.toggleAttribute('data-over', Boolean(mine.limit && roles > mine.limit));
   for (const button of parts.seg.children) button.setAttribute('aria-pressed', String(button.dataset.key === filter));
   parts.select.value = filter;
-  parts.notes.replaceChildren(...[mine.away ? el('p', { class: 'wk-note' }, 'You are away until ' + dayLabel(mine.away.until) + '. ' + (mine.away.cover ? workName(mine.away.cover) + ' covers.' : 'Nobody covers, so your work is on the shared list.') + ' ', el('button', { type: 'button', class: 'button secondary compact', text: 'I am back', onclick: iAmBack })) : null,
-    mine.covers.length ? el('p', { class: 'wk-note', text: 'You cover ' + mine.covers.map(({ email, until }) => workName(email) + ' until ' + dayLabel(until)).join(' and ') + '.' }) : null].filter(Boolean));
+  parts.notes.replaceChildren(...[mine.away ? el('p', { class: 'wk-note' }, (whom ? workName(whom) + ' is' : 'You are') + ' away until ' + dayLabel(mine.away.until) + '. ' + (mine.away.cover ? workName(mine.away.cover) + ' covers.' : 'Nobody covers, so ' + (whom ? 'this' : 'your') + ' work is on the shared list.') + ' ', whom ? null : el('button', { type: 'button', class: 'button secondary compact', text: 'I am back', onclick: iAmBack })) : null,
+    mine.covers.length ? el('p', { class: 'wk-note', text: (whom ? workName(whom) + ' covers ' : 'You cover ') + mine.covers.map(({ email, until }) => workName(email) + ' until ' + dayLabel(until)).join(' and ') + '.' }) : null].filter(Boolean));
   parts.said.hidden = !problem;
   parts.said.toggleAttribute('data-error', Boolean(problem));
   parts.said.textContent = problem ? 'This did not load: ' + problem : '';
@@ -349,15 +380,15 @@ function paint() {
   const [soon, late, today, rest] = [0, 1, 2, 3].map(of);
   const sections = [soon.length ? part('soon', 'Within the hour', soon) : null, late.length ? part('late', 'Late', late) : null, today.length ? part('today', 'Today', today) : null];
   if (rest.length) sections.push(part('later', 'Later', laterOpen ? rest : [], [laterOpen ? null : el('span', { class: 'crm-col-count', text: String(rest.length) }), foldButton(laterOpen, () => { laterOpen = !laterOpen; paint(); }, 'what is due later')]));
-  if (!ordered.length) sections.push(el('p', { class: 'empty', text: filter === 'all' ? counts.done ? 'Nothing is left to do.' : 'You have nothing to do now.' : 'Nothing of this kind.' }));
+  if (!ordered.length) sections.push(el('p', { class: 'empty', text: filter === 'all' ? counts.done ? 'Nothing is left to do.' : whom ? 'Nothing here now.' : 'You have nothing to do now.' : 'Nothing of this kind.' }));
   if (own.more.length) sections.push(el('p', { class: 'wk-grey', text: 'Only the most urgent ones are listed here. The numbers above count all.' }));
-  if (counts.stopped && ['all', 'roles'].includes(filter)) sections.push(el('p', { class: 'wk-grey' }, el('span', { text: plural(counts.stopped, 'role') + (counts.stopped === 1 ? ' waits or is over' : ' wait or are over') }), el('button', { type: 'button', class: 'gh-link-button', text: 'Open in the queue', onclick: () => { window.dispatchEvent(new CustomEvent('gh:apply-queue', { detail: { whose: 'mine' } })); goTo('#apply-queue'); } })));
+  if (counts.stopped && ['all', 'roles'].includes(filter)) sections.push(el('p', { class: 'wk-grey' }, el('span', { text: plural(counts.stopped, 'role') + (counts.stopped === 1 ? ' waits or is over' : ' wait or are over') }), el('button', { type: 'button', class: 'gh-link-button', text: 'Open in the queue', onclick: () => { window.dispatchEvent(new CustomEvent('gh:apply-queue', { detail: { whose: whom === 'shared' ? 'none' : whom || 'mine' } })); goTo('#apply-queue'); } })));
   // With nothing of my own to do it opens by itself, and does not fold again under the hand of who takes the first line of it.
   if (sharedOpen === null && !own.items.length) sharedOpen = true;
-  const open = Boolean(sharedOpen);
+  const open = Boolean(sharedOpen) && !whom;
   if (open && !shared && !problem) readShared();
   const free = shared ? inOrder(shared.items).filter(wanted) : [];
-  sections.push(part('shared', me.can.has('ops') ? 'Shared list, work nobody has' : 'Messages nobody has', open ? free : [], [!open && shared ? el('span', { class: 'crm-col-count', text: String(shared.counts.open) }) : null, foldButton(open, () => { sharedOpen = !open; sharedOpen && !shared ? readShared() : paint(); }, 'the shared list')]));
+  if (!whom) sections.push(part('shared', me.can.has('ops') ? 'Shared list, work nobody has' : 'Messages nobody has', open ? free : [], [!open && shared ? el('span', { class: 'crm-col-count', text: String(shared.counts.open) }) : null, foldButton(open, () => { sharedOpen = !open; sharedOpen && !shared ? readShared() : paint(); }, 'the shared list')]));
   if (open && shared && !free.length) sections.push(el('p', { class: 'wk-grey', text: 'Nothing here.' }));
   if (open && shared?.more.length) sections.push(el('p', { class: 'wk-grey', text: 'Only the first ones are listed here, of ' + shared.counts.open + '.' }));
   keepLine(() => parts.body.replaceChildren(...sections.filter(Boolean)));
@@ -447,6 +478,8 @@ whenStaffReady((session) => {
   if (!root || !session.can.has('tasks')) return;
   me = session;
   root.setAttribute('aria-busy', 'true');
+  root.addEventListener('keydown', keys);
+  root.addEventListener('focusin', ({ target }) => { const line = target.closest('.wk-line'); if (line) stand(line); onList = Boolean(line); });
   onTabOpen(root, () => { if (!own || isStale() || isOld(askedAt, AGAIN)) read({ quiet: Boolean(own) }).then(comeBack); else { paint(); comeBack(); } });
   addEventListener('gh:changed', ({ detail }) => follow(detail));
   addEventListener('gh:live', () => { if (own && onScreen(root) && (isOld(askedAt, AGAIN) || own.today !== dublinDay())) { old.all = true; catchUp(); } else if (own?.items.some(({ kind }) => kind === 'call') && onScreen(root)) whenFree('my-work-clock', () => paint(), parts?.body); });

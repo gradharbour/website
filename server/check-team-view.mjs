@@ -1,0 +1,217 @@
+import assert from 'node:assert/strict';
+import { readFile, readdir } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
+import { openBrowser } from '../scripts/browser-probe.mjs';
+import worker from '../dist/server/index.js';
+
+// The Team view, sharing work out, and the settings of the team in a real Chrome (dist/staff-team-work.js, dist/staff-work-settings.js,
+// server/team-work.mjs): the columns, a card moved by dragging and by "Move to" with the same result, a preview that is out of date, and
+// who may change what. Fictional example.com people. The clock is the real one, so each due day is written down here.
+const sql = new DatabaseSync(':memory:');
+sql.limits.compoundSelect = 5;
+sql.exec('PRAGMA foreign_keys=ON');
+const migrations = new URL('../drizzle/', import.meta.url);
+for (const name of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) sql.exec(await readFile(new URL(name, migrations), 'utf8'));
+class Statement {
+  constructor(query, args = []) { this.query = query; this.args = args; }
+  bind(...args) { return new Statement(this.query, args); }
+  read() {
+    const prepared = sql.prepare(this.query);
+    if (prepared.columns().length) return { success: true, results: prepared.all(...this.args) };
+    return { success: true, results: [], meta: prepared.run(...this.args) };
+  }
+  first() { return this.read().results[0] || null; }
+  all() { return this.read(); }
+  run() { return this.read(); }
+}
+const DB = { prepare: (query) => new Statement(query), batch(queries) {
+  sql.exec('BEGIN');
+  try { const result = queries.map((query) => query.read()); sql.exec('COMMIT'); return result; } catch (error) { sql.exec('ROLLBACK'); throw error; }
+} };
+const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', GRADHARBOUR_OWNER_EMAIL: 'olga@example.com', GRADHARBOUR_CONTACT_KEY: 'c'.repeat(32), GRADHARBOUR_BOOKING_MAIL_KEY: 'b'.repeat(32),
+  GRADHARBOUR_PUBLIC_EMAIL: 'gradharbour@example.com', GRADHARBOUR_ACCOUNT_ORIGIN: 'https://gradharbour.example' };
+const person = (id) => ({ 'oai-authenticated-user-id': id, 'oai-authenticated-user-email': id + '@example.com' });
+const put = (table, row) => sql.prepare(`INSERT INTO ${table} (${Object.keys(row)}) VALUES (${Object.keys(row).map(() => '?')})`).run(...Object.values(row));
+const one = (query, ...args) => sql.prepare(query).get(...args);
+const iso = (hours = 0) => new Date(Date.now() - hours * 3600000).toISOString();
+const day = (n) => new Date(Date.now() + n * 86400000).toLocaleDateString('en-CA', { timeZone: 'Europe/Dublin' });
+
+
+// ---------- The team and its work ----------
+for (const [email, role] of [['anna@example.com', 'admin'], ['ben@example.com', 'admin'], ['cleo@example.com', 'admin'], ['bea@example.com', 'bookings']]) put('booking_access', { email, enabled: 1, role, updated_at: iso(900) });
+const lead = (id, email) => sql.prepare('UPDATE candidates SET lead_email = ? WHERE id = ?').run(email && email + '@example.com', id);
+const customer = (id, name, who = null) => {
+  put('candidates', { id, email: id + '@example.com', created_at: iso(900) });
+  put('candidate_profiles', { candidate_id: id, name, location: 'Dublin', education_level: 'x', target_roles: 'x', skills: 'x', employment_preferences: 'x', updated_at: iso(900) });
+  put('application_permissions', { candidate_id: id, mode: 'active', revision: 1, cv_id: 'cv-' + id, profile_json: '{"visaExpiry":"' + day(700) + '"}', updated_at: iso(900) });
+  put('customer_services', { id: 'service-' + id, candidate_id: id, service: 'application-support', purchased_on: day(-60), expires_on: day(300), granted_by: 'olga@example.com', granted_at: iso(900), updated_by: 'olga@example.com', updated_at: iso(900) });
+  lead(id, who);
+};
+const role = (id, who, more = {}) => {
+  put('matches', { id, candidate_id: who, company: 'Company ' + id, role: 'Analyst', location: 'Dublin', url: 'https://jobs.example/' + id, notes: '', decision: 'pending', created_at: iso(50) });
+  put('applydesk_queue', { match_id: id, candidate_id: who, state: 'ready-to-decide', state_at: iso(30), updated_at: iso(30), ...more });
+};
+const settings = (email, more) => put('staff_people', { email: email + '@example.com', updated_by: 'olga@example.com', updated_at: iso(9), ...more });
+settings('cleo', { away_from: day(-1), away_until: day(6), cover_email: 'anna@example.com' });
+settings('ben', { daily_limit: 5 });
+customer('ada', 'Ada Demo', 'anna');
+customer('gus', 'Gus Demo');
+customer('hal', 'Hal Demo', 'ben');
+customer('ivy', 'Ivy Demo', 'ben');
+customer('kim', 'Kim Demo', 'cleo');
+for (const [id, who, due] of [['a-1', 'ada', -2], ['a-2', 'ada', -1], ['a-3', 'ada', 6], ['g-1', 'gus', -1], ['g-2', 'gus', 6], ['h-1', 'hal', 0], ['h-2', 'hal', 0], ['h-3', 'hal', 0], ['h-4', 'hal', 0], ['i-1', 'ivy', 0], ['i-2', 'ivy', 0], ['i-3', 'ivy', 0], ['k-1', 'kim', 6]]) role(id, who, { due_on: day(due) });
+put('public_enquiries', { id: 'visitor', reply_email: 'visitor@example.com', customer_name: 'Vera Visitor', message: 'Hello, what do you offer?', created_at: iso(1) });
+
+const browser = await openBrowser('Team view', { worker, env, people: Object.fromEntries(['olga', 'anna', 'ben', 'bea'].map((id) => [id, person(id)])) });
+if (!browser) { console.log('team view: no local Chrome, skipped.'); process.exit(0); }
+const TEAM = '#team-work', column = (who) => `${TEAM} .tw-col[data-who="${who === 'none' ? who : who + '@example.com'}"]`, card = (who, id) => `${column(who)} .tw-card[data-customer="${id}"]`;
+const option = '.wk-float [role="option"]', switchTo = (page, name) => page.click('.wk-switch button', name);
+const fits = async (page, what) => {
+  assert.equal(await page.run('document.documentElement.scrollWidth <= innerWidth'), true, what + ': the page scrolls sideways');
+  assert.deepEqual(page.problems, [], what);
+};
+const who = (customer) => sql.prepare("SELECT match_id AS id, assignee_email AS own FROM applydesk_queue WHERE candidate_id = ? ORDER BY match_id").all(customer).map(({ id, own }) => id + ' ' + (own || '-')).join(', ');
+const leadOf = (id) => one('SELECT lead_email AS lead FROM candidates WHERE id = ?', id).lead;
+const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+// The browser of this check has no mouse that drags: the same events a drag sends, one after the other.
+const drag = (page, from, to) => page.run(`(() => {
+  const card = document.querySelector(${JSON.stringify(from)}), zone = document.querySelector(${JSON.stringify(to)}), dataTransfer = new DataTransfer();
+  const send = (node, name) => node.dispatchEvent(new DragEvent(name, { bubbles: true, cancelable: true, dataTransfer }));
+  send(card, 'dragstart'); send(zone, 'dragover'); send(zone, 'drop'); send(card, 'dragend');
+})()`);
+try {
+  // ---------- The columns ----------
+  const olga = await browser.open('olga', '/staff');
+  await switchTo(olga, 'Team');
+  await olga.sees(card('anna', 'ada'));
+  assert.deepEqual(await olga.run(`[...document.querySelectorAll('${TEAM} .tw-col')].map((node) => node.dataset.who.split('@')[0])`), ['none', 'anna', 'bea', 'ben', 'cleo', 'olga'], '"Without a person" first, then the alphabet');
+  assert.match(await olga.text(TEAM + ' h2'), /^Team 4 people in · 1 away · 3 without a person$/);
+  assert.match(await olga.text(column('none')), /Without a person 3 open · 1 late Roles 2 · Website 1 .*Gus Demo 2 roles, 1 late Move to/);
+  assert.match(await olga.text(column('anna')), /Anna 4 open · 2 late/);
+  assert.deepEqual(await olga.run(`[...document.querySelectorAll('${column('anna')} .tw-card')].map((node) => node.dataset.customer)`), ['ada', 'kim'], 'late ones first, and the customer she covers');
+  assert.match(await olga.text(column('ben')), /7 of 5 roles/);
+  assert.match(await olga.text(column('cleo')), /Cleo, away to .* Anna covers · 1 customer/);
+  assert.doesNotMatch(await olga.text(TEAM), /best|worst|score|rank/i, 'nobody is compared');
+  await fits(olga, 'the team at 1280');
+
+  // ---------- Moving: "Move to" and dragging do the same ----------
+  await olga.click(card('anna', 'ada') + ' button', 'Move to');
+  await olga.sees(option, 'Ben');
+  assert.equal(await olga.run(`[...document.querySelectorAll('${option}')].some((line) => /Bea|Anna/.test(line.firstChild.textContent))`), false, 'not to who has it, and not to a role that may not do it');
+  await olga.click(option, 'Ben');
+  await olga.click(option, 'These 3 roles');
+  await olga.sees('.wk-toast', 'Ada Demo, 3 roles, now with Ben.');
+  await olga.sees(card('ben', 'ada'));
+  await olga.gone(card('anna', 'ada'));
+  const moved = who('ada');
+  assert.equal(moved, 'a-1 ben@example.com, a-2 ben@example.com, a-3 ben@example.com');
+  await olga.click('.wk-undo');
+  await olga.sees(card('anna', 'ada'));
+  await olga.gone(card('ben', 'ada'));
+  assert.equal(who('ada'), 'a-1 -, a-2 -, a-3 -');
+  await olga.quiet();
+  await drag(olga, card('anna', 'ada'), column('ben') + ' .crm-cards');
+  await olga.sees(option, 'These 3 roles');
+  await olga.press('Escape');
+  await olga.gone(option);
+  await olga.sees(card('anna', 'ada'));
+  assert.equal(await olga.run(`document.querySelectorAll('${TEAM} .tw-card[data-customer="ada"]').length`), 1, 'Escape puts the card back');
+  assert.equal(who('ada'), 'a-1 -, a-2 -, a-3 -');
+  await drag(olga, card('anna', 'ada'), column('ben') + ' .crm-cards');
+  await olga.click(option, 'These 3 roles');
+  await olga.sees(card('ben', 'ada'));
+  await olga.sees('.wk-toast', 'Ada Demo, 3 roles, now with Ben.');
+  assert.equal(who('ada'), moved, 'dragging and "Move to" give the same');
+  await olga.click('.wk-undo');
+  await olga.sees(card('anna', 'ada'));
+  await olga.quiet();
+  // For good: the lead. Then away from everybody: no lead.
+  await olga.click(card('none', 'gus') + ' button', 'Move to');
+  await olga.click(option, 'Olga (you)');
+  await olga.click(option, 'The customer for good');
+  await olga.sees('.wk-toast', 'Gus Demo, lead: Olga.');
+  await olga.sees(card('olga', 'gus'));
+  assert.deepEqual([leadOf('gus'), who('gus')], ['olga@example.com', 'g-1 -, g-2 -']);
+  await olga.quiet();
+  await drag(olga, card('olga', 'gus'), column('none') + ' .crm-cards');
+  await olga.sees(option, 'The customer for good');
+  assert.equal(await olga.run(`document.querySelectorAll('${option}').length`), 1, 'roles alone have no way to nobody while their customer has a lead');
+  await olga.click(option, 'The customer for good');
+  await olga.sees('.wk-toast', 'Gus Demo, no lead now.');
+  await olga.sees(card('none', 'gus'));
+  assert.equal(leadOf('gus'), null);
+  // Somebody else was faster: nothing is taken from them, and the page shows who has it.
+  await olga.quiet();
+  await olga.click(card('anna', 'ada') + ' button', 'Move to');
+  await olga.sees(option, 'Ben');
+  await olga.click(option, 'Ben');
+  await olga.sees(option, 'These 3 roles');
+  sql.exec("UPDATE applydesk_queue SET assignee_email = 'olga@example.com' WHERE candidate_id = 'ada'");
+  await olga.click(option, 'These 3 roles');
+  await olga.sees('.wk-toast', 'Nothing was changed.');
+  await olga.sees(card('olga', 'ada'));
+  assert.match(who('ada'), /a-1 olga/);
+  sql.exec("UPDATE applydesk_queue SET assignee_email = NULL WHERE candidate_id = 'ada'");
+
+  // ---------- The list of a colleague, as in My work ----------
+  await olga.click(TEAM + ' .wk-tools button', 'Refresh');
+  await olga.sees(card('anna', 'ada'));
+  await olga.click(column('anna') + ' .tw-name', 'Anna');
+  await olga.sees('#my-work-list h2', 'Anna’s work');
+  await olga.sees('#my-work-list .wk-line[data-id="role a-1"]');
+  assert.equal(await olga.run(`document.querySelectorAll('#my-work-list [data-part="shared"]').length`), 0, 'her list, without the shared one');
+  await olga.click('#my-work-list button', 'Back to the team');
+  await olga.sees(card('anna', 'ada'));
+  await olga.click(column('none') + ' .tw-name', 'Without a person');
+  await olga.sees('#my-work-list h2', 'Without a person');
+  await olga.sees('#my-work-list .wk-line[data-id="role g-1"]');
+  await switchTo(olga, 'My work');
+  await olga.sees('#my-work-list h2', 'My work');
+  await fits(olga, 'the list of a colleague');
+
+  // ---------- A phone: one column, chosen from a list ----------
+  const phone = await browser.open('anna', '/staff', { width: 390, height: 844 });
+  await switchTo(phone, 'Team');
+  await phone.sees(column('none'));
+  assert.equal(await phone.run(`[...document.querySelectorAll('${TEAM} .tw-col')].filter((node) => node.checkVisibility()).length`), 1);
+  await phone.pick(TEAM + ' select', 'ben@example.com');
+  await phone.sees(card('ben', 'hal'));
+  await phone.gone(column('none'));
+  await phone.click(card('ben', 'hal') + ' button', 'Move to');
+  await phone.click(option, 'Anna (you)');
+  await phone.click(option, 'These 4 roles');
+  await phone.gone(card('ben', 'hal'));
+  assert.match(who('hal'), /^h-1 anna@example.com, .*h-4 anna@example.com$/);
+  await phone.click('.wk-undo');
+  await phone.sees(card('ben', 'hal'));
+  await fits(phone, 'the team on a phone');
+  await phone.close();
+
+  // ---------- What a colleague changes: the page says so ----------
+  await switchTo(olga, 'Team');
+  await olga.sees(card('ben', 'hal'));
+  const ben = await browser.open('ben', '/staff');
+  await switchTo(ben, 'Team');
+  await ben.click(card('ben', 'ivy') + ' button', 'Move to');
+  await ben.click(option, 'Olga');
+  await ben.click(option, 'These 3 roles');
+  await ben.sees(card('olga', 'ivy'));
+  const end = Date.now() + 20000;
+  while (!/Changed/.test(await olga.text(TEAM + ' .tw-stamp'))) { assert.ok(Date.now() < end, 'no word of the change within 20 seconds'); await wait(200); }
+  await olga.click(TEAM + ' .wk-tools button', 'Refresh');
+  await olga.sees(card('olga', 'ivy'));
+  assert.doesNotMatch(await olga.text(TEAM + ' .tw-stamp'), /Changed/);
+  await ben.click('.wk-undo');
+  await ben.sees(card('ben', 'ivy'));
+  await fits(ben, 'the team of Ben');
+  await ben.close();
+
+  // ---------- "Bookings" has no Team view ----------
+  const bea = await browser.open('bea', '/staff');
+  await bea.sees('#my-work-list h2', 'My work');
+  assert.equal(await bea.run("document.querySelectorAll('.wk-switch').length"), 0);
+  await fits(bea, 'My work of "bookings"');
+  await bea.close();
+  await fits(olga, 'the team at the end');
+  console.log('Passed the team view in a real browser.');
+} finally { await browser.close(); }

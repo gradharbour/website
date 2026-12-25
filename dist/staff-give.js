@@ -6,6 +6,7 @@
 //   workBadge(item)                "Anna (lead)" on a line of any screen, which follows what is given on this page by itself; workMenu(item) its button
 //   paintWorkBar(bar, …)            the bar of what is ticked on a page: how many, its buttons, and × to choose nothing
 //   giveItems, giveLeads           the same without a menu, for a button that says already who gets it
+//   chooseAt(button, null, label, choices)  the menu itself, for another question about work
 // items: { kind, id, own, lead, person, title, customer: { id, name } }, a line of GET /api/staff/work or made by the screen. Every one of them
 // answers with what the server says ({ changed, refused, undo }, or null when nothing was chosen), shows it in one message with Undo, and
 // tells the page with gh:work-changed: { changed: [{ kind, id, own, person, due, customer }], leads: [{ id, lead, person }], refused }.
@@ -88,11 +89,11 @@ export const nextRoles = () => { try { return JSON.parse(sessionStorage.getItem(
 // The answer counts all open work, so it is kept for ten minutes and what is given here moves in it meanwhile.
 let known = null;
 let askedAt = 0;
-export function staffTeam() {
-  if (!known || Date.now() - askedAt > 600000) {
+export function staffTeam(fresh = false) {
+  if (fresh || !known || Date.now() - askedAt > 600000) {
     askedAt = Date.now();
-    known = api('/api/staff/work/team').then((answer) => { answer.people.forEach(({ email }) => workName(email)); return answer; });
-    known.catch(() => { known = null; });
+    const asked = known = api('/api/staff/work/team').then((answer) => { answer.people.forEach(({ email }) => workName(email)); return answer; });
+    asked.catch(() => { if (known === asked) known = null; });
   }
   return known;
 }
@@ -240,8 +241,9 @@ export async function giveLeads(customers, to) {
 // ---------- The menu ----------
 const NOBODY = 'nobody';
 // The drop-down of staff-pick.js, opened at the button that was pressed. Resolves with the choice, or with null when it was closed.
-// place: where it stood when it was pressed. It can be drawn anew while the team is on its way.
-function chooseAt(button, place, label, choices, value) {
+// place: where it stood when it was pressed (placeOf). It can be drawn anew while the team is on its way. Null: nothing was waited for.
+export function chooseAt(button, place, label, choices, value = '') {
+  place ??= placeOf(button);
   return new Promise((done) => {
     const here = button.isConnected, before = document.activeElement, at = here ? button.getBoundingClientRect() : place.at, root = pick(label, 'work', { value, choices, required: true });
     let chosen = null;
@@ -262,10 +264,11 @@ function chooseAt(button, place, label, choices, value) {
   });
 }
 // How much somebody has: "31 open, 7 of 10 today", or who works for them.
-const load = ({ away, open, rolesToday, limit }) => (away ? 'away: ' + (away.cover ? workName(away.cover) + ' covers' : 'nobody covers') : open + ' open' + (limit ? ', ' + rolesToday + ' of ' + limit + ' today' : ''));
+export const load = ({ away, open, rolesToday, limit }) => (away ? 'away: ' + (away.cover ? workName(away.cover) + ' covers' : 'nobody covers') : open + ' open' + (limit ? ', ' + rolesToday + ' of ' + limit + ' today' : ''));
+const placeOf = (button) => ({ at: button.getBoundingClientRect(), inside: button.closest('dialog, .d-sheet') });
 // Who is on the team, and the place of the pressed button. Null when that did not load, or when somebody went on with something else and the button is gone.
 async function teamFor(button) {
-  const place = { at: button.getBoundingClientRect(), inside: button.closest('dialog, .d-sheet') }, page = location.hash;
+  const place = placeOf(button), page = location.hash;
   let wentOn = false;
   const goOn = () => { wentOn = true; };
   for (const name of ['pointerdown', 'keydown']) document.addEventListener(name, goOn, true);
