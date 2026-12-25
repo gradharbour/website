@@ -421,7 +421,9 @@ try {
     await page.sees('.cd-ws [role="alert"]', 'This customer was not found.');
     await page.click('.cd-ws-close');
     await page.gone('.cd-ws');
-    page.problems.splice(0, page.problems.length, ...page.problems.filter((item) => !item.includes('/candidates/nobody/') && !item.includes('customer=nobody')));
+    // All of its answers are here before their red lines are taken out: one may be slower than the window is closed.
+    await page.quiet();
+    page.problems.splice(0, page.problems.length, ...page.problems.filter((item) => !/[/=]nobody\b/.test(item)));
     await page.goto('/staff#customers');
     await page.sees('#cd-cards ' + card('ada'));
     assert.deepEqual(page.problems, []);
@@ -707,11 +709,14 @@ try {
     // The server cuts the employers to leave out at every comma, so one with a comma in its name is not offered: it would become two that are
     // no employer at all, and its jobs would still come.
     put("UPDATE matches SET company = 'Fir, Ltd' WHERE company = 'Fir Ltd'");
+    // The list is opened before the jobs of this customer are read: it fills in by itself.
+    browser.late('owner', 'GET /api/staff/candidates/ada/progress', 900);
     await page.reload();
     await page.until(loaded, "ada's details once more");
     await page.click('.cd-ws .cd-fold > summary', 'Job wanted');
     await page.click(holder('exclusions') + ' .pick-open');
     await page.sees(OPEN + ' .pick-line', 'Elm GmbH');
+    browser.late('owner', 'GET /api/staff/candidates/ada/progress');
     assert.equal((await texts(page, OPEN + ' .pick-line')).some((name) => name.startsWith('Fir')), false);
     await page.press('Escape');
     put("UPDATE matches SET company = 'Fir Ltd' WHERE company = 'Fir, Ltd'");

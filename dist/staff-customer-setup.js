@@ -69,8 +69,9 @@ function details(pane, list, service) {
   function boxOf(key, label, { choices, ...box }) {
     if (!choices) return labelled(label, key, box);
     if (choices !== 'employers') return pick(label, key, { ...box, choices, own: true });
-    pane.ask('progress').then(({ applications }) => { employers = [...new Set(applications.map((item) => item.company))].sort((a, b) => a.localeCompare(b)); }, () => {});
-    return pick(label, key, { ...box, choices: () => employers, own: true });
+    const list = pick(label, key, { ...box, choices: () => employers, own: true });
+    pane.ask('progress').then(({ applications }) => { employers = [...new Set(applications.map((item) => item.company))].sort((a, b) => a.localeCompare(b)); list.again(); }, () => {});
+    return list;
   }
   function groupForm(name, fields, old) {
     const talk = fields.some(([key]) => key === 'languages') ? languageRows(answers.languages) : null;

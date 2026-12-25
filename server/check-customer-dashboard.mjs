@@ -513,6 +513,7 @@ try {
     await page.click('#support-form button');
     await page.sees('#support-said', 'Sent to the GradHarbour team.');
     assert.deepEqual({ ...one("SELECT message, match_id AS role FROM support_messages WHERE candidate_id = 'ada' AND message LIKE '%Did they answer%'") }, { message: 'About Data Engineer at Company j-6\nDid they answer?', role: 'j-6' });
+    await page.sees('#support-history > li', 'Did they answer?');
     assert.match((await values(page, '#support-history > li'))[0], /^You · .* About Data Engineer at Company j-6 Did they answer\? With our team/);
     assert.equal(await page.run(`document.querySelector('#support-form select').value`), '', 'the next message is a general one again');
     await call('/api/support', { method: 'POST', headers: person('ben'), data: { message: 'Whose role is this?', matchId: 'j-6' } }, 422);
@@ -635,6 +636,7 @@ try {
     await page.type('#support-form textarea', 'When does my next report come?');
     await page.click('#support-form button');
     await page.sees('#support-said', 'Sent to the GradHarbour team.');
+    await page.sees('#support-history > li', 'When does my next report come?'); // read again after the words
     assert.match((await values(page, '#support-history > li'))[0], /^You · .* When does my next report come\? With our team\. We answer here\.$/);
     assert.equal(await page.run(`document.querySelector('#support-form textarea').value`), '');
     // Length and hours of a session are the ones that Operations has set. With no free time the page says what to do.
@@ -681,6 +683,7 @@ try {
     await page.sees('#home-stats .c-stat');
     await page.gone('#home-problem .d-error');
     // Later failures leave what is on the page.
+    await page.sees('#home-title', ', Ada');
     browser.answer('ada', 'GET /api/me/details', 500, fail);
     await page.click('#c-refresh-quick');
     await page.sees('#page-said', 'We could not load everything. Please try again.');
@@ -776,7 +779,7 @@ try {
       const count = reports();
       await page.run(news);
       for (let n = 0; n < 30 && reports() === count; n += 1) await settle();
-      await settle();
+      await page.quiet();
       assert.deepEqual(await page.run(`[document.querySelector('#reports').innerText, document.activeElement.marked === true]`), [words, true], 'the reports after a quiet question: ' + status);
     }
     // From 13 reports on there is a list of months. A new report does not change the month that was chosen.
@@ -795,7 +798,7 @@ try {
     const before13 = reports();
     await page.run(news);
     for (let n = 0; n < 30 && reports() === before13; n += 1) await settle();
-    await settle();
+    await page.quiet();
     assert.deepEqual([await page.run(`document.querySelector('#reports-period').value`), await lines()], ['2026-10', 8]);
     await page.pick('#reports-period', '');
     assert.equal(await lines(), 14);
