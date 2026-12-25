@@ -72,8 +72,10 @@ finish --all --cloud." That deletes the customers' files there when the website 
 
 - **One customer or all:** Pause in Control. The run stops at its next step, and nothing more goes out for them. Start: it goes on, nothing is lost.
 - **The tool:** Ctrl+C in the window, or switch off the routine. For good, or when a key was seen by somebody: Revoke under Team > Apply Desk agents.
-- **Something broke off** (power, network, a closed window): do nothing. The next `start` sends what is ready and gives the customers back. An
-  agent that hangs is stopped after an hour.
+- **Something broke off** (power, network, a closed window): do nothing. The first `start` that comes an hour after the last step sends what is
+  ready and gives the customers back. An agent that hangs is stopped after an hour.
+- **A customer wants their data deleted:** `start` says `PROBLEM` with the command that deletes their files on this computer. Type it the same day.
+  The website cannot do that for you.
 - **Back to Apply Desk:** stop the tool as above, then switch the old cloud run on again. Both use the same records on the website, so roles,
   CVs, decisions and applications stay as they are. Nothing has to be copied or renamed.
 

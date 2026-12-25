@@ -718,6 +718,21 @@ class Hour(Agent):
         self.assertEqual((there["working"][0]["state"], len(there["cvs"]), self.op("state")["leases"]), ("failed", 1, []))
         self.assertIn("stopped without a word", there["runs"][0]["errors"])
 
+    def test_computer_died(self):
+        """after a power cut nobody says finish, and `start` comes every hour: an hour after the last step the customer is free. The beat of a `start`
+        or of `watch` is no sign of the agent, it kept her for ever"""
+        self.customers("p-nora")
+        plan = self.go("start")["plan"][0]
+        gh.set_run(self.store, "nora-byrne", lambda r: r.update(last=time.time() - 30 * 60))
+        progress.beat(gh.Link(*gh.settings(None)), self.store, force=True)
+        lease, = [x for x in self.store.leases() if x["step"] == batch.WORK]
+        self.assertLess(lease["until"], db.stamp(dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=31)))    # half an hour is left, and not an hour from now
+        self.store.renew("nora-byrne", batch.WORK, plan["run"], 1)
+        gh.set_run(self.store, "nora-byrne", lambda r: r.update(last=time.time() - 61 * 60))
+        time.sleep(1.2)
+        self.assertEqual(self.go("start", code=run.NOTHING)["at_work"], [])
+        self.assertIn("stopped without a word", self.there("p-nora")["runs"][0]["errors"])
+
     def test_cloud_with_papers_that_wait(self):
         """a CV that GradHarbour does not have yet is not deleted with the rest: the run is told, and it says what to do first"""
         self.customers("p-nora")

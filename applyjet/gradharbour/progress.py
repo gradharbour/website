@@ -164,12 +164,14 @@ def beat(link, store, take=5, force=False):
             return None, []
         keep(gh, store, at=time.time())
     people, runs = gh.linked(store), []
+    time_left = lambda run: round(WORK_TIME - (time.time() - run.get("last", 0)))       # this beat is no sign of the agent: a run whose computer was switched off ends
     for cid, who in people.items():
         run = gh.run_now(store, cid)
         if run.get("id") and not run.get("ended"):
             runs.append((cid, who, run))
-            with contextlib.suppress(gh.db.DbError):             # still at work: the customer stays ours here
-                store.renew(cid, gh.batch.WORK, run["id"], WORK_TIME)
+            if time_left(run) > 0:
+                with contextlib.suppress(gh.db.DbError):         # still at work: the customer stays ours here
+                    store.renew(cid, gh.batch.WORK, run["id"], time_left(run))
     ends = mark.get("ends") or []
     known = {o["id"] for o in mark.get("orders") or []}
     answer = link.call("POST", "/api/agent/beat", {
@@ -180,7 +182,7 @@ def beat(link, store, take=5, force=False):
     keep(gh, store, since=answer.get("since"), orders=answer.get("orders") or [], ends=[x for x in kept(gh, store).get("ends") or [] if x not in ends])
     lines = obey(gh, store, answer, {who["id"]: cid for cid, who in people.items()}, known)
     for cid, who, run in runs:                                   # a long run keeps its steps at GradHarbour
-        if run.get("leases") and time.time() - run.get("leased", 0) > LEASE_AGAIN and not gh.run_now(store, cid).get("stop"):
+        if run.get("leases") and time_left(run) > 0 and time.time() - run.get("leased", 0) > LEASE_AGAIN and not gh.run_now(store, cid).get("stop"):
             for stage in run["leases"]:
                 link.call("POST", "/api/agent/leases", {"candidateId": who["id"], "email": who["email"], "stage": stage, "seconds": WORK_TIME}, waits=(), timeout=20)
             gh.set_run(store, cid, lambda r: r.update(leased=time.time()))
