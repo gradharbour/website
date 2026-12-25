@@ -113,7 +113,7 @@ const view = (id, path) => '/api/staff/candidates/' + encodeURIComponent(id) + '
 
 // Every address the customer's dashboard reads. The list is made from the page's own scripts below, so a new one cannot be forgotten.
 const reads = (tag) => ['progress', 'me/details', 'cv/' + tag + '-cv', 'cv/' + tag + '-v1', 'me/reports', 'report/weekly',
-  'report/weekly?week=' + at(-10080).slice(0, 10), 'report/monthly', 'sessions/slots', 'support', 'support/' + tag + '-s1/replies',
+  'report/weekly?week=' + at(-10080).slice(0, 10), 'report/monthly', 'sessions/slots', 'changes', 'support', 'support/' + tag + '-s1/replies',
   ...['cover', 'interview-prep', 'interview.ics'].map((paper) => 'application-service/' + tag + '-m1/' + paper)];
 // Everything stored, table by table, except the activity log (checked on its own).
 const tables = rows("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> 'staff_activity'").map((row) => row.name);

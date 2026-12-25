@@ -44,6 +44,64 @@ export function onTabOpen(element, run) {
 // Refresh. A list notes when it asks (askedAt) and sets that back to 0 when it did not load, so opening the tab tries again.
 export const isOld = (askedAt, seconds = 60) => Date.now() - (askedAt || 0) > seconds * 1000;
 
+// ---------- News from the server ----------
+// The open page hears by itself what a colleague or the engine changed (live.js), and each screen reads only that again. Nothing is drawn
+// under a finger: an answer that comes by itself waits while a sheet, a window, a list or a menu is open, while the mouse or a finger holds
+// something, and while somebody types in the part it would change. part: that part of the page. A page nobody sees waits too.
+let held = false;
+document.addEventListener('pointerdown', () => { held = true; }, true);
+// The click comes after the finger is up: what it hits still stands there.
+for (const name of ['pointerup', 'pointercancel', 'dragend']) document.addEventListener(name, () => setTimeout(() => { held = false; }, 50), true);
+// A list that hangs from its button (staff-pick.js, staff-customer-kit.js) tells when it opens and closes.
+const lists = new Set();
+document.addEventListener('toggle', ({ target, newState }) => { if (target.hasAttribute?.('popover')) newState === 'open' ? lists.add(target) : lists.delete(target); }, true);
+const writesIn = (part) => part?.contains(document.activeElement) && document.activeElement.matches('input:not([type=checkbox]):not([type=radio]), textarea, select');
+export const inUse = (part = null) => Boolean(document.hidden || held || sheetIsOpen() || document.body.classList.contains('gh-menu-open') || document.querySelector('dialog[open]')
+  || [...lists].some((list) => list.isConnected) || writesIn(part));
+
+// Runs run as soon as nobody is at work in part. The same key asked again meanwhile still runs once.
+const later = new Map();
+let looks = 0;
+export function whenFree(key, run, part = null) {
+  later.set(key, { run, part });
+  lookAgain();
+}
+function lookAgain() {
+  clearTimeout(looks);
+  for (const [key, { run, part }] of [...later]) {
+    if (inUse(part)) continue;
+    later.delete(key);
+    run();
+  }
+  if (later.size) looks = setTimeout(lookAgain, 1000);
+}
+
+// A list that keeps up by itself. about: which changes are its own (area and customer, server/live.mjs). read: reads it again, when it is
+// on screen and free. off: it is not on screen, so it is asked again when it is opened. askedAt: for a list that also gets what no line of the
+// log tells (an email or a WhatsApp message that comes in): it is read once a minute while it is looked at. drawn: what the answer draws anew,
+// when that is less than the whole part, so somebody who types beside it does not hold it up.
+export function onNews(part, { key, about, read, off = () => {}, askedAt = null, drawn = part }) {
+  addEventListener('gh:changed', ({ detail }) => {
+    if (!detail.all && !detail.changes.some(about)) return;
+    if (onScreen(part)) whenFree(key, read, drawn); else off();
+  });
+  if (askedAt) addEventListener('gh:live', () => { if (onScreen(part) && isOld(askedAt())) whenFree(key, read, drawn); });
+}
+// The answers that several lists of Messages share are dropped once, before those lists hear of it: the first one asks, the others share it.
+addEventListener('gh:changed', ({ detail }) => {
+  if (!detail.all && !detail.changes.some((change) => change.area === 'messages')) return;
+  for (const path of ['/api/staff/contact', '/api/staff/support', '/api/staff/whatsapp', '/api/staff/employer-inbox']) forget(path);
+});
+
+// One customer's line on the lists. since: when it changed (the time of the event), so the list and the window share one question.
+const customers = new Map();
+export function customerRow(id, since = performance.now()) {
+  if (!(customers.get(id)?.at >= since)) {
+    customers.set(id, { at: performance.now(), answer: api('/api/staff/progress?customer=' + encodeURIComponent(id)).then((answer) => answer.customers[0]) });
+  }
+  return customers.get(id).answer;
+}
+
 // ---------- A double click ----------
 // Many people double-click everything. The second click belongs to what was pressed first, not to what stands under the pointer by then:
 // the row that moved up when the first one was sent, the button that took its place, or the window that just opened over it. Before this,
@@ -267,6 +325,19 @@ export const redraw = (box, ...parts) => keepFocus(box, () => {
     if (index) box.children[index - 1].after(part); else box.prepend(part);
   });
 });
+
+// The same for rows with several buttons (data-id or data-customer): the button at the same place in the same row has the focus again.
+const PRESSED = 'a, button, input, select, textarea, summary';
+export function keepPlace(box, draw) {
+  const at = box.contains(document.activeElement) ? document.activeElement : null;
+  const nameOf = (row) => row.dataset.id || row.dataset.customer;
+  const row = at?.closest('[data-id], [data-customer]');
+  const place = row ? [...row.querySelectorAll(PRESSED)].indexOf(at) : -1;
+  draw();
+  if (!row || at.isConnected) return;
+  const now = [...box.querySelectorAll('[data-id], [data-customer]')].find((item) => nameOf(item) === nameOf(row));
+  (now?.querySelectorAll(PRESSED)[place] || now?.querySelector(PRESSED))?.focus({ preventScroll: true });
+}
 
 // ---------- Long columns ----------
 // A column of cards, or a timeline, shows its first entries and the rest on request. One entry over the limit shows in full, because a

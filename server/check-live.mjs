@@ -381,5 +381,64 @@ assert.deepEqual(await news(zero), { id: zero, all: false, changes: [], runs: []
   await one.pass(1);
   assert.deepEqual(one.told.map(([name, detail]) => [name, detail.all]), [['changed', true], ['customer-changed', true]]);
 }
+// ---------- The screens that listen ----------
+// The Customers list, with the page of scripts/page-probe.mjs: which question goes out after which news, and when it waits.
+{
+  const { openPage } = await import('../scripts/page-probe.mjs');
+  const row = (id, more = {}) => ({ id, email: id + '@example.com', name: id, behind: [], services: [{ service: 'application-support', label: 'Application Support', daysLeft: 90 }], pendingReview: 0, appliedTotal: 0,
+    appliedThisWeek: 0, interviews: 0, offers: 0, weeklyGoal: 0, atsAverage: null, matchAverage: null, team: false, ...more });
+  const customers = ['ann', 'ben', 'cat', 'dan', 'eve', 'fin', 'gus'].map((id) => row(id));
+  const win = Object.assign(new EventTarget(), { scrollTo() {} });
+  const page = await openPage({ html: ['customers'], modules: ['staff-customers.js'], extra: { window: win, addEventListener: win.addEventListener.bind(win), matchMedia: () => ({ matches: false }), innerHeight: 800,
+    ResizeObserver: class { observe() {} }, sessionStorage: { getItem: () => null, setItem() {} } },
+    fetch: async (path) => { const id = new URLSearchParams(path.split('?')[1]).get('customer');
+      return Response.json({ customers: id ? customers.filter((item) => item.id === id) : customers, actions: [], totalAccounts: customers.length }); } });
+  page.start();
+  page.show('customers');
+  const cards = () => page.document.querySelectorAll('.cd-card');
+  await page.until(() => cards().length, 'the customers');
+  const asked = () => page.requests.splice(0);
+  asked();
+  const hear = (id, live = true) => win.dispatchEvent(new CustomEvent('gh:customer-changed', { detail: { id, live } }));
+  // Nothing in the line changed: it is read, and the card stays the same one.
+  const first = cards()[0];
+  hear('ann');
+  await page.settle();
+  assert.deepEqual([asked(), cards()[0] === first], [['GET /api/staff/progress?customer=ann'], true]);
+  // The number changed: only this customer is read, and the button that had the keyboard has it again.
+  Object.assign(customers[1], { appliedTotal: 3 });
+  page.document.querySelector('[data-customer="ben"] .cd-stat').focus();
+  hear('ben');
+  await page.until(() => page.button('Jobs applied (3)'), 'the new number');
+  assert.deepEqual(asked(), ['GET /api/staff/progress?customer=ben']);
+  const at = page.document.activeElement;
+  assert.deepEqual([at.closest('.cd-card').dataset.customer, at.classList.contains('cd-stat')], ['ben', true]);
+  // Under a finger nothing is drawn: it waits until the button is up again, and one question serves all the news about her.
+  page.document.dispatchEvent(new Event('pointerdown'));
+  for (let n = 0; n < 4; n += 1) hear('cat');
+  await page.settle();
+  assert.deepEqual(asked(), []);
+  page.document.dispatchEvent(new Event('pointerup'));
+  await new Promise((done) => setTimeout(done, 1100));
+  assert.deepEqual(asked(), ['GET /api/staff/progress?customer=cat']);
+  // News about many of them is one question for the whole list, and so is "too much to name".
+  page.document.body.classList.add('gh-menu-open');
+  for (const { id } of customers) hear(id);
+  page.document.body.classList.remove('gh-menu-open');
+  await new Promise((done) => setTimeout(done, 1100));
+  assert.deepEqual(asked(), ['GET /api/staff/progress']);
+  win.dispatchEvent(new CustomEvent('gh:customer-changed', { detail: { id: null, live: true, all: true } }));
+  await page.settle();
+  assert.deepEqual(asked(), ['GET /api/staff/progress']);
+  // Another tab is open: nothing is asked until somebody comes back to this one.
+  page.show('');
+  await page.settle();
+  hear('dan');
+  await page.settle();
+  assert.deepEqual(asked(), []);
+  page.show('customers');
+  await page.until(() => page.requests.length, 'the question of the opened tab');
+  assert.deepEqual(asked(), ['GET /api/staff/progress?customer=dan']);
+}
 
 console.log('Live check passed: ' + expected.size + ' actions have an area, the team gets ids of what a role may open, a customer gets a number that moves only with their own page, and a page nobody looks at asks nothing.');

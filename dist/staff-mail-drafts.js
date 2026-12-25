@@ -4,7 +4,7 @@
 // made it, for example which library entries an AI draft used. Owners choose here which emails are written.
 import { api, byId, refocus } from '/portal-shared.js';
 import { chip, el, say, when, whenStaffReady } from '/staff-crm-kit.js';
-import { customerButtons, customerNames, forget, isOld, onTabOpen, panelCount, pause, redraw, time } from '/staff-desk.js';
+import { customerButtons, customerNames, forget, isOld, onNews, onTabOpen, panelCount, pause, redraw, time } from '/staff-desk.js';
 
 const drafts = {
   list: byId('mail-drafts-list'), decided: byId('drafts-decided'), done: byId('drafts-done'), refresh: byId('refresh-drafts'), feedback: byId('draft-feedback'),
@@ -133,6 +133,7 @@ whenStaffReady((session) => {
   drafts.refresh.addEventListener('click', () => { say(drafts.feedback, ''); load(); });
   startChoice(drafts.funnel, 'funnel', 'Emails after a fit check or an intro call are written again.', 'Emails after a fit check or an intro call are no longer written.');
   startChoice(drafts.supportAi, 'supportAi', 'AI writes answers again, only from the published library. Check every word before you send.', 'AI no longer writes answers.');
+  onNews(drafts.list, { key: 'mail-drafts', about: (change) => change.area === 'messages', read: load, off: () => { drafts.askedAt = 0; } });
   // Loads with the tab, not only with this list: how many wait is on the switch above every list of Messages.
   for (const part of [byId('message-switch'), drafts.list]) onTabOpen(part, () => { if (isOld(drafts.askedAt)) load(); });
 });

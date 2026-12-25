@@ -11,7 +11,7 @@ import {
   whenStaffReady, whenViewOpens, el, chip, say, answerList, when, dayLabel, dublinDay, waitingChip, dateFilter, templates, fill, realName,
   gmailCompose, gmailThread, whatsappText, linkedinSearch, copy, openPerson, newTask, draggable, dropTarget,
 } from '/staff-crm-kit.js';
-import { customerLine, dayAndTime, foldFilters, forget, inSight, isOld, noContact, onScreen, onTabOpen, panelCount, pause, redraw, shared, shortList, shortWhen, stopLine, time } from '/staff-desk.js';
+import { customerLine, dayAndTime, foldFilters, forget, inSight, isOld, keepPlace, noContact, onNews, onScreen, onTabOpen, panelCount, pause, redraw, shared, shortList, shortWhen, stopLine, time } from '/staff-desk.js';
 import { showViewFor } from '/staff-views.js';
 
 const plural = (count, word) => count.toLocaleString('en-IE') + ' ' + word + (count === 1 ? '' : 's');
@@ -133,7 +133,7 @@ export function messageRow(entry, { place = ownList, kit = messages.kit } = {}) 
     preview.hidden = next;
     if (next) m.open.add(entry.id); else m.open.delete(entry.id);
   });
-  const row = el(folds ? 'li' : 'div', { class: 'crm-msg' + (spam ? ' is-spam' : '') + (entry.status === 'new' && !spam ? ' is-new' : '') },
+  const row = el(folds ? 'li' : 'div', { 'data-id': entry.id, 'data-at': entry.createdAt, class: 'crm-msg' + (spam ? ' is-spam' : '') + (entry.status === 'new' && !spam ? ' is-new' : '') },
     el('div', { class: 'crm-msg-head' }, folds ? el('h3', {}, toggle) : el('h3', { text: who }),
       el('div', { class: 'crm-chips' }, chip(label, tone), entry.status === 'new' && !spam ? waitingChip(entry.createdAt) : null,
         spam ? chip('Spam', 'bad') : entry.spamStatus === 'suspect' ? chip('Possible spam', 'warn') : null)),
@@ -216,7 +216,8 @@ export function previewOf(details) {
 }
 
 // fresh: ask again even when an answer from the last minute is there (Refresh, a filter, a change just made).
-async function loadMessages({ append = false, fresh = true } = {}) {
+// news: read by itself, so the older ones that were loaded stay, and so does the line above the list.
+async function loadMessages({ append = false, fresh = true, news = false } = {}) {
   const m = messages;
   if (append && (!m.cursor || m.loading)) return false;
   const ticket = ++m.ticket;
@@ -230,7 +231,7 @@ async function loadMessages({ append = false, fresh = true } = {}) {
   m.list.setAttribute('aria-busy', 'true');
   const resume = pause(m.more, m.refresh);
   let first = null; // of the older messages that came in
-  say(m.feedback, '');
+  if (!news) say(m.feedback, '');
   try {
     const [result, kit] = await Promise.all([shared('/api/staff/contact?' + query, { fresh }), templates().catch(() => null)]);
     if (ticket !== m.ticket) return false;
@@ -243,14 +244,17 @@ async function loadMessages({ append = false, fresh = true } = {}) {
       first = rows[0]?.querySelector('button');
     } else {
       const empty = m.spam.value === 'only' ? 'No spam in these dates.' : 'No website messages match these filters.';
-      m.list.replaceChildren(...(rows.length ? rows : [el('li', { class: 'empty', text: empty })]));
+      const last = result.enquiries.at(-1)?.createdAt;
+      const older = news && result.next ? [...m.list.children].filter((row) => row.dataset.at < last) : [];
+      keepPlace(m.list, () => m.list.replaceChildren(...(rows.length ? [...rows, ...older] : [el('li', { class: 'empty', text: empty })])));
+      if (older.length) result.next = m.cursor;
     }
     m.cursor = result.next;
     m.more.hidden = !result.next;
     if (append) say(m.feedback, rows.length ? plural(rows.length, 'older message') + ' loaded.' : 'No older messages.');
     return true;
   } catch (error) {
-    if (ticket !== m.ticket) return false;
+    if (ticket !== m.ticket || news) return false; // after news the list stays: the next news, or Refresh, asks again
     if (!append) {
       m.askedAt = 0;
       m.list.replaceChildren();
@@ -290,6 +294,8 @@ function startMessages() {
   countWaiting();
   onTabOpen(m.list, () => { if (isOld(m.askedAt)) loadMessages({ fresh: false }); });
   document.addEventListener('gh:open-message', ({ detail }) => { if (detail?.name) showMessagesFor(detail.name, detail.id); });
+  onNews(m.list, { key: 'website', about: (change) => change.area === 'messages' && !change.customer, read: () => loadMessages({ fresh: false, news: true }),
+    off: () => { m.askedAt = 0; countWaiting(); } });
   // Changed from "All in one", or answered by an approved email: the numbers follow now, this list when it is opened.
   document.addEventListener('gh:inbox-changed', ({ detail }) => {
     if (detail !== 'website' || onScreen(m.list)) return;

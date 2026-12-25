@@ -3,8 +3,9 @@
 // /api/staff/progress (customer-services.mjs) holds up to 200 accounts, those with a paid service first; the search also asks for the others.
 // Presentation only: the server decides who may see and change what.
 import { api, byId } from '/portal-shared.js';
-import { customerDashboard, openCustomer, say, whenStaffReady } from '/staff-crm-kit.js';
+import { customerDashboard, firstLoad, openCustomer, say, whenStaffReady } from '/staff-crm-kit.js';
 import { act, applyStatus, chip, customerChanged, drop, el, engineSave, engineShown, engineStep, hang, initials, labelled, meter, miniForm, nameOf, paying, plural, servicesDrop } from '/staff-customer-kit.js';
+import { customerRow, isOld, keepPlace, onScreen, onTabOpen, whenFree } from '/staff-desk.js';
 import { points, scorer } from '/staff-scores.js';
 import '/staff-customer-window.js';
 import '/staff-access.js';
@@ -194,21 +195,46 @@ function paintList() {
 }
 
 // ---------- Load ----------
-async function load() {
-  const data = await api('/api/staff/progress');
+let askedAt = 0;
+async function load(ask = api) {
+  askedAt = Date.now();
+  const data = await ask('/api/staff/progress');
   Object.assign(cd, { rows: data.customers || [], actions: data.actions || [], total: Math.max(data.totalAccounts || 0, (data.customers || []).length) });
-  paintTotals(); paintToday(); paintControls(); paintList();
+  keepPlace(byId('customers'), () => { paintTotals(); paintToday(); paintControls(); paintList(); });
 }
-const reload = () => load().then(() => say(feedback, ''), (error) => say(feedback, error.message, true));
+const reload = (ask) => load(ask).then(() => say(feedback, ''), (error) => say(feedback, error.message, true));
 
-// One customer changed, here or in their window: only their line is asked for again.
-async function changed(id) {
+// One customer changed, here or in their window: only their line is asked for again. A line that says the same is not drawn again.
+async function changed(id, since) {
+  const at = () => cd.rows.findIndex((item) => item.id === id);
   try {
-    const [row] = (await api('/api/staff/progress?customer=' + encodeURIComponent(id))).customers;
-    const at = cd.rows.findIndex((item) => item.id === id);
-    if (at < 0) cd.rows.push(row); else cd.rows[at] = row;
-    paintTotals(); paintControls(); paintList();
-  } catch { /* the list keeps what it had; Refresh asks again */ }
+    const row = await customerRow(id, since);
+    if (at() < 0) cd.rows.push(row); else if (JSON.stringify(cd.rows[at()]) === JSON.stringify(row)) return; else cd.rows[at()] = row;
+  } catch (error) {
+    if (error.status !== 404 || at() < 0) return; // the list keeps what it had; Refresh asks again
+    cd.rows.splice(at(), 1); // the account is deleted
+  }
+  keepPlace(byId('customers'), () => { paintTotals(); paintControls(); paintList(); });
+}
+
+// What a colleague or the engine changed (live.js): the lines of these customers, when the list is on screen and nobody is at work in it. For
+// many of them, and after half an hour (today's jobs, the days that are left), the whole list is one question.
+const news = new Map(); // customer: when it changed
+let everything = false;
+function followNews() {
+  if (!cd.rows.length || !(everything || news.size) && !isOld(askedAt, 1800)) return;
+  whenFree('customers', () => {
+    const lines = [...news];
+    if (everything || lines.length > 5 || isOld(askedAt, 1800)) { everything = false; news.clear(); load().catch(() => {}); return; }
+    news.clear();
+    for (const [id, since] of lines) changed(id, since);
+  });
+}
+function hear({ detail: { id, live, all }, timeStamp }) {
+  const seen = onScreen(byId('customers'));
+  if (!live && seen) { changed(id, timeStamp); return; }
+  if (all) everything = true; else news.set(id, timeStamp);
+  if (seen) followNews();
 }
 
 function newCustomer() {
@@ -253,9 +279,10 @@ function start() {
   for (const view of ['cards', 'table']) byId('cd-view-' + view).addEventListener('click', () => { cd.view = view; refresh(); });
   byId('cd-clear').addEventListener('click', () => { Object.assign(cd, { show: 'customers', mode: '', service: '', q: '', others: [] }); search.value = ''; refresh(); search.focus(); });
   byId('cd-new-open').addEventListener('click', newCustomer);
-  byId('refresh-progress').addEventListener('click', reload);
-  window.addEventListener('gh:customer-changed', (event) => changed(event.detail.id));
-  reload();
+  byId('refresh-progress').addEventListener('click', () => reload());
+  window.addEventListener('gh:customer-changed', hear);
+  onTabOpen(byId('customers'), followNews);
+  reload(firstLoad); // Today asks the same at the start
 }
 
 byId('cd-sort').replaceChildren(...SORTS.map(([id, label]) => el('option', { value: id, text: label })));

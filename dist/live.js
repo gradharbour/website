@@ -1,11 +1,13 @@
-// Keeps an open page up to date. It asks the server now and then whether something is new (server/live.mjs) and tells the page with two
+// Keeps an open page up to date. It asks the server now and then whether something is new (server/live.mjs) and tells the page with
 // events on the window; a screen then reads only what changed. Both pages load this file, so nothing about how we work stands in it.
+//   gh:live              after every answer, also when nothing is new: the page is up to date
 //   gh:changed           detail: the server's answer: { id, all, changes, runs } for the team, { id } on the customer's page
 //   gh:customer-changed  detail: { id, live: true } for each customer in it; { id: null, live: true, all: true } when there is too much to name
 // The team's page asks every 15 seconds while somebody uses it and every minute when nobody did for 2 minutes, the customer's page every
 // 30 seconds. A page nobody can see asks nothing, and asks at once when it is looked at again.
 import { api } from '/portal-shared.js';
 
+const PATHS = { customer: '/api/changes', team: '/api/staff/changes' };
 const SECOND = 1000;
 const LEAST = 3 * SECOND; // between two questions, also for somebody who goes back and forth between tabs
 const MOST = 300 * SECOND; // the longest wait while the connection or the server is away
@@ -36,9 +38,9 @@ export function keepUp({ team, ask = api, page = document, win = window, now = D
     [asking, soon, asked] = [true, false, now()];
     const at = asked;
     try {
-      const answer = await ask(team ? '/api/staff/changes' + (id === null ? '' : '?since=' + id) : '/api/changes');
+      const answer = await ask(!team ? PATHS.customer : PATHS.team + (id === null ? '' : '?since=' + id));
       if (!Number.isInteger(answer?.id)) over = true;
-      else tell(answer, at);
+      else { tell(answer, at); win.dispatchEvent(new Event('gh:live')); }
       fails = 0;
     } catch (error) {
       if (OVER.includes(error.status)) over = true; else fails = Math.min(fails + 1, 5);

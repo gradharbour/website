@@ -10,6 +10,7 @@
 import { api } from '/portal-shared.js';
 import { customerDashboard, whenStaffReady } from '/staff-crm-kit.js';
 import { act, applyStatus, chip, copyButton, customerChanged, el, initials, nameOf, note, person, servicesDrop, when } from '/staff-customer-kit.js';
+import { customerRow } from '/staff-desk.js';
 import { overviewTab } from '/staff-customer-overview.js';
 import { jobsTab } from '/staff-customer-jobs.js';
 import { detailsTab } from '/staff-customer-setup.js';
@@ -189,9 +190,9 @@ async function open({ id = '', email = '', row = null, tab = 'overview', job = '
 // tab that saved something shows it itself.
 window.addEventListener('gh:customer-changed', async (event) => {
   const { pane } = win;
-  if (!pane?.row || event.detail?.id !== pane.id) return;
+  if (!pane?.row || (event.detail?.id !== pane.id && !event.detail?.all)) return;
   pane.forget();
-  try { pane.row = (await api('/api/staff/progress?customer=' + encodeURIComponent(pane.id))).customers[0]; } catch { return; }
+  try { pane.row = await customerRow(pane.id, event.timeStamp); } catch { return; }
   if (win.pane !== pane) return;
   paintFlags(pane, paintHead());
 });

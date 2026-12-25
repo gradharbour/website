@@ -30,12 +30,15 @@ export function set(name, value) {
   }
 }
 
-// fresh: ask again although an answer is on its way, because something changed after it was asked for.
-export function read(name, { fresh = false } = {}) {
+// fresh: ask again although an answer is on its way, because something changed after it was asked for. news: the page asks by itself
+// (portal.js), so an answer that says the same is not drawn again.
+export function read(name, { fresh = false, news = false } = {}) {
   const answer = answers.get(name);
   if (answer.running && !fresh) return answer.running;
   const turn = answer.turn += 1;
-  const running = api(PATHS[name]).then((value) => { if (turn === answer.turn) set(name, value); }, (error) => {
+  const running = api(PATHS[name]).then((value) => {
+    if (turn === answer.turn && !(news && JSON.stringify(value) === JSON.stringify(answer.value))) set(name, value);
+  }, (error) => {
     if (turn === answer.turn && answer.value === undefined) for (const { failed } of answer.parts) failed(error);
     throw error;
   }).finally(() => { if (answer.running === running) answer.running = null; });

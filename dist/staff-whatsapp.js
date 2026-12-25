@@ -7,7 +7,7 @@
 // Built with DOM calls only (no HTML strings), so message text always shows as text. The server checks every request.
 import { api, byId, plainText, refocus } from '/portal-shared.js';
 import { whenStaffReady, el, chip, dublinDay, fill, say, when } from '/staff-crm-kit.js';
-import { chatRow, customerLine, dayAndTime, forget, goOn, isOld, keepFocus, keepTyped, longText, onScreen, onTabOpen, pause, redraw, shared, timeOf } from '/staff-desk.js';
+import { chatRow, customerLine, dayAndTime, forget, goOn, isOld, keepFocus, keepTyped, longText, onNews, onScreen, onTabOpen, pause, redraw, shared, timeOf, whenFree } from '/staff-desk.js';
 
 const STATES = { waiting: ['Needs a person', 'warn'], human: ['With the team', 'info'], bot: ['Assistant', 'good'], closed: ['Closed', 'muted'] };
 const SENT = { 'not-sent': ['Not sent', 'warn'], failed: ['Failed', 'bad'], sent: ['Sent', 'muted'], delivered: ['Delivered', 'muted'], read: ['Read', 'good'], received: null };
@@ -26,15 +26,17 @@ export const aboutChat = (chat, me) => (chat.assignedTo ? 'With ' + (chat.assign
 const CHATS_SECONDS = 30;
 export const whatsappChats = (fresh = false) => shared('/api/staff/whatsapp', { fresh, seconds: CHATS_SECONDS });
 
-async function load({ fresh = true } = {}) {
+// news: read by itself. The line above the list then stays as it is.
+async function load({ fresh = true, news = false } = {}) {
   const feedback = byId('wa-feedback');
   const resume = pause(byId('wa-refresh'));
   wa.askedAt = Date.now();
   try {
     wa.data = await whatsappChats(fresh);
-    say(feedback, '');
+    if (!news) say(feedback, '');
     paint();
   } catch (error) {
+    if (news) return; // the next news, or Refresh, asks again
     wa.askedAt = 0;
     say(feedback, error.message, true);
   } finally { resume(); }
@@ -77,7 +79,7 @@ function closeChat() {
   ([...byId('wa-chats').querySelectorAll('[data-chat]')].find((item) => item.dataset.chat === id) || byId('wa-search')).focus();
 }
 
-async function openChat(id) {
+async function openChat(id, { focus = true } = {}) {
   const version = ++wa.request;
   const previous = wa.open;
   wa.open = id;
@@ -105,17 +107,27 @@ async function openChat(id) {
     whatsappConversation(body, id, data, wa.data, async () => {
       await load();
       if (wa.open === id) await openChat(id);
-    }, byId('wa-feedback'));
+    }, byId('wa-feedback'), focus);
   });
+  wa.drawn = stamp(id);
   // On a phone the chat takes the place of the list, which can be far down the page.
-  if (pane.getBoundingClientRect().top < 0) byId('wa-inbox').scrollIntoView({ block: 'start' });
+  if (focus && pane.getBoundingClientRect().top < 0) byId('wa-inbox').scrollIntoView({ block: 'start' });
+}
+
+// The open chat got a message, or somebody took it: it is drawn again, with what is typed in it.
+const stamp = (id) => wa.data?.chats.find((chat) => chat.id === id)?.updatedAt;
+async function followNews() {
+  await load({ fresh: false, news: true });
+  const changed = () => wa.open && stamp(wa.open) !== wa.drawn;
+  if (changed()) whenFree('whatsapp-chat', () => { if (changed()) openChat(wa.open, { focus: false }); }, byId('wa-conversation'));
 }
 
 // What the last button did, said once in the chat that is drawn again after it.
 let said = null;
 
-// reload: reads the list and draws the chat again when it is still the open one. notice: the line above the list.
-export function whatsappConversation(pane, id, conversation, settings, reload, notice) {
+// reload: reads the list and draws the chat again when it is still the open one. notice: the line above the list. focus: false when it is
+// drawn again by itself.
+export function whatsappConversation(pane, id, conversation, settings, reload, notice, focus = true) {
   const { chat, messages } = conversation;
   const feedback = el('p', { class: 'portal-feedback', role: 'status', tabindex: '-1', hidden: true });
   let busy = false;
@@ -210,7 +222,7 @@ export function whatsappConversation(pane, id, conversation, settings, reload, n
     say(feedback, said.text, said.error);
     said = null;
     goOn(feedback);
-  } else goOn(title, document.activeElement.closest('.wa-chats'));
+  } else if (focus) goOn(title, document.activeElement.closest('.wa-chats'));
   thread.scrollTop = thread.scrollHeight;
 }
 
@@ -300,6 +312,7 @@ whenStaffReady((session) => {
   });
   byId('wa-settings-form').addEventListener('submit', saveSettings);
   onTabOpen(byId('wa-inbox'), () => { if (isOld(wa.askedAt, CHATS_SECONDS)) load({ fresh: false }); });
+  onNews(byId('wa-inbox'), { key: 'whatsapp', about: (change) => change.area === 'messages' && !change.customer, read: followNews, off: () => { wa.askedAt = 0; }, askedAt: () => wa.askedAt, drawn: byId('wa-chats') });
   // A chat was answered in "All in one" (staff-inbox.js): this list asks again when it is opened.
   document.addEventListener('gh:inbox-changed', ({ detail }) => { if (detail === 'whatsapp' && !onScreen(byId('wa-inbox'))) wa.askedAt = 0; });
 });
