@@ -444,6 +444,22 @@ class Nurse(unittest.TestCase):
             with self.subTest(new=new):
                 self.assertNotEqual(set(self.found(old, new)) - set(self.found()), set())
 
+    def test_one_word_is_not_both(self):
+        """a word of the advert is proven or it is not. "Care plans" was a word to use and a word never to write, so no CV could pass"""
+        jd = "You write care plans, do wound care and go with the patients to R&D. Good handover."
+        yes, no, _ = truth.words_of("care plans, wound care, go, r", jd, truth.record(NURSE + "- Good reports\n"))
+        self.assertIn("care plans", yes)
+        self.assertEqual({x.lower() for x in yes} & {x.lower() for x in no}, set())
+        self.assertEqual({"go", "r"} & {x.lower() for x in yes}, set())
+        self.assertEqual(truth.unproven("care plans", jd, truth.record(NURSE)), [])
+        self.assertEqual(truth.unproven("care plans", jd, truth.record(NURSE.replace(", care planning", ""))), ["care plans"])
+
+    def test_registration_has_its_place(self):
+        """the page of a nurse has a part for certifications, also when the facts name neither "certificate" nor "licence\""""
+        plain = NURSE.replace("## Licences and certificates\n", "")
+        with mock.patch.object(one_role, "facts", lambda: plain), mock.patch.object(truth, "setting", lambda key: truth.STANDARD[key]):
+            self.assertIn("## Certifications", one_role.shape(truth.record(plain), ""))
+
     def test_true_in_other_words(self):
         """what the facts say, written in another way, stays"""
         notes, degree = "- Wrote daily care notes.", "- BSc (Hons) in General Nursing"

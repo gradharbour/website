@@ -161,7 +161,7 @@ def shape(rec, jd):
         out += ["## Projects", "<only a project that answers this advert: **name (kind, year):** what was made, with what, and what came of it. Else leave this part out>", ""]
     out += ["## Education", "<degree | school | dates, as in the facts>",
             *(["<Modules: only those that answer this advert, on a line of their own>"] if re.search(r"^\W*modules\W*:", facts(), re.I | re.M) else [])]
-    if re.search(r"certificat|licen[cs]e", facts(), re.I):
+    if re.search(r"certificat|licen[cs]e", facts(), re.I) or truth.LICENCE.search(facts()):
         out += ["", "## Certifications", "<name | issuer | year, as in the facts>"]
     return "\n".join([*out, "", "## Key Optimizations Summary", "Missing from the customer: <what the advert wants and only they can tell, or: nothing>"])
 

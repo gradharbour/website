@@ -451,7 +451,8 @@ def _any(forms, text):
 
 def unproven(cv, jd, rec):
     """Skills that stand in the CV and in the advert, and nowhere in the facts."""
-    return sorted((t for t, forms in terms(jd).items() if ats_hound.count(t, ats_hound.norm(cv)) and not _any(forms, rec.raw)), key=str.lower)
+    return sorted((t for t, forms in terms(jd).items() if ats_hound.count(t, ats_hound.norm(cv)) and not _any(forms, rec.raw)
+                   and not (len(t) > 5 and t.endswith("s") and proven(t, rec))), key=str.lower)       # "care plans" for "care planning", as in proven()
 
 
 def missing(cv, jd, rec):
@@ -470,7 +471,7 @@ def proven(keywords, rec=None):
     rec = rec or record()
     low = keyword_score.norm("\n".join(x for x in rec.raw.splitlines() if not CONTACT.match(x)))         # the name of a person proves no skill
     words = [k.strip() for k in keywords.split(",") if k.strip() and not NO_KEYWORD.fullmatch(k.strip())]       # a CV names the degree itself: "BSc", not "degree"
-    known = lambda k: re.search(r"\b" + re.escape(keyword_score.norm(k)), low)
+    known = lambda k: re.search(r"\b" + re.escape(keyword_score.norm(k)) + (r"(?!\w)" if len(k) < 4 else ""), low)      # "Go" is not in "good"
     return ",".join(k for k in words if known(k) or len(k) > 5 and k.endswith("s") and known(k[:-1]))         # "reports" for "a report"
 
 
