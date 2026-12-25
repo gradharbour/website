@@ -12,26 +12,29 @@
 const TIMELINE_ROWS = 50;
 const TIMELINE_TOPICS = { jobs: 'Jobs', cvs: 'CVs', applications: 'Applications', employer: 'Employer', messages: 'Messages', runs: 'Runs', service: 'Service', team: 'Team', account: 'Log-ins' };
 // Which lines of the activity log belong to which topic, by their first words. All others are the team's.
-const TIMELINE_LOG = {
-  jobs: ['Apply Desk recorded that a job is closed', 'Apply Desk dropped a role', 'Jobs found', 'Role put back on the list', 'Roles evaluated', 'Apply Desk checked a posting'],
+// The tool is called ApplyJet. Older lines of the log say Apply Desk, so a start with its name stands in a list under both names.
+const timelineNames = (starts) => starts.flatMap((start) => start.includes('ApplyJet') ? [start, start.replace('ApplyJet', 'Apply Desk')] : [start]);
+const TIMELINE_LOG = Object.fromEntries(Object.entries({
+  jobs: ['ApplyJet recorded that a job is closed', 'ApplyJet dropped a role', 'Jobs found', 'Role put back on the list', 'Roles evaluated', 'ApplyJet checked a posting'],
   cvs: ['CV uploaded', 'CV deleted', 'Tailored Word CV added', 'Cover letter added', 'Facts '],
-  applications: ['Application updated', 'Apply Desk moved a role', 'Apply Desk took a role', 'Apply Desk released a role', 'Apply Desk recorded an application', 'Apply Desk started a cloud', 'Apply Desk continued a cloud', 'Apply Desk closed a',
-    'Apply Desk submit', 'Portal ', 'Login collect link', 'Roles given'],
-  employer: ['Employer update', 'Apply Desk found the portal'],
+  applications: ['Application updated', 'ApplyJet moved a role', 'ApplyJet took a role', 'ApplyJet released a role', 'ApplyJet recorded an application', 'ApplyJet started a cloud', 'ApplyJet continued a cloud', 'ApplyJet closed a',
+    'ApplyJet submit', 'Portal ', 'Login collect link', 'Roles given'],
+  employer: ['Employer update', 'ApplyJet found the portal'],
   messages: ['Support mail', 'Email ', 'Asked the customer', 'WhatsApp', 'Replied on WhatsApp', 'Weekly report', 'Monthly report', 'Service email', 'Application service email', 'Customer message given'],
-  runs: ['Apply Desk started', 'Apply Desk paused', 'Apply Desk daily cap', 'Changed the engine settings', 'Took an order back'],
+  runs: ['ApplyJet started', 'ApplyJet paused', 'ApplyJet daily cap', 'Changed the engine settings', 'Took an order back'],
   service: ['Application service', 'Data deletion', 'Customer set-up', ...['Gave ', 'Changed ', 'Removed ', 'Updated '].flatMap((verb) => [...SERVICE_ACCESS.values(), ...DELIVERABLES.values()].map((name) => verb + name))],
   account: [...ACCOUNT_ACTIONS, 'Customer file opened', 'Customer dashboard viewed', 'CV downloaded', 'Base CV read'],
-};
+}).map(([topic, starts]) => [topic, timelineNames(starts)]));
 // Lines that say again what a record says. "Application updated" and the decisions are read: they
 // name who did it, and an update that changed something else than the status or the note is nowhere else.
-const TIMELINE_AGAIN = ['Match added', 'Application recorded', 'Past application imported', 'Application submitted by the engine', 'Application emailed to the employer', 'Employer update recorded', 'Support message sent', 'Support reply sent',
-  'Tailored CV added', 'Asked the engine', 'Run summary', 'Apply Desk moved a role to Applied', 'Session booked', 'Created task', 'Task moved to', 'Automation: created task', 'Apply Desk: created', 'Hiring contact email sent by hand', 'Job closed',
-  'Role closed with its advert', 'Customer stopped the application', 'Application withdrawn', 'Note added to a role', 'Jobs found added', 'Advert kept'];
+const TIMELINE_AGAIN = timelineNames(['Match added', 'Application recorded', 'Past application imported', 'Application submitted by the engine', 'Application emailed to the employer', 'Employer update recorded', 'Support message sent', 'Support reply sent',
+  'Tailored CV added', 'Asked the engine', 'Run summary', 'ApplyJet moved a role to Applied', 'Session booked', 'Created task', 'Task moved to', 'Automation: created task', 'ApplyJet: created', 'Hiring contact email sent by hand', 'Job closed',
+  'Role closed with its advert', 'Customer stopped the application', 'Application withdrawn', 'Note added to a role', 'Jobs found added', 'Advert kept']);
 // Who only looked: with the log-ins, and in no other list.
 const TIMELINE_LOOKS = ['Customer file opened', 'Customer dashboard viewed', 'CV downloaded', 'Base CV read'];
 const TIMELINE_ALERTS = new Set(['Wrong password entered', 'Sign-in paused after wrong passwords', 'Emailed code locked after wrong tries']);
-const TIMELINE_DECIDED = 'Apply Desk team ';
+const TIMELINE_DECIDED = timelineNames(['ApplyJet team ']);
+const timelineDecided = (action) => TIMELINE_DECIDED.some((start) => action.startsWith(start));
 
 const timelineWho = (name) => (!name ? '' : name.startsWith('agent:') || name === 'applydesk' ? 'Software' : name);
 const timelineActor = ({ kind, who }) => ({ agent: 'Software', system: 'System', customer: 'Customer', visitor: 'Customer' }[kind] || timelineWho(who));
@@ -62,7 +65,7 @@ async function timelineEntries(base, { customer, role = null, before = null, top
   const together = (at, columns, from, where) => `SELECT MAX(${at}) AS at, COUNT(DISTINCT m.id) AS n, MIN(m.id) AS role, MIN(m.role) AS title, MIN(m.company) AS company, ${columns} FROM ${from} WHERE ${mine} AND ${where} GROUP BY substr(${at}, 1, 16)`;
   const [found, decided, over, sent, steps, cvs, updates, mail, notes, runs, orders, contacts, messages, replies, calls, tasks, services, log] = await Promise.all([
     read(['jobs'], together('m.created_at', 'MIN(m.run_id) AS run', 'matches m', '1')),
-    read(['jobs'], together('e.occurred_at', `e.decision, MIN(m.decline_reason) AS why${role ? `, MIN((SELECT s.actor_email FROM staff_activity s WHERE s.candidate_id = ?1 AND s.occurred_at = e.occurred_at AND substr(s.action, 1, ${TIMELINE_DECIDED.length}) = '${TIMELINE_DECIDED}')) AS who` : ''}`, 'match_decision_events e JOIN matches m ON m.id = e.match_id', '1') + ', e.decision'),
+    read(['jobs'], together('e.occurred_at', `e.decision, MIN(m.decline_reason) AS why${role ? `, MIN((SELECT s.actor_email FROM staff_activity s WHERE s.candidate_id = ?1 AND s.occurred_at = e.occurred_at AND (${TIMELINE_DECIDED.map((start) => `substr(s.action, 1, ${start.length}) = '${start}'`).join(' OR ')}))) AS who` : ''}`, 'match_decision_events e JOIN matches m ON m.id = e.match_id', '1') + ', e.decision'),
     read(['jobs'], together('m.closed_at', 'm.closed_reason AS why', 'matches m', 'm.closed_at IS NOT NULL') + ', m.closed_reason'),
     read(['applications'], `SELECT a.created_at AS at, m.id AS role, m.role AS title, m.company, a.submitted_on AS day, a.recorded_by AS who, a.evidence_url <> '' AS proof FROM matches m JOIN applications a ON a.match_id = m.id WHERE ${mine}`),
     read(['applications'], `SELECT s.occurred_at AS at, s.status, m.id AS role, m.role AS title, m.company FROM matches m JOIN applications a ON a.match_id = m.id JOIN application_status_events s ON s.application_id = a.id WHERE ${mine}`),
@@ -104,7 +107,7 @@ async function timelineEntries(base, { customer, role = null, before = null, top
 
   // Who did it and what else happened at a moment, from the lines of the log that are not shown themselves.
   const byMoment = new Map();
-  for (const line of log) if (line.action.startsWith(TIMELINE_DECIDED) || line.action === 'Application updated') byMoment.set(line.at, timelineActor(line));
+  for (const line of log) if (timelineDecided(line.action) || line.action === 'Application updated') byMoment.set(line.at, timelineActor(line));
   const told = new Set();
 
   for (const row of found) add('jobs', row, many(row, 'Role found', 'found'), row.n > 1 ? { ref: jobsTab } : {});
@@ -146,7 +149,7 @@ async function timelineEntries(base, { customer, role = null, before = null, top
   for (const row of services) if (row.at < at) add('service', row, 'Service ended: ' + (SERVICE_ACCESS.get(row.service) || row.service), { kind: 'warn' });
   for (const line of log) {
     // Who decided, or what changed, stands with the record of that moment already.
-    if ((line.action.startsWith(TIMELINE_DECIDED) || line.action === 'Application updated') && told.has(line.at)) continue;
+    if ((timelineDecided(line.action) || line.action === 'Application updated') && told.has(line.at)) continue;
     const more = jsonOr(line.details, null) || {}; // from where somebody logged in, or why a role needs a person
     add(line.topic, line, named(timelineWords(line.action), line), { who: timelineActor(line), kind: TIMELINE_ALERTS.has(line.action) ? 'bad' : '', text: line.topic === 'account' ? [more.device, timelineCountry(more.country)].filter(Boolean).join(', ') : (APPLYDESK_REASON_TEXT[more.reason] || '').replace(/^t/, 'T').replace('sign-in', 'log-in') });
   }
@@ -156,17 +159,17 @@ async function timelineEntries(base, { customer, role = null, before = null, top
   return { entries: entries.filter((entry) => !cut || entry.at >= cut).sort((a, b) => (a.at < b.at ? -1 : Number(a.at > b.at))), before: cut };
 }
 
-// "Apply Desk moved a role to Needs a person" is "Moved to Needs a person" here, and nobody signs in: they log in.
+// "ApplyJet moved a role to Needs a person" is "Moved to Needs a person" here, and nobody signs in: they log in.
 function timelineWords(action) {
-  const words = action.replace(/^Signed (?=in|out)/, 'Logged ').replace(/^Sign-in paused/, 'Log-in paused').replace(/^Apply Desk moved a role to /, 'Moved to ').replace(/^Apply Desk took a role$/, 'Taken').replace(/^Apply Desk released a role$/, 'Given back').replace(/^Apply Desk (?=[a-z])/, '');
+  const words = action.replace(/^Apply Desk(?= )/, 'ApplyJet').replace(/^Signed (?=in|out)/, 'Logged ').replace(/^Sign-in paused/, 'Log-in paused').replace(/^ApplyJet moved a role to /, 'Moved to ').replace(/^ApplyJet took a role$/, 'Taken').replace(/^ApplyJet released a role$/, 'Given back').replace(/^ApplyJet (?=[a-z])/, '');
   return words[0].toUpperCase() + words.slice(1);
 }
 
 // The topic of a line of the log, and the condition that finds the lines of one topic. list: the place of its words.
-const timelineTopicOf = (action) => Object.keys(TIMELINE_LOG).find((name) => TIMELINE_LOG[name].some((start) => action.startsWith(start))) || (action.startsWith(TIMELINE_DECIDED) ? 'jobs' : 'team');
+const timelineTopicOf = (action) => Object.keys(TIMELINE_LOG).find((name) => TIMELINE_LOG[name].some((start) => action.startsWith(start))) || (timelineDecided(action) ? 'jobs' : 'team');
 const timelineStarts = (list) => `EXISTS (SELECT 1 FROM json_each(${list}) w WHERE substr(s.action, 1, length(w.value)) = w.value)`;
 const timelineTopicSql = (topic, list) => ({ sql: (topic === 'team' ? 'NOT ' : '') + timelineStarts(list),
-  words: JSON.stringify(topic === 'team' ? [...Object.values(TIMELINE_LOG).flat(), TIMELINE_DECIDED] : [...(TIMELINE_LOG[topic] || []), ...(topic === 'jobs' ? [TIMELINE_DECIDED] : [])]) });
+  words: JSON.stringify(topic === 'team' ? [...Object.values(TIMELINE_LOG).flat(), ...TIMELINE_DECIDED] : [...(TIMELINE_LOG[topic] || []), ...(topic === 'jobs' ? TIMELINE_DECIDED : [])]) });
 // The role a line of the log is about, by what it names.
 const TIMELINE_LOG_ROLE = `COALESCE(CASE WHEN json_valid(s.details) THEN json_extract(s.details, '$.role') END,
       (SELECT id FROM matches WHERE id = s.subject_id), (SELECT match_id FROM applications WHERE id = s.subject_id), (SELECT match_id FROM application_cv_versions WHERE id = s.subject_id))`;

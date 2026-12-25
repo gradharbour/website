@@ -111,7 +111,7 @@ console.log('Passed one role: every record with its day and who did it, links to
 role('r2');
 for (let n = 0; n < 130; n++) table('application_updates', { id: 'p-' + n, application_id: 'a-r2', candidate_id: 'alice', source: 'email', category: 'info', sender: 'hr@two.example', subject: 'Mail ' + n, received_at: at(-7 + Math.floor(n / 7) / 10, '0' + (Math.floor(n / 7) % 10) + ':00'), added_by: 'agent:applyjet', created_at: at(-1) });
 for (let n = 0; n < 70; n++) table('role_notes', { id: 'n-' + n, match_id: 'r2', candidate_id: 'alice', kind: 'application', body: 'Same moment ' + n, written_by: 'mate@example.com', created_at: at(-6, '05:30') });
-for (let n = 0; n < 230; n++) log('Apply Desk checked a posting is still open', 'alice', new Date(Date.parse(at(-7)) + n * 1800000).toISOString(), { details: { role: 'r2' } });
+for (let n = 0; n < 230; n++) log('ApplyJet checked a posting is still open', 'alice', new Date(Date.parse(at(-7)) + n * 1800000).toISOString(), { details: { role: 'r2' } });
 const start = await call('/api/staff/roles/r2/timeline');
 assert.ok(start.before && start.entries.length <= 50 * 4, 'the first page is a page');
 const pages = await all('/api/staff/roles/r2/timeline');
@@ -351,7 +351,7 @@ console.log('Passed the reasons: they come with one opened role and with no list
   put('2026-07-01T22:59:00.000Z', 'staff', 'mate@example.com', 'Match added', 'r1', 'alice');
   put('2026-07-01T23:30:00.000Z', 'customer', 'alice@example.com', 'Signed in', 'alice', 'alice', { device: 'Chrome on Windows', country: 'IE' });
   put('2026-07-02T08:00:00.000Z', 'staff', 'mate@example.com', 'Apply Desk moved a role to Needs a person', 'r1', 'alice');
-  put('2026-07-02T09:00:00.000Z', 'staff', 'owner@example.com', 'Apply Desk team approved', 'x', 'alice');
+  put('2026-07-02T09:00:00.000Z', 'staff', 'owner@example.com', 'ApplyJet team approved', 'x', 'alice');
   put('2026-07-02T10:00:00.000Z', 'staff', 'owner@example.com', 'Changed the reply time', 'reply', null);
   put('2026-07-02T11:00:00.000Z', 'visitor', null, 'Wrong password entered', 'bob', 'bob');
   put('2026-07-02T22:59:00.000Z', 'customer', 'mate@example.com', 'CV uploaded', 'bob', 'bob');
@@ -359,7 +359,7 @@ console.log('Passed the reasons: they come with one opened role and with no list
   const log = async (query, headers, status) => (await call('/api/staff/activity?' + query, { headers }, status)).activity;
   const day1 = 'from=2026-07-02&to=2026-07-02';
   const all = await log(day1);
-  assert.deepEqual(all.map((row) => row.action), ['CV uploaded', 'Wrong password entered', 'Changed the reply time', 'Apply Desk team approved', 'Apply Desk moved a role to Needs a person', 'Signed in'], 'an Irish day, the newest first');
+  assert.deepEqual(all.map((row) => row.action), ['CV uploaded', 'Wrong password entered', 'Changed the reply time', 'ApplyJet team approved', 'Apply Desk moved a role to Needs a person', 'Signed in'], 'an Irish day, the newest first');
   assert.deepEqual(all.map((row) => row.topic), ['CVs', 'Log-ins', 'Team', 'Jobs', 'Applications', 'Log-ins']);
   assert.deepEqual([all[1].alert, all[5].alert, all[5].title, all[5].from, all[4].title], [true, false, 'Logged in', 'Chrome on Windows, Ireland', 'Moved to Needs a person'], 'the words of a timeline');
   const role = all[4];
