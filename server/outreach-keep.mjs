@@ -11,16 +11,20 @@ function outreachNightly(db, at) {
   return [
     stmt(db, `UPDATE outreach_mails SET state = 'stopped', why = 'The service has ended', updated_at = ?1 WHERE state IN ('planned', 'held') AND NOT EXISTS (SELECT 1 FROM customer_services g WHERE g.candidate_id = outreach_mails.candidate_id
       AND +g.removed_at IS NULL AND +g.expires_on >= ?2)`, at, at.slice(0, 10)),
+    // A named person of an upload to whom nobody wrote goes after 30 days, also when an email still waits for them. Who got an email goes a year after the last one. The list of people never to write to stays for ever.
+    stmt(db, `DELETE FROM hiring_contacts WHERE upload_id IS NOT NULL AND full_name IS NOT NULL AND last_mail_at IS NULL AND created_at < ?1 AND NOT EXISTS (SELECT 1 FROM outreach_mails m WHERE m.email = hiring_contacts.email
+      AND m.state IN ('sending', 'unsure'))`, before(OUTREACH_KEEP.unwritten)),
+    stmt(db, 'DELETE FROM hiring_contacts WHERE last_mail_at < ?', before(OUTREACH_KEEP.written)),
+    // An email whose person is gone, and one that waited too long, never leaves. Else its round would run for ever.
+    stmt(db, `UPDATE outreach_mails SET state = 'stopped', why = CASE WHEN EXISTS (SELECT 1 FROM hiring_contacts h WHERE h.email = outreach_mails.email) THEN 'Too late: it waited too long' ELSE 'The person is no longer in the contacts' END, updated_at = ?1
+      WHERE state IN ('planned', 'held') AND step IN (1, 2) AND (NOT EXISTS (SELECT 1 FROM hiring_contacts h WHERE h.email = outreach_mails.email) OR (step = 2 AND not_before < ?2)
+        OR (step = 1 AND EXISTS (SELECT 1 FROM outreach_rounds r WHERE r.id = outreach_mails.round_id AND r.state = 'running' AND r.started_at < ?3)))`, at, before(OUTREACH_LATE_DAYS), before(OUTREACH_START_DAYS)),
     stmt(db, "UPDATE outreach_rounds SET state = 'done', stopped_at = ?1 WHERE state = 'running' AND NOT EXISTS (SELECT 1 FROM outreach_mails m WHERE m.round_id = outreach_rounds.id AND m.state IN ('planned', 'held', 'sending', 'unsure'))", at),
     // Never sent: 30 days after the round, or after it was written when it has none.
     stmt(db, `DELETE FROM outreach_mails WHERE taken_at IS NULL AND updated_at < ?1 AND (round_id IS NULL OR state = 'stopped' OR EXISTS (SELECT 1 FROM outreach_rounds r WHERE r.id = outreach_mails.round_id AND r.state <> 'running'
       AND COALESCE(r.stopped_at, r.made_at) < ?1))`, old),
     stmt(db, 'DELETE FROM outreach_mails WHERE taken_at < ?', before(OUTREACH_KEEP.sent)),
     stmt(db, `DELETE FROM outreach_rounds WHERE ((state = 'draft' AND made_at < ?1) OR made_at < ?2) AND NOT EXISTS (SELECT 1 FROM outreach_mails m WHERE m.round_id = outreach_rounds.id AND m.taken_at IS NOT NULL)`, old, before(OUTREACH_KEEP.rounds)),
-    // A named person of an upload to whom nobody wrote goes after 30 days. Who got an email goes a year after the last one. The list of people never to write to stays for ever.
-    stmt(db, `DELETE FROM hiring_contacts WHERE upload_id IS NOT NULL AND full_name IS NOT NULL AND last_mail_at IS NULL AND created_at < ?1 AND NOT EXISTS (SELECT 1 FROM outreach_mails m WHERE m.email = hiring_contacts.email
-      AND m.state IN ('planned', 'held', 'sending', 'unsure'))`, before(OUTREACH_KEEP.unwritten)),
-    stmt(db, 'DELETE FROM hiring_contacts WHERE last_mail_at < ?', before(OUTREACH_KEEP.written)),
   ];
 }
 

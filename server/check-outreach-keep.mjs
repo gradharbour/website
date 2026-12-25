@@ -77,6 +77,17 @@ assert.deepEqual([people(), list('SELECT state FROM outreach_mails').map((row) =
 clock.at += 335 * 86400000; await night();
 assert.deepEqual([people(), one('SELECT COUNT(*) AS n FROM outreach_mails').n, one('SELECT COUNT(*) AS n FROM outreach_rounds').n], [['Desk'], 0, 0], 'the rest after a year');
 
+// Emails of a round that runs do not wait for ever: a named person goes after 30 days with the email that waits for them, a first email falls away 45 days after Start, a second one 10 days after its day.
+await fresh(); customer('eva'); for (const name of ['Acme', 'Bravo', 'Carlow']) { application('eva', name); contact(name); }
+await round(); write("UPDATE outreach_mails SET not_before = '2027-01-13T10:00:00.000Z' WHERE company <> 'Acme'"); const first = (await ask('eva')).mail; await tell('eva', first);
+write("UPDATE hiring_contacts SET upload_id = 'list', created_at = ?1 WHERE last_mail_at IS NULL AND company = 'Bravo'", iso(-31)); write("UPDATE hiring_contacts SET created_at = ?1 WHERE company = 'Acme'", iso(-31)); await night();
+const waits = () => list("SELECT company, step, state, why FROM outreach_mails WHERE state <> 'sent' ORDER BY company, step").map((row) => [row.company, row.step, row.state, row.why]);
+assert.deepEqual([people(), waits().filter((row) => row[0] === 'Bravo')], [['Acme', 'Carlow'], [['Bravo', 1, 'stopped', 'The person is no longer in the contacts']]]);
+write("UPDATE outreach_rounds SET started_at = ?1", iso(-46)); write("UPDATE outreach_mails SET not_before = ?1 WHERE step = 2", iso(-9)); await night();
+assert.deepEqual(waits().filter((row) => row[0] !== 'Bravo'), [['Acme', 2, 'planned', null], ['Carlow', 1, 'stopped', 'Too late: it waited too long']]);
+write("UPDATE outreach_mails SET not_before = ?1 WHERE step = 2", iso(-11)); await night();
+assert.deepEqual([waits()[0], one('SELECT state FROM outreach_rounds').state], [['Acme', 2, 'stopped', 'Too late: it waited too long'], 'done'], 'and the round is over');
+
 // ---------- 7 The alerts ----------
 await fresh(); customer('eva');
 const alerts = async () => (await inside.problems(env, at())).filter((row) => row.key.startsWith('outreach:')).map((row) => [row.key, row.level]);
