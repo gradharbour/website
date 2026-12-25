@@ -279,10 +279,11 @@ try {
   await calm.click('#my-work .wk-tools button', 'Refresh');
   await calm.sees('[data-part="shared"] .wk-line[data-id="website second"]');
   const oldAnswer = async (page, press, get, give) => {
+    await page.quiet(); // the button is switched off while an answer to it is on the way
     browser.late('olga', get, 1500);
     page.requests.length = 0;
     await page.run(`document.querySelector('${press}').click()`);
-    while (!page.requests.some((text) => text.startsWith(get))) await wait(20);
+    for (const end = Date.now() + 15000; !page.requests.some((text) => text.startsWith(get)); await wait(20)) assert.ok(Date.now() < end, 'nothing was asked after ' + press + ' was pressed');
     await wait(100); // the site has worked out its answer
     await give();
     browser.late('olga', get);
