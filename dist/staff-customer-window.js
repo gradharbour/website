@@ -27,7 +27,7 @@ const PLACE = '#customers?';
 // These answers have the record inside a key of the same name.
 const INSIDE = new Set(['file', 'autopilot']);
 
-const win = { box: null, pane: null, tab: 'overview', opener: null, address: null, can: new Set() };
+const win = { box: null, pane: null, tab: 'overview', opener: null, address: null, can: new Set(), used: false }; // used: somebody did something in the open tab
 
 function makePane(id, row) {
   const answers = new Map();
@@ -64,6 +64,7 @@ function frame() {
   box.addEventListener('close', () => { if (!box.open) closed(); });
   document.body.append(box);
   win.box = box;
+  for (const name of ['pointerdown', 'keydown', 'input']) at('body').addEventListener(name, () => { win.used = true; }, true);
   // The head is glass and lies over the body: the body begins under it, however many lines a name takes.
   new ResizeObserver(([head]) => box.style.setProperty('--top', head.target.offsetHeight + 'px')).observe(at('top'));
   return box;
@@ -108,6 +109,15 @@ function paintHead() {
     act('Close', () => win.box.close(), { class: 'button secondary compact cd-ws-close' }));
   return flags;
 }
+// The head again after a change: the keyboard stays on the button it was on, and an open list is left alone until it is closed.
+const PRESSED = 'a, button:not([popover] *)';
+function paintHeadAgain(pane) {
+  const list = at('head').querySelector('[popover]:popover-open');
+  if (list) { list.addEventListener('toggle', () => { if (win.pane === pane) paintHeadAgain(pane); }, { once: true }); return; }
+  const place = [...at('head').querySelectorAll(PRESSED)].indexOf(document.activeElement);
+  paintFlags(pane, paintHead());
+  if (place >= 0) at('head').querySelectorAll(PRESSED)[place]?.focus({ preventScroll: true });
+}
 // Two things that stop work and are easy to miss: said at the top, on every tab.
 function paintFlags(pane, flags) {
   pane.ask('file').then(({ account, service }) => flags.replaceChildren(...[
@@ -139,8 +149,12 @@ function go(tab, options = {}, focus = false) {
   say('');
   keepAddress();
   if (focus) selected.focus({ preventScroll: true });
-  at('body').replaceChildren(...TABS.find(([id]) => id === win.tab)[2](pane).flat().filter(Boolean));
+  paintBody();
+}
+function paintBody() {
+  at('body').replaceChildren(...TABS.find(([id]) => id === win.tab)[2](win.pane).flat().filter(Boolean));
   at('body').scrollTop = 0;
+  win.used = false;
 }
 
 // ---------- Opening ----------
@@ -186,15 +200,27 @@ async function open({ id = '', email = '', row = null, tab = 'overview', job = '
   at('tabs').querySelector('[aria-selected="true"]').focus({ preventScroll: true });
 }
 
-// A change here or on another screen: this customer's line is asked for again. The open tab stays as it is, with what was typed in it: the
-// tab that saved something shows it itself.
+// A change here or on another screen: this customer's line is asked for again. The tab that saved something shows it itself. When it was
+// somebody else (live) and the answers of the open tab are other ones now, the tab is drawn again as long as nobody did anything in it. After
+// that it stays as it is, with what was typed and opened in it, and a line under the tabs offers what is new.
+const needs = () => TABS.find(([id]) => id === win.tab)[3];
+const answersOf = (pane, parts) => Promise.all(parts.map((part) => pane.ask(part).then(JSON.stringify, () => null)));
 window.addEventListener('gh:customer-changed', async (event) => {
   const { pane } = win;
   if (!pane?.row || (event.detail?.id !== pane.id && !event.detail?.all)) return;
+  const [tab, parts] = [win.tab, event.detail.live ? needs() : []];
+  const rowOf = () => (tab === 'overview' ? JSON.stringify(pane.row) : ''); // the Overview shows the line itself too
+  const before = [rowOf(), ...await answersOf(pane, parts)];
   pane.forget();
   try { pane.row = await customerRow(pane.id, event.timeStamp); } catch { return; }
   if (win.pane !== pane) return;
-  paintFlags(pane, paintHead());
+  paintHeadAgain(pane);
+  if (!event.detail.live) return;
+  const now = [rowOf(), ...await answersOf(pane, parts)];
+  if (win.pane !== pane || win.tab !== tab || now.includes(null) || now.every((answer, index) => answer === before[index])) return;
+  if (!win.used && !at('body').scrollTop) { paintBody(); return; }
+  say('Something changed here meanwhile.');
+  at('status').append(' ', act('Show it', () => { say(''); paintBody(); at('body').focus({ preventScroll: true }); }, { class: 'button secondary compact' }));
 });
 
 function fromAddress() {

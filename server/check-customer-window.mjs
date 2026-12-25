@@ -426,6 +426,42 @@ try {
     console.log('Passed the window: from a name, an address and another screen, with the keyboard, two customers in a row, and back to where it was opened.');
   }
 
+  // ---------- A colleague changes something while the window is open (dist/live.js) ----------
+  {
+    const status = (to) => put('UPDATE applications SET status = ? WHERE id = ?', to, 'a-' + acme);
+    const news = `dispatchEvent(new CustomEvent('gh:customer-changed', { detail: { id: 'ada', live: true } }))`;
+    const said = () => page.run(`document.querySelector('.cd-ws-status').textContent`);
+    const settle = () => page.run('new Promise((done) => setTimeout(done, 600))');
+    await page.click(card('ada') + ' .button', 'Jobs applied (3)');
+    await page.sees('.cd-ws .cd-role', 'Interview');
+    // Nobody touched the tab: it shows the change by itself, and the keyboard stays on the button it was on.
+    await page.run(`document.querySelector('.cd-ws-close').focus()`);
+    status('offer');
+    await page.run(news);
+    await page.sees('.cd-ws .cd-role', 'Offer');
+    assert.deepEqual([await page.run(`document.activeElement.className.includes('cd-ws-close')`), await said()], [true, '']);
+    // Somebody typed in it: it stays, and a line offers what is new.
+    await page.type('.cd-ws-body input[type="search"]', 'acme');
+    status('interview');
+    await page.run(news);
+    await page.sees('.cd-ws-status', 'Something changed here meanwhile.');
+    assert.deepEqual(await page.run(`[document.querySelector('.cd-ws-body input[type="search"]').value, document.querySelector('.cd-ws .cd-role').innerText.includes('Offer')]`), ['acme', true]);
+    await page.click('.cd-ws-status button', 'Show it');
+    await page.sees('.cd-ws .cd-role', 'Interview');
+    assert.equal(await said(), '');
+    // News that changes nothing in this tab says nothing, and an open list of the head stays open.
+    await page.type('.cd-ws-body input[type="search"]', 'acme');
+    await page.click('.cd-ws-side .cd-drop', '2 services');
+    await page.run(news);
+    await settle();
+    assert.deepEqual([await said(), await page.run(`Boolean(document.querySelector('.cd-ws-side [popover]:popover-open'))`)], ['', true]);
+    await page.press('Escape');
+    await page.click('.cd-ws-close');
+    await page.gone('.cd-ws');
+    assert.deepEqual(page.problems, []);
+    console.log('Passed a change by a colleague: the open tab shows it, or offers it when somebody is at work in it.');
+  }
+
   // ---------- 6. Overview: the goal, the way from CV to offer, the engine ----------
   {
     sql.prepare(`INSERT INTO applydesk_runs (id, candidate_id, agent, started_at, finished_at, found, built, avg_ats, errors_json)
