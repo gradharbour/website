@@ -46,6 +46,7 @@ POOL_TIME, POOL_DAYS, POOL_TEXT = 2 * HOUR, 7, 8000      # the jobs of all board
 MOST_ROLES = 15                                          # roles for one customer in one plan
 OTHERS = ("followup", "apply", "ready_to_submit", "close", "skip")    # steps of tools/tracker.py that no agent does here: the team does them, or clean_up()
 CV_STEPS = ("keywords", "write", "build", "gates", "fix-resume")
+NOW = {"evaluate": "evaluate", "letter": "letter"}        # what the team sees while the model works at a page. Everything else is the CV
 NO_MODEL = ("open-check", "open-check-manual", "jd")      # steps that need no model: go_on() does them
 UNREADABLE = "unreadable: a program can't read the page of this advert. Open it in a browser"
 NOTHING = 3                                              # exit code of start: no model is needed
@@ -230,6 +231,7 @@ def end_orders(store, cid, run, rows):
         good = o["kind"] == "open-check" or bool(new) and new != o.get("had")
         what = {"cv": "The new CV", "letter": "The new letter"}.get(o["kind"])
         progress.end_order(gh, store, o["id"], "done" if good else "failed", (f"{what} is with the role." if what else f"The advert: {d.get('open_check')}.") if good else
+                           f"{what} is ready and goes out with a later run: {(run.get('stop') or said[0]).rstrip('.')}." if what and (run.get("stop") or said) and o["job"] in (run.get("ready") or []) else
                            f"{what} was not made: " + (run.get("stop") or run.get("failed") or next(iter(said), None) or d.get("handoff") or "no version passed our checks"), run["id"])
 
 
@@ -258,7 +260,9 @@ def start(a):
             else:
                 with contextlib.suppress(gh.LinkError):
                     gh.send_calls(link, store, cid)
-        problems += pull_changed(link, store, here)
+        unsent = {cid for cid in here if gh.run_now(store, cid).get("ended")}       # GradHarbour could not be reached: nothing new before that has arrived
+        problems += pull_changed(link, store, {cid: p for cid, p in here.items() if cid not in unsent})
+        problems += send_held(link, store, {cid: p for cid, p in here.items() if cid not in unsent})
         orders = {}
         for o in answer.get("orders") or []:
             cid = next((c for c, p in here.items() if p["candidateId"] == o["candidateId"]), None)
@@ -270,11 +274,13 @@ def start(a):
         for cid, x in rows.items():
             if x["why"] == "paused" and here[cid].get("autopilot"):          # started by the team: "paused" would send them to the wrong button
                 x["why"] = not_started(store, cid)
+            if cid in unsent:
+                x["why"] = "their last run is not at GradHarbour yet: the next start sends it"
         busy = [cid for cid, x in rows.items() if x["worker"]]
-        for cid in [c for c in orders if rows[c]["hard"] and c not in busy]:
+        for cid in [c for c in orders if rows[c]["hard"] and c not in busy and c not in unsent]:
             for o in orders.pop(cid):
                 progress.end_order(gh, store, o["id"], "failed", f"No work for this customer now: {rows[cid]['why']}")
-        due = [c for c in rows if c not in busy and not rows[c]["hard"] and (c in orders or {"find", "tailor"} & set(rows[c]["for"]))]
+        due = [c for c in rows if c not in busy and c not in unsent and not rows[c]["hard"] and (c in orders or {"find", "tailor"} & set(rows[c]["for"]))]
         due.sort(key=lambda c: c not in orders)                  # what the team asked for comes first, else the order of tools/batch.py
         free = min(batch.places(list(rows.values()), a.customers), data.get("parallel") or 8)
         ready = []
@@ -291,10 +297,13 @@ def start(a):
                     problems += finish_one(link, store, cid, str(e))["problems"]
                 continue
             ready += [cid] if got else []
+            if not got and not any(x.startswith(f"{cid}:") for x in problems):
+                left.append({"client": cid, "why": "looked, and nothing new for a model"})
         if ready or progress.kept(gh, store).get("ends"):
             progress.beat(link, store, take=0, force=True)       # the team sees at once who is at work, and we hear a stop before any work
         for cid in [c for c in ready if progress.halted(gh, store, c)]:
             ready.remove(cid)
+            left.append({"client": cid, "why": progress.halted(gh, store, cid)})
             problems += finish_one(link, store, cid)["problems"]
         left += [{"client": cid, "why": x["why"] or "nothing to do now"} for cid, x in rows.items() if cid not in due and cid not in busy]
         out = {"ok": True, "plan": [plan_of(store, cid) for cid in ready], "at_work": busy, "not_now": left, "problems": problems, "runs_left_today": answer.get("runsLeftToday")}
@@ -328,6 +337,24 @@ def pull_changed(link, store, here):
         if r["ok"]:
             store.set_remote(r["client"], gh.CONN, "agent_runs", "seen", None, "", revs[r["client"]])
     return [f"{r['client']}: {r['error']}" for r in rows if r["error"]]
+
+
+def push(link, store, cid, row):
+    rows, = gh.each(store, [cid], lambda _, said, alive: gh.Push(link, store, cid, said, alive, True, set(), row).run(), 1)
+    return rows
+
+
+def send_held(link, store, here):
+    """CVs that were ready when the team paused somebody go out when they are started again, also when there is no other work. Returns the problems."""
+    out = []
+    for cid, person in here.items():
+        if person.get("autopilot") and not gh.run_now(store, cid).get("id") and (store.remote(cid, gh.CONN, "agent_runs", "held") or {}).get("base"):
+            rows = push(link, store, cid, person)
+            if rows["error"]:
+                out.append(f"{cid}: {rows['error']}")
+            else:
+                store.set_remote(cid, gh.CONN, "agent_runs", "held", None, "", {})
+    return out
 
 
 def begin(link, store, cid, row, orders, person, problems):
@@ -424,8 +451,12 @@ def finish_one(link, store, cid, failed=None, cloud=False):
             batch.finish(store, run["id"], cid, "failed" if failed else "done", failed or f"{len(run.get('ready') or [])} roles finished", len(run.get("ready") or []))
         except SystemExit as e:                                  # a file that can't be read, for example: the rest is still sent
             out["problems"].append(f"{cid}: {e}")
+    if run.get("stop") == progress.WHY["busy"] and not run.get("ready"):      # another computer has them, with our key: its steps and its report stay
+        end_orders(store, cid, run, {"did": [], "waits": []})
+        gh.set_run(store, cid, None)
+        return out
     row = next((p for p in gh.on_roster(link)["people"] if p["candidateId"] == who["candidateId"]), {})
-    rows, = gh.each(store, [cid], lambda _, said, alive: gh.Push(link, store, cid, said, alive, True, set(), row).run(), 1)
+    rows = push(link, store, cid, row)
     out["sent"], out["waits"] = rows["did"], rows["waits"]
     if rows["error"]:
         out["problems"].append(f"{cid}: {rows['error']}")
@@ -446,6 +477,9 @@ def finish_one(link, store, cid, failed=None, cloud=False):
         out["problems"].append(f"{cid}: {e}")
         return out
     gh.set_run(store, cid, None)
+    held = [x["job"] for x in out["waits"] if x["kind"] == "cv" and x["job"] in (run.get("ready") or [])]
+    if held:
+        store.set_remote(cid, gh.CONN, "agent_runs", "held", None, "", {"jobs": held})
     papers = [x for x in out["waits"] if x["kind"] != "match"]   # a role that nobody has read is found again
     if cloud and papers:
         out["problems"].append(f"{cid}: not deleted, because GradHarbour does not have everything yet ({papers[0]['job']}: {papers[0]['why']}). Settle that, then: "
@@ -511,7 +545,7 @@ def renew(store, cid):
     """The team changed something for this customer while we work: their new settings and facts count from the next step on."""
     if gh.run_now(store, cid).get("changed"):
         code, said = tool(cid, "gradharbour.py", "pull", cid)
-        gh.set_run(store, cid, lambda run: [run.pop(k, None) for k in ("changed", "facts")])       # and the facts are shown again
+        gh.set_run(store, cid, lambda run: [run.pop(k, None) for k in ("changed", "facts", "told")])       # and the facts and the rules are shown again
         return [] if code == 0 else [f"The change of the team was not read: {said.strip()[-200:]}"]
     return []
 
@@ -534,15 +568,18 @@ def go_on(store, cid):
             read_advert(cid, {**d, "step": r["step"]}, r["id"], lists.get(db.job_link(d.get("link"))) or "")
             continue
         team, run = gh.engine(cid), gh.run_now(store, cid)
-        had, new = bool(run.get("facts")), r["id"] not in (run.get("read") or [])
+        had, new = bool(run.get("facts")), r["id"] not in (run.get("read") or [])       # what was shown in this run is not shown again
+        now = {"step": NOW.get(r["step"], "write"), "note": gh.plain(f"{r['company']}, {r['role']}", 200)}
         with ws.acting(cid):
             if r["step"] == "evaluate":
                 page = one_role.to_read(r["id"], d, team.get("schedule.min_fit"), team.get("gh.letter") or "asked", cid, had)
             elif r["step"] == "letter":
                 page = one_role.to_write_letter(r["id"], d, cid, r["note"], new, had)
             else:
-                page = one_role.to_write(r["id"], d, cid, r["note"], r["asked"], new, had)
-        gh.set_run(store, cid, lambda run: run.update(facts=True, read=[*(run.get("read") or []), r["id"]][-50:]))
+                page, now["told"] = one_role.to_write(r["id"], d, cid, r["note"], r["asked"], new, had, bool(run.get("told"))), True
+        gh.set_run(store, cid, lambda run: run.update(now, facts=True, read=[*(run.get("read") or []), r["id"]][-50:]))
+        with contextlib.suppress(gh.LinkError, db.DbError):      # the team sees what is being done now, not what was done last. A stop is heard with the next command
+            progress.beat(gh.Link(*gh.settings()), store, take=0, force=any(run.get(k) != v for k, v in now.items()))
         return "\n".join([*notes, page]), p
 
 
@@ -572,6 +609,7 @@ def after(a):
         except gh.LinkError as e:
             if not str(e).startswith("STOP"):
                 raise
+        gh.set_run(store, a.name, lambda run: [run.pop(k, None) for k in ("facts", "told", "read")])      # whoever asks has nothing before them: the whole page
         return tell_next(store, a)
 
 

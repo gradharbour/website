@@ -1062,8 +1062,8 @@ class Job:
 
     def match(self):
         d = self.d
-        if self.t or self.ours in ENDED:
-            return None
+        if self.t or self.ours in ENDED and not (self.ours == "skipped" and self.fit() is not None and not self.past):
+            return None                                          # one that was read and left out goes too, and is closed at once: no other computer reads it again
         if self.twin:
             raise Waits(f"the same job as {self.twin}: keep one of them (python tools/db.py check)")
         if self.known:
@@ -1088,7 +1088,7 @@ class Job:
     def evaluation(self):
         """Why the role fits, for the team only. It goes when the role was scored, and again when the score changed."""
         t, d = self.t, self.d
-        if not t or t["sent"] or t["decision"] != "pending" or t["status"] in ENDED or not d.get("eval_score") or self.ours not in ("shortlisted", "tailored"):
+        if not t or t["sent"] or t["decision"] != "pending" or t["status"] in ENDED or not d.get("eval_score") or self.ours not in ("shortlisted", "tailored", "skipped"):
             return None
         try:
             more = read_eval(self.file("eval_file", MOST_DOCX, (".md", ".txt")).read_text(encoding="utf-8-sig", errors="replace")) if d.get("eval_file") else {}

@@ -12,7 +12,6 @@ import ws
 
 RUN = "python gradharbour/run.py"
 MOST = 9000                    # characters of an advert that are shown
-CONTACT = re.compile(r"^\s*[-*]\s*(?:name|phone|email|e-mail|linkedin|website|location|address)\s*:", re.I)
 WISHES = re.compile(r"targets?\b|work rights|right to work", re.I)
 MONTHS = "January February March April May June July August September October November December".split()
 
@@ -50,7 +49,7 @@ def facts():
         if line.startswith("## "):
             skip = bool(WISHES.search(line))
             out += [] if skip else ["", line]
-        elif not skip and line.strip() in sure and not CONTACT.match(line):
+        elif not skip and line.strip() in sure and not truth.CONTACT.match(line):
             out.append(line.rstrip())
     return "\n".join(x for n, x in enumerate(out) if x or n and out[n - 1]).strip()
 
@@ -84,12 +83,13 @@ def to_read(id, d, least, letter, cid, had=False):
         "Letter: no", "Words: sql, excel, power bi", "Top gaps: 1. first gap; 2. second gap", "Lead with: best proof; second proof", "",
         "| Requirement | Importance | Match | Words of the advert | Proof in the facts, or the gap |", "|---|---|---|---|---|",
         "| SQL | critical | Strong | \"strong SQL\" | Wrote SQL queries for the stock report |", "",
+        *([f"The rules for this file stand above, with an earlier role. {first}"] if had else [
         f"- SCORE, 1 to 5, one honest number: do the facts prove the must-haves, is it their role, level and pay. 4.5 strong, 4 good, under 3.5 weak. {first}One or two extras or one or two years missing is fine.",
         "- Confidence: High, Medium or Low. Legitimacy: High Confidence, Proceed with Caution or Suspicious (no named employer, no clear duties, junior title with senior duties, pay by invoice).",
         "- VERDICT: build, or skip. Skip: another field than theirs, a must-have that the facts do not show at all, far too senior, wants another permission or a language they do not have, or not a real opening. Then Why says it in one sentence.",
         "- Letter: " + ("yes when the advert asks for a cover letter, else no. \"Welcome\" or \"optional\" is no." if letter == "asked" else f"{'yes' if letter == 'always' else 'no'}, the team has set it."),
         "- Words: the 10 to 25 terms of the advert that count most for this role, in its own spelling: skills, systems, duties, qualifications.",
-        "- 5 to 10 rows, the most important first. Importance: critical (a must, or in the title), high, meaningful, preferred. Match: Strong only with a line of the facts beside it, Partial, or Missing.", "",
+        "- 5 to 10 rows, the most important first. Importance: critical (a must, or in the title), high, meaningful, preferred. Match: Strong only with a line of the facts beside it, Partial, or Missing."]), "",
         f"Then: {RUN} fit {cid} {id}"))
 
 
@@ -128,22 +128,23 @@ def shape(rec, jd):
                 f"- <{'one line' if most == 1 else f'{most - 2 if most > 2 else 1} to {most} bullets'}>", ""]
     if re.search(r"^##+ .*project", facts(), re.I | re.M):
         out += ["## Projects", "<only a project that answers this advert: **name (kind, year):** what was made, with what, and what came of it. Else leave this part out>", ""]
-    out += ["## Education", "<degree | school | dates, as in the facts>"]
+    out += ["## Education", "<degree | school | dates, as in the facts>",
+            *(["<Modules: only those that answer this advert, on a line of their own>"] if re.search(r"^\W*modules\W*:", facts(), re.I | re.M) else [])]
     if re.search(r"certificat|licen[cs]e", facts(), re.I):
         out += ["", "## Certifications", "<name | issuer | year, as in the facts>"]
     return "\n".join([*out, "", "## Key Optimizations Summary", "Missing from the customer: <what the advert wants and only they can tell, or: nothing>"])
 
 
-def to_write(id, d, cid, note="", asked="", new=False, had=False):
+def to_write(id, d, cid, note="", asked="", new=False, had=False, told=False):
     """What the writer needs after the advert and the facts: the words that count, the rules with the settings of the team, and the shape.
-    asked: the team asked for it, with this note. new: the advert was not shown in this run, so it comes first."""
+    asked: the team asked for it, with this note. new: the advert was not shown in this run, so it comes first. told: the rules were shown."""
     f, rec, jd = names(d), truth.record(), read(d.get("jd_file") or "")
     old = read(f["cv"])
     out = [f"WRITE: {d.get('role')} at {d.get('company')} ({id})"]
     out += [f"THE TEAM ASKED FOR THIS: \"{note}\""] if note else ["THE TEAM ASKED FOR THIS CV."] if asked else []
     out += sources(d, had) if new else []
-    out += [f"There is a version already: {f['cv']}. " + ("Change what the team asked for, and keep the rest where it is right." if asked else "Read it, and go on from there.")] if old else []
-    out += ["", *truth.words_told(d.get("keywords") or "", jd, rec), "", *truth.how("resume"), "",
+    out += [f"There is a version already: {ws.path(f['cv'])}. " + ("Change what the team asked for, and keep the rest where it is right." if asked else "Read it, and go on from there.")] if old else []
+    out += ["", *truth.words_told(d.get("keywords") or "", jd, rec), "", *(["The rules for a CV stand above, with an earlier role. All of them count."] if told else truth.how("resume")), "",
             f"Write {ws.path(f['cv'])}, in this shape. The titles, employers and dates stay as they are here. The order of the parts, the name and the contact line are made by the builder:", "", shape(rec, jd), ""]
     if d.get("letter_needed") and not d.get("letter"):
         out += letter_page(d, truth.how("resume"))

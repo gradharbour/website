@@ -11,6 +11,7 @@ import pathlib
 import sys
 import unittest
 import unittest.mock
+import zipfile
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import test_gradharbour_run as hours  # noqa: E402  first: with it comes the guard that no test reaches the network
@@ -77,6 +78,12 @@ class Pages(unittest.TestCase):
         self.assertNotEqual(one_role.code(a, []), one_role.code(b, [a]))
         self.assertEqual(one_role.code(a, []), one_role.code(a, [{"company": "Another Firm", "role": "Data Analyst"}]))
 
+    def test_same_role(self):
+        """a closed role hides only the same title at this employer, a role at work hides the ones that sound like it"""
+        for status, title, same in (("closed", "Stock Data Analyst", False), ("closed", "Data Analyst", True), ("skipped", "Junior Data Analyst", False), ("tailored", "Stock Data Analyst", True)):
+            have = {"acme": {"company": "Acme Foods", "role": "Data Analyst", "status": status}}
+            self.assertEqual(bool(run.tracker.find_dup(have, "Acme Foods", title)), same, (status, title))
+
 
 class Day(hours.Agent):
     """The hours of a day. make() stands for LibreOffice and the ten checks."""
@@ -87,7 +94,8 @@ class Day(hours.Agent):
 
         def tool(cid, name, *words, **how):
             if words[0] == "open-check":
-                return real(cid, name, "log", words[-1], "open")[0], "OPEN"
+                self.edit(cid, words[-1], open_check="open", open_checked=TODAY)
+                return 0, "OPEN"
             if words[0] == "build":
                 return self.make(cid, words[words.index("--id") + 1], words[2])
             if words[0] == "gates":
@@ -96,6 +104,8 @@ class Day(hours.Agent):
                 with ws.acting(cid):
                     self.edit(cid, job, approved=run.tracker.fingerprint(self.folder(cid)[job]))
                 self.checked(next(i for i, p in base.PEOPLE.items() if p[1] == cid), job, docx=self.folder(cid)[job]["resume"])
+                if not bad:
+                    progress.note(gh, self.store, cid, "check", job, True)
                 rows = [{"gate": "wording", "status": "FAIL", "required": True, "detail": bad}] if bad else [{"gate": "audit", "status": "PASS", "required": True, "detail": "91 of 100"}]
                 return 1 if bad else 0, json.dumps({"ok": not bad, "gates": rows, "ats_score": 88})
             return real(cid, name, *words, **how)
@@ -107,7 +117,10 @@ class Day(hours.Agent):
         id, folder, d = next(i for i, p in base.PEOPLE.items() if p[1] == cid), self.home / "clients" / cid, self.folder(cid)[job]
         demo = base.DEMO / json.loads((base.DEMO / "data" / "applications.json").read_text(encoding="utf-8"))["fernway-digital-marketing-executive"]["resume"]
         (folder / "resumes" / f"resume-{code}.docx").write_bytes(base.word(demo.read_bytes(), id, d["company"], ("Digital Marketing Executive", d["role"])))
-        (folder / "resumes" / f"resume-{code}.pdf").write_bytes(base.pdf(f"{id} {code} {job}"))
+        self.made = getattr(self, "made", 0) + 1
+        with zipfile.ZipFile(folder / "resumes" / f"resume-{code}.docx", "a") as z:
+            z.comment = str(self.made).encode()                  # another version is another file
+        (folder / "resumes" / f"resume-{code}.pdf").write_bytes(base.pdf(f"{id} {code} {job} {self.made}"))
         self.edit(cid, job, status="tailored", resume=f"resumes/resume-{code}.docx", resume_code=code)
         return 0, ""
 
@@ -146,15 +159,23 @@ class Day(hours.Agent):
         for words in ("nora.byrne@example.com", "+353", "Stamp"):
             self.assertNotIn(words, page["page"].split("CONFIRMED FACTS")[1])
         self.assertLess(len(page["page"]), 14000)
+        self.assertEqual(self.there("p-nora")["working"][0]["step"], "evaluate")           # the team sees what is being done, not what was done last
         self.write(cid, job, "SCORE: 4.4/5")
         self.assertIn("VERDICT", self.go("fit", cid, job, code=1)["error"])
         self.write(cid, job)
-        page = self.go("fit", cid, job)
+        self.op("settings", id="p-nora", settings={"gh.summary": 50, "gh.note": "She likes short sentences"})      # the team changes something in the middle
+        self.a_minute()
+        page = self.go("fit", cid, job)                          # the beat of this command hears of it, and the page has it already
+        self.assertIn("50 words at most", page["page"])
         d = self.folder(cid)[job]
         self.assertEqual((d["eval_verdict"], d["letter_needed"], d["eval_reason"], d["keywords"].split(",")[0]), ("build", True, "Email and social media are proven, paid search is not.", "email marketing"))
         for words in ("Words of the advert that the facts prove", "Never write them", "**Digital Marketing Executive**", "A cover letter:", f"check {cid} {job}"):
             self.assertIn(words, page["page"])
         self.assertNotIn("--- THE ADVERT", page["page"])         # it was shown once
+        self.assertEqual(self.there("p-nora")["working"][0]["step"], "write")
+        again = self.go("next", cid)["page"]                     # whoever asks again has lost it: everything
+        for words in ("--- THE ADVERT", "--- THE CONFIRMED FACTS", "Never these words", "She likes short sentences"):
+            self.assertIn(words, again)
         self.assertIn("There is no", self.go("check", cid, job, code=1)["error"])
         self.write(cid, job, "# CV", "cv")
         self.bad = ["\"passionate\" is a word of the list"]
@@ -169,32 +190,74 @@ class Day(hours.Agent):
         self.assertEqual((role["fit"]["score"], len(role["eval"]["rows"]), role["eval"]["gaps"]), (88, 3, ["Paid search"]))     # and the team sees why
 
     def test_two_roles_at_one_employer(self):
-        """two roles at one employer are two adverts, two judgements and two CVs"""
+        """two roles at one employer are two adverts and two judgements. One is left out: the team sees why, and no other computer reads it again"""
         cid, = self.customers("p-nora", settings={"schedule.max_per_run": 2})
         self.board[:] = [self.advert("Acme Foods"), self.advert("Acme Foods", title="Email Content Marketing Officer", url="https://job-boards.greenhouse.io/acme-foods/jobs/2")]
         self.go("start")
         page = self.cv(cid, self.go("next", cid))
-        self.cv(cid, page)
-        rows = [d for d in self.folder(cid).values() if d["company"] == "Acme Foods"]
-        for field in ("jd_file", "eval_file", "resume", "resume_md"):
-            self.assertEqual(len({d[field] for d in rows}), 2, field)
-        self.assertEqual(self.go("finish", cid)["clients"][0]["problems"], [])
+        self.assertIn("--- THE ADVERT", page["page"])
+        self.assertLess(len(page["page"]), 3500)                 # the facts and the rules stand above
+        job = page["roles"][0]["id"]
+        self.write(cid, job, "SCORE: 2.5/5\nVERDICT: skip\nWhy: They want ten years of paid search.")
+        self.assertIn("Left out", self.go("fit", cid, job)["said"][0])
+        for field in ("jd_file", "eval_file"):
+            self.assertEqual(len({d[field] for d in self.folder(cid).values() if d["company"] == "Acme Foods"}), 2, field)
+        self.go("finish", cid, "--cloud")
+        role = next(m for m in self.there("p-nora")["matches"] if m["url"].endswith("jobs/2"))
+        self.assertIn("ten years of paid search", role["closedReason"])
+        self.assertEqual(len(self.there("p-nora")["cvs"]), 1)
+        self.tool("roster", "--save")                            # another computer, or the next hour in the cloud
+        for path in (base.DEMO / "profile").iterdir():
+            (self.home / "clients" / cid / "profile" / path.name).write_bytes(base.theirs(path.read_bytes(), "p-nora"))
+        self.go("start", code=run.NOTHING)
+        self.assertEqual({d["status"] for d in self.folder(cid).values()}, {"closed", "tailored"})
+
+    def test_two_computers(self):
+        """two computers with one key: the later start has the customer, and the other one stops without a word to the team and takes nothing away"""
+        cid, = self.customers("p-nora")
+        one = self.go("start")["plan"][0]["run"]
+        first = gh.run_now(self.store, cid)
+        gh.set_run(self.store, cid, None)                        # the other computer knows nothing of it
+        run.batch.finish(self.store, one, cid, None, "given back")
+        self.go("start")
+        gh.set_run(self.store, cid, lambda now: (now.clear(), now.update(first)))
+        self.a_minute()
+        self.assertEqual(self.go("next", cid, code=1)["stop"], "another run works for them")
+        self.go("finish", cid)
+        self.assertEqual(([x["who"] for x in self.op("state")["leases"]], self.there("p-nora")["runs"], [x["state"] for x in self.there("p-nora")["working"]]),
+                         (["p-nora"] * 2, [], ["stopped", "working"]))
+
+    def test_order_paused(self):
+        """the team asks for a better CV and pauses when it is ready: the order says so, and the CV goes out when the team starts them again"""
+        cid, = self.customers("p-nora")
+        self.board[:] = self.board[:1]
+        self.go("start")
+        self.cv(cid, self.go("next", cid))
+        self.go("finish", cid)
+        self.op("order", customers=["p-nora"], kind="cv", matchId=self.there("p-nora")["matches"][0]["id"], note="Shorter")
+        page = self.go("start") and self.go("next", cid)
+        self.assertIn("\"Shorter\"", page["page"])
+        self.write(cid, page["roles"][0]["id"], "# CV again", "cv")
+        self.go("check", cid, page["roles"][0]["id"])
+        self.op("desk", id="p-nora", on=False)
+        self.go("finish", cid)
+        self.assertIn("is ready and goes out with a later run: the team has paused", self.op("state")["orders"][0]["message"])
+        self.go("start", code=run.NOTHING)
+        self.assertEqual(len(self.there("p-nora")["cvs"]), 1)
+        self.op("desk", id="p-nora", on=True)
+        self.go("start", code=run.NOTHING)                       # nothing else to do, and still the CV goes out
         self.assertEqual(len(self.there("p-nora")["cvs"]), 2)
 
-    def test_changed_in_the_middle(self):
-        """the team changes a setting while the run is at work: the next page has it already"""
+    def test_network_away(self):
+        """the network is away for two starts: nothing new begins before the last run has arrived"""
         cid, = self.customers("p-nora")
+        self.board[:] = self.board[:1]
         self.go("start")
-        page = self.go("next", cid)
-        self.op("settings", id="p-nora", settings={"gh.summary": 50, "gh.note": "She likes short sentences"})
-        self.a_minute()
-        job = page["roles"][0]["id"]
-        self.write(cid, job)
-        self.go("fit", cid, job)                                 # the beat of this command hears of it
-        page = self.go("next", cid)["page"]
-        for words in ("50 words at most", "She likes short sentences"):
-            self.assertIn(words, page)
-        self.go("finish", cid)
+        self.op("fault", path="/api/agent/runs", status=500, times=20)
+        self.go("finish", cid, code=1)
+        self.another_hour()
+        self.assertIn("not at GradHarbour yet", self.go("start", code=run.NOTHING)["not_now"][0]["why"])
+        self.assertEqual(self.store.leases(), [])
 
 
 if __name__ == "__main__":
