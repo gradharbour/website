@@ -33,6 +33,8 @@ const RETENTION = Object.freeze({
   scrapeRequestsDays: 90,
   // Hashes of the Message-IDs that came to a job mailbox's address (job_inbox_ids). The helper compares the last two days with them.
   mailIdDays: 5,
+  // The link that connects a customer's Gmail (connect_links: its hash and the days), counted from when it was used or ended, or a week after it was asked for.
+  connectLinkDays: 30,
   // Job-site logins of a customer who never had a paid service, counted from when the login was last saved.
   vaultNoServiceDays: 30,
   // Ops records: scheduled job runs, server error counts, resolved alerts, and what the team asked the tool that finds roles and its runs
@@ -75,6 +77,8 @@ async function retentionRun(env, at = now()) {
     stmt(db, 'DELETE FROM engine_orders WHERE COALESCE(done_at, expires_at) < ?', before(RETENTION.opsDays)),
     stmt(db, 'DELETE FROM engine_runs WHERE COALESCE(finished_at, beat_at) < ?', before(RETENTION.opsDays)),
     stmt(db, 'DELETE FROM job_inbox_ids WHERE heard_at < ?', before(RETENTION.mailIdDays)),
+    stmt(db, 'DELETE FROM connect_links WHERE COALESCE(used_at, ended_at) < ?1 OR (COALESCE(used_at, ended_at) IS NULL AND asked_at < ?2)', before(RETENTION.connectLinkDays), before(RETENTION.connectLinkDays + CONNECT_DAYS)),
+    stmt(db, 'DELETE FROM job_mailbox_states WHERE created_at < ?', before(1)),
     stmt(db, 'DELETE FROM staff_notices WHERE created_at < ?', before(RETENTION.noticeDays)),
     stmt(db, 'DELETE FROM agent_invites WHERE expires_at < ?', before(RETENTION.opsDays)),
     ...outreachNightly(db, at), // HR emails, their rounds and the people of an upload (OUTREACH_KEEP, outreach-keep.mjs)
@@ -86,7 +90,7 @@ async function retentionRun(env, at = now()) {
       ORDER BY v.updated_at, v.id LIMIT ?`, before(RETENTION.vaultNoServiceDays), RETENTION_VAULT_PER_RUN),
   ]);
   const [oldProofs, oldLogins] = results.slice(-2).map((result) => result.results || []);
-  const [whatsappMessages, whatsappChats, whatsappOptOuts, activity, imports, inboundRefused, inboundCustomer, hiringContacts, jobsFound, scrapeRequests, opsRuns, opsErrors, opsAlerts, toolOrders, toolRuns, mailIds, notices, ...outreach] = results.slice(0, -2).map(retentionChanges);
+  const [whatsappMessages, whatsappChats, whatsappOptOuts, activity, imports, inboundRefused, inboundCustomer, hiringContacts, jobsFound, scrapeRequests, opsRuns, opsErrors, opsAlerts, toolOrders, toolRuns, mailIds, connectLinks, connectStates, notices, ...outreach] = results.slice(0, -2).map(retentionChanges);
   // Screenshots: the file first, then the key, so a file that can not be removed is tried again tomorrow.
   const removed = [];
   for (const row of oldProofs) {
@@ -104,7 +108,7 @@ async function retentionRun(env, at = now()) {
   if (writes.length) await batch(db, writes);
   return { detail: { whatsappMessages, whatsappChats, whatsappOptOuts, activity, imports, inboundRefused, inboundCustomer, hiringContacts, jobsFound, scrapeRequests,
     proofs: removed.length, logins: oldLogins.length,
-    opsRuns, opsErrors, opsAlerts, toolOrders, toolRuns, mailIds, notices, outreach: outreach.reduce((sum, n) => sum + n, 0) } };
+    opsRuns, opsErrors, opsAlerts, toolOrders, toolRuns, mailIds, connectLinks: connectLinks + connectStates, notices, outreach: outreach.reduce((sum, n) => sum + n, 0) } };
 }
 
 // Day 21 of a deletion request: one task for the first owner, due at day 28, naming no customer. Made once per request (the

@@ -1555,7 +1555,8 @@ async function applydeskUnread(env, db, at, limit) {
   const rows = await all(stmt(db, `SELECT b.candidate_id AS candidateId, b.disconnected_at IS NOT NULL AS gone, s.value AS cursor, COALESCE(s.value, b.connected_at) AS last, COALESCE(${CUSTOMER_NAME}, 'A customer') AS customer
     FROM job_mailboxes b ${customerNameJoins('b.candidate_id')} LEFT JOIN automation_state s ON s.key = 'applydesk-mail-cursor:' || b.candidate_id
     WHERE COALESCE(s.value, b.connected_at) <= ?1
-      AND (b.disconnected_at IS NULL OR NOT EXISTS (SELECT 1 FROM applydesk_autopilot r WHERE r.candidate_id = b.candidate_id AND r.running = 1))
+      AND (b.disconnected_at IS NULL OR NOT (EXISTS (SELECT 1 FROM applydesk_autopilot r WHERE r.candidate_id = b.candidate_id AND r.running = 1) OR ${CONNECT_TEAM_ENDED('b')}
+        OR EXISTS (SELECT 1 FROM automation_state k WHERE k.key = 'applydesk-mbox-task:' || b.candidate_id || ':' || b.disconnected_at)))
       AND EXISTS (SELECT 1 FROM applications a JOIN matches m ON m.id = a.match_id LEFT JOIN applydesk_queue q ON q.match_id = m.id WHERE m.candidate_id = b.candidate_id
         AND a.status IN ('submitted', 'interview', 'offer') AND COALESCE(q.state, 'applied') <> 'closed' AND a.created_at <= ?1 AND a.created_at >= ?3)
       AND NOT EXISTS (SELECT 1 FROM automation_state t WHERE t.key = 'applydesk-unread:' || b.candidate_id)
@@ -1826,6 +1827,11 @@ async function applydeskTried(db, key, at) {
 const applydeskStampState = (db, key, value, at) => stmt(db, `INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?3)
   ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, key, value, at).run();
 
+const APPLYDESK_RECONNECT_TASK = 'ApplyJet: reconnect job email for ';
+// The one task for the lead about a mailbox that does not reach us any more: one for each time it stopped, whoever sees it first.
+const applydeskReconnectTask = (env, db, at, row) => applydeskKeyedTask(env, db, at, 'applydesk-mbox-task:' + row.candidateId + ':' + row.disconnectedAt, (APPLYDESK_RECONNECT_TASK + row.customer).slice(0, 160),
+  `The job email of ${row.customer} (customer ID ${row.candidateId}) is disconnected, so ApplyJet cannot read employer replies. An email asks them to connect it again. When it does not help: Customers, Account, "Job mailbox", "Send again". This task closes by itself when a Gmail is connected.`, todayInDublin(), { customer: row.candidateId });
+
 // Customers whose ApplyJet is running and whose job mailbox is disconnected. Returns how many were handled.
 async function applydeskMailboxHealth(env, at = now(), { limit = 3 } = {}) {
   const db = env.DB;
@@ -1833,17 +1839,16 @@ async function applydeskMailboxHealth(env, at = now(), { limit = 3 } = {}) {
       s.value AS mailed, EXISTS (SELECT 1 FROM service_mail m WHERE m.id = 'reconnect-' || b.candidate_id || '-' || b.connected_at) AS noticed
     FROM job_mailboxes b JOIN applydesk_autopilot a ON a.candidate_id = b.candidate_id AND a.running = 1 JOIN candidates c ON c.id = b.candidate_id
     ${CUSTOMER_NAME_JOINS} LEFT JOIN automation_state s ON s.key = 'applydesk-mbox:' || b.candidate_id
-    WHERE b.disconnected_at IS NOT NULL AND (s.value IS NULL OR s.value <= ?1)
+    WHERE b.disconnected_at IS NOT NULL AND (s.value IS NULL OR s.value <= ?1) AND NOT ${CONNECT_TEAM_ENDED('b')}
       AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = b.candidate_id)
     ORDER BY b.disconnected_at, b.candidate_id LIMIT ?2`, applydeskHoursAgo(at, APPLYDESK_MBOX_HOURS), limit));
   for (const row of rows) {
     try {
-      await applydeskKeyedTask(env, db, at, 'applydesk-mbox-task:' + row.candidateId + ':' + row.disconnectedAt, ('ApplyJet: reconnect job email for ' + row.customer).slice(0, 160),
-        `The job email of ${row.customer} (customer ID ${row.candidateId}) is disconnected, so ApplyJet cannot read employer replies. Ask them to reconnect it in their dashboard, under Details.`, todayInDublin(), { customer: row.candidateId });
+      await applydeskReconnectTask(env, db, at, row);
       // The first email of a disconnect is the one the mailbox code already queued (service_mail 'reconnect'); later ones come from here.
-      const send = !(row.noticed && !row.mailed);
+      const send = !(row.noticed && !row.mailed), link = send ? await connectAgainLink(env, row.candidateId, 'reconnect-' + row.candidateId + '-' + at, at) : '';
       if (send && !await applydeskCustomerMail(env, 'applydesk-mbox:' + row.candidateId + ':' + at, row.email, 'Reconnect your job email',
-        'We can no longer read your job email, so we cannot see replies from employers.\n\nPlease reconnect it in your GradHarbour dashboard, under Details: ' + automationOrigin(env) + '/dashboard#profile'
+        'We can no longer read your job email, so we cannot see replies from employers.\n\nPlease reconnect it ' + (link ? 'with this link: ' + link : 'in your GradHarbour dashboard, under Details: ' + automationOrigin(env) + '/dashboard#profile')
         + '\n\nIt takes about a minute. We never ask for your password.' + customerSignOff())) {
         if (await applydeskTried(db, 'applydesk-mbox-try:' + row.candidateId + ':' + row.disconnectedAt, at)) await applydeskStampState(db, 'applydesk-mbox:' + row.candidateId, at, at);
         continue;

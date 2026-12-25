@@ -14,6 +14,7 @@
 //   POST      /api/staff/candidates/:id/job-mailbox/address      'ops'  { again }: makes the secret address, or a new one
 //   POST      /api/staff/candidates/:id/job-mailbox/sender       'ops'  { right }: whether mail from the address that asked is this mailbox
 //   POST      /api/staff/candidates/:id/job-mailbox/code         'ops'  the one-time code for the helper
+//   DELETE    /api/staff/candidates/:id/job-mailbox/google       'ops'  ends the connection with Google (connect-link.mjs)
 //   DELETE    /api/staff/candidates/:id/job-mailbox/key          'ops'  takes the helper's key back
 // 'ops' is the owner and the admins. The secret address and Google's link are sealed with the key of the vault (applydesk-vault.mjs), and never logged.
 const JOBS_RECIPIENT = /^jobs(?:\+([a-z0-9-]{1,64}))?@gradharbour\.com$/;
@@ -68,13 +69,25 @@ function sameMailbox(one, other) {
   return Boolean(one && other) && plain(one) === plain(other);
 }
 
+// The same in SQL, so that jane.doe@gmail.com and janedoe+jobs@googlemail.com are one mailbox there too.
+const PLAIN_MAILBOX = (column) => `(CASE WHEN lower(${column}) LIKE '%@gmail.com' OR lower(${column}) LIKE '%@googlemail.com'
+  THEN replace(substr(lower(${column}), 1, instr(replace(${column}, '+', '@'), '@') - 1), '.', '') || '@gmail.com' ELSE lower(${column}) END)`;
+// Whether the address belongs to another customer, in any of the places where one can stand.
+const mailboxOfOther = (db, id, address) => stmt(db, `SELECT 1 AS yes FROM (SELECT id AS owner, email AS address FROM candidates UNION ALL SELECT candidate_id, jobs_email FROM customer_addresses UNION ALL SELECT candidate_id, personal_email FROM customer_addresses
+    UNION ALL SELECT candidate_id, address FROM job_mailboxes) WHERE owner <> ?1 AND address IS NOT NULL AND ${PLAIN_MAILBOX('address')} = (SELECT ${PLAIN_MAILBOX('mine')} FROM (SELECT ?2 AS mine)) LIMIT 1`, id, address).first();
+async function mailboxTaken(env, id, address) {
+  if (address.endsWith('@' + INBOUND_DOMAIN)) return true;
+  for (const ours of await forgetOurs(env)) if (sameMailbox(ours, address)) return true;
+  return Boolean(await mailboxOfOther(env.DB, id, address));
+}
+const mailboxConnected = (db, address) => stmt(db, `SELECT 1 AS yes FROM job_mailboxes WHERE disconnected_at IS NULL AND ${PLAIN_MAILBOX('address')} = (SELECT ${PLAIN_MAILBOX('mine')} FROM (SELECT ? AS mine)) LIMIT 1`, address).first();
+
 // Why an address can not be the one for applications: words for the team, and one sentence without a reason for a customer, who does not have to
 // learn who else is here.
 async function jobsEmailProblem(env, row, address, staff) {
   if (address === row.email.toLowerCase()) return staff ? 'This is the address of the account. Leave the box empty to use it for applications too.' : 'You log in with this address. Enter a new one, or leave the box empty to use this one for applications too.';
   const ours = address.endsWith('@' + INBOUND_DOMAIN) || (await forgetOurs(env)).has(address);
-  const other = ours ? null : await stmt(env.DB, `SELECT 1 AS yes FROM candidates WHERE email = ?1 COLLATE NOCASE UNION ALL SELECT 1 FROM customer_addresses WHERE candidate_id <> ?2 AND (jobs_email = ?1 OR personal_email = ?1)
-    UNION ALL SELECT 1 FROM job_mailboxes WHERE address = ?1 COLLATE NOCASE AND candidate_id <> ?2 LIMIT 1`, address, row.id).first();
+  const other = ours ? null : await mailboxOfOther(env.DB, row.id, address);
   if (!ours && !other) return null;
   return !staff ? 'This address can not be used. Enter a new one that you made only for applications.' : ours ? 'This address belongs to the team or the company.' : 'This address belongs to another customer.';
 }
@@ -199,15 +212,21 @@ async function reportCopy(env, row) {
 // ---------- The state of a mailbox, one for the window and for Control ----------
 // customer: the alias of candidates. The older way, Google's permission (job_mailboxes), has the same state: it is heard when it was read to its end.
 const mailboxStateSql = (customer) => `(SELECT json_object('made', i.made_at, 'heard', i.heard_at, 'asked', i.asked_from, 'proven', i.proven_from, 'key', i.helper_key_hash IS NOT NULL, 'helper', i.helper_heard_at) FROM job_inboxes i WHERE i.candidate_id = ${customer}.id) AS inboxJson,
-  (SELECT json_object('since', g.connected_at, 'read', s.value) FROM job_mailboxes g LEFT JOIN automation_state s ON s.key = 'applydesk-mail-cursor:' || g.candidate_id WHERE g.candidate_id = ${customer}.id AND g.disconnected_at IS NULL AND g.encrypted_token <> '') AS googleJson,
+  (SELECT json_object('since', g.connected_at, 'read', s.value, 'send', g.can_send) FROM job_mailboxes g LEFT JOIN automation_state s ON s.key = 'applydesk-mail-cursor:' || g.candidate_id WHERE g.candidate_id = ${customer}.id AND g.disconnected_at IS NULL AND g.encrypted_token <> '') AS googleJson,
   EXISTS (SELECT 1 FROM matches rm JOIN applications ra ON ra.match_id = rm.id WHERE rm.candidate_id = ${customer}.id AND ra.created_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-14 days')) AS appliedLately,
+  (SELECT g.disconnected_at FROM job_mailboxes g JOIN service_mail r ON r.id = 'reconnect-' || g.candidate_id || '-' || g.connected_at WHERE g.candidate_id = ${customer}.id AND g.disconnected_at IS NOT NULL) AS stoppedAt, ${connectStateSql(customer)},
   EXISTS (SELECT 1 FROM automation_state sw WHERE sw.key = '${JOBS_ON}') AS inboxOn`;
 function mailboxStateOf(row, at = now()) {
   const inbox = jsonOr(row.inboxJson, null), google = jsonOr(row.googleJson, null), made = Boolean(inbox?.made);
   const heardAt = [inbox?.heard, google && (google.read || google.since)].filter(Boolean).sort().at(-1) || null;
   // Its helper asks four times an hour when it has something to ask, and at least every few hours.
-  const canSend = Boolean(google || (inbox?.key && inbox.helper > applydeskHoursAgo(at, 24)));
+  const canSend = Boolean(google?.send || (inbox?.key && inbox.helper > applydeskHoursAgo(at, 24)));
   const say = (state, word) => ({ state, word, heardAt, canSend, by: google ? 'google' : made ? 'forward' : null, asked: inbox?.asked || null });
+  // The email with the button is the first way (connect-link.mjs): as long as nothing was heard any other way, the state is the one of that email, also when a forwarding address waits.
+  const connect = connectStateOf(row.connectJson, at);
+  // Google does not let us in any more: the customer took it back, changed the password, or did not use it for half a year.
+  if (row.stoppedAt && !google && !inbox?.heard) return say('stopped', 'Stopped');
+  if (!google && !inbox?.heard && !inbox?.asked && connect && connect.state !== 'connected' && !(made && connect.state === 'ended')) return say(connect.state === 'ended' ? 'none' : 'asked', connect.word);
   if (!made && !google) return say('none', 'Not connected');
   if (!google && !row.inboxOn) return say('off', 'Not switched on yet');
   if (!heardAt && inbox?.asked) return say('check', 'Mail came from another mailbox');
@@ -392,8 +411,8 @@ async function mailboxBlock(env, id) {
   if (!row) fail(404, 'This customer was not found.');
   const keys = vaultKeys(env), secret = keys && await mailboxOpened(keys, 'job-inbox', id, row.secretEnc, row.keyVersion);
   const confirm = keys && row.confirmUntil > at ? jsonOr(await mailboxOpened(keys, 'job-inbox-confirm', id, row.confirmEnc, row.confirmVersion), null) : null;
-  const state = mailboxStateOf(row, at);
-  return { ...state, address: row.address, ownAddress: Boolean(row.own), gmail: /@(?:gmail|googlemail)\.com$/i.test(row.address), secret: secret ? JOBS_ADDRESS(secret) : null, secretLost: Boolean(row.secretEnc && !secret), ready: Boolean(keys), on: Boolean(row.inboxOn), test: JOBS_ADDRESS(JOBS_TEST),
+  const state = mailboxStateOf(row, at), set = jobMailboxEnabled(env), left = set ? (await connectPeople(env, [id], at))[0].left : null;
+  return { ...state, connect: connectStateOf(row.connectJson, at), address: row.address, ownAddress: Boolean(row.own), gmail: /@(?:gmail|googlemail)\.com$/i.test(row.address), secret: secret ? JOBS_ADDRESS(secret) : null, secretLost: Boolean(row.secretEnc && !secret), ready: Boolean(keys), googleSet: set, left, on: Boolean(row.inboxOn), test: JOBS_ADDRESS(JOBS_TEST),
     confirm, mails: row.mails || 0, others: row.others || 0, helper: row.helper ? { since: row.helperSince, heardAt: row.helperHeardAt, version: row.helperVersion } : null, deleting: Boolean(row.deleting) };
 }
 const mailboxRowMade = (db, id) => stmt(db, 'INSERT OR IGNORE INTO job_inboxes (candidate_id) VALUES (?)', id);
@@ -413,9 +432,14 @@ async function mailboxStaffRoute(request, env, url, user) {
   user.tracked = true;
   const row = await customerAddresses(db, id);
   if (!row) fail(404, 'This customer was not found.');
-  if (row.deleting && act !== 'key') fail(409, 'This customer asked us to delete the account. Nothing is connected any more.');
+  if (row.deleting && !['key', 'google'].includes(act)) fail(409, 'This customer asked us to delete the account. Nothing is connected any more.');
   const log = (action) => trackActivity(db, 'staff', user, action, id, at, { candidateId: id, afterWrite: true });
   const answer = async (more = {}) => json({ ...await mailboxBlock(env, id), ...more });
+  if (act === 'google') {
+    only('DELETE');
+    const revoked = await connectTeamEnd(env, id, user, at);
+    return answer({ revoked });
+  }
   if (act === 'address') {
     only('POST');
     const again = (await readJson(request, 200)).again === true, keys = vaultRequireKeys(env), secret = randomWord(22, MAILBOX_LETTERS);

@@ -79,6 +79,8 @@ async function api(request, env, url) {
   if (pathname === '/api/unsubscribe') return mailUnsubscribe(request, env, url);
   // The link that confirms a customer's personal address, or takes it off (job-inbox.mjs): no log-in, the link is the key.
   if (pathname === '/api/personal-email') return personalEmailLink(request, env, url);
+  // What Google answers to the button behind a link in our email (connect-link.mjs): the customer does not have to be logged in.
+  if (connectIsState(url)) return connectCallback(request, env, url);
   // The helper inside a job mailbox (mailbox-helper.mjs): its own key for that one mailbox.
   if (pathname.startsWith('/api/mailbox/')) return mailboxHelperRoute(request, env, url);
   // The one-time collect-login form (applydesk-connections.mjs): no sign-in; the link's token is the only key.
@@ -273,6 +275,8 @@ export function createWorker(assets) {
       }
       // The link under an HR email (outreach-read.mjs): its button is a POST, and nothing in the page needs a script.
       if (url.pathname.startsWith('/w/')) return await outreachLinkPage(request, env, url);
+      // The link that connects a customer's Gmail (connect-link.mjs).
+      if (url.pathname.startsWith(CONNECT_PATH)) return await connectLinkPage(request, env, url);
       if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405 });
       // The one-time collect-login page (applydesk-connections.mjs): never stored, never indexed, and no address is sent on as a referrer.
       if (url.pathname === '/collect-login.html') return new Response(null, { status: 308, headers: { Location: '/collect-login', 'Cache-Control': 'no-store' } });

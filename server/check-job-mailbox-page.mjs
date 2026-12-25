@@ -59,7 +59,7 @@ async function arrive(to, mailbox, from, subject, text) {
     `From: Sender <${from}>`, `To: ${mailbox}`, `Subject: ${subject}`, `Message-ID: <${ip++}@mail.example>`, 'Content-Type: text/plain; charset=utf-8', '', text].join('\r\n'));
   await worker.email({ from: envelope, to, rawSize: bytes.length, headers: new Headers(), raw: new Response(bytes).body, setReject(reason) { throw new Error(reason); }, async forward() { throw new Error('forwarded'); } }, env);
 }
-const wide = ['desk', 'phone'].flatMap((size) => ['ann', 'ben', 'cleo'].map((name) => name + size));
+const wide = ['desk', 'phone'].flatMap((size) => ['ann', 'ben', 'cleo', 'dan'].map((name) => name + size));
 for (const id of wide) {
   people[id] = person(id);
   await call('/api/account', { method: 'POST', headers: people[id] });
@@ -85,7 +85,7 @@ const fits = async (page, css, phone) => {
 };
 try {
   for (const [size, shape] of Object.entries({ desk: { width: 1280, height: 900 }, phone: { width: 390, height: 844 } })) {
-    const phone = size === 'phone', [ann, ben, cleo] = ['ann', 'ben', 'cleo'].map((name) => name + size);
+    const phone = size === 'phone', [ann, ben, cleo, dan] = ['ann', 'ben', 'cleo', 'dan'].map((name) => name + size);
     // ---------- 1. The customer's page ----------
     let page = await start(ann, '/dashboard#profile', shape);
     await page.click('#your-emails > summary');
@@ -209,7 +209,62 @@ try {
     assert.deepEqual(page.problems, []);
     await page.close();
 
-    // ---------- 5. Control ----------
+    // ---------- 5. The email with the button ----------
+    const google = { GRADHARBOUR_GOOGLE_CLIENT_ID: 'client-id', GRADHARBOUR_GOOGLE_CLIENT_SECRET: 'client-secret' };
+    Object.assign(env, google);
+    await call(`/api/staff/candidates/${dan}/addresses`, { method: 'PUT', data: { jobsEmail: dan + '.jobs@gmail.com' } });
+    write("INSERT INTO application_permissions (candidate_id, mode, revision, cv_id, profile_json, updated_at) VALUES (?, 'active', 1, '', '{}', ?)", dan, iso(-20));
+    page = await start('owner', '/staff#customers?customer=' + dan + '&tab=account', shape);
+    await page.sees(block + ' .button.primary', 'Send connect email');
+    assert.deepEqual(await page.run(`[...document.querySelectorAll('${block} .cd-ws-actions .button')].map((button) => button.textContent)`), ['Send connect email', 'Use forwarding']);
+    await picture(page, 'connect-before-' + size);
+    const before = mails.length;
+    await page.click(block + ' .button.primary', 'Send connect email');
+    await page.sees(chip, 'Connect email sent');
+    assert.deepEqual([mails.length - before, mails.at(-1).to, mails.at(-1).subject], [1, dan + '@example.com', 'Connect your job email']);
+    await page.sees(block, 'An email went out in the last 10 minutes.');
+    // The page behind the button, as the customer sees it: nobody is logged in there. The press leads to Google and nowhere else.
+    const guest = await start(ann, /https:\/\/gradharbour\.example(\/connect-email\/\S+)/.exec(mails.at(-1).text)[1], shape);
+    await guest.sees('h1', 'Connect your job email');
+    await guest.sees('body', dan + '.jobs@gmail.com');
+    assert.equal(await guest.run('document.documentElement.scrollWidth <= innerWidth'), true);
+    assert.ok(await guest.run("document.querySelector('button').getBoundingClientRect().height >= 36"));
+    await picture(guest, 'connect-page-' + size);
+    assert.deepEqual(guest.problems, []);
+    await guest.close();
+    write("UPDATE connect_links SET wrong_at = ?1, asked_at = ?2 WHERE candidate_id = ?3", iso(0), iso(-1), dan);
+    await page.reload();
+    await page.sees(chip, 'Wrong Gmail chosen');
+    await page.sees(block, 'The customer chose another Gmail.');
+    await page.sees(block + ' .button.primary', 'Send again');
+    await fits(page, block, phone);
+    await picture(page, 'connect-wrong-' + size);
+    assert.deepEqual(page.problems, []);
+    await page.close();
+    // The first customer: a Gmail to log in with, no email for applications, and a forwarding address that never heard a mail.
+    const mia = 'mia' + size, theirs = mia + '@example.com';
+    people[mia] = person(mia);
+    await call('/api/account', { method: 'POST', headers: people[mia] });
+    write(`INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, note, granted_by, granted_at, updated_by, updated_at) VALUES (?, ?, 'application-support', ?, ?, '', 'owner@example.com', ?, 'owner@example.com', ?)`, 's-' + mia, mia, iso(-20).slice(0, 10), iso(60).slice(0, 10), iso(-20), iso(-20));
+    write("INSERT INTO application_permissions (candidate_id, mode, revision, cv_id, profile_json, updated_at) VALUES (?, 'active', 1, '', '{}', ?)", mia, iso(-20));
+    await call(`/api/staff/candidates/${mia}/job-mailbox/address`, { data: { again: false } });
+    page = await start('owner', '/staff#customers?customer=' + mia + '&tab=account', shape);
+    await page.sees(block, 'we only search it for mail about applications');
+    assert.equal(await page.run(`document.querySelector('${block}').textContent.includes('Cloudflare')`), false, 'the settings of the forwarding stay with its steps');
+    await page.click(block + ' .button.primary', 'Send connect email');
+    await page.sees(chip, 'Connect email sent');
+    assert.equal(mails.at(-1).to, theirs);
+    await page.sees(block, 'An email went out in the last 10 minutes.');
+    await page.sees(block, 'we only search it for mail about applications');
+    assert.equal(await page.run(`document.querySelector('${block} .button.primary')?.textContent ?? null`), null, 'the next step is the customer\'s, not the forwarding');
+    await fits(page, block, phone);
+    await picture(page, 'first-' + size);
+    assert.deepEqual(page.problems, []);
+    await page.close();
+    for (const name of Object.keys(google)) delete env[name];
+    for (const table of ['service_mail', 'connect_links', 'customer_services']) write('DELETE FROM ' + table + ' WHERE candidate_id = ?', mia); // the counts below are about the others
+
+    // ---------- 6. Control ----------
     write('UPDATE job_inboxes SET heard_at = ? WHERE candidate_id = ?', iso(-3), ben);
     write(`INSERT INTO matches (id, candidate_id, company, role, location, url, notes, decision, created_at, decided_at) VALUES (?, ?, 'Northwind', 'Data Analyst', 'Dublin', 'https://jobs.example/1', '', 'approved', ?, ?)`, 'm-' + ben, ben, iso(-6), iso(-6));
     write("INSERT INTO applications (id, match_id, status, notes, evidence_url, created_at, updated_at, submitted_on) VALUES (?, ?, 'submitted', '', '', ?, ?, ?)", 'a-' + ben, 'm-' + ben, iso(-5), iso(-5), iso(-5).slice(0, 10));
@@ -234,6 +289,32 @@ try {
     await picture(page, 'account-none-' + size);
     assert.deepEqual(page.problems, []);
     await page.close();
+
+    // ---------- 7. Connect emails for many ----------
+    Object.assign(env, google);
+    write("INSERT OR REPLACE INTO automation_state (key, value, updated_at) VALUES ('google-connections', '82', ?)", iso(0));
+    page = await start('owner', '/staff#control', shape);
+    await page.sees('.ctl-google[data-tone=warn]', '82 of 100 Gmail connections used');
+    await page.click('.ctl-tool .button', 'Send connect emails');
+    await page.sees('.ctl-sentence', 'Send it to 1 customer.');
+    await page.sees('.ctl-outcome .cd-cv-list', dan + '.jobs@gmail.com');
+    await picture(page, 'control-connect-' + size);
+    const asked = () => one("SELECT COUNT(*) AS n FROM service_mail WHERE kind = 'connect' AND sent_at IS NULL AND candidate_id = ?", dan).n;
+    assert.equal(asked(), 0, 'the list sends nothing');
+    await page.click('.ctl-outcome .button.primary', 'Send connect email for 1 customer');
+    await page.sees('.ctl-sentence', 'Asked for 1 customer.');
+    assert.equal(asked(), 1);
+    await page.click('.ctl-outcome .button', 'Close');
+    await page.sees(line(dan) + ' .ctl-mail', 'Connect email goes out soon');
+    // The chosen ones, with the reason for each who gets none.
+    for (const who of [dan, cleo]) await page.click(line(who) + ' input[type=checkbox]');
+    await page.click('.ctl-bulk .button', 'Send connect email');
+    await page.sees('.ctl-sentence', 'There is nobody to do this for. 2 cannot get one');
+    await page.sees('.ctl-outcome', 'An email went out in the last 10 minutes.');
+    assert.deepEqual(page.problems, []);
+    await page.close();
+    write("DELETE FROM automation_state WHERE key = 'google-connections'");
+    for (const name of Object.keys(google)) delete env[name];
   }
 } finally { await browser.close(); }
 console.log('Passed the screens of the two addresses and of the job mailbox: the customer, Details, Account and Control, on a computer and on a phone.');

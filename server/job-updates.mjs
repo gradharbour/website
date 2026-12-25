@@ -148,7 +148,11 @@ function jobMailCopy(row,origin) {
   if (row.kind==='welcome') return ['Welcome to GradHarbour'+(row.name?', '+String(row.name).trim().split(/\s+/)[0].slice(0,40):''),hi+'Welcome to GradHarbour. Your account is open.\n\n'
     +'Your next step: upload your CV in your dashboard. Our team needs it before we can start.\n\n'+cvPage];
   if (row.kind==='onboarding') return ['One step left: upload your CV',hi+'You opened your GradHarbour account but have not uploaded your CV yet. Upload it and save your job preferences in your dashboard, and our team can start.\n\n'+cvPage];
-  if (row.kind==='reconnect') return ['Reconnect your job email',hi+'We can no longer read your job-search email, so we cannot see replies from employers. Please reconnect it in your dashboard, under Details. It takes about a minute, and we never ask for your password. Our team keeps preparing roles for you in the meantime.\n\n'+dashboard];
+  // link and address: made when the email goes out (connectMailLink, connect-link.mjs).
+  if (row.kind==='reconnect') return ['Reconnect your job email',hi+'We can no longer read your job-search email, so we cannot see replies from employers. Please reconnect it '+(row.link?'with this link':'in your dashboard, under Details')+'. It takes about a minute, and we never ask for your password. Our team keeps preparing roles for you in the meantime.\n\n'
+    +(row.link?row.link+'\n\nChoose '+row.address+' at Google, no other address. The link works for 7 days.':dashboard)];
+  if (row.kind==='connect') return ['Connect your job email',hi+'We use '+row.address+' for your job applications. Connect this Gmail, and we see what employers answer you. It takes about a minute, and we never ask for your password.\n\n'
+    +row.link+'\n\nChoose '+row.address+' at Google, no other address. The link works for 7 days.'];
   if (row.kind==='sent-email') return ['Application sent: '+role,hi+'We sent your application for '+role+' from your job-search email. We will show any reply from the employer in your dashboard.\n\nView your application: '+origin+'/dashboard'+customerRolePlace(row.work_id)+'\nDownload the CV we sent (log in first): '+origin+'/api/cv/'+encodeURIComponent(row.cv_id)];
   if (row.kind==='weekly' || row.kind==='monthly') return reportMailCopy(row.kind,data,hi,origin);
   if (['recruiter','interview-staff'].includes(row.kind)) {

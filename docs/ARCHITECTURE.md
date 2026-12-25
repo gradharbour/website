@@ -371,7 +371,7 @@ Keys for scripts and services:
 | `GRADHARBOUR_HEALTH_KEY` | secret | Bearer for `/api/background/health` |
 | `GRADHARBOUR_SERVICE_GATEWAY`, `GRADHARBOUR_SERVICE_GATEWAY_KEY` | secret | Address and key of the outside application gateway (`docs/APPLICATION-SERVICE.md`) |
 | `AUTOMATION_SIGNING_SECRET` | secret | Signs webhook automations |
-| `GRADHARBOUR_JOB_MAILBOX_KEY` | secret | Seals the customers' mailbox refresh tokens |
+| `GRADHARBOUR_JOB_MAILBOX_KEY` | secret | Optional. Seals the customers' mailbox refresh tokens; without it the key is derived from the vault key (label `job-mailbox`) |
 | `GRADHARBOUR_PORTAL_VAULT_KEY`, `GRADHARBOUR_PORTAL_VAULT_KEY_OLD`, `GRADHARBOUR_PORTAL_VAULT_KEY_VERSION` | secret | AES-GCM key for the portal password vault, the previous key during a rotation, and the version number. The HANDOFF lists "set the vault key" as an open step for the founder. |
 
 WhatsApp:

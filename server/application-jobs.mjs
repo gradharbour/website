@@ -199,6 +199,11 @@ async function serviceProcess(env, row, fresh) {
     await run(stmt(db,"UPDATE delegated_work SET reason='Connect your job-search mailbox to continue. Your documents are ready.',next_at=? WHERE id=?",serviceFuture(15),row.id));
     return;
   }
+  // Its mailbox is connected for reading alone: nothing is claimed that could never be sent.
+  if (job.email && !mailbox.canSend) {
+    await run(stmt(db,"UPDATE delegated_work SET reason='This employer takes applications by email, and we can not send from your mailbox.',next_at=? WHERE id=?",serviceFuture(24*60),row.id));
+    return;
+  }
   if(job.pilotBoard && !controlledSendAllowed(env,pilot,account.email,job,mailbox)) {
     await serviceSetState(db,row.id,'issue','This test account or mailbox does not match the authorised pilot pair.');
     return;
@@ -290,7 +295,8 @@ async function serviceDeliver(env, origin) {
       await run(stmt(db,'DELETE FROM service_mail WHERE id=?',row.id));
       continue;
     }
-    const specialized=jobMailCopy(row,origin);
+    const specialized=await serviceMailCopy(env,row,origin);
+    if (row.kind==='connect' && !specialized) continue;
     if (specialized) [subject,body]=specialized;
     if (row.kind === 'action') {
       subject = 'An application needs your input: ' + role;

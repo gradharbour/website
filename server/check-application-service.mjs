@@ -113,7 +113,7 @@ globalThis.fetch=async (url,options)=>{
     if(parsedUrl.pathname==='/revoke') return Response.json({});
     const form=new URLSearchParams(options.body);
     assert(form.get('code_verifier') || form.get('refresh_token'));
-    return Response.json({access_token:'access-token',refresh_token:'refresh-token',scope:'https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send'});
+    return Response.json({access_token:'access-token',refresh_token:'refresh-token',scope:'https://www.googleapis.com/auth/gmail.readonly'});
   }
   if(parsedUrl.hostname==='gmail.googleapis.com') {
     assert.equal(options.headers.authorization,'Bearer access-token');
@@ -280,6 +280,8 @@ const firstCv=sql.prepare('SELECT filename,docx_filename AS docx,docx_key AS doc
 assert.match(firstCv.filename,/^Test-Candidate-CV-.+\.pdf$/);
 assert.match(firstCv.docx,/^Test-Candidate-CV-.+\.docx$/);
 assert.equal(firstCv.docxKey,'candidate-cv-docx/'+first.find(item=>item.cvId).cvId);
+// The one Gmail a customer may connect is the one they apply with.
+sql.exec("INSERT INTO customer_addresses (candidate_id,jobs_email) VALUES ('candidate','jobsearch@example.com')");
 const auth=await jsonCall('/api/application-service/mailbox/connect',post);
 const google=new URL(auth.url);
 assert.equal(google.origin,'https://accounts.google.com');
@@ -290,6 +292,10 @@ assert.equal(returned.status,303);
 assert.match(returned.headers.get('location'),/mailbox=connected/);
 assert.match((await request(callback)).headers.get('location'),/mailbox=expired/);
 assert.equal((await jsonCall('/api/application-service/mailbox')).mailbox.address,'jobsearch@example.com');
+// A mailbox is connected for reading alone now. What is sent from it below is sent as from one that was connected before.
+const older=()=>sql.exec('UPDATE job_mailboxes SET can_send=1');
+assert.equal(sql.prepare('SELECT can_send AS send FROM job_mailboxes').get().send,0);
+older();
 assert(!sql.prepare("SELECT encrypted_token FROM job_mailboxes").get().encrypted_token.includes('refresh-token'));
 // Real employer submissions stay off unless GRADHARBOUR_SUBMISSIONS_ENABLED is exactly 'true'. The live setting in
 // wrangler.jsonc is 'true' since Deepak's written OK in chat on 15 Dec 2026 (cloud applying with Approve and submit);
@@ -548,6 +554,7 @@ assert.equal(submitted,2);
 const secondAuth=await jsonCall('/api/application-service/mailbox/connect',post);
 const secondState=new URL(secondAuth.url).searchParams.get('state');
 assert.match((await request('/api/application-service/mailbox/callback?code=test-code&state='+secondState)).headers.get('location'),/mailbox=connected/);
+older();
 await teamSave({revision:(await details()).service.revision,dailyLimit:20});
 vacancies=vacancies.filter(job=>job.requisition!=='job-6');
 vacancies.push({...job,requisition:'stale-retry',url:'https://jobs.example.com/stale-retry'});
@@ -770,6 +777,7 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
     put('customer_addresses',{candidate_id:c,jobs_email:'apply-'+tag+'@mail.example',jobs_at:at,jobs_by:'customer',personal_email:'home-'+tag+'@mail.example',personal_at:at,personal_by:'customer'});
     put('job_inboxes',{candidate_id:c,secret_hash:'hash-'+tag,made_at:at,made_by:'owner@example.com',proven_from:'apply-'+tag+'@mail.example',proven_at:at});
     put('job_inbox_ids',{id:tag.padStart(32,'1'),candidate_id:c,heard_at:at});
+    put('connect_links',{candidate_id:c,token_hash:tag.padStart(64,'1'),mail_id:'connect-'+tag,asked_at:at,asked_by:'owner@example.com'});
     put('employer_mails',{id:tag.padStart(32,'0'),candidate_id:c,message_id:'gmail-'+tag,application_id:a,choices_json:JSON.stringify([a]),sender:'hr@employer.example',subject:'Answer for '+name,said:'Dear '+name+', we decided',
       label:'unclear',why:'unclear',before_json:'{"status":"submitted"}',update_id:'upd-'+tag,task_id:'mail-task',decided_by:'owner@example.com'});
     put('applydesk_autopilot',{candidate_id:c,running:1,daily_cap:17,team_decides:1,team_consent_at:at,team_consent_channel:'email',team_confirmed_at:at,started_at:at});
@@ -1072,12 +1080,13 @@ async function pilotConnect(expected) {
   const consent=await jsonCall('/api/application-service/mailbox/connect',post);
   const url=new URL(consent.url);
   assert.equal(url.searchParams.get('redirect_uri'),origin+'/api/application-service/mailbox/callback');
-  assert.equal(url.searchParams.get('scope'),'https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send');
+  assert.equal(url.searchParams.get('scope'),'https://www.googleapis.com/auth/gmail.readonly');
   const result=await request('/api/application-service/mailbox/callback?code=test-code&state='+url.searchParams.get('state'));
   assert.equal(new URL(result.headers.get('location')).searchParams.get('mailbox'),expected);
+  older();
 }
 testGmailProfile='unexpected@example.com';
-await pilotConnect('unconnected');
+await pilotConnect('wrong');
 testGmailProfile=pilotConfig.mailbox;
 await pilotConnect('connected');
 env.GRADHARBOUR_PILOT_DELIVERY_ENABLED='false';

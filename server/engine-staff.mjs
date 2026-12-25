@@ -58,12 +58,13 @@ const ENGINE_RUN = `e.id, e.candidate_id AS customer, e.agent, e.order_id AS ord
 async function engineOverview(env, customer) {
   const db = gatherReads(env.DB); // reads asked for together go as one call
   const at = now(), today = todayInDublin();
-  const [rows, services, shared, agents, spend, usage, newest] = await Promise.all([
+  const [rows, services, shared, agents, spend, usage, newest, google] = await Promise.all([
     customer ? engineRowsOf(db, [customer]) : all(stmt(db, `SELECT ${ENGINE_STAFF_ROW} WHERE c.id IN (SELECT candidate_id FROM applydesk_autopilot UNION SELECT candidate_id FROM customer_services WHERE removed_at IS NULL AND expires_on >= ?1)
       ORDER BY a.running IS NOT 1, name, c.id LIMIT ${ENGINE_LIST + 1}`, today)),
     liveAccessByCustomer(db, today), engineSharedRow(db),
     all(stmt(db, "SELECT name, last_seen_at AS lastSeenAt, app_version AS version, next_run_at AS nextRunAt FROM agent_keys WHERE scope = 'all' AND revoked_at IS NULL ORDER BY last_seen_at DESC, name")),
     crmSetting(db, 'spend'), stmt(db, "SELECT used FROM ops_usage WHERE day = ?1 AND kind = 'cloud-run'", founderDay(at)).first(), liveLastNumber(db),
+    stmt(db, `SELECT ${connectUsedSql} AS used`).first(),
   ]);
   if (customer && !rows.length) fail(404, 'No customer has this ID.');
   const people = rows.slice(0, ENGINE_LIST).filter((row) => customer || !row.deleting);
@@ -97,7 +98,7 @@ async function engineOverview(env, customer) {
       cvScore: scoreOf.get(row.id)?.score ?? null, cvLimits: { goal: merged['resume.limits.aim'], lowest: merged['resume.limits.ats'] }, visaEnded: applydeskDayPast(about.visa), endedOn: about.ends && about.ends < today ? about.ends : null, facts: row.facts, mailbox: mailboxStateOf(row, at), changed: engineLastChange(row) };
   });
   return json({ at, logId: newest, catalogue: ENGINE_CATALOGUE, groups: ENGINE_GROUPS, customers, more: rows.length > ENGINE_LIST,
-    tool: { agents, reads: agents.some((item) => item.version), runsToday: usage?.used || 0, runsMost: spend.cloudRuns } });
+    tool: { agents, reads: agents.some((item) => item.version), runsToday: usage?.used || 0, runsMost: spend.cloudRuns, google: { ready: jobMailboxEnabled(env), used: google.used, most: CONNECT_MOST } } });
 }
 
 // ---------- Runs ----------

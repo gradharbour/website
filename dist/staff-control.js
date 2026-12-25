@@ -111,7 +111,7 @@ function tr(row) {
     td('fit', 'Lowest fit', cell(row, 'schedule.min_fit', row.minFit, 'Lowest fit saved')),
     td('jobs', 'Jobs found', cell(row, 'gh.jobs', row.jobs.mode, 'Jobs found saved'), row.jobs.waiting ? el('button', { type: 'button', class: 'crm-link', 'data-id': row.id + ':found', text: '+' + (row.jobs.waiting > 99 ? '99' : row.jobs.waiting), 'aria-label': plural(row.jobs.waiting, 'found job') + ' of ' + who + ' to look at', onclick: () => found(row) }) : null),
     td('score', 'CV score', Number.isFinite(score) ? el('span', { class: 'ctl-score', 'data-tone': tone, 'data-tip': 'ATS Hound, the average of the CVs of the last 30 days. ' + scoreWord(score, 'ats-hound', row.cvLimits) + ': goal ' + row.cvLimits.goal + ', lowest ' + row.cvLimits.lowest + '.', tabindex: '0', text: String(score) }) : el('span', { text: '-', 'aria-label': 'None yet' })),
-    td('mail', 'Mailbox', el('button', { type: 'button', class: 'crm-link', 'data-id': row.id + ':mailbox', 'data-tone': ['silent', 'check'].includes(row.mailbox.state) ? 'warn' : null, text: row.mailbox.word, 'aria-label': 'Mailbox of ' + who + ': ' + row.mailbox.word, onclick: () => go(row, 'account', { part: 'Job mailbox' }) })),
+    td('mail', 'Mailbox', el('button', { type: 'button', class: 'crm-link', 'data-id': row.id + ':mailbox', 'data-tone': ['silent', 'check', 'stopped'].includes(row.mailbox.state) ? 'warn' : null, text: row.mailbox.word, 'aria-label': 'Mailbox of ' + who + ': ' + row.mailbox.word, onclick: () => go(row, 'account', { part: 'Job mailbox' }) })),
     td('more', '', el('button', { type: 'button', class: 'button secondary compact ctl-set', 'data-id': row.id + ':settings', text: 'Settings', 'aria-label': 'Settings of ' + who, onclick: settings }),
       menu(row.id + ':more', 'More', () => [item('Settings', settings, { class: 'cd-pop-item ctl-wide' }), row.running ? item('Run now', () => askMany('run', [row.id])) : null, item('Overview', () => go(row, 'overview')), item('Details', () => go(row, 'details')), item('Jobs applied', () => go(row, 'jobs')), item('CVs', () => go(row, 'resume')), item('Reports and emails', () => go(row, 'emails')),
         item('Messages', () => document.dispatchEvent(new CustomEvent('gh:open-message', { detail: { name: row.email } }))), item('Their runs', () => setView('runs', { customer: row.id })), item('Jobs found', () => found(row)),
@@ -148,14 +148,16 @@ function paintStrip() {
     el('button', { type: 'button', 'data-id': 'strip:' + words, 'aria-pressed': pressed === undefined ? null : String(pressed), onclick: run }, el('strong', { text: String(n) }), ' ' + words))));
 }
 function paintTool() {
-  const { agents, reads, runsToday, runsMost } = s.tool, tool = agents.find((one) => one.version) || agents[0];
+  const { agents, reads, runsToday, runsMost, google } = s.tool, tool = agents.find((one) => one.version) || agents[0];
   const on = agents.filter((one) => Date.now() - Date.parse(one.lastSeenAt || 0) < 5 * 60000 || Date.parse(one.nextRunAt || 0) > Date.now()).length;
   const words = !tool ? ['No tool is connected yet. Add a computer under Team.'] : [[tool.name, tool.version].filter(Boolean).join(' '), tool.lastSeenAt ? 'last seen ' + shortWhen(tool.lastSeenAt) : 'never seen', tool.nextRunAt && Date.parse(tool.nextRunAt) > Date.now() ? 'next run ' + shortWhen(tool.nextRunAt) : '',
     reads ? '' : 'it does not read these settings yet', runsToday ? runsToday + ' of ' + plural(runsMost, 'cloud run') + ' today' : '', on > 1 ? on + ' computers are on' : on ? '' : 'no computer is on, an order waits up to 24 hours'];
   // More than fit in one question: first those who can be asked for now and were not asked for yet, so the next press takes the rest.
   const running = s.rows.filter((row) => row.running), free = running.length > MOST ? running.filter((row) => row.state === 'running' && !row.now && !row.orders.length) : [], next = free.length ? free : running;
-  keepFocus(part.tool, () => part.tool.replaceChildren(el('p', { class: 'cd-ws-sub', text: words.filter(Boolean).join(' · ') }),
-    el('button', { type: 'button', class: 'button secondary compact', 'data-id': 'run-now', text: 'Run now', disabled: !running.length, 'aria-label': 'Run now for the running customers', onclick: () => askMany('run', next.slice(0, MOST).map((row) => row.id), next.length - MOST) })));
+  keepFocus(part.tool, () => part.tool.replaceChildren(...[el('p', { class: 'cd-ws-sub', text: words.filter(Boolean).join(' · ') }),
+    el('button', { type: 'button', class: 'button secondary compact', 'data-id': 'run-now', text: 'Run now', disabled: !running.length, 'aria-label': 'Run now for the running customers', onclick: () => askMany('run', next.slice(0, MOST).map((row) => row.id), next.length - MOST) }),
+    google.ready && s.rows.some(TESTS.mailbox) ? el('button', { type: 'button', class: 'button secondary compact', 'data-id': 'connect-all', text: 'Send connect emails', 'aria-label': 'Send connect emails to the customers without a mailbox', onclick: () => askMany('connect', null) }) : null,
+    google.used ? el('p', { class: 'cd-ws-sub ctl-google', 'data-tone': google.used >= google.most * 0.8 ? 'warn' : null, text: google.used + ' of ' + google.most + ' Gmail connections used' + (google.used >= google.most ? '. No more connect emails go out until Google has reviewed our app.' : google.used >= google.most * 0.8 ? '. Google has to review our app before the next ones. Start that now.' : '') }) : null].filter(Boolean)));
 }
 function paintRows() {
   const rows = seen();
@@ -298,11 +300,13 @@ async function takeBack(row, order) {
 // ---------- Many customers ----------
 // Preview and result are the same question to the server, once with preview: true. The words of a refusal are the server's.
 const WHY = { 'missing-cv': 'CV missing', 'no-facts': 'details missing', 'service-off': 'applications are off', off: 'applications are off', 'service-ended': 'service ended', ended: 'service ended', visa: 'permission to work ended', deleting: 'being deleted', stopped: 'stopped', paused: 'paused',
-  'not-started': 'not started', open: 'already asked', changed: 'changed by somebody else just now', scores: 'the goal would lie under the lowest score', unknown: 'not found' };
+  'not-started': 'not started', open: 'already asked', changed: 'changed by somebody else just now', scores: 'the goal would lie under the lowest score', unknown: 'not found',
+  address: 'the address is not at Gmail', team: 'the address belongs to the team', soon: 'asked a few minutes ago', asked: 'the last email still works', blocked: 'nobody may act for them now', full: 'all Gmail connections are used' };
 const MANY = {
   start: { title: 'Start', ask: 'Start for', done: 'Started for', no: 'cannot start', same: ['is running already', 'are running already'], button: 'Start', change: { running: true }, more: 'Each of them gets an email.' },
   pause: { title: 'Pause', ask: 'Pause for', done: 'Paused for', no: 'cannot be paused', same: ['is not running', 'are not running'], button: 'Pause', change: { running: false }, more: 'Nothing new is done for them until somebody starts them again. Each of them gets an email.' },
   run: { title: 'Run now', ask: 'Ask for a run for', done: 'Asked for', no: 'cannot be asked for', same: ['', ''], button: 'Ask', more: 'The tool begins with its next look.' },
+  connect: { title: 'Send connect email', ask: 'Send it to', done: 'Asked for', no: 'cannot get one', same: ['has a mailbox already', 'have a mailbox already'], button: 'Send connect email', more: 'The emails go out in the next minutes. The button in each one works for 7 days, and it ends the button of an older email.' },
   change: { title: 'Change a setting', ask: 'Change it for', done: 'Changed for', no: 'cannot be changed', same: ['has this value already', 'have this value already'], button: 'Change' },
   copy: { title: 'Copy the settings from', ask: 'Copy to', done: 'Copied to', no: 'cannot be changed', same: ['has the same already', 'have the same already'], button: 'Copy', more: 'Their own values are replaced. The notes for the writer stay as they are.' },
   clear: { title: 'Use the shared values', ask: 'Use the shared values for', done: 'The shared values count for', no: 'cannot be changed', same: ['has no own value', 'have no own value'], button: 'Use the shared values', change: { clear: 'all' }, more: 'All their own values go, the notes for the writer too.' },
@@ -320,18 +324,22 @@ async function askServer(kind, ids, change, preview) {
     const { asked, refused } = await api(ENGINE + '/orders', { method: 'POST', data: { preview, kind: 'run', customers: ids } });
     return { changed: asked.map((one) => one.customer), refused: refused.map((one) => ({ ...one, id: one.customer })), orders: asked };
   }
+  if (kind === 'connect') {
+    const { customers, refused, rest } = await api('/api/staff/connect-emails', { method: 'POST', data: { preview, customers: ids } });
+    return { changed: customers.map(({ id }) => id), refused, people: customers, rest };
+  }
   const { customers, refused } = await api(ENGINE + '/bulk', { method: 'POST', data: { preview, customers: ids.map((id) => ({ id, version: rowOf(id)?.version || '0.0' })), change } });
   return { changed: customers, refused };
 }
 
-// rest: how many more there are than fit in one question.
+// rest: how many more there are than fit in one question. ids null: everybody it can be for, which the server knows (connect).
 function askMany(kind, ids, rest = 0) {
   const words = MANY[kind], names = new Map(s.rows.map((row) => [row.id, row.name]));
   const choose = el('div', { class: 'es-sheet ctl-choose' }), out = el('div', { class: 'ctl-outcome', role: 'status', tabindex: '-1' });
   let ticket = 0;
   const from = startedFrom();
-  openSheet({ kicker: plural(ids.length, 'customer') + ' chosen', title: words.title, body: [choose, out], closed: () => giveBack(from) });
-  const why = (refused) => { const list = refused.filter((one) => one.code !== 'same'); return list.length ? shortList(list.map((one) => el('li', {}, el('div', { class: 'cd-cv-main' }, el('strong', { text: names.get(one.id) || one.id }), el('span', { class: 'cd-ws-sub', text: one.why })))), '') : null; };
+  openSheet({ kicker: ids ? plural(ids.length, 'customer') + ' chosen' : 'Customers without a mailbox', title: words.title, body: [choose, out], closed: () => giveBack(from) });
+  const why = (refused) => { const list = refused.filter((one) => one.code !== 'same'); return list.length ? shortList(list.map((one) => el('li', {}, el('div', { class: 'cd-cv-main' }, el('strong', { text: names.get(one.id) || one.name || one.id }), el('span', { class: 'cd-ws-sub', text: one.why })))), '') : null; };
   const failedWith = (error, again) => out.replaceChildren(el('p', { class: 'cd-said', role: 'alert', 'data-error': true, text: error.message }), act('Try again', again));
 
   async function look(change) {
@@ -339,14 +347,14 @@ function askMany(kind, ids, rest = 0) {
     out.replaceChildren(note('Looking who this is for…'));
     try {
       await s.reading?.catch(() => {}); // straight after another change: with the versions that change made
-      const { changed, refused } = await askServer(kind, ids, change, true);
+      const { changed, refused, people, rest: left = rest } = await askServer(kind, ids, change, true);
       if (mine !== ticket || !out.isConnected) return;
-      const press = el('button', { type: 'button', class: 'button primary', text: words.button + (changed.length ? ' for ' + plural(changed.length, 'customer') : ''), onclick: () => commit(change, press) });
-      out.replaceChildren(el('p', { class: 'ctl-sentence', text: sentence(kind, changed.length, refused) }), ...[why(refused), changed.length && words.more ? note(words.more) : null, rest > 0 ? note(rest + (rest === 1 ? ' more is' : ' more are') + ' running. Press "' + words.title + '" again for them.') : null, changed.length ? el('div', { class: 'cd-ws-actions' }, press) : null].filter(Boolean));
+      const press = el('button', { type: 'button', class: 'button primary', text: words.button + (changed.length ? ' for ' + plural(changed.length, 'customer') : ''), onclick: () => commit(change, press, people ? changed : ids) });
+      out.replaceChildren(el('p', { class: 'ctl-sentence', text: sentence(kind, changed.length, refused) }), ...[people?.length ? shortList(people.map((one) => el('li', {}, el('div', { class: 'cd-cv-main' }, el('strong', { text: one.name }), el('span', { class: 'cd-ws-sub', text: one.address })))), '') : null, why(refused), changed.length && words.more ? note(words.more) : null, left > 0 ? note(left + (left === 1 ? ' more is' : ' more are') + (people ? ' left' : ' running') + '. Press "' + words.title + '" again for them.') : null, changed.length ? el('div', { class: 'cd-ws-actions' }, press) : null].filter(Boolean));
       if (!choose.childElementCount) press.focus({ preventScroll: true });
     } catch (error) { if (mine === ticket) failedWith(error, () => look(change)); }
   }
-  async function commit(change, press) {
+  async function commit(change, press, ids) {
     press.disabled = true;
     try {
       const { changed, refused, orders = [] } = await askServer(kind, ids, change, false);
@@ -401,7 +409,7 @@ function paintBulk() {
   const lead = async ({ currentTarget }) => { if (await chooseLead(currentTarget, ids.map(rowOf))) { s.picked.clear(); paintRows(); } };
   keepFocus(part.bulk, () => part.bulk.replaceChildren(el('strong', { class: 'ct-bulk-count', role: 'status', text: many ? count + ' chosen, at most ' + MOST : count + ' chosen' }),
     el('div', { class: 'ctl-bulk-row' }, on < shown.length ? el('button', { type: 'button', class: 'button secondary compact', 'data-id': 'bulk:all', text: 'All ' + shown.length + ' shown', onclick: () => chooseShown(true) }) : null,
-      button('start', 'Start'), button('pause', 'Pause'), button('run', 'Run now'), button('change', 'Change'), button('lead', 'Lead', lead), button('copy', 'Copy from'), button('clear', 'Use shared values')),
+      button('start', 'Start'), button('pause', 'Pause'), button('run', 'Run now'), button('connect', 'Send connect email'), button('change', 'Change'), button('lead', 'Lead', lead), button('copy', 'Copy from'), button('clear', 'Use shared values')),
     el('button', { type: 'button', class: 'button secondary compact ctl-clear', 'data-id': 'bulk:none', text: 'Clear', 'aria-label': 'Choose nobody', onclick: () => { s.picked.clear(); paintRows(); part.all.focus(); } })));
 }
 

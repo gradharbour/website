@@ -260,7 +260,7 @@ No binding or secret is needed to receive mail.
 
 ## Job mailboxes
 
-`docs/JOB-MAILBOX.md` is the one page: the two settings a founder makes once in Cloudflare, how a mailbox is connected, and what to do when one goes quiet. In short: each customer can have an email for applications (on the CV and in forms) and a personal one that gets a copy of the reports. The mailbox of the first one forwards to a secret address `jobs+...@gradharbour.com`; the Worker reads each mail with the rules of the employer emails and moves the role. Owners and admins see and change it under the customer, Account, "Job mailbox". Control has the column "Mailbox". The task "Job mailbox is silent" comes once, after 2 days without a mail while applications wait.
+`docs/JOB-MAILBOX.md` is the one page: the steps a founder does once at Google and in Cloudflare, how a mailbox is connected, and what to do when one stops or goes quiet. In short: the first way is "Send connect email", for one customer under Account or for many in Control: the customer presses one button and we may read that Gmail, for at most 100 people until Google has reviewed our app. The other way is forwarding: each customer can have an email for applications (on the CV and in forms) and a personal one that gets a copy of the reports. The mailbox of the first one forwards to a secret address `jobs+...@gradharbour.com`; the Worker reads each mail with the rules of the employer emails and moves the role. Owners and admins see and change it under the customer, Account, "Job mailbox". Control has the column "Mailbox". The task "Job mailbox is silent" comes once, after 2 days without a mail while applications wait.
 
 ## Alerts, backups and retention
 
@@ -352,7 +352,8 @@ Cloudflare D1 Time Travel also keeps 7 days of database history (`npx wrangler d
 | `GRADHARBOUR_RESEND_KEY` | Sends email through Resend (codes, team and alert email) |
 | `GRADHARBOUR_BRIDGE_KEY` | Signs the company Gmail bridge (`docs/crm-bridge.gs`) |
 | `GRADHARBOUR_PORTAL_VAULT_KEY` (`_OLD`, `_VERSION`) | Seals job-site logins in the vault |
-| `GRADHARBOUR_JOB_MAILBOX_KEY` | Seals the job mailbox Google grant |
+| `GRADHARBOUR_GOOGLE_CLIENT_ID`, `GRADHARBOUR_GOOGLE_CLIENT_SECRET` | The connection of a customer's Gmail (`docs/JOB-MAILBOX.md`) |
+| `GRADHARBOUR_JOB_MAILBOX_KEY` | Not needed any more: without it the key comes out of the key of the vault. A value that is set still counts first |
 | `GRADHARBOUR_FEED_KEY` | Signs the Contacts scraper feed |
 | `GRADHARBOUR_HEALTH_KEY` | Reads `/api/background/health` |
 | `GRADHARBOUR_SERVICE_RUN_KEY`, `GRADHARBOUR_SERVICE_GATEWAY_KEY` | The application service runner and gateway |

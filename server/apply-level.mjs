@@ -24,13 +24,19 @@ async function applyRole(env, user, { match = null, cv = null, customer = null }
   return row || null;
 }
 
+// Whether this person has a role of the customer to work on: { customer }, or null.
+async function applyCustomer(env, user, customer) {
+  const [text, value] = applyScope(await workTeam(env), user.email);
+  return await stmt(env.DB, `SELECT q.candidate_id AS customer FROM applydesk_queue q WHERE q.candidate_id = ?1 AND ${QUEUE_SHOWN} AND ${text.replaceAll('??', '?2')} LIMIT 1`, customer, value).first() || null;
+}
+
 // Asked by api() (worker.mjs) before every request that needs 'apply' and comes from somebody without 'ops'. The two lists narrow themselves. Any
 // other address must name a role in scope; an address this function does not know is refused, so a new route is closed until it is written here.
 async function applyGate(env, url, user) {
   const path = url.pathname.slice('/api/staff/'.length), part = (pattern) => path.match(pattern)?.slice(1).map((text) => text && decodePath(text));
   if (path === 'apply-queue' || path === 'apply-queue/count') return;
-  const [match] = part(/^(?:apply-queue|roles)\/([^/]+)(?:\/[a-z]+)?$/) || [], [cv] = part(/^cvs\/([^/]+)(?:\/(?:word|letter\.docx|letter\.pdf))?$/) || [], [customer, file] = part(/^candidates\/([^/]+)\/cv\/([^/]+)$/) || [];
-  const found = match || cv || file ? await applyRole(env, user, match ? { match } : { cv: cv || file, customer: customer || null }) : null;
+  const [match] = part(/^(?:apply-queue|roles)\/([^/]+)(?:\/[a-z]+)?$/) || [], [cv] = part(/^cvs\/([^/]+)(?:\/(?:word|letter\.docx|letter\.pdf))?$/) || [], [customer, file] = part(/^candidates\/([^/]+)\/cv\/([^/]+)$/) || [], [whose] = part(/^candidates\/([^/]+)\/connect-email$/) || [];
+  const found = whose ? await applyCustomer(env, user, whose) : match || cv || file ? await applyRole(env, user, match ? { match } : { cv: cv || file, customer: customer || null }) : null;
   if (!found) fail(404, APPLY_NOT_YOURS);
   // The queue says itself why nobody may work for a customer now. A CV, the timeline and the notes stay shut as well.
   if (!path.startsWith('apply-queue/')) await applydeskRequireEligible(env.DB, user, found.customer);
