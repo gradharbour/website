@@ -136,9 +136,10 @@ body.staff-page .portal-panel > .s-fold > p { margin: 0 0 6px; color: var(--mute
   body.staff-page .s-activity-form > label:first-child { grid-column: 1 / -1; }
 }
 @media (min-width: 700px) {
-  body.staff-page .s-member { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 16px; }
+  /* The buttons take three fifths at most and wrap then: on a tablet with the menu open they had left no room for the name. */
+  body.staff-page .s-member { display: grid; grid-template-columns: minmax(0, 1fr) fit-content(60%); align-items: center; column-gap: 16px; }
   body.staff-page .portal-list > .s-member > * { grid-column: 1; margin-block: 0; }
-  body.staff-page .portal-list > .s-member > .portal-actions { grid-area: 1 / 2 / span 2; }
+  body.staff-page .portal-list > .s-member > .portal-actions { grid-area: 1 / 2 / span 2; justify-content: end; }
 }
 
 /* Workflow (staff-workflow.js, staff-canvas.js; the map's other styles are in staff-crm.css). The stage has the shape of the map, so there is

@@ -72,6 +72,8 @@ try {
   async function walk(what, size, menu) {
     const page = await browser.open('olga', '/staff', size);
     await page.sees('#my-work .wk-line');
+    // WIDE=1: letters as wide as on a computer with other fonts (GitHub's are wider than those of Windows).
+    if (process.env.WIDE) await page.run("document.documentElement.style.setProperty('letter-spacing', '.45px')");
     if (menu === 'open' && size.width < 1024) await page.click('#staff-side-toggle');
     assert.equal(await page.run("['s-side-off', 's-side-min'].find((name) => document.documentElement.classList.contains(name)) ?? 'open'"), menu, what);
     const pages = await page.run("[...document.querySelectorAll('#staff-tabs a:not([hidden])')].map((link) => link.hash.slice(1))");
