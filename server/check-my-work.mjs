@@ -242,7 +242,11 @@ try {
   assert.doesNotMatch(await calm.text('#my-work .wk-body'), /Nobody’s/, 'a line of nobody in my own list');
   // Undo after somebody else changed it takes nothing back, and says so.
   // The menu asks who is on the team, and the answer is slow. The list is read again meanwhile, and waits: the pressed button stays, so the menu opens at it.
+  // An answer that Refresh asked for before is drawn meanwhile. The pressed button is gone then, and the menu opens where it was.
   browser.late('olga', 'GET /api/staff/work/team', 1500);
+  browser.late('olga', 'GET /api/staff/work', 700);
+  await calm.click('#my-work .wk-tools button', 'Refresh');
+  browser.late('olga', 'GET /api/staff/work');
   await calm.run(`document.querySelector('${line('role b-1')}').focus()`);
   await calm.press('g');
   sql.exec("UPDATE applydesk_queue SET due_on = '" + day(-1) + "' WHERE match_id = 'b-1'");
@@ -284,6 +288,22 @@ try {
   await calm.run("location.hash = '#my-work'");
   await calm.sees('[data-part="shared"] .wk-line[data-id="role free"]');
   browser.answer('olga', 'GET /api/staff/work');
+
+  // ---------- The Apply queue with slow answers: the role is drawn again when more about it comes, and the menu that was asked for before opens all the same ----------
+  sql.exec("UPDATE applydesk_queue SET state = 'ready-to-apply' WHERE match_id = 'free'; UPDATE matches SET decision = 'approved' WHERE id = 'free'");
+  browser.late('olga', 'GET /api/staff/work/team', 3500);
+  browser.late('olga', 'GET /api/staff/apply-queue/free/cloud', 2000);
+  const slow = await browser.open('olga', '/staff#apply-queue?match=free');
+  await slow.click(queued('free') + ' button', 'More');
+  await slow.click(queued('free') + ' button', 'Give to');
+  await slow.click(option, 'Anna');
+  await slow.sees('.wk-toast', 'now with Anna');
+  browser.late('olga', 'GET /api/staff/work/team');
+  browser.late('olga', 'GET /api/staff/apply-queue/free/cloud');
+  await slow.click('.wk-undo');
+  await slow.sees('.wk-toast', 'Undone.');
+  await fits(slow, 'the Apply queue with slow answers');
+  await slow.close();
   calm.problems.length = 0; // the refused answer
 
   // ---------- "Bookings": website messages, chats and own tasks, nothing more ----------

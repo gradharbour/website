@@ -240,20 +240,22 @@ export async function giveLeads(customers, to) {
 // ---------- The menu ----------
 const NOBODY = 'nobody';
 // The drop-down of staff-pick.js, opened at the button that was pressed. Resolves with the choice, or with null when it was closed.
-function chooseAt(button, label, choices, value) {
+// place: where it stood when it was pressed. It can be drawn anew while the team is on its way.
+function chooseAt(button, place, label, choices, value) {
   return new Promise((done) => {
-    const at = button.getBoundingClientRect(), root = pick(label, 'work', { value, choices, required: true });
+    const here = button.isConnected, before = document.activeElement, at = here ? button.getBoundingClientRect() : place.at, root = pick(label, 'work', { value, choices, required: true });
     let chosen = null;
     root.classList.add('wk-float');
     for (const [key, size] of [['--x', at.left], ['--y', at.top], ['--w', at.width], ['--h', at.height]]) root.style.setProperty(key, Math.round(size) + 'px');
     // Inside a window that is open, else what is behind it could not be pressed.
-    (button.closest('dialog, .d-sheet') || document.body).append(root);
+    (place.inside || document.body).append(root);
     root.field.addEventListener('change', () => { chosen = root.field.value; });
     root.querySelector('.pick-pop').addEventListener('toggle', ({ newState }) => {
       if (newState !== 'closed') return;
       const held = root.contains(document.activeElement) || document.activeElement === document.body;
       root.remove();
-      if (held && button.isConnected) button.focus({ preventScroll: true });
+      const back = here ? button : before; // the list that drew the button anew gave the keyboard to the new one
+      if (held && back?.isConnected) back.focus({ preventScroll: true });
       done(chosen);
     });
     root.opener.click();
@@ -261,9 +263,20 @@ function chooseAt(button, label, choices, value) {
 }
 // How much somebody has: "31 open, 7 of 10 today", or who works for them.
 const load = ({ away, open, rolesToday, limit }) => (away ? 'away: ' + (away.cover ? workName(away.cover) + ' covers' : 'nobody covers') : open + ' open' + (limit ? ', ' + rolesToday + ' of ' + limit + ' today' : ''));
+// Who is on the team, and the place of the pressed button. Null when that did not load, or when somebody went on with something else and the button is gone.
 async function teamFor(button) {
+  const place = { at: button.getBoundingClientRect(), inside: button.closest('dialog, .d-sheet') }, page = location.hash;
+  let wentOn = false;
+  const goOn = () => { wentOn = true; };
+  for (const name of ['pointerdown', 'keydown']) document.addEventListener(name, goOn, true);
   button.setAttribute('aria-busy', 'true');
-  try { return await beforeList(staffTeam()); } catch (error) { workToast('The team did not load: ' + error.message, { bad: true }); return null; } finally { button.removeAttribute('aria-busy'); }
+  try {
+    const team = await beforeList(staffTeam());
+    return button.isConnected || (!wentOn && location.hash === page && (!place.inside || place.inside.isConnected)) ? { ...team, place } : null;
+  } catch (error) { workToast('The team did not load: ' + error.message, { bad: true }); return null; } finally {
+    for (const name of ['pointerdown', 'keydown']) document.removeEventListener(name, goOn, true);
+    button.removeAttribute('aria-busy');
+  }
 }
 const oneOf = (values) => { const all = new Set(values.map((value) => value ?? null)); return all.size === 1 ? [...all][0] : null; };
 function choicesOf(people, lead) {
@@ -273,31 +286,31 @@ function choicesOf(people, lead) {
 }
 export async function openGive(button, items) {
   const team = await teamFor(button);
-  if (!team || !button.isConnected) return null;
+  if (!team) return null;
   const lead = oneOf(items.map((item) => item.lead)), has = oneOf(items.map((item) => item.own || item.lead));
   const people = team.people.filter(({ role }) => role !== 'bookings' || !items.some(({ kind }) => ['role', 'support', 'call'].includes(kind)));
   const leads = items.some((item) => item.lead);
-  const to = await chooseAt(button, 'Give to', [...choicesOf(people, lead), { value: NOBODY, label: leads ? 'Nobody (back to the lead)' : 'Nobody (shared list)' }], has || '');
+  const to = await chooseAt(button, team.place, 'Give to', [...choicesOf(people, lead), { value: NOBODY, label: leads ? 'Nobody (back to the lead)' : 'Nobody (shared list)' }], has || '');
   return to === null ? null : giveItems(items, to === NOBODY ? null : to);
 }
 export async function openLeads(button, customers) {
   const team = await teamFor(button);
-  if (!team || !button.isConnected) return null;
+  if (!team) return null;
   const lead = oneOf(customers.map((row) => row.lead));
-  const to = await chooseAt(button, 'Lead', [...choicesOf(team.people.filter(({ role }) => role !== 'bookings'), null), { value: NOBODY, label: 'Nobody' }], lead || (customers.every((row) => !row.lead) ? NOBODY : ''));
+  const to = await chooseAt(button, team.place, 'Lead', [...choicesOf(team.people.filter(({ role }) => role !== 'bookings'), null), { value: NOBODY, label: 'Nobody' }], lead || (customers.every((row) => !row.lead) ? NOBODY : ''));
   return to === null || (to === NOBODY ? null : to) === lead && customers.every((row) => (row.lead ?? null) === lead) ? null : giveLeads(customers, to === NOBODY ? null : to);
 }
 export async function openDue(button, items) {
   const team = await teamFor(button);
-  if (!team || !button.isConnected) return null;
+  if (!team) return null;
   const own = items.some(({ due }) => due);
-  const day = await chooseAt(button, 'Due day', [{ value: team.today, label: 'Today' }, { value: team.nextWorkday, label: 'Next working day', more: dayLabel(team.nextWorkday) }, { value: 'choose', label: 'Choose a day' },
+  const day = await chooseAt(button, team.place, 'Due day', [{ value: team.today, label: 'Today' }, { value: team.nextWorkday, label: 'Next working day', more: dayLabel(team.nextWorkday) }, { value: 'choose', label: 'Choose a day' },
     ...(own ? [{ value: 'usual', label: items.every(({ kind }) => kind === 'task') ? 'No due day' : 'The usual day' }] : [])], '');
-  if (day === 'choose') return chooseDay(button, team.today, items);
+  if (day === 'choose') return chooseDay(button, team.place, team.today, items);
   return day === null ? null : giveItems(items, undefined, { due: day === 'usual' ? null : day });
 }
 // A small form at the button, with one date.
-function chooseDay(button, today, items) {
+function chooseDay(button, place, today, items) {
   return new Promise((done) => {
     const day = el('input', { type: 'date', name: 'day', required: true, min: today, max: '2100-12-31', value: today });
     const pop = el('form', { class: 'cd-pop is-form wk-day', popover: 'auto', 'aria-label': 'Due day' }, el('label', {}, 'Due day', day), el('button', { type: 'submit', class: 'button primary compact', text: 'Set the day' }));
@@ -311,8 +324,9 @@ function chooseDay(button, today, items) {
       if (held && button.isConnected) button.focus({ preventScroll: true });
       done(answer);
     });
-    hang(pop, button);
-    (button.closest('dialog, .d-sheet') || document.body).append(pop);
+    // Without the button the form hangs where it was.
+    hang(pop, button.isConnected ? button : Object.assign(el('span'), { getBoundingClientRect: () => place.at }));
+    (place.inside || document.body).append(pop);
     pop.showPopover();
   });
 }
