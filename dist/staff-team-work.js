@@ -184,9 +184,14 @@ function paint() {
   if (!all.some(({ email }) => email === now)) now = NONE;
   parts.pick.replaceChildren(...all.map((column) => el('option', { value: column.email, text: nameOf(column.email) + ', ' + (column.away ? 'away' : column.open + ' open') })));
   parts.pick.value = now;
-  const left = parts.board.scrollLeft;
+  const left = parts.board.scrollLeft, at = parts.board.contains(document.activeElement) ? document.activeElement : null, column = at?.closest('.tw-col'), place = [...(column?.querySelectorAll('.tw-card') || [])].indexOf(at?.closest('.tw-card'));
   keepPlace(parts.board, () => parts.board.replaceChildren(...all.map(columnBox)));
-  for (const column of parts.board.children) column.classList.toggle('is-now', column.dataset.who === now);
+  for (const one of parts.board.children) one.classList.toggle('is-now', one.dataset.who === now);
+  // The card or the button that had the keyboard is gone: it goes on with the next card of that column, or with its name.
+  if (column && !parts.board.contains(document.activeElement)) {
+    const same = [...parts.board.children].find(({ dataset }) => dataset.who === column.dataset.who), cards = [...(same?.querySelectorAll('.tw-card') || [])].filter((card) => card.checkVisibility());
+    ((place >= 0 && (cards[place] || cards.at(-1))?.querySelector('.tw-move')) || same?.querySelector('.tw-name'))?.focus({ preventScroll: true });
+  }
   parts.board.scrollLeft = left;
 }
 

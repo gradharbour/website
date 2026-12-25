@@ -230,6 +230,18 @@ try {
   await olga.sees(card('anna', 'ada'));
   assert.deepEqual([who('ada'), leadOf('ada')], ['a-1 -, a-2 -, a-3 -', 'anna@example.com']);
   await olga.quiet();
+  // With the keyboard alone: it goes on with the next card of the same column.
+  await olga.run(`document.querySelector('${card('anna', 'ada')} .tw-move').focus()`);
+  await olga.press('Enter');
+  await olga.sees(option, 'Ben');
+  await olga.press('Enter');
+  await olga.sees(option, 'These 3 roles');
+  await olga.press('Enter');
+  await olga.sees(card('ben', 'ada'));
+  await olga.quiet();
+  assert.equal(await olga.run(`document.activeElement === document.querySelector('${card('anna', 'kim')} .tw-move')`), true, 'the keyboard was lost with the card');
+  await olga.click('.wk-undo');
+  await olga.sees(card('anna', 'ada'));
   // Somebody else was faster: nothing is taken from them, and the page shows who has it.
   await olga.quiet();
   await olga.click(card('anna', 'ada') + ' button', 'Move to');
@@ -372,6 +384,8 @@ try {
   assert.equal(one("SELECT COUNT(*) AS n FROM applydesk_queue WHERE assignee_email = 'anna@example.com'").n, 2);
   // Undo stays when something else is done, and puts back only what nobody changed since.
   await olga.sees(column('ben'), '5 of 5 roles');
+  await olga.quiet();
+  assert.equal(await olga.run("document.activeElement.className + ' ' + document.activeElement.textContent"), 'tw-name Ben', 'the keyboard was lost with "Share 2 out"');
   sql.exec("DELETE FROM staff_people WHERE email = 'olga@example.com'; UPDATE applydesk_queue SET assignee_email = 'olga@example.com' WHERE match_id = (SELECT match_id FROM applydesk_queue WHERE assignee_email = 'anna@example.com' LIMIT 1)");
   await olga.click(card('none', 'gus') + ' button', 'Move to');
   await olga.click(option, 'Anna');
