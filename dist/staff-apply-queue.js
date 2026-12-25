@@ -9,6 +9,7 @@ import { api, dateLabel } from './portal-shared.js';
 import { whenStaffReady, whenViewOpens, firstLoad, openCustomer, customerChanged, customerDashboard, el, chip, say, copy, answerList, dublinDay, remember, recall } from '/staff-crm-kit.js';
 import { plural, scoreChip } from '/staff-customer-kit.js';
 import { cvPanel } from '/staff-cv-panel.js';
+import { roleStory } from '/staff-timeline.js';
 import { pick } from '/staff-pick.js';
 import { givesWork, keepNext, nextRoles, openDue, openGive, whose as whoseName, workName } from '/staff-give.js';
 import { REASONS, canCloseBlocked, recordsBlocked, needsHands, asksPosting, readsCode, asksCustomer, answerText, wantsPack, canTick, takesAtOnce, newsOf, cloudLive, cloudControls, showLiveView } from '/staff-apply-queue-rules.js';
@@ -45,6 +46,7 @@ const codes = new Map(); // matchId -> a log-in code this person asked for: in m
 const CODE_MINUTES = 10;
 const left = new Map(); // matchId -> what this person left open on the role: its forms with the words typed in them, its "More"
 let cv = { id: null, panel: null }; // the CV panel of the opened role, so a repaint keeps what is open in it
+let story = { id: null, panel: null }; // the same for what happened with it (staff-timeline.js)
 const busy = new Set(); // roles with a request under way: a double click sends once
 const clouds = new Map(); // matchId -> { session, liveUrl } read from the server; held in memory only, never written anywhere
 const ticked = new Set(); // the roles chosen for one Decline
@@ -458,17 +460,18 @@ function cloudPanel(item) {
 }
 
 // ---------- An opened role ----------
-// Its apply pack for the person who holds it, and the CV with its score. Both are read when the role is opened, never for the whole list.
+// Its apply pack for the person who holds it, the CV with its score, why it was chosen and what happened with it. All are read when the role is opened, never for the whole list.
 function insideOf(item) {
   if (item.cvId && cv.id !== item.cvId) {
-    cv = { id: item.cvId, panel: cvPanel(item.cvId, { asked: async (takenBack) => {
+    cv = { id: item.cvId, panel: cvPanel(item.cvId, { story: false, asked: async (takenBack) => {
       if (!takenBack) return;
       tell('A new CV was asked for. The role waits for a decision again.');
       await put(item.matchId, await readOne(item.matchId).catch(() => item));
     } }) };
   }
+  if (story.id !== item.matchId) story = { id: item.matchId, panel: roleStory(item.matchId, { saved: async () => put(item.matchId, await readOne(item.matchId).catch(() => item)) }) };
   const inside = el('div', { class: 'aq-inside' }, packPanel(item),
-    item.cvId ? cv.panel : el('p', { class: 'cd-ws-sub', text: 'No tailored CV yet, so there is nothing to look at.' }));
+    item.cvId ? cv.panel : el('p', { class: 'cd-ws-sub', text: 'No tailored CV yet, so there is nothing to look at.' }), story.panel);
   inside.addEventListener('keydown', (event) => {
     // A form in the panel takes its own Escape.
     if (event.key !== 'Escape' || event.defaultPrevented || event.target.closest('form')) return;
@@ -488,7 +491,7 @@ async function toggleRole(item) {
   const row = rowOf(item.matchId);
   buttonNamed(row, 'Details')?.focus({ preventScroll: true });
   row?.scrollIntoView({ block: 'nearest' });
-  if (opened !== item.matchId) { cv = { id: null, panel: null }; return; }
+  if (opened !== item.matchId) { cv = { id: null, panel: null }; story = { id: null, panel: null }; return; }
   await Promise.all([readPack(item), readCloud(item)]);
   paintRows();
 }

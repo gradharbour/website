@@ -366,10 +366,10 @@ async function applydeskTeamDecide(request, env, user, matchId) {
   }
   const { match, won } = await applyMatchDecision(db, row.candidateId, matchId, approve ? 'approved' : 'declined', approve ? row.reviewCvId : '', user.email,
     (at) => [auditStaff(db, user, 'Apply Desk team ' + (approve ? 'approved' : 'declined') + ' a role', row.candidateId, at, true),
-      ...(gate.ok ? [] : [auditStaff(db, user, 'Apply Desk declined a role after the block: ' + gate.reason, row.candidateId, at, true)]),
+      ...(gate.ok ? [] : [auditStaff(db, user, 'Apply Desk declined a role after the block: ' + gate.reason, row.candidateId, at, true, { role: matchId })]),
       ...(take ? [stmt(db, `UPDATE applydesk_queue SET taken_by = ?1, taken_at = ?2 WHERE match_id = ?3 AND ${NOT_DELETING} AND (taken_by IS NULL OR taken_by = ?1 OR taken_at <= ?4)
         AND ${APPLYDESK_JOB_OPEN} AND EXISTS (SELECT 1 FROM matches WHERE id = ?3 AND decision = 'approved' AND decided_at = ?2)`, user.email, at, matchId, takeCutoff()),
-      auditStaff(db, user, 'Apply Desk took a role', row.candidateId, at, true)] : []),
+      auditStaff(db, user, 'Apply Desk took a role', row.candidateId, at, true, { role: matchId })] : []),
       // The reason stays with the match for the team and the cloud run only; the customer's pages never show it. It is saved with the
       // decision, after the log rows (each needs the row before it), because a declined role is never asked for its reason again.
       ...(approve ? [] : [stmt(db, "UPDATE matches SET decline_reason = ? WHERE id = ? AND decision = 'declined' AND decided_at = ? AND decline_reason IS NULL", data.reason, matchId, at)])]);
@@ -632,7 +632,7 @@ async function applydeskTake(db, user, matchId) {
   const [taken] = await batch(db, [
     stmt(db, `UPDATE applydesk_queue SET taken_by = ?1, taken_at = ?2 WHERE match_id = ?3 AND state <> 'closed' AND ${NOT_DELETING} AND (taken_by IS NULL OR taken_by = ?1 OR taken_at <= ?4)
       AND (state IN ('applied', 'reply') OR (${APPLYDESK_JOB_OPEN})) RETURNING match_id`, user.email, at, matchId, takeCutoff()),
-    auditStaff(db, user, 'Apply Desk took a role', found.candidate_id, at, true),
+    auditStaff(db, user, 'Apply Desk took a role', found.candidate_id, at, true, { role: matchId }),
   ]);
   if (!taken.results?.length) {
     const row = await queueRowLive(db, matchId);
@@ -650,7 +650,7 @@ async function applydeskRelease(db, user, matchId) {
   const at = now();
   await batch(db, [
     stmt(db, `UPDATE applydesk_queue SET taken_by = NULL, taken_at = NULL, updated_at = ?1 WHERE match_id = ?2 AND taken_by IS NOT NULL AND ${NOT_DELETING}`, at, matchId),
-    auditStaff(db, user, 'Apply Desk released a role', row.candidate_id, at, true),
+    auditStaff(db, user, 'Apply Desk released a role', row.candidate_id, at, true, { role: matchId }),
   ]);
   return applydeskQueueOne(db, matchId);
 }
@@ -713,10 +713,10 @@ async function applydeskMove(db, env, user, matchId, to, extra = {}) {
       guard: ['EXISTS (SELECT 1 FROM applydesk_queue q WHERE q.match_id = m.id AND q.state = ? AND (? = 1 OR (q.taken_by = ? AND q.taken_at > ?)))', row.state, free, user.email, cutoff],
       after: (timestamp) => [stmt(db, `UPDATE applydesk_queue SET state = 'applied', note = COALESCE(?1, note), taken_by = NULL, taken_at = NULL, state_at = ?2, updated_at = ?2
         WHERE match_id = ?3 AND state = ?4 AND EXISTS (SELECT 1 FROM applications WHERE match_id = ?3 AND created_at = ?2)`, note, timestamp, matchId, row.state),
-        auditStaff(db, user, label, row.candidate_id, timestamp, true),
+        auditStaff(db, user, label, row.candidate_id, timestamp, true, { role: matchId }),
         ...(proof ? [stmt(db, `INSERT INTO automation_state (key, value, updated_at) SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM applications WHERE match_id = ?4 AND created_at = ?3)
           ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, applydeskProofKey(matchId), proof.kind, timestamp, matchId)] : []),
-        ...(afterBlock ? [auditStaff(db, user, 'Apply Desk recorded an application after the block: ' + afterBlock, row.candidate_id, timestamp, true)] : [])],
+        ...(afterBlock ? [auditStaff(db, user, 'Apply Desk recorded an application after the block: ' + afterBlock, row.candidate_id, timestamp, true, { role: matchId })] : [])],
     });
   } else {
     const [moved] = await batch(db, [
@@ -724,8 +724,8 @@ async function applydeskMove(db, env, user, matchId, to, extra = {}) {
         taken_by = CASE WHEN ?1 = 'closed' THEN NULL ELSE taken_by END, taken_at = CASE WHEN ?1 = 'closed' THEN NULL ELSE taken_at END,
         state_at = ?4, updated_at = ?4 WHERE match_id = ?5 AND state = ?6 AND (?7 = 1 OR (taken_by = ?8 AND taken_at > ?9)) AND ${NOT_DELETING} RETURNING match_id`,
         to, reason, note, at, matchId, row.state, free, user.email, cutoff),
-      auditStaff(db, user, label, row.candidate_id, at, true),
-      ...(closedBlocked ? [auditStaff(db, user, 'Apply Desk closed a role after the block: ' + closedBlocked, row.candidate_id, at, true)] : []),
+      auditStaff(db, user, label, row.candidate_id, at, true, { role: matchId, ...(reason ? { reason } : {}) }),
+      ...(closedBlocked ? [auditStaff(db, user, 'Apply Desk closed a role after the block: ' + closedBlocked, row.candidate_id, at, true, { role: matchId })] : []),
       // Closed by the team before anything was sent: the role is declined too, so the customer's list says so and no application can be
       // recorded for it. closed_at stays empty (that means the employer closed the job) and so does withdrawn_at (the customer stopped it).
       ...(to === 'closed' ? [stmt(db, `UPDATE matches SET decision = 'declined', decided_at = ?1 WHERE id = ?2 AND decision <> 'declined' AND closed_at IS NULL
@@ -772,7 +772,7 @@ async function applydeskStillOpen(db, user, matchId) {
   const at = now();
   await batch(db, [
     stmt(db, `INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, applydeskOpenKey(matchId), user.email, at),
-    auditStaff(db, user, 'Apply Desk checked a posting is still open', row.candidate_id, at, true),
+    auditStaff(db, user, 'Apply Desk checked a posting is still open', row.candidate_id, at, true, { role: matchId }),
   ]);
   return applydeskQueueOne(db, matchId);
 }
@@ -793,7 +793,7 @@ async function applydeskJobGone(db, user, matchId) {
   const [closed] = await batch(db, [
     stmt(db, `UPDATE matches SET closed_at = ?1, closed_reason = ?2 WHERE id = ?3 AND closed_at IS NULL AND decision <> 'declined'
       AND NOT EXISTS (SELECT 1 FROM applications WHERE match_id = ?3) RETURNING id`, at, reason, matchId),
-    auditStaff(db, user, 'Apply Desk recorded that a job is closed', row.candidate_id, at, true),
+    auditStaff(db, user, 'Apply Desk recorded that a job is closed', row.candidate_id, at, true, { role: matchId }),
     ...agentQueueFollows(db, matchId, 'closed', reason, at),
   ]);
   if (!closed.results?.length) fail(409, 'This role changed while you were closing it. Reload and try again.');

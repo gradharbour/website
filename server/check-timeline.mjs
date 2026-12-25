@@ -85,6 +85,22 @@ assert.deepEqual(timeline(pair, { state: both, now }).all('tl-link').slice(0, 2)
 assert.equal(timeline(many.slice(0, 6), { now }).all('tl-more')[0].hidden, true);
 assert.equal(timeline([], { empty: 'No steps yet.' }).textContent, 'No steps yet.');
 
+// ---------- A button of an entry, and older entries on request ----------
+{
+  let pressed = 0, asked = 0;
+  const kept = listState();
+  const older = async () => { asked++; };
+  const list = timeline([entry('one', '2026-12-01', { action: { text: 'Take away', label: 'Take away the note one', run: () => { pressed++; } } }), entry('two', '2026-12-02')], { state: kept, now, older });
+  const button = list.all('BUTTON').find((item) => item.textContent === 'Take away');
+  assert.equal(button.attributes['aria-label'], 'Take away the note one');
+  button.click();
+  assert.equal(pressed, 1);
+  const [next] = list.all('tl-more');
+  assert.equal(next.hidden, false, 'the page has older ones, though all entries here are shown');
+  await next.click();
+  assert.equal(asked, 1);
+}
+
 // ---------- Both pages use the files, so they name no tool and load nothing of the team ----------
 for (const name of ['timeline.js', 'timeline.css']) {
   const file = await readFile(new URL('../dist/' + name, import.meta.url), 'utf8');

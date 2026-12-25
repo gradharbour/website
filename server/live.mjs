@@ -11,7 +11,8 @@ const LIVE_LINES = 50; // more news than this: the screen reads itself again
 // say). page: the customer's own page shows what these are about, so they move the customer's number. A line without an area changes
 // nothing on a screen. check-live.mjs fails when the server writes an action that is not here.
 const LIVE_AREAS = [
-  { area: 'queue', words: ['Apply Desk', 'Match added', 'Tailored Word CV added', 'Roles evaluated', 'Hiring contact', 'Jobs found added to the list', 'Jobs found taken off the list', 'Role closed with its advert', 'Role put back on the list'],
+  { area: 'queue', words: ['Apply Desk', 'Match added', 'Tailored Word CV added', 'Roles evaluated', 'Hiring contact', 'Jobs found added to the list', 'Jobs found taken off the list', 'Role closed with its advert', 'Role put back on the list',
+    'Note added to a role', 'Note taken off a role'],
     page: ['Apply Desk team approved a role', 'Apply Desk team declined a role', 'Apply Desk moved a role to', 'Apply Desk recorded', 'Tailored CV added', 'Cover letter added', 'Job closed', 'Past application imported',
       'Application recorded', 'Application updated', 'Application submitted by the engine', 'Application withdrawn', 'Application emailed to the employer', 'Employer update', 'Customer stopped the application'] },
   { area: 'engine', words: ['Apply Desk started', 'Apply Desk paused', 'Apply Desk daily cap', 'Changed Apply Desk settings', 'Changed the engine settings', 'Asked the engine', 'Took an order back from the engine', 'Run summary',

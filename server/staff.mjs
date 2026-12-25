@@ -1,6 +1,7 @@
 // Staff and agent changes go to the activity log (trackActivity in common.mjs) with a tracking id.
-function auditStaff(db, user, action, subjectId, at, afterWrite = false) {
-  return trackActivity(db, user.isAgent ? 'agent' : 'staff', user, action, subjectId, at, { afterWrite });
+// details.role: the role a line is about when its subject is the customer, so it stands in the timeline of the role too (role-timeline.mjs).
+function auditStaff(db, user, action, subjectId, at, afterWrite = false, details = null) {
+  return trackActivity(db, user.isAgent ? 'agent' : 'staff', user, action, subjectId, at, { afterWrite, details });
 }
 
 function legacyBookingAccounts(env) {
@@ -360,6 +361,7 @@ async function recordApplication(request, db, user, link = null) {
         ${link ? 'AND ' + link.guard[0] : ''}
       ON CONFLICT(match_id) DO NOTHING RETURNING id`, id, notes, evidenceUrl, timestamp, timestamp, submittedOn, followUpOn || null, today, submittedOn, coverLetter, user.isAgent ? null : user.email, matchId, cvVersionId, ...(link ? link.guard.slice(1) : [])),
     auditStaff(db, user, 'Application recorded', id, timestamp, true),
+    ...(notes ? [roleNoteKept(db, 'application', 'a.id = ?5', notes, user, timestamp, id)] : []),
     ...(link ? [...link.after(timestamp, id), applydeskTaskDone(db, matchId, timestamp)] : agentQueueFollows(db, matchId, 'applied', null, timestamp)),
   ]);
   if (inserted.results?.length) return json({ application: await getApplication(db, id) }, 201);
@@ -385,7 +387,8 @@ async function recordApplication(request, db, user, link = null) {
 async function updateApplication(request, db, user, id) {
   const data = await readJson(request);
   if (!APPLICATION_STATUSES.has(data.status)) fail(422, 'Choose a valid application status.');
-  const notes = 'notes' in data ? field(data.notes, 'Notes', 1000) : null;
+  // note: a new note, and nothing happens when it is empty. notes: what stands there now, in full. Both keep the note before it (role_notes).
+  const notes = 'note' in data ? field(data.note, 'Note', 1000) || null : 'notes' in data ? field(data.notes, 'Notes', 1000) : null;
   const evidenceUrl = 'evidenceUrl' in data ? httpsUrl(data.evidenceUrl, 'Evidence URL') : null;
   const followUpOn = data.followUpOn === undefined ? null : field(data.followUpOn, 'Follow-up date', 10);
   if (followUpOn) followUpDay(followUpOn);
@@ -416,6 +419,7 @@ async function updateApplication(request, db, user, id) {
     // An answer from the employer saved here moves the queue to Reply with it (audited above as the application's update).
     stmt(db, `UPDATE applydesk_queue SET state = 'reply', state_at = ?1, updated_at = ?1 WHERE state = 'applied'
       AND match_id = (SELECT match_id FROM applications WHERE id = ?2 AND updated_at = ?1 AND status IN ('interview', 'offer', 'rejected'))`, at, id),
+    ...(notes ? [roleNoteKept(db, 'application', "a.id = ?5 AND a.updated_at = ?4 AND a.notes = ?2 AND NOT EXISTS (SELECT 1 FROM role_notes n WHERE n.match_id = m.id AND n.body = ?2)", notes, user, at, id)] : []),
   ]);
   const application = current.results?.[0];
   if (!application) fail(404, 'This application was not found.');
@@ -588,7 +592,7 @@ async function staffRoute(request, env, url, user) {
   if (hiringContactsResponse) return hiringContactsResponse;
   const studioResponse = await scrapeStudioStaffRoute(request, env, url, user);
   if (studioResponse) return studioResponse;
-  const engineResponse = await engineStaffRoute(request, env, url, user) || await cvPanelRoute(request, env, url, user) || await jobFitsRoute(request, env, url, user) || await liveStaffRoute(request, env, url, user) || await workRoute(request, env, url, user);
+  const engineResponse = await engineStaffRoute(request, env, url, user) || await cvPanelRoute(request, env, url, user) || await jobFitsRoute(request, env, url, user) || await liveStaffRoute(request, env, url, user) || await workRoute(request, env, url, user) || await roleTimelineRoute(request, env, url, user);
   if (engineResponse) return engineResponse;
   const detailsResponse = await detailsStaffRoute(request, env, url, user) || await staffWeeklyGoal(request, env, url, user) || await staffDetails(request, env, url, user);
   if (detailsResponse) return detailsResponse;

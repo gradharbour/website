@@ -7,6 +7,7 @@
 //   timed  the time of day is known and shown                  topic  one word for the group it belongs to, shown when it is there
 //   kind   the colour of the dot: 'good', 'bad', 'warn' or ''  title, text, who   the words
 //   ref    the address of the record, so the title is a link   next, late   it is still to come, and it should have happened already
+//   action { text, label, run }: a small button under the entry
 const SHOWN = 6; // entries at first
 const MORE = 20; // and with each "Show more"
 const FOLD = 140; // a longer text is folded
@@ -118,15 +119,23 @@ function row(entry, state, now) {
   const small = [entry.late ? 'Late' : entry.next ? 'Next' : '', entry.topic, entry.who].filter(Boolean).join(' · ');
   if (small) body.append(make('p', 'tl-small', small));
   if (entry.text) body.append(...words(entry, state));
+  if (entry.action) {
+    const button = make('button', 'tl-link', entry.action.text);
+    button.type = 'button';
+    button.setAttribute('aria-label', entry.action.label || entry.action.text);
+    button.addEventListener('click', entry.action.run);
+    body.append(button);
+  }
   item.append(mark, body);
   return item;
 }
 
 // state: what the reader opened. A page that draws the list again gives the same object back, so nothing folds up under the reader.
 export const listState = () => ({ shown: SHOWN, open: new Set() });
-export function timeline(entries, { label = 'Timeline', empty = 'Nothing yet.', state = listState(), now = Date.now() } = {}) {
+// older: asks for the entries before these, when there are some. The page then draws the list again, with the same state.
+export function timeline(entries, { label = 'Timeline', empty = 'Nothing yet.', state = listState(), now = Date.now(), older = null } = {}) {
   const box = make('div', 'tl');
-  if (!entries.length) {
+  if (!entries.length && !older) {
     box.append(make('p', 'tl-empty', empty));
     return box;
   }
@@ -138,17 +147,30 @@ export function timeline(entries, { label = 'Timeline', empty = 'Nothing yet.', 
   const draw = (from) => {
     const rows = sorted.slice(from, state.shown).map((entry) => row(entry, state, now));
     list.append(...rows);
-    more.hidden = state.shown >= sorted.length;
+    more.hidden = state.shown >= sorted.length && !older;
     return rows;
   };
-  more.addEventListener('click', () => {
+  more.addEventListener('click', async () => {
     const from = state.shown;
+    if (from >= sorted.length) {
+      more.disabled = true;
+      state.shown = sorted.length + MORE;
+      state.next = sorted.length;
+      try { await older(); } catch { state.shown = from; delete state.next; more.disabled = false; }
+      return;
+    }
     state.shown += MORE;
     const [first] = draw(from);
     // The button may be gone now: the keyboard goes on with the first new entry.
     if (first) { first.tabIndex = -1; first.focus({ preventScroll: true }); }
   });
-  draw(0);
+  const all = draw(0);
   box.append(list, more);
+  // Older entries came: the keyboard goes on with the first of them, as after "Show more".
+  if (state.next != null) {
+    const first = all[state.next];
+    delete state.next;
+    if (first) { first.tabIndex = -1; setTimeout(() => first.focus({ preventScroll: true })); }
+  }
   return box;
 }

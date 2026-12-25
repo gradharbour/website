@@ -6,11 +6,12 @@ import { api, applicationLabels, dateLabel, plainText } from '/portal-shared.js'
 import { dublinDay } from '/staff-crm-kit.js';
 import { cvPanel } from '/staff-cv-panel.js';
 import { workBadge, workMenu } from '/staff-give.js';
+import { roleStory } from '/staff-timeline.js';
 import { boxesOf, canCarry, correctInterviewForm, employerMessageForm, interviewWords } from '/staff-interview.js';
 import { PLACES } from '/staff-lists.js';
 import { pick } from '/staff-pick.js';
 import { addedText } from '/staff-apply-queue-rules.js';
-import { act, chip, cvChip, el, facts, fold, labelled, later, line, miniForm, note, outLink, part, reached, shortList, stageChip, STAGE, when, words } from '/staff-customer-kit.js';
+import { act, chip, cvChip, el, facts, fold, labelled, later, line, miniForm, note, outLink, part, reached, shortList, stageChip, when } from '/staff-customer-kit.js';
 
 const LIMIT = 10;
 const ENDED = ['declined', 'closed', 'withdrawn'];
@@ -19,8 +20,6 @@ const FILTERS = [['applied', 'Applied', (item) => reached(item).submitted], ['wa
   ['rejected', 'Unsuccessful', (item) => item.stage === 'rejected'], ['ended', 'Closed, declined or withdrawn', (item) => ENDED.includes(item.stage)], ['all', 'All roles', () => true]];
 const EMAIL = [['received', 'Application received'], ['assessment', 'Assessment'], ['interview', 'Interview invitation'], ['offer', 'Offer'], ['rejection', 'Not progressing'], ['info', 'Employer update']];
 const EMAIL_TONE = { interview: 'good', offer: 'good', rejection: 'bad' };
-// A step that is behind the role reads otherwise than the same step as its state now.
-const STEP = { shortlisted: 'Found', approved: 'Approved' };
 // Where a role stands in the Apply queue while there is something left to do. A role that came while the engine was off is not in it yet.
 const QUEUE = { 'ready-to-decide': 'Ready to decide', 'ready-to-apply': 'Ready to apply', 'needs-person': 'Needs a person', 'waiting-customer': 'Waiting on customer' };
 // Who has it, while it is work of the team. The badge of the row and the button in it share it.
@@ -76,6 +75,16 @@ function jobs(pane, { applications, cvLimits }) {
     list.querySelector('[data-role="' + CSS.escape(item.id) + '"] summary')?.focus();
   }
 
+  // A note was added or taken away: only the line with the newest one is drawn again, and the timeline stays as the reader left it.
+  async function noted(item) {
+    const fresh = (await pane.again('progress').catch(() => null))?.applications;
+    if (!fresh) return;
+    roles = fresh;
+    const now = fresh.find((other) => other.id === item.id);
+    const line = list.querySelector('[data-role="' + CSS.escape(item.id) + '"] [data-note]');
+    if (now && line) { item.notes = now.notes; line.textContent = now.notes || 'None'; }
+  }
+
   function role(item) {
     const last = reached(item).submitted ? (item.submittedOn ? 'Applied ' + dateLabel(item.submittedOn) : 'Sent by email') : 'Found ' + dateLabel(item.timeline[0].date);
     const work = workOf(item, pane);
@@ -108,7 +117,7 @@ function jobs(pane, { applications, cvLimits }) {
         item.stage === 'approved' && !sent ? opens('Record as sent', (close) => sentForm(item, close)) : null,
         canCv ? opens(item.cvVersionId ? 'Put another CV on it' : 'Put a CV on it', (close) => cvForm(item, close)) : null), place,
       // Asking for a new CV can take an approval back: then the row says so.
-      item.cvVersionId ? cvPanel(item.cvVersionId, { asked: (takenBack) => { if (takenBack) saved(item, 'A new CV is asked for. The approval is taken back.').catch(() => {}); } }) : null,
+      item.cvVersionId ? cvPanel(item.cvVersionId, { story: false, asked: (takenBack) => { if (takenBack) saved(item, 'A new CV is asked for. The approval is taken back.').catch(() => {}); } }) : null,
       facts([
         ['CV', item.cvVersionId ? '' : 'None on this role yet'],
         ['Fit with their wishes', item.fit ? item.fit.score + ' of 100' + (item.fit.verdict ? ' · ' + item.fit.verdict : '') + (item.fit.flags?.length ? ' · ' + item.fit.flags.join(' · ') : '') : ''],
@@ -118,13 +127,11 @@ function jobs(pane, { applications, cvLimits }) {
         ['Applied by', item.appliedBy === 'customer' ? 'The customer' : ''],
         ['Follow up on', item.followUpOn ? dateLabel(item.followUpOn) : '', item.followUpOn && item.followUpOn <= dublinDay() ? 'warn' : ''],
         ['Interview', item.interview ? interviewWords(boxesOf(item.interview)) : ''],
-        ['Team note', item.notes],
+        ['Team note', sent ? el('span', { 'data-note': '', text: item.notes || 'None' }) : ''],
         ['Closed', item.closedAt ? dateLabel(item.closedAt) + (item.closedReason ? ' · ' + item.closedReason : '') : ''],
         ['Links', (item.url && !item.cvVersionId) || item.evidenceUrl ? el('span', { class: 'cd-ws-inline' }, item.url && !item.cvVersionId ? outLink(item.url, 'Job advert') : null, item.evidenceUrl ? outLink(item.evidenceUrl, 'Proof of sending') : null) : ''],
-        ['Steps', el('ol', { class: 'cd-steps' }, item.timeline.map((step) => el('li', {}, el('span', { text: STEP[step.stage] || STAGE[step.stage]?.[0] || words(step.stage) }),
-          el('small', { text: [step.date ? dateLabel(step.date) : '', step.note].filter(Boolean).join(' · ') }))))],
       ]),
-      sent ? emails(item, opens) : null)];
+      sent ? emails(item, opens) : null, roleStory(item.id, { saved: () => noted(item) }))];
   }
 
   function emails(item, opens) {
@@ -146,7 +153,7 @@ function jobs(pane, { applications, cvLimits }) {
 
   const changeForm = (item, onCancel) => miniForm('Change the application for ' + item.role, el('div', { class: 'cd-fields' },
     labelled('Status', 'status', { options: Object.entries(applicationLabels), value: item.status }), labelled('Follow up on', 'followUpOn', { kind: 'date', value: item.followUpOn }),
-    labelled('Link to the proof (https)', 'evidenceUrl', { kind: 'url', maxlength: '2048', value: item.evidenceUrl, wide: true }), labelled('Team note', 'notes', { kind: 'textarea', rows: '2', maxlength: '1000', value: item.notes, wide: true })), 'Save', async (form) => {
+    labelled('Link to the proof (https)', 'evidenceUrl', { kind: 'url', maxlength: '2048', value: item.evidenceUrl, wide: true }), labelled('Add a team note', 'note', { kind: 'textarea', rows: '2', maxlength: '1000', wide: true })), 'Save', async (form) => {
     await api('/api/staff/applications/' + encodeURIComponent(item.applicationId), { method: 'PATCH', data: { ...Object.fromEntries(new FormData(form)), previousUpdatedAt: item.updatedAt } });
     await saved(item, 'Application for ' + item.role + ' saved.');
   }, { onCancel });

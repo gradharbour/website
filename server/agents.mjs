@@ -522,10 +522,9 @@ async function agentSyncStatus(db, agent, person, record, urlKey) {
   const application = rows.find((row) => agentUrlKey(row.url) === urlKey);
   if (!application) fail(404, 'This person has no application for this job. Sync the application first.');
   if (application.status === record.status) return { state: 'duplicate', id: application.id };
-  // A status note is added under the notes already there, never in place of them.
+  // A status note is one more note on the role: the ones before it stay (role_notes), and this one stands with the application.
   const note = field(record.notes, 'Notes', 1000);
-  const notes = note ? [application.notes, todayInDublin() + ': ' + note].filter(Boolean).join('\n').slice(-1000) : undefined;
-  await updateApplication(agentInternal({ status: record.status, notes, followUpOn: record.followUpOn, previousUpdatedAt: application.updatedAt }),
+  await updateApplication(agentInternal({ status: record.status, note, followUpOn: record.followUpOn, previousUpdatedAt: application.updatedAt }),
     db, agent, application.id);
   return { state: 'updated', id: application.id };
 }

@@ -1,10 +1,12 @@
-// One customer's window in Operations (owners and admins): what the team knows of this customer and does for them, in seven tabs over whatever
+// One customer's window in Operations (owners and admins): what the team knows of this customer and does for them, in eight tabs over whatever
 // screen is open. Every name in Operations opens it (openCustomer in staff-crm-kit.js), and so does an address, which the window keeps while it
-// is open: /staff#customers?customer=<id or email>&tab=jobs&job=<match or application>. Each tab is a module of its own and gets a `pane`:
+// is open: /staff#customers?customer=<id or email>&tab=jobs&job=<match or application>, or
+// &tab=timeline&topic=<topic>. Each tab is a module of its own and gets a `pane`:
 //   id, row, can, options   the customer, their line of the list (GET /api/staff/progress), what the teammate may do, how the tab was opened
 //   given                   what the open tab does when a role or the customer got another person
 //   ask(part), again(part)  one answer about the customer, asked for once, or anew: 'progress', 'file', 'services', 'autopilot', …
 //   go(tab, options)        another tab
+//   keep(options)           what the open tab wants to find again in its address
 //   say(text, error)        the line under the tabs
 //   changed()               something was saved: the top of the window, the list behind it and the other screens show it
 // Presentation only: the server checks every request.
@@ -20,9 +22,10 @@ import { servicesTab } from '/staff-customer-services.js';
 import { cvsTab } from '/staff-customer-cvs.js';
 import { mailTab } from '/staff-customer-mail.js';
 import { accountTab } from '/staff-customer-account.js';
+import { timelineTab } from '/staff-timeline.js';
 
 // Each tab: its name in an address, its label, its module, and the answers it needs first.
-const TABS = [['overview', 'Overview', overviewTab, ['progress', 'file']], ['jobs', 'Jobs applied', jobsTab, ['progress']], ['details', 'Details', detailsTab, ['details-checklist', 'application-service']],
+const TABS = [['overview', 'Overview', overviewTab, ['progress', 'file']], ['jobs', 'Jobs applied', jobsTab, ['progress']], ['timeline', 'Timeline', timelineTab, ['timeline']], ['details', 'Details', detailsTab, ['details-checklist', 'application-service']],
   ['services', 'Services', servicesTab, ['services', 'progress']], ['resume', 'CVs', cvsTab, ['file', 'progress']], ['emails', 'Emails & reports', mailTab, ['file']],
   ['account', 'Account', accountTab, ['connections', 'file']]];
 const PLACE = '#customers?';
@@ -46,6 +49,7 @@ function makePane(id, row) {
     known: (part) => answers.get(part)?.catch(() => null), // only when it was asked for
     again(part) { answers.delete(part); return pane.ask(part); },
     forget: () => answers.clear(),
+    keep(options) { if (win.pane === pane) { Object.assign(pane.options, options); keepAddress(); } },
     go: (tab, options) => { if (win.pane === pane) go(tab, options, true); },
     say: (text, error = false) => { if (win.pane === pane) say(text, error); },
     changed: () => customerChanged(pane.id),
@@ -94,7 +98,7 @@ function closed() {
 function keepAddress() {
   const { pane } = win;
   const query = new URLSearchParams({ customer: pane.id, tab: win.tab });
-  if (pane.options.job) query.set('job', pane.options.job);
+  for (const name of ['job', 'topic']) if (pane.options[name]) query.set(name, pane.options[name]);
   history.replaceState(history.state, '', location.pathname + location.search + PLACE + query);
 }
 
@@ -163,11 +167,11 @@ function paintBody() {
 
 // ---------- Opening ----------
 // Old names of tabs, in links that were sent before 24 December 2026.
-const tabOf = (tab) => ({ plan: 'services', workflow: 'jobs', timeline: 'account' }[tab] || tab || 'overview');
-async function open({ id = '', email = '', row = null, tab = 'overview', job = '', filter = '', part = '' } = {}) {
+const tabOf = (tab) => ({ plan: 'services', workflow: 'jobs' }[tab] || tab || 'overview');
+async function open({ id = '', email = '', row = null, tab = 'overview', job = '', filter = '', part = '', topic = '' } = {}) {
   const who = row?.id || id || email;
   if (!who) return;
-  const options = { job, filter, part: tab === 'timeline' ? 'timeline' : part };
+  const options = { job, filter, part, topic };
   const box = frame();
   if (!box.open) closed(); // closed this moment: what that leaves behind is done before the next one opens
   const now = box.open && win.pane?.row;
@@ -194,7 +198,7 @@ async function open({ id = '', email = '', row = null, tab = 'overview', job = '
       if (win.pane !== pane) return;
       box.querySelector('#cd-ws-title').textContent = 'Customer';
       at('body').replaceChildren(el('p', { class: 'cd-said', role: 'alert', 'data-error': true, text: 'This customer did not load: ' + error.message }),
-        act('Try again', () => { win.pane = null; open({ id, email, tab, job, filter, part }); }));
+        act('Try again', () => { win.pane = null; open({ id, email, tab, job, filter, part, topic }); }));
       return;
     }
     if (win.pane !== pane) return;
@@ -254,7 +258,7 @@ window.addEventListener('gh:work-changed', async ({ detail }) => {
 function fromAddress() {
   if (location.hash.startsWith(PLACE)) {
     const query = new URLSearchParams(location.hash.slice(PLACE.length));
-    if (query.get('customer')) { open({ id: query.get('customer'), tab: query.get('tab') || '', job: query.get('job') || '' }); return; }
+    if (query.get('customer')) { open({ id: query.get('customer'), tab: query.get('tab') || '', job: query.get('job') || '', topic: query.get('topic') || '' }); return; }
   }
   // A link in the window went to another screen, or the person went back: the window closes and leaves the address alone.
   if (win.box?.open) { win.address = null; win.box.close(); }

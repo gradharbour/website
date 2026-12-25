@@ -223,37 +223,34 @@ assert.ok(!JSON.stringify(bobFile).includes('Alice') && !JSON.stringify(bobFile)
 assert.deepEqual({ ...bobFile.account.lastSignIn, at: 'at' }, { at: 'at', method: 'email', country: 'GB', device: 'Safari on iPhone' });
 console.log('Passed the file: profile, CVs with scores and missing keywords, jobs with the CV sent, sign-ins, services, support, leads; nothing of another customer and no secret.');
 
-// 5. The timeline: newest first, filters, pages of 50, and who opened the file (once an hour per teammate).
+// 5. The timeline (role-timeline.mjs; what stands in it: check-role-timeline.mjs): log-ins, pages, and who opened the file (once an hour per teammate).
 const opened = () => rows("SELECT actor_email AS actor FROM staff_activity WHERE candidate_id = ? AND action = 'Customer file opened'", alice);
 assert.deepEqual(opened(), [{ actor: 'owner@example.com' }]);
 await staff(path(alice, 'file'), ownerCookie);
 assert.equal(opened().length, 1);
-const security = await staff(path(alice, 'timeline') + '?group=account', ownerCookie);
-assert.deepEqual(security.events.map((event) => event.action).reverse(), ['Account created with email and password', 'Signed in', 'Account opened',
-  ...Array(5).fill('Wrong password entered'), 'Sign-in paused after wrong passwords', 'Password reset code emailed', 'Emailed code locked after wrong tries',
-  'Password reset code emailed', 'Password changed with emailed code', 'Signed in']);
-assert.match(security.events[0].trackingId, /^T\d{6}-[0-9A-Z]{8}$/);
-assert.deepEqual(security.events[0].details, { method: 'email', country: 'FR', device: 'Safari on iPhone' });
-assert.deepEqual((await staff(path(alice, 'timeline') + '?group=team', ownerCookie)).events.map((event) => event.action), ['Customer file opened']);
-assert.ok((await staff(path(alice, 'timeline') + '?group=customer', ownerCookie)).events.every((event) => event.kind === 'customer'));
-assert.ok((await staff(path(alice, 'timeline'), ownerCookie)).events.every((event) => !JSON.stringify(event).includes('bob')));
+const security = await staff(path(alice, 'timeline') + '?topic=account', ownerCookie);
+assert.deepEqual(security.entries.map((event) => event.title), ['Account created with email and password', 'Logged in', 'Account opened',
+  ...Array(5).fill('Wrong password entered'), 'Log-in paused after wrong passwords', 'Password reset code emailed', 'Emailed code locked after wrong tries',
+  'Password reset code emailed', 'Password changed with emailed code', 'Logged in', 'Customer file opened']);
+assert.deepEqual([security.entries.at(-2).text, security.entries.at(-2).who, security.entries.at(-1).who], ['Safari on iPhone, France', 'Customer', 'owner@example.com']);
+assert.ok((await staff(path(alice, 'timeline'), ownerCookie)).entries.every((event) => !JSON.stringify(event).includes('bob')));
 const insert = sql.prepare("INSERT INTO staff_activity (tracking_id, actor_kind, actor_id, actor_email, action, subject_id, occurred_at, candidate_id) VALUES (?, 'system', 'system:mail', 'mail sender', ?, ?, ?, ?)");
 for (let n = 0; n < 120; n++) insert.run('T260101-SYS' + String(n).padStart(5, '0'), 'Weekly update sent', alice, at(n), alice);
-const first = await staff(path(alice, 'timeline'), ownerCookie);
-assert.equal(first.events.length, 50);
-const second = await staff(path(alice, 'timeline') + '?before=' + first.nextBefore, ownerCookie);
-const third = await staff(path(alice, 'timeline') + '?before=' + second.nextBefore, ownerCookie);
-const all = [...first.events, ...second.events, ...third.events];
-assert.equal(third.nextBefore, null);
-assert.equal(all.length, rows('SELECT id FROM staff_activity WHERE candidate_id = ?', alice).length);
-assert.equal(new Set(all.map((event) => event.id)).size, all.length);
-assert.ok(all.every((event, index) => index === 0 || all[index - 1].id > event.id));
-await staff(path(alice, 'timeline') + '?group=everything', ownerCookie, 422);
+const all = [];
+for (let before = '', turns = 0; before !== null; turns++) {
+  assert.ok(turns < 10, 'the pages come to an end');
+  const page = await staff(path(alice, 'timeline') + (before ? '?before=' + encodeURIComponent(before) : ''), ownerCookie);
+  all.push(...page.entries.filter((event) => !event.next).reverse());
+  before = page.before;
+}
+assert.equal(all.filter((event) => event.title === 'Weekly update sent').length, 120);
+assert.ok(all.every((event, index) => index === 0 || all[index - 1].at >= event.at), 'the newest first');
+await staff(path(alice, 'timeline') + '?topic=everything', ownerCookie, 422);
 await staff(path(alice, 'timeline') + '?before=abc', ownerCookie, 422);
 await staff(path(alice, 'timeline') + '?before=-5', ownerCookie, 422);
 await staff(path('nobody', 'file'), ownerCookie, 404);
 await staff(path('nobody', 'timeline'), ownerCookie, 404);
-console.log('Passed the timeline: filters, three pages with no row twice, file opens logged once an hour, bad filters and unknown customers refused.');
+console.log('Passed the timeline: log-ins, pages with no row twice, file opens logged once an hour, bad filters and unknown customers refused.');
 
 // 6. Who may read it: owners and admins; not booking staff, not customers, not signed-out visitors; GET only.
 sql.prepare("INSERT INTO booking_access (email, enabled, updated_at, role, granted_by) VALUES ('mate@example.com', 1, ?, 'admin', 'owner@example.com')").run(at(0));

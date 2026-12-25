@@ -231,7 +231,7 @@ async function applydeskCloudStart(env, user, matchId) {
   const claimed = await batch(db, [stmt(db, `INSERT INTO applydesk_cloud_sessions (id, match_id, candidate_id, route, context_id, state, started_by, last_activity_at, created_at, updated_at)
     SELECT ?1, ?2, ?3, ?4, ?5, 'opening', ?6, ?7, ?7, ?7 WHERE NOT EXISTS (SELECT 1 FROM applydesk_cloud_sessions WHERE match_id = ?2 AND state IN ${CLOUD_LIVE_STATES})
     AND EXISTS (SELECT 1 FROM applydesk_queue WHERE match_id = ?2 AND state = 'ready-to-apply' AND ${APPLYDESK_JOB_OPEN}) RETURNING id`, id, matchId, found.candidate_id, found.route ?? null, contextId, user.email, at),
-  auditStaff(db, user, 'Apply Desk started a cloud session', found.candidate_id, at, true)]);
+  auditStaff(db, user, 'Apply Desk started a cloud session', found.candidate_id, at, true, { role: matchId })]);
   if (!claimed[0].results?.length) fail(409, 'A cloud session is already open for this role.');
   let opened;
   try { opened = await browser.open({ contextId, url: match.url, idleMs: CLOUD_HELD_IDLE_MS }); }
@@ -267,7 +267,7 @@ async function applydeskCloudContinue(env, user, matchId) {
     fail(409, CLOUD_STILL);
   }
   if (!await cloudSet(db, session.id, 'paused', 'running', now())) fail(409, 'This session changed. Reload.');
-  await run(auditStaff(db, user, 'Apply Desk continued a cloud session', queue.candidate_id, now()));
+  await run(auditStaff(db, user, 'Apply Desk continued a cloud session', queue.candidate_id, now(), false, { role: matchId }));
   const row = await cloudOne(db, session.id);
   try { await applydeskCloudDrive(env, db, browser, row, 'running'); }
   catch (error) {
@@ -332,7 +332,7 @@ async function applydeskCloudApprove(env, user, matchId) {
   if (!confirmed) {
     await stmt(db, 'UPDATE applydesk_cloud_sessions SET proof_key = ?, state = ?, closed_at = ?, closed_reason = ?, updated_at = ? WHERE id = ? AND state = ?',
       proofSaved ? proofKey : null, 'failed', now(), 'submit unconfirmed', now(), session.id, 'submitting').run();
-    await run(auditStaff(db, user, 'Apply Desk submit not confirmed', queue.candidate_id, now()));
+    await run(auditStaff(db, user, 'Apply Desk submit not confirmed', queue.candidate_id, now(), false, { role: matchId }));
     const current = await stmt(db, 'SELECT state FROM applydesk_queue WHERE match_id = ?', matchId).first();
     if (current?.state === 'ready-to-apply') {
       try { await applydeskMove(db, env, applydeskSystem(), matchId, 'needs-person', { reason: 'unreadable', note: CLOUD_UNCONFIRMED + (proofSaved ? ' Screenshot: ' + proofKey : '') }); }
@@ -350,7 +350,7 @@ async function applydeskCloudApprove(env, user, matchId) {
   } catch (error) {
     // The portal has the application; the role still needs recording. Say so for the team.
     console.error('Apply Desk cloud record failed:', error?.name || 'Error', error?.message);
-    await run(auditStaff(db, user, 'Apply Desk submitted in the cloud but could not record Applied', queue.candidate_id, now()));
+    await run(auditStaff(db, user, 'Apply Desk submitted in the cloud but could not record Applied', queue.candidate_id, now(), false, { role: matchId }));
   }
   return json({ session: cloudView(await cloudOne(db, session.id)) });
 }
@@ -364,7 +364,7 @@ async function applydeskCloudClose(env, user, matchId) {
   const browser = applydeskBrowser(env);
   if (browser && session.provider_session_id) { try { await browser.close(session.provider_session_id); } catch (error) { console.error('Apply Desk cloud close failed:', error?.name || 'Error'); } }
   await cloudSet(db, session.id, session.state, 'closed', now(), { closedReason: 'closed by ' + user.email });
-  await run(auditStaff(db, user, 'Apply Desk closed a cloud session', queue.candidate_id, now()));
+  await run(auditStaff(db, user, 'Apply Desk closed a cloud session', queue.candidate_id, now(), false, { role: matchId }));
   return json({ session: cloudView(await cloudOne(db, session.id)) });
 }
 

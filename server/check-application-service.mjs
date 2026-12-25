@@ -760,6 +760,8 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
     put('application_status_events',{application_id:a,status:'submitted'});
     put('application_updates',{id:'upd-'+tag,application_id:a,candidate_id:c,source:'team',category:'interview',
       meeting_json:JSON.stringify({start:later,with:'Interviewer of '+tag,state:'confirmed'})});
+    put('role_notes',{id:'note-'+tag,match_id:m,candidate_id:c,kind:'application',body:'They rang about '+name,written_by:'mate@example.com',created_at:at});
+    put('role_adverts',{match_id:m,body:'The advert for '+name,read_at:at});
     put('applydesk_autopilot',{candidate_id:c,running:1,daily_cap:17,team_decides:1,team_consent_at:at,team_consent_channel:'email',team_confirmed_at:at,started_at:at});
     put('applydesk_queue',{match_id:m,candidate_id:c,state:'reply'});
     put('applydesk_runs',{id:'report-'+tag,candidate_id:c,found:3,built:2,avg_ats:72});

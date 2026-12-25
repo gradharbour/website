@@ -330,7 +330,8 @@ assert.match((await upload(hex(22), { 'x-job-url': job11, 'x-content-sha256': cr
 assert.equal(sql.prepare('SELECT decision FROM matches WHERE id = ?').get(again[2].id).decision, 'approved');
 assert.equal(sql.prepare('SELECT review_cv_id AS cv FROM matches WHERE id = ?').get(again[2].id).cv, cvA.id);
 
-// Outcomes: a new status updates once; a note is added under the existing notes.
+// Outcomes: a new status updates once; a note stands with the application, and the one before it is kept (role_notes).
+const noteBefore = sql.prepare('SELECT notes FROM applications WHERE id = ?').get(applied.id).notes;
 await lease({ ...A, stage: 'track' });
 const [moved] = await sync([{ key: hex(40), kind: 'status', ...A, url, status: 'interview', notes: 'Phone screen 12 Dec' }]);
 assert.equal(moved.state, 'updated', JSON.stringify(moved));
@@ -338,7 +339,10 @@ assert.equal((await sync([{ key: hex(41), kind: 'status', ...A, url, status: 'in
 assert.equal((await sync([{ key: hex(42), kind: 'status', ...A, url, status: 'hired' }]))[0].state, 'rejected');
 const tracked = sql.prepare('SELECT status, notes FROM applications WHERE id = ?').get(applied.id);
 assert.equal(tracked.status, 'interview');
-assert.match(tracked.notes, /\d{4}-\d{2}-\d{2}: Phone screen 12 Dec$/);
+assert.equal(tracked.notes, 'Phone screen 12 Dec');
+const keptNotes = sql.prepare('SELECT n.body, n.written_by AS who FROM role_notes n JOIN applications a ON a.match_id = n.match_id WHERE a.id = ? ORDER BY n.created_at, n.rowid').all(applied.id);
+assert.deepEqual(keptNotes.map((row) => row.body), [noteBefore, 'Phone screen 12 Dec'].filter(Boolean), 'every note stays');
+assert.match(keptNotes.at(-1).who, /^agent:/);
 
 // Paused: no new work, outcomes still tracked. Stopped: nothing. A repeated key still answers as before.
 sql.prepare("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'alice'").run();
