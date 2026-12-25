@@ -19,7 +19,7 @@ The server checks the role on every request, so a hidden page or button is never
 | Tasks | Task board and list, projects with progress | All tasks | All tasks | Own tasks |
 | Growth | Leads pipeline, where leads come from, tracked links, the 30-day funnel | Yes | Yes | No |
 | Team | Team access (owners only), Apply Desk agents, activity log | Yes | Yes | No |
-| Settings | Bridge status, alerts, AI spend caps, booking hours, templates, social pages, task emails, Google Sheet, old CV files, export | Yes | No | No |
+| Settings | Bridge status, alerts, AI spend caps, booking hours, templates, social pages, team work, task emails, Google Sheet, old CV files, export | Yes | No | No |
 | Control | Every customer the applying tool works for: start, pause and set up one or up to 100 at once, its runs, the values for everybody (only owners change these), and the older engine folded as the last row | Yes | Yes | Only the older engine |
 
 Only an owner deletes tasks or projects, exports data or changes settings. Admins see every customer's profile, CVs and applications, so Operations asks before granting that role.
@@ -88,7 +88,10 @@ The rules are in `docs/OPERATIONS.md`, Team work. On the screen:
 - **My work** (`staff-my-work.js`) lists roles, messages, calls, chats, tasks, follow-ups, emails to approve and service work under Within the hour, Late, Today and Later, with the roles of one customer together. The title opens the place where the work is done, the button does the next step. After an answer in the Apply queue, **Next** opens the next role of the own list; a role that was decided, paused, closed or given away in the meantime is passed over.
 - **Give to**, **Due day** and **Give back** (`staff-give.js`) are the same menu everywhere: My work, Apply queue, Messages, Tasks, Customers and the customer's window. Each acts at once and can be undone. Several lines are ticked first.
 - Every screen says who has something: "Anna", or "Anna (lead)" when it comes with the customer. **Mine** in Messages and **Whose** in the Apply queue show one person's work.
-- **Lead** on the Customers page and in a customer's window chooses the teammate responsible for the customer.
+- **Lead** on the Customers page, in Control and in a customer's window chooses the teammate responsible for the customer.
+- **Team** (`staff-team-work.js`), beside My work for owners and admins, has one column for each person and "Without a person" first. A card is a customer with the roles this person has, late ones first. Dragging it or pressing "Move to" asks the same: these roles, or the customer for good. Somebody with more roles than their number for a day has "Share N out". On a phone one column shows, chosen from a list. Nobody is compared with anybody.
+- **Share out** (`staff-share-out.js`) gives many roles, or customers without a lead, to several people. It shows who gets how much before anything is written, and Undo stays for 10 minutes. When something changed since the preview, nothing is written and the new preview is shown. "Share out" is in the Team view and on Customers for the chosen ones without a lead.
+- **Days away, who covers, the morning email** (`staff-work-settings.js`): everybody sets their own under "…" on My work. An owner sets those of a colleague, and how many roles a day, under Team, Team access, "Work".
 - With the keyboard: up and down move, Enter opens, Space ticks, G opens Give to, Escape closes and then clears the ticks.
 
 ## Tasks and projects
