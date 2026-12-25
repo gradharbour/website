@@ -679,7 +679,8 @@ async function workNeedsDigest(env, at) {
 const workMayCover = (team, email) => [...team.people.values()].filter((person) => person.email !== email && (roleCan(person.role).includes('ops') || !roleCan(team.people.get(email).role).includes('ops'))).map((person) => person.email);
 // Which of them are away now or later, so nobody is chosen who is not there.
 const workCoverAway = (team, email) => Object.fromEntries(workMayCover(team, email).map((who) => [who, team.people.get(who).away || team.people.get(who).next]).filter(([, days]) => days).map(([who, { from, until }]) => [who, { from, until }]));
-const workPersonView = (row, team, email, can) => ({ email, version: row?.version || 0, awayFrom: row?.away_from ?? null, awayUntil: row?.away_until ?? null, cover: row?.cover_email ?? null, limit: row?.daily_limit ?? null,
+// Days that are over are not shown and not kept: with them in the boxes, somebody who enters only a new last day would be away from the old first one.
+const workPersonView = (row, team, email, can) => ({ email, version: row?.version || 0, ...(row?.away_until >= team.today ? { awayFrom: row.away_from, awayUntil: row.away_until } : { awayFrom: null, awayUntil: null }), cover: row?.cover_email ?? null, limit: row?.daily_limit ?? null,
   mail: row && row.daily_mail !== null ? row.daily_mail === 1 : null, everybody: { limit: team.settings.roleLimit, mail: team.settings.mail, mailHour: team.settings.mailHour }, mayCover: workMayCover(team, email), coverAway: workCoverAway(team, email), mayLimit: can.includes('settings') });
 const WORK_STALE = 'These settings changed since you opened them. The newer ones are shown now.';
 async function workPersonRoute(request, env, user, can, email) {

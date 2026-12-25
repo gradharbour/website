@@ -340,6 +340,11 @@ work();
   assert.deepEqual([saved.version, saved.awayFrom, saved.awayUntil, saved.cover], [1, '2026-12-30', '2027-01-02', 'ben@example.com']);
   assert.deepEqual((await call(anna, '/api/staff/work')).me.next, { from: '2026-12-30', until: '2027-01-02', cover: 'ben@example.com' });
   assert.deepEqual((await call(ben, path('ben'))).coverAway, { 'anna@example.com': { from: '2026-12-30', until: '2027-01-02' } }, 'who chooses a cover hears that she is away herself');
+  // Days that are over are not shown any more, so a new last day alone does not make somebody away since the old first one.
+  sql.exec("UPDATE staff_people SET away_from = '2026-12-01', away_until = '2026-12-05'");
+  assert.deepEqual([(await call(anna, path('anna'))).awayFrom, (await call(anna, path('anna'))).awayUntil], [null, null]);
+  await call(anna, path('anna'), { method: 'PATCH', data: { version: 1, awayUntil: '2027-01-02' }, status: 422 });
+  sql.exec("UPDATE staff_people SET away_from = '2026-12-30', away_until = '2027-01-02'");
   // An old copy changes nothing and gets the newer row. The same values again write nothing.
   const lines = () => one('SELECT COUNT(*) AS n FROM staff_activity').n, count = lines();
   const late = await call(anna, path('anna'), { method: 'PATCH', data: { version: 0, mail: false }, status: 409 });
