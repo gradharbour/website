@@ -1,0 +1,201 @@
+"""One day of hourly runs, as the agent and the team live it: every place where the rehearsal of 25 December 2026 stopped is a case here.
+
+  python tests/test_gradharbour_day.py [name of a test ...]
+
+Two parts. The first needs nothing: the draft of the facts, the pages that the agent reads, and the reading of what it wrote. The second plays
+hours against GradHarbour's REAL server code on this computer (see tests/test_gradharbour_run.py). No model, no network, made-up people. Making
+the Word file and the ten checks have tests of their own (tests/test_truth.py), so here they answer at once.
+"""
+import json
+import pathlib
+import sys
+import unittest
+import unittest.mock
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import test_gradharbour_run as hours  # noqa: E402  first: with it comes the guard that no test reaches the network
+from test_gradharbour_run import base, db, gh, progress, run, ws  # noqa: E402
+
+import one_role  # noqa: E402
+import own_words  # noqa: E402
+
+TODAY = base.TODAY
+CV_LINES = """Professional Summary
+Data graduate who likes clean tables.
+Work Experience
+Sales Assistant (part time), Example Books Ltd, Dublin, September 2023 - present
+• Serves customers and
+counts the stock each Friday
+Barista | Sample Coffee | Cork | 06/2021 - 08/2022
+Education
+BSc Data Science, Example University, 2022 - 2025
+Technical Skills
+SQL, Python, Excel""".splitlines()
+JUDGED = """SCORE: 4.4/5 | Confidence: High | Legitimacy: High Confidence
+VERDICT: build
+Why: Email and social media are proven, paid search is not.
+Letter: yes
+Words: email marketing, seo, copywriting, canva, mailchimp, social media
+Top gaps: 1. Paid search
+Lead with: The newsletter
+
+| Requirement | Importance | Match | Words of the advert | Proof in the facts, or the gap |
+|---|---|---|---|---|
+| Email | critical | Strong | "email campaigns" | Grew a newsletter |
+| Social media | high | Strong | "social" | Ran four channels |
+| Paid search | high | Missing | "Google Ads" | Not in the facts |
+"""
+
+
+class Pages(unittest.TestCase):
+    def test_own_words(self):
+        """the lines of a CV stand under their headings, a job with its dates is one line that the checks read, and no word is added or lost"""
+        got = own_words.sort_out(own_words.whole(CV_LINES))
+        self.assertEqual(got["experience"], ["### Sales Assistant (part time) | Example Books Ltd, Dublin | September 2023 - present", "- Serves customers and counts the stock each Friday", "",
+                                             "### Barista | Sample Coffee, Cork | 06/2021 - 08/2022"])
+        self.assertEqual((got["education"], got["tools"], got["other"], got["projects"]),
+                         (["- BSc Data Science, Example University, 2022 - 2025"], ["- SQL, Python, Excel"], ["- Data graduate who likes clean tables."], []))
+        for line, wanted in (("Team Lead at Example Freight, Naas - Jan 2019 to Present", "### Team Lead | Example Freight, Naas | Jan 2019 to Present"),
+                             ("Grew sales from 2019 to 2021", None), ("Led 12 people in Naas", None), ("MSc Logistics, Example College, 2015 - 2016", None)):
+            self.assertEqual(own_words.job_line(line), wanted, line)
+
+    def test_judged(self):
+        """what the agent wrote about a role is read, and a missing part is named"""
+        got, wrong = one_role.judged(JUDGED)
+        self.assertEqual((got["score"], got["verdict"], got["letter"], wrong), (4.4, "build", True, []))
+        self.assertEqual(got["words"].split(",")[:2], ["email marketing", "seo"])
+        self.assertEqual(one_role.judged("")[1], ["the file is not there or empty"])
+        self.assertEqual(one_role.judged("**SCORE:** 2/5\n**VERDICT:** skip\n**Why:** Another field.")[1], [])
+        for part, name in (("SCORE: 4.4/5", "SCORE"), ("VERDICT: build", "VERDICT"), ("Why: Email", "Why"), ("Words: email marketing", "Words"), ("| Email |", "table")):
+            text = JUDGED.replace(part, "x") if name != "table" else JUDGED.split("| Email |")[0]
+            self.assertIn(name, " ".join(one_role.judged(text)[1]))
+
+    def test_names(self):
+        """two roles at one employer never share a file, nor the Word file"""
+        a, b = ({"company": "Example Retail (Ireland) Ltd", "role": x} for x in ("Data Analyst", "Business Analyst (Graduate)"))
+        self.assertEqual(set(one_role.names(a).values()) & set(one_role.names(b).values()), set())
+        self.assertNotEqual(one_role.code(a, []), one_role.code(b, [a]))
+        self.assertEqual(one_role.code(a, []), one_role.code(a, [{"company": "Another Firm", "role": "Data Analyst"}]))
+
+
+class Day(hours.Agent):
+    """The hours of a day. make() stands for LibreOffice and the ten checks."""
+
+    def setUp(self):
+        super().setUp()
+        self.bad, real = [], run.tool                            # self.bad: what the checks say the next time
+
+        def tool(cid, name, *words, **how):
+            if words[0] == "open-check":
+                return real(cid, name, "log", words[-1], "open")[0], "OPEN"
+            if words[0] == "build":
+                return self.make(cid, words[words.index("--id") + 1], words[2])
+            if words[0] == "gates":
+                job, bad = words[words.index("--id") + 1], self.bad.pop(0) if self.bad else None
+                self.edit(cid, job, gates_passed=not bad, gates={"pages": "PASS", **({"wording": "FAIL"} if bad else {})}, gated_at=db.now(), ats_score=88, resume_md=words[1])
+                with ws.acting(cid):
+                    self.edit(cid, job, approved=run.tracker.fingerprint(self.folder(cid)[job]))
+                self.checked(next(i for i, p in base.PEOPLE.items() if p[1] == cid), job, docx=self.folder(cid)[job]["resume"])
+                rows = [{"gate": "wording", "status": "FAIL", "required": True, "detail": bad}] if bad else [{"gate": "audit", "status": "PASS", "required": True, "detail": "91 of 100"}]
+                return 1 if bad else 0, json.dumps({"ok": not bad, "gates": rows, "ats_score": 88})
+            return real(cid, name, *words, **how)
+        patch = unittest.mock.patch.object(run, "tool", tool)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def make(self, cid, job, code):
+        id, folder, d = next(i for i, p in base.PEOPLE.items() if p[1] == cid), self.home / "clients" / cid, self.folder(cid)[job]
+        demo = base.DEMO / json.loads((base.DEMO / "data" / "applications.json").read_text(encoding="utf-8"))["fernway-digital-marketing-executive"]["resume"]
+        (folder / "resumes" / f"resume-{code}.docx").write_bytes(base.word(demo.read_bytes(), id, d["company"], ("Digital Marketing Executive", d["role"])))
+        (folder / "resumes" / f"resume-{code}.pdf").write_bytes(base.pdf(f"{id} {code} {job}"))
+        self.edit(cid, job, status="tailored", resume=f"resumes/resume-{code}.docx", resume_code=code)
+        return 0, ""
+
+    def write(self, cid, job, text=JUDGED, kind="eval"):
+        with ws.acting(cid):
+            path = pathlib.Path(ws.path(one_role.names(self.folder(cid)[job])[kind]))
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+
+    def cv(self, cid, page):
+        """The agent's part for one role, from the page to the finished CV. Returns the next answer."""
+        job = page["roles"][0]["id"]
+        self.write(cid, job, JUDGED.replace("Letter: yes", "Letter: no"))
+        self.assertIn(f"check {cid} {job}", self.go("fit", cid, job)["page"])
+        self.write(cid, job, "# CV", "cv")
+        return self.go("check", cid, job)
+
+    def test_facts_wait(self):
+        """a customer that the team has started while nobody confirmed the facts: start names what a person must do, not \"paused\""""
+        self.person("p-nora")
+        self.tool("roster", "--save")
+        self.go("start", code=run.NOTHING)
+        why = {x["client"]: x["why"] for x in self.go("start", code=run.NOTHING)["not_now"]}["nora-byrne"]
+        self.assertIn("Facts to check", why)
+
+    def test_one_role(self):
+        """one role is two commands: the advert and the facts on one page, the words that count and the rules on the next, and only what is wrong after that"""
+        cid, = self.customers("p-nora")
+        self.board[:] = self.board[:1]
+        self.go("start")
+        page = self.go("next", cid)
+        job, d = page["roles"][0]["id"], self.folder(cid)[page["roles"][0]["id"]]
+        self.assertEqual((d["open_check"], bool(d["jd_file"]), page["roles"][0]["step"]), ("open", True, "evaluate"))      # nobody had to ask for that
+        for words in ("--- THE ADVERT", "Digital Marketing Executive", "--- THE CONFIRMED FACTS", "Harbourline Foods", f"fit {cid} {job}"):
+            self.assertIn(words, page["page"])
+        for words in ("nora.byrne@example.com", "+353", "Stamp"):
+            self.assertNotIn(words, page["page"].split("CONFIRMED FACTS")[1])
+        self.assertLess(len(page["page"]), 14000)
+        self.write(cid, job, "SCORE: 4.4/5")
+        self.assertIn("VERDICT", self.go("fit", cid, job, code=1)["error"])
+        self.write(cid, job)
+        page = self.go("fit", cid, job)
+        d = self.folder(cid)[job]
+        self.assertEqual((d["eval_verdict"], d["letter_needed"], d["eval_reason"], d["keywords"].split(",")[0]), ("build", True, "Email and social media are proven, paid search is not.", "email marketing"))
+        for words in ("Words of the advert that the facts prove", "Never write them", "**Digital Marketing Executive**", "A cover letter:", f"check {cid} {job}"):
+            self.assertIn(words, page["page"])
+        self.assertNotIn("--- THE ADVERT", page["page"])         # it was shown once
+        self.assertIn("There is no", self.go("check", cid, job, code=1)["error"])
+        self.write(cid, job, "# CV", "cv")
+        self.bad = ["\"passionate\" is a word of the list"]
+        wrong = self.go("check", cid, job, code=1)
+        self.assertIn("passionate", wrong["page"])
+        self.assertLess(len(wrong["page"]), 900)                 # what is wrong, and nothing else
+        done = self.go("check", cid, job)
+        self.assertIn("every check passed. ATS 88, our own check 91", " ".join(done["said"]))
+        self.assertIn("WRITE THE LETTER", done["page"])
+        self.go("finish", cid)
+        role = self.of("p-nora", job)
+        self.assertEqual((role["fit"]["score"], len(role["eval"]["rows"]), role["eval"]["gaps"]), (88, 3, ["Paid search"]))     # and the team sees why
+
+    def test_two_roles_at_one_employer(self):
+        """two roles at one employer are two adverts, two judgements and two CVs"""
+        cid, = self.customers("p-nora", settings={"schedule.max_per_run": 2})
+        self.board[:] = [self.advert("Acme Foods"), self.advert("Acme Foods", title="Email Content Marketing Officer", url="https://job-boards.greenhouse.io/acme-foods/jobs/2")]
+        self.go("start")
+        page = self.cv(cid, self.go("next", cid))
+        self.cv(cid, page)
+        rows = [d for d in self.folder(cid).values() if d["company"] == "Acme Foods"]
+        for field in ("jd_file", "eval_file", "resume", "resume_md"):
+            self.assertEqual(len({d[field] for d in rows}), 2, field)
+        self.assertEqual(self.go("finish", cid)["clients"][0]["problems"], [])
+        self.assertEqual(len(self.there("p-nora")["cvs"]), 2)
+
+    def test_changed_in_the_middle(self):
+        """the team changes a setting while the run is at work: the next page has it already"""
+        cid, = self.customers("p-nora")
+        self.go("start")
+        page = self.go("next", cid)
+        self.op("settings", id="p-nora", settings={"gh.summary": 50, "gh.note": "She likes short sentences"})
+        self.a_minute()
+        job = page["roles"][0]["id"]
+        self.write(cid, job)
+        self.go("fit", cid, job)                                 # the beat of this command hears of it
+        page = self.go("next", cid)["page"]
+        for words in ("50 words at most", "She likes short sentences"):
+            self.assertIn(words, page)
+        self.go("finish", cid)
+
+
+if __name__ == "__main__":
+    base.main()

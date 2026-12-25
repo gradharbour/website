@@ -297,8 +297,8 @@ class Repairs(Engine):
         self.assertIn("Nothing was done", go("--send", code=1))           # and from then on we know it ourselves
 
 
-class Hour(Engine):
-    """The hour of work: gradharbour/run.py with the real server, and an agent that does what the plan says."""
+class Agent(Engine):
+    """An hour of work: gradharbour/run.py with the real server, and an agent that does what the plan says."""
 
     def setUp(self):
         super().setUp()
@@ -383,6 +383,17 @@ class Hour(Engine):
             patch.start()
             self.addCleanup(patch.stop)
 
+    def ad(self, cid):
+        path = self.home / "clients" / cid / "tmp" / "ad.md"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(AD, encoding="utf-8")
+        return str(path)
+
+    def a_minute(self):
+        progress.keep(gh, self.store, at=0)
+
+
+class Hour(Agent):
     def test_whole_hour(self):
         """two customers from the settings to the report, twice: one search for both, each role where it belongs, and nothing stays taken"""
         self.op("settings", id=self.customers("p-nora", "p-omar") and "p-omar", settings={"sources.sites.greenhouse.on": False})
@@ -555,9 +566,6 @@ class Hour(Engine):
         self.go("finish", "--all")
         self.assertEqual(len(self.there("p-nora")["cvs"]), 1)    # what was ready before the pause
 
-    def a_minute(self):
-        progress.keep(gh, self.store, at=0)
-
     def test_beat(self):
         """one beat a minute for all customers together, sent by the commands themselves; a beat that fails stops nothing"""
         self.customers("p-nora")
@@ -624,12 +632,6 @@ class Hour(Engine):
             with ws.acting(cid), unittest.mock.patch.object(progress, "setting", {"gh.audit": least}.get):
                 self.assertEqual(run.tracker.stage_of(built, role["id"])[1], step)
         self.go("finish", cid)
-
-    def ad(self, cid):
-        path = self.home / "clients" / cid / "tmp" / "ad.md"
-        path.parent.mkdir(exist_ok=True)
-        path.write_text(AD, encoding="utf-8")
-        return str(path)
 
     def test_agent_died(self):
         """an agent that stopped without a word: what it made goes out, the run is told as failed, and the customer is free again"""

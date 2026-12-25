@@ -221,6 +221,7 @@ def obey(gh, store, answer, here, known=()):
             lines.append(f"STOP: {stop}. Do nothing more for {cid}. Next: {RUN} finish {cid}" if stop else
                          f"The team took an order for {cid} back: leave out {', '.join(o.get('job') or o['kind'] for o in gone)}")
         if cid in changed and not run.get("stop"):
+            gh.set_run(store, cid, lambda r: r.update(changed=True))         # run.py reads it before the next page
             lines.append(f"The team changed something for {cid}: python tools/gradharbour.py pull --client {cid}")
     new = [o for o in answer.get("orders") or [] if o["id"] not in busy and o["id"] not in known and here.get(o["candidateId"])]
     if new:
