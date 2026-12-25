@@ -134,10 +134,10 @@ const WORK_KINDS = {
   chat: { own: 'w.assigned_to', most: 50, what: () => 'w.id, w.handoff_reason AS title, w.name AS who, w.state AS step, w.last_in_at AS since, w.version, 1 AS hot',
     from: () => 'wa_chats w LEFT JOIN (SELECT NULL AS id, NULL AS lead_email) c', where: "w.state IN ('waiting', 'human')" },
   // Left out: a task the software made for a role that needs a person (the role stands for it), or to follow up an application that has a
-  // follow-up day (the follow-up stands for it).
+  // follow-up day and is not over (the follow-up stands for it).
   task: { own: 't.assignee_email', of: 't.candidate_id', most: 200, what: () => `t.id, t.title, t.status AS step, t.priority, t.due_on AS due, t.created_at AS since, t.updated_at AS version, (COALESCE(t.due_on, '9') <= :today) + (COALESCE(t.due_on, '9') < :today) AS hot`,
     from: () => 'staff_tasks t LEFT JOIN candidates c ON c.id = t.candidate_id',
-    where: "t.status IN ('todo', 'doing', 'waiting') AND t.id NOT IN (SELECT task_id FROM applydesk_queue WHERE state = 'needs-person' AND task_id IS NOT NULL) AND NOT (t.created_by = 'applydesk' AND substr(t.title, 1, 10) = 'Follow up:' AND EXISTS (SELECT 1 FROM applications f WHERE f.match_id = t.match_id AND f.follow_up_on <> ''))" },
+    where: "t.status IN ('todo', 'doing', 'waiting') AND t.id NOT IN (SELECT task_id FROM applydesk_queue WHERE state = 'needs-person' AND task_id IS NOT NULL) AND NOT (t.created_by = 'applydesk' AND substr(t.title, 1, 10) = 'Follow up:' AND EXISTS (SELECT 1 FROM applications f WHERE f.match_id = t.match_id AND f.follow_up_on <> '' AND f.status IN ('submitted', 'interview')))" },
   // The last three have no person of their own: they are the lead's.
   'follow-up': { own: 'NULL', of: 'm.candidate_id', most: 100, what: () => "a.id, m.role || ' at ' || m.company AS title, m.id AS role, a.follow_up_on AS due, a.follow_up_on AS since, 1 + (a.follow_up_on < :today) AS hot",
     from: (rows) => (rows ? 'matches m CROSS JOIN applications a ON a.match_id = m.id' : 'applications a CROSS JOIN matches m ON m.id = a.match_id') + ' CROSS JOIN candidates c ON c.id = m.candidate_id',

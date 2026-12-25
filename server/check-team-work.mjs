@@ -633,6 +633,10 @@ const access = (data, more = {}) => call(olga, '/api/staff/access', { method: 'P
   assert.deepEqual(titles(), ['Follow up: Company f1', 'Follow up: Company f2'], 'as before while the emails are off');
   const items = [...(await call(olga, '/api/staff/work?person=shared')).items, ...(await call(olga, '/api/staff/work')).items].map(({ kind, title, id }) => kind === 'follow-up' ? kind + ' ' + id : title);
   assert.deepEqual(['follow-up f1', 'Follow up: Company f1', 'Follow up: Company f2'].map((item) => items.includes(item)), [true, false, true], 'the application with a follow-up day stands there once');
+  // The follow-up stands for the task only while there is one: an application that is over shows its task, or nobody would see it.
+  sql.exec("UPDATE applications SET status = 'rejected' WHERE id = 'f1'");
+  const over = [...(await call(olga, '/api/staff/work?person=shared')).items, ...(await call(olga, '/api/staff/work')).items];
+  assert.deepEqual([over.some(({ id }) => id === 'f1'), over.filter(({ title }) => title === 'Follow up: Company f1').length], [false, 1]);
   start();
   await mailing.applydeskFollowUps(env, DB, iso());
   assert.deepEqual(titles(), ['Follow up: Company f2'], 'no task for one with a follow-up day');
