@@ -133,7 +133,7 @@ Who does what (`server/team-work.mjs`, migration `0049`). On 25 December 2026 on
 
 **The activity log** has a line for each item given, each lead changed and each person who left. A customer never sees a name of the team: not on a page, not in their data export, and their page does not even refresh for it.
 
-**Emails** (`WORK_MAIL` in `server/team-work.mjs`, false). While it is false every email is as it was. True, once My work is there: one email on each working day to who has something late or due today (at a quarter past the hour in the settings, 08:15 as standard, tried again in the next two hours); "needs a person" to who has the role, at most one an hour for each person, and to the owner of the queue when nobody has it; the team's reminder counts only what nobody has; an email about a chat given only when emails for each task are on; and no follow-up task for an application with a follow-up day.
+**Emails** (`WORK_MAIL` in `server/team-work.mjs`, false). While it is false every email is as it was: the owner of the queue also hears of a new task that is with a lead. True, once My work is there: one email on each working day to who has something late or due today (at a quarter past the hour in the settings, 08:15 as standard, tried again in the next two hours); "needs a person" to who has the role, at most one an hour for each person, and to the owner of the queue when nobody has it; the team's reminder counts only what nobody has; an email about a chat given only when emails for each task are on; and no follow-up task for an application with a follow-up day.
 
 ## Apply Desk autopilot
 

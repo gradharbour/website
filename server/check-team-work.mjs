@@ -9,7 +9,7 @@ const migrations = new URL('../drizzle/', import.meta.url);
 const files = await Promise.all((await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort().map((name) => readFile(new URL(name, migrations), 'utf8')));
 // The Worker with a few of its own functions to be seen from here.
 const built = await readFile(new URL('../dist/server/index.js', import.meta.url), 'utf8'), wrote = (text) => text.replace('export default createWorker(',
-  'export const __probe = { workDays, workDue, workMorning, applydeskNeedsDigest, applydeskFollowUps, applydeskReminders, applydeskOwnerTask, applydeskNotifyNeedsPerson, applydeskQueueRow: (db, id) => stmt(db, "SELECT * FROM applydesk_queue WHERE match_id = ?", id).first() };\nexport default createWorker(');
+  'export const __probe = { workDays, workDue, workMorning, applydeskNeedsDigest, applydeskFollowUps, applydeskReminders, applydeskOwnerTask, applydeskNotifyNeedsPerson, crmRenderTaskMail, applydeskQueueRow: (db, id) => stmt(db, "SELECT * FROM applydesk_queue WHERE match_id = ?", id).first() };\nexport default createWorker(');
 async function load(text) {
   const probe = new URL('../dist/server/_team-work-probe-' + randomBytes(4).toString('hex') + '.mjs', import.meta.url);
   await writeFile(probe, text);
@@ -598,6 +598,15 @@ const access = (data, more = {}) => call(olga, '/api/staff/access', { method: 'P
   assert.deepEqual([task('Anna leads'), task('About no customer')], [{ own: null, customer: 'cust1', role: null }, { own: 'olga@example.com', customer: null, role: null }]);
   const at = await places([...EVERY, ...many("SELECT 'task ' || id AS id FROM staff_tasks WHERE created_by = 'applydesk'").map(({ id }) => id)]);
   assert.equal(at['task ' + one("SELECT id FROM staff_tasks WHERE title = 'Anna leads'").id], 'anna');
+  // The email about a new task goes as before while the emails about work are off: to the owner of the queue, also when the task is with a lead.
+  const bridge = { ...env, GRADHARBOUR_BRIDGE_KEY: 'k'.repeat(40) }, site = { origin, email: 'gradharbour@example.com' };
+  await made.applydeskOwnerTask(bridge, DB, iso(), 'Reply needed', '', { dedupe: false, customer: 'cust1', role: 'r1' });
+  const job = one('SELECT ref_id AS refId, recipient FROM crm_jobs');
+  assert.deepEqual([(await made.crmRenderTaskMail(bridge, job, site)).payload?.to, (await mailing.crmRenderTaskMail(bridge, job, site)).skip], [['olga@example.com'], 'the task was given to someone else']);
+  own('task', job.refId, 'ben'); assert.equal((await made.crmRenderTaskMail(bridge, job, site)).skip, 'the task was given to someone else', 'given on before the email went');
+  own('task', job.refId, 'olga'); assert.deepEqual((await made.crmRenderTaskMail(bridge, job, site)).payload.to, ['olga@example.com']);
+  own('task', 't2', null); assert.equal((await made.crmRenderTaskMail(bridge, { refId: 't2', recipient: 'olga@example.com' }, site)).skip, 'the task was given to someone else', 'a task by hand that nobody has');
+  sql.prepare('DELETE FROM staff_tasks WHERE id = ?').run(job.refId);
   // A role that needs a person: its task knows the customer and the role, and the role stands for it.
   sql.exec("UPDATE applydesk_queue SET state = 'needs-person', reason = 'captcha', needs_person_at = state_at WHERE match_id = 'r2'");
   await made.applydeskNotifyNeedsPerson(DB, env, await made.applydeskQueueRow(DB, 'r2'), true);

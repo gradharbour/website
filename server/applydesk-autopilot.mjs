@@ -1186,7 +1186,7 @@ const applydeskBothNames = (text) => ['Apply Desk', 'ApplyJet'].map((name) => te
 
 // An open task for the owner, made once: nothing new while one with this title is not done.
 // dedupe: false when the caller keeps its own key (the follow-up and reply tasks); dueOn: a Dublin date, today by default. customer and role: what
-// it is about. The email about it goes to the owner of the queue only when the task is theirs (crmRenderTaskMail looks again).
+// it is about. The email about it goes to the owner of the queue. With WORK_MAIL on only when the task is theirs (crmRenderTaskMail, crm-tasks.mjs).
 async function applydeskOwnerTask(env, db, at, title, notes, { dueOn = todayInDublin(), dedupe = true, customer = null, role = null } = {}) {
   const owner = await applydeskNotifyOwner(db, env);
   if (!owner || (dedupe && await stmt(db, "SELECT 1 AS yes FROM staff_tasks WHERE title IN (?, ?) AND status <> 'done' LIMIT 1", ...applydeskBothNames(title)).first())) return;

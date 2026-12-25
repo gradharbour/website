@@ -322,7 +322,10 @@ async function crmTasksRoute(request, env, url, user) {
 async function crmRenderTaskMail(env, job, site) {
   const task = await crmTaskById(env.DB, job.refId);
   if (!task) return { skip: 'the task was removed' };
-  if (task.assignee !== job.recipient) return { skip: 'the task was given to someone else' };
+  // A task of the software that is with the lead has nobody of its own. Until the emails about work are on, the owner of the queue hears
+  // of it as before.
+  const lead = !WORK_MAIL && !task.assignee && task.createdBy === 'applydesk';
+  if (task.assignee !== job.recipient && !lead) return { skip: 'the task was given to someone else' };
   if (task.status === 'done') return { skip: 'the task is done' };
   const lines = ['You have a new task in GradHarbour Operations.', '', 'Task: ' + task.title];
   if (task.projectName) lines.push('Project: ' + task.projectName);
@@ -331,5 +334,5 @@ async function crmRenderTaskMail(env, job, site) {
   if (task.contactEmail) lines.push('Person: ' + task.contactEmail);
   if (task.notes) lines.push('', task.notes.slice(0, 1500));
   lines.push('', 'Open your tasks: ' + site.origin + '/staff#tasks', '', 'Task emails can be turned off in Operations > Settings.');
-  return { payload: { to: [task.assignee], replyTo: site.email, subject: ('New task: ' + task.title).slice(0, 180), text: lines.join('\n') } };
+  return { payload: { to: [job.recipient], replyTo: site.email, subject: ('New task: ' + task.title).slice(0, 180), text: lines.join('\n') } };
 }
