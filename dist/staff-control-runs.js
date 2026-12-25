@@ -14,6 +14,14 @@ const ORDERS = { run: 'Full run', find: 'Look for jobs', cv: 'Write the CV', let
 const STATES = [['', 'All results'], ['working', 'Working'], ['done', 'Done'], ['failed', 'Failed'], ['stopped', 'Stopped']];
 export const orderName = (kind) => ORDERS[kind] || kind;
 
+// A run at work that gave no sign for 20 minutes has stopped somewhere (ENGINE_SILENT_MINUTES, server/engine-link.mjs). Nothing new comes
+// from the server then, so the page counts it itself. True when that changed.
+export function quiet(run) {
+  const silent = run.state === 'working' && Date.now() - Date.parse(run.beatAt) > 20 * 60000;
+  if (Boolean(run.silent) === silent) return false;
+  run.silent = silent;
+  return true;
+}
 // What a run does now: "Writes CVs 3 of 6".
 export const stepText = (run) => [STEPS[run.step] || 'Working', run.total ? (run.done || 0) + ' of ' + run.total : ''].filter(Boolean).join(' ');
 export const runChip = (run) => (run.silent ? chip('No sign since ' + shortWhen(run.beatAt), 'warn')
@@ -112,10 +120,17 @@ export function runsView(box, { customers, customer = '', state = '', opened, fi
       const ended = rows.some((run) => run.state === 'working' && !now.has(run.id)), began = working.some((run) => !rows.some((item) => item.id === run.id) && (!who.value || run.customer === who.value) && ['', 'working'].includes(what.value));
       if (ended || began) return load(false, free);
       let moved = false;
-      for (const run of rows) { const live = now.get(run.id); if (live && (run.step !== live.step || run.done !== live.done || run.total !== live.total)) { Object.assign(run, { step: live.step, done: live.done, total: live.total, beatAt: live.at, silent: false }); moved = true; } }
+      for (const run of rows) {
+        const live = now.get(run.id);
+        if (!live) continue;
+        if (run.step !== live.step || run.done !== live.done || run.total !== live.total) moved = true;
+        Object.assign(run, { step: live.step, done: live.done, total: live.total, beatAt: live.at });
+      }
       if (moved && free()) draw();
       return null;
     },
+    // After every answer about news, also when there is none.
+    watch(free) { if (rows.map(quiet).some(Boolean) && free()) draw(); },
     load,
   };
 }

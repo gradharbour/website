@@ -11,7 +11,7 @@ import { inUse, keepFocus, onScreen, onTabOpen, shortWhen, whenFree } from '/sta
 import { act, chip, drop, el, note, person, plural, shortList } from '/staff-customer-kit.js';
 import { scoreTone, scoreWord } from '/staff-scores.js';
 import { changeOf, defaultsView, openSettings, problemOf, settingBox, settingsChanged, stateChip, valueText } from '/staff-engine-sheet.js';
-import { orderName, runsView, runSheet, stepText } from '/staff-control-runs.js';
+import { orderName, quiet, runsView, runSheet, stepText } from '/staff-control-runs.js';
 
 const ENGINE = '/api/staff/engine';
 const VIEWS = [['customers', 'Customers'], ['runs', 'Runs'], ['defaults', 'Defaults']];
@@ -238,13 +238,20 @@ function hear({ detail }) {
   for (const row of s.rows) {
     const run = runs.get(row.id);
     if (run && (run.id !== row.now?.id || run.step !== row.now.step || run.done !== row.now.done || run.total !== row.now.total || run.at !== row.now.beatAt)) {
-      row.now = { ...row.now, id: run.id, state: 'working', step: run.step, done: run.done, total: run.total, beatAt: run.at, silent: Date.now() - Date.parse(run.at) > 20 * 60000 };
+      row.now = { ...row.now, id: run.id, state: 'working', step: run.step, done: run.done, total: run.total, beatAt: run.at };
       moved = true;
     } else if (!run && row.now) s.stale.add(row.id);
   }
   if (moved) drawWhenFree();
+  watch();
   if (s.view === 'runs' && onScreen(panel)) s.runs?.follow(detail.runs, () => !inUse(root));
   follow();
+}
+
+// Which tools went silent since the last answer, or are back.
+function watch() {
+  if ((s.rows || []).map((row) => row.now && quiet(row.now)).some(Boolean)) drawWhenFree();
+  if (s.view === 'runs' && onScreen(panel)) s.runs?.watch(() => !inUse(root));
 }
 
 // ---------- One customer ----------
@@ -444,6 +451,7 @@ whenStaffReady((session) => {
   for (const name of ['hashchange', 'popstate']) window.addEventListener(name, readAddress);
   onTabOpen(panel, follow);
   window.addEventListener('gh:changed', hear);
+  window.addEventListener('gh:live', watch);
   window.addEventListener('gh:customer-changed', ({ detail }) => {
     if (detail.live || !detail.id || !s.rows) return;
     s.saves += 1;
