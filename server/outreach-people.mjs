@@ -83,9 +83,11 @@ async function outreachStopped(env, db, emails) {
   return new Set([...listed.results.map((row) => row.email), ...emails.filter((email, index) => gone.has(hashes[index]) || ours.has(email) || email.endsWith('@' + INBOUND_DOMAIN))]);
 }
 // Never again: the address goes on the list, the contact goes, and nothing planned for it leaves. site: the whole company as well. Returns statements.
+// An address that stands there because of an uploaded list gets the new reason, so that undoing the list does not take a person's own "no" away.
 function outreachNeverStatements(db, { emails, site = null, reason, by, at }) {
   const list = JSON.stringify([...new Set([...emails.map((email) => email.toLowerCase()), ...(site ? ['*@' + site] : [])])]), all = "email IN (SELECT value FROM json_each(?1)) OR ('*@' || {site}) IN (SELECT value FROM json_each(?1))";
-  return [stmt(db, `INSERT INTO hiring_contact_optouts (email, source, reason, recorded_by, recorded_at) SELECT value, 'gradharbour', ?2, ?3, ?4 FROM json_each(?1) WHERE true ON CONFLICT(email) DO NOTHING`, list, reason, by, at),
+  return [stmt(db, `INSERT INTO hiring_contact_optouts (email, source, reason, recorded_by, recorded_at) SELECT value, 'gradharbour', ?2, ?3, ?4 FROM json_each(?1) WHERE true
+      ON CONFLICT(email) DO UPDATE SET reason = excluded.reason, recorded_by = excluded.recorded_by WHERE substr(COALESCE(hiring_contact_optouts.reason, ''), 1, 6) = 'List: '`, list, reason, by, at),
     stmt(db, `DELETE FROM hiring_contacts WHERE ${all.replace('{site}', 'company_domain')}`, list),
     stmt(db, `UPDATE outreach_mails SET state = 'stopped', why = 'Do not contact', updated_at = ?2 WHERE state IN ('planned', 'held') AND (${all.replace('{site}', "COALESCE(site, '')")})`, list, at)];
 }
@@ -147,6 +149,7 @@ async function outreachNeverUpload(env, user, sent, upload, at) {
   const last = await stmt(db, 'SELECT MAX(recorded_at) AS at FROM hiring_contact_optouts').first(), from = Math.max(Date.parse(at), Date.parse(last?.at || 0) + 1);
   const add = keys.filter((key) => !there.has(key)).map((key, index) => ({ key, at: new Date(from + index).toISOString() })), list = JSON.stringify(add);
   await batch(db, [stmt(db, `INSERT INTO hiring_contact_optouts (email, source, reason, recorded_by, recorded_at) SELECT value ->> 'key', 'gradharbour', ?2, ?3, value ->> 'at' FROM json_each(?1) WHERE true ON CONFLICT(email) DO NOTHING`, list, ('List: ' + upload).slice(0, 200), user.email),
+    stmt(db, "UPDATE hiring_contact_optouts SET reason = 'In two lists' WHERE email IN (SELECT value FROM json_each(?1)) AND substr(reason, 1, 6) = 'List: ' AND reason <> ?2", JSON.stringify(keys), ('List: ' + upload).slice(0, 200)),
     ...outreachNeverStatements(db, { emails: keys.filter((key) => key[0] !== '*'), reason: null, by: user.email, at }).slice(1),
     ...keys.filter((key) => key[0] === '*').length ? outreachNeverStatements(db, { emails: keys.filter((key) => key[0] === '*'), reason: null, by: user.email, at }).slice(1) : [],
     ...(add.length ? [trackActivity(db, 'staff', user, 'Outreach list of never saved', upload, at, { details: { rows: add.length } })] : [])]);

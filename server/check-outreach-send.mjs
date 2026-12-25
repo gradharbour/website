@@ -331,6 +331,14 @@ for (const how of ['person', 'late']) {
   minutes(30); await tell('eva', mail);
   assert.deepEqual([state(mail.id).state, Boolean(state(mail.id).taken), Boolean(one('SELECT last_mail_at AS d FROM hiring_contacts').d), (await ask('eva')).mail], ['sent', true, true, undefined], how + ': a late "sent" wins, and nothing leaves twice');
 }
+// Undoing a list of "never" takes back only what nobody else asked for: not a person who said no themselves, and not an address that stands in a second list.
+await fresh(); await small(); mail = await sentOne();
+const never = (upload, emails) => call('/api/staff/outreach/uploads', { data: { upload, kind: 'never', preview: false, rows: emails.map((email) => ({ email })) }, headers: admin });
+await never('first', ['nora@acme.ie', 'tom@acme.ie', 'ann@acme.ie', 'joe@acme.ie']); await never('second', ['tom@acme.ie']);
+await call(new URL(/https:\/\/\S+\/w\/\S+/.exec(mail.text)[0]).pathname, { method: 'POST', raw: '', type: 'application/x-www-form-urlencoded', headers: { plain: '1' } });
+await call('/api/staff/outreach/never', { data: { email: 'joe@acme.ie' }, headers: admin });
+await call('/api/staff/outreach/uploads/undo', { data: { upload: 'first', kind: 'never' } });
+assert.deepEqual(list('SELECT email FROM hiring_contact_optouts ORDER BY email').map((row) => row.email), ['joe@acme.ie', 'nora@acme.ie', 'tom@acme.ie']);
 // ---------- Nothing left the Worker by itself ----------
 assert.deepEqual(outside, []);
 assert.deepEqual(sql.prepare('PRAGMA foreign_key_check').all().map((row) => row.table), []);
