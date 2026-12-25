@@ -558,7 +558,10 @@ assert.equal(page.link('Open advert', nurse).href, 'https://careers.acme.ie/jobs
 assert.equal(page.requests.filter((line) => line.includes('/contacts')).length, 1);
 // For one customer: their roles, their town as a filter, and one press puts a job on their list.
 page.field('Search', root).write('');
-page.field('For', root).choose('eva');
+page.field('Jobs for', root).write('eva');
+page.field('Jobs for', root).dispatchEvent(new Event('change'));
+await page.until(() => page.requests.at(-1) === 'GET /api/staff/job-fits?customer=eva', 'her suggestions first');
+page.button('All jobs', at$('jf-fits')).click();
 await page.until(() => page.requests.at(-1).includes('customer=eva') && rows().length === 1 && rows()[0].textContent.includes('Account Executive'), 'the jobs for one customer');
 assert.match(at$('jf-found').textContent, /Sales Development Representative \(SDR\), Account Executive/);
 page.button('Add to Eva\u2019s list', rows()[0]).click();
@@ -577,13 +580,25 @@ assert.match(root.querySelectorAll('.jf-person')[0].textContent, /S\u00edle Ryan
 at$('jf-tab-requests').click();
 const form = at$('jf-ask');
 page.field('What', form).choose('search');
-page.field('Job title', form).write('jobs for eva@example.com');
+page.field('Job titles', form).write('jobs for eva@example.com');
 form.submit();
 await page.until(() => /Never a customer/.test(at$('jf-ask-feedback').textContent), 'the refusal');
-assert.equal(page.field('Job title', form).value, 'jobs for eva@example.com');
-page.field('Job title', form).write('Data Analyst');
-page.field('Place', form).write('Galway');
+assert.equal(page.field('Job titles', form).value, 'jobs for eva@example.com');
+page.field('Job titles', form).write('Data Analyst');
+page.field('Places', form).write('Galway');
+page.field('Level', form).write('junior, mid');
+// First what leaves is shown, word for word, and nothing is asked yet. A change in the form takes it away again.
+const askedBefore = sql.prepare('SELECT COUNT(*) AS n FROM scrape_requests').get().n;
 form.submit();
+await page.until(() => !at$('jf-leaves').hidden, 'what is sent');
+assert.match(at$('jf-leaves').textContent, /Job titlesData AnalystPlacesGalwayLevelJunior, Mid level.*"titles": \[\s*"Data Analyst"/s);
+assert.doesNotMatch(at$('jf-leaves').textContent, /eva|admin@example/i);
+assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM scrape_requests').get().n, askedBefore, 'looking at it asks for nothing');
+form.dispatchEvent(new Event('change'));
+assert.ok(at$('jf-leaves').hidden && !page.button('Check what is sent', form).hidden);
+form.submit();
+await page.until(() => !at$('jf-leaves').hidden, 'what is sent, again');
+page.button('Ask Scrape Studio', at$('jf-leaves')).click();
 await page.until(() => root.querySelectorAll('.jf-request').some((item) => /Data Analyst.*Galway.*Waiting/s.test(item.textContent)), 'the request');
 page.button('Cancel', root.querySelectorAll('.jf-request')[0]).click();
 await page.until(() => /Cancelled/.test(root.querySelectorAll('.jf-request')[0].textContent), 'the cancelled request');

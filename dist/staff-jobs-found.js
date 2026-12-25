@@ -1,23 +1,27 @@
-// Operations > Jobs found (server/scrape-studio.mjs, docs/SCRAPE-STUDIO.md). Team only. What Scrape Studio brought in: open jobs from
-// employers' own sites, the hiring contacts of those employers, and the requests the team made. A job goes on a customer's list with one
-// press; from there it is a normal role in the Apply queue. The notes of that role stay empty, because the customer can read them.
+// Operations > Jobs found (server/scrape-studio.mjs, server/job-fits.mjs, docs/SCRAPE-STUDIO.md). Team only. What Scrape Studio brought in:
+// open jobs from employers' own sites and the hiring contacts of those employers; what the team asks it for is in staff-jobs-ask.js.
+// For one customer it shows the jobs that suit them, with the reasons in short words. The team ticks what goes on their list; from there a job
+// is a normal role in the Apply queue. The notes of that role stay empty, because the customer can read them.
 // Nothing is asked for before the tab opens, and an employer's contacts only when their job is opened.
 import { api, byId } from '/portal-shared.js';
 import { PLACES } from '/staff-lists.js';
 import { pick } from '/staff-pick.js';
-import { chip, copy, dayLabel, dublinDay, el, realName, say, when, whenStaffReady, whenViewOpens } from '/staff-crm-kit.js';
+import { LEVELS, jobRequests } from '/staff-jobs-ask.js';
+import { onNews } from '/staff-desk.js';
+import { chip, copy, customerChanged, dayLabel, dublinDay, el, openCustomer, realName, say, when, whenStaffReady, whenViewOpens } from '/staff-crm-kit.js';
 
 const PAGE = 25;
 const VERIFY_TONE = { printed: 'good', vendor: 'good', pattern: 'warn', unknown: 'muted' };
-const ASK_STATE = { waiting: ['Waiting', 'info'], taken: ['Being done', 'info'], done: ['Done', 'good'], failed: ['Not possible', 'bad'], cancelled: ['Cancelled', 'muted'] };
-// kind: [the choice, the label of its box or none, whether a place can be given, the words before what was asked]
-const ASKS = { search: ['Search for a job title', 'Job title', true, 'Job search: '], employer: ['Read one employer', 'Careers page or website', false, 'One employer: '],
-  contacts: ['Find HR emails of an employer', 'Employer’s website', false, 'HR emails: '], project: ['Read every employer again', '', false, 'Every employer again'] };
+// The parts of one customer: [the word on the switch, when it is empty]
+const FITS = { suggested: ['Suggested', 'No job waits here.'], added: ['Added', 'Nothing was added from here yet.'], skipped: ['Skipped', 'Nothing was skipped.'], all: ['All jobs', ''] };
+// Where a role is that was added (the states of the Apply queue).
+const ROLE_AT = { 'ready-to-decide': ['Ready to decide', 'info'], 'ready-to-apply': ['Ready to apply', 'info'], 'needs-person': ['Needs a person', 'warn'], 'waiting-customer': ['Waiting for the customer', 'warn'], applied: ['Applied', 'good'], reply: ['Employer replied', 'good'], closed: ['Closed', 'muted'] };
 const number = (value) => Number(value || 0).toLocaleString('en-IE');
 const words = (n, one, many) => number(n) + ' ' + (n === 1 ? one : many);
 const day = (value) => (value ? dayLabel(value) : '');
 const action = (text, onclick, primary = false) => el('button', { type: 'button', class: 'button ' + (primary ? 'primary' : 'secondary'), text, onclick });
 const outside = (text, href) => el('a', { class: 'button secondary', href, target: '_blank', rel: 'noopener noreferrer', text });
+const newOnes = (n) => (n > 99 ? '99+' : String(n)) + ' suggested';
 const firstName = (name) => realName(name).split(/\s+/)[0];
 const listOf = (name) => (firstName(name) ? firstName(name) + '’s list' : 'their list');
 
@@ -32,7 +36,7 @@ function start(session) {
   if (!root || !session.can.has('ops')) return;
   const status = el('p', { class: 'crm-counts', id: 'jf-status', role: 'status' });
   const feedback = el('p', { class: 'portal-feedback', id: 'jf-feedback', role: 'status', tabindex: '-1', hidden: true });
-  let customers = [];
+  let customers = []; // whom new roles may be found for today, each with how many jobs are suggested
   // The employers and places of the jobs that were on screen. Any other can be typed.
   const seen = { company: new Set(), place: new Set() };
   const sorted = (key) => [...seen[key]].sort((a, b) => a.localeCompare(b));
@@ -56,73 +60,7 @@ function start(session) {
     };
   };
 
-  // ---------- Requests ----------
-  const askFeedback = el('p', { class: 'portal-feedback', id: 'jf-ask-feedback', role: 'status', tabindex: '-1', hidden: true });
-  const requests = el('ul', { class: 'portal-list jf-list' });
-  const requestCount = el('span', { class: 'jf-count', hidden: true });
-  let asks = [];
-  function paintAsks(list) {
-    asks = list;
-    const open = asks.filter((ask) => ask.state === 'waiting' || ask.state === 'taken').length;
-    requestCount.textContent = open ? String(open) : '';
-    requestCount.hidden = !open;
-    requests.replaceChildren(...(asks.length ? asks.map((ask) => {
-      const [label, tone] = ASK_STATE[ask.state];
-      const live = ask.state === 'waiting' || ask.state === 'taken';
-      const cancel = live ? action('Cancel', async () => {
-        cancel.disabled = true;
-        try {
-          const { ask: now } = await api('/api/staff/scrapes/' + ask.id, { method: 'DELETE' });
-          paintAsks(asks.map((item) => (item.id === now.id ? now : item)));
-          say(askFeedback, 'Cancelled.');
-          askFeedback.focus();
-        } catch (error) {
-          say(askFeedback, error.message, true);
-          cancel.disabled = false;
-        }
-      }) : null;
-      return el('li', { class: 'jf-request' }, el('div', { class: 'jf-main' }, el('p', { class: 'crm-msg-head' },
-        el('strong', { text: ASKS[ask.kind][3] + ask.value + (ask.place ? ' in ' + ask.place : '') }), chip(label, tone)),
-      el('p', { class: 'crm-meta', text: [when(ask.askedAt), 'by ' + ask.askedBy, ask.found != null ? words(ask.found, 'found', 'found') : '', ask.message || ''].filter(Boolean).join(' · ') })), cancel);
-    }) : [el('li', { class: 'empty', text: 'Nothing was asked for yet.' })]));
-  }
-  // Sends one request. The same open request is not made twice: the server gives back the one that is there.
-  async function request(data) {
-    const { ask } = await api('/api/staff/scrapes', { method: 'POST', data });
-    paintAsks([ask, ...asks.filter((item) => item.id !== ask.id)]);
-    return ask;
-  }
-  const kind = el('select', { name: 'kind' }, Object.entries(ASKS).map(([value, [text]]) => el('option', { value, text })));
-  const valueName = el('span', { text: ASKS.search[1] });
-  const value = el('input', { name: 'value', maxlength: '200', autocomplete: 'off', required: true });
-  const valueLabel = el('label', { class: 'crm-grow' }, valueName, value);
-  const askPlace = pick('Place', 'place', { choices: PLACES, own: true, empty: 'Any place', maxlength: '80' });
-  const send = el('button', { type: 'submit', class: 'button primary', text: 'Ask Scrape Studio' });
-  const askForm = el('form', { class: 'crm-toolbar', id: 'jf-ask' }, el('label', {}, 'What', kind), valueLabel, askPlace, send);
-  const shape = () => {
-    const [, label, withPlace] = ASKS[kind.value];
-    valueName.textContent = label;
-    valueLabel.hidden = !label;
-    value.required = Boolean(label);
-    askPlace.hidden = !withPlace;
-  };
-  kind.addEventListener('change', shape);
-  askForm.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const [, label, withPlace] = ASKS[kind.value];
-    send.disabled = true;
-    try {
-      const ask = await request({ kind: kind.value, value: label ? value.value : '', place: withPlace ? askPlace.field.value : '' });
-      value.value = '';
-      askPlace.fill('');
-      say(askFeedback, ask.state === 'taken' ? 'Scrape Studio is working on this already.' : 'Asked. Scrape Studio takes it along when it next runs.');
-    } catch (error) {
-      say(askFeedback, error.message, true);
-    } finally {
-      send.disabled = false;
-      askFeedback.focus();
-    }
-  });
+  const asks = jobRequests({ onDone: () => loadJobs() });
 
   // ---------- Hiring contacts ----------
   function personRow(person) {
@@ -162,14 +100,15 @@ function start(session) {
   // ---------- Jobs ----------
   const jobs = el('ul', { class: 'portal-list jf-list' });
   const found = el('div', { class: 'jf-found', id: 'jf-found', role: 'status' });
-  const more = action('Show more', () => loadJobs(true));
+  const more = action('Show more', () => (who() && part !== 'all' ? loadFits(true) : loadJobs(true)));
   const search = el('input', { type: 'search', name: 'q', maxlength: '100', autocomplete: 'off' });
   const place = pick('Place', 'place', { choices: () => [...new Set([...PLACES, ...sorted('place')])], own: true, empty: 'Any place', maxlength: '80' });
   const employer = pick('Employer', 'employer', { choices: () => sorted('company'), own: true, empty: 'Any employer', maxlength: '100' });
-  const forWhom = el('select', { name: 'customer' }, el('option', { value: '', text: 'Everybody' }));
+  const level = el('select', { name: 'level' }, el('option', { value: '', text: 'Any level' }), Object.entries(LEVELS).map(([value, text]) => el('option', { value, text })));
+  const forWhom = pick('Jobs for', 'customer', { choices: () => customers.map((customer) => ({ value: customer.id, label: customer.name, more: customer.suggested ? newOnes(customer.suggested) : '' })), empty: 'Everybody' });
   const show = el('select', { name: 'status' }, el('option', { value: 'open', text: 'Open jobs' }), el('option', { value: 'closed', text: 'Closed jobs' }), el('option', { value: 'dropped', text: 'Taken out' }));
   const jobForm = el('form', { class: 'crm-toolbar', id: 'jf-search', role: 'search', 'aria-label': 'Find a job' }, el('label', { class: 'crm-grow' }, 'Search', search),
-    employer, place, el('label', {}, 'For', forWhom), el('label', {}, 'Show', show), el('button', { type: 'submit', class: 'button secondary', text: 'Search' }));
+    employer, place, el('label', {}, 'Level', level), el('label', {}, 'Show', show), el('button', { type: 'submit', class: 'button secondary', text: 'Search' }));
   const askJobs = asker();
   let jobsShown = 0;
 
@@ -177,24 +116,27 @@ function start(session) {
     button.hidden = left <= 0;
     button.textContent = 'Show ' + Math.min(PAGE, Math.max(left, 0)) + ' more';
   }
-  // The customer select keeps its choice when the list of customers comes again.
+  // The choice of customer stays when the list of customers comes again.
   function paintCustomers(list) {
     customers = list;
-    const chosen = forWhom.value;
-    forWhom.replaceChildren(el('option', { value: '', text: 'Everybody' }), ...customers.map((customer) => el('option', { value: customer.id, text: customer.name })));
-    forWhom.value = customers.some((customer) => customer.id === chosen) ? chosen : '';
+    forWhom.fill(customers.some((customer) => customer.id === forWhom.field.value) ? forWhom.field.value : '');
   }
 
-  // Puts a job on a customer's list, as adding a role by hand does. The answer says where the role is now.
+  // Changes the jobs of one customer: add, skip, back, undo or reopen (server/job-fits.mjs).
+  async function change(customer, data) {
+    const answer = await api('/api/staff/job-fits', { method: 'POST', data: { customer: customer.id, ...data } });
+    customerChanged(customer.id);
+    return answer;
+  }
+  // Puts one job on a customer's list, from the list of all jobs. It waits for the team's decision like every other role.
   async function add(job, customer, button, line) {
     button.disabled = true;
     say(line, '');
     try {
-      const { queue } = await api('/api/staff/matches', { method: 'POST', data: { candidateId: customer.id, company: job.company, role: job.title,
-        location: job.place || (job.mode === 'remote' ? 'Remote' : 'Not stated'), url: job.url, notes: '' } });
-      const stopped = queue?.state === 'closed';
-      button.replaceWith(chip('On ' + listOf(customer.name), stopped ? 'warn' : 'good'));
-      say(line, stopped ? queue.note || 'It was closed at once: they have applied to this job before.' : 'Added. The team decides in the Apply queue.', stopped);
+      const { added, left } = await change(customer, { action: 'add', jobs: [job.id] });
+      if (!added.length) throw new Error(left[0]?.why || 'It was not added.');
+      button.replaceWith(chip('On ' + listOf(customer.name), added[0].note ? 'warn' : 'good'));
+      say(line, added[0].note ? 'Added. ' + added[0].note : 'Added. The team decides in the Apply queue.');
     } catch (error) {
       say(line, error.message, true);
       button.disabled = false;
@@ -208,10 +150,10 @@ function start(session) {
       job.foundOn ? 'found on ' + job.foundOn : ''].filter(Boolean).join(' · ');
     const actions = el('div', { class: 'portal-actions crm-inline' }, outside('Open advert', job.url));
     if (!chosen && job.status === 'open' && customers.length) {
-      const who = el('select', { 'aria-label': 'Customer' }, el('option', { value: '', text: 'Add to…' }), customers.map((customer) => el('option', { value: customer.id, text: customer.name })));
+      const who = pick('Customer', 'for', { choices: customers.map((customer) => ({ value: customer.id, label: customer.name })), empty: 'Choose' });
       const give = action('Add', () => {
-        const customer = customers.find((item) => item.id === who.value);
-        if (!customer) { say(line, 'Choose the customer first.', true); who.focus(); return; }
+        const customer = customers.find((item) => item.id === who.field.value);
+        if (!customer) { say(line, 'Choose the customer first.', true); who.opener.focus(); return; }
         add(job, customer, give, line);
       });
       actions.append(who, give);
@@ -223,7 +165,7 @@ function start(session) {
       const ask = action('Ask for HR emails', async () => {
         ask.disabled = true;
         try {
-          await request({ kind: 'contacts', value: job.companySite });
+          await asks.send({ kind: 'contacts', value: job.companySite });
           say(line, 'Asked. Scrape Studio takes it along when it next runs.');
         } catch (error) {
           say(line, error.message, true);
@@ -241,21 +183,25 @@ function start(session) {
     }, (error) => contacts.replaceChildren(el('p', { class: 'crm-meta', text: 'The hiring contacts did not load. ' + error.message })));
   }
 
-  function jobRow(job, customer) {
+  // fit: the job was compared with the customer, so its score and the reasons are known. aside: what stands beside it.
+  function jobRow(job, customer, { fit = false, aside = null, tick = null } = {}) {
     const line = el('p', { class: 'portal-feedback', role: 'status', tabindex: '-1', hidden: true });
     const box = el('div', { class: 'jf-more' });
     const details = el('details', {}, el('summary', {}, el('span', { class: 'crm-msg-head' }, el('h3', { text: job.title }), el('span', { class: 'crm-chips' },
+      fit ? chip(String(job.score), job.score >= 85 ? 'good' : 'info', 'How well it fits, of 100. Only the team sees this') : null, job.blocked ? chip(job.blocked, 'warn') : null,
       job.byHand ? chip('By hand only', 'warn', 'LinkedIn, Indeed and Glassdoor: a person applies there, never software') : null,
       job.agency ? chip('Agency') : null, job.contacts ? chip(words(job.contacts, 'HR email', 'HR emails'), 'info') : null,
-      job.onLists ? chip('On ' + words(job.onLists, 'list', 'lists'), 'good') : null)),
+      !fit && job.onLists ? chip('On ' + words(job.onLists, 'list', 'lists'), 'good') : null)),
     el('span', { class: 'crm-meta', text: [job.company, job.place || (job.mode === 'remote' ? '' : 'Place not stated'), job.mode && job.mode !== 'onsite' ? job.mode : '',
-      job.status === 'open' ? age(job.freshOn) : 'closed ' + age((job.closedAt || job.updatedAt).slice(0, 10))].filter(Boolean).join(' · ') })), box);
+      job.status === 'open' ? age(job.freshOn) : 'closed ' + age((job.closedAt || job.updatedAt).slice(0, 10))].filter(Boolean).join(' · ') }),
+    fit ? el('span', { class: 'jf-why', text: job.why.join(' · ') }) : null), box);
     let filled = false;
     details.addEventListener('toggle', () => {
       if (!details.open || filled) return;
       filled = true;
       openJob(job, box, line, customer);
     });
+    if (fit) return el('li', { class: 'jf-job is-fit' }, tick, el('div', { class: 'jf-main' }, details, line), aside);
     const button = customer && job.status === 'open' ? action('Add to ' + listOf(customer.name), () => add(job, customer, button, line)) : null;
     return el('li', { class: 'jf-job' }, el('div', { class: 'jf-main' }, details, line), button);
   }
@@ -273,20 +219,10 @@ function start(session) {
     if (customer?.place && total && place.field.value.trim().toLowerCase() !== customer.place.toLowerCase()) {
       actions.append(action('Only ' + customer.place + ' and remote', () => { place.fill(customer.place); loadJobs(); }));
     }
-    const wanted = search.value.trim() || customer?.roles[0]?.replace(/\s*\(.*?\)/g, '') || '';
+    // Nothing here: ask for it. Only a title and a place, filled in for a person to look at.
+    const wanted = search.value.trim() || (customer?.roles[0] || '').replace(/\s*\(.*?\)/g, '');
     if (!total && show.value === 'open' && wanted) {
-      const where = place.field.value.trim() || customer?.place || '';
-      const ask = action('Ask Scrape Studio for “' + wanted + '”' + (where ? ' in ' + where : ''), async () => {
-        ask.disabled = true;
-        try {
-          await request({ kind: 'search', value: wanted, place: where });
-          ask.replaceWith(chip('Asked', 'good'));
-        } catch (error) {
-          say(feedback, error.message, true);
-          ask.disabled = false;
-        }
-      });
-      actions.append(ask);
+      actions.append(action('Ask Scrape Studio', () => { open('requests'); asks.begin({ titles: customer && !search.value.trim() ? customer.roles.map((role) => role.replace(/\s*\(.*?\)/g, '')) : [wanted], places: customer ? [] : [place.field.value.trim()].filter(Boolean) }); }));
     }
     found.replaceChildren(...lines, ...(actions.childElementCount ? [actions] : []));
   }
@@ -305,15 +241,15 @@ function start(session) {
 
   function loadJobs(next = false) {
     const params = new URLSearchParams();
-    // The search looks at titles and employers with the same words. It reads the first six, so the employer goes in front.
-    const asked = { q: [employer.field.value, search.value].map((text) => text.trim()).filter(Boolean).join(' ').slice(0, 100), place: place.field.value.trim(), customer: forWhom.value };
+    const asked = { q: search.value.trim(), employer: employer.field.value.trim(), level: level.value, place: place.field.value.trim(), customer: forWhom.field.value };
     for (const [name, text] of Object.entries(asked)) if (text) params.set(name, text);
     if (show.value !== 'open') params.set('status', show.value);
     if (next) params.set('offset', String(jobsShown));
     return askJobs('/api/staff/jobs-found' + (params.size ? '?' + params : ''), jobs, (answer) => {
       if (answer.customers) paintCustomers(answer.customers);
       paintStatus(answer);
-      paintAsks(answer.asks);
+      asks.paint(answer.asks);
+      if (answer.closed) paintClosed(answer.closed);
       if (!next) { jobs.replaceChildren(); jobsShown = 0; }
       for (const job of answer.jobs) for (const key of ['company', 'place']) if (job[key]) seen[key].add(job[key]);
       jobs.append(...answer.jobs.map((job) => jobRow(job, answer.customer)));
@@ -324,29 +260,214 @@ function start(session) {
     });
   }
   jobForm.addEventListener('submit', (event) => { event.preventDefault(); loadJobs(); });
-  for (const select of [forWhom, show, employer.field, place.field]) select.addEventListener('change', () => loadJobs());
+  for (const select of [level, show, employer.field, place.field]) select.addEventListener('change', () => loadJobs());
+
+  // ---------- The jobs of one customer: suggested, added and skipped ----------
+  let part = 'all';         // what is shown of the customer
+  let looked = null;        // the last answer about them
+  let fitsShown = 0;
+  let ticked = new Set();
+  const who = () => customers.find((customer) => customer.id === forWhom.field.value) || null;
+  const seg = el('div', { class: 'cd-seg', id: 'jf-fits', role: 'group', 'aria-label': 'Which jobs of this customer', hidden: true }, Object.entries(FITS).map(([name, [label]]) =>
+    el('button', { type: 'button', 'data-part': name, 'aria-pressed': 'false', onclick: () => turn(name) }, label, el('span', { class: 'jf-count', hidden: true }))));
+  const every = el('input', { type: 'checkbox' });
+  const everyLabel = el('label', { class: 'crm-check' }, every, el('span', { text: 'All shown' }));
+  const addMany = action('Add', () => many('add'), true);
+  const skipMany = action('Skip', () => many('skip'));
+  const bar = el('div', { class: 'jf-bar', hidden: true }, everyLabel, addMany, skipMany);
+  const lastAdded = el('p', { class: 'jf-last', hidden: true });
+
+  function paintBar() {
+    const n = ticked.size, open = [...jobs.querySelectorAll('.jf-tick')].length;
+    bar.hidden = part !== 'suggested' || !looked?.jobs.length;
+    everyLabel.hidden = !open;
+    every.checked = open > 0 && n >= open;
+    every.indeterminate = n > 0 && n < open;
+    addMany.textContent = n ? 'Add ' + words(n, 'role', 'roles') : 'Add roles';
+    skipMany.textContent = n ? 'Skip ' + number(n) : 'Skip';
+    addMany.disabled = !n || Boolean(looked?.customer.why);
+    skipMany.disabled = !n;
+  }
+  every.addEventListener('change', () => {
+    const boxes = [...jobs.querySelectorAll('.jf-tick')];
+    ticked = new Set(every.checked ? boxes.map((box) => Number(box.value)) : []);
+    for (const box of boxes) box.checked = every.checked;
+    paintBar();
+  });
+
+  // One row: a tick for a suggested one, the way back for the others.
+  function fitRow(job) {
+    const { customer } = looked;
+    if (part === 'suggested') {
+      const tick = el('input', { type: 'checkbox', class: 'jf-tick', value: String(job.id), checked: ticked.has(job.id), 'aria-label': 'Choose ' + job.title + ', ' + job.company });
+      tick.addEventListener('change', () => { tick.checked ? ticked.add(job.id) : ticked.delete(job.id); paintBar(); });
+      return jobRow(job, customer, { fit: true, tick: el('label', { class: 'jf-tick-box' }, tick) });
+    }
+    if (part === 'skipped') return jobRow(job, customer, { fit: true, aside: job.status === 'open' && !customer.why ? action('Suggest again', (event) => one(event.target, { action: 'back', jobs: [job.id] }, job.title + ' is suggested again.')) : null });
+    const [label, tone] = job.roleClosedAt ? ROLE_AT.closed : ROLE_AT[job.queue] || ['On the list', 'muted'];
+    const open = job.match && !job.roleClosedAt ? el('button', { type: 'button', class: 'button secondary', text: 'Open role', onclick: () => {
+      location.hash = '#apply-queue';
+      dispatchEvent(new CustomEvent('gh:apply-queue', { detail: { match: job.match } }));
+    } }) : null;
+    const off = job.match && !job.roleClosedAt && job.queue === 'ready-to-decide' ? action('Take off', (event) => one(event.target, { action: 'undo', jobs: [job.id] })) : null;
+    return jobRow(job, customer, { fit: true, aside: el('div', { class: 'jf-aside' }, chip(label, tone), open, off) });
+  }
+  const undone = ({ done, stay }) => (done ? number(done) + ' taken off.' : 'Nothing was taken off.') + (stay ? ' ' + (stay === 1 ? '1 stays' : number(stay) + ' stay') + ' because the team has worked on ' + (stay === 1 ? 'it.' : 'them.') : '');
+  // One press for one job or one batch. The list is read again, and the message has the keyboard.
+  async function one(button, data, text = '') {
+    const customer = looked?.customer;
+    if (!customer) return;
+    button.disabled = true;
+    try {
+      const answer = await change(customer, data);
+      await loadFits();
+      say(feedback, data.action === 'undo' ? undone(answer) : text);
+    } catch (error) {
+      say(feedback, error.message, true);
+      button.disabled = false;
+    }
+    feedback.focus();
+  }
+  // What was ticked, all together.
+  async function many(kind) {
+    const customer = looked?.customer, chosen = [...ticked];
+    if (!customer || !chosen.length) return;
+    addMany.disabled = skipMany.disabled = true;
+    try {
+      const answer = await change(customer, { action: kind, jobs: chosen });
+      ticked.clear();
+      await loadFits();
+      if (kind === 'skip') say(feedback, words(answer.done, 'job', 'jobs') + ' skipped. They do not come back by themselves.');
+      else {
+        const reasons = [...new Set(answer.left.map(({ why }) => why))];
+        say(feedback, (answer.added.length ? words(answer.added.length, 'role', 'roles') + ' added for ' + customer.name + '. They wait in the Apply queue for a decision.' : 'Nothing was added.')
+          + (answer.left.length ? ' ' + number(answer.left.length) + ' not added: ' + reasons.join(' ') : ''), !answer.added.length);
+      }
+    } catch (error) {
+      say(feedback, error.message, true);
+      paintBar();
+    }
+    feedback.focus();
+  }
+
+  // The words over the list of one customer.
+  function paintFits() {
+    const { customer, counts, last } = looked;
+    for (const button of seg.children) {
+      const n = counts[button.dataset.part];
+      button.setAttribute('aria-pressed', String(button.dataset.part === part));
+      button.querySelector('.jf-count').textContent = n ? number(n) : '';
+      button.querySelector('.jf-count').hidden = !n;
+    }
+    const lines = [];
+    if (customer.why) lines.push(el('p', {}, chip(customer.why, 'warn'), ' Nothing can be added for them.'));
+    else if (!customer.roles.length) lines.push(el('p', { text: 'They have no target role yet, so nothing can be compared.' }));
+    else {
+      lines.push(el('p', { text: 'Looks for ' + customer.roles.join(', ') + (customer.places.length ? ' in ' + customer.places.join(', ') : '') + '.' }));
+      if (customer.mode === 'off') lines.push(el('p', { text: 'Jobs found is off for them in Control, so nothing new is suggested.' }));
+      else if (customer.mode === 'add') lines.push(el('p', { text: 'The best ones are added by themselves: that is on for them in Control.' }));
+      else if (!customer.lookedAt) lines.push(el('p', { text: 'The first suggestions come with one of the next checks, every 5 minutes.' }));
+    }
+    const actions = el('div', { class: 'portal-actions' }, customer.why ? null : customer.roles.length ? (!counts.suggested && part === 'suggested' ? action('Ask Scrape Studio', () => { open('requests'); asks.begin({ titles: customer.roles }); }) : null)
+      : action('Open their details', () => openCustomer({ id: customer.id, tab: 'details' })));
+    found.replaceChildren(...lines, ...(actions.childElementCount ? [actions] : []));
+    lastAdded.hidden = !last || part === 'all';
+    if (last) lastAdded.replaceChildren(el('span', { text: number(last.n) + ' added for ' + customer.name + (last.who === 'system' ? ' by itself' : '') + ', ' + when(last.at) }), action('Undo', (event) => one(event.target, { action: 'undo', batch: last.batch })));
+  }
+  // next: the page after what is shown. Without it the list starts again; what was ticked and is still there stays ticked.
+  function loadFits(next = false, quiet = null) {
+    const path = '/api/staff/job-fits?customer=' + encodeURIComponent(forWhom.field.value) + (part === 'suggested' || part === 'all' ? '' : '&state=' + part) + (next ? '&offset=' + fitsShown : '');
+    return askJobs(path, jobs, (answer) => {
+      if (quiet && !quiet()) return;
+      if (next) looked = { ...answer, jobs: [...looked.jobs, ...answer.jobs] };
+      else looked = answer;
+      const known = who();
+      if (known) known.suggested = answer.counts.suggested;
+      paintFits();
+      if (part === 'all') return;
+      if (!next) { jobs.replaceChildren(); fitsShown = 0; ticked = new Set(answer.jobs.map((job) => job.id).filter((id) => ticked.has(id))); }
+      jobs.append(...answer.jobs.map(fitRow));
+      fitsShown += answer.jobs.length;
+      if (!fitsShown) jobs.replaceChildren(el('li', { class: 'empty', text: FITS[part][1] }));
+      showMore(more, answer.counts[part] - fitsShown);
+      paintBar();
+    });
+  }
+  // Another customer, or another part of the same one. The filters belong to the list of all jobs.
+  function turn(name) {
+    part = name;
+    ticked.clear();
+    const customer = who();
+    seg.hidden = !customer;
+    jobForm.hidden = Boolean(customer) && part !== 'all';
+    bar.hidden = lastAdded.hidden = true;
+    say(feedback, '');
+    for (const button of seg.children) button.setAttribute('aria-pressed', String(button.dataset.part === part));
+    if (!customer || part === 'all') return loadJobs();
+    return loadFits();
+  }
+  forWhom.field.addEventListener('change', () => { looked = null; for (const button of seg.children) button.querySelector('.jf-count').hidden = true; turn(forWhom.field.value ? 'suggested' : 'all'); });
+
+  // ---------- Roles that closed with their advert ----------
+  const closedList = el('ul', { class: 'portal-list jf-list' });
+  const closedCount = el('span', { class: 'jf-count' });
+  const closedBox = el('details', { class: 'cd-fold jf-closed', hidden: true }, el('summary', {}, el('h3', { text: 'Closed with their advert' }), closedCount), closedList);
+  function paintClosed(list) {
+    closedBox.hidden = !list.length;
+    closedCount.textContent = String(list.length);
+    closedList.replaceChildren(...list.map((role) => {
+      const line = el('p', { class: 'portal-feedback', role: 'status', tabindex: '-1', hidden: true });
+      const back = action('Put back', async () => {
+        back.disabled = true;
+        try {
+          await change({ id: role.customer }, { action: 'reopen', match: role.match });
+          back.replaceWith(chip('Back on the list', 'good'));
+          say(line, 'It waits in the Apply queue for a decision.');
+        } catch (error) {
+          say(line, error.message, true);
+          back.disabled = false;
+        }
+        line.focus();
+      });
+      back.setAttribute('aria-label', 'Put back: ' + role.role + ', ' + role.company);
+      return el('li', {}, el('div', { class: 'jf-main' }, el('p', { class: 'crm-msg-head' }, el('strong', { text: role.role + ', ' + role.company })), el('p', { class: 'crm-meta', text: role.name + ' · closed ' + when(role.at) + '. It can be put back for 24 hours.' }), line), back);
+    }));
+  }
 
   // ---------- The three parts ----------
   let peopleAsked = false;
   const parts = {
-    jobs: ['Jobs', el('div', { id: 'jf-jobs' }, jobForm, found, jobs, more)],
+    jobs: ['Jobs', el('div', { id: 'jf-jobs' }, el('div', { class: 'crm-toolbar jf-who' }, forWhom, seg), jobForm, found, lastAdded, bar, jobs, more, closedBox)],
     people: ['HR emails', el('div', { id: 'jf-people', hidden: true }, peopleForm, peopleFound, people, peopleMore)],
-    requests: [['Requests', requestCount], el('div', { id: 'jf-requests', hidden: true },
-      el('p', { class: 'crm-meta', text: 'Scrape Studio runs on the team computer and takes requests along when it next runs. Never write a customer’s name or email address here.' }), askForm, askFeedback, requests)],
+    requests: [['Requests', asks.count], asks.box],
   };
+  function open(name) {
+    for (const button of tabs.children) button.setAttribute('aria-pressed', String(button.id === 'jf-tab-' + name));
+    for (const [other, [, box]] of Object.entries(parts)) box.hidden = other !== name;
+    if (name === 'people' && !peopleAsked) { peopleAsked = true; loadPeople(); }
+  }
   const tabs = el('div', { class: 'cd-seg', role: 'group', 'aria-label': 'What to look at' });
   for (const [name, [label, box]] of Object.entries(parts)) {
-    tabs.append(el('button', { type: 'button', id: 'jf-tab-' + name, 'aria-pressed': String(name === 'jobs'), onclick: () => {
-      for (const button of tabs.children) button.setAttribute('aria-pressed', String(button.id === 'jf-tab-' + name));
-      for (const [other, [, part]] of Object.entries(parts)) part.hidden = other !== name;
-      if (name === 'people' && !peopleAsked) { peopleAsked = true; loadPeople(); }
-    } }, label));
+    tabs.append(el('button', { type: 'button', id: 'jf-tab-' + name, 'aria-pressed': String(name === 'jobs'), onclick: () => open(name) }, label));
     box.className = 'jf-part';
   }
   more.hidden = peopleMore.hidden = true;
-  const refresh = action('Refresh', () => (parts.people[1].hidden ? loadJobs() : loadPeople()));
+  const refresh = action('Refresh', () => (parts.people[1].hidden ? (who() && part !== 'all' ? loadFits() : loadJobs()) : loadPeople()));
   root.replaceChildren(el('h2', { text: 'Jobs found' }), status, refresh, tabs, feedback, ...Object.values(parts).map(([, box]) => box));
-  whenViewOpens(root, () => loadJobs());
+  // What a colleague, the check or Scrape Studio changed: the part that is on screen is read again, when nobody is at work in it.
+  onNews(root, { key: 'jobs-found', drawn: jobs, read: (free) => (parts.jobs[1].hidden || !who() || part === 'all' || jobs.querySelector('details[open]') ? null : loadFits(false, free)),
+    about: ({ area, customer, subject, own }) => !own && ['jobs', 'queue'].includes(area) && (subject === 'Jobs found' || customer === forWhom.field.value) });
+  // Another part of Operations opens the jobs of one customer: gh:jobs-for, detail { id }.
+  let first = null;
+  window.addEventListener('gh:jobs-for', async ({ detail }) => {
+    location.hash = '#jobs-found';
+    if (first) await first; else await (first = loadJobs());
+    open('jobs');
+    forWhom.fill(customers.some((customer) => customer.id === detail.id) ? detail.id : '');
+    await turn(who() ? 'suggested' : 'all');
+    if (!who()) say(feedback, 'No jobs are looked for for this customer today: their service is off, paused or over.', true);
+  });
+  whenViewOpens(root, () => { first ??= loadJobs(); });
 }
 
 whenStaffReady(start);
