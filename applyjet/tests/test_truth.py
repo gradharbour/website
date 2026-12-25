@@ -351,6 +351,110 @@ class Words(unittest.TestCase):
                     self.assertRegex(line, re.compile(r"\b(?:never|not|no|don't|nothing|without|nobody|wrong|refuse)\b|\bbad\b", re.I), f"{path.name}: {line}")
 
 
+NURSE = """# Candidate facts: Ciara Example
+
+## Experience
+
+### Staff Nurse | Glenmore Example Hospital, Dublin | Oct 2021 - Present
+- Works on a 28-bed medical ward. Looks after 6 to 8 patients on each shift.
+- Gives medication and records it in MN-CMS.
+- Supervised 2 student nurses on placement. Works with the nurse manager of the ward.
+
+### Healthcare Assistant | Rosehill Example Nursing Home, Bray | Jun 2017 - Sep 2021
+- Helped 12 residents with washing, meals and moving.
+- Wrote daily care notes.
+
+## Education
+
+- BSc (Hons) in General Nursing, Example College Dublin, September 2017 - May 2021
+- MSc in Nursing (Advanced Practice), Example College Dublin, started September 2025, not finished
+
+## Licences and certificates
+
+- Registered General Nurse with the NMBI, since October 2021
+- Basic Life Support, valid until June 2026
+- Manual handling, March 2025
+
+## Languages
+
+- English: native
+- German: intermediate (B1)
+- French: basic
+
+## Skills
+
+- Wound care, medication rounds, patient observation, falls risk assessment, infection control, care planning
+"""
+NURSE_CV = """## Professional Summary
+
+Staff Nurse on a 28-bed medical ward, registered with the NMBI. Gives medication, looks after wounds and writes care plans for 6 to 8 patients on each shift.
+
+## Certifications
+
+- Registered General Nurse, NMBI | October 2021
+- Basic Life Support | valid until June 2026
+
+## Key Skills
+
+- **Clinical care:** wound care, medication rounds, patient observation
+- **Records and languages:** MN-CMS, care planning, daily care notes
+
+## Professional Experience
+
+**Staff Nurse**
+Glenmore Example Hospital | Dublin | October 2021 \u2013 Present
+
+- Looks after 6 to 8 patients on each shift on a 28-bed medical ward.
+- Supervised 2 student nurses on placement.
+
+**Healthcare Assistant**
+Rosehill Example Nursing Home | Bray | June 2017 \u2013 September 2021
+
+- Helped 12 residents with washing, meals and moving.
+- Wrote daily care notes.
+
+## Education
+
+- BSc (Hons) in General Nursing | Example College Dublin | September 2017 \u2013 May 2021
+"""
+
+
+class Nurse(unittest.TestCase):
+    """A field that is not sales or software. Every line that is not true got through all checks before 25 December 2026."""
+
+    def found(self, *change):
+        cv = NURSE_CV
+        for old, new in zip(change[::2], change[1::2]):
+            self.assertIn(old, cv)
+            cv = cv.replace(old, new, 1)
+        rec = truth.record(NURSE)
+        return truth.unsupported(cv, rec, "Staff Nurse", "Sample Clinic") + truth.titles(truth.sections_of(cv), rec, "official", "Staff Nurse")
+
+    def test_not_true(self):
+        """a degree that is not finished, a moved date, a rank, a number for another thing, a language level, a certificate, a duty nobody told us"""
+        notes, degree, worked = "- Wrote daily care notes.", "- BSc (Hons) in General Nursing", "June 2017 \u2013 September 2021"
+        for old, new in ((degree, "- MSc in Nursing (Advanced Practice) | Example College Dublin\n" + degree), (degree, "- MSc in Nursing (Advanced Practice) | Example College Dublin | 2025\n" + degree),
+                         ("registered with the NMBI.", "registered with the NMBI, with an MSc in Nursing."), ("12 residents", "28 residents"), (worked, "2012"), (worked, "Since 2012"), (" | Bray | " + worked, " | Bray"),
+                         ("- Supervised 2", "- Acted as clinical nurse manager on nights. Supervised 2"), ("Staff Nurse on a", "Staff Nurse and ward sister on a"), (notes, "- Took charge of the ward at night."),
+                         ("| October 2021\n- Basic", "| June 2017\n- Basic"), ("valid until June 2026", "valid until September 2025"), ("- Basic Life", "- Paediatric triage course\n- Basic Life"),
+                         ("MN-CMS,", "MN-CMS, German (C2),"), ("MN-CMS,", "MN-CMS, French (fluent),"), (notes, "- Wrote daily care notes in fluent German."), ("## Education", "## Languages\n\nGerman: native\n\n## Education"),
+                         (notes, "- Calmed angry families and solved conflicts between colleagues."), (notes, "- Prepared patients for surgery and ran the triage desk."), (notes, "- Employee of the month twice."),
+                         (notes, "- Cut the waiting time by half."), (notes, "- Cut falls by a third.")):
+            with self.subTest(new=new):
+                self.assertNotEqual(set(self.found(old, new)) - set(self.found()), set())
+
+    def test_true_in_other_words(self):
+        """what the facts say, written in another way, stays"""
+        notes, degree = "- Wrote daily care notes.", "- BSc (Hons) in General Nursing"
+        self.assertEqual(self.found(), [])
+        for old, new in (("- Registered General Nurse, NMBI | October 2021", "- NMBI Registered General Nurse | since October 2021"), ("- Basic Life Support | valid until June 2026", "- Basic Life Support (valid until June 2026), Manual handling (March 2025)"),
+                         (degree, "- MSc in Nursing (Advanced Practice), in progress | Example College Dublin | started September 2025\n" + degree), (degree, "- BSc General Nursing"), ("September 2017 \u2013 May 2021", "2021"),
+                         ("June 2017 \u2013 September 2021", "2017 \u2013 2021"), ("MN-CMS,", "MN-CMS, German (B1), French (basic),"), ("## Education", "## Languages\n\nEnglish (native), German (intermediate)\n\n## Education"),
+                         (notes, "- Kept the daily care notes up to date for every resident."), (notes, "- Works with the nurse manager of the ward on falls risk assessment."), ("Supervised 2 student", "Supervised two student")):
+            with self.subTest(new=new):
+                self.assertEqual(self.found(old, new), [])
+
+
 class Files(unittest.TestCase):
     """The commands, with a customer, a role and Word files."""
 

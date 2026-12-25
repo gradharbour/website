@@ -3,6 +3,7 @@
 same_title(title, roles): is this the job they look for, under another name? "AE, Mid-Market" is an Account Executive, a Business Development
 Manager is no SDR. tools/run_schedule.py asks it after its own comparison.
 languages_in(text): the languages that a text says its writer speaks well enough for a job. "Spanish speakers" and "Italian cuisine" say nothing.
+levels_in(text): how well, for each language that a text names with its level.
 """
 import re
 
@@ -78,3 +79,21 @@ def languages_in(text):
     found = [m[0] for line in _listed(text) for m in re.finditer(rf"\b{NAME}\b", line, re.I) if not LITTLE.match(line, m.end())]
     found += [x for m in CLAIM.finditer(text) for x in _claimed(text, m.end())] + [m[1] for m in WITH_LEVEL.finditer(text)]
     return {world.language(x) for x in found} - {""}
+
+
+STEPS = [(1, r"a1|beginner"), (2, r"a2|basic|elementary"), (3, r"b1|intermediate|conversational"), (4, r"b2|upper[- ]intermediate|(?:limited )?(?:professional|working)(?: working)? proficiency"),
+         (5, r"c1|advanced|fluent(?:ly)?|proficient|full professional(?: working)? proficiency"), (6, r"c2|bilingual"), (7, r"native|mother[- ]tongue")]
+STEP = "(?:" + "|".join(f"(?P<s{n}>{x})" for n, x in reversed(STEPS)) + ")"
+AFTER = re.compile(rf"\s*(?:(?:\(|:|-|\u2013|\u2014)\s*(?:level\s+)?{STEP}\b|,\s*(?:level\s+)?(?:{STEP.replace('?P<s', '?P<t')})(?=\s*(?:$|[;.)|])))", re.I | re.M)      # "German (B1)", "German: native", "German, fluent"
+BEFORE = re.compile(rf"\b{STEP}[ \t]+(?:(?:level|knowledge|speaker|in|of|with)[ \t]+)*(?:{NAME}(?:[ \t]*,[ \t]*|[ \t]+and[ \t]+))*$", re.I)                        # "fluent in French and German"
+
+
+def levels_in(text):
+    """{language: how well, 1 to 7} for each language that a text names together with its level. The best one counts when it is named twice."""
+    text, out = str(text or ""), {}
+    for m in re.finditer(rf"\b{NAME}\b", text, re.I):
+        found = AFTER.match(text, m.end()) or BEFORE.search(text[max(0, m.start() - 80):m.start()])
+        if found:
+            step = next(int(k[1:]) for k, v in found.groupdict().items() if v)
+            out[world.language(m[0])] = max(step, out.get(world.language(m[0]), 0))
+    return out
