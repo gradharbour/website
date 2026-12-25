@@ -125,6 +125,13 @@ body.staff-page .s-agent-key input { min-height: 40px; padding: 0 12px; }
 html body.customer-page.dash.staff-page .s-activity-form > .pick > label { color: var(--d-ink-2); font-size: 13px; font-weight: 650; }
 body.staff-page .s-activity-form > :is(label, .pick) { gap: 4px; color: var(--d-ink-2); font-size: 13px; }
 body.staff-page .s-activity-form :is(input, select) { color: var(--ink); font-size: 14px; font-weight: 500; }
+html body.customer-page.dash.staff-page .s-activity-form .pick-box > .pick-open { font-weight: 500; }
+@media (pointer: fine) and (min-width: 601px) {
+  body.staff-page .s-activity-form .pick-box { min-height: 38px; }
+  body.staff-page .s-activity-form [type="date"] { height: 38px; min-height: 38px; }
+  html body.customer-page.dash.staff-page .s-activity-form .pick-box > .pick-open { font-size: 14px; }
+}
+@media (pointer: coarse), (max-width: 600px) { body.staff-page .s-activity-form :is([type="search"], [type="date"]) { height: 44px; min-height: 44px; } }
 body.staff-page #staff-activity { margin-top: 8px; }
 body.staff-page .portal-panel > .s-fold > summary { font-size: 14.5px; }
 body.staff-page .portal-panel > .s-fold > p { margin: 0 0 6px; color: var(--muted); font-size: 14px; }
