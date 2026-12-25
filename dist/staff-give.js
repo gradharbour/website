@@ -12,6 +12,7 @@
 import { api } from '/portal-shared.js';
 import { dayLabel, el, whenStaffReady } from '/staff-crm-kit.js';
 import { hang } from '/staff-customer-kit.js';
+import { beforeList } from '/staff-desk.js';
 import { pick } from '/staff-pick.js';
 
 let me = { email: '', can: new Set() };
@@ -262,7 +263,7 @@ function chooseAt(button, label, choices, value) {
 const load = ({ away, open, rolesToday, limit }) => (away ? 'away: ' + (away.cover ? workName(away.cover) + ' covers' : 'nobody covers') : open + ' open' + (limit ? ', ' + rolesToday + ' of ' + limit + ' today' : ''));
 async function teamFor(button) {
   button.setAttribute('aria-busy', 'true');
-  try { return await staffTeam(); } catch (error) { workToast('The team did not load: ' + error.message, { bad: true }); return null; } finally { button.removeAttribute('aria-busy'); }
+  try { return await beforeList(staffTeam()); } catch (error) { workToast('The team did not load: ' + error.message, { bad: true }); return null; } finally { button.removeAttribute('aria-busy'); }
 }
 const oneOf = (values) => { const all = new Set(values.map((value) => value ?? null)); return all.size === 1 ? [...all][0] : null; };
 function choicesOf(people, lead) {

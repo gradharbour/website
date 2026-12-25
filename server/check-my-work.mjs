@@ -241,9 +241,14 @@ try {
   await calm.sees('[data-part="today"] .wk-line[data-id="role b-1"]');
   assert.doesNotMatch(await calm.text('#my-work .wk-body'), /Nobody’s/, 'a line of nobody in my own list');
   // Undo after somebody else changed it takes nothing back, and says so.
+  // The menu asks who is on the team, and the answer is slow. The list is read again meanwhile, and waits: the pressed button stays, so the menu opens at it.
+  browser.late('olga', 'GET /api/staff/work/team', 1500);
   await calm.run(`document.querySelector('${line('role b-1')}').focus()`);
   await calm.press('g');
+  sql.exec("UPDATE applydesk_queue SET due_on = '" + day(-1) + "' WHERE match_id = 'b-1'");
+  await calm.run("window.dispatchEvent(new CustomEvent('gh:customer-changed', { detail: { id: 'ben' } }))");
   await calm.click(option, 'Anna');
+  browser.late('olga', 'GET /api/staff/work/team');
   await calm.sees('.wk-toast', 'now with Anna');
   sql.exec("UPDATE applydesk_queue SET assignee_email = NULL WHERE match_id = 'b-1'");
   await calm.click('.wk-undo');

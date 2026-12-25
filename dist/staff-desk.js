@@ -55,6 +55,12 @@ for (const name of ['pointerup', 'pointercancel', 'dragend']) document.addEventL
 // A list that hangs from its button (staff-pick.js, staff-customer-kit.js) tells when it opens and closes.
 const lists = new Set();
 document.addEventListener('toggle', ({ target, newState }) => { if (target.hasAttribute?.('popover')) newState === 'open' ? lists.add(target) : lists.delete(target); }, true);
+// A list that was asked for at a pressed button and waits for its answer. Nothing is drawn anew meanwhile: the list would have no button to open at.
+let asking = 0;
+export async function beforeList(answer) {
+  asking += 1;
+  try { return await answer; } finally { setTimeout(() => { asking -= 1; }, 50); } // by then the list is open
+}
 const writesIn = (part) => part?.contains(document.activeElement) && document.activeElement.matches('input:not([type=checkbox]):not([type=radio]), textarea, select');
 // Words that somebody marks, to copy them. After a minute they are left over.
 let marked = 0;
@@ -63,7 +69,7 @@ function marksIn(part) {
   const words = !isOld(marked) && globalThis.getSelection?.();
   return words && words.type === 'Range' && (!part || part.contains(words.anchorNode));
 }
-export const inUse = (part = null) => Boolean(document.hidden || held || sheetIsOpen() || document.body.classList.contains('gh-menu-open') || document.querySelector('dialog[open]')
+export const inUse = (part = null) => Boolean(document.hidden || held || asking || sheetIsOpen() || document.body.classList.contains('gh-menu-open') || document.querySelector('dialog[open]')
   || [...lists].some((list) => list.isConnected) || writesIn(part) || marksIn(part));
 
 // Runs run as soon as nobody is at work in part. The same key asked again meanwhile still runs once.
