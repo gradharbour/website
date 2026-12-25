@@ -38,6 +38,23 @@ PAGES = {
 }
 
 
+class Text(unittest.TestCase):
+    def test_text_of(self):
+        """the text of an advert: from the record for search engines when the page itself is empty, a short advert too, and never a page without one"""
+        plain = jd_fetch.plain
+        duties = "<p>You will load the vans and check the stock.</p>" * 6
+        record = lambda x: f'<html><title>Job</title><script type="application/ld+json">{json.dumps(x)}</script><div id="app"></div></html>'
+        job = {"@type": "JobPosting", "title": "Warehouse Lead", "description": duties}
+        for page in (record(job), record([{"@type": "WebSite"}, job]), record({"@graph": [job]}), record({**job, "description": duties.replace("<", "&lt;").replace(">", "&gt;")})):
+            got = ie.text_of(page, plain)
+            self.assertRegex(got, r"^Warehouse Lead\s+You will load")
+            self.assertNotIn("<", got)
+        short = "<html><title>Clerk</title><nav>Home Jobs</nav><h1>Clerk</h1><p>Requirements: one year of experience with stock. Salary 30,000. " + "We work in Naas and Kildare. " * 11 + "</p></html>"
+        self.assertEqual((ie.text_of(short, plain).count("Clerk"), "Home" in ie.text_of(short, plain)), (1, False))
+        for page in ("", "<script>app()</script>", '<script type="application/ld+json">{broken</script>', "<p>We use cookies. Read more about them here.</p>" * 10):
+            self.assertIsNone(ie.text_of(page, plain), page[:40])
+
+
 class World(unittest.TestCase):
     def setUp(self):
         self.pages, self.asked, self.how = dict(PAGES), [], []

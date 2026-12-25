@@ -502,12 +502,12 @@ why: the share of keywords counts only over the words that the confirmed facts p
 >>>>
 
 === tools/applyjet.py
-why: the team may allow the official title with one bracket. gradharbour/truth.py checks what stands in it
+why: an official title may have a bracket ("part time"), and the team may allow one more. The check "titles" of gradharbour/truth.py says which bracket is right
 <<<<
                 score, note = score + 5, " (official-title flag ignored: v8 designations rule)"
 ====
                 score, note = score + 5, " (official-title flag ignored: v8 designations rule)"
-            if ours and ours.setting("gh.titles") == "official-fit":
+            if ours:
                 flags_ = [f for f in flags_ if " has brackets: " not in f]
 >>>>
 
@@ -2130,15 +2130,18 @@ why: a link comes from outside, so for our customers it may lead to a public add
 >>>>
 
 === tools/jd_fetch.py
-why: the same for the text of an advert
+why: the same for the text of an advert, and the page is read by our own text_of(): the job record in it first, and a short advert counts too
 <<<<
     r = requests.get(url, headers=H, timeout=30)
     if r.ok and len(r.text) > 2000:
+        txt = plain(re.sub(r"<(script|style|nav|footer|header)[^>]*>.*?</\1>", " ", r.text, flags=re.S | re.I))
+        return txt if len(txt) > 800 else None
+    return None
 ====
     sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "gradharbour"))
     import sources_ie
     r = sources_ie.advert(url, headers=H, timeout=30)
-    if r.ok and len(r.text) > 2000:
+    return sources_ie.text_of(r.text, plain) if r.ok else None
 >>>>
 
 === tools/ats_boards.py
@@ -2275,4 +2278,25 @@ why: the run of GradHarbour takes a customer and gives them back. A second claim
 ====
 0. **A customer of GradHarbour: never claim, renew or end with `batch.py`.** `gradharbour/run.py start` took them already. `python gradharbour/run.py next <id>` says each step, and `python gradharbour/run.py finish <id>` is the end, also when something broke. The settings of the team count, not the 85 below. Then only 2 and 4 to 6 of this list are for you.
 1. Claim. Exit code 1 means nobody is due, somebody else has the client, or something is missing: report the sentence and stop. Never work without a claim. When the claim says `me`, your client is the owner: their files are in the main folder instead of `clients/<id>/`, the rest of this file stays the same.
+>>>>
+
+=== tools/applyjet.py
+why: speed. One PDF is made with LibreOffice and every check reads it, instead of one for the pages and one for the rest
+<<<<
+        code, so, se = tool("pagecount.py", dx, timeout=300)
+====
+        if ours:
+            ours.pdf_first(dx)
+        code, so, se = tool("pagecount.py", dx, timeout=300)
+>>>>
+
+=== tools/pagecount.py
+why: speed. The PDF that gradharbour/truth.py made from exactly this Word file is not made again
+<<<<
+def to_pdf(docx_path, out_dir):
+====
+def to_pdf(docx_path, out_dir):
+    ready, out = os.path.splitext(docx_path)[0] + ".pdf", os.path.join(out_dir, os.path.splitext(os.path.basename(docx_path))[0] + ".pdf")
+    if os.path.isfile(ready) and ready != out and os.path.getmtime(ready) >= os.path.getmtime(docx_path):
+        return shutil.copyfile(ready, out)
 >>>>

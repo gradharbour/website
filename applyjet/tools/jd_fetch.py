@@ -88,10 +88,7 @@ def direct(url):
     sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "gradharbour"))
     import sources_ie
     r = sources_ie.advert(url, headers=H, timeout=30)
-    if r.ok and len(r.text) > 2000:
-        txt = plain(re.sub(r"<(script|style|nav|footer|header)[^>]*>.*?</\1>", " ", r.text, flags=re.S | re.I))
-        return txt if len(txt) > 800 else None
-    return None
+    return sources_ie.text_of(r.text, plain) if r.ok else None
 
 
 def firecrawl(url):

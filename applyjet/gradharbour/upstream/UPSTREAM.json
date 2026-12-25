@@ -1,11 +1,11 @@
 {
- "repository": "https://github.com/deepakshebani/applyjet.git",
+ "repository": "https://github.com/deepakshebani/applyjet",
  "commit": "b2d7988bcf7159e12aba21c05719e4cf4f8374a8",
  "date": "2026-12-24T13:55:06Z",
  "licence": "MIT, the text is in applyjet/LICENSE",
  "lists": {
   "allow.txt": "d306cbfdcb7d878cf521c12a6714c0784a371c54d2da7a524a8412325af21b23",
-  "changes.txt": "b7bca79be2a361be6915539f3f5fd9a5537dccc8026e730f09800fe6efc34d10"
+  "changes.txt": "cb87cb79e6ea3a7aa1d35cb2dd6b81a088ef37e08ad6d1216fc7f31641732b78"
  },
  "replaced": {
   ".claude/agents/apply-assistant.md": "754dbc385216ef92fa9a631b3a0fe175acbbb003b3393b4659908adb1e93a865",
@@ -120,7 +120,7 @@
   "tests/test_search.py": "6260f62de6cac562c8bdb47d2b3f287a12fbf6be377ace1582405e20462c207f",
   "tests/test_world.py": "543a32a3daa51c4a0e2a03314bde0f524941a3835000b66b00419f901bbb594d",
   "tools/agent_log.py": "e3b0e54ed3d28c41330b3c52ec62814a88a86f5822e60dfda720669dd32993a7",
-  "tools/applyjet.py": "1df6f3583a4a989535678bfb1a0c5976d4dbc1d4d5bfb99c7122d18408c5e760",
+  "tools/applyjet.py": "dbe3eff3664bab24a3090d819b961ea54fe961f17a0681a9d1298a5aa7b5c0ba",
   "tools/ats_boards.py": "0b54a06ab7c014bfac9db98aadcac7fc2d969db4141a5e350c432c5c35c7dcdd",
   "tools/ats_hound.py": "1accaf7f2ed7f10ec096b42b806dc77c42715b261b2d628872d0bb5602cb8646",
   "tools/ats_hound_test.py": "c795d08e73d6f02ee8f356766028d85be8ae2dbb137c4528f9128fc5ecd5f9cf",
@@ -140,7 +140,7 @@
   "tools/guard.py": "a8ff7e83cf8037e2875b8d9b552f694ec9a37a44946e3059e7f22b8b00c99ace",
   "tools/humanize_check.py": "6403c95771766e0e93723f9605708df7d1585834817eb8ebd8c9b03cc3a7e183",
   "tools/insights.py": "f3cc5a8c14161f2f29b208bb53c441c0f49fd84f74b5b9d35d1b244422ebe105",
-  "tools/jd_fetch.py": "c7978f3207741cd7d36a198644bbcdb48b3f02ec58f250bb7c757a9651fbfe89",
+  "tools/jd_fetch.py": "ec4348fe74ac3d91469f3138dfc31b4570be91f19e6eb112d7620374ae6542a6",
   "tools/keyword_score.py": "5c211f9b898855f61ea6dc2a493e6afef88e37079964c9c0d6d4c62a87f0fe7c",
   "tools/letter2docx.py": "9394ddea36fed9bc85871437f6bd42135909b19408228441b7f845455602050c",
   "tools/linkedin_scan.py": "655f197a41800b243b421bfb2be7c9b1120ce5a0df766c84a900ce736d262bdd",
@@ -148,7 +148,7 @@
   "tools/netcall.py": "45e8e1cbd6d864087cdf81d82f249dddf7b25b478acac01569efb9d8e33e12ae",
   "tools/open_check.py": "e1c49d993e2c23555f58032a801e9be09a0426c682c2f0eeba87353ed2ab1ea4",
   "tools/page_fill.py": "65466aa17de3ac075b04049ad31ca20f73ca1420161c641913030aad64883a07",
-  "tools/pagecount.py": "91968caaf664d3b45d505878d8c403d1842b2ce718147767abe2df2974e94be4",
+  "tools/pagecount.py": "47f734579516a014a3e3ad2cffb0abfffdc3dfad6e459c60352ad94ebd31f852",
   "tools/pick_projects.py": "b567eee787b9074bd66a5e2690be4d1ac93f57542529705095b85e1f6ef9f228",
   "tools/profile.py": "8db5f1228821e52e738538b10670c057bd19480fe261c2cc5bc609f84d5661df",
   "tools/remote_feeds.py": "48b2f84171b5134154bf9353ee3a36a734f76e705f7d1bf94759de024942dc73",

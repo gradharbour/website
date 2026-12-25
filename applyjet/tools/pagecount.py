@@ -27,6 +27,9 @@ def office_home(cid):
     return os.path.join(tempfile.gettempdir(), "applyjet-soffice", cid)
 
 def to_pdf(docx_path, out_dir):
+    ready, out = os.path.splitext(docx_path)[0] + ".pdf", os.path.join(out_dir, os.path.splitext(os.path.basename(docx_path))[0] + ".pdf")
+    if os.path.isfile(ready) and ready != out and os.path.getmtime(ready) >= os.path.getmtime(docx_path):
+        return shutil.copyfile(ready, out)
     own = [] if ws.client() == ws.ME else [f"-env:UserInstallation={pathlib.Path(office_home(ws.client())).as_uri()}"]
     subprocess.run([soffice(), *own, "--headless", "--convert-to", "pdf", "--outdir", out_dir, docx_path],
                    check=True, capture_output=True, timeout=180)

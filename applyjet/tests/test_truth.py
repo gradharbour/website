@@ -224,6 +224,7 @@ class Words(unittest.TestCase):
         self.assertEqual(truth.missing(TRUE.replace("Zendesk", ""), jd, self.rec), ["zendesk"])
         self.assertEqual(truth.missing(TRUE, jd, self.rec), [])
         self.assertEqual(truth.proven("Salesforce, Python, churn reports, Kubernetes", self.rec), "Salesforce,churn reports")
+        self.assertEqual(truth.proven("weekly churn reports, reports", truth.record(FACTS.replace("churn reports", "churn report"))), "weekly churn reports,reports")
         self.assertNotIn("Kubernetes", truth.clean_advert(jd))
         self.assertIn("Phone and email support", truth.clean_advert("Phone and email support for customers.\nWe are an equal opportunities employer."))
         self.assertNotIn("equal", truth.clean_advert("Phone and email support for customers.\nWe are an equal opportunities employer."))
@@ -232,6 +233,8 @@ class Words(unittest.TestCase):
         """the official title; with a bracket only when the team allows one, in proven words and without a rank"""
         check = lambda heading, mode="official": truth.titles(truth.sections_of(TRUE.replace("**Customer Success Associate**", f"**{heading}**")), self.rec, mode)
         self.assertEqual(check("Customer Success Associate"), [])
+        part = truth.record(FACTS.replace("Customer Success Associate", "Customer Success Associate (part time)"))               # the bracket is a part of the official title
+        self.assertEqual(truth.titles(truth.sections_of(TRUE.replace("Customer Success Associate", "Customer Success Associate (part time)")), part), [])
         for bad in ("Senior Customer Success Associate", "Customer Success Manager", "Account Associate", "Customer Success Associate (Churn reports)"):
             self.assertTrue(check(bad), bad)
         self.assertEqual(check("Customer Success Associate (Churn reports)", "official-fit"), [])
@@ -301,6 +304,9 @@ class Words(unittest.TestCase):
         threes = ["Took calls, emails and chats all day.", "Planned, ran and reviewed the shifts."]
         self.assertEqual(truth.wording(threes[:1]), [])
         self.assertIn("lists of three in 2 lines", truth.wording(threes)[0])
+        self.assertIn("Took calls", truth.wording(threes)[0])    # it names all of them, so one correction is enough
+        self.assertIn("Planned, ran", truth.wording(threes)[0])
+        self.assertEqual(truth.wording([*threes[:1], "Modules: Databases, Applied Statistics, Data Analytics.", "Counted the stock, with Excel and a scanner."]), [])
         self.assertIn("begin with \"built\"", truth.wording(["Built a list.", "Built a much longer list of names for the team."])[0])
         self.assertIn("end with the result", " ".join(truth.wording([f"{a} the list of names, {b} it later." for a, b in (("Kept", "checking"), ("Took", "sorting"), ("Wrote", "reading"))])))
         self.assertIn("as long as each other", " ".join(truth.wording([f"{w} the list of names for all teams." for w in ("Kept", "Took", "Wrote", "Read", "Sent", "Made")])))
@@ -480,7 +486,7 @@ class Files(unittest.TestCase):
         self.assertIn("40 words at most", mine)
         team(gh_titles="official-fit", gh_summary=50, gh_skills=4, gh_bullets="short", gh_length="1", gh_note="She likes short sentences")
         other = self.do("prompt", "resume", tool="tools/config.py")
-        for said in ("one bracket behind it", "50 words at most", "exactly 4 groups", "3 to 5", "Length: one page", "She likes short sentences"):
+        for said in ("one bracket behind it", "50 words at most", "exactly 4 groups", "3 to 5", "Length: one full page", "She likes short sentences"):
             self.assertIn(said, other)
         team(gh_letter="never")
         self.assertIn("do not write one", self.do("prompt", "cover_letter", tool="tools/config.py"))
@@ -553,7 +559,7 @@ class Files(unittest.TestCase):
         self.assertEqual((rows["titles"]["status"], rows["red_flags"]["status"]), ("PASS", "PASS"))
         team()
         rows = self.gates(code=1)
-        self.assertEqual((rows["titles"]["status"], rows["format"]["status"]), ("FAIL", "PASS"))
+        self.assertEqual((rows["titles"]["status"], rows["red_flags"]["status"], rows["format"]["status"]), ("FAIL", "PASS", "PASS"))       # one check speaks of the bracket
 
     def test_nobody_else(self):
         """the example client and the owner of the computer have the tools of ApplyJet as they are"""
