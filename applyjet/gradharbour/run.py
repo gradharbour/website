@@ -45,7 +45,7 @@ import world  # noqa: E402
 import ws  # noqa: E402
 
 HOUR = 3600
-POOL_TIME, POOL_DAYS, POOL_TEXT = 110 * 60, 7, 8000      # the jobs of all boards are read again with every second hourly run; an advert is cut to so many characters
+POOL_TIME, POOL_DAYS, POOL_TEXT = 110 * 60, 30, 8000      # the jobs of all boards are read again with every second hourly run; an advert is cut to so many characters
 batch.FIND_AGAIN = 1.5                                   # hours after a run until we search again for this customer: with the next reading of the boards
 MOST_ROLES = 15                                          # roles for one customer in one plan
 OTHERS = ("followup", "apply", "ready_to_submit", "close", "skip")    # steps of tools/tracker.py that no agent does here: the team does them, or clean_up()
@@ -132,6 +132,8 @@ def search(store, cid, rows, most):
         if flags:
             why = gh.why_out(" ".join(flags))
             left[why] = left.get(why, 0) + 1
+    found = ws.path("jobs", "candidates.json", cid=cid)           # the newest first: find_jobs.py puts the oldest of equal ones first
+    ws.save_json(found, sorted(ws.read_json(found) or [], key=lambda j: (bool(j["flags"]), not j["clear"], not j["top_tier"], -day_of(j.get("posted")))))
     progress.note(gh, store, cid, "find", count=len(wanted_here))
     code, said = tool(cid, "applyjet.py", "shortlist", "--top", str(most), "--json")
     if code != 0:
@@ -150,12 +152,14 @@ def steps(store, cid, run):
             d, order = apps[r["id"]], asked.get(r["id"])
             if r["step"] not in OTHERS and (order or r["id"] not in (run.get("leave") or []) and run_schedule.job_ok(d, own, me)[0]):
                 out.append({"id": r["id"], "company": d.get("company"), "role": d.get("role"), "link": d.get("link"), "step": r["step"],
-                            "do": tracker.for_client(r["hint"]), "asked": order["kind"] if order else None, "note": order.get("note") if order else None})
+                            "do": tracker.for_client(r["hint"]), "asked": order["kind"] if order else None, "note": order.get("note") if order else None,
+                            "rank": (tracker.STEP_RANK.get(r["step"], 99), tracker.PRI_RANK.get(r["priority"] or "med", 1), -(r["fit"] or 0))})
     made = sum(bool((apps.get(x) or {}).get("gates_passed")) for x in run.get("ready") or [] if x not in asked)
     if made >= run.get("cvs", 0):
         out = [x for x in out if x["asked"] or x["step"] not in CV_STEPS]
     no = {x["id"] for x in out if one_role.declined(apps[x["id"]], apps.values())}      # like a role that the team declined: last
-    return sorted(out, key=lambda x: (not x["asked"], x["id"] in no))[:MOST_ROLES]
+    new = lambda d: day_of(d.get("notes") if str(d.get("notes")).startswith("posted ") else d.get("created"))       # the day of the advert, else the day it came on the list
+    return sorted(out, key=lambda x: (not x["asked"], x["id"] in no, *x.pop("rank"), -new(apps[x["id"]])))[:MOST_ROLES]
 
 
 def plan_of(store, cid):

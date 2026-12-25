@@ -500,6 +500,16 @@ class Hour(Agent):
         for id in ("p-nora", "p-omar"):
             self.assertEqual((len(self.there(id)["matches"]), len(self.there(id)["cvs"])), (1, 1), id)
 
+    def test_newest_first(self):
+        """the jobs of the last 30 days, and the newest come on the list and into the plan first (rules/PLAYBOOK.md, C 4)"""
+        cid, = self.customers("p-nora")
+        day = lambda n: (dt.date.fromisoformat(TODAY) - dt.timedelta(days=n)).isoformat()
+        self.board[:] = [self.advert(f"Firm {n}", posted=day(n)) for n in range(16)[::-1]] + [self.advert("Firm 25", posted=day(25))]
+        plan, = self.go("start")["plan"]
+        self.assertEqual([r["company"] for r in plan["roles"]], [f"Firm {n}" for n in range(15)])
+        self.go("finish", cid)
+        self.assertEqual((run.POOL_DAYS, self.days), (30, [30]))
+
     def test_never_apply_there(self):
         """an employer on the customer's never list gets no work at all, and a role in a language they do not speak is counted as that"""
         self.customers("p-nora")
