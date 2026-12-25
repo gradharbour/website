@@ -189,10 +189,11 @@ async function timelineAhead(base, { customer, role = null, topic = '' }) {
     wants('applications') ? all(stmt(db, `SELECT m.id AS role, m.role AS title, m.company, a.status, a.follow_up_on AS follow, a.offer_until AS answer, a.offer_terms AS terms FROM matches m JOIN applications a ON a.match_id = m.id
       WHERE m.candidate_id = ?1 AND (?2 IS NULL OR m.id = ?2) AND (a.follow_up_on <> '' AND a.status IN ('submitted', 'interview') OR a.offer_until <> '' AND a.status = 'offer') LIMIT 50`, customer, role)) : [],
     wants('messages') && !role ? all(stmt(db, "SELECT starts_at AS at, kind, duration_min AS minutes, assignee_email AS who FROM intro_calls WHERE candidate_id = ?1 AND status = 'booked' AND starts_at >= ?2 ORDER BY starts_at LIMIT 10", customer, at)) : [],
-    wants('team') ? all(stmt(db, `SELECT id, title, due_on AS at, assignee_email AS who FROM staff_tasks WHERE candidate_id = ?1 AND (?2 IS NULL OR match_id = ?2) AND status <> 'done' AND due_on <> '' ORDER BY due_on LIMIT 20`, customer, role)) : [],
+    wants('team') ? all(stmt(db, `SELECT id, title, due_on AS at, assignee_email AS who FROM staff_tasks WHERE candidate_id = ?1 AND (?2 IS NULL OR match_id = ?2) AND status <> 'done' AND due_on <> '' AND (?3 = 'team' OR substr(id, 1, 6) <> 'offer-') ORDER BY due_on LIMIT 20`, customer, role, topic)) : [],
     wants('service') && !role ? all(stmt(db, 'SELECT service, expires_on AS at FROM customer_services WHERE candidate_id = ?1 AND removed_at IS NULL AND expires_on >= ?2 ORDER BY expires_on LIMIT 10', customer, today)) : [],
     wants('service') && !role ? customerPermission(db, customer) : null,
   ]);
+  // The task to answer an offer is left out beside the offer itself, which stands on the same day.
   const roleRef = (id) => (role ? null : '#customers?customer=' + encodeURIComponent(customer) + '&tab=jobs&job=' + encodeURIComponent(id));
   const named = (words, row) => (role ? words : words + ': ' + [row.title, row.company].filter(Boolean).join(' at '));
   const day = (value, more) => ({ at: value, day: value, timed: false, next: true, late: value < today, kind: '', text: '', who: '', ref: null, ...more });
@@ -313,4 +314,28 @@ async function roleNoteRemove(env, user, role, noteId) {
     trackActivity(db, 'staff', user, 'Note taken off a role', role.id, at, { candidateId: role.customer, details: { role: role.id } }),
   ]);
   return new Response(null, { status: 204 });
+}
+
+// ---------- The text of the advert ----------
+// The tool sends the text it read once, when it has written the CV, so an interview can be prepared after the advert has closed. It is kept and
+// shown as text only, to the team only. The same text again changes nothing; a new one takes the place of the old one.
+const ADVERT_MOST = 60000;
+async function roleAdvertRoute(request, env, agent, roleId) {
+  const db = env.DB;
+  if (contentType(request) !== 'text/plain') fail(415, 'Send the text of the advert as text/plain.');
+  let body;
+  try { body = new TextDecoder('utf-8', { fatal: true }).decode(await readBody(request, ADVERT_MOST * 4)); }
+  catch (error) { if (error instanceof ApiError) throw error; fail(422, 'Send the text of the advert in UTF-8.'); }
+  body = body.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim();
+  if (!body || body.length > ADVERT_MOST) fail(422, 'Send the text of the advert, up to ' + ADVERT_MOST + ' characters.');
+  const person = await agentPerson(db, request.headers.get('X-Candidate-Id'), request.headers.get('X-Candidate-Email'));
+  agentAllowed(person, 'match', undefined, 403);
+  const role = await stmt(db, 'SELECT m.id, d.body = ?3 AS same FROM matches m LEFT JOIN role_adverts d ON d.match_id = m.id WHERE m.id = ?1 AND m.candidate_id = ?2', roleId, person.candidateId, body).first();
+  if (!role) fail(404, 'This role is not one of this person.');
+  if (role.same) return json({ state: 'duplicate', id: role.id });
+  const at = now();
+  await batch(db, [stmt(db, `INSERT INTO role_adverts (match_id, body, agent, read_at) SELECT id, ?2, ?3, ?4 FROM matches WHERE id = ?1
+      ON CONFLICT(match_id) DO UPDATE SET body = excluded.body, agent = excluded.agent, read_at = excluded.read_at`, role.id, body, agent.name, at),
+    trackActivity(db, 'agent', agent, 'Advert kept', role.id, at, { candidateId: person.candidateId, afterWrite: true })]);
+  return json({ state: 'created', id: role.id }, 201);
 }

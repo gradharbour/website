@@ -6,7 +6,7 @@
 // searches and counts. After an action one row is replaced, from the server's own answer. What others change comes in by the event gh:changed
 // (dist/live.js): only a row that reads differently is drawn again, and never one that somebody is using.
 import { api, dateLabel } from './portal-shared.js';
-import { whenStaffReady, whenViewOpens, firstLoad, openCustomer, customerChanged, customerDashboard, el, chip, say, copy, answerList, dublinDay, remember, recall } from '/staff-crm-kit.js';
+import { whenStaffReady, whenViewOpens, firstLoad, openCustomer, customerChanged, customerDashboard, el, chip, say, copy, answerList, daysAhead, dublinDay, remember, recall } from '/staff-crm-kit.js';
 import { plural, scoreChip } from '/staff-customer-kit.js';
 import { cvPanel } from '/staff-cv-panel.js';
 import { roleStory } from '/staff-timeline.js';
@@ -533,9 +533,10 @@ function rowFor(item) {
       // The list and the lane already say the state. The chip says why a person or an answer is needed.
       item.reason && !DONE.includes(item.state) ? chip(REASONS[item.reason] || item.reason, item.state === 'needs-person' ? 'warn' : 'muted') : null,
       item.advertClosedAt ? chip('Advert closed', 'warn') : null,
+      daysAhead(item).map((mark) => chip(...mark)),
       // A role the customer applied to on their own (recorded by Apply Desk) says so.
       item.appliedBy === 'customer' ? chip('Applied by the customer', 'muted') : null,
-      me.dashboards ? el('a', { class: 'aq-dash', href: customerDashboard(item.candidateId, 'applications'), target: '_blank', rel: 'noopener',
+      me.dashboards ? el('a', { class: 'aq-dash', href: customerDashboard(item.candidateId, 'applications?job=' + encodeURIComponent(item.matchId)), target: '_blank', rel: 'noopener',
         'aria-label': 'Dashboard of ' + item.customer + ', opens in a new tab', text: 'Dashboard' }) : null),
     el('p', { class: 'aq-role' }, roleOf(item), facts.map((fact) => el('span', { class: 'aq-fact', text: fact }))),
     Number.isFinite(item.fitScore) || Number.isFinite(item.atsScore) ? el('p', { class: 'aq-scores' },

@@ -388,6 +388,8 @@ body.staff-page .s-pipeline .s-job {
 body.staff-page .s-pipeline .s-job .d-linkish { padding: 4px 0; font-size: 14px; line-height: 1.3; }
 body.staff-page .s-pipeline .s-job .s-dots { width: 30px; height: 30px; }
 body.staff-page .s-pipeline .s-job p { grid-column: 1 / -1; margin: 0; padding-right: 6px; color: var(--muted); font-size: 13px; }
+body.staff-page .s-pipeline .s-days { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+body.staff-page .s-pipeline .s-days:empty { display: none; }
 body.staff-page .s-pipeline .s-job .s-job-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 6px; }
 body.staff-page .s-pipeline .s-job .d-chip { font-size: 12px; }
 @media (pointer: coarse), (max-width: 760px) {

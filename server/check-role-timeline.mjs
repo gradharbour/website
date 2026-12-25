@@ -225,6 +225,90 @@ console.log('Passed the reasons: they come with one opened role and with no list
   console.log('Passed the links: a role names its run, its place in the queue, its contacts and its advert, and each of them names the role.');
 }
 
+// ---------- An offer, and the days on the cards ----------
+{
+  const save = async (id, data, status = 200, headers = owner) => (await call('/api/staff/applications/a-' + id, { method: 'PATCH', headers, data: { previousUpdatedAt: one('SELECT updated_at AS at FROM applications WHERE id = ?', 'a-' + id).at, ...data } }, status));
+  const task = () => { const row = one("SELECT title, status, due_on AS due, assignee_email AS own, candidate_id AS customer, match_id AS role, done_at AS done FROM staff_tasks WHERE id = 'offer-a-r3'"); return row && { ...row, done: Boolean(row.done) }; };
+  const next = async () => (await roleOf('r3')).entries.filter((entry) => entry.next).map((entry) => [entry.title, entry.text, entry.day]);
+  await save('r3', { status: 'interview', offerUntil: day(5) }, 422);
+  await save('r3', { status: 'offer', offerUntil: '2027-02-30' }, 422);
+  await save('r3', { status: 'offer', offerTerms: 'x'.repeat(201) }, 422);
+  await save('r3', { status: 'offer', offerTerms: 'Full time, 25 days of holiday' });
+  assert.equal(task(), undefined, 'no day, no task');
+  await save('r3', { status: 'offer', offerUntil: day(5) });
+  assert.deepEqual(task(), { title: 'Answer the offer: Analyst at Company r3', status: 'todo', due: day(5), own: 'owner@example.com', customer: 'alice', role: 'r3', done: false }, 'without a lead it is with the person who saved it');
+  assert.deepEqual(await next(), [['Last day to answer the offer', 'Full time, 25 days of holiday', day(5)]], 'one line for the offer, not a second one for its task');
+  write("UPDATE staff_tasks SET status = 'done', done_at = ? WHERE id = 'offer-a-r3'", at(0));
+  await save('r3', { status: 'offer', note: 'They called again' });
+  assert.equal(task().status, 'done', 'made once: another change does not open it again');
+  write("UPDATE candidates SET lead_email = 'mate@example.com' WHERE id = 'alice'");
+  await save('r3', { status: 'offer', offerUntil: day(7) });
+  assert.deepEqual([task().status, task().due, task().done], ['todo', day(7), false], 'a new last day opens it');
+  const calendar = await call('/api/staff/calendar?from=' + day(0) + '&to=' + day(20));
+  assert.deepEqual(calendar.offers.map((item) => [item.id, item.dueOn, item.candidateId]), [['a-r3', day(7), 'alice']]);
+  // The cards and rows of the Pipeline, Jobs applied and the Apply queue say the same two days.
+  table('application_updates', { id: 'u-days', candidate_id: 'alice', application_id: 'a-r2', category: 'interview', subject: 'Interview', received_at: at(-1), created_at: at(-1), source: 'team', added_by: 'owner@example.com', sender: '', meeting_json: JSON.stringify({ start: day(9) + 'T14:00:00.000Z', end: null, noEnd: true, timeZone: 'Europe/Dublin', state: 'confirmed' }) });
+  write("UPDATE applications SET status = 'interview' WHERE id = 'a-r2'");
+  for (const id of ['r2', 'r3']) table('applydesk_queue', { match_id: id, candidate_id: 'alice', state: 'reply', state_at: at(-1), updated_at: at(-1) });
+  const days = (rows, key) => Object.fromEntries(rows.filter((row) => row.interviewOn || row.offerUntil).map((row) => [row[key], [row.interviewOn ?? null, row.offerUntil ?? null]]));
+  const both = (a, b) => ({ [a]: [day(9), null], [b]: [null, day(7)] });
+  assert.deepEqual(days((await call('/api/staff/candidates/alice/progress')).applications, 'id'), both('r2', 'r3'));
+  assert.deepEqual(days((await call('/api/staff/apply-queue')).items, 'matchId'), both('r2', 'r3'));
+  assert.deepEqual(days((await call('/api/staff/overview?customer=alice')).pipeline, 'id'), both('a-r2', 'a-r3'));
+  assert.deepEqual(days((await call('/api/staff/overview')).pipeline, 'id'), both('a-r2', 'a-r3'));
+  assert.ok(!/25 days of holiday|offerUntil|interviewOn/.test(JSON.stringify(await call('/api/progress', { headers: alice }))), 'the customer reads none of it');
+  await save('r3', { status: 'offer', offerUntil: '' });
+  assert.deepEqual([task().status, task().done, await next()], ['done', true, []], 'answered: the day is taken out');
+  await save('r3', { status: 'offer', offerUntil: day(6) });
+  write("UPDATE applications SET status = 'rejected', updated_at = ? WHERE id = 'a-r3'", at(0));
+  assert.equal(task().status, 'done', 'gone, whoever changes the application');
+  await save('r3', { status: 'offer' });
+  assert.deepEqual([task().status, task().due], ['todo', day(6)], 'a wrong step put right brings it back');
+  await save('r3', { status: 'submitted' });
+  assert.deepEqual([task().status, { ...one("SELECT offer_terms AS terms, offer_until AS until FROM applications WHERE id = 'a-r3'") }], ['done', { terms: null, until: null }], 'there was no offer after all');
+  await save('r3', { status: 'offer', offerUntil: day(6) });
+  console.log('Passed the offer: one task for the last day that opens and closes by itself, and the days stand on the cards and rows of the team only.');
+}
+
+// ---------- The text of the advert ----------
+{
+  const { key } = await call('/api/staff/agents', { method: 'POST', data: { name: 'desk-bot' } }, 201);
+  const put = async (id, body, status, more = {}) => {
+    const response = await worker.fetch(new Request(origin + '/api/agent/roles/' + id + '/advert', { method: 'PUT', body, headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'text/plain; charset=utf-8', 'X-Candidate-Id': 'alice',
+      'X-Candidate-Email': 'alice@example.com', 'CF-Connecting-IP': '192.0.2.' + (ip++ % 250 + 1), ...more } }), env);
+    const text = await response.text();
+    assert.equal(response.status, status, id + ' ' + text.slice(0, 300));
+    return JSON.parse(text);
+  };
+  const rows = () => one("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Advert kept'").n;
+  const words = 'Analyst\r\n\r\n<b>You</b> bring Excel. Gr\u00fc\u00dfe\u0000';
+  assert.equal((await roleOf('r1')).advert, null);
+  await call('/api/staff/roles/r1/advert', {}, 404);
+  assert.deepEqual(await put('r1', words, 201), { state: 'created', id: 'r1' });
+  assert.deepEqual([await put('r1', words, 200), rows()], [{ state: 'duplicate', id: 'r1' }, 1], 'the same text twice is no change');
+  assert.equal((await call('/api/staff/roles/r1/advert')).body, 'Analyst\n\n<b>You</b> bring Excel. Gr\u00fc\u00dfe', 'text, letter for letter');
+  assert.equal((await roleOf('r1')).advert.size, 'Analyst\n\n<b>You</b> bring Excel. Gr\u00fc\u00dfe'.length, 'one opened role says that there is one, without the text');
+  await put('r1', 'A new text', 201);
+  assert.equal((await call('/api/staff/roles/r1/advert')).body, 'A new text');
+  await put('r1', '\u00e4'.repeat(60000), 201);
+  for (const [body, status, more] of [['x'.repeat(60001), 422], [' ', 422], ['x', 415, { 'Content-Type': 'text/html' }], [new Uint8Array([0xff, 0xfe, 0x41]), 422], ['x'.repeat(240001), 413],
+    ['x', 404, { 'X-Candidate-Email': 'bob@example.com' }], ['x', 404, { 'X-Candidate-Id': 'bob', 'X-Candidate-Email': 'bob@example.com' }], ['x', 401, { Authorization: 'Bearer gha_' + 'x'.repeat(43) }]]) {
+    if (status === 404 && more['X-Candidate-Id']) {
+      write("INSERT INTO application_permissions (candidate_id, mode, revision, cv_id, profile_json, updated_at) VALUES ('bob', 'active', 1, '', '{}', ?)", iso(-20));
+      write("INSERT INTO customer_services SELECT 's-2', 'bob', service, purchased_on, expires_on, note, granted_by, granted_at, updated_by, updated_at, NULL, NULL FROM customer_services WHERE id = 's-1'");
+    }
+    await put('r1', body, status, more);
+  }
+  await put('gone', 'x', 404);
+  write("UPDATE customer_services SET expires_on = ? WHERE id = 's-1'", day(-1));
+  await put('r2', 'x', 403);
+  write("UPDATE customer_services SET expires_on = ? WHERE id = 's-1'", day(30));
+  for (const headers of [bookings, alice]) await call('/api/staff/roles/r1/advert', { headers }, 403);
+  assert.equal(one('SELECT COUNT(*) AS n FROM role_adverts').n, 1, 'nothing that was refused was kept');
+  await put('r1', 'You bring Excel', 201);
+  console.log('Passed the advert: one text for a role, the same twice is no change, and another customer, an ended service or a wrong text is refused.');
+}
+
 // ---------- 7. Who may ----------
 for (const headers of [bookings, alice]) {
   for (const path of ['/api/staff/roles/r1', '/api/staff/roles/r1/timeline', '/api/staff/candidates/alice/timeline']) await call(path, { headers }, 403);
@@ -242,4 +326,5 @@ await call('/api/staff/roles/r3/notes', { method: 'POST', data: { note: 'Too lat
 await call('/api/staff/application-service/deletion', { method: 'POST', data: { candidateId: 'alice' } });
 assert.equal(one("SELECT (SELECT COUNT(*) FROM role_notes WHERE candidate_id = 'alice') + (SELECT COUNT(*) FROM role_adverts) AS n").n, 0, 'they go with the customer');
 await roleOf('r1', owner, 404);
+assert.equal(one("SELECT status FROM staff_tasks WHERE id = 'offer-a-r3'").status, 'done', 'nobody is asked to answer an offer of a deleted customer');
 console.log('Passed the rights: owner and admin only, the customer reads none of it, and it goes with their account.');

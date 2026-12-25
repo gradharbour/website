@@ -511,11 +511,13 @@ async function queueAdvertsClosed(list, items) {
 // atsLimits: the goal and the lowest score an ATS Hound score is judged by here, the same as in the panel of the CV (cvPanel, cv-panel.mjs).
 async function queueShown(db, items, others = []) {
   const { list } = readTogether(db), scored = items.filter((item) => item.atsKind === 'ats-hound').map((item) => item.candidateId);
-  const [eligible, adverts, limits] = await Promise.all([applydeskEligibleFor(db, [...items.map((item) => item.candidateId), ...others]), queueAdvertsClosed(list, items), scored.length ? cvLimitsFor(list, scored) : null]);
+  const [eligible, adverts, limits, days] = await Promise.all([applydeskEligibleFor(db, [...items.map((item) => item.candidateId), ...others]), queueAdvertsClosed(list, items), scored.length ? cvLimitsFor(list, scored) : null,
+    roleDays(list, items.filter((item) => ['applied', 'reply'].includes(item.state)).map((item) => item.matchId))]);
   // A role still open in the queue although it was stopped (rows from before QA 23 Dec 2026) says so; its holder or an owner can close it.
   for (const item of items) {
     const own = item.atsKind === 'ats-hound' && limits.get(item.candidateId);
     item.advertClosedAt = adverts.get(item.matchId) ?? null;
+    Object.assign(item, days.get(item.matchId));
     item.atsLimits = own ? { goal: item.atsGoal ?? own.goal, lowest: own.lowest } : null;
     item.blocked = (QUEUE_OPEN.includes(item.state) && APPLYDESK_STOPPED[item.stoppedBy]) || (eligible.get(item.candidateId)?.reason ?? null);
     item.stoppedBy = item.atsGoal = undefined;

@@ -146,6 +146,11 @@ export const when = (value) => {
 // A YYYY-MM-DD day as "Mon 8 Dec".
 export const dayLabel = (day) => /^\d{4}-\d{2}-\d{2}$/.test(day || '')
   ? new Date(day + 'T12:00:00Z').toLocaleDateString('en-IE', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }) : '';
+// The day of a coming interview and the last day of an offer, short, for a card or a row: [words, tone] for each. item: interviewOn, offerUntil
+// and, where the list has it, its status now.
+export const daysAhead = ({ interviewOn, offerUntil, status = null }) => [
+  interviewOn && interviewOn >= dublinDay() && !['rejected', 'withdrawn'].includes(status) ? ['Interview ' + dayLabel(interviewOn).replace(',', ''), 'warn'] : null,
+  offerUntil && ['offer', null].includes(status) ? ['Answer by ' + dayLabel(offerUntil).replace(',', ''), offerUntil <= dublinDay() ? 'bad' : 'warn'] : null].filter(Boolean);
 // Whole days since a moment (0 on the first day).
 export const daysSince = (value) => {
   const days = Math.floor((Date.now() - Date.parse(value)) / DAY);

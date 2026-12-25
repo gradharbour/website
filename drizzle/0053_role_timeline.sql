@@ -47,3 +47,16 @@ ALTER TABLE applications ADD COLUMN offer_terms TEXT;
 ALTER TABLE applications ADD COLUMN offer_until TEXT;
 --> statement-breakpoint
 CREATE INDEX applications_offer_until ON applications (offer_until) WHERE offer_until IS NOT NULL;
+--> statement-breakpoint
+-- The task to answer an offer ('offer-' and the id of the application) is made with the last day (updateApplication in staff.mjs). It is done
+-- by itself when there is nothing left to answer, whoever changes the application: another status, no day any more, or the application is gone.
+CREATE TRIGGER offer_answered AFTER UPDATE OF status, offer_until ON applications
+WHEN NEW.status <> 'offer' OR COALESCE(NEW.offer_until, '') = ''
+BEGIN
+  UPDATE staff_tasks SET status = 'done', done_at = NEW.updated_at, updated_at = NEW.updated_at WHERE id = 'offer-' || NEW.id AND status <> 'done';
+END;
+--> statement-breakpoint
+CREATE TRIGGER offer_gone AFTER DELETE ON applications
+BEGIN
+  UPDATE staff_tasks SET status = 'done', done_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = 'offer-' || OLD.id AND status <> 'done';
+END;

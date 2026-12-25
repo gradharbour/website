@@ -323,9 +323,9 @@ async function addMatch(request, db, user) {
 
 // A follow-up date a person could mean: a real day from 2020 to 2100, as everywhere else in the CRM (crmDay). A slip like 1900 or 9999
 // was saved before and the reminder never came at the right time (QA 23 Dec 2026).
-function followUpDay(value) {
-  calendarDate(value, 'Choose a valid follow-up date.');
-  if (value < '2020-01-01' || value > '2100-12-31') fail(422, 'Choose a follow-up date from 2020 to 2100.');
+function followUpDay(value, wrong = '') {
+  calendarDate(value, wrong || 'Choose a valid follow-up date.');
+  if (value < '2020-01-01' || value > '2100-12-31') fail(422, wrong || 'Choose a follow-up date from 2020 to 2100.');
 }
 
 // link (Apply Desk, applydeskMove): { guard: [sql, ...params] only inserts while the queue row is still as expected, after(timestamp) -> statements run in the same batch }.
@@ -384,6 +384,17 @@ async function recordApplication(request, db, user, link = null) {
   fail(409, 'An application is already recorded for this job advert. Find it in the candidate’s applications.');
 }
 
+// The last day of an offer is one task: it is made when the day is saved, moves with it, and opens again when an answered offer gets a new day. It
+// goes to the lead of the customer, or to the person who saves it while there is no lead. The triggers of migration 0053 close it.
+// It stands before the change itself, so it sees the day and the status from before.
+const offerTask = (db, user, id, previous, at, status, until) => stmt(db, `INSERT INTO staff_tasks (id, title, notes, status, priority, assignee_email, due_on, checklist, position, created_by, created_at, updated_at, candidate_id, match_id)
+  SELECT 'offer-' || a.id, substr('Answer the offer: ' || m.role || ' at ' || m.company, 1, 160), 'The last day to answer. This task closes by itself when the application is no longer an offer, or when the day is taken out.', 'todo', 'high',
+    CASE WHEN c.lead_email IS NULL THEN ?3 END, COALESCE(?6, a.offer_until), '[]', ?7, ?3, ?4, ?4, m.candidate_id, m.id
+  FROM applications a JOIN matches m ON m.id = a.match_id JOIN candidates c ON c.id = m.candidate_id
+  WHERE a.id = ?1 AND a.updated_at = ?2 AND ?5 = 'offer' AND COALESCE(?6, a.offer_until, '') <> '' AND (a.status <> 'offer' OR a.offer_until IS NOT COALESCE(?6, a.offer_until))
+  ON CONFLICT(id) DO UPDATE SET due_on = excluded.due_on, updated_at = excluded.updated_at, done_at = NULL, status = CASE staff_tasks.status WHEN 'done' THEN 'todo' ELSE staff_tasks.status END`,
+id, previous, user.email, at, status, until, Date.now());
+
 async function updateApplication(request, db, user, id) {
   const data = await readJson(request);
   if (!APPLICATION_STATUSES.has(data.status)) fail(422, 'Choose a valid application status.');
@@ -392,6 +403,10 @@ async function updateApplication(request, db, user, id) {
   const evidenceUrl = 'evidenceUrl' in data ? httpsUrl(data.evidenceUrl, 'Evidence URL') : null;
   const followUpOn = data.followUpOn === undefined ? null : field(data.followUpOn, 'Follow-up date', 10);
   if (followUpOn) followUpDay(followUpOn);
+  // An offer: what they offer and the last day to answer it. Left out they stay as they are, empty they go. For the team only.
+  const [offerTerms, offerUntil] = [['offerTerms', 'What they offer', 200], ['offerUntil', 'Answer until', 10]].map(([name, label, most]) => (data[name] === undefined ? null : field(data[name], label, most)));
+  if (offerUntil) followUpDay(offerUntil, 'Choose a valid last day to answer the offer.');
+  if ((offerTerms || offerUntil) && data.status !== 'offer') fail(422, 'What they offer and the last day to answer belong to an application with the status Offer.');
   const previous = field(data.previousUpdatedAt, 'Previous update', 24, true);
   const previousTime = Date.parse(previous);
   if (!Number.isFinite(previousTime) || new Date(previousTime).toISOString() !== previous) {
@@ -401,7 +416,8 @@ async function updateApplication(request, db, user, id) {
   const at = new Date(Math.max(Date.now(), previousTime + 1)).toISOString();
   // The dates go with the status: put back to Submitted there was no interview and no offer, put back to Interview there was no offer
   // yet (a wrong pick that was corrected). Rejected and withdrawn keep them: those can follow an interview or an offer.
-  const [, updated, , current] = await batch(db, [
+  const [, , updated, , current] = await batch(db, [
+    offerTask(db, user, id, previous, at, data.status, offerUntil),
     // The queue goes back from Reply to Applied when an outcome is corrected to Submitted, unless the employer really wrote (a recorded
     // update, or the reply task of the mail tick). It runs first, while the application still has the status being corrected.
     stmt(db, `UPDATE applydesk_queue SET state = 'applied', state_at = ?1, updated_at = ?1 WHERE ?2 = 'submitted' AND state = 'reply'
@@ -412,8 +428,10 @@ async function updateApplication(request, db, user, id) {
       evidence_url = coalesce(?3, evidence_url), updated_at = ?4,
       follow_up_on = CASE WHEN ?6 IS NULL THEN follow_up_on ELSE nullif(?6, '') END,
       first_interview_at = CASE ?1 WHEN 'interview' THEN coalesce(first_interview_at, ?4) WHEN 'submitted' THEN NULL ELSE first_interview_at END,
-      first_offer_at = CASE WHEN ?1 = 'offer' THEN coalesce(first_offer_at, ?4) WHEN ?1 IN ('submitted', 'interview') THEN NULL ELSE first_offer_at END
-      WHERE id = ?5 AND updated_at = ?7 RETURNING id`, data.status, notes, evidenceUrl, at, id, followUpOn, previous),
+      first_offer_at = CASE WHEN ?1 = 'offer' THEN coalesce(first_offer_at, ?4) WHEN ?1 IN ('submitted', 'interview') THEN NULL ELSE first_offer_at END,
+      offer_terms = CASE WHEN ?1 IN ('submitted', 'interview') THEN NULL WHEN ?8 IS NULL THEN offer_terms ELSE nullif(?8, '') END,
+      offer_until = CASE WHEN ?1 IN ('submitted', 'interview') THEN NULL WHEN ?9 IS NULL THEN offer_until ELSE nullif(?9, '') END
+      WHERE id = ?5 AND updated_at = ?7 RETURNING id`, data.status, notes, evidenceUrl, at, id, followUpOn, previous, offerTerms, offerUntil),
     auditStaff(db, user, 'Application updated', id, at, true),
     stmt(db, `SELECT ${APPLICATION_COLUMNS} ${APPLICATION_SOURCE} WHERE a.id = ?`, id),
     // An answer from the employer saved here moves the queue to Reply with it (audited above as the application's update).

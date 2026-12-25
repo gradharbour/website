@@ -237,7 +237,7 @@ async function customerProgress(db, candidateId, { staff = false, mine = false, 
   const rows = await all(stmt(db, `SELECT m.id, m.company, m.role, m.location, m.created_at AS shortlistedAt, m.decision, m.decided_at AS decidedAt,
       m.closed_at AS closedAt, m.closed_reason AS closedReason, m.withdrawn_at AS withdrawnAt, m.fit_json AS fit, m.url,
       a.id AS applicationId, a.status, COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) AS submittedOn, a.updated_at AS updatedAt,
-      a.first_interview_at AS interviewAt, a.first_offer_at AS offerAt, ${letterSentSql()} AS coverLetter, a.evidence_url AS evidenceUrl, a.notes, a.follow_up_on AS followUpOn,
+      a.first_interview_at AS interviewAt, a.first_offer_at AS offerAt, ${letterSentSql()} AS coverLetter, a.evidence_url AS evidenceUrl, a.notes, a.follow_up_on AS followUpOn, a.offer_terms AS offerTerms, a.offer_until AS offerUntil,
       d.state AS workState, d.delivery_day AS deliveryDay, ${sentLetterSql()} > '' AS hasCover,
       v.id AS cvVersionId, v.filename AS cvFilename, v.ats_score AS atsScore, ${cvAtsKind('v')} AS atsKind, v.ats_missing_json AS atsMissing,
       v.ats_detail_json AS atsDetail,
@@ -305,7 +305,8 @@ async function customerProgress(db, candidateId, { staff = false, mine = false, 
     return { ...item, atsScore: row.atsScore, atsKind: row.atsKind, atsMissing: Array.isArray(missing) ? missing : [], url: row.url, applicationId: row.applicationId, cvVersionId: row.cvVersionId, cvFilename: row.cvFilename,
       atsDetail: jsonOr(row.atsDetail, null), fit: jsonOr(row.fit, null), coverLetter: row.coverLetter, evidenceUrl: row.evidenceUrl || null,
       queue: row.queue, own: row.own, closedAt: row.closedAt || (dropped ? row.queueAt : null), closedReason: row.closedReason || (dropped ? row.queueNote : null), status: row.status || null, submittedOn: row.applicationId ? row.submittedOn : null,
-      notes: row.notes || '', followUpOn: row.followUpOn || null, updatedAt: row.updatedAt || null,
+      notes: row.notes || '', followUpOn: row.followUpOn || null, offerTerms: row.offerTerms || '', offerUntil: row.offerUntil || null,
+      interviewOn: ['rejected', 'withdrawn'].includes(row.status) ? null : interviewDay(interview), updatedAt: row.updatedAt || null,
       updates: updates.map(updateView).map(({ id, category, label, sender, subject, receivedAt, source, addedBy, interview }) => ({ id, category, label, sender, subject, receivedAt, source, addedBy, ...(interview ? { interview } : {}) })) };
   });
 }
@@ -532,7 +533,7 @@ async function founderProgress(db, reading) {
 // looked up only for the ones shown. The addresses in funnel_leads are saved in small letters (cleanEmail), so the lead
 // is found through its index: lower() around the column read every lead for every application (QA 23 Dec 2026, H4).
 async function pipelineRows(read, pick, ...params) {
-  const rows = await read(`SELECT a.id, a.status, a.submitted_on AS submittedOn, a.follow_up_on AS followUpOn, a.updated_at AS updatedAt,
+  const rows = await read(`SELECT a.id, a.match_id AS matchId, a.status, a.submitted_on AS submittedOn, a.follow_up_on AS followUpOn, a.updated_at AS updatedAt,
       a.notes, a.cv_version_id AS cvVersionId, v.filename AS cvFilename, v.ats_score AS atsScore, ${cvAtsKind('v')} AS atsKind,
       v.ats_missing_json AS atsMissing, json_extract(v.ats_detail_json, '$.goal') AS measuredGoal, ${letterSentSql()} AS coverLetter, a.evidence_url AS evidenceUrl, m.url,
       m.company, m.role, c.id AS candidateId, c.email, ${CUSTOMER_NAME} AS name,
@@ -544,10 +545,10 @@ async function pipelineRows(read, pick, ...params) {
   // atsLimits: what an ATS Hound score is judged by, as in the customer's list of CVs (cvChip in dist/staff-customer-kit.js): the goal it was
   // measured against, else the customer's own of today, and the customer's lowest score.
   const scored = rows.filter((row) => row.atsKind === 'ats-hound').map((row) => row.candidateId);
-  const limits = scored.length ? await cvLimitsFor(read, scored) : new Map();
-  return rows.map(({ atsMissing, measuredGoal, ...row }) => {
+  const [limits, days] = await Promise.all([scored.length ? cvLimitsFor(read, scored) : new Map(), roleDays(read, rows.filter((row) => !['rejected', 'withdrawn'].includes(row.status)).map((row) => row.matchId))]);
+  return rows.map(({ atsMissing, measuredGoal, matchId, ...row }) => {
     const own = row.atsKind === 'ats-hound' ? limits.get(row.candidateId) : null;
-    return { ...row, atsMissing: jsonOr(atsMissing, []), atsLimits: own ? { goal: measuredGoal ?? own.goal, lowest: own.lowest } : null };
+    return { ...row, ...days.get(matchId), atsMissing: jsonOr(atsMissing, []), atsLimits: own ? { goal: measuredGoal ?? own.goal, lowest: own.lowest } : null };
   });
 }
 

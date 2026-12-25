@@ -6,7 +6,7 @@
 // Every write goes through existing owner-guarded routes; the server checks access on every call.
 import { api, byId, dateLabel, plainText as plain } from '/portal-shared.js';
 import { bindTips, clickable, openSheet, closeSheet, hideTip, sheetIsOpen } from '/dash-detail.js';
-import { customerChanged, customerDashboard, dayLabel, draggable, dropTarget, dublinDay, firstLoad, newTask, openCustomer, openPerson, realName, shiftDay, whatsappLink, whatsappText, whenStaffReady } from '/staff-crm-kit.js';
+import { customerChanged, customerDashboard, dayLabel, daysAhead, draggable, dropTarget, dublinDay, firstLoad, newTask, openCustomer, openPerson, realName, shiftDay, whatsappLink, whatsappText, whenStaffReady } from '/staff-crm-kit.js';
 import { inUse, whenFree } from '/staff-desk.js';
 import { showViewFor } from '/staff-views.js';
 import { SCORERS, points, scorer, scoreText, scoreTip, scoreTone } from '/staff-scores.js';
@@ -42,6 +42,7 @@ const el = (tag, attrs = {}, ...kids) => {
 };
 const chip = (key, map = STATUS) => { const [label, tone] = map[key] || [key, 'muted']; return el('span', { class: 'd-chip', 'data-tone': tone, text: label }); };
 // The score of an application's CV, judged by the goal and the lowest score of its customer (row.atsLimits; none = the usual ones).
+const dayChips = (row) => daysAhead(row).map(([text, tone]) => el('span', { class: 'd-chip', 'data-tone': tone, text }));
 const toneOf = (row) => scoreTone(row.atsScore, row.atsKind, row.atsLimits || {}), tipOf = (row) => scoreTip(row.atsScore, row.atsKind, row.atsLimits || {});
 const scoreChip = (row) => Number.isFinite(row.atsScore)
   ? el('span', { class: 'd-chip', 'data-tone': toneOf(row), 'data-tip': tipOf(row), text: scoreText(row.atsScore, row.atsKind) }) : null;
@@ -877,11 +878,11 @@ function pipelineCard() {
     // Opened with the s key, the keyboard goes back to the row, so j and k go on from there. Escape does that too.
     stage.addEventListener('change', () => { setStatus([row], stage.value); if (statusByKey === row.id) focusOn(row.id); statusByKey = ''; });
     stage.addEventListener('keydown', (event) => { if (event.key === 'Escape') { event.preventDefault(); focusOn(row.id); } });
-    const [follow, noteCell] = [el('td', { class: 's-c-follow' }), el('td', { class: 's-c-note d-notes' })];
+    const [follow, noteCell, days] = [el('td', { class: 's-c-follow' }), el('td', { class: 's-c-note d-notes' }), el('span', { class: 's-days' })];
     const tr = el('tr', { tabindex: '-1', 'data-id': row.id },
       el('td', { class: 's-c-box' }, el('label', { class: 's-box' }, box)),
       el('td', { class: 's-c-who' }, el('button', { class: 'd-linkish', type: 'button', 'data-part': 'who', 'data-tip': row.email, text: nameOf(row), onclick: () => openRow(row) }), dashboardLink(customerOf(row), { 'data-part': 'dashboard' })),
-      el('td', { class: 's-c-role' }, el('strong', { text: row.role }), el('span', { class: 'd-sub' }, row.company, row.submittedOn ? [' · ', el('span', { class: 's-nowrap', text: 'sent ' + shortDay(row.submittedOn) })] : null)),
+      el('td', { class: 's-c-role' }, el('strong', { text: row.role }), el('span', { class: 'd-sub' }, row.company, row.submittedOn ? [' · ', el('span', { class: 's-nowrap', text: 'sent ' + shortDay(row.submittedOn) })] : null), days),
       el('td', { class: 's-c-status' }, stage),
       el('td', { class: 's-c-cv' }, cvLink(row)),
       follow, noteCell,
@@ -890,6 +891,7 @@ function pipelineCard() {
     refreshers.set(row.id, () => {
       stage.value = row.status;
       stage.dataset.tone = STATUS[row.status]?.[1] || 'muted';
+      days.replaceChildren(...dayChips(row));
       const due = isDue(row);
       follow.replaceChildren(el('span', { class: 'd-due' }, el('span', { class: 's-lbl', text: 'Follow-up ' }), row.followUpOn ? shortDay(row.followUpOn) : '–', due ? el('span', { class: 'd-chip', 'data-tone': 'warn', text: 'Due' }) : null));
       follow.classList.toggle('is-empty', !row.followUpOn);
@@ -939,6 +941,7 @@ function pipelineCard() {
     const item = el('li', { class: 'harbour-job s-job', tabindex: '-1', 'data-id': row.id },
       el('button', { class: 'd-linkish', type: 'button', 'data-part': 'who', 'aria-label': row.role + ': open ' + nameOf(row), text: row.role, onclick: () => openRow(row) }), moreButton(row),
       el('p', { text: row.company + ' · ' + nameOf(row) }),
+      daysAhead(row).length ? el('p', { class: 's-job-foot' }, dayChips(row)) : null,
       row.followUpOn || Number.isFinite(row.atsScore) ? el('p', { class: 's-job-foot' }, isDue(row) ? el('span', { class: 'd-chip', 'data-tone': 'warn', text: 'Follow-up due' }) : row.followUpOn ? el('span', { text: 'Follow-up ' + shortDay(row.followUpOn) }) : null, scoreChip(row)) : null);
     draggable(item, 'application:' + row.id);
     return item;

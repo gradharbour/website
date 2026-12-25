@@ -289,7 +289,7 @@ function calendarBar() {
 
 // One entry. order: its place in the day: calls and interviews by the clock, then what is late, the other tasks, the follow-ups. Its name
 // is a button (run) or a link (href), and the whole box belongs to it (.crm-cal-open::after in staff-crm.css).
-const calendarEntry = ({ day, order, kind, id, title, about, state = '', run, href }) => ({ day, order,
+const calendarEntry = ({ day, order, kind, id, title, about, state = '', run, href }) => ({ id, day, order,
   item: el('li', { class: 'crm-cal-entry' + (state ? ' is-' + state : ''), 'data-kind': kind },
     el(run ? 'button' : 'a', { ...(run ? { type: 'button', onclick: run } : { href }), class: 'crm-cal-open', 'data-id': id, title: title + ' · ' + about, text: title }),
     el('p', { class: 'crm-meta', text: about }), state === 'late' ? chip('Overdue', 'bad') : null) });
@@ -298,7 +298,7 @@ const taskEntry = (task) => calendarEntry({ day: task.dueOn, order: late(task) ?
   title: task.title, about: whoHas(task) + ' · ' + STATUS_LABEL[task.status].toLowerCase(), state: late(task) ? 'late' : task.status === 'done' ? 'done' : '',
   run: () => openTask(task.id) });
 
-function otherEntries({ bookings, interviews, followUps = [] }) {
+function otherEntries({ bookings, interviews, followUps = [], offers = [] }) {
   const wanted = (kind, list) => (['all', kind].includes(cal.kind) ? list : []);
   const timed = (item, entry) => (Number.isFinite(Date.parse(item.startsAt)) ? [calendarEntry({ ...entry, id: item.id, day: dublinDay(new Date(item.startsAt)),
     order: '0' + new Date(item.startsAt).toISOString(), title: timeOf(item.startsAt) + ' ' + entry.title })] : []);
@@ -312,6 +312,8 @@ function otherEntries({ bookings, interviews, followUps = [] }) {
     ...wanted('interviews', interviews).flatMap((item) => timed(item, { kind: 'interview', title: item.company + ' · ' + item.role, about: 'Interview · ' + item.customer, ...place(item) })),
     ...wanted('followUps', followUps).map((item) => calendarEntry({ day: item.dueOn, order: '3', kind: 'follow-up', id: item.id, title: item.company + ' · ' + item.role,
       about: 'Follow up · ' + item.customer, ...place(item) })),
+    ...wanted('followUps', offers).map((item) => calendarEntry({ day: item.dueOn, order: '1', kind: 'offer', id: item.id, title: item.company + ' · ' + item.role,
+      about: 'Last day to answer the offer · ' + item.customer, state: item.dueOn < dublinDay() ? 'late' : '', ...place(item) })),
   ];
 }
 
@@ -346,7 +348,9 @@ function paintCalendar() {
   say(cal.note, 'Loading calls and interviews…');
   shared('/api/staff/calendar?' + new URLSearchParams({ from: range.from, to: range.to })).then((answer) => {
     if (cal.ticket !== ticket) return;
-    const entries = [...own, ...otherEntries(answer)];
+    // The task to answer an offer and the offer stand on the same day: the offer is shown.
+    const offered = new Set((answer.offers || []).map((item) => 'offer-' + item.id));
+    const entries = [...own.filter((entry) => !offered.has(entry.id)), ...otherEntries(answer)];
     drawDays(entries);
     say(cal.note, entries.length ? 'Irish time. The filters above are for tasks only.' : none);
   }).catch((error) => { if (cal.ticket === ticket) say(cal.note, 'Calls and interviews could not load. ' + error.message, true); });

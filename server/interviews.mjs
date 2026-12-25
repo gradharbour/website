@@ -40,17 +40,18 @@ function interviewView(interview) {
 
 // The interviews of these roles (matches.id, as a JSON list in one bound value): Map of role id -> what interviewFrom says. A message that the
 // mailbox reader took for an invitation and the team put back is none (employerMisread, customer-services.mjs).
-async function interviewsOf(db, roleIds) {
+const interviewsOf = (db, roleIds) => interviewsBy((sql, ...values) => all(stmt(db, sql, ...values)), roleIds);
+async function interviewsBy(read, roleIds) {
   if (!roleIds.length) return new Map();
   const ids = JSON.stringify(roleIds);
-  const [messages, mail] = await Promise.all([all(stmt(db, `SELECT a.match_id AS id, u.received_at AS at, u.category, u.meeting_json AS meeting, 0 AS mail
+  const [messages, mail] = await Promise.all([read(`SELECT a.match_id AS id, u.received_at AS at, u.category, u.meeting_json AS meeting, 0 AS mail
       FROM application_updates u JOIN applications a ON a.id = u.application_id
-      WHERE a.match_id IN (SELECT value FROM json_each(?1)) AND u.category IN ('interview', 'info') ORDER BY u.received_at, u.created_at`, ids)),
-    all(stmt(db, `SELECT e.work_id AS id, e.received_at AS at, e.category, e.meeting_json AS meeting, 1 AS mail FROM job_mail_events e LEFT JOIN applications a ON a.match_id = e.work_id
+      WHERE a.match_id IN (SELECT value FROM json_each(?1)) AND u.category IN ('interview', 'info') ORDER BY u.received_at, u.created_at`, ids),
+    read(`SELECT e.work_id AS id, e.received_at AS at, e.category, e.meeting_json AS meeting, 1 AS mail FROM job_mail_events e LEFT JOIN applications a ON a.match_id = e.work_id
       WHERE e.work_id IN (SELECT value FROM json_each(?1)) AND (e.category = 'interview-cancelled' OR (e.category IN ('interview', 'interview-rescheduled')
         AND (a.id IS NULL OR a.first_interview_at IS NOT NULL OR (a.status <> 'submitted' AND NOT EXISTS (SELECT 1 FROM application_status_events s
           WHERE s.application_id = a.id AND s.status = 'submitted' AND s.occurred_at >= e.received_at)))))
-      ORDER BY e.received_at, e.provider_id`, ids))]);
+      ORDER BY e.received_at, e.provider_id`, ids)]);
   const of = new Map(roleIds.map((id) => [id, []]));
   for (const message of [...mail, ...messages]) of.get(message.id)?.push(message);
   return new Map([...of].map(([id, list]) => [id, interviewFrom(list)]));
@@ -88,6 +89,16 @@ async function interviewRoles(base, { range = null, pilot = null, customer = nul
 // Still to come: until it ends, or an hour after its start when nobody said how long it takes.
 const interviewAhead = (interview, at = now()) => Boolean(interview?.start) && interview.state !== 'cancelled'
   && (interview.end ? Date.parse(interview.end) : Date.parse(interview.start) + INTERVIEW_MINUTES * 60000) > Date.parse(at);
+// The Irish day of an interview that is still to come, or null.
+const interviewDay = (interview) => (interviewAhead(interview) ? todayInDublin(Date.parse(interview.start)) : null);
+// The two days a card or a row says of a role: of the interview to come (interviewOn) and the last one to answer an offer (offerUntil). Map of
+// role id -> both, only for the roles that have one. read: the list of readTogether, so it goes in the same call as what else is asked for.
+async function roleDays(read, roleIds) {
+  if (!roleIds.length) return new Map();
+  const [rows, interviews] = await Promise.all([read(`SELECT a.match_id AS id, a.status, CASE WHEN a.status = 'offer' THEN nullif(a.offer_until, '') END AS offerUntil FROM applications a
+    WHERE a.match_id IN (SELECT value FROM json_each(?)) AND a.status IN ('submitted', 'interview', 'offer')`, JSON.stringify(roleIds)), interviewsBy(read, roleIds)]);
+  return new Map(rows.map((row) => [row.id, { interviewOn: interviewDay(interviews.get(row.id)), offerUntil: row.offerUntil }]).filter(([, days]) => days.interviewOn || days.offerUntil));
+}
 const interviewZone = (zone) => (zone === 'Europe/Dublin' ? 'Irish time' : zone === 'UTC' ? 'UTC' : zone.split('/').at(-1).replaceAll('_', ' ') + ' time');
 // "Tuesday 5 January 2027, 14:00 (Irish time)": in the zone the employer used, as the customer's page says it.
 function interviewWhen({ start, timeZone }) {

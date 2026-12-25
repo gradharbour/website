@@ -3,7 +3,7 @@
 // change the application, record a sent one, put another CV on the role, write down an employer's email. The team decides on roles in the
 // Apply queue, and each role links to it.
 import { api, applicationLabels, dateLabel, plainText } from '/portal-shared.js';
-import { dublinDay } from '/staff-crm-kit.js';
+import { dayLabel, daysAhead, dublinDay } from '/staff-crm-kit.js';
 import { cvPanel } from '/staff-cv-panel.js';
 import { workBadge, workMenu } from '/staff-give.js';
 import { roleStory } from '/staff-timeline.js';
@@ -91,7 +91,7 @@ function jobs(pane, { applications, cvLimits }) {
     const work = workOf(item, pane);
     const box = el('details', { class: 'cd-role', 'data-role': item.id, open: open.has(item.id) },
       el('summary', {}, el('span', { class: 'cd-role-what' }, el('strong', { text: item.role }), el('span', { text: item.company + (item.location ? ' · ' + item.location : '') })),
-        el('span', { class: 'cd-role-now' }, el('time', { text: last }), cvChip(item, cvLimits), work && workBadge(work), stageChip(item))));
+        el('span', { class: 'cd-role-now' }, el('time', { text: last }), ...daysAhead(item).map((mark) => chip(...mark)), cvChip(item, cvLimits), work && workBadge(work), stageChip(item))));
     const fill = () => { if (box.children.length === 1) box.append(...body(item, work)); };
     box.addEventListener('toggle', () => { if (box.open) { open.add(item.id); fill(); } else open.delete(item.id); });
     if (box.open) fill();
@@ -128,6 +128,8 @@ function jobs(pane, { applications, cvLimits }) {
         ['Applied by', item.appliedBy === 'customer' ? 'The customer' : ''],
         ['Follow up on', item.followUpOn ? dateLabel(item.followUpOn) : '', item.followUpOn && item.followUpOn <= dublinDay() ? 'warn' : ''],
         ['Interview', item.interview ? interviewWords(boxesOf(item.interview)) : ''],
+        ['What they offer', item.status === 'offer' ? item.offerTerms : ''],
+        ['Answer until', item.status === 'offer' && item.offerUntil ? dayLabel(item.offerUntil) : '', item.offerUntil && item.offerUntil <= dublinDay() ? 'warn' : ''],
         ['Team note', sent ? el('span', { 'data-note': '', text: item.notes || 'None' }) : ''],
         ['Closed', item.closedAt ? dateLabel(item.closedAt) + (item.closedReason ? ' · ' + item.closedReason : '') : ''],
         ['Links', (item.url && !item.cvVersionId) || item.evidenceUrl ? el('span', { class: 'cd-ws-inline' }, item.url && !item.cvVersionId ? outLink(item.url, 'Job advert') : null, item.evidenceUrl ? outLink(item.evidenceUrl, 'Proof of sending') : null) : ''],
@@ -152,12 +154,18 @@ function jobs(pane, { applications, cvLimits }) {
     }), '', 3));
   }
 
-  const changeForm = (item, onCancel) => miniForm('Change the application for ' + item.role, el('div', { class: 'cd-fields' },
-    labelled('Status', 'status', { options: Object.entries(applicationLabels), value: item.status }), labelled('Follow up on', 'followUpOn', { kind: 'date', value: item.followUpOn }),
+  const changeForm = (item, onCancel) => { const status = labelled('Status', 'status', { options: Object.entries(applicationLabels), value: item.status });
+    // An offer has two boxes more. They are sent only while the status is Offer.
+    const offer = [labelled('Answer until', 'offerUntil', { kind: 'date', value: item.offerUntil, hint: 'The lead gets a task. Take the day out once they have answered.' }), labelled('What they offer', 'offerTerms', { maxlength: '200', value: item.offerTerms, wide: true })];
+    const select = status.querySelector('select'), show = () => { for (const box of offer) box.hidden = box.querySelector('input').disabled = select.value !== 'offer'; };
+    select.addEventListener('change', show);
+    show();
+    return miniForm('Change the application for ' + item.role, el('div', { class: 'cd-fields' },
+    status, labelled('Follow up on', 'followUpOn', { kind: 'date', value: item.followUpOn }), ...offer,
     labelled('Link to the proof (https)', 'evidenceUrl', { kind: 'url', maxlength: '2048', value: item.evidenceUrl, wide: true }), labelled('Add a team note', 'note', { kind: 'textarea', rows: '2', maxlength: '1000', wide: true })), 'Save', async (form) => {
     await api('/api/staff/applications/' + encodeURIComponent(item.applicationId), { method: 'PATCH', data: { ...Object.fromEntries(new FormData(form)), previousUpdatedAt: item.updatedAt } });
     await saved(item, 'Application for ' + item.role + ' saved.');
-  }, { onCancel });
+  }, { onCancel }); };
 
   const messageForm = (item, onCancel, known = null) => employerMessageForm(item, EMAIL, { known, onCancel, saved: (text) => saved(item, text) });
 

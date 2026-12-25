@@ -10,7 +10,7 @@ function opsDateRange(query, maxDays) {
 }
 
 async function opsAppointments(db, range, pilot, includeFollowUps = false) {
-  const [bookings, interviews, followUps] = await Promise.all([
+  const [bookings, interviews, followUps, offers] = await Promise.all([
     all(stmt(db, `SELECT id, kind, name, starts_at AS startsAt, duration_min AS durationMin, enquiry_id AS enquiryId
       FROM intro_calls WHERE status = 'booked' AND starts_at >= ?1 AND starts_at < ?2
       ORDER BY starts_at, id`, range.start, range.end)),
@@ -23,8 +23,12 @@ async function opsAppointments(db, range, pilot, includeFollowUps = false) {
       ${CUSTOMER_NAME_JOINS}
       WHERE a.status IN ('submitted','interview') AND a.follow_up_on>=?1 AND a.follow_up_on<=?2
       ORDER BY a.follow_up_on,a.id`, range.from, range.to)) : [],
+    // The last day to answer an offer. Its task ('offer-' and this id) stands on the same day, so the calendar shows one of the two.
+    includeFollowUps ? all(stmt(db, `SELECT a.id, m.candidate_id AS candidateId, a.offer_until AS dueOn, m.company, m.role, COALESCE(${CUSTOMER_NAME}, c.email) AS customer
+      FROM applications a JOIN matches m ON m.id = a.match_id JOIN candidates c ON c.id = m.candidate_id ${CUSTOMER_NAME_JOINS}
+      WHERE a.status = 'offer' AND a.offer_until >= ?1 AND a.offer_until <= ?2 ORDER BY a.offer_until, a.id`, range.from, range.to)) : [],
   ]);
-  return { bookings, interviews, followUps };
+  return { bookings, interviews, followUps, offers };
 }
 
 // Counts per Irish day. rows: { hour, total } with hour as 2026-06-19T23 (UTC), oldest first. Irish time differs from UTC by

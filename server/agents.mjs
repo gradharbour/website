@@ -1021,6 +1021,8 @@ async function agentRoute(request, env, url) {
   if (pathname === '/api/agent/leases/release' && method === 'POST') return agentLease(request, env, agent, true);
   if (pathname === '/api/agent/sync' && method === 'POST') return agentSync(request, env, agent);
   if (pathname === '/api/agent/cv' && method === 'PUT') return agentCv(request, env, agent);
+  const advert = pathname.match(/^\/api\/agent\/roles\/([^/]+)\/advert$/);
+  if (advert && method === 'PUT') return roleAdvertRoute(request, env, agent, decodePath(advert[1])); // role-timeline.mjs
   const cvDocx = pathname.match(/^\/api\/agent\/cv\/([^/]+)\/docx$/);
   if (cvDocx && method === 'POST') return agentCvDocx(request, env, agent, decodePath(cvDocx[1]));
   const cvCover = pathname.match(/^\/api\/agent\/cv\/([^/]+)\/cover-letter$/);
