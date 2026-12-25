@@ -434,12 +434,14 @@ class Hour(Agent):
             self.assertEqual((state["leases"], self.store.leases()), ([], []))
             for id in ("p-nora", "p-omar"):
                 there = state["people"][id]
-                self.assertEqual((len(there["cvs"]), len(there["matches"]), len(there["runs"]), len(there["working"])), (hour,) * 4)
+                roles = [m for m in there["matches"] if not m["closedAt"]]
+                self.assertEqual((len(there["cvs"]), len(roles), len(there["runs"]), len(there["working"])), (hour,) * 4)
+                self.assertEqual({m["fit"]["score"] for m in there["matches"] if m["closedAt"]} - {50}, set(), "read and left out: there, with its fit, and closed")
                 last = there["working"][-1]
                 self.assertEqual((last["state"], last["done"] > 0, last["id"]), ("done", True, there["runs"][-1]["runId"]))
                 self.assertTrue({"find", "read", "evaluate", "push"} <= {x["step"] for x in last["steps"]}, last["steps"])
-                self.assertEqual((there["cvs"][-1]["runId"], there["matches"][-1]["fit"]["score"]), (last["id"], 84))
-        self.assertEqual({x["company"] for x in self.there("p-omar")["matches"]}, {"Umbra Foods", "Hooli"})
+                self.assertEqual((there["cvs"][-1]["runId"], roles[-1]["fit"]["score"]), (last["id"], 84))
+        self.assertEqual({x["company"] for x in self.there("p-omar")["matches"] if not x["closedAt"]}, {"Umbra Foods", "Hooli"})
 
     def test_never_apply_there(self):
         """an employer on the customer's never list gets no work at all, and a role in a language they do not speak is counted as that"""

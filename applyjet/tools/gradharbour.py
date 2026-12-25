@@ -1062,7 +1062,7 @@ class Job:
 
     def match(self):
         d = self.d
-        if self.t or self.ours in ENDED and not (self.ours == "skipped" and self.fit() is not None and not self.past):
+        if self.t or self.ours in ENDED and not (self.ours == "skipped" and self.fit() is not None and not self.past and employer(d["company"]) not in self.run.never):
             return None                                          # one that was read and left out goes too, and is closed at once: no other computer reads it again
         if self.twin:
             raise Waits(f"the same job as {self.twin}: keep one of them (python tools/db.py check)")
