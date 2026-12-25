@@ -284,7 +284,14 @@ try {
   const SHEET = '.d-sheet', lines = () => olga.run("[...document.querySelectorAll('.d-sheet .sh-line')].map((node) => node.textContent)");
   await olga.click(TEAM + ' .wk-tools button', 'Refresh');
   await olga.sees(card('ben', 'ivy'));
+  // What is offered is what is there now, not what was there when the page was read.
+  lead('hal', null);
+  await olga.click(TEAM + ' .wk-tools button', 'Share out');
+  await olga.sees(SHEET + ' .sh-line');
+  assert.equal(await olga.run("document.querySelector('.d-sheet select[name=what]').selectedOptions[0].text"), 'Customers without a lead (2)');
   await olga.press('Escape');
+  await olga.gone(SHEET);
+  lead('hal', 'ben');
   await olga.click(TEAM + ' .wk-tools button', 'Share out');
   await olga.sees(SHEET + ' .sh-line');
   assert.equal(await olga.run("document.querySelector('.d-sheet select[name=what]').selectedOptions[0].text"), 'Customers without a lead (1)', 'offered first, because it lasts');

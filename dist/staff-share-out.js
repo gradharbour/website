@@ -13,7 +13,7 @@ import { load, shareWork, staffTeam, workName, workToast } from '/staff-give.js'
 export async function openShare(button, { chosen = null } = {}) {
   let team;
   button.setAttribute('aria-busy', 'true');
-  try { team = await staffTeam(); } catch (error) { workToast('The team did not load: ' + error.message, { bad: true }); return; } finally { button.removeAttribute('aria-busy'); }
+  try { team = await staffTeam(true); } catch (error) { workToast('The team did not load: ' + error.message, { bad: true }); return; } finally { button.removeAttribute('aria-busy'); }
   if (!button.isConnected) return;
   const people = team.people.filter(({ role }) => role !== 'bookings').sort((a, b) => workName(a.email).localeCompare(workName(b.email)));
   const what = [chosen && ['chosen', chosen.label], team.none.customers && ['leads', 'Customers without a lead (' + team.none.customers + ')'], team.none.kinds.role && ['shared', 'Roles nobody has (' + team.none.kinds.role + ')'],
