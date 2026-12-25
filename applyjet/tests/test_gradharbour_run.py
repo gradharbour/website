@@ -79,7 +79,9 @@ class Repairs(Engine):
             self.assertEqual((gh.profile.schedule_problems(plan), plan["mode"]), ([], "prepare"))
             with ws.acting(cid):
                 for key, value in want.items():
-                    if key.startswith(("resume.", "sources.")):
+                    if key in ("sources.sites.workable.on", "sources.sites.personio.on"):      # read by our own search only: test_sites_of_ours
+                        self.assertEqual(gh.engine(cid)[key], value, key)
+                    elif key.startswith(("resume.", "sources.")):
                         self.assertEqual(config.get(key), value, key)
                     else:
                         self.assertTrue(key.startswith(("gh.", "schedule.")), key)
@@ -494,6 +496,25 @@ class Hour(Engine):
         self.assertEqual(self.lists, [["workday", "workable", "personio"]])
         has = {c: {d["company"] for d in self.folder(c).values()} for c in ("nora-byrne", "omar-haddad")}
         self.assertEqual(has, {"nora-byrne": {"Wonka"}, "omar-haddad": {"Wonka", "Vandelay"}})
+
+    def test_sites_of_ours(self):
+        """Workable and Personio are read by our own search only: the team's switch works for each customer, and a site that nobody wants is not read"""
+        self.customers("p-nora", "p-omar")
+        self.board.clear()
+        off = {"sources.sites.workable.on": False, "sources.sites.personio.on": False, "schedule.max_per_run": 2}
+        found = [self.advert("Wonka", location="Cork, Ireland", url="https://apply.workable.com/j/AB12CD34", source="Workable"),
+                 self.advert("Umbra", location="Cork, Ireland", url="https://umbra.jobs.personio.de/job/77", source="Personio"),
+                 self.advert("Vandelay", location="Cork, Ireland", url="https://jobs.lever.co/vandelay/1", source="Lever")]
+        with unittest.mock.patch.object(run.sources_ie, "scan", lambda days, sites: self.lists.append(list(sites)) or found):
+            self.op("settings", id="p-nora", settings=off)
+            self.go("start")
+            has = {c: {d["company"] for d in self.folder(c).values()} for c in ("nora-byrne", "omar-haddad")}
+            self.op("settings", id="p-omar", settings=off)
+            self.tool("pull", "omar-haddad")
+            with contextlib.closing(db.Store()) as store:
+                list(run.employers(store))
+        self.assertEqual(has, {"nora-byrne": {"Vandelay"}, "omar-haddad": {"Wonka", "Umbra", "Vandelay"}})
+        self.assertEqual(self.lists, [["workable", "personio"], []])
 
     def test_open_check_order(self):
         """an order to look at the adverts needs no model"""
