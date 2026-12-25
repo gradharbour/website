@@ -256,20 +256,30 @@ try {
   await calm.click(line('role b-1') + ' .wk-main', 'Give to me');
   await calm.sees('[data-part="today"] .wk-line[data-id="role b-1"]');
   assert.doesNotMatch(await calm.text('#my-work .wk-body'), /Nobody’s/, 'a line of nobody in my own list');
-  // Undo after somebody else changed it takes nothing back, and says so.
-  // The menu asks who is on the team, and the answer is slow. The list is read again meanwhile, and waits: the pressed button stays, so the menu opens at it.
-  // An answer that Refresh asked for before is drawn meanwhile. The pressed button is gone then, and the menu opens where it was.
-  browser.late('olga', 'GET /api/staff/work/team', 1500);
-  browser.late('olga', 'GET /api/staff/work', 700);
-  await calm.click('#my-work .wk-tools button', 'Refresh');
+  // A new answer is not drawn under somebody who is at work: the pressed line stays, and the menu stays at it. The answer of a Refresh pressed just
+  // before comes while the menu is open, and the second time while the menu still asks who is on the team.
+  const mark = `document.querySelector('${line('role b-1')}').dataset.before`;
+  for (const [team, list] of [[0, 900], [1500, 700]]) {
+    await calm.quiet();
+    browser.late('olga', 'GET /api/staff/work/team', team);
+    browser.late('olga', 'GET /api/staff/work', list);
+    await calm.click('#my-work .wk-tools button', 'Refresh');
+    await calm.run(`${mark} = 'yes'`);
+    await calm.run(`document.querySelector('${line('role b-1')}').focus()`);
+    await calm.press('g');
+    await calm.sees(option, 'Anna');
+    await wait(Math.max(0, list - team) + 400);
+    assert.equal(await calm.run(mark), 'yes', 'the list was drawn anew under an open menu');
+    if (!team) await calm.press('Escape');
+  }
   browser.late('olga', 'GET /api/staff/work');
-  await calm.run(`document.querySelector('${line('role b-1')}').focus()`);
-  await calm.press('g');
+  // The list changes meanwhile: it is read when the menu is shut, and what I choose now still counts.
   sql.exec("UPDATE applydesk_queue SET due_on = '" + day(-1) + "' WHERE match_id = 'b-1'");
   await calm.run("window.dispatchEvent(new CustomEvent('gh:customer-changed', { detail: { id: 'ben' } }))");
   await calm.click(option, 'Anna');
   browser.late('olga', 'GET /api/staff/work/team');
   await calm.sees('.wk-toast', 'now with Anna');
+  // Undo after somebody else changed it takes nothing back, and says so.
   sql.exec("UPDATE applydesk_queue SET assignee_email = NULL WHERE match_id = 'b-1'");
   await calm.click('.wk-undo');
   await calm.sees('.wk-toast', 'Nothing was undone: 1 was changed since.');

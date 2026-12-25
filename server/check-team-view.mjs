@@ -94,6 +94,19 @@ try {
   assert.doesNotMatch(await olga.text(TEAM), /best|worst|score|rank/i, 'nobody is compared');
   await fits(olga, 'the team at 1280');
 
+  // ---------- Refresh, and a menu that is opened before the answer is there: nothing is drawn under it ----------
+  browser.late('olga', 'GET /api/staff/work/team', 900);
+  await olga.click(TEAM + ' button', 'Refresh');
+  await olga.run(`document.querySelector('${card('anna', 'ada')}').dataset.before = 'yes'`);
+  await olga.click(card('anna', 'ada') + ' button', 'Move to');
+  await olga.sees(option, 'Ben');
+  await wait(1500);
+  assert.equal(await olga.run(`document.querySelector('${card('anna', 'ada')}').dataset.before`), 'yes', 'the columns were drawn anew under an open menu');
+  browser.late('olga', 'GET /api/staff/work/team');
+  await olga.press('Escape');
+  await olga.until(`!document.querySelector('${card('anna', 'ada')}').dataset.before`, 'the answer after the menu is closed');
+  await olga.quiet();
+
   // ---------- Moving: "Move to" and dragging do the same ----------
   await olga.click(card('anna', 'ada') + ' button', 'Move to');
   await olga.sees(option, 'Ben');
@@ -356,6 +369,17 @@ try {
   await anna.click(SHEET + ' button', 'Clear the days');
   await anna.click(SHEET + ' button[type=submit]', 'Save');
   await anna.sees('.wk-toast', 'Saved.');
+  await anna.gone('#my-work-list .wk-note', 'You are away');
+  assert.equal(kept('anna').off, null);
+  // An owner says that she is away: her open page says so by itself.
+  await olga.click(member('anna') + ' button', 'Work');
+  await olga.pick(SHEET + ' input[name=awayFrom]', day(0));
+  await olga.pick(SHEET + ' input[name=awayUntil]', day(1));
+  await olga.click(SHEET + ' button[type=submit]', 'Save');
+  await olga.gone(SHEET);
+  const soon = Date.now() + 30000;
+  while (!/You are away until/.test(await anna.text('#my-work-list'))) { assert.ok(Date.now() < soon, 'her page did not say within 30 seconds that she is away'); await wait(200); }
+  await anna.click('#my-work-list .wk-note button', 'I am back');
   await anna.gone('#my-work-list .wk-note', 'You are away');
   assert.equal(kept('anna').off, null);
   await fits(anna, 'the own settings');

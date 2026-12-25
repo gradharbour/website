@@ -85,7 +85,10 @@ function putIn(answer, part, about) {
 }
 // What I gave or saved on this page since an answer was asked for is newer than that answer: it is asked for again.
 let saves = 0;
-async function read({ news = null, quiet = false } = {}) {
+// news: nobody asked for it, so a list that does not load says nothing. Asked for or not, a new answer takes the place of lines that stand
+// here only when nobody is at work in them by then: somebody who pressed Refresh may have a menu open when it comes.
+const mayDraw = () => !own || !parts || !inUse(parts.body) || (whenFree('my-work', catchUp, parts.body), false);
+async function read({ news = false, quiet = false } = {}) {
   const before = saves;
   const at = Date.now(), list = whom;
   const all = !own || old.all || isOld(askedAt, AGAIN) || old.customers.size > 60;
@@ -98,7 +101,7 @@ async function read({ news = null, quiet = false } = {}) {
   [old.all, old.customers, old.kinds] = [false, new Set(), new Set()];
   const again = () => { old.all ||= all; customers.forEach((id) => old.customers.add(id)); kinds.forEach((kind) => old.kinds.add(kind)); };
   // False: this answer is not used, and what it is about is asked for again, at once or when nobody is at work.
-  const good = () => { if (before === saves && (!news || news())) return true; again(); return false; };
+  const good = () => { if (before === saves && mayDraw()) return true; again(); return false; };
   const askAgain = () => (before === saves ? undefined : read({ news, quiet }));
   const resume = parts && !quiet && !news ? pause(parts.refresh) : () => {};
   try {
@@ -454,7 +457,7 @@ function stale(customer, kind = null) {
 const isStale = () => old.all || old.customers.size > 0 || old.kinds.size > 0;
 function catchUp() {
   if (!own || !isStale() || !onScreen(root)) return; // opened later, it is read then
-  whenFree('my-work', () => read({ news: () => !inUse(parts?.body) || (whenFree('my-work', catchUp, parts?.body), false) }), parts?.body);
+  whenFree('my-work', () => read({ news: true }), parts?.body);
 }
 const AREAS = { queue: true, messages: true, tasks: true, work: true, engine: true, other: true };
 function follow({ all: everything, changes }) {

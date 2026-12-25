@@ -31,19 +31,21 @@ const columns = () => [{ email: NONE, ...team.none }, ...[...team.people].sort((
 const columnOf = (who) => (who === NONE ? team.none : team.people.find(({ email }) => email === who));
 
 // ---------- Reading ----------
-async function read({ news = null } = {}) {
+// An answer is drawn over columns that stand here only when nobody is at work in them by then, whoever asked for it.
+const mayDraw = () => !team || !inUse(parts.board) || (catchUp(), false);
+async function read({ news = false } = {}) {
   const at = Date.now(), known = changedAt;
   stale = false; // what changes while the answer is on its way is asked for again
   const resume = news ? () => {} : pause(parts.refresh);
   try {
     const answer = structuredClone(await staffTeam(true));
-    if (news && !news()) { stale = true; return; }
+    if (!mayDraw()) { stale = true; return; }
     [team, askedAt, problem] = [answer, at, ''];
     if (changedAt === known) changedAt = 0; // what changed while it was asked for is not in it
   } catch (error) { stale = Boolean(team); if (news) return; problem = error.message; } finally { resume(); }
   paint();
 }
-const catchUp = () => whenFree('team-work', () => { if (onScreen(root)) read({ news: () => !inUse(parts.board) || (whenFree('team-work', catchUp, parts.board), false) }); }, parts.board);
+const catchUp = () => whenFree('team-work', () => { if (onScreen(root)) read({ news: true }); }, parts.board);
 function heard() {
   changedAt ||= Date.now();
   if (!team || !onScreen(root)) return;
