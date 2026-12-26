@@ -232,4 +232,23 @@ export const longDay = (day) => new Date(day + 'T12:00:00Z').toLocaleDateString(
 export const engineStep = (auto) => (auto.running ? { action: 'pause', label: 'Pause applying', can: true }
   : { action: 'start', label: auto.state === 'paused' ? 'Start applying again' : 'Start applying', can: ['ready', 'paused'].includes(auto.state) });
 export const engineShown = (row) => { const auto = row.autopilotState || {}; return !row.team && !row.deleting && (applying(row) || auto.running || auto.state === 'service-ended'); };
+// "Goal a day" of a customer as a dropdown (the setting gh.day_goal). row: a customer of the dashboard's answer; choices: its dayGoals. The first
+// line takes their own value away. say(text, error) tells what came of it, done() reads the numbers again.
+export function dayGoalPick(row, name, choices, { say, done }) {
+  const own = row.goalOwn === 'week' ? row.goalDay : row.goalOwn, list = [...new Set([...choices, ...(own ? [own] : [])])].sort((a, b) => a - b);
+  const pick = el('select', { class: 'cb-goal-pick', 'aria-label': 'Goal a day of ' + name }, el('option', { value: '', text: row.goalAuto ? row.goalAuto + ' (auto)' : 'No goal' }), list.map((value) => el('option', { value: String(value), text: String(value) })));
+  pick.value = own ? String(own) : '';
+  pick.addEventListener('change', async () => {
+    const value = pick.value ? Number(pick.value) : null;
+    pick.disabled = true;
+    try {
+      const { version, dailyCap } = await api(person(row.id, 'engine'));
+      await api(person(row.id, 'engine'), { method: 'PUT', data: { version, change: { settings: { 'gh.day_goal': value } } } });
+      say('Goal of ' + name + ': ' + (value ? value + ' a day.' + (value > dailyCap ? ' The tool makes at most ' + dailyCap + ' CVs a day. Raise that in Settings too.' : '') : row.goalAuto ? row.goalAuto + ' a day, worked out by itself.' : 'none.'), false);
+      await done();
+    } catch (error) { pick.value = own ? String(own) : ''; say('The goal was not saved: ' + error.message, true); }
+    pick.disabled = false;
+  });
+  return pick;
+}
 export const engineSave = async (id, version, data) => (await api(person(id, 'autopilot'), { method: 'PUT', data: { ...data, version } })).autopilot;

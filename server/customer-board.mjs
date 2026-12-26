@@ -11,7 +11,10 @@ const BOARD_DAYS = 7, BOARD_WEEKS = 6, BOARD_NEWEST = 6, BOARD_REMINDERS = 40, B
 // the company's site. column names: m is matches.
 const BOARD_PLACES = { company: 'Company site', linkedin: 'LinkedIn', indeed: 'Indeed', other: 'Other' };
 const BOARD_JOB_SITES = ['irishjobs.', 'jobs.ie', 'glassdoor.', 'monster.', 'totaljobs.', 'reed.co', 'stepstone.', 'adzuna.', 'jooble.', 'gradireland.', 'ziprecruiter.', 'jobsite.', 'seek.com', 'talent.com'];
-const boardPlaceSql = () => `(SELECT CASE WHEN instr(site, 'linkedin.') THEN 'linkedin' WHEN instr(site, 'indeed.') THEN 'indeed' WHEN ${BOARD_JOB_SITES.map((name) => `instr(site, '${name}')`).join(' OR ')} THEN 'other'
+// Any of these conditions, written in halves: a long row of ORs is one deep condition for the database, and SQLite 3.54 and newer adds the depths
+// of all queries inside each other and refuses more than Cloudflare's 100 ("subqueries nested too deep").
+const boardAny = (tests) => (tests.length < 3 ? tests.join(' OR ') : [tests.slice(0, tests.length >> 1), tests.slice(tests.length >> 1)].map((half) => `(${boardAny(half)})`).join(' OR '));
+const boardPlaceSql = () => `(SELECT CASE WHEN instr(site, 'linkedin.') THEN 'linkedin' WHEN instr(site, 'indeed.') THEN 'indeed' WHEN ${boardAny(BOARD_JOB_SITES.map((name) => `instr(site, '${name}')`))} THEN 'other'
       WHEN site <> '' THEN 'company' WHEN instr(found, 'linkedin') THEN 'linkedin' WHEN instr(found, 'indeed') THEN 'indeed' WHEN instr(found, 'company') THEN 'company' ELSE 'other' END
     FROM (SELECT CASE WHEN instr(m.url, '://') THEN lower(substr(m.url || '/', instr(m.url, '://') + 3, instr(substr(m.url || '/', instr(m.url, '://') + 3), '/') - 1)) ELSE '' END AS site, lower(COALESCE(m.source, '')) AS found))`;
 
@@ -28,7 +31,7 @@ const BOARD_KINDS = [
   ['office', 'Operations and office', ['operations', 'admin', 'assistant', 'project', 'programme', 'product manager', ' office', 'human resources', ' hr ', 'recruit', 'talent', 'logistic', 'supply chain', 'procurement', 'coordinator']],
 ];
 const BOARD_KIND_NAMES = Object.fromEntries([...BOARD_KINDS.map(([id, name]) => [id, name]), ['other', 'Other']]);
-const boardKindSql = () => `(SELECT CASE ${BOARD_KINDS.map(([id, , words]) => `WHEN ${words.map((word) => `instr(title, '${word}')`).join(' OR ')} THEN '${id}'`).join(' ')} ELSE 'other' END
+const boardKindSql = () => `(SELECT CASE ${BOARD_KINDS.map(([id, , words]) => `WHEN ${boardAny(words.map((word) => `instr(title, '${word}')`))} THEN '${id}'`).join(' ')} ELSE 'other' END
     FROM (SELECT ' ' || ${['/', '-', ',', '(', ')', '&'].reduce((text, mark) => `replace(${text}, '${mark}', ' ')`, 'lower(m.role)')} || ' ' AS title))`;
 
 // Whose numbers these are: a condition on the id of a customer, and its values, which are always the first ones of a query.
@@ -41,17 +44,18 @@ function boardWho(customer, team, lead) {
 
 // Every application of these customers, one row for each, as the list of the customer's window shows them (customerProgress): the applications,
 // and the ones that went out as an email and that the employer has not confirmed yet. interviewed, offered: when it first got there.
-// The dates are worked out only for the applications where something says so.
-function boardSent(who) {
+// The dates are worked out only for the applications where something says so. dates: false without when it got
+// where, sorts: false without place and kind, for a query that needs none of them.
+function boardSent(who, { dates = true, sorts = true } = {}) {
   const could = `(a.status IN ('interview', 'offer') OR a.first_interview_at IS NOT NULL OR a.first_offer_at IS NOT NULL
       OR EXISTS (SELECT 1 FROM application_updates u WHERE u.application_id = a.id AND ${employerSql('u.category', progressFrom('interview'))})
       OR EXISTS (SELECT 1 FROM job_mail_events e WHERE e.work_id = a.match_id AND ${employerSql('e.category', progressFrom('interview'))}))`;
   return `s AS MATERIALIZED (SELECT m.id AS role_id, m.candidate_id AS customer, m.company, m.role, ${SENT_DAY} AS day, a.created_at AS made, a.status, ${repliedSql()} AS answered,
-      CASE WHEN ${could} THEN ${firstReachSql('interview')} END AS interviewed, CASE WHEN ${could} THEN ${firstReachSql('offer')} END AS offered,
-      CASE WHEN ${could} THEN ${EMPLOYER_REFUSED} ELSE 0 END AS refused, ${boardPlaceSql()} AS place, ${boardKindSql()} AS kind
+      ${dates ? `CASE WHEN ${could} THEN ${firstReachSql('interview')} END AS interviewed, CASE WHEN ${could} THEN ${firstReachSql('offer')} END AS offered,
+      CASE WHEN ${could} THEN ${EMPLOYER_REFUSED} ELSE 0 END AS refused` : 'NULL AS interviewed, NULL AS offered, 0 AS refused'}, ${sorts ? `${boardPlaceSql()} AS place, ${boardKindSql()} AS kind` : 'NULL AS place, NULL AS kind'}
     FROM ${who.one ? 'matches m CROSS JOIN applications a ON a.match_id = m.id' : 'applications a CROSS JOIN matches m ON m.id = a.match_id'} WHERE ${who.is('m.candidate_id')}
     UNION ALL SELECT m.id, m.candidate_id, m.company, m.role, d.delivery_day, d.delivery_day, 'submitted',
-      EXISTS (SELECT 1 FROM job_mail_events e WHERE e.work_id = d.id AND ${employerSql('e.category', progressFrom('reply'))}), NULL, NULL, 0, ${boardPlaceSql()}, ${boardKindSql()}
+      EXISTS (SELECT 1 FROM job_mail_events e WHERE e.work_id = d.id AND ${employerSql('e.category', progressFrom('reply'))}), NULL, NULL, 0, ${sorts ? `${boardPlaceSql()}, ${boardKindSql()}` : 'NULL, NULL'}
     FROM delegated_work d JOIN matches m ON m.id = d.id AND m.candidate_id = d.candidate_id
     WHERE d.state = 'emailed' AND ${who.is('d.candidate_id')} AND NOT EXISTS (SELECT 1 FROM applications b WHERE b.match_id = m.id))`;
 }
@@ -96,6 +100,15 @@ function boardNextRun(row, settings, look, { at, today, time }) {
   return null;
 }
 
+// How many applications should go out for a customer in a day (the setting gh.day_goal: their own value, else the one for everybody): a number, or a
+// fifth of the goal a week, or without one the most CVs a day while the tool is on. auto: what it is without a value of their own.
+function boardDayGoal(row, week, forAll, own) {
+  if (!row.live) return { goalDay: 0, goalOwn: null, goalAuto: 0 };
+  const count = (value) => (value === 'week' ? week ? Math.ceil(week / 5) : row.running ? row.cap : 0 : value);
+  const mine = own['gh.day_goal'] ?? null, auto = count(engineMerge(forAll, {})['gh.day_goal']);
+  return { goalDay: mine === null ? auto : count(mine), goalOwn: mine, goalAuto: auto, cap: row.cap };
+}
+
 async function boardAnswer(env, customer, lead) {
   const today = todayInDublin(), at = now(), week = customerWeek(today);
   const team = customer ? null : new Set((await crmTeam(env)).map((person) => person.email));
@@ -103,20 +116,19 @@ async function boardAnswer(env, customer, lead) {
   const days = accessAddDays(today, 1 - BOARD_DAYS), weeks = accessAddDays(week.startDay, 7 * (1 - BOARD_WEEKS));
   // The values after the ones that say whose numbers these are.
   const ask = (sql, ...more) => all(stmt(db, sql.replace(/:(\d)/g, (_, index) => '?' + (who.values.length + Number(index))), ...who.values, ...more));
-  const groups = (column) => `(SELECT json_group_array(json_object('id', id, 'sent', sent, 'answered', answered)) FROM (SELECT ${column} AS id, COUNT(*) AS sent, SUM(answered) AS answered FROM s GROUP BY 1))`;
   const newestUpdates = who.one ? `SELECT * FROM application_updates WHERE ${who.is('candidate_id')} ORDER BY received_at DESC LIMIT 40` : 'SELECT * FROM application_updates ORDER BY created_at DESC LIMIT 200';
-  const [[sums], replies, due, people, shared, tools, interviews] = await Promise.all([
-    ask(`WITH ${boardSent(who)} SELECT
-        (SELECT json_object('sent', COUNT(*), 'month', COUNT(CASE WHEN day >= :1 THEN 1 END), 'today', COUNT(CASE WHEN day >= :2 THEN 1 END), 'week', COUNT(CASE WHEN day >= :3 THEN 1 END),
-          'waiting', COUNT(CASE WHEN ${BOARD_WAITS} THEN 1 END), 'oldest', MIN(CASE WHEN ${BOARD_WAITS} THEN day END), 'interview', COUNT(CASE WHEN ${BOARD_AT_INTERVIEW} THEN 1 END), 'interviews', COUNT(interviewed), 'offers', COUNT(offered)) FROM s) AS totals,
-        (SELECT company FROM s WHERE offered IS NOT NULL ORDER BY offered DESC LIMIT 1) AS offerFrom,
-        (SELECT json_group_array(json_object('day', day, 'sent', n)) FROM (SELECT day, COUNT(*) AS n FROM s WHERE day >= :4 GROUP BY day)) AS days,
-        (SELECT json_group_array(json_object('from', monday, 'sent', sent, 'answered', answered)) FROM (SELECT date(day, '-6 days', 'weekday 1') AS monday, COUNT(*) AS sent, SUM(answered) AS answered FROM s WHERE day >= :5 GROUP BY 1)) AS weeks,
-        ${groups('place')} AS places, ${groups('kind')} AS kinds,
-        (SELECT json_group_array(json_object('id', customer, 'sent', sent, 'week', week, 'waiting', waiting, 'interview', interview, 'offers', offers)) FROM (SELECT customer, COUNT(*) AS sent, COUNT(CASE WHEN day >= :3 THEN 1 END) AS week,
-          COUNT(CASE WHEN ${BOARD_WAITS} THEN 1 END) AS waiting, COUNT(CASE WHEN ${BOARD_AT_INTERVIEW} THEN 1 END) AS interview, COUNT(offered) AS offers FROM s GROUP BY customer)) AS customers,
-        (SELECT json_group_array(json_object(${boardRole(", 'day', r.day, 'stage', r.stage")})) FROM (SELECT s.*, ${BOARD_STAGE} AS stage FROM s ORDER BY day DESC, made DESC, role_id LIMIT ${BOARD_NEWEST}) r ${BOARD_NAMED}) AS newest`,
-    today.slice(0, 8) + '01', today, week.startDay, days, weeks),
+  const [[sums], [sorted], [last], replies, due, people, shared, tools, interviews] = await Promise.all([
+    // The list of applications is read twice at most in one query, and not once for every number: SQLite 3.54 and newer counts the queries inside every
+    // reading of it and refuses more than Cloudflare's limit ("subqueries nested too deep"). The rest is added up below.
+    ask(`WITH ${boardSent(who, { sorts: false })} SELECT
+        (SELECT json_group_array(json_object('id', customer, 'sent', sent, 'month', month, 'today', today, 'week', week, 'waiting', waiting, 'oldest', oldest, 'interview', interview, 'interviews', interviews, 'offers', offers, 'offer', offer))
+          FROM (SELECT customer, COUNT(*) AS sent, COUNT(CASE WHEN day >= :1 THEN 1 END) AS month, COUNT(CASE WHEN day >= :2 THEN 1 END) AS today, COUNT(CASE WHEN day >= :3 THEN 1 END) AS week,
+            COUNT(CASE WHEN ${BOARD_WAITS} THEN 1 END) AS waiting, MIN(CASE WHEN ${BOARD_WAITS} THEN day END) AS oldest, COUNT(CASE WHEN ${BOARD_AT_INTERVIEW} THEN 1 END) AS interview, COUNT(interviewed) AS interviews, COUNT(offered) AS offers,
+            MAX(offered || char(10) || company) AS offer FROM s GROUP BY customer)) AS customers,
+        (SELECT json_group_array(json_object('day', day, 'sent', sent, 'answered', answered)) FROM (SELECT day, COUNT(*) AS sent, SUM(answered) AS answered FROM s WHERE day >= :4 GROUP BY day)) AS days`,
+      today.slice(0, 8) + '01', today, week.startDay, weeks),
+    ask(`WITH ${boardSent(who, { dates: false })} SELECT json_group_array(json_object('place', place, 'kind', kind, 'sent', sent, 'answered', answered)) AS rows FROM (SELECT place, kind, COUNT(*) AS sent, SUM(answered) AS answered FROM s GROUP BY place, kind)`),
+    ask(`WITH ${boardSent(who, { sorts: false })} SELECT json_group_array(json_object(${boardRole(", 'day', r.day, 'stage', r.stage")})) AS rows FROM (SELECT s.*, ${BOARD_STAGE} AS stage FROM s ORDER BY day DESC, made DESC, role_id LIMIT ${BOARD_NEWEST}) r ${BOARD_NAMED}`),
     // The newest words of employers: messages on an application, those of the older mailbox reader, and emails that a person has to sort.
     ask(`SELECT r.*, COALESCE(${CUSTOMER_NAME}, c.email) AS name FROM (SELECT * FROM (
         SELECT m.candidate_id AS customer, m.id AS role, m.company, m.role AS title, u.category, u.subject, u.received_at AS at, NULL AS mail FROM (${newestUpdates}) u JOIN applications a ON a.id = u.application_id JOIN matches m ON m.id = a.match_id
@@ -140,31 +152,35 @@ async function boardAnswer(env, customer, lead) {
     all(stmt(db, "SELECT last_seen_at AS seen, next_run_at AS next FROM agent_keys WHERE scope = 'all' AND revoked_at IS NULL")),
     interviewRoles(db, { customer: customer || null }),
   ]);
-  const read = (name) => jsonOr(sums[name], []), totals = jsonOr(sums.totals, {});
-  const counted = new Map(read('customers').map(({ id, ...row }) => [id, row])), forAll = engineShared(shared?.value);
+  const read = (name) => jsonOr(sums[name], []), rows = read('customers'), add = (list, key) => list.reduce((all, row) => all + row[key], 0);
+  const totals = Object.fromEntries(['sent', 'month', 'today', 'week', 'waiting', 'interview', 'interviews', 'offers'].map((key) => [key, add(rows, key)]));
+  totals.oldest = rows.map((row) => row.oldest).filter(Boolean).sort()[0] || null;
+  const offerFrom = rows.map((row) => row.offer).filter(Boolean).sort().at(-1)?.split('\n').slice(1).join(' ') || null; // the day it came, a new line, the company
+  const counted = new Map(rows.map((row) => [row.id, row])), forAll = engineShared(shared?.value);
   // Control calls a tool on when it was heard of in the last 5 minutes or said when it looks again (dist/staff-control.js).
   const looks = tools.map((tool) => tool.next).filter((next) => next > at).sort(), clock = boardClock(at), toolOn = looks.length > 0 || tools.some((tool) => Date.parse(at) - Date.parse(tool.seen || 0) < 5 * 60000);
   const customers = people.map((row) => {
-    const goal = row.live ? row.goal || 0 : 0, { sent = 0, week: sentWeek = 0, waiting = 0, interview = 0, offers = 0 } = counted.get(row.id) || {};
+    const goal = row.live ? row.goal || 0 : 0, { sent = 0, today: sentToday = 0, week: sentWeek = 0, waiting = 0, interview = 0, offers = 0 } = counted.get(row.id) || {}, own = engineParse(row.settings);
     counted.delete(row.id);
-    return { id: row.id, sent, week: sentWeek, waiting, interview, offers, goal, goalDay: goal ? Math.ceil(goal / 5) : row.live && row.running ? row.cap : 0, lastRun: row.lastRun, pausedUntil: row.pausedUntil,
-      nextRun: row.running ? boardNextRun(row, engineMerge(forAll, engineParse(row.settings)), looks[0], clock) : null, ...(who.one ? { places: row.places || '' } : {}) };
+    return { id: row.id, sent, today: sentToday, week: sentWeek, waiting, interview, offers, goal, ...boardDayGoal(row, goal, forAll, own), lastRun: row.lastRun, pausedUntil: row.pausedUntil,
+      nextRun: row.running ? boardNextRun(row, engineMerge(forAll, own), looks[0], clock) : null, ...(who.one ? { places: row.places || '' } : {}) };
   });
   // Somebody without a service or a switch who applied before.
-  const others = [...counted].map(([id, row]) => ({ id, ...row, goal: 0, goalDay: 0, lastRun: null, pausedUntil: null, nextRun: null }));
+  const others = [...counted].map(([id, { sent, today: sentToday, week: sentWeek, waiting, interview, offers }]) => ({ id, sent, today: sentToday, week: sentWeek, waiting, interview, offers, goal: 0, goalDay: 0, goalOwn: null, goalAuto: 0, lastRun: null, pausedUntil: null, nextRun: null }));
   const known = new Set([...customers, ...others].map((row) => row.id));
   const ahead = interviews.filter(({ candidateId, interview }) => known.has(candidateId) && (!interview || interviewAhead(interview, at)))
     .map(({ matchId, candidateId, customer: name, company, role, interview }) => ({ kind: 'interview', customer: candidateId, name, role: matchId, what: company, title: role, day: interview ? todayInDublin(Date.parse(interview.start)) : null, start: interview?.start || null, timeZone: interview?.timeZone || null }));
   const order = { interview: 0, follow: 1, task: 2 };
   // By day; what has no day comes last, and an interview without one before a task without one.
   const reminders = [...ahead, ...due].sort((a, b) => (a.day || '9999').localeCompare(b.day || '9999') || order[a.kind] - order[b.kind] || String(a.start).localeCompare(String(b.start)));
+  const sorts = jsonOr(sorted.rows, []), sortedBy = (key) => [...Map.groupBy(sorts, (row) => row[key])].map(([id, list]) => ({ id, sent: add(list, 'sent'), answered: add(list, 'answered') }));
   const fill = (ids, names, rows) => ids.map((id) => ({ id, name: names[id], ...(rows.find((row) => row.id === id) || { sent: 0, answered: 0 }) })).filter((row) => row.sent).sort((a, b) => (a.id === 'other') - (b.id === 'other') || b.sent - a.sent);
-  const sum = (key) => customers.reduce((all, row) => all + row[key], 0), every = [...customers, ...others], dayOf = new Map(read('days').map((row) => [row.day, row.sent])), weekOf = new Map(read('weeks').map((row) => [row.from, row]));
-  return json({ today, month: today.slice(0, 7), weekStart: week.startDay, totals: { ...totals, offerFrom: sums.offerFrom || null, waitingDays: totals.oldest ? accessDayCount(totals.oldest, today) : null }, goal: { week: sum('goal'), day: sum('goalDay') },
+  const every = [...customers, ...others], sentOn = read('days'), dayOf = new Map(sentOn.map((row) => [row.day, row.sent]));
+  return json({ today, month: today.slice(0, 7), weekStart: week.startDay, totals: { ...totals, offerFrom, waitingDays: totals.oldest ? accessDayCount(totals.oldest, today) : null }, goal: { week: add(customers, 'goal'), day: add(customers, 'goalDay') }, dayGoals: ENGINE_DAY_GOALS,
     days: Array.from({ length: BOARD_DAYS }, (_, index) => { const day = accessAddDays(days, index); return { day, sent: dayOf.get(day) || 0 }; }),
-    weeks: Array.from({ length: BOARD_WEEKS }, (_, index) => { const from = accessAddDays(weeks, 7 * index), { sent = 0, answered = 0 } = weekOf.get(from) || {}; return { from, to: accessAddDays(from, 6), sent, answered }; }),
-    places: fill(Object.keys(BOARD_PLACES), BOARD_PLACES, read('places')), kinds: fill(Object.keys(BOARD_KIND_NAMES), BOARD_KIND_NAMES, read('kinds')), tool: { on: toolOn, known: tools.length > 0 },
-    reminders: reminders.slice(0, BOARD_REMINDERS), remindersTotal: reminders.length, newest: read('newest'),
+    weeks: Array.from({ length: BOARD_WEEKS }, (_, index) => { const from = accessAddDays(weeks, 7 * index), to = accessAddDays(from, 6), inside = sentOn.filter(({ day }) => day >= from && day <= to); return { from, to, sent: add(inside, 'sent'), answered: add(inside, 'answered') }; }),
+    places: fill(Object.keys(BOARD_PLACES), BOARD_PLACES, sortedBy('place')), kinds: fill(Object.keys(BOARD_KIND_NAMES), BOARD_KIND_NAMES, sortedBy('kind')), tool: { on: toolOn, known: tools.length > 0 },
+    reminders: reminders.slice(0, BOARD_REMINDERS), remindersTotal: reminders.length, newest: jsonOr(last.rows, []),
     replies: replies.map(({ category, ...row }) => ({ ...row, kind: BOARD_SAID[category] || 'update' })), customers: every });
 }
 

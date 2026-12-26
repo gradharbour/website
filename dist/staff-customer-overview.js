@@ -7,7 +7,7 @@ import { chart } from '/staff-charts.js';
 import { newTask, whatsappLink } from '/staff-crm-kit.js';
 import { givesWork, openLeads, whose, workName } from '/staff-give.js';
 import { scorer, scoreText } from '/staff-scores.js';
-import { act, applyStatus, average, chip, copyButton, el, engineSave, engineShown, engineStep, facts, fold, later, line, linkedinControl, longDay, note, outLink, part, paying, person,
+import { act, applyStatus, average, chip, copyButton, dayGoalPick, el, engineSave, engineShown, engineStep, facts, fold, later, line, linkedinControl, longDay, note, outLink, part, paying, person,
   plural, reached, shortList, when, words } from '/staff-customer-kit.js';
 
 const DELIVERED = { not_started: 'Not started', in_progress: 'In progress', delivered: 'Delivered' };
@@ -120,7 +120,7 @@ function engine(pane, redraw) {
       } catch (error) { run.disabled = false; tell(error.message, true); }
       said.focus();
     }, { class: 'button primary compact' }) : null;
-    press.replaceChildren(el('div', { class: 'cd-ws-actions' }, run, step, act(row.weeklyGoal ? 'Change the goal' : 'Set a weekly goal', () => settings(pane, 'rhythm'))), said);
+    press.replaceChildren(el('div', { class: 'cd-ws-actions' }, run, step, act(row.weeklyGoal ? 'Change the weekly goal' : 'Set a weekly goal', () => settings(pane, 'rhythm'))), said);
     const { lastRun } = auto, [word, tone] = applyStatus(row);
     box.replaceChildren(el('div', { class: 'cd-ws-row' }, el('h3', { text: 'Applying for them' }), chip(word, tone)), note(switches(row, auto)),
       ...(can || !auto.missing?.length ? [] : [el('ul', { class: 'cd-needs' }, auto.missing.map((text) => el('li', { text })))]),
@@ -132,7 +132,7 @@ function engine(pane, redraw) {
   };
   const load = () => Promise.all([pane.ask('autopilot'), pane.ask('board').catch(() => null)]).then(([auto, board]) => { next = board?.customers[0]?.nextRun; show(auto); }, (error) => press.replaceChildren(el('p', { class: 'cd-said', role: 'alert', 'data-error': true, text: 'The switch did not load: ' + error.message }), act('Try again', load)));
   load();
-  return { press, box };
+  return { press, box, again };
 }
 
 // ---------- The dashboard ----------
@@ -145,8 +145,8 @@ function dashboard(pane, board, tool) {
   const next = !tool ? '' : auto.state === 'running' ? nextRunText(own?.nextRun, board.tool.on) : auto.pausedUntil || own?.pausedUntil ? longDay(auto.pausedUntil || own.pausedUntil) : 'Not started';
   const places = own?.places ? el('span', { class: 'cb-places', text: own.places }) : '';
   return el('div', { class: 'cb' }, boardTiles(board, how), el('div', { class: 'cb-grid' },
-    boardToday(board, how, { run: [['Next run', next], ['Last run', tool ? own?.lastRun ? when(own.lastRun) : 'None yet' : ''], ['Places', places]],
-      buttons: tool ? tool.press : row.team || row.deleting ? null : el('div', { class: 'cd-ws-actions' }, act(row.weeklyGoal ? 'Change the goal' : 'Set a weekly goal', () => settings(pane, 'rhythm'))) }),
+    boardToday(board, how, { run: [...(tool && own ? [['Goal a day', dayGoalPick(own, row.name || row.email, board.dayGoals, { say: (text, error) => pane.say(text, error), done: tool.again })]] : []), ['Next run', next], ['Last run', tool ? own?.lastRun ? when(own.lastRun) : 'None yet' : ''], ['Places', places]],
+      buttons: tool ? tool.press : row.team || row.deleting ? null : el('div', { class: 'cd-ws-actions' }, act(row.weeklyGoal ? 'Change the weekly goal' : 'Set a weekly goal', () => settings(pane, 'rhythm'))) }),
     boardReminders(board, how), boardNewest(board, how), boardReplies(board, how), ...boardGraphs(board, how), later(() => pane.ask('progress'), (detail) => steps(pane, detail), 'the steps')));
 }
 

@@ -6,7 +6,7 @@ import { api, byId } from '/portal-shared.js';
 import { closeSheet, openSheet } from '/dash-detail.js';
 import { boardGraphs, boardLine, boardNewest, boardReminders, boardReplies, boardTiles, boardToday, nextRunText } from '/staff-board.js';
 import { customerDashboard, firstLoad, openCustomer, recall, remember as keep, say, whenStaffReady } from '/staff-crm-kit.js';
-import { act, applyStatus, chip, customerChanged, drop, el, engineSave, engineShown, engineStep, hang, initials, labelled, meter, miniForm, nameOf, note, part, paying, plural, servicesDrop, shortList, when } from '/staff-customer-kit.js';
+import { act, applyStatus, chip, customerChanged, dayGoalPick, drop, el, engineSave, engineShown, engineStep, hang, initials, labelled, meter, miniForm, nameOf, note, part, paying, plural, servicesDrop, shortList, when } from '/staff-customer-kit.js';
 import { customerRow, inUse, isOld, keepPlace, onScreen, onTabOpen, whenFree, withLeads } from '/staff-desk.js';
 import { chooseLead, hasLead, leadButton, leadFilter, paintWorkBar } from '/staff-give.js';
 import { points, scorer } from '/staff-scores.js';
@@ -234,13 +234,14 @@ function peopleTable(board) {
   if (!rows.length) return part('Each customer', note('Nobody here now.'));
   const whole = cd.open.has('board') || rows.length <= 13;
   const lines = (whole ? rows : rows.slice(0, 12)).map((row) => {
-    const { week = 0, goal = 0, interview = 0, offers = 0, waiting = 0, lastRun = null } = numbers.get(row.id) || {}, cell = (label, ...kids) => el('td', { 'data-label': label }, ...kids);
+    const own = numbers.get(row.id), { today = 0, week = 0, goal = 0, goalDay = 0, interview = 0, offers = 0, waiting = 0, lastRun = null } = own || {}, cell = (label, ...kids) => el('td', { 'data-label': label }, ...kids);
     return el('tr', { 'data-board-customer': row.id }, cell('Customer', el('button', { type: 'button', class: 'gh-link-button gh-row-open cd-name', text: nameOf(row), onclick: () => open(row) })),
+      cell('Today', el('span', { class: 'cb-today-cell', 'data-tone': goalDay && today >= goalDay ? 'good' : null }, el('span', { text: today + ' of' }), own && paying(row) ? dayGoalPick(own, nameOf(row), board.dayGoals, { say: (text, error) => say(feedback, text, error), done: () => loadBoard() }) : '0')),
       cell('This week', el('span', { class: 'cb-week-cell' }, goal ? week + ' of ' + goal : String(week), goal ? meter(week / goal, nameOf(row) + ' this week', week >= goal ? 'good' : '') : null)),
       cell('To decide', number(row, row.pendingReview, 'to decide', 'waiting')), cell('At interview', number(row, interview, 'at an interview now', 'interview-now')), cell('Offers', number(row, offers, 'offers', 'offer')), cell('Awaiting reply', number(row, waiting, 'waiting for a reply', 'quiet')),
       cell('Last run', lastRun ? when(lastRun).replace(/ \d{4},/, ',') : 'None yet'), cell('State', chip(...applyStatus(row))), cell('Lead', leadButton(row)));
   });
-  return part('Each customer', el('div', { class: 'gh-table-scroll' }, el('table', { class: 'gh-founder-table cd-table cb-table' }, el('thead', {}, el('tr', {}, ['Customer', 'This week', 'To decide', 'At interview', 'Offers', 'Awaiting reply', 'Last run', 'State', 'Lead'].map((text) => el('th', { scope: 'col', text })))), el('tbody', {}, lines))),
+  return part('Each customer', el('div', { class: 'gh-table-scroll' }, el('table', { class: 'gh-founder-table cd-table cb-table' }, el('thead', {}, el('tr', {}, ['Customer', 'Today', 'This week', 'To decide', 'At interview', 'Offers', 'Awaiting reply', 'Last run', 'State', 'Lead'].map((text) => el('th', { scope: 'col', text })))), el('tbody', {}, lines))),
     whole && rows.length <= 13 ? null : act(whole ? 'Show fewer' : 'Show all ' + rows.length, () => { if (!cd.open.delete('board')) cd.open.add('board'); paintBoard(); byId('cd-board').querySelector('.cb-people-more').focus(); }, { class: 'button secondary compact cb-people-more', 'aria-expanded': String(whole) }));
 }
 function paintBoard() {

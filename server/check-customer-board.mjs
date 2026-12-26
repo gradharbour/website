@@ -108,6 +108,15 @@ assert.deepEqual(Object.fromEntries([...ada.kinds, ...ben.kinds].map((row) => [r
 assert.equal(ada.kinds.at(-1).name, 'Other', 'what no rule knows comes last');
 // The goal of a day is a fifth of the week's, else the most a day of a customer the tool works for.
 assert.deepEqual([ada.goal, ben.goal, all.goal], [{ week: 12, day: 3 }, { week: 0, day: 8 }, { week: 12, day: 11 }]);
+assert.deepEqual(ada.customers.map((one) => [one.goalOwn, one.goalAuto, one.cap, one.today]), [[null, 3, 12, ada.totals.today]]);
+// A goal a day of their own wins, "a fifth" stays one, one for everybody counts for whoever has none, and without a paid service there is no goal.
+{ const own = async (settings) => { sql.prepare('INSERT INTO engine_settings (candidate_id, settings_json, updated_by, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(candidate_id) DO UPDATE SET settings_json = excluded.settings_json').run('ada', JSON.stringify(settings), 'olga@example.com', now); return (await get('/api/staff/board?customer=ada')); };
+  const five = await own({ 'gh.day_goal': 5 }); assert.deepEqual([five.goal, five.customers[0].goalOwn, five.customers[0].goalAuto], [{ week: 12, day: 5 }, 5, 3]);
+  assert.equal((await get('/api/staff/board')).goal.day, 13);
+  put('crm_settings', { key: 'engine', value: JSON.stringify({ customer: { 'gh.day_goal': 4 } }), updated_by: 'olga@example.com', updated_at: now });
+  assert.deepEqual([(await own({ 'gh.day_goal': 'week' })).goal.day, (await own({})).goal.day, (await get('/api/staff/board')).goal.day], [3, 4, 8]);
+  sql.exec("DELETE FROM crm_settings WHERE key = 'engine'"); sql.exec("UPDATE customer_services SET removed_at = granted_at, removed_by = 'olga@example.com' WHERE candidate_id = 'ada'");
+  assert.equal((await own({ 'gh.day_goal': 5 })).goal.day, 0); sql.exec("UPDATE customer_services SET removed_at = NULL, removed_by = NULL WHERE candidate_id = 'ada'"); sql.exec("DELETE FROM engine_settings WHERE candidate_id = 'ada'"); }
 // ... and it is the number the customer's page and the window say.
 const progress = await get('/api/staff/progress?customer=ada'), row = progress.customers.find(({ candidateId, id }) => (candidateId || id) === 'ada');
 assert.deepEqual([row.appliedTotal, row.appliedThisWeek, row.interviews, row.offers], [ada.totals.sent, ada.totals.week, ada.totals.interviews, ada.totals.offers], 'the same as in Cards and Table, also with one that went out as an email');
@@ -203,6 +212,13 @@ try {
     assert.deepEqual(await tilesOf(page, B), tiles(ada));
     await page.pick('#cd-board-lead', '');
     await page.until(`document.querySelectorAll('${B} .cb-table tbody tr').length === 2`, 'everybody again');
+    // The goal of a day is chosen in the line of the customer, and the ring and the line of the week follow.
+    const G = B + ' tr[data-board-customer="ada"] .cb-goal-pick', goalOf = () => page.run(`document.querySelector('${B} .cb-ring').getAttribute('aria-label')`);
+    await page.pick(G, '6');
+    await page.until(`document.querySelector('${B} .cb-ring').getAttribute('aria-label') === '${all.totals.today} of ${all.goal.day + 3} sent today'`, 'the new goal');
+    assert.equal(JSON.parse(sql.prepare("SELECT settings_json AS s FROM engine_settings WHERE candidate_id = 'ada'").get().s)['gh.day_goal'], 6);
+    await page.pick(G, '');
+    await page.until(`document.querySelector('${B} .cb-ring').getAttribute('aria-label') === '${all.totals.today} of ${all.goal.day} sent today'`, 'the goal worked out by itself: ' + await goalOf());
     // The view is remembered on this computer.
     await page.click('#cd-view-table'); await page.sees('#founder-customers tr[data-customer="ada"]'); await page.reload(); await page.sees('#founder-customers tr[data-customer="ada"]');
     await page.click('#cd-view-dashboard'); await page.sees(B + ' .cb-table', 'Ada Demo');
@@ -212,6 +228,11 @@ try {
     await page.sees(W + ' .cb-grid', 'From found to offer');
     assert.deepEqual(await tilesOf(page, W), tiles(ada));
     assert.deepEqual(await texts(page, W + ' .cb-grid h3'), ['Today', 'Reminders', 'Latest applications', 'Employers’ replies', 'Applications by week', 'Where we applied', 'Kind of job', 'From found to offer']);
+    await page.pick(W + ' .cb-goal-pick', '20');
+    await page.until(`document.querySelector('${W} .cb-ring').getAttribute('aria-label') === '${ada.totals.today} of 20 sent today'`, 'the goal in the window');
+    assert.match(await page.text(W), /The tool makes at most 12 CVs a day/, 'a goal over the most CVs a day is told');
+    await page.pick(W + ' .cb-goal-pick', '');
+    await page.until(`document.querySelector('${W} .cb-ring').getAttribute('aria-label') === '${ada.totals.today} of 3 sent today'`, 'the goal in the window, worked out again');
     assert.match(await page.text(W + ' .cb-goal'), new RegExp('This week\\s*' + ada.totals.week + ' of 12'));
     if (!phone) assert(await page.run(`document.querySelector('${W}').getBoundingClientRect().width > innerWidth - 60 && document.querySelector('${W}').getBoundingClientRect().height > innerHeight - 40`), 'the window is nearly as large as the page');
     assert.equal(await page.run(`getComputedStyle(document.querySelector('${W} .cb-grid')).gridTemplateColumns.split(' ').length`), phone ? 1 : 3);

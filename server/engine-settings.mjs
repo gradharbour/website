@@ -37,6 +37,7 @@ const ENGINE_SECTIONS = [engineSection('summary', 'Summary', ['Professional Summ
 const engineNames = (word) => [['-' + word + '-{company}', 'Company'], ['-' + word + '-{company}-{role}', 'Company-Role'], ['-' + word + '-{company}-{date}', 'Company-Date'], ['-' + word + '-{company}-{role}-{date}', 'Company-Role-Date']]
   .map(([pattern, words]) => ({ value: '{name}' + pattern, label: 'Name-' + word + '-' + words }));
 
+const ENGINE_DAY_GOALS = [1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50];
 const ENGINE_GROUPS = [{ id: 'search', label: 'Search' }, { id: 'rhythm', label: 'Rhythm' }, { id: 'cv', label: 'CV' }, { id: 'look', label: 'Look' }, { id: 'sections', label: 'Sections' },
   { id: 'letter', label: 'Letter' }, { id: 'more', label: 'Files' }, { id: 'team', label: 'Defaults' }];
 const ENGINE_CATALOGUE = [
@@ -52,6 +53,8 @@ const ENGINE_CATALOGUE = [
   engineLinkSite('linkedin', 'LinkedIn'), engineLinkSite('indeed', 'Indeed'), engineLinkSite('irishjobs', 'IrishJobs'), engineLinkSite('jobsie', 'Jobs.ie'),
   engineOwn('rhythm', 'dailyCap', 'CVs a day', 'choice', 12, { choices: engineChoices([5, 8, 10, 12, 15, 20]), home: 'applydesk_autopilot.daily_cap', by: 'server' }),
   engineOwn('rhythm', 'goal', 'Goal a week', 'number', null, { choices: engineChoices([25, 50, 75, 100]), min: 1, max: 250, home: 'candidate_search_preferences.weekly_goal', by: 'server' }),
+  engineOwn('rhythm', 'gh.day_goal', 'Goal a day', 'choice', 'week', { choices: [{ value: 'week', label: 'A fifth of the weekly goal' }, ...engineChoices(ENGINE_DAY_GOALS)], by: 'server',
+    hint: 'How many applications go out in a day. "CVs a day" is the most the tool makes, so it has to be as high.' }),
   engineOwn('rhythm', 'schedule.days', 'Days', 'list', ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], { choices: [{ value: 'mon', label: 'Monday' }, { value: 'tue', label: 'Tuesday' },
     { value: 'wed', label: 'Wednesday' }, { value: 'thu', label: 'Thursday' }, { value: 'fri', label: 'Friday' }, { value: 'sat', label: 'Saturday' }, { value: 'sun', label: 'Sunday' }] }),
   engineOwn('rhythm', 'schedule.slots', 'Hours', 'hours', [{ start: '08:00', end: '22:00' }], { hint: 'Irish time' }),
