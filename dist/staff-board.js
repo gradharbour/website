@@ -5,7 +5,7 @@
 //   list(name, filter, only),        opens the applications behind a number. filter: applied, quiet, interview-now, offer or answered (the names of
 //                                    staff-customer-jobs.js). only: { from, to, place, kind }
 //   role(row), task(row), mail(row)  open one line }
-import { chart } from '/staff-charts.js';
+import { chart, plotOf } from '/staff-charts.js';
 import { chip, dayLabel, dublinDay, el } from '/staff-crm-kit.js';
 import { facts, line, meter, note, part, plural, shortList, stageChip, when } from '/staff-customer-kit.js';
 
@@ -34,20 +34,14 @@ function ring(done, goal) {
   svg.append(make('circle', { ...circle, class: 'cb-ring-track' }));
   const share = goal ? Math.min(100, done / goal * 100) : 0;
   if (share) svg.append(make('circle', { ...circle, class: 'cb-ring-fill', 'stroke-dasharray': share + ' 100' }));
-  return el('div', { class: 'cb-ring', role: 'img', 'data-tone': goal && done >= goal ? 'good' : null, 'aria-label': goal ? done + ' of ' + goal + ' sent today' : done + ' sent today' }, svg,
+  return el('div', { class: 'cb-ring', role: 'img', 'aria-label': goal ? done + ' of ' + goal + ' sent today' : done + ' sent today' }, svg,
     el('span', { class: 'cb-ring-in', 'aria-hidden': 'true' }, el('strong', { text: number(done) }), goal ? el('span', { text: 'of ' + number(goal) }) : null, el('span', { text: 'sent today' })));
 }
 // The last seven days. The line is the goal of a day; a press on a day opens what was sent on it.
 function week({ days, goal }, how) {
-  const most = Math.max(1, goal.day, ...days.map(({ sent }) => sent)), line = goal.day > 0;
-  const plot = el('ol', { class: 'cb-days' + (line ? ' has-goal' : ''), 'aria-label': 'The last 7 days' + (line ? ', with a goal of ' + goal.day + ' a day' : '') }, days.map(({ day, sent }) => {
-    const name = fullDay(day) + ': ' + plural(sent, 'application') + ' sent', bar = el('span', { class: 'cb-day-bar', 'data-tone': line && sent >= goal.day ? 'good' : null });
-    bar.style.setProperty('--h', String(sent / most));
-    const kids = [el('span', { class: 'cb-day-room' }, sent ? [el('b', { text: number(sent) }), bar] : null), el('span', { class: 'cb-day-name', text: dayLabel(day).slice(0, 3) })];
-    return el('li', {}, sent ? el('button', { type: 'button', class: 'cb-day', 'aria-label': name + '. Open the list', onclick: () => how.list('Sent on ' + fullDay(day), 'applied', { from: day, to: day }) }, kids) : el('span', { class: 'cb-day', role: 'img', 'aria-label': name }, kids));
-  }));
-  plot.style.setProperty('--goal', String(goal.day / most));
-  return el('div', { class: 'cb-week' }, el('p', { class: 'cd-ws-sub', text: 'The last 7 days' + (line ? '. The line is the goal: ' + goal.day + ' a day' : '') }), plot);
+  const words = 'The last 7 days', line = goal.day ? '. The line is the goal: ' + goal.day + ' a day' : '';
+  return el('div', { class: 'cb-week' }, el('p', { class: 'cd-ws-sub', text: words + line }), plotOf({ id: 'board-days-' + (how.one ? 'one' : 'all'), label: words + (goal.day ? ', with a goal of ' + goal.day + ' a day' : ''), parts: [{ name: 'Sent' }], goal: goal.day,
+    rows: days.map(({ day, sent }) => ({ name: fullDay(day), label: dayLabel(day).slice(0, 3), n: [sent], from: day, to: day })), open: ({ from, to }) => how.list('Sent on ' + fullDay(from), 'applied', { from, to }) }));
 }
 // When the tool works again. next: nextRun of a customer; on: a computer with the tool was heard of just now.
 export function nextRunText(next, on) {
@@ -96,10 +90,12 @@ export function boardReplies({ replies }, how) {
 }
 
 // ---------- The graphs ----------
-const PARTS = [{ name: 'Sent', tone: 'rest' }, { name: 'Answered', tone: 'main' }];
-const graph = (how, options, words) => part('', chart({ parts: PARTS, ...options, empty: 'No application was sent yet.', open: (row, at) => how.list((at ? 'Answered, ' : 'Sent, ') + words(row), at ? 'answered' : 'applied', row.only) }));
+const PARTS = [{ name: 'Sent' }, { name: 'Answered' }];
+const graph = (how, options, words) => part('', chart({ parts: PARTS, ...options, empty: 'No application was sent yet.', open: (row, at) => how.list([at ? 'Answered' : 'Sent', words(row)].filter(Boolean).join(', '), at ? 'answered' : 'applied', row.only) }));
 export function boardGraphs({ weeks, places, kinds }, how) {
-  const id = how.one ? 'one' : 'all', rows = (list, key) => list.map((row) => ({ name: row.name, label: row.name, n: [row.sent, row.answered], only: { [key]: row.id } }));
-  return [graph(how, { id: 'board-weeks-' + id, title: 'Applications by week', note: 'the last ' + weeks.length + ' weeks', rows: weeks.map(({ from, to, sent, answered }) => ({ name: 'Week of ' + shortDay(from), label: shortDay(from), n: [sent, answered], only: { from, to } })) }, (row) => 'week of ' + row.label),
-    graph(how, { id: 'board-places-' + id, title: 'Where we applied', lying: true, rows: rows(places, 'place') }, (row) => row.name), graph(how, { id: 'board-kinds-' + id, title: 'Kind of job', lying: true, rows: rows(kinds, 'kind') }, (row) => row.name)];
+  const id = how.one ? 'one' : 'all', days = 'the last ' + weeks.length + ' weeks', rows = (list, key) => list.map((row) => ({ name: row.name, n: [row.sent, row.answered], only: { [key]: row.id } }));
+  const lying = (key, title, list) => graph(how, { id: 'board-' + key + 's-' + id, title, lying: true, rows: rows(list, key), all: {} }, (row) => row.name);
+  return [graph(how, { id: 'board-weeks-' + id, title: 'Applications by week', note: days, all: { name: days, only: { from: weeks[0].from, to: weeks.at(-1).to } },
+    rows: weeks.map(({ from, to, sent, answered }) => ({ name: 'Week of ' + shortDay(from), label: shortDay(from), n: [sent, answered], from, to, only: { from, to } })) }, (row) => row.name.replace('Week', 'week')),
+  lying('place', 'Where we applied', places), lying('kind', 'Kind of job', kinds)];
 }

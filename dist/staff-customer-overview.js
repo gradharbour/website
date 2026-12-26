@@ -24,8 +24,10 @@ function path(pane, detail) {
 // The way of the roles from found to offer, each bar with the list it counts.
 function steps(pane, { applications: roles }) {
   const count = (step) => roles.filter((item) => reached(item)[step]).length;
-  return part('', chart({ id: 'customer', title: 'From found to offer', lying: true, empty: 'No role was found for this customer yet.', parts: [{ name: 'Roles', tone: 'main' }], open: ({ filter }) => pane.go('jobs', { filter }),
-    rows: [['Found', roles.length, 'all'], ['Chosen', count('approved'), 'chosen'], ['Applied', count('submitted'), 'applied'], ['Answered', roles.filter((item) => item.answered).length, 'reply'], ['Interviews', count('interview'), 'interview'], ['Offers', count('offer'), 'offer']]
+  const applied = count('submitted');
+  return part('', chart({ id: 'customer', title: 'From found to offer', lying: true, empty: 'No role was found for this customer yet.', parts: [{ name: 'Roles' }],
+    says: applied ? 'Applied for ' + applied + ' of ' + plural(roles.length, 'role') : '', side: ({ name, n: [value] }) => (value && name !== 'Found' ? Math.round(value / roles.length * 100) + '%' : ''), open: ({ filter }) => pane.go('jobs', { filter }),
+    rows: [['Found', roles.length, 'all'], ['Chosen', count('approved'), 'chosen'], ['Applied', applied, 'applied'], ['Answered', roles.filter((item) => item.answered).length, 'reply'], ['Interviews', count('interview'), 'interview'], ['Offers', count('offer'), 'offer']]
       .map(([name, value, filter]) => ({ name, n: [value], filter })) }));
 }
 

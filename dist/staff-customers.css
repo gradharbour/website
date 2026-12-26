@@ -467,21 +467,25 @@ body.staff-page .cb-tile-name { font-size: 14px; font-weight: 600; }
 body.staff-page .cb-tile-more { color: var(--d-ink-2); font-size: 13px; overflow-wrap: anywhere; }
 body.staff-page .cb-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 body.staff-page .cb-grid > .cd-later { min-width: 0; }
-@container cb (min-width: 800px) { body.staff-page .cb-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } body.staff-page .cb-grid > :last-child:nth-child(odd) { grid-column: span 2; } }
+@container cb (min-width: 800px) { body.staff-page .cb-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container cb (min-width: 800px) and (max-width: 1149.9px) { body.staff-page .cb-grid > :is(:has(> .ch:not(.is-lying)), .cd-later) { grid-column: span 2; } }
 @container cb (min-width: 1150px) {
   body.staff-page .cb-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  body.staff-page .cb-grid > :last-child:nth-child(odd) { grid-column: span 2; }
+  /* The window of a customer: the way from found to offer beside the two short graphs. */
+  body.staff-page .cb-grid:has(> .cd-later) > :nth-child(n + 6):not(.cd-later) { grid-column: 1; }
+  body.staff-page .cb-grid > .cd-later { grid-area: 3 / 2 / span 2 / span 2; }
   body.staff-page .cb-today { grid-column: span 2; grid-template: auto auto 1fr / minmax(0, 1.15fr) minmax(0, 1fr); gap: 16px 28px; }
   body.staff-page .cb-today > h3 { grid-column: 1 / -1; }
   body.staff-page .cb-today > .cb-week { grid-area: 2 / 2 / span 2 / auto; }
-  body.staff-page .cb-today .cb-days { --room: 210px; }
   body.staff-page .cb-today .cb-ring { width: 156px; height: 156px; }
 }
 body.staff-page .cb-grid > .cd-ws-card, body.staff-page .cb-grid > .cd-later > .cd-ws-card { height: 100%; box-sizing: border-box; }
+body.staff-page .cd-ws-card:has(> .ch) { align-content: stretch; }
 
 /* Today: the ring, the week, when the tool works, and the last seven days with the line of the goal. */
 body.staff-page .cb-today-top { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 20px; }
 body.staff-page .cb-ring { position: relative; display: grid; flex: none; place-items: center; width: 128px; height: 128px; color: var(--g-accent); }
-body.staff-page .cb-ring[data-tone="good"] { color: var(--d-good); }
 body.staff-page .cb-ring svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
 body.staff-page .cb-ring circle { fill: none; stroke-width: 3; }
 body.staff-page .cb-ring-track { stroke: color-mix(in srgb, var(--d-ink-2) 22%, transparent); }
@@ -496,16 +500,8 @@ body.staff-page select.cb-goal-pick { width: auto; min-width: 0; min-height: 36p
 body.staff-page .cb-today-cell { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 body.staff-page .cb-today-cell[data-tone="good"] > span { color: var(--d-good); font-weight: 600; }
 body.staff-page .cb-places { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-body.staff-page .cb-week { display: grid; align-content: start; gap: 8px; min-width: 0; }
-body.staff-page .cb-days { --room: 92px; --top: 18px; --foot: 24px; position: relative; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; margin: 0; padding: 0; list-style: none; }
-body.staff-page .cb-days.has-goal::before { position: absolute; right: 0; bottom: calc(var(--foot) + var(--goal) * (var(--room) - var(--top))); left: 0; border-top: 1.5px dashed var(--d-ink-2); content: ""; pointer-events: none; }
-body.staff-page .cb-day { display: grid; width: 100%; margin: 0; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--d-ink-2); font: 500 12px/1 var(--font); text-align: center; }
-body.staff-page button.cb-day { cursor: pointer; }
-body.staff-page .cb-day-room { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: var(--room); }
-body.staff-page .cb-day-room b { height: var(--top); color: var(--ink); font-size: 12.5px; line-height: var(--top); font-variant-numeric: tabular-nums; }
-body.staff-page .cb-day-bar { width: min(26px, 70%); height: calc(var(--h) * (var(--room) - var(--top))); border-radius: 5px 5px 0 0; background: var(--g-accent); }
-body.staff-page .cb-day-bar[data-tone="good"] { background: var(--d-good); }
-body.staff-page .cb-day-name { height: var(--foot); border-top: 1px solid var(--d-line); line-height: var(--foot); }
+body.staff-page .cb-week { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+body.staff-page .cb-week .ch-stage { flex: 1 1 150px; min-height: 150px; }
 body.staff-page .cb-press { display: grid; align-content: start; gap: 8px; min-width: 0; }
 
 /* A line that opens something: the whole line is the button. */
@@ -514,15 +510,14 @@ body.staff-page .cb-line-main { display: grid; flex: 1 1 auto; gap: 2px; min-wid
 body.staff-page .cb-line-main strong { font-weight: 600; }
 body.staff-page .cb-line-side { display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 8px; max-width: 52%; color: var(--d-ink-2); font-size: 13px; font-variant-numeric: tabular-nums; }
 body.staff-page .cd-cv-list > li:has(> .cb-line) { padding: 5px 0; }
-@media (hover: hover) { body.staff-page :is(button.cb-tile, button.cb-day, .cb-line):hover { background: var(--d-accent-soft); } }
-body.staff-page :is(button.cb-tile, button.cb-day, .cb-line):focus-visible { outline: 2px solid var(--focus, var(--d-accent)); outline-offset: -2px; }
+@media (hover: hover) { body.staff-page :is(button.cb-tile, .cb-line):hover { background: var(--d-accent-soft); } }
+body.staff-page :is(button.cb-tile, .cb-line):focus-visible { outline: 2px solid var(--focus, var(--d-accent)); outline-offset: -2px; }
 @media (max-width: 600px) {
   body.staff-page .cb-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   body.staff-page .cb-tile { padding: 12px; }
   body.staff-page .cb-tile strong { font-size: 27px; }
   body.staff-page .cb-ring { width: 112px; height: 112px; }
 }
-@media (forced-colors: active) { body.staff-page .cb-day-bar { background: CanvasText; } }
 
 /* Pipeline as a board: a column for each step. It scrolls sideways inside itself, never the page. */
 body.staff-page .cd-ws-tools > [hidden] { display: none; }
@@ -549,7 +544,8 @@ body.staff-page .cb-bar > label { display: flex; align-items: center; gap: 8px; 
 body.staff-page .cb-bar > label[hidden] { display: none; }
 body.staff-page .cb-bar select { min-width: 150px; min-height: 40px; padding: 8px 12px; font: 500 15px/1.4 var(--font); }
 body.staff-page #cd-lists > .cd-kpis { margin-top: 0; }
-body.staff-page #cd-board :is(.cb-tile, .cd-ws-card) { background: var(--d-neutral-soft); }
+/* The dashboard stands on the grey of the page with white cards, like the window of a customer: the panel around it steps back. */
+body.staff-page #customer-progress:has(> #cd-board:not([hidden])) { padding: 4px 0 0; border-color: transparent; background: none; box-shadow: none; }
 body.staff-page #cd-board .cd-cv-list > li { border-color: var(--d-line); }
 body.staff-page #cd-board h3 { margin: 0; font: 600 1rem/1.3 var(--font); }
 body.staff-page .cb-week-cell { display: grid; gap: 5px; min-width: 84px; }
