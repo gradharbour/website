@@ -1368,12 +1368,15 @@ class Job:
         return text if len(text.encode("utf-16-le")) <= 2 * MOST_ADVERT else ""
 
     def clean(self, docx):
-        """A letter that somebody opened in Word says so again: that goes before it is sent. What an employer got before stays as it was."""
-        with ws.acting(self.run.cid):
-            if not self.past and truth.details(str(docx)):
-                was = docx.stat()
-                truth.tidy(str(docx))
-                os.utime(docx, ns=(was.st_atime_ns, was.st_mtime_ns))        # its PDF still says the same
+        """The Word file as it goes. One that somebody opened in Word says so again, and one of an older version of the tool may still say what made it: that is
+        taken out of a copy, so the file here stays the one that was checked and approved. What an employer got before goes as it was."""
+        if self.past:
+            return docx.read_bytes()
+        with ws.acting(self.run.cid), tempfile.TemporaryDirectory() as tmp:
+            copy = pathlib.Path(shutil.copyfile(docx, os.path.join(tmp, docx.name)))
+            if truth.details(str(copy)):
+                truth.tidy(str(copy))
+            return copy.read_bytes()
 
     def pdf(self, docx):
         """The PDF beside the Word file, made with LibreOffice when it is missing or older. Its details name nobody but the customer."""
@@ -1688,10 +1691,16 @@ class Push:
             job.done("cv", what, {"id": r["id"], "sha256": sha(data)})
             state = r["state"]
         cv = job.base["cv"]
+        no_word = None                                           # a Word copy that is not taken holds up nothing else of this CV, and is tried again
         if "docx" in what["need"]:
-            person.file("POST", f"/{job.t['cv_id']}/docx", docx.read_bytes(), docx.name, DOCX)
-            cv["docx"] = what["source"]
-            job.keep()
+            try:
+                person.file("POST", f"/{job.t['cv_id']}/docx", job.clean(docx), docx.name, DOCX)
+                cv["docx"] = what["source"]
+                job.keep()
+            except LinkError as e:
+                if e.status != 422:
+                    raise
+                no_word = e
         if "letter" in what["need"]:
             person.lease("cv")
             person.link.call("POST", f"/api/agent/cv/{job.t['cv_id']}/cover-letter", {**person.who, "text": what["letter"]})
@@ -1700,9 +1709,8 @@ class Push:
         # What stands beside a CV: a refusal is not tried again, and the CV has its place already
         if "letter_files" in what["need"]:
             paper = what["letter_file"]
-            job.clean(paper)
-            with refused():
-                person.file("POST", f"/{job.t['cv_id']}/letter", paper.read_bytes(), paper.name, DOCX)
+            with refused(self.out, job.id):
+                person.file("POST", f"/{job.t['cv_id']}/letter", job.clean(paper), paper.name, DOCX)
                 person.file("POST", f"/{job.t['cv_id']}/letter", job.pdf(paper), paper.stem + ".pdf", "application/pdf")
             cv["letter_files"] = sha(paper.read_bytes())
             job.keep()
@@ -1719,17 +1727,22 @@ class Push:
                         "X-Candidate-Id": person.id, "X-Candidate-Email": person.email, "Content-Type": "text/plain"})
             cv["advert"] = "done"
             job.keep()
+        if no_word:
+            raise no_word
         return state
 
 
 @contextlib.contextmanager
-def refused():
-    """GradHarbour may say no to what is sent here. No answer at all, or a problem over there, still stops the work: it goes with the next run."""
+def refused(out=None, job=None):
+    """GradHarbour may say no to what is sent here. No answer at all, or a problem over there, still stops the work: it goes with the next run.
+    With out, a file that is refused for what is in it stands in the report with the reason, because only a person can make it anew."""
     try:
         yield
     except LinkError as e:
         if e.status not in (403, 404, 409, 413, 415, 422):
             raise
+        if out and e.status == 422:
+            say(out, "letter", job, "rejected", e)
 
 
 # ------------------------------------------------------------------ the rest --------
