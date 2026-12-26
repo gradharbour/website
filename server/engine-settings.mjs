@@ -7,6 +7,7 @@
 //     goal in candidate_search_preferences.
 //   - A default of null means "the look decides": the tool's look (resume.template) brings its own font, spacing and headings, and
 //     naming one here would undo the look. Such a setting is left out of the finished list until somebody chooses.
+//   - resume.template is one of the tool's looks or a template of ours (cv-templates.mjs). The tool gets the values of ours, never its id.
 //   - A saved value that is no longer one of the choices counts as not saved.
 // Each entry: key, label, group, kind ('choice' one of the choices, 'switch' on or off, 'list' several of the choices, 'order' all of the
 // choices in an order, 'number' min to max, 'text' up to max characters, 'hours' from and to), choices, standard (the default), who may change it ('ops' owners and admins, for one
@@ -36,6 +37,7 @@ const ENGINE_SECTIONS = [engineSection('summary', 'Summary', ['Professional Summ
 const engineNames = (word) => [['-' + word + '-{company}', 'Company'], ['-' + word + '-{company}-{role}', 'Company-Role'], ['-' + word + '-{company}-{date}', 'Company-Date'], ['-' + word + '-{company}-{role}-{date}', 'Company-Role-Date']]
   .map(([pattern, words]) => ({ value: '{name}' + pattern, label: 'Name-' + word + '-' + words }));
 
+const ENGINE_DAY_GOALS = [1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50];
 const ENGINE_GROUPS = [{ id: 'search', label: 'Search' }, { id: 'rhythm', label: 'Rhythm' }, { id: 'cv', label: 'CV' }, { id: 'look', label: 'Look' }, { id: 'sections', label: 'Sections' },
   { id: 'letter', label: 'Letter' }, { id: 'more', label: 'Files' }, { id: 'team', label: 'Defaults' }];
 const ENGINE_CATALOGUE = [
@@ -51,6 +53,8 @@ const ENGINE_CATALOGUE = [
   engineLinkSite('linkedin', 'LinkedIn'), engineLinkSite('indeed', 'Indeed'), engineLinkSite('irishjobs', 'IrishJobs'), engineLinkSite('jobsie', 'Jobs.ie'),
   engineOwn('rhythm', 'dailyCap', 'CVs a day', 'choice', 12, { choices: engineChoices([5, 8, 10, 12, 15, 20]), home: 'applydesk_autopilot.daily_cap', by: 'server' }),
   engineOwn('rhythm', 'goal', 'Goal a week', 'number', null, { choices: engineChoices([25, 50, 75, 100]), min: 1, max: 250, home: 'candidate_search_preferences.weekly_goal', by: 'server' }),
+  engineOwn('rhythm', 'gh.day_goal', 'Goal a day', 'choice', 'week', { choices: [{ value: 'week', label: 'A fifth of the weekly goal' }, ...engineChoices(ENGINE_DAY_GOALS)], by: 'server',
+    hint: 'How many applications go out in a day. "CVs a day" is the most the tool makes, so it has to be as high.' }),
   engineOwn('rhythm', 'schedule.days', 'Days', 'list', ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], { choices: [{ value: 'mon', label: 'Monday' }, { value: 'tue', label: 'Tuesday' },
     { value: 'wed', label: 'Wednesday' }, { value: 'thu', label: 'Thursday' }, { value: 'fri', label: 'Friday' }, { value: 'sat', label: 'Saturday' }, { value: 'sun', label: 'Sunday' }] }),
   engineOwn('rhythm', 'schedule.slots', 'Hours', 'hours', [{ start: '08:00', end: '22:00' }], { hint: 'Irish time' }),
@@ -64,18 +68,18 @@ const ENGINE_CATALOGUE = [
     { value: 'experienced', label: 'Experienced' }, { value: 'regulated', label: 'Regulated work' }] }),
   engineOwn('cv', 'gh.summary', 'Summary', 'choice', 40, { choices: engineChoices([40, 50], ' words') }),
   engineOwn('cv', 'gh.skills', 'Skill groups', 'choice', 3, { choices: engineChoices([3, 4]) }),
-  engineOwn('cv', 'gh.bullets', 'Bullets', 'choice', 'full', { choices: [{ value: 'full', label: 'Full' }, { value: 'short', label: 'Short' }] }),
+  engineOwn('cv', 'gh.bullets', 'Bullets', 'choice', 'full', { template: true, choices: [{ value: 'full', label: 'Full' }, { value: 'short', label: 'Short' }] }),
   engineOwn('cv', 'resume.limits.ats', 'Lowest ATS score', 'choice', ENGINE_ATS_LOWEST, { choices: engineSteps(ENGINE_ATS_LOWEST, 85, 5), hint: 'A CV with a lower score is not accepted.', by: 'both' }),
   engineOwn('cv', 'resume.limits.aim', 'Goal of the ATS score', 'choice', 85, { choices: engineSteps(80, 95, 5), by: 'both' }),
   engineOwn('cv', 'gh.audit', 'Own check of the CV', 'choice', 80, { choices: engineChoices([80, 85]) }),
   engineOwn('cv', 'resume.limits.keywords', 'Words of the advert', 'choice', 95, { choices: engineChoices([90, 95, 100], ' %'), hint: 'Counted only over words the facts of the customer prove' }),
-  engineOwn('cv', 'resume.template', 'Look', 'choice', 'classic', { choices: [{ value: 'classic', label: 'Classic' }, { value: 'modern', label: 'Modern' }, { value: 'compact', label: 'Compact' }] }),
+  engineOwn('cv', 'resume.template', 'Template', 'choice', 'classic', { choices: [{ value: 'classic', label: 'Classic' }, { value: 'modern', label: 'Modern' }, { value: 'compact', label: 'Compact' }], by: 'both' }),
   engineOwn('letter', 'gh.letter', 'Cover letter', 'choice', 'asked', { choices: [{ value: 'asked', label: 'When asked for' }, { value: 'always', label: 'Always' }, { value: 'never', label: 'Never' }] }),
   engineOwn('letter', 'gh.follow_days', 'Follow up after', 'choice', 7, { choices: [...engineChoices([5, 7, 10, 14], ' days'), { value: 'never', label: 'Never' }], by: 'server' }),
   engineOwn('letter', 'gh.note', 'Notes for the writer', 'text', '', { max: 600 }),
   engineOwn('more', 'resume.file_name', 'File name of the CV', 'choice', '{name}-CV-{company}', { choices: [...engineNames('CV'), { value: '{name}-{company}-{date}', label: 'Name-Company-Date' }] }),
   engineOwn('more', 'resume.letter_name', 'File name of the letter', 'choice', '{name}-Letter-{code}', { choices: [{ value: '{name}-Letter-{code}', label: 'Name-Letter-Short name of the company' }, ...engineNames('Letter')] }),
-  engineOwn('more', 'resume.page', 'Paper', 'choice', 'auto', { choices: [{ value: 'auto', label: 'A4, and Letter for the US and Canada' }, { value: 'A4', label: 'A4' }, { value: 'Letter', label: 'Letter' }] }),
+  engineOwn('more', 'resume.page', 'Paper', 'choice', 'auto', { template: true, choices: [{ value: 'auto', label: 'A4, and Letter for the US and Canada' }, { value: 'A4', label: 'A4' }, { value: 'Letter', label: 'Letter' }] }),
   engineOwn('look', 'resume.font', 'Font', 'choice', null, { choices: ['Calibri', 'Arial', 'Georgia', 'Cambria', 'Garamond', 'Helvetica', 'Times New Roman', 'Verdana'].map((value) => ({ value, label: value })) }),
   engineSizes('body', 'Size of the text', 9.5, 12), engineSizes('name', 'Size of the name', 16, 28), engineSizes('contact', 'Size of the contact line', 9, 11), engineSizes('heading', 'Size of the headings', 11, 15),
   engineSizes('job', 'Size of a job title', 10, 13), engineSizes('company', 'Size of the line under it', 9, 12), engineMargin('top', 'Margin above and below'), engineMargin('side', 'Margin left and right'),
@@ -100,6 +104,15 @@ const ENGINE_CATALOGUE = [
   engineTeam('parallel', 'Customers at once', 'choice', 4, { choices: engineSteps(1, 8, 1), home: 'crm_settings.applydesk', route: '/api/staff/applydesk/settings' }),
   engineTeam('cloudRuns', 'Runs a day', 'number', 50, { min: 0, max: 500, home: 'crm_settings.spend', route: '/api/staff/crm/settings' }),
 ];
+// The looks of the tool as it draws them: applyjet/config/applyjet.json and _MORE in applyjet/tools/docstyle.py. check-cv-templates.mjs compares them.
+const cvLook = (font, [name, contact, heading, job, company, body], [top, side], space, align, caps, line, color) => ({ 'resume.font': font, 'resume.size.body': body, 'resume.size.name': name, 'resume.size.contact': contact,
+  'resume.size.heading': heading, 'resume.size.job': job, 'resume.size.company': company, 'resume.margin.top': top, 'resume.margin.side': side, 'resume.space': space, 'resume.name_align': align,
+  'resume.heading_caps': caps, 'resume.heading_line': line, 'resume.color': color });
+const CV_LOOKS = {
+  classic: cvLook('Calibri', [20, 9.5, 12, 11, 10, 10.5], [1.5, 1.7], 'normal', 'center', true, true, '000000'),
+  modern: cvLook('Arial', [20, 9, 12, 10.5, 9.5, 9.5], [1.5, 1.8], 'normal', 'left', false, true, '000000'),
+  compact: cvLook('Calibri', [16, 9, 11, 10.5, 9.5, 10], [1.2, 1.4], 'tight', 'center', true, true, '000000'),
+};
 const ENGINE_BY_KEY = new Map(ENGINE_CATALOGUE.map((entry) => [entry.key, entry]));
 const engineCustomerKeys = ENGINE_CATALOGUE.filter((entry) => entry.home === 'engine_settings');
 const engineTeamKeys = ENGINE_CATALOGUE.filter((entry) => entry.home === 'crm_settings.engine');
@@ -109,6 +122,7 @@ const engineHour = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 // The value as it is stored, or undefined when it is not one of this setting's.
 function engineValue(entry, value) {
   if (entry.kind === 'switch') return typeof value === 'boolean' ? value : undefined;
+  if (entry.key === 'resume.template' && typeof value === 'string' && CV_TEMPLATE_ID.test(value)) return value; // that it is there and theirs: engineApply
   if (entry.kind === 'choice') return entry.choices?.some((choice) => choice.value === value) ? value : undefined;
   if (entry.kind === 'number') return Number.isInteger(value) && value >= entry.min && value <= entry.max ? value : undefined;
   if (entry.kind === 'text') {
@@ -161,15 +175,29 @@ function engineShared(text) {
 const engineTeamValues = (shared) => Object.fromEntries(engineTeamKeys.map((entry) => [entry.key, shared.team[entry.key] ?? entry.standard]));
 
 // The finished list for one customer. The goal never lies under the lowest score, also when the two were set in different places.
-function engineMerge(shared, own) {
-  const merged = {};
+// The template goes over the values for everybody, and the customer's own single values go over the template. templates: what this customer can
+// use (cvTemplatesOf, cv-templates.mjs), needed only where the look matters.
+function engineMerge(shared, own, templates = []) {
+  const merged = {}, { id, mine: chosen, template } = engineTemplate(shared, own, templates);
   for (const entry of engineCustomerKeys) {
     const mine = Object.hasOwn(own, entry.key) ? engineValue(entry, own[entry.key]) : undefined;
-    const value = mine ?? shared.customer[entry.key] ?? entry.standard;
+    // A look of the tool that was chosen for this customer brings its own font, sizes and so on, so those for everybody do not count.
+    const value = mine ?? template?.values[entry.key] ?? (chosen && !template && entry.group === 'look' ? undefined : shared.customer[entry.key]) ?? entry.standard;
     if (value !== null) merged[entry.key] = value;
   }
+  merged['resume.template'] = template ? 'classic' : id;
   merged['resume.limits.aim'] = Math.max(merged['resume.limits.aim'], merged['resume.limits.ats']);
   return merged;
+}
+
+// Which template counts: { id, mine: chosen for this customer, template: the row when it is one of ours }. One that is gone or somebody else's counts as not chosen.
+function engineTemplate(shared, own, templates) {
+  const entry = ENGINE_BY_KEY.get('resume.template');
+  for (const [id, mine] of [[own[entry.key], true], [shared.customer[entry.key], false]]) {
+    const template = templates.find((item) => item.id === id);
+    if (template || entry.choices.some((choice) => choice.value === id)) return { id, mine, template };
+  }
+  return { id: entry.standard, mine: false };
 }
 
 // Puts a change into what is saved: { key: value }, null takes a value away. Refuses a key it does not know and a value outside the

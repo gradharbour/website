@@ -791,6 +791,7 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
     put('agent_records',{key:tag.padStart(32,'0'),candidate_id:c,kind:'match'});
     put('agent_records_extra',{key:tag.padStart(32,'0'),candidate_id:c,kind:'close'});
     put('engine_settings',{candidate_id:c,settings_json:JSON.stringify({'schedule.min_fit':80,'gh.follow_days':'never','gh.note':note})});
+    put('cv_templates',{id:'own-'+crypto.randomUUID(),candidate_id:c,name:'Look of '+name,values_json:JSON.stringify({'resume.sections.summary.l':'About '+name})});
     put('engine_orders',{candidate_id:c,kind:'cv',match_id:m,note,message:name});
     put('engine_order_papers',{order_id:sql.prepare('SELECT max(id) AS id FROM engine_orders').get().id,candidate_id:c,ask_json:'{"url":"https://jobs.example.com/found"}',answer_json:'{"score":71}'});
     put('cv_papers',{version_id:tailored,candidate_id:c,letter_docx_name:name+'.docx',source_text:name,gains_json:'[{"what":"Kubernetes","points":4}]'});

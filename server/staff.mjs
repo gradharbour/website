@@ -113,12 +113,16 @@ function staffNeed(pathname, method) {
   if (pathname === '/api/staff/applydesk/settings') return method === 'GET' ? 'ops' : 'settings';
   // Control (engine-staff.mjs): everyone with 'ops' reads the values for everybody, only owners change them. Its other routes, CVs and jobs that fit are 'ops'.
   if (pathname === '/api/staff/engine/defaults') return method === 'GET' ? 'ops' : 'settings';
+  // The dashboard of one customer and of all of them (customer-board.mjs).
+  if (pathname === '/api/staff/board') return 'ops';
   // HR emails (outreach.mjs): owners and admins plan and start rounds; only owners change the settings, allow sending, ask for a test and take somebody off the list of never.
   if (pathname === '/api/staff/outreach/never' && method === 'DELETE') return 'settings';
   if (['settings', 'allow', 'test'].some((name) => pathname === '/api/staff/outreach/' + name)) return 'settings';
   if (pathname === '/api/staff/outreach' || pathname.startsWith('/api/staff/outreach/')) return 'ops';
   // The writer's rules (writer-rules.mjs): 'ops' reads them and saves a draft, only owners publish or take an earlier version again.
   if (/^\/api\/staff\/writer-rules\/[^/]+\/(publish|again)$/.test(pathname)) return 'settings';
+  // The templates of a CV (cv-templates.mjs): owners and admins make, change and choose them.
+  if (pathname === '/api/staff/cv-templates' || pathname.startsWith('/api/staff/cv-templates/')) return 'ops';
   // Employers' emails and what they say (employer-mail.mjs): 'ops', as every decision on a role.
   if (pathname === '/api/staff/employer-emails' || pathname.startsWith('/api/staff/employer-emails/')) return 'ops';
   // The page to prepare an interview (interview-pages.mjs): owners and admins.
@@ -692,6 +696,8 @@ async function staffRoute(request, env, url, user) {
   if (automationsResponse) return automationsResponse;
   const rulesResponse = await writerRulesRoute(request, env, url, user);
   if (rulesResponse) return rulesResponse;
+  const templatesResponse = await cvTemplatesRoute(request, env, url, user);
+  if (templatesResponse) return templatesResponse;
   const knowledgeResponse = await knowledgeRoute(request, env, url, user);
   if (knowledgeResponse) return knowledgeResponse;
   if (pathname === '/api/staff/access') {
@@ -708,6 +714,8 @@ async function staffRoute(request, env, url, user) {
   if (funnelResponse) return funnelResponse;
   const servicesResponse = await staffServicesRoute(request, env, url, user);
   if (servicesResponse) return servicesResponse;
+  const boardResponse = await customerBoardRoute(request, env, url);
+  if (boardResponse) return boardResponse;
   const reportsResponse = await staffReportsRoute(request, env, url, user);
   if (reportsResponse) return reportsResponse;
   const linksResponse = await staffLinksRoute(request, env, url, user);

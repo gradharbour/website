@@ -32,12 +32,13 @@ const JF_ASKS_SHOWN = 10;
 const JF_STATE = 'scrape-studio';
 const JF_LATE_DAYS = 3;
 const JF_STATUSES = ['open', 'closed', 'dropped'];
-const JF_KINDS = ['project', 'employer', 'search', 'contacts'];
+const JF_KINDS = ['project', 'employer', 'search', 'contacts', 'people'];
 const JF_ROLES = 8;
 const JF_ROLE_WORDS = 6;
 const JF_SEEN = 500;
 const JF_HANGS_HOURS = 24;
-const JF_CONTRACT = 2; // 1: the Scrape Studio that sends no number
+const JF_PEOPLE_FROM = 3; // the first contract that knows a wish for people
+const JF_CONTRACT = 3; // 1: the Scrape Studio that sends no number
 
 // ---------- One job ----------
 function jfText(value, max) {
@@ -194,7 +195,9 @@ const JF_LISTED = "UPDATE job_finds SET listed_at = max(COALESCE(listed_at, ''),
 const JF_HERE = "SELECT COUNT(*) AS n FROM job_finds WHERE status = 'open' AND listed_at = ?1";
 const JF_MISSING = `UPDATE job_finds SET status = 'dropped', closed_at = ?2, closed_reason = 'It is not in the whole list of Scrape Studio any more.', updated_at = ?2
   WHERE status = 'open' AND COALESCE(listed_at, '') < ?1 AND updated_at < ?1 AND (${JF_HERE}) >= ?3 RETURNING status`;
-const JF_ASKS_OPEN = `SELECT id, kind, value, place, asked_at AS askedAt, ask_json AS ask FROM scrape_requests WHERE state = 'waiting' ORDER BY id LIMIT ${JF_ASKS_WAITING}`;
+// A wish for people is kept as "contacts" with its fields, because the table knows four kinds only. Outside it is "people", so that a Scrape Studio that does not know it says so.
+const JF_KIND = "CASE WHEN kind = 'contacts' AND ask_json IS NOT NULL THEN 'people' ELSE kind END AS kind";
+const JF_ASKS_OPEN = `SELECT id, ${JF_KIND}, value, place, asked_at AS askedAt, ask_json AS ask FROM scrape_requests WHERE state = 'waiting' ORDER BY id LIMIT ${JF_ASKS_WAITING}`;
 // A request as it leaves this server: what to look for, and when it was asked. Never who asked, for whom, or that it repeats.
 const jfAskOut = ({ ask, ...row }) => ({ ...row, ...(ask ? { ask: JSON.parse(ask) } : {}) });
 // Before Scrape Studio reads what is asked for: a request that repeats and is due waits again, and so does one that was taken over a day ago
@@ -304,7 +307,7 @@ async function jfAgentJobs(env, url) {
 }
 
 // ---------- Requests ----------
-const JF_ASK_SELECT = `id, kind, value, place, state, message, found, asked_at AS askedAt, taken_at AS takenAt, done_at AS doneAt`;
+const JF_ASK_SELECT = `id, ${JF_KIND}, value, place, state, message, found, asked_at AS askedAt, taken_at AS takenAt, done_at AS doneAt`;
 const JF_ASK_STAFF = JF_ASK_SELECT + ', asked_by AS askedBy, ask_json AS ask, repeat, next_at AS nextAt, progress_done AS done, progress_total AS total, progress_at AS progressAt';
 const JF_ASKS_LAST = `SELECT ${JF_ASK_STAFF} FROM scrape_requests ORDER BY state IN ('waiting', 'taken') DESC, repeat IS NOT NULL DESC, id DESC LIMIT ${JF_ASKS_SHOWN}`;
 
@@ -378,6 +381,28 @@ function jfAskFull(data) {
   if (text.length > 4000) fail(422, 'This request is too long. Take some titles or employers out.');
   return { ask: text, texts: [...(full.titles), ...(full.places || []), ...(full.skills || []), ...(full.skip || []), ...(full.employers || []), ...(full.languages || [])] };
 }
+// People who hire, as in docs/SCRAPE-STUDIO.md: words of their job titles, the employers' own websites or places, and how many at most.
+const JF_PEOPLE_LISTS = { roles: ['Job titles', 20, 80], companies: ['Websites', 60, 253], places: ['Places', 20, 120] };
+function jfPeopleFull(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) fail(422, 'Say whom to look for.');
+  const ask = {};
+  for (const key of Object.keys(data)) if (!(key in JF_PEOPLE_LISTS) && key !== 'most') fail(422, 'A request has no field ' + key.slice(0, 40) + '.');
+  for (const [key, [label, most, length]] of Object.entries(JF_PEOPLE_LISTS)) {
+    if (data[key] === undefined) continue;
+    if (!Array.isArray(data[key]) || data[key].some((one) => typeof one !== 'string')) fail(422, label + ' must be a list.');
+    const list = [...new Set(data[key].map((one) => one.replace(/[\u0000-\u001f\u007f]+|\s+/g, ' ').trim()).filter(Boolean).map((one) => (key === 'companies' && !one.includes('@') ? hcSite(hcDomain(one)) || one : one)))];
+    if (list.length > most || list.some((one) => one.length > length)) fail(422, `${label}: at most ${most}, each up to ${length} characters.`);
+    if (list.length) ask[key] = list;
+  }
+  const texts = Object.values(ask).flat();
+  if (texts.some((text) => text.includes('@'))) fail(422, 'Enter only job titles, websites and places. Never a name or an email address.');
+  if (!ask.companies && !ask.places) fail(422, 'Enter websites of employers, or a place.');
+  for (const one of ask.companies || []) if (!hcDomain(one) || hcWebmail(one) || HC_JOB_HOST.test(one)) fail(422, one + ' is no employer’s own website.');
+  ask.most = Number.isInteger(data.most) && data.most >= 1 && data.most <= 500 ? data.most : 100;
+  const text = JSON.stringify(ask);
+  if (text.length > 4000) fail(422, 'This request is too long. Take some websites out.');
+  return { ask: text, texts };
+}
 // Whole entries joined with ", " as long as they fit: what a Scrape Studio that does not know the full request looks for.
 function jfShort(list, most) {
   let text = '';
@@ -403,6 +428,8 @@ function jfAskFrom(data) {
     if (!domain || hcWebmail(domain) || HC_JOB_HOST.test(domain)) fail(422, 'Enter the employer’s own website, for example their .com or .ie address.');
     return { kind: 'contacts', value: domain, place: '' };
   }
+  // No short form: a Scrape Studio before this kind must not take it for something else.
+  if (data.kind === 'people') return { kind: 'contacts', value: '', place: '', ...jfPeopleFull(data.ask) };
   if (data.ask !== undefined) {
     const { ask, texts } = jfAskFull(data.ask), { titles, places } = JSON.parse(ask);
     if (texts.some((text) => text.includes('@'))) fail(422, 'Enter only job titles, places and employers. Never a customer’s name or email address.');
@@ -425,7 +452,7 @@ async function jfStaffAsk(request, env, user) {
   const names = await all(stmt(db, `SELECT name FROM (SELECT name FROM candidate_profiles UNION ALL SELECT profile_json ->> 'name' FROM application_permissions)
     WHERE instr(trim(name), ' ') > 0 AND (name GLOB '*[^a-zA-Z ]*' OR instr(name, '  ') > 0 OR instr(?1, ' ' || lower(trim(name)) || ' ') > 0)`, words));
   if (names.some(({ name }) => { const own = jfWords(name); return own.trim().includes(' ') && words.includes(own); })) fail(422, 'This holds the name of a customer. Enter only job titles, places and employers.');
-  if (data.preview === true) return json({ leaves: jfAskOut({ kind: ask.kind, value: ask.value, place: ask.place, ask: full }) });
+  if (data.preview === true) return json({ leaves: jfAskOut({ kind: data.kind, value: ask.value, place: ask.place, ask: full }) });
   const same = "kind = ?1 AND value = ?2 AND place = ?3 AND COALESCE(ask_json, '') = COALESCE(?4, '') AND (state IN ('waiting', 'taken') OR repeat IS NOT NULL)";
   const noted = () => trackActivity(db, 'staff', user, 'Asked Scrape Studio', ask.kind, at, { details: { ...ask, ...(repeat ? { repeat } : {}) }, afterWrite: true });
   const [made, , , , there, waiting] = await batch(db, [
@@ -626,7 +653,11 @@ async function scrapeStudioStaffRoute(request, env, url, user) {
   const method = request.method;
   if (pathname === '/api/staff/jobs-found' && method === 'GET') return jfStaffList(env, url, user);
   if (pathname === '/api/staff/jobs-found/contacts' && method === 'GET') return jfStaffContacts(env, url);
-  if (pathname === '/api/staff/scrapes' && method === 'GET') return json({ asks: (await all(stmt(env.DB, JF_ASKS_LAST))).map(jfAskOut) });
+  if (pathname === '/api/staff/scrapes' && method === 'GET') {
+    const { one, list } = readTogether(env.DB), people = url.searchParams.get('people') === '1';
+    const [asks, state, key] = await Promise.all([list(people ? JF_ASKS_LAST.replace('ORDER BY', "WHERE kind = 'contacts' ORDER BY") : JF_ASKS_LAST), one('SELECT value FROM automation_state WHERE key = ?', JF_STATE), one("SELECT COUNT(*) AS n FROM agent_keys WHERE scope = 'scraper' AND revoked_at IS NULL")]);
+    return json({ asks: asks.map(jfAskOut), studio: { key: key.n > 0, people: (jfState(state?.value).contract || 1) >= JF_PEOPLE_FROM } });
+  }
   if (pathname === '/api/staff/scrapes' && method === 'POST') return jfStaffAsk(request, env, user);
   const one = pathname.match(/^\/api\/staff\/scrapes\/([^/]+)$/);
   if (one && method === 'DELETE') return jfStaffCancel(env, user, jfNumber(one[1]));

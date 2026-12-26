@@ -19,11 +19,11 @@ async function cvOfAgent(db, agent, versionId, candidateId, email) {
   const person = await agentPerson(db, candidateId, email);
   agentAllowed(person, 'cv', undefined, 403);
   const reads = gatherReads(db);
-  const [version] = await Promise.all([stmt(reads, `SELECT v.id, v.cover_letter_text AS letter, p.letter_docx_sha256 AS docx, p.letter_pdf_sha256 AS pdf, NOT ${NOT_SENT} AS locked
+  const [version] = await Promise.all([stmt(reads, `SELECT v.id, v.cover_letter_text AS letter, v.files_checked AS checked, p.letter_docx_sha256 AS docx, p.letter_pdf_sha256 AS pdf, NOT ${NOT_SENT} AS locked
       FROM application_cv_versions v JOIN agent_records r ON r.result_id = v.id AND r.kind = 'cv' AND r.candidate_id = v.candidate_id LEFT JOIN cv_papers p ON p.version_id = v.id
       WHERE v.id = ? AND v.candidate_id = ? AND r.agent = ?`, versionId, person.candidateId, agent.name).first(), agentHoldsLease(reads, agent, person.candidateId, 'tailor')]);
   if (!version) fail(404, 'This CV was not found among the ones this agent uploaded for this person.');
-  return version;
+  return { ...version, person: person.name };
 }
 
 async function agentLetterFile(request, env, agent, versionId) {
@@ -41,6 +41,7 @@ async function agentLetterFile(request, env, agent, versionId) {
   const data = await readBody(request, MAX_CV_DOCX_BYTES);
   if (kind === 'docx' ? !hasDocxStructure(data) : pdfDecoder.decode(data.subarray(0, 5)) !== '%PDF-') fail(422, 'The cover letter is not a complete file.');
   if (await serviceHex(data) !== sha256) fail(422, 'The file does not match the SHA-256 that was sent with it.');
+  if (version.checked) await refuseTraces(data, LETTER_TYPES[kind], version.person);
   const name = kind === 'docx' ? cvDocxName(request) : cvName(request), at = now();
   await env.BUCKET.put(letterKey(version.id, kind), data, { httpMetadata: { contentType: LETTER_TYPES[kind] } });
   const [saved] = await batch(db, [stmt(db, `INSERT INTO cv_papers (version_id, candidate_id, letter_${kind}_name, letter_${kind}_bytes, letter_${kind}_sha256, updated_at)

@@ -701,7 +701,7 @@ async function agentCv(request, env, agent) {
     if (full) fail(409, full + ' for them. Please wait until one closes, or let the team ask for this CV.');
   }
   const saved = await saveTailoredCv(request, env, agent, matchId,
-    { sha256, atsScore: Number(score), atsKind: 'ats-hound', atsDetail: report.detail, atsMissing: report.missing, runId, orderId: order?.id });
+    { sha256, atsScore: Number(score), atsKind: 'ats-hound', atsDetail: report.detail, atsMissing: report.missing, runId, orderId: order?.id, past, edited: order?.kind === 'edit', name: person.name });
   const { cv } = await saved.json();
   await run(agentRecord(db, key, person, 'cv', agent, cv.id));
   return json({ state: 'created', id: cv.id, sha256, atsScore: Number(score), atsReport: Boolean(report.detail) }, 201);
@@ -720,7 +720,7 @@ async function agentCvDocx(request, env, agent, versionId) {
   const mine = await stmt(db, `SELECT 1 AS ok FROM application_cv_versions v JOIN agent_records r ON r.result_id = v.id AND r.kind = 'cv'
     AND r.candidate_id = v.candidate_id WHERE v.id = ? AND v.candidate_id = ? AND r.agent = ?`, versionId, person.candidateId, agent.name).first();
   if (!mine) fail(404, 'This CV was not found among the ones this agent uploaded for this person.');
-  return saveTailoredCvDocx(request, env, agent, versionId, sha256);
+  return saveTailoredCvDocx(request, env, agent, versionId, sha256, person.name);
 }
 
 // The cover letter's text for a tailored CV this agent uploaded for this person (audit item 42): the apply pack shows it and the
@@ -949,7 +949,7 @@ async function agentContext(request, env, candidateId, since = null) {
   const summary = { candidateId: person.candidateId, email: person.email, name: person.name || '', mode: person.mode || 'off', deleting: Boolean(person.deleting),
     joinedOn: person.joinedOn, services: person.services };
   if (person.deleting) return json({ person: summary, knowledgeVersion: await knowledgeVersion({ ...env, DB: db }) });
-  const [version, roles, tools, parts, own, shared, facts, newest, profile, preferences, matches, versions, applications, deliverables, linkedin, updates, permission, declines, waits, rules] = await Promise.all([
+  const [version, roles, tools, parts, own, shared, facts, newest, profile, preferences, matches, versions, applications, deliverables, linkedin, updates, permission, declines, waits, rules, templates] = await Promise.all([
     knowledgeVersion({ ...env, DB: db }),
     all(stmt(db, `SELECT m.id, q.state AS queue, ${AGENT_ROLE_CHANGED} AS changedAt FROM ${AGENT_ROLES} WHERE m.candidate_id = ?`, person.candidateId)),
     all(stmt(db, "SELECT result_id AS id FROM agent_records WHERE candidate_id = ? AND kind = 'match'", person.candidateId)),
@@ -966,7 +966,7 @@ async function agentContext(request, env, candidateId, since = null) {
     all(stmt(db, "SELECT id, decline_reason AS reason FROM matches WHERE candidate_id = ? AND decision = 'declined' AND decline_reason IS NOT NULL", person.candidateId)),
     all(stmt(db, `SELECT w.value ->> 'matchId' AS id, w.value ->> 'text' AS text FROM engine_runs e, json_each(COALESCE(e.waits_json, '[]')) w
       WHERE e.candidate_id = ? AND e.state <> 'working' AND w.value ->> 'kind' IN ('form', 'login') ORDER BY e.started_at DESC LIMIT 200`, person.candidateId)),
-    all(stmt(db, WRITER_RULES_SQL)),
+    all(stmt(db, WRITER_RULES_SQL)), cvTemplatesOf(db, person.candidateId),
   ]);
   // waitsFor: why the last run left a role without a CV to a person. A computer that keeps nothing reads it here, and does not begin the role again.
   const stands = new Map(waits.reverse().map((row) => [row.id, row.text]));
@@ -984,7 +984,7 @@ async function agentContext(request, env, candidateId, since = null) {
   // A role that came in between these reads has no row here yet: it is sent, and the next jobsRev is newer.
   const fresh = (matchId) => since === null || !role.has(matchId) || role.get(matchId).changedAt >= since;
   return json({ knowledgeVersion: version, settingsRev: engineRev(parts, person.services, shared?.updatedAt), jobsRev: roles.map((row) => row.changedAt).sort().at(-1) || null, logId: newest,
-    settings: engineMerge(engineShared(shared?.value), engineParse(own?.settingsJson)), writer: writerRulesOf(rules), facts: engineFactsView(facts),
+    settings: engineMerge(engineShared(shared?.value), engineParse(own?.settingsJson), templates), writer: writerRulesOf(rules), facts: engineFactsView(facts),
     // applicationEmail: the address for the CV and the forms. email stays the one that names the person in every call.
     person: { ...summary, applicationEmail: parts?.applicationEmail || person.email, linkedin: linkedin.url }, profile: profile || null, form, preferences, deliverables,
     applications: applications.filter((application) => fresh(application.matchId)).map((application) => ({ ...application, updates: (byApplication.get(application.id) || [])

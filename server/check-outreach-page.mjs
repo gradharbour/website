@@ -74,11 +74,10 @@ try {
     // ---------- 2 A round: who, look, start ----------
     await page.click('#outreach-bar button', 'Rounds');
     await page.sees('#outreach-bar', 'Sending is off');
-    await page.click('#outreach-panel button', 'New round');
-    await page.pick('.d-sheet:not([hidden]) select[name=customers]', 'choose');
-    await page.click('.d-sheet:not([hidden]) .or-boxes label', 'Eva ' + (phone ? 'Byrne' : 'Walsh'));
+    await page.click('#outreach-bar button', 'Start outreach');
+    await page.click('.d-sheet:not([hidden]) .os-who label', 'Eva ' + (phone ? 'Byrne' : 'Walsh'));
     await fits(page, '.d-sheet:not([hidden])', phone);
-    await page.click('.d-sheet:not([hidden]) button', 'Look at the emails');
+    await page.click('.d-sheet:not([hidden]) button', 'Write the emails');
     await page.sees('.d-sheet:not([hidden]) .or-mail h3', 'Nora Byrne, ' + firm);
     await page.sees('.d-sheet:not([hidden]) strong', '2 emails for 1 customer');
     await page.sees('.d-sheet:not([hidden])', 'Sending is off');
@@ -160,7 +159,7 @@ try {
     await page.sees('#control', 'Only an owner can allow sending');
     assert.equal(await page.run("[...document.querySelectorAll('#control button')].some((one) => one.checkVisibility() && one.textContent === 'Allow sending')"), false);
     await page.goto('/staff#customers?customer=' + eva);
-    await page.quiet();
+    await page.sees('.cd-ws .or-card summary'); // not quiet(): between two answers of the window nothing is on its way
     if (await page.run("Boolean(document.querySelector('.or-card'))")) {
       await page.click('.or-card summary');
       await page.type('.or-card input[name=employer]', 'Lee Cafe');

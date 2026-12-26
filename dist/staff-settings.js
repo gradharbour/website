@@ -18,7 +18,7 @@ const DAYS = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'S
 const PAGES = [['linkedin', 'LinkedIn'], ['facebook', 'Facebook'], ['instagram', 'Instagram'], ['youtube', 'YouTube'], ['x', 'X']];
 // Every sheet of the export, in the order of the workbook (server/crm-export.mjs; check-crm.mjs compares the two lists).
 const SHEETS = ['Contact messages', 'Session requests', 'Fit checks', 'CV checks', 'Intro calls', '1-on-1 sessions', 'Tasks', 'Applications',
-  'Service deliverables', 'People', 'Companies', 'Deals'];
+  'Service deliverables', 'CV templates', 'People', 'Companies', 'Deals'];
 const FILL_INS = ['first_name', 'name', 'email', 'booking_link', 'fit_check_link', 'site', ...PAGES.map(([key]) => key)].map((key) => '{' + key + '}');
 
 const s = { root: byId('settings-root'), bridge: byId('bridge-status'), bridgeLine: byId('bridge-summary'), feedback: byId('settings-feedback'), refresh: byId('refresh-settings'),

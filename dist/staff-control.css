@@ -205,3 +205,36 @@ body.staff-page .cd-fact-lines mark { padding: 1px 3px; border-radius: 4px; back
   html body.customer-page.dash.staff-page #control-views .cd-seg { display: flex; flex-wrap: wrap; border-radius: 22px; }
   body.staff-page #control-views .cd-seg button { flex: 1 0 auto; min-height: 44px; padding: 0 6px; font-size: 13px; }
 }
+
+/* ---------- CV templates (staff-cv-templates.js) ---------- */
+body.staff-page .ctl-pages { margin-bottom: 14px; }
+body.staff-page .cvt .wr-versions > :is(.cd-folded, .cd-cv-list) { width: 100%; }
+body.staff-page .cvt .cd-cv-list > li { flex-direction: row; min-height: 60px; padding: 10px 0; }
+body.staff-page .cvt .cd-cv-list > li > .cd-cv-main { display: grid; }
+body.staff-page .cvt > .cd-fold { padding: 2px 16px; }
+/* The page stays in sight beside the values while somebody goes down the list. */
+body.staff-page .cvt-two.is-edit { grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); }
+body.staff-page .cvt-sample { position: sticky; top: 84px; display: grid; gap: 8px; min-width: 0; }
+body.staff-page .cvt-form { display: grid; align-content: start; gap: 14px; min-width: 0; margin: 0; padding: 0; border: 0; background: none; box-shadow: none; }
+body.staff-page .cvt-take { display: grid; justify-items: start; gap: 6px; }
+body.staff-page .cvt-file { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+body.staff-page .cvt-word { display: grid; gap: 10px; }
+body.staff-page .cvt-word:empty { display: none; }
+body.staff-page .cvt-word h3 { margin: 0 0 4px; font: 600 14px/1.35 var(--font); }
+body.staff-page .cvt-word ul { margin: 0; }
+body.staff-page .cvt-word [data-tone="warn"] { padding: 10px 12px; border-radius: 12px; background: var(--d-warn-soft); }
+body.staff-page .cvt-rows { display: grid; gap: 8px; }
+body.staff-page .cvt-rows .cd-fold { padding: 2px 14px; }
+body.staff-page .cvt-save { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 0; background: var(--surface); }
+body.staff-page .cvt-one { display: grid; gap: 8px; width: min(100%, 640px); margin: 0 auto; }
+body.staff-page .cvs-template { justify-items: start; }
+body.staff-page .cvs-template label { width: 100%; }
+body.staff-page .cvs-template select { width: 100%; min-height: 40px; padding: 8px 12px; font: 500 15px/1.4 var(--font); }
+body.staff-page .cvs-template .cd-said:empty { display: none; }
+@media (max-width: 760px) {
+  body.staff-page .cvt-two.is-edit { grid-template-columns: minmax(0, 1fr); }
+  body.staff-page .cvt-sample { position: static; }
+  body.staff-page :is(.cvt, .cvt-form, .cvs-template, .cvt-dialog, .ctl-pages) :is(.button, .gh-link-button, select, input:not([type="checkbox"], .cvt-file), summary, button, .crm-check) { min-height: 44px; }
+  body.staff-page :is(.cvt-form, .cvs-template) :is(select, input) { font-size: 16px; }
+}
+body.staff-page .cvt .cd-cv-list > li:last-child { border-bottom: 0; }

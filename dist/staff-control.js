@@ -429,7 +429,7 @@ function paintBulk() {
   const lead = async ({ currentTarget }) => { if (await chooseLead(currentTarget, ids.map(rowOf))) { s.picked.clear(); paintRows(); } };
   keepFocus(part.bulk, () => part.bulk.replaceChildren(el('strong', { class: 'ct-bulk-count', role: 'status', text: many ? count + ' chosen, at most ' + MOST : count + ' chosen' }),
     el('div', { class: 'ctl-bulk-row' }, on < shown.length ? el('button', { type: 'button', class: 'button secondary compact', 'data-id': 'bulk:all', text: 'All ' + shown.length + ' shown', onclick: () => chooseShown(true) }) : null,
-      button('start', 'Start'), button('pause', 'Pause'), button('until', 'Pause until'), button('run', 'Run now'), button('connect', 'Send connect email'), button('change', 'Change'), button('lead', 'Lead', lead), button('copy', 'Copy from'), button('clear', 'Use shared values')),
+      button('start', 'Start'), button('pause', 'Pause'), button('until', 'Pause until'), button('run', 'Run now'), button('connect', 'Send connect email'), button('change', 'Change'), button('lead', 'Lead', lead), button('outreach', 'Start outreach', ({ currentTarget }) => import('/staff-outreach.js').then(({ startOutreach }) => startOutreach(currentTarget, { customers: ids }))), button('copy', 'Copy from'), button('clear', 'Use shared values')),
     el('button', { type: 'button', class: 'button secondary compact ctl-clear', 'data-id': 'bulk:none', text: 'Clear', 'aria-label': 'Choose nobody', onclick: () => { s.picked.clear(); paintRows(); part.all.focus(); } })));
 }
 
@@ -456,7 +456,7 @@ function setView(view, more = {}) {
   write('pushState', more);
   show(more);
 }
-function show({ customer = '', state = '' } = {}) {
+function show({ customer = '', state = '', page = '' } = {}) {
   byId('control-views').replaceChildren(el('div', { class: 'cd-seg', role: 'group', 'aria-label': 'Part of Control' }, VIEWS.map(([id, text]) => el('button', { type: 'button', text, 'aria-pressed': String(id === s.view), onclick: ({ currentTarget }) => {
     if (id === s.view) return;
     setView(id);
@@ -467,10 +467,25 @@ function show({ customer = '', state = '' } = {}) {
   s.runs = null;
   if (s.view === 'customers') { if (s.rows) { paint(); follow(); } else load(); }
   else if (s.view === 'runs') withCustomers(() => { const box = el('div'); root.replaceChildren(box); s.runs = runsView(box, { customers: s.rows, customer, state, opened: openRun, filtered: (now) => stay(now) }); });
-  else if (s.view === 'rules') { const box = el('div'); root.replaceChildren(box); rulesView(box, { owner: s.me.can.has('settings') }); }
+  else if (s.view === 'rules') rulesPages(page);
   // A value for everybody can move every line, so the list is read again when it is opened.
   else if (s.view === 'outreach') { const box = el('div'); root.replaceChildren(box); import('/staff-outreach.js').then((screen) => screen.outreachControl(box, { owner: s.me.can.has('settings') }), (error) => say(feedback, error.message, true)); }
   else { const box = el('div'); root.replaceChildren(box); defaultsView(box, { owner: s.me.can.has('settings'), changed: () => { s.all = true; } }); }
+}
+// The two pages of "Writer's rules": what the writer is told, and how the CV looks.
+function rulesPages(page) {
+  const box = el('div'), seg = el('div', { class: 'cd-seg ctl-pages', role: 'group', 'aria-label': 'Part of the writer\'s rules' });
+  const see = (id) => {
+    [...seg.children].forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.page === id)));
+    if (id === 'templates') import('/staff-cv-templates.js').then((screen) => screen.templatesView(box), (error) => say(feedback, error.message, true)); else rulesView(box, { owner: s.me.can.has('settings') });
+  };
+  seg.append(...[['rules', 'Rules'], ['templates', 'CV templates']].map(([id, text]) => el('button', { type: 'button', text, 'data-page': id, onclick: ({ currentTarget }) => {
+    if (currentTarget.getAttribute('aria-pressed') === 'true') return;
+    stay(id === 'templates' ? { page: id } : {});
+    see(id);
+  } })));
+  root.replaceChildren(seg, box);
+  see(page === 'templates' ? page : 'rules');
 }
 // The runs are filtered by a customer of the list, so it is read first.
 async function withCustomers(next) {

@@ -21,7 +21,7 @@ const TIMELINE_LOG = Object.fromEntries(Object.entries({
     'ApplyJet submit', 'Portal ', 'Login collect link', 'Roles given'],
   employer: ['Employer update', 'Employer email', 'Outreach', 'ApplyJet found the portal'],
   messages: ['Support mail', 'Email ', 'Asked the customer', 'WhatsApp', 'Replied on WhatsApp', 'Weekly report', 'Monthly report', 'Service email', 'Application service email', 'Customer message given'],
-  runs: ['ApplyJet started', 'ApplyJet paused', 'ApplyJet daily cap', 'Changed the engine settings', 'Took an order back'],
+  runs: ['ApplyJet started', 'ApplyJet paused', 'ApplyJet daily cap', 'Changed the engine settings', 'CV template', 'Took an order back'],
   service: ['Application service', 'Data deletion', 'Customer set-up', ...['Gave ', 'Changed ', 'Removed ', 'Updated '].flatMap((verb) => [...SERVICE_ACCESS.values(), ...DELIVERABLES.values()].map((name) => verb + name))],
   account: [...ACCOUNT_ACTIONS, 'Customer file opened', 'Customer dashboard viewed', 'CV downloaded', 'Base CV read'],
 }).map(([topic, starts]) => [topic, timelineNames(starts)]));

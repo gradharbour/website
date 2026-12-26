@@ -1,86 +1,24 @@
 // Operations > Hiring contacts: Rounds, People and Answers (server/outreach.mjs, outreach-people.mjs, outreach-read.mjs), the panel "HR outreach" in Control and the card "HR emails"
 // in a customer's window. By role is staff-hiring-contacts.js, which takes the card of one email from here. Team only.
-//   #hiring-contacts   #hiring-contacts?round=   ?view=people&show=   ?answer=   ?role= (By role)
+//   #hiring-contacts   ?view=people&show=   ?answer=   ?role= (By role)
 // Nothing goes out from this page. A person starts a round, and the helper in each customer's own mailbox takes one email at a time, when an owner has allowed sending.
-import { api, byId, link, refocus } from '/portal-shared.js';
+import { api, byId, link } from '/portal-shared.js';
 import { chip, copy, dayLabel, dublinDay, el, say, when, whenStaffReady } from '/staff-crm-kit.js';
 import { customerButtons, isOld, keepFocus, onNews, onScreen, onTabOpen, shortList, time } from '/staff-desk.js';
 import { closeSheet, openSheet } from '/dash-detail.js';
+import { BASE, PART, put_, many, press, line, choice, labelled, tick, once, mailCard, blockLines, leaveWindow } from '/staff-outreach-kit.js';
 
-const BASE = '/api/staff/outreach', PART = 50;
-const KINDS = { applied: 'About a sent application', role: 'About an open job', open: 'Open application', test: 'Test', answer: 'Our answer' };
-const STATES = { planned: ['Planned', 'info'], held: ['Not ticked', 'warn'], sending: ['On its way', 'info'], unsure: ['Not certain', 'warn'], sent: ['Sent', 'good'], bounced: ['Did not arrive', 'bad'], stopped: ['Not sent', 'muted'] };
+// The one way to begin: the sheet of staff-outreach-start.js. what: { customers, old, draft }.
+export const startOutreach = (opener, what = {}) => Promise.all([import('/staff-outreach-start.js'), leaveWindow(opener)]).then(([screen]) => screen.startSheet({ opener, load, started, ...what }));
+
 const ROUNDS = { draft: ['Draft', 'muted'], running: ['Running', 'info'], stopped: ['Stopped', 'warn'], done: ['Done', 'good'] };
 const NUMBERS = [['planned', 'planned'], ['held', 'not ticked'], ['out', 'on their way'], ['sent', 'sent'], ['byHand', 'sent by hand'], ['follow', 'second emails'], ['answered', 'answered'], ['interested', 'interested'], ['bounced', 'did not arrive'], ['unsure', 'not certain']];
 const ANSWER_TONE = { interested: 'good', somebody: 'info', unclear: 'warn', stop: 'bad', left: 'muted', notnow: 'muted', away: 'muted' };
-// replaceChildren writes the word "null" for a part that is not there.
-const put_ = (box, ...parts) => box.replaceChildren(...parts.filter((part) => part !== null && part !== undefined && part !== false));
-const many = (n, one, more = one + 's') => n.toLocaleString('en-IE') + ' ' + (n === 1 ? one : more);
-const press = (text, onclick, more = {}) => el('button', { type: 'button', class: 'button secondary compact', text, onclick, ...more });
-const line = () => el('p', { class: 'portal-feedback', role: 'status', tabindex: '-1', hidden: true });
-const choice = (name, pairs, value) => { const select = el('select', { name }, pairs.map(([key, text]) => el('option', { value: key, text }))); select.value = String(value ?? pairs[0]?.[0] ?? ''); return select; };
-const labelled = (text, control, hint = '') => el('label', {}, text, control, hint ? el('small', { class: 'crm-meta', text: hint }) : null);
-const tick = (name, text, checked = false) => el('label', { class: 'crm-check' }, el('input', { type: 'checkbox', name, checked }), text);
-// Asks once, with the button closed meanwhile, and says beside it what went wrong. Answers null then.
-async function once(button, said, work) {
-  if (button.disabled) return null;
-  button.disabled = true;
-  say(said, '');
-  try { return await work() ?? true; } catch (error) { say(said, error.message, true); return null; } finally { button.disabled = false; refocus(button, said, !said.hidden && said.hasAttribute('data-error')); }
-}
-
-// ---------- One email ----------
-// The text without its last lines: name and address of the firm, where the address is from and the link. Nobody changes those.
-const cutOf = (body) => { const at = body.lastIndexOf('\n\n--\n'); return at < 0 ? [body, ''] : [body.slice(0, at), body.slice(at)]; };
-// byHand: whether "Copy to send by hand" may stand there (a round that is not started sends nothing). changed(mail): after each change.
-export function mailCard(mail, { open = false, byHand = false, tag = 'li', head = true, changed = () => {} } = {}) {
-  const card = el(tag, { class: 'crm-draft or-mail', 'data-id': mail.id });
-  let shown = open;
-  const draw = (words = '', failed = false) => {
-    const said = line(), [text, last] = cutOf(mail.body || ''), [word, tone] = STATES[mail.state] || [mail.state, 'muted'], waits = ['planned', 'held'].includes(mail.state);
-    const act = async (button, what, done, more = {}) => {
-      const answer = await once(button, said, () => api(BASE + '/mails/' + encodeURIComponent(mail.id), { method: 'PATCH', data: { act: what, version: mail.version, ...more } }));
-      if (!answer) return false;
-      mail = answer.mail;
-      draw(done);
-      changed(mail);
-      return true;
-    };
-    const box = el('div', { class: 'or-text' }, el('p', { class: 'crm-meta', text: 'To ' + mail.email }), el('p', {}, el('strong', { text: mail.subject || 'No subject any more' })), el('p', { class: 'crm-text', text }), last ? el('p', { class: 'crm-text or-last', text: last.trim() }) : null);
-    const change = press('Change', () => {
-      const subject = el('input', { name: 'subject', maxlength: '200', value: mail.subject }), body = el('textarea', { name: 'body', rows: '9', maxlength: '6000' });
-      body.value = text;
-      const save = el('button', { type: 'button', class: 'button secondary compact', text: 'Save the text', onclick: () => act(save, 'text', 'Saved.', { subject: subject.value, body: body.value }) });
-      put_(box, el('div', { class: 'portal-form crm-draft-form' }, labelled('Subject', subject), labelled('Text', body), el('p', { class: 'crm-meta', text: 'The last lines stay as they are.' }), el('div', { class: 'portal-actions' }, save, press('Do not change it', () => draw()))));
-      buttons.hidden = true;
-      subject.focus();
-    });
-    const same = mail.why === 'Same name, look';
-    const hand = press('Copy to send by hand', async () => {
-      const all = 'To: ' + mail.email + '\nSubject: ' + mail.subject + '\n\n' + mail.body;
-      if (!await act(hand, 'by-hand', '')) return;
-      draw(await copy(all) ? 'Copied. Send it now from the customer\'s own mailbox, then say here if it was sent.' : 'Copy did not work in this browser. Select the text and copy it, then say here if it was sent.');
-    });
-    const buttons = el('div', { class: 'portal-actions' }, ...(waits ? [same ? press('It is the same company', (event) => act(event.currentTarget, 'tick', 'Ticked.')) : null, change, byHand && !same ? hand : null, press('Leave out', (event) => act(event.currentTarget, 'leave-out', 'Left out.'))]
-      : mail.state === 'unsure' || (mail.state === 'sending' && mail.byHand) ? [press('It was sent', (event) => act(event.currentTarget, 'was-sent', 'Noted as sent.')), press('It was not sent', (event) => act(event.currentTarget, 'not-sent', 'Noted. It stays here.'))] : []).filter(Boolean));
-    const facts = [KINDS[mail.kind], mail.reason, mail.cv ? 'with the CV' : '', mail.sentAt ? 'sent ' + when(mail.sentAt) + (mail.byHand ? ' by hand' : '') : ''].filter(Boolean).join(' · ');
-    const body = el('div', { class: 'crm-draft-form' }, mail.why ? el('p', { class: 'crm-why', text: mail.why }) : null, el('p', { class: 'crm-meta', text: facts }), box, mail.answerText ? el('blockquote', { class: 'or-said', text: mail.answerText }) : null, said, buttons);
-    if (!head) card.replaceChildren(body);
-    else {
-      const details = el('details', { open: shown || null }, el('summary', {}, el('span', { class: 'crm-msg-head' }, el('h3', { text: [mail.person || mail.email, mail.company].filter(Boolean).join(', ') }), el('span', { class: 'crm-chips' }, mail.answer ? chip('Answered', 'good') : null, chip(word, tone))),
-        el('span', { class: 'crm-meta or-first', text: [mail.name, text.split('\n').filter(Boolean)[1] || mail.subject].filter(Boolean).join(' · ') })), body);
-      details.addEventListener('toggle', () => { shown = details.open; });
-      card.replaceChildren(details);
-    }
-    if (words) { say(said, words, failed); said.focus({ preventScroll: true }); }
-  };
-  draw();
-  return card;
-}
 // A list behind a number: the same condition on the server counts and lists it.
 async function openNumber(title, query, opener) {
   const list = el('ul', { class: 'portal-list' }), said = line(), more = press('Show more', () => load());
   let page = 0;
+  await leaveWindow(opener);
   openSheet({ title, opener, body: [said, list, more] });
   async function load() {
     const answer = await once(more, said, () => api(BASE + '/mails?' + new URLSearchParams({ ...query, page })));
@@ -99,7 +37,8 @@ let home = null, askedAt = 0;
 const bar = byId('outreach-bar'), root = byId('outreach-panel'), role = byId('hc-root');
 const VIEWS = [['rounds', 'Rounds'], ['people', 'People'], ['answers', 'Answers'], ['roles', 'By role']];
 let view = 'rounds', only = '';
-const state = el('p', { class: 'crm-meta or-state' }), top = line(), parts = {};
+const state = el('p', { class: 'crm-meta or-state' }), top = line(), parts = {}, blocks = el('ul', { class: 'os-blocks', 'aria-label': 'What still blocks sending', hidden: true });
+let mayAllow = false;
 const tabs = el('div', { class: 'crm-seg crm-switch', role: 'group', 'aria-label': 'What to show' }, VIEWS.map(([id, text]) => el('button', { type: 'button', 'data-view': id, 'aria-pressed': 'false', onclick: () => { only = ''; show(id); history.replaceState(history.state, '', '#hiring-contacts?view=' + id); } }, el('span', { text }), id === 'answers' ? el('span', { class: 'crm-col-count', hidden: true }) : null)));
 
 function sayState() {
@@ -112,6 +51,17 @@ function sayState() {
   const count = tabs.querySelector('.crm-col-count');
   count.textContent = String(home.waiting);
   count.hidden = !home.waiting;
+  const lines = blockLines(home, mayAllow);
+  blocks.hidden = !lines.length;
+  blocks.replaceChildren(...lines);
+}
+// After Start: the page Rounds with the words, also when the sheet was opened on another page.
+async function started() {
+  closeSheet();
+  if (location.hash.split('?')[0] !== '#hiring-contacts') location.hash = '#hiring-contacts?view=rounds'; else show('rounds', false);
+  await load();
+  say(top, 'Started.' + (home?.state.on ? '' : ' Sending is off: nothing goes out until an owner allows it in Control.'));
+  top.focus();
 }
 async function load() {
   askedAt = Date.now();
@@ -132,85 +82,21 @@ function show(id, ask = true) {
 
 // ---------- Rounds ----------
 function drawRounds() {
-  const box = parts.rounds, make = el('button', { type: 'button', class: 'button primary', text: 'New round', onclick: () => newRound(make) });
+  const box = parts.rounds;
   const rows = home.rounds.map((round) => {
     const said = line(), [word, tone] = ROUNDS[round.state], go = async (button, act, words, method = 'POST') => {
       if (!await once(button, said, () => api(BASE + '/rounds/' + encodeURIComponent(round.id) + (act ? '/' + act : ''), { method, data: method === 'POST' ? {} : undefined }))) return;
       await load();
       say(top, words); top.focus();
     };
-    const buttons = { draft: [press('Look and start', (event) => lookAt(round.id, event.currentTarget)), press('Delete the draft', (event) => window.confirm('Delete this draft?') && go(event.currentTarget, '', 'Deleted.', 'DELETE'))], running: [press('Stop', (event) => go(event.currentTarget, 'stop', 'Stopped. What was not sent yet stays here.'))],
+    const buttons = { draft: [press('Look and start', (event) => startOutreach(event.currentTarget, { draft: round.id })), press('Delete the draft', (event) => window.confirm('Delete this draft?') && go(event.currentTarget, '', 'Deleted.', 'DELETE'))], running: [press('Stop', (event) => go(event.currentTarget, 'stop', 'Stopped. What was not sent yet stays here.'))],
       stopped: [press('Go on', (event) => go(event.currentTarget, 'go', 'It goes on.'))], done: [] }[round.state];
     return el('li', { class: 'crm-draft or-row', 'data-id': round.id }, el('div', { class: 'crm-msg-head' }, el('h3', { text: round.name }), el('span', { class: 'crm-chips' }, chip(word, tone))),
       el('p', { class: 'crm-meta' }, many(round.customers, 'customer') + ' · made by ' + round.madeBy + ', ', time(round.madeAt), round.startedAt ? ' · started ' : '', time(round.startedAt)), numbers(round.counts, { round: round.id }, round.name), said,
-      el('div', { class: 'portal-actions' }, buttons, round.state === 'draft' ? null : press('Same choices again', async (event) => { const old = await once(event.currentTarget, said, () => api(BASE + '/rounds/' + encodeURIComponent(round.id))); if (old) newRound(null, old); })));
+      el('div', { class: 'portal-actions' }, buttons, round.state === 'draft' ? null : press('Same choices again', async (event) => { const old = await once(event.currentTarget, said, () => api(BASE + '/rounds/' + encodeURIComponent(round.id))); if (old) startOutreach(null, { old }); })));
   });
-  put_(box, el('div', { class: 'crm-msg-head' }, el('h2', { text: 'Rounds' }), make), el('p', { class: 'crm-meta', text: many(home.people.n, 'person', 'people') + ' saved, ' + home.people.ready + ' may be written to.' }),
-    el('ul', { class: 'portal-list' }, rows.length ? shortList(rows, 'outreach-rounds', 8) : el('li', { class: 'empty', text: 'No round yet. Upload people first, then press New round.' })));
-}
-
-// A new round: who, look, start. old: the round whose choices are taken again.
-async function newRound(opener, old = null) {
-  const said = line(), form = el('form', { class: 'portal-form or-form' }), content = openSheet({ title: 'New round', opener, body: [said, form] });
-  say(said, 'Loading…');
-  let people_;
-  try { [people_] = await Promise.all([api(BASE + '/people?show=ready'), home ? null : load()]); say(said, ''); } catch (error) { say(said, error.message, true); return; }
-  const may = home.customers.filter((one) => one.on), leads = [...new Set(may.map((one) => one.lead).filter(Boolean))].sort();
-  const who = choice('customers', [['all', 'All who may'], ...(leads.length ? [['lead', 'All of one lead']] : []), ['choose', 'Choose']], old?.lead ? 'lead' : old?.asked ? 'choose' : 'all'), lead = choice('lead', leads.map((one) => [one, one]), old?.lead || leads[0]), asked = new Set(old?.asked || []);
-  const boxes = el('fieldset', { class: 'or-boxes' }, el('legend', { text: 'Customers' }), may.map((one) => tick('customer:' + one.id, one.name, asked.has(one.id))));
-  const from = choice('people', [['all', 'Everybody who may be written to'], ...people_.uploads.map((one) => ['upload:' + one.id, one.id + ' (' + one.n + ')']), ['tag', 'One tag']], old?.upload ? 'upload:' + old.upload : old?.tag ? 'tag' : 'all'), tag = el('input', { name: 'tag', maxlength: '60', value: old?.tag || '' });
-  const kind = choice('kind', [['best', 'The best for each'], ['applied', KINDS.applied], ['role', KINDS.role], ['open', KINDS.open]], old?.kind || 'best'), per = choice('per', [1, 3, 5, 10].map((n) => [String(n), String(n)]), old?.per || 5), cv = choice('cv', [['asked', 'Only where the address asks for applications'], ['never', 'Never']], old?.cv || 'asked');
-  const [leadBox, tagBox] = [labelled('Lead', lead), labelled('Tag', tag)], fit = () => { leadBox.hidden = who.value !== 'lead'; boxes.hidden = who.value !== 'choose'; tagBox.hidden = from.value !== 'tag'; };
-  const next = el('button', { type: 'submit', class: 'button primary', text: 'Look at the emails' });
-  form.append(labelled('Customers', who), leadBox, boxes, labelled('People', from, many(people_.count, 'person', 'people') + ' in Ireland may be written to now.'), tagBox, labelled('Message', kind), labelled('Emails for each customer', per), labelled('CV', cv), el('div', { class: 'portal-actions' }, next));
-  form.addEventListener('change', fit);
-  fit();
-  who.focus();
-  form.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const data = { kind: kind.value, per: Number(per.value), cv: cv.value, customers: who.value === 'choose' ? [...boxes.querySelectorAll('input:checked')].map((one) => one.name.slice(9)) : 'all', lead: who.value === 'lead' ? lead.value : '', upload: from.value.startsWith('upload:') ? from.value.slice(7) : '', tag: from.value === 'tag' ? tag.value : '' };
-    if (from.value === 'tag' && !tag.value.trim()) { say(said, 'Write the tag.', true); tag.focus(); return; }
-    const made = await once(next, said, () => api(BASE + '/rounds', { method: 'POST', data }));
-    if (made) await look(content, made.id);
-  });
-}
-const lookAt = (id, opener) => look(openSheet({ title: 'New round', opener, body: [] }), id);
-// The second and third step in the same sheet. Closing it keeps the draft. words: why Start did not work, shown above the list that was read again.
-async function look(content, id, words = '') {
-  const said = line(), progress = el('p', { class: 'crm-meta', role: 'status', text: 'Loading…' }), address = BASE + '/rounds/' + encodeURIComponent(id);
-  content.replaceChildren(progress, said);
-  let round;
-  try {
-    round = await api(address);
-    while (round.done < round.of) {
-      progress.textContent = 'Writing the emails: ' + round.done + ' of ' + round.of + ' customers.';
-      if (!content.isConnected) return load(); // the sheet was closed: the rest is written when the draft is opened again
-      round = await api(address + '/plan', { method: 'POST', data: {}, timeout: 60000 });
-    }
-  } catch (error) { progress.textContent = ''; say(said, error.message, true); content.append(press('Try again', () => look(content, id))); return; }
-  load();
-  const summary = el('div'), list = el('ul', { class: 'portal-list' }), start = el('div', { class: 'or-start' }), first = new Set();
-  const more = press('Show more', async () => { const answer = await once(more, said, () => api(address + '?page=' + (round.page + 1))); if (answer) { round = { ...round, ...answer }; add(answer.mails); } });
-  const again = async () => { try { const { mails, page, ...rest } = await api(address); round = { ...round, ...rest }; sum(); } catch (error) { say(said, error.message, true); } };
-  const add = (mails) => { list.append(...mails.map((mail) => { const isFirst = mail.state !== 'held' && !first.has(mail.kind); if (isFirst) first.add(mail.kind); return mailCard(mail, { open: isFirst, changed: again }); })); more.hidden = list.children.length >= round.counts.planned + round.counts.held || mails.length < PART; };
-  function sum() {
-    const { counts } = round, all = counts.planned + counts.held, waits = round.people.filter((one) => one.waits), bare = round.people.filter((one) => !one.result);
-    const names = (title, rows) => (rows.length ? el('details', { class: 's-fold' }, el('summary', { text: title }), el('ul', { class: 'or-names' }, rows.map((one) => el('li', {}, one.name || 'Customer', one.why || one.waits ? ': ' + (one.why || one.waits) : '', ' ', customerButtons({ id: one.id }))))) : null);
-    put_(summary, el('p', {}, el('strong', { text: many(all, 'email') + ' for ' + many(round.people.length, 'customer') + '.' }), counts.held ? ' ' + many(counts.held, 'email is', 'emails are') + ' not ticked and will not go.' : ''),
-      ...[names(many(round.left.length, 'customer') + ' left out', round.left), names(many(waits.length, 'customer') + ' whose mailbox cannot send yet: their emails wait, or you send them by hand', waits), names(many(bare.length, 'customer') + ' without the sentence about their best result', bare), names('Where they work now: nobody there gets an email', round.people.map((one) => ({ id: one.id, name: one.name, why: one.employer === 'none' ? 'no job now' : one.employer })))].filter(Boolean));
-    const go = el('button', { type: 'button', class: 'button primary', text: 'Start', disabled: !counts.planned, onclick: async () => {
-      const done = await once(go, startSaid, () => api(address + '/start', { method: 'POST', data: { plan: round.plan } }));
-      if (!done) return look(content, id, startSaid.textContent);
-      closeSheet(); await load(); say(top, 'Started.' + (home.state.on ? '' : ' Sending is off: nothing goes out until an owner allows it in Control.')); top.focus();
-    } }), startSaid = line();
-    put_(start, el('p', {}, el('strong', { text: many(counts.planned, 'email') + ', at most ' + round.limits.perMailbox + ' a day from each mailbox, ' + round.limits.perDay + ' a day in all.' }), counts.planned ? ' The last one on about ' + dayLabel(round.lastDay) + '.' : ''), home?.state.on ? null : el('p', { class: 'crm-why', text: 'Sending is off. You can start the round, and nothing goes out until an owner allows it in Control.' }), startSaid, el('div', { class: 'portal-actions' }, go));
-  }
-  sum();
-  add(round.mails);
-  if (!list.children.length) list.append(el('li', { class: 'empty', text: 'Nobody in the list fits. The reasons stand above.' }));
-  content.replaceChildren(summary, said, start, el('h3', { text: 'The emails' }), list, more);
-  summary.tabIndex = -1; summary.focus({ preventScroll: true });
-  if (words) { say(said, words, true); said.focus(); }
+  put_(box, el('h2', { text: 'Rounds' }), el('p', { class: 'crm-meta', text: many(home.people.n, 'person', 'people') + ' saved, ' + home.people.ready + ' may be written to.' }),
+    el('ul', { class: 'portal-list' }, rows.length ? shortList(rows, 'outreach-rounds', 8) : el('li', { class: 'empty', text: 'No round yet. Press Start outreach.' })));
 }
 
 // ---------- People ----------
@@ -226,7 +112,7 @@ async function people() {
     search.addEventListener('input', () => { clearTimeout(wait); wait = setTimeout(() => { ask.q = search.value.trim(); again(); }, 350); });
     showing.addEventListener('change', () => { ask.show = showing.value; again(); });
     upload.addEventListener('change', () => { ask.upload = upload.value; again(); });
-    const add = el('button', { type: 'button', class: 'button primary', text: 'Upload', onclick: async () => { const answer = await once(add, said.people, () => import('/staff-outreach-upload.js')); if (answer) answer.uploadSheet({ opener: add, done: () => { chosen.clear(); again(); load(); } }); } });
+    const add = el('button', { type: 'button', class: 'button secondary', text: 'Upload', onclick: async () => { const answer = await once(add, said.people, () => import('/staff-outreach-upload.js')); if (answer) answer.uploadSheet({ opener: add, done: () => { chosen.clear(); again(); load(); } }); } });
     Object.assign(box, { search, showing, upload, undo, total: el('p', { class: 'crm-counts' }), fill: fillBox(), pages: el('div', { class: 'portal-actions' }) });
     box.append(el('div', { class: 'crm-msg-head' }, el('h2', { text: 'People' }), add), el('div', { class: 'crm-toolbar', role: 'search', 'aria-label': 'Find a person' }, el('label', { class: 'crm-grow' }, 'Search', search), el('label', {}, 'Show', showing), el('label', {}, 'Upload', upload), undo), box.total, said.people, box.fill, lists.people, box.pages);
   }
@@ -372,7 +258,7 @@ export function outreachCard(first) {
     fit();
     put_(box, el('div', { class: 'cd-ws-row' }, el('h3', { text: 'HR emails' }), chip(data.stopped ? 'Mailbox stopped' : !data.on ? 'Off' : !data.employer || data.waits ? 'Waits' : 'On', data.stopped ? 'bad' : data.on && data.employer && !data.waits ? 'good' : 'muted')),
       data.stopped ? el('p', { class: 'crm-why' }, data.stopped, ' ', press('Send again', (event) => put(event.currentTarget, () => api(address + '/go-on', { method: 'POST', data: {} }), 'This mailbox may send again.'))) : null,
-      ...[!data.employer && '"Works now at" is empty: write the company or tick "No job now".', !data.stopped && data.waits, data.resultLost && 'The sentence is not used any more: its line left the confirmed facts.'].filter(Boolean).map((text) => el('p', { class: 'crm-meta', text })), numbers(data.counts, { customer: data.id }, data.name || 'HR emails'), note, el('details', { class: 's-fold' }, el('summary', { text: 'Settings of these emails' }), form));
+      ...[!data.employer && '"Works now at" is empty: write the company or tick "No job now".', !data.stopped && data.waits, data.resultLost && 'The sentence is not used any more: its line left the confirmed facts.'].filter(Boolean).map((text) => el('p', { class: 'crm-meta', text })), numbers(data.counts, { customer: data.id }, data.name || 'HR emails'), note, el('div', { class: 'cd-ws-actions' }, press('Start outreach', (event) => startOutreach(event.currentTarget, { customers: [data.id] }))), el('details', { class: 's-fold' }, el('summary', { text: 'Settings of these emails' }), form));
     if (words) { say(note, words); note.focus(); }
   };
   draw(first);
@@ -383,8 +269,9 @@ export function outreachCard(first) {
 function start(session) {
   if (!root || !bar || !session.can.has('ops')) return;
   for (const id of ['rounds', 'people', 'answers']) parts[id] = el('div', { hidden: true });
-  bar.replaceChildren(tabs, state);
-  root.replaceChildren(top, ...Object.values(parts));
+  mayAllow = session.can.has('settings');
+  bar.replaceChildren(tabs, state, el('button', { type: 'button', class: 'button primary os-begin', text: 'Start outreach', onclick: (event) => startOutreach(event.currentTarget) }));
+  root.replaceChildren(blocks, top, ...Object.values(parts));
   const follow = () => {
     if (location.hash.split('?')[0] !== '#hiring-contacts') return;
     const at = new URLSearchParams(location.hash.split('?')[1] || '');

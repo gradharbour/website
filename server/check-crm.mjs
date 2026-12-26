@@ -1153,7 +1153,7 @@ console.log('Passed the person timeline, reply templates, leads by channel and t
 const exported = await call('/api/staff/crm/export', { headers: owner });
 assert.equal(exported.timeZone, 'Europe/Dublin');
 assert.deepEqual(exported.sheets.map((sheet) => sheet.name), ['Contact messages', 'Session requests', 'Fit checks', 'CV checks', 'Intro calls',
-  '1-on-1 sessions', 'Tasks', 'Applications', 'Service deliverables',
+  '1-on-1 sessions', 'Tasks', 'Applications', 'Service deliverables', 'CV templates',
   'People', 'Companies', 'Deals']);
 for (const sheet of exported.sheets) assert(sheet.rows.every((row) => row.length === sheet.columns.length), sheet.name);
 const contactSheet = exported.sheets[0];

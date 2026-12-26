@@ -130,7 +130,7 @@ async function staffCustomerFile(env, user, id) {
     // From the customer's roles to their CVs, so the indexes on the role are used. A CV belongs to one role, and an
     // application uses a CV of its own role, so looking at that role's application is enough (QA 23 Dec 2026, H10).
     list(`SELECT v.id, v.filename, v.bytes, v.created_at AS createdAt, v.ats_score AS atsScore, ${cvAtsKind('v')} AS atsKind,
-        v.ats_missing_json AS atsMissing, v.ats_detail_json AS atsDetail, v.sha256, m.company, m.role, m.url,
+        v.ats_missing_json AS atsMissing, v.ats_detail_json AS atsDetail, v.made_json AS made, v.sha256, m.company, m.role, m.url,
         EXISTS (SELECT 1 FROM applications a WHERE a.match_id = v.match_id AND a.cv_version_id = v.id) AS sent, (m.review_cv_id = v.id) AS current
       FROM matches m JOIN application_cv_versions v ON v.match_id = m.id WHERE m.candidate_id = ? AND v.candidate_id = ? ORDER BY v.created_at DESC LIMIT 200`, id, id),
     one('SELECT profile_json AS profile FROM application_permissions WHERE candidate_id = ? UNION ALL SELECT profile_json FROM onboarding_drafts WHERE candidate_id = ? LIMIT 1', id, id),
@@ -160,9 +160,9 @@ async function staffCustomerFile(env, user, id) {
         updatedAt: row.updatedAt, updatedBy: row.updatedBy }))[0] || null },
     resumes: {
       uploaded: cvs,
-      tailored: resumes.map(({ atsMissing, atsDetail, sent, current, ...row }) => {
+      tailored: resumes.map(({ atsMissing, atsDetail, made, sent, current, ...row }) => {
         const missing = jsonOr(atsMissing, []);
-        return { ...row, atsMissing: Array.isArray(missing) ? missing : [], atsDetail: jsonOr(atsDetail, null), sent: Boolean(sent), current: Boolean(current) };
+        return { ...row, atsMissing: Array.isArray(missing) ? missing : [], atsDetail: jsonOr(atsDetail, null), made: cvMadeView(made, jsonOr(atsDetail, null)?.writer), sent: Boolean(sent), current: Boolean(current) };
       }),
     },
     account: {

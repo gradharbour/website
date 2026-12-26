@@ -107,6 +107,20 @@ function fromGradHarbour(rawBody, signatureHeader, secret) {
 
 **Before deploy.** The worker has four crons (`0 8 * * *`, `0 7 * * *`, `*/5 * * * *` and `15 * * * *`). The Workers free plan allows 5 crons for the whole account, and other workers on it use some. Deepak confirms the account's cron count before deploy.
 
+## The dashboards of the customers
+
+Owners and admins see how it goes in two places that look and count alike: **Overview** in a customer's window (that customer) and **Customers > Dashboard** (all of them, with one line for each customer; the dropdown Lead narrows all of it). The page can also show Cards or a Table, and this computer remembers the choice.
+
+- **Four numbers:** Applications sent, Interview stage (at an interview now), Offers, Awaiting reply. A press opens the applications a number counts.
+- **Today:** what was sent today against the goal of the day, this week against the weekly goal, the next and the last run, and the last seven days. The goal of a day is a fifth of the weekly goal. Without one it is the most CVs a day, while the tool is on for that customer. In the window Today also holds Start applying, Pause applying and Run now.
+- **Reminders:** interviews ahead or without a date, follow-up days that have come, and open tasks about the customer.
+- **Latest applications** and **Employers' replies:** the newest six of each. "Not clear" opens the email that a person has to sort.
+- **Graphs:** six weeks, where we applied (from the address of the advert) and the kind of job (from words of the title). A bar opens its list.
+
+An answer is a message of the employer that is more than a receipt, the same as on the page Overview. Accounts of the team and accounts that are being deleted are in no number for everybody. The numbers come from one address, `GET /api/staff/board` (`server/customer-board.mjs`), drawn by `dist/staff-board.js`. An open dashboard follows the news by itself; the one of all customers reads what others did at most once a minute. The rules for places and kinds of job stand at the top of the server file. `check-customer-board.mjs` counts every number a second time.
+
+**Pipeline** in the window shows the roles as a list or as a board: To decide, To apply, Applied, Interview, Offer, Closed. A card opens its role, and its menu More sets another status, which the customer sees.
+
 ## Team work
 
 Who does what (`server/team-work.mjs`, migration `0049`). The pages are My work, the Team view, Share out and the menus that give work (`docs/CRM.md`, My work and giving work); each person's days away stand under Team, Team access, "Work", and the values for everybody under Settings, Team work. Until somebody chooses a lead or gives something away, everything stands on the shared list and all other screens work as before.
@@ -146,6 +160,8 @@ ApplyJet finds roles for a customer, builds a tailored CV for each and hands the
 - **Customers:** one line for each customer with a live service or a switch: the state with Start and Pause, what the tool does now, roles to decide, the lead (Team work, above), applications this week against the goal, CVs a day, lowest fit, jobs found and the average CV score of 30 days. A list in a line saves as soon as something is chosen. When somebody else was faster nothing is overwritten: their value stands there, with their name. **More** opens the settings, the customer's window, their runs, their found jobs and their page as they see it.
 - **Up to 100 at once:** tick customers, then Start, Pause, Pause until, Run now, Change, Copy from or Use shared values. First Control says for how many it works and who is left out and why, then one button does it. Preview and result come from the same route. **Lead** in the same bar chooses who is responsible for them: it is no setting of the tool, so it acts at once and has Undo. The note for the writer is about one person, so it is never copied and never set for many.
 - **Settings of one customer:** Search, Rhythm, CV, Letter and More. Every setting of `server/engine-settings.mjs` stands in exactly one place, says whether the value is the customer's own or everybody's, and goes back to the shared one with one press. A setting that no connected tool reads yet says "Not in use yet".
+- **Writer's rules > CV templates:** the three looks of the tool and our own templates, for everybody or for one customer. Owners and admins make, change, archive and choose them. "Read a Word file" takes the look of a `.docx` (at most 2 MB) in the browser: the file is not sent and not kept, and the page says what cannot be taken (columns, tables, pictures, text boxes). A customer gets one in their tab CVs or in their settings under CV ("Template"). What counts: the standard, the values for everybody, the template, the customer's own single values. A change counts from the next CV. A template that somebody uses is archived, not deleted.
+- **What a CV was made with:** each new CV keeps the numbers of the writer's rules, the version of the tool and the template with its values. The tab CVs shows both facts, and a press opens the exact text and the look. Older CVs say "Not written down". The customer sees none of it.
 - **Defaults:** the values for everybody and for the team, among them the owner of the queue, how many customers one run works on, and the cloud runs a day. Owners change them, admins read them.
 - **Runs:** each run with its steps, the roles and CVs it made, what it left out and why, and what waits for a person. A failed one has "Run again".
 - **Older engine**, the folded last row, is the engine from before ApplyJet. A bookings teammate sees only this row, and the server refuses the rest.
@@ -172,7 +188,7 @@ Operations > Hiring contacts (owners and admins). The team writes to people who 
 2. An owner pressed **Allow sending** in Control > HR outreach, with three ticks: the privacy page is live, the solicitor has answered about the licence, and a test email arrived.
 3. A teammate looked at a round and pressed **Start**.
 
-**People > Upload** takes a CSV file or pasted rows. Only Ireland is open. Nobody is written to without a country, a link and a day of the source. **Rounds > New round** has three steps: who, look, start. **Answers** has what came back; one press says what an answer means. A no counts for every customer, for ever. **By role** makes one email for one job, to copy and send by hand.
+**People > Upload** takes a CSV file or pasted rows. Only Ireland is open. Nobody is written to without a country, a link and a day of the source. **Start outreach** (top of the page, the card HR emails, ticked rows on Customers and in Control) is one sheet with four steps: for whom, people, emails, start. It says what still blocks sending and what repairs it. A list is pasted as it is: Excel rows, addresses, or "Name <address>, Company". Closing keeps the draft. **Answers** has what came back; one press says what an answer means. A no counts for every customer, for ever. **By role** makes one email for one job, to copy and send by hand.
 
 **Stop all** (Rounds and Control) works at once and may be pressed by every owner and admin. Only an owner allows sending again. What a mailbox took in the last 3 minutes may still arrive. The site stops by itself when more than 4 in 100 emails of a week come back.
 

@@ -73,9 +73,9 @@ const document = runInNewContext(await readFile(new URL('./common.mjs', import.m
 assert.deepEqual(copy(document.ats), { score: 33, missing: ['Data Analyst', 'Tableau'] });
 assert.ok(document.pdf.byteLength > 0);
 const saveSource = await readFile(new URL('./application-jobs.mjs', import.meta.url), 'utf8');
-assert.match(saveSource, /ats_score,ats_missing_json,ats_kind\) VALUES \(\?,\?,\?,\?,\?,\?,\?,\?,\?\)/);
+assert.match(saveSource, /ats_score,ats_missing_json,ats_kind,made_json\) VALUES \(\?,\?,\?,\?,\?,\?,\?,\?,\?,\?\)/);
 // The engine's score is the share of the employer's listed requirements found, stored as that kind (migration 0022).
-assert.match(saveSource, /ats \? JSON\.stringify\(ats\.missing\) : null,ats \? 'requirements' : null\)/);
+assert.match(saveSource, /ats \? JSON\.stringify\(ats\.missing\) : null,ats \? 'requirements' : null,JSON\.stringify\(\{by:'site'\}\)\)/);
 console.log('Passed CV keyword match: whole-phrase rule, duplicate terms, tailored CV score and storage with each CV version.');
 
 // Synthetic customers and engine rows, shaped like the application service writes them.

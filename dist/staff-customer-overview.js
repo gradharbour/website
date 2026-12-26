@@ -1,27 +1,32 @@
-// The Overview tab of a customer's window (staff-customer-window.js): the path from CV to offer, this week against the goal, what waits for the
-// team, the switch of the applying tool, how to reach the customer, the team's tasks, and what they sent before they had an account.
+// The Overview tab of a customer's window (staff-customer-window.js): their dashboard (staff-board.js) with the switch of the applying tool in
+// Today. Under it who is the lead, what waits for the team, how the applying stands, how to reach the customer, their CVs in numbers, HR emails,
+// the team's tasks, and what they sent before they had an account.
 import { api, dateLabel } from '/portal-shared.js';
+import { boardGraphs, boardNewest, boardReminders, boardReplies, boardTiles, boardToday, nextRunText } from '/staff-board.js';
 import { chart } from '/staff-charts.js';
 import { newTask, whatsappLink } from '/staff-crm-kit.js';
 import { givesWork, openLeads, whose, workName } from '/staff-give.js';
 import { scorer, scoreText } from '/staff-scores.js';
-import { act, applyStatus, average, chip, copyButton, el, engineSave, engineShown, engineStep, facts, fold, later, line, linkedinControl, longDay, meter, note, outLink, part, paying, person,
+import { act, applyStatus, average, chip, copyButton, dayGoalPick, el, engineSave, engineShown, engineStep, facts, fold, later, line, linkedinControl, longDay, note, outLink, part, paying, person,
   plural, reached, shortList, when, words } from '/staff-customer-kit.js';
 
 const DELIVERED = { not_started: 'Not started', in_progress: 'In progress', delivered: 'Delivered' };
 
-// The CVs in numbers, then the way of the roles from found to offer. Each opens the tab it is about, with the list it counts.
+// The CVs in numbers. Each opens the tab it is about.
 function path(pane, detail) {
   const roles = detail.applications;
   const cv = detail.deliverables.find((item) => item.service === 'cv');
   const scores = roles.filter((item) => item.cvVersionId && Number.isFinite(item.atsScore) && item.atsKind !== 'requirements').map((item) => item.atsScore);
-  const count = (step) => roles.filter((item) => reached(item)[step]).length;
   const steps = [cv ? ['CV rewrite', DELIVERED[cv.status], 'services'] : null, ['Tailored CVs', String(roles.filter((item) => item.cvVersionId).length), 'resume'], scores.length ? [scorer('ats-hound') + ', average', String(average(scores)), 'resume'] : null].filter(Boolean);
-  return [el('ol', { class: 'cd-path', 'aria-label': 'Their CVs' }, steps.map(([label, value, tab]) => el('li', {},
-    el('button', { type: 'button', 'aria-label': label + ': ' + value, onclick: () => pane.go(tab) }, el('strong', { text: value }), el('span', { text: label }))))),
-  part('', chart({ id: 'customer', title: 'From found to offer', lying: true, empty: 'No role was found for this customer yet.', parts: [{ name: 'Roles', tone: 'main' }], open: ({ filter }) => pane.go('jobs', { filter }),
-    rows: [['Found', roles.length, 'all'], ['Chosen', count('approved'), 'chosen'], ['Applied', count('submitted'), 'applied'], ['Answered', count('reply'), 'reply'], ['Interviews', count('interview'), 'interview'], ['Offers', count('offer'), 'offer']]
-      .map(([name, value, filter]) => ({ name, n: [value], filter })) }))];
+  return el('ol', { class: 'cd-path', 'aria-label': 'Their CVs' }, steps.map(([label, value, tab]) => el('li', {},
+    el('button', { type: 'button', 'aria-label': label + ': ' + value, onclick: () => pane.go(tab) }, el('strong', { text: value }), el('span', { text: label })))));
+}
+// The way of the roles from found to offer, each bar with the list it counts.
+function steps(pane, { applications: roles }) {
+  const count = (step) => roles.filter((item) => reached(item)[step]).length;
+  return part('', chart({ id: 'customer', title: 'From found to offer', lying: true, empty: 'No role was found for this customer yet.', parts: [{ name: 'Roles', tone: 'main' }], open: ({ filter }) => pane.go('jobs', { filter }),
+    rows: [['Found', roles.length, 'all'], ['Chosen', count('approved'), 'chosen'], ['Applied', count('submitted'), 'applied'], ['Answered', roles.filter((item) => item.answered).length, 'reply'], ['Interviews', count('interview'), 'interview'], ['Offers', count('offer'), 'offer']]
+      .map(([name, value, filter]) => ({ name, n: [value], filter })) }));
 }
 
 // The settings of the applying tool have one place, the sheet of Control. It opens beside the page, so this window makes room for it.
@@ -53,13 +58,6 @@ function lead(pane) {
   return el('div', { class: 'cd-ws-lead' }, el('span', { class: 'cd-ws-lead-name', text: 'Lead' }), change, print);
 }
 
-function week(pane) {
-  const { row } = pane, goal = row.weeklyGoal || 0;
-  return part('This week', el('p', { class: 'cd-ws-big', text: goal ? row.appliedThisWeek + ' of ' + goal + ' applied' : row.appliedThisWeek + ' applied' }),
-    goal ? meter(row.appliedThisWeek / goal, 'This week toward the goal', row.appliedThisWeek >= goal ? 'good' : '') : note('No weekly goal yet.'),
-    row.team || row.deleting ? null : el('div', { class: 'cd-ws-actions' }, act(goal ? 'Change the goal' : 'Set a weekly goal', () => settings(pane, 'rhythm'))));
-}
-
 // What waits for the team, each with the place where it is done. The server writes the lines (behind in customer-services.mjs).
 function todo(pane) {
   const { row } = pane;
@@ -80,44 +78,76 @@ function switches(row, auto) {
   if (agreed) return 'The tool is off here. Their applications are on in Details.';
   return auto.running ? 'Their applications are off in Details, so nothing is done. The tool is on here.' : 'Their applications are off in Details, and the tool is off here.';
 }
-function engine(pane, first) {
-  const { row } = pane;
-  const box = part('Applying for them');
+// The button and what it did stand in Today (press), how it stands and what is missing on a card of its own (box).
+// redraw: the dashboard again with new numbers, after a press here.
+function engine(pane, redraw) {
+  let last = null; // the switch as it was heard last. The customer's line (pane.row) is another one after every change, so it is never kept here.
+  let next = null; // when it works again (nextRun of the dashboard's answer)
+  const press = el('div', { class: 'cb-press' }), box = part('Applying for them');
   const said = el('p', { class: 'cd-said', role: 'status', tabindex: '-1' });
+  const tell = (text, error = false) => { said.textContent = text; said.toggleAttribute('data-error', error); };
+  // When it works again is another time now. What the press did is saved, so numbers that do not come change nothing here.
+  const again = async () => { const board = await pane.again('board').catch(() => null); if (!board) return; next = board.customers[0]?.nextRun; show(last); redraw(board); };
   const show = (auto) => {
-    const { action, label, can } = engineStep(auto);
+    const { action, label, can } = engineStep(auto), works = auto.running && auto.state === 'running', { row } = pane;
+    last = auto;
     row.autopilotState = { ...row.autopilotState, ...auto };
-    const save = async (data, done) => {
-      const answer = await engineSave(pane.id, auto.version, data);
-      show(answer);
-      pane.changed();
-      return done;
-    };
-    const press = act(label, async () => {
-      press.disabled = true;
-      said.textContent = '';
-      said.removeAttribute('data-error');
-      try { said.textContent = await save({ action }, action === 'pause' ? 'Paused. Nothing new goes out for this customer.' : 'Started. The next run works for this customer.'); }
-      catch (error) {
-        said.textContent = error.message;
-        said.setAttribute('data-error', '');
+    const step = act(label, async () => {
+      step.disabled = true;
+      tell('');
+      try {
+        show(await engineSave(pane.id, auto.version, { action }));
+        pane.changed();
+        tell(action === 'pause' ? 'Paused. Nothing new goes out for this customer.' : 'Started. The next run works for this customer.');
+        await again();
+      } catch (error) {
+        tell(error.message, true);
         // Somebody else changed it: the switch as it stands now, with the reason still under it.
-        await pane.again('autopilot').then(show, () => { press.disabled = false; });
+        await pane.again('autopilot').then(show, () => { step.disabled = false; });
       }
       said.focus();
     }, { class: 'button ' + (action === 'pause' ? 'secondary' : 'primary') + ' compact', disabled: can ? null : true });
-    const run = auto.lastRun;
-    const [word, tone] = applyStatus(row);
+    const run = works && !['now', 'asked'].includes(next?.state) ? act('Run now', async () => {
+      run.disabled = true;
+      tell('');
+      try {
+        const { asked, refused } = await api('/api/staff/engine/orders', { method: 'POST', data: { kind: 'run', customers: [pane.id] } });
+        if (!asked.length) throw new Error(refused[0]?.why || 'Nothing was asked for.');
+        run.remove();
+        tell('Asked for. The next free computer starts the run.');
+        pane.changed();
+        await again();
+      } catch (error) { run.disabled = false; tell(error.message, true); }
+      said.focus();
+    }, { class: 'button primary compact' }) : null;
+    press.replaceChildren(el('div', { class: 'cd-ws-actions' }, run, step, act(row.weeklyGoal ? 'Change the weekly goal' : 'Set a weekly goal', () => settings(pane, 'rhythm'))), said);
+    const { lastRun } = auto, [word, tone] = applyStatus(row);
     box.replaceChildren(el('div', { class: 'cd-ws-row' }, el('h3', { text: 'Applying for them' }), chip(word, tone)), note(switches(row, auto)),
       ...(can || !auto.missing?.length ? [] : [el('ul', { class: 'cd-needs' }, auto.missing.map((text) => el('li', { text })))]),
-      facts([['Last run', run ? when(run.finishedAt) + ' · ' + (run.found ?? 0) + ' found · ' + plural(run.built ?? 0, 'CV') + ' made' + (run.avgAts == null ? '' : ' · average ' + scoreText(run.avgAts, 'ats-hound')) : 'None yet'],
+      facts([['The last run', lastRun ? (lastRun.found ?? 0) + ' found · ' + plural(lastRun.built ?? 0, 'CV') + ' made' + (lastRun.avgAts == null ? '' : ' · average ' + scoreText(lastRun.avgAts, 'ats-hound')) : ''],
         ['Employer emails', auto.mailbox ? 'Read from their job mailbox' : auto.mailboxReconnect ? 'Mailbox has to be connected again' : 'No job mailbox connected', auto.mailboxReconnect ? 'warn' : '']]),
-      ...(run?.problems?.length ? [fold('Problems in the last run', String(run.problems.length), () => el('ul', { class: 'cd-needs' }, run.problems.map((text) => el('li', { text }))))] : []),
-      el('div', { class: 'cd-ws-actions' }, press, act('Settings', () => settings(pane, 'search')),
-        row.serviceMode === 'active' ? null : act('Details', () => pane.go('details'))), said);
+      ...(lastRun?.problems?.length ? [fold('Problems in the last run', String(lastRun.problems.length), () => el('ul', { class: 'cd-needs' }, lastRun.problems.map((text) => el('li', { text }))))] : []),
+      el('div', { class: 'cd-ws-actions' }, act('Settings', () => settings(pane, 'search')),
+        row.serviceMode === 'active' ? null : act('Details', () => pane.go('details'))));
   };
-  show(first);
-  return box;
+  const load = () => Promise.all([pane.ask('autopilot'), pane.ask('board').catch(() => null)]).then(([auto, board]) => { next = board?.customers[0]?.nextRun; show(auto); }, (error) => press.replaceChildren(el('p', { class: 'cd-said', role: 'alert', 'data-error': true, text: 'The switch did not load: ' + error.message }), act('Try again', load)));
+  load();
+  return { press, box, again };
+}
+
+// ---------- The dashboard ----------
+function dashboard(pane, board, tool) {
+  const { row } = pane, [own] = board.customers;
+  const leave = (event, detail) => { document.querySelector('.cd-ws').close(); document.dispatchEvent(new CustomEvent(event, { detail })); }; // a task and an email open beside the page
+  const how = { one: true, list: (name, filter, only) => pane.go('jobs', { filter: filter === 'answered' ? 'reply' : filter, only: only && { ...only, name } }), role: (item) => pane.go('jobs', { job: item.role }),
+    task: ({ id }) => leave('gh:open-task', { id }), mail: ({ mail }) => leave('gh:open-task', { id: 'mail-' + mail }) };
+  const auto = row.autopilotState || {};
+  const next = !tool ? '' : auto.state === 'running' ? nextRunText(own?.nextRun, board.tool.on) : auto.pausedUntil || own?.pausedUntil ? longDay(auto.pausedUntil || own.pausedUntil) : 'Not started';
+  const places = own?.places ? el('span', { class: 'cb-places', text: own.places }) : '';
+  return el('div', { class: 'cb' }, boardTiles(board, how), el('div', { class: 'cb-grid' },
+    boardToday(board, how, { run: [...(tool && own ? [['Goal a day', dayGoalPick(own, row.name || row.email, board.dayGoals, { say: (text, error) => pane.say(text, error), done: tool.again })]] : []), ['Next run', next], ['Last run', tool ? own?.lastRun ? when(own.lastRun) : 'None yet' : ''], ['Places', places]],
+      buttons: tool ? tool.press : row.team || row.deleting ? null : el('div', { class: 'cd-ws-actions' }, act(row.weeklyGoal ? 'Change the weekly goal' : 'Set a weekly goal', () => settings(pane, 'rhythm'))) }),
+    boardReminders(board, how), boardNewest(board, how), boardReplies(board, how), ...boardGraphs(board, how), later(() => pane.ask('progress'), (detail) => steps(pane, detail), 'the steps')));
 }
 
 // ---------- The customer ----------
@@ -156,12 +186,13 @@ function before({ earlyAccessAt, leads, enquiries }) {
 }
 
 export function overviewTab(pane) {
-  const { row } = pane;
+  const { row } = pane, numbers = el('div', { class: 'cd-later' }), tool = engineShown(row) ? engine(pane, (board) => numbers.replaceChildren(dashboard(pane, board, tool))) : null;
+  numbers.append(later(() => pane.ask('board'), (board) => dashboard(pane, board, tool), 'the numbers'));
   return [
+    numbers,
     lead(pane),
-    later(() => pane.ask('progress'), (detail) => path(pane, detail), 'the numbers'),
-    el('div', { class: 'cd-ws-grid' }, week(pane), todo(pane)),
-    el('div', { class: 'cd-ws-grid' }, engineShown(row) ? later(() => pane.ask('autopilot'), (auto) => engine(pane, auto), 'the switch') : null, later(() => pane.ask('file'), (file) => contact(pane, file), 'the contact details')),
+    el('div', { class: 'cd-ws-grid' }, todo(pane), tool?.box, later(() => pane.ask('file'), (file) => contact(pane, file), 'the contact details')),
+    later(() => pane.ask('progress'), (detail) => path(pane, detail), 'the CVs in numbers'),
     engineShown(row) ? later(() => Promise.all([import('/staff-outreach.js'), api('/api/staff/outreach/customers/' + encodeURIComponent(pane.id))]), ([screen, card]) => screen.outreachCard(card), 'the HR emails') : null,
     later(() => pane.ask('file'), (file) => [tasks(pane, file.tasks), before(file.before)], 'tasks'),
   ];

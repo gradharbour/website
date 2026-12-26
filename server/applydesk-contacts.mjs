@@ -16,7 +16,7 @@
 //   GET  /api/staff/hiring-contacts           'ops' -> { roles: [{ ...role, contacts: [{ ...contact, sent, lastSent, missing }] }], counts }
 //   POST /api/staff/hiring-contacts/do-not-contact   'ops' { contactId } or { email }, reason?, company? -> { optedOut: true }
 // Contract record: { email, full_name, title, company, company_domain, kind: hr|talent|hiring-manager|inbox|other,
-//   verification: printed|vendor|pattern|unknown, source, do_not_contact, opted_out_at, company_size?, country?, source_url?, source_on? }. The last three say where the address is from: without them nobody writes to it. A record with
+//   verification: printed|vendor|pattern|unknown, source, do_not_contact, opted_out_at, company_size?, country?, source_url?, source_on?, ask? }. Country and source say where the address is from: without them nobody writes to it. ask is the number of the team's wish that found it. A record with
 //   do_not_contact true or an opted_out_at is never stored: it puts the address on the do-not-contact list and removes any copy.
 
 const HC_KINDS = { hr: 'HR', talent: 'Talent', 'hiring-manager': 'Hiring manager', inbox: 'Hiring inbox', other: 'Other' };
@@ -142,7 +142,9 @@ function hcCheckContact(record) {
   // Where the address is from. A value that is none is left out, not a reason to refuse the row: older versions do not send it.
   const link = text(record.source_url, 500), day = text(record.source_on, 10), land = text(record.country, 2);
   const from = { country: /^[a-z]{2}$/i.test(land || '') ? land.toUpperCase() : null, sourceUrl: /^https?:\/\/[^\s@]+$/i.test(link || '') ? link : null, sourceOn: /^\d{4}-\d{2}-\d{2}$/.test(day || '') && !Number.isNaN(Date.parse(day)) ? day : null };
-  return { ok: true, contact: { email, fullName, title, company, companyDomain: hcSite(companyDomain) || companyDomain, kind: record.kind,
+  // The number of the team's wish that found this person: a round can then take exactly these.
+  const tag = Number.isInteger(record.ask) && record.ask > 0 ? 'Search ' + record.ask : null;
+  return { ok: true, contact: { email, fullName, title, company, tag, companyDomain: hcSite(companyDomain) || companyDomain, kind: record.kind,
     jobFunction: record.kind === 'hiring-manager' ? hcFunction(title) : null, verification: record.verification, source, ...from } };
 }
 
@@ -164,7 +166,7 @@ async function hcAgentPush(request, env, agent) {
     const part = emails.slice(i, i + 50);
     const marks = part.map(() => '?').join(',');
     for (const row of await all(stmt(db, `SELECT id, email, full_name AS fullName, title, company, company_domain AS companyDomain, kind,
-        job_function AS jobFunction, verification, source, country, source_url AS sourceUrl, source_on AS sourceOn, upload_id AS upload FROM hiring_contacts WHERE email IN (${marks})`, ...part))) existing.set(row.email.toLowerCase(), row);
+        job_function AS jobFunction, verification, source, country, source_url AS sourceUrl, source_on AS sourceOn, tag, upload_id AS upload FROM hiring_contacts WHERE email IN (${marks})`, ...part))) existing.set(row.email.toLowerCase(), row);
     for (const row of await all(stmt(db, `SELECT email FROM hiring_contact_optouts WHERE email IN (${marks})`, ...part))) optedOut.add(row.email.toLowerCase());
     // Somebody who was deleted or erased: only a hash of the address stays (crm-records.mjs).
     const hashes = await Promise.all(part.map(recHash));
@@ -207,18 +209,19 @@ async function hcAgentPush(request, env, agent) {
     const old = existing.get(email);
     // What a person uploaded is never written over: only its empty boxes are filled. Where an address is from is filled once and stays, for every row.
     for (const key of ['country', 'sourceUrl', 'sourceOn']) if (old?.[key]) contact[key] = old[key];
+    if (old?.tag && !(contact.tag && old.tag.startsWith('Search '))) contact.tag = old.tag; // a tag of the team stays, the newest wish has the people it found
     if (old?.upload) for (const key of ['fullName', 'title', 'company', 'companyDomain', 'kind', 'jobFunction', 'verification', 'source']) if (old[key]) contact[key] = old[key];
-    const same = old && ['fullName', 'title', 'company', 'companyDomain', 'kind', 'jobFunction', 'verification', 'source', 'country', 'sourceUrl', 'sourceOn']
+    const same = old && ['fullName', 'title', 'company', 'companyDomain', 'kind', 'jobFunction', 'verification', 'source', 'country', 'sourceUrl', 'sourceOn', 'tag']
       .every((key) => (old[key] ?? null) === (contact[key] ?? null));
     if (same) { results.push({ email, state: 'unchanged' }); counts.unchanged++; continue; }
     writes.push(stmt(db, `INSERT INTO hiring_contacts (id, email, full_name, title, company, company_domain, kind, job_function, verification, source, synced_by,
-        created_at, updated_at, company_key, country, source_url, source_on) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12, ?13, ?14, ?15, ?16)
+        created_at, updated_at, company_key, country, source_url, source_on, tag) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12, ?13, ?14, ?15, ?16, ?17)
       ON CONFLICT(email) DO UPDATE SET full_name = excluded.full_name, title = excluded.title, company = excluded.company,
         company_domain = excluded.company_domain, kind = excluded.kind, job_function = excluded.job_function, verification = excluded.verification,
         source = excluded.source, synced_by = excluded.synced_by, updated_at = excluded.updated_at, company_key = excluded.company_key,
-        country = excluded.country, source_url = excluded.source_url, source_on = excluded.source_on`,
+        country = excluded.country, source_url = excluded.source_url, source_on = excluded.source_on, tag = excluded.tag`,
     old?.id || crypto.randomUUID(), email, contact.fullName, contact.title, contact.company, contact.companyDomain, contact.kind, contact.jobFunction,
-    contact.verification, contact.source, actor, at, hcCompanyKey(contact.company), contact.country, contact.sourceUrl, contact.sourceOn));
+    contact.verification, contact.source, actor, at, hcCompanyKey(contact.company), contact.country, contact.sourceUrl, contact.sourceOn, contact.tag));
     results.push({ email, state: old ? 'updated' : 'created' });
     counts[old ? 'updated' : 'created']++;
   }

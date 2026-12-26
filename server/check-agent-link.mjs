@@ -244,7 +244,12 @@ await upload(hex(20), { 'x-ats-score': '' }, 422);
 await upload(hex(20), { 'x-ats-score': '101' }, 422);
 await upload(hex(20), { 'x-job-url': 'https://jobs.example.com/unknown' }, 404);
 await upload(hex(20), { 'x-candidate-email': 'bob@example.com' }, 404);
+// A file that still says what made it is refused, and nothing of it is kept (server/file-traces.mjs, check-file-traces.mjs).
+const telling = Buffer.from(pdf.toString().replace('startxref', '<< /Producer (LibreOffice) >>\nstartxref'));
+assert.match((await upload(hex(20), { 'x-content-sha256': createHash('sha256').update(telling).digest('hex') }, 422, telling)).error, /still says what it was made with: the PDF has Producer/);
+assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM application_cv_versions').get().n, 0);
 const cv = await upload(hex(20), {}, 201);
+assert.equal(sql.prepare('SELECT files_checked AS n FROM application_cv_versions WHERE id = ?').get(cv.id).n, 1, 'the server looked and found none');
 assert.equal(cv.atsScore, 86);
 assert.deepEqual({ ...sql.prepare('SELECT sha256, ats_score AS score, candidate_id AS person FROM application_cv_versions WHERE id = ?').get(cv.id) },
   { sha256: sha, score: 86, person: 'alice' });
@@ -285,6 +290,8 @@ await word(cv.id, { 'content-type': 'application/pdf' }, 415);
 await word(cv.id, {}, 422, pdf);
 const noDocument = zip(['[Content_Types].xml', 'word/styles.xml']);
 await word(cv.id, { 'x-content-sha256': createHash('sha256').update(noDocument).digest('hex') }, 422, noDocument);
+const traced = zip(['[Content_Types].xml', 'word/document.xml', 'docProps/app.xml']);
+assert.match((await word(cv.id, { 'x-content-sha256': createHash('sha256').update(traced).digest('hex') }, 422, traced)).error, /it has the part docProps\/app\.xml/);
 await word(cv.id, { 'x-content-sha256': 'a'.repeat(64) }, 422);
 await word(cv.id, { 'x-content-sha256': '' }, 422);
 await word(cv.id, { 'x-candidate-email': 'bob@example.com' }, 404);
@@ -661,11 +668,12 @@ console.log('Passed paid services for agents: no service no roster or new work, 
 
 // Past applications (past: true): sent on or before the day the person joined, with the CV that was sent when Apply
 // Desk kept it. Dates, the status and its date go in as they happened; the job counts as approved on the day it was sent.
-const erinPdf = Buffer.concat([pdf, Buffer.from('\n\n')]);
+const erinPdf = Buffer.from(pdf.toString().replace('startxref', '<< /Producer (Writer) >>\nstartxref')); // what an employer got stays as it was, and is not marked as checked
 const erinSha = createHash('sha256').update(erinPdf).digest('hex');
 const erinCv = await agent('/api/agent/cv', { method: 'PUT', body: erinPdf, headers: { 'content-type': 'application/pdf', 'x-record-key': hex(210),
   'x-candidate-id': 'erin', 'x-candidate-email': 'erin@example.com', 'x-job-url': erinJob(1), 'x-content-sha256': erinSha, 'x-ats-score': '77', 'x-past-application': 'true',
   'x-filename': 'erin-cv-example-media.pdf' } }, 201);
+assert.equal(sql.prepare('SELECT files_checked AS n FROM application_cv_versions WHERE id = ?').get(erinCv.id).n, 0);
 const past = (key, n, extra = {}) => ({ key, kind: 'application', past: true, ...E, url: erinJob(n), submittedOn: dublinDay(-20), ...extra });
 for (const [bad, expected] of [
   [{ submittedOn: dublinDay(-9), cvSha256: erinSha }, /on or before .*the day this person joined/],

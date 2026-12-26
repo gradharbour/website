@@ -56,6 +56,7 @@ import batch  # noqa: E402
 import db  # noqa: E402
 import demo_papers  # noqa: E402
 import gradharbour as gh  # noqa: E402
+import truth  # noqa: E402
 import ws  # noqa: E402
 
 gh.WAITS = (float(os.environ.get("TEST_WAITS") or 0.05),) * 3
@@ -247,9 +248,15 @@ def word(data, id, company, *changes):
             text = theirs(old.read(item), id) if item.filename.endswith(".xml") else old.read(item)
             for a, b in changes if item.filename == "word/document.xml" else ():
                 text = text.replace(a.encode(), b.encode())
+            if item.filename == "docProps/core.xml":             # so that every file is different
+                text = text.replace(b"</cp:coreProperties>", f"<dc:subject>{id} {company}</dc:subject></cp:coreProperties>".encode())
             new.writestr(item, text)
-        new.comment = f"{id} {company}".encode()                 # so that every file is different
-    return out.getvalue()
+    # As the builders leave it: GradHarbour refuses a file that says what made it.
+    with tempfile.TemporaryDirectory() as tmp:
+        path = pathlib.Path(tmp, "word.docx")
+        path.write_bytes(out.getvalue())
+        truth.tidy(str(path), PEOPLE[id][0])
+        return path.read_bytes()
 
 
 class OneCustomer(World):
@@ -767,6 +774,44 @@ class Limits(World):
         (folder / "Letter-globex.pdf").write_bytes(pdf("p-nora Globex letter"))
         self.assertEqual(self.push(), ({("cv", other): "updated"}, [], []))
         self.assertEqual(self.there("p-nora")["cvs"][1]["letterPdf"], sha((folder / "Letter-globex.pdf").read_bytes()))
+
+    def test_opened_in_word(self):
+        """a letter that somebody opened in Word goes clean, and the file on this computer stays the one that was approved. A file that still says what made it is
+        refused with the reason in the report, and what belongs to the CV goes all the same"""
+        self.customers("p-nora")
+        folder = self.home / "clients" / "nora-byrne" / "resumes"
+
+        def change(path, **parts):
+            was = path.stat()
+            with zipfile.ZipFile(path) as z:
+                kept = {n: z.read(n) for n in z.namelist()}
+            kept.update({k.replace("__", "/") + ".xml": v for k, v in parts.items()})
+            with zipfile.ZipFile(path, "w") as z:
+                for n, data in kept.items():
+                    z.writestr(n, data)
+            os.utime(path, ns=(was.st_atime_ns, was.st_mtime_ns))        # its PDF stays, also on a computer without LibreOffice
+        job = self.job("p-nora", "Acme Foods")
+        letter = folder / "Letter-acme-foods.docx"
+        change(letter, docProps__app=b"<Properties><Application>Microsoft Office Word</Application></Properties>")
+        before = letter.read_bytes()
+        self.assertEqual(self.push(), ({("match", job): "created", ("cv", job): "created"}, [], []))
+        cv, = self.there("p-nora")["cvs"]
+        self.assertTrue(cv["letterDocx"] and cv["letterPdf"])
+        self.assertEqual(letter.read_bytes(), before)
+        self.assertEqual(self.push(), ({}, [], []))
+
+        other = self.job("p-nora", "Globex")
+        change(folder / "Letter-globex.docx", word__comments=b'<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>')
+        rows = self.tool("push", "--all", "--send", ok=False)["clients"]
+        self.assertIn("it has the part word/comments.xml", " ".join(x["text"] for r in rows for x in r["did"] if x["state"] == "rejected"))
+        self.assertEqual(self.push(), ({}, [], []))              # said once: the CV has its place
+
+        third = self.job("p-nora", "Initech")
+        with unittest.mock.patch.object(gh.Job, "clean", lambda job, docx: before if docx.name.startswith("CV") else docx.read_bytes()):
+            rows = self.tool("push", "--all", "--send", ok=False)["clients"]
+        self.assertIn("docProps/app.xml", " ".join(x["text"] for r in rows for x in r["did"] if x["state"] == "rejected"))
+        self.assertTrue(self.there("p-nora")["cvs"][2]["letterDocx"], "the letter goes although the Word copy was refused")
+        self.assertEqual(self.push()[0], {("cv", third): "updated"})      # and the Word copy goes as soon as it may
 
     def test_words(self):
         """the words of a CV go with it, what would raise its score, and its weak lines. A page that was changed after the Word file was made does not"""

@@ -11,28 +11,29 @@ export const LEVELS = { intern: 'Internship', graduate: 'Graduate', junior: 'Jun
 const WAYS = { remote: 'Remote', hybrid: 'Hybrid', office: 'On site' };
 const LOOK = { sources: 'Employers it knows', companies: 'All company job boards', sites: 'Job sites' };
 const REPEATS = { '': 'Once', morning: 'Weekdays at 06:30', twice: 'Weekdays at 06:30 and 13:00' };
-const STATE = { waiting: ['Waiting', 'info'], taken: ['Being done', 'info'], done: ['Done', 'good'], failed: ['Not possible', 'bad'], cancelled: ['Cancelled', 'muted'] };
+export const STATE = { waiting: ['Waiting', 'info'], taken: ['Being done', 'info'], done: ['Done', 'good'], failed: ['Not possible', 'bad'], cancelled: ['Cancelled', 'muted'] };
 // kind: [the choice, the label of its box or none, the words before what was asked]
 const KINDS = { search: ['Search for jobs', '', 'Job search: '], employer: ['Read one employer', 'Careers page or website', 'One employer: '],
-  contacts: ['Find HR emails of an employer', 'Employer’s website', 'HR emails: '], project: ['Read every employer again', '', 'Every employer again'] };
+  contacts: ['Find HR emails of an employer', 'Employer’s website', 'HR emails: '], project: ['Read every employer again', '', 'Every employer again'],
+  people: ['Find people who hire', '', 'People who hire: '] }; // asked for in Start outreach (staff-outreach-start.js)
 // What a search says, in the order it is shown: [field, words, how to write its value]
 const named = (names) => (list) => list.map((one) => names[one] || one).join(', ');
 const plain = (list) => list.join(', ');
 const yes = (on) => (on ? 'Yes' : 'No');
-const PARTS = [['titles', 'Job titles', plain], ['similar', 'Also similar titles', yes], ['places', 'Places', plain], ['levels', 'Level', named(LEVELS)], ['ways', 'Way of working', named(WAYS)],
+const PARTS = [['titles', 'Job titles', plain], ['roles', 'Job titles', plain], ['companies', 'Websites', plain], ['similar', 'Also similar titles', yes], ['places', 'Places', plain], ['levels', 'Level', named(LEVELS)], ['ways', 'Way of working', named(WAYS)],
   ['days', 'Posted', (days) => (days ? 'in the last ' + (days === 1 ? 'day' : days + ' days') : 'any time')], ['languages', 'Languages', plain], ['skills', 'Skills', plain], ['skip', 'Never titles with', plain], ['employers', 'Also these employers', plain],
-  ['look', 'Where to look', named(LOOK)], ['most', 'At most', (most) => (most ? most + ' jobs' : 'all of them')]];
+  ['look', 'Where to look', named(LOOK)], ['most', 'At most', (most, ask) => (most ? most + (ask.titles ? ' jobs' : ' people') : 'all of them')]];
 const number = (value) => Number(value || 0).toLocaleString('en-IE');
 const splitList = (text) => String(text || '').split(',').map((one) => one.trim()).filter(Boolean);
 const choices = (names) => Object.entries(names).map(([value, label]) => ({ value, label }));
 const options = (names, chosen = '') => Object.entries(names).map(([value, text]) => el('option', { value, text, selected: value === chosen }));
 const action = (text, onclick, primary = false) => el('button', { type: 'button', class: 'button ' + (primary ? 'primary' : 'secondary'), text, onclick });
 // A search in full or in short, as one line.
-const askName = (ask) => {
-  const titles = ask.ask?.titles || [ask.value], places = ask.ask?.places || [ask.place].filter(Boolean), some = (list) => list.slice(0, 2).join(', ') + (list.length > 2 ? ' and ' + (list.length - 2) + ' more' : '');
+export const askName = (ask) => {
+  const titles = ask.ask?.titles || (ask.kind === 'people' ? ask.ask.roles || ask.ask.companies || [] : [ask.value]), places = ask.ask?.places || [ask.place].filter(Boolean), some = (list) => list.slice(0, 2).join(', ') + (list.length > 2 ? ' and ' + (list.length - 2) + ' more' : '');
   return KINDS[ask.kind][2] + (ask.kind === 'project' ? '' : some(titles)) + (places.length ? ' in ' + some(places) : '');
 };
-const factList = (ask) => el('dl', { class: 'jf-facts' }, PARTS.filter(([key]) => ask[key] !== undefined).flatMap(([key, label, words]) => [el('dt', { text: label }), el('dd', { text: words(ask[key]) })]));
+export const factList = (ask) => el('dl', { class: 'jf-facts' }, PARTS.filter(([key]) => ask[key] !== undefined).flatMap(([key, label, words]) => [el('dt', { text: label }), el('dd', { text: words(ask[key], ask) })]));
 
 export function jobRequests({ onDone = () => {} } = {}) {
   const feedback = el('p', { class: 'portal-feedback', id: 'jf-ask-feedback', role: 'status', tabindex: '-1', hidden: true });
@@ -92,7 +93,7 @@ export function jobRequests({ onDone = () => {} } = {}) {
     paint([ask, ...asks.filter((item) => item.id !== ask.id)]);
     return ask;
   }
-  const kind = el('select', { name: 'kind' }, Object.entries(KINDS).map(([value, [text]]) => el('option', { value, text })));
+  const kind = el('select', { name: 'kind' }, Object.entries(KINDS).filter(([value]) => value !== 'people').map(([value, [text]]) => el('option', { value, text })));
   const valueName = el('span', { text: KINDS.employer[1] });
   const value = el('input', { name: 'value', maxlength: '200', autocomplete: 'off' });
   const valueLabel = el('label', { class: 'crm-grow' }, valueName, value);

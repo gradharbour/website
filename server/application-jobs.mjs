@@ -114,15 +114,16 @@ async function serviceSaveDocument(env, row, job, profile) {
   ]);
   await env.BUCKET.put(cvKey(cvId),pdf,{ httpMetadata:{ contentType:PDF_TYPE } });
   await batch(db, [
-    stmt(db, 'INSERT OR IGNORE INTO application_cv_versions(id,candidate_id,match_id,filename,bytes,created_at,ats_score,ats_missing_json,ats_kind) VALUES (?,?,?,?,?,?,?,?,?)',
-      cvId,row.candidate_id,row.id,filename,pdf.byteLength,date,ats?.score ?? null,ats ? JSON.stringify(ats.missing) : null,ats ? 'requirements' : null),
+    stmt(db, 'INSERT OR IGNORE INTO application_cv_versions(id,candidate_id,match_id,filename,bytes,created_at,ats_score,ats_missing_json,ats_kind,made_json) VALUES (?,?,?,?,?,?,?,?,?,?)',
+      cvId,row.candidate_id,row.id,filename,pdf.byteLength,date,ats?.score ?? null,ats ? JSON.stringify(ats.missing) : null,ats ? 'requirements' : null,JSON.stringify({by:'site'})),
     stmt(db, 'UPDATE delegated_work SET cv_id=?,cv_hash=?,cover_text=?,cover_hash=? WHERE id=?',cvId,hash,cover,coverHash,row.id),
     stmt(db, 'DELETE FROM cv_cleanup WHERE id=?',cvId),
   ]);
   // The Word copy forms get (audit item 66), kept with the version like an ApplyJet upload.
   await env.BUCKET.put(cvDocxKey(cvId),docx,{ httpMetadata:{ contentType:DOCX_TYPE } });
-  await run(stmt(db, 'UPDATE application_cv_versions SET docx_key=?,docx_filename=?,docx_bytes=?,docx_sha256=? WHERE id=? AND docx_sha256 IS NULL',
-    cvDocxKey(cvId),docxFilename,docx.byteLength,await serviceHex(docx),cvId));
+  const traces=(await Promise.all([fileTraces(pdf,PDF_TYPE),fileTraces(docx,DOCX_TYPE)])).flat();
+  await run(stmt(db, 'UPDATE application_cv_versions SET docx_key=?,docx_filename=?,docx_bytes=?,docx_sha256=?,files_checked=? WHERE id=? AND docx_sha256 IS NULL',
+    cvDocxKey(cvId),docxFilename,docx.byteLength,await serviceHex(docx),traces.length ? 0 : 1,cvId));
   return { cvId, hash, filename, cover, coverHash, ats };
 }
 

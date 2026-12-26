@@ -430,7 +430,7 @@ assert.deepEqual(await news(zero), { id: zero, all: false, changes: [], runs: []
   Date.now = () => now() + ahead;
   const minute = (count = 1) => { ahead += count * 61000; };
   const page = await openPage({ html: ['customers'], modules: ['staff-customers.js'], extra: { window: win, addEventListener: win.addEventListener.bind(win), matchMedia: () => ({ matches: false }), innerHeight: 800,
-    ResizeObserver: class { observe() {} }, sessionStorage: { getItem: () => null, setItem() {} } },
+    ResizeObserver: class { observe() {} }, sessionStorage: { getItem: () => null, setItem() {} }, localStorage: { getItem: (key) => (key === 'gh-customers-screen' ? '"cards"' : null), setItem() {} } }, // the cards: the dashboard is in check-customer-board.mjs
     fetch: async (path) => { const id = new URLSearchParams(path.split('?')[1]).get('customer');
       if (down) return Response.json({ error: 'no' }, { status: 500 });
       return Response.json({ customers: id ? customers.filter((item) => item.id === id) : customers, actions: [], totalAccounts: customers.length }); } });

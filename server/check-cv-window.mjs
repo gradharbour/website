@@ -123,6 +123,8 @@ function word(text) {
   await letter('v1', Buffer.from('hello'), DOCX, {}, 422);
   await letter('v1', Buffer.from('hello'), 'application/pdf', {}, 422);
   await letter('v1', word('two'), DOCX, { hash: sha('else') }, 422);
+  sql.prepare("UPDATE application_cv_versions SET files_checked = 1 WHERE id = 'v1'").run();
+  assert.match((await letter('v1', word('<w:ins w:id="1"/>'), DOCX, {}, 422)).error, /still says what it was made with/, 'a trace of a program');
   await letter('v1', Buffer.alloc(2 * 1024 * 1024 + 1), DOCX, {}, 413);
   // In the window of the CV and in the Apply pack, for owners and admins only.
   const panel = await call('/api/staff/cvs/v1', { headers: mate });

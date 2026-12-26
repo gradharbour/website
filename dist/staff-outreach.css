@@ -44,3 +44,41 @@ body.staff-page :is(.or-wording, .or-form) h4 { margin: 0; font-size: 14px; }
   body.staff-page .or-numbers .crm-link, body.staff-page .cd-ws .s-fold > summary { min-height: 44px; }
   body.staff-page .or-columns > li { grid-template-columns: minmax(0, 1fr); gap: 4px; }
 }
+
+/* Start outreach: what still blocks sending, and the sheet with its four steps (staff-outreach-start.js). */
+body.staff-page .or-bar .os-begin { margin-left: auto; }
+body.staff-page .os-blocks { display: grid; gap: 8px; margin: 0 0 14px; padding: 12px 14px; border-radius: 12px; background: var(--g-card-2); list-style: none; font-size: 14px; }
+body.staff-page .os-blocks[hidden], body.staff-page .os-steps [hidden] { display: none; }
+body.staff-page :is(.os-blocks > li, .os-draft) { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin: 0; }
+body.staff-page :is(.os-blocks > li, .os-draft) > span { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+body.staff-page .os-steps { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+body.staff-page .os-step { padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--g-card); }
+body.staff-page .os-step > h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 16px; }
+body.staff-page .os-number { display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--g-fill); font-size: 13px; }
+body.staff-page .os-box { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+body.staff-page .os-box > :is(p, .portal-actions, .portal-form, ul) { margin: 0; }
+body.staff-page .os-all { align-items: center; }
+body.staff-page .os-all .crm-counts { flex: 1 1 140px; margin: 0; }
+body.staff-page .os-all label { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+body.staff-page .os-all select { min-width: 0; max-width: 240px; min-height: 36px; }
+body.staff-page .os-who { max-height: 300px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+body.staff-page .os-who > li { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; min-height: 44px; padding: 4px 0; border-top: 1px solid var(--line); }
+body.staff-page .os-who > li:first-child { border-top: 0; }
+body.staff-page .os-who .crm-check { flex: 1 1 170px; min-width: 0; min-height: 36px; margin: 0; overflow-wrap: anywhere; }
+body.staff-page .os-why { flex: 2 1 220px; min-width: 0; color: var(--muted); font-size: 13px; }
+body.staff-page .os-way .crm-check { min-height: 44px; margin: 0; font-weight: 600; }
+body.staff-page .os-count { color: var(--muted); font-weight: 400; }
+body.staff-page .os-part { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 4px 0 10px 28px; }
+body.staff-page .os-part > p, body.staff-page .os-sum > p { margin: 0; }
+body.staff-page .os-part > label { display: grid; gap: 4px; font-size: 13px; font-weight: 650; }
+body.staff-page .os-part select { width: 100%; min-width: 0; min-height: 44px; }
+body.staff-page .os-wishes > li { display: grid; gap: 4px; justify-items: start; }
+body.staff-page .os-wishes p { margin: 0; }
+body.staff-page .os-box .or-grid label:has([name=cv]) { grid-column: 1 / -1; }
+body.staff-page .or-firms > p { grid-column: 1 / -1; margin: 0; }
+@media (max-width: 760px) {
+  body.staff-page .or-bar .os-begin { width: 100%; margin-left: 0; }
+  body.staff-page .os-step { padding: 12px; }
+  body.staff-page .os-part { padding-left: 0; }
+  body.staff-page :is(.os-steps, .os-blocks) :is(.button.compact, select) { min-height: 44px; }
+}

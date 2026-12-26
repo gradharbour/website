@@ -1,10 +1,12 @@
-// Operations > Customers, for owners and admins: the totals, and every customer as a card or a line, with their status, this
-// week, the numbers and their services in a drop-down. A name opens the customer's window (staff-customer-window.js). Data: GET
+// Operations > Customers, for owners and admins: a dashboard of all customers (GET /api/staff/board, drawn by staff-board.js) with one line for
+// each of them, or the totals and every customer as a card or a line, with their status, this week, the numbers and their services in a drop-down. A name opens the customer's window (staff-customer-window.js). Data: GET
 // /api/staff/progress (customer-services.mjs) holds up to 200 accounts, those with a paid service first; the search also asks for the others.
 // Presentation only: the server decides who may see and change what.
 import { api, byId } from '/portal-shared.js';
-import { customerDashboard, firstLoad, openCustomer, say, whenStaffReady } from '/staff-crm-kit.js';
-import { act, applyStatus, chip, customerChanged, drop, el, engineSave, engineShown, engineStep, hang, initials, labelled, meter, miniForm, nameOf, paying, plural, servicesDrop } from '/staff-customer-kit.js';
+import { closeSheet, openSheet } from '/dash-detail.js';
+import { boardGraphs, boardLine, boardNewest, boardReminders, boardReplies, boardTiles, boardToday, nextRunText } from '/staff-board.js';
+import { customerDashboard, firstLoad, openCustomer, recall, remember as keep, say, whenStaffReady } from '/staff-crm-kit.js';
+import { act, applyStatus, chip, customerChanged, dayGoalPick, drop, el, engineSave, engineShown, engineStep, hang, initials, labelled, meter, miniForm, nameOf, note, part, paying, plural, servicesDrop, shortList, when } from '/staff-customer-kit.js';
 import { customerRow, inUse, isOld, keepPlace, onScreen, onTabOpen, whenFree, withLeads } from '/staff-desk.js';
 import { chooseLead, hasLead, leadButton, leadFilter, paintWorkBar } from '/staff-give.js';
 import { points, scorer } from '/staff-scores.js';
@@ -12,7 +14,8 @@ import { openShare } from '/staff-share-out.js';
 import '/staff-customer-window.js';
 import '/staff-access.js';
 
-const KEY = 'gh-customers-view';
+const KEY = 'gh-customers-view', VIEW = 'gh-customers-screen'; // the filters last as long as the tab, the view is remembered on this computer
+const VIEWS = ['dashboard', 'cards', 'table'];
 const soonest = (row) => Math.min(...(row.services || []).map((item) => item.daysLeft ?? Infinity), Infinity);
 const groupOf = (row) => (row.team ? 'team' : !paying(row) ? 'new' : row.behind.length ? 'attention' : 'track');
 const GROUPS = [['attention', 'Something to do'], ['track', 'On track'], ['new', 'No paid service yet'], ['team', 'Team accounts']];
@@ -29,15 +32,17 @@ const MODES = ['active', 'paused', 'withdrawn', 'off'];
 const CHANNELS = [['whatsapp-call', 'WhatsApp call'], ['whatsapp', 'WhatsApp message'], ['phone', 'Phone call'], ['email', 'Email'], ['in-person', 'In person']]; // SETUP_CHANNELS in server/customer-setup.mjs
 const GROUP_LIMIT = 6;
 
-const cd = { rows: [], total: 0, show: 'customers', mode: '', service: '', lead: '', sort: 'attention', q: '', view: 'cards', open: new Set(), ticked: new Set(), others: [] };
+const cd = { rows: [], total: 0, show: 'customers', mode: '', service: '', lead: '', sort: 'attention', q: '', view: 'dashboard', board: null, open: new Set(), ticked: new Set(), others: [] };
 const feedback = byId('progress-feedback');
 const open = (row, tab = 'overview', more = {}) => openCustomer({ row, tab, ...more });
 
 function remember() {
-  const { show, mode, service, lead, sort, view } = cd;
-  try { sessionStorage.setItem(KEY, JSON.stringify({ show, mode, service, lead, sort, view })); } catch { /* this browser keeps nothing */ }
+  const { show, mode, service, lead, sort } = cd;
+  try { sessionStorage.setItem(KEY, JSON.stringify({ show, mode, service, lead, sort })); } catch { /* this browser keeps nothing */ }
 }
 function restore() {
+  const view = recall(VIEW);
+  if (VIEWS.includes(view)) cd.view = view;
   try {
     const saved = JSON.parse(sessionStorage.getItem(KEY) || '{}') || {};
     if (SHOW.some(([id]) => id === saved.show)) cd.show = saved.show;
@@ -45,7 +50,6 @@ function restore() {
     if (typeof saved.service === 'string') cd.service = saved.service;
     if (typeof saved.lead === 'string') cd.lead = saved.lead;
     if (SORTS.some(([id]) => id === saved.sort)) cd.sort = saved.sort;
-    if (saved.view === 'table') cd.view = 'table';
   } catch { /* a broken saved view falls back to the first one */ }
 }
 
@@ -90,11 +94,16 @@ function paintControls() {
   if (!services.some(([id]) => id === cd.service)) cd.service = '';
   service.value = cd.service;
   mode.value = cd.mode;
-  cd.lead = leadFilter(lead, cd.rows, cd.lead);
+  const wanted = cd.lead;
+  cd.lead = leadFilter(lead, cd.rows, wanted);
+  leadFilter(byId('cd-board-lead'), cd.rows, wanted);
   byId('cd-sort').value = cd.sort;
   const filters = [cd.service, cd.mode, cd.lead].filter(Boolean).length;
   byId('cd-filters-count').textContent = filters ? String(filters) : '';
-  for (const view of ['cards', 'table']) byId('cd-view-' + view).setAttribute('aria-pressed', String(cd.view === view));
+  const board = cd.view === 'dashboard';
+  for (const view of VIEWS) byId('cd-view-' + view).setAttribute('aria-pressed', String(cd.view === view));
+  byId('cd-board').hidden = byId('cd-board-lead-box').hidden = !board;
+  byId('cd-lists').hidden = board;
 }
 
 // A search looks through every account, whatever the list shows now.
@@ -115,6 +124,7 @@ function paintBar() {
   paintWorkBar(byId('cd-bar'), chosen.length, [['Lead', async (button) => { if (await chooseLead(button, chosen)) { cd.ticked.clear(); boxes().forEach((box) => tick(box, false)); paintBar(); } }],
     // The chosen ones without a lead, to several teammates at once. Only a customer with a service needs a lead.
     ['Share out', (button) => openShare(button, { chosen: { label: free.length + ' chosen ' + (free.length === 1 ? 'customer' : 'customers') + ' without a lead', what: 'customers', from: free.map(({ id }) => id) } }), free.length > 0],
+    ['Start outreach', (button) => import('/staff-outreach.js').then(({ startOutreach }) => startOutreach(button, { customers: chosen.map(({ id }) => id) }))],
     ['Choose all', () => { boxes().forEach((box) => tick(box, !box.closest('tr').hidden)); paintBar(); }]],
   { clear: () => { cd.ticked.clear(); boxes().forEach((box) => tick(box, false)); paintBar(); }, home: () => boxes()[0] || byId('cd-view-table') });
 }
@@ -173,6 +183,84 @@ function tableRow(row) {
     cell('Applied', number(row, row.appliedTotal, 'jobs applied', 'applied')), cell('Interviews · offers', row.interviews + ' · ' + row.offers), cell('CV score', ...(scores(row).length ? scores(row).map(([value, kind]) => el('span', { class: 'gh-small' }, el('b', { text: points(value, kind) }), ' ' + scorer(kind))) : ['–'])), cell('', el('span', { class: 'cd-row-side' }, dashboardLink(row, 'd-link'), moreDrop(row, true))));
 }
 
+// ---------- The dashboard of all of them ----------
+// It is asked for when it is on screen: Operations opens on other pages, and their answers are enough then.
+let boardTicket = 0, boardAsks = null; // boardAsks: the lead an answer is on its way for
+async function loadBoard(free = null) {
+  const mine = ++boardTicket, who = boardAsks = cd.lead;
+  boardOld = false; // what changes from here on is news again
+  try {
+    const board = await api('/api/staff/board' + (who ? '?lead=' + encodeURIComponent(who) : ''));
+    if (mine !== boardTicket) return true;
+    boardAsks = null;
+    if (free && !free()) return false;
+    Object.assign(cd, { board: { ...board, lead: who }, boardError: '', boardAt: Date.now() });
+  } catch (error) {
+    if (mine !== boardTicket) return true;
+    boardAsks = null;
+    if (free && cd.board) return false; // what is there stays, and it is asked for again
+    cd.boardError = error.message;
+  }
+  if (cd.view === 'dashboard') keepPlace(byId('customers'), paintBoard);
+  return true;
+}
+// The dashboard keeps up with the news of live.js. It counts every application, so what others do is read at most once a minute (often), and
+// what somebody saved here at once. What has to wait is looked at with the next answer of live.js, or when the page is opened again.
+let boardOld = false;
+function followBoard(now = false) {
+  if (!boardOld || cd.view !== 'dashboard' || !cd.board || !onScreen(byId('customers')) || !(now || isOld(cd.boardAt, often()))) return;
+  whenFree('customers-board', async () => { if (!await loadBoard(free)) boardOld = true; });
+}
+let atWork = ''; // the customers a run works for now
+const how = { one: false, role: (row) => openCustomer({ id: row.customer, tab: 'jobs', job: row.role }), task: ({ id }) => document.dispatchEvent(new CustomEvent('gh:open-task', { detail: { id } })),
+  mail: ({ mail }) => document.dispatchEvent(new CustomEvent('gh:open-task', { detail: { id: 'mail-' + mail } })), list: (name, filter, only = {}) => listSheet(name, filter, only) };
+// The applications behind a number, in a sheet: each line opens its role.
+const LISTS = { applied: 'sent', answered: 'sent', quiet: 'waiting', 'interview-now': 'interview', offer: 'offers' };
+async function listSheet(name, filter, only) {
+  const box = el('div', { class: 'cb-list' }, note('Loading the list…')), who = cd.board?.lead || '';
+  openSheet({ kicker: who ? 'The customers of one lead' : 'All customers', title: name, body: [box] });
+  const load = async () => {
+    try {
+      const { total, roles } = await api('/api/staff/board?' + new URLSearchParams({ list: LISTS[filter], ...only, ...(filter === 'answered' ? { answered: '1' } : {}), ...(who ? { lead: who } : {}) }));
+      box.replaceChildren(note(plural(total, 'application') + (total > roles.length ? ', the newest ' + roles.length + ' are here' : '')), shortList(roles.map((row) => boardLine(row, () => { closeSheet(); how.role(row); })), 'No application is here any more.', 25));
+    } catch (error) { box.replaceChildren(el('p', { class: 'cd-said', role: 'alert', 'data-error': true, text: 'The list did not load: ' + error.message }), act('Try again', load)); }
+  };
+  await load();
+}
+// One line for each customer: the numbers of the dashboard, and what the list of customers knows (to decide, state, lead).
+function peopleTable(board) {
+  const numbers = new Map(board.customers.map((row) => [row.id, row]));
+  const rows = cd.rows.filter((row) => !row.team && !row.deleting && (paying(row) || numbers.get(row.id)?.sent) && hasLead(row, board.lead)).sort(SORTS[0][2]);
+  if (!rows.length) return part('Each customer', note('Nobody here now.'));
+  const whole = cd.open.has('board') || rows.length <= 13;
+  const lines = (whole ? rows : rows.slice(0, 12)).map((row) => {
+    const own = numbers.get(row.id), { today = 0, week = 0, goal = 0, goalDay = 0, interview = 0, offers = 0, waiting = 0, lastRun = null } = own || {}, cell = (label, ...kids) => el('td', { 'data-label': label }, ...kids);
+    return el('tr', { 'data-board-customer': row.id }, cell('Customer', el('button', { type: 'button', class: 'gh-link-button gh-row-open cd-name', text: nameOf(row), onclick: () => open(row) })),
+      cell('Today', el('span', { class: 'cb-today-cell', 'data-tone': goalDay && today >= goalDay ? 'good' : null }, el('span', { text: today + ' of' }), own && paying(row) ? dayGoalPick(own, nameOf(row), board.dayGoals, { say: (text, error) => say(feedback, text, error), done: () => loadBoard() }) : '0')),
+      cell('This week', el('span', { class: 'cb-week-cell' }, goal ? week + ' of ' + goal : String(week), goal ? meter(week / goal, nameOf(row) + ' this week', week >= goal ? 'good' : '') : null)),
+      cell('To decide', number(row, row.pendingReview, 'to decide', 'waiting')), cell('At interview', number(row, interview, 'at an interview now', 'interview-now')), cell('Offers', number(row, offers, 'offers', 'offer')), cell('Awaiting reply', number(row, waiting, 'waiting for a reply', 'quiet')),
+      cell('Last run', lastRun ? when(lastRun).replace(/ \d{4},/, ',') : 'None yet'), cell('State', chip(...applyStatus(row))), cell('Lead', leadButton(row)));
+  });
+  return part('Each customer', el('div', { class: 'gh-table-scroll' }, el('table', { class: 'gh-founder-table cd-table cb-table' }, el('thead', {}, el('tr', {}, ['Customer', 'Today', 'This week', 'To decide', 'At interview', 'Offers', 'Awaiting reply', 'Last run', 'State', 'Lead'].map((text) => el('th', { scope: 'col', text })))), el('tbody', {}, lines))),
+    whole && rows.length <= 13 ? null : act(whole ? 'Show fewer' : 'Show all ' + rows.length, () => { if (!cd.open.delete('board')) cd.open.add('board'); paintBoard(); byId('cd-board').querySelector('.cb-people-more').focus(); }, { class: 'button secondary compact cb-people-more', 'aria-expanded': String(whole) }));
+}
+function paintBoard() {
+  const { board, boardError } = cd;
+  if (!board || boardError || board.lead !== cd.lead) {
+    if (!boardError && boardAsks !== cd.lead && onScreen(byId('customers'))) loadBoard();
+    byId('cd-board').replaceChildren(...(boardError ? [el('p', { class: 'cd-said', role: 'alert', 'data-error': true, text: 'The numbers did not load: ' + boardError }), act('Try again', () => { cd.boardError = ''; paintBoard(); loadBoard(); })] : [note('Loading the numbers…')]));
+    return;
+  }
+  // The tool runs for a customer when its own list says so: the switch alone is not enough (autopilotState).
+  const on = new Set(cd.rows.filter((row) => row.autopilotState?.state === 'running').map((row) => row.id)), running = board.customers.filter((row) => on.has(row.id));
+  const order = (next) => (!next ? 4 : next.state === 'now' ? 0 : next.state === 'asked' ? 1 : next.state === 'open' ? 2 : 3);
+  const [first] = running.map((row) => row.nextRun).sort((a, b) => order(a) - order(b) || String(a?.at).localeCompare(String(b?.at))), last = board.customers.map((row) => row.lastRun).filter(Boolean).sort().at(-1);
+  byId('cd-board').replaceChildren(el('div', { class: 'cb' }, boardTiles(board, how), el('div', { class: 'cb-grid' },
+    boardToday(board, how, { run: [['Running for', plural(running.length, 'customer')], ['Next run', running.length ? nextRunText(first, board.tool.on) : ''], ['Last run', last ? when(last) : 'None yet']],
+      buttons: cd.control ? el('div', { class: 'cd-ws-actions' }, el('a', { class: 'button secondary compact', href: '#control', text: 'Open Control' })) : null }),
+    boardReminders(board, how), boardNewest(board, how), boardReplies(board, how), ...boardGraphs(board, how)), peopleTable(board)));
+}
+
 // One group of cards with its own "Show all N".
 function group([key, title], rows) {
   const whole = cd.open.has(key) || rows.length <= GROUP_LIMIT + 1;
@@ -186,6 +274,7 @@ function group([key, title], rows) {
 }
 
 function paintList() {
+  if (cd.view === 'dashboard') { paintBoard(); return; }
   const shown = cd.rows.filter(matches).sort(SORTS.find(([id]) => id === cd.sort)[2]);
   const table = cd.view === 'table';
   byId('cd-cards-box').hidden = table;
@@ -268,7 +357,8 @@ function newCustomer() {
   form.elements.email.focus();
 }
 
-function start() {
+function start(staff) {
+  cd.control = staff.can.has('service'); // who may open Control gets a link to it
   restore();
   const search = byId('cd-search');
   let timer = 0;
@@ -290,13 +380,20 @@ function start() {
   byId('cd-show').addEventListener('change', (event) => setShow(event.target.value));
   service.addEventListener('change', () => { cd.service = service.value; refresh(); });
   lead.addEventListener('change', () => { cd.lead = lead.value; refresh(); });
+  byId('cd-board-lead').addEventListener('change', ({ target }) => { cd.lead = target.value; refresh(); });
   mode.addEventListener('change', () => { cd.mode = mode.value; refresh(); });
   byId('cd-sort').addEventListener('change', (event) => { cd.sort = event.target.value; refresh(); });
-  for (const view of ['cards', 'table']) byId('cd-view-' + view).addEventListener('click', () => { cd.view = view; refresh(); });
+  for (const view of VIEWS) byId('cd-view-' + view).addEventListener('click', () => { cd.view = view; keep(VIEW, view); refresh(); });
   byId('cd-clear').addEventListener('click', () => { Object.assign(cd, { show: 'customers', mode: '', service: '', lead: '', q: '', others: [] }); search.value = ''; refresh(); search.focus(); });
   byId('cd-new-open').addEventListener('click', newCustomer);
-  byId('refresh-progress').addEventListener('click', () => reload());
+  byId('refresh-progress').addEventListener('click', () => { reload(); if (cd.view === 'dashboard') loadBoard(); });
   window.addEventListener('gh:customer-changed', hear);
+  window.addEventListener('gh:customer-changed', ({ detail }) => { boardOld = true; followBoard(!detail.live); });
+  window.addEventListener('gh:changed', ({ detail }) => {
+    const runs = [...new Set((detail.runs || []).map(({ customer }) => customer))].sort().join(' '), started = runs !== atWork;
+    atWork = runs;
+    if (started || detail.changes.some(({ area }) => area === 'tasks')) { boardOld = true; followBoard(); }
+  });
   // Somebody left the team, and their customers have another lead. That line names no customer.
   window.addEventListener('gh:changed', ({ detail }) => { if (detail.changes.some(({ area, customer, subject }) => area === 'work' && !customer && !subject)) hear({ detail: { all: true, live: true } }); });
   // Another lead, given on this page: the answer says it already.
@@ -306,12 +403,12 @@ function start() {
     cd.rows = cd.rows.map((row) => (now.has(row.id) ? { ...row, lead: now.get(row.id) } : row));
     keepPlace(byId('customers'), () => { paintControls(); paintList(); });
   });
-  onTabOpen(byId('customers'), () => followNews(true));
-  window.addEventListener('gh:live', () => { if ((everything || news.size) && onScreen(byId('customers'))) followNews(); });
+  onTabOpen(byId('customers'), () => { followNews(true); if (isOld(cd.boardAt)) boardOld = true; followBoard(true); if (cd.view === 'dashboard' && !cd.board && cd.rows.length) paintBoard(); });
+  window.addEventListener('gh:live', () => { followBoard(); if ((everything || news.size) && onScreen(byId('customers'))) followNews(); });
   reload(firstLoad); // Overview asks the same at the start
 }
 
 byId('cd-sort').replaceChildren(...SORTS.map(([id, label]) => el('option', { value: id, text: label })));
 // For owners and admins (the 'ops' permission). A bookings teammate never asks for it, so their console shows no refused requests
 // (QA 17 Dec H15); the server refuses them anyway.
-whenStaffReady((staff) => { if (staff.can.has('ops')) start(); });
+whenStaffReady((staff) => { if (staff.can.has('ops')) start(staff); });

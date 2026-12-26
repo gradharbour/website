@@ -3,8 +3,8 @@
 // Three locks, and one alone keeps everything silent: no job mailbox can send until somebody has connected it; "Allow sending" is off until an owner turns it on; no first email
 // and no follow-up without a round that a person has started. An answer of ours (step 3 and more) and the owner's test (step 0) leave only by a person's own press.
 // Every rule is asked when a round is planned, and again in the one statement that hands an email out (outreachTake). In doubt nothing goes out.
-//   GET  /api/staff/outreach                    the state, the limits, the rounds and what waits
-//   POST /api/staff/outreach/rounds             { name, customers: 'all' | [ids], lead, kind, per, upload, tag, cv } -> a draft
+//   GET  /api/staff/outreach?customers=         the state, the limits, the rounds, what waits, what still stands in the way of sending, and who cannot start with the reason (customers: also these, for Start outreach)
+//   POST /api/staff/outreach/rounds             { name, customers: 'all' | [ids], lead, kind, per, upload, tag, people: [ids], cv } -> a draft
 //   POST /api/staff/outreach/rounds/:id/plan    the next 10 customers; /start { plan }, /stop, /go; GET and DELETE (a draft) without a word behind the id
 //   POST /api/staff/outreach/mails              { matchId, contactId }: one email to send by hand, for a sent application
 //   PATCH /api/staff/outreach/mails/:id         { act: 'text' | 'leave-out' | 'tick' | 'by-hand' | 'was-sent' | 'not-sent' }
@@ -14,6 +14,7 @@
 const OUTREACH_DEFAULTS = { firm: '', legal: '', address: '', everybody: false, rest: 30, perMailbox: 5, perDay: 50, follow: 7, mornings: false, wordings: {} };
 const OUTREACH_CHOICES = { rest: [30, 60, 90], perMailbox: [3, 5, 10], perDay: [25, 50, 100], follow: [7, 10, 0] };
 const OUTREACH_FIRM_DAYS = 30, OUTREACH_NEW_DAYS = 21, OUTREACH_WARM_DAYS = 28, OUTREACH_LATE_DAYS = 10, OUTREACH_START_DAYS = 45, OUTREACH_APART = 20, OUTREACH_TAKE = 3, OUTREACH_SILENT = 10;
+const OUTREACH_LIST = 700; // as many as fit in the choices of a round
 const OUTREACH_CUSTOMERS = 200, OUTREACH_MAILS = 500, OUTREACH_PLAN = 5;
 const outreachDaysAgo = (at, days) => new Date(Date.parse(at) - days * 86400000).toISOString();
 const outreachLater = (at, minutes) => new Date(Date.parse(at) + minutes * 60000).toISOString();
@@ -65,6 +66,11 @@ function outreachCustomer(row, at) {
 // Why nothing is planned for a customer, or ''. A missing mailbox is no reason: those emails wait.
 const outreachLeftOut = (customer, may) => (!may?.ok ? may?.reason || BLOCK_SERVICE_OFF : customer.running !== 1 ? OUTREACH_NOT_RUNNING : !customer.on ? 'HR emails are off for this customer'
   : !customer.employer ? '"Works now at" is empty: write the company or choose "No job now"' : !String(customer.name || '').trim() ? 'The customer has no name' : '');
+// The same for the sheet "Start outreach": the reason, and where in the customer's window it is repaired. fix: for a reason, or for a mailbox that waits.
+const outreachRepair = (why) => (!why ? null : /^ApplyJet (?:is|was)/.test(why) ? { text: 'Start it', tab: 'overview' } : /^HR emails are off/.test(why) ? { text: 'Turn them on', tab: 'overview' } : /^"Works now at"/.test(why) ? { text: 'Write where they work', tab: 'overview' }
+  : /no name$/.test(why) ? { text: 'Write the name', tab: 'details' } : /written yes|^The mailbox stopped/.test(why) ? { text: 'Open "HR emails"', tab: 'overview' } : /mailbox|forwarding/.test(why) ? { text: 'Open "Job mailbox"', tab: 'account' } : /service has ended/.test(why) ? { text: 'Open the services', tab: 'services' } : /permission to work/.test(why) ? { text: 'Open the details', tab: 'details' } : { text: 'Open customer', tab: 'overview' });
+// What stands under the emails of a round that was prepared before an owner wrote the firm's name. Such a round cannot start (bare).
+const OUTREACH_BARE = 'The name and address of the firm come here';
 // The company a customer works at, and those they or the team left out: the same name, one name that begins with the other, or the website that carries it.
 function outreachKeptOut(customer, firm) {
   const key = firm.key || hcCompanyKey(firm.company), label = String(firm.site || '').split('.')[0].replace(/-/g, '');
@@ -81,17 +87,19 @@ const outreachAppSite = (app) => app.site || hcRoleDomain(app.url);
 
 // ---------- Rounds ----------
 async function outreachRoundNew(request, env, user) {
-  const db = env.DB, sent = await readJson(request, 30000), at = now(), settings = await outreachSettings(db), id = crypto.randomUUID();
-  if (!settings.firm || !settings.address) fail(409, 'First an owner writes the name and address of the firm in Control, HR outreach. They stand under every email.');
+  const db = env.DB, sent = await readJson(request, 60000), at = now(), settings = await outreachSettings(db), id = crypto.randomUUID();
   const kind = ['best', 'applied', 'role', 'open'].includes(sent.kind) ? sent.kind : 'best', per = [1, 3, 5, 10].includes(sent.per) ? sent.per : 5;
   const asked = Array.isArray(sent.customers) ? sent.customers.filter((one) => typeof one === 'string').slice(0, OUTREACH_CUSTOMERS) : null;
   if (asked && !asked.length) fail(422, 'Choose at least one customer.');
+  // The people of a list that was just read, also those who were here before it: their numbers, never their addresses.
+  const only = Array.isArray(sent.people) ? sent.people.filter((one) => typeof one === 'string' && one.length <= 40).slice(0, OUTREACH_LIST) : null;
+  if (only && !only.length) fail(422, 'There is nobody in this list.');
   // Who got the fewest emails in the last 30 days comes first.
   const rows = await all(stmt(db, OUTREACH_CUSTOMER_SQL + ` WHERE (?1 IS NULL OR c.id IN (SELECT value FROM json_each(?1))) AND (?2 IS NULL OR c.lead_email = ?2 COLLATE NOCASE) AND (?1 IS NOT NULL OR x.running = 1)
     ORDER BY (SELECT COUNT(*) FROM outreach_mails m WHERE m.candidate_id = c.id AND m.taken_at >= ?3), c.id LIMIT ${OUTREACH_CUSTOMERS}`, asked && JSON.stringify(asked), field(sent.lead, 'Lead', 254) || null, outreachDaysAgo(at, 30)));
   const may = await applydeskEligibleFor(db, rows.map((row) => row.id)), who = [], left = [];
   for (const row of rows) { const customer = outreachCustomer(row, at), why = outreachLeftOut(customer, may.get(row.id)); if (why) left.push({ id: row.id, name: row.name || row.mailbox, why }); else who.push(row.id); }
-  const choice = { kind, per, upload: field(sent.upload, 'Upload', 160) || null, tag: field(sent.tag, 'Tag', 60) || null, cv: sent.cv === 'never' ? 'never' : 'asked', customers: asked ? 'chosen' : 'all', lead: sent.lead || null, asked, who, left, done: 0 };
+  const choice = { kind, per, upload: field(sent.upload, 'Upload', 160) || null, tag: field(sent.tag, 'Tag', 60) || null, ...(only ? { only } : {}), cv: sent.cv === 'never' ? 'never' : 'asked', customers: asked ? 'chosen' : 'all', lead: sent.lead || null, asked, who, left, done: 0, bare: !settings.firm || !settings.address };
   const name = field(sent.name, 'Name', 120) || 'Round of ' + formDate(todayInDublin());
   await batch(db, [stmt(db, "INSERT INTO outreach_rounds (id, name, state, choice_json, made_by, made_at) VALUES (?1, ?2, 'draft', ?3, ?4, ?5)", id, name, JSON.stringify(choice), user.email, at), trackActivity(db, 'staff', user, 'Outreach round made', id, at)]);
   return json({ id, name, customers: who.length, left }, 201);
@@ -127,7 +135,7 @@ async function outreachPlan(env, user, id) {
   const db = env.DB, at = now(), round = await outreachRound(db, id), choice = jsonOr(round.choice_json, {});
   if (round.state !== 'draft') fail(409, 'This round is not a draft any more.');
   const ids = choice.who.slice(choice.done, choice.done + OUTREACH_PLAN);
-  if (!ids.length) return json(await outreachRoundView(env, id));
+  if (!ids.length) { if (choice.bare) await outreachFirmIn(db, id, choice, user, at); return json(await outreachRoundView(env, id)); }
   await outreachKeys(db);
   const asked = JSON.stringify(ids), first = readTogether(db);
   const [setting, people, apps, jobs, names, may] = await Promise.all([first.list(OUTREACH_SETTINGS_SQL), first.list(OUTREACH_CUSTOMER_SQL + ' WHERE c.id IN (SELECT value FROM json_each(?))', asked), first.list(OUTREACH_APPS_SQL, asked),
@@ -135,14 +143,15 @@ async function outreachPlan(env, user, id) {
       FROM job_fits f JOIN job_finds j ON j.id = f.job_id WHERE f.candidate_id IN (SELECT value FROM json_each(?1)) AND j.company_site IS NOT NULL AND j.found_on >= ?2) WHERE n <= 60`, asked, outreachDaysAgo(at, 60).slice(0, 10)),
     outreachNamesOf(db), applydeskEligibleFor(db, ids)]);
   const settings = outreachSettingsOf(setting), customers = people.map((row) => outreachCustomer(row, at)), left = [];
+  if (choice.bare) Object.assign(settings, { firm: OUTREACH_BARE, legal: '', address: '' });
   // The advert in Jobs found with the same link knows the employer's own website.
   const linked = new Map(apps.filter((app) => !app.site && !hcRoleDomain(app.url)).map((app) => [agentUrlKey(app.url || ''), app]));
   if (linked.size) for (const row of await all(stmt(db, 'SELECT link, company_site AS site FROM job_finds WHERE link IN (SELECT value FROM json_each(?)) AND company_site IS NOT NULL', JSON.stringify([...linked.keys()])))) for (const app of apps) if (!app.site && agentUrlKey(app.url || '') === row.link) app.site = row.site;
   const keyOf = new Map(), firmKey = (name) => { if (!keyOf.has(name)) keyOf.set(name, hcCompanyKey(name)); return keyOf.get(name); };
   for (const app of apps) { app.site = outreachAppSite(app); app.key = firmKey(app.company); }
   const sites = [...new Set([...apps.map((app) => app.site), ...jobs.map((job) => job.site)].filter(Boolean))], keys = [...new Set(apps.map((app) => app.key).filter(Boolean))], fields = [...new Set(customers.flatMap((one) => one.fields))];
-  const free = `${OUTREACH_READY} AND COALESCE(h.rest_until, '') <= :at AND COALESCE(h.last_mail_at, '') < :since AND (:upload IS NULL OR h.upload_id = :upload) AND (:tag IS NULL OR h.tag = :tag) AND NOT ${outreachStopSql('h.email', 'h.company_domain')}`;
-  const values = { at, since: outreachDaysAgo(at, settings.rest), upload: choice.upload, tag: choice.tag, sites: JSON.stringify(sites), keys: JSON.stringify(keys), fields: JSON.stringify(fields) }, second = readTogether(db), wanted = (kind) => choice.kind === 'best' || choice.kind === kind;
+  const free = `${OUTREACH_READY} AND COALESCE(h.rest_until, '') <= :at AND COALESCE(h.last_mail_at, '') < :since AND (:upload IS NULL OR h.upload_id = :upload) AND (:tag IS NULL OR h.tag = :tag)${choice.only ? ' AND h.id IN (SELECT value FROM json_each(:only))' : ''} AND NOT ${outreachStopSql('h.email', 'h.company_domain')}`;
+  const values = { at, since: outreachDaysAgo(at, settings.rest), upload: choice.upload, tag: choice.tag, only: JSON.stringify(choice.only || []), sites: JSON.stringify(sites), keys: JSON.stringify(keys), fields: JSON.stringify(fields) }, second = readTogether(db), wanted = (kind) => choice.kind === 'best' || choice.kind === kind;
   const [near, wide] = await Promise.all([second.list(...workQuery(`SELECT ${OUTREACH_CONTACT} FROM hiring_contacts h WHERE (h.company_domain IN (SELECT value FROM json_each(:sites)) OR h.company_key IN (SELECT value FROM json_each(:keys))) AND ${free} LIMIT 1500`, values)),
     wanted('open') ? second.list(...workQuery(`SELECT ${OUTREACH_CONTACT} FROM hiring_contacts h WHERE ((h.kind = 'inbox' AND h.invites = 1) OR h.job_function IN (SELECT value FROM json_each(:fields))) AND ${free} ORDER BY h.invites DESC, COALESCE(h.last_mail_at, ''), h.id LIMIT 600`, values)) : []]);
   const everyone = [...new Map([...near, ...wide].map((one) => [one.id, one])).values()], put = (map, key, one) => { if (key) map.has(key) ? map.get(key).push(one) : map.set(key, [one]); }, bySite = new Map(), byKey = new Map();
@@ -176,7 +185,7 @@ async function outreachPlan(env, user, id) {
         if (about && !openSite.has(contact.companyDomain) && !openKey.has(contact.key)) pairs.push({ kind: 'open', contact, field: about, certain: true });
       }
     }
-    let got = 0;
+    let got = 0, closed = 0;
     const firms = new Set();
     for (const what of pairs) {
       if (got >= choice.per || room <= 0) break;
@@ -184,11 +193,11 @@ async function outreachPlan(env, user, id) {
       if (people_.has(email) || firms.has(contact.companyDomain) || firms.has(contact.key) || outreachKeptOut(customer, { company: contact.company, key: contact.key, site: contact.companyDomain })) continue;
       if (spots_.some((spot) => spot.emails.size >= 2 || spot.customers.has(customer.id))) continue;
       what.known = Boolean(contact.invites || at_site.has(contact.companyDomain) || at_key.has(contact.key));
-      if (!what.known && !settings.everybody) continue;
+      if (!what.known && !settings.everybody) { closed++; continue; }
       const mail = outreachMake({ env, customer, what, settings, choice, taken: spots_.flatMap((spot) => spot.wordings), others });
       mails.push(mail); note({ ...mail, customer: customer.id }); firms.add(contact.companyDomain).add(contact.key); got++; room--;
     }
-    if (!got) left.push({ id: customer.id, name: customer.name, why: 'Nobody in the list fits' });
+    if (!got) left.push({ id: customer.id, name: customer.name, why: closed ? 'A named person gets an email only at a company this customer applied to. An owner can change that in Control' : 'Nobody in the list fits' });
   }
   const no = mails.length ? await outreachStopped(env, db, mails.map((mail) => mail.email.toLowerCase())) : new Set(), done = choice.done + ids.length;
   const open = "EXISTS (SELECT 1 FROM outreach_rounds r WHERE r.id = ?2 AND r.state = 'draft' AND json_extract(r.choice_json, '$.done') = ?5)";
@@ -196,6 +205,15 @@ async function outreachPlan(env, user, id) {
     stmt(db, "UPDATE outreach_rounds SET choice_json = ?1 WHERE id = ?2 AND state = 'draft' AND json_extract(choice_json, '$.done') = ?3", JSON.stringify({ ...choice, left: [...choice.left, ...left], done }), id, choice.done)]);
   user.tracked = true;
   return json(await outreachRoundView(env, id));
+}
+
+// The firm's name was written after the emails were made: it comes under each of them, and what a person changed in the texts stays.
+async function outreachFirmIn(db, id, choice, user, at) {
+  const settings = await outreachSettings(db), firm = [settings.firm, settings.legal, settings.address].map((part) => outreachLine(part, 300)).filter(Boolean).join(', ');
+  if (!settings.firm || !settings.address) return;
+  const bare = "EXISTS (SELECT 1 FROM outreach_rounds r WHERE r.id = ?1 AND r.state = 'draft' AND json_extract(r.choice_json, '$.bare') = 1)";
+  await batch(db, [stmt(db, `UPDATE outreach_mails SET body = replace(body, ?2, ?3), changed_by = ?4, updated_at = ?5 WHERE round_id = ?1 AND ${bare}`, id, '\n\n--\n' + OUTREACH_BARE, '\n\n--\n' + firm, user.email, at),
+    stmt(db, `UPDATE outreach_rounds SET choice_json = ?2 WHERE id = ?1 AND ${bare}`, id, JSON.stringify({ ...choice, bare: false }))]);
 }
 
 // What a round holds. plan: a mark of what was shown; Start asks for the same one.
@@ -212,7 +230,7 @@ async function outreachRoundView(env, id, page = 0) {
   let last = dublinDay(new Date(at)), left = days;
   for (const one of customers) if (one.helperSince && outreachDaysAgo(one.helperSince, -OUTREACH_NEW_DAYS).slice(0, 10) > last) last = outreachDaysAgo(one.helperSince, -OUTREACH_NEW_DAYS).slice(0, 10);
   while (left > 0) { last = outreachNextDay(last); if (outreachWorkday(last)) left--; }
-  return { id: round.id, name: round.name, state: round.state, kind: choice.kind, per: choice.per, upload: choice.upload, tag: choice.tag, cv: choice.cv, lead: choice.lead, asked: choice.asked, madeBy: round.made_by, madeAt: round.made_at, startedBy: round.started_by, startedAt: round.started_at, stoppedBy: round.stopped_by,
+  return { id: round.id, name: round.name, state: round.state, kind: choice.kind, per: choice.per, upload: choice.upload, tag: choice.tag, list: choice.only?.length || 0, cv: choice.cv, lead: choice.lead, asked: choice.asked, bare: Boolean(choice.bare), firm: Boolean(settings.firm && settings.address), madeBy: round.made_by, madeAt: round.made_at, startedBy: round.started_by, startedAt: round.started_at, stoppedBy: round.stopped_by,
     done: Math.min(choice.done, choice.who?.length || 0), of: choice.who?.length || 0, left: choice.left || [], plan: sums.mark, counts: outreachCountsOf(sums), mails, page, limits: { perMailbox: settings.perMailbox, perDay: settings.perDay }, lastDay: last,
     people: customers.map((one) => ({ id: one.id, name: one.name, employer: one.employer, result: one.result, waits: one.waits })), waiting: waiting.length };
 }
@@ -239,7 +257,8 @@ async function outreachRoundAct(request, env, user, id, act) {
   const sent = await readJson(request, 2000), log = (what) => trackActivity(db, 'staff', user, what, id, at, { afterWrite: true });
   if (act === 'start') {
     if (choice.done < choice.who.length) fail(409, 'The round is not planned to its end yet.');
-    const [done] = await batch(db, [stmt(db, `UPDATE outreach_rounds SET state = 'running', started_by = ?2, started_at = ?3 WHERE id = ?1 AND state = 'draft' AND (SELECT ${OUTREACH_MARK} FROM outreach_mails WHERE round_id = ?1) = ?4 AND EXISTS (SELECT 1 FROM outreach_mails WHERE round_id = ?1 AND state = 'planned') RETURNING id`, id, user.email, at, String(sent.plan || '')), log('Outreach round started')]);
+    if (choice.bare) fail(409, 'The name and address of the firm are missing under these emails. An owner writes them in Control, HR outreach.');
+    const [done] = await batch(db, [stmt(db, `UPDATE outreach_rounds SET state = 'running', started_by = ?2, started_at = ?3 WHERE id = ?1 AND state = 'draft' AND COALESCE(json_extract(choice_json, '$.bare'), 0) = 0 AND (SELECT ${OUTREACH_MARK} FROM outreach_mails WHERE round_id = ?1) = ?4 AND EXISTS (SELECT 1 FROM outreach_mails WHERE round_id = ?1 AND state = 'planned') RETURNING id`, id, user.email, at, String(sent.plan || '')), log('Outreach round started')]);
     if (!done.results.length) fail(409, 'The round has changed since you looked at it, or it holds no email that may go. Look at it again.');
   } else if (act === 'stop') {
     const [done] = await batch(db, [stmt(db, "UPDATE outreach_rounds SET state = 'stopped', stopped_by = ?2, stopped_at = ?3 WHERE id = ?1 AND state = 'running' RETURNING id", id, user.email, at), log('Outreach round stopped')]);
@@ -561,17 +580,22 @@ async function outreachTest(request, env, user) {
 }
 
 // ---------- The page ----------
-async function outreachHome(env) {
-  const db = env.DB, at = now(), { list, one } = readTogether(db), day = dublinMidnight(todayInDublin(Date.parse(at)));
+// asked: customers that somebody ticked on another page. They are in the list with their reason also when nothing runs for them.
+async function outreachHome(env, asked = '') {
+  const db = env.DB, at = now(), ticked = JSON.stringify(String(asked || '').split(',').filter(Boolean).slice(0, OUTREACH_CUSTOMERS)), { list, one } = readTogether(db), day = dublinMidnight(todayInDublin(Date.parse(at)));
   const [setting, rounds, today, waiting, people, boxes] = await Promise.all([list(OUTREACH_SETTINGS_SQL),
     list(`SELECT r.id, r.name, r.state, r.made_by AS madeBy, r.made_at AS madeAt, r.started_at AS startedAt, r.stopped_at AS stoppedAt, json_array_length(r.choice_json, '$.who') AS customers, ${OUTREACH_SUMS}, COALESCE(SUM(m.step IN (1, 2) AND m.state IN ('planned', 'held', 'sending', 'unsure')), 0) AS open
       FROM outreach_rounds r LEFT JOIN outreach_mails m ON m.round_id = r.id GROUP BY r.id ORDER BY r.made_at DESC LIMIT 50`),
     one(`SELECT COUNT(*) AS n, COALESCE(SUM(state = 'sending'), 0) AS out FROM outreach_mails WHERE taken_at >= ? AND by_hand = 0`, day), one(`SELECT COUNT(*) AS n FROM outreach_mails m WHERE ${OUTREACH_WAITS}`), one(`SELECT COUNT(*) AS n, COALESCE(SUM(${OUTREACH_READY}), 0) AS ready, (SELECT COUNT(*) FROM hiring_contact_optouts) AS never FROM hiring_contacts h`),
-    list(OUTREACH_CUSTOMER_SQL + ` WHERE x.running = 1 OR i.helper_key_hash IS NOT NULL ORDER BY name LIMIT ${OUTREACH_CUSTOMERS}`)]);
-  const settings = outreachSettingsOf(setting), customers = boxes.map((row) => outreachCustomer(row, at));
-  return { state: { on: settings.on, by: settings.onBy, at: settings.onAt, why: settings.why, today: today.n, perDay: settings.perDay, out: today.out, open: outreachOpen(at, settings), can: customers.filter((one) => !one.waits).length, mailboxes: customers.filter((one) => one.helper).length, running: customers.filter((one) => one.running === 1).length }, settings: { ...settings, choices: OUTREACH_CHOICES }, wordings: OUTREACH_WORDINGS, kinds: OUTREACH_KINDS,
+    list(OUTREACH_CUSTOMER_SQL + ` WHERE x.running = 1 OR i.helper_key_hash IS NOT NULL OR c.id IN (SELECT value FROM json_each(?1)) ORDER BY c.id NOT IN (SELECT value FROM json_each(?1)), name LIMIT ${OUTREACH_CUSTOMERS}`, ticked)]);
+  const settings = outreachSettingsOf(setting), customers = boxes.map((row) => outreachCustomer(row, at)).sort((a, b) => String(a.name || a.mailbox).localeCompare(String(b.name || b.mailbox))), may = await applydeskEligibleFor(db, customers.map((one) => one.id));
+  for (const one of customers) one.cannot = outreachLeftOut(one, may.get(one.id));
+  // What still stands in the way of sending, in words. Each goes away by itself when it is solved.
+  const can = customers.filter((one) => !one.waits), blocks = [(!settings.firm || !settings.address) && { key: 'firm', text: 'The name and address of the firm are missing. They stand under every email.' },
+    !settings.on && { key: 'switch', text: 'Sending is not allowed yet' + (settings.why ? ' (' + settings.why + ')' : '') + '.' }, !can.length && { key: 'mailbox', text: 'No job mailbox can send yet.', customer: customers.find((one) => one.running === 1)?.id || null }].filter(Boolean);
+  return { blocks, owners: ownerEmails(env), state: { on: settings.on, by: settings.onBy, at: settings.onAt, why: settings.why, today: today.n, perDay: settings.perDay, out: today.out, open: outreachOpen(at, settings), can: can.length, mailboxes: customers.filter((one) => one.helper).length, running: customers.filter((one) => one.running === 1).length }, settings: { ...settings, choices: OUTREACH_CHOICES }, wordings: OUTREACH_WORDINGS, kinds: OUTREACH_KINDS,
     rounds: rounds.map((row) => ({ id: row.id, name: row.name, state: row.state === 'running' && !row.open ? 'done' : row.state, madeBy: row.madeBy, madeAt: row.madeAt, startedAt: row.startedAt, stoppedAt: row.stoppedAt, customers: row.customers, counts: outreachCountsOf(row) })), waiting: waiting.n, people,
-    customers: customers.map((one) => ({ id: one.id, name: one.name || one.mailbox, lead: one.lead, on: one.on, waits: one.waits, stopped: one.stopped || null, helper: Boolean(one.helper), missing: one.employer ? '' : 'employer' })) };
+    customers: customers.map((one) => ({ id: one.id, name: one.name || one.mailbox, lead: one.lead, on: one.on, waits: one.waits, stopped: one.stopped || null, helper: Boolean(one.helper), missing: one.employer ? '' : 'employer', cannot: one.cannot, repair: outreachRepair(one.cannot || one.waits) })) };
 }
 // 14 days for the graphs: what was sent, answered and interested on each day.
 async function outreachNumbers(env) {
@@ -585,7 +609,7 @@ async function outreachStaffRoute(request, env, url, user) {
   if (!found) return null;
   const [, part = '', raw, act = ''] = found, id = raw && decodePath(raw), way = request.method + ' ' + part + (raw ? '/x' : '') + (act ? '/' + act : '');
   switch (way) {
-    case 'GET ': return json(await outreachHome(env));
+    case 'GET ': return json(await outreachHome(env, url.searchParams.get('customers')));
     case 'GET numbers': return outreachNumbers(env);
     case 'GET people': return outreachPeople(env, url);
     case 'PATCH people': return outreachPeopleFill(request, env, user);
