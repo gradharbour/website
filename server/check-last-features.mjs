@@ -208,7 +208,7 @@ try {
 
     // ---------- Today without a goal ----------
     await page.sees('#cd-board tr[data-board-customer="ada"] .cb-goal-pick');
-    assert.match((await page.run(`document.querySelector('#cd-board tr[data-board-customer="ada"] .cb-today-cell > span').textContent`)), /^\d+( of)?$/);
+    assert.match((await page.run(`document.querySelector('#cd-board tr[data-board-customer="ada"] .cb-today-cell > span').textContent`)), /^\d+$/, 'no goal, so no word of');
     await page.quiet(); await page.run(`document.querySelector('#cd-board .cb-table').scrollIntoView(); 1`); await picture(page, 'q1-goal-' + size);
     assert.deepEqual(page.problems, []);
     await page.close();
