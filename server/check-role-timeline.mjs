@@ -359,7 +359,7 @@ console.log('Passed the reasons: they come with one opened role and with no list
   const log = async (query, headers, status) => (await call('/api/staff/activity?' + query, { headers }, status)).activity;
   const day1 = 'from=2026-07-02&to=2026-07-02';
   const all = await log(day1);
-  assert.deepEqual(all.map((row) => row.action), ['CV uploaded', 'Wrong password entered', 'Changed the reply time', 'ApplyJet team approved', 'Apply Desk moved a role to Needs a person', 'Signed in'], 'an Irish day, the newest first');
+  assert.deepEqual(all.map((row) => row.action), ['CV uploaded', 'Wrong password entered', 'Changed the reply time', 'ApplyJet team approved', 'ApplyJet moved a role to Needs a person', 'Signed in'], 'an Irish day, the newest first');
   assert.deepEqual(all.map((row) => row.topic), ['CVs', 'Log-ins', 'Team', 'Jobs', 'Applications', 'Log-ins']);
   assert.deepEqual([all[1].alert, all[5].alert, all[5].title, all[5].from, all[4].title], [true, false, 'Logged in', 'Chrome on Windows, Ireland', 'Moved to Needs a person'], 'the words of a timeline');
   const role = all[4];
@@ -373,7 +373,7 @@ console.log('Passed the reasons: they come with one opened role and with no list
   assert.deepEqual(choices.customers.map((row) => row.id).sort(), sql.prepare('SELECT id FROM candidates').all().map((row) => row.id).sort());
   assert.equal((await call('/api/staff/activity?' + day1)).choices, undefined, 'read once, not with every search');
   assert.deepEqual((await log(day1 + '&customer=bob')).map((row) => row.action), ['CV uploaded', 'Wrong password entered']);
-  assert.deepEqual((await log(day1 + '&person=MATE@example.com')).map((row) => row.action), ['Apply Desk moved a role to Needs a person'], 'what a teammate did, not a customer with the same address');
+  assert.deepEqual((await log(day1 + '&person=MATE@example.com')).map((row) => row.action), ['ApplyJet moved a role to Needs a person'], 'what a teammate did, not a customer with the same address');
   assert.deepEqual((await log(day1 + '&customer=alice&topic=account&q=signed&kind=customer')).map((row) => row.action), ['Signed in'], 'all of them together');
   assert.ok((await log('to=2026-07-01&customer=alice')).every((row) => row.occurredAt < '2026-07-01T23:00'));
   for (const query of ['topic=nothing', 'topic=constructor', 'from=2026-02-30', 'from=1999-01-01', 'from=2026-07-02&to=2026-07-01']) await log(query, owner, 422);

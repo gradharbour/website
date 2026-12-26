@@ -809,8 +809,8 @@ console.log('Passed Today and Customers with real amounts of data: sent dates, r
     sql.prepare("UPDATE intro_calls SET duration_min = 45 WHERE id = 'call-orla'").run();
     press(page.document, 'r');
     await page.settle();
-    page.button('Orla Synthetic', page.document.getElementById('cc-bookings')).click();
-    assert.match(page.document.querySelector('.d-sheet').textContent, /45 minutes/, 'the same words on the line, another length behind it');
+    // The line reads the same before and after the new answer, so it is pressed until the new one is there.
+    await page.until(() => { page.button('Orla Synthetic', page.document.getElementById('cc-bookings')).click(); return /45 minutes/.test(page.document.querySelector('.d-sheet').textContent); }, 'the same words on the line, another length behind it');
   });
 
   await part('loading is not a fault, and nothing is no answer', async () => {

@@ -681,7 +681,7 @@ function bookingSheet(item) {
 // ----- Recent activity, folded -----
 // Who an entry is about: the customer, else another person it names by email, else the person who did it. The id of a call or
 // a task says nothing here; Team > Activity log has it.
-const activityAbout = (item) => item.candidateEmail || (item.subjectId?.includes('@') ? item.subjectId : '') || item.actorEmail || '';
+const activityAbout = (item) => item.candidateEmail || (item.subjectId?.includes('@') ? item.subjectId : '') || (item.actorEmail === 'applydesk@system' ? 'ApplyJet' : item.actorEmail) || '';
 function recentActivity() {
   if (!folds.has('activity')) return [];
   const { value, error } = answers.get(ACTIVITY) || {};

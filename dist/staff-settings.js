@@ -444,7 +444,7 @@ function spendUse() {
   const minutes = today.browserMinutes;
   return 'Today so far: ' + plural(today.whatsappAi.used, 'AI answer') + (today.whatsappAi.refused ? ' (' + today.whatsappAi.refused + ' stopped)' : '') + ', '
     + plural(today.cloudRuns.used, 'cloud run') + (today.cloudRuns.refused ? ' (' + today.cloudRuns.refused + ' stopped)' : '') + ', '
-    + minutes.used + ' of ' + minutes.cap + ' cloud browser minutes (set by ' + minutes.setting + ').';
+    + minutes.used + ' of ' + minutes.cap + ' cloud browser minutes.';
 }
 function spendPanel() {
   const value = s.data.settings.spend;
