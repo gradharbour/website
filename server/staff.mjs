@@ -115,6 +115,8 @@ function staffNeed(pathname, method) {
   if (pathname === '/api/staff/engine/defaults') return method === 'GET' ? 'ops' : 'settings';
   // The dashboard of one customer and of all of them (customer-board.mjs).
   if (pathname === '/api/staff/board') return 'ops';
+  // Applications from before as a list, and the search for roles and employers (role-lists.mjs).
+  if (pathname === '/api/staff/matches/list' || pathname === '/api/staff/search') return 'ops';
   // HR emails (outreach.mjs): owners and admins plan and start rounds; only owners change the settings, allow sending, ask for a test and take somebody off the list of never.
   if (pathname === '/api/staff/outreach/never' && method === 'DELETE') return 'settings';
   if (['settings', 'allow', 'test'].some((name) => pathname === '/api/staff/outreach/' + name)) return 'settings';
@@ -716,6 +718,8 @@ async function staffRoute(request, env, url, user) {
   if (servicesResponse) return servicesResponse;
   const boardResponse = await customerBoardRoute(request, env, url);
   if (boardResponse) return boardResponse;
+  const listsResponse = await roleListsRoute(request, env, url, user);
+  if (listsResponse) return listsResponse;
   const reportsResponse = await staffReportsRoute(request, env, url, user);
   if (reportsResponse) return reportsResponse;
   const linksResponse = await staffLinksRoute(request, env, url, user);

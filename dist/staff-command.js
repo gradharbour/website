@@ -8,7 +8,7 @@ import { api, byId, dateLabel, plainText as plain } from '/portal-shared.js';
 import { bindTips, clickable, openSheet, closeSheet, hideTip, sheetIsOpen } from '/dash-detail.js';
 import { customerChanged, customerDashboard, dayLabel, daysAhead, draggable, dropTarget, dublinDay, firstLoad, newTask, openCustomer, openPerson, realName, shiftDay, whatsappLink, whatsappText, whenStaffReady } from '/staff-crm-kit.js';
 import { inUse, whenFree } from '/staff-desk.js';
-import { drop } from '/staff-customer-kit.js';
+import { drop, STAGE } from '/staff-customer-kit.js';
 import { workName } from '/staff-give.js';
 import { showViewFor } from '/staff-views.js';
 import { chart } from '/staff-charts.js';
@@ -1255,19 +1255,21 @@ function jump(target) {
 }
 
 // ---------- Command palette ----------
-// Ctrl K: find a person or a page, or run an action. With nothing typed it lists a few customers, the ones who are behind
+// Ctrl K: find a person, a role, an employer or a page, or run an action. With nothing typed it lists a few customers, the ones who are behind
 // first, then the pages, views and actions. With a name typed each customer also has the places people go to most: their
 // jobs applied for, their services and their own dashboard (QA 23 Dec 2026).
 const PALETTE_ROWS = 40;
 const PALETTE_FIRST = 5; // customers listed before anything is typed
-const paletteInput = el('input', { id: 'cc-palette-input', type: 'text', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'cc-palette-list', 'aria-autocomplete': 'list', autocomplete: 'off', spellcheck: 'false' });
+const paletteInput = el('input', { id: 'cc-palette-input', type: 'text', maxlength: '160', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'cc-palette-list', 'aria-autocomplete': 'list', autocomplete: 'off', spellcheck: 'false' });
 const paletteList = el('ul', { id: 'cc-palette-list', role: 'listbox', 'aria-label': 'Results' });
 const paletteSays = el('p', { class: 'd-sub d-palette-hint', role: 'status', hidden: true });
 const palette = el('dialog', { class: 'd-dialog d-palette', 'aria-labelledby': 'cc-palette-label' },
-  el('div', { class: 'd-palette-head' }, el('label', { id: 'cc-palette-label', for: 'cc-palette-input', text: 'Search customers, leads and pages' }),
+  el('div', { class: 'd-palette-head' }, el('label', { id: 'cc-palette-label', for: 'cc-palette-input', text: 'Search customers, roles, employers and pages' }),
     el('button', { class: 'button secondary compact', type: 'button', text: 'Close', onclick: () => palette.close() })),
   paletteInput, paletteList, paletteSays, el('p', { class: 'd-sub d-palette-hint s-keys-only', text: '↑ ↓ to move · Enter to open · Esc to close' }));
 let paletteItems = [];
+let foundRoles = null; // what the server found for the words in the box (role-lists.mjs): { words, employer, roles, employers, more, failed }
+let askRoles = 0;
 let paletteIndex = 0;
 // Everything the palette can open or run, each with the words it is found by. Before anything is typed: the short list.
 function commands(typed) {
@@ -1328,7 +1330,7 @@ function markRow(index, { scroll = false } = {}) {
   paletteInput.setAttribute('aria-activedescendant', rows[paletteIndex]?.id || '');
 }
 function paintPalette({ stay = false } = {}) {
-  const marked = stay && paletteIndex ? paletteItems[paletteIndex]?.label : null;
+  const nameOfRow = (item) => item.label + '\n' + item.hint, marked = stay && paletteIndex && paletteItems[paletteIndex] ? nameOfRow(paletteItems[paletteIndex]) : null;
   const query = plain(paletteInput.value).trim();
   const words = query.split(/\s+/).filter(Boolean);
   // What starts with the typed words comes first, then what has them at the start of a word.
@@ -1336,22 +1338,56 @@ function paintPalette({ stay = false } = {}) {
   const { items, left } = commands(words.length > 0);
   const found = items.filter((item) => words.every((word) => item.find.includes(word)));
   if (words.length) found.sort((a, b) => rank(a) - rank(b));
-  paletteItems = found.slice(0, PALETTE_ROWS);
+  const more = rolesFound(query);
+  // The roles stand after the customers. Without one they stand after the rest, so the row that Enter opens never changes when they come.
+  if (more.whole) paletteItems = more.items;
+  else {
+    paletteItems = found.slice(0, PALETTE_ROWS - more.items.length);
+    paletteItems.splice(paletteItems.findLastIndex((item) => item.group === 'Customer') + 1 || paletteItems.length, 0, ...more.items);
+  }
   paletteList.replaceChildren(...paletteItems.map((item, index) => el('li', { role: 'option', id: 'cc-option-' + index, 'aria-selected': 'false', onclick: () => runItem(index), onmousemove: () => { if (paletteIndex !== index) markRow(index); } },
     // What kind of thing it is, said once for the rows that follow each other.
     el('span', { class: 'd-palette-group', text: paletteItems[index - 1]?.group === item.group ? '' : item.group }), el('span', { class: 'd-palette-label', text: item.label }), item.hint ? el('span', { class: 'd-sub', text: item.hint }) : null)));
   const lists = [PROGRESS, LEADS].map((path) => ({ waits: asking.has(path) && !known(path), failed: Boolean(answers.get(path)?.error) && !known(path) }));
   const says = lists.some((item) => item.waits) ? 'Loading customers and leads…' : lists.some((item) => item.failed) ? 'Customers or leads did not load. Close this and open it again.'
-    : !found.length ? 'No match. Try a name, an email or a page.' : found.length > PALETTE_ROWS ? (found.length - PALETTE_ROWS) + ' more. Type more of the name.'
+    : more.waits && !paletteItems.length ? 'Searching…' : more.failed ? 'Roles and employers did not load. Type again to search them.' : more.whole ? (foundRoles.more ? 'The newest ' + paletteItems.length + ' roles.' : '')
+    : !paletteItems.length ? 'No match. Try a name, an email, an employer or a page.' : found.length > PALETTE_ROWS ? (found.length - PALETTE_ROWS) + ' more. Type more of the name.'
       : left ? 'Type a name to find the other ' + left + ' customers.' : '';
   if (paletteSays.textContent !== says) paletteSays.textContent = says;
   paletteSays.hidden = !says;
-  markRow(marked ? paletteItems.findIndex((item) => item.label === marked) : 0, { scroll: true });
+  markRow(marked ? paletteItems.findIndex((item) => nameOfRow(item) === marked) : 0, { scroll: true });
 }
-function runItem(index) { const item = paletteItems[index]; if (!item) return; palette.close(); closeOwnSheet(); item.run(); }
+function runItem(index) { const item = paletteItems[index]; if (!item) return; if (item.stays) { item.run(); return; } palette.close(); closeOwnSheet(); item.run(); }
+// Roles and employers come from the server, once somebody stops typing for a moment. An answer for other words than the ones in the box is not shown.
+function rolesFound(query) {
+  if (query.length < 2) return { items: [] };
+  if (foundRoles?.words !== query) return { items: [], waits: true };
+  if (foundRoles.failed) return { items: [], failed: true };
+  const roles = foundRoles.roles.map((row) => ({ group: 'Role', label: row.role + ' at ' + row.company, hint: (row.name || row.email) + ' · ' + (STAGE[row.stage]?.[0] || row.stage), run: () => openCustomer({ id: row.customer, email: row.email, tab: 'jobs', job: row.id }) }));
+  return { whole: foundRoles.employer, items: [...roles, ...foundRoles.employers.map((row) => ({ group: 'Employer', label: row.name, hint: plural(row.roles, 'role'), stays: true, run: () => showEmployer(row.name) }))] };
+}
+async function findRoles(typed, employer = false) {
+  const mine = askRoles += 1, words = plain(typed).trim();
+  let answer;
+  try { answer = await api('/api/staff/search?q=' + encodeURIComponent(typed.trim()) + (employer ? '&employer=1' : '')); } catch { answer = { failed: true }; }
+  if (mine !== askRoles) return;
+  foundRoles = { ...answer, words, employer };
+  if (palette.open) paintPalette({ stay: true });
+}
+// An employer stays in the search and shows its roles, of all customers.
+function showEmployer(name) {
+  clearTimeout(rolesTimer);
+  paletteInput.value = name;
+  foundRoles = null;
+  paintPalette();
+  paletteInput.focus();
+  findRoles(name, true);
+}
+let rolesTimer = 0;
 function openPalette() {
   if (help.open) help.close();
   paletteInput.value = '';
+  foundRoles = null;
   // Customers and leads are asked for here, so it works on every tab, and a tab that shows neither never waits for them.
   const asks = [[PROGRESS, 5], [LEADS, 5]].filter(isOld).map(([path]) => ask(path));
   paintPalette();
@@ -1359,7 +1395,13 @@ function openPalette() {
   paletteInput.focus();
   if (asks.length) Promise.all(asks).then(() => { if (palette.open) paintPalette({ stay: true }); });
 }
-paletteInput.addEventListener('input', () => paintPalette());
+paletteInput.addEventListener('input', () => {
+  askRoles += 1; // an answer that is still on its way is for older words
+  clearTimeout(rolesTimer);
+  const typed = paletteInput.value;
+  if (plain(typed).trim().length > 1) rolesTimer = setTimeout(() => findRoles(typed), 250);
+  paintPalette();
+});
 paletteInput.addEventListener('keydown', (event) => {
   const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
   if (step) { event.preventDefault(); markRow(paletteIndex + step, { scroll: true }); }
@@ -1369,7 +1411,7 @@ palette.addEventListener('click', (event) => { if (event.target === palette) pal
 
 // ---------- Shortcut help ----------
 const SHORTCUTS = [
-  ['On every tab', [['Ctrl K or ⌘ K', 'Search customers, leads and pages, or run an action'], ['/', 'Search the Pipeline'], ['a', 'Roles the team has to decide, in the Apply queue'], ['g then w', 'My work'], ['g then c', 'Who is behind on their plan'],
+  ['On every tab', [['Ctrl K or ⌘ K', 'Search customers, roles, employers and pages, or run an action'], ['/', 'Search the Pipeline'], ['a', 'Roles the team has to decide, in the Apply queue'], ['g then w', 'My work'], ['g then c', 'Who is behind on their plan'],
     ['g then b', 'Calls, next 7 days'], ['g then l', 'Leads board'], ['g then a', 'Pipeline'], ['r', 'Refresh Overview, Pipeline or the older engine'], ['p', 'Pause or resume auto-refresh'], ['?', 'This list'], ['Esc', 'Close what is open']]],
   ['In the Pipeline', [['j / k', 'Next or previous application'], ['x', 'Select it, or clear it'], ['s', 'Change its status'], ['n', 'Write the team note'], ['f', 'Mark followed up: next check in 7 days'],
     ['z', 'Snooze the follow-up to tomorrow'], ['e', 'Email the customer about it'], ['o or Enter', 'Open the customer at this job']]],

@@ -112,44 +112,70 @@ const fits = async (page, css, phone) => {
 };
 try {
   for (const [size, shape] of Object.entries({ desk: { width: 1280, height: 900 }, phone: { width: 390, height: 844 } })) {
-    const phone = size === 'phone', W = '#cc-weeks', bar = (at, part = 1) => `${W} .ch-plot li:nth-child(${at}) .ch-cell:nth-child(${part})`;
+    const phone = size === 'phone', W = '#cc-weeks', bar = (at) => `${W} .ch-plot li:nth-child(${at}) .ch-cell`;
     const page = await start('olga', '/staff#today', shape);
     // ---------- Overview ----------
     await page.sees(W + ' h2', 'Applications and answers by week');
     assert.equal(await page.text(W + ' .ch-keys'), '7 sent 3 answered');
+    assert.equal(await page.text(W + ' .ch-says'), '1 sent this week, 3 last week');
     assert.equal(await page.run(`document.querySelectorAll('${W} .ch-plot li').length`), 8);
-    assert.equal(await page.run(`document.querySelectorAll('${W} .ch-plot button').length`), 7, 'a week at zero is no button');
-    assert.match(await page.run(`document.querySelector('${bar(7)}').getAttribute('aria-label')`), /^Week of .*: 3 sent\. Open the list$/);
-    // Taller means more, and the blue bar of a week never stands higher than the grey one.
-    const high = await page.run(`[5, 7, 8].map((at) => Math.round(document.querySelector('${W} .ch-plot li:nth-child(' + at + ') rect').getBoundingClientRect().height))`);
-    assert.ok(high[1] > high[0] && high[0] > high[2] && high[2] > 10, JSON.stringify(high));
+    assert.equal(await page.run(`document.querySelectorAll('${W} .ch-plot button').length`), 4, 'a week is one button, and a week at zero is none');
+    assert.equal(await page.run(`document.querySelectorAll('${W} .ch-none').length`), 4, 'an empty week is a quiet mark');
+    assert.equal(await page.text(W + ' .is-now .ch-label'), 'This week');
+    assert.match(await page.run(`document.querySelector('${bar(7)}').getAttribute('aria-label')`), /^Week of .* · 3 sent · 1 answered · 33%\. Open the list$/);
+    // Taller means more, and what is answered is a part of its column: a third of the three of last week. The bars grow in first.
+    await page.run(`document.querySelector('${W} .ch-plot').scrollIntoView({ block: 'center' })`);
+    await page.until(`!document.querySelector('${W} .is-waiting') && !document.querySelector('${W} .ch-plot').getAnimations({ subtree: true }).length`, 'the bars grew in');
+    const tall = (css) => page.run(`[5, 7, 8].map((at) => document.querySelector('${W} .ch-plot li:nth-child(' + at + ') ${css}')?.getBoundingClientRect().height || 0)`);
+    const [high, part] = [await tall('.ch-bar'), await tall('.ch-part')];
+    assert.ok(high[1] > high[0] && high[0] > high[2] && high[2] > 10 && Math.abs(part[1] / high[1] - 1 / 3) < .02 && part[2] === 0, JSON.stringify([high, part]));
     await fits(page, W, phone);
     // The keyboard: one stop, then the arrows, Home and End.
     await page.run(`document.querySelector('${W} .ch-plot button').focus()`);
     const at = () => page.run('document.activeElement.getAttribute("aria-label")');
     assert.equal(await page.run(`document.querySelectorAll('${W} .ch-plot button[tabindex="0"]').length`), 1);
-    await page.press('ArrowRight'); assert.match(await at(), /: 1 answered/);
-    await page.press('End'); assert.match(await at(), /: 1 sent/);
-    await page.press('ArrowRight'); assert.match(await at(), /: 1 sent/, 'the last one stays');
-    await page.press('ArrowLeft'); assert.match(await at(), /: 1 answered/);
-    await page.press('Home'); assert.match(await at(), /: 1 sent/);
+    await page.press('ArrowRight'); assert.match(await at(), / · 2 sent · 1 answered/, 'over the empty weeks to the next one');
+    assert.match(await page.text('.d-tip:not([hidden])'), /^Week of .* · 2 sent · 1 answered · 50%$/, 'the small card for the keyboard');
+    await page.press('End'); assert.match(await at(), / · 1 sent · 0 answered/);
+    await page.press('ArrowRight'); assert.match(await at(), / · 1 sent · 0 answered/, 'the last one stays');
+    await page.press('ArrowLeft'); assert.match(await at(), / · 3 sent/);
+    await page.press('Enter'); await listIs(page, 'one-a,one-b,one-c', 'Enter opens the week'); await page.run('history.back()'); await page.sees('#today.is-active');
+    await page.run(`document.querySelector('${W} .ch-plot button').focus()`);
+    await page.press('Home'); assert.match(await at(), / · 1 sent · 1 answered/);
     // The same numbers as a list.
-    await page.click(W + ' .ch-list summary');
-    await page.sees(W + ' .ch-list table');
-    assert.deepEqual(await page.run(`[...document.querySelectorAll('${W} .ch-list tbody tr')].map((row) => [...row.querySelectorAll('td')].map((cell) => cell.textContent).join(' '))`), ['1 1', '0 0', '0 0', '0 0', '2 1', '0 0', '3 1', '1 0']);
+    assert.equal(await page.run(`document.querySelector('${W} .ch-switch').getAttribute('aria-label')`), 'Show as a list: Applications and answers by week');
+    await page.click(W + ' .ch-switch');
+    await page.sees(W + ' .ch-scroll table');
+    assert.deepEqual(await page.run(`[...document.querySelectorAll('${W} .ch-scroll tbody tr')].map((row) => [...row.querySelectorAll('td')].map((cell) => cell.textContent).join(' '))`), ['1 1', '0 0', '0 0', '0 0', '2 1', '0 0', '3 1', '1 0']);
     await fits(page, W, phone);
-    await page.click(`${W} .ch-list tbody tr:nth-child(7) td:nth-child(2) button`);
+    await page.click(`${W} .ch-scroll tbody tr:nth-child(7) td:nth-child(2) button`);
     await page.sees('#pipeline.is-active');
     await listIs(page, 'one-a,one-b,one-c', 'the three of last week, the answer that waits first');
     await page.run('history.back()');
     await page.sees('#today.is-active');
-    await page.click(bar(7, 2));
+    await page.sees(W + ' .ch-scroll table'); // it stays a list until somebody turns it back
+    await page.click(`${W} .ch-scroll tbody tr:nth-child(7) td:nth-child(3) button`);
     await listIs(page, 'one-a', 'the one with an answer');
     assert.equal(await said(page), new URLSearchParams({ sent: week(1) + '..' + week(1, 6), reply: 'yes' }).toString());
     await page.sees('#cc-pipeline tr[data-id="one-a"]', 'Answer to read');
     await page.click('#cc-pipeline .s-chips button', 'Answered');
     await listIs(page, 'one-a,one-b,one-c', 'without the filter "Answered"');
     await page.click('#cc-pipeline .s-chips button', 'Sent ');
+    // The legend opens a part of the whole graph, and a press on a column its week.
+    await page.goto('/staff#today');
+    await page.sees(W + ' .ch-scroll table');
+    await page.click(W + ' .ch-switch');
+    for (const [press, ids] of [[() => page.click(W + ' .ch-key', 'answered'), 'three-a,one-a,seven'], [() => page.click(W + ' .ch-key', 'sent'), 'three-a,one-a,seven,now,one-b,one-c,three-b'], [() => page.click(bar(7)), 'one-a,one-b,one-c']]) {
+      await page.sees(W + ' .ch-plot'); await press(); await listIs(page, ids, 'from the graph'); await page.run('history.back()'); await page.sees('#today.is-active');
+    }
+    if (!phone) { // the mouse: the small card at once, and the others go paler
+      await page.run(`document.querySelector('${bar(7)}').scrollIntoView({ block: 'center' })`);
+      const [x, y] = await page.run(`(() => { const box = document.querySelector('${bar(7)}').getBoundingClientRect(); return [box.x + box.width / 2, box.y + box.height / 2]; })()`);
+      await page.wheel(x, y, 1);
+      await page.sees('.d-tip', '3 sent · 1 answered · 33%');
+      await page.until(`getComputedStyle(document.querySelector('${bar(5)} .ch-bar')).opacity === '0.45' && getComputedStyle(document.querySelector('${bar(7)} .ch-bar')).opacity === '1'`, 'the others go paler');
+    }
+    await page.goto('/staff#pipeline');
     // ---------- Pipeline: "Do first" on top, and every choice in the address ----------
     await listIs(page, 'three-a,one-a,seven,now,one-b,one-c,three-b,eight', 'do first: the interview tomorrow, the answers to read, then the newest change');
     assert.equal(await page.run("document.querySelector('#cc-sort').selectedOptions[0].text"), 'Do first');
@@ -177,7 +203,7 @@ try {
     await page.goto('/staff#operations-reporting');
     await page.sees('#operations-reporting .ch', 'Answers by where the job was found');
     await page.run(`(() => { const [from, to] = document.querySelectorAll('#operations-reporting input[type=date]'); from.value = '${week(3)}'; to.value = '${today}'; from.form.requestSubmit(); })()`);
-    await page.until("[...document.querySelectorAll('#operations-reporting .ch.is-lying .ch-plot li')].map((node) => node.innerText.replace(/\\s+/g, ' ').trim()).join() === 'linkedin 3 1,company-site 2 1,Not recorded 1 0'", 'the three sources');
+    await page.until("[...document.querySelectorAll('#operations-reporting .ch.is-lying .ch-plot li')].map((node) => node.innerText.replace(/\\s+/g, ' ').trim()).join() === 'linkedin 3 33% answered,company-site 2 50% answered,Not recorded 1 none answered'", 'the three sources');
     await fits(page, '#operations-reporting', phone);
     await page.click('#operations-reporting .ch.is-lying .ch-plot li:nth-child(3) button');
     await listIs(page, 'three-b', 'the one without a source');
@@ -190,6 +216,8 @@ try {
     assert.deepEqual(await page.run(`[...document.querySelectorAll('${T} .ch-plot li')].map((node) => node.innerText.replace(/\\s+/g, ' ').trim())`), ['Without a person 1', 'Anna 2 2', 'Olga (you) 1 1'], 'somebody with nothing is not in it');
     assert.doesNotMatch(await page.text(T), /\b0\b/, 'nobody is told that they did nothing');
     await fits(page, T, phone);
+    // Two things that hold nothing of each other stay two bars, each with its own list, under or beside the name.
+    assert.deepEqual(await page.run(`(() => { const row = [...document.querySelectorAll('${T} .ch-plot li')][1], name = row.querySelector('.ch-label').getBoundingClientRect(), bars = [...row.querySelectorAll('button')].map((node) => node.getBoundingClientRect()); return [bars.length, bars[1].top >= bars[0].bottom, name.left <= bars[0].left + 1 && (name.bottom <= bars[0].top + 1 || name.right <= bars[0].left + 1), bars[0].width > row.getBoundingClientRect().width * .6]; })()`), [2, true, true, true]);
     await page.click(T + ' .ch-plot button[aria-label^="Anna"][aria-label*="finished"]');
     await page.until("document.querySelector('#work-board .wb-col[data-stage=done] .crm-col-count')?.textContent === '2'", 'the column Done of Anna');
     await page.sees('#work-board .wb-col[data-stage="done"]', 'Task t5');
@@ -211,16 +239,25 @@ try {
       await other.close();
     }
   }
-  // ---------- With one week there is no graph: a sentence, and its number still opens the list ----------
+  // ---------- One week alone is a graph too, a thousand fits over its column, and only nothing at all is a sentence ----------
   sql.exec("DELETE FROM application_updates; DELETE FROM applications WHERE id NOT IN ('now')");
   const page = await start('olga', '/staff#today', { width: 390, height: 844 });
-  await page.sees('#cc-weeks .ch-few', 'Too little for a graph yet.');
-  assert.equal(await page.run("document.querySelectorAll('#cc-weeks .ch-plot').length"), 0);
-  await page.click('#cc-weeks .ch-few button', '1 sent');
+  await page.sees('#cc-weeks .ch-says', '1 sent this week, 1 more than last week');
+  assert.equal(await page.run("document.querySelectorAll('#cc-weeks .ch-plot button').length"), 1);
+  assert.equal(await page.run("matchMedia('(hover: none)').matches && document.querySelector('.d-tip:not([hidden])')"), null, 'no small card in the way of a finger');
+  await page.click('#cc-weeks .ch-plot button');
   await listIs(page, 'now', 'the one of this week');
   sql.exec('DELETE FROM applications');
   await page.goto('/staff#today');
   await page.sees('#cc-weeks .ch-few', 'No application was sent in the last 8 weeks.');
+  await page.run(`(async () => { const { chart } = await import('/staff-charts.js'); const box = document.querySelector('#cc-weeks');
+    box.replaceChildren(chart({ id: 'thousand', title: 'A big week', parts: [{ name: 'Sent' }, { name: 'Answered' }], open: () => {}, rows: [7, 0, 0, 12, 300, 0, 640, 1000].map((sent, at) => ({ name: 'Week ' + at, label: '1' + at + ' Nov', n: [sent, at === 7 ? 1 : 0] })) }),
+      chart({ id: 'single', title: 'One row', lying: true, parts: [{ name: 'Sent' }, { name: 'Answered' }], open: () => {}, rows: [{ name: 'A place with a very long name that never ends anywhere', n: [1000, 1000] }] })); })()`);
+  await page.sees('#cc-weeks .ch-plot li:nth-child(8) b', '1,000');
+  assert.deepEqual(await page.run("[...document.querySelectorAll('#cc-weeks .ch-lines span')].map((node) => node.textContent)"), ['500', '1,000']);
+  assert.equal(await page.run("(() => { const [a, b] = [7, 8].map((at) => document.querySelector('#cc-weeks .ch-plot li:nth-child(' + at + ') b').getBoundingClientRect()), number = document.querySelector('#cc-weeks .ch-lines').getBoundingClientRect(); return b.right <= number.right && b.width > 20; })()"), true);
+  assert.equal(await page.text('#cc-weeks .ch.is-lying .ch-share'), '100% answered');
+  await fits(page, '#cc-weeks', true);
   assert.deepEqual(page.problems, []);
 } finally { await browser.close(); }
 console.log('Passed the graphs and the Pipeline in a real Chrome, at 1280 and at 390.');

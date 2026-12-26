@@ -36,7 +36,7 @@ const pdf = (file) => {
 };
 
 export function jobsTab(pane) {
-  return [later(() => pane.ask('progress'), (detail) => jobs(pane, detail), 'the roles'), fold('Add a job', '', () => addForm(pane))];
+  return [later(() => pane.ask('progress'), (detail) => jobs(pane, detail), 'the roles'), fold('Add a job', '', () => addForm(pane)), fold('Add several', '', () => later(() => import('/staff-customer-list.js'), (screen) => screen.listForm(pane), 'the form'))];
 }
 
 function jobs(pane, { applications, cvLimits }) {

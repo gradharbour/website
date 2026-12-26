@@ -202,7 +202,7 @@ function paint() {
 // today. Somebody with nothing has no bar, and nobody is told "0 finished".
 function paintGraph(all) {
   if (parts.graph.contains(document.activeElement)) return;
-  parts.graph.replaceChildren(chart({ id: 'team', title: 'Open and finished work', note: 'now and today', lying: true, zeros: false, empty: 'Nobody has open work.', parts: [{ name: 'Open', tone: 'main' }, { name: 'Finished today', tone: 'rest' }],
+  parts.graph.replaceChildren(chart({ id: 'team', title: 'Open and finished work', note: 'now and today', lying: true, apart: true, zeros: false, empty: 'Nobody has open work.', parts: [{ name: 'Open' }, { name: 'Finished today' }],
     rows: all.map((column) => ({ who: column.email, name: nameOf(column.email), n: [column.open, column.done || 0] })), open: ({ who }, part) => (part ? showDone(who === me.email ? 'me' : who) : showWork('list', who === NONE ? 'shared' : who)) }));
 }
 

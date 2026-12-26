@@ -192,7 +192,7 @@ try {
     assert.deepEqual(await tilesOf(page, B), tiles(all));
     assert.deepEqual(await texts(page, B + ' .cb-grid h3'), ['Today', 'Reminders', 'Latest applications', 'Employers’ replies', 'Applications by week', 'Where we applied', 'Kind of job']);
     assert.equal(await page.run(`document.querySelector('${B} .cb-ring').getAttribute('aria-label')`), all.totals.today + ' of ' + all.goal.day + ' sent today');
-    assert.equal(await page.run(`document.querySelectorAll('${B} .cb-days li').length`), 7);
+    assert.equal(await page.run(`document.querySelectorAll('${B} .cb-week .ch-plot li').length`), 7);
     assert((await texts(page, B + ' .cb-line')).filter((text) => /Ada Demo|Ben Demo/.test(text)).length === all.reminders.length + all.newest.length + all.replies.length, 'every line says whose it is');
     assert.equal(await page.run(`document.querySelector('#cd-lists').checkVisibility()`), false, 'no number twice: the totals of the cards are not here');
     await fits(page, B, phone);
@@ -241,11 +241,17 @@ try {
     const roles = (n, what) => page.until(`document.querySelectorAll('${W} .cd-role').length === ${n} && !document.querySelector('${W} .cb-grid')`, what + ': ' + n + ' roles');
     for (const [name, n] of [['Applications sent', ada.totals.sent], ['Interview stage', ada.totals.interview], ['Offers', ada.totals.offers], ['Awaiting reply', ada.totals.waiting]]) { await page.click(W + ' .cb-tile', name); await roles(n, name); await back(); }
     // A bar opens exactly what it counts, and says so over the list.
-    await page.click(`${W} .cb-day[aria-label*="Open the list"]`); // the first day with something
+    await page.click(`${W} .cb-week .ch-cell[aria-label*="Open the list"]`); // the first day with something
     const first = ada.days.find((day) => day.sent);
     await roles(first.sent, 'the day'); assert.match(await page.text(W + ' .cd-ws-body'), /Sent on /);
     await page.click(W + ' .gh-link-button', 'Show all of them'); await roles(ada.totals.sent, 'all of them'); await back();
-    await page.click(W + ' .ch-cell[aria-label^="LinkedIn"][aria-label*="answered"]'); await roles(ada.places.find(({ id }) => id === 'linkedin').answered, 'LinkedIn, answered'); await back();
+    const linkedin = ada.places.find(({ id }) => id === 'linkedin'), places = `${W} .ch[aria-labelledby="ch-board-places-one"]`;
+    await page.click(places + ' .ch-cell[aria-label^="LinkedIn"]'); await roles(linkedin.sent, 'LinkedIn, all of them'); await back();
+    await page.click(places + ' .ch-switch'); await page.click(places + ' .ch-word[aria-label^="LinkedIn"][aria-label*="answered"]'); await roles(linkedin.answered, 'LinkedIn, answered, from the list'); await back();
+    await page.click(places + ' .ch-switch');
+    // The legend opens its own list over the whole graph.
+    await page.click(places + ' .ch-key', 'Answered'); await roles(ada.places.reduce((sum, row) => sum + row.answered, 0), 'answered, everywhere'); await back();
+    await page.click(W + ' .ch[aria-labelledby="ch-board-weeks-one"] .ch-key', 'sent'); await roles(ada.weeks.reduce((sum, row) => sum + row.sent, 0), 'sent in the six weeks'); await back();
     await page.click(W + ' .cb-line', 'Company a4'); await page.sees(W + ' .cd-role[open]', 'Marketing Executive'); await back();
 
     // ---------- Their pipeline ----------

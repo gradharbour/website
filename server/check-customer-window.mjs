@@ -499,7 +499,7 @@ const card = (id) => '[data-customer="' + id + '"]';
     // An answer is a message of the employer, as on Overview and in the Pipeline: a role that is only set to Unsuccessful is none (26 Dec 2026).
     // Since 24 Dec 2026 the row holds the CVs only. The way of the roles is a graph below it: each bar opens the roles it counts, and what is at zero is no button.
     assert.deepEqual(await texts(page, '.cd-path li'), ['Not started CV rewrite', '3 Tailored CVs', '84 ATS Hound, average']);
-    assert.deepEqual(await texts(page, STEPS + ' .ch-plot li'), ['Found 5', 'Chosen 4', 'Applied 3', 'Answered 1', 'Interviews 1', 'Offers 0']);
+    assert.deepEqual(await texts(page, STEPS + ' .ch-plot li'), ['Found 5', 'Chosen 4 80%', 'Applied 3 60%', 'Answered 1 20%', 'Interviews 1 20%', 'Offers 0']);
     assert.equal(await page.run(`document.querySelectorAll('${STEPS} .ch-plot button').length`), 5);
     // What went wrong in the last run was saved and shown nowhere, while the task about it sent the owner here (24 Dec 2026).
     await page.click('.cd-ws .cd-fold summary', 'Problems in the last run');

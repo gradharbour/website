@@ -58,7 +58,7 @@ function start(session) {
     function draw() {
       const key = group.value, name = columns.find(([one]) => one === key)[1];
       // These are counted by the day something was written down. No page has a list by that day, so the bars open nothing.
-      chart.replaceChildren(graph({ id: 'daily', title: name + ' by day', level: 'h4', parts: [{ name, tone: 'main' }], rows: data.daily.map((item) => ({ name: dayLabel(item.day), n: [item[key]] })), empty: 'No activity in this range.' }));
+      chart.replaceChildren(graph({ id: 'daily', title: name + ' by day', level: 'h4', parts: [{ name }], rows: data.daily.map((item) => ({ name: dayLabel(item.day), n: [item[key]] })), empty: 'No activity in this range.' }));
     }
     group.addEventListener('change', draw);
     draw();
@@ -75,7 +75,7 @@ function start(session) {
           el('h3', { id: 'harbour-trend-title', text: 'Daily activity' }), el('label', {}, 'Metric', group)),
         chart, dataTable, moreMetrics),
       // Where the jobs were found that we applied for, and how many employers answered. A bar opens the Pipeline with those applications.
-      graph({ id: 'sources', title: 'Answers by where the job was found', note: 'applications sent in these days', lying: true, empty: 'No application was sent in these days.', parts: [{ name: 'Sent', tone: 'rest' }, { name: 'Answered', tone: 'main' }],
+      graph({ id: 'sources', title: 'Answers by where the job was found', note: 'applications sent in these days', lying: true, empty: 'No application was sent in these days.', parts: [{ name: 'Sent' }, { name: 'Answered' }], all: { source: '' },
         rows: data.sources.map(({ name, sent, answered }) => ({ name: name || 'Not recorded', source: name || 'none', n: [sent, answered] })),
         open: ({ source }, part) => window.dispatchEvent(new CustomEvent('gh:open-pipeline', { detail: { sent: data.from + '..' + data.to, source, reply: part ? 'yes' : '' } })) }),
       el('h3', { text: 'Current workload' }),
