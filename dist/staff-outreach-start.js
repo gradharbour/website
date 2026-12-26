@@ -16,13 +16,14 @@ whenStaffReady((session) => { owner = session.can.has('settings'); });
 const FRESH = { customers: null, from: 'have', which: 'all', saved: null, search: '', kind: 'best', per: 5, cv: 'asked', wish: {} };
 let kept = { ...FRESH }; // what somebody chose, until the round starts
 const step = (number, title) => { const box = el('div', { class: 'os-box' }); return { box, root: el('section', { class: 'os-step', 'data-step': number }, el('h3', {}, el('span', { class: 'os-number', text: String(number) }), title), box) }; };
+const MOST = 700; // as many as a round takes by their numbers (OUTREACH_LIST in server/outreach.mjs)
 const HIRERS = ['HR Manager', 'HR Business Partner', 'Talent Acquisition', 'Recruiter', 'People Operations', 'Head of People', 'Hiring Manager'];
 
 // customers: chosen on another page. old: a round whose choices are taken again. draft: a round that is not started yet.
 // load and started belong to the page Rounds, which opens this sheet.
 export async function startSheet({ opener, load, started, customers = [], old = null, draft = '' }) {
   if (customers.length) kept = { ...kept, customers: new Set(customers) };
-  if (old) kept = { ...FRESH, customers: old.asked ? new Set(old.asked) : null, all: !old.asked, which: old.upload ? 'upload:' + old.upload : old.tag ? 'tag:' + old.tag : 'all', kind: old.kind, per: old.per, cv: old.cv };
+  if (old) kept = { ...FRESH, customers: old.asked ? new Set(old.asked) : null, all: !old.asked, which: old.upload ? 'upload:' + old.upload : old.tag ? 'tag:' + old.tag : 'all', ...(old.list ? { from: 'list' } : {}), kind: old.kind, per: old.per, cv: old.cv };
   const said = line(), blocks = el('ul', { class: 'os-blocks', 'aria-label': 'What still blocks sending', hidden: true }), body = el('div', { class: 'os-steps' }), content = openSheet({ title: 'Start outreach', opener, body: [blocks, said, body] });
   const live = () => { if (!content.isConnected || !content.checkVisibility()) return window.removeEventListener('gh:live', live); follow?.(); };
   let home, people, wishes, follow = null;
@@ -33,7 +34,7 @@ export async function startSheet({ opener, load, started, customers = [], old = 
     blocks.hidden = !lines.length;
   };
   say(said, 'Loading…');
-  try { await read(); say(said, ''); } catch (error) { say(said, error.message, true); body.append(press('Try again', () => startSheet({ opener, load, started, draft }))); return; }
+  try { await read(); say(said, old?.list ? 'That round was for a list of ' + many(old.list, 'person', 'people') + '. Paste or upload it again in step 2.' : ''); } catch (error) { say(said, error.message, true); body.append(press('Try again', () => startSheet({ opener, load, started, draft }))); return; }
   window.addEventListener('gh:live', live);
   if (draft) await emails(draft); else choices();
 
@@ -46,7 +47,7 @@ export async function startSheet({ opener, load, started, customers = [], old = 
     const make = el('button', { type: 'button', class: 'button primary', text: 'Write the emails', onclick: async () => {
       const chosen = [...(kept.customers || [])].filter((id) => home.customers.some((one) => one.id === id && !one.cannot)), from = source();
       if (!chosen.length) { say(said_, 'Choose at least one customer in step 1.', true); return; }
-      if (!from) { say(said_, kept.from === 'list' ? 'Save the list in step 2 first, or choose the people we have.' : 'No people were found by a search yet. Choose the people we have, or a list.', true); return; }
+      if (!from) { say(said_, kept.from === 'list' ? (kept.saved ? 'Nobody in this list can be written to. The reasons stand in step 2.' : 'Save the list in step 2 first, or choose the people we have.') : 'No people were found by a search yet. Choose the people we have, or a list.', true); return; }
       const made = await once(make, said_, () => api(BASE + '/rounds', { method: 'POST', data: { kind: kept.kind, per: Number(kept.per), cv: kept.cv, customers: chosen, ...from } }));
       if (made) await emails(made.id);
     } }), said_ = line();
@@ -56,7 +57,7 @@ export async function startSheet({ opener, load, started, customers = [], old = 
   }
   // Which people the round takes, or null when that choice holds nobody yet.
   function source() {
-    if (kept.from === 'list') return kept.saved && (kept.saved.ids.length && kept.saved.ids.length <= 700 ? { people: kept.saved.ids } : { upload: kept.saved.name });
+    if (kept.from === 'list') return kept.saved?.ids.length ? (kept.saved.ids.length <= MOST ? { people: kept.saved.ids } : { upload: kept.saved.name }) : null;
     if (kept.from === 'studio') return kept.search ? { tag: kept.search } : null;
     const [what, ...id] = kept.which.split(':');
     return what === 'all' ? {} : { [what]: id.join(':') };
@@ -92,7 +93,7 @@ export async function startSheet({ opener, load, started, customers = [], old = 
     const fit = () => { for (const [id, part] of Object.entries(parts)) part.hidden = kept.from !== id; };
     const numbers_ = () => {
       words.have.textContent = people.count.toLocaleString('en-IE') + ' may be written to now';
-      words.list.textContent = kept.saved ? many(kept.saved.ids.length, 'person', 'people') + ' in your list' : '';
+      words.list.textContent = kept.saved ? many(kept.saved.ids.length, 'person', 'people') + ' in your list' + (kept.saved.ids.length > MOST ? ', and of so many only those who are new here' : '') : '';
       const found = wishes.asks.filter((ask) => ask.kind === 'people').reduce((sum, ask) => sum + (tagOf(ask)?.ready || 0), 0);
       words.studio.textContent = found ? found.toLocaleString('en-IE') + ' found' : '';
     };
@@ -167,8 +168,16 @@ export async function startSheet({ opener, load, started, customers = [], old = 
         if (!content.isConnected) return load(); // the sheet was closed: the rest is written when the draft is opened again
         round = await api(address + '/plan', { method: 'POST', data: {}, timeout: 60000 });
       }
-    } catch (error) { progress.textContent = ''; say(said_, error.message, true); body.append(press('Try again', () => emails(id))); return; }
+    } catch (error) { progress.textContent = ''; say(said_, error.message, true); body.append(el('div', { class: 'portal-actions' }, press('Try again', () => emails(id)), press('Back to the choices', async (event) => { if (await once(event.currentTarget, said_, read)) choices(); }))); return; }
     load();
+    // Somebody else started it, or it started and only the answer was lost: there is nothing to start twice.
+    if (round.state !== 'draft') {
+      kept = { ...FRESH };
+      const over = el('p', { class: 'os-draft', tabindex: '-1' }, el('span', { text: round.name + ' was started by ' + round.startedBy + '. It is no draft any more.' }), press('See the round', started));
+      put_(body, over);
+      over.focus();
+      return;
+    }
     const summary = el('div', { class: 'os-sum' }), list = el('ul', { class: 'portal-list' }), first = new Set(), startSaid = line();
     const more = press('Show more', async () => { const answer = await once(more, said_, () => api(address + '?page=' + (round.page + 1))); if (answer) { round = { ...round, ...answer }; add(answer.mails); } });
     const again = async () => { try { const { mails: _, page, ...rest } = await api(address); round = { ...round, ...rest }; sum(); } catch (error) { say(said_, error.message, true); } };

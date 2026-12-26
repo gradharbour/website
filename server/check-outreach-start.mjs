@@ -146,6 +146,12 @@ try {
     await page.sees(S + ' .os-who');
     assert.deepEqual(await ticked(page), [eva], 'closed and opened again: the choice is still there');
     await page.click(S + ' label', 'Paste or upload a list');
+    // Read alone: names as Outlook writes them are no job titles, and something that is no list at all costs no time.
+    const readIn = (text) => page.run(`import('/staff-outreach-upload.js').then(({ readPasted }) => readPasted(${JSON.stringify(text)}))`);
+    assert.deepEqual(await readIn('Byrne, Nora <nora@acme.ie>; Roe, Mary, HR Manager <mary@beta.ie>'), [['Name', 'Job title', 'Email', 'Company'], ['Byrne, Nora', '', 'nora@acme.ie', ''], ['Roe, Mary', 'HR Manager', 'mary@beta.ie', '']]);
+    const clock = performance.now();
+    await page.run(`import('/staff-outreach-upload.js').then(({ readPasted }) => { readPasted('a'.repeat(200000)); readPasted('a@' + 'a.'.repeat(60000)); return 1; })`);
+    assert.ok(performance.now() - clock < 5000, 'a long text without a space took ' + Math.round(performance.now() - clock) + ' ms');
     for (const [shapeOf, text, fresh, refused] of [
       ['Excel', 'Name\tJob title\tEmail\tCompany\nMary Ward\tRecruiter\tmary@beta.ie\tBeta\nSean Kelly\tHR Manager\tsean@gmail.com\tBeta', '1 not written to yet', ['private address', 'sean@gmail.com']],
       ['addresses', 'jobs@acme.ie\njobs@nobodyknows.ie, careers@acme.ie', '2 not written to yet', ['The company has no name', 'jobs@nobodyknows.ie']],
@@ -232,10 +238,24 @@ try {
     await page.sees(S + ' .os-step[data-step="4"]', 'Sending is off');
     await fits(page, S, phone);
     await picture(page, 'emails-' + size);
+    // Somebody else pressed Start first, or the answer to it was lost: the sheet says so and offers no second Start.
+    const begun = '/api/staff/outreach/rounds/' + one('SELECT id FROM outreach_rounds').id;
+    await call(begun + '/start', { data: { plan: (await call(begun, { headers: admin })).plan }, headers: admin });
     await page.click(S + ' .os-step[data-step="4"] button', 'Start');
+    await page.sees(S + ' .os-draft', 'was started by admin@example.com');
+    assert.equal(await page.run(`Boolean(sight('${S} .os-step button', 'Start'))`), false, 'no second Start');
+    await fits(page, S, phone);
+    await page.click(S + ' .os-draft button', 'See the round');
     await page.gone(S);
     await page.sees('#outreach-panel', 'Started. Sending is off');
     assert.deepEqual([one('SELECT state FROM outreach_rounds').state, one('SELECT COUNT(*) AS n FROM outreach_mails WHERE taken_at IS NOT NULL').n], ['running', 0], 'it runs, and nothing leaves');
+    // The same choices again: a round for the people of a list never turns into one for everybody.
+    write("UPDATE outreach_rounds SET choice_json = json_set(choice_json, '$.only', json('[\"x\"]'))");
+    await page.click('#outreach-panel button', 'Same choices again');
+    await page.sees(S + ' .portal-feedback', 'for a list of 1 person');
+    assert.equal(await page.run(`document.querySelector('${S} [name=os-from]:checked').value`), 'list');
+    await page.press('Escape');
+    await page.gone(S);
     assert.equal(await page.run("Boolean(sight('#outreach-panel .os-blocks [data-key=firm]'))"), false, 'what is solved is gone');
     assert.deepEqual(quietly(page), []);
     await page.close();

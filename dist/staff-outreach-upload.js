@@ -10,8 +10,10 @@ const FIELDS = { '': 'Not taken', email: 'Email', first: 'First name', last: 'La
 const GUESS = [[/source.*(day|date|on)|found on|day of the source/i, 'sourceOn'], [/source|found at|profile|page link/i, 'sourceUrl'], [/asks for|invites|applications/i, 'invites'], [/e-?mail/i, 'email'], [/^(first|given|fore)/i, 'first'], [/^(last|sur|family)/i, 'last'], [/title|position|role/i, 'title'],
   [/web|domain|url/i, 'website'], [/company|organi[sz]ation|employer|firm/i, 'company'], [/^(full ?)?name$|contact/i, 'name'], [/country/i, 'country'], [/field|function|department|team/i, 'field'], [/tag|label/i, 'tag'], [/note|comment/i, 'note']];
 const PILES = [['new', 'New'], ['here', 'Already here'], ['parked', 'Not written to yet'], ['refused', 'Refused']];
-const hasAddress = (text) => /[^\s@<>]+@[^\s@<>]+\.[a-z]{2,}/i.test(text || '');
-const ADDRESS = /[^\s<>()"',;:]+@[^\s<>()"',;:]+\.[a-z]{2,}/i;
+// No longer than an address may be, else a long text without a space (a picture, a page of a program) holds up the browser for half a minute.
+const hasAddress = (text) => /[^\s@<>]{1,64}@[^\s@<>]{1,253}\.[a-z]{2,}/i.test(text || '');
+const ADDRESS = /[^\s<>()"',;:]{1,64}@[^\s<>()"',;:]{1,253}\.[a-z]{2,}/i;
+const TITLE = /\b(?:hr|human resources|talent|recruit\w*|people|manager|director|head|lead|founder|owner|officer|partner|specialist|coordinator|ceo|cto|coo)\b/i;
 const siteOf = (text) => (ADDRESS.exec(text || '')?.[0].split('@')[1] || '').toLowerCase();
 const plain = (text) => String(text || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 // What somebody pasted, as rows. "Nora Byrne <nora@acme.ie>, Acme" and the list of an email program (with ; or , between people) get names for their columns; a list of bare addresses is one column.
@@ -20,8 +22,10 @@ export function readPasted(text) {
   if (!text.includes('\t') && lines.length && lines.every((one) => /<\s*[^\s<>]+@[^\s<>]+\s*>/.test(one))) {
     const people = lines.flatMap((one) => ((one.match(/</g) || []).length > 1 ? one.split(/(?<=>)\s*[;,]\s*/) : [one])).filter((one) => one.includes('<'));
     return [['Name', 'Job title', 'Email', 'Company'], ...people.map((one) => {
-      const [, before, email, after] = /^([^<]*)<\s*([^<>]+?)\s*>(.*)$/.exec(one) || [], [name = '', ...title] = (before || '').replace(/"/g, '').split(',').map((part) => part.trim());
-      return [name, title.filter(Boolean).join(', '), email || '', (after || '').replace(/^[\s,;:-]+|[\s,;]+$/g, '').replace(/^"|"$/g, '')];
+      const [, before, email, after] = /^([^<]*)<\s*([^<>]+?)\s*>(.*)$/.exec(one) || [];
+      let [name = '', ...title] = (before || '').replace(/"/g, '').split(',').map((part) => part.trim()).filter(Boolean);
+      while (title.length && !TITLE.test(title[0])) name += ', ' + title.shift(); // "Byrne, Nora" is a name
+      return [name, title.join(', '), email || '', (after || '').replace(/^[\s,;:-]+|[\s,;]+$/g, '').replace(/^"|"$/g, '')];
     })];
   }
   const words = String(text || '').split(/[\s,;]+/).filter(Boolean);
@@ -30,7 +34,7 @@ export function readPasted(text) {
 }
 // What a column holds when no line of names says it: more than half of its first 20 filled cells decide. The person can choose another word.
 const HOLDS = [['email', (cell) => hasAddress(cell)], ['sourceUrl', (cell) => /^https?:\/\/[^/\s]+\/\S/i.test(cell)], ['website', (cell) => isWebsite(cell)], ['sourceOn', (cell) => /^\d{4}-\d{2}-\d{2}$|^\d{1,2}[/.]\d{1,2}[/.]\d{4}$/.test(cell)], ['country', (cell) => /^(?:ie|irl|ireland|republic of ireland)$/i.test(cell)],
-  ['title', (cell) => /\b(?:hr|human resources|talent|recruit\w*|people|manager|director|head|lead|founder|owner|officer|partner|specialist|coordinator|ceo|cto|coo)\b/i.test(cell)],
+  ['title', (cell) => TITLE.test(cell)],
   ['company', (cell, row) => { const label = plain(siteOf(row.join(' ')).split('.')[0]), key = plain(cell); return /\b(?:ltd|limited|plc|inc|group|dac|llp|gmbh)\b\.?$/i.test(cell) || (key.length > 2 && label.length > 2 && (label.startsWith(key) || key.startsWith(label))); }],
   ['name', (cell) => /^\p{Lu}[\p{L}'\u2019-]+(?:\s+\p{Lu}[\p{L}'\u2019.-]*){1,3}$/u.test(cell)]];
 const isWebsite = (text) => /^\s*(?:https?:\/\/)?(?:[\p{L}\p{N}-]+\.)+\p{L}{2,}(?:\/\S*)?\s*$/iu.test(text || '');
