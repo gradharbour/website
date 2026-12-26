@@ -148,7 +148,7 @@ async function mailUpdateAgain(env, updateId) {
 }
 const mailUpdateDrop = (db, updateId) => stmt(db, "DELETE FROM mail_drafts WHERE (source_key = ?1 OR substr(source_key, 1, length(?1) + 1) = ?1 || ':') AND state IN ('draft', 'failed')", 'update:' + updateId);
 
-// The customer drafts of one tick: applications sent, employer updates and services that end soon.
+// The customer drafts of one tick: applications sent (not the ones of a list from before, role-lists.mjs), employer updates and services that end soon.
 async function mailCustomerDrafts(env, at, limit) {
   const db = env.DB;
   const origin = automationOrigin(env);
@@ -158,7 +158,7 @@ async function mailCustomerDrafts(env, at, limit) {
   const queries = [];
   for (const row of await all(stmt(db, `SELECT a.id, m.id AS roleId, c.id AS candidate_id, c.email, ${CUSTOMER_NAME} AS name, m.company, m.role FROM applications a
       JOIN matches m ON m.id = a.match_id ${person.replace('%s', 'm.candidate_id')}
-    WHERE a.created_at >= ? AND a.status <> 'withdrawn' ${live} AND NOT ${mailSelfApplied('a.match_id')}
+    WHERE a.created_at >= ? AND a.status <> 'withdrawn' ${live} AND NOT ${mailSelfApplied('a.match_id')} AND NOT ${beforeListed('a')}
       AND NOT EXISTS (SELECT 1 FROM mail_drafts d WHERE d.source_key = 'app-sent:' || a.id)
     ORDER BY a.created_at LIMIT ?`, since, limit))) {
     queries.push(mailDraftInsert(db, at, { sourceKey: 'app-sent:' + row.id, kind: 'application-sent', candidateId: row.candidate_id, to: row.email,
