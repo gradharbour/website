@@ -108,6 +108,16 @@ try {
   await Promise.all([walk('a computer', { width: 1280, height: 800 }, 'open'), walk('a tablet, menu folded', { width: 768, height: 1024 }, 's-side-min')]);
   await Promise.all([walk('a low laptop', { width: 1366, height: 600 }, 'open'), walk('a phone', { width: 390, height: 844 }, 's-side-off')]);
   await Promise.all([walk('a small phone', { width: 340, height: 640 }, 's-side-off'), walk('a tablet, menu open', { width: 768, height: 1024 }, 'open')]);
+  // From about 1400 px a page may have two columns. A page that is one list keeps the whole width: Control showed its table in one half, with the
+  // columns after the first cut off, beside an almost empty half, and Hiring contacts stood beside its own switch.
+  const wide = await browser.open('olga', '/staff', { width: 1440, height: 900 });
+  for (const [at, part] of [['control', '#control-panel'], ['hiring-contacts', '#outreach-panel']]) {
+    await wide.run(`void (location.hash = '${at}')`);
+    await wide.until(`document.querySelector('.s-view.is-active')?.id === '${at}'`, at);
+    await wide.quiet();
+    const [half, whole] = await wide.run(`['${part}', '#${at}'].map((name) => Math.round(document.querySelector(name).getBoundingClientRect().width))`);
+    if (half < whole - 2) wrong.push('a wide screen, ' + at + ': ' + half + ' of ' + whole + ' px');
+  }
 } finally { await browser.close(); }
 assert.deepEqual([...new Set(wrong)], [], 'scrolling');
 console.log('Passed the scrolling of every page of Operations: a computer, a low laptop, a tablet and two phones.');

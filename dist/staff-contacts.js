@@ -512,10 +512,13 @@ const facts = (list) => answerList(list.filter(([, value]) => value));
 const miniRow = (name, about, open) => el('li', {}, el('button', { type: 'button', class: 'ct-mini-row', onclick: open }, el('span', { text: name }), el('span', { class: 'gh-small', text: about })));
 const miniList = (rows, key) => (rows.length ? el('ul', { class: 'ct-mini' }, shortList(rows, key)) : null);
 const dealRows = (deals, key) => miniList(deals.map((deal) => miniRow(deal.name, DEAL_STAGES[deal.stage] + ' · ' + money(deal.amountCents), () => openDeal(deal.id))), 'deals:' + key);
-// Someone else saved this record first. Nothing of ours was saved, and the sheet shows it as it is now.
+// Someone else saved this record first. Nothing of ours was saved, and the sheet shows it as it is now, with what was typed here back in its boxes
+// (drawSheet keeps the boxes of a form whose button is not switched off).
 const orReload = (note, refresh, work) => work().catch((error) => {
   if (!/^Someone else changed/.test(error.message) || !inSight(note)) throw error;
-  return refresh(error.message);
+  const save = note.closest('form')?.querySelector('[type="submit"]');
+  if (save) save.disabled = false;
+  return refresh(error.message + (save ? ' What you typed is still in its boxes. Look at it and save again.' : ''));
 });
 // The sheet is drawn again after a change, and what was done is said at the top, where the focus goes. What was typed in its other forms
 // and not saved yet is put back, and whoever is typing there stays there: before this, a note was gone when the details were saved first
