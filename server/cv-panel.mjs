@@ -3,7 +3,7 @@
 function cvPanelScore(score, detailJson, missingJson = null) {
   const detail = jsonOr(detailJson, null), missing = jsonOr(missingJson, null);
   const part = (name) => detail?.[name] ?? null;
-  return { score: score ?? null, goal: part('goal'), scorer: part('scorer'), rules: part('rules'), keywords: part('keywords'), technical: part('technical'), title: part('title'), pages: part('pages'),
+  return { score: score ?? null, goal: part('goal'), scorer: part('scorer'), rules: part('rules'), writer: part('writer'), keywords: part('keywords'), technical: part('technical'), title: part('title'), pages: part('pages'),
     matched: part('matched'), missing: Array.isArray(missing) ? missing : null, checks: part('checks') };
 }
 
@@ -14,11 +14,13 @@ function cvLimits(shared, ownText) {
   return { goal: settings['resume.limits.aim'], lowest: settings['resume.limits.ats'] };
 }
 // Those of many customers, as a map by id: one read in the batch of the caller (list of readTogether).
-async function cvLimitsFor(list, ids) {
+const cvLimitsFor = (list, ids) => engineSavedFor(list, ids, cvLimits);
+// What the settings of many customers come to: read(shared, ownText) for each of them, in one read.
+async function engineSavedFor(list, ids, read) {
   const rows = await list(`SELECT '' AS id, value AS saved FROM crm_settings WHERE key = 'engine' UNION ALL
     SELECT candidate_id, settings_json FROM engine_settings WHERE candidate_id IN (SELECT value FROM json_each(?1))`, JSON.stringify([...new Set(ids)]));
   const saved = new Map(rows.map((row) => [row.id, row.saved])), shared = engineShared(saved.get(''));
-  return new Map([...new Set(ids)].map((id) => [id, cvLimits(shared, saved.get(id))]));
+  return new Map([...new Set(ids)].map((id) => [id, read(shared, saved.get(id))]));
 }
 
 // ---------- One tailored CV and everything around it ----------

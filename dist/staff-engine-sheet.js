@@ -5,27 +5,28 @@
 // What is stored is a code, what is shown is its label. A value is saved as soon as it is chosen, with the version this page last saw.
 import { api } from '/portal-shared.js';
 import { closeSheet, openSheet } from '/dash-detail.js';
-import { customerChanged, openCustomer } from '/staff-crm-kit.js';
+import { customerChanged, dublinDay, openCustomer } from '/staff-crm-kit.js';
 import { writeAgain } from '/staff-cv-again.js';
 import { choiceRow } from '/staff-pick.js';
 import { keepFocus, shortWhen } from '/staff-desk.js';
-import { act, chip, el, note, person, plural } from '/staff-customer-kit.js';
+import { act, chip, el, longDay, note, person, plural } from '/staff-customer-kit.js';
 
 // ---------- Words ----------
-const EMPTY = { goal: 'None', owner: 'Nobody' };
+const EMPTY = { goal: 'None', owner: 'Nobody', 'gh.sections': 'As "Order of sections"' };
 const choicesOf = (entry) => (entry.kind === 'switch' ? [{ value: true, label: 'On' }, { value: false, label: 'Off' }] : entry.choices || []);
 // A value in words. null: nothing was chosen, so the look of the CV decides (or nobody, or no goal).
 export function valueText(entry, value) {
   if (value === null || value === undefined) return EMPTY[entry.key] || 'As the look';
   if (entry.kind === 'hours') return value[0].start + ' to ' + value[0].end;
   if (entry.kind === 'text') return value ? 'Written' : 'Empty';
-  if (entry.kind === 'list') return value.length === entry.choices.length ? 'All' : value.map((item) => entry.choices.find((choice) => choice.value === item)?.label || item).join(', ');
+  if (entry.kind === 'list' && value.length === entry.choices.length) return 'All';
+  if (entry.kind === 'list' || entry.kind === 'order') return value.map((item) => entry.choices.find((choice) => choice.value === item)?.label || item).join(', ');
   return choicesOf(entry).find((choice) => choice.value === value)?.label ?? String(value);
 }
 // Where a customer stands: running, paused, ready or blocked. From the server's own state (autopilotStatesFor in applydesk-autopilot.mjs),
 // and blocked too when nobody can start them because their permission to work has ended.
 export const place = (row) => (row.running && !['service-off', 'service-ended'].includes(row.state) ? 'running' : ['paused', 'ready'].includes(row.state) && !row.visaEnded ? row.state : 'blocked');
-export const stateChip = (row) => (row.deleting ? chip('Being deleted', 'bad') : chip(...{ running: ['Running', 'good'], paused: ['Paused', 'warn'], ready: ['Ready', 'info'], blocked: ['Blocked', 'bad'] }[place(row)]));
+export const stateChip = (row) => (row.deleting ? chip('Being deleted', 'bad') : chip(...{ running: ['Running', 'good'], paused: [row.pausedUntil ? 'Paused until ' + longDay(row.pausedUntil) : 'Paused', 'warn'], ready: ['Ready', 'info'], blocked: ['Blocked', 'bad'] }[place(row)]));
 // Why the tool does nothing for a customer, and where that is repaired: the tab of their window and the part of it.
 export function problemOf(row) {
   if (row.deleting) return ['Being deleted', 'account'];
@@ -38,6 +39,15 @@ export function problemOf(row) {
   return null;
 }
 
+// The box for the day of a pause: from tomorrow on in Dublin, up to a year. pick(day) is called when the button is pressed, so typing a date
+// changes nothing yet.
+export function dayBox(button, pick) {
+  const ahead = (days) => dublinDay(new Date(Date.parse(dublinDay() + 'T12:00:00Z') + days * 86400000));
+  const day = el('input', { type: 'date', name: 'pausedUntil', required: true, min: ahead(1), max: ahead(364), 'data-id': 'until:day' });
+  return el('form', { class: 'es-until', onsubmit: (event) => { event.preventDefault(); if (day.reportValidity()) pick(day.value); } },
+    el('label', { class: 'es-field' }, 'Start again by itself on', day), el('button', { type: 'submit', class: 'button secondary compact', 'data-id': 'until:save', text: button }));
+}
+
 // ---------- One control ----------
 let boxes = 0;
 // What a person changes one setting with. value: what counts now, odd: a saved value that is no choice any more, none: the words of the
@@ -46,6 +56,7 @@ export function settingBox(entry, { value, odd, none = '', blank = false, disabl
   const name = 'setting-' + ++boxes, hint = entry.hint ? el('small', { text: entry.hint }) : null;
   const mark = (index) => entry.key + ':' + index; // finds the same control again after it was drawn anew
   if (entry.kind === 'text') return textBox(entry, { value, disabled, change, hint });
+  if (entry.kind === 'order') return orderBox(entry, { value, none, disabled, change, hint, mark });
   if (entry.kind === 'hours') return hoursBox(entry, { value, disabled, change, hint, name });
   if (entry.kind === 'list') {
     const ticks = entry.choices.map((choice, index) => el('input', { type: 'checkbox', checked: value.includes(choice.value), disabled, 'data-id': mark(index), onchange: ({ target }) => {
@@ -88,6 +99,15 @@ function numberInput(entry, value, disabled, id, change, label = null) {
   return input;
 }
 
+// All of the choices, one under the other, each with a button that moves it up. Nothing chosen yet: the button begins with the order of the list.
+function orderBox(entry, { value, none, disabled, change, hint, mark }) {
+  const now = value ?? entry.choices.map((choice) => choice.value), name = (item) => entry.choices.find((choice) => choice.value === item).label;
+  const up = (at) => change(now.with(at - 1, now[at]).with(at, now[at - 1]));
+  return el('fieldset', { class: 'es-ticks' }, el('legend', {}, entry.label, hint, value || !none ? null : el('small', { text: 'Now: ' + none.toLowerCase() })),
+    el('ol', { class: 'es-order' }, now.map((item, at) => el('li', {}, el('span', { text: name(item) }),
+      at ? el('button', { type: 'button', class: 'gh-link-button', 'data-id': mark(item), disabled, 'aria-label': name(item) + ': move up', text: 'Move up', onclick: () => up(at) }) : null))));
+}
+
 const hour = (at) => String(at).padStart(2, '0') + ':00';
 function hoursBox(entry, { value, disabled, change, hint, name }) {
   const [{ start, end }] = value;
@@ -128,7 +148,7 @@ function textBox(entry, { value, disabled, change, hint }) {
 // (null: nothing). words: how the two are called here. Settings with the same part (the places to look, the sections) are ticks together.
 function settingRows(entries, { own, odd, base, value = (entry) => own[entry.key] ?? base(entry), disabled = false, reads, words, more = () => null, change, clear }) {
   // What reads the setting now. A switch that nothing reads says so, it does not look as if it did something.
-  const use = (entry) => (reads || entry.by === 'server' ? '' : entry.by === 'both' ? 'Used by our pages. The tool does not read it yet.' : 'Not in use yet');
+  const use = (entry) => (entry.unknownTo ? 'New: ' + entry.unknownTo.join(', ') + (entry.unknownTo.length > 1 ? ' do' : ' does') + ' not know ' + (entry.part ? '“' + entry.label + '”' : 'it') + ' yet' : reads || entry.by === 'server' ? '' : entry.by === 'both' ? 'Used by our pages. The tool does not read it yet.' : 'Not in use yet');
   const back = (entry) => { const now = base(entry); return words.back + ' (' + valueText(entry, now) + ')'; };
   const row = (entry) => {
     const shared = base(entry), mine = Object.hasOwn(own, entry.key), wrong = odd[entry.key];
@@ -139,10 +159,10 @@ function settingRows(entries, { own, odd, base, value = (entry) => own[entry.key
   };
   const ticks = (part, list) => {
     const mine = list.filter((entry) => Object.hasOwn(own, entry.key) || odd[entry.key] !== undefined);
-    return el('div', { class: 'es-row' }, el('fieldset', { class: 'es-ticks' }, el('legend', { text: part }), el('div', {}, list.map((entry) => el('label', { class: 'crm-check', 'data-setting': entry.key },
+    return el('div', { class: 'es-row' }, el('fieldset', { class: 'es-ticks' }, el('legend', {}, part, list[0].partHint ? el('small', { text: list[0].partHint }) : null), el('div', {}, list.map((entry) => el('label', { class: 'crm-check', 'data-setting': entry.key },
       el('input', { type: 'checkbox', checked: value(entry), disabled, 'data-id': entry.key + ':0', onchange: ({ target }) => (target.checked === base(entry) && Object.hasOwn(own, entry.key) ? clear([entry.key]) : change(entry, target.checked)) }),
       el('span', {}, entry.label, Object.hasOwn(own, entry.key) ? el('small', { text: ' ' + words.mark }) : null))))),
-    el('p', { class: 'es-line' }, el('span', { text: [use(list[0]), mine.length ? plural(mine.length, words.mark + ' choice') : words.same].filter(Boolean).join(' · ') }),
+    el('p', { class: 'es-line' }, el('span', { text: [use(list.find((entry) => entry.unknownTo) || list[0]), mine.length ? plural(mine.length, words.mark + ' choice') : words.same].filter(Boolean).join(' · ') }),
       mine.length && !disabled ? el('button', { type: 'button', class: 'gh-link-button', 'data-id': part + ':back', text: words.back + ' for these', onclick: () => clear(mine.map((entry) => entry.key)) }) : null));
   };
   const parts = Map.groupBy(entries, (entry) => entry.part || entry.key);
@@ -176,7 +196,7 @@ export async function openSettings({ id, name = '', opener = null, tab = 'search
   const said = el('p', { class: 'cd-said', role: 'status', tabindex: '-1' }), content = el('div', { class: 'es-sheet' }, note('Loading the settings…'));
   // news: read after somebody else's change, and taken when it is drawn. Until then a save goes with what this person sees, so the server says
   // when that is no longer so.
-  let model = null, news = null, waiting = 0, chain = Promise.resolve();
+  let model = null, news = null, waiting = 0, untilOpen = false, chain = Promise.resolve();
   const paint = calmly(content, () => { if (!waiting) draw(); }), again = writeAgain(id); // the same part each time, so what is open in it stays
   typed.clear();
   const mine = openFor = { id, answer: (next) => { if (!waiting) { news = next; paint(); } } };
@@ -208,11 +228,14 @@ export async function openSettings({ id, name = '', opener = null, tab = 'search
 
   const leaveFor = (detail) => { closeSheet(); openCustomer({ id, email: model.customer.email, ...detail }); };
   function head() {
-    const { state, running, missing, usedSince, toolReads, changed } = model;
+    const { state, running, missing, usedSince, toolReads, changed, started, pausedUntil } = model;
     const can = running || ['ready', 'paused'].includes(state) && !missing.length, problem = problemOf(model);
     return el('div', { class: 'es-head', 'data-setting': 'running' },
       el('div', { class: 'cd-ws-row' }, stateChip(model), el('button', { type: 'button', class: 'button ' + (running ? 'secondary' : 'primary') + ' compact', 'data-id': 'running', disabled: !can, text: running ? 'Pause' : 'Start',
-        onclick: () => save({ running: !running }, running ? 'Paused. Nothing new is done for this customer.' : 'Started. The customer gets an email.') })),
+        onclick: () => save({ running: !running }, running ? 'Paused. Nothing new is done for this customer.' : 'Started. The customer gets an email.') }),
+        started && !model.deleting && !untilOpen ? el('button', { type: 'button', class: 'gh-link-button', 'data-id': 'until', text: pausedUntil ? 'Another day' : 'Pause until a day', onclick: () => { untilOpen = true; draw(); content.querySelector('[data-id="until:day"]').focus(); } }) : null,
+        pausedUntil && !untilOpen ? el('button', { type: 'button', class: 'gh-link-button', 'data-id': 'until:none', text: 'Stay paused without a day', onclick: () => save({ running: false }, 'Paused until somebody starts it again.') }) : null),
+      untilOpen ? dayBox('Pause until this day', (day) => { untilOpen = false; save({ pausedUntil: day }, 'Paused. It starts again by itself in the morning of ' + longDay(day) + '.'); }) : null,
       missing.length ? el('ul', { class: 'cd-needs' }, missing.map((text) => el('li', { text }))) : null,
       problem ? act(problem[0] + ': go there', () => leaveFor({ tab: problem[1], part: problem[2] })) : null,
       note(usedSince ? 'The tool works with these settings since ' + shortWhen(usedSince) + '.' : toolReads ? 'The tool takes these settings with its next run.' : 'No tool that reads these settings is connected yet. They are kept for it.'),

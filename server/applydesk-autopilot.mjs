@@ -176,7 +176,7 @@ async function autopilotState(db, env, candidateId) {
   ]);
   const { state, missing } = autopilotAssess({ row, cv, permission, deletion, liveApply: services.some((live) => AGENT_STAGE_SERVICES.apply.includes(live.service)) });
   const visaExpired = Boolean(permission && applydeskVisaExpired(permission.profile_json));
-  return { state, running: row?.running === 1, lastRun: lastRun ? { ...lastRun, problems: runProblems(lastRun.problems) } : null, missing, visaExpired, dailyCap: row?.daily_cap ?? AUTOPILOT_DEFAULT_CAP, version: row?.version ?? 0,
+  return { state, running: row?.running === 1, lastRun: lastRun ? { ...lastRun, problems: runProblems(lastRun.problems) } : null, missing, visaExpired, dailyCap: row?.daily_cap ?? AUTOPILOT_DEFAULT_CAP, version: row?.version ?? 0, pausedUntil: row?.paused_until ?? null,
     mailbox: Boolean(mailbox?.heard), mailboxReconnect: Boolean(mailbox?.disconnected_at), mailboxAction: mailbox?.disconnected_at ? APPLYDESK_RECONNECT : null };
 }
 
@@ -201,7 +201,7 @@ async function autopilotSave(request, env, user, id) {
   const [saved] = await batch(db, [
     stmt(db, `INSERT INTO applydesk_autopilot (candidate_id, running, daily_cap, started_at, version, updated_by, updated_at) VALUES (?, ?, ?, ?, 1, ?, ?)
       ON CONFLICT(candidate_id) DO UPDATE SET running = excluded.running, daily_cap = excluded.daily_cap, started_at = COALESCE(applydesk_autopilot.started_at, excluded.started_at), version = applydesk_autopilot.version + 1,
-        updated_by = excluded.updated_by, updated_at = excluded.updated_at WHERE applydesk_autopilot.version = ? RETURNING version`,
+        paused_until = ${data.action === 'cap' ? 'applydesk_autopilot.paused_until' : 'NULL'}, updated_by = excluded.updated_by, updated_at = excluded.updated_at WHERE applydesk_autopilot.version = ? RETURNING version`,
       id, running, cap, data.action === 'start' ? at : null, user.email, at, data.version),
     auditStaff(db, user, label, id, at, true),
   ]);
@@ -511,13 +511,15 @@ async function queueAdvertsClosed(list, items) {
 // atsLimits: the goal and the lowest score an ATS Hound score is judged by here, the same as in the panel of the CV (cvPanel, cv-panel.mjs).
 async function queueShown(db, items, others = []) {
   const { list } = readTogether(db), scored = items.filter((item) => item.atsKind === 'ats-hound').map((item) => item.candidateId);
-  const [eligible, adverts, limits, days] = await Promise.all([applydeskEligibleFor(db, [...items.map((item) => item.candidateId), ...others]), queueAdvertsClosed(list, items), scored.length ? cvLimitsFor(list, scored) : null,
+  const [eligible, adverts, limits, full, days] = await Promise.all([applydeskEligibleFor(db, [...items.map((item) => item.candidateId), ...others]), queueAdvertsClosed(list, items), scored.length ? cvLimitsFor(list, scored) : null,
+    employerFull(list, items.filter((item) => item.state === 'ready-to-decide' && !item.cvId)),
     roleDays(list, items.filter((item) => ['applied', 'reply'].includes(item.state)).map((item) => item.matchId))]);
   // A role still open in the queue although it was stopped (rows from before QA 23 Dec 2026) says so; its holder or an owner can close it.
   for (const item of items) {
     const own = item.atsKind === 'ats-hound' && limits.get(item.candidateId);
     item.advertClosedAt = adverts.get(item.matchId) ?? null;
     Object.assign(item, days.get(item.matchId));
+    item.employerFull = full.get(item.matchId); // why its CV is not written yet
     item.atsLimits = own ? { goal: item.atsGoal ?? own.goal, lowest: own.lowest } : null;
     item.blocked = (QUEUE_OPEN.includes(item.state) && APPLYDESK_STOPPED[item.stoppedBy]) || (eligible.get(item.candidateId)?.reason ?? null);
     item.stoppedBy = item.atsGoal = undefined;
@@ -879,6 +881,26 @@ async function applydeskPack(db, user, matchId) {
 const APPLYDESK_DUPLICATE_DAYS = 90;
 const APPLYDESK_COMPANY_NOISE = /\b(?:the|ltd|limited|plc|inc|incorporated|llc|llp|gmbh|corp|corporation|company|co|group|ireland|irl|dac|uc)\b/g;
 const applydeskCompanyKey = (name) => String(name || '').toLowerCase().replace(/&/g, ' and ').replace(APPLYDESK_COMPANY_NOISE, ' ').replace(/[^a-z0-9]/g, '');
+// "At one employer at most" (gh.at_employer): how many roles of a customer are open at the employer of each of these roles. Open is one that was
+// applied for and is not over, or one whose CV waits for a decision or to be sent. Closed in the queue is over too: its application
+// keeps the last status. An application without an answer holds its place for 90 days: most employers never say no. Counted fresh each time, so a role comes by itself when one closes. An employer without a name is never compared. Answer: match id -> "2 are open at this employer", only for a role that has to wait.
+async function employerFull(list, roles) {
+  const ids = [...new Set(roles.map((role) => role.candidateId))];
+  if (!ids.length) return new Map();
+  const since = new Date(Date.now() - APPLYDESK_DUPLICATE_DAYS * 86400000).toISOString().slice(0, 10);
+  const [most, rows] = await Promise.all([engineSavedFor(list, ids, (shared, own) => engineMerge(shared, engineParse(own))['gh.at_employer']),
+    list(`SELECT m.candidate_id AS candidateId, m.id, m.company FROM matches m LEFT JOIN applications a ON a.match_id = m.id LEFT JOIN applydesk_queue q ON q.match_id = m.id
+      WHERE m.candidate_id IN (SELECT value FROM json_each(?1)) AND COALESCE(q.state, '') <> 'closed' AND CASE WHEN a.id IS NULL
+        THEN m.review_cv_id IS NOT NULL AND m.closed_at IS NULL AND m.withdrawn_at IS NULL AND m.decision <> 'declined' ELSE a.status IN ('interview', 'offer') OR (a.status = 'submitted' AND COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) >= ?2) END`, JSON.stringify(ids), since)]);
+  // The answer can hold 200 roles of 200 customers with thousands of open ones: each name is worked out once, and only the asked employers are kept.
+  const keys = new Map(), key = (name) => { if (!keys.has(name)) keys.set(name, applydeskCompanyKey(name)); return keys.get(name); };
+  const at = (row) => row.candidateId + ' ' + key(row.company), open = new Map(roles.map((role) => [at(role), []]));
+  for (const row of rows) open.get(at(row))?.push(row.id);
+  return new Map(roles.flatMap((role) => {
+    const n = (key(role.company) ? open.get(at(role)) : []).filter((id) => id !== role.matchId).length;
+    return n >= most.get(role.candidateId) ? [[role.matchId, n + (n === 1 ? ' is' : ' are') + ' open at this employer']] : [];
+  }));
+}
 // A job title's comparison key: the same short forms as apply-desk fit.py (SDR is Sales Development Representative, Sr is Senior),
 // each word once, plurals folded. Two titles with the same key are the same job.
 const APPLYDESK_ROLE_PHRASES = [[/\b(?:sales|business) development (?:representative|rep|associate|executive)s?\b|\b[sb]drs?\b/g, ' sdr '],

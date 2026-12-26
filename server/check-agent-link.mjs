@@ -1166,6 +1166,61 @@ const ginaCv = await agent('/api/agent/cv', { method: 'PUT', body: pdf, headers:
   assert.equal((await cvRead('gina', 'hank@example.com')).status, 404);
 }
 
+// At one employer at most (gh.at_employer, 2 unless the team says otherwise): the server counts, so no computer goes round it.
+{
+  const place = (n) => 'https://jobs.example.com/careers/hank-place-' + n, before = sql.prepare('SELECT COUNT(*) AS n FROM applydesk_queue').get().n;
+  setAutopilot('hank', 1, 20, 0);
+  const roles = await sync(['Acme Ltd', 'ACME', 'The Acme Group', 'Globex', ' ', 'Ltd', 'Limited', 'Ltd.'].map((company, n) => ({ key: hex(350 + n), kind: 'match', ...H, ...job, company, role: 'Role ' + n, url: place(n) })));
+  assert.deepEqual(roles.map((one) => one.state), ['created', 'created', 'created', 'created', 'rejected', 'created', 'created', 'created'], JSON.stringify(roles));
+  const write = (n, status, key = 370 + n) => agent('/api/agent/cv', { method: 'PUT', body: pdf, headers: cvHeaders(hex(key), { 'x-candidate-id': 'hank', 'x-candidate-email': 'hank@example.com', 'x-job-url': place(n) }) }, status);
+  const reason = async (n) => (await call('/api/staff/apply-queue?state=ready-to-decide&customer=hank', { headers: owner })).items.find((item) => item.matchId === roles[n].id).employerFull;
+  const limit = (value) => sql.prepare(`INSERT INTO engine_settings (candidate_id, settings_json, updated_by, updated_at) VALUES ('hank', ?1, 'o', ?2)
+    ON CONFLICT (candidate_id) DO UPDATE SET settings_json = ?1`).run(JSON.stringify({ 'gh.at_employer': value }), new Date().toISOString());
+  await write(0, 201);
+  assert.equal(await reason(2), undefined, 'one is open, a second may come');
+  await write(1, 201);
+  assert.match((await write(2, 409)).error, /^2 are open at this employer for them\./);
+  assert.equal(await reason(2), '2 are open at this employer');
+  assert.equal(await reason(3), undefined, 'another employer');
+  assert.equal(sql.prepare('SELECT decision FROM matches WHERE id = ?').get(roles[2].id).decision, 'pending', 'it is not declined, it waits on the list');
+  // Two runs in the same minute: one of them may not write at all, and the other is counted.
+  assert.deepEqual((await Promise.allSettled([write(2, 409, 380), write(2, 409, 381)])).map((one) => one.status), ['fulfilled', 'fulfilled']);
+  // A CV that is there already may be written again, and names without a name are never one employer.
+  await agent('/api/agent/cv', { method: 'PUT', body: Buffer.concat([pdf, Buffer.from('\n')]), headers: cvHeaders(hex(382), { 'x-candidate-id': 'hank', 'x-candidate-email': 'hank@example.com', 'x-job-url': place(1),
+    'x-content-sha256': createHash('sha256').update(Buffer.concat([pdf, Buffer.from('\n')])).digest('hex') }) }, 201);
+  for (const n of [5, 6, 7]) await write(n, 201);
+  // An application that is over makes room, and one that opens again takes it back.
+  const sent = (status) => sql.prepare(`INSERT INTO applications (id, match_id, cv_version_id, status, notes, evidence_url, submitted_on, created_at, updated_at) SELECT 'app-hank-0', id, review_cv_id, ?2, '', '', '2026-12-24', ?3, ?3 FROM matches WHERE id = ?1
+    ON CONFLICT (id) DO UPDATE SET status = excluded.status`).run(roles[0].id, status, new Date().toISOString());
+  sent('submitted'); assert.equal(await reason(2), '2 are open at this employer');
+  sent('rejected'); assert.equal(await reason(2), undefined);
+  // Closed in the queue by the team after it was sent: the application keeps its status, and the role is over all the same.
+  const queue = (state) => sql.prepare('UPDATE applydesk_queue SET state = ?1 WHERE match_id = ?2').run(state, roles[0].id), was = sql.prepare('SELECT state FROM applydesk_queue WHERE match_id = ?').get(roles[0].id).state;
+  sent('submitted'); queue('closed'); assert.equal(await reason(2), undefined); queue(was);
+  // Most employers never say no. After 90 days without an answer it holds the place no longer; an interview does, however old it is.
+  const day = (ago) => new Date(Date.now() - ago * 86400000).toISOString().slice(0, 10), sentOn = (date) => sql.prepare("UPDATE applications SET submitted_on = ? WHERE id = 'app-hank-0'").run(date);
+  sent('submitted'); sentOn(day(89)); assert.equal(await reason(2), '2 are open at this employer');
+  sentOn(day(92)); assert.equal(await reason(2), undefined, 'a silent employer blocks for 90 days at most');
+  sent('interview'); assert.equal(await reason(2), '2 are open at this employer'); sentOn('2026-12-24');
+  sent('interview'); await write(2, 409, 383);
+  // The team chooses the number, and may ask for one CV at any time.
+  limit('none'); assert.equal(await reason(2), undefined);
+  limit(1); assert.equal(await reason(2), '2 are open at this employer');
+  sql.prepare(`INSERT INTO engine_orders (id, candidate_id, kind, match_id, state, taken_by, asked_by, asked_at, expires_at) VALUES (99001, 'hank', 'cv', ?1, 'taken', 'desk-1', 'o', ?2, '2099-01-01')`).run(roles[2].id, new Date().toISOString());
+  await write(2, 201, 384);
+  // Nothing of this stays for the checks below.
+  const mine = roles.filter((one) => one.id).map((one) => one.id);
+  sql.exec('PRAGMA foreign_keys=OFF');
+  for (const id of mine) for (const [table, column] of [['applydesk_queue', 'match_id'], ['applications', 'match_id'], ['application_cv_versions', 'match_id'], ['engine_orders', 'match_id'], ['matches', 'id']]) sql.prepare(`DELETE FROM ${table} WHERE ${column} = ?`).run(id);
+  sql.prepare("DELETE FROM agent_records WHERE key BETWEEN ? AND ?").run(hex(350), hex(384));
+  sql.prepare("DELETE FROM engine_settings WHERE candidate_id = 'hank'").run();
+  sql.exec('PRAGMA foreign_keys=ON');
+  setAutopilot('hank', 0, 8, 0);
+  sql.prepare("UPDATE applydesk_autopilot SET started_at = NULL WHERE candidate_id = 'hank'").run();
+  assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM applydesk_queue').get().n, before);
+  console.log('Passed at one employer at most: names, two runs, a role that opens again, the number of the team and a CV somebody asked for.');
+}
+
 // service ended mid-run: the person leaves the roster and the next write under a held lease is 403
 {
   assert((await agent('/api/agent/roster')).people.some((person) => person.candidateId === 'gina'));

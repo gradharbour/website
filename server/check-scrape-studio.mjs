@@ -162,7 +162,7 @@ await call('/api/staff/agents/own-key', { method: 'DELETE' });
 // 2. Jobs in.
 const post = (body, status) => agent('/api/agent/jobs', { method: 'POST', data: { event: 'jobs', id: 'd1', sent_at: '2026-12-23T10:00:00Z', project: 'gradharbour', part: 1, parts: 1, ...body } }, status);
 await agent('/api/agent/jobs', { method: 'POST', data: { event: 'jobs', jobs: [] }, auth: 'gha_' + 'x'.repeat(43) }, 401);
-assert.deepEqual(await agent('/api/agent/jobs', { method: 'POST', data: { event: 'ping', id: 'p' } }), { ok: true, asks: [] }, 'the Test button');
+assert.deepEqual(await agent('/api/agent/jobs', { method: 'POST', data: { event: 'ping', id: 'p' } }), { ok: true, contract: 2, asks: [] }, 'the Test button');
 await agent('/api/agent/jobs', { method: 'PUT', data: {} }, 405);
 await post({ event: 'results', rows: [] }, 422);
 await post({ jobs: 'x' }, 422);
@@ -181,7 +181,7 @@ const first = await post({ jobs: [
   job({ id: 'open?', verdict: 'again', url: 'https://acme.ie/2' }),
 ], text: 'ignored', read_since: '2026-12-23T09:30:00Z', open: 4 });
 assert.ok(calls <= 6, 'one post stays far below the database limit: ' + calls);
-assert.deepEqual(first, { ok: true, counts: { created: 4, updated: 0, unchanged: 0, closed: 0, dropped: 0, rejected: 3 },
+assert.deepEqual(first, { ok: true, contract: 2, counts: { created: 4, updated: 0, unchanged: 0, closed: 0, dropped: 0, rejected: 3 },
   rejected: [{ id: 'again', reason: 'duplicate' }, { id: 'bad', reason: 'no-link' }, { id: 'open?', reason: 'not-checked' }], asks: [] });
 const stored = (where = '1=1') => sql.prepare('SELECT * FROM job_finds WHERE ' + where + ' ORDER BY id').all();
 assert.equal(stored().length, 4);
@@ -327,6 +327,55 @@ sql.exec("DELETE FROM scrape_requests WHERE value LIKE 'Role %'");
   assert.deepEqual({ ...facts('facts'), updated_at: 0 }, { level: null, needs_language: null, written_in: 'en', visa: null, updated_at: 0 });
   assert.deepEqual((({ level, needsLanguage, writtenIn, visa }) => [level, needsLanguage, writtenIn, visa])((await agent('/api/agent/jobs?status=all', { auth: agentKey })).jobs.find((j) => j.url === 'https://acme.ie/facts')), [null, null, 'en', null]);
   sql.exec("DELETE FROM job_finds WHERE studio_id = 'facts'");
+
+  // A later Scrape Studio, made up: new fields, a board, a language and a level we do not know, and a higher number. Nothing is refused, the known part is
+  // used, the unknown one is kept in short beside the job, and an owner reads one line. (The words of facts above are news as well, so begin again.)
+  const learned = () => sql.prepare("SELECT key FROM automation_state WHERE key LIKE 'scrape-studio:new:%' ORDER BY key").all().map((row) => row.key.slice(18));
+  const forget = () => sql.exec("DELETE FROM automation_state WHERE key LIKE 'scrape-studio:new:%'");
+  const list = async (who) => (await call('/api/staff/jobs-found', { headers: who })).studio;
+  forget();
+  assert.deepEqual(await list(owner).then(({ news, contract, ours }) => ({ news, contract, ours })), { news: [], contract: null, ours: 2 });
+  const later = (extra) => job({ id: 'later', url: 'https://acme.ie/later', system: 'NewBoard', level: 'principal', needs_language: 'de gsw', remote_days: 3, benefits: ['Bike', 'Pension'], ...extra });
+  const came = await post({ contract: 3, jobs: [later({ about: 'x'.repeat(4000), recruiter: 'jane@acme.ie', phone: '+353 1 234 5678', deep: { a: { b: 1 } }, nothing: null, '<b>x</b>': 1, constructor: 'odd' })] });
+  assert.deepEqual([came.counts.created, came.counts.rejected, came.contract], [1, 0, 2]);
+  const kept = stored("studio_id = 'later'")[0];
+  assert.deepEqual([kept.system, kept.level, kept.needs_language], ['NewBoard', null, 'de xx'], 'the known part is used: German, or another language');
+  assert.deepEqual(JSON.parse(kept.more_json), { level: 'principal', needs_language: 'de gsw', remote_days: '3', benefits: 'Bike, Pension', about: 'a long text, not kept', recruiter: 'an address or a number, not kept', phone: 'an address or a number, not kept', deep: 'several values', constructor: 'odd' });
+  assert.deepEqual((await list(owner)).news, ['board newboard', 'field about', 'field benefits', 'field constructor', 'field deep', 'field phone', 'field recruiter', 'field remote_days', 'language gsw', 'level principal']);
+  assert.deepEqual([(await list(owner)).contract, (await list(as('admin'))).news, (await list(as('admin'))).contract], [3, undefined, undefined], 'only an owner reads it');
+  assert.equal((await call('/api/staff/jobs-found?q=Representative')).jobs.find((j) => j.url === 'https://acme.ie/later').more.remote_days, '3');
+  assert.ok(!('more' in (await agent('/api/agent/jobs?status=all', { auth: agentKey })).jobs.find((j) => j.url === 'https://acme.ie/later')), 'the agents get what the contract names');
+  assert.equal((await post({ contract: 3, jobs: [later({ remote_days: 4 })] })).counts.unchanged, 1, 'a change in what we do not know is no news');
+  // Nobody's name, address or number comes in by an unknown field, and none becomes a word of the line for owners.
+  await post({ contract: 3, jobs: [job({ id: 'person', url: 'https://acme.ie/person', recruiter_name: 'Mary Byrne', contact_name: '', mobile: ' ', posted_by: ['Mary Byrne', 'Tom Ward'], hiring_manager: 'Tom Ward', tel: '087.123.4567', team: 'Sales, 087/123.4567',
+    visa: 'ask Mary on 087 123 4567', level: 'mary@acme.ie', needs_language: 'ask Tom on 087 123 4567', contacts: 3 })] });
+  const person = stored("studio_id = 'person'")[0].more_json;
+  assert.doesNotMatch(person + learned().join(' '), /mary|byrne|tom|ward|4567/i);
+  assert.deepEqual([JSON.parse(person).recruiter_name, JSON.parse(person).contacts], ['a person, not kept', '3']);
+  sql.exec("DELETE FROM job_finds WHERE studio_id = 'person'"); sql.exec("DELETE FROM automation_state WHERE key LIKE 'scrape-studio:new:%' AND (key LIKE '%name' OR key LIKE '%_by' OR key LIKE '%manager' OR key LIKE '%tel' OR key LIKE '%team' OR key LIKE '%contacts' OR key LIKE '% visa' OR key LIKE '%:visa%')");
+  // An older one: no number, no new fields. A number that is none is no number. 99 is only a number.
+  for (const [contract, is] of [[undefined, null], [99, 99], ['3', null], [-1, null], [1e9, null]]) { await post({ contract, jobs: [] }); assert.equal((await list(owner)).contract, is, String(contract)); }
+  // After two weeks it is no news any more, and it does not come back as news.
+  const all0 = learned();
+  sql.prepare("UPDATE automation_state SET updated_at = ? WHERE key = 'scrape-studio:new:field remote_days'").run(day(15) + 'T00:00:00.000Z');
+  await post({ jobs: [later()] });
+  assert.ok(!(await list(owner)).news.includes('field remote_days') && (await list(owner)).news.includes('field benefits'));
+  assert.deepEqual(learned(), all0);
+  // 5,000 jobs with 30 unknown fields each, every name another one: every job is there, 2 KB at most, and what is remembered has an end.
+  forget();
+  const flood = (from) => Array.from({ length: 50 }, (_, n) => job({ id: 'flood:' + (from + n), url: 'https://flood.ie/jobs/' + (from + n), apply_url: '', company: 'Flood', domain: 'flood.ie', reason: '',
+    ...Object.fromEntries(Array.from({ length: 30 }, (_, f) => ['f' + (from + n) + '_' + f, 'value \u00e9 ' + 'y'.repeat(40)])) }));
+  calls = 0;
+  const began = performance.now();
+  for (let from = 0; from < 5000; from += 50) assert.equal((await post({ contract: 99, jobs: flood(from) })).counts.created, 50);
+  assert.ok(calls <= 700, 'seven calls for a post: ' + calls);
+  console.log('5,000 jobs with 30 unknown fields each: ' + Math.round((performance.now() - began) / 100) + ' ms for a post of 50, with this database');
+  assert.equal(stored("studio_id LIKE 'flood:%'").length, 5000);
+  assert.ok(stored("studio_id LIKE 'flood:%'").every((row) => Buffer.byteLength(row.more_json) <= 2048 && row.more_json.length > 1500));
+  assert.equal(learned().length, 200);
+  sql.exec("DELETE FROM job_finds WHERE studio_id = 'later' OR studio_id LIKE 'flood:%'");
+  forget();
+  await post({ jobs: [] });
 
   // A search in full. What goes out is exactly what the page showed before it was sent.
   const wanted = { titles: ['Data Analyst', ' Business  Analyst ', 'Data Analyst'], places: ['Ireland'], levels: ['graduate', 'junior'], ways: ['hybrid', 'remote'], days: 14, skills: ['SQL'], languages: ['English'] };
@@ -564,6 +613,7 @@ assert.deepEqual(page.requests, ['GET /api/staff/jobs-found']);
 assert.equal(rows().length, 25);
 assert.match(at$('jf-status').textContent, /Scrape Studio was here .* 99 open/);
 assert.match(at$('jf-status').textContent, /No key/, 'without a key it says that nothing can come');
+assert.doesNotMatch(at$('jf-status').textContent, /New from Scrape Studio/);
 assert.match(rows()[0].textContent, /Account Executive, SMB.*Globex Teoranta.*Cork/s);
 // More, and a search.
 page.button('Show 25 more', root).click();
@@ -635,6 +685,18 @@ await page.until(() => /Try again later/.test(at$('jf-feedback').textContent), '
 broken = false;
 page.button('Refresh', root).click();
 await page.until(() => at$('jf-feedback').hidden, 'the error is gone');
+
+// The one line for an owner: what Scrape Studio sends that we do not know yet.
+{
+  sql.exec("UPDATE automation_state SET value = json_patch(value, '{\"contract\":3}') WHERE key = 'scrape-studio'");
+  for (const [name, back] of [['field remote_days', 1], ['board newboard', 0]]) put("INSERT INTO automation_state (key, value, updated_at) VALUES (?, '', ?)", 'scrape-studio:new:' + name, day(back) + 'T00:00:00.000Z');
+  const theirs = await openPage({ html: ['jobs-found'], modules: ['staff-jobs-found.js'], session: { role: 'owner', email: 'owner@example.com', can: ['ops', 'settings'] }, fetch: (path, init) => site(path, { ...init, headers: { ...init?.headers, ...as('owner') } }) });
+  theirs.start();
+  theirs.show('jobs-found');
+  const line = () => theirs.document.getElementById('jf-status').textContent;
+  await theirs.until(() => /New from Scrape Studio/.test(line()), 'the line');
+  assert.match(line(), /New from Scrape Studio: board newboard, field remote_days\. The jobs are kept, nothing is lost\..*Scrape Studio is newer/s);
+}
 
 // ---------- Part 4: making its key (Team > agents), with clicks ----------
 const team = await openPage({ html: ['team'], modules: ['staff-agents.js'], session: { role: 'owner', email: 'owner@example.com', can: ['ops', 'team', 'audit'] },

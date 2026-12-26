@@ -17,7 +17,7 @@
    - which **qualifications, licences and registrations** must stand near the top (ACCA, ACA, CIMA or QFA in finance; NMBI in nursing; Safe Pass in construction; the driving licence category in logistics);
    - which **systems and tools** the field names (SAP or Xero in finance, Salesforce or HubSpot in sales, Selenium or Playwright in software testing);
    - what **results** the field counts (targets and territory in sales, month-end close in accounting, patient load and ward in nursing, releases and defects in testing);
-   - the **usual order and length** for the field and level. A graduate CV leads with education, an experienced one with experience, and some regulated fields put the registration first (setting: `gh.order`, by field).
+   - the **usual order and length** for the field and level. A graduate CV leads with education, an experienced one with experience, and some regulated fields put the registration first (setting: `gh.order`, by field; an own order of the team, `gh.sections`, counts first).
 3. **Never use a CV of another field as a model.** A finance CV made from a testing CV with other words is not allowed. Start from this customer's facts and the norms of their field.
 4. **You do not know the field well?** Say so in the report and keep the CV plain. Do not guess at jargon. Let the team ask the customer which terms and qualifications matter.
 

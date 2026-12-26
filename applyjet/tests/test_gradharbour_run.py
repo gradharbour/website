@@ -66,7 +66,7 @@ class Repairs(Engine):
         for x in self.op("catalogue"):
             if x["home"] == "engine_settings":
                 choices = [c["value"] for c in x.get("choices") or []]
-                ways[x["key"]] = {"switch": [True, False], "choice": choices, "list": [*([c] for c in choices), choices], "text": ["Say \"email\", never \"e-mail\"", ""],
+                ways[x["key"]] = {"switch": [True, False], "choice": choices, "list": [*([c] for c in choices), choices], "order": [choices, choices[::-1]], "text": ["Say \"email\", never \"e-mail\"", ""],
                                   "hours": [[{"start": "00:00", "end": "24:00"}], [{"start": "08:30", "end": "17:00"}]]}[x["kind"]]
         self.assertGreaterEqual(len(ways), 40)
         own = lambda name: json.loads((self.home / "clients" / cid / "data" / "settings" / name).read_text(encoding="utf-8"))
@@ -95,6 +95,54 @@ class Repairs(Engine):
         self.tool("pull", cid)
         with ws.acting(cid):
             self.assertEqual(config.get("resume.limits.ats"), 75)
+
+    def test_only_one_side(self):
+        """a setting that is newer than this tool stops nothing: it is left out, said in one line and told GradHarbour, and so is one that only the tool has"""
+        cid, = self.customers("p-nora")
+        self.tool("pull", "--all")
+        self.assertEqual(gh.only_one_side(cid), {"unknown": [], "more": []})
+        there, listed = gh.engine(cid), {x["key"] for x in self.op("catalogue")}
+        self.assertEqual({k for k in gh.OUR_SETTINGS if k not in listed}, set(), "a setting that our code reads is in the list of the website")
+        later, out = dict(there), {"did": [], "waits": []}
+        later.update({"gh.photo": True, "resume.photo": "left", "resume.font": "Wingdings", "resume.limits.ats": 75})
+        gh.apply_settings(self.store, cid, later, "later", out)
+        said = " ".join(x["text"] for x in out["did"])
+        self.assertIn("does not know resume.photo yet", said)
+        with ws.acting(cid):
+            self.assertEqual(config.get("resume.limits.ats"), 75, "the others count all the same")
+        self.assertEqual(gh.only_one_side(cid), {"unknown": ["gh.photo", "resume.photo"], "more": []})
+        usual = config.cfg
+        self.enterContext(unittest.mock.patch.object(config, "cfg", lambda part: {**usual(part), **({"photo_size": 3} if part == "resume" else {})}))    # a later ApplyJet
+        self.assertEqual(gh.only_one_side(cid)["more"], [{"key": "resume.photo_size", "name": "Photo size"}])
+        sent = []
+        link = unittest.mock.Mock(call=lambda method, path, body=None, **kw: sent.append(body) or {})
+        run.progress.beat(link, self.store, force=True)
+        self.assertEqual(sent[0]["settings"], gh.only_one_side(cid))
+        with self.store.batch():
+            run.progress.keep(gh, self.store, at=0)
+        run.progress.beat(link, self.store)
+        self.assertNotIn("settings", sent[1], "not with every beat")
+        # Many values are written one after the other. A slow clock gives two files the same time, and none may be lost.
+        with unittest.mock.patch.object(config, "_stamp", os.path.exists):
+            gh.apply_settings(self.store, cid, {**there, "resume.size.name": 17, "resume.size.heading": 13, "resume.margin.top": 1.4, "resume.margin.side": 1.2}, "last", out)
+            with ws.acting(cid):
+                self.assertEqual([config.get("resume." + key) for key in ("size.name", "size.heading", "margin.top", "margin.side")], [17, 13, 1.4, 1.2])
+
+    def test_writers_rules(self):
+        """what an owner publishes is what the writer reads, a CV keeps the number it was written with, also when that text is taken back meanwhile"""
+        cid, = self.customers("p-nora")
+        self.op("rules", kind="cv", text="- Our own first line, {summary_words} words.")
+        self.tool("pull", "--all")
+        job = self.job("p-nora", "Acme Foods")
+        with ws.acting(cid):
+            self.assertEqual(run.one_role.truth.how("resume")[0], "- Our own first line, 40 words.")
+            run.one_role.to_write(job, next(d for d in self.store.list(cid, "applications") if d["id"] == job), cid)
+        self.op("rules", kind="cv", number=0)                    # taken back while the CV is written
+        self.tool("pull", "--all")
+        with ws.acting(cid):
+            self.assertTrue(run.one_role.truth.how("resume")[0].startswith("- First know the field"))
+        self.push(cid)
+        self.assertEqual(json.loads(self.there("p-nora")["cvs"][-1]["detail"])["writer"]["cv"], 1)
 
     def test_scores(self):
         """the scores of a role go to the team with the match table; what the team decided stays; the same score never goes twice"""
@@ -695,6 +743,41 @@ class Hour(Agent):
                     self.assertEqual(run.tracker.stage_of(self.folder(cid)[job], job)[1], stage)
                     self.assertTrue(progress.worth({"eval_reason": progress.ASKED}, 1.0))
                     self.assertEqual(run.tracker.stage_of({**self.folder(cid)[job], "eval_verdict": "build", "eval_reason": progress.ASKED}, job)[1], "keywords")
+
+    def test_one_employer(self):
+        """one more role at an employer where enough are open gets no CV and is not left out; it comes by itself, and what the team asks for passes"""
+        cid, = self.customers("p-nora", settings={"gh.at_employer": 1})
+        self.board.clear()
+        self.tool("pull", "--all")
+        first, second = self.job("p-nora", "Acme Ltd"), self.job("p-nora", "ACME")
+        waits = self.job("p-nora", "The Acme Group", status="shortlisted", gates_passed=None, resume=None, resume_md=None, letter=None, ats_score=None)
+        self.set("p-nora", waits, open_check="open", open_checked=TODAY)
+        self.push(cid)
+        self.assertEqual(len(self.there("p-nora")["cvs"]), 1, "the server counts too")
+        kept = [(self.store.remote(cid, gh.CONN, "applications", job) or {}).get("base") or {} for job in (first, second)]
+        self.assertEqual(([k.get("ignored") for k in kept], sum("cv" in k for k in kept)), ([None, None], 1), "a CV that is written already waits and is not given up")
+        self.do(cid, "jd", "https://example.com/ad", "--id", waits, "--whole", "--from-file", self.ad(cid))
+        self.do(cid, "log", waits, "evaluated", "--score", "4.5")
+        roles = lambda asked=(): {r["id"] for r in run.steps(self.store, cid, {"orders": [{"job": x, "kind": "cv"} for x in asked], "cvs": 9})}
+        self.assertNotIn(waits, roles())
+        self.assertIn(waits, roles([waits]), "a person may choose it at any time")
+        self.assertEqual(self.folder(cid)[waits]["status"], "shortlisted")
+        for job, end in ((first, "rejected"), (second, "closed")):
+            self.assertNotIn(waits, roles())
+            self.set("p-nora", job, status=end)
+        self.assertIn(waits, roles())
+        self.set("p-nora", first, status="interview")            # an application that was over opens again
+        self.assertNotIn(waits, roles())
+        # What the team closed after it was sent, an approval the customer took back, and 90 days without an answer hold no place, as on the server.
+        day = lambda ago: (dt.date.fromisoformat(TODAY) - dt.timedelta(days=ago)).isoformat()
+        there = lambda queue: gh.jobs_there({"matches": [{"id": "m", "url": "u", "company": "Acme", "role": "Analyst", "location": "Dublin", "queue": queue}],
+                                             "applications": [{"matchId": "m", "id": "a", "status": "submitted", "submittedOn": day(3)}]})[0]["info"]
+        held = lambda **d: gh.full({"a": {"company": "Acme", "status": "applied", "date": day(3), **d}, "c": {"company": "ACME Ltd"}}, "c", 1)
+        self.assertEqual([held(external={gh.CONN: there(state)}) for state in ("applied", "closed")], [True, False])
+        self.assertEqual([held(status="tailored", gates_passed=True, external={gh.CONN: mark}) for mark in ({}, {"withdrawn": "2026-12-20"})], [True, False])
+        self.assertEqual([held(date=day(89)), held(date=day(92)), held(date=None), held(date=day(92), status="interview")], [True, False, True, True])
+        apps = {"a": {"company": "Ltd", "gates_passed": True}, "b": {"company": "", "gates_passed": True}, "c": {"company": "Ltd"}}
+        self.assertEqual([gh.full(apps, "c", most) for most in (1, 2, "none")], [False] * 3, "a name without a name is never one employer")
 
     def test_lowest_audit(self):
         """a CV under the team's lowest score of our own check is written again; without that setting the score never blocks"""

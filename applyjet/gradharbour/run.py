@@ -167,6 +167,8 @@ def steps(store, cid, run):
     made = sum(bool((apps.get(x) or {}).get("gates_passed")) for x in run.get("ready") or [] if x not in asked)
     if made >= run.get("cvs", 0):
         out = [x for x in out if x["asked"] or x["step"] not in CV_STEPS]
+    most = gh.engine(cid).get("gh.at_employer", 2)               # GradHarbour counts too, so another computer can't go round it
+    out = [x for x in out if x["asked"] or x["step"] not in CV_STEPS or not gh.full(apps, x["id"], most)]
     no = {x["id"] for x in out if one_role.declined(apps[x["id"]], apps.values())}      # like a role that the team declined: last
     new = lambda d: day_of(d.get("notes") if str(d.get("notes")).startswith("posted ") else d.get("created"))       # the day of the advert, else the day it came on the list
     return sorted(out, key=lambda x: (not x["asked"], x["id"] in no, *x.pop("rank"), -new(apps[x["id"]])))[:MOST_ROLES]
@@ -740,7 +742,7 @@ def go_on(store, cid):
         now = {"step": NOW.get(r["step"], "write"), "note": gh.plain(f"{r['company']}, {r['role']}", 200)}
         with ws.acting(cid):
             if r["step"] == "evaluate":
-                page = one_role.to_read(r["id"], d, team.get("schedule.min_fit"), team.get("gh.letter") or "asked", cid, had, one_role.declined(d, clients.rows(cid, store).values()))
+                page = one_role.to_read(r["id"], d, team.get("schedule.min_fit"), cid, had, one_role.declined(d, clients.rows(cid, store).values()))
             elif r["step"] == "letter":
                 page = one_role.to_write_letter(r["id"], d, cid, r["note"], new, had)
             else:

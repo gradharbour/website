@@ -15,7 +15,7 @@ function entryOf(row) {
   const customer = row.customer || row.candidateEmail || '';
   // What it was about when that was no customer. A page address or the person themself says nothing new.
   const about = customer || [row.actorId, row.actorEmail].includes(row.subjectId) || row.subjectId?.startsWith('/') || row.roleId ? '' : row.subjectId;
-  const who = [row.kind === 'staff' && row.actorEmail ? '' : KIND[row.kind] || row.kind, ROLE[row.details?.role] || '', row.kind === 'customer' && customer ? '' : row.actorEmail].filter(Boolean).join(' · ');
+  const who = [row.kind === 'staff' && row.actorEmail ? '' : KIND[row.kind] || row.kind, ROLE[row.details?.role] || '', row.kind === 'customer' && customer ? '' : row.actorEmail === 'applydesk@system' ? 'ApplyJet' : row.actorEmail].filter(Boolean).join(' · ');
   return { at: row.occurredAt, timed: true, topic: row.topic, kind: row.alert ? 'bad' : '', title: row.title + (row.role ? ': ' + [row.role, row.company].filter(Boolean).join(' at ') : ''), who,
     text: [customer || about, row.from, row.trackingId].filter(Boolean).join(' · '), ref: row.roleId ? windowOf(row, { tab: 'jobs', job: row.roleId }) : row.candidateId && row.candidateEmail ? windowOf(row, { tab: 'timeline' }) : null };
 }

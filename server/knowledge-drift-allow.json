@@ -54,6 +54,8 @@
   {"file": "dist/staff-jobs-ask.js", "pattern": "retention_days", "key": "'Last 90 days'", "reason": "How old an advert may be in a request to Scrape Studio, not how long data is kept."},
   {"file": "server/agents.mjs", "pattern": "retention_days", "key": "applied to in the last 90 days", "reason": "The window for a second application to one employer, not how long data is kept."},
   {"file": "server/applydesk-autopilot.mjs", "pattern": "retention_days", "key": "application in the last 90 days", "reason": "The window for a second application to one employer, not how long data is kept."},
+  {"file": "server/applydesk-autopilot.mjs", "pattern": "retention_days", "key": "holds its place for 90 days", "reason": "How long an application without an answer keeps its place at one employer, not how long data is kept."},
+  {"file": "server/engine-settings.mjs", "pattern": "retention_days", "key": "had no answer for 90 days", "reason": "How long an application without an answer keeps its place at one employer, not how long data is kept."},
   {"file": "dist/staff-reporting.js", "pattern": "retention_days", "key": "Last 90 days", "reason": "The longest range of a staff report, not how long data is kept."},
   {"file": "dist/staff-reporting.js", "pattern": "retention_days", "key": "a date range of up to 90 days", "reason": "The longest range of a staff report, not how long data is kept."},
   {"file": "server/automations.mjs", "pattern": "retention_days", "key": "// 90 days.", "reason": "How long finished automation runs are kept. Customers are not told this."},

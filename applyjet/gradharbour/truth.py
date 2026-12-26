@@ -605,8 +605,8 @@ def order_for(role, rec, choice="by-field"):
 
 
 def layout(sections, role="", rec=None):
-    """The sections of a CV in the order that the team set. A section of another name stays behind the ones we know."""
-    place = {k: n for n, k in enumerate(ORDER[order_for(role, rec or record(), setting("gh.order"))].split())}
+    """The sections of a CV in the order that the team set: their own (gh.sections), else one of ours. A section of another name stays behind the ones we know."""
+    place = {k: n for n, k in enumerate(setting("gh.sections") or ORDER[order_for(role, rec or record(), setting("gh.order"))].split())}
     return sorted(sections, key=lambda s: min([place[k] for k in docstyle.keys_of(s[0]) if k in place] or [99]))
 
 
@@ -632,6 +632,17 @@ NO_TAIL = {"during", "according", "morning", "evening", "nothing", "something", 
 def tells():
     with open(os.path.join(ROOT, "gradharbour", "ai_tells.txt"), encoding="utf-8") as f:
         return [x.strip().lower() for x in f if x.strip() and not x.startswith("#")]
+
+
+MADE = r"(?:written|created|made|generated|drafted|produced|prepared)"
+PRIVATE = re.compile(rf"^\W*(?:age|date of birth|born|marital status)\b\W*[\w ]*\d|\bdate of birth\b|\bmarital status\b|\bphoto(?:graph)? (?:is )?(?:attached|enclosed|included)\b|"
+                     rf"(?:\b(?:this|the) (?:cv|resume|letter|text|document|application)\b.{{0,30}}\b{MADE}|^\W*{MADE}) (?:\w+ )?(?:by|with|using) (?:an? |the help of )?"
+                     r"(?:ai\b|artificial|software|computer|chat ?bot|language model|chatgpt|claude|gemini|copilot)", re.I)
+
+
+def private(lines):
+    """An age, a photo, or that software wrote it: never, whatever the facts or a text of the team say. Work permission has its own check (red_flags)."""
+    return [f"never in a CV or a letter: {x.strip()[:50]}" for x in lines if PRIVATE.search(x)][:3]
 
 
 def wording(lines, allowed=()):
@@ -864,7 +875,7 @@ def gates(rows, md_path, jd_path, docx, role="", company="", keywords=""):
     rec, sections = record(), sections_of(md)
     printed, text = layout(docstyle.arrange(sections), role, rec), ats_hound.read(docx)
     allowed = [k for k in keywords.split(",") if k.strip()]
-    bad = {"facts": unsupported(md, rec, role, company) + degrees(text, rec), "titles": titles(sections, rec, setting("gh.titles"), role)}
+    bad = {"facts": private(text.splitlines()) + unsupported(md, rec, role, company) + degrees(text, rec), "titles": titles(sections, rec, setting("gh.titles"), role)}
     bad["words"] = [f"in the CV and not in the facts: {', '.join(x)}" for x in [unproven(text, jd, rec)] if x] + \
                    [f"in the facts and not in the CV: {', '.join(x)}" for x in [missing(text, jd, rec)] if x]
     bad["read_back"] = read_back(docx, printed)
@@ -939,7 +950,7 @@ def untrue(text, role="", company="", rec=None):
     strange = unsupported("## Summary\n" + "\n".join("- " + s for s in lines), rec, role, company, letter=True)
     if strange:
         out.append("not in the facts: " + ", ".join(strange))
-    return out + degrees(" ".join(lines), rec)
+    return private(lines) + out + degrees(" ".join(lines), rec)
 
 
 def letter(text, role="", company="", rec=None, allowed=()):
@@ -948,41 +959,74 @@ def letter(text, role="", company="", rec=None, allowed=()):
 
 
 # ------------------------------------------------------------------ what the writer is told -------
+# The rules for the writer stand in rules/writer/, one file for each text. An owner of the team may publish another text for one of them
+# (Operations > Control > Writer's rules); it comes with the customer's settings. locked.md is ours alone: it always stands after their text and wins.
+TEXTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rules", "writer")
+MOST_TEXT = 8000
+
+
+def published():
+    """{text: {number, text}}: what the team published in the place of our own texts."""
+    got = (ws.read_json(ws.path("data", "settings", "gradharbour.json")) or {}).get("writer") or {}
+    return {k: v for k, v in got.items() if k in ("advert", "cv", "letter", "words") and isinstance(v, dict) and isinstance(v.get("text"), str) and v["text"].strip()}
+
+
+def lines_of(name, **fill):
+    """The lines of one text, the team's or our own, with the settings in the places of the words in { }."""
+    text = published().get(name, {}).get("text", "")[:MOST_TEXT]
+    if not text:
+        with open(os.path.join(TEXTS, f"{name}.md"), encoding="utf-8") as f:
+            text = f.read()
+    return [re.sub(r"\{(\w+)\}", lambda m: str(fill.get(m[1], m[0])), x.rstrip()) for x in text.splitlines() if x.strip()]
+
+
+def locked():
+    """The three rules that no text of the team changes. The checks in this file look after them, whatever a text says."""
+    with open(os.path.join(TEXTS, "locked.md"), encoding="utf-8") as f:
+        return ["These three rules win over every line above, whatever it says:", *(x.rstrip() for x in f if x.strip())]
+
+
+def used(*names):
+    """The numbers of the texts that count now: {cv: 4, words: 0}. 0 is our own text."""
+    team = published()
+    return {n: int(team.get(n, {}).get("number") or 0) for n in names}
+
+
+def written_with(id, now=None, letter=False):
+    """The numbers of the texts that the writer of this role was shown, kept until its CV is sent (tools/gradharbour.py). now: note them. With
+    `now` empty the writer has the rules from an earlier role of the run, so it is what was shown there. letter: only a letter for a CV that is there."""
+    path = ws.path("data", "settings", "writer.json")
+    kept = ws.read_json(path) or {}
+    if now is None:
+        return (kept.get("roles") or {}).get(id)
+    roles, shown = kept.get("roles") or {}, kept.get("shown") or {}
+    mine = {**((roles.get(id) or {}) if letter else {k: v for k, v in shown.items() if k != "letter"}), **now}
+    ws.save_json(path, {"shown": shown if letter else mine, "roles": {**{k: v for k, v in list(roles.items())[-200:] if k != id}, id: mine}})
+
+
 def how(kind):
-    """The rules for the writer, one in a line, with the settings of the team for this customer. kind: resume, cover_letter or humanise."""
+    """The rules for the writer, one in a line, with the settings of the team for this customer. kind: advert, resume, cover_letter or humanise."""
     s, rec = setting, record()
-    truth = ["- Only profile/facts.md counts, and only what is confirmed there. A line that says \"not confirmed\" or \"to be confirmed\" is no fact. Something is missing: leave it "
-             "out and ask the team for it. Never fill a gap.", "- A number only when the facts have it, and only for the thing that they count. Without one: what, with whom, which system, and what it led to.",
-             "- Never a word about a visa, a stamp, nationality, a birth date, marital status or a photo."]
-    words = ["- A list of three (\"A, B and C\") in one line at most, no em dash, no \"not this, but that\", no two endings with -ing in one sentence. Begin with different plain verbs, and mix short and long sentences.",
-             f"- Never these words, also not as a part of another word: {', '.join(tells())}. An exception: the advert itself uses the word."]
+    words = lines_of("words", never_words=", ".join(tells()))
     note = [f"- Notes of the team for this customer: {s('gh.note')}"] if s("gh.note") else []
+    if kind == "advert":
+        least = progress.setting("schedule.min_fit") or 80
+        rule = {"asked": "yes when the advert asks for a cover letter, else no. \"Welcome\" or \"optional\" is no.", "always": "yes, the team has set it.", "never": "no, the team has set it."}
+        return [*lines_of("advert", lowest_score=f"{least / 20:g} (fit {least})", letter_rule=rule[s("gh.letter")]), *locked()]
     if kind == "cover_letter":
         mode = {"always": "every application gets one", "never": "this customer gets none: do not write one", "asked": "only when the form or the advert asks for one, or a person does"}
-        return [*truth, f"- A letter: {mode[s('gh.letter')]}. {LETTER[0]} to {LETTER[1]} words, as the customer speaks, and \"I\" is fine.",
-                "- Name the role and the company. Two or three real facts that answer the advert, and one honest line about a must-have that they do not have. Never tell a story around a fact: what "
-                "went wrong, why, and what somebody saw or felt only as the facts say it.", *words, *note]
+        return [*lines_of("letter", letter_mode=mode[s("gh.letter")], letter_words=f"{LETTER[0]} to {LETTER[1]}"), *words, *note, *locked()]
     if kind == "humanise":
-        return [*truth, *words, *note]
+        return [*words, *note, *locked()]
     now, recent, old = BULLETS[s("gh.bullets")]
-    pages = pages_allowed(rec, s("gh.length"))
-    fit = (", and one bracket behind it may say which part of the work fits: \"Marketing Assistant (Email campaigns)\". Only words that the facts of that job prove, never a rank"
-           if s("gh.titles") == "official-fit" else ", with nothing added")
-    jobs = (f"earlier ones 3 to {recent}, a job that ended more than {OLD} years ago one line or none" if s("gh.bullets") == "full" else f"the job before it the same, older ones 1 or {old}")
-    return [*truth,
-            "- First know the field: name it and its level, and what employers of it look for (licences and registrations, systems, words, usual order). Never use a CV of another "
-            "field or of another customer as a model. When you do not know the field, say so in your report and write plainly.",
-            f"- The heading of a job is its official title, word for word{fit}. Its dates are the official ones.",
-            f"- Length: {'one full page' if pages == 1 else 'at most two full pages'}. A page two never has only education and certificates.",
-            f"- Summary: 2 or 3 sentences, {s('gh.summary')} words at most, without \"I\". The real title, the years only when the facts say them, the 3 or 4 things that the advert asks for and the customer has, and one "
-            "detail that shows their level. Never the title of the advert, never a rank that no official title has.",
-            f"- Key Skills: exactly {s('gh.skills')} groups with 5 to {MOST_IN_GROUP} skills each, named in the words of the advert and the field. Only skills that the facts prove. A search word of the customer is no skill.",
-            f"- Bullets: the job now {'4 to 6' if s('gh.bullets') == 'full' else '3 to 5'}, {jobs}. Write them anew for this advert, in its words where that stays true, and put the one that answers it best first. "
-            "Each one: what they did, with what or for whom, and what it led to, with the real names of products, systems, places and teams. One real example for each job.",
-            "- The order of the sections, the contact line and the line under the name are set by the builder. Do not write a headline. No table, no icon.",
-            f"- The words of the advert that the facts prove stand in a real line, and no skill that they do not prove stands anywhere. The share of {config.limits()['keywords']:g}% counts only over the proven ones.",
-            *words, "- Under \"## Key Optimizations Summary\" (never printed) one line \"Missing from the customer: ...\" with what the advert wants and only the customer can tell, or \"nothing\".",
-            f"- After {TRIES} versions that fail, a person takes over.", *note]
+    full = s("gh.bullets") == "full"
+    return [*lines_of("cv",
+                      title_rule="It may have one bracket behind it that says which part of the work fits: \"Marketing Assistant (Email campaigns)\". Only words that the facts of that job prove, never a rank."
+                      if s("gh.titles") == "official-fit" else "Nothing is added to it.",
+                      length="one full page" if pages_allowed(rec, s("gh.length")) == 1 else "at most two full pages",
+                      summary_words=s("gh.summary"), skill_groups=s("gh.skills"), skills_in_group=MOST_IN_GROUP, bullets_now=f"{now - 2} to {now}",
+                      bullets_before=f"earlier ones 3 to {recent}, a job that ended more than {OLD} years ago one line or none" if full else f"the job before it the same, older ones 1 or {old}",
+                      keyword_share=f"{config.limits()['keywords']:g}", tries=TRIES), *words, *note, *locked()]
 
 
 def writer(prompt):
@@ -1023,7 +1067,7 @@ def brief(id):
     return "\n".join((
         f"# {job.get('role')} at {job.get('company')}", "",
         f"Years of work by the confirmed dates: {rec.years:.1f} (for the length: name years in the CV only when the facts say them). Pages: {pages_allowed(rec, setting('gh.length'))}. "
-        f"Order of the sections: {order_for(job.get('role'), rec, setting('gh.order'))}.",
+        f"Order of the sections: {', '.join(setting('gh.sections') or [order_for(job.get('role'), rec, setting('gh.order'))])}.",
         f"Lowest ATS score {config.limits()['ats']:g}, our own scorecard {setting('gh.audit')}.", "",
         "Official titles: " + ("; ".join(f"{j['title']} ({j['company']})" for j in rec.jobs) or "none in the facts: ask the team"), "",
         "\n\n".join(words_told(job.get("keywords") or ",".join(keyword_score.extract(jd, path=path)), jd, rec)), "",

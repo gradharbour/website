@@ -266,15 +266,17 @@ function paintNumbers(how) {
   byId('act-title').textContent = range === 'week' ? 'Sent each day' : list[0].to - list[0].from > 8 * DAY ? 'Sent each month' : 'Sent each week';
   byId('act-dates').textContent = range === 'week' ? shortDay(thisWeek) + ' to ' + shortDay(thisWeek + 6 * DAY) : range === 'month' ? new Date(now).toLocaleDateString('en-IE', { month: 'long', year: 'numeric', timeZone: 'Europe/Dublin' }) : sent.length ? 'Since ' + shortDay(first) : 'All time';
   const body = byId('act-body');
-  // An empty range says so instead of drawing a row of empty bars.
+  // An empty range says so instead of drawing a row of empty bars, and one or two weeks are said in words: that is no chart yet.
+  const show = (bar, opener) => rolesSheet({ title: 'Applications sent', kicker: bar.name, rows: bar.rows, opener });
   body.replaceChildren(!list.some((bar) => bar.rows.length) ? empty(sent.length ? 'None sent ' + words : 'No applications sent yet', sent.length ? '' : 'They appear here as our team sends them.')
+    : list.length < 3 ? el('div', { class: 'd-empty' }, el('p', {}, list.flatMap((bar, index) => [index ? ' · ' : '', bar.name + ': ', bar.rows.length ? el('button', { type: 'button', class: 'c-link-btn', text: plural(bar.rows.length, 'application'), onclick: (event) => show(bar, event.currentTarget) }) : 'none'])))
     : el('ol', { class: 'c-bars' + (list.length > 8 ? ' is-dense' : ''), style: { '--n': list.length }, 'aria-label': 'Applications sent ' + words }, list.map((bar, index) => {
       const count = bar.rows.length;
       const text = bar.name + ': ' + (bar.later ? 'still to come' : plural(count, 'application') + ' sent');
       const inside = [el('span', { class: 'c-bar', 'aria-hidden': 'true' }, count ? el('b', { text: String(count) }) : null),
         el('span', { class: 'c-bar-label', 'aria-hidden': 'true', text: bar.label }), el('span', { class: 'c-sr', text })];
       return el('li', { class: [bar.now && 'is-now', bar.later && 'is-later', count && 'has-n'].filter(Boolean).join(' ') || null, style: { '--h': Math.round((count / most) * 100) + '%', '--i': index } },
-        count ? el('button', { type: 'button', class: 'c-bar-btn', 'data-tip': text, onclick: (event) => rolesSheet({ title: 'Applications sent', kicker: bar.name, rows: bar.rows, opener: event.currentTarget }) }, inside)
+        count ? el('button', { type: 'button', class: 'c-bar-btn', 'data-tip': text, onclick: (event) => show(bar, event.currentTarget) }, inside)
           : el('span', { class: 'c-bar-btn', 'data-tip': text }, inside));
     })));
   body.classList.remove('is-swap', 'is-first');

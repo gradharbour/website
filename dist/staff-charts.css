@@ -1,0 +1,60 @@
+/* The graphs of Operations (staff-charts.js) and the small "?" (staff-help.js). One blue, the grey beside it, and the tokens of glass.css. */
+.staff-page .ch { display: grid; gap: 10px; min-width: 0; margin: 0; }
+.staff-page .ch-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+.staff-page .ch-head :is(h2, h3) { margin: 0; font-size: 17px; line-height: 1.3; }
+.staff-page :is(.ch-note, .ch-few, .ch-keys) { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.5; }
+.staff-page .ch-keys { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.staff-page .ch-key { display: inline-flex; align-items: center; gap: 6px; }
+.staff-page .ch-key::before { width: 10px; height: 10px; border-radius: 3px; background: var(--g-accent); content: ""; }
+.staff-page .ch-key[data-tone="rest"]::before { background: #8e8e93; }
+.staff-page .ch-bar { display: block; width: 100%; height: 100%; overflow: hidden; fill: var(--g-accent); }
+.staff-page .ch-bar[data-tone="rest"] { fill: #8e8e93; }
+
+/* Columns over weeks or days. */
+.staff-page .ch-plot { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); width: 100%; max-width: calc(var(--n) * 92px); margin: 0; padding: 0; list-style: none; }
+.staff-page .ch-plot li { display: flex; flex-direction: column-reverse; min-width: 0; }
+.staff-page .ch-label { min-height: 22px; padding-top: 5px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; line-height: 1.3; text-align: center; white-space: nowrap; }
+.staff-page .ch-cells { display: flex; justify-content: center; gap: 2px; height: 132px; }
+.staff-page .ch-cell { display: flex; flex: 0 1 30px; flex-direction: column; justify-content: flex-end; min-width: 0; height: 100%; margin: 0; padding: 0 1px; border: 0; border-radius: 8px 8px 0 0; background: none; color: var(--ink); font: 600 12px/1.3 var(--font); text-align: center; }
+.staff-page .ch-cell b { display: block; min-height: 17px; font-weight: 600; white-space: nowrap; }
+.staff-page .ch-room { display: block; flex: 1; min-height: 0; width: 100%; max-width: 24px; margin: 0 auto; }
+.staff-page .ch-plot.is-dense { max-width: none; }
+.staff-page .is-dense .ch-label { overflow: visible; text-align: left; }
+.staff-page .is-dense .ch-cells { gap: 0; }
+
+/* Lying bars for steps, people or a ranking. */
+.staff-page .is-lying .ch-plot { grid-template-columns: minmax(0, 1fr); gap: 6px; max-width: 760px; }
+.staff-page .is-lying .ch-plot li { display: grid; grid-template-columns: minmax(84px, 26%) minmax(0, 1fr); align-items: center; gap: 10px; }
+.staff-page .is-lying .ch-label { overflow: hidden; min-height: 0; padding: 0; border: 0; color: var(--ink); font-size: 14px; text-align: left; text-overflow: ellipsis; }
+.staff-page .is-lying .ch-cells { display: grid; gap: 0; height: auto; }
+.staff-page .is-lying .ch-cell { display: grid; grid-template-columns: minmax(0, 1fr) 44px; align-items: center; gap: 8px; width: 100%; height: 26px; padding: 0 4px 0 0; border-radius: 6px; }
+.staff-page .is-lying .ch-cell b { min-height: 0; font-size: 13px; text-align: left; }
+.staff-page .is-lying .ch-room { width: 100%; max-width: none; height: 14px; border-left: 1px solid var(--line); }
+
+.staff-page :is(.ch-cell, .ch-word).is-open { cursor: pointer; }
+.staff-page .ch-word { margin: 0; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; }
+.staff-page .ch-word.is-open { min-height: 24px; color: var(--g-accent-text); font-weight: 600; }
+.staff-page :is(.ch-cell, .ch-word).is-open:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }
+@media (hover: hover) and (pointer: fine) { .staff-page .ch-cell.is-open:hover { background: var(--g-fill); } .staff-page .ch-word.is-open:hover { text-decoration: underline; } }
+.staff-page .ch-list > summary { width: max-content; min-height: 32px; padding: 6px 0; color: var(--g-accent-text); font-size: 14px; font-weight: 600; cursor: pointer; }
+.staff-page .ch-scroll { max-height: 320px; overflow: auto; }
+.staff-page .ch-scroll .d-table { width: auto; min-width: min(320px, 100%); }
+@media (max-width: 760px) {
+  .staff-page .ch-list > summary, .staff-page .ch-word.is-open { min-height: 44px; }
+  .staff-page .ch-list > summary { padding: 12px 0; }
+  .staff-page .is-lying .ch-cell { height: 44px; }
+  .staff-page .ch-label { font-size: 11px; }
+}
+@media (forced-colors: active) { .staff-page .ch-bar { fill: CanvasText; } .staff-page .ch-bar[data-tone="rest"] { fill: GrayText; } }
+
+/* The small "?" beside a heading. The circle is 20 px; what a finger presses is 44 px and takes no more room in the line than the circle. */
+.staff-page .hp { display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; margin: -6px 0 -6px 4px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted); vertical-align: middle; cursor: pointer; }
+.staff-page .hp::before { display: grid; place-items: center; width: 20px; height: 20px; border: 1.5px solid currentColor; border-radius: 50%; font: 650 12px/1 var(--font); letter-spacing: 0; content: "?"; }
+.staff-page .hp:is(:hover, [aria-expanded="true"]) { color: var(--g-accent); }
+.staff-page .hp:focus-visible { outline: 2px solid var(--focus, var(--d-accent)); outline-offset: -1px; }
+body.staff-page .hp-pop.cd-pop { padding: 12px 14px; font-weight: 400; letter-spacing: 0; }
+.staff-page .hp-pop:focus { outline: none; }
+.staff-page .hp-pop p { margin: 0; color: var(--ink); font: 400 15px/1.5 var(--font); }
+.staff-page .hp-line { display: flex; align-items: center; min-width: 0; margin-bottom: 12px; }
+.staff-page .hp-line > :first-child { flex: 0 1 auto; min-width: 0; margin-bottom: 0; }
+@media (max-width: 760px), (pointer: coarse) { .staff-page .hp { width: 44px; height: 44px; margin: -14px -10px -14px -4px; } }

@@ -143,8 +143,8 @@ export function hang(pop, opener, fill = () => {}) {
 }
 // A drop-down with links, buttons or a short list. kids can be a function: what it holds is made when it opens.
 let drops = 0;
-export function drop(label, kids, { name = '', quiet = false } = {}) {
-  const pop = el('div', { class: 'cd-pop', popover: 'auto', id: 'cd-pop-' + ++drops });
+export function drop(label, kids, { name = '', quiet = false, form = false } = {}) {
+  const pop = el('div', { class: 'cd-pop' + (form ? ' is-form' : ''), popover: 'auto', id: 'cd-pop-' + ++drops });
   const opener = el('button', { type: 'button', class: quiet ? 'cd-drop is-quiet' : 'button secondary compact cd-drop', popovertarget: pop.id, 'aria-label': name || null }, label);
   const close = hang(pop, opener, () => pop.replaceChildren(...[typeof kids === 'function' ? kids() : kids].flat().filter(Boolean)));
   // A choice closes the list; a press on its plain text does not.
@@ -227,6 +227,8 @@ export function linkedinControl(row, said) {
 }
 
 // The engine's switch: the one step that makes sense now. A step that can not be taken says what is missing.
+// A pause can have a day on which the tool starts again by itself: "6 January". It lies within a year, so it needs no year.
+export const longDay = (day) => new Date(day + 'T12:00:00Z').toLocaleDateString('en-IE', { day: 'numeric', month: 'long', timeZone: 'UTC' });
 export const engineStep = (auto) => (auto.running ? { action: 'pause', label: 'Pause applying', can: true }
   : { action: 'start', label: auto.state === 'paused' ? 'Start applying again' : 'Start applying', can: ['ready', 'paused'].includes(auto.state) });
 export const engineShown = (row) => { const auto = row.autopilotState || {}; return !row.team && !row.deleting && (applying(row) || auto.running || auto.state === 'service-ended'); };

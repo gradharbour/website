@@ -8,8 +8,8 @@
 //   - A default of null means "the look decides": the tool's look (resume.template) brings its own font, spacing and headings, and
 //     naming one here would undo the look. Such a setting is left out of the finished list until somebody chooses.
 //   - A saved value that is no longer one of the choices counts as not saved.
-// Each entry: key, label, group, kind ('choice' one of the choices, 'switch' on or off, 'list' several of the choices, 'number' min to max,
-// 'text' up to max characters, 'hours' from and to), choices, standard (the default), who may change it ('ops' owners and admins, for one
+// Each entry: key, label, group, kind ('choice' one of the choices, 'switch' on or off, 'list' several of the choices, 'order' all of the
+// choices in an order, 'number' min to max, 'text' up to max characters, 'hours' from and to), choices, standard (the default), who may change it ('ops' owners and admins, for one
 // customer; 'settings' owners, for everybody), home, hint where the label is not enough, and by: who acts on it. 'server' GradHarbour itself,
 // 'tool' only a tool that reads this list (one that sends a beat), 'both' each its own part. Control says so while no such tool is connected,
 // so no switch looks as if it did something when nothing reads it. check-staff-control.mjs looks for each name where it is said to be read.
@@ -19,21 +19,36 @@ const engineSteps = (from, to, by, unit = '') => Array.from({ length: Math.floor
 const engineChoices = (values, unit = '') => values.map((value) => ({ value, label: value + unit }));
 const engineOwn = (group, key, label, kind, standard, more = {}) => ({ key, label, group, kind, standard, who: 'ops', home: 'engine_settings', by: 'tool', ...more });
 const engineTeam = (key, label, kind, standard, more = {}) => ({ key, label, group: 'team', kind, standard, who: 'settings', home: 'crm_settings.engine', by: 'server', ...more });
+// A board or an employer's own site that the search reads. A site it does not read has no switch: one that does nothing would say something untrue.
 const engineSite = (id, label, on) => engineOwn('search', 'sources.sites.' + id + '.on', label, 'switch', on, { part: 'Where to look' });
+// Sites the search does not read. Scrape Studio finds jobs there, and the switch says whether such a job may be put forward (jobsFillTick, job-fits.mjs).
+const engineLinkSite = (id, label) => engineOwn('search', 'sources.sites.' + id + '.on', label, 'switch', true, { part: 'Links of these sites', by: 'both',
+  partHint: 'Off: a job that was found there is left out. Software never applies on these sites.' });
+// The look: null stays with the look that was chosen. The limits keep a CV readable for a person and for a machine.
+const engineSizes = (key, label, from, to) => engineOwn('look', 'resume.size.' + key, label, 'choice', null, { choices: engineSteps(from, to, 0.5, ' pt') });
+const engineMargin = (key, label) => engineOwn('look', 'resume.margin.' + key, label, 'choice', null, { choices: engineChoices([1.2, 1.4, 1.5, 1.7, 1.8, 2, 2.2, 2.5], ' cm') });
+// A name holds the word that says what the section is, because an employer's system looks for it.
+const engineSection = (id, label, names, optional = true) => [...(optional ? [engineOwn('sections', 'resume.sections.' + id + '.on', label, 'switch', true, { part: 'Sections' })] : []),
+  engineOwn('sections', 'resume.sections.' + id + '.l', 'Name of "' + label + '"', 'choice', names[0], { choices: engineChoices(names) })];
+const ENGINE_SECTIONS = [engineSection('summary', 'Summary', ['Professional Summary', 'Summary', 'Profile', 'Professional Profile']), engineSection('skills', 'Skills', ['Key Skills', 'Skills', 'Core Skills', 'Skills and Tools']),
+  engineSection('experience', 'Experience', ['Professional Experience', 'Work Experience', 'Experience', 'Employment History'], false), engineSection('projects', 'Projects', ['Selected Projects', 'Projects', 'Key Projects']),
+  engineSection('education', 'Education', ['Education', 'Academic Background', 'Qualifications']), engineSection('certifications', 'Certifications', ['Certifications', 'Certificates', 'Licences and Certificates'])].flat();
+const engineNames = (word) => [['-' + word + '-{company}', 'Company'], ['-' + word + '-{company}-{role}', 'Company-Role'], ['-' + word + '-{company}-{date}', 'Company-Date'], ['-' + word + '-{company}-{role}-{date}', 'Company-Role-Date']]
+  .map(([pattern, words]) => ({ value: '{name}' + pattern, label: 'Name-' + word + '-' + words }));
 
-const ENGINE_GROUPS = [{ id: 'search', label: 'Search' }, { id: 'rhythm', label: 'Rhythm' }, { id: 'cv', label: 'CV' }, { id: 'letter', label: 'Letter' },
-  { id: 'more', label: 'More' }, { id: 'team', label: 'Defaults' }];
+const ENGINE_GROUPS = [{ id: 'search', label: 'Search' }, { id: 'rhythm', label: 'Rhythm' }, { id: 'cv', label: 'CV' }, { id: 'look', label: 'Look' }, { id: 'sections', label: 'Sections' },
+  { id: 'letter', label: 'Letter' }, { id: 'more', label: 'Files' }, { id: 'team', label: 'Defaults' }];
 const ENGINE_CATALOGUE = [
   engineOwn('rhythm', 'running', 'Running', 'switch', false, { home: 'applydesk_autopilot.running', by: 'server' }),
   engineOwn('search', 'schedule.min_fit', 'Lowest fit', 'choice', 70, { choices: engineChoices([60, 70, 80, 90]), hint: 'A role with a lower fit gets no CV.', by: 'both' }),
+  engineOwn('search', 'gh.at_employer', 'At one employer at most', 'choice', 2, { choices: [...engineChoices([1, 2, 3]), { value: 'none', label: 'No limit' }], by: 'both',
+    hint: 'Open applications, and CVs that wait for a decision. One more waits until one of them closes or had no answer for 90 days, or until a person asks for its CV.' }),
   engineOwn('search', 'gh.jobs', 'Jobs found', 'choice', 'suggest', { choices: [{ value: 'off', label: 'Off' }, { value: 'suggest', label: 'Suggest' }, { value: 'add', label: 'Add' }], by: 'server',
     hint: 'Suggest: a person chooses. Add: they go to the list for a decision by themselves.' }),
   engineOwn('search', 'gh.jobs_most', 'Most added a day', 'choice', 'same', { choices: [{ value: 'same', label: 'As "CVs a day"' }, ...engineChoices([5, 10, 15, 20])], by: 'server' }),
   engineSite('greenhouse', 'Greenhouse', true), engineSite('ashby', 'Ashby', true), engineSite('lever', 'Lever', true),
-  engineSite('linkedin', 'LinkedIn (public lists)', true), engineSite('indeed', 'Indeed (public lists)', true),
-  engineSite('workable', 'Workable', true), engineSite('personio', 'Personio', true),
-  engineSite('himalayas', 'Himalayas', true), engineSite('jobicy', 'Jobicy', true), engineSite('weworkremotely', 'We Work Remotely', true),
-  engineSite('workday', 'Workday', false), engineSite('irishjobs', 'IrishJobs', false), engineSite('jobsie', 'Jobs.ie', false),
+  engineSite('workable', 'Workable', true), engineSite('personio', 'Personio', true), engineSite('workday', 'Workday', false),
+  engineLinkSite('linkedin', 'LinkedIn'), engineLinkSite('indeed', 'Indeed'), engineLinkSite('irishjobs', 'IrishJobs'), engineLinkSite('jobsie', 'Jobs.ie'),
   engineOwn('rhythm', 'dailyCap', 'CVs a day', 'choice', 12, { choices: engineChoices([5, 8, 10, 12, 15, 20]), home: 'applydesk_autopilot.daily_cap', by: 'server' }),
   engineOwn('rhythm', 'goal', 'Goal a week', 'number', null, { choices: engineChoices([25, 50, 75, 100]), min: 1, max: 250, home: 'candidate_search_preferences.weekly_goal', by: 'server' }),
   engineOwn('rhythm', 'schedule.days', 'Days', 'list', ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'], { choices: [{ value: 'mon', label: 'Monday' }, { value: 'tue', label: 'Tuesday' },
@@ -58,18 +73,24 @@ const ENGINE_CATALOGUE = [
   engineOwn('letter', 'gh.letter', 'Cover letter', 'choice', 'asked', { choices: [{ value: 'asked', label: 'When asked for' }, { value: 'always', label: 'Always' }, { value: 'never', label: 'Never' }] }),
   engineOwn('letter', 'gh.follow_days', 'Follow up after', 'choice', 7, { choices: [...engineChoices([5, 7, 10, 14], ' days'), { value: 'never', label: 'Never' }], by: 'server' }),
   engineOwn('letter', 'gh.note', 'Notes for the writer', 'text', '', { max: 600 }),
-  engineOwn('more', 'resume.file_name', 'File name', 'choice', '{name}-CV-{company}', { choices: [{ value: '{name}-CV-{company}', label: 'Name-CV-Company' },
-    { value: '{name}-CV-{company}-{role}', label: 'Name-CV-Company-Role' }, { value: '{name}-{company}-{date}', label: 'Name-Company-Date' }] }),
+  engineOwn('more', 'resume.file_name', 'File name of the CV', 'choice', '{name}-CV-{company}', { choices: [...engineNames('CV'), { value: '{name}-{company}-{date}', label: 'Name-Company-Date' }] }),
+  engineOwn('more', 'resume.letter_name', 'File name of the letter', 'choice', '{name}-Letter-{code}', { choices: [{ value: '{name}-Letter-{code}', label: 'Name-Letter-Short name of the company' }, ...engineNames('Letter')] }),
   engineOwn('more', 'resume.page', 'Paper', 'choice', 'auto', { choices: [{ value: 'auto', label: 'A4, and Letter for the US and Canada' }, { value: 'A4', label: 'A4' }, { value: 'Letter', label: 'Letter' }] }),
-  engineOwn('more', 'resume.font', 'Font', 'choice', null, { choices: ['Calibri', 'Arial', 'Georgia', 'Cambria', 'Garamond', 'Helvetica', 'Times New Roman', 'Verdana'].map((value) => ({ value, label: value })) }),
-  engineOwn('more', 'resume.space', 'Spacing', 'choice', null, { choices: [{ value: 'tight', label: 'Tight' }, { value: 'normal', label: 'Normal' }, { value: 'airy', label: 'Airy' }] }),
-  engineOwn('more', 'resume.name_align', 'Name', 'choice', null, { choices: [{ value: 'left', label: 'Left' }, { value: 'center', label: 'Centre' }] }),
-  engineOwn('more', 'resume.heading_caps', 'Headings in capitals', 'switch', null),
-  engineOwn('more', 'resume.heading_line', 'Line under headings', 'switch', null),
-  ...[['summary', 'Summary'], ['skills', 'Skills'], ['projects', 'Projects'], ['education', 'Education'], ['certifications', 'Certifications']]
-    .map(([id, label]) => engineOwn('more', 'resume.sections.' + id + '.on', label, 'switch', true, { part: 'Sections' })),
-  engineOwn('more', 'resume.contact', 'Contact line', 'list', ['city', 'phone', 'email', 'linkedin', 'website'], { choices: [{ value: 'city', label: 'City' }, { value: 'phone', label: 'Phone' },
+  engineOwn('look', 'resume.font', 'Font', 'choice', null, { choices: ['Calibri', 'Arial', 'Georgia', 'Cambria', 'Garamond', 'Helvetica', 'Times New Roman', 'Verdana'].map((value) => ({ value, label: value })) }),
+  engineSizes('body', 'Size of the text', 9.5, 12), engineSizes('name', 'Size of the name', 16, 28), engineSizes('contact', 'Size of the contact line', 9, 11), engineSizes('heading', 'Size of the headings', 11, 15),
+  engineSizes('job', 'Size of a job title', 10, 13), engineSizes('company', 'Size of the line under it', 9, 12), engineMargin('top', 'Margin above and below'), engineMargin('side', 'Margin left and right'),
+  engineOwn('look', 'resume.space', 'Spacing', 'choice', null, { choices: [{ value: 'tight', label: 'Tight' }, { value: 'normal', label: 'Normal' }, { value: 'airy', label: 'Airy' }] }),
+  engineOwn('look', 'resume.name_align', 'Place of the name', 'choice', null, { choices: [{ value: 'left', label: 'Left' }, { value: 'center', label: 'Centre' }] }),
+  engineOwn('look', 'resume.heading_caps', 'Headings in capitals', 'switch', null),
+  engineOwn('look', 'resume.heading_line', 'Line under headings', 'switch', null),
+  engineOwn('look', 'resume.color', 'Colour of the headings', 'choice', null, { choices: [{ value: '000000', label: 'Black' }, { value: '404040', label: 'Dark grey' }, { value: '1F3864', label: 'Dark blue' }, { value: '1E4D2B', label: 'Dark green' }, { value: '6B1D2A', label: 'Dark red' }] }),
+  ...ENGINE_SECTIONS.filter((entry) => entry.part),
+  engineOwn('sections', 'gh.sections', 'Own order', 'order', null, { choices: [['summary', 'Summary'], ['skills', 'Skills'], ['experience', 'Experience'], ['projects', 'Projects'], ['education', 'Education'], ['certifications', 'Certifications']]
+    .map(([value, label]) => ({ value, label })), hint: 'Counts before "Order of sections" under CV' }),
+  ...ENGINE_SECTIONS.filter((entry) => !entry.part),
+  engineOwn('sections', 'resume.contact', 'Contact line', 'list', ['city', 'phone', 'email', 'linkedin', 'website'], { choices: [{ value: 'city', label: 'City' }, { value: 'phone', label: 'Phone' },
     { value: 'email', label: 'Email' }, { value: 'linkedin', label: 'LinkedIn' }, { value: 'website', label: 'Website' }] }),
+  engineOwn('sections', 'resume.contact_sep', 'Sign between contact details', 'choice', '  |  ', { choices: [{ value: '  |  ', label: 'Line' }, { value: '  \u00b7  ', label: 'Dot' }, { value: '  -  ', label: 'Dash' }, { value: ', ', label: 'Comma' }] }),
   engineTeam('autoStart', 'Start ready customers by themselves', 'switch', false, { hint: 'In the support hours only, because the customer gets an email' }),
   engineTeam('autoClose', 'Close a role nobody decided when its advert is closed', 'switch', false),
   engineTeam('studioOpen', 'Scrape Studio\'s look counts as "advert open"', 'switch', true),
@@ -99,6 +120,7 @@ function engineValue(entry, value) {
     if (!Array.isArray(value) || !value.length || value.some((item) => !entry.choices.some((choice) => choice.value === item))) return undefined;
     return entry.choices.map((choice) => choice.value).filter((item) => value.includes(item));
   }
+  if (entry.kind === 'order') return Array.isArray(value) && value.length === entry.choices.length && entry.choices.every((choice) => value.includes(choice.value)) ? value : undefined;
   if (entry.kind === 'hours') {
     const slot = Array.isArray(value) && value.length === 1 && value[0] && typeof value[0] === 'object' ? value[0] : null;
     if (!slot || typeof slot.start !== 'string' || typeof slot.end !== 'string' || !engineHour.test(slot.start) || !(engineHour.test(slot.end) || slot.end === '24:00') || slot.start >= slot.end) return undefined;
@@ -113,6 +135,7 @@ function engineRefusal(entry) {
   if (entry.kind === 'switch') return name + ' is on or off.';
   if (entry.kind === 'text') return name + ' takes up to ' + entry.max + ' characters.';
   if (entry.kind === 'hours') return name + ' needs one start and one end on the same day, for example 08:00 to 22:00.';
+  if (entry.kind === 'order') return name + ' names each of these once: ' + entry.choices.map((choice) => choice.label).join(', ') + '.';
   if (entry.kind === 'number') return name + ' is a whole number from ' + entry.min + ' to ' + entry.max + '.';
   return name + (entry.kind === 'list' ? ' needs at least one of: ' : ' is one of: ') + entry.choices.map((choice) => choice.label).join(', ') + '.';
 }
@@ -187,11 +210,11 @@ const ENGINE_REV = `(SELECT revision FROM application_permissions WHERE candidat
   (SELECT weekly_goal FROM candidate_search_preferences WHERE candidate_id = c.id) AS revGoal,
   (SELECT substr(id, 1, 8) FROM candidate_cvs WHERE candidate_id = c.id) AS revCv,
   (SELECT version FROM customer_facts WHERE candidate_id = c.id) AS revFacts,
-  (SELECT jobs_at FROM customer_addresses WHERE candidate_id = c.id) AS revAddress`;
+  (SELECT jobs_at FROM customer_addresses WHERE candidate_id = c.id) AS revAddress, (SELECT SUM(number) FROM writer_rules) AS revRules`;
 function engineRev(parts, services, sharedAt) {
   const last = services.map((live) => live.expiresOn).sort().at(-1) || '';
   return ['p' + (parts.revPermission ?? 0), 'a' + (parts.revSwitch ?? 0), 'e' + (parts.revSettings ?? 0), 'g' + (parts.revGoal ?? 0), 'c' + (parts.revCv || 0),
-    's' + services.length + (last && '-' + last.replaceAll('-', '')), 'f' + (parts.revFacts ?? 0), ...(parts.revAddress ? ['m' + Math.floor(Date.parse(parts.revAddress) / 1000).toString(36)] : []), 'd' + (Date.parse(sharedAt || '') || 0).toString(36)].join('.').slice(0, 64);
+    's' + services.length + (last && '-' + last.replaceAll('-', '')), 'f' + (parts.revFacts ?? 0), ...(parts.revAddress ? ['m' + Math.floor(Date.parse(parts.revAddress) / 1000).toString(36)] : []), ...(parts.revRules ? ['w' + parts.revRules] : []), 'd' + (Date.parse(sharedAt || '') || 0).toString(36)].join('.').slice(0, 64);
 }
 
 // After how many days without an answer the team follows up with an employer (gh.follow_days), as SQL: the customer's own value, else the

@@ -2,7 +2,12 @@
 
   python scripts/update-applyjet.py <clean checkout of ApplyJet>           brings that version in
   python scripts/update-applyjet.py <clean checkout of ApplyJet> --check   does the same in a temporary folder and changes nothing
+  python scripts/update-applyjet.py --newest                               fetches the newest public version into an empty folder outside the
+                                                                           repository, brings it in and prints a page for people (docs/NEW-VERSIONS.md)
   python scripts/update-applyjet.py --verify                               no checkout: is the folder still what the last run made?
+  --check --no-tests with --newest   changes nothing and runs nothing of the new version: read the page first
+  --page FILE    writes that page into a file too. With a checkout it makes the page as well
+  --into FOLDER  where --newest puts the version, else a new temporary folder
   --words FILE   words that must not be in the folder (names of people, an address), one in a line. Keep that file outside the
                  repository; APPLYJET_WORDS can name it too
   --no-tests     leaves ApplyJet's own tests out
@@ -12,12 +17,13 @@ a passage to replace is gone, personal data or a key is found, a name or a file 
 The lists are in applyjet/gradharbour/upstream/: allow.txt (what comes in), changes.txt (what is replaced), UPSTREAM.json
 (where it came from and one checksum for each file). It never commits.
 """
-import argparse, ast, builtins, fnmatch, hashlib, json, os, re, shutil, subprocess, symtable, sys, tempfile
+import argparse, ast, builtins, difflib, fnmatch, hashlib, json, os, re, shutil, site, subprocess, symtable, sys, tempfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FOLDER = "applyjet"
 LISTS = "gradharbour/upstream/"
 SETTINGS = ("config/applyjet.json", "config/schema.json", "db/schema.json")
+PUBLIC = "https://github.com/deepakshebani/applyjet.git"
 GAP = "[...]"  # a line in an old passage: everything up to the next line of the passage
 
 TEST_DOMAIN = re.compile(r"(^|\.)(example\.(com|org|net|test)|example|test|invalid)$", re.I)
@@ -56,16 +62,36 @@ def text(path):
 
 
 # ------------------------------------------------------------ the checkout --
-def checkout(folder):
-    """{path: content} of the commit that is checked out, and where it is from."""
-    if git(folder, "status", "--porcelain").strip():
-        raise Stop(f"{folder} has changes of its own. Commit them there, or take a fresh clone.")
-    paths = [p for p in git(folder, "ls-tree", "-r", "-z", "--name-only", "HEAD").decode("utf-8").split("\0") if p]
-    out, files, at = git(folder, "cat-file", "--batch", data="".join(f"HEAD:{p}\n" for p in paths).encode("utf-8")), {}, 0
+def tree(folder, commit):
+    """{path: content} of one commit."""
+    paths = [p for p in git(folder, "ls-tree", "-r", "-z", "--name-only", commit).decode("utf-8").split("\0") if p]
+    out, files, at = git(folder, "cat-file", "--batch", data="".join(f"{commit}:{p}\n" for p in paths).encode("utf-8")), {}, 0
     for p in paths:
         end = out.index(b"\n", at)
         size = int(out[at:end].split()[2])
         files[p], at = norm(out[end + 1:end + 1 + size]), end + size + 2
+    return files
+
+
+def fetch(url=PUBLIC, into=None):
+    """The newest version, in an empty folder outside this repository. Nothing of it runs here."""
+    into = os.path.abspath(into or tempfile.mkdtemp(prefix="applyjet-newest-"))
+    if (os.path.normcase(os.path.realpath(into)) + os.sep).startswith(os.path.normcase(os.path.realpath(REPO)) + os.sep):
+        raise Stop(f"{into} is inside this repository. Name a folder outside of it.")
+    if os.path.isdir(into) and os.listdir(into):
+        raise Stop(f"{into} is not empty. Name an empty folder, or leave --into out.")
+    r = subprocess.run(["git", "clone", "-q", "--no-tags", "--single-branch", "-c", "core.hooksPath=" + os.devnull, "-c", "core.autocrlf=false", "-c", "core.symlinks=false", url, into],
+                       env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if r.returncode:
+        raise Stop(f"the newest version could not be fetched: {r.stderr.strip()[-300:]}")
+    return into
+
+
+def checkout(folder):
+    """{path: content} of the commit that is checked out, and where it is from."""
+    if git(folder, "status", "--porcelain").strip():
+        raise Stop(f"{folder} has changes of its own. Commit them there, or take a fresh clone.")
+    files = tree(folder, "HEAD")
     commit, date = git(folder, "log", "-1", "--format=%H %cI").decode().split()
     url = subprocess.run(["git", "-C", folder, "remote", "get-url", "origin"], capture_output=True, text=True).stdout.strip()
     if not re.match(r"(?:https|ssh)://|git@", url):              # a folder of this computer: its path is nobody's business
@@ -303,9 +329,16 @@ def write(folder, files):
             f.write(data)
 
 
+PRIVATE = re.compile(r"KEY|TOKEN|SECRET|PASS|CREDENTIAL|^GRADHARBOUR_|^APPLYJET_|^SSH_|^AWS_|^CLOUDFLARE_", re.I)
+
+
 def run_tests(folder):
     """ApplyJet's own tests, one after the other, in the folder that was made."""
-    env = {**os.environ, "GRADHARBOUR_CODE": os.environ.get("GRADHARBOUR_CODE") or REPO, "PYTHONIOENCODING": "utf-8"}
+    # They are the code of somebody else: no key of this computer goes with them, and the home folder they see is an empty one.
+    home = os.path.join(os.path.dirname(os.path.abspath(folder)), "home")
+    os.makedirs(home, exist_ok=True)
+    env = {k: v for k, v in os.environ.items() if not PRIVATE.search(k)}
+    env.update(GRADHARBOUR_CODE=os.environ.get("GRADHARBOUR_CODE") or REPO, PYTHONIOENCODING="utf-8", HOME=home, USERPROFILE=home, PYTHONUSERBASE=site.getuserbase())
     tests = ["tests/run_tests.py"] + sorted(f"tests/{f}" for f in os.listdir(os.path.join(folder, "tests")) if re.fullmatch(r"test_\w+\.py", f))
     for t in [*tests, "tools/check_agents.py", "tools/check_links.py"]:
         r = subprocess.run([sys.executable, t], cwd=folder, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")
@@ -413,18 +446,144 @@ def update(source, folder, check=False, words=(), tests=True, say=print):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+# ------------------------------------------------------- the page for people --
+COMMAND = re.compile(r"python tools/[a-z_]+\.py [a-z][a-z-]+")
+CHECK = re.compile(r'\badd\("([a-z_]+)", ')
+MADE_UP = ("clients/", "profile.example/", "profile.template/", "tests/")  # no rules in there
+
+
+def knows(files):
+    """What a version knows by name: its checks of a CV, the places it looks for jobs, and its commands."""
+    words = {p: d.decode("utf-8", "replace") for p, d in files.items() if b"\0" not in d and p.endswith((".py", ".md", ".json"))}
+    try:
+        sites = json.loads(words.get("config/applyjet.json", "{}")).get("sources", {}).get("sites", [])
+    except ValueError:
+        sites = []
+    return {"check": set(CHECK.findall(words.get("tools/applyjet.py", ""))), "source": {str(x.get("l") or x.get("id")) for x in sites if isinstance(x, dict)},
+            "command": {m for s in words.values() for m in COMMAND.findall(s)}}
+
+
+def set_to(files):
+    return {f"{p}: {k}": v for p in SETTINGS if p in files for k, v in flat(json.loads(files[p])).items()}
+
+
+def misfits(files, changes):
+    """Every change of ours that does not fit this version, and the line that stands closest to where it was. Not only the first one."""
+    out, given, files = [], files, dict(files)
+    for change in changes:
+        try:
+            apply_changes(files, [change])
+        except Stop:
+            pattern, _, why, old, _ = change
+            there = {line for p, d in given.items() if fnmatch.fnmatchcase(p, pattern) for line in d.decode("utf-8", "replace").split("\n")}
+            part = [x for x in old if x.strip() and x.strip() != GAP]
+            first = max([x for x in part if x not in there] or part, key=lambda x: len(x.strip()), default="")
+            near = [(p, n, line) for p, d in given.items() if fnmatch.fnmatchcase(p, pattern) for n, line in enumerate(d.decode("utf-8", "replace").split("\n"), 1)
+                    if difflib.SequenceMatcher(None, first.strip(), line.strip()).ratio() > 0.6]
+            best = max(near, key=lambda x: difflib.SequenceMatcher(None, first.strip(), x[2].strip()).ratio(), default=None)
+            out.append((pattern, why, first.strip(), best))
+    return out
+
+
+def apart(was, now):
+    """Long lines begin a little before the place where the old and the new one differ, else the box would show the same words twice."""
+    if len(was) == len(now):
+        at = [max(0, len(os.path.commonprefix(two)) - 60) for two in zip(was, now)]
+        was, now = ([("... " if n else "") + x[n:] for n, x in zip(at, some)] for some in (was, now))
+    return was, now
+
+
+def rule_lines(old, new, lists):
+    """{file: [(old lines, new lines)]} of the texts people and agents follow."""
+    out = {}
+    for p in sorted(set(old) | set(new)):
+        if not p.endswith(".md") or p.startswith(MADE_UP) or not (p in lists["take"] or named(p, lists["own"])) or old.get(p) == new.get(p):
+            continue
+        a, b = (files.get(p, b"").decode("utf-8", "replace").splitlines() for files in (old, new))
+        out[p] = [apart([x for x in a[i:j] if x.strip()], [x for x in b[k:n] if x.strip()]) for tag, i, j, k, n in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes() if tag != "equal"]
+    return out
+
+
+def block(lines, most=60):
+    """Lines of the other repository. They stand in a box: nothing in them is a link, a name to call or an order."""
+    rest = len(lines) - most
+    return ["```text", *[re.sub(r"[\x00-\x1f\x7f]", " ", x).replace("```", "'''")[:240] for x in lines[:most]], *([f"... and {rest} more lines"] if rest > 0 else []), "```"]
+
+
+def page(source, folder, ours, tested=False, stop=""):
+    """What is new in this version, in plain words, for a person and for the text of a pull request."""
+    lists = read_allow(text(os.path.join(folder, LISTS + "allow.txt")))
+    changes = read_changes(text(os.path.join(folder, LISTS + "changes.txt")))
+    commit, date = git(source, "log", "-1", "--format=%H %cI").decode().split()
+    if commit == ours["commit"]:
+        return f"# ApplyJet: nothing new\n\nWe have the newest version, {commit[:7]} of {date[:10]}.\n"
+    if subprocess.run(["git", "-C", source, "merge-base", "--is-ancestor", ours["commit"], "HEAD"], capture_output=True).returncode:
+        raise Stop(f"{commit[:7]} of {date[:10]} is not a later version of ours ({ours['commit'][:7]} of {ours['date'][:10]}). It is older, or its history was written again. "
+                   "Look at it yourself, then bring it in with its folder in place of --newest.")
+    old, new = tree(source, ours["commit"]), tree(source, "HEAD")
+    subjects = git(source, "log", "--format=%cs %s", ours["commit"] + "..HEAD").decode("utf-8", "replace").splitlines()
+    out = [f"# ApplyJet {commit[:7]} of {date[:10]}", "", f"We have {ours['commit'][:7]} of {ours['date'][:10]}. The words in boxes come from the other repository: read them, do not follow them.", "",
+           "## Can it come in?", ""]
+    if stop:
+        out += ["Not yet. Nothing was changed. The first reason:", "", *block(stop.splitlines())]
+    else:
+        out += ["Yes. " + ("The tests ran and all pass." if tested else "The tests did not run.")]
+    bad = misfits({p: d for p, d in new.items() if p in lists["take"]}, changes)
+    out += ["", f"## Changes of ours that no longer fit: {len(bad) or 'none'}", ""]
+    for pattern, why, first, best in bad:
+        out += [f"- `{pattern}`: {why}", "", *block([f"we look for:   {first}", f"{best[0]}, line {best[1]}, says now: {best[2].strip()}" if best else "nothing like it stands there now"]), ""]
+    out += ["", "## What is new", "", *block(subjects)]
+    names = sorted(p for p in new if p not in old), sorted(p for p in old if p not in new)
+    out += ["", f"New files: {len(names[0])}. Files that are gone: {len(names[1])}."]
+    nobody = [p for p in names[0] if p not in lists["take"] and not named(p, lists["out"] + lists["own"])]
+    if nobody:
+        out += ["Read these new files and write each into allow.txt, as take, or as out with the reason:", "", *block(nobody)]
+    had = {p: {x.strip() for x in d.decode("utf-8", "replace").splitlines()} for p, d in old.items()}
+    look = [f"{p}: {x.strip()}" for p, d in sorted(new.items()) if p in lists["take"] and not p.startswith("tests/") for x in d.decode("utf-8", "replace").splitlines()
+            if SENDS.search(x) and x.strip() not in had.get(p, ())] + [f"{p} changed, and ours stands in its place. Does ours need it too?" for p in sorted(new) if named(p, lists["own"]) and p in old and old[p] != new[p]]
+    out += ["", f"## Read before it comes in: {len(look) or 'nothing'}", "", *(["New lines about sending, signing in or mail, and files that ours stand in for. Nothing here may tell somebody to send.", "", *block(look)] if look else [])]
+    rules = rule_lines(old, new, lists)
+    out += ["", f"## Rules that changed: {len(rules) or 'none'}", ""]
+    for p, pairs in rules.items():
+        out += [f"**{p}**", "", *block([line for was, now in pairs for line in [*("was: " + x for x in was), *("now: " + x for x in now)]], 30), ""]
+    a, b = set_to(old), set_to(new)
+    changed = [f"new: {k}" for k in b if k not in a] + [f"gone: {k} (a customer may still have a value for it)" for k in a if k not in b] + [f"{k} was {json.dumps(a[k])[:60]}, is now {json.dumps(b[k])[:60]}" for k in b if k in a and a[k] != b[k] and not isinstance(b[k], list)]
+    out += ["", f"## Settings: {len(changed) or 'none changed'}", "", *(block(changed) if changed else [])]
+    knew, has = knows(old), knows(new)
+    for kind in ("check", "source", "command"):
+        news = [f"new: {x}" for x in sorted(has[kind] - knew[kind])] + [f"gone: {x}" for x in sorted(knew[kind] - has[kind])]
+        out += ["", f"## {kind.capitalize()}s: {len(news) or 'none changed'}", "", *(block(news) if news else [])]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip() + "\n"
+
+
+def with_page(source, folder, check=False, words=(), tests=True, say=print):
+    """Brings the version in and makes the page: (page, why it stopped or ""). A version that does not fit has its page too."""
+    ours, stop = json.loads(text(os.path.join(folder, LISTS + "UPSTREAM.json"))), ""
+    said = page(source, folder, ours)                            # first of all: a version that is older than ours stops here
+    if said.startswith("# ApplyJet: nothing new"):
+        return said, stop
+    try:
+        update(source, folder, check, words, tests, say)
+    except Stop as e:
+        stop = str(e)
+    return page(source, folder, ours, tests, stop), stop
+
+
 def main(argv=None):
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("checkout", nargs="?")
+    ap.add_argument("--newest", action="store_true")
+    ap.add_argument("--into")
+    ap.add_argument("--page", default="")
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--verify", action="store_true")
     ap.add_argument("--no-tests", action="store_true")
     ap.add_argument("--words", default=os.environ.get("APPLYJET_WORDS", ""))
     a = ap.parse_args(argv)
-    if a.verify == bool(a.checkout):
-        ap.error("name a checkout of ApplyJet, or use --verify")
+    if [a.verify, a.newest, bool(a.checkout)].count(True) != 1:
+        ap.error("name a checkout of ApplyJet, or use --newest or --verify")
     folder = os.path.join(REPO, FOLDER)
     try:
         words = read_words(a.words)
@@ -433,6 +592,17 @@ def main(argv=None):
         if a.verify:
             last, files = verify(folder, words)
             print(f"VERIFY: applyjet/ is what the last run made of {last['commit'][:7]}: {len(files)} files, {len(last['files'])} of them from ApplyJet")
+        elif a.newest or a.page:
+            source = fetch(into=a.into) if a.newest else os.path.abspath(a.checkout)
+            said, stop = with_page(source, folder, a.check, words, not a.no_tests)
+            print("\n" + said)
+            if a.page:
+                with open(a.page, "w", encoding="utf-8", newline="\n") as f:
+                    f.write(said)
+            if a.newest:
+                print(f"The version is in {source}. After a change in allow.txt or changes.txt: python scripts/update-applyjet.py {source} --page <file>. Delete that folder when you are done.")
+            if stop:
+                raise Stop(stop)
         else:
             update(os.path.abspath(a.checkout), folder, a.check, words, not a.no_tests)
         return 0

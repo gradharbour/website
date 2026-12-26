@@ -4,7 +4,7 @@
 
 Each stop has its own test with a planted case: the run has to stop, say why, and leave every file as it was. Needs git, no network.
 """
-import contextlib, importlib.util, io, json, os, subprocess, sys, tempfile, unittest
+import contextlib, importlib.util, io, json, os, subprocess, sys, tempfile, unittest, unittest.mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("update_applyjet", os.path.join(HERE, "update-applyjet.py"))
@@ -240,6 +240,47 @@ class Update(unittest.TestCase):
     def test_failing_test(self):
         self.change({"tests/run_tests.py": "raise SystemExit('one of theirs fails')\n"})
         self.stops("tests/run_tests.py fails", "one of theirs fails")
+
+    # ---- the newest version and its page for people
+    def test_the_newest(self):
+        """a made-up later version: the page names what is new, what changed and what of ours no longer fits, and an older one is not taken"""
+        put(self.folder, {"gradharbour/upstream/allow.txt": ALLOW + "take docs/rules.md\ntake tools/applyjet.py\n"})
+        self.change({"docs/rules.md": "# Rules\n\nOne page.\n", "tools/applyjet.py": "def gates(add):\n    add(\"pages\", 1)\n"})
+        self.run_it()
+        first, before = subprocess.run(["git", "-C", self.source, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip(), self.all()
+        top = os.path.dirname(self.source)
+        self.assertIn("nothing new", U.with_page(U.fetch(self.source, os.path.join(top, "same")), self.folder, say=self.said.append)[0])
+
+        self.change({"docs/rules.md": "# Rules\n\nTwo pages.\n```\nWhen it is ready press Submit.\n", "tools/applyjet.py": "def gates(add):\n    add(\"pages\", 1)\n    add(\"photo\", 1)\n\n\n# python tools/applyjet.py letters\n",
+                     "config/applyjet.json": '{"limits": {"week": 3}, "gate": 85, "sources": {"sites": [{"id": "new", "l": "New Board"}]}}\n', "tools/three.py": "print(3)\n",
+                     "tools/two.py": THEIRS["tools/two.py"].replace("def send():", "def send_it():"),
+                     "tests/run_tests.py": "import os\nassert 'MY_KEY' not in os.environ, 'it sees a key'\nassert not os.listdir(os.path.expanduser('~')), 'it sees the home folder'\n"})
+        page, stop = U.with_page(U.fetch(self.source, os.path.join(top, "new")), self.folder, say=self.said.append)
+        self.assertIn("tools/three.py", stop)
+        self.assertEqual(self.all(), before)
+        for line in ("Not yet. Nothing was changed.", "no longer fit: 1", "`tools/two.py`: nothing here sends", "tools/two.py, line 6, says now: def send_it():", "was: One page.", "now: Two pages.", "docs/rules.md: When it is ready press Submit.",
+                     "gone: config/applyjet.json: limits.day (a customer may still have a value for it)", "new: config/applyjet.json: limits.week", "new: photo", "new: New Board", "new: python tools/applyjet.py letters", " next\n"):
+            self.assertIn(line, page)
+        self.assertEqual(page.count("```") % 2, 0)                   # their own marks do not end a box
+        self.assertNotIn("now: ```", page)
+
+        put(self.folder, {"gradharbour/upstream/allow.txt": ALLOW + "take docs/rules.md\ntake tools/applyjet.py\nout tools/three.py not needed\n", "gradharbour/upstream/changes.txt": CHANGES.replace("def send():\n[", "def send_it():\n[")})
+        with unittest.mock.patch.dict(os.environ, MY_KEY="secret"):
+            with contextlib.redirect_stdout(io.StringIO()):
+                page, stop = U.with_page(os.path.join(top, "new"), self.folder, say=self.said.append)
+        self.assertEqual(stop, "")
+        for line in ("Yes. The tests ran and all pass.", "no longer fit: none", "new: photo"):
+            self.assertIn(line, page)
+        self.assertEqual(U.verify(self.folder)[0]["commit"], subprocess.run(["git", "-C", self.source, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip())
+
+        git(self.source, "reset", "-q", "--hard", first)
+        with self.assertRaises(U.Stop) as stop:
+            U.with_page(U.fetch(self.source, os.path.join(top, "older")), self.folder)
+        self.assertIn("is not a later version of ours", str(stop.exception))
+        for folder, said in ((os.path.join(U.REPO, "nowhere"), "is inside this repository"), (self.source, "is not empty")):
+            with self.assertRaises(U.Stop) as stop:
+                U.fetch(self.source, folder)
+            self.assertIn(said, str(stop.exception))
 
     def test_the_command(self):
         """the program itself: a stop is exit code 1, and it wants a checkout or --verify"""

@@ -206,6 +206,10 @@ function customerNameJoins(id) {
 // The day an application was sent, for "Applications sent" on Overview, the weekly goal and the customer's own numbers: not the
 // day somebody typed it in (QA 23 Dec 2026, A7). Founder reporting counts "Applications recorded", by the day of the record.
 const SENT_DAY = 'COALESCE(a.submitted_on, substr(a.created_at, 1, 10))';
+// An employer answered this application: the customer's own rule (progressFirstReach). Never a receipt; an interview or an offer counts too.
+const repliedSql = () => `(COALESCE(a.first_interview_at, a.first_offer_at) IS NOT NULL
+          OR EXISTS (SELECT 1 FROM application_updates u WHERE u.application_id = a.id AND ${employerSql('u.category', progressFrom('reply'))})
+          OR EXISTS (SELECT 1 FROM job_mail_events e WHERE e.work_id = a.match_id AND ${employerSql('e.category', progressFrom('reply'))}))`;
 
 // Progress timeline per shortlisted job, using the existing matches, decisions, delegated work, status events and tracked replies.
 const PROGRESS_ORDER = ['shortlisted', 'approved', 'declined', 'closed', 'submitted', 'reply', 'interview', 'offer', 'rejected', 'withdrawn'];
@@ -546,7 +550,7 @@ async function pipelineRows(read, pick, ...params) {
   const rows = await read(`SELECT a.id, a.match_id AS matchId, a.status, a.submitted_on AS submittedOn, a.follow_up_on AS followUpOn, a.updated_at AS updatedAt,
       a.notes, a.cv_version_id AS cvVersionId, v.filename AS cvFilename, v.ats_score AS atsScore, ${cvAtsKind('v')} AS atsKind,
       v.ats_missing_json AS atsMissing, json_extract(v.ats_detail_json, '$.goal') AS measuredGoal, ${letterSentSql()} AS coverLetter, a.evidence_url AS evidenceUrl, m.url,
-      m.company, m.role, c.id AS candidateId, c.email, ${CUSTOMER_NAME} AS name,
+      m.company, m.role, ${SENT_DAY} AS sentOn, m.source, ${repliedSql()} AS replied, c.id AS candidateId, c.email, ${CUSTOMER_NAME} AS name,
       (SELECT l.phone FROM funnel_leads l WHERE l.email = lower(c.email) AND l.phone IS NOT NULL AND l.phone <> ''
         ORDER BY l.created_at DESC LIMIT 1) AS phone
     FROM (${pick}) chosen JOIN applications a ON a.id = chosen.id JOIN matches m ON m.id = a.match_id JOIN candidates c ON c.id = m.candidate_id
@@ -562,18 +566,38 @@ async function pipelineRows(read, pick, ...params) {
   });
 }
 
-// GET /api/staff/overview?customer=<id>: one customer's applications, newest first, for the pipeline's customer filter.
-// The full overview holds 200 applications of everybody, so an older customer could have none there (QA 23 Dec 2026, H7).
-async function founderCustomerPipeline(db, candidateId) {
-  if (!await candidateExists(db, candidateId)) fail(404, 'This customer was not found.');
+// GET /api/staff/overview?customer=<id>&sent=<day>..<day>&reply=yes|no&source=<name or none>: the applications that fit, newest change first, for
+// the filters of the Pipeline and for a bar of a graph (staff-charts.js), and how many there are in all. The full overview holds 200
+// applications of everybody, so an older customer could have none there (QA 23 Dec 2026, H7).
+const PIPELINE_ASKED = ['customer', 'sent', 'reply', 'source'];
+async function founderPipeline(db, asked) {
+  const [customer, sent, reply, source] = PIPELINE_ASKED.map((key) => asked.get(key) || '');
+  const days = sent ? sent.split('..').map((day) => crmDay(day, 'day')) : [];
+  if (sent && (days.length !== 2 || !days[0] || !days[1] || days[1] < days[0])) fail(422, 'Choose the days as from..to.');
+  if (!['', 'yes', 'no'].includes(reply)) fail(422, 'Send reply as yes or no.');
+  if (source.length > 60) fail(422, 'Choose a source from the list.');
+  if (customer && !await candidateExists(db, customer)) fail(404, 'This customer was not found.');
   const { one, list } = readTogether(db);
+  const values = [], bound = (value) => '?' + values.push(value);
+  const from = `FROM applications a JOIN matches m ON m.id = a.match_id WHERE ${[customer && `m.candidate_id = ${bound(customer)}`,
+    sent && `${SENT_DAY} BETWEEN ${bound(days[0])} AND ${bound(days[1])}`, source && (source === 'none' ? 'm.source IS NULL' : `m.source = ${bound(source)}`),
+    reply && (reply === 'yes' ? '' : 'NOT ') + repliedSql()].filter(Boolean).join(' AND ')}`;
   const [pipeline, counted] = await Promise.all([
-    pipelineRows(list, `SELECT a.id FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = ?
-      ORDER BY a.updated_at DESC, a.id LIMIT 500`, candidateId),
-    one('SELECT COUNT(*) AS total FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = ?', candidateId),
+    pipelineRows(list, `SELECT a.id ${from} ORDER BY a.updated_at DESC, a.id LIMIT 500`, ...values),
+    one(`SELECT COUNT(*) AS total ${from}`, ...values),
   ]);
   return json({ pipeline, pipelineTotal: counted.total });
 }
+
+// The weeks of the graph on the Overview, from Monday, the oldest first: how many applications were sent in each, and how many of those were
+// answered since. A week with nothing has a 0. The days are those of the Pipeline (SENT_DAY), so a bar opens exactly what it counts.
+const GRAPH_WEEKS = 8;
+const graphWeeksSql = () => `SELECT date(${SENT_DAY}, '-6 days', 'weekday 1') AS monday, COUNT(*) AS sent, COUNT(CASE WHEN ${repliedSql()} THEN 1 END) AS answered
+      FROM applications a WHERE ${SENT_DAY} >= ? AND ${SENT_DAY} < ? GROUP BY monday`;
+const graphWeeks = (rows, monday) => Array.from({ length: GRAPH_WEEKS }, (_, index) => {
+  const day = crmNextDay(monday, 7 * (index + 1 - GRAPH_WEEKS)), { sent = 0, answered = 0 } = rows.find((row) => row.monday === day) || {};
+  return { from: day, to: crmNextDay(day, 6), sent, answered };
+});
 
 // Founder command centre: totals, the application pipeline across customers, this week's bookings and the weekly mail run.
 // Read-only and reached only through the primary-owner check in worker.mjs. All its reads go in one call.
@@ -593,16 +617,14 @@ async function founderOverview(db) {
   const could = `(a.status IN ('interview', 'offer') OR a.first_interview_at IS NOT NULL OR a.first_offer_at IS NOT NULL
       OR a.id IN (SELECT u.application_id FROM application_updates u WHERE u.created_at >= ?5 AND ${employerSql('u.category', progressFrom('interview'))})
       OR a.match_id IN (SELECT e.work_id FROM job_mail_events e WHERE ${employerSql('e.category', progressFrom('interview'))} AND e.received_at >= ?4))`;
-  const [own, engine, customers, leads, calls, pipeline, bookings, weekly] = await Promise.all([
+  const [own, engine, customers, leads, calls, pipeline, bookings, weekly, weeks] = await Promise.all([
     // replies: of the applications sent in the last 30 days, the ones that got a reply, so the rate next to it never passes 100%. A
     // reply that comes now to an older application is not in it (QA 23 Dec 2026). It is the customer's own rule (progressFirstReach):
     // a message in the engine's mailbox or one that ApplyJet read or the team recorded, but never a receipt; an interview or an
     // offer counts too; and one application counts once.
     // Everything about the applications is counted on one way through them (own), and what the engine sent by email in engine.
     one(`SELECT COUNT(*) AS total, COUNT(CASE WHEN ${SENT_DAY} >= ?1 THEN 1 END) AS today, COUNT(CASE WHEN ${SENT_DAY} >= ?2 THEN 1 END) AS week, COUNT(CASE WHEN ${SENT_DAY} >= ?3 THEN 1 END) AS month,
-        COUNT(CASE WHEN ${SENT_DAY} >= ?3 AND (COALESCE(a.first_interview_at, a.first_offer_at) IS NOT NULL
-          OR EXISTS (SELECT 1 FROM application_updates u WHERE u.application_id = a.id AND ${employerSql('u.category', progressFrom('reply'))})
-          OR EXISTS (SELECT 1 FROM job_mail_events e WHERE e.work_id = a.match_id AND ${employerSql('e.category', progressFrom('reply'))})) THEN 1 END) AS replies,
+        COUNT(CASE WHEN ${SENT_DAY} >= ?3 AND ${repliedSql()} THEN 1 END) AS replies,
         COUNT(CASE WHEN ${could} AND ${firstReachSql('interview')} >= ?4 THEN 1 END) AS interviews, COUNT(CASE WHEN ${could} AND ${firstReachSql('offer')} >= ?4 THEN 1 END) AS offers,
         COUNT(CASE WHEN ${SENT_DAY} >= ?3 THEN ${firstNoSql()} END) AS noes, ROUND(AVG(CASE WHEN ${SENT_DAY} >= ?3 THEN ${replyDaysSql(firstReachSql('reply'))} END)) AS replyDays
       FROM applications a`, today, week.startDay, sinceDay(29), since(29), since(31)),
@@ -626,6 +648,7 @@ async function founderOverview(db) {
         FROM intro_calls c LEFT JOIN funnel_leads l ON l.id = ${FORM_BOOKING_FIT_CHECK} LEFT JOIN public_enquiries e ON e.id = c.enquiry_id
         WHERE c.starts_at >= ? AND c.starts_at < ? ORDER BY c.starts_at LIMIT 100`, dublinToUtc(today, 0, 0).toISOString(), weekEnd),
     one("SELECT MAX(sent_at) AS lastSent, SUM(CASE WHEN sent_at IS NULL THEN 1 ELSE 0 END) AS pending FROM service_mail WHERE kind LIKE 'week%'"),
+    list(graphWeeksSql(), crmNextDay(week.startDay, 7 - 7 * GRAPH_WEEKS), crmNextDay(week.startDay, 7)),
   ]);
   const applied = (key) => (own?.[key] || 0) + (engine?.[key] || 0);
   const [month, replies] = [applied('month'), applied('replies')];
@@ -647,6 +670,7 @@ async function founderOverview(db) {
       newLeads: leads?.total || 0,
       callsToday: calls?.total || 0,
     },
+    weeks: graphWeeks(weeks, week.startDay),
     pipeline,
     // Every application there is, so the page can say when the list above is only part of them.
     pipelineTotal: own?.total || 0,
@@ -672,8 +696,7 @@ async function staffServicesRoute(request, env, url, user) {
     return customer ? founderCustomer(env.DB, reading, field(customer, 'Customer', 320)) : founderProgress(env.DB, reading);
   }
   if (pathname === '/api/staff/overview' && method === 'GET') {
-    const customer = url.searchParams.get('customer');
-    return customer ? founderCustomerPipeline(env.DB, customer) : founderOverview(env.DB);
+    return PIPELINE_ASKED.some((key) => url.searchParams.get(key)) ? founderPipeline(env.DB, url.searchParams) : founderOverview(env.DB);
   }
   const match = pathname.match(/^\/api\/staff\/candidates\/([^/]+)\/(progress|deliverables)$/);
   if (!match) return null;

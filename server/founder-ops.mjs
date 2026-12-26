@@ -98,7 +98,7 @@ async function spendToday(env) {
     applydeskCloudMinutesUsed(db)]);
   const of = (kind) => { const row = rows.find((item) => item.kind === kind); return { used: row?.used || 0, refused: row?.refused || 0, tokens: row?.tokens || 0, costCents: row?.costCents || 0 }; };
   return { day, whatsappAi: of('whatsapp-ai'), cloudRuns: of('cloud-run'),
-    browserMinutes: { used: Math.round(minutes * 10) / 10, cap: applydeskCloudMinutes(env), setting: 'APPLYDESK_BROWSER_MINUTES' } };
+    browserMinutes: { used: Math.round(minutes * 10) / 10, cap: applydeskCloudMinutes(env) } };
 }
 
 // ---------- Refund checks (Interview Guarantee) ----------

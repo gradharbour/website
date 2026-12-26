@@ -8,7 +8,11 @@ import { api, byId, dateLabel, plainText as plain } from '/portal-shared.js';
 import { bindTips, clickable, openSheet, closeSheet, hideTip, sheetIsOpen } from '/dash-detail.js';
 import { customerChanged, customerDashboard, dayLabel, daysAhead, draggable, dropTarget, dublinDay, firstLoad, newTask, openCustomer, openPerson, realName, shiftDay, whatsappLink, whatsappText, whenStaffReady } from '/staff-crm-kit.js';
 import { inUse, whenFree } from '/staff-desk.js';
+import { drop } from '/staff-customer-kit.js';
+import { workName } from '/staff-give.js';
 import { showViewFor } from '/staff-views.js';
+import { chart } from '/staff-charts.js';
+import { helpButton } from '/staff-help.js';
 import { SCORERS, points, scorer, scoreText, scoreTip, scoreTone } from '/staff-scores.js';
 
 const root = byId('command-centre');
@@ -24,6 +28,12 @@ const PRESET_VIEWS = [
   { name: 'Offers', filters: { status: 'offer' } },
   { name: 'Submitted, no reply yet', filters: { status: 'submitted' } },
 ];
+// The filters of the Pipeline, all kept in the address. sent: two days as from..to. An empty sort is "Do first".
+const EMPTY = { status: '', customer: '', q: '', due: '', sent: '', reply: '', source: '', wait: '', score: '', lead: '' };
+const SORTS = [['', 'Do first'], ['changed', 'Newest change'], ['sent', 'Sent, newest first'], ['oldest', 'Sent, oldest first'], ['follow', 'Follow-up day'], ['score', 'CV score'], ['customer', 'Customer']];
+const REPLIES = [['', 'Any'], ['yes', 'Answered'], ['no', 'Not answered yet']];
+const WAITS = [['', 'Any'], ['7', '7 days or more'], ['14', '14 days or more'], ['30', '30 days or more']];
+const SCORES = [['', 'Any'], ['goal', 'Goal reached'], ['under', 'Under the goal'], ['none', 'No score']];
 let started = false;
 let paused = localStorage.getItem('gh-cc-paused') === '1';
 let canAudit = false; // may open a customer's own dashboard and read the activity log
@@ -90,9 +100,10 @@ const dashboardLink = (person, attrs = {}) => canAudit ? el('a', { class: 'd-lin
 // ---------- URL state ----------
 function readFilters() {
   const params = new URLSearchParams(location.search);
-  const status = params.get('status') || '';
+  const given = (key) => params.get(key) || '', from = (key, list) => (list.some(([value]) => value === given(key)) ? given(key) : '');
   // A status nobody knows, from an address somebody typed, is no filter: the drop-down could not show it.
-  return { status: Object.hasOwn(STATUS, status) ? status : '', customer: params.get('customer') || '', q: params.get('q') || '', due: params.get('due') === '1' ? '1' : '' };
+  return { status: Object.hasOwn(STATUS, given('status')) ? given('status') : '', customer: given('customer'), q: given('q'), due: given('due') === '1' ? '1' : '',
+    sent: /^\d{4}-\d\d-\d\d\.\.\d{4}-\d\d-\d\d$/.test(given('sent')) ? given('sent') : '', reply: from('reply', REPLIES), source: given('source'), wait: from('wait', WAITS), score: from('score', SCORES), lead: given('lead'), sort: from('sort', SORTS) };
 }
 function writeFilters() {
   const params = new URLSearchParams(location.search);
@@ -259,8 +270,11 @@ function changeRows(rows, values, message) {
 
 // ---------- Loading: each tab asks for what it shows ----------
 const [OVERVIEW, PROGRESS, FUNNEL, ENGINE, ACTIVITY, LEADS] = ['overview', 'progress', 'funnel', 'application-service', 'activity', 'leads'].map((name) => '/api/staff/' + name);
-// The latest applications, or every application of the customer in the filter.
-const listPath = () => OVERVIEW + (filters.customer ? '?customer=' + encodeURIComponent(filters.customer) : '');
+// The latest applications, or every one that fits what the server looks for: a customer, the days they were sent, an answer, a source.
+const listPath = () => {
+  const asked = new URLSearchParams(['customer', 'sent', 'reply', 'source'].filter((key) => filters[key]).map((key) => [key, filters[key]])).toString();
+  return OVERVIEW + (asked ? '?' + asked : '');
+};
 const answers = new Map(); // address: { value, rows, at, version, error }
 const asking = new Map();
 const known = (path) => answers.get(path)?.value || null;
@@ -395,7 +409,7 @@ const inNewTab = { target: '_blank', rel: 'noopener noreferrer' };
 menu.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeMenu(); return; }
   const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
-  if (!step) return;
+  if (!step || event.target.type === 'date') return; // in a day the arrows change the day
   event.preventDefault();
   const items = [...menu.querySelectorAll('button, a, input')];
   items[(items.indexOf(document.activeElement) + step + items.length) % items.length]?.focus();
@@ -509,10 +523,10 @@ function todayParts() {
     show('today');
   });
   const parts = { day: el('span', { class: 'd-sub' }), stamp: el('span', { class: 'd-sub', id: 'cc-stamp' }), first: el('div'),
-    tiles: el('dl', { class: 's-band', 'aria-label': 'The numbers' }), cards: el('div', { class: 'f-row' }), log };
-  root.replaceChildren(el('div', { class: 'd-card-head f-cc-head' }, el('h2', { id: 'cc-title', class: 'f-tools-title' }, 'Overview ', parts.day),
+    tiles: el('dl', { class: 's-band', 'aria-label': 'The numbers' }), graph: el('div'), cards: el('div', { class: 'f-row' }), log };
+  root.replaceChildren(el('div', { class: 'd-card-head f-cc-head' }, el('h2', { id: 'cc-title', class: 'f-tools-title' }, 'Overview ', helpButton('overview'), ' ', parts.day),
     el('div', { class: 'd-actions' }, parts.stamp, el('button', { class: 'button secondary compact', id: 'cc-refresh', type: 'button', text: 'Refresh', 'data-tip': onTouch() ? null : 'Refresh (r)', onclick: refresh }), more)),
-  parts.first, parts.tiles, parts.cards, ...(canAudit ? [feed] : []));
+  parts.first, parts.tiles, parts.graph, parts.cards, ...(canAudit ? [feed] : []));
   return parts;
 }
 function drawToday() {
@@ -524,6 +538,7 @@ function drawToday() {
   today.day.textContent = new Date(overview.today + 'T12:00:00Z').toLocaleDateString('en-IE', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
   redraw(today.first, firmCard());
   redraw(today.tiles, ...tiles(overview.totals));
+  redraw(today.graph, weeksCard(overview.weeks));
   redraw(today.cards, behindCard(progress), callsCard(overview));
   redraw(today.log, ...recentActivity());
   setStamp();
@@ -541,6 +556,12 @@ const tiles = (t) => [
   kpi('Active customers', t.activeCustomers, 'last 30 days', '', { tip: 'Customers with a new role in the last 30 days. Opens the list.', open: (event) => customersSheet(event.currentTarget), action: 'Open the list' }),
   kpi('New leads', t.newLeads, 'last 7 days', '', { tip: 'People who sent a form in the last 7 days. Opens the leads board for those days.', open: () => leadsFrom('7d'), action: 'Open the leads board' }),
 ];
+
+// Applications and answers by week. A bar opens the Pipeline with those applications.
+const weekName = (from) => 'Week of ' + shortDay(from);
+const weeksCard = (weeks) => el('section', { class: 'd-card', id: 'cc-weeks', tabindex: '-1' }, chart({ id: 'weeks', level: 'h2', title: 'Applications and answers by week', note: 'the last ' + weeks.length + ' weeks',
+  parts: [{ name: 'Sent', tone: 'rest' }, { name: 'Answered', tone: 'main' }], rows: weeks.map(({ from, to, sent, answered }) => ({ name: weekName(from), label: shortDay(from), n: [sent, answered], from, to })),
+  empty: 'No application was sent in the last ' + weeks.length + ' weeks.', open: ({ from, to }, part) => setFilters({ sent: from + '..' + to, reply: part ? 'yes' : '' }, true) }));
 
 // The customers behind the number on the tile: those with a new role in the last 30 days (QA 23 Dec 2026, A14).
 async function customersSheet(opener) {
@@ -660,7 +681,7 @@ function bookingSheet(item) {
 // ----- Recent activity, folded -----
 // Who an entry is about: the customer, else another person it names by email, else the person who did it. The id of a call or
 // a task says nothing here; Team > Activity log has it.
-const activityAbout = (item) => item.candidateEmail || (item.subjectId?.includes('@') ? item.subjectId : '') || item.actorEmail || '';
+const activityAbout = (item) => item.candidateEmail || (item.subjectId?.includes('@') ? item.subjectId : '') || (item.actorEmail === 'applydesk@system' ? 'ApplyJet' : item.actorEmail) || '';
 function recentActivity() {
   if (!folds.has('activity')) return [];
   const { value, error } = answers.get(ACTIVITY) || {};
@@ -674,15 +695,17 @@ function recentActivity() {
 // ---------- Filters and saved views ----------
 const savedViews = () => { try { return JSON.parse(localStorage.getItem('gh-cc-views')) || []; } catch { return []; } };
 const saveViews = (views) => localStorage.setItem('gh-cc-views', JSON.stringify(views));
-const filtered = () => Object.values(filters).some(Boolean);
+const filtered = () => Object.keys(EMPTY).some((key) => filters[key]);
 // go: also open the Pipeline. That comes first, so the address of the tab that is left stays as it was.
 function setFilters(next, go = false) {
   if (go) goTo('pipeline');
-  Object.assign(filters, { status: '', customer: '', q: '', due: '' }, next);
+  Object.assign(filters, EMPTY, next); // the order stays when nothing is said about it
   writeFilters();
   pipeline?.fresh();
   if (openView() === 'pipeline') show('pipeline');
 }
+// A graph on another page opens the applications it counts (staff-reporting.js).
+addEventListener('gh:open-pipeline', ({ detail }) => setFilters(detail, true));
 // Back and Forward: the filters are the ones in the address, and what is open over the page goes with the tab it was opened
 // on. A booking stayed on the screen, over another tab (QA 23 Dec 2026).
 addEventListener('popstate', () => {
@@ -696,6 +719,17 @@ addEventListener('popstate', () => {
 // ---------- Pipeline ----------
 let pipeline = null;
 const isDue = (row) => Boolean(row.followUpOn) && row.followUpOn <= dublinDay() && ['submitted', 'interview'].includes(row.status);
+// What a person should do first: an offer to answer and an interview within three days, a follow-up day that has come, an employer's answer that
+// nobody recorded yet (the application still stands at Submitted and no later follow-up day was set).
+const replyWaits = (row) => Boolean(row.replied) && row.status === 'submitted' && !(row.followUpOn > dublinDay());
+function firstOf(row) {
+  const near = [row.status === 'offer' ? row.offerUntil : '', ['rejected', 'withdrawn'].includes(row.status) || row.interviewOn < dublinDay() ? '' : row.interviewOn].filter((day) => day && day <= isoDay(3)).sort()[0];
+  return near ? '0 ' + near : isDue(row) ? '1 ' + row.followUpOn : replyWaits(row) ? '2' : '9';
+}
+const changedLast = (a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0);
+const by = (key, up = 1) => (a, b) => { const [x, y] = [key(a), key(b)]; return !x || !y ? (x ? -1 : y ? 1 : 0) : (x < y ? -up : x > y ? up : 0); }; // what is empty comes last
+const SORTED = { '': by(firstOf), changed: () => 0, sent: by((row) => row.sentOn, -1), oldest: by((row) => row.sentOn), follow: by((row) => row.followUpOn), score: by((row) => row.atsScore, -1), customer: by((row) => plain(nameOf(row))) };
+const scoreFits = { goal: (row) => toneOf(row) === 'good', under: (row) => Number.isFinite(row.atsScore) && toneOf(row) !== 'good', none: (row) => !Number.isFinite(row.atsScore) };
 const firstRows = () => (matchMedia('(max-width: 760px)').matches ? 10 : 50); // before "Show all"
 const cvPath = (row) => '/api/staff/candidates/' + encodeURIComponent(row.candidateId) + '/cv/' + encodeURIComponent(row.cvVersionId);
 const customerOf = (row) => ({ id: row.candidateId, name: row.name, email: row.email });
@@ -734,6 +768,22 @@ function pipelineCard() {
   const setStatus = (rows, key) => changeRows(rows, { status: key }, (count) => (rows.length === 1 ? rows[0].role + ' → ' + STATUS[key][0] : STATUS[key][0] + ' set on ' + plural(count, 'application')));
   const followedUp = (rows) => changeRows(rows, { followUpOn: isoDay(7) }, (count) => 'Followed up: ' + (rows.length === 1 ? rows[0].role : plural(count, 'application')) + ', next check ' + shortDay(isoDay(7)));
   const snooze = (rows) => changeRows(rows, { followUpOn: isoDay(1) }, (count) => 'Snoozed to tomorrow: ' + (rows.length === 1 ? rows[0].role : plural(count, 'application')));
+  // The day to follow up can be set, changed and taken away at any time, also long after the Undo of a snooze is over. An empty day takes it away.
+  const setFollow = (rows, day) => {
+    const those = day ? rows : rows.filter((row) => row.followUpOn);
+    if (!those.length) return announce('There is no follow-up day to remove');
+    changeRows(those, { followUpOn: day }, (count) => (day ? 'Follow-up on ' + shortDay(day) : 'Follow-up day removed') + ': ' + (those.length === 1 ? those[0].role : plural(count, 'application')));
+  };
+  const noFollow = (rows) => (rows.some((row) => row.followUpOn) ? menuItem('Remove the follow-up day', () => setFollow(rows, '')) : null);
+  function openFollowMenu(owner, row) {
+    const day = el('input', { type: 'date', id: 'cc-follow-day', min: isoDay(0), max: isoDay(365), required: '', value: row.followUpOn > isoDay(0) ? row.followUpOn : '' });
+    openMenu(owner, 'Follow-up of ' + row.role + ' at ' + row.company,
+      el('p', { class: 's-menu-head', text: 'Follow-up · ' + row.company }),
+      noFollow([row]),
+      menuItem('Tomorrow', () => setFollow([row], isoDay(1))), menuItem('In 7 days', () => setFollow([row], isoDay(7))),
+      el('form', { class: 's-menu-form', onsubmit: (event) => { event.preventDefault(); const chosenDay = day.value; closeMenu(); setFollow([row], chosenDay); } },
+        el('label', { for: 'cc-follow-day', text: 'Choose a day' }), day, el('button', { class: 'button primary compact', type: 'submit', text: 'Set' })));
+  }
 
   // ----- The controls over the list -----
   const count = el('p', { class: 'd-sub', id: 'cc-count', role: 'status' });
@@ -744,8 +794,20 @@ function pipelineCard() {
   const customer = el('select', { id: 'cc-customer' });
   const dueOnly = el('button', { class: 's-filter', type: 'button', hidden: true, 'aria-label': 'Follow-ups due: remove this filter', text: 'Follow-ups due', onclick: () => { setFilters({ ...filters, due: '' }); more.focus(); } });
   const more = el('button', { class: 'button secondary compact s-caret', id: 'cc-more', type: 'button', 'aria-expanded': 'false', text: 'More', onclick: () => openMore() });
-  const onFilter = () => setFilters({ ...filters, status: status.value, customer: customer.value, q: search.value.trim() });
-  for (const control of [status, customer]) control.addEventListener('change', onFilter);
+  const sort = el('select', { id: 'cc-sort' }, SORTS.map(([value, text]) => option(value, text)));
+  // The rarer filters, folded behind one button that says how many are on.
+  const badge = el('span', { class: 'cd-badge' });
+  const RARE = ['reply', 'wait', 'score', 'lead'];
+  const rare = (label, key, choices) => { const select = el('select', { onchange: () => setFilters({ ...filters, [key]: select.value }) }, choices.map(([value, text]) => option(value, text))); select.value = filters[key]; return el('label', {}, label, select); };
+  const leads = () => new Map((data.progress?.customers || []).map((row) => [row.id, row.lead || '']));
+  const rareBox = drop(['Filters ', badge], () => {
+    const people = [...new Set([...leads().values(), filters.lead === 'none' ? '' : filters.lead])].filter(Boolean).sort((a, b) => workName(a).localeCompare(workName(b)));
+    return [rare('Answer', 'reply', REPLIES), rare('Waiting for an answer', 'wait', WAITS), rare('CV score', 'score', SCORES), rare('Lead', 'lead', [['', 'Anybody'], ...people.map((email) => [email, workName(email)]), ['none', 'No lead']])];
+  }, { form: true });
+  // What a graph was pressed for: the days and the source. Each goes with one press.
+  const chips = el('span', { class: 's-chips' });
+  const onFilter = () => setFilters({ ...filters, status: status.value, customer: customer.value, q: search.value.trim(), sort: sort.value });
+  for (const control of [status, customer, sort]) control.addEventListener('change', onFilter);
   search.addEventListener('input', onFilter);
   search.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape' && event.key !== 'Enter') return;
@@ -795,10 +857,20 @@ function pipelineCard() {
   function list() {
     const [own, latest] = [answers.get(listPath()), answers.get(OVERVIEW)];
     if (own?.value) return { rows: own.rows, total: own.value.pipelineTotal, error: own.error };
-    return { rows: (latest?.rows || []).filter((row) => row.candidateId === filters.customer), total: null, error: own?.error };
+    const [from, to] = filters.sent.split('..');
+    return { rows: (latest?.rows || []).filter((row) => (!filters.customer || row.candidateId === filters.customer) && (!from || (row.sentOn >= from && row.sentOn <= to)) && (!filters.reply || Boolean(row.replied) === (filters.reply === 'yes'))
+      && (!filters.source || (row.source || 'none') === filters.source)), total: null, error: own?.error };
   }
-  const shown = () => list().rows.filter((row) => (!filters.status || row.status === filters.status) && (!filters.due || isDue(row))
-    && (!filters.q || plain([row.company, row.role, row.email, row.name, row.notes, row.cvFilename].join(' ')).includes(plain(filters.q))));
+  // The order is made when a list comes or a filter changes, not at each change of a row: a row that was just done keeps its place under the hand.
+  let order = null;
+  function sorted(rows) {
+    if (!order) order = new Map([...rows].sort((a, b) => SORTED[filters.sort](a, b) || changedLast(a, b)).map((row, index) => [row.id, index]));
+    return rows.sort((a, b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity) || 0);
+  }
+  const leadFits = (row, of) => (filters.lead === 'none' ? !of.get(row.candidateId) : of.get(row.candidateId) === filters.lead);
+  const shown = () => { const of = filters.lead ? leads() : null; return sorted(list().rows.filter((row) => (!filters.status || row.status === filters.status) && (!filters.due || isDue(row))
+    && (!filters.wait || (row.status === 'submitted' && !row.replied && row.sentOn <= isoDay(-Number(filters.wait)))) && (!filters.score || scoreFits[filters.score](row)) && (!of || leadFits(row, of))
+    && (!filters.q || plain([row.company, row.role, row.email, row.name, row.notes, row.cvFilename].join(' ')).includes(plain(filters.q))))); };
   const chosen = () => shown().filter((row) => selected.has(row.id));
   const current = () => (layout === 'table' && cursor ? shown().find((row) => row.id === cursor) : null) || null;
 
@@ -806,7 +878,7 @@ function pipelineCard() {
   const all = el('input', { type: 'checkbox', 'aria-label': 'Select all shown applications' });
   all.addEventListener('change', () => { for (const id of refreshers.keys()) all.checked ? selected.add(id) : selected.delete(id); paintSelection(); });
   const table = el('div', { class: 'd-table-wrap', id: 'cc-pipeline-scroll' }, el('table', { class: 'd-table s-apps' },
-    el('caption', { class: 'signup-trap', text: 'Applications, newest change first. Use j and k to move, x to select, s for the status, n for the note.' }),
+    el('caption', { class: 'signup-trap', text: 'Applications, in the order that Sort says. Use j and k to move, x to select, s for the status, n for the note.' }),
     el('thead', {}, el('tr', {}, el('th', { scope: 'col', class: 's-c-box' }, el('label', { class: 's-box' }, all)),
       ...[['who', 'Customer'], ['role', 'Role'], ['status', 'Status'], ['cv', 'CV'], ['follow', 'Follow-up'], ['note', 'Team note']].map(([key, text]) => el('th', { scope: 'col', class: 's-c-' + key, text })),
       el('th', { scope: 'col', class: 's-c-more' }, el('span', { class: 'c-sr', text: 'More' })))),
@@ -824,7 +896,7 @@ function pipelineCard() {
   const bulk = el('div', { class: 'd-bulk', role: 'group', 'aria-label': 'Selected applications', hidden: true }, bulkInfo,
     el('button', { class: 'button primary compact s-caret', type: 'button', 'aria-expanded': 'false', text: 'Change', onclick: (event) => openMenu(event.currentTarget, 'Change the selected applications',
       Object.entries(STATUS).map(([key, [label]]) => menuItem('Set to ' + label, () => setStatus(chosen(), key))),
-      menuItem('Followed up, next check in 7 days', () => followedUp(chosen())), menuItem('Snooze to tomorrow', () => snooze(chosen()))) }),
+      menuItem('Followed up, next check in 7 days', () => followedUp(chosen())), menuItem('Snooze to tomorrow', () => snooze(chosen())), noFollow(chosen())) }),
     bulkAll, el('button', { class: 'd-linkish', type: 'button', text: 'Clear', onclick: () => { selected.clear(); paintSelection(); (itemOf(cursor) || area.querySelector('[data-id]'))?.focus({ preventScroll: true }); } }));
   function paintSelection() {
     const ids = [...refreshers.keys()];
@@ -850,6 +922,7 @@ function pipelineCard() {
       canAudit ? menuLink('Dashboard', customerDashboard(row.candidateId), inNewTab) : null,
       menuItem('Followed up, next check in 7 days', () => followedUp([row])),
       menuItem('Snooze to tomorrow', () => snooze([row])),
+      noFollow([row]),
       layout === 'table' ? menuItem(row.notes ? 'Edit the team note' : 'Add a team note', () => editNote(row)) : null,
       layout === 'board' ? Object.entries(STATUS).filter(([key]) => key !== row.status).map(([key, [label]]) => menuItem('Set to ' + label, () => setStatus([row], key))) : null,
       menuLink('Email', mailTo(row)),
@@ -891,9 +964,10 @@ function pipelineCard() {
     refreshers.set(row.id, () => {
       stage.value = row.status;
       stage.dataset.tone = STATUS[row.status]?.[1] || 'muted';
-      days.replaceChildren(...dayChips(row));
+      days.replaceChildren(...dayChips(row), ...(replyWaits(row) ? [el('span', { class: 'd-chip', 'data-tone': 'info', 'data-tip': 'The employer wrote, and the application still stands at Submitted. Read the answer, then set the status or a follow-up day.', text: 'Answer to read' })] : []));
       const due = isDue(row);
-      follow.replaceChildren(el('span', { class: 'd-due' }, el('span', { class: 's-lbl', text: 'Follow-up ' }), row.followUpOn ? shortDay(row.followUpOn) : '–', due ? el('span', { class: 'd-chip', 'data-tone': 'warn', text: 'Due' }) : null));
+      follow.replaceChildren(el('span', { class: 'd-due' }, el('span', { class: 's-lbl', text: 'Follow-up ' }), el('button', { class: 'd-linkish s-follow-day', type: 'button', 'data-part': 'follow', 'aria-expanded': 'false', 'aria-label': 'Follow-up of ' + job + ': ' + (row.followUpOn ? shortDay(row.followUpOn) : 'no day'),
+        'data-tip': row.followUpOn ? 'Change or remove the day' : 'Set a day', text: row.followUpOn ? shortDay(row.followUpOn) : '–', onclick: (event) => openFollowMenu(event.currentTarget, row) }), due ? el('span', { class: 'd-chip', 'data-tone': 'warn', text: 'Due' }) : null));
       follow.classList.toggle('is-empty', !row.followUpOn);
       follow.classList.toggle('is-due', due);
       if (due) follow.append(el('span', { class: 's-twin' },
@@ -1065,6 +1139,12 @@ function pipelineCard() {
     customer.value = filters.customer;
     if (search.value.trim() !== filters.q) search.value = filters.q;
     dueOnly.hidden = !filters.due;
+    sort.value = filters.sort;
+    const rareOn = RARE.filter((key) => filters[key]).length, [from, to] = filters.sent.split('..');
+    badge.textContent = rareOn ? String(rareOn) : '';
+    const off = (key, text) => (filters[key] ? el('button', { class: 's-filter', type: 'button', 'aria-label': text + ': remove this filter', text, onclick: () => { setFilters({ ...filters, [key]: '' }); more.focus(); } }) : '');
+    chips.replaceChildren(off('sent', 'Sent ' + shortDay(from) + ' to ' + shortDay(to)), off('reply', filters.reply === 'yes' ? 'Answered' : 'Not answered yet'), off('source', 'Found on: ' + (filters.source === 'none' ? 'not recorded' : filters.source)));
+    order = null;
     paint();
   }
   const withRow = (run) => () => { const row = current(); if (row) run(row); };
@@ -1076,12 +1156,12 @@ function pipelineCard() {
   }
   return {
     element: el('section', { class: 'd-card', id: 'cc-pipeline', 'aria-labelledby': 'pipeline-title', tabindex: '-1' },
-      el('div', { class: 'd-card-head' }, el('div', { class: 's-title' }, el('h2', { id: 'pipeline-title', text: 'Applications' }), count), layouts),
-      el('div', { class: 'd-toolbar' }, el('label', { class: 's-find' }, 'Search', search), el('label', {}, 'Status', status), el('label', {}, 'Customer', customer), more, dueOnly),
+      el('div', { class: 'd-card-head' }, el('div', { class: 's-title' }, el('h2', { id: 'pipeline-title', text: 'Applications' }, helpButton('pipeline')), count), layouts),
+      el('div', { class: 'd-toolbar' }, el('label', { class: 's-find' }, 'Search', search), el('label', {}, 'Status', status), el('label', {}, 'Customer', customer), el('label', {}, 'Sort', sort), rareBox, more, dueOnly, chips),
       area),
     sync, paint, repaint, move, exportCsv,
     // Other filters: a new list, from the top, with nothing selected.
-    fresh() { selected.clear(); lanesOpen.clear(); cursor = ''; limit = 0; },
+    fresh() { order = null; selected.clear(); lanesOpen.clear(); cursor = ''; limit = 0; },
     typing: () => Boolean(note) && note.input.value.trim() !== note.was,
     busy: () => Boolean(note) || listIsOpen() || Boolean(board.querySelector('.is-dragging')),
     focusSearch: () => { search.focus(); search.select(); },

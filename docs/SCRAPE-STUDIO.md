@@ -4,8 +4,11 @@ Scrape Studio is the team's own scraper (repository `deepakshebani/scrape-studio
 systems, checks that each job is really open, and finds the hiring contacts of those employers. This page is the contract between
 the two: what Scrape Studio sends, what it gets back, and what the team does with it in **Operations > Jobs found**.
 
+This is version **2** of the contract ([below](#the-number-of-the-contract)). What to do when Scrape Studio has something new:
+[NEW-VERSIONS.md](NEW-VERSIONS.md).
+
 Code: `server/scrape-studio.mjs` (the contract, the list, the requests), `server/job-fits.mjs` (which job suits which customer),
-`dist/staff-jobs-found.js` and `dist/staff-jobs-ask.js`, migrations `0047` and `0050`. Checks: `server/check-scrape-studio.mjs` and
+`dist/staff-jobs-found.js` and `dist/staff-jobs-ask.js`, migrations `0047`, `0050` and `0057`. Checks: `server/check-scrape-studio.mjs` and
 `server/check-job-fits.mjs`.
 
 ## Who does what
@@ -42,8 +45,8 @@ answers it with `403`, whatever it asks for. Send it as `Authorization: Bearer g
 ```
 
 At most **50 jobs and 50 gone** in one post, and 128 KB. Leave out the text of the advert: it is not kept, and a post with it is
-refused (`413`). Fields that are not listed below are ignored, so the webhook's `id`, `sent_at`, `project`, `part` and `parts` may
-stay in.
+refused (`413`). The webhook's `id`, `sent_at`, `project`, `part` and `parts` may stay in: they are ignored. A field of a job that is not
+listed below is [kept in short](#a-new-field).
 
 | Field of a job | Kept as | Rule |
 | --- | --- | --- |
@@ -56,7 +59,7 @@ stay in.
 | `posted`, `until`, `first_seen` | days | The newest come first: `posted`, else `first_seen` |
 | `checked_at` | time | A later look alone is no change |
 | `level` | `intern`, `graduate`, `junior`, `mid`, `senior`, `lead` or `head` | What the advert says. Empty when it does not say it |
-| `needs_language` | codes with a space between them, `de nl` | The languages it asks for, when it names them; one of them is enough. `xx` is another language it does not name |
+| `needs_language` | codes with a space between them, `de nl` | The languages it asks for, when it names them; one of them is enough. `xx` is another language it does not name. A code of three letters (`gsw`) counts as `xx` |
 | `written_in` | codes, `en` | The language of the text |
 | `visa` | `offers` or `refuses` | What it says about sponsoring a work permit ([below](#what-counts-as-sponsorship)). Empty or left out when it says nothing |
 
@@ -77,7 +80,40 @@ ones. When the two sides differ by more than 2 percent (and more than 5), Operat
 **Say "I was here" at least once a day**, also when there is nothing new: an empty post (`jobs: []`) with `read_since` and `open`.
 After three days without a word the owners get an alert.
 
-The Test button: `{"event": "ping"}` answers `{"ok": true, "asks": [...]}` and changes no job.
+The Test button: `{"event": "ping"}` answers `{"ok": true, "contract": 2, "asks": [...]}` and changes no job.
+
+### The number of the contract
+
+Send `"contract": 2` beside `event`. The answers to `jobs`, `ping` and `GET /api/agent/scrapes` have ours, also as `contract`. It is only said,
+never asked for: with no number (version 1), a lower or a higher one, everything goes on, and each side uses what it knows. When yours is
+higher than ours, an owner sees "Scrape Studio is newer" on Jobs found. Ignore what you do not know in an answer.
+
+| Version | New |
+| --- | --- |
+| 1 | Everything on this page but what stands under 2. It sends no number |
+| 2 | The number. Fields we do not know are kept in short and named to an owner |
+
+It goes up by one when a field is added or changes its meaning. A field never disappears and never gets another meaning under the same
+number.
+
+### A new field
+
+Send it. Nothing has to be agreed first and no job is refused for it. What we do not know is kept with the job in short, under its own name:
+
+- A name has letters, digits, `_`, `.` or `-`, begins with a letter and has at most 40 characters. At most 40 new fields of a job are looked at, and at most
+  2 KB of them are kept.
+- A value is kept as a text of at most 120 characters, a list with commas. A longer text than 300 characters, a mail address and a phone
+  number are never kept, only the note that there was one. **Never send the text of an advert or a person's details this way.**
+- A change in such a field alone does not count as a change of the job.
+- A language, a level, a sponsorship value or a board (`system`) that we do not know is handled the same way. The part that we know is used.
+
+An owner reads one line on Jobs found, for 14 days from the first time: "New from Scrape Studio: field remote_days, board teamtailor". The value
+itself stands under the job as "Also said". The agents that prepare applications do not get it.
+
+**To make it a real field:** 1. a line in the table above and one in the table of versions, and the number up by one; 2. a column in a new migration; 3. in
+`server/scrape-studio.mjs` a line in `jfCheckJob`, `JF_FIELDS`, `JF_TOLD` and `JF_SELECT` (what the advert says about itself: one entry in `JF_FACTS` does
+the first three), and `JF_CONTRACT`; 4. the page or `server/job-fits.mjs`, where somebody uses it; 5. a line in `server/check-scrape-studio.mjs`.
+Values that came before stay in short until the job is sent again.
 
 ### Seen open: `{"event": "seen"}`
 
@@ -93,7 +129,7 @@ about roles that are on a list already. A new or changed job still comes with `e
 ### The answer
 
 ```json
-{"ok": true, "counts": {"created": 12, "updated": 3, "unchanged": 35, "closed": 1, "dropped": 0, "rejected": 1},
+{"ok": true, "contract": 2, "counts": {"created": 12, "updated": 3, "unchanged": 35, "closed": 1, "dropped": 0, "rejected": 1},
  "rejected": [{"id": "x", "reason": "no-link"}], "asks": [{"id": 7, "kind": "search", "value": "Data Analyst", "place": "Galway", "askedAt": "...",
    "ask": {"look": ["sources", "companies"], "most": 200, "titles": ["Data Analyst"], "places": ["Galway"]}}]}
 ```

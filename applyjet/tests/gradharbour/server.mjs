@@ -140,6 +140,13 @@ const OPS = {
     return site(ask ? 'POST' : page ? 'PUT' : 'GET', `/api/staff/roles/${match}/interview-page`, owner, page && { page, version, shown });
   },
   async orderBack({ id }) { await site('DELETE', '/api/staff/engine/orders/' + id, owner); },
+  // Operations > Control > Writer's rules: a draft, and the owner publishes it (number: an earlier version again, 0 is the standard).
+  async rules({ kind, text, number }) {
+    const version = async () => (await site('GET', '/api/staff/writer-rules', owner)).kinds.find((one) => one.id === kind).version;
+    if (number !== undefined) return site('POST', `/api/staff/writer-rules/${kind}/again`, owner, { version: await version(), number });
+    await site('PUT', '/api/staff/writer-rules/' + kind, owner, { version: await version(), text });
+    return site('POST', `/api/staff/writer-rules/${kind}/publish`, owner, { version: await version(), note: 'A test' });
+  },
   async runs({ limit }) { await site('PUT', '/api/staff/crm/settings', owner, { key: 'spend', value: { whatsappAi: 0, cloudRuns: limit, digest: false } }); },
   async agent({ name }) { return { key: (await site('POST', '/api/staff/agents', owner, { name })).key }; },
   // Operations > Team > Computers (tests/test_gradharbour_pc.py): the line of a teammate, the list, an owner's yes, a change, taking away.

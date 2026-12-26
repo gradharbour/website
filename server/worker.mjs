@@ -123,7 +123,7 @@ async function api(request, env, url) {
         : pathname === '/api/staff/application-service/integrations' ? await jobToggle(request, env, user)
           : await staffRoute(request, answering, url, user);
     await trackRequest(env, 'staff', user, request, pathname, response);
-    return response;
+    return teamAnswer(response, pathname);
   }
   const managesExistingData = (request.method === 'DELETE' && /^\/api\/cv\/[^/]+$/.test(pathname))
     || (request.method === 'POST' && /^\/api\/(?:me\/(?:applications|applydesk)\/stop|matches\/[^/]+\/decision)$/.test(pathname));

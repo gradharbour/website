@@ -1,0 +1,6 @@
+- SCORE, 1 to 5, one honest number: do the facts prove the must-haves, is it their role, level and pay. 4.5 strong, 4 good, under 3.5 weak. Lowest score for a CV: {lowest_score}. One or two extras or one or two years missing is fine.
+- Confidence: High, Medium or Low. Legitimacy: High Confidence, Proceed with Caution or Suspicious (no named employer, no clear duties, junior title with senior duties, pay by invoice).
+- VERDICT: build, or skip. Skip: another field than theirs, a must-have that the facts do not show at all, far too senior, wants another permission or a language they do not have, or not a real opening. Then Why says it in one sentence.
+- Letter: {letter_rule}
+- Words: the 10 to 25 terms of the advert that count most for this role, in its own spelling: skills, systems, duties, qualifications.
+- 5 to 10 rows, the most important first. Importance: critical (a must, or in the title), high, meaningful, preferred. Match: Strong only with a line of the facts beside it, Partial, or Missing.

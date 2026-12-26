@@ -10,6 +10,7 @@ import { pick } from '/staff-pick.js';
 import { LEVELS, jobRequests } from '/staff-jobs-ask.js';
 import { linkScores } from '/staff-jobs-score.js';
 import { onNews } from '/staff-desk.js';
+import { helpButton } from '/staff-help.js';
 import { chip, copy, customerChanged, dayLabel, dublinDay, el, openCustomer, realName, roleAddress, say, when, whenStaffReady, whenViewOpens } from '/staff-crm-kit.js';
 
 const PAGE = 25;
@@ -150,6 +151,7 @@ function start(session) {
   function openJob(job, box, line, chosen) {
     const facts = [job.department, job.type, job.pay, job.validUntil ? 'closes ' + day(job.validUntil) : '', job.checkedAt ? 'seen open ' + when(job.checkedAt) : '',
       job.foundOn ? 'found on ' + job.foundOn : ''].filter(Boolean).join(' · ');
+    const said = Object.entries(job.more || {}); // what we do not know yet
     const actions = el('div', { class: 'portal-actions crm-inline' }, outside('Open advert', job.url));
     if (!chosen && job.status === 'open' && customers.length) {
       const who = pick('Customer', 'for', { choices: customers.map((customer) => ({ value: customer.id, label: customer.name })), empty: 'Choose' });
@@ -166,7 +168,8 @@ function start(session) {
     const lists = job.onLists && !chosen ? el('p', { class: 'crm-meta', text: 'Loading whose list it is on…' }) : null;
     if (lists) api('/api/staff/jobs-found?job=' + job.id).then(({ on }) => lists.replaceChildren('On the list of ', ...on.flatMap((one, index) => [index ? ', ' : '', el('a', { class: 'd-link', href: roleAddress(one.customer, one.role), text: one.name })])),
       (error) => { lists.textContent = 'Whose list it is on did not load. ' + error.message; });
-    box.replaceChildren(...[facts ? el('p', { class: 'crm-meta', text: facts }) : null, job.closedReason ? el('p', { class: 'crm-meta', text: job.closedReason }) : null, lists, actions, contacts].filter(Boolean));
+    box.replaceChildren(...[facts ? el('p', { class: 'crm-meta', text: facts }) : null, said.length ? el('p', { class: 'crm-meta', text: 'Also said: ' + said.map(([name, value]) => name.replace(/_/g, ' ') + ' ' + value).join(' · ') }) : null,
+      job.closedReason ? el('p', { class: 'crm-meta', text: job.closedReason }) : null, lists, actions, contacts].filter(Boolean));
     if (!job.companySite) return;
     if (!job.contacts) {
       const ask = action('Ask for HR emails', async () => {
@@ -238,6 +241,9 @@ function start(session) {
     const parts = [studio.at ? 'Scrape Studio was here ' + when(studio.at) : 'Scrape Studio has not been here yet', number(counts.open) + ' open',
       counts.newToday ? number(counts.newToday) + ' new today' : '', counts.closedWeek ? number(counts.closedWeek) + ' closed this week' : ''];
     status.replaceChildren(parts.filter(Boolean).join(' · '));
+    // For owners: what Scrape Studio sends that we do not know yet (docs/NEW-VERSIONS.md). The jobs are here all the same.
+    if (studio.news?.length) status.append(el('span', { class: 'jf-news', text: 'New from Scrape Studio: ' + studio.news.slice(0, 6).join(', ') + (studio.news.length > 6 ? ' and ' + number(studio.news.length - 6) + ' more' : '') + '. The jobs are kept, nothing is lost.' }));
+    if (studio.contract > studio.ours) status.append(' ', chip('Scrape Studio is newer', 'info', 'It speaks version ' + studio.contract + ' of the contract, we know version ' + studio.ours + '. What we know still works.'));
     if (!studio.key) status.append(' ', chip('No key', 'warn', 'Without a key nothing can come. An owner makes one in Team, Agents: “Scrape Studio only”.'));
     // Fewer or more jobs here than Scrape Studio says: something was lost on the way. A few are always refused, so small differences are normal.
     const gap = studio.open == null ? 0 : Math.abs(studio.open - counts.open);
@@ -475,7 +481,7 @@ function start(session) {
   }
   more.hidden = peopleMore.hidden = true;
   const refresh = action('Refresh', () => (!links.box.hidden ? links.read() : parts.people[1].hidden ? (who() && part !== 'all' ? loadFits() : loadJobs()) : loadPeople()));
-  root.replaceChildren(el('h2', { text: 'Jobs found' }), status, refresh, tabs, feedback, ...Object.values(parts).map(([, box]) => box));
+  root.replaceChildren(el('h2', { text: 'Jobs found' }, helpButton('jobs-found')), status, refresh, tabs, feedback, ...Object.values(parts).map(([, box]) => box));
   // What a colleague, the check or Scrape Studio changed: the part that is on screen is read again, when nobody is at work in it.
   onNews(root, { key: 'jobs-found', drawn: jobs, read: (free) => (parts.jobs[1].hidden || !who() || part === 'all' || jobs.querySelector('details[open]') ? null : loadFits(false, free)),
     about: ({ area, customer, subject, own }) => !own && ['jobs', 'queue'].includes(area) && (subject === 'jobs-found' || customer === forWhom.field.value) });

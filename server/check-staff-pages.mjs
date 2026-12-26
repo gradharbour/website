@@ -108,8 +108,8 @@ try {
 
   // The board and the bell of somebody who only applies: their roles and tasks. No way to a customer, and nothing that the server then refuses.
   put('matches', { id: 'sent', candidate_id: 'c2', company: 'Company sent', role: 'Analyst', location: 'Dublin', url: 'https://jobs.example/sent', notes: '', decision: 'approved', created_at: iso(50) });
-  put('applydesk_queue', { match_id: 'sent', candidate_id: 'c2', state: 'applied', state_at: iso(1), updated_at: iso(1) });
-  put('applications', { id: 'app-sent', match_id: 'sent', status: 'submitted', notes: '', evidence_url: '', created_at: iso(1), updated_at: iso(1), recorded_by: 'ava@example.com' });
+  put('applydesk_queue', { match_id: 'sent', candidate_id: 'c2', state: 'applied', state_at: iso(0), updated_at: iso(0) });
+  put('applications', { id: 'app-sent', match_id: 'sent', status: 'submitted', notes: '', evidence_url: '', created_at: iso(0), updated_at: iso(0), recorded_by: 'ava@example.com' });
   for (const size of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) {
     const at = (text) => 'Ava at ' + size.width + ': ' + text, page = await browser.open('ava', '/staff#my-work', size);
     await page.sees('.wk-switch button', 'Board');

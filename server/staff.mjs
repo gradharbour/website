@@ -117,6 +117,8 @@ function staffNeed(pathname, method) {
   if (pathname === '/api/staff/outreach/never' && method === 'DELETE') return 'settings';
   if (['settings', 'allow', 'test'].some((name) => pathname === '/api/staff/outreach/' + name)) return 'settings';
   if (pathname === '/api/staff/outreach' || pathname.startsWith('/api/staff/outreach/')) return 'ops';
+  // The writer's rules (writer-rules.mjs): 'ops' reads them and saves a draft, only owners publish or take an earlier version again.
+  if (/^\/api\/staff\/writer-rules\/[^/]+\/(publish|again)$/.test(pathname)) return 'settings';
   // Employers' emails and what they say (employer-mail.mjs): 'ops', as every decision on a role.
   if (pathname === '/api/staff/employer-emails' || pathname.startsWith('/api/staff/employer-emails/')) return 'ops';
   // The page to prepare an interview (interview-pages.mjs): owners and admins.
@@ -686,6 +688,8 @@ async function staffRoute(request, env, url, user) {
   }
   const automationsResponse = await automationsRoute(request, env, user, url);
   if (automationsResponse) return automationsResponse;
+  const rulesResponse = await writerRulesRoute(request, env, url, user);
+  if (rulesResponse) return rulesResponse;
   const knowledgeResponse = await knowledgeRoute(request, env, url, user);
   if (knowledgeResponse) return knowledgeResponse;
   if (pathname === '/api/staff/access') {

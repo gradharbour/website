@@ -1,0 +1,34 @@
+# Once a day: is there a newer version of ApplyJet? Keeps one issue about it (scripts/applyjet-news.mjs, docs/NEW-VERSIONS.md).
+# It only compares two commits of the public repository and names the files that changed. Nothing of that repository is fetched or run here,
+# and there is no pull request, no merge, no deploy and no key of ours: github.token is the workflow's own, for an hour, and may write issues only.
+name: ApplyJet news
+
+on:
+  schedule:
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: applyjet-news # two at once could open two issues
+
+jobs:
+  look:
+    if: github.repository == 'gradharbour/website'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # The same pinned commits as in checks.yml.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - name: Compare, and keep the issue
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/applyjet-news.mjs

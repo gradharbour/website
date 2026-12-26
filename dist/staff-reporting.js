@@ -1,5 +1,6 @@
 // Operations > Overview: the founder report. One folded row at the end of the page; the numbers are read when it is opened (QA 23 Dec 2026).
 import { api, byId } from '/portal-shared.js';
+import { chart as graph } from '/staff-charts.js';
 import { dayLabel, dublinDay, el, whenStaffReady } from '/staff-crm-kit.js';
 
 const root = byId('operations-reporting');
@@ -48,22 +49,16 @@ function start(session) {
       el('div', {}, el('dt', { text: label }), el('dd', { text: typeof value === 'number' ? fmt.format(value) : value }),
         note ? el('dd', { class: 'crm-meta harbour-report-note', text: note }) : null)));
     const group = el('select', { 'aria-label': 'Chart metric' }, columns.map(([value, text]) => el('option', { value, text })));
-    const chart = el('div', { class: 'harbour-report-chart', role: 'region', tabindex: '0', 'aria-label': 'Daily activity chart' });
+    const chart = el('div');
     const dataTable = el('details', { class: 's-fold' }, el('summary', { text: 'Daily data table' }),
       el('div', { class: 'd-table-wrap' }, el('table', { class: 'd-table' },
         el('thead', {}, el('tr', {}, ['Date', ...columns.map(([, label]) => label)].map((text) => el('th', { scope: 'col', text })))),
         el('tbody', {}, data.daily.map((day) => el('tr', {}, el('th', { scope: 'row', text: dayLabel(day.day) }),
           columns.map(([key]) => el('td', { text: fmt.format(day[key]) }))))))));
     function draw() {
-      const key = group.value;
-      const highest = Math.max(0, ...data.daily.map((item) => item[key]));
-      if (!highest) { chart.replaceChildren(el('p', { class: 'crm-meta', text: 'No activity in this range.' })); return; }
-      chart.replaceChildren(el('ol', {}, data.daily.map((item) => {
-        const label = dayLabel(item.day) + ' · ' + fmt.format(item[key]);
-        return el('li', { title: label },
-          el('meter', { min: '0', max: String(highest), value: String(item[key]), 'aria-hidden': 'true' }),
-          el('span', { text: label }));
-      })));
+      const key = group.value, name = columns.find(([one]) => one === key)[1];
+      // These are counted by the day something was written down. No page has a list by that day, so the bars open nothing.
+      chart.replaceChildren(graph({ id: 'daily', title: name + ' by day', level: 'h4', parts: [{ name, tone: 'main' }], rows: data.daily.map((item) => ({ name: dayLabel(item.day), n: [item[key]] })), empty: 'No activity in this range.' }));
     }
     group.addEventListener('change', draw);
     draw();
@@ -79,6 +74,10 @@ function start(session) {
         el('div', { class: 'crm-row harbour-report-chart-tools' },
           el('h3', { id: 'harbour-trend-title', text: 'Daily activity' }), el('label', {}, 'Metric', group)),
         chart, dataTable, moreMetrics),
+      // Where the jobs were found that we applied for, and how many employers answered. A bar opens the Pipeline with those applications.
+      graph({ id: 'sources', title: 'Answers by where the job was found', note: 'applications sent in these days', lying: true, empty: 'No application was sent in these days.', parts: [{ name: 'Sent', tone: 'rest' }, { name: 'Answered', tone: 'main' }],
+        rows: data.sources.map(({ name, sent, answered }) => ({ name: name || 'Not recorded', source: name || 'none', n: [sent, answered] })),
+        open: ({ source }, part) => window.dispatchEvent(new CustomEvent('gh:open-pipeline', { detail: { sent: data.from + '..' + data.to, source, reply: part ? 'yes' : '' } })) }),
       el('h3', { text: 'Current workload' }),
       stats(currently.map(([key, label, note]) => [label, data.snapshot[key], note])));
   }

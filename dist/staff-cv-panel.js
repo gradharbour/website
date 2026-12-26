@@ -80,15 +80,22 @@ function checkList(checks) {
     passed.length ? note((open.length ? 'Passed: ' : '') + passed.map((check) => checkName(check) + (check.note ? ' (' + check.note + ')' : '')).join(', ')) : null);
 }
 
-function details({ parts, keywords, matched, missing, checks, audit, pages, gains, weak }) {
+function details({ parts, keywords, matched, missing, checks, audit, pages, gains, weak, writer }) {
   const kept = [parts.length && el('ul', { class: 'cvp-parts' }, parts.map((part) => el('li', {}, el('span', { text: part.name }),
     el('span', { text: part.total === null || part.got === null ? part.pct + '%' : part.got + ' of ' + part.total }), meter(part.pct / 100, part.name)))),
   keywords?.total && note(keywords.found + ' of ' + keywords.total + ' words of the advert are in this CV.'),
   gainList(gains), wordList('In the advert, not in this CV', missing, 'Nothing is missing.'), wordList('In both', matched), weakList(weak), checkList(checks),
   (Number.isFinite(audit?.score) || audit?.verdict) && note(['Audit' + (Number.isFinite(audit.score) ? ' ' + audit.score + ' of 100' : ''), audit.verdict].filter(Boolean).join(': ')),
-  Number.isFinite(pages) && note(plural(pages, 'page'))].filter(Boolean);
+  Number.isFinite(pages) && note(plural(pages, 'page')), writtenWith(writer) && note(writtenWith(writer))].filter(Boolean);
   // An older CV has its number and at most the words it lacks.
   return parts.length || keywords?.total || checks.length ? kept : [...kept, note('No details for this version.')];
+}
+
+// Which of our texts it was written with. writer: { cv, words, letter }, 0 is the standard, null: from before.
+function writtenWith(writer) {
+  if (!writer || !Object.keys(writer).length) return null;
+  const names = { cv: 'the CV', words: 'human wording', letter: 'the letter' }, own = Object.entries(writer).filter(([, number]) => number);
+  return 'Written with ' + (own.length ? 'our rules for ' + own.map(([name, number]) => names[name] + ' (version ' + number + ')').join(' and ') : 'the standard rules') + '.';
 }
 
 // ---------- Two CVs beside each other ----------

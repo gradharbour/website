@@ -105,7 +105,7 @@ assert.deepEqual(crons, ['0 8 * * *', '0 7 * * *', '*/5 * * * *', '15 * * * *'],
 let settings = await call('/api/staff/crm/settings', { headers: owner });
 assert.deepEqual(settings.settings.spend, { whatsappAi: 100, cloudRuns: 50, digest: true }, 'safe defaults before any save');
 assert.equal(settings.spendToday.day, irishToday, 'counted per Irish day');
-assert.deepEqual(settings.spendToday.browserMinutes, { used: 0, cap: 10, setting: 'APPLYDESK_BROWSER_MINUTES' }, 'browser minutes keep their own limit');
+assert.deepEqual(settings.spendToday.browserMinutes, { used: 0, cap: 10 }, 'browser minutes keep their own limit');
 await call('/api/staff/crm/settings', { method: 'PUT', headers: admin, data: { key: 'spend', value: { whatsappAi: 5, cloudRuns: 5, digest: true } } }, 403);
 for (const value of [{ whatsappAi: -1, cloudRuns: 5, digest: true }, { whatsappAi: 2001, cloudRuns: 5, digest: true }, { whatsappAi: 5, cloudRuns: 501, digest: true },
   { whatsappAi: 1.5, cloudRuns: 5, digest: true }, { whatsappAi: 5, cloudRuns: 5, digest: 'yes' }, { whatsappAi: 5, digest: true }]) {

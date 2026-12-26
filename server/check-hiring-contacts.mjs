@@ -330,7 +330,7 @@ assert.ok(!/mail-drafts|\/send\b|resend|mailto:/i.test(page), 'the page has no s
 // Files may be checked out with CRLF line ends (Windows); the check reads staff.html with LF.
 const html = (await readFile(new URL('../dist/staff.html', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
 assert.match(html, /<a href="#hiring-contacts" data-need="ops" hidden>/);
-assert.match(html, /<div class="s-view" id="hiring-contacts" data-need="ops" hidden>\n<div class="or-bar" id="outreach-bar"><\/div>\n<section class="portal-panel" id="outreach-panel"[^\n]*\n<section class="portal-panel is-off" id="hc-root"/, 'Rounds is what opens first since December 2026, By role is the fourth part');
+assert.match(html, /<div class="s-view" id="hiring-contacts" data-need="ops" hidden>\n<div class="hp-line"><div class="or-bar" id="outreach-bar"><\/div><span data-help="hr-emails"><\/span><\/div>\n<section class="portal-panel" id="outreach-panel"[^\n]*\n<section class="portal-panel is-off" id="hc-root"/, 'Rounds is what opens first since December 2026, By role is the fourth part. The small "?" stands in the line of the bar');
 assert.match(html, /<script type="module" src="\/staff-hiring-contacts\.js"><\/script>/);
 // Account deletion removes the customer's sent marks.
 assert.match(await readFile(new URL('./application-admin.mjs', import.meta.url), 'utf8'), /'hiring_contact_sends'/);

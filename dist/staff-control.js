@@ -1,6 +1,6 @@
 // Operations > Control: every customer the tool works for in one list, to start, pause and set them up one by one or up to 100 at once, with
-// the runs (staff-control-runs.js) and the values for everybody (staff-engine-sheet.js). What has a home on another screen is linked.
-//   #control   #control?view=runs&customer=&state=   #control?run=   #control?view=defaults   #control?view=outreach   #control?settings=
+// the runs (staff-control-runs.js), the values for everybody (staff-engine-sheet.js) and the writer's rules (staff-writer-rules.js). What has a home on another screen is linked.
+//   #control   #control?view=runs&customer=&state=   #control?run=   #control?view=defaults   #control?view=outreach   #control?view=rules   #control?settings=
 // The list is read when the tab opens. After that a save changes its line from its own answer, a change by somebody else reads only that
 // customer, and what the tool does now comes with the page's own live answer (live.js). The whole list is never read by a clock.
 import { api, plainText } from '/portal-shared.js';
@@ -9,13 +9,14 @@ import { customerChanged, customerDashboard, openCustomer, say, whenStaffReady }
 import { pick } from '/staff-pick.js';
 import { chooseLead, hasLead, leadButton, leadFilter } from '/staff-give.js';
 import { inUse, keepFocus, onScreen, onTabOpen, shortWhen, whenFree } from '/staff-desk.js';
-import { act, chip, drop, el, note, person, plural, shortList } from '/staff-customer-kit.js';
+import { act, chip, drop, el, longDay, note, person, plural, shortList } from '/staff-customer-kit.js';
 import { scoreTone, scoreWord } from '/staff-scores.js';
-import { changeOf, defaultsView, openSettings, place, problemOf, settingBox, settingsChanged, stateChip, valueText } from '/staff-engine-sheet.js';
+import { changeOf, dayBox, defaultsView, openSettings, place, problemOf, settingBox, settingsChanged, stateChip, valueText } from '/staff-engine-sheet.js';
+import { rulesView } from '/staff-writer-rules.js';
 import { orderName, quiet, runsView, runSheet, stepText } from '/staff-control-runs.js';
 
 const ENGINE = '/api/staff/engine';
-const VIEWS = [['customers', 'Customers'], ['runs', 'Runs'], ['defaults', 'Defaults'], ['outreach', 'HR outreach']];
+const VIEWS = [['customers', 'Customers'], ['runs', 'Runs'], ['defaults', 'Defaults'], ['outreach', 'HR outreach'], ['rules', 'Writer’s rules']];
 const ROWS = 50, MOST = 100, FEW = 5; // drawn at once, changed at once (server/engine-staff.mjs), read one by one after somebody else's change
 const byId = (id) => document.getElementById(id);
 const panel = byId('control-panel'), root = byId('control-root'), feedback = byId('control-feedback');
@@ -79,6 +80,8 @@ function stateCell(row) {
   return menu(row.id + ':state', stateChip(row), () => [
     row.missing.length ? el('ul', { class: 'cd-pop-list' }, row.missing.map((text) => el('li', { text }))) : null,
     row.running ? item('Pause', () => saveOne(row.id, { running: false }, 'Paused')) : startable(row) ? item('Start', () => saveOne(row.id, { running: true }, 'Started')) : null,
+    row.started && !row.deleting ? item(row.pausedUntil ? 'Another day' : 'Pause until a day', () => pauseUntil(row)) : null,
+    row.pausedUntil ? item('Stay paused without a day', () => saveOne(row.id, { running: false }, 'Paused')) : null,
     problem ? item(problem[0] + ': go there', () => go(row, problem[1], { part: problem[2] })) : null,
   ], stateChip(row).textContent + '. Start or pause ' + row.name);
 }
@@ -104,7 +107,7 @@ function tr(row) {
     td('who', '', el('button', { type: 'button', class: 'cd-name', 'data-id': row.id + ':name', text: who, onclick: () => go(row, 'overview') }),
       problem ? el('button', { type: 'button', class: 'crm-link ctl-problem', 'data-id': row.id + ':problem', text: problem[0], 'aria-label': problem[0] + '. Open it for ' + who, onclick: () => go(row, problem[1], { part: problem[2] }) }) : null,
       row.said ? el('p', { class: 'cd-said', role: 'alert', 'data-error': true, text: row.said }) : null),
-    td('state', '', stateCell(row)), td('lead', 'Lead', leadButton(row, { 'data-id': row.id + ':lead' })), td('now', 'Now', nowCell(row)),
+    td(row.pausedUntil ? 'state is-until' : 'state', '', stateCell(row)), td('lead', 'Lead', leadButton(row, { 'data-id': row.id + ':lead' })), td('now', 'Now', nowCell(row)),
     td('decide', 'To decide', row.toDecide ? el('button', { type: 'button', class: 'crm-link', 'data-id': row.id + ':decide', text: String(row.toDecide), 'aria-label': plural(row.toDecide, 'role') + ' of ' + who + ' to decide', onclick: () => go(row, 'jobs', { filter: 'waiting' }) }) : el('span', { text: '0' })),
     td('week', 'This week', row.appliedThisWeek + (row.goal ? ' of ' + row.goal : '')),
     td('cap', 'CVs a day', cell(row, 'dailyCap', row.dailyCap, 'CVs a day saved')),
@@ -147,14 +150,22 @@ function paintStrip() {
   keepFocus(part.strip, () => part.strip.replaceChildren(...items.filter((one, index) => one.n || !index || one.pressed).map(({ n, words, pressed, run }) =>
     el('button', { type: 'button', 'data-id': 'strip:' + words, 'aria-pressed': pressed === undefined ? null : String(pressed), onclick: run }, el('strong', { text: String(n) }), ' ' + words))));
 }
+// Settings that only one side knows yet (docs/NEW-VERSIONS.md). Nothing stops for them.
+function newSettings(news) {
+  const few = (names) => names.slice(0, 4).join(', ') + (names.length > 4 ? ' and ' + (names.length - 4) + ' more' : '');
+  const older = Map.groupBy(news?.unknown || [], (one) => one.tools.join(', '));
+  return [...[...older].map(([tools, list]) => 'New here: ' + few(list.map((one) => one.label)) + '. ' + tools + ' is older and works without ' + (list.length > 1 ? 'them' : 'it') + ' until it has the new version.'),
+    ...(news?.more.length ? ['New in ApplyJet: ' + few(news.more) + '. ' + (news.more.length > 1 ? 'They are' : 'It is') + ' not in these settings yet, so the tool uses its own standard.'] : [])];
+}
 function paintTool() {
-  const { agents, reads, runsToday, runsMost, google } = s.tool, tool = agents.find((one) => one.version) || agents[0];
+  const { agents, reads, runsToday, runsMost, google, news } = s.tool, tool = agents.find((one) => one.version) || agents[0];
   const on = agents.filter((one) => Date.now() - Date.parse(one.lastSeenAt || 0) < 5 * 60000 || Date.parse(one.nextRunAt || 0) > Date.now()).length;
   const words = !tool ? ['No tool is connected yet. Add a computer under Team.'] : [[tool.name, tool.version].filter(Boolean).join(' '), tool.lastSeenAt ? 'last seen ' + shortWhen(tool.lastSeenAt) : 'never seen', tool.nextRunAt && Date.parse(tool.nextRunAt) > Date.now() ? 'next run ' + shortWhen(tool.nextRunAt) : '',
     reads ? '' : 'it does not read these settings yet', runsToday ? runsToday + ' of ' + plural(runsMost, 'cloud run') + ' today' : '', on > 1 ? on + ' computers are on' : on ? '' : 'no computer is on, an order waits up to 24 hours'];
   // More than fit in one question: first those who can be asked for now and were not asked for yet, so the next press takes the rest.
   const running = s.rows.filter((row) => row.running), free = running.length > MOST ? running.filter((row) => row.state === 'running' && !row.now && !row.orders.length) : [], next = free.length ? free : running;
   keepFocus(part.tool, () => part.tool.replaceChildren(...[el('p', { class: 'cd-ws-sub', text: words.filter(Boolean).join(' · ') }),
+    ...newSettings(news).map((text) => el('p', { class: 'cd-ws-sub ctl-new', text })),
     el('button', { type: 'button', class: 'button secondary compact', 'data-id': 'run-now', text: 'Run now', disabled: !running.length, 'aria-label': 'Run now for the running customers', onclick: () => askMany('run', next.slice(0, MOST).map((row) => row.id), next.length - MOST) }),
     google.ready && s.rows.some(TESTS.mailbox) ? el('button', { type: 'button', class: 'button secondary compact', 'data-id': 'connect-all', text: 'Send connect emails', 'aria-label': 'Send connect emails to the customers without a mailbox', onclick: () => askMany('connect', null) }) : null,
     google.used ? el('p', { class: 'cd-ws-sub ctl-google', 'data-tone': google.used >= google.most * 0.8 ? 'warn' : null, text: google.used + ' of ' + google.most + ' Gmail connections used' + (google.used >= google.most ? '. No more connect emails go out until Google has reviewed our app.' : google.used >= google.most * 0.8 ? '. Google has to review our app before the next ones. Start that now.' : '') }) : null].filter(Boolean)));
@@ -269,8 +280,13 @@ function watch() {
 function apply(id, model) {
   const row = rowOf(id);
   if (!row) return;
-  Object.assign(row, { version: model.version, state: model.state, missing: model.missing, running: model.running, visaEnded: model.visaEnded, dailyCap: model.dailyCap, goal: model.goal, minFit: model.settings['schedule.min_fit'], facts: model.facts, changed: model.changed,
+  Object.assign(row, { version: model.version, state: model.state, missing: model.missing, running: model.running, started: model.started, pausedUntil: model.pausedUntil, visaEnded: model.visaEnded, dailyCap: model.dailyCap, goal: model.goal, minFit: model.settings['schedule.min_fit'], facts: model.facts, changed: model.changed,
     ownSettings: Object.keys(model.own).length, jobs: { ...row.jobs, mode: model.settings['gh.jobs'] }, cvLimits: { goal: model.settings['resume.limits.aim'], lowest: model.settings['resume.limits.ats'] } });
+}
+function pauseUntil(row) {
+  const from = startedFrom();
+  openSheet({ kicker: row.name, title: 'Pause until a day', closed: () => giveBack(from), body: [el('div', { class: 'es-sheet' }, note('Until then nothing new is done for this customer. It starts again in the morning of that day.' + (row.running ? ' The customer gets an email.' : '')),
+    dayBox('Pause until this day', (day) => { closeSheet(); saveOne(row.id, { pausedUntil: day }, 'Paused until ' + longDay(day)); }))] });
 }
 const lines = new Map(); // one save after the other for each customer, each with the version the one before it brought
 function saveOne(id, change, told) {
@@ -305,6 +321,7 @@ const WHY = { 'missing-cv': 'CV missing', 'no-facts': 'details missing', 'servic
 const MANY = {
   start: { title: 'Start', ask: 'Start for', done: 'Started for', no: 'cannot start', same: ['is running already', 'are running already'], button: 'Start', change: { running: true }, more: 'Each of them gets an email.' },
   pause: { title: 'Pause', ask: 'Pause for', done: 'Paused for', no: 'cannot be paused', same: ['is not running', 'are not running'], button: 'Pause', change: { running: false }, more: 'Nothing new is done for them until somebody starts them again. Each of them gets an email.' },
+  until: { title: 'Pause until a day', ask: 'Pause for', done: 'Paused for', no: 'cannot be paused', same: ['is paused until that day already', 'are paused until that day already'], button: 'Pause', more: 'Until then nothing new is done for them. They start again by themselves in the morning of that day. Who is running now gets an email.' },
   run: { title: 'Run now', ask: 'Ask for a run for', done: 'Asked for', no: 'cannot be asked for', same: ['', ''], button: 'Ask', more: 'The tool begins with its next look.' },
   connect: { title: 'Send connect email', ask: 'Send it to', done: 'Asked for', no: 'cannot get one', same: ['has a mailbox already', 'have a mailbox already'], button: 'Send connect email', more: 'The emails go out in the next minutes. The button in each one works for 7 days, and it ends the button of an older email.' },
   change: { title: 'Change a setting', ask: 'Change it for', done: 'Changed for', no: 'cannot be changed', same: ['has this value already', 'have this value already'], button: 'Change' },
@@ -389,6 +406,9 @@ function askMany(kind, ids, rest = 0) {
     const from = pick('Customer', 'from', { choices: s.rows.map((row) => ({ value: row.id, label: row.name, more: row.ownSettings ? plural(row.ownSettings, 'own value') : 'no own value' })) });
     from.addEventListener('change', ({ target }) => { if (target === from.field && from.field.value) look({ copyFrom: from.field.value }); });
     choose.append(from);
+  } else if (kind === 'until') {
+    choose.append(dayBox('Look who this is for', (day) => look({ pausedUntil: day })));
+    choose.querySelector('input').addEventListener('input', () => { ticket += 1; out.replaceChildren(); }); // another day needs another look
   } else look(words.change);
 }
 
@@ -409,7 +429,7 @@ function paintBulk() {
   const lead = async ({ currentTarget }) => { if (await chooseLead(currentTarget, ids.map(rowOf))) { s.picked.clear(); paintRows(); } };
   keepFocus(part.bulk, () => part.bulk.replaceChildren(el('strong', { class: 'ct-bulk-count', role: 'status', text: many ? count + ' chosen, at most ' + MOST : count + ' chosen' }),
     el('div', { class: 'ctl-bulk-row' }, on < shown.length ? el('button', { type: 'button', class: 'button secondary compact', 'data-id': 'bulk:all', text: 'All ' + shown.length + ' shown', onclick: () => chooseShown(true) }) : null,
-      button('start', 'Start'), button('pause', 'Pause'), button('run', 'Run now'), button('connect', 'Send connect email'), button('change', 'Change'), button('lead', 'Lead', lead), button('copy', 'Copy from'), button('clear', 'Use shared values')),
+      button('start', 'Start'), button('pause', 'Pause'), button('until', 'Pause until'), button('run', 'Run now'), button('connect', 'Send connect email'), button('change', 'Change'), button('lead', 'Lead', lead), button('copy', 'Copy from'), button('clear', 'Use shared values')),
     el('button', { type: 'button', class: 'button secondary compact ctl-clear', 'data-id': 'bulk:none', text: 'Clear', 'aria-label': 'Choose nobody', onclick: () => { s.picked.clear(); paintRows(); part.all.focus(); } })));
 }
 
@@ -447,6 +467,7 @@ function show({ customer = '', state = '' } = {}) {
   s.runs = null;
   if (s.view === 'customers') { if (s.rows) { paint(); follow(); } else load(); }
   else if (s.view === 'runs') withCustomers(() => { const box = el('div'); root.replaceChildren(box); s.runs = runsView(box, { customers: s.rows, customer, state, opened: openRun, filtered: (now) => stay(now) }); });
+  else if (s.view === 'rules') { const box = el('div'); root.replaceChildren(box); rulesView(box, { owner: s.me.can.has('settings') }); }
   // A value for everybody can move every line, so the list is read again when it is opened.
   else if (s.view === 'outreach') { const box = el('div'); root.replaceChildren(box); import('/staff-outreach.js').then((screen) => screen.outreachControl(box, { owner: s.me.can.has('settings') }), (error) => say(feedback, error.message, true)); }
   else { const box = el('div'); root.replaceChildren(box); defaultsView(box, { owner: s.me.can.has('settings'), changed: () => { s.all = true; } }); }

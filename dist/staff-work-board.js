@@ -10,7 +10,8 @@ import { act, drop, facts, plural } from '/staff-customer-kit.js';
 import { closeSheet, openSheet } from '/dash-detail.js';
 import { dayAndTime, inUse, isOld, keepPlace, onScreen, onTabOpen, pause, shortList, shortWhen, timeOf, whenFree } from '/staff-desk.js';
 import { canGive, giveItems, givesWork, hasDue, moveTasks, openDue, openGive, openStatus, paintWorkBar, whose, workLater, workName, workToast, you } from '/staff-give.js';
-import { callName, openWork, workSwitch } from '/staff-my-work.js';
+import { helpButton } from '/staff-help.js';
+import { callName, openWork, showWork, workSwitch } from '/staff-my-work.js';
 import { storyList } from '/staff-timeline.js';
 
 const root = document.getElementById('work-board');
@@ -112,6 +113,14 @@ function changed(...kinds) {
   catchUp();
 }
 const mine = (...kinds) => { saves += 1; changed(...kinds); };
+// What one person finished today, for the graph of the team. It is a look, so the choice this browser keeps stays as it was.
+export function showDone(person) {
+  choice = { person, by: '', kind: '', done: 'today' };
+  now = 'done';
+  stale.add('all');
+  if (parts) paintChoice();
+  showWork('board');
+}
 function choose(change) {
   choice = { ...choice, ...change };
   // What I gave to others is with others.
@@ -310,7 +319,7 @@ function build() {
     pick: el('select', { class: 'wk-pick', 'aria-label': 'Which column', onchange: ({ target }) => { now = target.value; paint(); } }), board: el('div', { class: 'crm-board wb-board', role: 'group', 'aria-label': 'The work, by where it stands' }) };
   by.append(option('', 'Anyone'), option('me', 'Me'));
   done.append(...TIMES.map(([value, text]) => option(value, text)));
-  root.replaceChildren(el('div', { class: 'wk-head' }, el('h2', { id: 'work-board-title' }, 'Board ', parts.sub), workSwitch('board'), el('div', { class: 'wk-tools' }, parts.refresh)),
+  root.replaceChildren(el('div', { class: 'wk-head' }, el('h2', { id: 'work-board-title' }, 'Board ', helpButton('board'), ' ', parts.sub), workSwitch('board'), el('div', { class: 'wk-tools' }, parts.refresh)),
     el('div', { class: 'crm-toolbar wb-choice' }, givesWork() ? [personBox, byBox] : null, kindBox, doneBox), parts.said, parts.pick, parts.board, parts.foot, parts.bar);
   paintChoice();
 }

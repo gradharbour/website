@@ -6,7 +6,7 @@
 <meta name="robots" content="noindex"><meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <title>GradHarbour operations</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png"><script src="theme.js"></script><script src="/staff-side.js"></script>
 <link rel="stylesheet" href="hirebridge.css"><link rel="stylesheet" href="portal.css"><link rel="stylesheet" href="/funnel.css"><link rel="stylesheet" href="/dash.css"><link rel="stylesheet" href="/customer-v2.css"><link rel="stylesheet" href="/dash-premium.css"><link rel="stylesheet" href="/dash-polish.css"><link rel="stylesheet" href="/staff-premium.css"><link rel="stylesheet" href="/staff-crm.css">
-<link rel="stylesheet" href="/staff-customers.css"><link rel="stylesheet" href="/staff-jobs-found.css"><link rel="stylesheet" href="/staff-control.css"><link rel="stylesheet" href="/staff-work.css"><link rel="stylesheet" href="/timeline.css"><link rel="stylesheet" href="/staff-outreach.css">
+<link rel="stylesheet" href="/staff-customers.css"><link rel="stylesheet" href="/staff-jobs-found.css"><link rel="stylesheet" href="/staff-control.css"><link rel="stylesheet" href="/staff-work.css"><link rel="stylesheet" href="/timeline.css"><link rel="stylesheet" href="/staff-outreach.css"><link rel="stylesheet" href="/staff-charts.css">
 <script defer src="/account-menu.js"></script>
 <script type="module" src="/staff-see-as.js"></script>
 <script type="module" src="/live.js"></script>
@@ -108,7 +108,7 @@
 </div>
 <div class="s-view" id="customers" data-need="ops" hidden>
 <section class="portal-panel cd" id="customer-progress" data-need="ops" hidden aria-labelledby="customer-progress-title">
-  <div class="cd-head"><div><h2 id="customer-progress-title">Customers</h2><p>Press a name to see their jobs, CVs, details, services and emails, and to work for them.</p></div>
+  <div class="cd-head"><div><h2 id="customer-progress-title" data-help="customers">Customers</h2><p>Press a name to see their jobs, CVs, details, services and emails, and to work for them.</p></div>
     <div class="cd-head-side"><button class="button primary compact" id="cd-new-open" type="button">New customer</button><button class="button secondary compact" id="refresh-progress" type="button">Refresh</button></div></div>
   <div id="cd-new"></div>
   <p id="progress-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
@@ -151,18 +151,18 @@
 <section class="portal-panel aq-panel" id="aq-root"></section>
 </div>
 <div class="s-view" id="hiring-contacts" data-need="ops" hidden>
-<div class="or-bar" id="outreach-bar"></div>
+<div class="hp-line"><div class="or-bar" id="outreach-bar"></div><span data-help="hr-emails"></span></div>
 <section class="portal-panel" id="outreach-panel" aria-label="HR emails"></section>
 <section class="portal-panel is-off" id="hc-root" aria-label="By role"></section>
 </div>
 <div class="s-view" id="messages" data-need="bookings" hidden>
-<div class="crm-seg crm-switch" id="message-switch" role="group" aria-label="Messages to show">
+<div class="hp-line"><div class="crm-seg crm-switch" id="message-switch" role="group" aria-label="Messages to show">
   <button type="button" data-panel="unified-inbox" aria-pressed="true"><span class="crm-long">All in one</span><span class="crm-short">All</span></button>
   <button type="button" data-panel="enquiries" aria-pressed="false"><span>Website</span><span class="crm-col-count" hidden></span></button>
   <button type="button" data-panel="inbox" aria-pressed="false" data-need="ops" hidden><span>Support</span><span class="crm-col-count" hidden></span></button>
   <button type="button" data-panel="mail-drafts" aria-pressed="false" data-need="ops" hidden><span class="crm-long">Emails to approve</span><span class="crm-short">Approve</span><span class="crm-col-count" hidden></span></button>
   <button type="button" data-panel="employer-emails" aria-pressed="false" data-need="ops" hidden><span class="crm-long">Employer emails</span><span class="crm-short">Employers</span><span class="crm-col-count" hidden></span></button>
-</div>
+</div><span data-help="messages"></span></div>
 <section class="portal-panel" id="unified-inbox" aria-label="All in one" data-need="bookings" hidden></section>
 <section class="portal-panel is-off" id="enquiries" aria-labelledby="enquiries-title">
   <h2 id="enquiries-title">Website</h2><p>Every form on the website. Answer in Gmail or on WhatsApp, then press Mark replied.</p>
@@ -200,7 +200,7 @@
   </details>
 </section>
 <section class="portal-panel is-off" id="employer-emails" data-need="ops" hidden aria-labelledby="employer-emails-title">
-  <h2 id="employer-emails-title">Employer emails</h2><p>Answers from employers, out of the customers' job mailboxes. A clear one moves its role by itself. These need a person.</p>
+  <h2 id="employer-emails-title" data-help="employer-emails">Employer emails</h2><p>Answers from employers, out of the customers' job mailboxes. A clear one moves its role by itself. These need a person.</p>
   <button class="button secondary" id="refresh-employer-emails" type="button">Refresh</button>
   <p id="employer-emails-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <ul id="employer-emails-list" class="portal-list" data-compact="6"></ul>
@@ -218,7 +218,7 @@
 </div>
 <div class="s-view" id="tasks" data-need="tasks" hidden>
 <section class="portal-panel" id="task-work">
-  <h2>Tasks</h2><p>Open a task to change it<span class="crm-drag" id="task-drag">, or drag it to another column</span>.</p>
+  <h2 data-help="tasks">Tasks</h2><p>Open a task to change it<span class="crm-drag" id="task-drag">, or drag it to another column</span>.</p>
   <button class="button primary" id="new-task" type="button">New task</button>
   <form class="crm-toolbar" id="task-filters" role="search" aria-label="Filter tasks">
     <div class="crm-seg crm-stay" id="task-views" role="group" aria-label="Show tasks as"><button type="button" data-view="board" aria-pressed="true">Board</button><button type="button" data-view="list" aria-pressed="false">List</button><button type="button" data-view="calendar" aria-pressed="false">Calendar</button></div>
@@ -246,7 +246,7 @@
 </div>
 <div class="s-view" id="workflow" data-need="workflow" hidden>
 <section class="portal-panel" id="workflow-steps">
-  <h2>Workflow</h2><p>Each step from first enquiry to interview, for the whole team or one customer.</p>
+  <h2 data-help="workflow">Workflow</h2><p>Each step from first enquiry to interview, for the whole team or one customer.</p>
   <button class="button secondary" id="refresh-workflow" type="button">Refresh steps</button>
   <div class="crm-row wf-head">
     <label class="wf-customer" for="wf-customer">Workflow for <select id="wf-customer"><option value="">Whole team</option></select></label>
@@ -295,7 +295,7 @@
 </div>
 <div class="s-view" id="whatsapp" data-need="bookings" hidden>
 <section class="portal-panel" id="wa-inbox">
-  <h2>WhatsApp</h2><p id="wa-counts" class="crm-counts" aria-live="polite"></p>
+  <h2 data-help="whatsapp">WhatsApp</h2><p id="wa-counts" class="crm-counts" aria-live="polite"></p>
   <button class="button secondary" id="wa-refresh" type="button">Refresh</button>
   <div class="crm-toolbar harbour-inbox-tools" role="search" aria-label="Filter chats">
     <label class="crm-grow">Search<input id="wa-search" type="search" maxlength="120" autocomplete="off"></label>
@@ -345,7 +345,7 @@
 </div>
 <div class="s-view" id="growth" data-need="ops" hidden>
 <section class="portal-panel" id="funnel" data-need="ops" hidden>
-  <h2>Calls and follow-ups</h2><p>Say how each call went, and get back to the people listed under Follow up today.</p>
+  <h2 data-help="growth">Calls and follow-ups</h2><p>Say how each call went, and get back to the people listed under Follow up today.</p>
   <button class="button secondary" id="refresh-funnel" type="button">Refresh calls</button>
   <p id="funnel-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <div class="growth-pair">
@@ -405,7 +405,7 @@
 </div>
 <div class="s-view" id="team" data-need="audit" hidden>
 <section class="portal-panel" id="access" data-need="team" hidden>
-  <h2>Team access</h2>
+  <h2 data-help="access">Team access</h2>
   <p>Only owners give or take away access. It applies on the person’s next click.</p>
   <ul id="booking-members" class="portal-list" data-compact="6"></ul>
   <p class="portal-feedback" id="access-feedback" role="status" tabindex="-1" hidden></p>
@@ -422,7 +422,7 @@
   <div class="s-see-as" role="group" aria-labelledby="see-as-title"><p><strong id="see-as-title">See Operations as</strong> Look at the pages with a smaller access. Nothing can be changed while you look.</p><div class="portal-actions" id="see-as"></div></div>
 </section>
 <section class="portal-panel" id="computers" data-need="audit" hidden>
-  <h2>Computers</h2>
+  <h2 data-help="computers">Computers</h2>
   <p>A computer of the team finds roles and writes CVs by itself while it is on. Two computers never work for the same customer at once.</p>
   <p id="computer-now" role="status">Loading…</p>
   <p class="portal-feedback" id="computer-feedback" role="status" tabindex="-1" hidden></p>
@@ -466,7 +466,7 @@
 </div>
 <div class="s-view" id="settings" data-need="settings" hidden>
 <section class="portal-panel set-panel" aria-labelledby="settings-title">
-  <h2 id="settings-title">Settings</h2><p>Each row says what is set now. Open a row to change it.</p>
+  <h2 id="settings-title" data-help="settings">Settings</h2><p>Each row says what is set now. Open a row to change it.</p>
   <button class="button secondary" id="refresh-settings" type="button">Refresh settings</button>
   <p id="settings-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <div class="set-list">
@@ -510,7 +510,7 @@
 </div>
 <div class="s-view" id="control" data-need="service" hidden>
 <section class="portal-panel ctl" id="control-panel" data-need="ops" hidden aria-labelledby="control-title">
-  <div class="cd-head"><h2 id="control-title">Control</h2><div id="control-views"></div></div>
+  <div class="cd-head"><h2 id="control-title" data-help="control">Control</h2><div id="control-views"></div></div>
   <p id="control-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <div id="control-root"></div>
 </section>

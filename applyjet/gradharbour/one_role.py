@@ -101,7 +101,7 @@ def sources(d, had=False):
             *(["The confirmed facts of this customer stand above, with an earlier role."] if had else ["--- THE CONFIRMED FACTS OF THIS CUSTOMER ---", facts(), "--- end of the facts ---"]), ""]
 
 
-def to_read(id, d, least, letter, cid, had=False, no=()):
+def to_read(id, d, least, cid, had=False, no=()):
     """The advert, the facts and the questions about them. no: roles like it that the team declined."""
     f = names(d)
     first = f"Lowest score for a CV: {bar(least)}. " if least else ""
@@ -114,13 +114,7 @@ def to_read(id, d, least, letter, cid, had=False, no=()):
         "Letter: no", "Words: sql, excel, power bi", "Top gaps: 1. first gap; 2. second gap", "Lead with: best proof; second proof", "",
         "| Requirement | Importance | Match | Words of the advert | Proof in the facts, or the gap |", "|---|---|---|---|---|",
         "| SQL | critical | Strong | \"strong SQL\" | Wrote SQL queries for the stock report |", "",
-        *([f"The rules for this file stand above, with an earlier role. {first}"] if had else [
-        f"- SCORE, 1 to 5, one honest number: do the facts prove the must-haves, is it their role, level and pay. 4.5 strong, 4 good, under 3.5 weak. {first}One or two extras or one or two years missing is fine.",
-        "- Confidence: High, Medium or Low. Legitimacy: High Confidence, Proceed with Caution or Suspicious (no named employer, no clear duties, junior title with senior duties, pay by invoice).",
-        "- VERDICT: build, or skip. Skip: another field than theirs, a must-have that the facts do not show at all, far too senior, wants another permission or a language they do not have, or not a real opening. Then Why says it in one sentence.",
-        "- Letter: " + ("yes when the advert asks for a cover letter, else no. \"Welcome\" or \"optional\" is no." if letter == "asked" else f"{'yes' if letter == 'always' else 'no'}, the team has set it."),
-        "- Words: the 10 to 25 terms of the advert that count most for this role, in its own spelling: skills, systems, duties, qualifications.",
-        "- 5 to 10 rows, the most important first. Importance: critical (a must, or in the title), high, meaningful, preferred. Match: Strong only with a line of the facts beside it, Partial, or Missing."]), "",
+        *([f"The rules for this file stand above, with an earlier role. {first}"] if had else truth.how("advert")), "",
         f"Then: {RUN} fit {cid} {id}"))
 
 
@@ -170,6 +164,8 @@ def to_write(id, d, cid, note="", asked="", new=False, had=False, told=False):
     """What the writer needs after the advert and the facts: the words that count, the rules with the settings of the team, and the shape.
     asked: the team asked for it, with this note. new: the advert was not shown in this run, so it comes first. told: the rules were shown."""
     f, rec, jd = names(d), truth.record(), read(d.get("jd_file") or "")
+    also = bool(d.get("letter_needed") and not d.get("letter"))
+    truth.written_with(id, {**({} if told else truth.used("cv", "words")), **(truth.used("letter") if also else {})})
     old = read(f["cv"])
     out = [f"WRITE: {head(d)} ({id})"]
     out += [f"THE TEAM ASKED FOR THIS: \"{note}\""] if note else ["THE TEAM ASKED FOR THIS CV."] if asked else []
@@ -177,7 +173,7 @@ def to_write(id, d, cid, note="", asked="", new=False, had=False, told=False):
     out += [f"There is a version already: {ws.path(f['cv'])}. " + ("Change what the team asked for, and keep the rest where it is right." if asked else "Read it, and go on from there.")] if old else []
     out += ["", *truth.words_told(d.get("keywords") or "", jd, rec), "", *(["The rules for a CV stand above, with an earlier role. All of them count."] if told else truth.how("resume")), "",
             f"Write {ws.path(f['cv'])}, in this shape. The titles, employers and dates stay as they are here. The order of the parts, the name and the contact line are made by the builder:", "", shape(rec, jd), ""]
-    if d.get("letter_needed") and not d.get("letter"):
+    if also:
         out += letter_page(d, truth.how("resume"))
     out += ["Before the command, read each number, tool and skill beside the line of the facts that it comes from. The checks compare words, they do not understand them.", "", f"Then: {RUN} check {cid} {id}"]
     return "\n".join(x for n, x in enumerate(out) if x or n and out[n - 1])
@@ -185,7 +181,7 @@ def to_write(id, d, cid, note="", asked="", new=False, had=False, told=False):
 
 def letter_page(d, told=()):
     return [f"A cover letter: {ws.path(names(d)['letter'])}, from \"Dear Hiring Team,\" to \"Kind regards,\" and the name. The name, the contact line and the day above it are put there for you." + (" The rules above count, and:" if told else ""),
-            *(x for x in truth.how("cover_letter") if x not in told), ""]
+            *(x for x in truth.how("cover_letter") if x not in told or x in truth.locked()), ""]
 
 
 def with_head(text):
@@ -197,6 +193,7 @@ def with_head(text):
 
 
 def to_write_letter(id, d, cid, note="", new=False, had=False):
+    truth.written_with(id, truth.used("letter"), letter=True)
     return "\n".join([f"WRITE THE LETTER: {head(d)} ({id})", *([f"THE TEAM ASKED FOR THIS: \"{note}\""] if note else []), "", *(sources(d, had) if new else []),
                       *letter_page(d), f"It says the same as the CV in {d.get('resume_md')}.", "", f"Then: {RUN} check {cid} {id}"])
 

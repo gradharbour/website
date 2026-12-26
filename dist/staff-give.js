@@ -29,7 +29,7 @@ export const mayHave = (role, kind) => !HAS[role] || HAS[role].includes(kind);
 // ---------- Names ----------
 // The part before the @, as in Tasks. When two people share it, the whole address says who it is.
 const shorts = new Map();
-const shortName = (email) => { const name = email.split(/[@.+_-]/)[0]; return name.charAt(0).toUpperCase() + name.slice(1); };
+const shortName = (email) => { const name = email.split(/[@.+_-]/)[0]; if (name === 'applydesk') return 'ApplyJet'; return name.charAt(0).toUpperCase() + name.slice(1); };
 export function workName(email) {
   if (!email) return 'Nobody';
   const short = shortName(email);

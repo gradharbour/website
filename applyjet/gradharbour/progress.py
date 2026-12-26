@@ -176,7 +176,9 @@ def beat(link, store, take=5, force=False):
                     store.renew(cid, gh.batch.WORK, run["id"], time_left(run))
     ends = mark.get("ends") or []
     known = {o["id"] for o in mark.get("orders") or []}
+    news = next(filter(None, map(gh.only_one_side, people)), None) if force else None     # a run begins or ends: often enough
     answer = link.call("POST", "/api/agent/beat", {
+        **({"settings": news} if news else {}),
         "schema": "gradharbour.applyjet.beat.v1", "app": version(), "nextRunAt": mark.get("next"), "since": mark.get("since"), "take": take, "orders": ends,
         "runs": [{"runId": run["id"], "candidateId": who["id"], "email": who["email"], "orderId": next((o["id"] for o in run.get("orders") or [] if o["kind"] in OF_RUN), None),
                   "settingsRev": run.get("rev"), "startedAt": run.get("started"), "step": run.get("step"), "done": len(run.get("ready") or []), "total": run.get("total"),

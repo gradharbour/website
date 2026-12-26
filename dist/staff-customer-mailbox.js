@@ -2,6 +2,7 @@
 // email with one button, and the customer connects their Gmail by themselves (server/connect-link.mjs). The other way is four steps in that mailbox: it forwards to a secret address of its own, and a small helper in it sends what we hand over.
 // Data and rules: server/job-inbox.mjs (GET /api/staff/candidates/:id/job-mailbox); the one page for people is docs/JOB-MAILBOX.md.
 import { api } from '/portal-shared.js';
+import { helpButton } from '/staff-help.js';
 import { act, chip, copyButton, el, facts, later, note, outLink, part, person, when } from '/staff-customer-kit.js';
 
 const TONE = { connected: 'good', silent: 'warn', check: 'warn', waiting: 'info', asked: 'info', stopped: 'warn' };
@@ -89,7 +90,7 @@ function block(pane, first) {
       await send('/google', 'DELETE');
       pane.say(data.revoked ? 'Disconnected. Google has taken our access back too.' : 'Disconnected here. Google did not answer: the customer can also remove our access in their Google account.');
     }) : null;
-    const heading = el('h3', { text: 'Job mailbox', tabindex: '-1' });
+    const heading = el('h3', { text: 'Job mailbox', tabindex: '-1' }, helpButton('job-mailbox'));
     box.replaceChildren(...[el('div', { class: 'cd-ws-row' }, heading, chip(data.word, data.state === 'asked' && mail?.state === 'wrong' ? 'warn' : mailboxTone(data.state))),
       facts([['Address', data.address], mail && ['Connect email', mail.word + ', ' + when(mail.at)], ['Last mail heard', data.heardAt ? when(data.heardAt) : 'None yet'], ['Can send', data.canSend ? 'Yes' : 'No'], data.helper && ['Helper last heard', data.helper.heardAt ? when(data.helper.heardAt) : 'Not yet']]),
       data.by === 'google' ? note('Connected with Google\'s permission. No forwarding is needed.' + (data.canSend ? '' : ' We read this mailbox and do not send from it.')) : null,

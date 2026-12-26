@@ -13,6 +13,7 @@ import { roleStory } from '/staff-timeline.js';
 import { letterLinks } from '/staff-cv-view.js';
 import { pick } from '/staff-pick.js';
 import { givesWork, keepNext, nextRoles, openDue, openGive, whose as whoseName, workName } from '/staff-give.js';
+import { helpButton } from '/staff-help.js';
 import { REASONS, canCloseBlocked, recordsBlocked, needsHands, firstState, asksPosting, readsCode, asksCustomer, answerText, wantsPack, canTick, takesAtOnce, newsOf, cloudLive, cloudControls, showLiveView } from '/staff-apply-queue-rules.js';
 
 let STATES = ['ready-to-decide', 'ready-to-apply', 'needs-person', 'waiting-customer', 'applied', 'reply', 'closed'];
@@ -552,7 +553,7 @@ function rowFor(item) {
   const [bar, more] = actionParts(item);
   const open = opened === item.matchId;
   const details = el('button', { type: 'button', class: 'button secondary compact aq-details', 'aria-expanded': String(open), 'aria-label': 'Details of ' + about, text: 'Details', onclick: () => toggleRole(item) });
-  const side = el('div', { class: 'aq-side' }, item.state === 'ready-to-decide' && !item.cvId ? el('span', { class: 'cd-ws-sub', text: 'No tailored CV yet' }) : null, details, bar);
+  const side = el('div', { class: 'aq-side' }, item.state === 'ready-to-decide' && !item.cvId ? el('span', { class: 'cd-ws-sub', text: 'No tailored CV yet' + (item.employerFull ? ': ' + item.employerFull : '') }) : null, details, bar);
   for (const part of [side, more, kept.forms.get(kept.form), newsLine(item.matchId), codeLine(item), cloudPanel(item), open ? insideOf(item) : null]) if (part) row.append(part);
   if (busy.has(item.matchId)) row.setAttribute('aria-busy', 'true');
   return row;
@@ -566,6 +567,7 @@ function rowNode(item) {
   const from = drawnFrom(item);
   const last = drawn.get(item.matchId);
   if (last?.from === from) return last.row;
+  if (last && last.row === pressedRow) { drawAgain = true; return last.row; } // the finger is on it: drawn when it is lifted, or the press would be lost
   const row = rowFor(item);
   drawn.set(item.matchId, { from, row });
   return row;
@@ -774,6 +776,8 @@ async function showMore(state, all) {
 // ---------- What others change (gh:changed) ----------
 let touched = 0; // when somebody last moved, pressed or typed in the list
 let pressed = false;
+let pressedRow = null; // the role under the finger or the mouse button
+let drawAgain = false;
 let later = 0;
 const QUIET = 1500;
 const calm = () => !pressed && Date.now() - touched > QUIET && !document.querySelector('dialog[open]') && parts.customer.opener.getAttribute('aria-expanded') !== 'true';
@@ -941,8 +945,12 @@ function frame() {
   const toggle = el('div', { class: 'crm-seg harbour-board-toggle', role: 'group', 'aria-label': 'Apply queue layout' },
     ['List', 'Board'].map((label) => el('button', { type: 'button', text: label, 'aria-pressed': 'false', onclick: () => { boardMode = label === 'Board'; limits.clear(); opened = null; tell(''); paint(); } })));
   const list = el('div', { class: 'aq-list-wrap', role: 'region', 'aria-label': 'Apply queue roles' }, el('p', { class: 'cd-ws-sub', text: 'Loading the queue…' }));
-  for (const type of ['pointermove', 'pointerdown', 'wheel', 'keydown']) list.addEventListener(type, () => { touched = Date.now(); if (type === 'pointerdown') pressed = true; }, { passive: true });
-  for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, () => { pressed = false; });
+  for (const type of ['pointermove', 'pointerdown', 'wheel', 'keydown']) list.addEventListener(type, ({ target }) => { touched = Date.now(); if (type === 'pointerdown') { pressed = true; pressedRow = target.closest?.('.aq-row') ?? null; } }, { passive: true });
+  for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, () => {
+    pressed = false;
+    pressedRow = null;
+    if (drawAgain) setTimeout(() => { drawAgain = false; paintRows(); }); // after the click that comes with it
+  });
   // Up and down go from role to role, and Enter opens the one the keyboard is on (its Details button has the focus). In a box, in the CV and in
   // the pack the arrows keep their own work.
   list.addEventListener('keydown', (event) => {
@@ -1007,7 +1015,7 @@ whenStaffReady((session) => {
   readCount(true).catch(() => {});
   const started = new Promise((resolve) => whenViewOpens(root, resolve)).then(async () => {
     const refresh = () => { tell(''); return reload().catch((error) => tell(error.message, true)); };
-    root.replaceChildren(el('h2', { text: 'Apply queue' }), el('p', { text: 'Roles ApplyJet hands to the team. Take a role to work on it; the take lasts 2 hours.' }),
+    root.replaceChildren(el('h2', { text: 'Apply queue' }, helpButton('apply-queue')), el('p', { text: 'Roles ApplyJet hands to the team. Take a role to work on it; the take lasts 2 hours.' }),
       el('button', { type: 'button', class: 'button secondary', text: 'Refresh queue', onclick: refresh }), frame(), ...(me.decides ? [resultsPanel()] : []));
     try {
       const gone = linkedRole() ? await show({ match: linkedRole() }) : false;

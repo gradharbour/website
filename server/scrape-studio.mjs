@@ -5,6 +5,8 @@
 //   - Nothing about a customer goes back: an answer has counts, refused jobs and waiting requests, nothing else.
 //   - One advert, one row, compared by its link without tracking (agentUrlKey). No advert text is kept.
 //   - LinkedIn, Indeed and Glassdoor adverts are marked "by hand": software never applies there.
+//   - What we do not know yet (a field, a language, a board) never stops a job. It is kept in short beside it, and an owner reads one line about it.
+//     Both sides send the number of the contract. A higher or a missing one changes nothing: each side uses what it knows.
 //
 // Routes, agent key:
 //   POST /api/agent/jobs           { event: 'jobs', jobs, gone, read_since?, open?, full?, end? } or { event: 'ping' } -> { ok, counts, rejected, asks, full? }
@@ -35,6 +37,7 @@ const JF_ROLES = 8;
 const JF_ROLE_WORDS = 6;
 const JF_SEEN = 500;
 const JF_HANGS_HOURS = 24;
+const JF_CONTRACT = 2; // 1: the Scrape Studio that sends no number
 
 // ---------- One job ----------
 function jfText(value, max) {
@@ -78,9 +81,70 @@ function jfWords(...texts) {
 // All of it may be missing. A field that is not in the record at all (an older Scrape Studio) leaves what is known as it is; an empty one says
 // that the advert does not tell. An empty "visa" is never shown as a no.
 const JF_LEVELS = ['intern', 'graduate', 'junior', 'mid', 'senior', 'lead', 'head'];
-const jfCodes = (value) => { const text = String(value ?? '').trim().toLowerCase(); return /^[a-z]{2}(?: [a-z]{2}){0,9}$/.test(text) ? text : null; };
+// A code of three letters is a language we have no name for: "de gsw" is "de xx", German or another one.
+const jfCodes = (value) => { const text = String(value ?? '').slice(0, 60).trim().toLowerCase(); return /^[a-z]{2,3}(?: [a-z]{2,3}){0,9}$/.test(text) ? [...new Set(text.split(' ').map((code) => (code.length > 2 ? 'xx' : code)))].join(' ') : null; };
 const JF_FACTS = [['level', 'level', (value) => (JF_LEVELS.includes(value) ? value : null)], ['needs_language', 'needsLanguage', jfCodes], ['written_in', 'writtenIn', jfCodes],
   ['visa', 'visa', (value) => (['offers', 'refuses'].includes(value) ? value : null)]];
+
+// ---------- What we do not know yet ----------
+// The fields of a job in the contract, and those it has always sent that we do not need. Everything else is new.
+const JF_TOLD = new Set(['id', 'title', 'company', 'url', 'verdict', 'domain', 'place', 'mode', 'type', 'pay', 'department', 'apply_url', 'found_on', 'system', 'agency', 'posted', 'until', 'first_seen', 'checked_at',
+  ...JF_FACTS.map(([name]) => name), 'change', 'reason', 'job_id', 'last_seen', 'text', 'description']);
+const JF_NEWS_KINDS = ['field', 'language', 'board', 'level', 'visa'];
+const JF_NEWS_DAYS = 14;
+const JF_NEWS_MOST = 200; // names that are remembered, so a sender gone wrong fills nothing
+const JF_MORE_FIELDS = 40;
+const JF_MORE_BYTES = 2048;
+const JF_MORE_NAME = /^[A-Za-z][\w.-]{0,39}$/;
+const jfBytes = new TextEncoder(), jfRoom = new Uint8Array(1024); // used again and again: fifty jobs with thirty such fields each take 3 ms
+// A value in short. The text of an advert and a person's address or number are never kept, only that there was one.
+function jfShortValue(value) {
+  if (Array.isArray(value)) return value.length > 20 || value.some((one) => one && typeof one === 'object') ? 'a list of ' + value.length : jfShortValue(value.join(', '));
+  if (value && typeof value === 'object') return 'several values';
+  const text = String(value);
+  if (text.length > 300) return 'a long text, not kept';
+  if (text.includes('@') || (/\d\D{0,3}\d/.test(text) && /\d[\d ()./-]{8,}\d/.test(text)) && !/^\d{4}-\d{2}-\d{2}/.test(text)) return 'an address or a number, not kept';
+  return jfText(text, 120);
+}
+// A field that says a person by its name: a name in it is never kept. A number or a yes is.
+const JF_PERSON = /contact|recruit|manager|person|poster|posted_?by|author|interviewer|hiring_?(?:lead|team)|phone|mobile|mail|(?:first|last|full|sur)_?name/i;
+// The unknown fields of one job as they are kept (JSON, at most 2 KB), or null. What is new goes into news: { field: Set, board: Set, ... }.
+function jfUnknown(record, news) {
+  const more = {};
+  let bytes = 2, seen = 0;
+  const keep = (name, value) => {
+    const size = name.length + 6 + jfBytes.encodeInto(/["\\]/.test(value) ? JSON.stringify(value) : value, jfRoom).written;
+    if (bytes + size <= JF_MORE_BYTES) { more[name] = value; bytes += size; }
+  };
+  const tell = (kind, name) => { if (name && news[kind].size < 20) news[kind].add(name); };
+  for (const [name, , read] of JF_FACTS) {
+    const said = typeof record[name] === 'string' ? record[name].trim() : '';
+    if (!said) continue;
+    const codes = name === 'needs_language' || name === 'written_in', odd = codes ? said.slice(0, 60).toLowerCase().split(/[\s,;]+/).filter((code) => code && code !== 'xx' && !(code.length === 2 && FIT_LANGUAGES.has(code))) : read(said) ? [] : [said];
+    if (!odd.length) continue;
+    const short = jfShortValue(said);
+    if (short === null) continue;
+    keep(name, short);
+    if (!short.endsWith(', not kept')) for (const one of odd) tell(codes ? 'language' : name, jfText(one, 40));
+  }
+  const board = jfText(record.system, 40)?.toLowerCase(), plain = board?.replace(/[^a-z0-9]/g, '');
+  if (plain && !HC_JOB_HOSTS.some((host) => host.split('.')[0].startsWith(plain) || plain.startsWith(host.split('.')[0]))) tell('board', board);
+  for (const name of Object.keys(record)) {
+    if (JF_TOLD.has(name) || !JF_MORE_NAME.test(name)) continue;
+    if (++seen > JF_MORE_FIELDS) break;
+    const short = record[name] == null ? null : jfShortValue(record[name]);
+    if (short === null) continue;
+    const value = JF_PERSON.test(name) && !['number', 'boolean'].includes(typeof record[name]) && !short.endsWith(', not kept') ? 'a person, not kept' : short;
+    keep(name, value);
+    tell('field', name);
+  }
+  return bytes > 2 ? JSON.stringify(more) : null;
+}
+// Each name has a row of its own in automation_state, from the day it came first. There already, or too many: nothing is written.
+const JF_NEW = JF_STATE + ':new:';
+const JF_LEARN = `INSERT INTO automation_state (key, value, updated_at) SELECT '${JF_NEW}' || value, '', ?2 FROM json_each(?1) WHERE true
+  LIMIT max(0, ${JF_NEWS_MOST} - (SELECT COUNT(*) FROM automation_state WHERE key > '${JF_NEW}' AND key < '${JF_NEW}~')) ON CONFLICT(key) DO NOTHING`;
+const JF_NEWS = `SELECT substr(key, ${JF_NEW.length + 1}) AS name FROM automation_state WHERE key > '${JF_NEW}' AND key < '${JF_NEW}~' AND updated_at > ?1 ORDER BY updated_at DESC, key`;
 
 // One record of a post checked. Returns { ok: true, row } or { ok: false, id, reason }. Pure: no database.
 function jfCheckJob(record, today) {
@@ -111,7 +175,7 @@ const JF_FIELDS = [['title', 'title'], ['company', 'company'], ['company_site', 
   ['department', 'department'], ['url', 'url'], ['apply_url', 'applyUrl'], ['posted_on', 'postedOn'], ['valid_until', 'validUntil'], ['system', 'system'], ['agency', 'agency'],
   ...JF_FACTS];
 // Kept too, but a change in them alone is no news.
-const JF_MORE = [['studio_id', 'id'], ['found_on', 'foundOn'], ['fresh_on', 'freshOn'], ['checked_at', 'checkedAt'], ['title_words', 'titleWords'], ['more_words', 'moreWords']];
+const JF_MORE = [['studio_id', 'id'], ['found_on', 'foundOn'], ['fresh_on', 'freshOn'], ['checked_at', 'checkedAt'], ['title_words', 'titleWords'], ['more_words', 'moreWords'], ['more_json', 'more']];
 const JF_COLUMNS = [...JF_FIELDS, ...JF_MORE];
 // The whole post is one statement over one JSON list, so fifty jobs cost one database call.
 const JF_UPSERT = `INSERT INTO job_finds (link, ${JF_COLUMNS.map(([column]) => column).join(', ')}, sent_by, received_at, updated_at)
@@ -119,7 +183,7 @@ const JF_UPSERT = `INSERT INTO job_finds (link, ${JF_COLUMNS.map(([column]) => c
     ? `CASE WHEN json_type(value, '$.${key}') IS NULL THEN (SELECT o.${column} FROM job_finds o WHERE o.link = json_extract(value, '$.link')) ELSE json_extract(value, '$.${key}') END` : `json_extract(value, '$.${key}')`)).join(', ')}, ?2, ?3, ?3 FROM json_each(?1) WHERE true
   ON CONFLICT(link) DO UPDATE SET ${JF_COLUMNS.map(([column]) => `${column} = excluded.${column}`).join(', ')}, status = 'open', closed_at = NULL, closed_reason = NULL,
     sent_by = excluded.sent_by, updated_at = excluded.updated_at
-  WHERE job_finds.status <> 'open' OR (${JF_FIELDS.map(([column]) => 'job_finds.' + column).join(', ')}) IS NOT (${JF_FIELDS.map(([column]) => 'excluded.' + column).join(', ')})
+  WHERE job_finds.status <> 'open' OR (job_finds.more_json IS NULL AND excluded.more_json IS NOT NULL) OR (${JF_FIELDS.map(([column]) => 'job_finds.' + column).join(', ')}) IS NOT (${JF_FIELDS.map(([column]) => 'excluded.' + column).join(', ')})
   RETURNING received_at = ?3 AS created`;
 const JF_GONE = `UPDATE job_finds SET status = g.how, closed_at = ?2, closed_reason = g.reason, updated_at = ?2
   FROM (SELECT json_extract(value, '$.link') AS link, json_extract(value, '$.how') AS how, json_extract(value, '$.reason') AS reason FROM json_each(?1)) AS g
@@ -164,7 +228,7 @@ async function jfReceive(request, env, agent) {
     if (error?.status === 413) fail(413, `This post is too large. Send at most ${JF_POST_JOBS} jobs, without the text of the adverts.`);
     throw error;
   }
-  if (data.event === 'ping') return json({ ok: true, asks: await jfAsksFor(db) });
+  if (data.event === 'ping') return json({ ok: true, contract: JF_CONTRACT, asks: await jfAsksFor(db) });
   if (data.event === 'seen') return jfSeen(env, data);
   if (data.event !== 'jobs') fail(422, 'Send the event "jobs", "seen" or "ping".');
   const jobs = data.jobs ?? [];
@@ -178,12 +242,12 @@ async function jfReceive(request, env, agent) {
   if (end && !(Number.isInteger(data.open) && data.open > 0)) fail(422, 'Say in open how many jobs the whole list has, without the refused ones.');
   const today = todayInDublin();
   const rejected = [];
-  const rows = new Map();
+  const rows = new Map(), news = Object.fromEntries(JF_NEWS_KINDS.map((kind) => [kind, new Set()]));
   for (const record of jobs) {
     const check = jfCheckJob(record, today);
     if (!check.ok) rejected.push({ id: check.id, reason: check.reason });
     else if (rows.has(check.row.link)) rejected.push({ id: check.row.id, reason: 'duplicate' });
-    else rows.set(check.row.link, { ...check.row, titleWords: jfWords(check.row.title), moreWords: jfWords(check.row.company, check.row.department, check.row.place) });
+    else rows.set(check.row.link, { ...check.row, more: jfUnknown(record, news), titleWords: jfWords(check.row.title), moreWords: jfWords(check.row.company, check.row.department, check.row.place) });
   }
   const shut = [];
   for (const record of gone) {
@@ -193,7 +257,7 @@ async function jfReceive(request, env, agent) {
   }
   // When it was last here, since when every source was read, and how many open jobs it says should be here.
   const readSince = jfTime(data.read_since);
-  const state = JSON.stringify({ at, agent: agent.name, ...(readSince ? { readSince } : {}), ...(Number.isInteger(data.open) && data.open >= 0 ? { open: data.open } : {}) });
+  const state = JSON.stringify({ at, agent: agent.name, contract: Number.isInteger(data.contract) && data.contract > 0 && data.contract < 1000 ? data.contract : null, ...(readSince ? { readSince } : {}), ...(Number.isInteger(data.open) && data.open >= 0 ? { open: data.open } : {}) });
   const list = JSON.stringify([...rows.values()]);
   const results = await batch(db, [
     stmt(db, JF_UPSERT, list, agent.name, at),
@@ -205,6 +269,8 @@ async function jfReceive(request, env, agent) {
     ...(end ? [stmt(db, JF_MISSING, full, at, data.open)] : []),
     ...fitGoneStatements(db, at), // last: they look at what is closed now
   ]);
+  const learned = JF_NEWS_KINDS.flatMap((kind) => [...news[kind]].map((name) => kind + ' ' + name));
+  if (learned.length) await run(stmt(db, JF_LEARN, JSON.stringify(learned), at));
   await fitClosedRoles(db, (results.at(-1).results || []).map((row) => row.id), at);
   const written = results[0].results || [];
   const ended = [...(results[1].results || []), ...(end ? results[6].results || [] : [])];
@@ -213,7 +279,7 @@ async function jfReceive(request, env, agent) {
     dropped: ended.filter((row) => row.status === 'dropped').length, rejected: rejected.length };
   // One entry for a post that brought news, with numbers only. Sending the same post again changes nothing and logs nothing.
   if (written.length || ended.length) await run(trackActivity(db, 'agent', agent, 'Jobs received from Scrape Studio', agent.name, at, { details: counts }));
-  return json({ ok: true, counts, rejected, asks: (results[3].results || []).map(jfAskOut), ...(full ? { full: { here: results[5].results[0].n } } : {}) });
+  return json({ ok: true, contract: JF_CONTRACT, counts, rejected, asks: (results[3].results || []).map(jfAskOut), ...(full ? { full: { here: results[5].results[0].n } } : {}) });
 }
 
 // ---------- Jobs out, for the agents that prepare applications ----------
@@ -419,16 +485,16 @@ async function jfStaffOne(db, id) {
   if (!/^\d{1,15}$/.test(id)) fail(422, 'Choose a valid job.');
   const { one, list } = readTogether(db);
   const [job, on] = await Promise.all([
-    one(`SELECT ${JF_SELECT}, j.closed_at AS closedAt, j.received_at AS receivedAt, (SELECT COUNT(*) FROM hiring_contacts h WHERE h.company_domain = j.company_site) AS contacts,
+    one(`SELECT ${JF_SELECT}, j.more_json AS more, j.closed_at AS closedAt, j.received_at AS receivedAt, (SELECT COUNT(*) FROM hiring_contacts h WHERE h.company_domain = j.company_site) AS contacts,
       (SELECT COUNT(*) FROM matches m WHERE m.url = j.url) AS onLists FROM job_finds j WHERE j.id = ?`, Number(id)),
     list(`SELECT m.id AS role, m.candidate_id AS customer, ${CUSTOMER_NAME} AS name, c.email FROM job_finds j JOIN matches m ON m.url = j.url JOIN candidates c ON c.id = m.candidate_id ${customerNameJoins('m.candidate_id')}
       WHERE j.id = ? ORDER BY m.created_at DESC LIMIT 50`, Number(id)),
   ]);
   if (!job) fail(404, 'This job is not here any more. It was deleted.');
-  return json({ job: jfView(job), on: on.map(({ email, ...row }) => ({ ...row, name: row.name || email })) });
+  return json({ job: { ...jfView(job), more: jfState(job.more) }, on: on.map(({ email, ...row }) => ({ ...row, name: row.name || email })) });
 }
 
-async function jfStaffList(env, url) {
+async function jfStaffList(env, url, user) {
   const db = env.DB;
   const ask = url.searchParams;
   if (ask.has('job')) return jfStaffOne(db, ask.get('job'));
@@ -469,8 +535,8 @@ async function jfStaffList(env, url) {
   const { one, list } = readTogether(db);
   const filter = where.join(' AND ');
   const at = now();
-  const [jobs, total, counts, state, key, asks, customers, closed] = await Promise.all([
-    list(`SELECT ${JF_SELECT}, j.closed_at AS closedAt, j.received_at AS receivedAt,
+  const [jobs, total, counts, state, key, asks, customers, closed, fresh] = await Promise.all([
+    list(`SELECT ${JF_SELECT}, j.more_json AS more, j.closed_at AS closedAt, j.received_at AS receivedAt,
         (SELECT COUNT(*) FROM hiring_contacts h WHERE h.company_domain = j.company_site) AS contacts,
         (SELECT COUNT(*) FROM matches m WHERE m.url = j.url) AS onLists
       FROM job_finds j WHERE ${filter} ORDER BY j.fresh_on DESC, j.id DESC LIMIT ${JF_PAGE} OFFSET ?${params.length + 1}`, ...params, offset),
@@ -486,10 +552,11 @@ async function jfStaffList(env, url) {
         AND x.removed_at IS NULL AND x.expires_on >= ? AND x.service IN ('${AGENT_KIND_SERVICES.match.join("', '")}'))
       AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = c.id) ORDER BY name COLLATE NOCASE LIMIT 500`, todayInDublin()),
     offset ? null : fitClosedLately(list, at),
+    user.isOwner ? list(JF_NEWS, new Date(Date.parse(at) - JF_NEWS_DAYS * 86400000).toISOString()) : null,
   ]);
   const studio = jfState(state?.value);
   // For one customer every job says what speaks against it, so nobody has to add it to find out.
-  return json({ jobs: jobs.map((job) => ({ ...jfView(job), ...(person?.roles.length ? { against: fitJob(job, person).stop ?? null } : {}) })), total: total.n, counts, studio: { at: studio.at || null, readSince: studio.readSince || null, open: studio.open ?? null, key: key.n > 0 }, asks: asks.map(jfAskOut),
+  return json({ jobs: jobs.map((job) => ({ ...jfView(job), more: jfState(job.more), ...(person?.roles.length ? { against: fitJob(job, person).stop ?? null } : {}) })), total: total.n, counts, studio: { at: studio.at || null, readSince: studio.readSince || null, open: studio.open ?? null, key: key.n > 0, ...(fresh ? { news: fresh.map((row) => row.name), contract: studio.contract || null, ours: JF_CONTRACT } : {}) }, asks: asks.map(jfAskOut),
     ...(customers ? { customers, closed } : {}), ...(customer ? { customer } : {}) });
 }
 
@@ -543,7 +610,7 @@ async function scrapeStudioAgentRoute(request, env, url, agent) {
   }
   if (pathname === '/api/agent/scrapes') {
     if (method !== 'GET') fail(405, 'Use GET to read the requests.');
-    return json({ asks: await jfAsksFor(env.DB) });
+    return json({ contract: JF_CONTRACT, asks: await jfAsksFor(env.DB) });
   }
   const one = pathname.match(/^\/api\/agent\/scrapes\/([^/]+)$/);
   if (one) {
@@ -557,7 +624,7 @@ async function scrapeStudioAgentRoute(request, env, url, agent) {
 async function scrapeStudioStaffRoute(request, env, url, user) {
   const { pathname } = url;
   const method = request.method;
-  if (pathname === '/api/staff/jobs-found' && method === 'GET') return jfStaffList(env, url);
+  if (pathname === '/api/staff/jobs-found' && method === 'GET') return jfStaffList(env, url, user);
   if (pathname === '/api/staff/jobs-found/contacts' && method === 'GET') return jfStaffContacts(env, url);
   if (pathname === '/api/staff/scrapes' && method === 'GET') return json({ asks: (await all(stmt(env.DB, JF_ASKS_LAST))).map(jfAskOut) });
   if (pathname === '/api/staff/scrapes' && method === 'POST') return jfStaffAsk(request, env, user);

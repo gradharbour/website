@@ -145,7 +145,8 @@ const PLAIN = { status: 'submitted', follow: day(2), interview: false, offer: fa
   assert.ok(!Object.values(row(noMail)).join(' ').includes('We wish you well'), 'only the sentence that decided is kept, never the email');
   assert.deepEqual(log(no).filter((action) => /Employer/.test(action)), ['Employer update recorded: not progressing']);
   // A receipt proves the application and nothing else. The day to follow up counts from the last word of the employer.
-  assert.deepEqual(stands(receipt), { ...PLAIN, follow: day(7) });
+  // The email came half an hour ago: just after midnight that was yesterday.
+  assert.deepEqual(stands(receipt), { ...PLAIN, follow: day(7 - 30 / 1440) });
   assert.deepEqual([updates(receipt).map((u) => u.category), tasks(receipt), one('SELECT value FROM automation_state WHERE key = ?', 'applydesk-proof:' + receipt).value], [['received'], [], 'mail']);
   assert.equal(row(receiptMail).answer, 'receipt');
   assert.deepEqual([stands(test).status, stands(test).queue, stands(test).follow, updates(test)[0].category], ['submitted', 'reply', null, 'assessment']);
@@ -288,7 +289,7 @@ const PLAIN = { status: 'submitted', follow: day(2), interview: false, offer: fa
   await press(needsMail, { answer: 'needs' });
   assert.deepEqual([stands(needs).status, stands(needs).queue, updates(needs)[0].category], ['submitted', 'reply', 'info']);
   await press(receiptMail, { answer: 'receipt' });
-  assert.deepEqual([stands(receipt), updates(receipt)[0].category], [{ ...PLAIN, follow: day(7) }, 'received']);
+  assert.deepEqual([stands(receipt), updates(receipt)[0].category], [{ ...PLAIN, follow: day(7 - 30 / 1440) }, 'received']);
   await press(noneMail, { answer: 'nothing' });
   assert.deepEqual([stands(none), updates(none), tasks(none).map((task) => task.status)], [PLAIN, [], ['done']]);
   for (const id of [no, talk, test, offer, needs, receipt, none]) assert.equal(tasks(id).filter((task) => task.title.startsWith('Read this email') && task.status !== 'done').length, 0, 'the question is answered');

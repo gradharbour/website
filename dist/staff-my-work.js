@@ -10,6 +10,7 @@ import { chip, dayLabel, daysSince, dublinDay, el, firstLoad, openCustomer, team
 import { drop, plural } from '/staff-customer-kit.js';
 import { inUse, isOld, onScreen, onTabOpen, pause, shortWhen, timeOf, whenFree } from '/staff-desk.js';
 import { canGive, giveItems, givesWork, hasDue, keepNext, openDue, openGive, paintWorkBar, workLater, workName, workToast } from '/staff-give.js';
+import { helpButton } from '/staff-help.js';
 import { openWorkSettings } from '/staff-work-settings.js';
 
 const root = document.getElementById('my-work-list');
@@ -331,7 +332,7 @@ function build() {
     seg: el('div', { class: 'crm-seg wk-seg', role: 'group', 'aria-label': 'Show' }, kinds.map(([key, text]) => el('button', { type: 'button', 'data-key': key, text, onclick: () => choose(key) }))),
     select: el('select', { 'aria-label': 'Show', class: 'wk-pick', onchange: ({ target }) => choose(target.value) }, kinds.map(([value, text]) => el('option', { value, text }))),
   };
-  root.replaceChildren(el('div', { class: 'wk-head' }, el('h2', { id: 'my-work-title' }, (whom === 'shared' ? 'Without a person' : whom ? workName(whom) + '’s work' : 'My work') + ' ', parts.day),
+  root.replaceChildren(el('div', { class: 'wk-head' }, el('h2', { id: 'my-work-title' }, (whom === 'shared' ? 'Without a person' : whom ? workName(whom) + '’s work' : 'My work') + ' ', whom ? null : helpButton('my-work'), ' ', parts.day),
     workSwitch(whom ? 'team' : 'list'), el('div', { class: 'wk-tools' }, parts.stamp, parts.refresh, whom ? el('button', { type: 'button', class: 'button secondary compact wk-back', text: 'Back to the team', onclick: () => showWork('team') }) : drop('…', settings, { quiet: true, name: 'More for My work' }))),
   el('div', { class: 'wk-sums' }, parts.counts, parts.limit, parts.seg, parts.select), parts.notes, parts.said, parts.body, parts.bar);
 }

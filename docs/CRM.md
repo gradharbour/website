@@ -11,8 +11,8 @@ The server checks the role on every request, so a hidden page or button is never
 | View | What it holds | Owner | Admin | Applications | Bookings |
 | --- | --- | --- | --- | --- | --- |
 | My work | The first page: everything one person has to do, late first, and the shared list of what nobody has. "Bookings" sees website messages, chats and own tasks | Yes | Yes | Own roles, the roles nobody has, own tasks | Yes |
-| Overview (its address stays `#today`) | The numbers, what belongs to the firm and not to one person ("For the firm"), who is behind, the calls of the next 7 days, alerts and recent activity | Yes | Yes | No | No |
-| Pipeline | Applications across customers, with the CV each one used and its score | Yes | Yes | No | No |
+| Overview (its address stays `#today`) | The numbers, a graph of the applications and answers of the last 8 weeks, what belongs to the firm and not to one person ("For the firm"), who is behind, the calls of the next 7 days, alerts and recent activity | Yes | Yes | No | No |
+| Pipeline | Applications across customers, with the CV each one used and its score. What a person should do first stands on top | Yes | Yes | No | No |
 | Apply queue | Every role to decide, to apply for or to check, with its CV, letter, answers and log-in | Yes | Yes | The roles they have or may take, from Ready to apply on | No |
 | Customers | Customer progress with the lead of each customer and LinkedIn links, service access (owners give and remove paid services), the customer’s window (jobs, CVs and scores, employer emails, weekly and monthly reports) | Yes | Yes | No | No |
 | Contacts | Everyone GradHarbour knows in segments, companies, deals, imports and the scraper feed | Yes | Yes | No | No |
@@ -200,6 +200,12 @@ Gmail limits how many emails a free account sends a day. The bridge reports what
 
 ## Applications: CV used and score
 
+**The order and the filters of the Pipeline.** "Do first" is the order it opens with: an interview within three days or an offer to answer, then a follow-up day that has come, then an employer's answer that nobody recorded yet ("Answer to read"), then the newest change. A row that you change keeps its place until the list is read again. Sort has six other orders. "Filters" holds the rarer ones: answer, days without an answer, CV score and lead. The order and every filter stand in the address, so a link shows a colleague the same list.
+
+**The small "?"** beside a heading says in at most 40 words what one does there. All texts stand in `dist/staff-help.js`. It is inside its heading, so everybody sees it only on the pages they may open. When a screen changes, change its text in the same commit: `check-help.mjs` fails when a text is too long, is used nowhere, or names a button that is gone.
+
+**Graphs** (`staff-charts.js`) are drawn in one way everywhere: Overview (applications and answers by week), Team (open and finished work of each person), the customer's window (from found to offer) and the founder report (activity by day, and answers by where the job was found). A bar opens the list it counts, and the number of that list is the same. The bars of the activity by day open nothing, because no page has a list by the day something was written down. "Show as a list" under a graph gives the numbers as a table. With fewer than three points there is a sentence and no graph.
+
 The Pipeline has a **CV** column with the score of the tailored CV; it opens the file. Hover or focus it to see the file name, what the score means, the missing keywords and the cover-letter state; search also matches the CV file name. The CSV adds the team note, CV used, CV score, Score type, Missing keywords, Cover letter, Evidence link and Job link.
 
 A score is one of two kinds, and its label names the scorer: **ATS Hound** gives a CV that ApplyJet tailors points out of 100; **Requirements** is the share of the advert's listed requirements found in the CV, for CVs the application engine writes. An ATS Hound score is judged by the customer's own goal and lowest score (Control), on every screen. Older CVs without a kind count as ATS Hound, except the engine's, which count as Requirements. The two kinds are never averaged together.
@@ -214,7 +220,7 @@ The Customers page starts with six totals (a press shows the customers behind on
 
 **The customer's window** is the same on every screen: every name in Operations opens it over the page, and Escape goes back to where you were. Its address can be sent to a teammate: `/staff#customers?customer=<id or email>&tab=<tab>&job=<role or application>`. The tabs:
 
-- **Overview:** the way from CV to offer (each number opens the work behind it), the weekly goal, what waits for the team, the applying tool (start, pause, its last run, and Settings, which opens the sheet of Control), contact, the team's tasks, and what they sent before they had an account.
+- **Overview:** the CVs in numbers, a graph of the roles from found to offer (each number opens the work behind it), the weekly goal, what waits for the team, the applying tool (start, pause, its last run, and Settings, which opens the sheet of Control), contact, the team's tasks, and what they sent before they had an account.
 - **Jobs applied:** every role, opening on what was applied for. The team changes an application, records a sent one, puts another CV on a role, writes down an employer's email and adds a job. **Edit** under a CV opens its words line by line: a changed CV counts only when every check of facts and score passes, and the older version stays. A role at the interview has an **Interview page**: **Prepare the interview** asks for a draft, a teammate corrects it, and the customer reads it in that application only after **Show it to the customer**.
 - **Details:** the customer's own form, filled in by the team, their CV, the facts a CV may use, and applications on, paused or stopped.
 - **Services:** paid services with their dates, and the work on each.

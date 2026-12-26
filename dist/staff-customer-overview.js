@@ -1,25 +1,27 @@
 // The Overview tab of a customer's window (staff-customer-window.js): the path from CV to offer, this week against the goal, what waits for the
 // team, the switch of the applying tool, how to reach the customer, the team's tasks, and what they sent before they had an account.
 import { api, dateLabel } from '/portal-shared.js';
+import { chart } from '/staff-charts.js';
 import { newTask, whatsappLink } from '/staff-crm-kit.js';
 import { givesWork, openLeads, whose, workName } from '/staff-give.js';
 import { scorer, scoreText } from '/staff-scores.js';
-import { act, applyStatus, average, chip, copyButton, el, engineSave, engineShown, engineStep, facts, fold, later, line, linkedinControl, meter, note, outLink, part, paying, person,
+import { act, applyStatus, average, chip, copyButton, el, engineSave, engineShown, engineStep, facts, fold, later, line, linkedinControl, longDay, meter, note, outLink, part, paying, person,
   plural, reached, shortList, when, words } from '/staff-customer-kit.js';
 
 const DELIVERED = { not_started: 'Not started', in_progress: 'In progress', delivered: 'Delivered' };
 
-// From CV to offer: each step opens the tab it is about.
+// The CVs in numbers, then the way of the roles from found to offer. Each opens the tab it is about, with the list it counts.
 function path(pane, detail) {
   const roles = detail.applications;
   const cv = detail.deliverables.find((item) => item.service === 'cv');
   const scores = roles.filter((item) => item.cvVersionId && Number.isFinite(item.atsScore) && item.atsKind !== 'requirements').map((item) => item.atsScore);
-  const count = (step) => String(roles.filter((item) => reached(item)[step]).length);
-  const steps = [cv ? ['CV rewrite', DELIVERED[cv.status], 'services'] : null, ['Tailored CVs', String(roles.filter((item) => item.cvVersionId).length), 'resume'], scores.length ? [scorer('ats-hound') + ', average', String(average(scores)), 'resume'] : null,
-    ['Roles found', String(roles.length), 'jobs', 'all'], ['Applied', count('submitted'), 'jobs', 'applied'], ['Replied', count('reply'), 'jobs', 'reply'], ['Interviews', count('interview'), 'jobs', 'interview'],
-    ['Offers', count('offer'), 'jobs', 'offer']].filter(Boolean);
-  return el('ol', { class: 'cd-path', 'aria-label': 'From CV to offer' }, steps.map(([label, value, tab, filter]) => el('li', {},
-    el('button', { type: 'button', 'aria-label': label + ': ' + value, onclick: () => pane.go(tab, { filter }) }, el('strong', { text: value }), el('span', { text: label })))));
+  const count = (step) => roles.filter((item) => reached(item)[step]).length;
+  const steps = [cv ? ['CV rewrite', DELIVERED[cv.status], 'services'] : null, ['Tailored CVs', String(roles.filter((item) => item.cvVersionId).length), 'resume'], scores.length ? [scorer('ats-hound') + ', average', String(average(scores)), 'resume'] : null].filter(Boolean);
+  return [el('ol', { class: 'cd-path', 'aria-label': 'Their CVs' }, steps.map(([label, value, tab]) => el('li', {},
+    el('button', { type: 'button', 'aria-label': label + ': ' + value, onclick: () => pane.go(tab) }, el('strong', { text: value }), el('span', { text: label }))))),
+  part('', chart({ id: 'customer', title: 'From found to offer', lying: true, empty: 'No role was found for this customer yet.', parts: [{ name: 'Roles', tone: 'main' }], open: ({ filter }) => pane.go('jobs', { filter }),
+    rows: [['Found', roles.length, 'all'], ['Chosen', count('approved'), 'chosen'], ['Applied', count('submitted'), 'applied'], ['Answered', count('reply'), 'reply'], ['Interviews', count('interview'), 'interview'], ['Offers', count('offer'), 'offer']]
+      .map(([name, value, filter]) => ({ name, n: [value], filter })) }))];
 }
 
 // The settings of the applying tool have one place, the sheet of Control. It opens beside the page, so this window makes room for it.
@@ -74,6 +76,7 @@ function todo(pane) {
 function switches(row, auto) {
   const agreed = row.serviceMode === 'active';
   if (agreed && auto.running) return auto.state === 'running' ? 'On: their applications in Details, and the tool here.' : 'Both switches are on, and still nothing is done.';
+  if (auto.pausedUntil) return 'Paused until ' + longDay(auto.pausedUntil) + '. The tool starts again by itself in the morning of that day' + (agreed ? '.' : ', if their applications are on in Details by then. If not, press Start here later.');
   if (agreed) return 'The tool is off here. Their applications are on in Details.';
   return auto.running ? 'Their applications are off in Details, so nothing is done. The tool is on here.' : 'Their applications are off in Details, and the tool is off here.';
 }

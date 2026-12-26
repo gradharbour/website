@@ -758,7 +758,8 @@ class Limits(World):
 
         other = self.job("p-nora", "Globex")
         (folder / "Letter-globex.pdf").unlink()
-        did, waits, problems = self.push()
+        with unittest.mock.patch.object(gh.pagecount, "soffice", side_effect=SystemExit("LibreOffice was not found")):     # also on a computer that has it
+            did, waits, problems = self.push()
         self.assertEqual((did, problems), ({("match", other): "created"}, []))
         self.assertIn("LibreOffice could not make the PDF of Letter-globex.docx", waits[0])
         cv = self.there("p-nora")["cvs"][1]
