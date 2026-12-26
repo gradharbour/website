@@ -158,9 +158,22 @@ let cv, old;
   assert.equal(results[0].state, 'created', JSON.stringify(results));
   await agent('/api/agent/leases', { ...A, stage: 'tailor' });
   const report = Buffer.from(JSON.stringify({ overall: 86, writer: { cv: 0, words: 0 } })).toString('base64url');
-  const answer = await call({}, '/api/agent/cv', { method: 'PUT', body: pdf, status: 201, headers: { ...bearer, 'content-type': 'application/pdf', 'x-record-key': hex(2), 'x-candidate-id': 'nora', 'x-candidate-email': 'nora@example.com', 'x-job-url': url,
-    'x-content-sha256': createHash('sha256').update(pdf).digest('hex'), 'x-ats-score': '86', 'x-ats-report': report, 'x-filename': 'nora-cv.pdf' } });
+  const upload = (number, more = {}, body = pdf) => call({}, '/api/agent/cv', { method: 'PUT', body, status: 201, headers: { ...bearer, 'content-type': 'application/pdf', 'x-record-key': hex(number), 'x-candidate-id': 'nora', 'x-candidate-email': 'nora@example.com', 'x-job-url': url,
+    'x-content-sha256': createHash('sha256').update(body).digest('hex'), 'x-ats-score': '86', 'x-ats-report': report, 'x-filename': 'nora-cv.pdf', ...more } });
+  // What an employer got before the customer joined was not made with a template of ours.
+  const before = await upload(3, { 'x-past-application': 'true', 'x-ats-report': '' });
+  assert.equal((await call(mate, '/api/staff/cvs/' + before.id)).made, null, 'nothing is said about a CV from before');
+  // A person changed its words, and the tool made the files of it.
+  put("INSERT INTO engine_orders (candidate_id, kind, match_id, state, taken_by, asked_by, asked_at, taken_at, expires_at) SELECT 'nora', 'edit', id, 'taken', 'desk-1', 'mate@example.com', ?1, ?1, '2099-01-01T00:00:00.000Z' FROM matches WHERE candidate_id = 'nora'", at);
+  const order = one("SELECT id FROM engine_orders WHERE kind = 'edit'").id;
+  put('INSERT INTO engine_order_papers (order_id, candidate_id, ask_json) VALUES (?, \'nora\', ?)', order, JSON.stringify({ cvId: before.id }));
+  const edited = await upload(4);
+  assert.deepEqual([(await call(mate, '/api/staff/cvs/' + edited.id)).made.edited], [true], 'it says that a person changed its words');
+  put('DELETE FROM engine_orders WHERE id = ?', order);
+  const answer = await upload(2);
   cv = answer.id;
+  assert.equal((await call(mate, '/api/staff/cvs/' + cv)).made.edited, undefined);
+  put('DELETE FROM application_cv_versions WHERE id IN (?, ?)', before.id, edited.id);
   const { made } = await call(mate, '/api/staff/cvs/' + cv);
   assert.deepEqual([made.by, made.template, made.templateId, made.values['resume.font'], made.values['resume.size.name'], made.writer, made.own, made.open], ['tool', 'House style', house, 'Georgia', 26, { cv: 0, words: 0 }, 0, true]);
   assert.match((await call(mate, '/api/staff/writer-rules/cv/0')).text, /\S/, 'the standard text it was written with can be read');

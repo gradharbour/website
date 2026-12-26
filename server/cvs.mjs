@@ -254,7 +254,7 @@ async function saveTailoredCv(request, env, user, matchId, proof = {}) {
   const clean = user.isAgent ? !proof.past : !(await fileTraces(data, PDF_TYPE)).length;
   await run(stmt(db, 'INSERT INTO cv_cleanup (id, candidate_id, created_at) VALUES (?, ?, ?)', cv.id, match.candidateId, cv.createdAt));
   await env.BUCKET.put(cvKey(cv.id), data, { httpMetadata: { contentType: PDF_TYPE } });
-  const at = now(), made = await cvMadeWith(db, user, match.candidateId);
+  const at = now(), made = await cvMadeWith(db, user, match.candidateId, proof);
   const [saved] = await batch(db, [
     stmt(db, `INSERT INTO application_cv_versions (id, candidate_id, match_id, filename, bytes, created_at, sha256, ats_score,
         ats_kind, ats_detail_json, ats_missing_json, run_id, order_id, made_json)

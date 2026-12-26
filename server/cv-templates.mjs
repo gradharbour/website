@@ -43,9 +43,10 @@ function cvTemplateNo(template, customer) {
 const cvTemplateById = (db, id) => stmt(db, `SELECT ${CV_TEMPLATE_COLUMNS} FROM cv_templates t WHERE t.id = ?`, id).first();
 
 // ---------- What a CV was made with ----------
-// Written down with a new CV: { by: 'tool', app, template: { id, name }, own, values }. own: how many single values of the customer stood over the template.
-// A CV that a person uploads was made elsewhere, so nothing is said about its look.
-async function cvMadeWith(db, user, customer) {
+// Written down with a new CV: { by: 'tool', edited, app, template: { id, name }, own, values }. edited: a person changed its words and the tool made the files. own: how many single values of the customer stood over the template.
+// A CV that a person uploads was made elsewhere, so nothing is said about its look, and nothing at all of one from before the customer joined (past).
+async function cvMadeWith(db, user, customer, { past = false, edited = false } = {}) {
+  if (past) return null;
   if (!user.isAgent) return JSON.stringify({ by: 'person' });
   const { one, list } = readTogether(db);
   const [shared, own, key, templates] = await Promise.all([one("SELECT value FROM crm_settings WHERE key = 'engine'"), one('SELECT settings_json AS json FROM engine_settings WHERE candidate_id = ?', customer),
@@ -53,7 +54,7 @@ async function cvMadeWith(db, user, customer) {
   const everybody = engineShared(shared?.value), mine = engineParse(own?.json), rows = templates.map(cvTemplateRow);
   const chosen = engineTemplate(everybody, mine, rows), settings = engineMerge(everybody, mine, rows);
   const values = cvTemplateFull(settings, settings['resume.template']);
-  return JSON.stringify({ by: 'tool', app: key?.app || null, template: { id: chosen.id, name: chosen.template?.name ?? cvLookName(chosen.id) },
+  return JSON.stringify({ by: 'tool', ...(edited ? { edited } : {}), app: key?.app || null, template: { id: chosen.id, name: chosen.template?.name ?? cvLookName(chosen.id) },
     own: cvTemplateEntries().filter((entry) => Object.hasOwn(mine, entry.key) && engineValue(entry, mine[entry.key]) !== undefined).length, values });
 }
 const cvLookName = (id) => ENGINE_BY_KEY.get('resume.template').choices.find((choice) => choice.value === id)?.label ?? id;
@@ -62,7 +63,7 @@ const cvLookName = (id) => ENGINE_BY_KEY.get('resume.template').choices.find((ch
 function cvMadeView(json, writer, open = false) {
   const made = jsonOr(json, null);
   if (!made && !writer) return null;
-  return { by: made?.by ?? null, app: made?.app ?? null, writer: writer || null, template: made?.template?.name ?? null, own: made?.own ?? 0, ...(open ? { open } : {}), ...(open && made?.values ? { values: made.values, templateId: made.template.id } : {}) };
+  return { by: made?.by ?? null, ...(made?.edited ? { edited: true } : {}), app: made?.app ?? null, writer: writer || null, template: made?.template?.name ?? null, own: made?.own ?? 0, ...(open ? { open } : {}), ...(open && made?.values ? { values: made.values, templateId: made.template.id } : {}) };
 }
 
 // ---------- The page of the templates ----------

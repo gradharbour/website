@@ -701,7 +701,7 @@ async function agentCv(request, env, agent) {
     if (full) fail(409, full + ' for them. Please wait until one closes, or let the team ask for this CV.');
   }
   const saved = await saveTailoredCv(request, env, agent, matchId,
-    { sha256, atsScore: Number(score), atsKind: 'ats-hound', atsDetail: report.detail, atsMissing: report.missing, runId, orderId: order?.id, past });
+    { sha256, atsScore: Number(score), atsKind: 'ats-hound', atsDetail: report.detail, atsMissing: report.missing, runId, orderId: order?.id, past, edited: order?.kind === 'edit' });
   const { cv } = await saved.json();
   await run(agentRecord(db, key, person, 'cv', agent, cv.id));
   return json({ state: 'created', id: cv.id, sha256, atsScore: Number(score), atsReport: Boolean(report.detail) }, 201);

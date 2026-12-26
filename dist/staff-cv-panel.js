@@ -101,7 +101,8 @@ export function writtenWith(made) {
   if (made?.by === 'person') return 'Uploaded by hand';
   if (made?.by === 'site') return 'Made on the website';
   const own = Object.entries(made?.writer || {}).filter(([name, number]) => number && TEXTS[name]).map(([name, number]) => TEXTS[name] + ' ' + number);
-  return !made?.writer ? UNKNOWN : made.writer.cv ? own.join(', ') : ['Standard text', ...own].join(', ');
+  const text = !made?.writer ? '' : made.writer.cv ? own.join(', ') : ['Standard text', ...own].join(', ');
+  return made?.edited ? [text, 'changed by hand'].filter(Boolean).join(', ').replace(/^c/, 'C') : text || UNKNOWN;
 }
 export const templateOf = (made) => (made?.by === 'person' ? 'Of the uploaded file' : made?.by === 'site' ? 'Of the website' : made?.template ? made.template + (made.own ? ', ' + plural(made.own, 'own value') : '') : UNKNOWN);
 // The two lines. Owners and admins open the text and the template (made.open), other people read the names.
