@@ -216,6 +216,8 @@ try {
     assert.deepEqual(await page.run(`[...document.querySelectorAll('${T} .ch-plot li')].map((node) => node.innerText.replace(/\\s+/g, ' ').trim())`), ['Without a person 1', 'Anna 2 2', 'Olga (you) 1 1'], 'somebody with nothing is not in it');
     assert.doesNotMatch(await page.text(T), /\b0\b/, 'nobody is told that they did nothing');
     await fits(page, T, phone);
+    // Two things that hold nothing of each other stay two bars, each with its own list, under or beside the name.
+    assert.deepEqual(await page.run(`(() => { const row = [...document.querySelectorAll('${T} .ch-plot li')][1], name = row.querySelector('.ch-label').getBoundingClientRect(), bars = [...row.querySelectorAll('button')].map((node) => node.getBoundingClientRect()); return [bars.length, bars[1].top >= bars[0].bottom, name.left <= bars[0].left + 1 && (name.bottom <= bars[0].top + 1 || name.right <= bars[0].left + 1), bars[0].width > row.getBoundingClientRect().width * .6]; })()`), [2, true, true, true]);
     await page.click(T + ' .ch-plot button[aria-label^="Anna"][aria-label*="finished"]');
     await page.until("document.querySelector('#work-board .wb-col[data-stage=done] .crm-col-count')?.textContent === '2'", 'the column Done of Anna');
     await page.sees('#work-board .wb-col[data-stage="done"]', 'Task t5');

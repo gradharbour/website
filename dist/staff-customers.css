@@ -466,7 +466,7 @@ body.staff-page .cb-tile strong { font: 700 32px/1.1 var(--font); letter-spacing
 body.staff-page .cb-tile-name { font-size: 14px; font-weight: 600; }
 body.staff-page .cb-tile-more { color: var(--d-ink-2); font-size: 13px; overflow-wrap: anywhere; }
 body.staff-page .cb-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
-body.staff-page .cb-grid > .cd-later { min-width: 0; }
+body.staff-page .cb-grid > .cd-later { align-content: stretch; min-width: 0; }
 @container cb (min-width: 800px) { body.staff-page .cb-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @container cb (min-width: 800px) and (max-width: 1149.9px) { body.staff-page .cb-grid > :is(:has(> .ch:not(.is-lying)), .cd-later) { grid-column: span 2; } }
 @container cb (min-width: 1150px) {

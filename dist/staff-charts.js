@@ -65,7 +65,7 @@ export function plotOf({ id, label = null, parts, rows, open = null, lying = fal
     const text = says(row, parts, apart ? at : undefined), room = share('--h', row.n[at] / top, el('span', { class: 'ch-room' }, !lying && row.n[at] && (!dense || row.n[at] === most) ? el('b', { text: number(row.n[at]) }) : null, bar(row, at)));
     return tip(press(text, open && row.n[at] ? () => open(row, apart ? at : 0) : null, { class: 'ch-cell' }, lying ? [apart ? null : name(row, index), room, el('span', { class: 'ch-side' }, el('b', { text: number(row.n[at]) }), part(row) ? el('span', { class: 'ch-share', text: part(row) }) : null)] : [room, name(row, index)]), text);
   };
-  const plot = el('ol', { class: 'ch-plot' + (dense ? ' is-dense' : '') + (!dense && rows.length > 7 ? ' is-many' : '') + (apart ? ' is-apart' : '') + (parts[1] && !apart || side ? ' has-share' : ''), 'aria-label': label }, rows.map((row, index) => el('li', { class: isNow(row) ? 'is-now' : null },
+  const plot = el('ol', { class: 'ch-plot' + (dense ? ' is-dense' : '') + (!dense && rows.length > 7 ? ' is-many' : '') + (apart ? ' is-apart' : '') + (side ? ' has-share has-side' : parts[1] && !apart ? ' has-share' : ''), 'aria-label': label }, rows.map((row, index) => el('li', { class: isNow(row) ? 'is-now' : null },
     apart ? [name(row, index), el('span', { class: 'ch-cells' }, parts.map((_, at) => (zeros || row.n[at] ? cell(row, index, at) : null)))] : cell(row, index, 0))));
   share('--n', rows.length, plot);
   // One stop of the Tab key for a graph; the arrow keys go from bar to bar, Home and End to the first and the last.
