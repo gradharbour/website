@@ -250,7 +250,7 @@ async function saveTailoredCv(request, env, user, matchId, proof = {}) {
   if (proof.sha256 && proof.sha256 !== sha256) fail(422, 'The CV file does not match the SHA-256 that was sent with it.');
   // A file of the tool that says what made it is refused. What an employer got before the customer joined stays as it was, and a person may upload what
   // they have: such a CV is not marked as checked, and then its other files are kept as they come too.
-  if (user.isAgent && !proof.past) await refuseTraces(data, PDF_TYPE);
+  if (user.isAgent && !proof.past) await refuseTraces(data, PDF_TYPE, proof.name);
   const clean = user.isAgent ? !proof.past : data.length <= 2 * 1024 * 1024 && !(await fileTraces(data, PDF_TYPE)).length; // a larger one costs more than a request has
   await run(stmt(db, 'INSERT INTO cv_cleanup (id, candidate_id, created_at) VALUES (?, ?, ?)', cv.id, match.candidateId, cv.createdAt));
   await env.BUCKET.put(cvKey(cv.id), data, { httpMetadata: { contentType: PDF_TYPE } });
@@ -290,7 +290,7 @@ async function saveTailoredCv(request, env, user, matchId, proof = {}) {
 
 // Attaches the Word copy of a tailored CV version (the caller checked who may). The same file again is a duplicate; a
 // different file, or any file once the job's application is recorded (the CV is locked), is refused.
-async function saveTailoredCvDocx(request, env, user, versionId, sha256) {
+async function saveTailoredCvDocx(request, env, user, versionId, sha256, name = '') {
   const db = env.DB;
   if (contentType(request) !== DOCX_TYPE) fail(415, 'Upload a Word (.docx) CV.');
   if (!env.BUCKET) fail(503, 'CV storage is temporarily unavailable.');
@@ -303,7 +303,7 @@ async function saveTailoredCvDocx(request, env, user, versionId, sha256) {
   if (version.docxSha256 === sha256) return json({ state: 'duplicate', id: versionId, sha256, filename: version.docxFilename });
   if (version.docxSha256) fail(409, 'This CV already has a different Word copy. Upload a new tailored CV instead.');
   if (version.locked) fail(409, 'The submitted CV is already locked.');
-  if (version.checked) await refuseTraces(data, DOCX_TYPE);
+  if (version.checked) await refuseTraces(data, DOCX_TYPE, name);
   const filename = cvDocxName(request);
   const key = cvDocxKey(versionId);
   await env.BUCKET.put(key, data, { httpMetadata: { contentType: DOCX_TYPE } });

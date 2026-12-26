@@ -782,12 +782,14 @@ class Limits(World):
         folder = self.home / "clients" / "nora-byrne" / "resumes"
 
         def change(path, **parts):
+            was = path.stat()
             with zipfile.ZipFile(path) as z:
                 kept = {n: z.read(n) for n in z.namelist()}
             kept.update({k.replace("__", "/") + ".xml": v for k, v in parts.items()})
             with zipfile.ZipFile(path, "w") as z:
                 for n, data in kept.items():
                     z.writestr(n, data)
+            os.utime(path, ns=(was.st_atime_ns, was.st_mtime_ns))        # its PDF stays, also on a computer without LibreOffice
         job = self.job("p-nora", "Acme Foods")
         letter = folder / "Letter-acme-foods.docx"
         change(letter, docProps__app=b"<Properties><Application>Microsoft Office Word</Application></Properties>")

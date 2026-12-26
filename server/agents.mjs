@@ -701,7 +701,7 @@ async function agentCv(request, env, agent) {
     if (full) fail(409, full + ' for them. Please wait until one closes, or let the team ask for this CV.');
   }
   const saved = await saveTailoredCv(request, env, agent, matchId,
-    { sha256, atsScore: Number(score), atsKind: 'ats-hound', atsDetail: report.detail, atsMissing: report.missing, runId, orderId: order?.id, past, edited: order?.kind === 'edit' });
+    { sha256, atsScore: Number(score), atsKind: 'ats-hound', atsDetail: report.detail, atsMissing: report.missing, runId, orderId: order?.id, past, edited: order?.kind === 'edit', name: person.name });
   const { cv } = await saved.json();
   await run(agentRecord(db, key, person, 'cv', agent, cv.id));
   return json({ state: 'created', id: cv.id, sha256, atsScore: Number(score), atsReport: Boolean(report.detail) }, 201);
@@ -720,7 +720,7 @@ async function agentCvDocx(request, env, agent, versionId) {
   const mine = await stmt(db, `SELECT 1 AS ok FROM application_cv_versions v JOIN agent_records r ON r.result_id = v.id AND r.kind = 'cv'
     AND r.candidate_id = v.candidate_id WHERE v.id = ? AND v.candidate_id = ? AND r.agent = ?`, versionId, person.candidateId, agent.name).first();
   if (!mine) fail(404, 'This CV was not found among the ones this agent uploaded for this person.');
-  return saveTailoredCvDocx(request, env, agent, versionId, sha256);
+  return saveTailoredCvDocx(request, env, agent, versionId, sha256, person.name);
 }
 
 // The cover letter's text for a tailored CV this agent uploaded for this person (audit item 42): the apply pack shows it and the
