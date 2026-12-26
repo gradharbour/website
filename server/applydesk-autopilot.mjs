@@ -1863,6 +1863,7 @@ async function applydeskMailboxHealth(env, at = now(), { limit = 3 } = {}) {
     FROM job_mailboxes b JOIN applydesk_autopilot a ON a.candidate_id = b.candidate_id AND a.running = 1 JOIN candidates c ON c.id = b.candidate_id
     ${CUSTOMER_NAME_JOINS} LEFT JOIN automation_state s ON s.key = 'applydesk-mbox:' || b.candidate_id
     WHERE b.disconnected_at IS NOT NULL AND (s.value IS NULL OR s.value <= ?1) AND NOT ${CONNECT_TEAM_ENDED('b')}
+      AND NOT (COALESCE(s.value, '') >= b.disconnected_at AND ${CONNECT_OWN_ENDED('b')})
       AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = b.candidate_id)
     ORDER BY b.disconnected_at, b.candidate_id LIMIT ?2`, applydeskHoursAgo(at, APPLYDESK_MBOX_HOURS), limit));
   for (const row of rows) {

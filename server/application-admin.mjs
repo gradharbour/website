@@ -90,10 +90,10 @@ async function servicePrivateRoute(request, env, url, user) {
       stmt(reads,'SELECT asked_at AS askedAt,opened_at AS openedAt,used_at AS connectedAt,ended_at AS endedAt FROM connect_links WHERE candidate_id=?',user.id).first(),
     ]);
     return new Response(JSON.stringify({exportedAt:now(),account:{email,name:user.name||null},addresses,profile,searchPreferences,links,permission,
-      permissionEvents,draft,cv,cvs,matches,decisionEvents,work,
-      // Who of the team recorded an application, and its words about an offer, stay with the team.
-      applications:applications.map(({recorded_by,offer_terms,offer_until,...row})=>row),statusEvents,
-      applicationUpdates:applicationUpdates.map(({meeting_json,...row})=>({...row,meeting:meeting_json ? JSON.parse(meeting_json) : null})),jobMail,employerEmails,feedback,availabilityReplies,mailbox,connectEmail,
+      permissionEvents,draft,cv,cvs:cvs.map(row=>({...row,atsKind:row.atsKind==='ats-hound' ? 'cv-check' : row.atsKind})),matches,decisionEvents,work,
+      // Who of the team recorded an application, an employer's update or a follow-up, and the team's words about an offer, stay with the team. So does the name of the tool that scored a CV.
+      applications:applications.map(({recorded_by,followed_up_by,offer_terms,offer_until,...row})=>row),statusEvents,
+      applicationUpdates:applicationUpdates.map(({meeting_json,added_by,...row})=>({...row,meeting:meeting_json ? JSON.parse(meeting_json) : null})),jobMail,employerEmails,feedback,availabilityReplies,mailbox,connectEmail,
       services,deliverables,sessions,support,supportReplies,emails,forms:{enquiries,leads,introCalls},jobAccounts,collectLinks,roleSteps,applicationSupport,
       applicationSessions:applicationSessions.map(row=>({...row,proofScreenshot:Boolean(row.proofScreenshot)})),formEntries,applicationNotes,workRuns,setups,checklist,inboundMail,facts,interviewPages:interviewPages.map(row=>({...row,page:JSON.parse(row.page)})),emailsToEmployers,emailsToEmployersWords:outreachOwnWords(employerWords),
       contactRecord,activity:activity.map(row=>({...row,action:ourTools(row.action),by:row.by==='agent'?'system':row.by}))},null,2),{headers:{

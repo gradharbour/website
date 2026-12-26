@@ -267,7 +267,7 @@ ApplyJet (`applydesk-autopilot.mjs`, `details-checklist.mjs`):
 | `details-tick:<candidateId>:<item>` | A ticked item of the details checklist | Yes |
 | `mailbox-silent:<candidateId>` | The lead was told that this job mailbox is silent. Goes with the next mail | Yes |
 | `google-connections` | How many people ever connected a Gmail, for Google's limit of 100. A number and no names | No |
-| `mailbox-ended:<candidateId>` | The team pressed "Disconnect" for the mailbox connected at this time, so nobody is asked to connect it again | Yes |
+| `mailbox-ended:<candidateId>` | The team pressed "Disconnect" for the mailbox connected at this time, so nobody is asked to connect it again. With ` customer` behind the time the customer pressed it on the dashboard, and gets one email about it, not one a day | Yes |
 | `job-inbox-on`, `job-inbox-unknown` | When the first mail came to a `jobs+` address, and how many came to one that does not exist | No |
 | `engine-settings:<computer>` | Which settings of our list this computer's ApplyJet does not know yet, and which it has that are not in our list (`engine-link.mjs`). Names of settings only | No |
 | `details-ask:<candidateId>:<Dublin date>` | Marker so the "open items" email goes once a day | Yes |

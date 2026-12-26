@@ -601,6 +601,27 @@ const readAll = async () => { write("DELETE FROM automation_state WHERE key LIKE
   await call('/api/staff/connect-emails', { method: 'POST', data: { customers: null, preview: true }, using: { ...env, GRADHARBOUR_GOOGLE_CLIENT_ID: '' } }, 503);
 }
 
+// ---------- Two ways to the same mailbox ----------
+{
+  // Asked for with many others, so the email waits. The customer connects on the dashboard first: the email, with a link that is over by then, does not go.
+  await customer('vera'); await customer('wim');
+  write("DELETE FROM automation_state WHERE key = 'google-connections'"); // the 100 of the section before
+  write("DELETE FROM service_mail WHERE candidate_id IN ('vera', 'wim')");
+  await call('/api/staff/connect-emails', { method: 'POST', data: { customers: ['vera', 'wim'] } });
+  await mailbox('vera', 'vera@example.com', { since: iso(0.0001) });
+  await inside.deliver(env, origin); await inside.deliver(env, origin);
+  assert.deepEqual(['vera', 'wim'].map((id) => sent.filter((mail) => mail.to === id + '@example.com' && mail.subject === 'Connect your job email').length), [0, 1]);
+  assert.match(one("SELECT bridge_error AS error FROM service_mail WHERE candidate_id = 'vera'").error, /^Not sent: /);
+  // Back from Google the page opens at the mailbox. At the top of Details nobody on a phone sees what became of it.
+  assert.match((await raw('/api/application-service/mailbox/callback?state=x&code=y', { headers: person('vera') })).headers.get('location'), /\/dashboard\?mailbox=unconnected#mailbox$/);
+  // The customer ends it with the own button: one email, in case it was a mistake, and not one every day. The task of the lead stays.
+  write("INSERT INTO applydesk_autopilot (candidate_id, running, updated_by, updated_at) VALUES ('vera', 1, 'x', ?)", iso(0));
+  await call('/api/application-service/mailbox/disconnect', { method: 'POST', headers: person('vera') });
+  for (const days of [0.01, 1.1, 2.2, 3.3]) await inside.health(env, iso(days));
+  assert.equal(sent.filter((mail) => mail.to === 'vera@example.com' && mail.subject === 'Reconnect your job email').length, 1, 'whoever ended it is asked once');
+  assert.equal(one("SELECT COUNT(*) AS n FROM staff_tasks WHERE candidate_id = 'vera' AND status = 'todo' AND title LIKE '%reconnect job email%'").n, 1);
+}
+
 // ---------- Nothing leaks ----------
 // Everything above, looked at once more: no link, no permission of Google and no value of ours is in an answer, the log or the activity log, and no address of a wrong Gmail anywhere.
 {

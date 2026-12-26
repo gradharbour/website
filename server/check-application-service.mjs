@@ -873,8 +873,10 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
   const keysOf=value=>value&&typeof value==='object' ? Object.entries(value).flatMap(([key,inner])=>[...(Array.isArray(value)?[]:[key]),...keysOf(inner)]) : [];
   assert.deepEqual([...new Set(keysOf(copy))].filter(key=>/score|ats|fit|cap$|limit|settings|rule|missing|eval|verdict|draft_|^draftAt$/i.test(key)).sort(),
     ['atsKind','atsMissing','atsScore','avgAts','dailyCap','score'],'these were in it before, and no other joined them');
-  assert.deepEqual([copy.cvs.map(cv=>[cv.id,cv.atsScore,cv.atsKind,cv.atsMissing]),copy.workRuns.map(run=>[run.found,run.built,run.avgAts]),copy.forms.leads.map(lead=>lead.score)],
-    [[['tcv-91c7e2',71,'ats-hound',['Kubernetes']]],[[3,2,72]],[73]]);
+  assert.deepEqual([copy.cvs.map(cv=>[cv.id,cv.atsScore,cv.atsMissing]),copy.workRuns.map(run=>[run.found,run.built,run.avgAts]),copy.forms.leads.map(lead=>lead.score)],
+    [[['tcv-91c7e2',71,['Kubernetes']]],[[3,2,72]],[73]]);
+  // Who of the team wrote something down (a private address), and the name of the tool that scored a CV, are not about the customer.
+  assert.deepEqual([[...new Set(keysOf(copy))].filter(key=>/(?:_by|[a-z]By)$/.test(key)),copy.cvs[0].atsKind],[[],'cv-check']);
   assert.doesNotMatch(text,/Lowest fit|Follow up after|Draft: Zenobia|overall|Title fits|jobs\.example\.com\/found/,'no setting, no draft, no job that was only suggested to the team, and not how a score came about');
   assert.deepEqual(copy.activity.map(row=>row.action).sort(),['Facts confirmed','Job applications daily cap set to 17','Job applications daily cap set to 17','Match added','Signed in'],
     'the log has the daily limit, as before, and no line about the tool');

@@ -107,6 +107,8 @@ async function connectAgainLink(env, id, mail, at) {
 }
 // The team ended the connection itself (automation_state 'mailbox-ended:<customer>', with the day it was connected): nobody is asked to connect it again. b: job_mailboxes.
 const CONNECT_TEAM_ENDED = (b) => `EXISTS (SELECT 1 FROM automation_state e WHERE e.key = 'mailbox-ended:' || ${b}.candidate_id AND e.value = ${b}.connected_at)`;
+// The customer ended it with the own button (the same key, the value with ' customer' behind it): one email, in case it was a mistake, and no more after that.
+const CONNECT_OWN_ENDED = (b) => `EXISTS (SELECT 1 FROM automation_state e WHERE e.key = 'mailbox-ended:' || ${b}.candidate_id AND e.value = ${b}.connected_at || ' customer')`;
 // "Disconnect" of the team: given back to Google, and wiped here also when Google does not answer.
 async function connectTeamEnd(env, id, user, at) {
   const db = env.DB, row = await jobMailboxRow(db, id);
@@ -120,10 +122,12 @@ async function connectTeamEnd(env, id, user, at) {
   try { return await jobGoogleRevoke(await jobDecrypt(env, row)); } catch { return false; }
 }
 // The address of the button in an email that goes out now: { link, address }. An email for a link that is over: null for a connect email, which then does not go, and no link for a
-// reconnect email, which leads to the dashboard as before.
+// reconnect email, which leads to the dashboard as before. When a mailbox was connected in the meantime, neither goes.
 async function connectMailLink(env, row, origin) {
   const none = row.kind === 'connect' ? null : { link: '' };
-  const link = await stmt(env.DB, 'SELECT token_hash AS hash FROM connect_links WHERE mail_id = ? AND ended_at IS NULL AND used_at IS NULL', row.id).first();
+  const link = await stmt(env.DB, `SELECT l.token_hash AS hash, EXISTS (SELECT 1 FROM job_mailboxes b WHERE b.candidate_id = l.candidate_id AND b.connected_at > l.asked_at) AS connected
+    FROM connect_links l WHERE l.mail_id = ? AND l.ended_at IS NULL AND l.used_at IS NULL`, row.id).first();
+  if (link?.connected) return null; // the customer was faster, with the button on the dashboard
   if (!link || !jobMailboxEnabled(env) || !(await applydeskEligible(env.DB, row.candidate_id)).ok) return none;
   const who = await jobMailboxExpected(env, row.candidate_id);
   for (const token of await connectTokens(env, row.id)) if (await connectHash(token) === link.hash) return { link: origin + CONNECT_PATH + token, address: who.expected };

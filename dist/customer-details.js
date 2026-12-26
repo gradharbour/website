@@ -347,7 +347,7 @@ disconnect.addEventListener('click', async () => {
   } catch (error) { tell(boxSaid, error.message, true); }
   disconnect.disabled = false;
 });
-// Back from Google: /dashboard?mailbox=connected#profile. The address loses the note, so a reload does not say it again.
+// Back from Google: /dashboard?mailbox=connected#mailbox. The address loses the note, so a reload does not say it again.
 const address = new URL(location.href);
 const came = address.searchParams.get('mailbox');
 if (came) {
@@ -407,6 +407,9 @@ use('details', (details) => {
   if (me.fixed) for (const control of view.querySelectorAll('input, select, textarea, button:not(.cp-link)')) control.disabled = true;
   // A new customer starts with the first part that is not finished.
   if (first && !details.complete && !me.fixed && details.cv) groups.find((group) => openItems(group).length)?.box.setAttribute('open', '');
+  // An address can name one part of this page (#mailbox). It has its place only now, with everything above it drawn.
+  const part = first && !view.hidden && location.hash.length > 1 ? byId(location.hash.slice(1).split('?')[0]) : null;
+  if (part && part !== view && view.contains(part)) part.scrollIntoView({ block: 'start' });
   first = false;
 }, (error) => byId('details-problem').replaceChildren(problem('details', error)));
 use('progress', showState);

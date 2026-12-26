@@ -241,6 +241,12 @@ try {
     await picture(page, 'connect-wrong-' + size);
     assert.deepEqual(page.problems, []);
     await page.close();
+    // Back from Google the customer reads the answer without looking for it: the page moves there once everything above it is drawn.
+    const back = await start(dan, '/dashboard?mailbox=wrong#mailbox', shape);
+    await back.sees('#mailbox-said', 'This is another Gmail than the one we apply with.');
+    await back.until("(() => { const at = document.getElementById('mailbox-said').getBoundingClientRect(); return document.getElementById('details-parts').checkVisibility() && at.height > 0 && at.top >= 0 && at.bottom <= innerHeight; })()", 'the answer of Google on the screen');
+    assert.deepEqual(back.problems, []);
+    await back.close();
     // The first customer: a Gmail to log in with, no email for applications, and a forwarding address that never heard a mail.
     const mia = 'mia' + size, theirs = mia + '@example.com';
     people[mia] = person(mia);
