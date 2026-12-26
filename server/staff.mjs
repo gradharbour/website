@@ -310,7 +310,9 @@ async function listEnquiries(db, query, whose = null) {
       FROM public_enquiries e WHERE ${others} AND ${shown} AND (?8 IS NULL OR e.created_at < ?8 OR (e.created_at = ?8 AND e.id > ?9)) AND ${found}
       ORDER BY e.created_at DESC, e.id LIMIT ?10`, ...params, afterDate, afterId, ENQUIRY_PAGE_SIZE + 1)),
     stmt(db, `SELECT COALESCE(SUM(${shown}), 0) AS total, COALESCE(SUM(e.spam_status = 'spam'), 0) AS spam,
-      (SELECT COUNT(*) FROM public_enquiries WHERE workflow_status = 'new' AND spam_status <> 'spam') AS waiting
+      (SELECT COUNT(*) FROM public_enquiries WHERE workflow_status = 'new' AND spam_status <> 'spam') AS waiting,
+      (SELECT COUNT(*) FROM support_messages m WHERE NOT EXISTS (SELECT 1 FROM support_replies r WHERE r.message_id = m.id)) AS support,
+      (SELECT COALESCE(SUM(${WA_NEEDS_REPLY}), 0) FROM wa_chats c WHERE c.state IN ('waiting', 'human')) AS whatsapp
       FROM public_enquiries e WHERE ${others} AND ${found}`, ...params).first(),
     // Bots and fake, throwaway or misspelled email addresses are refused, so only their daily counts exist.
     all(stmt(db, 'SELECT name, SUM(total) AS total FROM crm_daily_counts WHERE (? IS NULL OR day >= ?) AND (? IS NULL OR day <= ?) GROUP BY name',
@@ -327,7 +329,7 @@ async function listEnquiries(db, query, whose = null) {
       phone, whatsapp: crmWhatsApp(phone), callId: call?.id || null };
   });
   const last = enquiries.at(-1);
-  return { enquiries, total: counts?.total || 0, waiting: counts?.waiting || 0, spam: counts?.spam || 0,
+  return { enquiries, total: counts?.total || 0, waiting: counts?.waiting || 0, alsoWaiting: { support: counts?.support || 0, whatsapp: counts?.whatsapp || 0 }, spam: counts?.spam || 0,
     blocked: Object.fromEntries(blocked.map((row) => [row.name, row.total])), held: Object.fromEntries(held.map((row) => [row.name, row.total])),
     from: range.from, to: range.to,
     next: rows.length > ENQUIRY_PAGE_SIZE ? { before: last.createdAt, after: last.id } : null };

@@ -107,6 +107,8 @@ async function connectAgainLink(env, id, mail, at) {
 }
 // The team ended the connection itself (automation_state 'mailbox-ended:<customer>', with the day it was connected): nobody is asked to connect it again. b: job_mailboxes.
 const CONNECT_TEAM_ENDED = (b) => `EXISTS (SELECT 1 FROM automation_state e WHERE e.key = 'mailbox-ended:' || ${b}.candidate_id AND e.value = ${b}.connected_at)`;
+// The customer ended it with the own button (the same key, the value with ' customer' behind it): one email, in case it was a mistake, and no more after that.
+const CONNECT_OWN_ENDED = (b) => `EXISTS (SELECT 1 FROM automation_state e WHERE e.key = 'mailbox-ended:' || ${b}.candidate_id AND e.value = ${b}.connected_at || ' customer')`;
 // "Disconnect" of the team: given back to Google, and wiped here also when Google does not answer.
 async function connectTeamEnd(env, id, user, at) {
   const db = env.DB, row = await jobMailboxRow(db, id);
@@ -120,10 +122,12 @@ async function connectTeamEnd(env, id, user, at) {
   try { return await jobGoogleRevoke(await jobDecrypt(env, row)); } catch { return false; }
 }
 // The address of the button in an email that goes out now: { link, address }. An email for a link that is over: null for a connect email, which then does not go, and no link for a
-// reconnect email, which leads to the dashboard as before.
+// reconnect email, which leads to the dashboard as before. When a mailbox was connected in the meantime, neither goes.
 async function connectMailLink(env, row, origin) {
   const none = row.kind === 'connect' ? null : { link: '' };
-  const link = await stmt(env.DB, 'SELECT token_hash AS hash FROM connect_links WHERE mail_id = ? AND ended_at IS NULL AND used_at IS NULL', row.id).first();
+  const link = await stmt(env.DB, `SELECT l.token_hash AS hash, EXISTS (SELECT 1 FROM job_mailboxes b WHERE b.candidate_id = l.candidate_id AND b.connected_at > l.asked_at) AS connected
+    FROM connect_links l WHERE l.mail_id = ? AND l.ended_at IS NULL AND l.used_at IS NULL`, row.id).first();
+  if (link?.connected) return null; // the customer was faster, with the button on the dashboard
   if (!link || !jobMailboxEnabled(env) || !(await applydeskEligible(env.DB, row.candidate_id)).ok) return none;
   const who = await jobMailboxExpected(env, row.candidate_id);
   for (const token of await connectTokens(env, row.id)) if (await connectHash(token) === link.hash) return { link: origin + CONNECT_PATH + token, address: who.expected };
@@ -183,7 +187,7 @@ async function connectManyRoute(request, env, url, user) {
 }
 
 // ---------- The page ----------
-const CONNECT_ASK = 'Write to <a href="mailto:' + COMPANY_EMAIL_DEFAULT + '">' + COMPANY_EMAIL_DEFAULT + '</a>';
+const connectAsk = (env) => 'Write to <a href="mailto:' + serviceMailReplyTo(env) + '">' + serviceMailReplyTo(env) + '</a>';
 const CONNECT_TRY = (token) => '<p><a href="' + CONNECT_PATH + token + '">Try again</a></p>';
 // The small page of the links in our emails (mailLinkPage), with two things of its own: no address goes on to another site, and the button may lead to Google.
 function connectPage(request, status, title, lines, more = {}) {
@@ -193,14 +197,14 @@ function connectPage(request, status, title, lines, more = {}) {
   for (const [name, value] of Object.entries(more)) page.headers.set(name, value);
   return page;
 }
-const connectDead = (request, more) => connectPage(request, 404, 'This link does not work any more', ['<p>Is your Gmail connected already? Then there is nothing more to do. If not, ask us for a new one. ' + CONNECT_ASK + ' or answer our email.</p>'], more);
+const connectDead = (request, env, more) => connectPage(request, 404, 'This link does not work any more', ['<p>Is your Gmail connected already? Then there is nothing more to do. If not, ask us for a new one. ' + connectAsk(env) + ' or answer our email.</p>'], more);
 
 async function connectLinkPage(request, env, url) {
   if (!['GET', 'HEAD', 'POST'].includes(request.method)) return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD, POST' } });
   try {
     const db = env.DB, link = await connectLinkOf(env, url.pathname.slice(CONNECT_PATH.length));
-    if (!link) return connectDead(request);
-    if (!jobMailboxEnabled(env)) return connectPage(request, 503, 'This is not possible right now', ['<p>Please try again later. ' + CONNECT_ASK + ' when it does not work tomorrow.</p>']);
+    if (!link) return connectDead(request, env);
+    if (!jobMailboxEnabled(env)) return connectPage(request, 503, 'This is not possible right now', ['<p>Please try again later. ' + connectAsk(env) + ' when it does not work tomorrow.</p>']);
     if (request.method === 'POST') return await connectStart(request, env, url, link);
     if (request.method === 'GET' && !link.openedAt) await run(stmt(db, 'UPDATE connect_links SET opened_at = ?2 WHERE token_hash = ?1 AND opened_at IS NULL', link.hash, now()));
     return connectPage(request, 200, 'Connect your job email', ['<p>We use <strong>' + outreachHtml(link.expected) + '</strong> for your job applications. Choose this address at Google, no other one.</p>',
@@ -245,7 +249,7 @@ async function connectCallback(request, env, url) {
     // Used already (a phone loads the page again when somebody comes back to it), too late, another browser, or an older tab. The cookie stays: it can belong to a newer tab.
     if (!claimed) return page(400, 'This page is over', 'Did it say "Connected" before? Then all is done. If not, open the link in our email again. Stay in one browser, and finish at Google within ' + CONNECT_MINUTES + ' minutes.', true, {});
     const link = await connectLinkOf(env, token);
-    if (!link || link.id !== claimed.id) return connectDead(request, over);
+    if (!link || link.id !== claimed.id) return connectDead(request, env, over);
     if (!code || code.length > 2000) return page(200, 'Nothing is connected', 'You closed the page of Google, or chose Cancel there.');
     const result = await jobMailboxFinish(env, link.id, { code, verifier: claimed.verifier, origin: url.origin });
     if (result.is === 'ok') {
@@ -259,8 +263,8 @@ async function connectCallback(request, env, url) {
     // The page tells the customer what to do. The team reads in the activity log that it was tried.
     if (['unticked', 'failed'].includes(result.is)) await run(trackActivity(db, 'visitor', { ...ACTIVITY_VISITOR }, result.is === 'failed' ? 'Job mailbox: Google gave no connection' : 'Job mailbox: reading was not allowed at Google', link.id, now(), { candidateId: link.id }));
     if (result.is === 'unticked') return page(200, 'Reading was not allowed', 'Nothing was connected. At Google, tick the box that lets us read your email, then continue.');
-    if (result.is === 'taken') return page(200, 'This address can not be connected', CONNECT_ASK + ', and we help you.', false);
-    if (result.is === 'ended') return connectDead(request, over);
+    if (result.is === 'taken') return page(200, 'This address can not be connected', connectAsk(env) + ', and we help you.', false);
+    if (result.is === 'ended') return connectDead(request, env, over);
     return page(200, 'Google did not answer', 'Nothing was connected. Please try again in a few minutes.');
   } catch (error) {
     console.error('Connect answer failed:', error?.name || 'Error');

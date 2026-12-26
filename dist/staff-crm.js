@@ -37,15 +37,17 @@ const messages = {
 const ownList = { feedback: messages.feedback, reload: () => loadMessages() };
 
 // How many website messages are still new (spam left out): on the Messages tab in the menu and on the switch in Messages.
-export function showWaiting(total) {
+// The menu counts what the page shows as "Needs a reply": the website, WhatsApp, and the questions of customers for those who may read them.
+export function showWaiting({ waiting, alsoWaiting } = {}) {
   const tab = messages.tab;
-  if (Number.isInteger(total)) panelCount('enquiries', total);
+  if (Number.isInteger(waiting)) panelCount('enquiries', waiting);
+  const total = waiting + (alsoWaiting?.whatsapp || 0) + (me.can.has('ops') ? alsoWaiting?.support || 0 : 0);
   if (!tab || !Number.isInteger(total)) return;
   let badge = tab.querySelector('.s-count');
   if (!badge) tab.append(badge = el('span', { class: 's-count' }));
   badge.hidden = !total;
   badge.textContent = total > 99 ? '99+' : String(total);
-  tab.setAttribute('aria-label', total ? 'Messages, ' + total + ' new' : 'Messages');
+  tab.setAttribute('aria-label', total ? 'Messages, ' + total + (total === 1 ? ' waits' : ' wait') : 'Messages');
 }
 
 // How many wait is on the switch above the list (showWaiting), so it is not said again here.
@@ -240,7 +242,7 @@ async function loadMessages({ append = false, fresh = true, news = null } = {}) 
     const [result, kit] = await Promise.all([shared('/api/staff/contact?' + query, { fresh }), templates().catch(() => null)]);
     if (ticket !== m.ticket || (news && !news())) return false;
     m.kit = kit;
-    showWaiting(result.waiting);
+    showWaiting(result);
     showCounts(result);
     // After news a message that says the same keeps its row, with what is open in it.
     const before = new Map(news ? [...m.list.children].map((row) => [row.said, row]) : []);
@@ -299,7 +301,7 @@ function startMessages() {
   m.countFilters = foldFilters(m.filters, () => [m.status.value !== 'all', m.form.value !== 'all', m.spam.value !== 'hide', m.whose.value, m.dates.describe()].filter(Boolean).length);
   // The number in the menu is there from the start. The list itself, and the reply templates its buttons need, wait until the list is
   // opened: both ask for the same page of messages, so opening it in the first minute asks nothing twice.
-  const countWaiting = () => shared('/api/staff/contact?status=all&form=all&spam=hide').then(({ waiting }) => showWaiting(waiting), () => {});
+  const countWaiting = () => shared('/api/staff/contact?status=all&form=all&spam=hide').then(showWaiting, () => {});
   countWaiting();
   onTabOpen(m.list, () => { if (isOld(m.askedAt)) loadMessages({ fresh: false }); });
   document.addEventListener('gh:open-message', ({ detail }) => { if (detail?.name) showMessagesFor(detail.name, detail.id); });

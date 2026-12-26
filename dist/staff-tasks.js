@@ -488,7 +488,7 @@ function taskForm(data, task, comments, prefill = {}) {
         loadTasks();
         return true;
       } catch (error) {
-        sayWhy(feedback, tasks.feedback, error);
+        if (!await newer(error)) sayWhy(feedback, tasks.feedback, error);
         return false;
       }
     });
@@ -527,6 +527,35 @@ function taskForm(data, task, comments, prefill = {}) {
     addItem.click();
   });
   drawChecklist();
+
+  // Somebody else changed the task while this sheet was open: what they changed comes into the form, what is typed here stays. Without this the next
+  // save wrote the old words back over theirs. True when both changed the same box: then the sheet says so before a save replaces theirs.
+  const boxes = () => [['title', 'the title', title], ['notes', 'the notes', notes], ['status', 'the status', status], ['priority', 'the priority', priority], ['dueOn', 'the due date', due],
+    ['projectId', 'the project', project, 'projectName'], ...(knows ? [['contactEmail', 'who it is about', contact.field]] : []), ...(manage ? [['assignee', 'who has it', assignee]] : [])];
+  function takeNewer(fresh) {
+    const both = [];
+    for (const [key, words, box, label] of boxes()) {
+      const was = String(task[key] || '').trim(), now = fresh[key] || '', here = String(box.value).trim();
+      if (now === was || here === now) continue;
+      if (here !== was) { both.push(words); continue; }
+      if (box.tagName === 'SELECT' && ![...box.options].some((option) => option.value === now)) box.append(el('option', { value: now, text: fresh[label] || now }));
+      if (key === 'contactEmail') contact.fill(now); else box.value = now;
+    }
+    Object.assign(task, fresh);
+    checklist = task.checklist.map((item) => ({ text: item.text, done: item.done }));
+    drawChecklist();
+    showQuick();
+    if (both.length) say(feedback, 'Both of you changed ' + both.join(' and ') + '. Yours is still here: saving again replaces what they wrote.', true);
+    return both.length > 0;
+  }
+  // The save was refused because of that. False when it was something else.
+  async function newer(error) {
+    if (!task || error.status !== 409) return false;
+    const fresh = await api('/api/staff/tasks/' + encodeURIComponent(task.id)).catch(() => null);
+    if (!fresh) return false;
+    if (!takeNewer(fresh.task)) say(feedback, 'Someone else changed this task. What they changed is here now, and yours is kept. Look at it and press again.', true);
+    return true;
+  }
 
   const save = el('button', { type: 'submit', class: 'button primary', text: task ? 'Save changes' : 'Create task' });
   const actions = el('div', { class: 'portal-actions' }, save);
@@ -620,18 +649,18 @@ function taskForm(data, task, comments, prefill = {}) {
       return true;
     } catch (error) {
       refused = true;
-      sayWhy(feedback, tasks.feedback, error);
+      if (!await newer(error)) sayWhy(feedback, tasks.feedback, error);
       return false;
     } finally {
       resume(refused ? feedback : null);
     }
   }
   form.addEventListener('submit', (event) => { event.preventDefault(); store(); });
-  const talk = task ? commentsBox(task, comments) : null;
+  const talk = task ? commentsBox(task, comments, takeNewer) : null;
   return task ? [about, form, talk.box] : [form];
 }
 
-function commentsBox(task, comments) {
+function commentsBox(task, comments, takeNewer) {
   const item = (comment) => el('li', {}, el('p', { class: 'crm-meta', text: nameOf(comment.author) + ' · ' + when(comment.createdAt) }), el('p', { text: comment.body }));
   const list = el('ol', { class: 'crm-comments' }, comments.length ? comments.map(item) : el('li', { class: 'crm-none', text: 'No comments yet.' }));
   const text = el('textarea', { rows: '3', maxlength: '2000' });
@@ -639,7 +668,7 @@ function commentsBox(task, comments) {
   const feedback = el('p', { class: 'portal-feedback', role: 'status', tabindex: '-1', hidden: true });
   const form = el('form', { class: 'portal-form' }, el('label', {}, 'New comment', text), post, feedback);
   form.addEventListener('submit', (event) => { event.preventDefault(); if (text.value.trim()) send(post); else text.focus(); });
-  // Adds the comment that is typed. True when none is left, so the sheet can close. pressed: the button that asked for it.
+  // Adds the comment that is typed. True when none is left and nobody else changed the same box, so the sheet can close. pressed: the button that asked for it.
   async function send(pressed) {
     if (post.disabled) return false;
     const body = text.value.trim();
@@ -648,9 +677,9 @@ function commentsBox(task, comments) {
     let refused = false;
     try {
       await api('/api/staff/tasks/' + encodeURIComponent(task.id) + '/comments', { method: 'POST', data: { body } });
-      // A comment changes the task's "updated" time, so the sheet takes the fresh task before the next save.
+      // A comment changes the task's "updated" time, so the sheet takes the fresh task before the next save, with what somebody else changed in it.
       const fresh = await api('/api/staff/tasks/' + encodeURIComponent(task.id));
-      Object.assign(task, fresh.task);
+      if (takeNewer(fresh.task)) refused = true;
       list.replaceChildren(...fresh.comments.map(item));
       text.value = '';
       say(feedback, 'Comment added.');

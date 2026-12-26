@@ -49,20 +49,21 @@ const outreachMinute = (id, day) => [...(id + day)].reduce((sum, letter) => (sum
 // What the team wrote down (applydesk_autopilot.outreach_json), and what the mailbox can do.
 const OUTREACH_CUSTOMER_SQL = `SELECT c.id, ${CUSTOMER_NAME} AS name, ${applicationEmailSql('c')} AS mailbox, c.lead_email AS lead, x.running, x.outreach_json AS json, json_extract(ap.profile_json, '$.roles') AS roles, json_extract(ap.profile_json, '$.city') AS city,
     json_extract(ap.profile_json, '$.exclusions') AS exclusions, json_extract(ap.profile_json, '$.currentEmployer') AS worksAt, (SELECT v.id FROM candidate_cvs v WHERE v.candidate_id = c.id ORDER BY v.created_at DESC LIMIT 1) AS cv,
-    i.helper_since AS helperSince, i.helper_version AS helperVersion, i.helper_heard_at AS helperHeardAt, i.heard_at AS heardAt, i.helper_key_hash IS NOT NULL AS helper, (SELECT value FROM automation_state WHERE key = 'outreach-stop:' || c.id) AS stopped,
+    i.helper_since AS helperSince, i.helper_version AS helperVersion, i.helper_heard_at AS helperHeardAt, i.heard_at AS heardAt, i.helper_key_hash IS NOT NULL AS helper, EXISTS (SELECT 1 FROM job_mailboxes g WHERE g.candidate_id = c.id AND g.disconnected_at IS NULL) AS reads, (SELECT value FROM automation_state WHERE key = 'outreach-stop:' || c.id) AS stopped,
     COALESCE(instr((SELECT f.confirmed_text FROM customer_facts f WHERE f.candidate_id = c.id), json_extract(x.outreach_json, '$.from')), 0) > 0 AS proven
   FROM candidates c ${customerNameJoins('c.id')} LEFT JOIN applydesk_autopilot x ON x.candidate_id = c.id LEFT JOIN job_inboxes i ON i.candidate_id = c.id`;
+const OUTREACH_NOT_RUNNING = 'ApplyJet is not running for this customer';
 const outreachList = (value) => (Array.isArray(value) ? value : String(value || '').split(/[,;\n]+/)).map((one) => outreachLine(one, 160)).filter(Boolean);
 function outreachCustomer(row, at) {
   const own = jsonOr(row.json, {}) || {}, employer = own.employer || outreachLine(row.worksAt, 120), noJob = /^(?:none|no|n\/a|-|not working|unemployed)$/i.test(employer);
-  const mailbox = !row.helper ? 'No job mailbox is connected' : !own.yesOn ? 'The written yes for the mailbox is missing' : row.stopped ? 'The mailbox stopped: ' + row.stopped : row.helperSince > outreachDaysAgo(at, OUTREACH_NEW_DAYS) ? 'The mailbox is new and waits until ' + formDate(outreachDaysAgo(row.helperSince, -OUTREACH_NEW_DAYS).slice(0, 10))
+  const mailbox = row.running !== 1 ? OUTREACH_NOT_RUNNING : !row.helper ? (row.reads ? 'The job mailbox is connected for reading only. To send, it needs the forwarding as well' : 'No job mailbox is connected') : !own.yesOn ? 'The written yes for the mailbox is missing' : row.stopped ? 'The mailbox stopped: ' + row.stopped : row.helperSince > outreachDaysAgo(at, OUTREACH_NEW_DAYS) ? 'The mailbox is new and waits until ' + formDate(outreachDaysAgo(row.helperSince, -OUTREACH_NEW_DAYS).slice(0, 10))
     : !row.helperHeardAt || row.helperHeardAt < applydeskHoursAgo(at, 48) ? 'The helper in the mailbox is silent' : !row.heardAt || row.heardAt < outreachDaysAgo(at, JOBS_SILENT_DAYS) ? 'Its forwarding is silent, so a no would not reach us' : '';
   return { ...row, on: own.on !== false, own, employer: noJob ? 'none' : employer, result: row.proven && own.result ? own.result : '', resultLost: Boolean(own.result && !row.proven), waits: mailbox,
     leave: [...(noJob || !employer ? [] : [employer]), ...outreachList(own.leaveOut), ...outreachList(row.exclusions)].map((name) => ({ name, key: hcCompanyKey(name), site: hcSite(hcDomain(name)), plain: outreachPlainKey(name) })),
     fields: [...new Set(outreachList(row.roles).map(hcFunction).filter((one) => one && one !== 'people'))] };
 }
 // Why nothing is planned for a customer, or ''. A missing mailbox is no reason: those emails wait.
-const outreachLeftOut = (customer, may) => (!may?.ok ? may?.reason || BLOCK_SERVICE_OFF : customer.running !== 1 ? 'ApplyJet is not running for this customer' : !customer.on ? 'HR emails are off for this customer'
+const outreachLeftOut = (customer, may) => (!may?.ok ? may?.reason || BLOCK_SERVICE_OFF : customer.running !== 1 ? OUTREACH_NOT_RUNNING : !customer.on ? 'HR emails are off for this customer'
   : !customer.employer ? '"Works now at" is empty: write the company or choose "No job now"' : !String(customer.name || '').trim() ? 'The customer has no name' : '');
 // The company a customer works at, and those they or the team left out: the same name, one name that begins with the other, or the website that carries it.
 function outreachKeptOut(customer, firm) {

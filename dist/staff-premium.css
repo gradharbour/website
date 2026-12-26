@@ -7,7 +7,7 @@ body.staff-page .s-view:not(.is-active) { display: none; }
 body.staff-page .s-view.is-active {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 540px), 1fr)); gap: 12px; align-items: start;
 }
-body.staff-page :is(#today, #pipeline).is-active { grid-template-columns: minmax(0, 1fr); }
+body.staff-page :is(#today, #pipeline, #control, #hiring-contacts).is-active { grid-template-columns: minmax(0, 1fr); }
 body.staff-page :is(.s-view, .d-card, .portal-panel) { scroll-margin-top: 84px; }
 @media (max-width: 1199px) { body.staff-page :is(.s-view, .d-card, .portal-panel) { scroll-margin-top: 128px; } }
 

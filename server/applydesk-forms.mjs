@@ -279,29 +279,28 @@ const RESULTS_DAYS = 90;
 async function applydeskResults(env, user) {
   const db = env.DB;
   const since = new Date(Date.now() - RESULTS_DAYS * 86400000).toISOString();
-  const rows = await all(stmt(db, `SELECT m.url, m.source, m.decision, m.decline_reason AS declineReason, a.status AS status, ${firstReachSql('interview')} AS interviewAt, ${firstReachSql('offer')} AS offerAt
-    FROM matches m LEFT JOIN applications a ON a.match_id = m.id WHERE m.created_at >= ? ORDER BY m.created_at DESC LIMIT 20000`, since));
+  // Counted by the database for each source and site: at 20,000 roles the counting alone took more time than the plan gives a request.
+  // Counted by whether it was ever reached: an interview that became an offer or a no was still an interview (QA 23 Dec 2026).
+  // An offer counts as an interview too, and so does an employer's message: the same rule as Overview and Reporting (firstReachSql).
+  const { list } = readTogether(db);
+  const [rows, reasons] = await Promise.all([
+    list(`SELECT source, site, COUNT(*) AS found, COUNT(CASE WHEN decision = 'approved' THEN 1 END) AS approved, COUNT(CASE WHEN decision = 'declined' THEN 1 END) AS declined,
+        COUNT(status) AS applied, COUNT(interviewAt) AS interviews, COUNT(offerAt) AS offers, COUNT(CASE WHEN status = 'rejected' THEN 1 END) AS rejected
+      FROM (SELECT m.source, substr(m.url, 1, instr(substr(m.url || '/', 9), '/') + 7) AS site, m.decision, a.status, ${firstReachSql('interview')} AS interviewAt, ${firstReachSql('offer')} AS offerAt
+        FROM matches m LEFT JOIN applications a ON a.match_id = m.id WHERE m.created_at >= ?) GROUP BY source, site`, since),
+    list(`SELECT COALESCE(NULLIF(decline_reason, ''), 'not-recorded') AS reason, COUNT(*) AS count FROM matches WHERE created_at >= ? AND decision = 'declined' GROUP BY 1`, since),
+  ]);
   const tally = (keyOf) => {
     const groups = new Map();
     for (const row of rows) {
       const name = keyOf(row);
       const g = groups.get(name) || { name, found: 0, approved: 0, declined: 0, applied: 0, interviews: 0, offers: 0, rejected: 0 };
-      g.found++;
-      if (row.decision === 'approved') g.approved++;
-      if (row.decision === 'declined') g.declined++;
-      if (row.status) g.applied++;
-      // Counted by whether it was ever reached: an interview that became an offer or a no was still an interview (QA 23 Dec 2026).
-      // An offer counts as an interview too, and so does an employer's message: the same rule as Overview and Reporting (firstReachSql).
-      if (row.interviewAt) g.interviews++;
-      if (row.offerAt) g.offers++;
-      if (row.status === 'rejected') g.rejected++;
+      for (const what of ['found', 'approved', 'declined', 'applied', 'interviews', 'offers', 'rejected']) g[what] += row[what];
       groups.set(name, g);
     }
     return [...groups.values()].sort((a, b) => b.found - a.found || a.name.localeCompare(b.name));
   };
-  const reasons = new Map();
-  for (const row of rows) if (row.decision === 'declined') { const r = row.declineReason || 'not-recorded'; reasons.set(r, (reasons.get(r) || 0) + 1); }
   return json({ since: since.slice(0, 10), days: RESULTS_DAYS,
-    bySource: tally((row) => row.source || 'Not recorded'), bySystem: tally((row) => applydeskSystemOf(row.url)),
-    declineReasons: [...reasons].map(([reason, count]) => ({ reason, label: APPLYDESK_DECLINE_REASONS[reason] || 'Not recorded', count })).sort((a, b) => b.count - a.count) });
+    bySource: tally((row) => row.source || 'Not recorded'), bySystem: tally((row) => applydeskSystemOf(row.site)),
+    declineReasons: reasons.map(({ reason, count }) => ({ reason, label: APPLYDESK_DECLINE_REASONS[reason] || 'Not recorded', count })).sort((a, b) => b.count - a.count) });
 }

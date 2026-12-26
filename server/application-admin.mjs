@@ -32,7 +32,7 @@ async function servicePrivateRoute(request, env, url, user) {
       stmt(reads,'SELECT * FROM candidate_search_preferences WHERE candidate_id=?',user.id).first(),
       mine('SELECT id,company,role,location,url,notes,decision,created_at,decided_at FROM matches WHERE candidate_id=? ORDER BY created_at'),
       mine('SELECT match_id,decision,occurred_at FROM match_decision_events WHERE candidate_id=? ORDER BY occurred_at'),
-      mine('SELECT application_id,source,category,sender,subject,received_at,meeting_json,added_by,created_at FROM application_updates WHERE candidate_id=? ORDER BY received_at'),
+      mine('SELECT application_id,source,category,sender,subject,received_at,meeting_json,created_at FROM application_updates WHERE candidate_id=? ORDER BY received_at'),
       mine('SELECT e.work_id,e.category,e.subject,e.received_at FROM job_mail_events e JOIN delegated_work d ON d.id=e.work_id WHERE d.candidate_id=? ORDER BY e.received_at'),
       mine('SELECT work_id,value,at FROM job_feedback WHERE candidate_id=?'),
       mine('SELECT work_id,address,reply_to,subject,availability,status,created_at FROM availability_replies WHERE candidate_id=?'),
@@ -54,7 +54,7 @@ async function servicePrivateRoute(request, env, url, user) {
       mine(`SELECT q.match_id AS matchId,m.company,m.role,q.state,q.reason,q.route,q.decided_at AS decidedAt,q.state_at AS stateAt
         FROM applydesk_queue q LEFT JOIN matches m ON m.id=q.match_id WHERE q.candidate_id=? ORDER BY q.state_at`),
       stmt(reads,`SELECT running,daily_cap AS dailyCap,team_decides AS teamDecides,team_consent_at AS teamConsentAt,team_consent_channel AS teamConsentChannel,
-        team_confirmed_at AS teamConfirmedAt,started_at AS startedAt,updated_at AS updatedAt FROM applydesk_autopilot WHERE candidate_id=?`,user.id).first(),
+        team_confirmed_at AS teamConfirmedAt,started_at AS startedAt,paused_until AS pausedUntil,updated_at AS updatedAt FROM applydesk_autopilot WHERE candidate_id=?`,user.id).first(),
       mine(`SELECT match_id AS matchId,route,state,pause_reason AS pauseReason,approved_at AS approvedAt,closed_reason AS closedReason,created_at AS createdAt,
         closed_at AS closedAt,proof_key IS NOT NULL AS proofScreenshot FROM applydesk_cloud_sessions WHERE candidate_id=? ORDER BY created_at`),
       mine('SELECT started_at AS startedAt,finished_at AS finishedAt,found,built,avg_ats AS avgAts FROM applydesk_runs WHERE candidate_id=? ORDER BY started_at'),
@@ -90,10 +90,10 @@ async function servicePrivateRoute(request, env, url, user) {
       stmt(reads,'SELECT asked_at AS askedAt,opened_at AS openedAt,used_at AS connectedAt,ended_at AS endedAt FROM connect_links WHERE candidate_id=?',user.id).first(),
     ]);
     return new Response(JSON.stringify({exportedAt:now(),account:{email,name:user.name||null},addresses,profile,searchPreferences,links,permission,
-      permissionEvents,draft,cv,cvs,matches,decisionEvents,work,
-      // Who of the team recorded an application, and its words about an offer, stay with the team.
-      applications:applications.map(({recorded_by,offer_terms,offer_until,...row})=>row),statusEvents,
-      applicationUpdates:applicationUpdates.map(({meeting_json,...row})=>({...row,meeting:meeting_json ? JSON.parse(meeting_json) : null})),jobMail,employerEmails,feedback,availabilityReplies,mailbox,connectEmail,
+      permissionEvents,draft,cv,cvs:cvs.map(row=>({...row,atsKind:row.atsKind==='ats-hound' ? 'cv-check' : row.atsKind})),matches,decisionEvents,work,
+      // Who of the team recorded an application or an employer's update or followed one up, and the team's words about an offer, stay with the team. So does the name of the tool that scored a CV.
+      applications:applications.map(({recorded_by,followed_up_by,offer_terms,offer_until,...row})=>row),statusEvents,
+      applicationUpdates:applicationUpdates.map(({meeting_json,added_by,...row})=>({...row,meeting:meeting_json ? JSON.parse(meeting_json) : null})),jobMail,employerEmails,feedback,availabilityReplies,mailbox,connectEmail,
       services,deliverables,sessions,support,supportReplies,emails,forms:{enquiries,leads,introCalls},jobAccounts,collectLinks,roleSteps,applicationSupport,
       applicationSessions:applicationSessions.map(row=>({...row,proofScreenshot:Boolean(row.proofScreenshot)})),formEntries,applicationNotes,workRuns,setups,checklist,inboundMail,facts,interviewPages:interviewPages.map(row=>({...row,page:JSON.parse(row.page)})),emailsToEmployers,emailsToEmployersWords:outreachOwnWords(employerWords),
       contactRecord,activity:activity.map(row=>({...row,action:ourTools(row.action),by:row.by==='agent'?'system':row.by}))},null,2),{headers:{

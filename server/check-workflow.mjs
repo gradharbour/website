@@ -150,6 +150,9 @@ for (const service of ['cv', 'linkedin', 'cover-letter', 'interview']) {
 }
 assert.equal(step(await steps(), 'paid-services').waiting, 0);
 sql.prepare("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, created_at) VALUES ('m1', 'c1', 'Acme', 'Analyst', 'Dublin', 'https://jobs.example/1', '', ?)").run(ago(72));
+assert.equal(step(await steps(), 'matches').waiting, 0, 'found before applying was started: in no queue, so nobody can decide it yet');
+const inQueue = (id, candidate) => sql.prepare("INSERT INTO applydesk_queue (match_id, candidate_id, state, state_at, updated_at) VALUES (?, ?, 'ready-to-decide', ?, ?)").run(id, candidate, ago(1), ago(1));
+inQueue('m1', 'c1');
 const review = step(await steps(), 'matches');
 assert.equal(review.waiting, 1, 'a pending match waits for the team');
 assert.equal(review.light, 'amber');
@@ -179,6 +182,7 @@ grant.run('g3', 'cv-rewrite', today, ago(5), ago(5));
 sql.prepare("UPDATE customer_services SET candidate_id = 'c2' WHERE id = 'g3'").run();
 sql.prepare("INSERT INTO candidates (id, email, created_at) VALUES ('c3', 'free@example.com', ?)").run(ago(10));
 sql.prepare("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, created_at) VALUES ('m2', 'c2', 'Beta', 'Sales', 'Cork', 'https://jobs.example/2', '', ?)").run(ago(30));
+inQueue('m2', 'c2');
 const listed = (await call('/api/staff/workflow/customers', owner)).body.customers;
 assert.deepEqual(listed.map((item) => [item.id, item.label]), [['c2', 'Second Customer'], ['c1', 'paid@example.com']], 'newest grant first; a free account is not listed');
 assert.equal(step(await steps(), 'matches').waiting, 1, 'the whole team still counts every customer');

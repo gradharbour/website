@@ -1099,6 +1099,8 @@ const applydeskActing = (customer) => `EXISTS (SELECT 1 FROM application_permiss
 // Then three failed runs in a row for a customer make one owner task. Customers being deleted get nothing, and nor does a role that is
 // over (the customer stopped it, the team declined it or its job closed) but still open in the queue: rows from before the queue
 // followed those (QA 23 Dec 2026). They are left where they are, to be closed by hand.
+// These come first in the 5-minute job and one role takes up to 8 calls. When the steps behind them have waited 10 minutes, every second run
+// leaves the roles for the next one, so that a morning with 200 of them does not hold back the job emails.
 async function applydeskReminders(env, at = now(), { limit = 25 } = {}) {
   const db = env.DB;
   const [h24, h72] = [applydeskHoursAgo(at, APPLYDESK_ASK_AGAIN_HOURS), applydeskHoursAgo(at, APPLYDESK_WAIT_BACK_HOURS)];
@@ -1115,7 +1117,7 @@ async function applydeskReminders(env, at = now(), { limit = 25 } = {}) {
       AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id)
       AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = q.match_id) AND m.decision <> 'declined' AND m.closed_at IS NULL
     ORDER BY tr.key IS NOT NULL, q.state_at, q.match_id LIMIT ?3`, h24, h72, limit),
-    list('SELECT key, value FROM automation_state WHERE key IN (?, ?, ?)', APPLYDESK_REMINDED, APPLYDESK_REMIND_LOOK, APPLYDESK_MARKED),
+    list('SELECT key, value FROM automation_state WHERE key IN (?, ?, ?, ?)', APPLYDESK_REMINDED, APPLYDESK_REMIND_LOOK, APPLYDESK_MARKED, AUTOMATION_WAITING),
     list("SELECT key, value FROM crm_settings WHERE key IN ('engine', 'support')"),
     // One look at the index for each state, however many roles there are.
     list(`SELECT MIN(since) AS since FROM (SELECT (SELECT MIN(q.state_at) FROM applydesk_queue q WHERE q.state = value) AS since FROM json_each(?))`, JSON.stringify(APPLYDESK_TEAM_STATES)),
@@ -1123,7 +1125,9 @@ async function applydeskReminders(env, at = now(), { limit = 25 } = {}) {
   ]);
   const [saved, mark] = [settings, marks].map((list) => new Map(list.map((row) => [row.key, row.value])));
   if (oldest?.since && !(mark.get(APPLYDESK_MARKED) > applydeskHoursAgo(at, APPLYDESK_MARK_HOURS))) await applydeskMarkWaiting(db, at);
-  for (const row of rows) {
+  const late = automationLater(at, -600000).slice(0, 16), behind = kbParse(mark.get(AUTOMATION_WAITING), null) || {};
+  const makeRoom = Math.floor(Date.parse(at) / 300000) % 2 === 0 && ['mail', 'mailboxes', 'needs', 'cloud', 'watchdog', 'purge'].some((name) => behind[name] <= late);
+  for (const row of makeRoom ? [] : rows) {
     try { await applydeskRemindOne(env, db, row, at, h72); }
     catch (error) { console.error('ApplyJet reminder failed:', error?.name || 'Error'); }
   }
@@ -1831,9 +1835,10 @@ const APPLYDESK_RECONNECT = 'Reconnect job email';
 async function applydeskWatchdog(env, at = now()) {
   const db = env.DB;
   const life = await engineLife(db, at);
-  if (!life.late) return false;
+  // Heard of again: the task is over. Left open, it would keep the next stop without one.
+  if (!life.late) { if (life.running) await stmt(db, "UPDATE staff_tasks SET status = 'done', done_at = ?1, updated_at = ?1 WHERE status IN ('todo', 'doing', 'waiting') AND title IN (?2, ?3) AND created_by = 'applydesk'", at, ...applydeskBothNames(APPLYDESK_WATCH_TITLE)).run(); return false; }
   await applydeskOwnerTask(env, db, at, APPLYDESK_WATCH_TITLE, `The tool that finds roles and writes CVs was last heard of on ${life.last.slice(0, 16).replace('T', ' ')} UTC, and ${life.running} customer${life.running === 1 ? ' waits' : 's wait'} for it. `
-    + 'Check that the computer it runs on is on and online, open the tool there and start it again. Then close this task. Roles already found still wait in the Apply queue: ' + automationOrigin(env) + '/staff#apply-queue');
+    + life.help + ' This task closes itself when the tool is heard of again. Roles already found still wait in the Apply queue: ' + automationOrigin(env) + '/staff#apply-queue');
   return true;
 }
 
@@ -1862,6 +1867,7 @@ async function applydeskMailboxHealth(env, at = now(), { limit = 3 } = {}) {
     FROM job_mailboxes b JOIN applydesk_autopilot a ON a.candidate_id = b.candidate_id AND a.running = 1 JOIN candidates c ON c.id = b.candidate_id
     ${CUSTOMER_NAME_JOINS} LEFT JOIN automation_state s ON s.key = 'applydesk-mbox:' || b.candidate_id
     WHERE b.disconnected_at IS NOT NULL AND (s.value IS NULL OR s.value <= ?1) AND NOT ${CONNECT_TEAM_ENDED('b')}
+      AND NOT (COALESCE(s.value, '') >= b.disconnected_at AND ${CONNECT_OWN_ENDED('b')})
       AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = b.candidate_id)
     ORDER BY b.disconnected_at, b.candidate_id LIMIT ?2`, applydeskHoursAgo(at, APPLYDESK_MBOX_HOURS), limit));
   for (const row of rows) {

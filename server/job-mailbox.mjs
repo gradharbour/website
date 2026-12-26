@@ -54,7 +54,7 @@ function jobMailboxRow(db,id) {
 }
 function jobMailboxCallback(origin) { return origin+'/api/application-service/mailbox/callback'; }
 function jobMailboxReturn(origin,status) {
-  return new Response(null,{status:303,headers:{location:origin+'/dashboard?mailbox='+status+'#profile','cache-control':'no-store','referrer-policy':'no-referrer'}});
+  return new Response(null,{status:303,headers:{location:origin+'/dashboard?mailbox='+status+'#mailbox','cache-control':'no-store','referrer-policy':'no-referrer'}});
 }
 async function jobGoogleJson(url,options={}) {
   // options.meter ({used}): the caller's call counter (the 5-minute tick's budget); one per request, never sent on.
@@ -198,6 +198,7 @@ async function jobMailboxRoute(request,env,url,user) {
     await batch(db,[
       stmt(db,"UPDATE job_mailboxes SET disconnected_at=?,encrypted_token='' WHERE candidate_id=?",now(),user.id),
       stmt(db,'DELETE FROM job_mailbox_states WHERE candidate_id=?',user.id),
+      stmt(db,"INSERT INTO automation_state(key,value,updated_at) VALUES ('mailbox-ended:'||?1,?2||' customer',?3) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",user.id,row.connected_at,now()),
     ]);
     let revoked=false;
     try { revoked=await jobGoogleRevoke(await jobDecrypt(env,row)); } catch { /* The locally disabled grant cannot be used. */ }

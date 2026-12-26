@@ -463,7 +463,8 @@ async function customerRows(db, team, customers, today) {
         COUNT(CASE WHEN ${could} THEN ${firstReachSql('offer')} END) AS offers, MAX(a.updated_at) AS lastUpdate, COUNT(CASE WHEN ${SENT_DAY} >= ?2 THEN 1 END) AS appliedThisWeek
       FROM ${sent} WHERE m.candidate_id ${ASKED} GROUP BY m.candidate_id`, ids, week.startDay),
     // The + keeps the database on the index of the waiting roles: by customer it would read all their roles.
-    list(`SELECT +m.candidate_id AS id, COUNT(*) AS total FROM matches m WHERE ${matchWaitingSql('m')} AND +m.candidate_id ${ASKED} GROUP BY 1`, ids),
+    // queued: in the Apply queue. The others were found for a customer whose applying was never started, and no page offers a decision for them.
+    list(`SELECT +m.candidate_id AS id, COUNT(*) AS total, SUM(EXISTS (SELECT 1 FROM applydesk_queue w WHERE w.match_id = m.id)) AS queued FROM matches m WHERE ${matchWaitingSql('m')} AND +m.candidate_id ${ASKED} GROUP BY 1`, ids),
     list('SELECT value AS id, (SELECT MAX(m.created_at) FROM matches m WHERE m.candidate_id = value) AS at FROM json_each(?1)', ids),
     list(`SELECT candidate_id AS id, COUNT(*) AS total FROM delegated_work WHERE candidate_id ${ASKED} AND state = 'emailed' AND delivery_day >= ?2 GROUP BY candidate_id`, ids, week.startDay),
     list('SELECT value AS id, (SELECT MAX(u.received_at) FROM application_updates u WHERE u.candidate_id = value) AS lastUpdate FROM json_each(?1)', ids),
@@ -483,7 +484,7 @@ async function customerRows(db, team, customers, today) {
       appliedTotal: role.appliedTotal || 0, interviews: role.interviews || 0, offers: role.offers || 0,
       lastUpdate: [role.lastUpdate, updateOf(id).lastUpdate].filter(Boolean).sort().at(-1) || null,
       // Nobody decides roles for an account that is being deleted.
-      deleting: Boolean(deleting), pendingReview: deleting ? 0 : waitingOf(id).total || 0,
+      deleting: Boolean(deleting), pendingReview: deleting ? 0 : waitingOf(id).queued || 0, foundBeforeStart: deleting ? 0 : (waitingOf(id).total || 0) - (waitingOf(id).queued || 0),
       appliedThisWeek: (role.appliedThisWeek || 0) + (emailedOf(id).total || 0),
       atsAverage: score.atsAverage ?? null, matchAverage: score.matchAverage ?? null,
       deliverablesOpen: openOf(id).total || 0, nextSession: sessionOf(id).startsAt || null, active: (newestOf(id).at || '') >= active,
@@ -492,6 +493,7 @@ async function customerRows(db, team, customers, today) {
     const behind = [];
     if (row.weeklyGoal && row.appliedThisWeek < row.weeklyGoal) behind.push('Below weekly goal (' + row.appliedThisWeek + ' of ' + row.weeklyGoal + ')');
     if (row.pendingReview) behind.push(row.pendingReview + ' job' + (row.pendingReview === 1 ? '' : 's') + ' waiting for our team to decide');
+    if (row.foundBeforeStart) behind.push(row.foundBeforeStart + ' found job' + (row.foundBeforeStart === 1 ? ' waits' : 's wait') + ' until applying is started');
     if (daysLeft !== null && daysLeft <= 60) behind.push((daysLeft < 0 ? 'Permission end date has passed' : daysLeft === 0 ? 'Permission ends today'
       : 'Permission ends in ' + daysLeft + ' day' + (daysLeft === 1 ? '' : 's')) + ' (self-declared)');
     const isTeam = team.has(row.email);

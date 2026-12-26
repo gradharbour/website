@@ -83,6 +83,9 @@ const WORKFLOW_BOOKING_MAIL_LIVE = "created_at >= strftime('%Y-%m-%dT%H:%M:%fZ',
 // a duplicate. Its match keeps its decision, so the three steps below leave it out here. m is the match.
 const WORKFLOW_ROLE_OPEN = `m.withdrawn_at IS NULL AND m.closed_at IS NULL
       AND NOT EXISTS (SELECT 1 FROM applydesk_queue q WHERE q.match_id = m.id AND q.state = 'closed')`;
+// The same for a role our team has to decide: it is in the Apply queue. One that was found before applying was started is in no queue, and nobody can decide it there.
+const WORKFLOW_ROLE_QUEUED = `m.withdrawn_at IS NULL AND m.closed_at IS NULL
+      AND EXISTS (SELECT 1 FROM applydesk_queue q WHERE q.match_id = m.id AND q.state <> 'closed')`;
 // A customer service email that failed: refused 5 times (SERVICE_MAIL_TRIES, customer-links.mjs), which leaves no bridge error, or
 // refused by the Gmail bridge. One the site closed itself says "Not sent: " and is no failure (QA 23 Dec 2026, F4).
 const WORKFLOW_SERVICE_MAIL_FAILED = `sent_at IS NULL AND COALESCE(bridge_error, '') NOT LIKE 'Not sent: %'
@@ -122,14 +125,14 @@ const WORKFLOW_SQL = {
   // Resume creator: one tailored CV per match. Waiting: an open match still pending with no tailored CV yet.
   'cv-tailoring': `SELECT (SELECT COUNT(*) FROM application_cv_versions) + (SELECT COUNT(*) FROM matches) AS rows,
     (SELECT COUNT(*) FROM application_cv_versions WHERE created_at >= ?2) AS week,
-    (SELECT COUNT(*) FROM matches m WHERE m.decision = 'pending' AND ${WORKFLOW_ROLE_OPEN}
+    (SELECT COUNT(*) FROM matches m WHERE m.decision = 'pending' AND ${WORKFLOW_ROLE_QUEUED}
       AND NOT EXISTS (SELECT 1 FROM application_cv_versions v WHERE v.match_id = m.id)) AS waiting,
-    (SELECT MIN(m.created_at) FROM matches m WHERE m.decision = 'pending' AND ${WORKFLOW_ROLE_OPEN}
+    (SELECT MIN(m.created_at) FROM matches m WHERE m.decision = 'pending' AND ${WORKFLOW_ROLE_QUEUED}
       AND NOT EXISTS (SELECT 1 FROM application_cv_versions v WHERE v.match_id = m.id)) AS oldestAt,
     (SELECT MAX(created_at) FROM application_cv_versions) AS lastAt, 0 AS errors`,
   matches: `SELECT COUNT(*) AS rows, SUM(m.created_at >= ?2) AS week,
-    SUM(m.decision = 'pending' AND ${WORKFLOW_ROLE_OPEN}) AS waiting,
-    MIN(CASE WHEN m.decision = 'pending' AND ${WORKFLOW_ROLE_OPEN} THEN m.created_at END) AS oldestAt,
+    SUM(m.decision = 'pending' AND ${WORKFLOW_ROLE_QUEUED}) AS waiting,
+    MIN(CASE WHEN m.decision = 'pending' AND ${WORKFLOW_ROLE_QUEUED} THEN m.created_at END) AS oldestAt,
     MAX(m.created_at) AS lastAt, 0 AS errors FROM matches m`,
   applications: `SELECT (SELECT COUNT(*) FROM applications) AS rows, (SELECT COUNT(*) FROM applications WHERE created_at >= ?2) AS week,
     (SELECT COUNT(*) FROM matches m WHERE m.decision = 'approved' AND ${WORKFLOW_ROLE_OPEN}
@@ -167,9 +170,9 @@ const WORKFLOW_SQL = {
 // any rows. A light needs no totals, and counting every role and every CV read each of those tables from end to end.
 const WORKFLOW_LIGHT_SQL = {
   'cv-tailoring': `SELECT EXISTS (SELECT 1 FROM matches) OR EXISTS (SELECT 1 FROM application_cv_versions) AS rows, COUNT(*) AS waiting, MIN(m.created_at) AS oldestAt, 0 AS errors
-    FROM matches m WHERE m.decision = 'pending' AND NOT EXISTS (SELECT 1 FROM application_cv_versions v WHERE v.match_id = m.id) AND ${WORKFLOW_ROLE_OPEN}`,
+    FROM matches m WHERE m.decision = 'pending' AND NOT EXISTS (SELECT 1 FROM application_cv_versions v WHERE v.match_id = m.id) AND ${WORKFLOW_ROLE_QUEUED}`,
   matches: `SELECT EXISTS (SELECT 1 FROM matches) AS rows, COUNT(*) AS waiting, MIN(m.created_at) AS oldestAt, 0 AS errors
-    FROM matches m WHERE m.decision = 'pending' AND ${WORKFLOW_ROLE_OPEN}`,
+    FROM matches m WHERE m.decision = 'pending' AND ${WORKFLOW_ROLE_QUEUED}`,
   applications: `SELECT EXISTS (SELECT 1 FROM applications) AS rows, COUNT(*) AS waiting, MIN(m.decided_at) AS oldestAt, 0 AS errors
     FROM matches m WHERE m.decision = 'approved' AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id) AND ${WORKFLOW_ROLE_OPEN}`,
 };
@@ -233,14 +236,14 @@ const WORKFLOW_CUSTOMER_SQL = {
     (SELECT MAX(created_at) FROM matches WHERE candidate_id = ?4) AS lastAt, 0 AS errors`,
   'cv-tailoring': `SELECT (SELECT COUNT(*) FROM application_cv_versions WHERE candidate_id = ?4) + (SELECT COUNT(*) FROM matches WHERE candidate_id = ?4) AS rows,
     (SELECT COUNT(*) FROM application_cv_versions WHERE candidate_id = ?4 AND created_at >= ?2) AS week,
-    (SELECT COUNT(*) FROM matches m WHERE m.candidate_id = ?4 AND m.decision = 'pending' AND ${WORKFLOW_ROLE_OPEN}
+    (SELECT COUNT(*) FROM matches m WHERE m.candidate_id = ?4 AND m.decision = 'pending' AND ${WORKFLOW_ROLE_QUEUED}
       AND NOT EXISTS (SELECT 1 FROM application_cv_versions v WHERE v.match_id = m.id)) AS waiting,
-    (SELECT MIN(m.created_at) FROM matches m WHERE m.candidate_id = ?4 AND m.decision = 'pending' AND ${WORKFLOW_ROLE_OPEN}
+    (SELECT MIN(m.created_at) FROM matches m WHERE m.candidate_id = ?4 AND m.decision = 'pending' AND ${WORKFLOW_ROLE_QUEUED}
       AND NOT EXISTS (SELECT 1 FROM application_cv_versions v WHERE v.match_id = m.id)) AS oldestAt,
     (SELECT MAX(created_at) FROM application_cv_versions WHERE candidate_id = ?4) AS lastAt, 0 AS errors`,
   matches: `SELECT COUNT(*) AS rows, SUM(m.created_at >= ?2) AS week,
-    SUM(m.decision = 'pending' AND ${WORKFLOW_ROLE_OPEN}) AS waiting,
-    MIN(CASE WHEN m.decision = 'pending' AND ${WORKFLOW_ROLE_OPEN} THEN m.created_at END) AS oldestAt,
+    SUM(m.decision = 'pending' AND ${WORKFLOW_ROLE_QUEUED}) AS waiting,
+    MIN(CASE WHEN m.decision = 'pending' AND ${WORKFLOW_ROLE_QUEUED} THEN m.created_at END) AS oldestAt,
     MAX(m.created_at) AS lastAt, 0 AS errors FROM matches m WHERE m.candidate_id = ?4`,
   applications: `SELECT (SELECT COUNT(*) FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = ?4) AS rows,
     (SELECT COUNT(*) FROM applications a JOIN matches m ON m.id = a.match_id WHERE m.candidate_id = ?4 AND a.created_at >= ?2) AS week,

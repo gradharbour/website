@@ -267,7 +267,7 @@ ApplyJet (`applydesk-autopilot.mjs`, `details-checklist.mjs`):
 | `details-tick:<candidateId>:<item>` | A ticked item of the details checklist | Yes |
 | `mailbox-silent:<candidateId>` | The lead was told that this job mailbox is silent. Goes with the next mail | Yes |
 | `google-connections` | How many people ever connected a Gmail, for Google's limit of 100. A number and no names | No |
-| `mailbox-ended:<candidateId>` | The team pressed "Disconnect" for the mailbox connected at this time, so nobody is asked to connect it again | Yes |
+| `mailbox-ended:<candidateId>` | The team pressed "Disconnect" for the mailbox connected at this time, so nobody is asked to connect it again. With ` customer` behind the time the customer pressed it on the dashboard, and gets one email about it, not one a day | Yes |
 | `job-inbox-on`, `job-inbox-unknown` | When the first mail came to a `jobs+` address, and how many came to one that does not exist | No |
 | `engine-settings:<computer>` | Which settings of our list this computer's ApplyJet does not know yet, and which it has that are not in our list (`engine-link.mjs`). Names of settings only | No |
 | `details-ask:<candidateId>:<Dublin date>` | Marker so the "open items" email goes once a day | Yes |
@@ -373,7 +373,7 @@ Both use `server/forget.mjs`, which decides what is this person's and what may b
 | `0063` | A Gmail connected by a button in an email: new `connect_links`, `can_send` on `job_mailboxes` (1 for those that exist, 0 for new ones), and the count `google-connections` starts with the mailboxes that were there (add-only) |
 | `0055` | The access Applications: `access` on `booking_access` (empty or `applications`), and a trigger that empties it when the row becomes `admin` (add-only) |
 | `0054` | The board of the assigned work, and the bell: `given_by` on `applydesk_queue`, `support_messages`, `public_enquiries`, `intro_calls`, `wa_chats` and `staff_tasks` (who gave it to the person who has it), `done_by` on `staff_tasks`, `done_at` and `done_by` on `intro_calls`, `followed_up_at` and `followed_up_by` on `applications`, new `staff_notices` with the triggers `notice_*` that write its lines, and indexes, one of them over the log lines about one piece of work (add-only) |
-| `0058` | Pause until a day: `paused_until` on `applydesk_autopilot`, with an index on the rows that have one (add-only) |
+| `0058` | Pause until a day: `paused_until` on `applydesk_autopilot`, with an index on the rows that have one (add-only). An older Worker does not know the day and leaves it when it starts or pauses somebody. So after going back to one, and before this one goes live again, look at the customers with a day, then: `UPDATE applydesk_autopilot SET paused_until = NULL WHERE paused_until IS NOT NULL AND (running = 1 OR updated_at >= '<when the older one went live>')`, else a customer who was paused for good starts again on the old day |
 | `0059` | The window of a CV: new `cv_papers`, `engine_order_papers` and `interview_pages`, and `bulk` on `engine_orders` (add-only) |
 | `0057` | The writer's rules: new `writer_rules` and `writer_rules_versions`; `more_json` on `job_finds`, what Scrape Studio says that we do not know yet (add-only) |
 | `0056` | The team's computers: `holder`, `label`, `system`, `works` and `problem_json` on `agent_keys`, new `agent_invites` (add-only) |

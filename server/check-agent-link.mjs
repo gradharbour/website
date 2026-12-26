@@ -572,7 +572,7 @@ assert.equal((await call('/api/staff/applications?candidateId=bob', { headers: m
 const bobPipeline = (await call('/api/staff/overview', { headers: owner })).pipeline.find((row) => row.id === bobApplied.id);
 assert.deepEqual(['cvFilename', 'atsScore', 'atsKind', 'atsMissing', 'coverLetter', 'evidenceUrl', 'url'].map((name) => bobPipeline[name]),
   ['bob-cv.pdf', 86, 'ats-hound', ['Tableau', 'dbt'], 1, 'https://drive.example.com/proof-1', bobJob]);
-assert.equal((await call('/api/staff/progress', { headers: owner })).customers.find((row) => row.id === 'bob').pendingReview, 1);
+assert.equal((await call('/api/staff/progress', { headers: owner })).customers.find((row) => row.id === 'bob').foundBeforeStart, 1);
 const bobLater = await agent('/api/agent/people/bob', { headers: { 'x-candidate-email': 'bob@example.com' } });
 assert.equal(bobLater.deliverables.find((item) => item.service === 'linkedin').score, 90);
 assert.equal(bobLater.matches.find((match) => match.id === bobThird.id).closedAt, bobThirdRow.closedAt);

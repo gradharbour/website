@@ -956,15 +956,21 @@ await section('Whoever asked for no contact: said in the list and first in the s
   assert.ok(page.link('Email in Gmail', page.sheet()) && page.link('WhatsApp', page.sheet()));
 });
 
-await section('When someone else saved a person first, the sheet says so and shows the record as it is now.', async () => {
+await section('When someone else saved a person first, the sheet says so, shows the record as it is now, and keeps what was typed.', async () => {
   const page = await openContacts();
   await page.open('Person 06');
-  run("UPDATE crm_people SET city = 'Galway', updated_at = ? WHERE id = 'person-06'", new Date().toISOString());
+  run("UPDATE crm_people SET city = 'Galway', job_title = 'Team lead', updated_at = ? WHERE id = 'person-06'", new Date().toISOString());
   page.field('City', page.sheet()).value = 'Cork';
   page.button('Save changes', page.sheet()).closest('form').submit();
   await page.until(() => /Someone else changed this person/.test(page.sheet().textContent), 'the reason');
   assert.match(page.sheet().querySelector('.s-facts').textContent, /Galway/);
-  assert.equal(page.field('City', page.sheet()).value, 'Galway');
+  // Nobody loses work: mine stands in its box again beside what the other one wrote, and the second press saves it.
+  await page.settle();
+  assert.match(page.sheet().textContent, /What you typed is still in its boxes\. Look at it and save again\./);
+  assert.deepEqual([page.field('City', page.sheet()).value, page.field('Job title', page.sheet()).value], ['Cork', 'Team lead']);
+  page.button('Save changes', page.sheet()).closest('form').submit();
+  await page.until(() => one("SELECT city FROM crm_people WHERE id = 'person-06'").city === 'Cork', 'the second press');
+  assert.equal(one("SELECT job_title FROM crm_people WHERE id = 'person-06'").job_title, 'Team lead');
 });
 
 await section('A company is added once per press, and is removed only after a second question.', async () => {
@@ -1634,6 +1640,50 @@ await section('Ticking or removing a step of a checklist leaves the keyboard at 
   assert.equal(page.document.activeElement.getAttribute('aria-label'), 'New checklist item', 'none left: where a new one is written');
   await page.until(() => one("SELECT checklist FROM staff_tasks WHERE id = 'Steps'").checklist === '[]', 'the saves');
   run("DELETE FROM staff_tasks WHERE id = 'Steps'");
+});
+
+await section('Two people in one task: a comment, a step and a save keep what the other one changed, and what is typed here stays.', async () => {
+  const later = (minutes) => new Date(Date.now() + minutes * 60000).toISOString();
+  task('Shared', { due: inDublin(8) });
+  const page = await openTasks(), row = () => one("SELECT title, notes, priority, checklist, status FROM staff_tasks WHERE id = 'Shared'");
+  const sheet = await page.openTask('Shared'), said = () => [...sheet.querySelector('.crm-task-form').children].at(-1).textContent;
+  const save = () => page.button('Save changes', sheet).closest('form').submit();
+  // A colleague writes while the sheet is open. The comment brings the new version of the task: a save after it must not write the old words back.
+  run("UPDATE staff_tasks SET notes = 'Call before noon', checklist = ?, updated_at = ? WHERE id = 'Shared'", JSON.stringify([{ text: 'Their step', done: false }]), later(1));
+  page.field('New comment', sheet).value = 'I look at it.';
+  page.button('Add comment', sheet).closest('form').submit();
+  await page.until(() => /Comment added/.test(sheet.textContent), 'the comment');
+  await page.settle();
+  assert.equal(page.field('Notes', sheet).value, 'Call before noon');
+  page.field('Title', sheet).value = 'Shared, my title';
+  save();
+  await page.until(() => row().title === 'Shared, my title', 'the title');
+  await page.settle();
+  assert.deepEqual([row().notes, JSON.parse(row().checklist).length], ['Call before noon', 1], 'what the colleague wrote is still there');
+  // Refused because of a newer version: theirs comes into the form, mine stays, and the same press works the second time.
+  run("UPDATE staff_tasks SET priority = 'high', updated_at = ? WHERE id = 'Shared'", later(2));
+  page.field('Title', sheet).value = 'Shared, second title';
+  save();
+  await page.until(() => /Someone else changed this task/.test(said()), 'the reason');
+  await page.settle();
+  assert.deepEqual([page.field('Title', sheet).value, rowOf(sheet, 'Priority').value], ['Shared, second title', 'high']);
+  assert.doesNotMatch(said(), /Both of you/);
+  save();
+  await page.until(() => row().title === 'Shared, second title', 'the second press');
+  assert.equal(row().priority, 'high');
+  await page.settle();
+  // Both wrote the notes: mine stays in the box, and the sheet says so before it replaces theirs. Mark done with a comment waits for that as well.
+  run("UPDATE staff_tasks SET notes = 'Theirs again', updated_at = ? WHERE id = 'Shared'", later(3));
+  page.field('Notes', sheet).value = 'Mine';
+  page.field('New comment', sheet).value = 'Done soon.';
+  page.button('Mark done', sheet).click();
+  await page.until(() => /Both of you changed the notes/.test(said()), 'the warning');
+  await page.settle();
+  assert.deepEqual([row().notes, row().status, page.field('Notes', sheet).value], ['Theirs again', 'todo', 'Mine']);
+  save();
+  await page.until(() => row().notes === 'Mine', 'mine after the warning');
+  run("DELETE FROM staff_task_comments WHERE task_id = 'Shared'");
+  run("DELETE FROM staff_tasks WHERE id = 'Shared'");
 });
 
 await section('A comment or a step that was typed and not added yet is not lost: Mark done, Save changes and Create task take it along.', async () => {

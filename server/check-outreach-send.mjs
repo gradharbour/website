@@ -182,6 +182,17 @@ view = await round({}, { start: false });
 assert.deepEqual(view.mails.map((one) => [one.customer, one.company]).sort(), [['eva', 'Initech'], ['mary', 'Hooli']], 'the present employer and excluded companies get nothing');
 assert.match(view.left.find((one) => one.id === 'liam').why, /Works now at/, 'empty is never "none"');
 assert.equal(view.waiting, 1, 'a customer without a mailbox is planned and waits');
+// What HR outreach says of a customer who connected Gmail with the button (read only, so nothing can leave there), and of one who is paused.
+const told = async (id) => (await call('/api/staff/outreach')).customers.find((one) => one.id === id).waits;
+assert.equal(await told('mary'), 'No job mailbox is connected');
+insert('job_mailboxes', { candidate_id: 'mary', address: 'mary@gmail.com', encrypted_token: 'x', connected_at: at(), can_send: 0 });
+assert.equal(await told('mary'), 'The job mailbox is connected for reading only. To send, it needs the forwarding as well');
+write("UPDATE job_mailboxes SET disconnected_at = ? WHERE candidate_id = 'mary'", at());
+assert.equal(await told('mary'), 'No job mailbox is connected', 'a connection that ended is none');
+write('DELETE FROM job_mailboxes');
+assert.equal(await told('eva'), '');
+write("UPDATE applydesk_autopilot SET running = 0 WHERE candidate_id = 'eva'");
+assert.equal(await told('eva'), 'ApplyJet is not running for this customer', 'a paused customer sends nothing, and the page says so');
 // The same name on another website is only a guess: it waits for a tick.
 await fresh(); customer('eva'); application('eva', 'Delta', { host: 'boards.greenhouse.io' }); contact('Delta');
 view = await round({}, { start: false });

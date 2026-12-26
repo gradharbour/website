@@ -1886,11 +1886,12 @@ await t19.watchdog(env, t19Min(8 * 60 + 30));
 assert.equal(t19Tasks(WATCH).length, 1, 'a fresh run summary keeps the watchdog quiet');
 await t19.watchdog(env, t19Min(8 * 60 + 361));
 assert.equal(t19Tasks(WATCH).length, 2, 'silent for 6 hours again: a new task once the old one is done');
-sql.exec("UPDATE staff_tasks SET status = 'done'");
+sql.prepare("UPDATE staff_tasks SET status = 'done' WHERE title <> ?").run(WATCH);
 // A sign of life is more than a finished run (24 Dec 2026): a long run that beats, and any call of a key that has sent a beat.
 const t19Quiet = async (minutes, why) => { await t19.watchdog(env, t19Min(minutes)); assert.equal(t19Tasks(WATCH).length, 2, why); };
 sql.prepare("INSERT INTO engine_runs (id, candidate_id, agent, started_at, beat_at) VALUES ('run-w19-long', 'c-w19', 'tool', ?, ?)").run(t19Min(8 * 60), t19Min(20 * 60));
 await t19Quiet(25 * 60, 'a run that still beats is a sign of life');
+assert.deepEqual(t19Tasks(WATCH).map((task) => task.status), ['done', 'done'], 'the tool is back: its task closes itself, or the next stop would make none');
 sql.exec("DELETE FROM engine_runs WHERE id = 'run-w19-long'");
 sql.prepare("INSERT INTO agent_keys (name, scope, key_hash, created_by, created_at, last_seen_at) VALUES ('tool-w19', 'all', ?, 'owner@example.com', ?, ?)").run('w'.repeat(64), t19Min(0), t19Min(20 * 60));
 sql.prepare("UPDATE agent_keys SET app_version = '1.0', next_run_at = ? WHERE name = 'tool-w19'").run(t19Min(32 * 60));
