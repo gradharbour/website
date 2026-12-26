@@ -32,7 +32,7 @@ async function servicePrivateRoute(request, env, url, user) {
       stmt(reads,'SELECT * FROM candidate_search_preferences WHERE candidate_id=?',user.id).first(),
       mine('SELECT id,company,role,location,url,notes,decision,created_at,decided_at FROM matches WHERE candidate_id=? ORDER BY created_at'),
       mine('SELECT match_id,decision,occurred_at FROM match_decision_events WHERE candidate_id=? ORDER BY occurred_at'),
-      mine('SELECT application_id,source,category,sender,subject,received_at,meeting_json,added_by,created_at FROM application_updates WHERE candidate_id=? ORDER BY received_at'),
+      mine('SELECT application_id,source,category,sender,subject,received_at,meeting_json,created_at FROM application_updates WHERE candidate_id=? ORDER BY received_at'),
       mine('SELECT e.work_id,e.category,e.subject,e.received_at FROM job_mail_events e JOIN delegated_work d ON d.id=e.work_id WHERE d.candidate_id=? ORDER BY e.received_at'),
       mine('SELECT work_id,value,at FROM job_feedback WHERE candidate_id=?'),
       mine('SELECT work_id,address,reply_to,subject,availability,status,created_at FROM availability_replies WHERE candidate_id=?'),
@@ -91,7 +91,7 @@ async function servicePrivateRoute(request, env, url, user) {
     ]);
     return new Response(JSON.stringify({exportedAt:now(),account:{email,name:user.name||null},addresses,profile,searchPreferences,links,permission,
       permissionEvents,draft,cv,cvs:cvs.map(row=>({...row,atsKind:row.atsKind==='ats-hound' ? 'cv-check' : row.atsKind})),matches,decisionEvents,work,
-      // Who of the team recorded an application, an employer's update or a follow-up, and the team's words about an offer, stay with the team. So does the name of the tool that scored a CV.
+      // Who of the team recorded an application or followed it up, an employer's update or a follow-up, and the team's words about an offer, stay with the team. So does the name of the tool that scored a CV.
       applications:applications.map(({recorded_by,followed_up_by,offer_terms,offer_until,...row})=>row),statusEvents,
       applicationUpdates:applicationUpdates.map(({meeting_json,added_by,...row})=>({...row,meeting:meeting_json ? JSON.parse(meeting_json) : null})),jobMail,employerEmails,feedback,availabilityReplies,mailbox,connectEmail,
       services,deliverables,sessions,support,supportReplies,emails,forms:{enquiries,leads,introCalls},jobAccounts,collectLinks,roleSteps,applicationSupport,

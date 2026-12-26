@@ -1099,6 +1099,8 @@ const applydeskActing = (customer) => `EXISTS (SELECT 1 FROM application_permiss
 // Then three failed runs in a row for a customer make one owner task. Customers being deleted get nothing, and nor does a role that is
 // over (the customer stopped it, the team declined it or its job closed) but still open in the queue: rows from before the queue
 // followed those (QA 23 Dec 2026). They are left where they are, to be closed by hand.
+// These come first in the 5-minute job and one role takes up to 8 calls. When the steps behind them have waited 10 minutes, every second run
+// leaves the roles for the next one, so that a morning with 200 of them does not hold back the job emails.
 async function applydeskReminders(env, at = now(), { limit = 25 } = {}) {
   const db = env.DB;
   const [h24, h72] = [applydeskHoursAgo(at, APPLYDESK_ASK_AGAIN_HOURS), applydeskHoursAgo(at, APPLYDESK_WAIT_BACK_HOURS)];
@@ -1115,7 +1117,7 @@ async function applydeskReminders(env, at = now(), { limit = 25 } = {}) {
       AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = q.candidate_id)
       AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = q.match_id) AND m.decision <> 'declined' AND m.closed_at IS NULL
     ORDER BY tr.key IS NOT NULL, q.state_at, q.match_id LIMIT ?3`, h24, h72, limit),
-    list('SELECT key, value FROM automation_state WHERE key IN (?, ?, ?)', APPLYDESK_REMINDED, APPLYDESK_REMIND_LOOK, APPLYDESK_MARKED),
+    list('SELECT key, value FROM automation_state WHERE key IN (?, ?, ?, ?)', APPLYDESK_REMINDED, APPLYDESK_REMIND_LOOK, APPLYDESK_MARKED, AUTOMATION_WAITING),
     list("SELECT key, value FROM crm_settings WHERE key IN ('engine', 'support')"),
     // One look at the index for each state, however many roles there are.
     list(`SELECT MIN(since) AS since FROM (SELECT (SELECT MIN(q.state_at) FROM applydesk_queue q WHERE q.state = value) AS since FROM json_each(?))`, JSON.stringify(APPLYDESK_TEAM_STATES)),
@@ -1123,7 +1125,9 @@ async function applydeskReminders(env, at = now(), { limit = 25 } = {}) {
   ]);
   const [saved, mark] = [settings, marks].map((list) => new Map(list.map((row) => [row.key, row.value])));
   if (oldest?.since && !(mark.get(APPLYDESK_MARKED) > applydeskHoursAgo(at, APPLYDESK_MARK_HOURS))) await applydeskMarkWaiting(db, at);
-  for (const row of rows) {
+  const late = automationLater(at, -600000).slice(0, 16), behind = kbParse(mark.get(AUTOMATION_WAITING), null) || {};
+  const makeRoom = Math.floor(Date.parse(at) / 300000) % 2 === 0 && ['mail', 'mailboxes', 'needs', 'cloud', 'watchdog', 'purge'].some((name) => behind[name] <= late);
+  for (const row of makeRoom ? [] : rows) {
     try { await applydeskRemindOne(env, db, row, at, h72); }
     catch (error) { console.error('ApplyJet reminder failed:', error?.name || 'Error'); }
   }

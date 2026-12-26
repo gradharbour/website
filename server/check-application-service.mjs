@@ -767,9 +767,9 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
     put('match_decision_events',{match_id:m,candidate_id:c,decision:'approved'});
     put('application_cv_versions',{id:tailored,candidate_id:c,match_id:m,ats_score:71,ats_kind:'ats-hound',ats_missing_json:'["Kubernetes"]',ats_detail_json:'{"overall":71}'});
     sql.prepare('UPDATE matches SET review_cv_id=? WHERE id=?').run(tailored,m);
-    put('applications',{id:a,match_id:m,status:'submitted'});
+    put('applications',{id:a,match_id:m,status:'submitted',followed_up_by:'teammate@example.com',recorded_by:'teammate@example.com'});
     put('application_status_events',{application_id:a,status:'submitted'});
-    put('application_updates',{id:'upd-'+tag,application_id:a,candidate_id:c,source:'team',category:'interview',
+    put('application_updates',{id:'upd-'+tag,application_id:a,candidate_id:c,added_by:'agent:desk-of-the-team',source:'team',category:'interview',
       meeting_json:JSON.stringify({start:later,with:'Interviewer of '+tag,state:'confirmed'})});
     put('role_notes',{id:'note-'+tag,match_id:m,candidate_id:c,kind:'application',body:'They rang about '+name,written_by:'mate@example.com',created_at:at});
     put('staff_notices',{email:'mate@example.com',kind:'message',ref_kind:'support',ref_id:'question-'+tag,candidate_id:c});
@@ -880,6 +880,8 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
   assert.doesNotMatch(text,/Lowest fit|Follow up after|Draft: Zenobia|overall|Title fits|jobs\.example\.com\/found/,'no setting, no draft, no job that was only suggested to the team, and not how a score came about');
   assert.deepEqual(copy.activity.map(row=>row.action).sort(),['Facts confirmed','Job applications daily cap set to 17','Job applications daily cap set to 17','Match added','Signed in'],
     'the log has the daily limit, as before, and no line about the tool');
+  // Who of the team followed up, and that a computer of ours filed an answer, stay with the team.
+  assert.doesNotMatch(text,/teammate@example\.com|desk-of-the-team|added_by|followed_up_by|recorded_by/);
   // Since when we work for them, and what they allowed.
   const {updatedAt,...service}=copy.applicationSupport;
   assert.deepEqual(service,{running:1,dailyCap:17,teamDecides:1,teamConsentAt:at,teamConsentChannel:'email',teamConfirmedAt:at,startedAt:at});

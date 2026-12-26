@@ -568,6 +568,41 @@ const within = (label, most) => { measured.push(label + ' ' + calls); assert.ok(
   }
 }
 
+// ---------- Results by source and system: the database counts ----------
+// Every role of 90 days came to the Worker to be counted there: 22 ms of its own time at 20,000 roles, the plan allows 10.
+{
+  const roles = count('SELECT COUNT(*) AS n FROM matches');
+  asked = [];
+  const { bySource, bySystem } = await call('/api/staff/apply-queue/results');
+  const answers = asked.reduce((sum, statement) => sum + sql.prepare(statement.query).all(...statement.args).length, 0);
+  asked = null;
+  const all = (rows) => rows.reduce((sum, row) => sum + row.found, 0);
+  assert.ok(roles > 200 && all(bySource) > 200 && all(bySource) === all(bySystem), 'every role is counted once in each table: ' + [roles, all(bySource), all(bySystem)]);
+  assert.ok(answers < 60, answers + ' rows came to the Worker for the results of ' + roles + ' roles');
+}
+
+// ---------- A morning with many roles that wait on a customer for 3 days ----------
+// They come before the job emails in the 5-minute job. Until 26 Dec 2026 they took its room every time, for as long as there were any: 200 of
+// them kept the job emails, the mailbox check and the clean-up of sessions from running for more than five hours.
+{
+  sql.exec("UPDATE applydesk_queue SET state = 'closed'");
+  const many = sql.prepare(`SELECT q.match_id AS id FROM applydesk_queue q JOIN matches m ON m.id = q.match_id WHERE m.closed_at IS NULL AND m.decision <> 'declined' AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = q.match_id) LIMIT 60`).all();
+  assert.equal(many.length, 60);
+  const start = RealDate.now() + 40 * 60000, time = (minute) => new RealDate(start + minute * 60000).toISOString();
+  for (const { id } of many) put("UPDATE applydesk_queue SET state = 'waiting-customer', reason = 'account', state_at = ?, reminded_at = ?, task_id = NULL WHERE match_id = ?", time(-80 * 60), time(-50 * 60), id);
+  sql.exec("DELETE FROM automation_state WHERE key IN ('tick_waiting', 'applydesk_mail_at')");
+  const left = () => count("SELECT COUNT(*) AS n FROM applydesk_queue WHERE state = 'waiting-customer'"), longest = {};
+  let before = left();
+  for (let minute = 0; minute < 60; minute += 5) {
+    const run = await runs('*/5 * * * *', time(minute));
+    assert.ok(run.calls <= CALLS_ALLOWED, 'the 5-minute job used ' + run.calls);
+    for (const [name, since] of Object.entries(waiting())) longest[name] = Math.max(longest[name] || 0, (RealDate.parse(time(minute)) - RealDate.parse(since + 'Z')) / 60000);
+  }
+  globalThis.Date = RealDate;
+  assert.ok(before - left() >= 12, 'the roles are still worked on: ' + (before - left()));
+  for (const name of ['mail', 'mailboxes', 'cloud']) assert.ok(!(longest[name] > 30), name + ' waited ' + longest[name] + ' minutes behind the roles');
+}
+
 // ---------- gatherReads: functions that read together themselves (readTogether, batch) join the same call ----------
 const { gatherReads, readTogether, batch, stmt } = new Function((await readFile(new URL('./common.mjs', import.meta.url), 'utf8'))
   + (await readFile(new URL('./job-updates.mjs', import.meta.url), 'utf8')).match(/^function gatherReads[\s\S]*?^}$/m)[0] + '\nreturn { gatherReads, readTogether, batch, stmt };')();

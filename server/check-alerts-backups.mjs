@@ -429,6 +429,23 @@ assert.deepEqual(toolAlert(), [], 'nobody waits for it: no alert');
 console.log('PASS 24 Dec: the tool is missed by its last sign of life, a silent run is told apart, and no alert names a customer');
 console.log('PASS QA 17 Dec: the 5-minute job heartbeat and failed steps, jobs that never ran, refused and waiting customer emails, a stopped Gmail bridge');
 
+// ---------- 26 Dec 2026: a Worker that went live before its migration says which part of the database is missing ----------
+const t7 = Date.parse(iso(t6 + 48 * HOUR).slice(0, 10) + 'T03:15:00.000Z');
+sql.exec('ALTER TABLE connect_links RENAME TO connect_links_away');
+await cron(t7, withBackups);
+assert.match(alertOf('job:retention')?.detail || '', /\(no such table: connect_links\)\. A migration is missing/, 'the alert names the missing table and what to do');
+assert(quiet.some((line) => line.includes('Retention clean-up failed: no such table: connect_links')), 'and so does the log');
+sql.exec('ALTER TABLE connect_links_away RENAME TO connect_links');
+await cron(t7 + 24 * HOUR, withBackups);
+assert(!openKeys().includes('job:retention'), 'closed by the next run that works');
+sql.exec('ALTER TABLE ops_alerts RENAME TO ops_alerts_away');
+const broken = await request('/api/staff/alerts', { headers: owner });
+assert.equal(broken.status, 503);
+assert.doesNotMatch(await broken.text(), /ops_alerts/, 'the answer to the browser stays as it was');
+sql.exec('ALTER TABLE ops_alerts_away RENAME TO ops_alerts');
+assert(quiet.some((line) => line.includes('GradHarbour request failed:') && line.includes('no such table: ops_alerts')), 'the log of a page names it too');
+console.log('PASS 26 Dec: a missing migration is named in the alert and in the logs');
+
 console.error = realError;
 console.warn = realWarn;
 globalThis.fetch = realFetch;

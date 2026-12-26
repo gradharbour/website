@@ -43,6 +43,11 @@ const OPS_BRIDGE_VERSION = 2;
 
 const opsHoursAgo = (at, hours) => new Date(Date.parse(at) - hours * 3600000).toISOString();
 
+// What an error may say in a record or a log: its name only, for a message can hold personal details. One message says nothing of a
+// person and all of the cause: a table or column the database does not have, so a Worker that went live before its migration is found at once.
+const OPS_NO_SUCH = /no such (?:table|column): [\w.]{1,60}|has no column named \w{1,60}/;
+const opsErrorWords = (error) => String(error?.message || '').match(OPS_NO_SUCH)?.[0] || String(error?.name || 'Error').slice(0, 60);
+
 // Runs one scheduled job and records it. Never throws. detail: false keeps the job's result out of the record (results of
 // older jobs may hold more than counts). label: the words of the log line when it fails ("<label> failed: <error name>").
 async function opsJob(env, job, work, { recordOk = true, detail = true, label = OPS_JOBS[job]?.[0] || job } = {}) {
@@ -55,7 +60,7 @@ async function opsJob(env, job, work, { recordOk = true, detail = true, label = 
     if (detail) info = result && typeof result === 'object' && 'detail' in result ? result.detail : result ?? {};
   } catch (error) {
     status = 'failed';
-    info = { error: String(error?.name || 'Error').slice(0, 60) };
+    info = { error: opsErrorWords(error) };
     console.error(label + ' failed:', info.error);
   }
   if (status === 'ok' && !recordOk) return status;
@@ -74,13 +79,13 @@ function opsRouteName(pathname) {
 }
 
 // Logs a server error with the request id (Cloudflare's cf-ray, else a new one), method, route and the code location; never
-// the error message, the address or any request data, which can hold personal details. Counts it for the self-check.
+// the error message (but see opsErrorWords), the address or any request data, which can hold personal details. Counts it for the self-check.
 async function opsLogError(env, request, url, error) {
   const requestId = (request.headers.get('cf-ray') || '').slice(0, 80) || crypto.randomUUID();
   const route = opsRouteName(url.pathname);
   const at = String(error?.stack || '').split('\n').slice(1, 4)
     .map((line) => line.match(/at (?:async )?([\w$.]+) \(/)?.[1]).filter(Boolean);
-  console.error('GradHarbour request failed:', JSON.stringify({ requestId, method: request.method, route, error: String(error?.name || 'Error').slice(0, 60), at }));
+  console.error('GradHarbour request failed:', JSON.stringify({ requestId, method: request.method, route, error: opsErrorWords(error), at }));
   try {
     const stamp = now();
     await run(stmt(env.DB, `INSERT INTO ops_error_counts (day, route, total, last_at, last_request_id) VALUES (?, ?, 1, ?, ?)
@@ -142,7 +147,7 @@ async function opsProblems(env, at) {
       try { reason = JSON.parse(row.detail).error || ''; } catch { reason = ''; }
       // Reports are made for some customers at a time (REPORT_RUN): a run with more to do is carried on by the next hourly run.
       if (/NotFinished$/.test(reason) && row.startedAt >= opsHoursAgo(at, 2)) continue;
-      add('job:' + row.job, 'red', label + ' failed', 'Last run ' + row.startedAt + (reason ? ' (' + reason + ')' : '') + '. Workers Logs have the details.');
+      add('job:' + row.job, 'red', label + ' failed', 'Last run ' + row.startedAt + (reason ? ' (' + reason + ')' : '') + (OPS_NO_SUCH.test(reason) ? '. A migration is missing: run the ones that are not in the database yet (drizzle/), before anything else.' : '. Workers Logs have the details.'));
     }
     if (row.startedAt < opsHoursAgo(at, lateHours)) add('late:' + row.job, 'amber', label + ' has not run since ' + day(row.startedAt), 'Check the cron triggers in Cloudflare.');
   }
