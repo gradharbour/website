@@ -78,8 +78,10 @@ export async function openBrowser(check, { worker, env, people }) {
 
   // ---------- Chrome ----------
   const folder = await mkdtemp(join(tmpdir(), 'gh-browser-'));
+  // A wide page has a mouse on every computer. GitHub's has none, and there (hover: hover) would be false. A phone page stays without one.
+  const MOUSE = '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4';
   const chrome = spawn(program, ['--headless=new', '--remote-debugging-port=0', '--user-data-dir=' + folder, '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--hide-scrollbars',
-    '--disable-extensions', '--disable-background-networking', ...(process.platform === 'linux' ? ['--no-sandbox'] : []), 'about:blank'], { stdio: 'ignore' });
+    '--disable-extensions', '--disable-background-networking', MOUSE, ...(process.platform === 'linux' ? ['--no-sandbox'] : []), 'about:blank'], { stdio: 'ignore' });
   let socket;
   async function close() {
     socket?.close();
