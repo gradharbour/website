@@ -103,12 +103,16 @@ async function writerRulesRoute(request, env, url, user) {
   if (problem) fail(422, problem);
   const number = row.number + 1;
   // The text and its version go together, and only when nobody was first.
-  const [saved] = await batch(db, [
+  const written = await batch(db, [
     stmt(db, `UPDATE writer_rules SET text = ?2, number = ?3, version = version + 1, updated_by = ?4, updated_at = ?5${what === 'publish' ? ', draft = NULL, draft_by = NULL, draft_at = NULL' : ''}
       WHERE kind = ?1 AND version = ?6 RETURNING kind`, kind, text, number, user.email, at, data.version),
     log({ publish: 'published', again: 'earlier version used again', standard: 'back to the standard' }[action], { text: label, number, note }),
     stmt(db, `INSERT INTO writer_rules_versions (kind, number, action, text, note, actor, at) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7
       WHERE EXISTS (SELECT 1 FROM writer_rules WHERE kind = ?1 AND number = ?2 AND version = ?8)`, kind, number, action, text, note, user.email, at, data.version + 1),
-  ]);
-  return saved.results?.length ? json(await writerRulesView(db)) : stale();
+  ]).catch((error) => {
+    // Two at the same moment: the slower one meets the version the other one made, and nothing of theirs is kept.
+    if (/UNIQUE constraint failed/i.test(String(error?.message || ''))) return [{}];
+    throw error;
+  });
+  return written[0].results?.length ? json(await writerRulesView(db)) : stale();
 }

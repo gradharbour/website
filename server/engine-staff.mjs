@@ -333,7 +333,7 @@ async function engineAutoStart(env, at = now()) {
   if (paused.length) {
     const { changed, refused } = await engineApply(env, applydeskSystem(), paused, { kind: 'running', value: true }, { most: 1, actor: 'system' });
     if (changed.length) return changed[0];
-    await engineStayPaused(env.DB, refused.filter((row) => row.code !== 'changed').map((row) => ({ ...row, version: paused.find((item) => item.id === row.id).switchVersion, tracking: trackingId(at) })), at);
+    await engineStayPaused(env, refused.filter((row) => row.code !== 'changed').map((row) => ({ ...row, version: paused.find((item) => item.id === row.id).switchVersion, tracking: trackingId(at) })), at);
     return null;
   }
   const waiting = found;
@@ -342,14 +342,20 @@ async function engineAutoStart(env, at = now()) {
   return changed[0] ?? null;
 }
 
-// The day has come and they cannot start: the day goes, and the log says why.
-async function engineStayPaused(db, list, at) {
+// The day has come and they cannot start: the day goes, the log says why, and the lead gets a task (without a lead, the owner of the queue), because
+// somebody counted on that day. Nobody is asked to start a customer whose account is being deleted.
+async function engineStayPaused(env, list, at) {
   if (!list.length) return;
-  const sent = JSON.stringify(list), { id, email } = applydeskSystem();
+  const db = env.DB, sent = JSON.stringify(list), { id, email } = applydeskSystem(), owner = await applydeskNotifyOwner(db, env);
   await batch(db, [
     stmt(db, `INSERT INTO staff_activity (tracking_id, actor_kind, actor_id, actor_email, action, subject_id, occurred_at, candidate_id, details)
       SELECT r.value ->> 'tracking', 'system', ?3, ?4, 'ApplyJet paused, not started again on the chosen day', a.candidate_id, ?2, a.candidate_id, json_object('why', r.value ->> 'why')
       FROM json_each(?1) r JOIN applydesk_autopilot a ON a.candidate_id = r.value ->> 'id' AND a.version = r.value ->> 'version' AND a.paused_until IS NOT NULL AND a.running = 0`, sent, at, id, email),
+    stmt(db, `INSERT INTO staff_tasks (id, title, notes, status, priority, assignee_email, due_on, checklist, position, created_by, created_at, updated_at, candidate_id)
+      SELECT 'not-started-' || (r.value ->> 'tracking'), 'ApplyJet did not start again', 'The pause ended today, but ApplyJet could not start for this customer. ' || rtrim(r.value ->> 'why', '. ') || '. When this is put right, press Start in Control.',
+        'todo', 'high', CASE WHEN c.lead_email IS NULL THEN ?3 END, ?4, '[]', ?5, 'applydesk', ?2, ?2, c.id
+      FROM json_each(?1) r JOIN applydesk_autopilot a ON a.candidate_id = r.value ->> 'id' AND a.version = r.value ->> 'version' AND a.paused_until IS NOT NULL AND a.running = 0 JOIN candidates c ON c.id = a.candidate_id
+      WHERE r.value ->> 'code' <> 'deleting' AND (c.lead_email IS NOT NULL OR ?3 IS NOT NULL)`, sent, at, owner, todayInDublin(Date.parse(at)), Date.parse(at)),
     stmt(db, `UPDATE applydesk_autopilot SET paused_until = NULL, version = version + 1, updated_at = ?2, updated_by = ?3 WHERE running = 0 AND EXISTS (SELECT 1 FROM json_each(?1) r WHERE r.value ->> 'id' = candidate_id AND r.value ->> 'version' = version)`, sent, at, email),
   ]);
 }

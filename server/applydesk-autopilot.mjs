@@ -1831,9 +1831,10 @@ const APPLYDESK_RECONNECT = 'Reconnect job email';
 async function applydeskWatchdog(env, at = now()) {
   const db = env.DB;
   const life = await engineLife(db, at);
-  if (!life.late) return false;
+  // Heard of again: the task is over. Left open, it would keep the next stop without one.
+  if (!life.late) { if (life.running) await stmt(db, "UPDATE staff_tasks SET status = 'done', done_at = ?1, updated_at = ?1 WHERE status IN ('todo', 'doing', 'waiting') AND title IN (?2, ?3) AND created_by = 'applydesk'", at, ...applydeskBothNames(APPLYDESK_WATCH_TITLE)).run(); return false; }
   await applydeskOwnerTask(env, db, at, APPLYDESK_WATCH_TITLE, `The tool that finds roles and writes CVs was last heard of on ${life.last.slice(0, 16).replace('T', ' ')} UTC, and ${life.running} customer${life.running === 1 ? ' waits' : 's wait'} for it. `
-    + 'Check that the computer it runs on is on and online, open the tool there and start it again. Then close this task. Roles already found still wait in the Apply queue: ' + automationOrigin(env) + '/staff#apply-queue');
+    + 'Check that the computer it runs on is on and online, open the tool there and start it again. This task closes itself when the tool is heard of again. Roles already found still wait in the Apply queue: ' + automationOrigin(env) + '/staff#apply-queue');
   return true;
 }
 

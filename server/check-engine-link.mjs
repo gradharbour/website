@@ -1236,10 +1236,15 @@ for (const [path, method] of [[E, 'POST'], [E + '/bulk', 'GET'], [E + '/orders',
   assert(left - base <= 8);
   assert.deepEqual([row('hold-c').running, row('hold-c').day], [0, null], 'a service that ended does not start, and the day is gone');
   assert.equal(logOf('hold-c', 'ApplyJet paused, not started again on the chosen day').length, 1);
+  const left2 = () => sql.prepare("SELECT title, notes, status, assignee_email AS who, due_on AS due FROM staff_tasks WHERE candidate_id = 'hold-c' AND title = 'ApplyJet did not start again'").all().map((one) => ({ ...one }));
+  assert.equal(left2().length, 1, 'somebody counts on the day: a task says that nobody started');
+  assert.match(left2()[0].notes, /^The pause ended today, but ApplyJet could not start for this customer\. .+\. When this is put right, press Start in Control\.$/);
+  assert.deepEqual([left2()[0].status, left2()[0].due], ['todo', '2027-08-09']);
   const version = row('hold-c').version;
   put("UPDATE customer_services SET expires_on = '2099-01-01' WHERE candidate_id = 'hold-c'");
   await check('2027-08-09T07:15:00.000Z');
   assert.deepEqual([row('hold-c').running, row('hold-c').version], [0, version], 'a new service later is no surprise start: a person presses Start');
+  assert.equal(left2().length, 1, 'told once');
   // Permission to work that ended, and an account that is being deleted.
   await at('2027-08-09T09:00:00.000Z', () => staff(own('hold-a'), { method: 'PUT', data: { version: row('hold-a').version + '.0', change: { pausedUntil: '2027-08-10' } } }));
   await at('2027-08-09T09:00:00.000Z', () => staff(own('hold-b'), { method: 'PUT', data: { version: row('hold-b').version + '.0', change: { pausedUntil: '2027-08-10' } } }));

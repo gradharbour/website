@@ -93,6 +93,7 @@ const tool = () => call({}, '/api/agent/people/nora', { headers: { authorization
   // Two owners at once: one wins, and there is one new version.
   const two = await Promise.allSettled([send(owner, '/cv/again', 'POST', { version: 4, number: 1 }), send(owner, '/cv/again', 'POST', { version: 4, number: 1 })]);
   assert.deepEqual(two.map((one) => one.status).sort(), ['fulfilled', 'rejected']);
+  assert.equal(two.find((one) => one.reason).reason.actual, 409, 'who was slower hears that somebody else changed it, not that the service is down');
   view = await call(owner, RULES);
   assert.deepEqual([kind(view).number, kind(view).text, kind(view).versions.map((one) => [one.number, one.action, one.note, one.actor])[0]], [3, '- Short lines. {summary_words} words.', [3, 'again', 'Back to version 1', 'owner@example.com']]);
   await send(owner, '/cv/again', 'POST', { version: 5, number: 3 }, 409);

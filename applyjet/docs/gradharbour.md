@@ -79,7 +79,7 @@ python tools/gradharbour.py push --all           # shows what would go, what wai
 
 - **Something broke or you pressed Ctrl+C?** Run the same command again. Every record has its own key, so nothing is there twice.
 - **Nothing goes out** for a CV under the team's lowest ATS score or with a failed check, for facts that nobody confirmed, for a role that nobody has read, with details of another person in it, for an employer the customer never wants, over their daily limit, or after their service has ended. The reason is printed, and the next push tries again. What GradHarbour refused for good is not sent again until something about it changes.
-- **"ApplyJet cloud run has stopped"** is a task GradHarbour gives its owner when no run was reported for 6 hours. At night that is normal. While the task is open there is no second one.
+- **"ApplyJet cloud run has stopped"** is a task GradHarbour gives its owner when no run was reported for 6 hours. At night that is normal. While the task is open there is no second one, and it closes itself when the tool is heard of again.
 
 | `roster` says | What it means |
 |---|---|
