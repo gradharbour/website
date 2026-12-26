@@ -1,9 +1,9 @@
-// The Jobs applied tab of a customer's window (staff-customer-window.js): every role of this customer in one list that opens on what was
-// applied for. A row opens to the CV that went out and its score, the advert, the proof, the employer's emails and the forms of the team:
+// The Pipeline tab of a customer's window (staff-customer-window.js): every role of this customer, as a board with a column for each step or as
+// a list that opens on what was applied for. The view is remembered on this computer; somebody who comes for one role or one number gets the list. A row opens to the CV that went out and its score, the advert, the proof, the employer's emails and the forms of the team:
 // change the application, record a sent one, put another CV on the role, write down an employer's email. The team decides on roles in the
 // Apply queue, and each role links to it.
 import { api, applicationLabels, dateLabel, plainText } from '/portal-shared.js';
-import { dayLabel, daysAhead, dublinDay } from '/staff-crm-kit.js';
+import { dayLabel, daysAhead, dublinDay, recall, remember } from '/staff-crm-kit.js';
 import { cvPanel } from '/staff-cv-panel.js';
 import { workBadge, workMenu } from '/staff-give.js';
 import { roleStory } from '/staff-timeline.js';
@@ -12,13 +12,17 @@ import { interviewPage } from '/staff-interview-page.js';
 import { PLACES } from '/staff-lists.js';
 import { pick } from '/staff-pick.js';
 import { addedText } from '/staff-apply-queue-rules.js';
-import { act, chip, cvChip, el, facts, fold, labelled, later, line, miniForm, note, outLink, part, reached, shortList, stageChip, when } from '/staff-customer-kit.js';
+import { act, chip, cvChip, drop, el, facts, fold, labelled, later, line, miniForm, note, outLink, part, reached, shortList, stageChip, when } from '/staff-customer-kit.js';
 
 const LIMIT = 10;
 const ENDED = ['declined', 'closed', 'withdrawn'];
 const FILTERS = [['applied', 'Applied', (item) => reached(item).submitted], ['waiting', 'Waiting for the team', (item) => item.stage === 'shortlisted'], ['approved', 'Approved, not sent', (item) => item.stage === 'approved'],
-  ['chosen', 'Chosen by the team', (item) => reached(item).approved], ['reply', 'Employer replied', (item) => reached(item).reply], ['interview', 'Interviews', (item) => reached(item).interview], ['offer', 'Offers', (item) => reached(item).offer],
+  ['chosen', 'Chosen by the team', (item) => reached(item).approved], ['quiet', 'Waiting for a reply', (item) => item.stage === 'submitted' && !item.answered],
+  ['reply', 'Employer replied', (item) => item.answered], ['interview-now', 'At an interview now', (item) => ['submitted', 'interview'].includes(item.status) && reached(item).interview && !reached(item).offer && !item.refused], ['interview', 'Interviews', (item) => reached(item).interview], ['offer', 'Offers', (item) => reached(item).offer],
   ['rejected', 'Unsuccessful', (item) => item.stage === 'rejected'], ['ended', 'Closed, declined or withdrawn', (item) => ENDED.includes(item.stage)], ['all', 'All roles', () => true]];
+// The steps of the board. A role stands in one of them, by its stage.
+const BOARD = [['decide', 'To decide', ['shortlisted']], ['apply', 'To apply', ['approved']], ['applied', 'Applied', ['submitted', 'reply']], ['interview', 'Interview', ['interview']], ['offer', 'Offer', ['offer']], ['closed', 'Closed', ['rejected', ...ENDED]]];
+const CARDS = 20, VIEW = 'gh-customer-pipeline';
 const EMAIL = [['received', 'Application received'], ['assessment', 'Assessment'], ['interview', 'Interview invitation'], ['offer', 'Offer'], ['rejection', 'Not progressing'], ['info', 'Employer update']];
 const EMAIL_TONE = { interview: 'good', offer: 'good', rejection: 'bad' };
 // Where a role stands in the Apply queue while there is something left to do. A role that came while the engine was off is not in it yet.
@@ -44,19 +48,75 @@ function jobs(pane, { applications, cvLimits }) {
   const open = new Set(wanted ? [wanted.id] : []);
   const kept = new Set(); // what was saved just now stays in sight, also when its new state belongs to another list
   let whole = Boolean(wanted);
+  let { only } = pane.options; // one week, place or kind of job, when a graph of the Overview was pressed
+  const inOnly = (item) => !only || ((!only.from || (item.sentOn >= only.from && item.sentOn <= only.to)) && (!only.place || item.place === only.place) && (!only.kind || item.kind === only.kind));
   if (pane.options.job && !wanted) pane.say('This role is not on the list of this customer any more. It was deleted.', true);
 
   const select = el('select', { onchange: () => { filter = select.value; whole = false; kept.clear(); show(); } });
+  const shows = el('label', {}, 'Show', select);
   const search = el('input', { type: 'search', maxlength: '120', autocomplete: 'off', oninput: () => show() });
   const count = el('p', { class: 'cd-ws-sub', role: 'status' });
   const list = el('div', { class: 'cd-roles' });
+  let board = recall(VIEW) === 'board' && !pane.options.job && !pane.options.filter;
+  const views = [['List', false], ['Board', true]].map(([text, on]) => el('button', { type: 'button', text, onclick: () => { board = on; remember(VIEW, on ? 'board' : 'list'); show(); } }));
+  const wide = new Set(); // columns that show all their cards
+  const chosen = el('div', { class: 'cd-ws-inline', hidden: !only }, only && note(only.name), only && act('Show all of them', () => { only = null; chosen.hidden = true; show(); select.focus(); }, { class: 'gh-link-button' }));
 
   function show() {
-    select.replaceChildren(...FILTERS.map(([id, label, keep]) => [id, label, roles.filter(keep).length]).filter(([id, , total]) => total || id === filter || id === 'all').map(([id, label, total]) => el('option', { value: id, text: label + ' (' + total + ')' })));
+    views.forEach((view, index) => view.setAttribute('aria-pressed', String(board === Boolean(index))));
+    shows.hidden = board;
+    chosen.hidden = board || !only;
+    list.classList.toggle('cb-board', board);
+    for (const [name, value] of [['tabindex', '0'], ['role', 'group'], ['aria-label', 'The steps, side by side']]) if (board) list.setAttribute(name, value); else list.removeAttribute(name);
+    if (board) showBoard(); else showList();
+  }
+  const finds = (item, text) => !text || plainText(item.company + ' ' + item.role + ' ' + (item.location || '')).includes(text);
+
+  // ---------- The board ----------
+  const dayOf = (item) => item.sentOn || dublinDay(new Date(item.timeline[0].date));
+  function showBoard() {
+    const text = plainText(search.value).trim(), here = roles.filter((item) => finds(item, text)).sort((a, b) => (dayOf(a) < dayOf(b) ? 1 : dayOf(a) > dayOf(b) ? -1 : 0));
+    count.textContent = here.length ? '' : roles.length ? 'No role here.' : 'No role found for this customer yet.';
+    const at = list.scrollLeft;
+    list.replaceChildren(...BOARD.map(([id, name, stages]) => {
+      const all = here.filter((item) => stages.includes(item.stage)), whole = wide.has(id) || all.length <= CARDS + 1;
+      return el('section', { class: 'cb-col', 'data-step': id, 'aria-labelledby': 'cb-col-' + id }, el('h4', { id: 'cb-col-' + id }, name, el('span', { class: 'cd-group-count', text: String(all.length) })),
+        el('ul', {}, (whole ? all : all.slice(0, CARDS)).map(card)), whole ? null : act('Show all ' + all.length, () => { wide.add(id); showBoard(); list.querySelector('[data-step="' + id + '"] li:nth-child(' + (CARDS + 1) + ') .cb-card-open').focus(); }));
+    }));
+    list.scrollLeft = at;
+  }
+  function card(item) {
+    return el('li', { class: 'cb-card', 'data-role': item.id }, el('button', { type: 'button', class: 'cb-card-open', 'aria-label': item.role + ' at ' + item.company + '. Open the role', onclick: () => pane.go('jobs', { job: item.id }) }, el('strong', { text: item.role }), el('span', { text: item.company })),
+      el('div', { class: 'cb-card-foot' }, el('time', { text: dayLabel(dayOf(item)) }), cvChip(item, cvLimits), ...daysAhead(item).map((mark) => chip(...mark)), item.stage === 'reply' || BOARD.at(-1)[2].includes(item.stage) ? stageChip(item) : null, stepMenu(item)));
+  }
+  // An application gets another status here. A role that was not sent is decided on and sent in the Apply queue.
+  function stepMenu(item) {
+    const about = 'More for ' + item.role + ' at ' + item.company;
+    if (!item.applicationId) return QUEUE[item.queue] ? drop('More', () => el('a', { class: 'cd-pop-item', href: '#apply-queue?match=' + encodeURIComponent(item.id), text: item.stage === 'shortlisted' ? 'Decide in the Apply queue' : 'Open in the Apply queue' }), { quiet: true, name: about }) : null;
+    return drop('More', () => Object.entries(applicationLabels).filter(([status]) => status !== item.status).map(([status, label]) => el('button', { type: 'button', class: 'cd-pop-item', text: 'Set to ' + label, onclick: () => setStatus(item, status, label) })), { quiet: true, name: about });
+  }
+  async function setStatus(item, status, label) {
+    if (!window.confirm('Set ' + item.role + ' at ' + item.company + ' to ' + label + '? The customer sees it on their page.')) return;
+    pane.say('');
+    try {
+      await api('/api/staff/applications/' + encodeURIComponent(item.applicationId), { method: 'PATCH', data: { status, previousUpdatedAt: item.updatedAt } });
+      roles = (await pane.again('progress')).applications;
+      show();
+      pane.changed();
+      pane.say(item.role + ' at ' + item.company + ' is set to ' + label + '.');
+    } catch (error) { pane.say('Not changed: ' + error.message, true); }
+    const now = list.querySelector('[data-role="' + CSS.escape(item.id) + '"] .cb-card-open');
+    now?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    now?.focus({ preventScroll: true });
+  }
+
+  // ---------- The list ----------
+  function showList() {
+    select.replaceChildren(...FILTERS.map(([id, label, keep]) => [id, label, roles.filter((item) => inOnly(item) && keep(item)).length]).filter(([id, , total]) => total || id === filter || id === 'all').map(([id, label, total]) => el('option', { value: id, text: label + ' (' + total + ')' })));
     select.value = filter;
     const text = plainText(search.value).trim();
     const keep = FILTERS.find(([id]) => id === filter)[2];
-    const shown = roles.filter((item) => keep(item) || kept.has(item.id)).filter((item) => !text || plainText(item.company + ' ' + item.role + ' ' + (item.location || '')).includes(text));
+    const shown = roles.filter((item) => (inOnly(item) && keep(item)) || kept.has(item.id)).filter((item) => finds(item, text));
     const cut = !whole && shown.length > LIMIT + 1 ? shown.slice(0, LIMIT) : shown;
     count.textContent = shown.length ? '' : roles.length ? 'No role here.' : 'No role found for this customer yet.';
     list.replaceChildren(...cut.map(role), shown.length > cut.length || (whole && shown.length > LIMIT + 1) ? act(whole ? 'Show fewer' : 'Show all ' + shown.length, () => {
@@ -197,7 +257,7 @@ function jobs(pane, { applications, cvLimits }) {
     row?.classList.add('is-focus');
     row?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   });
-  return part('', el('div', { class: 'cd-ws-tools' }, el('label', {}, 'Show', select), el('label', { class: 'cd-ws-find' }, 'Find', search)), count, list);
+  return part('', el('div', { class: 'cd-ws-tools' }, el('div', { class: 'cd-seg cb-views', role: 'group', 'aria-label': 'View' }, views), shows, el('label', { class: 'cd-ws-find' }, 'Find', search)), chosen, count, list);
 }
 
 function addForm(pane) {

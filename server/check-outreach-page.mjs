@@ -160,7 +160,7 @@ try {
     await page.sees('#control', 'Only an owner can allow sending');
     assert.equal(await page.run("[...document.querySelectorAll('#control button')].some((one) => one.checkVisibility() && one.textContent === 'Allow sending')"), false);
     await page.goto('/staff#customers?customer=' + eva);
-    await page.quiet();
+    await page.sees('.cd-ws .or-card summary'); // not quiet(): between two answers of the window nothing is on its way
     if (await page.run("Boolean(document.querySelector('.or-card'))")) {
       await page.click('.or-card summary');
       await page.type('.or-card input[name=employer]', 'Lee Cafe');

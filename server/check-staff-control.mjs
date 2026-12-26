@@ -17,10 +17,12 @@ const list = new Function('fail', 'stmt', source + '\nreturn { all: ENGINE_CATAL
 const together = async (folder, kind) => (await Promise.all((await readdir(folder)).filter((name) => kind.test(name) && !/^(check-|engine-settings)/.test(name)).map((name) => readFile(new URL(name, folder), 'utf8')))).join('\n');
 // What stands under the list in its own file reads some of them too (the days until a follow-up).
 const [server, tool] = [await together(here, /\.mjs$/) + source.split('const ENGINE_BY_KEY')[1], await together(new URL('../applyjet/gradharbour/', here), /\.py$/) + await together(new URL('../applyjet/tools/', here), /\.py$/)];
+// The dashboard of a customer shows when the tool works again (customer-board.mjs). The server only says it: who keeps to the hours is the tool.
+const SHOWN = ['schedule.days', 'schedule.slots'];
 for (const { key, by, home } of list.all) {
   const read = home === 'engine_settings' ? ["'", '"'].some((mark) => server.includes(mark + key + mark)) : new RegExp('\\b' + key + '\\b').test(server);
   // The note for the writer: the server keeps it out of the log and out of a copy, and does nothing with what it says.
-  if (key !== 'gh.note') assert.equal(read, by !== 'tool', key + (by === 'tool' ? ' is said to be the tool’s alone, and the server reads it' : ' is said to be read by the server'));
+  if (key !== 'gh.note' && !SHOWN.includes(key)) assert.equal(read, by !== 'tool', key + (by === 'tool' ? ' is said to be the tool’s alone, and the server reads it' : ' is said to be read by the server'));
   // The names that are ours: the tool reads each of them itself. The others are its own (check-engine-link.mjs).
   if (by !== 'server' && key.startsWith('gh.')) assert(tool.includes(key), key + ' is read by the tool');
 }

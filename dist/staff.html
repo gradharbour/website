@@ -112,6 +112,10 @@
     <div class="cd-head-side"><button class="button primary compact" id="cd-new-open" type="button">New customer</button><button class="button secondary compact" id="refresh-progress" type="button">Refresh</button></div></div>
   <div id="cd-new"></div>
   <p id="progress-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
+  <div class="cb-bar"><div class="cd-seg cd-view" role="group" aria-label="View"><button type="button" id="cd-view-dashboard" aria-pressed="true">Dashboard</button><button type="button" id="cd-view-cards" aria-pressed="false">Cards</button><button type="button" id="cd-view-table" aria-pressed="false">Table</button></div>
+    <label id="cd-board-lead-box">Lead<select id="cd-board-lead"><option value="">Anybody</option></select></label></div>
+  <div id="cd-board" hidden></div>
+  <div id="cd-lists" hidden>
   <div class="cd-kpis" id="cd-kpis" role="group" aria-label="Customer totals"></div>
   <form class="cd-tools" id="cd-tools" role="search" aria-label="Find and sort customers">
     <label class="cd-search">Search<input type="search" id="cd-search" maxlength="120" autocomplete="off"></label>
@@ -121,7 +125,6 @@
         <label>Applications<select id="cd-mode"><option value="">Any</option><option value="active">On</option><option value="paused">Paused</option><option value="withdrawn">Stopped</option><option value="off">Not started</option></select></label>
         <label>Lead<select id="cd-lead"><option value="">Anybody</option></select></label></span></span>
     <label>Sort<select id="cd-sort"></select></label>
-    <div class="cd-seg cd-view" role="group" aria-label="View"><button type="button" id="cd-view-cards" aria-pressed="true">Cards</button><button type="button" id="cd-view-table" aria-pressed="false">Table</button></div>
   </form>
   <p class="cd-count"><span id="cd-count" aria-live="polite"></span> <button class="gh-link-button" id="cd-clear" type="button" hidden>Show all customers</button></p>
   <div id="cd-cards-box"><div class="cd-groups" id="cd-cards"></div></div>
@@ -131,6 +134,7 @@
     <tbody id="founder-customers" data-compact="12"></tbody></table></div></div>
   <div class="wk-bar g-float" id="cd-bar" role="group" aria-label="The chosen customers" hidden></div>
   <div id="cd-others"></div>
+  </div>
 </section>
 <details class="portal-panel cd-fold" id="service-access" data-need="ops" hidden>
   <summary><h2>Paid services of every customer</h2></summary>

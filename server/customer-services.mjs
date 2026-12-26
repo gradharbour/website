@@ -253,7 +253,7 @@ async function customerProgress(db, candidateId, { staff = false, mine = false, 
       v.ats_detail_json AS atsDetail,
       CASE WHEN a.id IS NULL THEN NULL WHEN ${mailSelfApplied('m.id')} THEN 'customer' ELSE 'team' END AS appliedBy
       ${mine ? `, (SELECT p.version FROM interview_pages p WHERE ${INTERVIEW_SHOWN}) AS prepared` : ''}
-      ${staff ? ', q.state AS queue, q.note AS queueNote, q.state_at AS queueAt, q.assignee_email AS own' : ''}
+      ${staff ? `, q.state AS queue, q.note AS queueNote, q.state_at AS queueAt, q.assignee_email AS own, ${boardRoleSql()}` : ''}
     FROM matches m ${staff ? 'LEFT JOIN applydesk_queue q ON q.match_id = m.id' : ''} LEFT JOIN applications a ON a.match_id = m.id
     LEFT JOIN delegated_work d ON d.id = m.id AND d.candidate_id = m.candidate_id
     LEFT JOIN application_cv_versions v ON v.id = ${ROLE_CV}
@@ -319,6 +319,8 @@ async function customerProgress(db, candidateId, { staff = false, mine = false, 
     return { ...item, atsScore: row.atsScore, atsKind: row.atsKind, atsMissing: Array.isArray(missing) ? missing : [], url: row.url, applicationId: row.applicationId, cvVersionId: row.cvVersionId, cvFilename: row.cvFilename,
       atsDetail: jsonOr(row.atsDetail, null), fit: jsonOr(row.fit, null), coverLetter: row.coverLetter, evidenceUrl: row.evidenceUrl || null,
       queue: row.queue, own: row.own, closedAt: row.closedAt || (dropped ? row.queueAt : null), closedReason: row.closedReason || (dropped ? row.queueNote : null), status: row.status || null, submittedOn: row.applicationId ? row.submittedOn : null,
+      // The same as the numbers of the dashboard count (customer-board.mjs), so a number and the list it opens can not differ.
+      sentOn: row.applicationId ? row.submittedOn : row.workState === 'emailed' ? row.deliveryDay : null, answered: Boolean(row.answered), refused: Boolean(row.refused), place: row.place, kind: row.kind,
       notes: row.notes || '', followUpOn: row.followUpOn || null, offerTerms: row.offerTerms || '', offerUntil: row.offerUntil || null,
       interviewOn: ['rejected', 'withdrawn'].includes(row.status) || last?.no ? null : interviewDay(interview), updatedAt: row.updatedAt || null,
       updates: updates.map(updateView).map(({ id, category, label, sender, subject, receivedAt, source, addedBy, interview }) => ({ id, category, label, sender, subject, receivedAt, source, addedBy, ...(interview ? { interview } : {}) })) };

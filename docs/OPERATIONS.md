@@ -107,6 +107,20 @@ function fromGradHarbour(rawBody, signatureHeader, secret) {
 
 **Before deploy.** The worker has four crons (`0 8 * * *`, `0 7 * * *`, `*/5 * * * *` and `15 * * * *`). The Workers free plan allows 5 crons for the whole account, and other workers on it use some. Deepak confirms the account's cron count before deploy.
 
+## The dashboards of the customers
+
+Owners and admins see how it goes in two places that look and count alike: **Overview** in a customer's window (that customer) and **Customers > Dashboard** (all of them, with one line for each customer; the dropdown Lead narrows all of it). The page can also show Cards or a Table, and this computer remembers the choice.
+
+- **Four numbers:** Applications sent, Interview stage (at an interview now), Offers, Awaiting reply. A press opens the applications a number counts.
+- **Today:** what was sent today against the goal of the day, this week against the weekly goal, the next and the last run, and the last seven days. The goal of a day is a fifth of the weekly goal. Without one it is the most CVs a day, while the tool is on for that customer. In the window Today also holds Start applying, Pause applying and Run now.
+- **Reminders:** interviews ahead or without a date, follow-up days that have come, and open tasks about the customer.
+- **Latest applications** and **Employers' replies:** the newest six of each. "Not clear" opens the email that a person has to sort.
+- **Graphs:** six weeks, where we applied (from the address of the advert) and the kind of job (from words of the title). A bar opens its list.
+
+An answer is a message of the employer that is more than a receipt, the same as on the page Overview. Accounts of the team and accounts that are being deleted are in no number for everybody. The numbers come from one address, `GET /api/staff/board` (`server/customer-board.mjs`), drawn by `dist/staff-board.js`. An open dashboard follows the news by itself; the one of all customers reads what others did at most once a minute. The rules for places and kinds of job stand at the top of the server file. `check-customer-board.mjs` counts every number a second time.
+
+**Pipeline** in the window shows the roles as a list or as a board: To decide, To apply, Applied, Interview, Offer, Closed. A card opens its role, and its menu More sets another status, which the customer sees.
+
 ## Team work
 
 Who does what (`server/team-work.mjs`, migration `0049`). The pages are My work, the Team view, Share out and the menus that give work (`docs/CRM.md`, My work and giving work); each person's days away stand under Team, Team access, "Work", and the values for everybody under Settings, Team work. Until somebody chooses a lead or gives something away, everything stands on the shared list and all other screens work as before.

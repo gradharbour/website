@@ -4,7 +4,7 @@
 // &tab=timeline&topic=<topic>. Each tab is a module of its own and gets a `pane`:
 //   id, row, can, options   the customer, their line of the list (GET /api/staff/progress), what the teammate may do, how the tab was opened
 //   given                   what the open tab does when a role or the customer got another person
-//   ask(part), again(part)  one answer about the customer, asked for once, or anew: 'progress', 'file', 'services', 'autopilot', …
+//   ask(part), again(part)  one answer about the customer, asked for once, or anew: 'progress', 'file', 'services', 'autopilot', 'board', …
 //   go(tab, options)        another tab
 //   keep(options)           what the open tab wants to find again in its address
 //   say(text, error)        the line under the tabs
@@ -25,7 +25,7 @@ import { accountTab } from '/staff-customer-account.js';
 import { timelineTab } from '/staff-timeline.js';
 
 // Each tab: its name in an address, its label, its module, and the answers it needs first.
-const TABS = [['overview', 'Overview', overviewTab, ['progress', 'file']], ['jobs', 'Jobs applied', jobsTab, ['progress']], ['timeline', 'Timeline', timelineTab, ['timeline']], ['details', 'Details', detailsTab, ['details-checklist', 'application-service']],
+const TABS = [['overview', 'Overview', overviewTab, ['board', 'progress', 'file']], ['jobs', 'Pipeline', jobsTab, ['progress']], ['timeline', 'Timeline', timelineTab, ['timeline']], ['details', 'Details', detailsTab, ['details-checklist', 'application-service']],
   ['services', 'Services', servicesTab, ['services', 'progress']], ['resume', 'CVs', cvsTab, ['file', 'progress']], ['emails', 'Emails & reports', mailTab, ['file']],
   ['account', 'Account', accountTab, ['connections', 'file', 'job-mailbox']]];
 const PLACE = '#customers?';
@@ -40,7 +40,7 @@ function makePane(id, row) {
     id, row, can: win.can, options: {},
     ask(part) {
       if (!answers.has(part)) {
-        const asked = api(person(pane.id, part)).then((answer) => (INSIDE.has(part) ? answer[part] : answer));
+        const asked = api(part === 'board' ? '/api/staff/board?customer=' + encodeURIComponent(pane.id) : person(pane.id, part)).then((answer) => (INSIDE.has(part) ? answer[part] : answer));
         asked.catch(() => { if (answers.get(part) === asked) answers.delete(part); });
         answers.set(part, asked);
       }
@@ -149,6 +149,7 @@ function paintTabs() {
     go(TABS[(next + TABS.length) % TABS.length][0], {}, true);
   };
   at('body').setAttribute('aria-labelledby', 'cd-ws-tab-' + win.tab);
+  win.box.dataset.tab = win.tab;
   const tab = at('tabs').querySelector('[aria-selected="true"]');
   at('tabs').scrollLeft = tab.offsetLeft - (at('tabs').clientWidth - tab.offsetWidth) / 2; // on a phone the row of tabs is wider than the screen
   return tab;
@@ -251,6 +252,13 @@ function showNews() {
   at('status').append(' ', act('Show it', () => { say(''); paintBody(); at('body').focus({ preventScroll: true }); }, { class: 'button secondary compact' }));
 }
 window.addEventListener('gh:customer-changed', (event) => follow(event));
+// A run that begins writes no line of its own: the news say for whom one works now, and that is asked for again when it begins or ends.
+let atWork = new Set();
+window.addEventListener('gh:changed', ({ detail, timeStamp }) => {
+  const before = atWork, { pane } = win;
+  atWork = new Set((detail.runs || []).map(({ customer }) => customer));
+  if (pane?.row && before.has(pane.id) !== atWork.has(pane.id) && !detail.all && !detail.changes.some(({ customer }) => customer === pane.id)) follow({ detail: { id: pane.id, live: true }, timeStamp });
+});
 // A role or the customer was given to somebody on this page: the answers that are here say it from now on, and nothing is asked for again.
 window.addEventListener('gh:work-changed', async ({ detail }) => {
   const { pane } = win;

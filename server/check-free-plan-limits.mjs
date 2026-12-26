@@ -88,7 +88,7 @@ sql.exec('COMMIT');
 // ---------- Every page's data answers inside the budget ----------
 const measured = [];
 const from = day(-30), to = day(14), today = day();
-const READS = ['/api/session', '/api/staff/changes', '/api/staff/changes?since=1', '/api/changes', '/api/staff/candidates/c0/view/changes', '/api/staff/overview', '/api/staff/progress', `/api/staff/reporting?from=${from}&to=${today}`, '/api/staff/alerts', '/api/staff/application-service', '/api/staff/funnel', '/api/staff/leads',
+const READS = ['/api/session', '/api/staff/changes', '/api/staff/changes?since=1', '/api/changes', '/api/staff/candidates/c0/view/changes', '/api/staff/overview', '/api/staff/progress', '/api/staff/board', '/api/staff/board?customer=c0', '/api/staff/board?list=sent', `/api/staff/reporting?from=${from}&to=${today}`, '/api/staff/alerts', '/api/staff/application-service', '/api/staff/funnel', '/api/staff/leads',
   '/api/staff/activity', '/api/staff/candidates', '/api/staff/candidates?q=customer', '/api/staff/candidates/c0', '/api/staff/candidates/c0/file', '/api/staff/candidates/c0/timeline', '/api/staff/candidates/c0/timeline?topic=jobs', '/api/staff/roles/c0-m0', '/api/staff/roles/c0-m0/timeline', '/api/staff/candidates/c0/progress',
   '/api/staff/candidates/c0/services', '/api/staff/candidates/c0/application-service', '/api/staff/candidates/c0/autopilot', '/api/staff/candidates/c0/details-checklist', '/api/staff/candidates/c0/portal-accounts',
   '/api/staff/candidates/c0/connections', '/api/staff/candidates/c0/weekly', '/api/staff/matches?candidateId=c0', '/api/staff/applications?candidateId=c0', '/api/staff/service-access?view=all', '/api/staff/apply-queue',

@@ -232,7 +232,8 @@ put("INSERT INTO booking_access (email, enabled, updated_at, role, granted_by) V
 const browser = await openBrowser('customer window', { worker, env, people: { owner, mate, bookings, ada } });
 if (!browser) { console.log('No Chrome here: the window was not clicked through.'); process.exit(0); }
 try {
-  const card = (id) => '[data-customer="' + id + '"]';
+  const STEPS = '.cd-ws figure[aria-labelledby="ch-customer"]'; // the graph From found to offer
+const card = (id) => '[data-customer="' + id + '"]';
   const loaded = `document.querySelector('.cd-ws[open]') && !/Loading/.test(document.querySelector('.cd-ws').innerText)`;
   const texts = (page, css) => page.run(`[...document.querySelectorAll(${JSON.stringify(css)})].filter((node) => node.checkVisibility()).map((node) => node.innerText.replace(/\\s+/g, ' ').trim())`);
   const tab = async (page, name) => { await page.click('.cd-ws-tabs button', name); await page.until(loaded, 'the tab ' + name); };
@@ -315,6 +316,9 @@ try {
   }
 
   const page = await browser.open('owner', '/staff#customers');
+  // Since 26 Dec 2026 the page opens with the dashboard of all of them (check-customer-board.mjs). The view chosen here is remembered.
+  await page.sees('#cd-board .cb-table', 'Ada Demo');
+  await page.click('#cd-view-cards');
   await page.sees('#cd-cards ' + card('ada'));
 
   // ---------- 4. The page: totals, one line to find and sort, cards, the table, other accounts ----------
@@ -381,7 +385,7 @@ try {
   {
     await page.click(card('ada') + ' .cd-name');
     await page.until(loaded, "ada's window");
-    assert.deepEqual(await texts(page, '.cd-ws [role="tab"]'), ['Overview', 'Jobs applied', 'Timeline', 'Details', 'Services', 'CVs', 'Emails & reports', 'Account']);
+    assert.deepEqual(await texts(page, '.cd-ws [role="tab"]'), ['Overview', 'Pipeline', 'Timeline', 'Details', 'Services', 'CVs', 'Emails & reports', 'Account']);
     await place(page, '#customers?customer=ada&tab=overview');
     assert.equal(await page.run('document.activeElement.textContent'), 'Overview');
     await page.press('ArrowRight');
@@ -491,10 +495,11 @@ try {
       VALUES ('run-ada', 'ada', 'agent', ?1, ?1, 7, 2, 88, '["The job page of Acme did not load.","No letter for Birch."]')`).run(new Date().toISOString());
     await page.click(card('ada') + ' .cd-name');
     await page.until(loaded, "ada's window");
+    // An answer is a message of the employer, as on Overview and in the Pipeline: a role that is only set to Unsuccessful is none (26 Dec 2026).
     // Since 24 Dec 2026 the row holds the CVs only. The way of the roles is a graph below it: each bar opens the roles it counts, and what is at zero is no button.
     assert.deepEqual(await texts(page, '.cd-path li'), ['Not started CV rewrite', '3 Tailored CVs', '84 ATS Hound, average']);
-    assert.deepEqual(await texts(page, '.cd-ws .ch-plot li'), ['Found 5', 'Chosen 4', 'Applied 3', 'Answered 2', 'Interviews 1', 'Offers 0']);
-    assert.equal(await page.run("document.querySelectorAll('.cd-ws .ch-plot button').length"), 5);
+    assert.deepEqual(await texts(page, STEPS + ' .ch-plot li'), ['Found 5', 'Chosen 4', 'Applied 3', 'Answered 1', 'Interviews 1', 'Offers 0']);
+    assert.equal(await page.run(`document.querySelectorAll('${STEPS} .ch-plot button').length`), 5);
     // What went wrong in the last run was saved and shown nowhere, while the task about it sent the owner here (24 Dec 2026).
     await page.click('.cd-ws .cd-fold summary', 'Problems in the last run');
     await page.sees('.cd-ws .cd-fold .cd-needs li', 'No letter for Birch.');
@@ -510,7 +515,7 @@ try {
     await page.sees('.d-sheet .cd-said', 'Saved.');
     await page.press('Escape');
     await page.click(card('ada') + ' .cd-name');
-    await page.sees('.cd-ws .cd-ws-big', '1 of 6 applied');
+    await page.sees('.cd-ws .cb-goal', '1 of 6');
     browser.late('owner', 'GET /api/staff/progress');
     assert.equal(one("SELECT weekly_goal FROM candidate_search_preferences WHERE candidate_id = 'ada'").weekly_goal, 6);
     await page.until(`document.querySelector('${card('ada')} .cd-week strong').textContent === '1 of 6 applied'`, 'the card behind the window');
@@ -538,19 +543,19 @@ try {
     await page.click('.cd-ws .gh-li-form button', 'Save');
     await page.sees('.cd-ws-status', 'LinkedIn link saved.');
     assert.equal(one("SELECT linkedin_url AS url FROM candidate_links WHERE candidate_id = 'ada'").url, 'https://www.linkedin.com/in/ada-new');
-    await page.click('.cd-ws .ch-plot li:nth-child(5) button');
+    await page.click(STEPS + ' .ch-plot li:nth-child(5) button');
     await page.sees('.cd-ws .cd-role', 'Acme GmbH');
     await page.gone('.cd-ws .cd-role', 'Birch AG');
     assert.deepEqual(page.problems, []);
     console.log('Passed Overview: the weekly goal, the LinkedIn link and the numbers that open the jobs behind them.');
   }
 
-  // ---------- 7. Jobs applied: everything about a role, and the team's work on it ----------
+  // ---------- 7. Pipeline: everything about a role, and the team's work on it ----------
   {
     // Ada's own goal is higher than the usual one: the row and the ring of the CV say the same about one score.
-    await tab(page, 'Jobs applied');
+    await tab(page, 'Pipeline');
     await page.sees('.cd-roles', 'ATS Hound 88 · Below the goal');
-    assert.deepEqual(await page.run(`[...document.querySelector('.cd-ws-tools select').options].map((item) => item.text)`), ['Applied (3)', 'Waiting for the team (1)', 'Approved, not sent (1)', 'Chosen by the team (4)', 'Employer replied (2)', 'Interviews (1)', 'Unsuccessful (1)', 'All roles (5)']);
+    assert.deepEqual(await page.run(`[...document.querySelector('.cd-ws-tools select').options].map((item) => item.text)`), ['Applied (3)', 'Waiting for the team (1)', 'Approved, not sent (1)', 'Chosen by the team (4)', 'Waiting for a reply (1)', 'Employer replied (1)', 'At an interview now (1)', 'Interviews (1)', 'Unsuccessful (1)', 'All roles (5)']);
     await page.click('.cd-role summary', 'Acme GmbH');
     await page.sees('.cd-role[open]', 'Acme-GmbH-CV.pdf');
     const all = await page.text('.cd-role[open]');
@@ -695,7 +700,7 @@ try {
     await news();
     await page.quiet();
     await tab(page, 'Overview');
-    await page.click('.cd-ws .ch-plot li:nth-child(1) button');
+    await page.click(STEPS + ' .ch-plot li:nth-child(1) button');
     await page.pick('.cd-ws-tools select', 'approved');
     await page.click('.cd-role summary', 'Dune GmbH');
     await page.click('.cd-role[open] .button', 'Record as sent');
@@ -719,7 +724,7 @@ try {
     await page.sees('.cd-ws .cd-role.is-focus[open]', 'Fir Ltd');
     assert.equal(one("SELECT location FROM matches WHERE company = 'Fir Ltd'").location, 'Munich');
     assert.deepEqual(page.problems, []);
-    console.log('Passed Jobs applied: filters, the CV, score, proof and emails of a role, its status, a CV put on a role, a role recorded as sent, and a job added.');
+    console.log('Passed Pipeline: filters, the CV, score, proof and emails of a role, its status, a CV put on a role, a role recorded as sent, and a job added.');
   }
 
   // ---------- 8. Details: a part saved with how the answers came in, applications paused and started, the CV ----------
@@ -1064,7 +1069,7 @@ try {
     await admin.click('.cd-ws .cd-fold > summary', 'Application Support');
     assert.equal(await admin.run(`[...document.querySelectorAll('.cd-ws button')].some((item) => /Take away|Change dates/.test(item.textContent))`), false);
     // On a phone the window is the whole screen; nothing is wider than it, and the open tab is in sight.
-    for (const name of ['Overview', 'Jobs applied', 'Timeline', 'Details', 'Services', 'CVs', 'Emails & reports', 'Account']) {
+    for (const name of ['Overview', 'Pipeline', 'Timeline', 'Details', 'Services', 'CVs', 'Emails & reports', 'Account']) {
       await admin.run(`[...document.querySelectorAll('.cd-ws [role="tab"]')].find((item) => item.textContent === ${JSON.stringify(name)}).click()`);
       await admin.until(loaded, name);
       const box = await admin.run(`(() => { const box = document.querySelector('.cd-ws'), body = box.querySelector('.cd-ws-body'), tab = box.querySelector('[aria-selected="true"]').getBoundingClientRect(), at = box.getBoundingClientRect();
