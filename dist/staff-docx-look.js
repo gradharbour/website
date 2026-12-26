@@ -5,12 +5,15 @@
 export const MOST = 2 * 1024 * 1024; // of the file
 const MOST_PART = 12 * 1024 * 1024; // of one part once it is unpacked, so a small file cannot fill the memory
 const NOT_WORD = 'This is not a Word file (.docx). Open it in Word and save it as .docx first.';
-const problem = (text) => new Error(text);
+const LOCKED = 'This file has a password or is an old Word file (.doc). Open it in Word, take the password away and save it as .docx.';
+const DAMAGED = 'The file is damaged. Open it in Word, save it again and try once more.';
+const problem = (text) => Object.assign(new Error(text), { told: true });
 
 // ---------- The zip ----------
 async function unzip(file) {
   if (file.size > MOST) throw problem('The file is larger than 2 MB. Take the pictures out of it and try again.');
   const bytes = new Uint8Array(await file.arrayBuffer()), data = new DataView(bytes.buffer), names = new TextDecoder();
+  if (bytes.length > 8 && data.getUint32(0) === 0xd0cf11e0) throw problem(LOCKED); // Word puts a file with a password into this older kind of file
   let end = bytes.length - 22;
   while (end >= 0 && data.getUint32(end, true) !== 0x06054b50) end -= 1;
   if (end < 0) throw problem(NOT_WORD);
@@ -39,7 +42,7 @@ async function unzip(file) {
         if (total > MOST_PART) break;
         out += text.decode(value, { stream: true });
       }
-    } catch { throw problem('The file is damaged. Open it in Word, save it again and try once more.'); }
+    } catch { throw problem(DAMAGED); }
     flow.cancel();
     throw problem('The file holds too much. A CV of a few pages is enough.');
   };
@@ -47,16 +50,17 @@ async function unzip(file) {
 }
 
 // ---------- The XML: elements by their name without its prefix ----------
+// A "<" never stands inside a tag, so each pattern stops at the next one. Without that a small broken file held the page for minutes.
 const SIGNS = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
 const plain = (text) => text.replace(/&(?:#x([0-9a-f]{1,6})|#(\d{1,7})|(\w+));/gi, (all, hex, number, name) => { const code = hex ? parseInt(hex, 16) : Number(number); return name ? SIGNS[name] ?? all : code <= 0x10ffff ? String.fromCodePoint(code) : ''; });
 function tree(xml) {
   const top = { name: '', at: {}, kids: [], text: '' }, open = [top];
-  for (const [, close, name, inside, single, text] of xml.matchAll(/<(?:!--[\s\S]*?--|\?[^>]*|![^>]*|(\/?)([\w:.-]+)((?:[^>"']|"[^"]*"|'[^']*')*?)(\/?))>|([^<]+)/g)) {
+  for (const [, close, name, inside, single, text] of xml.matchAll(/<!--[\s\S]*?(?:-->|$)|<(?:\?[^<>]*|![^<>]*|(\/?)([\w:.-]+)((?:\s(?:[^<>"']|"[^"<]*"|'[^'<]*')*?)?)(\/?))>|([^<]+)/g)) {
     const now = open.at(-1);
     if (text !== undefined) { now.text += plain(text); continue; }
     if (!name) continue;
     if (close) { if (open.length > 1) open.pop(); continue; }
-    const made = { name: name.replace(/^.*:/, ''), at: Object.fromEntries(Array.from((inside || '').matchAll(/([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g), ([, key, one, two]) => [key.replace(/^.*:/, ''), plain(one ?? two)])), kids: [], text: '' };
+    const made = { name: name.replace(/^.*:/, ''), at: Object.fromEntries(Array.from((inside || '').matchAll(/(?<![\w:.-])([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g), ([, key, one, two]) => [key.replace(/^.*:/, ''), plain(one ?? two)])), kids: [], text: '' };
     now.kids.push(made);
     if (!single) open.push(made);
   }
@@ -118,6 +122,9 @@ const round = (value) => Math.round(value * 10) / 10;
 const rgb = (hex) => [0, 2, 4].map((at) => parseInt(hex.slice(at, at + 2), 16));
 
 export async function readLook(file, catalogue) {
+  try { return await lookOf(file, catalogue); } catch (error) { throw error.told ? error : problem(DAMAGED); }
+}
+async function lookOf(file, catalogue) {
   const zip = await unzip(file), page = tree(await zip.read('word/document.xml')), body = kid(page, 'document', 'body');
   if (!body) throw problem(NOT_WORD);
   const look = looks(tree(await zip.read('word/styles.xml')), tree(await zip.read('word/theme/theme1.xml')));

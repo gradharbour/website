@@ -186,11 +186,11 @@ let cv, old;
 // ---------- A real Word file ----------
 const p = (text, { size = 21, bold = false, jc = '', extra = '', color = '' } = {}) => `<w:p><w:pPr>${extra}${jc ? `<w:jc w:val="${jc}"/>` : ''}</w:pPr><w:r><w:rPr>${bold ? '<w:b/>' : ''}${color ? `<w:color w:val="${color}"/>` : ''}<w:sz w:val="${size}"/></w:rPr><w:t xml:space="preserve">${text}</w:t></w:r></w:p>`;
 const head = (text) => p(text, { size: 26, bold: true, color: '1F3763', extra: '<w:pBdr><w:bottom w:val="single" w:sz="6"/></w:pBdr>' });
-function docx({ body, font = 'Georgia' }) {
+function docx({ body, font = 'Georgia', whole = `<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}</w:body></w:document>` }) {
   const ns = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"', parts = [], central = [];
   let place = 0;
   for (const [name, text] of Object.entries({ '[Content_Types].xml': '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>',
-    'word/document.xml': `<?xml version="1.0" encoding="UTF-8"?><w:document ${ns}><w:body>${body}</w:body></w:document>`,
+    'word/document.xml': whole,
     'word/styles.xml': `<?xml version="1.0"?><w:styles ${ns}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="${font}"/><w:sz w:val="21"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults></w:styles>` })) {
     const raw = Buffer.from(text), packed = deflateRawSync(raw), title = Buffer.from(name), top = Buffer.alloc(30), row = Buffer.alloc(46);
     top.writeUInt32LE(0x04034b50, 0); top.writeUInt16LE(8, 8); top.writeUInt32LE(crc32(raw), 14); top.writeUInt32LE(packed.length, 18); top.writeUInt32LE(raw.length, 22); top.writeUInt16LE(title.length, 26);
@@ -204,6 +204,21 @@ function docx({ body, font = 'Georgia' }) {
 const word = docx({ body: [p('Secret Person', { size: 44, bold: true, jc: 'center' }), p('Galway \u00b7 secret@example.org \u00b7 087 123 4567', { size: 19, jc: 'center' }), head('Profile'), p('A long plain sentence about the work that this person did over some years in one place.'),
   head('Work Experience'), p('Chief Secret', { size: 23, bold: true }), p('Hidden Company', { size: 20 }), p('Did a thing of some length that stands in a list of things.', { extra: '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>' }), head('Education'), p('BSc of Things'), head('Skills'), p('One, two &amp; three'),
   '<w:tbl><w:tr><w:tc>' + p('In a table') + '</w:tc></w:tr></w:tbl><w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="850" w:left="1134" w:right="1134" w:bottom="850"/><w:cols w:num="2"/></w:sectPr>'].join('') });
+
+// ---------- Files that are broken, on purpose or not ----------
+{
+  const { readLook } = await import('../dist/staff-docx-look.js'), { catalogue } = await call(mate, PAGE), read = (bytes) => readLook(new File([bytes], 'cv.docx'), catalogue);
+  await assert.rejects(read(Buffer.concat([Buffer.from('d0cf11e0a1b11ae1', 'hex'), Buffer.alloc(3000)])), /has a password or is an old Word file/, 'a file with a password is a Word file, and the page says what to do');
+  await assert.rejects(read(docx({ body: p('x'.repeat(13 * 1024 * 1024)) })), /holds too much/, 'a small file that is huge when it is unpacked');
+  await assert.rejects(read(docx({ body: '<w:sdt>'.repeat(60000) + p('Name') + '</w:sdt>'.repeat(60000) })), /The file is damaged/, 'words for a person, not those of the browser');
+  // A few hundred bytes that unpack to many beginnings without an end held the page for many seconds.
+  for (const [name, piece] of [['a tag', '<a '], ['a quote', '<a b="'], ['a comment', '<!--'], ['a declaration', '<!x '], ['a long name', 'a'], ['a long value', '<a ' + 'b'.repeat(50000)]]) {
+    const start = performance.now();
+    await read(docx({ whole: '<w:document><w:body>' + p('Name') + '</w:body></w:document>' + (name === 'a long name' ? '<' : '') + piece.repeat(name === 'a long value' ? 20 : 250000) })).catch(() => {});
+    assert(performance.now() - start < 4000, name + ' that never ends took ' + Math.round(performance.now() - start) + ' ms');
+  }
+  console.log('Passed the broken files: each one is refused in plain words, and none holds the page.');
+}
 
 const browser = await openBrowser('cv-templates', { worker, env, people: { owner, mate } });
 if (!browser) console.log('Skipped the pages: no Chrome on this computer.');
