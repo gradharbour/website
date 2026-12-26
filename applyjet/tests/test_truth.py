@@ -597,6 +597,28 @@ class Files(unittest.TestCase):
                     self.assertEqual(dict(PdfReader(pdf).metadata), {"/Title": f"{title} - Nora Byrne", "/Author": "Nora Byrne"})
                     self.assertNotRegex(raw, rb"(?i)libreoffice|pypdf|skia|/Producer|/Creat|/ModDate|/Metadata|/PieceInfo|/ObjStm|xmpmeta")
 
+    def test_links_are_no_trace(self):
+        """the address of a link is what the customer wants to say, also with a name such as Claude or Gemini in it. The website reads it the same way"""
+        cv = self.build()
+        with zipfile.ZipFile(cv) as z:
+            parts = {n: z.read(n) for n in z.namelist()}
+        rels = "word/_rels/document.xml.rels"
+        for more, said in ((b'Target="https://www.linkedin.com/in/claude-byrne" TargetMode="External"', []), (b'Target="docx4j.xml"', [rels + " names docx4j"])):
+            with zipfile.ZipFile(cv, "w") as z:
+                for n, data in parts.items():
+                    z.writestr(zipfile.ZipInfo(n, truth.NO_TIME), data.replace(b"</Relationships>", b'<Relationship Id="rId99" Type="link" ' + more + b"/></Relationships>") if n == rels else data)
+            with ws.acting(ME):
+                self.assertEqual([x for x in truth.details(str(cv)) if "packed" not in x], said)
+        from pypdf import PdfWriter
+        from pypdf.annotations import Link
+        pdf, writer = str(cv.with_suffix(".pdf")), PdfWriter()
+        writer.add_blank_page(200, 200)
+        writer.add_annotation(0, Link(rect=(0, 0, 9, 9), url="https://github.com/nora/gemini-app(2)"))
+        writer.write(pdf)
+        with ws.acting(ME):
+            truth.tidy(pdf)
+            self.assertEqual(truth.details(pdf), [])
+
     def test_read_back(self):
         """name, email, phone, headings and every line are there when the Word file is read back, and no note of ours"""
         path = self.build()

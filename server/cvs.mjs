@@ -251,7 +251,7 @@ async function saveTailoredCv(request, env, user, matchId, proof = {}) {
   // A file of the tool that says what made it is refused. What an employer got before the customer joined stays as it was, and a person may upload what
   // they have: such a CV is not marked as checked, and then its other files are kept as they come too.
   if (user.isAgent && !proof.past) await refuseTraces(data, PDF_TYPE);
-  const clean = user.isAgent ? !proof.past : !(await fileTraces(data, PDF_TYPE)).length;
+  const clean = user.isAgent ? !proof.past : data.length <= 2 * 1024 * 1024 && !(await fileTraces(data, PDF_TYPE)).length; // a larger one costs more than a request has
   await run(stmt(db, 'INSERT INTO cv_cleanup (id, candidate_id, created_at) VALUES (?, ?, ?)', cv.id, match.candidateId, cv.createdAt));
   await env.BUCKET.put(cvKey(cv.id), data, { httpMetadata: { contentType: PDF_TYPE } });
   const at = now(), made = await cvMadeWith(db, user, match.candidateId, proof);

@@ -72,6 +72,10 @@ for (const [more, said] of [
 assert.deepEqual(await traces(zip({ ...clean, ...text('<w:insideH w:val="single"/><w:delText/>') }), WORD), [], 'a line of a table is no change that was followed');
 assert.deepEqual(await traces(zip({ ...clean, ...text('<w:t>می\u200cخواهم</w:t>') }), WORD), [], 'a joiner that Persian needs');
 // A file that cannot be read is never called clean, and one that unpacks to more than it says is stopped.
+// A link in a CV goes where the customer wants: its address is no detail of the file. The kind of a part still is.
+const rel = (more) => ({ 'word/_rels/document.xml.rels': '<Relationships><Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/' + more + '/></Relationships>' });
+assert.deepEqual(await traces(zip({ ...clean, ...rel('hyperlink" Target="https://www.linkedin.com/in/claude-martin" TargetMode="External"') }), WORD), [], 'a link with a name in it');
+assert.match((await traces(zip({ ...clean, ...rel('x" Target="docx4j.xml"') }), WORD)).join(), /names docx4j/);
 const cut = zip(clean), bomb = zip({ ...clean, 'word/document.xml': 'x'.repeat(5000) });
 cut.writeUInt32LE(5, cut.length - 6);
 bomb.writeUInt32LE(20, bomb.indexOf(Buffer.from([0x50, 0x4b, 1, 2]), bomb.indexOf(Buffer.from([0x50, 0x4b, 1, 2])) + 4) + 24);
@@ -79,9 +83,20 @@ for (const file of [cut, bomb, Buffer.from('hello')]) assert.deepEqual(await tra
 
 const pdf = (info, stream = 'BT ET') => Buffer.from('%PDF-1.7\n%\xe2\xe3\xcf\xd3\n1 0 obj << /Title (Resume) ' + info + ' >> endobj\n2 0 obj << >>\nstream\n' + stream + '\nendstream endobj\n%%EOF', 'latin1');
 assert.deepEqual(await traces(pdf('/Author (Claude Martin)', 'skia /Producer'), PDF), [], 'what is inside the pages is packed, and no detail');
+assert.deepEqual(await traces(pdf('/A << /S /URI /URI (https://github.com/nora/gemini-app\\(2\\)) >>'), PDF), [], 'a link in the PDF');
 for (const [info, said] of [['/Producer (LibreOffice 25.2)', /has Producer; the PDF names libreoffice/], ['/Creator (Writer)', /has Creator/], ['/CreationDate (D:2026)', /has CreationDate/], ['/ModDate (D:2026)', /has ModDate/],
   ['/Metadata 4 0 R', /has Metadata/], ['/PieceInfo << >>', /has PieceInfo/], ['/Author (Skia)', /names skia/], ['/Author <FEFF0053006B00690061>', /names skia/], ['>> endobj\n% ReportLab made this\n3 0 obj <<', /names reportlab; the PDF has a note/], ['/Type /ObjStm', /could not be read/]])
   assert.match((await traces(pdf(info), PDF)).join('; '), said);
+// The Worker has 10 ms: a large or broken file is told apart in one pass, and more text than any CV has is not unpacked. The limits here are wide, they only catch a way that grows with the square.
+for (const [name, file, type, said] of [
+  ['a PDF whose streams never end', Buffer.from('stream\n'.repeat(70000)), PDF, []], ['a PDF of pictures', Buffer.concat([pdf('/Author (Nora)'), Buffer.alloc(4e6, 'a b '), pdf('')]), PDF, []],
+  ['a zip without an end', Buffer.alloc(2e6, 'PK'), WORD, ['the Word file could not be read']], ['a text of 11 MB', zip({ ...clean, 'word/document.xml': '<w:p/>'.repeat(1.9e6) }), WORD, ['the Word file could not be read']],
+]) {
+  const begun = process.cpuUsage(), found = await traces(file, type), spent = process.cpuUsage(begun);
+  assert.deepEqual(found, said, name);
+  assert.ok(spent.user + spent.system < 400000, name + ' took ' + (spent.user + spent.system) / 1000 + ' ms');
+}
+assert.deepEqual(await traces(zip({ ...clean, 'word/media/image1.bmp': Buffer.alloc(13e6) }), WORD), [], 'a picture is not opened, however large it unpacks');
 console.log('Passed the check of the server: it finds every kind of trace and leaves the text of the CV alone.');
 
 for (const name of process.env.FILES ? (await readdir(process.env.FILES)).filter((item) => /\.(docx|pdf)$/.test(item)) : []) {

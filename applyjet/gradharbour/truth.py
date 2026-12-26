@@ -728,6 +728,8 @@ UNSEEN = "\u00ad\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff\U000e00
 HIDDEN = re.compile(f"[{UNSEEN}]|(?<=[\x00-\u024f])[\u200c\u200d]|[\u200c\u200d](?=[\x00-\u024f])")
 NOTED = re.compile(r"<w:(?:ins|del|moveFrom|moveTo|commentRangeStart|commentReference)\b")
 READ_PARTS = re.compile(r"word/(?:document|header\d*|footer\d*|footnotes|endnotes)\.xml")
+# The address of a link is what the customer says, and no detail of the file: linkedin.com/in/claude-martin is a person.
+LINKS = re.compile(r'<Relationship\b[^>]*\bTargetMode="External"[^>]*>|/URI\s?\((?:\\.|[^\\)])*\)')
 NO_TIME = (1980, 1, 1, 0, 0, 0)                                  # what a zip has when no time is given, as in the files of Word
 DETAILS = ("docProps/", "customXml/", "word/settings.xml", "word/webSettings.xml", "[Content_Types].xml", "_rels/.rels", "word/_rels/document.xml.rels")
 
@@ -792,7 +794,7 @@ def tidy(path, author=None):
 def details(path, author=None):
     """What in the details of this file says that a program made it, or that somebody else did: [text]."""
     author = author or config.author()
-    makers = lambda text: sorted({m.group().lower() for m in MAKERS.finditer(re.sub(re.escape(author), " ", text, flags=re.I))})
+    makers = lambda text: sorted({m.group().lower() for m in MAKERS.finditer(re.sub(re.escape(author), " ", LINKS.sub(" ", text), flags=re.I))})
     if path.lower().endswith(".pdf"):
         from pypdf import PdfReader
         with open(path, "rb") as f:
