@@ -9,7 +9,6 @@ import { workBadge, workMenu } from '/staff-give.js';
 import { roleStory } from '/staff-timeline.js';
 import { boxesOf, canCarry, correctInterviewForm, employerMessageForm, interviewWords } from '/staff-interview.js';
 import { interviewPage } from '/staff-interview-page.js';
-import { listForm } from '/staff-customer-list.js';
 import { PLACES } from '/staff-lists.js';
 import { pick } from '/staff-pick.js';
 import { addedText } from '/staff-apply-queue-rules.js';
@@ -37,7 +36,7 @@ const pdf = (file) => {
 };
 
 export function jobsTab(pane) {
-  return [later(() => pane.ask('progress'), (detail) => jobs(pane, detail), 'the roles'), fold('Add a job', '', () => addForm(pane)), fold('Add several', '', () => listForm(pane))];
+  return [later(() => pane.ask('progress'), (detail) => jobs(pane, detail), 'the roles'), fold('Add a job', '', () => addForm(pane)), fold('Add several', '', () => later(() => import('/staff-customer-list.js'), (screen) => screen.listForm(pane), 'the form'))];
 }
 
 function jobs(pane, { applications, cvLimits }) {
