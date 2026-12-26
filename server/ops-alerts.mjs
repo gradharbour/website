@@ -147,12 +147,12 @@ async function opsProblems(env, at) {
       try { reason = JSON.parse(row.detail).error || ''; } catch { reason = ''; }
       // Reports are made for some customers at a time (REPORT_RUN): a run with more to do is carried on by the next hourly run.
       if (/NotFinished$/.test(reason) && row.startedAt >= opsHoursAgo(at, 2)) continue;
-      add('job:' + row.job, 'red', label + ' failed', 'Last run ' + row.startedAt + (reason ? ' (' + reason + ')' : '') + (OPS_NO_SUCH.test(reason) ? '. A migration is missing: run the ones that are not in the database yet (drizzle/), before anything else.' : '. Workers Logs have the details.'));
+      add('job:' + row.job, 'red', label + ' failed', 'Last run ' + row.startedAt + (reason ? ' (' + reason + ')' : '') + (OPS_NO_SUCH.test(reason) ? '. A migration is missing: run the ones that are not in the database yet (drizzle/), before anything else.' : '. A developer finds the details in the Workers Logs of Cloudflare.'));
     }
     if (row.startedAt < opsHoursAgo(at, lateHours)) add('late:' + row.job, 'amber', label + ' has not run since ' + day(row.startedAt), 'Check the cron triggers in Cloudflare.');
   }
   if (!env.BACKUPS) add('backup:off', 'red', 'Daily backups are off', 'The BACKUPS bucket binding (gradharbour-backups) is missing. See docs/OPERATIONS.md, Alerts, backups and retention.');
-  if (automationFails.n >= 3) add('job:automations', 'amber', 'Automations failed ' + automationFails.n + ' times in 24 hours', 'Workers Logs have the details.');
+  if (automationFails.n >= 3) add('job:automations', 'amber', 'Automations failed ' + automationFails.n + ' times in 24 hours', 'A developer finds the details in the Workers Logs of Cloudflare.');
   // A scheduled job that has never run, once it was due: the self-check has run longer than the job's own late limit.
   for (const [job, [label, lateHours]] of Object.entries(OPS_JOBS)) {
     if (!ran.has(job) && firstCheck?.at && firstCheck.at < opsHoursAgo(at, lateHours)) {
@@ -182,7 +182,7 @@ async function opsProblems(env, at) {
   const failing = [...steps].filter(([, n]) => n >= OPS_STEP_FAILS).sort((a, b) => b[1] - a[1]);
   if (failing.length) {
     add('job:automation-steps', 'amber', 'Steps of the 5-minute job failed in 24 hours', failing.map(([name, n]) => name + ' (' + n + ')').join(', ')
-      + '. The other steps kept running. Workers Logs have the details.');
+      + '. The other steps kept running. A developer finds the details in the Workers Logs of Cloudflare.');
   }
   if (customerFails.n) add('mail:customer-failed', 'amber', customerFails.n + ' customer email' + (customerFails.n === 1 ? ' was' : 's were') + ' refused in 24 hours',
     'They are tried again. A customer\'s file shows each email under Emails, and the activity log has the reason. Check the email sender.');
@@ -203,7 +203,7 @@ async function opsProblems(env, at) {
   // tool itself is there: else both would say the same.
   if (life.late) {
     add('tool:late', 'red', 'The tool that finds roles was last heard of on ' + life.last.slice(0, 16).replace('T', ' ') + ' UTC',
-      life.running + ' customer' + (life.running === 1 ? ' waits' : 's wait') + ' for new roles and CVs. Check that the computer the tool runs on is on and online, open the tool there and start it again. Roles already found can still be decided and applied for.');
+      life.running + ' customer' + (life.running === 1 ? ' waits' : 's wait') + ' for new roles and CVs. ' + life.help + ' Roles already found can still be decided and applied for.');
   } else if (life.stuck) {
     add('tool:stuck', 'amber', life.stuck + (life.stuck === 1 ? ' run of the tool stopped' : ' runs of the tool stopped') + ' in the middle',
       'Nothing was heard of ' + (life.stuck === 1 ? 'it' : 'them') + ' for over an hour, while the tool itself still answers. Open the tool and start the run for that customer again. The new run takes the place of the old one.');

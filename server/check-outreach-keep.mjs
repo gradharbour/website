@@ -96,4 +96,8 @@ insert('automation_state', { key: 'outreach-stop:eva', value: 'x', updated_at: a
 for (let i = 0; i < 26; i++) insert('outreach_mails', { id: 'w' + i, email: 'a' + i + '@b' + i + '.ie', company: 'B' + i, kind: 'open', step: 1, subject: 's', body: 'b', state: i < 2 ? 'bounced' : 'sent', taken_at: iso(-2), sent_at: iso(-2), made_at: iso(-2), updated_at: iso(-2) });
 insert('outreach_mails', { id: 'u', email: 'u@u.ie', company: 'U', kind: 'open', step: 1, subject: 's', body: 'b', state: 'unsure', taken_at: iso(-1.1), made_at: iso(-2), updated_at: iso(-2) });
 assert.deepEqual(await alerts(), [['outreach:mailbox', 'amber'], ['outreach:unsure', 'amber'], ['outreach:bounced', 'red']]);
+const bounced = async () => (await inside.problems(env, at())).find((row) => row.key === 'outreach:bounced').detail;
+assert.match(await bounced(), /^An owner has allowed sending again\./);
+write("UPDATE crm_settings SET value = '{\"on\":false}' WHERE key = 'outreach_switch'");
+assert.match(await bounced(), /^Sending is stopped for everybody\./, 'the words follow the switch');
 console.log('HR emails: timeline, the customer\'s line, download, deletion, times and alerts passed.');

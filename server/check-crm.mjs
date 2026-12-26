@@ -816,6 +816,7 @@ const list = (query, headers = owner, status = 200) => call('/api/staff/contact'
 const inbox = await list('');
 assert(inbox.enquiries.every((row) => row.spamStatus !== 'spam'));
 assert(inbox.spam > 0 && inbox.waiting > 0);
+assert.deepEqual(Object.values(inbox.alsoWaiting).map(Number.isInteger), [true, true], 'the menu counts customers\' questions and WhatsApp too');
 assert.deepEqual({ typo: inbox.blocked.typo_email, disposable: inbox.blocked.disposable_email, fake: inbox.blocked.fake_email, bot: inbox.blocked.bot },
   { typo: 3, disposable: 3, fake: 3, bot: counts().bot });
 assert(inbox.enquiries.every((row) => row.details && 'sourceLabel' in row));

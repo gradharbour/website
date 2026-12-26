@@ -186,7 +186,7 @@ function startAllInOne(session) {
       for (const row of [...page, ...older]) feed.rows.set(row.id, row);
       if (!older.length) feed.next = data.next;
       feed.data = data;
-      if (key === 'website') showWaiting(data.waiting);
+      if (key === 'website') showWaiting(data);
       if (selection?.channel === key && !feed.rows.has(selection.id)) closeConversation(false);
       return true;
     } catch {

@@ -635,10 +635,10 @@ assert.equal(JSON.parse(runs()).failedSources,undefined,'a clean run clears the 
 const missed=JSON.parse(runs());
 sql.prepare("UPDATE service_control SET value=? WHERE key='last_run'").run(JSON.stringify({...missed,at:new Date(Date.now()-2*3600000).toISOString()}));
 const missedHealth=await (await request('/api/background/health',{headers:{},secret:env.GRADHARBOUR_HEALTH_KEY})).json();
-assert(missedHealth.issues.includes('No successful worker checkpoint in the last 45 minutes.'));
+assert(missedHealth.issues.includes('The job that runs every 5 minutes has not finished once in the last 45 minutes.'));
 await tick();
 const caughtUp=await (await request('/api/background/health',{headers:{},secret:env.GRADHARBOUR_HEALTH_KEY})).json();
-assert(!caughtUp.issues.includes('No successful worker checkpoint in the last 45 minutes.'));
+assert(!caughtUp.issues.includes('The job that runs every 5 minutes has not finished once in the last 45 minutes.'));
 
 await jsonCall('/api/application-service/deletion',{...post,data:{confirm:true}},202);
 const leaving=await details();
@@ -884,7 +884,7 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
   assert.doesNotMatch(text,/teammate@example\.com|desk-of-the-team|added_by|followed_up_by|recorded_by/);
   // Since when we work for them, and what they allowed.
   const {updatedAt,...service}=copy.applicationSupport;
-  assert.deepEqual(service,{running:1,dailyCap:17,teamDecides:1,teamConsentAt:at,teamConsentChannel:'email',teamConfirmedAt:at,startedAt:at});
+  assert.deepEqual(service,{running:1,dailyCap:17,teamDecides:1,teamConsentAt:at,teamConsentChannel:'email',teamConfirmedAt:at,startedAt:at,pausedUntil:null});
   assert.deepEqual([copy.applicationUpdates[0].meeting.with,copy.support[0].match_id],['Interviewer of 91c7e2',gone.match]);
   // The sentences of an employer's email are about them; what the team made of it is not in their copy.
   assert.deepEqual(copy.employerEmails.map(({receivedAt,...row})=>row),[{sender:'hr@employer.example',subject:'Answer for Zenobia Quillfeather',said:'Dear Zenobia Quillfeather, we decided'}]);

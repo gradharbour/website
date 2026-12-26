@@ -46,7 +46,8 @@ const engineLifeSql = () => `SELECT COUNT(*) AS running, MAX(a.updated_at) AS sw
     MAX((SELECT e.beat_at FROM engine_runs e WHERE e.candidate_id = a.candidate_id AND e.state = 'working')) AS beat,
     SUM(EXISTS (SELECT 1 FROM engine_runs e WHERE e.candidate_id = a.candidate_id AND e.state = 'working' AND e.beat_at <= ?1)) AS stuck,
     (SELECT MAX(k.last_seen_at) FROM agent_keys k WHERE k.app_version IS NOT NULL AND k.revoked_at IS NULL) AS called,
-    (SELECT MAX(k.next_run_at) FROM agent_keys k WHERE k.app_version IS NOT NULL AND k.revoked_at IS NULL) AS next
+    (SELECT MAX(k.next_run_at) FROM agent_keys k WHERE k.app_version IS NOT NULL AND k.revoked_at IS NULL) AS next,
+    (SELECT COUNT(*) FROM agent_keys k WHERE k.scope = 'all' AND k.revoked_at IS NULL) AS keys
   FROM applydesk_autopilot a WHERE a.running = 1 AND ${applydeskActing('a.candidate_id')} AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = a.candidate_id)`;
 // { running, last, late, stuck }: customers who wait for the tool, its last sign of life, whether it is missed, and the runs that fell silent.
 async function engineLife(db, at) {
@@ -55,7 +56,7 @@ async function engineLife(db, at) {
   const last = [row.switched, row.finished, row.beat, row.called].filter(Boolean).sort().pop();
   const away = engineLater(last, ENGINE_AWAY_HOURS * 60);
   const due = row.next > last ? engineLater(row.next < away ? row.next : away, 60) : engineLater(last, ENGINE_LATE_HOURS * 60);
-  return { running: row.running, last, late: due <= at, stuck: row.stuck };
+  return { running: row.running, last, late: due <= at, stuck: row.stuck, help: row.keys ? 'Check that the computer it runs on is on and online, open the tool there and start it again.' : 'No computer has a working key for it. Add one on the page Team, under Computers.' };
 }
 
 // ---------- Checks of what the tool sends ----------

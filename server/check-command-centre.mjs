@@ -391,7 +391,8 @@ console.log('Passed operations reporting, combined calendar and employer inbox: 
   const queue = (id, state, note = null) => insert("INSERT INTO applydesk_queue (match_id, candidate_id, state, note, state_at, updated_at) VALUES (?, 'mei', ?, ?, ?, ?)", id, state, note, at, at);
   queue('mei-1', 'ready-to-decide'); queue('mei-2', 'closed', 'Dropped: duplicate. Already applied.');
   const mei = async () => { const found = row('mei', await get('/api/staff/progress')); return [found.pendingReview, found.behind]; };
-  assert.deepEqual(await mei(), [2, ['2 jobs waiting for our team to decide']]);
+  // Only the one in the Apply queue can be decided there, so every page says the same number; the other waits for the start.
+  assert.deepEqual(await mei(), [1, ['1 job waiting for our team to decide', '1 found job waits until applying is started']]);
   insert("INSERT INTO service_deletion_requests (candidate_id, requested_at) VALUES ('mei', ?)", at);
   assert.deepEqual(await mei(), [0, []]);
 

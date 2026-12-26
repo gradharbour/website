@@ -79,12 +79,14 @@ const outreachEntry = (row) => (row.what === 'sent' ? { title: 'Email to ' + [ro
 const outreachHealth = (db, at) => stmt(db, `SELECT (SELECT COUNT(*) FROM automation_state WHERE substr(key, 1, 14) = 'outreach-stop:') AS stopped,
   (SELECT COUNT(*) FROM outreach_mails WHERE (state = 'unsure' OR (state = 'sending' AND by_hand = 1)) AND taken_at < ?1) AS unsure,
   (SELECT COUNT(*) FROM outreach_mails WHERE step IN (1, 2) AND taken_at >= ?2 AND state IN ('sent', 'bounced')) AS out,
-  (SELECT COUNT(*) FROM outreach_mails WHERE step IN (1, 2) AND taken_at >= ?2 AND state = 'bounced') AS back`, opsHoursAgo(at, 24), opsHoursAgo(at, 7 * 24)).first();
+  (SELECT COUNT(*) FROM outreach_mails WHERE step IN (1, 2) AND taken_at >= ?2 AND state = 'bounced') AS back,
+  (SELECT value FROM crm_settings WHERE key = 'outreach_switch') AS switch`, opsHoursAgo(at, 24), opsHoursAgo(at, 7 * 24)).first();
 function outreachProblems(health) {
   const found = [], n = (count, one, more) => count + ' ' + (count === 1 ? one : more);
   if (health.stopped) found.push(['outreach:mailbox', 'amber', n(health.stopped, 'job mailbox', 'job mailboxes') + ' stopped sending HR emails', 'Control > HR outreach names the customers and the reasons. Look into the mailbox, then press "Send again" in the customer\'s window.']);
   if (health.unsure) found.push(['outreach:unsure', 'amber', n(health.unsure, 'HR email is', 'HR emails are') + ' not certain for more than a day', 'Nobody knows if they were sent. Look into the mailbox and say it in Hiring contacts, or in the customer\'s window.']);
-  if (health.out >= 25 && health.back / health.out > 0.04) found.push(['outreach:bounced', 'red', health.back + ' of ' + health.out + ' HR emails of the last 7 days came back', 'Sending is stopped for everybody. Look at the list these people came from before an owner allows it again.']);
+  if (health.out >= 25 && health.back / health.out > 0.04) found.push(['outreach:bounced', 'red', health.back + ' of ' + health.out + ' HR emails of the last 7 days came back',
+    jsonOr(health.switch, {})?.on === true ? 'An owner has allowed sending again. Look at the list these people came from before the next round.' : 'Sending is stopped for everybody. Look at the list these people came from before an owner allows it again.']);
   return found;
 }
 
