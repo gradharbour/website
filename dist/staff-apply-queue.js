@@ -567,6 +567,7 @@ function rowNode(item) {
   const from = drawnFrom(item);
   const last = drawn.get(item.matchId);
   if (last?.from === from) return last.row;
+  if (last && last.row === pressedRow) { drawAgain = true; return last.row; } // the finger is on it: drawn when it is lifted, or the press would be lost
   const row = rowFor(item);
   drawn.set(item.matchId, { from, row });
   return row;
@@ -775,6 +776,8 @@ async function showMore(state, all) {
 // ---------- What others change (gh:changed) ----------
 let touched = 0; // when somebody last moved, pressed or typed in the list
 let pressed = false;
+let pressedRow = null; // the role under the finger or the mouse button
+let drawAgain = false;
 let later = 0;
 const QUIET = 1500;
 const calm = () => !pressed && Date.now() - touched > QUIET && !document.querySelector('dialog[open]') && parts.customer.opener.getAttribute('aria-expanded') !== 'true';
@@ -942,8 +945,12 @@ function frame() {
   const toggle = el('div', { class: 'crm-seg harbour-board-toggle', role: 'group', 'aria-label': 'Apply queue layout' },
     ['List', 'Board'].map((label) => el('button', { type: 'button', text: label, 'aria-pressed': 'false', onclick: () => { boardMode = label === 'Board'; limits.clear(); opened = null; tell(''); paint(); } })));
   const list = el('div', { class: 'aq-list-wrap', role: 'region', 'aria-label': 'Apply queue roles' }, el('p', { class: 'cd-ws-sub', text: 'Loading the queue…' }));
-  for (const type of ['pointermove', 'pointerdown', 'wheel', 'keydown']) list.addEventListener(type, () => { touched = Date.now(); if (type === 'pointerdown') pressed = true; }, { passive: true });
-  for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, () => { pressed = false; });
+  for (const type of ['pointermove', 'pointerdown', 'wheel', 'keydown']) list.addEventListener(type, ({ target }) => { touched = Date.now(); if (type === 'pointerdown') { pressed = true; pressedRow = target.closest?.('.aq-row') ?? null; } }, { passive: true });
+  for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, () => {
+    pressed = false;
+    pressedRow = null;
+    if (drawAgain) setTimeout(() => { drawAgain = false; paintRows(); }); // after the click that comes with it
+  });
   // Up and down go from role to role, and Enter opens the one the keyboard is on (its Details button has the focus). In a box, in the CV and in
   // the pack the arrows keep their own work.
   list.addEventListener('keydown', (event) => {

@@ -71,7 +71,7 @@ const asksForWork = (page) => page.requests.filter((text) => text.startsWith('GE
 const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 // "More" of a role. The list can be drawn again between the press and the release of the mouse, and then the press is lost, as for a person, who presses again.
 const more = async (page, row) => {
-  const open = () => page.run(`document.querySelector('${row} button[aria-expanded="true"]') !== null`);
+  const open = () => page.run(`[...document.querySelectorAll('${row} button[aria-expanded="true"]')].some((node) => node.textContent === 'More')`); // "Details" is open too
   for (let turn = 0; turn < 5; turn += 1) {
     await page.click(row + ' button', 'More');
     for (const end = Date.now() + 1500; Date.now() < end; await wait(50)) if (await open()) return;

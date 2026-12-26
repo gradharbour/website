@@ -39,6 +39,13 @@ async function outsideAnswer(response) {
   const words = outsideWords(text);
   return kept === words ? response : new Response(words, response);
 }
+// Texts saved before 25 December 2026 (tasks, notes, lines of the log) call the tool Apply Desk. The team reads ApplyJet everywhere; what is saved stays as it was.
+const toolWords = (text) => String(text ?? '').replaceAll('Apply Desk', 'ApplyJet');
+async function teamAnswer(response, pathname) {
+  if (!response.body || pathname.startsWith('/api/staff/cvs/') || !/^application\/json/i.test(response.headers.get('Content-Type') || '')) return response; // a CV has the words of its customer
+  const kept = ANSWER_TEXT.get(response), text = kept ?? await response.text(), words = toolWords(text);
+  return kept === words ? response : new Response(words, response);
+}
 
 // Smooth fade between pages. It must sit inline in each page's <head>: Chrome decides on the fade as soon as it reaches
 // <body>, usually before external stylesheets arrive. The pages in dist/ carry the same line; pages built here add it.

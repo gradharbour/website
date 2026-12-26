@@ -877,6 +877,13 @@ assert.deepEqual({ assignee: task.assignee, contactEmail: task.contactEmail, pro
 { assignee: 'mate@example.com', contactEmail: 'guest@example.com', projectName: 'January intake', status: 'todo', priority: 'high',
   createdBy: 'owner@example.com', commentCount: 0 });
 assert.deepEqual(task.checklist, [{ text: 'Read the fit check', done: false }, { text: 'Book a call', done: true }]);
+// A task that was saved when the tool had its old name is read with today's, and stays as it was saved.
+sql.prepare("INSERT INTO staff_tasks (id, title, notes, status, priority, assignee_email, created_by, created_at, updated_at) VALUES ('old-name', 'Apply Desk: Kaseya needs a person (unreadable)', 'No Apply Desk run has arrived.', 'todo', 'high', 'owner@example.com', 'applydesk', ?1, ?1)").run(new Date().toISOString());
+const oldName = (await tasks()).tasks.find((item) => item.id === 'old-name');
+assert.deepEqual([oldName.title, oldName.notes], ['ApplyJet: Kaseya needs a person (unreadable)', 'No ApplyJet run has arrived.']);
+assert.doesNotMatch(JSON.stringify(await call('/api/staff/work', { headers: owner })), /Apply Desk/);
+assert.equal(sql.prepare("SELECT title FROM staff_tasks WHERE id = 'old-name'").get().title, 'Apply Desk: Kaseya needs a person (unreadable)');
+sql.exec("DELETE FROM staff_tasks WHERE id = 'old-name'");
 const forStaff = await call('/api/staff/tasks', { method: 'POST', data: { title: 'Reply to session requests', assignee: 'bookings@example.com',
   dueOn: dublinDay(3) }, headers: mate }, 201);
 const own = await call('/api/staff/tasks', { method: 'POST', data: { title: 'Check the Spam view', assignee: 'owner@example.com' }, headers: bookingStaff }, 201);

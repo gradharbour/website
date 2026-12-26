@@ -823,7 +823,7 @@ async function workRenderMorning(env, job, site) {
   const skip = job.refId !== team.today ? 'the day is over' : !person ? 'not on the team any more' : person.away ? 'away' : !person.mail ? 'the morning email is off' : !(due.late + due.today) ? 'nothing is due any more' : null;
   if (skip) return { skip };
   const [subject, text] = workMorningMail(env, due);
-  return { payload: { to: [person.email], replyTo: site.email, subject, text } };
+  return { payload: { to: [person.email], replyTo: site.email, subject: toolWords(subject), text: toolWords(text) } };
 }
 
 // "A role needs a person now", told to the person who has it, and to the owner of the queue when nobody has. At most one an hour for each person and
