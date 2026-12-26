@@ -250,14 +250,14 @@ async function saveTailoredCv(request, env, user, matchId, proof = {}) {
   if (proof.sha256 && proof.sha256 !== sha256) fail(422, 'The CV file does not match the SHA-256 that was sent with it.');
   await run(stmt(db, 'INSERT INTO cv_cleanup (id, candidate_id, created_at) VALUES (?, ?, ?)', cv.id, match.candidateId, cv.createdAt));
   await env.BUCKET.put(cvKey(cv.id), data, { httpMetadata: { contentType: PDF_TYPE } });
-  const at = now();
+  const at = now(), made = await cvMadeWith(db, user, match.candidateId);
   const [saved] = await batch(db, [
     stmt(db, `INSERT INTO application_cv_versions (id, candidate_id, match_id, filename, bytes, created_at, sha256, ats_score,
-        ats_kind, ats_detail_json, ats_missing_json, run_id, order_id)
-      SELECT ?, candidate_id, id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM matches WHERE id = ? AND decision <> 'declined' AND closed_at IS NULL
+        ats_kind, ats_detail_json, ats_missing_json, run_id, order_id, made_json)
+      SELECT ?, candidate_id, id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM matches WHERE id = ? AND decision <> 'declined' AND closed_at IS NULL
         AND NOT EXISTS (SELECT 1 FROM applications WHERE match_id = ?) RETURNING id`,
       cv.id, cv.filename, cv.bytes, cv.createdAt, sha256, proof.atsScore ?? null, proof.atsScore === undefined ? null : proof.atsKind ?? null,
-      proof.atsDetail ?? null, proof.atsMissing ?? null, proof.runId ?? null, proof.orderId ?? null, matchId, matchId),
+      proof.atsDetail ?? null, proof.atsMissing ?? null, proof.runId ?? null, proof.orderId ?? null, made, matchId, matchId),
     auditStaff(db, user, 'Tailored CV added', cv.id, cv.createdAt, true),
     stmt(db, `UPDATE matches SET review_cv_id = ?, decision = CASE WHEN decision = 'approved' THEN 'pending' ELSE decision END,
       decided_at = CASE WHEN decision = 'approved' THEN NULL ELSE decided_at END

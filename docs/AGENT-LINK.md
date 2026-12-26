@@ -289,6 +289,12 @@ closes. An order of the team for this CV, and a new version of a CV that is ther
 (`applydeskCompanyKey`; `employer` in the tool), and an employer without a name is never counted. The lease `tailor` lets one computer at a time
 write for a customer, so two of them cannot both take the last place.
 
+## CV templates
+
+The team keeps its own templates for the look of a CV (`server/cv-templates.mjs`). The tool never hears of one: `settings` carries its values as finished
+settings, over the values for everybody and under the customer's own, and `resume.template` is `classic` then. With each new CV the site writes down which
+template and values were in force when it arrived.
+
 ## Writer's rules
 
 Four texts tell the writer how to work: reading an advert (`advert`), the CV (`cv`), the letter (`letter`) and human wording (`words`). The standard has

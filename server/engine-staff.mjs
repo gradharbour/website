@@ -61,13 +61,13 @@ const ENGINE_RUN = `e.id, e.candidate_id AS customer, e.agent, e.order_id AS ord
 async function engineOverview(env, customer) {
   const db = gatherReads(env.DB); // reads asked for together go as one call
   const at = now(), today = todayInDublin();
-  const [rows, services, shared, agents, spend, usage, newest, google, news] = await Promise.all([
+  const [rows, services, shared, agents, spend, usage, newest, google, news, templates] = await Promise.all([
     customer ? engineRowsOf(db, [customer]) : all(stmt(db, `SELECT ${ENGINE_STAFF_ROW} WHERE c.id IN (SELECT candidate_id FROM applydesk_autopilot UNION SELECT candidate_id FROM customer_services WHERE removed_at IS NULL AND expires_on >= ?1)
       ORDER BY a.running IS NOT 1, name, c.id LIMIT ${ENGINE_LIST + 1}`, today)),
     liveAccessByCustomer(db, today), engineSharedRow(db),
     all(stmt(db, "SELECT name, last_seen_at AS lastSeenAt, app_version AS version, next_run_at AS nextRunAt FROM agent_keys WHERE scope = 'all' AND revoked_at IS NULL ORDER BY last_seen_at DESC, name")),
     crmSetting(db, 'spend'), stmt(db, "SELECT used FROM ops_usage WHERE day = ?1 AND kind = 'cloud-run'", founderDay(at)).first(), liveLastNumber(db),
-    stmt(db, `SELECT ${connectUsedSql} AS used`).first(), engineNews(db),
+    stmt(db, `SELECT ${connectUsedSql} AS used`).first(), engineNews(db), cvTemplatesOf(db),
   ]);
   if (customer && !rows.length) fail(404, 'No customer has this ID.');
   const people = rows.slice(0, ENGINE_LIST).filter((row) => customer || !row.deleting);
@@ -100,7 +100,7 @@ async function engineOverview(env, customer) {
       builtToday: todayOf.get(row.id)?.n || 0, dailyCap: row.dailyCap, minFit: merged['schedule.min_fit'], jobs: { ...jobFitsPlan(merged, row.dailyCap), waiting: about.jobs }, ownSettings: Object.keys(own).filter((key) => ENGINE_BY_KEY.has(key)).length,
       cvScore: scoreOf.get(row.id)?.score ?? null, cvLimits: { goal: merged['resume.limits.aim'], lowest: merged['resume.limits.ats'] }, visaEnded: applydeskDayPast(about.visa), endedOn: about.ends && about.ends < today ? about.ends : null, facts: row.facts, mailbox: mailboxStateOf(row, at), changed: engineLastChange(row) };
   });
-  return json({ at, logId: newest, catalogue: engineListed(news), groups: ENGINE_GROUPS, customers, more: rows.length > ENGINE_LIST,
+  return json({ at, logId: newest, catalogue: cvTemplateChoices(engineListed(news), templates), groups: ENGINE_GROUPS, customers, more: rows.length > ENGINE_LIST,
     tool: { agents, reads: agents.some((item) => item.version), runsToday: usage?.used || 0, runsMost: spend.cloudRuns, google: { ready: jobMailboxEnabled(env), used: google.used, most: CONNECT_MOST },
       news: { unknown: [...news.unknown].map(([key, tools]) => ({ label: ENGINE_BY_KEY.get(key).label, tools })), more: [...news.more.values()] } } });
 }
@@ -155,12 +155,12 @@ async function engineRunOne(env, id) {
 const engineToolReads = async (db) => Boolean((await stmt(db, "SELECT EXISTS (SELECT 1 FROM agent_keys WHERE scope = 'all' AND revoked_at IS NULL AND app_version IS NOT NULL) AS reads").first())?.reads);
 async function engineDefaults(env) {
   const db = gatherReads(env.DB);
-  const [row, desk, spend, versions, own, agents, staff, news] = await Promise.all([engineSharedRow(db), applydeskSettings(db), crmSetting(db, 'spend'),
+  const [row, desk, spend, versions, own, agents, staff, news, templates] = await Promise.all([engineSharedRow(db), applydeskSettings(db), crmSetting(db, 'spend'),
     all(stmt(db, "SELECT key, updated_at AS version FROM crm_settings WHERE key IN ('applydesk', 'spend')")),
     all(stmt(db, `SELECT j.key, COUNT(*) AS n FROM engine_settings e, json_each(e.settings_json) j WHERE json_valid(e.settings_json) AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = e.candidate_id) GROUP BY j.key`)),
-    engineToolReads(db), applydeskOwnerChoices(env), engineNews(db)]);
+    engineToolReads(db), applydeskOwnerChoices(env), engineNews(db), cvTemplatesOf(db)]);
   const shared = engineShared(row?.value), saved = engineParse(row?.value), versionOf = (key) => versions.find((item) => item.key === key)?.version ?? '';
-  return { catalogue: engineListed(news), groups: ENGINE_GROUPS, customer: shared.customer, team: { ...engineTeamValues(shared), owner: desk.owner, parallel: desk.parallel, cloudRuns: spend.cloudRuns },
+  return { catalogue: cvTemplateChoices(engineListed(news), templates, [shared.customer['resume.template']]), groups: ENGINE_GROUPS, customer: shared.customer, team: { ...engineTeamValues(shared), owner: desk.owner, parallel: desk.parallel, cloudRuns: spend.cloudRuns },
     odd: { ...engineOdd(engineParse(JSON.stringify(saved.customer ?? {})), engineCustomerKeys), ...engineOdd(engineParse(JSON.stringify(saved.team ?? {})), engineTeamKeys) },
     // own: how many customers have a value of their own. desk and spend: what the two other places need to be saved there (route in the list).
     own: Object.fromEntries(own.filter((item) => engineCustomerKeys.includes(ENGINE_BY_KEY.get(item.key))).map((item) => [item.key, item.n])), toolReads: agents,
@@ -177,7 +177,8 @@ async function engineDefaultsSave(request, env, user) {
   const row = await engineSharedRow(db);
   const stale = async () => json({ error: engineChangedBy(await engineSharedRow(db)), current: await engineDefaults(env) }, 409);
   if ((row?.updatedAt ?? '') !== data.version) return stale();
-  const next = engineShared(row?.value);
+  const next = engineShared(row?.value), look = change.customer?.['resume.template'];
+  if (CV_TEMPLATE_ID.test(look)) { const no = cvTemplateNo(await cvTemplateById(db, look), null); if (no) fail(422, no); }
   if (change.customer !== undefined) next.customer = engineChange(next.customer, change.customer, engineCustomerKeys);
   if (change.team !== undefined) next.team = engineChange(next.team, change.team, engineTeamKeys);
   if (!engineScoresFit(next)) fail(422, ENGINE_GOAL_LOW);
@@ -228,7 +229,10 @@ async function engineApply(env, user, customers, { kind, value }, { preview = fa
   const source = kind === 'copyFrom' ? byId.get(value) : null;
   if (kind === 'copyFrom' && !source) fail(404, 'The customer to copy from was not found.');
   // The note for the writer is about one person, so it is never copied.
+  const look = kind === 'settings' && value['resume.template'], template = CV_TEMPLATE_ID.test(look) ? await cvTemplateById(reads, look) : null;
   const copied = source && Object.fromEntries(Object.entries(engineParse(source.settingsJson)).filter(([key, item]) => key !== 'gh.note' && engineCustomerKeys.includes(ENGINE_BY_KEY.get(key)) && engineValue(ENGINE_BY_KEY.get(key), item) !== undefined));
+  // Nor is a template that is only for the other customer.
+  if (copied && CV_TEMPLATE_ID.test(copied['resume.template']) && (await cvTemplateById(reads, copied['resume.template']))?.customer !== null) delete copied['resume.template'];
   const starting = kind === 'running' && value ? rows.map((row) => ({ id: row.id, services: services.get(row.id) })) : [];
   const [states, may] = starting.length ? await Promise.all([autopilotStatesFor(reads, starting), applydeskEligibleFor(reads, starting.map((row) => row.id))]) : [];
 
@@ -267,6 +271,8 @@ async function engineApply(env, user, customers, { kind, value }, { preview = fa
       if (scored && !engineScoresFit(forAll, next)) { no('scores', ENGINE_GOAL_LOW); continue; }
       const keys = (item) => JSON.stringify(Object.keys(item).sort().map((key) => [key, item[key]]));
       if (keys(next) === keys(old)) { no('same', 'Nothing to change.'); continue; }
+      const wrong = CV_TEMPLATE_ID.test(look) && cvTemplateNo(template, asked.id);
+      if (wrong) { no('template', wrong); continue; }
     }
     if (good.length < most) good.push({ id: asked.id, expected, json: JSON.stringify(next), tracking: trackingId(at), wasRunning: row.running === 1, before: kind === 'running' ? null : kind === 'pausedUntil' ? row.pausedUntil : kind === 'dailyCap' ? row.dailyCap : kind === 'goal' ? row.goal ?? null : engineLogged(old) });
   }
@@ -381,12 +387,13 @@ async function engineCustomer(env, id) {
   if (!row) fail(404, 'No customer has this ID.');
   const settingsRev = engineRev(parts, services, shared?.updatedAt);
   // since: when the tool first began a run with exactly this.
-  const [states, used, toolReads, news] = await Promise.all([autopilotStatesFor(db, [{ id, services }]), stmt(db, 'SELECT MIN(started_at) AS since FROM engine_runs WHERE candidate_id = ? AND settings_rev = ?', id, settingsRev).first(), engineToolReads(db), engineNews(db)]);
+  const [states, used, toolReads, news, templates] = await Promise.all([autopilotStatesFor(db, [{ id, services }]), stmt(db, 'SELECT MIN(started_at) AS since FROM engine_runs WHERE candidate_id = ? AND settings_rev = ?', id, settingsRev).first(), engineToolReads(db), engineNews(db), cvTemplatesOf(db, id)]);
   const { state, missing } = states.get(id);
-  const saved = engineParse(row.settingsJson), forAll = engineShared(shared?.value), own = engineChangeless(saved);
-  return { customer: { id, name: row.name, email: row.email }, catalogue: engineListed(news).filter((entry) => entry.who === 'ops'), groups: ENGINE_GROUPS.filter((group) => group.id !== 'team'), version: engineVersion(row),
+  const saved = engineParse(row.settingsJson), forAll = engineShared(shared?.value), own = engineChangeless(saved), chosen = engineTemplate(forAll, own, templates);
+  return { customer: { id, name: row.name, email: row.email }, catalogue: cvTemplateChoices(engineListed(news), templates, [own['resume.template'], forAll.customer['resume.template']]).filter((entry) => entry.who === 'ops'), groups: ENGINE_GROUPS.filter((group) => group.id !== 'team'), version: engineVersion(row),
     state, missing: may.get(id).reason === BLOCK_EXPIRED ? [...missing, BLOCK_EXPIRED] : missing, visaEnded: may.get(id).reason === BLOCK_EXPIRED, deleting: Boolean(row.deleting), running: row.running === 1, started: Boolean(row.startedAt), pausedUntil: row.pausedUntil, dailyCap: row.dailyCap, goal: row.goal ?? null,
-    own, odd: engineOdd(saved, engineCustomerKeys), shared: forAll.customer, settings: engineMerge(forAll, own), settingsRev, toolReads, usedSince: used?.since ?? null, facts: row.facts, changed: engineLastChange(row) };
+    template: chosen.template ? { id: chosen.id, name: chosen.template.name, values: chosen.template.values } : null, // one of ours: what it says counts before the values for everybody
+    own, odd: engineOdd(saved, engineCustomerKeys), shared: forAll.customer, settings: { ...engineMerge(forAll, own, templates), 'resume.template': chosen.id }, settingsRev, toolReads, usedSince: used?.since ?? null, facts: row.facts, changed: engineLastChange(row) };
 }
 // The own values that still fit the list, as the merge sees them.
 const engineChangeless = (saved) => Object.fromEntries(engineCustomerKeys.filter((entry) => Object.hasOwn(saved, entry.key) && engineValue(entry, saved[entry.key]) !== undefined).map((entry) => [entry.key, saved[entry.key]]));

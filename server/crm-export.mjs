@@ -108,6 +108,11 @@ const crmSheetList = () => [
       ['Score before', 'number'], ['Score after', 'number'], ['Note'], ['File link'], ['Updated by']],
     row: (row) => [row.updatedAt, row.name, row.email, DELIVERABLES.get(row.service) || row.service,
       CRM_DELIVERABLE_STATUS.get(row.status) || row.status, row.scoreBefore, row.score, row.note, row.fileUrl, row.updatedBy] },
+  // The templates of the CVs (cv-templates.mjs). One of a customer's own goes with the customer.
+  { name: 'CV templates', read: { fields: `t.id, t.name, t.values_json AS valuesJson, t.created_by AS createdBy, t.created_at AS createdAt, t.updated_by AS updatedBy, t.updated_at AS updatedAt, t.archived_at AS archivedAt, c.email, ${CUSTOMER_NAME} AS customer`,
+    from: `cv_templates t LEFT JOIN candidates c ON c.id = t.candidate_id ${CUSTOMER_NAME_JOINS}`, at: 't.created_at', id: 't.id' },
+    columns: [['Added', 'datetime'], ['Template'], ['For'], ['Email'], ['Values'], ['Added by'], ['Changed', 'datetime'], ['Changed by'], ['Archived', 'datetime'], ['Reference']],
+    row: (row) => [row.createdAt, row.name, row.email ? row.customer : 'Everybody', row.email, cvTemplateWords(jsonOr(row.valuesJson, {})), row.createdBy, row.updatedAt, row.updatedBy, row.archivedAt, row.id] },
   { name: 'People', read: { with: REC_PEOPLE, fields: REC_PERSON_FIELDS, from: 'people x LEFT JOIN crm_companies c ON c.id = x.company_id', at: 'x.created_at', id: 'x.id' },
     columns: [['Added', 'datetime'], ['Email'], ['First name'], ['Last name'], ['Segment'], ['Stage'], ['Type'],
       ['Lead status'], ['Company'], ['Job title'], ['Phone'], ['City'], ['LinkedIn'], ['Owner'], ['Source'], ['Source details'], ['Marketing consent'],

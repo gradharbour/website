@@ -1,13 +1,14 @@
 // One tailored CV as the team judges it, the same in Jobs applied, CVs and the Apply queue: its real pages, its score with the parts, the words
 // of the advert it has and lacks, what was checked, the other versions, a comparison, the files, "Edit" for its words (staff-cv-edit.js), and "Improve CV",
 // which asks for a new one.
-//   cvPanel(cvId, { asked, story })   the panel, which loads itself (GET /api/staff/cvs/:id). asked(): a new CV was asked for. story: false where
-//   the page shows what happened with the role itself (staff-timeline.js).
+//   cvPanel(cvId, { asked, story, role })   the panel, which loads itself (GET /api/staff/cvs/:id). asked(): a new CV was asked for. story: false where
+//   the page shows what happened with the role itself (staff-timeline.js). role: a function that gives where the application stands; the panel is then
+//   the right side of the CVs tab (staff-customer-cvs.js): the role above it, the page large under it, and the parts of the score folded.
 // The limits and the words of a score are those of staff-scores.js. What was never measured is left out and never shown as a zero.
 import { api } from '/portal-shared.js';
 import { editForm, notKept } from '/staff-cv-edit.js';
 import { cvPages, cvText, letterLinks, openLarge } from '/staff-cv-view.js';
-import { act, copyButton, el, fold, labelled, meter, miniForm, note, outLink, person, plural, when } from '/staff-customer-kit.js';
+import { act, copyButton, drop, el, fold, labelled, meter, miniForm, note, outLink, person, plural, when } from '/staff-customer-kit.js';
 import { roleStory } from '/staff-timeline.js';
 import { KEPT_MISSING, limitsOf, points, scorer, scoreTone, scoreWord, wordsGained } from '/staff-scores.js';
 
@@ -80,22 +81,35 @@ function checkList(checks) {
     passed.length ? note((open.length ? 'Passed: ' : '') + passed.map((check) => checkName(check) + (check.note ? ' (' + check.note + ')' : '')).join(', ')) : null);
 }
 
-function details({ parts, keywords, matched, missing, checks, audit, pages, gains, weak, writer }) {
+function details({ parts, keywords, matched, missing, checks, audit, pages, gains, weak }) {
   const kept = [parts.length && el('ul', { class: 'cvp-parts' }, parts.map((part) => el('li', {}, el('span', { text: part.name }),
     el('span', { text: part.total === null || part.got === null ? part.pct + '%' : part.got + ' of ' + part.total }), meter(part.pct / 100, part.name)))),
   keywords?.total && note(keywords.found + ' of ' + keywords.total + ' words of the advert are in this CV.'),
   gainList(gains), wordList('In the advert, not in this CV', missing, 'Nothing is missing.'), wordList('In both', matched), weakList(weak), checkList(checks),
   (Number.isFinite(audit?.score) || audit?.verdict) && note(['Audit' + (Number.isFinite(audit.score) ? ' ' + audit.score + ' of 100' : ''), audit.verdict].filter(Boolean).join(': ')),
-  Number.isFinite(pages) && note(plural(pages, 'page')), writtenWith(writer) && note(writtenWith(writer))].filter(Boolean);
+  Number.isFinite(pages) && note(plural(pages, 'page'))].filter(Boolean);
   // An older CV has its number and at most the words it lacks.
   return parts.length || keywords?.total || checks.length ? kept : [...kept, note('No details for this version.')];
 }
 
-// Which of our texts it was written with. writer: { cv, words, letter }, 0 is the standard, null: from before.
-function writtenWith(writer) {
-  if (!writer || !Object.keys(writer).length) return null;
-  const names = { cv: 'the CV', words: 'human wording', letter: 'the letter' }, own = Object.entries(writer).filter(([, number]) => number);
-  return 'Written with ' + (own.length ? 'our rules for ' + own.map(([name, number]) => names[name] + ' (version ' + number + ')').join(' and ') : 'the standard rules') + '.';
+// What it was written with and its template, as the server wrote them down with the CV (cvMadeView, cv-templates.mjs). made: null for one from before that.
+// writer: { cv, words, letter }, the numbers of our texts, 0 is the standard.
+const UNKNOWN = 'Not written down', TEXTS = { cv: 'Writer\'s rules', words: 'human wording', letter: 'letter' };
+export function writtenWith(made) {
+  if (made?.by === 'person') return 'Uploaded by hand';
+  if (made?.by === 'site') return 'Made on the website';
+  const own = Object.entries(made?.writer || {}).filter(([name, number]) => number && TEXTS[name]).map(([name, number]) => TEXTS[name] + ' ' + number);
+  return !made?.writer ? UNKNOWN : made.writer.cv ? own.join(', ') : ['Standard text', ...own].join(', ');
+}
+export const templateOf = (made) => (made?.by === 'person' ? 'Of the uploaded file' : made?.by === 'site' ? 'Of the website' : made?.template ? made.template + (made.own ? ', ' + plural(made.own, 'own value') : '') : UNKNOWN);
+// The two lines. Owners and admins open the text and the template (made.open), other people read the names.
+function madeLines(made, first = null) {
+  const line = (label, text, open) => el('div', {}, el('dt', { text: label }), el('dd', {}, open ? el('button', { type: 'button', class: 'gh-link-button', text, 'aria-label': label + ': ' + text, onclick: async (event) => {
+    const button = event.currentTarget;
+    try { open(await import('/staff-cv-sample.js')); } catch { button.after(' ', el('span', { class: 'cd-ws-sub', role: 'alert', text: 'It could not be opened. Check your connection.' })); }
+  } }) : text));
+  return el('dl', { class: 'cvp-made' }, first, line('Written with', writtenWith(made), made?.open && made.writer ? (page) => page.showRules(made.writer) : null), line('Template', templateOf(made), made?.values ? (page) => page.showTemplate(made) : null),
+    made?.app ? line('Version of the tool', made.app) : null);
 }
 
 // ---------- Two CVs beside each other ----------
@@ -129,8 +143,9 @@ async function comparison(cv, other, names) {
 const waits = new WeakMap();
 window.addEventListener('gh:customer-changed', ({ detail }) => { if (detail.live) document.querySelectorAll('.cvp').forEach((root) => waits.get(root)?.(detail)); });
 
-export function cvPanel(first, { asked = () => {}, story = true } = {}) {
-  const root = el('section', { class: 'cvp', 'aria-label': 'The CV and its score' });
+export function cvPanel(first, { asked = () => {}, story = true, role: standing = null } = {}) {
+  const root = el('section', { class: standing ? 'cvp is-whole' : 'cvp', 'aria-label': 'The CV and its score' });
+  let folded = true; // the parts of the score, in the CVs tab
   let turn = 0; // an answer that comes after somebody chose another version is dropped
   let shown = null, waiting = false;
   waits.set(root, (detail) => { if (waiting && shown && (detail.all || detail.id === shown.customer.id)) look(shown.cv.id); });
@@ -171,7 +186,7 @@ export function cvPanel(first, { asked = () => {}, story = true } = {}) {
     const sheet = (address, name) => { const box = el('div', { class: 'cv-view-pages', tabindex: '0', role: 'group', 'aria-label': 'Pages of ' + name }); requestAnimationFrame(() => cvPages(address, box, name)); return box; };
     const pages = el('div', { class: 'cvp-pages' }, sheet(href, cv.cv.filename));
     const side = el('div', { class: 'cvp-side' });
-    const plain = () => [scoreHead(cv.score), ...details(cv.score)];
+    const plain = () => (standing ? details({ ...cv.score, gains: null, missing: null }) : [scoreHead(cv.score), madeLines(cv.made), ...details(cv.score)]);
     side.replaceChildren(...plain());
     const others = [...cv.versions.filter((item) => item.id !== cv.cv.id).map((item) => [item.id, label(item)]), ...(cv.own ? [[OWN, 'Their own CV']] : [])];
     let compared = 0;
@@ -192,17 +207,10 @@ export function cvPanel(first, { asked = () => {}, story = true } = {}) {
       if (mine === compared) side.replaceChildren(...told.filter(Boolean));
     } }, el('option', { value: '', text: 'Nothing' }), others.map(([id, text]) => el('option', { value: id, text })))) : null;
 
+    if (standing) return whole(cv, { href, versions, compare, pages, side, sheet });
+
     // The files, the letter and the order for a new CV. One thing at a time opens under the buttons.
-    const place = el('div', { class: 'cvp-place' });
-    const opens = (text, make, more) => { const button = act(text, () => {
-      const same = button.getAttribute('aria-expanded') === 'true';
-      row.querySelectorAll('[aria-expanded]').forEach((item) => item.setAttribute('aria-expanded', 'false'));
-      place.replaceChildren(...(same ? [] : [make(button)]));
-      button.setAttribute('aria-expanded', String(!same));
-      place.querySelector('textarea')?.focus();
-    }, { 'aria-expanded': 'false', ...more }); return button; };
-    const letter = cv.cv.letter && opens('Letter', () => el('div', { class: 'cvp-letter' }, el('p', { text: cv.cv.letter }),
-      el('div', { class: 'cd-ws-actions' }, copyButton('Copy the letter', cv.cv.letter), letterLinks(cv.cv.id, cv.cv.letterFiles))));
+    const { place, opens, letter } = under(cv);
     const row = el('div', { class: 'cd-ws-actions cvp-row' },
       el('a', { class: 'button secondary compact', href, download: cv.cv.filename, text: 'PDF', 'aria-label': 'Download the CV as a PDF' }),
       cv.cv.word ? el('a', { class: 'button secondary compact', href: '/api/staff/cvs/' + encodeURIComponent(cv.cv.id) + '/word', download: cv.cv.word.filename, text: 'Word', 'aria-label': 'Download the CV as a Word file' }) : null,
@@ -211,6 +219,54 @@ export function cvPanel(first, { asked = () => {}, story = true } = {}) {
       cv.contacts && el('a', { class: 'd-link', href: '#hiring-contacts?role=' + encodeURIComponent(cv.role.id), text: plural(cv.contacts, 'HR contact') })].filter(Boolean);
     return [el('div', { class: 'cvp-top' }, versions, compare), el('div', { class: 'cvp-body' }, pages, side), row, cv.improve?.no ? note('No new CV can be asked for now. ' + cv.improve.no) : null, notKept(cv.edit.failed, checkName), place,
       el('div', { class: 'cd-ws-inline' }, el('span', { class: 'cd-ws-sub', text: cv.cv.filename }), links), story && fold('What happened with this role', '', () => roleStory(cv.role.id))].filter(Boolean);
+  }
+
+  // The place under the buttons, and a button that opens something in it.
+  function under(cv) {
+    const place = el('div', { class: 'cvp-place' });
+    const opens = (text, make, more) => { const button = act(text, () => {
+      const same = button.getAttribute('aria-expanded') === 'true';
+      button.closest('.cvp-row').querySelectorAll('[aria-expanded]:not([popovertarget])').forEach((item) => item.setAttribute('aria-expanded', 'false'));
+      place.replaceChildren(...(same ? [] : [make(button)]));
+      button.setAttribute('aria-expanded', String(!same));
+      place.querySelector('textarea')?.focus();
+    }, { 'aria-expanded': 'false', ...more }); return button; };
+    const letter = cv.cv.letter && opens('Letter', () => el('div', { class: 'cvp-letter' }, el('p', { text: cv.cv.letter }),
+      el('div', { class: 'cd-ws-actions' }, copyButton('Copy the letter', cv.cv.letter), letterLinks(cv.cv.id, cv.cv.letterFiles))));
+    return { place, opens, letter };
+  }
+
+  // The same CV as the right side of the CVs tab.
+  function whole(cv, { href, versions, compare, pages, side, sheet }) {
+    const { place, opens, letter } = under(cv);
+    const file = (first, more, text) => el('a', { class: 'button compact ' + (first ? 'primary' : 'secondary'), ...more, text });
+    // A button, or the words why there is none: those come behind the buttons.
+    const work = [cv.improve && change(cv, opens, place), cv.improve && improve(cv, opens, place, 'Make again')].filter(Boolean), said = work.filter((one) => one.matches('span'));
+    const item = (text, more) => el(more.href ? 'a' : 'button', { class: 'cd-pop-item', ...(more.href ? {} : { type: 'button' }), ...more, text });
+    const row = el('div', { class: 'cd-ws-actions cvp-row' },
+      cv.cv.word ? file(true, { href: '/api/staff/cvs/' + encodeURIComponent(cv.cv.id) + '/word', download: cv.cv.word.filename, 'aria-label': 'Download the CV as a Word file' }, 'Word file') : null,
+      file(!cv.cv.word, { href, download: cv.cv.filename, 'aria-label': 'Download the CV as a PDF' }, 'PDF'),
+      work.filter((one) => !said.includes(one)), letter,
+      drop('More', () => [item('Open large', { onclick: () => openLarge(href, cv.cv.filename) }), cv.role.jobUrl && item('Job advert', { href: cv.role.jobUrl, target: '_blank', rel: 'noopener noreferrer' }),
+        cv.contacts ? item(plural(cv.contacts, 'HR contact'), { href: '#hiring-contacts?role=' + encodeURIComponent(cv.role.id) }) : null,
+        cv.cv.runId && item('The run that wrote it', { href: '#control?run=' + encodeURIComponent(cv.cv.runId) })], { name: 'More for this CV' }), said);
+    // The page as it is sent, or only its words, as an employer's system reads them.
+    const seg = el('div', { class: 'cd-seg cvp-view', role: 'group', 'aria-label': 'How to see the CV' }, ['Text', cv.cv.word ? 'Word page' : 'Page'].map((text, at) => el('button', { type: 'button', text, 'aria-pressed': String(at === 1), onclick: async ({ currentTarget }) => {
+      if (currentTarget.getAttribute('aria-pressed') === 'true') return;
+      [...seg.children].forEach((button) => button.setAttribute('aria-pressed', String(button === currentTarget)));
+      if (at) { pages.replaceChildren(sheet(href, cv.cv.filename)); return; }
+      const box = el('div', { class: 'cvp-text', tabindex: '0', role: 'group', 'aria-label': 'The words of ' + cv.cv.filename }, note('Loading the words…'));
+      pages.replaceChildren(box);
+      try { box.textContent = await cvText(href); } catch { box.replaceChildren(el('p', { class: 'cd-said', role: 'alert', 'data-error': true, text: 'The words did not load. Try again in a moment.' })); }
+    } })));
+    const missing = [gainList(cv.score.gains), wordList('In the advert, not in this CV', cv.score.missing)].filter(Boolean);
+    const more = fold('Score, checks and other versions', cv.versions.length > 1 ? plural(cv.versions.length, 'version') : '', [el('div', { class: 'cvp-top' }, versions, compare), side], { open: !folded });
+    more.addEventListener('toggle', () => { folded = !more.open; });
+    return [el('header', { class: 'cvp-head' }, scoreHead(cv.score), el('div', {}, el('h3', { text: cv.role.role }), el('p', { class: 'cd-ws-sub', text: [cv.role.company, when(cv.cv.createdAt)].join(' · ') }))),
+      row, cv.improve?.no ? note('No new CV can be asked for now. ' + cv.improve.no) : null, notKept(cv.edit.failed, checkName), place,
+      madeLines(cv.made, el('div', {}, el('dt', { text: 'Application' }), el('dd', { class: 'cd-ws-inline' }, standing(cv)))),
+      cv.score.missing || missing.length ? el('div', { class: 'cvp-missing' }, el('h4', { text: 'What is missing' }), missing.length ? missing : note('Nothing is missing.')) : null,
+      el('div', { class: 'cd-ws-row cvp-preview' }, el('h4', { text: 'Preview' }), seg), pages, more, story && fold('What happened with this role', '', () => roleStory(cv.role.id))].filter(Boolean);
   }
 
   const done = (text) => el('span', { class: 'cd-ws-sub cvp-asked', role: 'status', tabindex: '-1', text });
@@ -232,13 +288,13 @@ export function cvPanel(first, { asked = () => {}, story = true } = {}) {
   }
 
   // "Improve CV" asks for a new version with a note for the writer. The team decides about the new one as about every CV.
-  function improve(cv, opens, place) {
+  function improve(cv, opens, place, text = 'Improve CV') {
     const { order, no, takeBack } = cv.improve;
     if (order) return done((order.kind === 'edit' ? 'Changed words are being checked. ' : '') + order.said + (order.askedBy ? ' by ' + order.askedBy : ''));
     if (no) return null;
-    return opens('Improve CV', (button) => {
+    return opens(text, (button) => {
       const cancel = () => { place.replaceChildren(); button.setAttribute('aria-expanded', 'false'); button.focus(); };
-      const form = miniForm('Improve this CV', [takeBack ? note('This role is approved. A new CV takes the approval back, and the team decides again.') : null,
+      const form = miniForm(text === 'Improve CV' ? 'Improve this CV' : 'Make this CV again', [takeBack ? note('This role is approved. A new CV takes the approval back, and the team decides again.') : null,
         labelled('What should be better', 'note', { kind: 'textarea', rows: '3', maxlength: '500', hint: 'A note for the writer. It can stay empty.' })].filter(Boolean), takeBack ? 'Take the approval back and ask' : 'Ask for a new CV', async (form) => {
         const { asked: [made], refused: [refused] } = await api('/api/staff/engine/orders', { method: 'POST', data: { kind: 'cv', customers: [cv.customer.id], matchId: cv.role.id, note: form.elements.note.value.trim(), ...(takeBack ? { takeBack: true } : {}) } });
         if (!made && refused?.code !== 'open') throw new Error(refused?.why || 'Not asked.');

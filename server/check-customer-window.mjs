@@ -895,13 +895,17 @@ const card = (id) => '[data-customer="' + id + '"]';
   {
     await tab(page, 'CVs');
     const cvs = await page.text('.cd-ws-body');
-    for (const words of ['Ada-CV.pdf', 'In use', 'Data Analyst · Dune GmbH', 'an older version', 'ATS Hound 88 · Below the goal', 'Keywords missing in more than one CV']) assert.ok(cvs.includes(words), words + ' in ' + cvs);
-    // One press opens a CV with its score under its line, the next one closes it.
-    await page.click('.cd-cv-list button[aria-label^="The CV Ada-for-Dune.pdf"]');
-    await page.sees('.cd-cv-list .cvp', 'This CV has no score.');
-    await page.sees('.cd-cv-list .cvp', 'No details for this version.');
-    await page.click('.cd-cv-list button[aria-label^="The CV Ada-for-Dune.pdf"]');
-    await page.gone('.cd-cv-list .cvp');
+    for (const words of ['The CV they gave us', 'Data Analyst', 'Dune GmbH', 'An older version', '88', 'Below the goal', 'Template: Not written down', 'Keywords missing in more than one CV']) assert.ok(cvs.includes(words), words + ' in ' + cvs);
+    // The first CV is open beside the list, and a press opens another one.
+    await page.sees('.cvs-open .cvp.is-whole', 'Written with');
+    await page.click('.cvs-list button', 'Dune GmbH');
+    await page.sees('.cvs-open .cvp-head', 'Dune GmbH');
+    await page.sees('.cvs-open .cvp', 'This CV has no score.');
+    await page.click('.cvs-open .cd-fold > summary', 'Score, checks and other versions');
+    await page.sees('.cvs-open .cvp', 'No details for this version.');
+    assert.equal(await page.run(`document.querySelectorAll('.cvs-list [aria-current="true"]').length`), 1);
+    await page.click('.cvs-side .cd-fold > summary', 'The CV they gave us');
+    await page.sees('.cvs-side', 'Ada-CV.pdf');
     await tab(page, 'Emails & reports');
     await page.sees('.cd-ws', 'This week so far');
     await page.sees('.cd-ws .cd-fold', 'Emails from employers');

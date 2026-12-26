@@ -121,6 +121,8 @@ function staffNeed(pathname, method) {
   if (pathname === '/api/staff/outreach' || pathname.startsWith('/api/staff/outreach/')) return 'ops';
   // The writer's rules (writer-rules.mjs): 'ops' reads them and saves a draft, only owners publish or take an earlier version again.
   if (/^\/api\/staff\/writer-rules\/[^/]+\/(publish|again)$/.test(pathname)) return 'settings';
+  // The templates of a CV (cv-templates.mjs): owners and admins make, change and choose them.
+  if (pathname === '/api/staff/cv-templates' || pathname.startsWith('/api/staff/cv-templates/')) return 'ops';
   // Employers' emails and what they say (employer-mail.mjs): 'ops', as every decision on a role.
   if (pathname === '/api/staff/employer-emails' || pathname.startsWith('/api/staff/employer-emails/')) return 'ops';
   // The page to prepare an interview (interview-pages.mjs): owners and admins.
@@ -694,6 +696,8 @@ async function staffRoute(request, env, url, user) {
   if (automationsResponse) return automationsResponse;
   const rulesResponse = await writerRulesRoute(request, env, url, user);
   if (rulesResponse) return rulesResponse;
+  const templatesResponse = await cvTemplatesRoute(request, env, url, user);
+  if (templatesResponse) return templatesResponse;
   const knowledgeResponse = await knowledgeRoute(request, env, url, user);
   if (knowledgeResponse) return knowledgeResponse;
   if (pathname === '/api/staff/access') {

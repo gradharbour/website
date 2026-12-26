@@ -15,7 +15,7 @@ const LIVE_AREAS = [
     'Note added to a role', 'Note taken off a role', 'Advert kept', 'Employer email waits', 'Employer email answered', 'Outreach'],
     page: ['ApplyJet team approved a role', 'ApplyJet team declined a role', 'ApplyJet moved a role to', 'ApplyJet recorded', 'Tailored CV added', 'Cover letter added', 'Job closed', 'Past application imported',
       'Application recorded', 'Application updated', 'Application submitted by the engine', 'Application withdrawn', 'Application emailed to the employer', 'Employer update', 'Employer email taken back', 'Customer stopped the application', 'Interview page shown', 'Interview page taken back', 'Interview page changed'] },
-  { area: 'engine', words: ['ApplyJet started', 'ApplyJet paused', 'ApplyJet daily cap', 'Changed ApplyJet settings', 'Changed the engine settings', 'Writer’s rules: ', 'Asked the engine', 'Took an order back from the engine', 'Run summary',
+  { area: 'engine', words: ['ApplyJet started', 'ApplyJet paused', 'ApplyJet daily cap', 'Changed ApplyJet settings', 'Changed the engine settings', 'Writer’s rules: ', 'CV template: ', 'Asked the engine', 'Took an order back from the engine', 'Run summary',
     'Facts drafted', 'Facts confirmed', 'Facts changed', 'Agent key', 'Computer', 'Engine integration switched', 'Resumed integration', 'Paused integration'] },
   { area: 'jobs', words: ['Jobs received from Scrape Studio', 'Scrape Studio answered a request', 'Asked Scrape Studio', 'Cancelled a Scrape Studio request',
     'Jobs found suggested for customers', 'Jobs found skipped', 'Jobs found suggested again', 'Link scored for a customer', 'Link could not be scored'] },

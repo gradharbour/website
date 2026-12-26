@@ -32,10 +32,11 @@ async function writerProblem(db, kind, text) {
   if (/[^\s@]+@[^\s@]+\.[^\s@]+/.test(text)) return 'An email address cannot stand in a rule. A rule is for every customer.';
   const strange = [...text.matchAll(/\{([^{}\n]*)\}/g)].map((match) => match[1]).find((word) => !Object.hasOwn(WRITER_KINDS[kind].words, word));
   if (strange !== undefined) return '{' + strange.slice(0, 40) + '} is filled in by nothing. In this text these are: ' + Object.keys(WRITER_KINDS[kind].words).map((word) => '{' + word + '}').join(', ') + '.';
-  const named = await stmt(db, `SELECT 1 AS yes FROM (SELECT ${CUSTOMER_NAME} AS name FROM candidates c ${CUSTOMER_NAME_JOINS})
-    WHERE length(trim(name)) >= 5 AND instr(trim(name), ' ') > 0 AND instr(' ' || ?1 || ' ', lower(trim(name))) > 0 LIMIT 1`, text.toLowerCase().replace(/\s+/g, ' ')).first();
-  return named ? 'The name of a customer stands in the text. A rule is for every customer: use "Note for the writer" in their settings.' : null;
+  return await writerNamesCustomer(db, text) ? 'The name of a customer stands in the text. A rule is for every customer: use "Note for the writer" in their settings.' : null;
 }
+// Whether the whole name of a customer stands in a text that is for everybody.
+const writerNamesCustomer = (db, text) => stmt(db, `SELECT 1 AS yes FROM (SELECT ${CUSTOMER_NAME} AS name FROM candidates c ${CUSTOMER_NAME_JOINS})
+    WHERE length(trim(name)) >= 5 AND instr(trim(name), ' ') > 0 AND instr(' ' || ?1 || ' ', lower(trim(name))) > 0 LIMIT 1`, text.toLowerCase().replace(/\s+/g, ' ')).first();
 
 async function writerRulesView(db) {
   const [rows, versions] = (await batch(db, [stmt(db, 'SELECT * FROM writer_rules'),
@@ -60,7 +61,8 @@ async function writerRulesRoute(request, env, url, user) {
   if (!Object.hasOwn(WRITER_KINDS, kind)) fail(404, 'There is no such text.');
   if (/^\d+$/.test(what || '')) {
     if (method !== 'GET') fail(405, 'Use GET to read a version.');
-    const row = await stmt(db, 'SELECT text FROM writer_rules_versions WHERE kind = ?1 AND number = ?2', kind, Number(what)).first();
+    // 0 is the standard, as in the number a CV keeps.
+    const row = Number(what) ? await stmt(db, 'SELECT text FROM writer_rules_versions WHERE kind = ?1 AND number = ?2', kind, Number(what)).first() : { text: null };
     return row ? json({ kind, number: Number(what), text: row.text ?? writerStandard(kind) }) : fail(404, 'That version was not found.');
   }
   if (method !== (what ? 'POST' : 'PUT')) fail(405, 'Use PUT for a draft and POST to publish.');
