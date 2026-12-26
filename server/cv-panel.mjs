@@ -57,7 +57,7 @@ async function cvPanel(env, id, some = false) {
   const { one, list } = readTogether(env.DB);
   const mine = '(SELECT candidate_id FROM application_cv_versions WHERE id = ?1)', role = '(SELECT match_id FROM application_cv_versions WHERE id = ?1)';
   const [row, versions, own, order, failed, person, contacts, shared, settings] = await Promise.all([
-    one(`SELECT v.id, v.filename, v.created_at AS createdAt, v.bytes, v.docx_filename AS wordName, v.docx_bytes AS wordBytes, v.cover_letter_text AS letter, ${LETTER_FILES}, papers.gains_json AS gains, papers.weak_json AS weak, papers.source_text IS NOT NULL AS hasWords, m.review_cv_id = v.id AS newest, v.run_id AS runId, v.candidate_id AS candidateId,
+    one(`SELECT v.id, v.filename, v.created_at AS createdAt, v.bytes, v.docx_filename AS wordName, v.docx_bytes AS wordBytes, v.cover_letter_text AS letter, ${LETTER_FILES}, papers.gains_json AS gains, papers.weak_json AS weak, papers.source_text IS NOT NULL AS hasWords, m.review_cv_id = v.id AS newest, v.files_checked AS filesChecked, v.run_id AS runId, v.candidate_id AS candidateId,
         v.ats_score AS atsScore, ${cvAtsKind('v')} AS atsKind, v.ats_detail_json AS detail, v.made_json AS made, v.ats_missing_json AS missing, COALESCE(${CUSTOMER_NAME}, c.email) AS customerName,
         m.id AS matchId, m.company, m.role, m.url, m.decision, m.closed_at AS closedAt, q.state AS queue, q.taken_by, q.taken_at, EXISTS (SELECT 1 FROM applications a WHERE a.match_id = m.id) AS sent
       FROM application_cv_versions v JOIN matches m ON m.id = v.match_id AND m.candidate_id = v.candidate_id JOIN candidates c ON c.id = v.candidate_id ${CUSTOMER_NAME_JOINS}
@@ -83,7 +83,7 @@ async function cvPanel(env, id, some = false) {
     // The goal it was measured against when the tool said so, else the customer's of today. The other scorer has fixed limits (dist/staff-scores.js).
     score: { kind: row.atsKind, scorer: parts.scorer, value: parts.score, goal: parts.goal ?? limits.goal ?? null, lowest: limits.lowest ?? null,
       parts: CV_PANEL_PARTS.filter(([key]) => Number.isInteger(detail?.[key]?.pct)).map(([key, name]) => ({ name, ...detail[key] })),
-      keywords: parts.keywords, matched: parts.matched, missing: parts.missing, checks: cvPanelChecks(detail), audit: detail?.audit ?? null, pages: parts.pages, gains: jsonOr(row.gains, null), weak: jsonOr(row.weak, null) },
+      keywords: parts.keywords, matched: parts.matched, missing: parts.missing, checks: [...cvPanelChecks(detail).filter((check) => check.name !== 'traces'), ...(row.filesChecked ? [{ name: 'traces', ok: true, note: null }] : [])], audit: detail?.audit ?? null, pages: parts.pages, gains: jsonOr(row.gains, null), weak: jsonOr(row.weak, null) },
     // What it was made with (cv-templates.mjs), null for one from before it was written down.
     made: cvMadeView(row.made, parts.writer, !some),
     versions, own: own?.id ?? null, contacts: hcRoleContacts(row, contacts).length,

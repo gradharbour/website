@@ -102,6 +102,7 @@ async function outreachUpload(request, env, user) {
   const upload = field(sent.upload, 'Upload', 160, true), boxes = sent.boxes && typeof sent.boxes === 'object' ? sent.boxes : {};
   if (!Array.isArray(sent.rows) || !sent.rows.length || sent.rows.length > OUTREACH_PART) fail(422, 'Send 1 to ' + OUTREACH_PART + ' rows at a time.');
   if (kind === 'never') return outreachNeverUpload(env, user, sent, upload, at);
+  await outreachFirmNames(db, sent.rows);
   const checked = sent.rows.map((row) => outreachPerson(row, boxes)), emails = [...new Set(checked.map((one) => one.email).filter(Boolean))];
   const stopped = emails.length ? await outreachStopped(env, db, emails) : new Set();
   const [there, today] = await batch(db, [stmt(db, `SELECT id, email, full_name AS fullName, first_name AS firstName, title, company, country, tag, note, source_url AS sourceUrl, source_on AS sourceOn, kind, invites, upload_id AS upload FROM hiring_contacts WHERE email IN (SELECT value FROM json_each(?))`, JSON.stringify(emails)),
@@ -117,11 +118,11 @@ async function outreachUpload(request, env, user) {
     if (old) {
       const fills = OUTREACH_COLUMNS.filter((key) => !old[key] && contact[key]);
       if (fills.length) fill.push({ ...contact, id: old.id });
-      return { pile: 'here', why: old.upload === upload ? 'Saved from this file' : fills.length ? 'Here already, empty boxes are filled' : 'Here already', email };
+      return { id: old.id, pile: 'here', why: old.upload === upload ? 'Saved from this file' : fills.length ? 'Here already, empty boxes are filled' : 'Here already', email };
     }
     if (room-- <= 0) return { pile: 'refused', why: 'More than ' + OUTREACH_DAY_PEOPLE + ' new people today. Go on tomorrow with the same file', email };
     add.push({ ...contact, id: crypto.randomUUID() });
-    return { pile, why, email };
+    return { id: add.at(-1).id, pile, why, email };
   });
   if (sent.preview !== false) return json({ rows });
   await batch(db, [
@@ -134,6 +135,14 @@ async function outreachUpload(request, env, user) {
     ...(add.length ? [trackActivity(db, 'staff', user, 'Outreach people uploaded', upload, at, { details: { people: add.length } })] : [])]);
   user.tracked = true;
   return json({ rows });
+}
+// A list of bare addresses has no company. The name we know for exactly this website comes in: from the employer's own advert or from a person who is here already. Never one made out of the address.
+async function outreachFirmNames(db, rows) {
+  const bare = rows.map((row) => ({ row, site: row && !outreachLine(row.company, 160) ? hcSite((outreachLine(row.email, 500).match(/@([^\s<>()"',;:]+)/)?.[1] || '').toLowerCase()) : '' })).filter((one) => one.site && !hcWebmail(one.site));
+  if (!bare.length) return;
+  const names = await all(stmt(db, `SELECT s.value AS site, COALESCE((SELECT h.company FROM hiring_contacts h WHERE h.company_domain = s.value AND h.mail_state <> 'look' LIMIT 1), (SELECT j.company FROM job_finds j WHERE j.company_site = s.value AND COALESCE(j.agency, 0) = 0 LIMIT 1)) AS company FROM json_each(?) s`, JSON.stringify([...new Set(bare.map((one) => one.site))])));
+  const known = new Map(names.filter((one) => one.company).map((one) => [one.site, one.company]));
+  for (const { row, site } of bare) if (known.has(site)) Object.assign(row, { company: known.get(site), website: row.website || site });
 }
 // A list of people never to write to: an address, or the website of a company. Each row has its own millisecond, because the Ops Console reads this list page by page by its time.
 async function outreachNeverUpload(env, user, sent, upload, at) {
@@ -180,12 +189,13 @@ async function outreachPeople(env, url) {
   const where = `(?1 IS NULL OR h.upload_id = ?1) AND ?3 = ?3 AND ?4 = ?4 AND ${show} AND (?2 IS NULL OR (${searchIn("h.email || ' ' || COALESCE(h.full_name, '') || ' ' || h.company || ' ' || COALESCE(h.tag, '')", '?2')}))`;
   const params = [field(ask.get('upload'), 'Upload', 160) || null, searchWays(field(ask.get('q'), 'Search', 80)), outreachDaysAgo(at, settings.rest), at];
   const { list, one } = readTogether(db);
-  const [rows, count, uploads] = await Promise.all([
+  const [rows, count, uploads, tags] = await Promise.all([
     list(`SELECT h.id, h.email, h.full_name AS fullName, h.title, h.company, h.company_domain AS site, h.kind, h.country, h.tag, h.note, h.source_url AS sourceUrl, h.source_on AS sourceOn, h.invites, h.verification, h.mail_state AS mailState, h.last_mail_at AS lastMailAt, h.rest_until AS restUntil, h.upload_id AS upload
       FROM hiring_contacts h WHERE ${where} ORDER BY h.updated_at DESC, h.id LIMIT ${OUTREACH_PART} OFFSET ${page * OUTREACH_PART}`, ...params),
     one(`SELECT COUNT(*) AS n FROM hiring_contacts h WHERE ${where}`, ...params),
-    list('SELECT upload_id AS id, COUNT(*) AS n, MIN(created_at) AS at, SUM(last_mail_at IS NOT NULL) AS written FROM hiring_contacts WHERE upload_id IS NOT NULL GROUP BY upload_id ORDER BY at DESC LIMIT 50')]);
-  return json({ people: rows.map((row) => ({ ...row, kindLabel: HC_KINDS[row.kind], missing: outreachMissing(row) })), count: count.n, uploads });
+    list('SELECT upload_id AS id, COUNT(*) AS n, MIN(created_at) AS at, SUM(last_mail_at IS NOT NULL) AS written FROM hiring_contacts WHERE upload_id IS NOT NULL GROUP BY upload_id ORDER BY at DESC LIMIT 50'),
+    list(`SELECT h.tag AS id, COUNT(*) AS n, SUM(${OUTREACH_READY}) AS ready FROM hiring_contacts h WHERE h.tag IS NOT NULL GROUP BY h.tag ORDER BY MAX(h.updated_at) DESC LIMIT 50`)]);
+  return json({ people: rows.map((row) => ({ ...row, kindLabel: HC_KINDS[row.kind], missing: outreachMissing(row) })), count: count.n, uploads, tags });
 }
 async function outreachPeopleFill(request, env, user) {
   const db = env.DB, sent = await readJson(request, 20000), at = now(), ids = Array.isArray(sent.ids) ? sent.ids.filter((id) => typeof id === 'string').slice(0, 100) : [];

@@ -1367,6 +1367,14 @@ class Job:
             return ""
         return text if len(text.encode("utf-16-le")) <= 2 * MOST_ADVERT else ""
 
+    def clean(self, docx):
+        """A letter that somebody opened in Word says so again: that goes before it is sent. What an employer got before stays as it was."""
+        with ws.acting(self.run.cid):
+            if not self.past and truth.details(str(docx)):
+                was = docx.stat()
+                truth.tidy(str(docx))
+                os.utime(docx, ns=(was.st_atime_ns, was.st_mtime_ns))        # its PDF still says the same
+
     def pdf(self, docx):
         """The PDF beside the Word file, made with LibreOffice when it is missing or older. Its details name nobody but the customer."""
         pdf = docx.with_suffix(".pdf")
@@ -1692,6 +1700,7 @@ class Push:
         # What stands beside a CV: a refusal is not tried again, and the CV has its place already
         if "letter_files" in what["need"]:
             paper = what["letter_file"]
+            job.clean(paper)
             with refused():
                 person.file("POST", f"/{job.t['cv_id']}/letter", paper.read_bytes(), paper.name, DOCX)
                 person.file("POST", f"/{job.t['cv_id']}/letter", job.pdf(paper), paper.stem + ".pdf", "application/pdf")

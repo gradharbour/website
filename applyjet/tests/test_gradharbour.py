@@ -56,6 +56,7 @@ import batch  # noqa: E402
 import db  # noqa: E402
 import demo_papers  # noqa: E402
 import gradharbour as gh  # noqa: E402
+import truth  # noqa: E402
 import ws  # noqa: E402
 
 gh.WAITS = (float(os.environ.get("TEST_WAITS") or 0.05),) * 3
@@ -248,8 +249,14 @@ def word(data, id, company, *changes):
             for a, b in changes if item.filename == "word/document.xml" else ():
                 text = text.replace(a.encode(), b.encode())
             new.writestr(item, text)
-        new.comment = f"{id} {company}".encode()                 # so that every file is different
-    return out.getvalue()
+    # As the builders leave it: GradHarbour refuses a file that says what made it. The comment makes every file different.
+    with tempfile.TemporaryDirectory() as tmp:
+        path = pathlib.Path(tmp, "word.docx")
+        path.write_bytes(out.getvalue())
+        truth.tidy(str(path), PEOPLE[id][0])
+        with zipfile.ZipFile(path, "a") as new:
+            new.comment = f"{id} {company}".encode()
+        return path.read_bytes()
 
 
 class OneCustomer(World):

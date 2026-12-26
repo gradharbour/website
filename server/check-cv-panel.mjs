@@ -110,6 +110,10 @@ assert.deepEqual([old.score.value, old.score.kind, old.cv.letter, old.cv.runId, 
 for (const answer of [plain, old]) assert(!/:0[,}\]]/.test(JSON.stringify(answer)), 'nothing that is not known is a zero');
 const other = await call('/api/staff/cvs/brians');
 assert.deepEqual([other.customer.id, other.own, other.score.kind, other.score.goal, other.score.lowest, other.versions.map((row) => row.id)], ['brian', null, 'requirements', null, null, ['brians']], 'the goal of the other scorer is not in the settings');
+// "File checked" only where the server looked itself, not because a tool sent such a name.
+put("UPDATE application_cv_versions SET files_checked = 1 WHERE id = 'plain'");
+assert.deepEqual((await call('/api/staff/cvs/plain')).score.checks, [{ name: 'traces', ok: true, note: null }]);
+put("UPDATE application_cv_versions SET files_checked = 0 WHERE id = 'plain'");
 put("UPDATE application_cv_versions SET ats_detail_json = '[1', ats_missing_json = '{' WHERE id = 'brians'");
 assert.deepEqual((await call('/api/staff/cvs/brians')).score.parts, [], 'a damaged report is no report');
 

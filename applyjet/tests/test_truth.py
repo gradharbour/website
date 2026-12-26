@@ -567,6 +567,36 @@ class Files(unittest.TestCase):
             truth.tidy(pdf)
             self.assertEqual(truth.details(pdf), [])
 
+    def test_no_traces(self):
+        """a CV and a letter made as in a run, and their PDFs: opened part by part, without the check of the tool itself. No name of a program or a model, no template, no mark
+        of editing, nothing hidden, no time of packing, and nobody but the customer as author"""
+        cv, letter = self.build(), self.home / "resumes" / "Nora-Byrne-Letter-FER.docx"
+        (self.home / "resumes_md" / "Fernway_CoverLetter.md").write_text("Nora Byrne\nCork\n\nDear hiring team,\n\nI use the Open\u200bAI API\u00ad and **HubSpot**.\n\nKind regards,\nNora Byrne\n", encoding="utf-8")
+        self.do("resumes_md/Fernway_CoverLetter.md", "FER", tool="tools/letter2docx.py")
+        with ws.acting(ME):
+            self.assertIn("word/document.xml has characters that nobody sees", truth.details(str(letter)))
+            truth.tidy(str(letter))
+            self.assertIn("I use the OpenAI API and HubSpot.", self.text(letter))
+            for path, title in ((cv, "Resume"), (letter, "Cover Letter")):
+                with self.subTest(file=path.name), zipfile.ZipFile(path) as z:
+                    self.assertEqual(truth.details(str(path)), [])
+                    self.assertEqual({(i.date_time, i.external_attr, i.extra, i.comment) for i in z.infolist()} | {z.comment}, {((1980, 1, 1, 0, 0, 0), 0, b"", b""), b""})
+                    self.assertEqual({n for n in z.namelist() if not re.fullmatch(r"\[Content_Types\]\.xml|_rels/\.rels|docProps/core\.xml|word/(?:document|styles|settings|fontTable|numbering|theme/theme1)\.xml|word/_rels/document\.xml\.rels", n)}, set())
+                    for name in z.namelist():
+                        xml = z.read(name).decode("utf-8")
+                        self.assertTrue(xml.startswith('<?xml version="1.0"'), name)
+                        found = re.findall(r"(?i)python|docx4j|libreoffice|claude|anthropic|chatgpt|gemini|applyjet|rsid|2013-12|<!--|<w:(?:ins|del|bookmarkStart|comment\w*)\b|ja-JP|xmlns:mo=" + ("" if name == "word/document.xml" else "|openai"), xml)
+                        self.assertEqual(found + re.findall("[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]", xml), [], name)
+                    core = z.read("docProps/core.xml").decode("utf-8")
+                    self.assertEqual(re.findall(r"<(?:dc:title|dc:creator|cp:lastModifiedBy|cp:revision)>([^<]*)<", core), [f"{title} - Nora Byrne", "Nora Byrne", "Nora Byrne", "1"])
+                    self.assertEqual(set(re.findall(r">(\d{4}-\d\d-\d\d)T", core)), {dt.datetime.now(dt.timezone.utc).date().isoformat()}, "the day it was really made")
+                if OFFICE:
+                    from pypdf import PdfReader
+                    pdf = truth.make_pdf(str(path))[0]
+                    raw = re.sub(rb"stream\r?\n.*?endstream", b"", pathlib.Path(pdf).read_bytes(), flags=re.S)
+                    self.assertEqual(dict(PdfReader(pdf).metadata), {"/Title": f"{title} - Nora Byrne", "/Author": "Nora Byrne"})
+                    self.assertNotRegex(raw, rb"(?i)libreoffice|pypdf|skia|/Producer|/Creat|/ModDate|/Metadata|/PieceInfo|/ObjStm|xmpmeta")
+
     def test_read_back(self):
         """name, email, phone, headings and every line are there when the Word file is read back, and no note of ours"""
         path = self.build()

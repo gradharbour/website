@@ -4,7 +4,7 @@ Scrape Studio is the team's own scraper (repository `deepakshebani/scrape-studio
 systems, checks that each job is really open, and finds the hiring contacts of those employers. This page is the contract between
 the two: what Scrape Studio sends, what it gets back, and what the team does with it in **Operations > Jobs found**.
 
-This is version **2** of the contract ([below](#the-number-of-the-contract)). What to do when Scrape Studio has something new:
+This is version **3** of the contract ([below](#the-number-of-the-contract)). What to do when Scrape Studio has something new:
 [NEW-VERSIONS.md](NEW-VERSIONS.md).
 
 Code: `server/scrape-studio.mjs` (the contract, the list, the requests), `server/job-fits.mjs` (which job suits which customer),
@@ -80,11 +80,11 @@ ones. When the two sides differ by more than 2 percent (and more than 5), Operat
 **Say "I was here" at least once a day**, also when there is nothing new: an empty post (`jobs: []`) with `read_since` and `open`.
 After three days without a word the owners get an alert.
 
-The Test button: `{"event": "ping"}` answers `{"ok": true, "contract": 2, "asks": [...]}` and changes no job.
+The Test button: `{"event": "ping"}` answers `{"ok": true, "contract": 3, "asks": [...]}` and changes no job.
 
 ### The number of the contract
 
-Send `"contract": 2` beside `event`. The answers to `jobs`, `ping` and `GET /api/agent/scrapes` have ours, also as `contract`. It is only said,
+Send `"contract": 3` beside `event`. The answers to `jobs`, `ping` and `GET /api/agent/scrapes` have ours, also as `contract`. It is only said,
 never asked for: with no number (version 1), a lower or a higher one, everything goes on, and each side uses what it knows. When yours is
 higher than ours, an owner sees "Scrape Studio is newer" on Jobs found. Ignore what you do not know in an answer.
 
@@ -92,6 +92,7 @@ higher than ours, an owner sees "Scrape Studio is newer" on Jobs found. Ignore w
 | --- | --- |
 | 1 | Everything on this page but what stands under 2. It sends no number |
 | 2 | The number. Fields we do not know are kept in short and named to an owner |
+| 3 | The wish `people`, and `ask` with a hiring contact |
 
 It goes up by one when a field is added or changes its meaning. A field never disappears and never gets another meaning under the same
 number.
@@ -129,7 +130,7 @@ about roles that are on a list already. A new or changed job still comes with `e
 ### The answer
 
 ```json
-{"ok": true, "contract": 2, "counts": {"created": 12, "updated": 3, "unchanged": 35, "closed": 1, "dropped": 0, "rejected": 1},
+{"ok": true, "contract": 3, "counts": {"created": 12, "updated": 3, "unchanged": 35, "closed": 1, "dropped": 0, "rejected": 1},
  "rejected": [{"id": "x", "reason": "no-link"}], "asks": [{"id": 7, "kind": "search", "value": "Data Analyst", "place": "Galway", "askedAt": "...",
    "ask": {"look": ["sources", "companies"], "most": 200, "titles": ["Data Analyst"], "places": ["Galway"]}}]}
 ```
@@ -171,6 +172,9 @@ The team asks in **Jobs found > Requests**. Waiting requests come with every ans
 | `employer` | a website (`acme.ie`) or the https address of a careers page | empty | Add this employer to the project and read it |
 | `search` | job titles, with commas | places, with commas, or empty | Search for these jobs, by `ask` when it is there |
 | `contacts` | a website | empty | Find the hiring contacts of this employer and send them |
+| `people` | empty | empty | Find people who hire, by [`ask`](#people-who-hire-kind-people), and send them |
+
+A kind you do not know: answer at once with `{"state": "failed", "message": "not known here"}`. The team then reads that this needs the next Scrape Studio.
 
 ### A search in full: `ask`
 
@@ -195,6 +199,29 @@ it is the whole request and the two are not needed. It has these fields and no o
 | `most` | whole number, always there | 0 to 1,000 jobs, 0 is all |
 
 The whole `ask` has at most 4,000 characters.
+
+### People who hire: kind `people`
+
+New in version 3. The team asks for it in **Start outreach**. `value` and `place` are empty, and `ask` is the whole wish, with these fields and no others:
+
+| Field | Kind | Limit |
+| --- | --- | --- |
+| `roles` | list | 20 words of job titles, each up to 80 ("HR Manager", "Talent Acquisition"). Left out: everybody who hires, and the inbox for applications |
+| `companies` | list | 60 websites of employers (`acme.ie`) |
+| `places` | list | 20 places, each up to 120. Employers there that you know, when there is no `companies`; else only people who work there |
+| `most` | whole number, always there | 1 to 500 people |
+
+`companies` or `places` is always there. Example:
+`{"id": 12, "kind": "people", "value": "", "place": "", "ask": {"roles": ["HR Manager"], "places": ["Dublin"], "most": 100}}`
+
+What to do:
+
+1. Say `{"state": "taken"}`. Read only pages that the employer itself publishes: team, contact, careers, imprint. Never LinkedIn, Indeed, Glassdoor or a list of addresses somebody sells.
+2. Take only work addresses that **stand on the page**. Never make one out of a name (`verification` is then `printed`), and never take a private address.
+3. Send them through `POST /api/agent/contacts` as always, each with `ask` (the number of the wish), `source_url` (the page on which the address stands), `source_on` (the day you read it, `2026-12-26`), `country` (`IE`; nobody writes to another one yet) and the `title` as printed.
+4. Say `{"state": "done", "found": 14, "message": "14 people at 9 employers."}`. `found` is how many were sent.
+
+A person who said no is refused with `opted-out`, as always: do not send them again. Nothing about a customer is in a wish.
 
 ### How it goes
 
@@ -243,7 +270,7 @@ away: the team reads "Offers sponsorship" or "Sponsorship not stated".
 They come through `POST /api/agent/contacts`, with the do-not-contact list back from `GET /api/agent/contacts/optouts`
 ([AGENT-LINK.md](AGENT-LINK.md)). Send the do-not-contact list first, in both directions. Only one tool may send contacts.
 **Jobs found > HR emails** shows all of them. Send `country`, `source_url` and `source_on`
-with each one: the email says where the address is from, and without them nobody writes to that person. Emails leave only from
+with each one, and `ask` when a wish for people found them: the email says where the address is from, and without them nobody writes to that person. Emails leave only from
 the customer's own job mailbox, in a round that a teammate looked at and started (**Hiring contacts**).
 
 ## Jobs out: `GET /api/agent/jobs`

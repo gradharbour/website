@@ -248,6 +248,10 @@ async function saveTailoredCv(request, env, user, matchId, proof = {}) {
   const { data, cv } = await readCvUpload(request, env);
   const sha256 = await serviceHex(data);
   if (proof.sha256 && proof.sha256 !== sha256) fail(422, 'The CV file does not match the SHA-256 that was sent with it.');
+  // A file of the tool that says what made it is refused. What an employer got before the customer joined stays as it was, and a person may upload what
+  // they have: such a CV is not marked as checked, and then its other files are kept as they come too.
+  if (user.isAgent && !proof.past) await refuseTraces(data, PDF_TYPE);
+  const clean = user.isAgent ? !proof.past : !(await fileTraces(data, PDF_TYPE)).length;
   await run(stmt(db, 'INSERT INTO cv_cleanup (id, candidate_id, created_at) VALUES (?, ?, ?)', cv.id, match.candidateId, cv.createdAt));
   await env.BUCKET.put(cvKey(cv.id), data, { httpMetadata: { contentType: PDF_TYPE } });
   const at = now(), made = await cvMadeWith(db, user, match.candidateId);
@@ -274,6 +278,7 @@ async function saveTailoredCv(request, env, user, matchId, proof = {}) {
       SELECT id, candidate_id, 'ready-to-decide', ?1, ?1 FROM matches WHERE id = ?2 AND decision = 'pending' AND review_cv_id = ?3
       ON CONFLICT(match_id) DO NOTHING`, at, matchId, cv.id)]),
     applydeskTaskDone(db, matchId, at),
+    ...(clean ? [stmt(db, 'UPDATE application_cv_versions SET files_checked = 1 WHERE id = ?', cv.id)] : []),
   ]);
   if (!saved.results?.length) {
     await run(stmt(db, 'UPDATE cv_cleanup SET ready = 1 WHERE id = ?', cv.id));
@@ -292,12 +297,13 @@ async function saveTailoredCvDocx(request, env, user, versionId, sha256) {
   const data = await readBody(request, MAX_CV_DOCX_BYTES);
   if (!hasDocxStructure(data)) fail(422, 'Choose a complete Word (.docx) CV.');
   if (await serviceHex(data) !== sha256) fail(422, 'The Word file does not match the SHA-256 that was sent with it.');
-  const version = await stmt(db, `SELECT v.docx_sha256 AS docxSha256, v.docx_filename AS docxFilename,
+  const version = await stmt(db, `SELECT v.docx_sha256 AS docxSha256, v.docx_filename AS docxFilename, v.files_checked AS checked,
       EXISTS (SELECT 1 FROM applications a WHERE a.match_id = v.match_id) AS locked FROM application_cv_versions v WHERE v.id = ?`, versionId).first();
   if (!version) fail(404, 'This CV was not found.');
   if (version.docxSha256 === sha256) return json({ state: 'duplicate', id: versionId, sha256, filename: version.docxFilename });
   if (version.docxSha256) fail(409, 'This CV already has a different Word copy. Upload a new tailored CV instead.');
   if (version.locked) fail(409, 'The submitted CV is already locked.');
+  if (version.checked) await refuseTraces(data, DOCX_TYPE);
   const filename = cvDocxName(request);
   const key = cvDocxKey(versionId);
   await env.BUCKET.put(key, data, { httpMetadata: { contentType: DOCX_TYPE } });

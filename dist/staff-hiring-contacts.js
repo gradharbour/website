@@ -53,7 +53,7 @@ function drawContact(role, contact, key, press) {
     write.disabled = true;
     say(note, '');
     try {
-      const [{ mail }, { mailCard }] = await Promise.all([api('/api/staff/outreach/mails', { method: 'POST', data: { matchId: role.matchId, contactId: contact.id } }), import('/staff-outreach.js')]);
+      const [{ mail }, { mailCard }] = await Promise.all([api('/api/staff/outreach/mails', { method: 'POST', data: { matchId: role.matchId, contactId: contact.id } }), import('/staff-outreach-kit.js')]);
       place.replaceChildren(mailCard(mail, { tag: 'div', head: false, byHand: true, changed: (now) => { if (['sent', 'stopped'].includes(now.state)) press.again(key, now.state === 'sent' ? 'Noted as sent by you.' : 'Left out. Write makes a new one.'); } }));
       write.remove();
       place.tabIndex = -1;

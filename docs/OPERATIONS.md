@@ -188,7 +188,7 @@ Operations > Hiring contacts (owners and admins). The team writes to people who 
 2. An owner pressed **Allow sending** in Control > HR outreach, with three ticks: the privacy page is live, the solicitor has answered about the licence, and a test email arrived.
 3. A teammate looked at a round and pressed **Start**.
 
-**People > Upload** takes a CSV file or pasted rows. Only Ireland is open. Nobody is written to without a country, a link and a day of the source. **Rounds > New round** has three steps: who, look, start. **Answers** has what came back; one press says what an answer means. A no counts for every customer, for ever. **By role** makes one email for one job, to copy and send by hand.
+**People > Upload** takes a CSV file or pasted rows. Only Ireland is open. Nobody is written to without a country, a link and a day of the source. **Start outreach** (top of the page, the card HR emails, ticked rows on Customers and in Control) is one sheet with four steps: for whom, people, emails, start. It says what still blocks sending and what repairs it. A list is pasted as it is: Excel rows, addresses, or "Name <address>, Company". Closing keeps the draft. **Answers** has what came back; one press says what an answer means. A no counts for every customer, for ever. **By role** makes one email for one job, to copy and send by hand.
 
 **Stop all** (Rounds and Control) works at once and may be pressed by every owner and admin. Only an owner allows sending again. What a mailbox took in the last 3 minutes may still arrive. The site stops by itself when more than 4 in 100 emails of a week come back.
 

@@ -121,8 +121,9 @@ async function serviceSaveDocument(env, row, job, profile) {
   ]);
   // The Word copy forms get (audit item 66), kept with the version like an ApplyJet upload.
   await env.BUCKET.put(cvDocxKey(cvId),docx,{ httpMetadata:{ contentType:DOCX_TYPE } });
-  await run(stmt(db, 'UPDATE application_cv_versions SET docx_key=?,docx_filename=?,docx_bytes=?,docx_sha256=? WHERE id=? AND docx_sha256 IS NULL',
-    cvDocxKey(cvId),docxFilename,docx.byteLength,await serviceHex(docx),cvId));
+  const traces=(await Promise.all([fileTraces(pdf,PDF_TYPE),fileTraces(docx,DOCX_TYPE)])).flat();
+  await run(stmt(db, 'UPDATE application_cv_versions SET docx_key=?,docx_filename=?,docx_bytes=?,docx_sha256=?,files_checked=? WHERE id=? AND docx_sha256 IS NULL',
+    cvDocxKey(cvId),docxFilename,docx.byteLength,await serviceHex(docx),traces.length ? 0 : 1,cvId));
   return { cvId, hash, filename, cover, coverHash, ats };
 }
 

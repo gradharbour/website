@@ -429,7 +429,7 @@ function paintBulk() {
   const lead = async ({ currentTarget }) => { if (await chooseLead(currentTarget, ids.map(rowOf))) { s.picked.clear(); paintRows(); } };
   keepFocus(part.bulk, () => part.bulk.replaceChildren(el('strong', { class: 'ct-bulk-count', role: 'status', text: many ? count + ' chosen, at most ' + MOST : count + ' chosen' }),
     el('div', { class: 'ctl-bulk-row' }, on < shown.length ? el('button', { type: 'button', class: 'button secondary compact', 'data-id': 'bulk:all', text: 'All ' + shown.length + ' shown', onclick: () => chooseShown(true) }) : null,
-      button('start', 'Start'), button('pause', 'Pause'), button('until', 'Pause until'), button('run', 'Run now'), button('connect', 'Send connect email'), button('change', 'Change'), button('lead', 'Lead', lead), button('copy', 'Copy from'), button('clear', 'Use shared values')),
+      button('start', 'Start'), button('pause', 'Pause'), button('until', 'Pause until'), button('run', 'Run now'), button('connect', 'Send connect email'), button('change', 'Change'), button('lead', 'Lead', lead), button('outreach', 'Start outreach', ({ currentTarget }) => import('/staff-outreach.js').then(({ startOutreach }) => startOutreach(currentTarget, { customers: ids }))), button('copy', 'Copy from'), button('clear', 'Use shared values')),
     el('button', { type: 'button', class: 'button secondary compact ctl-clear', 'data-id': 'bulk:none', text: 'Clear', 'aria-label': 'Choose nobody', onclick: () => { s.picked.clear(); paintRows(); part.all.focus(); } })));
 }
 

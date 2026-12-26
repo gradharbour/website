@@ -40,7 +40,7 @@ const rec = (extra = {}) => ({ email: 'nora.hr@acme.ie', full_name: 'Nora Byrne'
   kind: 'talent', verification: 'vendor', source: 'Enrow', do_not_contact: false, opted_out_at: null, ...extra });
 const ok = P.check(rec());
 assert.equal(ok.ok, true, JSON.stringify(ok));
-assert.deepEqual(ok.contact, { email: 'nora.hr@acme.ie', fullName: 'Nora Byrne', title: 'Talent Partner', company: 'Acme Ltd', companyDomain: 'acme.ie',
+assert.deepEqual(ok.contact, { email: 'nora.hr@acme.ie', fullName: 'Nora Byrne', title: 'Talent Partner', company: 'Acme Ltd', tag: null, companyDomain: 'acme.ie',
   kind: 'talent', jobFunction: null, verification: 'vendor', source: 'Enrow', country: null, sourceUrl: null, sourceOn: null });
 // Where the address is from, when the sender knows it. A value that is none is left out and the row still counts.
 assert.deepEqual(Object.values(P.check(rec({ country: 'ie', source_url: 'https://acme.ie/team', source_on: '2026-12-01' })).contact).slice(-3), ['IE', 'https://acme.ie/team', '2026-12-01']);
@@ -357,7 +357,7 @@ await import('../scripts/page-focus.mjs');
 const site = (path, init) => worker.fetch(new Request(origin + path, { method: init.method, body: init.body, headers: { origin, ...owner, ...init.headers,
   'CF-Connecting-IP': '192.0.2.' + (ip++ % 250 + 1) } }), env);
 const hiringPage = async () => {
-  const probe = await openPage({ views: { today: 'cc-today', 'hiring-contacts': 'hc-root' }, modules: ['staff-hiring-contacts.js'], opened: ['staff-outreach.js'],
+  const probe = await openPage({ views: { today: 'cc-today', 'hiring-contacts': 'hc-root' }, modules: ['staff-hiring-contacts.js'], opened: ['staff-outreach-kit.js'],
     fetch: site,
     session: { role: 'owner', email: 'owner@example.com', can: ['ops', 'audit'] } });
   probe.start();

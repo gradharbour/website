@@ -124,6 +124,7 @@ function paintBar() {
   paintWorkBar(byId('cd-bar'), chosen.length, [['Lead', async (button) => { if (await chooseLead(button, chosen)) { cd.ticked.clear(); boxes().forEach((box) => tick(box, false)); paintBar(); } }],
     // The chosen ones without a lead, to several teammates at once. Only a customer with a service needs a lead.
     ['Share out', (button) => openShare(button, { chosen: { label: free.length + ' chosen ' + (free.length === 1 ? 'customer' : 'customers') + ' without a lead', what: 'customers', from: free.map(({ id }) => id) } }), free.length > 0],
+    ['Start outreach', (button) => import('/staff-outreach.js').then(({ startOutreach }) => startOutreach(button, { customers: chosen.map(({ id }) => id) }))],
     ['Choose all', () => { boxes().forEach((box) => tick(box, !box.closest('tr').hidden)); paintBar(); }]],
   { clear: () => { cd.ticked.clear(); boxes().forEach((box) => tick(box, false)); paintBar(); }, home: () => boxes()[0] || byId('cd-view-table') });
 }

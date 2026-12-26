@@ -73,12 +73,14 @@ function weakList(weak) {
 }
 
 const checkName = (check) => (Object.hasOwn(CHECKS, check.name) ? CHECKS[check.name] : check.name);
-function checkList(checks) {
-  if (!checks.length) return null;
+function checkList(all) {
+  // The server read the files of this CV itself (server/file-traces.mjs).
+  const files = all.some((check) => check.name === 'traces') && note('File checked: no traces of tools'), checks = all.filter((check) => check.name !== 'traces');
+  if (!checks.length) return files || null;
   const passed = checks.filter((check) => check.ok), open = checks.filter((check) => !check.ok);
   return el('div', { class: 'cvp-checks' }, el('h4', { text: open.length ? plural(open.length, 'check') + ' to look at' : 'All checks passed' }),
     open.length ? el('ul', { class: 'cvp-open' }, open.map((check) => el('li', {}, el('strong', { text: checkName(check) }), check.note ? ': ' + check.note : ''))) : null,
-    passed.length ? note((open.length ? 'Passed: ' : '') + passed.map((check) => checkName(check) + (check.note ? ' (' + check.note + ')' : '')).join(', ')) : null);
+    passed.length ? note((open.length ? 'Passed: ' : '') + passed.map((check) => checkName(check) + (check.note ? ' (' + check.note + ')' : '')).join(', ')) : null, files || null);
 }
 
 function details({ parts, keywords, matched, missing, checks, audit, pages, gains, weak }) {
@@ -89,7 +91,7 @@ function details({ parts, keywords, matched, missing, checks, audit, pages, gain
   (Number.isFinite(audit?.score) || audit?.verdict) && note(['Audit' + (Number.isFinite(audit.score) ? ' ' + audit.score + ' of 100' : ''), audit.verdict].filter(Boolean).join(': ')),
   Number.isFinite(pages) && note(plural(pages, 'page'))].filter(Boolean);
   // An older CV has its number and at most the words it lacks.
-  return parts.length || keywords?.total || checks.length ? kept : [...kept, note('No details for this version.')];
+  return parts.length || keywords?.total || checks.some((check) => check.name !== 'traces') ? kept : [...kept, note('No details for this version.')];
 }
 
 // What it was written with and its template, as the server wrote them down with the CV (cvMadeView, cv-templates.mjs). made: null for one from before that.

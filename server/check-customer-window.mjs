@@ -107,6 +107,7 @@ const role = (who, offset, company, { decision = 'approved', status = 'submitted
   return id;
 };
 const acme = role('ada', -2, 'Acme GmbH', { status: 'interview', cv: 88, notes: 'First talk on Monday', followUp: day(2) });
+put('UPDATE application_cv_versions SET files_checked = 1 WHERE match_id = ?', acme); // the server opened its files and found no trace of a program
 put('UPDATE matches SET eval_json = ?, fit_json = ? WHERE id = ?', JSON.stringify({ confidence: 'high', real: 'Posted 3 days ago', gaps: ['dbt'], lead: ['Power BI'], rows: [{ need: 'Owns the reports', weight: 5, fit: 'strong', proof: 'Three years of it' }] }), JSON.stringify({ score: 4, verdict: 'Good fit' }), acme);
 const birch = role('ada', -5, 'Birch AG', { cv: 74 });
 const cedar = role('ada', -9, 'Cedar SE', { status: 'rejected' });
@@ -560,7 +561,7 @@ const card = (id) => '[data-customer="' + id + '"]';
     await page.sees('.cd-role[open]', 'Acme-GmbH-CV.pdf');
     const all = await page.text('.cd-role[open]');
     // The CV and its score are the CV panel's (dist/staff-cv-panel.js): its parts, the words it lacks, and no zero for what was never measured.
-    for (const words of ['Acme-GmbH-CV.pdf', 'ATS Hound 88', 'Below the goal · ATS Hound Goal 95, lowest 60', 'Technical skills 8 of 10', 'In the advert, not in this CV dbt Tableau', 'already applied for. What was sent stays as it is.', 'First talk on Monday', 'Job advert', 'Proof of sending', 'Your interview', 'jobs@acme.example']) assert.ok(all.includes(words), words + ' in ' + all);
+    for (const words of ['Acme-GmbH-CV.pdf', 'ATS Hound 88', 'Below the goal · ATS Hound Goal 95, lowest 60', 'Technical skills 8 of 10', 'In the advert, not in this CV dbt Tableau', 'File checked: no traces of tools', 'already applied for. What was sent stays as it is.', 'First talk on Monday', 'Job advert', 'Proof of sending', 'Your interview', 'jobs@acme.example']) assert.ok(all.includes(words), words + ' in ' + all);
     assert.ok(!/Abilities|Other words|Improve CV/.test(all), all);
     await page.until(`document.querySelectorAll('.cd-role[open] .cvp canvas').length === 1`, 'the page of the CV');
     await page.click('.cd-role[open] .button', 'Change');
