@@ -409,7 +409,7 @@ const inNewTab = { target: '_blank', rel: 'noopener noreferrer' };
 menu.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeMenu(); return; }
   const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
-  if (!step) return;
+  if (!step || event.target.type === 'date') return; // in a day the arrows change the day
   event.preventDefault();
   const items = [...menu.querySelectorAll('button, a, input')];
   items[(items.indexOf(document.activeElement) + step + items.length) % items.length]?.focus();
@@ -768,6 +768,22 @@ function pipelineCard() {
   const setStatus = (rows, key) => changeRows(rows, { status: key }, (count) => (rows.length === 1 ? rows[0].role + ' → ' + STATUS[key][0] : STATUS[key][0] + ' set on ' + plural(count, 'application')));
   const followedUp = (rows) => changeRows(rows, { followUpOn: isoDay(7) }, (count) => 'Followed up: ' + (rows.length === 1 ? rows[0].role : plural(count, 'application')) + ', next check ' + shortDay(isoDay(7)));
   const snooze = (rows) => changeRows(rows, { followUpOn: isoDay(1) }, (count) => 'Snoozed to tomorrow: ' + (rows.length === 1 ? rows[0].role : plural(count, 'application')));
+  // The day to follow up can be set, changed and taken away at any time, also long after the Undo of a snooze is over. An empty day takes it away.
+  const setFollow = (rows, day) => {
+    const those = day ? rows : rows.filter((row) => row.followUpOn);
+    if (!those.length) return announce('There is no follow-up day to remove');
+    changeRows(those, { followUpOn: day }, (count) => (day ? 'Follow-up on ' + shortDay(day) : 'Follow-up day removed') + ': ' + (those.length === 1 ? those[0].role : plural(count, 'application')));
+  };
+  const noFollow = (rows) => (rows.some((row) => row.followUpOn) ? menuItem('Remove the follow-up day', () => setFollow(rows, '')) : null);
+  function openFollowMenu(owner, row) {
+    const day = el('input', { type: 'date', id: 'cc-follow-day', min: isoDay(0), max: isoDay(365), required: '', value: row.followUpOn > isoDay(0) ? row.followUpOn : '' });
+    openMenu(owner, 'Follow-up of ' + row.role + ' at ' + row.company,
+      el('p', { class: 's-menu-head', text: 'Follow-up · ' + row.company }),
+      noFollow([row]),
+      menuItem('Tomorrow', () => setFollow([row], isoDay(1))), menuItem('In 7 days', () => setFollow([row], isoDay(7))),
+      el('form', { class: 's-menu-form', onsubmit: (event) => { event.preventDefault(); const chosenDay = day.value; closeMenu(); setFollow([row], chosenDay); } },
+        el('label', { for: 'cc-follow-day', text: 'Choose a day' }), day, el('button', { class: 'button primary compact', type: 'submit', text: 'Set' })));
+  }
 
   // ----- The controls over the list -----
   const count = el('p', { class: 'd-sub', id: 'cc-count', role: 'status' });
@@ -880,7 +896,7 @@ function pipelineCard() {
   const bulk = el('div', { class: 'd-bulk', role: 'group', 'aria-label': 'Selected applications', hidden: true }, bulkInfo,
     el('button', { class: 'button primary compact s-caret', type: 'button', 'aria-expanded': 'false', text: 'Change', onclick: (event) => openMenu(event.currentTarget, 'Change the selected applications',
       Object.entries(STATUS).map(([key, [label]]) => menuItem('Set to ' + label, () => setStatus(chosen(), key))),
-      menuItem('Followed up, next check in 7 days', () => followedUp(chosen())), menuItem('Snooze to tomorrow', () => snooze(chosen()))) }),
+      menuItem('Followed up, next check in 7 days', () => followedUp(chosen())), menuItem('Snooze to tomorrow', () => snooze(chosen())), noFollow(chosen())) }),
     bulkAll, el('button', { class: 'd-linkish', type: 'button', text: 'Clear', onclick: () => { selected.clear(); paintSelection(); (itemOf(cursor) || area.querySelector('[data-id]'))?.focus({ preventScroll: true }); } }));
   function paintSelection() {
     const ids = [...refreshers.keys()];
@@ -906,6 +922,7 @@ function pipelineCard() {
       canAudit ? menuLink('Dashboard', customerDashboard(row.candidateId), inNewTab) : null,
       menuItem('Followed up, next check in 7 days', () => followedUp([row])),
       menuItem('Snooze to tomorrow', () => snooze([row])),
+      noFollow([row]),
       layout === 'table' ? menuItem(row.notes ? 'Edit the team note' : 'Add a team note', () => editNote(row)) : null,
       layout === 'board' ? Object.entries(STATUS).filter(([key]) => key !== row.status).map(([key, [label]]) => menuItem('Set to ' + label, () => setStatus([row], key))) : null,
       menuLink('Email', mailTo(row)),
@@ -949,7 +966,8 @@ function pipelineCard() {
       stage.dataset.tone = STATUS[row.status]?.[1] || 'muted';
       days.replaceChildren(...dayChips(row), ...(replyWaits(row) ? [el('span', { class: 'd-chip', 'data-tone': 'info', 'data-tip': 'The employer wrote, and the application still stands at Submitted. Read the answer, then set the status or a follow-up day.', text: 'Answer to read' })] : []));
       const due = isDue(row);
-      follow.replaceChildren(el('span', { class: 'd-due' }, el('span', { class: 's-lbl', text: 'Follow-up ' }), row.followUpOn ? shortDay(row.followUpOn) : '–', due ? el('span', { class: 'd-chip', 'data-tone': 'warn', text: 'Due' }) : null));
+      follow.replaceChildren(el('span', { class: 'd-due' }, el('span', { class: 's-lbl', text: 'Follow-up ' }), el('button', { class: 'd-linkish s-follow-day', type: 'button', 'data-part': 'follow', 'aria-expanded': 'false', 'aria-label': 'Follow-up of ' + job + ': ' + (row.followUpOn ? shortDay(row.followUpOn) : 'no day'),
+        'data-tip': row.followUpOn ? 'Change or remove the day' : 'Set a day', text: row.followUpOn ? shortDay(row.followUpOn) : '–', onclick: (event) => openFollowMenu(event.currentTarget, row) }), due ? el('span', { class: 'd-chip', 'data-tone': 'warn', text: 'Due' }) : null));
       follow.classList.toggle('is-empty', !row.followUpOn);
       follow.classList.toggle('is-due', due);
       if (due) follow.append(el('span', { class: 's-twin' },

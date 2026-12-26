@@ -768,6 +768,38 @@ console.log('Passed Today and Customers with real amounts of data: sent dates, r
     due.document.querySelector('.d-toast-undo').click();
   });
 
+  // Deepak, 26 Dec 2026: "here i pressed snooze for tomorrow and now it cant be undone / so make sure i can remove it as well".
+  await part('a follow-up day can be taken away long after it was set', async () => {
+    const page = await command('pipeline', { search: '?due=1' });
+    await page.until(() => page.said() === '3 follow-ups due', 'the follow-ups that are due');
+    const id = page.rows()[0].dataset.id, saved = () => sql.prepare('SELECT follow_up_on AS day, followed_up_at AS ticked FROM applications WHERE id = ?').get(id), before = saved();
+    const keep = async (day) => { page.win.dispatchEvent(new Event('pagehide')); for (let turn = 0; turn < 60 && saved().day !== day; turn += 1) await new Promise((resolve) => { setTimeout(resolve, 20); }); assert.equal(saved().day, day); }; // the time for Undo is over
+    page.button('Snooze', page.rows()[0]).click();
+    await keep(inDays(1));
+    const list = await command('pipeline');
+    await list.until(() => list.rows().some((row) => row.dataset.id === id), 'the application with its new day');
+    const row = () => list.rows().find((item) => item.dataset.id === id), menu = () => list.document.getElementById('cc-menu');
+    const day = () => row().querySelector('[data-part="follow"]');
+    assert.match(day().getAttribute('aria-label'), /^Follow-up of .+ at .+: \d+ \w+$/);
+    day().click();
+    list.button('Remove the follow-up day', menu()).click();
+    assert.equal(day().textContent, '–');
+    list.document.querySelector('.d-toast-undo').click();
+    assert.notEqual(day().textContent, '–', 'Undo gives the day back');
+    day().click();
+    list.button('Remove the follow-up day', menu()).click();
+    list.win.dispatchEvent(new Event('pagehide'));
+    for (let turn = 0; turn < 60 && saved().day !== null; turn += 1) await new Promise((resolve) => { setTimeout(resolve, 20); });
+    assert.deepEqual({ ...saved() }, { day: null, ticked: before.ticked }, 'the day is gone, and nobody is said to have followed up');
+    day().click();
+    assert.doesNotMatch(menu().textContent, /Remove/, 'nothing to remove');
+    list.button('In 7 days', menu()).click();
+    list.win.dispatchEvent(new Event('pagehide'));
+    for (let turn = 0; turn < 60 && saved().day !== inDays(7); turn += 1) await new Promise((resolve) => { setTimeout(resolve, 20); });
+    assert.equal(saved().day, inDays(7));
+    sql.prepare('UPDATE applications SET follow_up_on = ?, followed_up_at = ? WHERE id = ?').run(before.day, before.ticked, id);
+  });
+
   await part('a line opens what is known now', async () => {
     const when = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10) + 'T10:00:00.000Z';
     insert("INSERT INTO public_enquiries (id, reply_email, message, created_at) VALUES ('enquiry-orla', 'orla@example.com', 'Booked', ?)", at);
