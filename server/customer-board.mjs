@@ -71,11 +71,19 @@ const BOARD_SAID = { received: 'received', receipt: 'received', interview: 'inte
 
 // When the tool works for this customer again. now: it is at work. asked: somebody asked for a run. open: within the hours of the customer, with
 // the time of its next look when it said one. later: at the start of their next hours. null: no time is chosen.
-function boardNextRun(row, settings, look, at) {
+// The clock is the same for everybody, and to work out a time of Dublin costs far more than the rest, so each one is kept (time).
+function boardClock(at) {
+  const today = todayInDublin(Date.parse(at)), kept = new Map();
+  return { at, today, time(day, clock) {
+    const key = day + clock;
+    if (!kept.has(key)) kept.set(key, dublinToUtc(day, ...clock.split(':').map(Number)).toISOString());
+    return kept.get(key);
+  } };
+}
+function boardNextRun(row, settings, look, { at, today, time }) {
   if (row.working) return { state: 'now' };
   if (row.asked) return { state: 'asked' };
-  const today = todayInDublin(Date.parse(at)), names = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
-  const time = (day, clock) => dublinToUtc(day, ...clock.split(':').map(Number)).toISOString();
+  const names = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
   for (let ahead = 0; ahead <= 7; ahead++) {
     const day = accessAddDays(today, ahead);
     if (!settings['schedule.days'].includes(names[new Date(day + 'T12:00:00Z').getUTCDay()])) continue;
@@ -135,12 +143,12 @@ async function boardAnswer(env, customer, lead) {
   const read = (name) => jsonOr(sums[name], []), totals = jsonOr(sums.totals, {});
   const counted = new Map(read('customers').map(({ id, ...row }) => [id, row])), forAll = engineShared(shared?.value);
   // Control calls a tool on when it was heard of in the last 5 minutes or said when it looks again (dist/staff-control.js).
-  const looks = tools.map((tool) => tool.next).filter((next) => next > at).sort(), toolOn = looks.length > 0 || tools.some((tool) => Date.parse(at) - Date.parse(tool.seen || 0) < 5 * 60000);
+  const looks = tools.map((tool) => tool.next).filter((next) => next > at).sort(), clock = boardClock(at), toolOn = looks.length > 0 || tools.some((tool) => Date.parse(at) - Date.parse(tool.seen || 0) < 5 * 60000);
   const customers = people.map((row) => {
     const goal = row.live ? row.goal || 0 : 0, { sent = 0, week: sentWeek = 0, waiting = 0, interview = 0, offers = 0 } = counted.get(row.id) || {};
     counted.delete(row.id);
     return { id: row.id, sent, week: sentWeek, waiting, interview, offers, goal, goalDay: goal ? Math.ceil(goal / 5) : row.live && row.running ? row.cap : 0, lastRun: row.lastRun, pausedUntil: row.pausedUntil,
-      nextRun: row.running ? boardNextRun(row, engineMerge(forAll, engineParse(row.settings)), looks[0], at) : null, ...(who.one ? { places: row.places || '' } : {}) };
+      nextRun: row.running ? boardNextRun(row, engineMerge(forAll, engineParse(row.settings)), looks[0], clock) : null, ...(who.one ? { places: row.places || '' } : {}) };
   });
   // Somebody without a service or a switch who applied before.
   const others = [...counted].map(([id, row]) => ({ id, ...row, goal: 0, goalDay: 0, lastRun: null, pausedUntil: null, nextRun: null }));

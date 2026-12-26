@@ -110,7 +110,7 @@ assert.equal(ada.kinds.at(-1).name, 'Other', 'what no rule knows comes last');
 assert.deepEqual([ada.goal, ben.goal, all.goal], [{ week: 12, day: 3 }, { week: 0, day: 8 }, { week: 12, day: 11 }]);
 // ... and it is the number the customer's page and the window say.
 const progress = await get('/api/staff/progress?customer=ada'), row = progress.customers.find(({ candidateId, id }) => (candidateId || id) === 'ada');
-assert.deepEqual([row.appliedThisWeek, row.interviews, row.offers], [ada.totals.week, ada.totals.interviews, ada.totals.offers], 'the same as the page Customers');
+assert.deepEqual([row.appliedTotal, row.appliedThisWeek, row.interviews, row.offers], [ada.totals.sent, ada.totals.week, ada.totals.interviews, ada.totals.offers], 'the same as in Cards and Table, also with one that went out as an email');
 
 // ---------- 2. Reminders, the newest applications and replies ----------
 assert.deepEqual(ada.reminders.map((row) => [row.kind, row.what, row.day]), [['follow', 'Company a7', later(today, -2)], ['task', 'Task one', later(today, 1)], ['interview', 'Company a3', later(today, 2)], ['task', 'Task two', null]]);

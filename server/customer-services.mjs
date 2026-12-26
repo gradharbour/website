@@ -468,7 +468,8 @@ async function customerRows(db, team, customers, today) {
     // queued: in the Apply queue. The others were found for a customer whose applying was never started, and no page offers a decision for them.
     list(`SELECT +m.candidate_id AS id, COUNT(*) AS total, SUM(EXISTS (SELECT 1 FROM applydesk_queue w WHERE w.match_id = m.id)) AS queued FROM matches m WHERE ${matchWaitingSql('m')} AND +m.candidate_id ${ASKED} GROUP BY 1`, ids),
     list('SELECT value AS id, (SELECT MAX(m.created_at) FROM matches m WHERE m.candidate_id = value) AS at FROM json_each(?1)', ids),
-    list(`SELECT candidate_id AS id, COUNT(*) AS total FROM delegated_work WHERE candidate_id ${ASKED} AND state = 'emailed' AND delivery_day >= ?2 GROUP BY candidate_id`, ids, week.startDay),
+    // Sent as an email and not confirmed by the employer yet: the list behind these numbers shows them as applied.
+    list(`SELECT candidate_id AS id, COUNT(*) AS total, COUNT(CASE WHEN delivery_day >= ?2 THEN 1 END) AS week FROM delegated_work d WHERE candidate_id ${ASKED} AND state = 'emailed' AND NOT EXISTS (SELECT 1 FROM applications b WHERE b.match_id = d.id) GROUP BY candidate_id`, ids, week.startDay),
     list('SELECT value AS id, (SELECT MAX(u.received_at) FROM application_updates u WHERE u.candidate_id = value) AS lastUpdate FROM json_each(?1)', ids),
     list(`SELECT id, ROUND(AVG(CASE WHEN kind = 'ats-hound' THEN score END)) AS atsAverage, ROUND(AVG(CASE WHEN kind = 'requirements' THEN score END)) AS matchAverage
       FROM (SELECT v.candidate_id AS id, v.ats_score AS score, ${cvAtsKind('v')} AS kind FROM ${papers}) GROUP BY id`, ids),
@@ -483,11 +484,11 @@ async function customerRows(db, team, customers, today) {
     const [role, score] = [roleOf(id), scoreOf(id)];
     const permission = permissionAnswer(given);
     const row = { id, email, lead, joinedAt, name, weeklyGoal, permissionType: permission.type, permissionEnd: permission.end, serviceMode,
-      appliedTotal: role.appliedTotal || 0, interviews: role.interviews || 0, offers: role.offers || 0,
+      appliedTotal: (role.appliedTotal || 0) + (emailedOf(id).total || 0), interviews: role.interviews || 0, offers: role.offers || 0,
       lastUpdate: [role.lastUpdate, updateOf(id).lastUpdate].filter(Boolean).sort().at(-1) || null,
       // Nobody decides roles for an account that is being deleted.
       deleting: Boolean(deleting), pendingReview: deleting ? 0 : waitingOf(id).queued || 0, foundBeforeStart: deleting ? 0 : (waitingOf(id).total || 0) - (waitingOf(id).queued || 0),
-      appliedThisWeek: (role.appliedThisWeek || 0) + (emailedOf(id).total || 0),
+      appliedThisWeek: (role.appliedThisWeek || 0) + (emailedOf(id).week || 0),
       atsAverage: score.atsAverage ?? null, matchAverage: score.matchAverage ?? null,
       deliverablesOpen: openOf(id).total || 0, nextSession: sessionOf(id).startsAt || null, active: (newestOf(id).at || '') >= active,
       linkedin: linkedinSavedAt ? linkedinSaved || null : linkedinOrNull(linkedinGiven), services: access.get(id) || [] };
