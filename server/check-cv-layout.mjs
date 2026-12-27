@@ -202,7 +202,17 @@ try {
     assert(text.startsWith('%PDF-') && headers.get('content-type') === 'application/pdf');
     assert(!/Skia|Chrom|Creator|Producer|CreationDate/.test(text), 'nothing of the browser that printed it');
     assert(text.includes('/Author <FEFF' + [...'Nora O\'Byrne-Müller'].map((sign) => sign.charCodeAt(0).toString(16).padStart(4, '0').toUpperCase()).join('') + '>'));
-    console.log('Passed the PDF: printed by a real browser, with the name of the person and nothing of the program.');
+    // One browser starts in 20 seconds: a second PDF waits its turn. The day's time is used up: that is said at once.
+    const real = env.BROWSER, asks = [];
+    const says = (...answers) => { asks.length = 0; env.BROWSER = { fetch: (address, options = {}) => { if (options.method !== 'POST') return real.fetch(address, options); asks.push(address); const words = answers.shift(); return words ? new Response(words, { status: 429, headers: { 'retry-after': '20' } }) : real.fetch(address, options); } }; };
+    says('Rate limit exceeded');
+    assert((await call(mate, FILE('first', 'pdf'), { method: 'POST', data: { layout: wild } })).bytes.subarray(0, 5).equals(Buffer.from('%PDF-')));
+    assert.equal(asks.length, 2);
+    says('Browser time limit exceeded for today');
+    assert.match((await call(mate, FILE('first', 'pdf'), { method: 'POST', data: { layout: wild }, status: 503 })).error, /used up for today/);
+    assert.equal(asks.length, 1);
+    env.BROWSER = real;
+    console.log('Passed the PDF: printed by a real browser, with the name of the person and nothing of the program, and it waits its turn.');
   }
 
   // ---------- A new version ----------

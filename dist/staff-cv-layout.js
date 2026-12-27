@@ -10,6 +10,7 @@ import { act, el, fold, note, plural } from '/staff-customer-kit.js';
 
 const PX = 96 / 72; // a point on the screen
 const WAIT = 90000; // a browser is started to print the PDF
+const TURN = 5000; // longer than this only when another PDF was first (cvPrint, cv-files.mjs)
 const same = (one, two) => CV_FIELDS.every(({ key }) => one[key] === two[key]);
 
 // ---------- The pages ----------
@@ -216,7 +217,9 @@ export function layoutWindow(id, { saved = () => {} } = {}) {
       busy = true;
       ends.forEach((one) => { one.disabled = true; });
       tell(words);
+      const waits = ['pdf', 'save'].includes(button.dataset.file) ? setTimeout(() => tell('The site makes one PDF every 20 seconds, so this one waits its turn. Up to half a minute.'), TURN) : null;
       try { await job(); } catch (error) { tell(error.message, true); }
+      clearTimeout(waits);
       busy = false;
       ends.forEach((one) => { one.disabled = one.dataset.file === 'pdf' && !model.print; });
       sync();

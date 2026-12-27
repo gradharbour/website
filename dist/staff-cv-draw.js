@@ -15,14 +15,14 @@ export const CM = 72 / 2.54; // points in a centimetre
 // because the browser that prints does not have it (scripts/cv-fonts.py). The names behind it are fonts with letters as wide.
 export const CV_FONTS = {
   Calibri: { up: .952, down: .269, file: 'sans', called: 'CV Sans', also: ['Carlito'], kind: 'sans-serif' },
-  Arial: { up: .937, down: .212, also: ['Liberation Sans', 'Arimo'], kind: 'sans-serif' },
-  Georgia: { up: .917, down: .219, also: ['Gelasio'], kind: 'serif' },
+  Arial: { up: .937, down: .212, file: 'plain', called: 'CV Plain', also: ['Liberation Sans', 'Arimo'], kind: 'sans-serif' },
+  Georgia: { up: .917, down: .219, file: 'text', called: 'CV Text', also: ['Gelasio'], kind: 'serif' },
   Cambria: { up: .95, down: .222, file: 'serif', called: 'CV Serif', also: ['Caladea'], kind: 'serif' },
   Garamond: { up: .862, down: .263, file: 'garamond', called: 'CV Old Style', also: ['EB Garamond'], kind: 'serif' },
-  Helvetica: { up: .937, down: .212, also: ['Arial', 'Liberation Sans', 'Arimo'], kind: 'sans-serif' },
-  'Times New Roman': { up: .933, down: .216, also: ['Liberation Serif', 'Tinos'], kind: 'serif' },
-  Verdana: { up: 1.005, down: .21, also: ['DejaVu Sans'], kind: 'sans-serif' },
-  'Trebuchet MS': { up: .939, down: .222, also: ['Fira Sans'], kind: 'sans-serif' },
+  Helvetica: { up: .937, down: .212, file: 'plain', called: 'CV Plain', also: ['Arial', 'Liberation Sans', 'Arimo'], kind: 'sans-serif' },
+  'Times New Roman': { up: .933, down: .216, file: 'roman', called: 'CV Roman', also: ['Liberation Serif', 'Tinos'], kind: 'serif' },
+  Verdana: { up: 1.005, down: .21, file: 'wide', called: 'CV Wide', also: ['DejaVu Sans'], kind: 'sans-serif' },
+  'Trebuchet MS': { up: .939, down: .222, file: 'human', called: 'CV Human', also: ['Fira Sans'], kind: 'sans-serif' },
   'Palatino Linotype': { up: 1.05, down: .299, file: 'classic', called: 'CV Book', also: ['Palatino', 'TeX Gyre Pagella'], kind: 'serif' },
 };
 

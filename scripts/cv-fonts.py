@@ -1,14 +1,16 @@
 """The fonts of the CV page (dist/staff-cv-font-*.txt), made from free fonts. Run it again only when a font or its letters change.
 
-    python scripts/cv-fonts.py <folder with the fonts of a TeX installation, for example .../MiKTeX/fonts>
+    python scripts/cv-fonts.py <folder with fonts> [<another one>]     the fonts of a TeX installation (.../MiKTeX/fonts) and those of LibreOffice
 
-Word has Calibri, Cambria, Garamond and Palatino Linotype. The browser that prints our PDF files does not, and no licence lets us give those four away.
-Each has a free twin whose letters are as wide (Carlito, Caladea) or nearly so (EB Garamond, TeX Gyre Pagella). The page in the window "Layout" and the
-PDF both use the twin, so what a person sees is what is printed. In a Word file the font keeps its own name.
+Word has these fonts. The browser that prints our PDF files does not (it writes Georgia in the letters of Times, for example), and no licence lets us give
+them away. Each has a free twin whose letters are as wide (Carlito, Caladea, Liberation, Gelasio) or nearly so (EB Garamond, TeX Gyre Pagella, DejaVu Sans,
+Fira Sans). The page in the window "Layout" and the PDF both use the twin, so what a person sees is what is printed, on every computer. In a Word file the
+font keeps its own name.
 
-Carlito and EB Garamond: SIL Open Font License 1.1. Caladea: Apache License 2.0. TeX Gyre Pagella: GUST Font License. All of them allow a smaller copy in
-a document and on a website. A changed copy must have another name (OFL, "Reserved Font Name"; GUST), so ours are called "CV Sans" and so on. The copyright
-and the licence stay in the name table of each file. Needs fonttools and brotli."""
+Carlito, EB Garamond, Liberation, Gelasio and Fira Sans: SIL Open Font License 1.1. Caladea: Apache License 2.0. TeX Gyre Pagella: GUST Font License.
+DejaVu Sans: Bitstream Vera licence. All of them allow a smaller copy in a document and on a website. A changed copy must have another name (OFL, "Reserved
+Font Name"; GUST; Bitstream Vera), so ours are called "CV Sans" and so on. The copyright and the licence stay in the name table of each file. Needs
+fonttools and brotli."""
 import base64
 import io
 import sys
@@ -27,6 +29,11 @@ FONTS = {
     "serif": ("CV Serif", "Caladea, Apache License 2.0", "Caladea-Regular.ttf", "Caladea-Bold.ttf", .95, .222),
     "garamond": ("CV Old Style", "EB Garamond, SIL Open Font License 1.1", "EBGaramond-Regular.otf", "EBGaramond-Bold.otf", .862, .263),
     "classic": ("CV Book", "TeX Gyre Pagella, GUST Font License", "texgyrepagella-regular.otf", "texgyrepagella-bold.otf", 1.05, .299),
+    "plain": ("CV Plain", "Liberation Sans, SIL Open Font License 1.1", "LiberationSans-Regular.ttf", "LiberationSans-Bold.ttf", .937, .212),
+    "roman": ("CV Roman", "Liberation Serif, SIL Open Font License 1.1", "LiberationSerif-Regular.ttf", "LiberationSerif-Bold.ttf", .933, .216),
+    "text": ("CV Text", "Gelasio, SIL Open Font License 1.1", "Gelasio-Regular.otf", "Gelasio-Bold.otf", .917, .219),
+    "wide": ("CV Wide", "DejaVu Sans, Bitstream Vera licence", "DejaVuSans.ttf", "DejaVuSans-Bold.ttf", 1.005, .21),
+    "human": ("CV Human", "Fira Sans, SIL Open Font License 1.1", "FiraSans-Regular.otf", "FiraSans-Bold.otf", .939, .222),
 }
 # Every European language, Turkish and Vietnamese, Greek and Cyrillic, and the signs that a CV has.
 LETTERS = [*range(0x20, 0x7F), *range(0xA0, 0x250), 0x259, *range(0x2C6, 0x2DE), *range(0x300, 0x32A), *range(0x370, 0x400), *range(0x400, 0x530),
@@ -81,11 +88,11 @@ def small(path, family, bold, up, down):
     return out.getvalue(), font
 
 
-def main(folder):
+def main(*folders):
     for name, (family, source, regular, bold, up, down) in FONTS.items():
         parts = []
         for file, heavy in ((regular, False), (bold, True)):
-            path = next(Path(folder).rglob(file))
+            path = next(found for folder in folders for found in Path(folder).rglob(file))
             data, font = small(path, family, heavy, up, down)
             print(name, file, len(data), "bytes", len(font.getGlyphOrder()), "signs")
             parts.append(base64.b64encode(data).decode())
@@ -93,4 +100,4 @@ def main(folder):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main(*sys.argv[1:])

@@ -173,6 +173,10 @@ ${Object.entries(styles).filter(([kind]) => used.has(kind)).map(command).join('\
 // ---------- The PDF ----------
 const CV_NO_PRINT = 'The PDF can not be made at this moment. Take the Word file, or save the page (HTML), open it and print it as a PDF.';
 const CV_PRINT_MS = 60000; // a browser that nobody closes ends after this time
+// The plan starts one browser in 20 seconds, however short the one before was in use, and has 10 minutes of them a day. So a PDF waits its turn.
+const CV_PRINT_TRIES = 12, CV_PRINT_PAUSE = 2500;
+const CV_PRINT_FULL = 'Other PDFs were first: one can be made every 20 seconds. Press again in half a minute.';
+const CV_PRINT_DAY = 'The time for PDFs is used up for today. The Word file, the page (HTML) and LaTeX still work: open the page and print it as a PDF.';
 
 // Takes the browser's own details out of a PDF: what made it and when. Every byte keeps its place, because the end of the file says where each part begins.
 // The room that is won takes the name of the person, the author of a CV.
@@ -188,14 +192,17 @@ function cvPdfPlain(data, name) {
 async function cvPrint(env, html, name) {
   const browser = env.BROWSER;
   if (typeof browser?.fetch !== 'function') fail(503, CV_NO_PRINT);
-  let id = null;
-  for (const pause of [0, 1500, 3000]) { // three at once is all the plan has: somebody else's is done in a moment
-    if (pause) await browserWait(pause);
+  let id = null, no = CV_NO_PRINT;
+  for (let tries = 1; !id && tries <= CV_PRINT_TRIES; tries += 1) {
+    if (tries > 1) await browserWait(CV_PRINT_PAUSE);
     const response = await browser.fetch(BROWSER_HOST + '/v1/devtools/browser?keep_alive=' + CV_PRINT_MS, { method: 'POST' });
-    if (response.ok) { id = (await response.json()).sessionId; break; }
-    if (response.status !== 429) break;
+    if (response.ok) { id = (await response.json()).sessionId; continue; }
+    const why = await response.text();
+    if (response.status !== 429) { console.error('CV print: no browser, ' + response.status + ' ' + why.slice(0, 200)); no = CV_NO_PRINT; break; }
+    if (/today|daily|time limit/i.test(why)) { no = CV_PRINT_DAY; break; }
+    no = CV_PRINT_FULL;
   }
-  if (!id) fail(503, CV_NO_PRINT);
+  if (!id) fail(503, no);
   let cdp = null;
   try {
     const { webSocket } = await browser.fetch(BROWSER_HOST + '/v1/devtools/browser/' + encodeURIComponent(id), { headers: { Upgrade: 'websocket' } });
