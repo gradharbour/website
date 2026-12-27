@@ -63,3 +63,11 @@ Update this checkpoint with branch, commit, test evidence, open questions and PR
 - Free fonts stand in for the ten fonts of Word in the window and in the PDF: `scripts/cv-fonts.py` makes them, and names their licences.
 - Printed with Cloudflare's own browser before the release, with made-up words. Four faults were found and repaired: it has no Georgia and no Trebuchet; it starts only one browser in 20 seconds, so a second PDF waits its turn; on Linux a line with bold or grey words was a pixel higher than on Windows, so a full page could break at another line than in the window; and thin lines were rounded to 0.75 pt. Now the height of a line comes from its measures alone, and the PDF is printed three times as large and brought back to its size, so each thickness is exact.
 - Evidence: `server/check-cv-layout.mjs` compares every page of the window with the printed PDF in 14 layouts, with all ten fonts, and reads the thickness of the lines out of the PDF, and uses the window on a computer and on a phone in a real Chrome. Test files were opened in Word and in LibreOffice and had the same pages as the PDF; with Garamond a full page can take one more in Word. No migration.
+
+## 27 December 2026: only the space around the page, no border
+
+- Live before it: `2f6fd74` (#158), site version `c41bb835-7115-4eaa-9d41-79bf5cdc23f1`.
+- Deepak in writing: with "borders" he meant the space at the top, the bottom, the left and the right of the page, and not a line around it.
+- Branch `cv-page-spaces`. The page border is gone from the window "Layout", Word, PDF, HTML and LaTeX. "Space around the page" stands first: four values, each for itself, or Narrow, Moderate and Normal as in Word. A layout that was kept with a border opens without it.
+- A fault was found on the way: the window let a page be half a pixel too full, so with some margins a block stood on another page in the PDF. The window counts now as the printing browser does.
+- Evidence: `server/check-cv-layout.mjs` changes each side alone and compares window and PDF with other margins in every font. 239 more layouts were compared, also pages that are full to a hair: no difference. A test file with four different margins has them in Word, PDF, HTML and LaTeX. With the alignment "Justified" Word can hold a word more in a line than the PDF; with "Left" the lines are the same. No migration.

@@ -28,7 +28,7 @@ async function engineSavedFor(list, ids, read) {
 //   GET /api/staff/cvs/:id/word   its Word copy
 //   GET /api/staff/cvs/:id/letter.docx, /letter.pdf   the cover letter as a file (cv-papers.mjs)
 //   GET /api/staff/cvs/:id/words, POST .../edit       its words, and a new version with changed words (cv-papers.mjs)
-//   GET /api/staff/cvs/:id/layout, POST .../layout, POST .../files/word|pdf|html|tex   its margins, border, font and the rest (cv-layout.mjs)
+//   GET /api/staff/cvs/:id/layout, POST .../layout, POST .../files/word|pdf|html|tex   its margins, font and the rest (cv-layout.mjs)
 // Whoever may work on its role ('apply', staffNeed in staff.mjs and applyGate in apply-level.mjs). A CV of a customer whose data is being deleted is not there any more.
 const CV_PANEL_PARTS = [['technical', 'Technical skills'], ['abilities', 'Abilities'], ['other', 'Other words']];
 const CV_PANEL_KEPT = 'NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = v.candidate_id)';

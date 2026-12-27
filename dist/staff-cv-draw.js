@@ -4,10 +4,10 @@
 //   layoutOf(values, paper)         the layout that the values of a template mean (server/cv-templates.mjs)
 //   layoutClean(raw)                { layout } with every setting inside its bounds, or { wrong: the name of the first one that is not }
 //   cvDraw(page, layout)            the lines of the CV: page = { name, contact, source, sections }. source: the words as the tool sent them (cv_papers)
-//   cvStyles(layout), cvBorder(layout), cvPaper(layout)   the measures of each kind of line, of the border and of the paper, in points
+//   cvStyles(layout), cvPaper(layout)   the measures of each kind of line and of the paper, in points
 //   cvCss(layout), cvTree(lines, layout), cvMarkup(tree)  the same as a style sheet and as elements
 // The words, the order and the measures are those of the tool (applyjet/tools/docstyle.py and md2docx_v7.py): keep them in step. What a layout adds (four
-// margins, a border, the space between bullets and so on) starts at what the tool does.
+// margins, the space between bullets and so on) starts at what the tool does.
 
 export const CV_PAPERS = { A4: [595.28, 841.89], Letter: [612, 792] };
 export const CM = 72 / 2.54; // points in a centimetre
@@ -34,11 +34,8 @@ const choice = (key, label, choices, hint) => ({ key, label, kind: 'choice', cho
 const onOff = (key, label) => ({ key, label, kind: 'switch' });
 const colour = (key, label, hint) => ({ key, label, kind: 'colour', ...(hint ? { hint } : {}) });
 export const CV_LAYOUT = [
-  { id: 'page', name: 'Margins and paper', fields: [number('top', 'Top', .5, 5, .1, 'cm'), number('bottom', 'Bottom', .5, 5, .1, 'cm'), number('left', 'Left', .5, 5, .1, 'cm'), number('right', 'Right', .5, 5, .1, 'cm'),
+  { id: 'page', name: 'Space around the page', fields: [number('top', 'Top', .5, 5, .1, 'cm'), number('bottom', 'Bottom', .5, 5, .1, 'cm'), number('left', 'Left', .5, 5, .1, 'cm'), number('right', 'Right', .5, 5, .1, 'cm'),
     choice('paper', 'Paper', [['A4', 'A4'], ['Letter', 'Letter']])] },
-  { id: 'border', name: 'Page border', fields: [choice('border', 'Line', [['none', 'None'], ['single', 'Single'], ['double', 'Double'], ['dashed', 'Dashed'], ['dotted', 'Dotted']]),
-    choice('sides', 'Sides', [['all', 'All four'], ['ends', 'Top and bottom'], ['left', 'Left']]), number('borderWidth', 'Thickness', .5, 6, .5, 'pt', .25), colour('borderColour', 'Colour'),
-    choice('borderFrom', 'Measured from', [['page', 'Paper edge'], ['text', 'Text']]), number('borderGap', 'Distance', 1, 31, 1, 'pt', 1)] },
   { id: 'text', name: 'Font and text', fields: [choice('font', 'Font', Object.keys(CV_FONTS).map((name) => [name, name])), letters('text', 'Text size', 8, 14), number('line', 'Line spacing', .9, 2, .05, ''),
     number('gapText', 'Space after a line', 0, 12, .5, 'pt', .1), choice('align', 'Alignment', [['left', 'Left'], ['justify', 'Justified']]), colour('ink', 'Colour of the text')] },
   { id: 'top', name: 'Name and contact', fields: [letters('name', 'Name size', 12, 36), choice('nameAlign', 'Position', [['left', 'Left'], ['center', 'Centre'], ['right', 'Right']]), onOff('nameCaps', 'Name in capitals'),
@@ -73,7 +70,6 @@ export function layoutOf(values, paper = 'A4') {
   const top = said('margin.top', 1.5), side = said('margin.side', 1.7), ink = said('color', '000000'), text = said('size.body', 10.5);
   const raw = {
     top, bottom: top, left: side, right: side, paper: ['A4', 'Letter'].includes(said('page')) ? said('page') : paper === 'Letter' ? 'Letter' : 'A4',
-    border: 'none', sides: 'all', borderWidth: 1, borderColour: '000000', borderFrom: 'page', borderGap: 20,
     font: CV_FONTS[said('font')] ? said('font') : 'Calibri', text, line: company ? line * .94 : line, gapText: 2 * gap, align: 'left', ink: company ? '2B2B2B' : '000000',
     name: said('size.name', 20), nameAlign: said('name_align') === 'left' ? 'left' : 'center', nameCaps: !company, contact: said('size.contact', 9.5), links: true, strong: company ? '1A1A2E' : '000000', quiet: company ? '666666' : '333333',
     heading: said('size.heading', 12), colour: ink, caps: said('heading_caps', true), track: company ? .8 : 0, rule: said('heading_line', true) ? 'under' : 'none', ruleWidth: .75, ruleColour: company ? 'grey' : 'heading', gapHeading: (company ? 9 : 8) * gap, gapUnder: (company ? 4 : 3) * gap,
@@ -222,23 +218,11 @@ export function cvHeight(line, style, layout, rows = 1) {
   return rows * cvLineHeight(layout) * cvTall(line, style) + rules;
 }
 
-// The border: where it stands from each edge of the paper, never over the text and never outside the paper. space: whole points, as Word has them.
-const SIDES = { all: ['top', 'right', 'bottom', 'left'], ends: ['top', 'bottom'], left: ['left'] };
-export function cvBorder(layout) {
-  if (layout.border === 'none') return null;
-  const paper = cvPaper(layout), wide = layout.border === 'double' ? 3 * layout.borderWidth : layout.borderWidth, sides = {};
-  for (const side of ['top', 'right', 'bottom', 'left']) {
-    const space = Math.max(0, Math.min(layout.borderGap, Math.floor(paper[side] - wide)));
-    sides[side] = { space, inset: layout.borderFrom === 'text' ? paper[side] - space - wide : space, on: SIDES[layout.sides].includes(side) };
-  }
-  return { style: layout.border, width: layout.borderWidth, wide, colour: layout.borderColour, from: layout.borderFrom, sides };
-}
-
 // ---------- As a style sheet and elements ----------
 const pt = (value) => Math.round(value * 1000) / 1000 + 'pt';
 export const cvFamily = (layout) => { const font = CV_FONTS[layout.font]; return [...(font.called ? [font.called] : []), layout.font, ...font.also].map((name) => '"' + name + '"').join(', ') + ', ' + font.kind; };
 export function cvCss(layout) {
-  const styles = cvStyles(layout), border = cvBorder(layout), rules = [];
+  const styles = cvStyles(layout), rules = [];
   const height = cvLineHeight(layout), { up, down } = CV_FONTS[layout.font], at = layout.bulletAt * CM, gap = layout.bulletGap * CM;
   rules.push(`.cv { color: #${layout.ink}; font: 400 ${pt(layout.text)}/${height} ${cvFamily(layout)}; font-kerning: normal; font-variant-ligatures: none; letter-spacing: 0; text-rendering: geometricPrecision; hyphens: manual; overflow-wrap: break-word; -webkit-text-size-adjust: 100%; -webkit-print-color-adjust: exact; print-color-adjust: exact; }`,
     '.cv :is(h1, h2, h3, p, ul, li) { max-width: none; margin: 0; padding: 0; color: inherit; font: inherit; list-style: none; }', '.cv a { color: inherit; text-decoration: none; }', '.cv b { font-weight: 700; }',
@@ -258,10 +242,6 @@ export function cvCss(layout) {
   }
   rules.push(layout.bullet ? `.cv .li { padding-left: ${pt(at + gap)}; text-indent: ${pt(-gap)}; }` : `.cv .li { padding-left: ${pt(at)}; }`, `.cv .li i { display: inline-block; width: ${pt(gap)}; font-style: normal; text-align: left; text-indent: 0; white-space: pre; }`,
     '.cv .first { margin-top: 0; }', `.cv .alone { margin-top: ${pt(layout.gapJob)}; }`);
-  if (border) {
-    const line = { single: 'solid', double: 'double', dashed: 'dashed', dotted: 'dotted' }[border.style];
-    rules.push(`.cv .frame { box-sizing: border-box; ${Object.entries(border.sides).map(([side, { inset, on }]) => `${side}: ${pt(inset)}; border-${side}: ${on ? `${pt(border.wide)} ${line} #${border.colour}` : '0'};`).join(' ')} pointer-events: none; }`);
-  }
   return rules.join('\n');
 }
 

@@ -21,7 +21,7 @@ const cvWordStyles = (layout) => {
 };
 
 function cvWordFile({ name, title }, lines, layout) {
-  const styles = cvStyles(layout), called = cvWordStyles(layout), paper = cvPaper(layout), border = cvBorder(layout), links = [];
+  const styles = cvStyles(layout), called = cvWordStyles(layout), paper = cvPaper(layout), links = [];
   const width = cvTwips(paper.width) - cvTwips(paper.left) - cvTwips(paper.right), at = cvTwips(layout.bulletAt * CM), gap = cvTwips(layout.bulletGap * CM);
   const look = ({ bold, colour, track, size }) => (bold ? '<w:b/><w:bCs/>' : '') + (colour ? `<w:color w:val="${colour}"/>` : '') + (track ? `<w:spacing w:val="${cvTwips(track)}"/>` : '') + (size ? `<w:sz w:val="${size * 2}"/><w:szCs w:val="${size * 2}"/>` : '');
   const run = (inner, more) => `<w:r>${more ? `<w:rPr>${more}</w:rPr>` : ''}${inner}</w:r>`, text = (words) => `<w:t xml:space="preserve">${serviceXml(words)}</w:t>`;
@@ -40,10 +40,8 @@ function cvWordFile({ name, title }, lines, layout) {
     return '<w:p><w:pPr>' + (line.t === 'p' ? '' : `<w:pStyle w:val="${called[line.t][0]}"/>`) + (line.keep && line.t !== 'h' ? '<w:keepNext/>' : '') + (before === style.before ? '' : `<w:spacing w:before="${cvTwips(before)}"/>`) + '</w:pPr>'
       + runs.join('') + (line.right ? run('<w:tab/>', quiet) + run(text(line.right), quiet) : '') + '</w:p>';
   }).join('').replaceAll('<w:pPr></w:pPr>', '');
-  const frame = border && `<w:pgBorders w:offsetFrom="${border.from}">` + ['top', 'left', 'bottom', 'right'].filter((side) => border.sides[side].on)
-    .map((side) => `<w:${side} w:val="${border.style}" w:sz="${Math.round(border.width * 8)}" w:space="${border.sides[side].space}" w:color="${border.colour}"/>`).join('') + '</w:pgBorders>';
   const document = `${CV_XML}<w:document ${CV_W}><w:body>${body}<w:sectPr><w:pgSz w:w="${cvTwips(paper.width)}" w:h="${cvTwips(paper.height)}"/>`
-    + `<w:pgMar w:top="${cvTwips(paper.top)}" w:right="${cvTwips(paper.right)}" w:bottom="${cvTwips(paper.bottom)}" w:left="${cvTwips(paper.left)}" w:header="0" w:footer="0" w:gutter="0"/>${frame || ''}</w:sectPr></w:body></w:document>`;
+    + `<w:pgMar w:top="${cvTwips(paper.top)}" w:right="${cvTwips(paper.right)}" w:bottom="${cvTwips(paper.bottom)}" w:left="${cvTwips(paper.left)}" w:header="0" w:footer="0" w:gutter="0"/></w:sectPr></w:body></w:document>`;
 
   const used = new Set(['p', ...lines.map((line) => line.t)]);
   const styleOf = ([kind, style]) => {
@@ -79,16 +77,15 @@ function cvWordFile({ name, title }, lines, layout) {
 
 // ---------- A page, and the page that is printed ----------
 // fonts: { called, regular, bold } with the letters in base64, or null where the browser has the font. Each printed page repeats the margins of the body
-// (box-decoration-break) and the frame (position: fixed), and the lines keep together as in Word.
+// (box-decoration-break), and the lines keep together as in Word.
 function cvPageFile({ name, title }, lines, layout, fonts) {
   const paper = cvPaper(layout), side = (points) => cvRound(points, 1000) + 'pt', box = [paper.top, paper.right, paper.bottom, paper.left].map(side).join(' ');
   const faces = fonts ? [['regular', 400], ['bold', 700]].map(([part, weight]) => `@font-face { font-family: "${fonts.called}"; font-weight: ${weight}; src: url(data:font/woff2;base64,${fonts[part]}) format("woff2"); }`).join('\n') + '\n' : '';
   const css = `${faces}@page { size: ${side(paper.width)} ${side(paper.height)}; margin: 0; }\nhtml, body { margin: 0; background: #fff; }\n${cvCss(layout)}
 body.cv { box-sizing: border-box; padding: ${box}; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
-.cv .frame { position: fixed; }
-@media screen { html { background: #e9e9ee; } body.cv { position: relative; width: ${side(paper.width)}; max-width: 100%; min-height: ${side(paper.height)}; margin: 24px auto; background: #fff; } .cv .frame { position: absolute; } }`;
+@media screen { html { background: #e9e9ee; } body.cv { width: ${side(paper.width)}; max-width: 100%; min-height: ${side(paper.height)}; margin: 24px auto; background: #fff; } }`;
   return `<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>${serviceXml(title)}</title>\n<meta name="author" content="${serviceXml(name)}">\n<style>\n${css}\n</style>\n</head>\n`
-    + `<body class="cv">\n${cvBorder(layout) ? '<div class="frame"></div>\n' : ''}${cvTree(lines, layout).map((node) => cvMarkup([node])).join('\n')}\n</body>\n</html>\n`;
+    + `<body class="cv">\n${cvTree(lines, layout).map((node) => cvMarkup([node])).join('\n')}\n</body>\n</html>\n`;
 }
 
 // ---------- LaTeX ----------
@@ -102,7 +99,7 @@ const CV_TEX_FREE = { Calibri: ['Carlito'], Arial: ['Liberation Sans', 'TeX Gyre
 const CV_TEX_NAMES = { name: 'cvname', head: 'cvheadline', contact: 'cvcontact', h: 'cvheading', job: 'cvjob', co: 'cvcompany', proj: 'cvproject', row: 'cventry', li: 'cvitem', p: 'cvtext', comp: 'cvkeyskills' };
 
 function cvTexFile({ name, title }, lines, layout) {
-  const styles = cvStyles(layout), paper = cvPaper(layout), border = cvBorder(layout), height = cvLineHeight(layout), used = new Set(lines.map((line) => line.t)), pt = (value) => cvRound(value) + 'pt';
+  const styles = cvStyles(layout), paper = cvPaper(layout), height = cvLineHeight(layout), used = new Set(lines.map((line) => line.t)), pt = (value) => cvRound(value) + 'pt';
   const size = (points) => `\\fontsize{${points}}{${cvRound(points * height)}}\\selectfont`, ink = (colour) => `\\color[HTML]{${colour}}`, cm = (value) => cvRound(value, 1000) + 'cm';
   const places = { left: '\\rightskip=0pt plus 1fil ', center: '\\centering ', right: '\\raggedleft ', justify: '' };
   const rule = ({ width, colour }) => `{${ink(colour)}\\hrule height ${pt(width)}}`;
@@ -116,13 +113,6 @@ function cvTexFile({ name, title }, lines, layout) {
       + `  ${style.under ? `\\nobreak\\vskip ${pt(style.under.gap)}${rule(style.under)}` : ''}\\cvend{${cvRound(style.after)}}}`;
   };
   const tracked = Object.values(styles).find((style) => style.track), thousandths = tracked ? Math.round(tracked.track / tracked.size * 1000) : 0;
-  const frame = border && (() => {
-    const { top, right, bottom, left } = Object.fromEntries(Object.entries(border.sides).map(([key, { inset }]) => [key, inset + border.wide / 2])), [x, y] = [paper.width - right, paper.height - bottom].map((value) => cvRound(value));
-    const drawn = { top: `(${cvRound(left)}bp,-${cvRound(top)}bp) -- (${x}bp,-${cvRound(top)}bp)`, bottom: `(${cvRound(left)}bp,-${y}bp) -- (${x}bp,-${y}bp)`, left: `(${cvRound(left)}bp,-${cvRound(top)}bp) -- (${cvRound(left)}bp,-${y}bp)`, right: `(${x}bp,-${cvRound(top)}bp) -- (${x}bp,-${y}bp)` };
-    const path = Object.values(border.sides).every((item) => item.on) ? `(${cvRound(left)}bp,-${cvRound(top)}bp) rectangle (${x}bp,-${y}bp)` : Object.keys(drawn).filter((key) => border.sides[key].on).map((key) => drawn[key]).join(' ');
-    const line = { single: '', double: `,double,double distance=${border.width}bp`, dashed: `,dash pattern=on ${3 * border.width}bp off ${2 * border.width}bp`, dotted: `,line cap=round,dash pattern=on 0bp off ${2 * border.width}bp` }[border.style];
-    return `\\usepackage{tikz}\n\\definecolor{cvborder}{HTML}{${border.colour}}\n% The border of each page.\n\\AddToHook{shipout/background}{\\put(0,0){\\tikz[overlay]\\draw[cvborder,line width=${border.width}bp${line}] ${path};}}\n`;
-  })();
   const fonts = [layout.font, ...CV_TEX_FREE[layout.font]].reduceRight((other, font) => `\\IfFontExistsTF{${font}}{\\setmainfont{${font}}[Ligatures=NoCommon]}{${other}}`, '');
   const head = `% Works with LuaLaTeX, XeLaTeX and pdfLaTeX. The first two take the font of your computer, also for Greek, Cyrillic and Vietnamese letters.
 \\documentclass{article}
@@ -146,7 +136,7 @@ function cvTexFile({ name, title }, lines, layout) {
 \\usepackage{xcolor}
 \\usepackage[hidelinks]{hyperref}
 \\hypersetup{pdftitle={${cvTexText(title)}},pdfauthor={${cvTexText(name)}},pdfcreator={},pdfproducer={}}
-${frame || ''}\\pagestyle{empty}
+\\pagestyle{empty}
 \\setlength{\\parindent}{0pt}\\setlength{\\parskip}{0pt}\\setlength{\\topskip}{0pt}\\lineskip=0pt\\lineskiplimit=0pt
 \\hyphenpenalty=10000\\exhyphenpenalty=50\\tolerance=9999\\emergencystretch=3em
 \\interlinepenalty=10000 % a paragraph is never cut in two

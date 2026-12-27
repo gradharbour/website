@@ -106,7 +106,7 @@ function cv(id, candidate, match, { when = -300, source = SOURCE, made = TEMPLAT
 }
 role('m1', 'nora'); cv('first', 'nora', 'm1');
 const LAYOUT = (id) => '/api/staff/cvs/' + id + '/layout', FILE = (id, kind) => '/api/staff/cvs/' + id + '/files/' + kind;
-const classic = layoutOf({}), wild = { ...layoutOf({ 'resume.layout': 'company' }), font: 'Garamond', border: 'double', borderColour: '1F3864', borderGap: 18, top: 2.2, bottom: 2, left: 2.4, right: 2.6, text: 11.5, align: 'justify', rule: 'both', gapBullet: 2, bullet: '–' };
+const classic = layoutOf({}), wild = { ...layoutOf({ 'resume.layout': 'company' }), font: 'Garamond', top: 2.2, bottom: 2, left: 2.4, right: 2.6, text: 11.5, align: 'justify', rule: 'both', gapBullet: 2, bullet: '–' };
 
 // ---------- The values ----------
 {
@@ -116,6 +116,7 @@ const classic = layoutOf({}), wild = { ...layoutOf({ 'resume.layout': 'company' 
     for (const value of [...wrong, undefined]) assert.equal(layoutClean({ ...classic, [field.key]: value }).wrong, field.label, field.key + ' ' + value);
   }
   assert.equal(layoutClean({ ...classic, extra: 'x' }).layout.extra, undefined, 'nothing but the settings is kept');
+  assert.deepEqual(CV_FIELDS.filter((field) => /border|frame/i.test(field.key + field.label)), [], 'no line around the page: only the space there can be changed');
   assert.deepEqual([layoutClean({ ...classic, text: 10.3 }).layout.text, layoutClean({ ...classic, top: 1.234 }).layout.top], [10.5, 1.23], 'Word has half points for letters');
   const lines = cvDraw({ name: 'Nora', contact: '', source: SOURCE }, classic), text = JSON.stringify(lines);
   assert(!/Stamp 1G|never shown|\u00ad|\*\*/.test(text), 'no permit, no notes of the tool, no hidden character and no stars');
@@ -163,7 +164,7 @@ const plain = (xml) => xml.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace
 const squeezed = (text) => text.replace(/[\s•–]+/g, '');
 const wordsOf = (layout) => cvDraw({ name: 'Nora O\'Byrne-Müller', contact: 'Limerick, Ireland  |  +353 85 000 0000  |  nora@example.com', source: SOURCE }, layout).map((line) => line.runs.map((run) => run.x).join('') + (line.right || '')).join('');
 {
-  for (const layout of [classic, wild, { ...classic, font: 'Palatino Linotype', border: 'dotted', sides: 'ends', paper: 'Letter', bullet: '', dates: 'inline' }]) {
+  for (const layout of [classic, wild, { ...classic, font: 'Palatino Linotype', top: .5, bottom: 5, left: 3.3, right: .8, paper: 'Letter', bullet: '', dates: 'inline' }]) {
     const word = await call(mate, FILE('first', 'word'), { method: 'POST', data: { layout } }), parts = unzip(word.bytes), document = parts['word/document.xml'];
     assert.match(word.headers.get('content-disposition'), /attachment.*Nora-Byrne-CV\.docx/);
     assert.deepEqual(Object.keys(parts).filter((name) => /app\.xml|custom|comment/i.test(name)), [], 'nothing that says what made the file');
@@ -171,22 +172,23 @@ const wordsOf = (layout) => cvDraw({ name: 'Nora O\'Byrne-Müller', contact: 'Li
     assert.equal((document.match(/<w:p>/g) || []).length, cvDraw({ name: 'x', contact: 'x', source: SOURCE }, layout).length);
     const margin = /<w:pgMar w:top="(\d+)" w:right="(\d+)" w:bottom="(\d+)" w:left="(\d+)"/.exec(document).slice(1).map(Number);
     assert.deepEqual(margin, [layout.top, layout.right, layout.bottom, layout.left].map((side) => Math.round(side / 2.54 * 1440)), 'the margins as they were chosen');
-    assert.equal(document.includes('<w:pgBorders'), layout.border !== 'none');
+    assert(!document.includes('<w:pgBorders'));
     assert(parts['word/styles.xml'].includes('w:ascii="' + layout.font + '"'));
     const page = await call(mate, FILE('first', 'html'), { method: 'POST', data: { layout } }), html = page.bytes.toString();
     assert.match(page.headers.get('content-disposition'), /^attachment;/, 'a file to keep, never a page of the site');
     assert.equal(squeezed(plain(html.slice(html.indexOf('<body'))).replace(/•|–/g, '')), squeezed(wordsOf(layout)));
-    assert(!/<script|https?:\/\/(?!www\.w3)/.test(html.replace(/href="[^"]*"/g, '')) && html.includes('@page') && html.includes('class="frame"') === (layout.border !== 'none'));
+    assert(!/<script|https?:\/\/(?!www\.w3)/.test(html.replace(/href="[^"]*"/g, '')) && html.includes('@page'));
+    assert(html.includes('padding: ' + [layout.top, layout.right, layout.bottom, layout.left].map((side) => Math.round(side / 2.54 * 72 * 1000) / 1000 + 'pt').join(' ') + ';'), 'the same four margins');
     assert.equal(html.includes('@font-face'), Boolean(CV_FONTS[layout.font].file), 'the page carries the letters that a computer may not have');
     const tex = (await call(mate, FILE('first', 'tex'), { method: 'POST', data: { layout } })).bytes.toString();
     assert(tex.includes('sales\\_\\{year\\} \\& ran \\textless{}checks\\textgreater{} on 100\\% of them, \\textasciitilde{}2 hours a week, cost \\$0 \\textbackslash{} no \\textasciicircum{}errors\\textasciicircum{}.') && tex.includes('C\\#'), 'the signs of LaTeX are written out');
-    assert(tex.includes('\\begin{document}') && tex.trimEnd().endsWith('\\end{document}') && tex.includes('top=' + layout.top + 'cm') && tex.includes('tikz') === (layout.border !== 'none'));
+    assert(tex.includes('\\begin{document}') && tex.trimEnd().endsWith('\\end{document}') && ['top', 'bottom', 'left', 'right'].every((side) => tex.includes(side + '=' + layout[side] + 'cm')) && !tex.includes('tikz'));
   }
   assert.match((await call(mate, FILE('first', 'pdf'), { method: 'POST', data: { layout: classic }, status: 503 })).error, /PDF can not be made/, 'without a browser');
   await call(mate, LAYOUT('first'), { method: 'POST', data: { layout: wild }, status: 503 });
   assert.equal(one("SELECT COUNT(*) AS n FROM application_cv_versions WHERE match_id = 'm1'").n, 1, 'nothing half made stays');
   assert.equal(one("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'CV downloaded'").n, 9);
-  console.log('Passed the files: Word, HTML and LaTeX with every word once, the margins, the border and the font that were chosen.');
+  console.log('Passed the files: Word, HTML and LaTeX with every word once, the four margins and the font that were chosen.');
 }
 
 // ---------- A real Chrome ----------
@@ -294,9 +296,9 @@ try {
     role('m6', 'theo'); cv('theos', 'theo', 'm6', { source: SOURCE });
     const page = await opened('mate', { width: WIDE, height: 900 }, 'm1');
     assert.deepEqual(await fits(page), []);
-    assert.deepEqual(await page.run("[...document.querySelectorAll('.cvl-set .cd-fold h3')].map((node) => node.textContent)"), ['Margins and paper', 'Page border', 'Font and text', 'Name and contact', 'Headings', 'Jobs', 'Bullets']);
-    // Page by page the window shows what the PDF has, in every font, with and without a border, and when a line of a job comes at the foot of a page.
-    const cases = [...Object.keys(CV_FONTS).map((font, at) => ({ ...classic, font, text: 12, line: 1.25, border: at % 2 ? 'single' : 'none', top: 1.5 + at / 10, gapJob: 10 })), wild, { ...wild, keep: false, text: 13 }, { ...classic, text: 14, paper: 'Letter', gapBullet: 6, keep: false }, { ...wild, company: 8, text: 12.5, rule: 'over', ruleWidth: .25 }];
+    assert.deepEqual(await page.run("[...document.querySelectorAll('.cvl-set .cd-fold h3')].map((node) => node.textContent)"), ['Space around the page', 'Font and text', 'Name and contact', 'Headings', 'Jobs', 'Bullets']);
+    // Page by page the window shows what the PDF has, in every font, with other space on each side, and when a line of a job comes at the foot of a page.
+    const cases = [...Object.keys(CV_FONTS).map((font, at) => ({ ...classic, font, text: 12, line: 1.25, top: 1.5 + at / 10, bottom: 2.4 - at / 10, left: 1.2 + at / 10, right: 2.5 - at / 10, gapJob: 10 })), wild, { ...wild, keep: false, text: 13 }, { ...classic, text: 14, paper: 'Letter', gapBullet: 6, keep: false }, { ...wild, company: 8, text: 12.5, rule: 'over', ruleWidth: .25 }];
     for (const layout of cases) {
       const { layout: clean } = layoutClean(layout);
       const mine = await page.run(`(async () => {
@@ -324,15 +326,26 @@ try {
   for (const size of [{ width: WIDE, height: 900 }, { width: 390, height: 844 }]) {
     const phone = size.width < 500, job = phone ? 'm2' : 'm1', page = await opened('mate', size, job), id = one('SELECT review_cv_id AS id FROM matches WHERE id = ?', job).id;
     assert.deepEqual(await fits(page), []);
-    const value = (key) => page.run(`document.querySelector('.cvl [data-key="${key}"]').value`), frame = () => page.run("Boolean(document.querySelector('.cvl-sheets').shadowRoot.querySelector('.frame'))"), left = () => page.run("getComputedStyle(document.querySelector('.cvl-sheets').shadowRoot.querySelector('.sheet .cv')).paddingLeft");
-    assert.deepEqual([await value('left'), await value('font'), await frame()], ['2.4', 'Garamond', true]);
+    const value = (key) => page.run(`document.querySelector('.cvl [data-key="${key}"]').value`), space = () => page.run("(({ paddingTop, paddingBottom, paddingLeft, paddingRight }) => [paddingTop, paddingBottom, paddingLeft, paddingRight].map((side) => Math.round(parseFloat(side) / 96 * 254) / 100))(getComputedStyle(document.querySelector('.cvl-sheets').shadowRoot.querySelector('.sheet .cv')))");
+    assert.deepEqual([await value('left'), await value('font'), await space()], ['2.4', 'Garamond', [2.2, 2, 2.4, 2.6]]);
+    // Each side for itself: the page shows it at once, and the other three stay.
+    for (const [at, [side, chosen]] of [['top', 3.1], ['bottom', .9], ['left', 1.6], ['right', 3.4]].entries()) {
+      const wanted = (await space()).map((now, index) => (index === at ? chosen : now));
+      await page.type('[data-key="' + side + '"]', String(chosen));
+      await page.press('Tab');
+      await page.until(`document.querySelector('.cvl [data-key="${side}"]').value === '${chosen}'`);
+      await page.quiet();
+      assert.deepEqual(await space(), wanted, side);
+    }
+    for (let times = 0; times < 4; times += 1) await page.click('[data-key="undo"]');
+    assert.deepEqual(await space(), [2.2, 2, 2.4, 2.6]);
     // One press more, and as typed: a value over the bound becomes the bound.
     await page.click('[data-step="left+"]');
     await page.until("document.querySelector('.cvl [data-key=\"left\"]').value === '2.5'");
     assert.equal(await value('margins'), '');
     await page.pick('[data-key="margins"]', 'Narrow');
     await page.until("document.querySelector('.cvl [data-key=\"left\"]').value === '1.27'");
-    assert.equal(Math.round(parseFloat(await left())), 48);
+    assert.deepEqual(await space(), [1.27, 1.27, 1.27, 1.27]);
     await page.click('[data-step="left+"]');
     await page.until("document.querySelector('.cvl [data-key=\"left\"]').value === '1.3'", 'the next round value');
     await page.type('[data-key="top"]', '99');
@@ -344,9 +357,8 @@ try {
     // The parts that are folded on a phone, all at once.
     await page.run("document.querySelectorAll('.cvl-set .cd-fold').forEach((part) => { part.open = true; })");
     assert.deepEqual(await fits(page), []);
-    await page.pick('[data-key="border"]', 'none');
-    await page.until("!document.querySelector('.cvl-sheets').shadowRoot.querySelector('.frame')");
-    assert.equal(await page.run("Boolean(sight('[data-key=\"borderColour\"]'))"), false, 'the colour of a border that is not there is not asked for');
+    await page.pick('[data-key="rule"]', 'none');
+    await page.until("!sight('[data-key=\"ruleColour\"]')", 'the colour of a line that is not there is not asked for');
     await page.pick('[data-key="begin"]', 'classic');
     await page.until("document.querySelector('.cvl [data-key=\"font\"]').value === 'Calibri'");
     // Fewer pages, and what was done for it is said.
@@ -358,8 +370,8 @@ try {
     assert(Number(await value('text')) >= 9.5);
     await page.pick('[data-key="text"]', '14');
     await page.pick('[data-key="colour"]', '#1f3864');
-    await page.pick('[data-key="border"]', 'double');
-    await page.sees('[data-key="borderWidth"]');
+    await page.pick('[data-key="rule"]', 'both');
+    await page.sees('[data-key="ruleWidth"]');
     // The files come down in the layout of this moment.
     await page.run("globalThis.taken = []; HTMLAnchorElement.prototype.click = function () { taken.push(this.download); };");
     for (const [name, file] of [['Word', '.docx'], ['PDF', '.pdf'], ['HTML', '.html'], ['LaTeX', '.tex']]) { await page.click('.cvl-files button', name); await page.sees('.cvl-end .cd-said', name + ' downloaded.'); assert.equal(await page.run('taken.at(-1)'), 'Nora-Byrne-CV' + file); }
@@ -370,7 +382,7 @@ try {
     const made = one('SELECT v.id, v.made_json AS made FROM matches m JOIN application_cv_versions v ON v.id = m.review_cv_id WHERE m.id = ?', job);
     assert.notEqual(made.id, id);
     assert.equal(one('SELECT COUNT(*) AS n FROM application_cv_versions').n, before + 1, 'one press, one new version');
-    assert.deepEqual([JSON.parse(made.made).layout.text, JSON.parse(made.made).layout.border, JSON.parse(made.made).layout.colour], [14, 'double', '1F3864']);
+    assert.deepEqual([JSON.parse(made.made).layout.text, JSON.parse(made.made).layout.rule, JSON.parse(made.made).layout.colour], [14, 'both', '1F3864']);
     await page.sees('.cvp-made', 'Classic, own layout');
     assert.deepEqual(page.problems, []);
     // Closing with a layout that nobody used asks first.
