@@ -180,7 +180,7 @@ function jobs(pane, { applications, cvLimits }) {
         canCv ? opens(item.cvVersionId ? 'Put another CV on it' : 'Put a CV on it', (close) => cvForm(item, close)) : null), place,
       item.status === 'interview' ? interviewPage(item) : null,
       // Asking for a new CV can take an approval back: then the row says so.
-      item.cvVersionId ? cvPanel(item.cvVersionId, { story: false, asked: (takenBack) => { if (takenBack) saved(item, 'A new CV is asked for. The approval is taken back.').catch(() => {}); } }) : null,
+      item.cvVersionId ? cvPanel(item.cvVersionId, { story: false, made: (id, takenBack) => saved(item, 'The CV has its new layout.' + (takenBack ? ' The approval is taken back.' : '')), asked: (takenBack) => { if (takenBack) saved(item, 'A new CV is asked for. The approval is taken back.').catch(() => {}); } }) : null,
       facts([
         ['CV', item.cvVersionId ? '' : 'None on this role yet'],
         ['Fit with their wishes', item.fit ? item.fit.score + ' of 100' + (item.fit.verdict ? ' · ' + item.fit.verdict : '') + (item.fit.flags?.length ? ' · ' + item.fit.flags.join(' · ') : '') : ''],

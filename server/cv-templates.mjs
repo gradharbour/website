@@ -43,7 +43,7 @@ function cvTemplateNo(template, customer) {
 const cvTemplateById = (db, id) => stmt(db, `SELECT ${CV_TEMPLATE_COLUMNS} FROM cv_templates t WHERE t.id = ?`, id).first();
 
 // ---------- What a CV was made with ----------
-// Written down with a new CV: { by: 'tool', edited, app, template: { id, name }, own, values }. edited: a person changed its words and the tool made the files. own: how many single values of the customer stood over the template.
+// Written down with a new CV: { by: 'tool', edited, app, template: { id, name }, own, values, layout }. edited: a person changed its words and the tool made the files. layout: a person chose its layout (cv-layout.mjs). own: how many single values of the customer stood over the template.
 // A CV that a person uploads was made elsewhere, so nothing is said about its look, and nothing at all of one from before the customer joined (past).
 async function cvMadeWith(db, user, customer, { past = false, edited = false } = {}) {
   if (past) return null;
@@ -63,7 +63,7 @@ const cvLookName = (id) => ENGINE_BY_KEY.get('resume.template').choices.find((ch
 function cvMadeView(json, writer, open = false) {
   const made = jsonOr(json, null);
   if (!made && !writer) return null;
-  return { by: made?.by ?? null, ...(made?.edited ? { edited: true } : {}), app: made?.app ?? null, writer: writer || null, template: made?.template?.name ?? null, own: made?.own ?? 0, ...(open ? { open } : {}), ...(open && made?.values ? { values: made.values, templateId: made.template.id } : {}) };
+  return { by: made?.by ?? null, ...(made?.edited ? { edited: true } : {}), ...(made?.layout ? { layout: true } : {}), app: made?.app ?? null, writer: writer || null, template: made?.template?.name ?? null, own: made?.own ?? 0, ...(open ? { open } : {}), ...(open && made?.values ? { values: made.values, templateId: made.template.id } : {}) };
 }
 
 // ---------- The page of the templates ----------

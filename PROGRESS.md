@@ -54,3 +54,11 @@ Update this checkpoint with branch, commit, test evidence, open questions and PR
 - The writer's rules are new: how to read an advert, the CV and the wording. A text that the team published itself in Control still wins over them. The look "Recruiter" with the company first can be chosen like the other three.
 - The list of employers comes from career-ops (CC BY 4.0) and is named in `applyjet/THIRD_PARTY.md`.
 - Evidence: all 113 checks of `server/` and all test files of the folder `applyjet/`. No migration.
+
+## 27 December 2026: the layout of a CV
+
+- Live before it: `8ac5241` (#157), site version `fe836bbd-f32c-45c4-b749-78fb17a1d171`.
+- Order by Deepak in writing: margins, borders, text size and font of a CV can be changed in the CV section, with all options, and the result is a perfect Word file, PDF or LaTeX file, and a page printed by Chromium.
+- Branch `cv-layout`. The button "Layout" of a CV opens a window with all settings beside the real pages, four downloads and "Use for this CV" ([how it works](docs/OPERATIONS.md)). One file, `dist/staff-cv-draw.js`, sets the measures for the window, for Word, for the PDF and for LaTeX, so they look alike.
+- Free fonts stand in for four fonts of Word in the PDF: `scripts/cv-fonts.py` makes them, and names their licences.
+- Evidence: `server/check-cv-layout.mjs` compares every page of the window with the printed PDF in 13 layouts, with all ten fonts, and uses the window on a computer and on a phone in a real Chrome. Test files were opened in Word and in LibreOffice and had the same pages as the PDF; with Garamond a full page can take one more in Word. No migration.
