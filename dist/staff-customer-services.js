@@ -8,9 +8,14 @@ import { act, chip, daysText, el, facts, fold, labelled, later, meter, miniForm,
 const SOON = 14;
 const LENGTHS = [['1 month', 1], ['3 months', 3], ['6 months', 6], ['1 year', 12]];
 // What the team does under each service (server/agents.mjs says the same for the software).
-const COVERS = { 'application-support': 'We find jobs, make a CV and a cover letter for each, and apply.', 'job-search': 'We find jobs and choose the ones that fit.', 'interview-prep': 'Mock interviews and preparation.',
-  'cv-rewrite': 'A new base CV.', linkedin: 'A new LinkedIn profile text, scored before and after.', 'career-launch': 'CV rewrite, LinkedIn, cover letters and mock interviews.' };
+const COVERS = { 'application-support': 'We find jobs, make a CV and a cover letter for each, and apply.',
+  linkedin: 'We agree the new text with the customer, then update their LinkedIn profile. It is scored before and after.',
+  'linkedin-posts': 'We agree the topics with the customer, then write and publish a LinkedIn post for every day.',
+  'hr-outreach': 'We agree the companies with the customer, then write and send a personal email to each HR team.', 'job-search': 'We find jobs and choose the ones that fit.', 'interview-prep': 'Mock interviews and preparation.',
+  'cv-rewrite': 'A new base CV.', 'career-launch': 'CV rewrite, LinkedIn, cover letters and mock interviews.' };
 const WORK_OF = { cv: ['cv-rewrite', 'career-launch'], linkedin: ['linkedin', 'career-launch'], 'cover-letter': ['application-support', 'career-launch'], interview: ['interview-prep', 'career-launch'] };
+// The pieces every customer can get. The others show only for a customer who bought them or for whom we began them.
+const WORK_NOW = new Set(['linkedin', 'cover-letter']);
 const STATUS = { not_started: ['Not started', 'muted'], in_progress: ['In progress', 'warn'], delivered: ['Delivered', 'good'] };
 
 // The same day N months later; 31 January plus one month is the last day of February.
@@ -21,8 +26,11 @@ export function addMonths(day, months) {
 }
 
 export function servicesTab(pane) {
-  const deliverables = later(() => pane.ask('progress'), (detail) => work(pane, detail.deliverables), 'the work');
-  return [later(() => pane.ask('services'), (data) => paid(pane, data), 'the services'), deliverables];
+  // The work follows the services: what was just given or taken away shows there at once.
+  const now = { items: null, services: pane.row.services || [], box: null };
+  const deliverables = later(() => pane.ask('progress'), (detail) => { now.items = detail.deliverables; return work(pane, now); }, 'the work');
+  const told = (services) => { now.services = services.filter((item) => item.state === 'active'); if (now.items) work(pane, now); };
+  return [later(() => pane.ask('services'), (data) => paid(pane, data, told), 'the services'), deliverables];
 }
 
 // Two dates and the usual lengths. The end is never before the start, and a service is never bought in the future.
@@ -35,7 +43,7 @@ function dates(bought = dublinDay(), ends = '') {
     LENGTHS.map(([label, months]) => act(label, () => { if (start.value) { end.value = addMonths(start.value, months); end.min = start.value; } })))];
 }
 
-function paid(pane, data) {
+function paid(pane, data, told) {
   const owner = pane.can.has('service-access');
   const box = part('');
   const show = (answer, open = '') => {
@@ -44,7 +52,7 @@ function paid(pane, data) {
       ...answer.services.map((item) => serviceFold(item, item.id === open)), ...(answer.services.length ? [] : [note('No paid service yet. The team and its software do no new work for this customer until an owner gives one.')]),
       ...[owner ? giveFold(answer.catalogue) : note('Only an owner can give, change or take away a service.')]);
   };
-  const saved = (answer, text, open) => { show({ ...answer, catalogue: answer.catalogue || data.catalogue }, open); pane.say(text); pane.changed(); };
+  const saved = (answer, text, open) => { show({ ...answer, catalogue: answer.catalogue || data.catalogue }, open); told(answer.services); pane.say(text); pane.changed(); };
   const path = (grant = '') => person(pane.id, 'services' + (grant ? '/' + encodeURIComponent(grant) : ''));
 
   function serviceFold(item, open) {
@@ -70,15 +78,17 @@ function paid(pane, data) {
   }
 
   // One or more at once, with the same dates. Each is saved on its own, so one that is active already does not stop the others.
+  const picks = (legend, items) => el('fieldset', { class: 'cd-picks' }, el('legend', { text: legend }), items.map((item) => el('label', {}, el('input', { type: 'checkbox', name: 'service', value: item.service }), el('span', { text: item.label }))));
   const giveFold = (catalogue) => fold('Give a service', '', () => miniForm('Give a service', [
-    el('fieldset', { class: 'cd-picks' }, el('legend', { text: 'Services' }), catalogue.map((item) => el('label', {}, el('input', { type: 'checkbox', name: 'service', value: item.service }), el('span', { text: item.label })))),
+    picks('Services', catalogue.filter((item) => item.onSale)),
+    fold('Older services', 'no longer offered', () => picks('Only for a customer who bought one before', catalogue.filter((item) => !item.onSale))),
     ...dates(), labelled('Note for the team', 'note', { maxlength: '300' })], 'Give', async (form) => {
-    const picks = [...form.querySelectorAll('input[name="service"]:checked')];
-    if (!picks.length) throw new Error('Choose at least one service.');
+    const chosen = [...form.querySelectorAll('input[name="service"]:checked')];
+    if (!chosen.length) throw new Error('Choose at least one service.');
     const { purchasedOn, expiresOn } = Object.fromEntries(new FormData(form));
     const [given, failed] = [[], []];
     let answer = null;
-    for (const pick of picks) {
+    for (const pick of chosen) {
       const label = catalogue.find((item) => item.service === pick.value).label;
       try { answer = await api(path(), { method: 'POST', data: { service: pick.value, purchasedOn, expiresOn, note: form.elements.note.value.trim() } }); given.push(label); pick.checked = false; }
       catch (error) { failed.push(label + ' (' + error.message + ')'); }
@@ -92,10 +102,12 @@ function paid(pane, data) {
 }
 
 // ---------- CV, LinkedIn, cover letter and interview work ----------
-function work(pane, items) {
-  const live = new Set((pane.row.services || []).map((item) => item.service));
-  const rows = items.map((item) => {
-    const bought = WORK_OF[item.service]?.some((service) => live.has(service));
+// Draws the card, in the place of the one before it when there is one.
+function work(pane, now) {
+  const { items } = now, live = new Set(now.services.map((item) => item.service));
+  const boughtIt = (item) => Boolean(WORK_OF[item.service]?.some((service) => live.has(service)));
+  const rows = items.filter((item) => WORK_NOW.has(item.service) || item.status !== 'not_started' || boughtIt(item)).map((item) => {
+    const bought = boughtIt(item);
     const score = Number.isFinite(item.score) ? (Number.isFinite(item.scoreBefore) ? item.scoreBefore + ' → ' : '') + item.score + ' of 100' : '';
     return fold(item.label, el('span', { class: 'cd-ws-inline' }, bought ? null : el('small', { text: 'not bought' }), chip(...STATUS[item.status])), () => [
       facts([['Score', score], ['Updated', item.updatedAt ? dateLabel(item.updatedAt) : ''], ['File', item.fileUrl ? outLink(item.fileUrl, 'Open') : '']]),
@@ -106,10 +118,13 @@ function work(pane, items) {
         const detail = await pane.again('progress');
         pane.changed();
         pane.say(item.label + ': ' + STATUS[sent.status][0].toLowerCase() + '. The customer sees it under Your services.');
-        box.replaceWith(work(pane, detail.deliverables));
+        now.items = detail.deliverables;
+        work(pane, now);
       })]);
   });
   const done = items.filter((item) => item.status === 'delivered').length;
-  const box = part('', el('div', { class: 'cd-ws-row' }, el('h3', { text: 'CV, LinkedIn and interview work' }), chip(done ? plural(done, 'piece') + ' delivered' : 'Nothing delivered yet', done ? 'good' : 'muted')), rows);
+  const box = part('', el('div', { class: 'cd-ws-row' }, el('h3', { text: 'Work on their documents' }), chip(done ? plural(done, 'piece') + ' delivered' : 'Nothing delivered yet', done ? 'good' : 'muted')), rows);
+  now.box?.replaceWith(box);
+  now.box = box;
   return box;
 }

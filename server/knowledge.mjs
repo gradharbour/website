@@ -426,6 +426,7 @@ async function knowledgeRoute(request, env, url, user) {
       all(stmt(env.DB, `SELECT ${KB_COLUMNS} FROM kb_entries ORDER BY kind, sort, id`)), kbLibrary(env.DB), knowledgeLive(env)]);
     const services = rows.filter((row) => row.kind === 'service' && row.state !== 'archived');
     return json({ library, entries: rows.map((row) => kbOut(row, live)), facts: await kbFacts(env.DB, rows),
+      serviceChoices: SERVICE_CATALOGUE.map((item) => [item.id, serviceChoiceName(item)]),
       services: { noEntry: SERVICE_CATALOGUE.filter((service) => service.onSale && !services.some((row) => row.service_id === service.id)).map((service) => service.name),
         notOnSale: services.filter((row) => !serviceOnSale(row.service_id)).map((row) => row.title) } });
   }

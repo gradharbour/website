@@ -62,7 +62,7 @@ async function saveCvCheckLead(request, env) {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`, enquiryId, email, summary, at, name, screen.spamStatus, screen.spamReasons, screen.source, screen.sourceDetail),
     stmt(env.DB, `INSERT INTO funnel_leads (id, enquiry_id, name, email, country, visa_type, target_role, blocker, recommended_service, score,
       consent_version, marketing_opt_in, landing_page, created_at, updated_at, source, cv_score)
-      VALUES (?, ?, ?, ?, ?, '', '', 'resume', 'cv', ?, ?, ?, '/', ?, ?, 'cv-check', ?) ON CONFLICT DO NOTHING`,
+      VALUES (?, ?, ?, ?, ?, '', '', 'resume', 'application-support', ?, ?, ?, '/', ?, ?, 'cv-check', ?) ON CONFLICT DO NOTHING`,
     leadId, enquiryId, name, email, country, scoreFunnelLead({ visaType: '', targetRole: '' }), CV_LEAD_CONSENT_VERSION,
     data.marketingOptIn === true ? 1 : 0, at, at, cvScore),
   ];

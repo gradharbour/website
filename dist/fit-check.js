@@ -160,7 +160,7 @@
   }
 
   function showResult(result) {
-    const service = config.services.find((item) => item.key === result.recommendedService) || config.services[2] || { name: 'Career Launch Package', summary: '' };
+    const service = config.services.find((item) => item.key === result.recommendedService) || config.services[0] || { name: 'Application Support', summary: '' };
     document.getElementById('fit-result-timeline').textContent = timeline();
     document.getElementById('fit-result-permission').textContent = (outside() ? 'You live outside Ireland' : checked('visaType') + ' in Ireland')
       + '. We have recorded this as you told it to us. We do not check it or advise on it.'

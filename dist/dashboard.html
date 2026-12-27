@@ -19,6 +19,7 @@
   <link rel="stylesheet" href="/timeline.css">
   <link rel="stylesheet" href="/customer-page.css">
   <link rel="stylesheet" href="/harbour.css">
+  <link rel="stylesheet" href="/customer-board.css">
   <link rel="stylesheet" href="/glass.css">
   <script defer src="/account-menu.js"></script>
   <script defer src="/cv-score.js"></script>
@@ -46,6 +47,7 @@
   <div class="nav-actions c-top-actions">
     <div class="c-icons" role="group" aria-label="Quick actions">
       <button type="button" class="c-icon-btn" id="c-refresh-quick" aria-label="Refresh" data-tip="Refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></button>
+      <button type="button" class="c-icon-btn" data-theme-toggle aria-label="Light or dark" data-tip="Light or dark"><span class="theme-icon" aria-hidden="true"></span><span class="theme-label c-sr" aria-hidden="true">Dark</span></button>
     </div>
     <div class="c-account">
       <button type="button" class="customer-account c-user" id="account-button" aria-haspopup="menu" aria-expanded="false" aria-controls="account-menu">
@@ -98,23 +100,30 @@
     <section id="overview" data-view aria-labelledby="home-title">
       <div class="c-home is-loading" id="customer-home">
         <header class="d-head c-greet">
-          <div class="c-greet-text"><h2 class="c-title" id="home-title" tabindex="-1">Overview</h2><p class="c-greet-sub" id="home-sub">Loading…</p><p class="cp-week" id="home-week"></p></div>
+          <div class="c-greet-text"><h2 class="c-title" id="home-title" tabindex="-1">Overview</h2><p class="c-greet-sub"><span id="home-sub">Loading…</span><span class="cp-week" id="home-week"></span></p></div>
           <div class="c-range" id="home-range" role="group" aria-label="Show numbers for"></div>
         </header>
         <div id="home-problem"></div>
         <section class="c-stats" aria-label="Your numbers"><div class="c-stats-grid" id="home-stats" aria-live="polite"><div class="c-stat"><span class="d-skel"></span><span class="d-skel is-big"></span></div><div class="c-stat"><span class="d-skel"></span><span class="d-skel is-big"></span></div><div class="c-stat"><span class="d-skel"></span><span class="d-skel is-big"></span></div><div class="c-stat"><span class="d-skel"></span><span class="d-skel is-big"></span></div></div></section>
         <div class="c-row">
+          <section class="d-card c-act" id="home-chart" aria-labelledby="goal-title">
+            <div class="d-card-head"><h2 id="goal-title">This week</h2></div>
+            <div class="c-act-parts">
+              <div class="c-goal" id="act-goal"></div>
+              <dl class="c-facts" id="home-facts"></dl>
+              <div class="c-act-chart">
+                <div class="c-act-cap"><h3 id="act-title">Sent each day</h3><span id="act-dates"></span></div>
+                <div class="c-act-body" id="act-body"><span class="d-skel is-block"></span></div>
+              </div>
+            </div>
+          </section>
           <div id="home-next"><section class="d-card c-next"><span class="d-skel is-block"></span></section></div>
-          <section class="d-card c-act" id="home-chart" aria-labelledby="act-title">
-            <div class="d-card-head"><h2 id="act-title">Sent each day</h2><span class="d-sub" id="act-dates"></span></div>
-            <div class="c-act-body" id="act-body"><span class="d-skel is-block"></span></div>
-            <div class="c-act-goal" id="act-goal"></div>
+          <div id="home-latest"><section class="d-card c-latest"><span class="d-skel is-block"></span></section></div>
+          <section class="d-card c-services" id="services" aria-labelledby="services-title">
+            <div class="d-card-head"><h2 id="services-title" tabindex="-1">Your services</h2></div>
+            <div id="services-body"></div>
           </section>
         </div>
-        <details class="d-card cp-fold cp-alone" id="services">
-          <summary><h2>Your services</h2><span class="cp-fold-now" id="services-now"></span></summary>
-          <div id="services-body"></div>
-        </details>
       </div>
     </section>
     <section id="applications" data-view hidden aria-labelledby="applications-title">

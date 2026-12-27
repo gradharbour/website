@@ -1,10 +1,12 @@
-// Overview: one monitor. Week, Month and So far drive four numbers and the chart. "Next for you" lists only what needs the customer, each line
-// pointing to the one place that holds it, and under it the newest steps. Then the services. Everything comes from the answers the page
-// has read already (customer-kit.js).
+// Overview: one monitor, laid out as the dashboard of Operations (staff-board.js), with which it shares the ring and the counting
+// (board-parts.js). Week, Month and So far drive four numbers and the chart. "This week" is the goal. "Next for you" lists only what needs the
+// customer, each line pointing to the one place that holds it. Then the newest steps and the services. Everything comes from the answers the
+// page has read already (customer-kit.js).
 import { byId, viewing } from '/portal-shared.js';
 import { clickable, closeSheet, openSheet } from '/dash-detail.js';
-import { chip, el, go, have, me, moment, plural, problem, time, use, weApply, zone } from '/customer-kit.js';
-import { STAGE, ahead, firstReach, jobRow, jobSheet, stepText, stepsOf, toPrepare } from '/customer-job.js';
+import { boardNumbers, ring } from '/board-parts.js';
+import { chip, el, go, have, icon, me, moment, plural, problem, time, use, weApply, zone } from '/customer-kit.js';
+import { ahead, firstReach, jobRow, jobSheet, stepText, stepsOf, toPrepare } from '/customer-job.js';
 
 const DAY = 86400000;
 const root = byId('customer-home');
@@ -17,7 +19,10 @@ function monthStart(day) {
   const first = Date.parse(day.slice(0, 7) + '-01T00:00:00Z');
   return first - Number(new Date(first).toLocaleTimeString('en-IE', { hour: '2-digit', hourCycle: 'h23', timeZone: 'Europe/Dublin' }).slice(0, 2)) * 3600000;
 }
-const empty = (strong, text) => el('div', { class: 'd-empty' }, el('strong', { text: strong }), text ? el('span', { text }) : null);
+const empty = (strong, text, more) => el('div', { class: 'd-empty' }, el('strong', { text: strong }), text ? el('span', { text }) : null, more);
+
+// The icon and colour of what happened, by the step of a role.
+const STEP_ICON = { submitted: ['send', 'info'], reply: ['mail', 'warn'], interview: ['day', 'violet'], offer: ['star', 'good'], rejected: ['no', 'muted'], withdrawn: ['no', 'muted'], declined: ['no', 'muted'], closed: ['no', 'muted'] };
 
 // ---------- What happened, newest first ----------
 // Steps of the roles, answers from the team and finished work. A sent application has a day and no time.
@@ -25,21 +30,21 @@ function events() {
   const list = [];
   const progress = have('progress');
   for (const item of progress.applications) for (const step of stepsOf(item)) if (step.date && step.stage !== 'shortlisted') {
-    list.push({ key: item.id + ' ' + step.stage + ' ' + step.date, date: step.date, tone: STAGE[step.stage]?.[1], title: stepText(item, step), text: item.role + ' at ' + item.company,
+    list.push({ key: item.id + ' ' + step.stage + ' ' + step.date, date: step.date, icon: STEP_ICON[step.stage], title: stepText(item, step), text: item.role + ' at ' + item.company,
       open: (from) => jobSheet(item, from) });
   }
   for (const item of progress.deliverables) if (item.updatedAt && item.status !== 'not_started') {
-    list.push({ key: item.service + ' ' + item.updatedAt, date: item.updatedAt, tone: 'good', title: item.label, text: item.status === 'delivered' ? 'Delivered' : 'In progress', href: '#services' });
+    list.push({ key: item.service + ' ' + item.updatedAt, date: item.updatedAt, icon: ['done', 'good'], title: item.label, text: item.status === 'delivered' ? 'Delivered' : 'In progress', href: '#services' });
   }
   // An answer that came at once, while the customer was writing, is no news.
   for (const item of have('support')?.messages || []) if (item.reply && item.repliedAt !== item.createdAt) {
-    list.push({ key: item.id + ' ' + item.repliedAt, date: item.repliedAt, tone: 'good', title: 'Our team answered you', text: item.message.length > 60 ? item.message.slice(0, 57).trimEnd() + '…' : item.message, href: '#support' });
+    list.push({ key: item.id + ' ' + item.repliedAt, date: item.repliedAt, icon: ['talk', 'info'], title: 'Our team answered you', text: item.message.length > 60 ? item.message.slice(0, 57).trimEnd() + '…' : item.message, href: '#support' });
   }
   return list.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
 }
 
 function eventRow(event, { opener, back } = {}) {
-  const inside = [el('span', { class: 'd-dot', 'data-tone': event.tone || 'info', 'aria-hidden': 'true' }),
+  const inside = [icon(...(event.icon || ['paper', 'info'])),
     el('span', { class: 'cp-row-main' }, el('strong', { text: event.title }), el('span', { text: event.text })), time(event.date), go()];
   return el('li', {}, event.href ? el('a', { class: 'cp-line is-event', href: event.href, onclick: closeSheet }, inside)
     : el('button', { type: 'button', class: 'cp-line is-event', onclick: (click) => event.open({ opener: opener || click.currentTarget, back }) }, inside));
@@ -82,13 +87,23 @@ function greeting(list) {
     el('span', { class: 'c-news-dot', 'aria-hidden': 'true' }), words + ' since your last visit'));
 }
 
-// The week in one line: what we have in hand now, and what went out and came back since Monday. The same rule as the numbers below.
+// The week in one line, in the bar at the top: what we have in hand now, and what went out and came back since Monday.
 function weekLine() {
   const { applications, week, goal } = have('progress');
   const since = Date.parse(week.start);
-  const reached = (stage) => applications.filter((item) => within(firstReach(item, stage), since, Infinity)).length;
-  const hand = applications.filter((item) => ['shortlisted', 'approved'].includes(item.stage)).length;
-  byId('home-week').textContent = 'This week: ' + hand + ' in preparation, ' + reached('submitted') + ' sent, ' + plural(reached('reply'), 'answer') + '.' + (goal ? ' Goal ' + goal + '.' : '');
+  const numbers = boardNumbers(applications, since);
+  const replies = applications.filter((item) => within(firstReach(item, 'reply'), since, Infinity)).length;
+  byId('home-week').textContent = 'This week: ' + numbers.preparing + ' in preparation, ' + numbers.week + ' sent, ' + plural(replies, 'answer') + '.' + (goal ? ' Goal ' + goal + '.' : '');
+}
+
+// The card "This week": the ring toward the weekly goal and three facts. The same whatever the numbers above show.
+function goalCard() {
+  const { applications, week, goal } = have('progress');
+  const since = Date.parse(week.start);
+  const { week: sent, waiting, preparing } = boardNumbers(applications, since);
+  byId('act-goal').replaceChildren(ring(sent, goal, 'sent this week'));
+  const fact = (label, value) => el('div', {}, el('dt', { text: label }), el('dd', { text: String(value) }));
+  byId('home-facts').replaceChildren(...[goal ? fact('Weekly goal', sent < goal ? goal - sent + ' to go' : 'Reached') : null, fact('In preparation', preparing), fact('Awaiting reply', waiting)].filter(Boolean));
 }
 
 // ---------- Next for you ----------
@@ -98,51 +113,54 @@ function nextSteps() {
   const details = have('details');
   const now = Date.now();
   const steps = [];
-  const add = (title, text, target, tone) => steps.push({ title, text, target, tone });
+  const add = (picture, title, text, target, tone) => steps.push({ picture, title, text, target, tone });
   const active = services.filter((item) => item.state === 'active');
   if (details && !details.deletion) {
     const cv = details.items.find((item) => item.key === 'cv');
     const open = details.items.filter((item) => item !== cv && item.required && item.status !== 'done').length;
-    if (cv?.status === 'missing') add('Upload your CV', 'Our team tailors it for each role.', '#cv', 'is-key');
-    if (open && weApply()) add(plural(open, 'detail') + ' to add or update', 'We need them for application forms.', '#profile', 'is-key');
-    if (cv?.status === 'out-of-date') add('Is your CV up to date?', 'It is more than six months old.', '#cv');
+    if (cv?.status === 'missing') add('paper', 'Upload your CV', 'Our team tailors it for each role.', '#cv', 'is-key');
+    if (open && weApply()) add('person', plural(open, 'detail') + ' to add or update', 'We need them for application forms.', '#profile', 'is-key');
+    if (cv?.status === 'out-of-date') add('paper', 'Is your CV up to date?', 'It is more than six months old.', '#cv');
     if (active.some((item) => item.service === 'application-support')) {
-      if (['paused', 'withdrawn'].includes(details.service.mode)) add('Applications are ' + (details.service.mode === 'paused' ? 'paused' : 'stopped'), 'Start again when you want us to continue.', '#applying', 'is-warn');
-      if (!details.service.mode && details.complete) add('Start your applications', 'We have everything we need.', '#applying', 'is-key');
+      if (['paused', 'withdrawn'].includes(details.service.mode)) add('send', 'Applications are ' + (details.service.mode === 'paused' ? 'paused' : 'stopped'), 'Start again when you want us to continue.', '#applying', 'is-warn');
+      if (!details.service.mode && details.complete) add('send', 'Start your applications', 'We have everything we need.', '#applying', 'is-key');
     }
   }
   for (const item of applications.filter(ahead)
     .sort((a, b) => Date.parse(a.interview.start) - Date.parse(b.interview.start))) {
-    add('Interview with ' + item.company, moment(item.interview.start, item.interview.timeZone) + ', ' + zone(item.interview.timeZone),
+    add('day', 'Interview with ' + item.company, moment(item.interview.start, item.interview.timeZone) + ', ' + zone(item.interview.timeZone),
       (event) => jobSheet(item, { opener: event.currentTarget }), 'is-key');
   }
   const booked = sessions.filter((item) => item.status === 'booked' && Date.parse(item.startsAt) > now).sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt))[0];
-  if (booked) add('1-on-1 with our team', moment(booked.startsAt) + ', ' + zone(), '#book');
+  if (booked) add('talk', '1-on-1 with our team', moment(booked.startsAt) + ', ' + zone(), '#book');
   if (details?.deletion) return steps; // they asked us to delete the account: nothing to prepare, to book or to renew
   // An application reached the interview step in the last three weeks and the interview is not over: a 1-on-1 helps to prepare for it.
   const interviews = applications.filter((item) => toPrepare(item) && firstReach(item, 'interview') > now - 21 * DAY);
-  if (!booked && interviews.length) add(interviews.length === 1 ? 'Prepare for ' + interviews[0].company : 'Prepare for ' + plural(interviews.length, 'interview'), 'Book a 1-on-1 with our team.', '#book' + (interviews.length === 1 ? '?job=' + encodeURIComponent(interviews[0].id) : ''));
+  if (!booked && interviews.length) add('talk', interviews.length === 1 ? 'Prepare for ' + interviews[0].company : 'Prepare for ' + plural(interviews.length, 'interview'), 'Book a 1-on-1 with our team.', '#book' + (interviews.length === 1 ? '?job=' + encodeURIComponent(interviews[0].id) : ''));
   if (permission.daysLeft !== null && permission.daysLeft <= 60) {
-    add(permission.daysLeft < 0 ? 'Your permission date has passed' : 'Your permission ends in ' + plural(permission.daysLeft, 'day'), 'From the date you gave us.', '#your-right-to-work', 'is-warn');
+    add('clock', permission.daysLeft < 0 ? 'Your permission date has passed' : 'Your permission ends in ' + plural(permission.daysLeft, 'day'), 'From the date you gave us.', '#your-right-to-work', 'is-warn');
   }
   for (const item of active) if (item.daysLeft <= 14) {
-    add(item.label + (item.daysLeft ? ' ends in ' + plural(item.daysLeft, 'day') : ' ends today'), 'Ask us about renewing.', '#support', 'is-warn');
+    add('clock', item.label + (item.daysLeft ? ' ends in ' + plural(item.daysLeft, 'day') : ' ends today'), 'Ask us about renewing.', '#support', 'is-warn');
   }
   return steps;
 }
 
-function nextCard(list) {
+function nextCard() {
   const steps = nextSteps();
-  const line = ({ title, text, target, tone }) => {
-    const inside = [el('span', { class: 'c-next-text' }, el('strong', { text: title }), el('span', { text })), el('span', { class: 'c-next-go', 'aria-hidden': 'true', text: '›' })];
+  const line = ({ picture, title, text, target, tone }) => {
+    const inside = [icon(picture, tone === 'is-warn' ? 'warn' : picture === 'day' ? 'violet' : 'info'), el('span', { class: 'c-next-text' }, el('strong', { text: title }), el('span', { text })), go()];
     const css = ['c-next-item', tone].filter(Boolean).join(' ');
     return el('li', {}, typeof target === 'string' ? el('a', { class: css, href: target }, inside) : el('button', { type: 'button', class: css, onclick: target }, inside));
   };
-  const latest = list.slice(0, steps.length > 2 ? 2 : 3);
   return el('section', { class: 'd-card c-next', 'aria-labelledby': 'next-title' },
     el('div', { class: 'd-card-head' }, el('h2', { id: 'next-title', text: 'Next for you' }), steps.length ? el('span', { class: 'c-next-count', text: String(steps.length) }) : null),
-    steps.length ? el('ul', { class: 'c-next-list' }, steps.map(line)) : el('p', { class: 'cp-calm', text: 'Nothing needs you right now.' }),
-    latest.length ? [el('h3', { class: 'cp-sub', text: 'Latest' }), el('ul', { class: 'cp-lines' }, latest.map((event) => eventRow(event)))] : null);
+    steps.length ? el('ul', { class: 'c-next-list' }, steps.map(line)) : el('p', { class: 'cp-calm', text: 'Nothing needs you right now.' }));
+}
+function latestCard(list) {
+  return el('section', { class: 'd-card c-latest', 'aria-labelledby': 'latest-title' },
+    el('div', { class: 'd-card-head' }, el('h2', { id: 'latest-title', text: 'Latest' })),
+    list.length ? el('ul', { class: 'cp-lines' }, list.slice(0, 3).map((event) => eventRow(event))) : el('p', { class: 'cp-calm', text: 'News about your applications appears here.' }));
 }
 
 // ---------- The numbers and the chart ----------
@@ -160,23 +178,13 @@ const roll = (scope) => requestAnimationFrame(() => {
   void scope.offsetWidth;
   for (const column of scope.querySelectorAll('.c-odo-col')) column.style.setProperty('--d', column.dataset.to);
 });
-// The arrow is built as SVG elements: the page never turns text into HTML (Trusted Types, server/security.mjs).
-function arrowIcon() {
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-  path.setAttribute('d', 'M8 16 16 8M9 8h7v7');
-  svg.append(path);
-  return svg;
-}
-
 const sentAt = (item) => firstReach(item, 'submitted');
 const within = (at, from, to) => at !== null && at >= from && at < to;
 const CARDS = [
-  ['submitted', 'Applications sent', ''],
-  ['reply', 'Employer replies', 'An interview or an offer also counts as a reply.'],
-  ['interview', 'Interviews', 'An offer also counts, because it comes after an interview.'],
-  ['offer', 'Offers', ''],
+  ['submitted', 'Applications sent', '', 'send', 'info'],
+  ['reply', 'Employer replies', 'An interview or an offer also counts as a reply.', 'mail', 'warn'],
+  ['interview', 'Interviews', 'An offer also counts, because it comes after an interview.', 'day', 'violet'],
+  ['offer', 'Offers', '', 'star', 'good'],
 ];
 
 // The roles behind a number or a bar. rows: [{ item, at }].
@@ -232,7 +240,7 @@ for (const [key, label] of RANGES) {
 
 // how: 'first' when the page opens, 'switch' for another range, 'quiet' when newer numbers arrive.
 function paintNumbers(how) {
-  const { applications, week, goal } = have('progress');
+  const { applications, week } = have('progress');
   const now = Date.now();
   const thisWeek = Date.parse(week.start); // Monday 00:00 Irish time, the same week as the reports
   const month = monthStart(irishDay(now));
@@ -244,7 +252,7 @@ function paintNumbers(how) {
   const sentCount = reached('submitted').length;
   const before = range === 'all' ? null : sent.filter((item) => within(sentAt(item), range === 'week' ? thisWeek - 7 * DAY : monthStart(irishDay(month - DAY)), from)).length;
   const grid = byId('home-stats');
-  grid.replaceChildren(...CARDS.map(([stage, title, note]) => {
+  grid.replaceChildren(...CARDS.map(([stage, title, note, picture, tone]) => {
     const rows = reached(stage);
     const count = rows.length;
     const start = shown[stage] ?? (how === 'first' ? 0 : count);
@@ -252,9 +260,8 @@ function paintNumbers(how) {
     const sub = stage === 'submitted'
       ? range === 'all' ? (sent.length ? 'since ' + shortDay(first) : 'none yet') : !count && !before ? words : (count > before ? 'up from ' : count < before ? 'down from ' : 'same as ') + before + (range === 'week' ? ' last week' : ' last month')
       : range === 'all' && sentCount && count ? Math.round((count / sentCount) * 100) + '% of applications sent' : words;
-    const tile = el('div', { class: 'c-stat' + (stage === 'submitted' ? ' is-lead' : ''), 'data-stage': stage },
-      el('div', { class: 'c-stat-top' }, el('span', { class: 'c-stat-label', text: title }), el('span', { class: 'c-stat-go', 'aria-hidden': 'true' }, arrowIcon())),
-      el('p', { class: 'c-stat-num' }, odometer(count, start)), el('p', { class: 'c-stat-sub', text: sub }));
+    const tile = el('div', { class: 'c-stat', 'data-stage': stage }, icon(picture, tone),
+      el('p', { class: 'c-stat-num' }, odometer(count, start)), el('p', { class: 'c-stat-label', text: title }), el('p', { class: 'c-stat-sub', text: sub }));
     return clickable(tile, () => rolesSheet({ title, kicker: sheetWords, rows, opener: tile, note: ['Counted by the first date each application reached this step or a later one.', note].filter(Boolean).join(' ') }),
       title + ' ' + words + ': ' + count + '. Show them');
   }));
@@ -268,7 +275,9 @@ function paintNumbers(how) {
   const body = byId('act-body');
   // An empty range says so instead of drawing a row of empty bars, and one or two weeks are said in words: that is no chart yet.
   const show = (bar, opener) => rolesSheet({ title: 'Applications sent', kicker: bar.name, rows: bar.rows, opener });
-  body.replaceChildren(!list.some((bar) => bar.rows.length) ? empty(sent.length ? 'None sent ' + words : 'No applications sent yet', sent.length ? '' : 'They appear here as our team sends them.')
+  body.replaceChildren(!list.some((bar) => bar.rows.length) ? (sent.length
+    ? empty('None sent ' + words, '', el('button', { type: 'button', class: 'cp-link', text: 'Show all so far', onclick: () => { const all = rangeButtons.querySelector('[data-key="all"]'); all.click(); all.focus(); } }))
+    : empty('No applications sent yet', 'They appear here as our team sends them.'))
     : list.length < 3 ? el('div', { class: 'd-empty' }, el('p', {}, list.flatMap((bar, index) => [index ? ' · ' : '', bar.name + ': ', bar.rows.length ? el('button', { type: 'button', class: 'c-link-btn', text: plural(bar.rows.length, 'application'), onclick: (event) => show(bar, event.currentTarget) }) : 'none'])))
     : el('ol', { class: 'c-bars' + (list.length > 8 ? ' is-dense' : ''), style: { '--n': list.length }, 'aria-label': 'Applications sent ' + words }, list.map((bar, index) => {
       const count = bar.rows.length;
@@ -285,12 +294,6 @@ function paintNumbers(how) {
     body.classList.add('is-swap');
     if (how === 'first') body.classList.add('is-first');
   }
-
-  const done = list.reduce((sum, bar) => sum + bar.rows.length, 0);
-  byId('act-goal').replaceChildren(...(range === 'week' && goal ? [el('div', { class: 'd-goal' },
-    el('div', { class: 'd-goal-row' }, el('span', { text: 'Weekly goal' }), el('span', { text: done + ' of ' + goal + (done < goal ? ' · ' + (goal - done) + ' to go' : ' · reached') })),
-    el('div', { class: 'd-track', role: 'progressbar', 'aria-label': 'Weekly goal', 'aria-valuemin': '0', 'aria-valuemax': String(goal), 'aria-valuenow': String(Math.min(done, goal)) },
-      el('span', { style: { width: Math.min(100, Math.round((done / goal) * 100)) + '%' } })))] : []));
 }
 
 // ---------- Services ----------
@@ -302,8 +305,6 @@ function servicesCard({ services, deliverables }) {
   const past = services.filter((item) => item.state !== 'active');
   const begun = deliverables.filter((item) => item.status !== 'not_started');
   const left = (item) => (item.daysLeft ? plural(item.daysLeft, 'day') + ' left' : 'Ends today');
-  byId('services-now').textContent = active.length === 1 ? active[0].label + ' · ' + left(active[0]).toLowerCase() : active.length ? active.length + ' active'
-    : begun.length ? begun.map((item) => item.label + ' · ' + WORK[item.status][0].toLowerCase()).join(', ') : 'None active';
   const service = (item) => {
     const running = item.state === 'active';
     // The time left as a bar: the share of the days from the start to the end, today included.
@@ -334,7 +335,9 @@ function paintWords() {
   const list = events();
   greeting(list);
   weekLine();
-  byId('home-next').replaceChildren(nextCard(list));
+  goalCard();
+  byId('home-next').replaceChildren(nextCard());
+  byId('home-latest').replaceChildren(latestCard(list));
 }
 function paint(progress) {
   const how = painted || calm() ? 'quiet' : 'first';

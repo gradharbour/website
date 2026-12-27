@@ -99,7 +99,7 @@ assert.deepEqual(await own(bob), []);
 assert.equal((await call(services('', 'alice'), { headers: admin })).services[0].note, 'Paid by bank transfer');
 assert.equal((await call('/api/staff/candidates/alice/progress', { headers: admin })).services[0].id, cv.id);
 assert.deepEqual(plain((await call(services('', 'alice'), { headers: owner })).catalogue.map((item) => item.service)),
-  ['application-support', 'job-search', 'interview-prep', 'cv-rewrite', 'linkedin', 'career-launch']);
+  ['application-support', 'linkedin', 'linkedin-posts', 'hr-outreach', 'job-search', 'interview-prep', 'cv-rewrite', 'career-launch']);
 console.log('Passed giving access: dates, days left, the owner\'s record, and the customer\'s own view without team notes.');
 
 // 3. Wrong input changes nothing.

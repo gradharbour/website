@@ -34,7 +34,7 @@ const AUTOMATION_NEVER_RED = ['replies', 'interviews'];
 // 2026, F8). Sources, kinds and WhatsApp reasons have no fixed list and take any text. A function, because the lists live in modules
 // that come later in the bundle.
 const automationFilterValues = () => ({
-  'service.granted': { service: [...SERVICE_ACCESS].map(([value, label]) => ({ value, label })) },
+  'service.granted': { service: SERVICE_CATALOGUE.map((item) => ({ value: item.id, label: serviceChoiceName(item) })) },
   'scrape.finished': { result: [{ value: 'ok', label: 'Finished' }, { value: 'failed', label: 'Failed' }] },
   'applydesk.needs_person': { reason: QUEUE_REASONS.map((value) => ({ value, label: APPLYDESK_REASON_TEXT[value] || value })) },
 });

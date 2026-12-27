@@ -48,11 +48,11 @@ const refunds = text(page['refunds.html']);
 assert.ok(refunds.includes('If you buy online, consumer law gives you a 14-day cancellation period, starting on the day you agree to the service.'));
 assert.ok(refunds.includes('If you ask us to start within the cancellation period and then cancel, you pay only for the work already done.'));
 
-// Dashboard tour: pin 2 sits on "Next for you" (left column), pin 3 on "Sent each day" (the chart on the right).
+// Dashboard tour: pin 2 sits on "Next for you" (right column), pin 3 on "Sent each day" (the chart in the middle).
 const css = await read('dist/site-v3.css');
 const pin = (n) => { const m = new RegExp(`\\.v3-pin\\[data-pin="${n}"\\] \\{ left: ([\\d.]+)%; top: ([\\d.]+)%; \\}`).exec(css); assert.ok(m, 'pin ' + n); return { left: +m[1], top: +m[2] }; };
-assert.ok(pin(2).left < 40, 'pin 2 is on the next steps card');
-assert.ok(pin(3).left > 45, 'pin 3 is on the daily chart');
+assert.ok(pin(2).left > 65, 'pin 2 is on the next steps card');
+assert.ok(pin(3).left > 34 && pin(3).left < 63, 'pin 3 is on the daily chart');
 assert.match(page['dashboard-tour.html'], /<span class="v3-num" aria-hidden="true">2<\/span><p>Your next steps[\s\S]*<span class="v3-num" aria-hidden="true">3<\/span><p>Applications sent each day/);
 
 // H17. One rule for every page: a page is either indexed (a canonical link to itself, listed in the sitemap) or noindex
@@ -161,8 +161,12 @@ assert.ok(full.includes('These companies may handle data outside the European Ec
 assert.ok(!/Cloudflare and Google may handle data/.test(full), 'the transfer line covers every service, not two');
 
 // FAQ: "Can I buy just one service?" names every service on /services, on the page and in its search data.
-const services = [...page['services.html'].matchAll(/<article class="v3-card v5-service[^"]*" id="[^"]+">\s*<span[^>]*><\/span>\s*<h3>([^<]+)<\/h3>/g)].map((m) => m[1]);
-assert.equal(services.length, 6, 'six services on /services');
+const services = [...page['services.html'].matchAll(/<article class="v3-card v5-service[^"]*" id="[^"]+">\s*<span[^>]*><svg.*?<\/svg><\/span>\s*<h3>([^<]+)<\/h3>/g)].map((m) => m[1]);
+assert.deepEqual(services, ['Application Support', 'LinkedIn Profile Optimisation', 'LinkedIn Daily Posts', 'HR Email Outreach'], 'the four services on /services');
+// Four services since 27 Dec 2026: no public page offers interview help, and a tailored CV is part of Application Support, not a service of its own.
+for (const name of ['index', 'services', 'faq', 'contact', 'book', 'about', 'fit-check', 'dashboard-tour']) {
+  assert.doesNotMatch(await read('dist/' + name + '.html'), /Interview preparation|Career Launch Package|CV Rewrite|Job Search Support|mock interview|interview (?:help|support)|ready for interviews/i, name + ' offers the four services only');
+}
 const shown = /<summary>Can I buy just one service\?<\/summary><p>(.*?)<\/p>/.exec(page['faq.html'])?.[1] || '';
 const data = JSON.parse(/<script type="application\/ld\+json">([^<]+)<\/script>/.exec(page['faq.html'])[1]).mainEntity
   .find((item) => item.name === 'Can I buy just one service?').acceptedAnswer.text;
@@ -176,7 +180,7 @@ assert.ok(seed.includes("['one-service', 'services', 'Can I buy just one service
 // Prices: every page says a price comes in a written quote, after the call (book-call.html: "Any quote comes to you in
 // writing afterwards"). The home page no longer says prices are agreed on the call.
 assert.doesNotMatch(await read('dist/index.html'), /Prices are agreed on your free intro call/);
-assert.match(await read('dist/index.html'), /Pick the help you need\. Every price comes in a written quote\./);
+assert.match(await read('dist/index.html'), /talk everything through with you first\. Every price comes in a written quote\./);
 
 // G19. Company details: empty, nothing shows on the live site; saved, the footer and "Who we are" show them; on a
 // local preview an empty field shows a TODO. The pages keep the empty slots for them.

@@ -163,15 +163,16 @@
 .v3-tour-shot { margin: 0; }
 .v3-tour-frame { position: relative; overflow: hidden; border: 1px solid var(--v3-line); border-radius: var(--v3-radius); background: #f1f3f2; box-shadow: 0 24px 60px -28px #1a1a1d40; }
 .v3-tour-frame img { display: block; width: 100%; height: auto; }
-.v3-tour-frame .v3-tag { position: absolute; top: 12px; right: 12px; }
+.v3-tour-frame .v3-tag { position: absolute; bottom: 6px; left: 12px; }
+.v3-tour-frame .v3-pin[data-pin="3"] ~ .v3-tag { bottom: 9%; right: 5%; left: auto; } /* the free corner of the services card */
 .v3-pin { position: absolute; display: grid; place-items: center; width: 32px; height: 32px; translate: -50% -50%; border: 2px solid #fff; border-radius: 50%; background: var(--v3-teal); color: #fff; font-weight: 700; font-size: 15px; font-variant-numeric: tabular-nums; box-shadow: 0 4px 12px #1a1a1d40; }
 /* Hotspot places on the tour screenshots. They live here because the pages allow no style attributes (security.mjs). */
 /* Dark mode: dark numbers on the light blue, as .v3-num does. White on it was 2.83:1 (QA 17 Dec H16); this is over 6:1. */
 :root[data-theme="dark"] .v3-pin { color: #131316; }
-.v3-pin[data-pin="1"] { left: 11.2%; top: 40.6%; }
-.v3-pin[data-pin="2"] { left: 16.5%; top: 55.8%; }
-.v3-pin[data-pin="3"] { left: 72%; top: 63%; }
-.v3-pin[data-pin="4"] { left: 92.5%; top: 30%; }
+.v3-pin[data-pin="1"] { left: 62%; top: 19%; }
+.v3-pin[data-pin="2"] { left: 86%; top: 36%; }
+.v3-pin[data-pin="3"] { left: 47.5%; top: 41.8%; }
+.v3-pin[data-pin="4"] { left: 92%; top: 31%; }
 .v3-tour-notes { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
 .v3-tour-notes li { display: flex; gap: 12px; align-items: center; padding: 16px; border: 1px solid var(--v3-line); border-radius: 16px; background: var(--v3-card); }
 .v3-tour-notes .v3-num { flex: 0 0 auto; margin: 0; }
@@ -912,9 +913,45 @@ main.section:has(> .gh-motion-card) { padding-top: clamp(16px, 2.5vw, 28px); }
 .gh-v3 .gh-quiz-error:empty { min-height: 0; margin-top: 0; }
 .gh-v3 .gh-quiz-nav { margin-top: 8px; }
 
-/* Four service cards on the homepage: four across on wide screens, two by two on tablets. */
-@media (min-width: 1100px) { .gh-v3 .v3-plan-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
-@media (min-width: 768px) and (max-width: 1099px) { .gh-v3 .v3-plan-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* Four services. Home: four cards of one kind in a row, two by two on tablets. Services page: the main one on top, three below. */
+.gh-v3 .v3-plan-grid.v9-services { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+.gh-v3 .v9-services > .v7-plan > .v7-icon { width: 42px; height: 42px; margin-bottom: 14px; }
+.gh-v3 .v9-services > .v7-plan > .v7-icon svg { width: 21px; height: 21px; }
+.gh-v3 .v9-services > .v7-plan > h3 { margin: 0 0 4px; }
+.gh-v3 .v9-services > .v7-plan > .v3-tag-inline { position: absolute; top: 24px; right: 18px; left: auto; margin: 0; padding: 5px 11px; }
+.gh-v3 .v9-services > .v7-plan > .v5-card-more { min-height: 0; }
+@media (max-width: 1023px) { .gh-v3 .v3-plan-grid.v9-services { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; } }
+.gh-v3 .v5-service-grid.v9-all { grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 900px) { .gh-v3 .v5-service-grid.v9-all { grid-template-columns: repeat(3, minmax(0, 1fr)); } .gh-v3 .v9-all > .v3-plan-featured { grid-column: 1 / -1; } }
+@media (min-width: 640px) { .gh-v3 .v9-all > .v3-plan-featured .v3-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* Compact (Akshay, 27 Dec): the icon beside the title, short lines, the links of the main card on one row. */
+.gh-v3 .v9-all > .v5-service { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 12px; align-items: center; align-content: start; }
+.gh-v3 .v9-all > .v5-service > * { grid-column: 1 / -1; }
+.gh-v3 .v9-all > .v5-service > .v7-icon { grid-column: 1; width: 42px; height: 42px; margin: 0; }
+.gh-v3 .v9-all > .v5-service > h3 { grid-column: 2; margin: 0; padding: 0; }
+.gh-v3 .v9-all > .v5-service > p { margin: 10px 0 0; }
+.gh-v3 .v9-all > .v5-service > .v5-service-link { margin: 0; padding: 0; }
+.gh-v3 .v9-foot { display: flex; flex-wrap: wrap; align-items: center; column-gap: 28px; }
+.gh-v3 .v9-foot > .v3-more { margin: 0; }
+.gh-v3 .v9-foot > .v3-more[open] { flex-basis: 100%; }
+.gh-v3 .v9-foot > .v5-service-link { margin: 0; padding: 0; }
+@media (min-width: 768px) { .gh-v3 .v9-foot > .v5-service-link { margin-left: auto; } }
+@media (max-width: 767px) { .gh-v3 .v9-foot > .v5-service-link { flex-basis: 100%; } }
+/* Tablets (Akshay, 27 Dec): on the services page the three smaller services stand side by side under the main one. */
+@media (min-width: 768px) and (max-width: 899px) {
+  .gh-v3 .v5-service-grid.v9-all { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .gh-v3 .v9-all > .v3-plan-featured { grid-column: 1 / -1; }
+}
+/* Phones (Akshay, 27 Dec): the services stand in one row that slides sideways, and the edge of the next card shows that there is more. */
+@media (max-width: 767px) {
+  .gh-v3 :is(.v3-plan-grid.v9-services, .v5-service-grid.v9-all) {
+    display: flex; align-items: stretch; gap: 12px; margin: -10px calc(50% - 50vw) -22px; padding: 10px 18px 34px;
+    overflow: auto hidden; overscroll-behavior-x: contain; scroll-snap-type: x mandatory; scroll-padding-inline: 18px; scrollbar-width: none;
+  }
+  .gh-v3 :is(.v9-services, .v9-all)::-webkit-scrollbar { display: none; }
+  .gh-v3 :is(.v9-services, .v9-all) > * { flex: 0 0 min(84%, 340px); align-self: stretch; height: auto; scroll-snap-align: start; }
+  .gh-v3 .v9-services > .v7-plan { display: flex; align-items: flex-start; flex-basis: min(74%, 300px); }
+}
 
 @media (max-width: 767px) {
   /* Service cards on phones: the icon sits beside the title instead of on a row of its own. */

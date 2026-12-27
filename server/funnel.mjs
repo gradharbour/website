@@ -18,6 +18,7 @@ const FUNNEL_BLOCKERS = new Map([
   ['no_time', 'No time to search and apply'],
   ['other', 'Something else'],
 ]);
+// The fit check suggests Application Support or the LinkedIn profile. The other names stay for the leads that were given them.
 const FUNNEL_SERVICES = new Map([
   ['cv', 'CV Rewrite'],
   ['linkedin', 'LinkedIn Profile Optimisation'],
@@ -75,10 +76,8 @@ function scoreFunnelLead(input, at = new Date()) {
 // Suggests one of GradHarbour's own services from the blocker and dates. It never reads the permission type.
 function recommendFunnelService(blocker, graduationDate, at = new Date()) {
   const grad = funnelMonths(graduationDate, at);
-  if (blocker === 'resume') return 'cv';
-  if (blocker === 'no_time') return 'application-support';
   if (blocker === 'other' && grad !== null && grad > 6) return 'linkedin';
-  return 'career-launch-package';
+  return 'application-support';
 }
 
 // Intro-call slots: 30 minutes, Monday to Friday 10:00-18:00 Europe/Dublin, next 14 weekdays.

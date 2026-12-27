@@ -873,13 +873,17 @@ const card = (id) => '[data-customer="' + id + '"]';
     await page.sees('.cd-ws-status', 'LinkedIn Profile Optimisation ended today.');
     assert.equal(one("SELECT removed_by FROM customer_services WHERE id = 'svc-ada-linkedin'").removed_by, 'owner@example.com');
     await page.click('.cd-ws .cd-fold > summary', 'Give a service');
-    for (const name of ['Interview preparation', 'CV Rewrite']) await page.click('.cd-picks label', name);
+    // The four on offer stand open; the older ones wait behind a line of their own.
+    await page.sees('.cd-picks label', 'Application Support');
+    assert.deepEqual(await texts(page, '.cd-picks label'), ['Application Support', 'LinkedIn Profile Optimisation', 'LinkedIn Daily Posts', 'HR Email Outreach']);
+    await page.click('.cd-ws .cd-form summary', 'Older services');
+    for (const name of ['HR Email Outreach', 'CV Rewrite']) await page.click('.cd-picks label', name);
     await page.pick('.cd-ws .cd-form [name="purchasedOn"]', day(-1));
     await page.click('.cd-ws .cd-form button', '1 month');
     await page.click('.cd-ws .cd-form button', 'Give');
     await page.sees('.cd-ws-status', 'given until');
     assert.deepEqual(sql.prepare("SELECT service, expires_on FROM customer_services WHERE candidate_id = 'ada' AND purchased_on = ? ORDER BY service").all(day(-1)).map((item) => ({ ...item })),
-      [{ service: 'cv-rewrite', expires_on: '2027-01-22' }, { service: 'interview-prep', expires_on: '2027-01-22' }]);
+      [{ service: 'cv-rewrite', expires_on: '2027-01-22' }, { service: 'hr-outreach', expires_on: '2027-01-22' }]);
     await page.sees('.cd-ws-side .cd-drop', '3 services');
     // The work under a service, and what the customer reads about it.
     await page.run(`[...document.querySelectorAll('.cd-ws .cd-ws-card')].at(-1).querySelector('summary').click()`);

@@ -12,7 +12,7 @@ const plain = (value) => JSON.parse(JSON.stringify(value));
 // 1. One catalogue: unique ids, aliases that clash with nothing, and SERVICE_ACCESS built from it.
 const access = runInNewContext(await read('service-access.mjs') + '\n;({ SERVICE_CATALOGUE, SERVICE_ACCESS, serviceIdFor, serviceOnSale });', {});
 const ids = plain(access.SERVICE_CATALOGUE.map((service) => service.id));
-assert.deepEqual(ids, ['application-support', 'job-search', 'interview-prep', 'cv-rewrite', 'linkedin', 'career-launch']);
+assert.deepEqual(ids, ['application-support', 'linkedin', 'linkedin-posts', 'hr-outreach', 'job-search', 'interview-prep', 'cv-rewrite', 'career-launch']);
 assert.deepEqual(plain([...access.SERVICE_ACCESS]), plain(access.SERVICE_CATALOGUE.map((service) => [service.id, service.name])));
 const keys = plain(access.SERVICE_CATALOGUE.flatMap((service) => [service.id, ...service.aliases]));
 assert.equal(new Set(keys).size, keys.length, 'an id or alias names one service only');
@@ -21,8 +21,22 @@ for (const [key, id] of [['cv', 'cv-rewrite'], ['career-launch-package', 'career
   assert.equal(access.serviceIdFor(key), id);
 }
 assert.equal(access.serviceIdFor('pricing'), null);
-assert.equal(access.serviceOnSale('cv-rewrite'), true);
+assert.deepEqual(ids.filter((id) => access.serviceOnSale(id)), ['application-support', 'linkedin', 'linkedin-posts', 'hr-outreach'], 'four services are on offer');
 assert.equal(access.serviceOnSale('nonsense'), false);
+// The website and Operations offer the same services, always (Akshay, 27 Dec 2026). A service that is added, renamed or taken off
+// sale changes in every one of these places in the same pull request.
+const offered = plain(access.SERVICE_CATALOGUE.filter((service) => service.onSale).map(({ id, name }) => [id, name]));
+assert.deepEqual(offered.map(([id]) => id), ids.slice(0, offered.length), 'what is on offer stands first');
+const page = (name) => read('../dist/' + name);
+const pairs = (text, pattern) => [...text.matchAll(pattern)].map((match) => [match[1], match[2]]);
+assert.deepEqual(pairs(await page('index.html'), /href="\/services#([a-z-]+)">(?:(?!<\/a>)[\s\S])*?<h3>([^<]+)<\/h3>/g), offered, 'the cards on the home page');
+assert.deepEqual(pairs(await page('services.html'), /<article class="v3-card v5-service[^"]*" id="([a-z-]+)">[\s\S]*?<h3>([^<]+)<\/h3>/g), offered, 'the services page');
+for (const name of ['contact.html', 'book.html']) {
+  const options = pairs(await page(name), /<option value="([a-z-]+)">([^<]+)<\/option>/g).filter(([id]) => access.serviceIdFor(id));
+  assert.deepEqual(options.sort(), [...offered].sort(), 'the choices in ' + name);
+}
+const covers = /const COVERS = \{([\s\S]*?)\};/.exec(await page('staff-customer-services.js'))[1];
+for (const id of ids) assert.match(covers, new RegExp("(?:^|[\\s,])'?" + id + "'?: '"), id + ' says in Operations what the team does');
 
 // 2. The facts and their hash. /api/version carries the hash, so a release that changes a fact is easy to see.
 const env = { GRADHARBOUR_ACCOUNT_ORIGIN: 'https://gradharbour.example' };
@@ -39,7 +53,7 @@ const manifest = plain(facts.factsManifest());
 assert.deepEqual(Object.keys(manifest), ['area', 'retentionDays', 'services', 'booking', 'support']);
 assert.deepEqual(manifest.booking, { minutes: 30, days: [1, 2, 3, 4, 5], start: '10:00', end: '18:00' });
 assert.deepEqual(manifest.support, support);
-assert.equal(manifest.services.length, 6);
+assert.equal(manifest.services.length, 8);
 assert.equal(version.facts, createHash('sha256').update(JSON.stringify(manifest)).digest('hex').slice(0, 16), 'the live hash is the hash of these facts');
 assert.equal(await facts.factsHash(), version.facts);
 // The default email is written once in the worker's own code (the pilot inbox is an identity check, not a fact).

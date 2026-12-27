@@ -4,18 +4,24 @@
 // who removed it and when, so the customer and the team still see the history. Every change goes to the activity log.
 
 // The one list of services. A new service is a new line here; the table needs no migration. onSale: shown on /services.
+// What is on offer stands first. The website and every list in Operations follow this one: server/check-facts.mjs compares them.
+// Four are on offer since 27 Dec 2026: a CV tailored to every job is part of Application Support. The others stay for the customers who have them.
 // aliases: the keys that forms and stored rows use for the same service, such as 'cv' on the contact form.
 // server/check-knowledge-drift.mjs fails when another service list uses a key that is not here.
 const SERVICE_CATALOGUE = [
   { id: 'application-support', name: 'Application Support', onSale: true, aliases: [] },
-  { id: 'job-search', name: 'Job Search Support', onSale: true, aliases: [] },
-  { id: 'interview-prep', name: 'Interview preparation', onSale: true, aliases: ['interview'] },
-  { id: 'cv-rewrite', name: 'CV Rewrite', onSale: true, aliases: ['cv'] },
   { id: 'linkedin', name: 'LinkedIn Profile Optimisation', onSale: true, aliases: [] },
-  { id: 'career-launch', name: 'Career Launch Package', onSale: true, aliases: ['career-launch-package'] },
+  { id: 'linkedin-posts', name: 'LinkedIn Daily Posts', onSale: true, aliases: [] },
+  { id: 'hr-outreach', name: 'HR Email Outreach', onSale: true, aliases: [] },
+  { id: 'job-search', name: 'Job Search Support', onSale: false, aliases: [] },
+  { id: 'interview-prep', name: 'Interview preparation', onSale: false, aliases: ['interview'] },
+  { id: 'cv-rewrite', name: 'CV Rewrite', onSale: false, aliases: ['cv'] },
+  { id: 'career-launch', name: 'Career Launch Package', onSale: false, aliases: ['career-launch-package'] },
 ];
 const SERVICE_ACCESS = new Map(SERVICE_CATALOGUE.map(({ id, name }) => [id, name]));
 const serviceIdFor = (key) => SERVICE_CATALOGUE.find((service) => service.id === key || service.aliases.includes(key))?.id || null;
+// The name in a list the team chooses from: a service we no longer offer says so.
+const serviceChoiceName = ({ name, onSale }) => (onSale ? name : name + ' (no longer offered)');
 const serviceOnSale = (id) => SERVICE_CATALOGUE.some((service) => service.id === id && service.onSale);
 const ACCESS_VIEWS = new Set(['active', 'ending', 'expired', 'removed', 'all']);
 const ACCESS_ENDING_DAYS = 30;
@@ -316,7 +322,7 @@ async function liveAccessByCustomer(db, today) {
 }
 
 function serviceAccessList() {
-  return [...SERVICE_ACCESS].map(([service, label]) => ({ service, label }));
+  return SERVICE_CATALOGUE.map(({ id, name, onSale }) => ({ service: id, label: name, onSale }));
 }
 
 async function staffAccessRoute(request, env, url, user) {

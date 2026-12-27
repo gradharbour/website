@@ -55,10 +55,10 @@ const at = new Date('2026-12-07T09:00:00Z');
 assert.equal(funnel.scoreFunnelLead({ visaType: 'Stamp 1G', permissionEnd: '2027-08-01', graduationDate: '2026-10-01', targetRole: 'Data Analyst', phone: '+353 87 123 4567' }, at), 96);
 assert.equal(funnel.scoreFunnelLead({ visaType: 'Not sure', targetRole: 'any' }, at), 13);
 assert.equal(funnel.scoreFunnelLead({ visaType: 'Graduate Route', permissionEnd: '2026-12-01', targetRole: 'Analyst' }, at), 40);
-assert.equal(funnel.recommendFunnelService('resume', null, at), 'cv');
+assert.equal(funnel.recommendFunnelService('resume', null, at), 'application-support');
 assert.equal(funnel.recommendFunnelService('no_time', null, at), 'application-support');
 assert.equal(funnel.recommendFunnelService('other', '2027-09-01', at), 'linkedin');
-assert.equal(funnel.recommendFunnelService('sponsorship', null, at), 'career-launch-package');
+assert.equal(funnel.recommendFunnelService('sponsorship', null, at), 'application-support');
 
 // Europe/Dublin slots: 16 per weekday, none at weekends, and the UTC time moves with summer time.
 const winter = funnel.introCallSlotsForDay('2027-03-26');
@@ -106,7 +106,7 @@ await call('/api/fit-check', { method: 'POST', data: { ...answers, blocker: 'mon
 await call('/api/fit-check', { method: 'POST', data: answers, headers: { origin: 'https://evil.example' } }, 403);
 const lead = await call('/api/fit-check', { method: 'POST', data: answers }, 201);
 assert.match(lead.leadId, /^[0-9a-f-]{36}$/);
-assert.equal(lead.recommendedService, 'career-launch-package');
+assert.equal(lead.recommendedService, 'application-support');
 const stored = sql.prepare('SELECT * FROM funnel_leads WHERE id = ?').get(lead.leadId);
 assert.equal(stored.utm_source, 'linkedin');
 assert.equal(stored.landing_page, '/fit-check?utm_source=linkedin');

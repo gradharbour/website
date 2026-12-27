@@ -50,7 +50,8 @@ function nothing(kind, filtered) {
   const [title, text] = filtered ? ['No role fits', 'Try another word or step.']
     : kind === 'applied' ? ['No applications yet', 'Each one appears here as soon as it is sent.']
       : ['Nothing in preparation right now', 'New roles appear here while we prepare them.'];
-  return el('li', { class: 'empty' }, el('strong', { text: title }), ' ', el('span', { text }));
+  return el('li', { class: 'empty' }, el('strong', { text: title }), ' ', el('span', { text }),
+    filtered ? el('button', { type: 'button', class: 'cp-link', text: 'Show all roles', onclick: () => { tools.reset(); paint(); tools.elements.q.focus(); } }) : null);
 }
 
 for (const button of kinds) button.addEventListener('click', () => {
@@ -72,7 +73,7 @@ function follow() {
   if (!item) {
     history.replaceState(null, '', '#applications');
     closeRole();
-    toast('This role is not in your list any more.');
+    toast('This role is not in your list any more.', false);
     return;
   }
   chosen = applied(item) ? 'applied' : 'preparing';

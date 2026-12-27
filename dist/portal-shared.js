@@ -62,10 +62,12 @@ export async function api(path, { method = 'GET', data, body, headers = {}, time
   return result;
 }
 
-export function tell(element, text, error = false) {
+// done: it worked, and a tick beside the words says so (customer-board.css).
+export function tell(element, text, error = false, done = false) {
   element.textContent = text;
   element.hidden = false;
   element.toggleAttribute('data-error', error);
+  element.toggleAttribute('data-done', done && !error);
 }
 
 export async function run(form, feedback, operation) {

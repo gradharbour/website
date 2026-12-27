@@ -25,7 +25,7 @@ const SURFACES = [['bot', 'WhatsApp replies'], ['bot-system', 'Bot system messag
 const USES = { question: ['faq', 'policy'], legal_anchor: ['policy'], service_id: ['service'], channel: ['template'], subject: ['template'],
   bot_mode: ['faq', 'fact', 'policy', 'service'], match: ['faq', 'fact', 'policy', 'service'] };
 
-const wf = { me: null, steps: null, loadedAt: 0, entries: [], library: 0, facts: null, services: null, loaded: false, customer: '', load: 0, listError: '' };
+const wf = { me: null, steps: null, loadedAt: 0, entries: [], library: 0, facts: null, services: null, serviceChoices: [], loaded: false, customer: '', load: 0, listError: '' };
 // The customer switcher (Workflow for): whole team, or one paying customer's own workflow. Kept for this browser tab.
 const CUSTOMER_KEY = 'gh-wf-customer';
 const TEAM_WIDE = ['Team-wide', 'muted'];
@@ -229,7 +229,7 @@ async function loadLibrary(feedback = byId('kb-feedback')) {
     wf.entries = data.entries;
     wf.library = data.library;
     wf.facts = data.facts;
-    wf.services = data.services;
+    wf.services = data.services; wf.serviceChoices = data.serviceChoices || [];
     wf.loaded = true;
     paintLibrary();
     return true;
@@ -291,7 +291,8 @@ function editor(start) {
   const short = el('textarea', { name: 'short', rows: '2', maxlength: '400' });
   short.value = entry?.short || '';
   const legal = el('input', { name: 'legal_anchor', type: 'text', maxlength: '120', value: entry?.legal_anchor || '' });
-  const service = el('input', { name: 'service_id', type: 'text', maxlength: '40', value: entry?.service_id || '' });
+  const offered = wf.serviceChoices, own = entry?.service_id || '';
+  const service = selectFrom('service_id', [['', 'Choose a service'], ...offered, ...(own && !offered.some(([id]) => id === own) ? [[own, own]] : [])], own);
   const channel = selectFrom('channel', [['email', 'Email'], ['whatsapp', 'WhatsApp']], entry?.channel || 'email');
   const subject = el('input', { name: 'subject', type: 'text', maxlength: '200', value: entry?.subject || '' });
   const botMode = selectFrom('bot_mode', [['answer', 'Answer it'], ['handoff', 'Hand it to a person']], entry?.bot_mode || 'answer');
@@ -321,7 +322,7 @@ function editor(start) {
     el('p', { class: 'crm-meta', text: 'Placeholders are filled in for every reader: {booking_link}, {fit_check_link}, {company_email}, {site}, {call_minutes}, '
       + '{booking_hours}, {whatsapp_link}, {reply_time}, {support_hours}, {retention_days}. Templates may also use {first_name}.' }),
     field('Short form (for small spaces)', short), field('Legal page it follows (for example /refunds)', legal, 'legal_anchor'),
-    field('Service id (for example cv-rewrite)', service, 'service_id'), field('Channel', channel, 'channel'), field('Email subject', subject, 'subject'),
+    field('Service', service, 'service_id'), field('Channel', channel, 'channel'), field('Email subject', subject, 'subject'),
     field('On WhatsApp', botMode, 'bot_mode'), field('Words that bring this answer up', match, 'match'), surfaces,
     owner ? tickRow : null, owner ? numbersRow : null,
     el('div', { class: 'portal-actions' }, save, publish, archive, historyButton),

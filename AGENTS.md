@@ -37,6 +37,15 @@ other's approval. Changes made by either of them, or by an AI working for either
    (Akshay or Deepak) in the pull request.
 4. Before starting, fetch the latest `main` and check open pull requests, so two people do not change the same thing.
 
+## Services: the website and Operations always match
+
+Akshay, 27 Dec 2026: when a service is added, renamed, reworded or taken off sale, change it on the website **and** in Operations in the same pull request.
+
+1. `SERVICE_CATALOGUE` in `server/service-access.mjs` is the one list. `onSale: false` takes a service off sale; the customers who have it keep it.
+2. The website: the cards on the home page, `/services`, the choices in `contact.html` and `book.html`, `dist/funnel-config.js`, the FAQ and `dist/llms.txt`.
+3. Operations: "Give a service" and what the team does under it (`COVERS` in `dist/staff-customer-services.js`), the filters of automations (`dist/staff-lists.js`), the fit check (`server/funnel.mjs`) and the knowledge library (`server/knowledge-seed.mjs`).
+4. `server/check-facts.mjs` fails when the two differ. After publishing, an owner publishes the changed answers in the knowledge library.
+
 ## Customer data stays safe
 
 1. Never delete, overwrite, reset or bulk-edit live records. Never run SQL by hand on the live database without a founder's written OK (Akshay or Deepak).

@@ -199,7 +199,7 @@ console.log('Passed links: ' + [...places].sort().map((place) => '#' + place).jo
   assert.equal(irish(new Date(mine.week.start)), thisMonday);
   assert.equal(new Date(mine.week.start).toLocaleTimeString('en-GB', { timeZone: 'Europe/Dublin' }), '00:00:00', 'the week starts at midnight Irish time');
   // The page counts with its own copy of the rule: the first date on which an application reached a step or a later one.
-  const source = await read('dist/customer-job.js');
+  const source = await read('dist/board-parts.js');
   const list = (text, name) => JSON.parse(text.match(new RegExp('const ' + name + ' = (\\[[^\\]]*\\])'))[1].replaceAll("'", '"'));
   const ORDER = list(source, 'ORDER');
   assert.deepEqual(list(await read('server/customer-services.mjs'), 'PROGRESS_REACH'), ORDER, 'the page and the server count the same steps in the same order');
@@ -282,7 +282,7 @@ try {
     assert.deepEqual(await values(page, '.c-next-item strong'), ['Upload your CV', '16 details to add or update']);
     assert.equal(await page.text('.c-tabs [data-details-count]'), '17');
     assert.match(await page.text('#act-body'), /No applications sent yet/);
-    assert.match(await page.text('#services-now'), /^Application Support · 30 days left$/);
+    assert.match(await page.text('#services-body'), /^Application Support 30 days left /);
     await page.click('.c-next-item', 'details to add');
     await page.sees('#details-state', '17 things still needed before we can apply.');
     assert.equal(await page.text('#mode-now'), 'Not on yet');
@@ -298,6 +298,7 @@ try {
     await page.type('#your-contact [name="city"]', 'Dublin');
     await press('your-contact');
     await feedback('your-contact', 'Saved. Next: Right to work ›');
+    assert.equal(await page.run(`document.querySelector('#your-contact .portal-feedback').hasAttribute('data-done')`), true, 'a tick stands beside what is saved');
     assert.match(await page.text('#details-state'), /^14 things/);
     assert.equal(await page.text('#account-name'), 'Ben Test');
     await page.click('#your-contact .cp-save .cp-link');
@@ -407,6 +408,9 @@ try {
       await page.gone('.d-sheet');
       assert.equal(await page.run(`document.activeElement.dataset.stage`), ['submitted', 'reply', 'interview', 'offer'][index], 'the focus is back on the number');
     }
+    // The ring and the facts of this week say what the line of the week says.
+    assert.equal(await page.run(`document.querySelector('#act-goal .cb-ring').getAttribute('aria-label') + ' / ' + document.querySelector('#home-facts dd:last-of-type').textContent`),
+      (await page.text('#home-week')).match(/(\d+) sent/)[1] + ' of 10 sent this week / ' + (10 - Number((await page.text('#home-week')).match(/(\d+) sent/)[1])) + ' to go');
     // The choice stays for this visit.
     await page.reload();
     await page.until(ready, 'the dashboard');
@@ -425,18 +429,24 @@ try {
     await page.until(ready, 'the dashboard');
     await page.gone('.c-news');
     // The services, and an answer from the team.
-    await page.click('#services summary');
     assert.match(await page.text('#services-body'), /^Application Support 30 days left .*Work on your documents LinkedIn Profile Optimisation Delivered Your new headline is live\.$/);
     write("INSERT INTO support_messages (id, candidate_id, message, created_at, reply, replied_at) VALUES ('s-1', 'ada', 'Can you check my CV?', ?, 'Yes, it is ready.', ?)", iso(-1), now);
     await page.click('#c-refresh-quick');
     await page.sees('#page-said', 'Up to date.');
-    await page.sees('.c-next .cp-line', 'Our team answered you');
-    await page.click('.c-next .cp-line', 'Our team answered you');
+    await page.sees('.c-latest .cp-line', 'Our team answered you');
+    // A press on something that is in sight already still shows where it is, and a second press on the same link too.
+    const outlined = () => page.until(`document.querySelector('.is-here')?.id === 'services'`, 'a line around the services');
+    await page.click('.c-latest .cp-line', 'LinkedIn Profile Optimisation');
+    await outlined();
+    await page.run(`document.querySelector('.is-here').classList.remove('is-here')`);
+    await page.click('.c-latest .cp-line', 'LinkedIn Profile Optimisation');
+    await outlined();
+    await page.until(`!document.querySelector('.is-here')`, 'the line to go');
+    await page.click('.c-latest .cp-line', 'Our team answered you');
     await page.sees('#support-history', 'Yes, it is ready.');
     assert.deepEqual(page.problems, [], DOWN);
     await page.close();
     const other = await show('cat', '/dashboard#services');
-    assert.equal(await other.run(`document.getElementById('services-now').textContent`), 'CV Rewrite · in progress'); // shown while the part is closed
     assert.equal(await other.text('#services-body'), 'Work on your documents CV Rewrite In progress', '"no active services" does not stand beside work that is going on');
     assert.deepEqual(other.problems, [], DOWN);
     await other.close();
@@ -453,7 +463,8 @@ try {
     assert.equal(await rows(), 1);
     await page.type('#job-tools [name="q"]', 'nurse');
     await page.sees('#job-list', 'No role fits');
-    await page.type('#job-tools [name="q"]', '');
+    await page.click('#job-list button', 'Show all roles');
+    assert.deepEqual([await rows(), await page.run(`document.querySelector('#job-tools [name="q"]').value`)], [7, '']);
     await page.pick('#job-tools [name="stage"]', 'Offer');
     await page.sees('#job-count', '1 role of 7');
     await page.pick('#job-tools [name="stage"]', '');
@@ -604,6 +615,13 @@ try {
     await page.sees('#your-contact .cp-save .portal-feedback', 'Saved.');
     assert.deepEqual([(await details('ada')).answers.city, one("SELECT linkedin_url AS url FROM candidate_links WHERE candidate_id = 'ada'").url,
       await page.run(`document.querySelector('#your-contact [name="linkedin"]').value`)], ['Galway', 'https://www.linkedin.com/in/ada-test', 'https://www.linkedin.com/in/ada-test']);
+    // A CV that cannot be read is said in a sentence with the way out, and not in the reader's own word for it.
+    const good = files.get('candidate-cvs/cv-ada');
+    files.set('candidate-cvs/cv-ada', new TextEncoder().encode('%PDF-1.4 broken'));
+    await page.click('#your-experience summary');
+    await page.click('#cv-read');
+    await page.sees('#your-experience .portal-feedback', 'This PDF could not be read. Upload it again as a new PDF, or type your details.');
+    if (good) files.set('candidate-cvs/cv-ada', good); else files.delete('candidate-cvs/cv-ada');
     // Without a CV nothing is sent. The page says so and asks for one.
     await page.click('#cv-remove');
     await page.click('.cp-cv .c-confirm button', 'Yes, remove');
