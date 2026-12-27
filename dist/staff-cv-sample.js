@@ -28,14 +28,17 @@ const SPACE = { tight: [1, .75], normal: [1.15, 1], airy: [1.3, 1.4] };
 const FAMILY = { Calibri: 'Calibri, Carlito, sans-serif', Arial: 'Arial, Liberation Sans, sans-serif', Georgia: 'Georgia, Gelasio, serif', Cambria: 'Cambria, Caladea, serif', Garamond: 'Garamond, "EB Garamond", serif',
   Helvetica: 'Helvetica, Arial, sans-serif', 'Times New Roman': '"Times New Roman", Tinos, serif', Verdana: 'Verdana, "DejaVu Sans", sans-serif' };
 const CONTACT = { city: 'Dublin', phone: '000 000 0000', email: 'name@example.com', linkedin: 'linkedin.com/in/name', website: 'example.com' };
-const job = (title, company, lines) => [el('p', { class: 'cvt-job' }, el('strong', { text: title }), el('span', { text: lines[0] })), el('p', { class: 'cvt-company', text: company }), el('ul', {}, lines.slice(1).map((line) => el('li', { text: line })))];
+// A job in both layouts: the job title first, or the company with the dates and then the title with the place.
+const job = (title, company, lines) => [el('p', { class: 'cvt-job' }, el('strong', { text: title }), el('span', { text: lines[0] })), el('p', { class: 'cvt-company', text: company }),
+  el('p', { class: 'cvt-job is-company' }, el('strong', { text: company.split(', ')[0] }), el('span', { text: lines[0] })), el('p', { class: 'cvt-company is-company' }, el('strong', { text: title }), '  |  ' + company.split(', ')[1]),
+  el('ul', {}, lines.slice(1).map((line) => el('li', { text: line })))];
 const WORDS = {
   summary: () => [el('p', { text: 'Three years of work with numbers and people. Here stand two or three sentences that say what this person does and for which kind of work.' })],
   skills: () => [el('p', {}, el('strong', { text: 'First group: ' }), 'one skill, a second skill, a third skill'), el('p', {}, el('strong', { text: 'Second group: ' }), 'one skill, a second skill')],
   experience: (short) => [...job('Present job title', 'First company, Dublin', ['2024 to now', 'What was done, for whom, and what came of it.', 'A second line of the same length about another part of the work.', ...(short ? [] : ['A third line with a number that is true.', 'A fourth line.'])]),
     ...job('Job title before', 'Second company, Cork', ['2022 to 2024', 'What was done there in one line.', ...(short ? [] : ['Another line about it.'])])],
   projects: () => [el('p', {}, el('strong', { text: 'Name of a project: ' }), 'what it was for and what was built.')],
-  education: () => [...job('Name of the degree', 'Name of the university', ['2021']).slice(0, 2)],
+  education: () => [...job('Name of the degree', 'Name of the university, Limerick', ['2021']).slice(0, 4)],
   certifications: () => [el('p', { text: 'Name of a certificate, 2023' })],
 };
 const ORDER = Object.keys(WORDS); // where the order is left to the tool
@@ -47,6 +50,8 @@ export function samplePage(values) {
     job: get('resume.size.job', 11), company: get('resume.size.company', 10), top: get('resume.margin.top', 1.5) * CM, side: get('resume.margin.side', 1.7) * CM, line, gap })) page.style.setProperty('--' + name, String(value));
   page.style.setProperty('--family', FAMILY[get('resume.font', 'Calibri')] || 'sans-serif');
   page.style.setProperty('--colour', '#' + get('resume.color', '000000'));
+  page.style.setProperty('--colour2', '#' + get('resume.color2', '000000'));
+  page.toggleAttribute('data-company', get('resume.layout') === 'company');
   page.toggleAttribute('data-left', get('resume.name_align') === 'left');
   page.toggleAttribute('data-caps', get('resume.heading_caps', true));
   page.toggleAttribute('data-line', get('resume.heading_line', true));

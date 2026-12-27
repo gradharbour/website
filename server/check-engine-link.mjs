@@ -26,18 +26,21 @@ const refused = (work, pattern) => assert.throws(work, (error) => error.status =
   // What ApplyJet's own files know (config/schema.json, and settings/schedule in db/schema.json of version b2d7988, 24 Dec 2026). A fixed copy,
   // because the tool is not in this repository yet. Every value of the list was also set once through its own config.put: none was refused.
   const template = /^([^{}/\\:*?"<>|]|\{(name|code|company|role|date)\})+$/;
-  const sites = ['indeed', 'linkedin', 'greenhouse', 'ashby', 'lever', 'workday', 'irishjobs', 'jobsie', 'workable', 'personio'];
+  const sites = ['indeed', 'linkedin', 'greenhouse', 'ashby', 'lever', 'workday', 'irishjobs', 'jobsie', 'workable', 'personio', 'boards'];
   const sections = ['summary', 'skills', 'experience', 'projects', 'education', 'certifications'];
+  // A colour is dark enough when it has 4.5 to 1 against white paper.
+  const light = (hex) => [0, 2, 4].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255).map((c) => (c <= .03928 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4)).reduce((sum, c, n) => sum + c * [.2126, .7152, .0722][n], 0);
+  const dark = (value) => /^[0-9A-F]{6}$/.test(value) && 1.05 / (light(value) + .05) >= 4.5;
   const percent = (value) => Number.isInteger(value) && value >= 0 && value <= 100;
   const knows = {
-    'resume.template': (value) => ['classic', 'modern', 'compact'].includes(value),
+    'resume.template': (value) => ['classic', 'modern', 'compact', 'recruiter'].includes(value), 'resume.layout': (value) => ['title', 'company'].includes(value),
     'resume.font': (value) => ['Calibri', 'Arial', 'Georgia', 'Cambria', 'Garamond', 'Helvetica', 'Times New Roman', 'Verdana'].includes(value),
     'resume.page': (value) => ['auto', 'A4', 'Letter'].includes(value), 'resume.space': (value) => ['tight', 'normal', 'airy'].includes(value),
     'resume.name_align': (value) => ['left', 'center'].includes(value), 'resume.heading_caps': (value) => typeof value === 'boolean', 'resume.heading_line': (value) => typeof value === 'boolean',
     // A name must hold the company or the code, and may not be the name of the letter.
     'resume.file_name': (value) => template.test(value) && value.length <= 120 && /\{(company|code)\}/.test(value) && value !== '{name}-Letter-{code}',
     'resume.letter_name': (value) => template.test(value) && value.length <= 120 && /\{(company|code)\}/.test(value) && !value.includes('-CV-'),
-    'resume.color': (value) => /^[0-9A-F]{6}$/.test(value) && [0, 2, 4].every((at) => parseInt(value.slice(at, at + 2), 16) <= 0x70), 'resume.contact_sep': (value) => value.length >= 1 && value.length <= 10,
+    'resume.color': dark, 'resume.color2': dark, 'resume.contact_sep': (value) => value.length >= 1 && value.length <= 10,
     ...Object.fromEntries([['name', 12, 36], ['contact', 7, 14], ['heading', 8, 20], ['job', 8, 18], ['company', 7, 16], ['body', 9.5, 12]].map(([id, least, most]) => ['resume.size.' + id, (value) => value >= least && value <= most])),
     ...Object.fromEntries(['top', 'side'].map((id) => ['resume.margin.' + id, (value) => value >= 1.2 && value <= 2.5])),
     ...Object.fromEntries(sections.map((id) => ['resume.sections.' + id + '.l', (value) => value.length >= 1 && value.length <= 60])),
@@ -61,10 +64,11 @@ const refused = (work, pattern) => assert.throws(work, (error) => error.status =
   {
     const run = await readFile(new URL('../applyjet/gradharbour/run.py', import.meta.url), 'utf8');
     const read = [...run.slice(run.indexOf('SITES = {')).split('}')[0].matchAll(/"(\w+)": r"/g)].map((match) => match[1]);
-    assert(read.length >= 10, 'the sites of the run were found');
+    assert(read.length >= 11, 'the sites of the run were found');
     for (const id of read) assert(own.some((entry) => entry.key === 'sources.sites.' + id + '.on'), id + ' has its switch');
-    for (const id of ['workable', 'personio']) assert.deepEqual(own.filter((entry) => entry.key === 'sources.sites.' + id + '.on').map((entry) => [entry.standard, entry.group, entry.part]), [[true, 'search', 'Where to look']]);
+    for (const id of ['workable', 'personio', 'boards']) assert.deepEqual(own.filter((entry) => entry.key === 'sources.sites.' + id + '.on').map((entry) => [entry.standard, entry.group, entry.part]), [[true, 'search', 'Where to look']]);
     assert.match(run, /sources\.sites\.\{s\}\.on", s != "workday"/, 'the run takes a site it has no word for as on, except Workday');
+    assert.match(run, /wants\("boards", True\)[\s\S]*wants\("workday", False\)/, 'and so does the reading of the big employers');
   }
   // Default, then everybody's value, then the own value. A value nobody chose and the look decides is left out.
   const nobody = list.engineShared(null);

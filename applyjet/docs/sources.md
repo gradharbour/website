@@ -1,6 +1,6 @@
 # Job sources and how to crawl them
 
-`python tools/applyjet.py find` searches LinkedIn's public listings, the Greenhouse, Ashby and Lever boards and, for "remote only", three remote job feeds in one go (it wraps `tools/find_jobs.py`), and LinkedIn through Firecrawl when there is a key. The other sites you search with your own tools and bring in with `find --offline --import rows.json`. The candidate can switch sites off or add one (Customize, Connections): search only those that `python tools/config.py brief` lists. Firecrawl can *search* LinkedIn but will not *scrape* linkedin.com: read a LinkedIn posting through the guest API (home connection), a browser tool, or the company's own posting.
+`python tools/applyjet.py find` searches LinkedIn's public listings, the job boards of about 175 employers and, for "remote only", three remote job feeds in one go (it wraps `tools/find_jobs.py`), and LinkedIn through Firecrawl when there is a key. The other sites you search with your own tools and bring in with `find --offline --import rows.json`. The candidate can switch sites off or add one (Customize, Connections): search only those that `python tools/config.py brief` lists. Firecrawl can *search* LinkedIn but will not *scrape* linkedin.com: read a LinkedIn posting through the guest API (home connection), a browser tool, or the company's own posting.
 
 ## Where it searches
 
@@ -16,15 +16,30 @@ In the table, `<place>` is a search place such as Berlin, `<country>` its countr
 |---|---|---|---|
 | LinkedIn | `python tools/applyjet.py find` (guest API built in, at most 3 requests for a search word) | `tools/firecrawl.py search 'site:<xx>.linkedin.com/jobs/view "<keyword>" <place>' --location "<place>, <country>" --country <XX> --tbs qdr:w` | Firecrawl refuses to *scrape* linkedin.com, but its *search* returns job URLs, titles and snippets. Always give the country: without one it searches as if from the United States. The countries with an address of their own: `li` in `config/places.json`, else `site:linkedin.com`. The guest API works from a home connection and is blocked in cloud sandboxes (proxy 403). Full JD: `https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/<id>` (home connection) or find the company's own posting. |
 | Indeed | Indeed MCP connector: `search_jobs` (`country_code` `<XX>`, `location` `<place>`, or `remote`), once for each search place, then `get_job_details` (job_id) | Firecrawl search `site:<xx>.indeed.com <keyword> <place>` | No public API without the connector. |
-| Greenhouse | `tools/ats_boards.py` (boards-api.greenhouse.io/v1/boards/<slug>/jobs?content=true) | Firecrawl search `site:job-boards.greenhouse.io <place> "<keyword>"` + `firecrawl.py scrape` | Direct API blocked in some cloud sandboxes. |
+| Greenhouse | `tools/ats_boards.py` (boards-api.greenhouse.io/v1/boards/<slug>/jobs?content=true) | Firecrawl search `site:job-boards.greenhouse.io <place> "<keyword>"` + `firecrawl.py scrape` | Direct API blocked in some cloud sandboxes. The day is `first_published`: `updated_at` makes an old job look new. |
 | Ashby | `tools/ats_boards.py` (api.ashbyhq.com/posting-api/job-board/<slug>) | Firecrawl search `site:jobs.ashbyhq.com <place>` | `workplaceType` says how the work is done. `isRemote` counts for nothing: it is true on many hybrid jobs. |
 | Lever | `tools/ats_boards.py` (api.lever.co/v0/postings/<slug>?mode=json) | Firecrawl search `site:jobs.lever.co <place>` | |
-| Workday | Firecrawl search `site:myworkdayjobs.com <keyword> <country>` | Company careers page | Apply needs the candidate's Workday account per company. |
+| Workday, Workable, Personio, Recruitee, Teamtailor, BambooHR, Breezy, HireHive, HiBob, and the lists of Amazon, Google and TikTok | `tools/board_readers.py`: the public list behind the careers page of each employer that `tools/companies.py` (`MORE`) names | Firecrawl search `site:myworkdayjobs.com <keyword> <country>`; the careers page of the company | On and off together: "Company job boards" under Job sites. Apply on Workday needs the candidate's account at each company. |
 | IrishJobs / Jobs.ie | Firecrawl search `site:irishjobs.ie <keyword> Ireland` + scrape | | Only when a chosen place is in Ireland (`cc` of the site in the settings). Many recruiter agencies; check the real employer. |
 | Company career pages | Firecrawl search `"<Company>" careers <place> <keyword>` + scrape | | Top-tier list in `tools/companies.py`. |
 | Recruiters / referrals | Firecrawl search `site:linkedin.com/in "<Company>" (recruiter OR "talent acquisition") <country>` | LinkedIn people search links (candidate opens them) | Returns public profile titles only. Never guess emails. |
 
+## The boards of the employers
+
 The boards are lists in `tools/companies.py`: all jobs of a company, in every country. `OFF` there names the boards that are not asked and why: Ashby `deel` and Lever `spotify` looked dead on 23 Dec 2026.
+
+**An employer that is not in the lists:** `python tools/find_board.py "Acme" --add`. It looks for links on the employer's own site (`--site acme.example`, the surest way), then in the public register of career-ops, then it tries the usual addresses. The board goes into `targets.boards` of `profile/candidate.json`, one line for each employer: `"greenhouse:acme=Acme Ltd"`. A board that was only guessed from the name is not added before somebody looked at it (`--take-guessed`).
+
+**One board alone:** `python tools/board_readers.py workday "acme.wd3/Careers" --place "Berlin, Germany"`. One system alone: `python tools/ats_boards.py --only workday`.
+
+- **How it reads.** Only the public list that the careers page itself reads: no account, no cookie, no key. `robots.txt` comes first for every address, and an answer that cannot be understood is a no. One question at a time for each site, with a pause. After "too many questions" one more try when the site names a short pause, then the board is left alone.
+- **How long it takes.** 175 boards take about a minute, because different sites are asked at the same time. After 4 minutes the boards that have not answered are left out and named.
+- **What it opens.** On Workday and BambooHR the text stands in each advert: only those with a wanted title, place and day are opened, at most 40 for one employer.
+- **Order of the list.** Each job gets 0 to 6 points without any AI: the wanted title (up to 3), a chosen town, a favourite employer, posted in the last 3 days. `why_first` says why. Points only sort: what is left out is decided by `tools/world.py` and the flags.
+- **Is a job still open?** `open-check` asks Greenhouse, Lever, Ashby, Workday, Workable and BambooHR directly, and reads the page of all others. In doubt it says unknown.
+- **Not used:** SmartRecruiters and Pinpoint (their robots.txt does not allow the lists), Rippling (its terms do not allow a program), Microsoft (its list did not answer a program on 26 Dec 2026).
+
+Where the readers come from: `THIRD_PARTY.md`.
 
 ## Remote job feeds
 

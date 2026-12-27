@@ -794,7 +794,7 @@ def test_designations():
 # ------------------------------------------------------------------- gates --
 def test_gates_rules():
     import csv
-    flags = {"v": []}
+    flags, claims = {"v": []}, {"v": []}
 
     def fake_tool(name, *a, **k):
         if name == "humanize_check.py":
@@ -810,6 +810,8 @@ def test_gates_rules():
             return 0, "2 page(s)", ""
         if name == "resume_audit.py":
             return 0, json.dumps(dict(red_flags=flags["v"], score=90)), ""
+        if name == "claims.py":
+            return int(bool(claims["v"])), json.dumps(claims["v"]), ""
         return 1, "", "not faked"
     saved = (applyjet.tool, applyjet.soffice, applyjet.word_ok, applyjet.gate_clean)
     applyjet.tool, applyjet.soffice, applyjet.word_ok = fake_tool, (lambda: None), (lambda: False)
@@ -847,6 +849,14 @@ def test_gates_rules():
         x = tracker.load()["g1"]
         check("gates: PASS makes the job tailored and stores what was approved", code == 0 and x["status"] == "tailored" and x["gates_passed"]
               and x["approved"] == tracker.fingerprint(x) and len(x["approved"]["resume"]) == 64, (out, x))
+        for found, want in (([dict(kind="RESULT", where="Acme", line="Improved retention", why="the facts do not speak of retention")], "FAIL"),
+                            ([dict(kind="SCOPE", where="Acme", line="Led a team", why="nothing that was led")], "PASS")):
+            claims["v"] = found
+            code, out = run_aj("gates", md, jd, dx)
+            g = {r["gate"]: r for r in out["gates"]}
+            check(f"gates: {found[0]['kind']} in claims.py is {want}, required, and says where", g["claims"]["status"] == want and g["claims"]["required"]
+                  and "Acme" in g["claims"]["detail"], g.get("claims"))
+        claims["v"] = []
         run_aj("log", "g1", "gated")
         check("log gated: a job that is on its way is not approved again", tracker.load()["g1"]["approved"] == x["approved"], tracker.load()["g1"])
         for place, want in (("London, UK", "FAIL"), ("Remote, US only", "FAIL"), ("Dublin, Ireland", "PASS")):

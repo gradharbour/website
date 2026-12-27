@@ -69,6 +69,16 @@
     "type": "boolean",
     "description": "Written by find: false when the place or the way of working is not certain"
    },
+   "points": {
+    "type": "integer",
+    "minimum": 0,
+    "maximum": 6,
+    "description": "Written by find: how well title, town, employer and day fit; it only sorts the list"
+   },
+   "why_first": {
+    "type": "string",
+    "description": "Written by find: what the points are for"
+   },
    "top_tier": {
     "type": "boolean",
     "description": "Written by find"

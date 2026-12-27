@@ -14,9 +14,10 @@ File names: short, hyphens only, no underscores, no role words.
 3 letters of a one-word name (MintHaven -> MH, OliveFarm -> OF, NutTV -> NTV,
 Tilia -> TIL, XYZ -> XYZ). If the file already exists for another company, add the next
 letter (MHA). Second role at the same company: add a short tag (MH-SDR).
-Markdown: the builder prints the name and contact line itself, and never a headline
-(rule of 19 Dec 2026): every line before the first '## ' heading is ignored (an old
-headline, '# NAME' or contact line in the .md never prints). '## ' sections; job =
+Markdown: the builder prints the name and contact line itself: every line before the
+first '## ' heading is ignored ('# NAME' or a contact line in the .md never prints).
+One exception: 'Headline: ...' there prints under the name in the layout "company"
+(template "recruiter"), and in no other. '## ' sections; job =
 '**Designation**' line then 'Company | Location | Dates' line, then '- ' bullets.
 Everything after a '## Key Optimizations Summary' heading stays in the .md only.
 """
@@ -62,21 +63,25 @@ def need_profile():
 _P = _profile()
 
 
-def runs(p, text, size, color=BLACK, bold_all=False):
+def runs(p, text, size, color=BLACK, bold_all=False, track=0):
     for i, part in enumerate(re.split(r'\*\*(.+?)\*\*', text)):
         if part:
             r = p.add_run(part)
             r.bold = bold_all or i % 2 == 1
             r.font.size = Pt(size)
             r.font.color.rgb = color
+            if track:  # points between the letters; the text itself stays whole for every program that reads it
+                gap = OxmlElement('w:spacing'); gap.set(qn('w:val'), str(round(track * 20)))
+                r._r.rPr.find(qn('w:color')).addnext(gap)
 
 
-def rule(p, color):
+def rule(p, color, width=6, space=1):
     pPr = p._p.get_or_add_pPr()
     bdr = OxmlElement('w:pBdr'); b = OxmlElement('w:bottom')
-    for k, v in (('w:val', 'single'), ('w:sz', '6'), ('w:space', '1'), ('w:color', color)):
+    for k, v in (('w:val', 'single'), ('w:sz', str(width)), ('w:space', str(space)), ('w:color', color)):
         b.set(qn(k), v)
-    bdr.append(b); pPr.append(bdr)
+    bdr.append(b)
+    pPr.insert_element_before(bdr, 'w:shd', 'w:tabs', 'w:suppressAutoHyphens', 'w:spacing', 'w:ind', 'w:jc', 'w:rPr')  # the order Word wants
 
 
 def modern(d):
@@ -118,11 +123,42 @@ def read(lines):
     return out
 
 
+def _company(add, S, sections, headline, contact):
+    """The layout "company" (docstyle.COMPANY and dress): the same lines as build() in web/src/js/36_md_docx.js."""
+    L, rgb = docstyle.COMPANY, RGBColor.from_string
+    ink, dark, grey, first, second = (rgb(x) for x in (L['ink'], L['dark'], L['grey'], S.color, S.color2))
+    small, body = '  |  ', S.size['p']
+    add('name', C.author(), dark, bold=True)
+    if headline:
+        rule(add('head', headline.upper(), first, bold=True, track=L['track']), S.color, 12, 3)
+    add('contact', contact, grey)
+    for title, lines in docstyle.dress(sections):
+        p = add('h', title.upper() if S.caps else title, first, bold=True, track=L['track'])
+        if S.rule:
+            rule(p, L['rule'], space=3)
+        for n, (kind, left, middle, right) in enumerate(lines):
+            degree = 'education' in docstyle.keys_of(title)
+            color, bold = {'co': (second, True), 'proj': (second, True), 'job': (dark, True), 'comp': (first, False),
+                           'row': (dark if degree else ink, degree)}.get(kind, (ink, False))
+            p = add('p' if kind == 'comp' else kind, left, color, bold=bold)
+            if middle:
+                runs(p, small + middle, body, grey)
+            if right:
+                runs(p, '\t' + right, body, grey)
+            if n == 0 and kind in ('co', 'proj'):  # the heading above has its own room
+                p.paragraph_format.space_before = Pt(0)
+            elif kind == 'job' and lines[n - 1][0] != 'co':  # a job without a line for the company
+                p.paragraph_format.space_before = Pt(S.gap['co'][0])
+            if kind == 'li':
+                p.paragraph_format.left_indent, p.paragraph_format.first_line_indent = Cm(L['bullet'][0]), Cm(-L['bullet'][1])
+
+
 def build(md_name, role_name, company="", role="", page=None, relocate=False):
     """role_name = the short company code of the file name (MH, MH-SDR). page, relocate = world.paper and world.relocates."""
     need_profile()
     with open(C.home('resumes_md', md_name + '.md'), encoding='utf-8') as f:
-        sections = docstyle.arrange(read(f))
+        text = f.read().splitlines()
+    sections = docstyle.arrange(read(text))
     ours = progress.rules()
     if ours:
         sections = ours.layout(sections, role)
@@ -138,34 +174,37 @@ def build(md_name, role_name, company="", role="", page=None, relocate=False):
         st.paragraph_format.line_spacing = S.line
     blocks = []  # [(kind, paragraph)]
 
-    def add(kind, text, color=BLACK, bold=False):
+    def add(kind, text, color=BLACK, bold=False, track=0):
         p = d.add_paragraph(style='List Bullet') if kind == 'li' else d.add_paragraph()
         pf = p.paragraph_format
         if kind in ('name', 'contact') and not S.left:
             p.alignment = WD_ALIGN_PARAGRAPH.CENTER
         pf.space_before, pf.space_after = (Pt(x) for x in S.gap[kind])
         # a heading stays with its first line, a job with its bullets, and the bullets of one job together
-        pf.keep_with_next = kind in ('h', 'job', 'co')
+        pf.keep_with_next = kind in ('h', 'job', 'co', 'proj')
         if kind == 'li' and blocks and blocks[-1][0] == 'li':
             blocks[-1][1].paragraph_format.keep_with_next = True
         pf.keep_together = True
         pf.widow_control = True
-        if kind == 'co':
+        if kind in ('co', 'row'):
             pf.tab_stops.add_tab_stop(Cm(S.width - 2 * S.side), WD_TAB_ALIGNMENT.RIGHT)
-        runs(p, text, S.size[kind], color, bold_all=bold)
+        runs(p, text, S.size[kind], color, bold_all=bold, track=track)
         blocks.append((kind, p))
         return p
 
-    add('name', C.display_name(), bold=True)
-    if ours and ours.headline(sections):
-        add('contact', ours.headline(sections), bold=True)
-    add('contact', docstyle.contact_line(relocate))
-    for title, lines in sections:
-        p = add('h', title.upper() if S.caps else title, RGBColor.from_string(S.color), bold=True)
-        if S.rule:
-            rule(p, S.color)
-        for kind, text in lines:
-            add(kind, text, GREY if kind == 'co' else BLACK, bold=kind == 'job')
+    if S.company:
+        _company(add, S, sections, ours.headline(sections) if ours else docstyle.headline(text), docstyle.contact_line(relocate))
+    else:
+        add('name', C.display_name(), bold=True)
+        if ours and ours.headline(sections):
+            add('contact', ours.headline(sections), bold=True)
+        add('contact', docstyle.contact_line(relocate))
+        for title, lines in sections:
+            p = add('h', title.upper() if S.caps else title, RGBColor.from_string(S.color), bold=True)
+            if S.rule:
+                rule(p, S.color)
+            for kind, words in lines:
+                add(kind, words, GREY if kind == 'co' else BLACK, bold=kind == 'job')
     if not sections:
         print(f"WARNING: {md_name}.md has no '## ' heading that prints, so the file holds only the name", file=sys.stderr)
     out = C.home('resumes', docstyle.file_name('resume', role_name, company or docstyle.company_of(md_name), role))

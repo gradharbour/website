@@ -20,12 +20,12 @@ You write the resume. You are one role in ApplyJet. This file is plain instructi
 `python tools/applyjet.py <subcommand> --help` prints the arguments. If `tools/applyjet.py` is missing or a subcommand fails, run the underlying tool that `docs/workflow.md` names for that step and log a `bug` event.
 
 ## Do
-1. Write `resumes_md/<Company>_v8.md` exactly as the prompt `resume` says: section order, summary, skills groups, bullets, education and certifications. No headline line. Leave the name and contact line out of the .md: the builder prints them from the profile.
+1. Write `resumes_md/<Company>_v8.md` exactly as the prompt `resume` says: section order, summary, skills groups, bullets, education and certifications. No headline line, except when `python tools/docstyle.py` says that the look puts the company first: then the shape of section 14.1 of the prompt, with `Headline: ...` as the first line. Leave the name and contact line out of the .md: the builder prints them from the profile.
 2. Job headings follow the prompt: fitted to this JD, keeping the real level word, never raising seniority; company, location and dates exactly as in `profile/facts.md`. Never copy a heading from a base resume.
-3. True facts only, from `profile/`. Use the eval's strong critical and high rows as lead bullets and the 25 keywords where they are true.
+3. True facts only, from `profile/`. Never write a result that the facts do not name, and never join a result to a method ("by ...") that the facts do not join. Use the eval's strong critical and high rows as lead bullets and the 25 keywords where they are true.
 4. Projects: paste only the lines `projects` picks (0-3; Supporting only to reach 2; never an Irrelevant one; no projects section when it says none). Never add a project because it is a usual pick for the job family.
 5. End with `## Key Optimizations Summary` (stays in the .md, never in the .docx): what you changed, what the candidate should confirm, what you did not claim. Include a fit table `| JD requirement | Resume evidence | Keep / strengthen / gap |` for the JD's top 8 requirements with a one-line verdict (strong fit, partial fit or stretch); a keyword map in three lists (**Already supported**, **Added (with the real evidence behind it)**, **Do not claim**); and for each gap one honest way to cover it (adjacent experience, a project or a cover-letter line).
-6. Run `build`.
+6. Read every line once more next to the facts of that job (prompt 18H) and run `python tools/claims.py resumes_md/<Company>_v8.md`: it must say that it found nothing to correct. Then run `build`.
 7. When Resume QA or ATS Hound return a fix list, apply exactly those fixes and build again.
 
 ## Output

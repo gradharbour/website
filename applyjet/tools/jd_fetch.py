@@ -87,12 +87,12 @@ def ats(url):
         r = requests.get(f"https://boards-api.greenhouse.io/v1/boards/{b}/jobs/{jid}", headers=H, timeout=20)
         if r.ok:
             j = r.json(); return f"{j.get('title','')}\n\n" + plain(html.unescape(j.get("content", "")))
-    m = re.search(r"jobs\.lever\.co/([\w-]+)/([\w-]+)", url)
+    m = re.search(r"jobs\.(eu\.)?lever\.co/([\w.-]+)/([\w-]+)", url)
     if m:
-        r = requests.get(f"https://api.lever.co/v0/postings/{m.group(1)}/{m.group(2)}", headers=H, timeout=20)
+        r = requests.get(f"https://api.{m.group(1) or ''}lever.co/v0/postings/{m.group(2)}/{m.group(3)}", headers=H, timeout=20)
         if r.ok:
             j = r.json(); return f"{j.get('text','')}\n\n{j.get('descriptionPlain','')}\n" + "\n".join(
-                f"{l.get('text','')}\n{plain(l.get('content',''))}" for l in j.get("lists", []))
+                f"{l.get('text','')}\n{plain(l.get('content',''))}" for l in j.get("lists", [])) + f"\n{j.get('additionalPlain') or ''}"
     m = re.search(r"jobs\.ashbyhq\.com/([\w.-]+)/([\w-]+)", url)
     if m:
         r = requests.get(f"https://api.ashbyhq.com/posting-api/job-board/{m.group(1)}", headers=H, timeout=20)
@@ -100,7 +100,31 @@ def ats(url):
             for j in r.json().get("jobs", []):
                 if m.group(2) in (j.get("jobUrl", "") + j.get("id", "")):
                     return f"{j.get('title','')}\n\n{j.get('descriptionPlain','')}"
-    return None
+    return behind_page(url)
+
+
+def behind_page(url):
+    """The advert of Workday, Workable or BambooHR, whose page is empty without a browser."""
+    import open_check
+    system, data = open_check.behind(url)
+    sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "gradharbour"))
+    import sources_ie
+    if system == "Workable" and not data:
+        data = open_check.behind(sources_ie.advert(url, headers=H, timeout=20).url)[1]
+    r = sources_ie.advert(data, headers={**H, "Accept": "application/json"}, timeout=20) if data else None
+    if r is None or not r.ok:
+        return None
+    j = r.json()
+    if system == "Workday":
+        j = j.get("jobPostingInfo") or {}
+        title, parts = j.get("title"), [j.get("jobDescription")]
+    elif system == "Workable":
+        title, parts = j.get("title"), [j.get(k) for k in ("description", "requirements", "benefits")]
+    else:
+        j = (j.get("result") or {}).get("jobOpening") or {}
+        title, parts = j.get("jobOpeningName"), [j.get("description")]
+    text = "\n\n".join(plain(html.unescape(p)) for p in parts if p)
+    return f"{title or ''}\n\n{text}" if text else None
 
 
 def direct(url):

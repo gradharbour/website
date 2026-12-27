@@ -922,6 +922,9 @@ def gates(rows, md_path, jd_path, docx, role="", company="", keywords=""):
             "length": "as set", "details": "only the customer is named"}
     rows += [dict(gate=k, status="FAIL" if v else "PASS", detail="; ".join(v)[:400] or fine[k], required=True) for k, v in bad.items()]
     low = [f"{k} {v} of {FULL[k]}" for k, v in sorted(parts.items(), key=lambda p: p[1] / FULL[p[0]]) if v < FULL[k]]
+    for r in rows:
+        if r["gate"] == "claims":                                # ApplyJet's look at each promise. The team sees what it found; our own gate "facts" decides
+            r["required"] = False
     row = next(r for r in rows if r["gate"] == "audit")          # its own score rewards numbers. It is noted and does not block
     general = re.match(r"\d+", row["detail"])
     ok = enough(points, asks, least)

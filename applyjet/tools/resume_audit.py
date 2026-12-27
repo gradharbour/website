@@ -155,19 +155,33 @@ def load_facts(path):
     return {"verified": verified, "unconfirmed": unconfirmed, "titles": titles, "pairs": pairs}
 
 
-DATES_RX = re.compile(r"\b(?:19|20)\d{2}\b|present", re.I)
+DATES_RX = re.compile(r"\b(?:19|20)\d{2}\b|\bpresent\b", re.I)
+
+
+ONLY_DATES = re.compile(r"(?:[\s\d.,/–—-]|\b(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|present|now|today|current|ongoing|to|until|since)\b)+", re.I)
+SECTION = re.compile(r"#*\s*(?:(?:professional |career |executive )?(?:summary|profile)|(?:core |key |technical )?(?:skills|competenc\w+)|(?:professional |work |relevant )?experience|employment(?: history)?"
+                     r"|(?:selected |key |personal |academic )?projects|education|certific\w+|courses|languages|awards|volunteering)(?: ?(?:&|and|,) ?.{3,30})?", re.I)
 
 
 def job_headings(lines):
     """(heading, company line, one_line) triples. v8 format: a heading line followed by 'Company | Location | Dates'
-    (.md) or 'Company  |  Location<TAB>Dates' (built .docx). Old format, one line: 'Title (x) | Company, City | Dates'."""
+    (.md) or 'Company  |  Location<TAB>Dates' (built .docx). The layout "company" of a built .docx has 'Company<TAB>Dates' and
+    then 'Title  |  Location'; it comes back in the same form. Old format, one line: 'Title (x) | Company, City | Dates'."""
     out, company_lines = [], set()
     for i in range(len(lines)):
         if i in company_lines:
             continue
         line = lines[i].strip().strip("*").strip()
         nxt = lines[i + 1] if i + 1 < len(lines) else ""
-        if ("|" in nxt and DATES_RX.search(nxt)
+        who, tab, dates = line.partition("\t")
+        if SECTION.fullmatch(line):  # "Education", with a degree and its year in the next line
+            continue
+        if tab and "|" not in who and DATES_RX.search(dates) and nxt and "\t" not in nxt and not nxt.startswith(("-", "#", "[")) and not SECTION.fullmatch(nxt):
+            head, _, place = nxt.partition("|")
+            out.append((head.strip().strip("*").strip(), f"{who.strip()}  |  {place.strip()}\t{dates.strip()}", False))
+            company_lines.add(i + 1)
+            continue
+        if ("|" in nxt and DATES_RX.search(nxt) and ("\t" in nxt or nxt.count("|") > 1 or ONLY_DATES.fullmatch(nxt.rpartition("|")[2]))
                 and line and "|" not in line and not line.startswith(("-", "#", "[")) and len(line.split()) <= 12):
             out.append((line, nxt, False))
             company_lines.add(i + 1)

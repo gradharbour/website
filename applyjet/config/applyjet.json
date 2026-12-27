@@ -50,6 +50,8 @@
     "heading_caps": true,
     "heading_line": true,
     "color": "000000",
+    "layout": "title",
+    "color2": "000000",
     "sections": [
       { "k": "summary", "l": "Professional Summary", "on": true },
       { "k": "skills", "l": "Key Skills", "on": true },
@@ -77,6 +79,7 @@
       { "id": "greenhouse", "l": "Greenhouse", "kind": "web", "domain": "job-boards.greenhouse.io", "on": true },
       { "id": "ashby", "l": "Ashby", "kind": "web", "domain": "jobs.ashbyhq.com", "on": true },
       { "id": "lever", "l": "Lever", "kind": "web", "domain": "jobs.lever.co", "on": true },
+      { "id": "boards", "l": "Company job boards", "kind": "boards", "on": true },
       { "id": "workday", "l": "Workday", "kind": "web", "domain": "myworkdayjobs.com", "on": false },
       { "id": "irishjobs", "l": "IrishJobs", "kind": "web", "domain": "irishjobs.ie", "cc": "IE", "on": false },
       { "id": "jobsie", "l": "Jobs.ie", "kind": "web", "domain": "jobs.ie", "cc": "IE", "on": false },

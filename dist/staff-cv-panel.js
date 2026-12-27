@@ -16,7 +16,7 @@ const WORDS = 10; // words shown before "Show all N"
 // What the tool calls its checks. A name that is not here is shown as it came.
 const CHECKS = { title: 'Job title', titles: 'Official job titles', degree: 'Degree', wording: 'Wording', facts: 'Facts', words: 'Skills of the advert', read_back: 'The file reads back', format: 'Format', length: 'Length',
   pages: 'Pages', details: 'Personal details', lint: 'Layout', audit: 'Audit', ats_hound: 'ATS Hound', where: 'Place of the job',
-  clean_text: 'No hidden characters', metadata: 'File details', red_flags: 'Warning signs', projects: 'Projects', humanise: 'Reads naturally', keywords: 'Keywords', people: 'Nobody else named' };
+  clean_text: 'No hidden characters', metadata: 'File details', red_flags: 'Warning signs', projects: 'Projects', humanise: 'Reads naturally', keywords: 'Keywords', people: 'Nobody else named', claims: 'Promises' };
 const OWN = 'own';
 const cvHref = (customer, id) => person(customer, 'cv/' + encodeURIComponent(id));
 

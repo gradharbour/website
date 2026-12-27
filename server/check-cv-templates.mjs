@@ -65,19 +65,19 @@ const settings = async (id, change, status = 200) => call(mate, ENGINE(id), { me
 const key = (await call(owner, '/api/staff/agents', { method: 'POST', data: { name: 'desk-1' }, status: 201 })).key, bearer = { authorization: 'Bearer ' + key };
 const tool = (id = 'nora') => call({}, '/api/agent/people/' + id, { headers: { ...bearer, 'X-Candidate-Email': id + '@example.com' } });
 
-// ---------- The three looks are those of the tool ----------
+// ---------- The looks are those of the tool ----------
 {
   const view = await call(mate, PAGE), looks = Object.fromEntries(view.looks.map((look) => [look.id, look.values]));
   const python = (await readFile(new URL('../applyjet/tools/docstyle.py', here), 'utf8')).replaceAll('\r\n', '\n').match(/^_MORE = (\{[\s\S]*?^\})/m)[1].replace(/\bTrue\b/g, 'true').replace(/\bFalse\b/g, 'false').replace(/([[{:,]\s*)\.(\d)/g, '$10.$2').replace(/,(\s*\})/g, '$1');
   const own = { classic: JSON.parse(await readFile(new URL('../applyjet/config/applyjet.json', here), 'utf8')), ...JSON.parse(python) };
   own.classic = own.classic.resume ?? own.classic.parts.resume;
   for (const [id, look] of Object.entries(own)) {
-    const flat = { 'resume.font': look.font, 'resume.space': look.space, 'resume.name_align': look.name_align, 'resume.heading_caps': look.heading_caps, 'resume.heading_line': look.heading_line, 'resume.color': look.color,
+    const flat = { 'resume.font': look.font, 'resume.space': look.space, 'resume.name_align': look.name_align, 'resume.heading_caps': look.heading_caps, 'resume.heading_line': look.heading_line, 'resume.color': look.color, 'resume.layout': look.layout, 'resume.color2': look.color2,
       ...Object.fromEntries(Object.entries(look.size).map(([name, value]) => ['resume.size.' + name, value])), ...Object.fromEntries(Object.entries(look.margin).map(([name, value]) => ['resume.margin.' + name, value])) };
     for (const [name, value] of Object.entries(flat)) assert.equal(looks[id][name], value, id + ': ' + name + ' is as in the tool');
   }
   assert.deepEqual(Object.keys(looks).sort(), Object.keys(own).sort());
-  console.log('Passed the looks: the website and the tool draw the same three.');
+  console.log('Passed the looks: the website and the tool draw the same four.');
 }
 
 // ---------- Rights and values ----------

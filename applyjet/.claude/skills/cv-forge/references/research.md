@@ -9,7 +9,7 @@ Confidence: **High** = several independent sources agree; **Medium** = one decen
 
 ## 2. Matching the job title is the single biggest lever (Medium)
 - Jobscan, 2.5M applications: resumes whose title matched the listing's title had a 10.6x higher interview rate; a cover letter 3.4x; an optimised LinkedIn 2.2x. Correlation from vendor data, no published method. ([Jobscan](https://www.jobscan.co/blog/interview-rates-study))
-- **Rule:** no headline and no target title claimed in the summary. Carry the JD's title words in the job designations (real level word kept, prompt section 6) and in Key Skills labels where true. Official titles go in portal fields (employers verify titles).
+- **Rule:** no target title claimed in the summary, and no headline, except in the look with the company first: there it names the kind of work, never the exact title of the JD when the person has not held it (prompt 14.1). Carry the JD's title words in the job designations (real level word kept, prompt section 6) and in Key Skills labels where true. Official titles go in portal fields (employers verify titles).
 - Use both forms of key terms: "Search Engine Marketing (SEM)", "Customer Relationship Management (CRM)".
 
 ## 3. Two pages is normal; in the US and Canada one or two (Medium-High)

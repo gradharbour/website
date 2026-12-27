@@ -165,6 +165,8 @@ take tests/fixtures/world.json
 take tests/run_tests.py
 take tests/test_agents.py
 take tests/test_batch.py
+take tests/test_boards.py
+take tests/test_claims.py
 take tests/test_clients.py
 take tests/test_config.py
 take tests/test_db.py
@@ -177,8 +179,10 @@ take tools/ats_boards.py
 take tools/ats_hound.py
 take tools/ats_hound_test.py
 take tools/batch.py
+take tools/board_readers.py
 take tools/check_agents.py
 take tools/check_links.py
+take tools/claims.py
 take tools/clients.py
 take tools/companies.py
 take tools/config.py
@@ -187,6 +191,7 @@ take tools/db_sync.py
 take tools/docmeta.py
 take tools/docstyle.py
 take tools/export_crm.py
+take tools/find_board.py
 take tools/find_jobs.py
 take tools/firecrawl.py
 take tools/guard.py

@@ -10,11 +10,17 @@ Methods, by URL:
   Lever       api.lever.co/v0/postings/<company>/<id> (api.eu.lever.co for jobs.eu.lever.co): 200 open, 404 closed.
   Ashby       api.ashbyhq.com/posting-api/job-board/<org>: id listed = open, board found but id missing = closed.
   Workday     <tenant>.wdN.myworkdayjobs.com/wday/cxs/<tenant>/<site>/job/<path>: 200 open, 404/410 closed,
-              then the page text.
+              403 with the code S22 = withdrawn, then the page text.
+  Workable    apply.workable.com/api/v2/accounts/<account>/jobs/<code>, and BambooHR <name>.bamboohr.com/careers/<id>/detail:
+              200 open, 404 closed. Their pages are empty without a browser.
   LinkedIn    guest API jobs-guest/jobs/api/jobPosting/<id>: "No longer accepting applications" = closed.
   Indeed and any other page: HTTP 404/410 = closed, closed phrases ("this job has expired", "no longer accepting
               applications", "position has been filled" ...) = closed, a redirect from a job page to a search or
-              listing page = closed, an apply button with no closed phrase = open, else unknown.
+              listing page = closed, an apply button with no closed phrase = open, else unknown. A phrase behind
+              "until", "once" or "if" says nothing ("open until the position has been filled"), and a page that asks
+              whether we are a robot is unknown.
+
+A wrong "closed" costs a job, a wrong "unknown" one look: in doubt it is unknown.
 
 Offline-safe: every request has a timeout and any network error gives "unknown", never a crash. The decide_*
 functions take plain data so tests can feed them fixtures (tests/fixtures/open_check/).
@@ -27,20 +33,28 @@ import ws
 H = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/127 Safari/537.36",
      "Accept-Language": "en"}
 
+JOB = r"(?:job|position|vacancy|posting|role|requisition|req|opening|offer|advert|listing)"
 CLOSED_PHRASES = [
-    r"no longer accepting applications", r"this job has expired", r"job has expired", r"this job is no longer available",
-    r"job is no longer available", r"position has been filled", r"this position (?:has been|is) (?:filled|closed)",
-    r"this (?:job|position|vacancy|posting|role|requisition) (?:is|has been) (?:closed|removed|filled)",
-    r"(?:job|vacancy|posting|position) (?:is )?no longer (?:open|active|available|exists)",
-    r"applications (?:are|have) (?:now )?closed", r"(?:the )?posting has closed", r"vacancy has (?:now )?closed",
-    r"no longer (?:open|available) for applications", r"the job you are looking for (?:is no longer|could not|cannot|was not)",
-    r"(?:job|page) (?:was )?not found", r"sorry, this job", r"this job posting (?:has|is) (?:expired|closed)",
-    r"we (?:are|'re) no longer (?:accepting|hiring)",
+    r"no longer accepting applications", rf"{JOB}(?: (?:posting|listing|advert|offer))? has expired",
+    rf"{JOB}(?: (?:posting|listing|advert|offer))? (?:is |are )?no longer (?:open|active|available|exists?|live|online|published)",
+    rf"{JOB}(?: (?:posting|listing|advert|offer))? (?:has |have )(?:now |already |since )?been (?:closed|removed|filled|withdrawn|taken down|cancelled)",
+    rf"th(?:is|e) {JOB}(?: (?:posting|listing|advert|offer))? (?:is|has) (?:now |already )?(?:closed|filled|expired|removed|withdrawn)",
+    r"applications (?:are|have) (?:now )?closed(?! ?\?)", rf"{JOB} has (?:now )?closed",
+    r"no longer (?:open|available) for applications", rf"the {JOB} you (?:are|'re) looking for (?:is no longer|could not|cannot|can't|was not|may have|might have|does ?n[o']t|has)",
+    r"(?:job|page|vacancy|posting|listing) (?:was |could )?not (?:be )?found", r"sorry, this (?:job|position|role|vacancy)",
+    r"we (?:are|'re) no longer (?:accepting|hiring)", r"you can(?:not| ?no longer|'t) apply (?:for|to) this", r"deadline (?:for applications |to apply )?has passed",
+    r"can't view this job because", r"the page you (?:are|'re) looking for (?:does ?n[o']t|no longer|could not|cannot|can't)",
+    r"closed on \d{1,2}(?:st|nd|rd|th)? [a-z]{3,9}",
+    # the same in German, Dutch, French and Spanish
+    r"stelle(?:nanzeige)? ist (?:leider )?(?:nicht mehr|bereits besetzt)", r"vacature is (?:niet (?:meer|langer)|gesloten|vervuld)",
+    r"offre (?:d'emploi )?(?:a expir\xe9|expir\xe9e|n'est plus (?:disponible|en ligne)|(?:est |a \xe9t\xe9 )?pourvue)", r"candidatures (?:sont )?closes", r"oferta (?:est\xe1 )?cerrada",
 ]
-OPEN_PHRASES = [r"apply (?:now|for this job|to this job|for this position|on company site)", r"submit (?:your )?application",
-                r"easy apply", r"start your application", r"apply\s*</(?:a|button)>", r"data-automation-id=\"adventureButton\""]
+OPEN_PHRASES = [r"apply (?:now|for this (?:job|position|role|vacancy)|to this job|on company site)", r"submit (?:your )?application",
+                r"easy apply", r"start your application", r"apply\s*</(?:a|button|span)>", r"data-automation-id=\"adventureButton\""]
 CLOSED_RX = re.compile("|".join(CLOSED_PHRASES), re.I)
 OPEN_RX = re.compile("|".join(OPEN_PHRASES), re.I)
+MAYBE = re.compile(r"\b(?:until|till|once|if|unless|before|when|whether|as soon as|in case|bis|sobald|wenn|falls|tot|zodra|jusqu'\S+|si|hasta)\b[^.;:!?]{0,80}$", re.I)
+ROBOT = re.compile(r"\bjust a moment|verify(?:ing)? (?:that )?you are (?:a )?human|are you a robot|enable javascript and cookies to continue|\bray id\b|unusual traffic|access denied", re.I)
 LISTING_PATH = re.compile(r"/(jobs|careers|search|job-search|jobsearch|vacancies|positions|openings)/?$|/jobs\?|/search", re.I)
 
 
@@ -51,6 +65,39 @@ def result(url, status, reason, method):
 def _text(s):
     s = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", s or "", flags=re.S | re.I)
     return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", s)))
+
+
+def closed_words(text):
+    """What a page says about being closed, None when it says nothing. "Open until the position has been filled" is open."""
+    return next((m for m in CLOSED_RX.finditer(text) if not MAYBE.search(text, max(0, m.start() - 100), m.start())), None)
+
+
+def record(page):
+    """What the page tells search engines about its job (schema.org JobPosting), {} when it does not."""
+    for found in re.findall(r"<script[^<>]*application/ld\+json[^<>]*>(.*?)</script>", page or "", re.S | re.I):
+        try:
+            rows = json.loads(html.unescape(found) if "&quot;" in found else found, strict=False)
+        except ValueError:
+            continue
+        rows = rows if isinstance(rows, list) else rows.get("@graph") or [rows] if isinstance(rows, dict) else []
+        for x in rows if isinstance(rows, list) else [rows]:
+            if isinstance(x, dict) and "JobPosting" in str(x.get("@type")):
+                return x
+    return {}
+
+
+def behind(url):
+    """(system, the address of the data behind the page of a job) where the page is empty without a browser: Workday, Workable and BambooHR.
+    (None, "") for any other page. A short address of Workable does not say whose job it is: then the address is ""."""
+    m = re.search(r"//([\w-]+)((?:\.wd\d*)?)\.myworkdayjobs\.com/(?:[a-z]{2}-[A-Z]{2}/)?([\w-]+)/(?:details|job)/([^?#]+)", url)
+    if m:
+        tenant, wd, site, path = m.groups()
+        return "Workday", f"https://{tenant}{wd}.myworkdayjobs.com/wday/cxs/{tenant.replace('-', '_')}/{site}/job/{path.rstrip('/')}"
+    m = re.search(r"//apply\.workable\.com/(?:([\w.-]+)/)?(?:j|jobs)/(\w{6,})", url)
+    if m:
+        return "Workable", f"https://apply.workable.com/api/v2/accounts/{m[1]}/jobs/{m[2]}" if m[1] else ""
+    m = re.search(r"//([\w-]+)\.bamboohr\.com/(?:careers/|jobs/view\.php\?id=)(\d+)", url)
+    return ("BambooHR", f"https://{m[1]}.bamboohr.com/careers/{m[2]}/detail") if m else (None, "")
 
 
 # --------------------------------------------------------------- deciders --
@@ -82,6 +129,8 @@ def decide_workday(code, data):
         return "open", "Workday posting found"
     if code in (404, 410):
         return "closed", f"Workday says {code}"
+    if code == 403 and isinstance(data, dict) and "S22" in str(data.get("errorCode")):
+        return "closed", "Workday says the posting was withdrawn (S22)"
     return "unknown", f"Workday answered {code}"
 
 
@@ -95,9 +144,11 @@ def decide_page(url, code, final_url, page):
         return "closed", f"page answered {code}"
     if code in (401, 403, 429, 999) or code is None or code >= 500:
         return "unknown", f"page answered {code} (blocked or down)"
-    m = CLOSED_RX.search(text)
+    m = closed_words(text)
     if m:
         return "closed", f"page says '{m.group(0).strip()[:60]}'"
+    if len(text.split()) < 150 and ROBOT.search(text):
+        return "unknown", "the page asks whether we are a robot"
     if final_url and final_url.rstrip("/") != url.rstrip("/"):
         fu, ou = urlparse(final_url), urlparse(url)
         ids = re.findall(r"\d{5,}|[0-9a-f]{8}-[0-9a-f-]{27,}|jk=[0-9a-f]+", url, re.I)
@@ -105,8 +156,14 @@ def decide_page(url, code, final_url, page):
         if lost_id and (LISTING_PATH.search(fu.path + ("?" + fu.query if fu.query else "")) or fu.path in ("", "/")
                         or fu.netloc != ou.netloc):
             return "closed", f"redirected away from the job to {final_url[:80]}"
+    job = record(page)
+    until = str(job.get("validThrough") or "")[:10]
+    if re.fullmatch(r"20\d\d-\d\d-\d\d", until) and until < ws.today():
+        return "unknown", f"its own record says until {until}: check by hand"
     if OPEN_RX.search(text) or OPEN_RX.search(no_script):
         return "open", "apply button and no closed notice"
+    if job:
+        return "open", "the page names an open job to search engines, and no closed notice"
     return "unknown", "no clear open or closed signal: check by hand"
 
 
@@ -205,14 +262,24 @@ def check(url, timeout=15, company=None):
         if st != "unknown":
             return result(url, st, why, "ashby-api")
 
-    # Workday
-    m = re.search(r"https?://([\w-]+)\.(wd\d+)\.myworkdayjobs\.com/(?:[a-z]{2}-[A-Z]{2}/)?([\w-]+)/job/(.+?)(?:\?|$)", url)
-    if m:
-        tenant, wd, site, path = m.groups()
-        code, data, _ = _get(f"https://{tenant}.{wd}.myworkdayjobs.com/wday/cxs/{tenant}/{site}/job/{path}", timeout, as_json=True)
-        st, why = decide_workday(code, data)
+    # Workday, Workable, BambooHR
+    system, data_url = behind(url)
+    if system == "Workable" and not data_url:            # a short address: it leads to the one with the name of the employer
+        code, _, final = _get(url, timeout)
+        if final and urlparse(final).path.rstrip("/").endswith("/oops"):
+            return result(url, "closed", "Workable knows no such job", "workable-api")
+        data_url = behind(final or "")[1]
+    if data_url:
+        code, data, _ = _get(data_url, timeout, as_json=True)
+        if system == "Workday":
+            st, why = decide_workday(code, data)
+        else:
+            job = data if system == "Workable" else ((data or {}).get("result") or {}).get("jobOpening") if isinstance(data, dict) else None
+            st, why = decide_api(code) if code != 200 or isinstance(job, dict) and job else ("unknown", "no job in the answer")
+            if st == "open" and system == "Workable" and job.get("state", "published") != "published":
+                st, why = "closed", f"the posting is {job['state']}"
         if st != "unknown":
-            return result(url, st, why, "workday-cxs")
+            return result(url, st, why if system == "Workday" else f"{system}: {why}", {"Workday": "workday-cxs", "Workable": "workable-api"}.get(system, "bamboohr-api"))
 
     # LinkedIn
     m = re.search(r"linkedin\.com/jobs/view/(?:[^/]*-)?(\d{6,})", url) or (
@@ -226,7 +293,7 @@ def check(url, timeout=15, company=None):
     code, body, final = _get(url, timeout)
     if code is None:
         return result(url, "unknown", f"network: {body}", "page")
-    st, why = decide_page(url, code, final, (body or "")[:400000])
+    st, why = decide_page(url, code, final, (body or "")[:3000000])
     return result(url, st, why, "page")
 
 

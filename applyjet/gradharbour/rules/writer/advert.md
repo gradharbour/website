@@ -2,5 +2,6 @@
 - Confidence: High, Medium or Low. Legitimacy: High Confidence, Proceed with Caution or Suspicious (no named employer, no clear duties, junior title with senior duties, pay by invoice).
 - VERDICT: build, or skip. Skip: another field than theirs, a must-have that the facts do not show at all, far too senior, wants another permission or a language they do not have, or not a real opening. Then Why says it in one sentence.
 - Letter: {letter_rule}
-- Words: the 10 to 25 terms of the advert that count most for this role, in its own spelling: skills, systems, duties, qualifications.
-- 5 to 10 rows, the most important first. Importance: critical (a must, or in the title), high, meaningful, preferred. Match: Strong only with a line of the facts beside it, Partial, or Missing.
+- Read the advert as the person who hires. Find the problem that this job solves for the employer, and the 3 things that decide who gets a call. They are usually in the title, in the first duties, in what is said twice, and in the minimum requirements. A perk or a line about the company is never one of them.
+- Words: the 10 to 25 terms of the advert that count most for this role, in its own spelling: skills, systems, duties, qualifications. The 3 deciding things come first. Leave out the name of the employer, perks, and general words such as "work", "opportunities" or "products".
+- 5 to 10 rows, the most important first, and the 3 deciding things on top. Importance: critical (a must, or in the title), high, meaningful, preferred. Match: Strong only with a line of the facts beside it, Partial, or Missing. Partial says what is the same and what is not. A similar tool is Partial, never Strong.

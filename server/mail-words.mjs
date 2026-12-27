@@ -1,4 +1,4 @@
-// Made by scripts/mail-rules.py from ApplyJet (MIT licence, Copyright (c) 2026 ApplyJet contributors), commit 99ff64ca4f0f, rules d03aa72ed79ef0a2. Never edit this file: run the script again.
+// Made by scripts/mail-rules.py from ApplyJet (MIT licence, Copyright (c) 2026 ApplyJet contributors), commit 4a1d17f154e8, rules d03aa72ed79ef0a2. Never edit this file: run the script again.
 // The patterns and lists that decide what an employer's email says. A pattern is [its text, its flags, lists of texts: one of each list is in all it finds]; {{n}} is filled in when it is asked. How they are used: mail-rules.mjs.
 const MAIL_WORDS = {
   SHORT: [["won't", "will not"], ["can't", "cannot"], ["can not", "cannot"], ["shan't", "shall not"], ["n't", " not"], ["'ve", " have"], ["'re", " are"], ["'ll", " will"], ["'d", " would"], ["i'm", "i am"], ["it's", "it is"], ["that's", "that is"], ["there's", "there is"], ["here's", "here is"], ["what's", "what is"], ["cannot wait", "look forward"], [" on this occasion", ""], [" at this time", ""], [" at this stage", ""], [" at this moment", ""]],
