@@ -780,6 +780,15 @@ why: no form filler, so no browser of its own
 ====
 >>>>
 
+=== requirements.txt
+why: the open list of employers comes in packed files (gradharbour/open_list.py)
+<<<<
+requests==2.32.3
+====
+requests==2.32.3
+zstandard>=0.23,<1     # gradharbour/open_list.py: without it the search knows only the employers on our own lists
+>>>>
+
 # --- guides: what a run may do here, and only files that are here
 
 === AGENTS.md
@@ -2256,12 +2265,39 @@ why: an advert without a sponsor is not for a customer who said on GradHarbour's
         return "It offers no sponsor", [], []
 >>>>
 
+=== tools/world.py
+why: "Co. Meath, Ireland" is in Ireland: a county that is no town in the lists lost the country that stands beside it, and so looked as if it could be anywhere
+<<<<
+            hits = [m for m in _NAMES.get(fold(county), []) if m[0] == "T"]
+            hits = [("T", *m) for m in _join([m[1:] for m in hits], [c for r in piece.places for c in r["c"]])] or hits
+====
+            hits, there = [m for m in _NAMES.get(fold(county), []) if m[0] == "T"], [c for r in piece.places for c in r["c"]]
+            hits = [("T", *m) for m in _join([m[1:] for m in hits], there)] or hits or [("T", *c[:2], county) for c in there if len(there) == 1]
+>>>>
+
 === tools/companies.py
 why: an employer in Dublin whose board the older toolkit of GradHarbour read
 <<<<
     "vanta": "Vanta", "harvey": "Harvey", "notion": "Notion", "ramp": "Ramp",
 ====
     "vanta": "Vanta", "harvey": "Harvey", "notion": "Notion", "ramp": "Ramp", "wayflyer": "Wayflyer",
+>>>>
+
+=== tools/companies.py
+why: a job under another name (HCA for Healthcare Assistant) is as good a find as most words of the title; our own list of such names
+<<<<
+        p = 3 if want and f" {' '.join(want)} " in f" {' '.join(have)} " else 2 if part >= 0.6 else 1 if part >= 0.34 and both - COMMON else 0
+====
+        p = 3 if want and f" {' '.join(want)} " in f" {' '.join(have)} " else 2 if part >= 0.6 or want and run_schedule.family_ok(job.get("title"), [role]) else 1 if part >= 0.34 and both - COMMON else 0
+>>>>
+
+=== tools/ats_boards.py
+why: boards on the European server of Lever answer at an address of their own; "eu/acme" names one of them
+<<<<
+    r = board_readers.web().get(f"https://api.lever.co/v0/postings/{slug}", params={"mode": "json"}, headers=H, timeout=30)
+====
+    eu, slug = ("eu.", slug[3:]) if slug.startswith("eu/") else ("", slug)
+    r = board_readers.web().get(f"https://api.{eu}lever.co/v0/postings/{slug}", params={"mode": "json"}, headers=H, timeout=30)
 >>>>
 
 === tools/agent_log.py

@@ -264,8 +264,8 @@ def _pieces(text, home="", strict=False):
         nonlocal piece, taking, depth, before, lost, county, beside
         close()
         if county and not any(r["kind"] != "P" or any(c[2] for c in r["c"]) for r in piece.places):   # "Co. Cork, Ireland" and no town
-            hits = [m for m in _NAMES.get(fold(county), []) if m[0] == "T"]
-            hits = [("T", *m) for m in _join([m[1:] for m in hits], [c for r in piece.places for c in r["c"]])] or hits
+            hits, there = [m for m in _NAMES.get(fold(county), []) if m[0] == "T"], [c for r in piece.places for c in r["c"]]
+            hits = [("T", *m) for m in _join([m[1:] for m in hits], there)] or hits or [("T", *c[:2], county) for c in there if len(there) == 1]
             piece.places[:] = []
             piece.places.append(dict(kind="P", c=_resolve([m[1:] for m in hits], fold(county), False, home), name=county, text=fold(county), more=[])
                                 if hits else dict(kind="U", name=county, text=fold(county)))

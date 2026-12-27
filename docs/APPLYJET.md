@@ -55,11 +55,11 @@ Then start this and leave the window open. It looks once an hour, and within a m
 python gradharbour/run.py watch --run C:\ApplyJet\agent.cmd
 ```
 
-After a restart of the computer, start it again (or let the Windows Task Scheduler do it at log-on). Bring in changes with `git pull`.
+After a restart of the computer, start it again (or let the Windows Task Scheduler do it at log-on). Bring in changes with `git pull`, and then run `pip install -r requirements.txt` again: a change can need one package more. Without it the rest works, and the search says what is missing.
 
 **In the cloud instead:** a Claude Code routine every hour for this repository. Environment: `GRADHARBOUR_URL` and `GRADHARBOUR_AGENT_KEY`, with a key
 of its own (`applyjet-cloud`). Set-up: `apt-get install -y libreoffice-writer` and `pip install -r applyjet/requirements.txt`. The network must reach
-our website, the job boards and the employers' pages. Prompt: "Work in the folder applyjet. Read gradharbour/rules/RUN.md and do it. End with
+our website, the job boards, the employers' pages and `storage.stapply.ai` (the open list that says who is hiring). Prompt: "Work in the folder applyjet. Read gradharbour/rules/RUN.md and do it. End with
 finish --all --cloud." That deletes the customers' files there when the website has everything.
 
 ## See that it works

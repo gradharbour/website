@@ -23,7 +23,7 @@ Details of a customer never go into this file.
 
 Look at **every** source below, newest first, for the roles of the customer, with several sets of words. For a tester: `QA`, `tester`, `test engineer`, `test automation`, `SDET`, `test analyst`, `quality assurance`, and tools such as `Selenium`, `Playwright`, `Cypress`, `REST Assured`, `API testing`. Report every source that was asked, how many new jobs it gave, and which one was blocked. "Only LinkedIn" is not a finished search.
 
-**The hourly command reads by itself:** the boards of B5, and the employers' own lists on Workable, Personio and, when the team switches it on, Workday (`gradharbour/sources_ie.py`), and the career pages that big employers run themselves (`tools/board_readers.py`: Amazon and Google, and with the switch for Workday 28 more). A site that the team switched off for a customer is not used for them. What Scrape Studio found is with the customer's list already, when the team or GradHarbour's own check put it there: never copy a job from the page Jobs found. **A person or the scout looks at the rest.** Read politely: obey robots.txt, no log-in, no proxy, no trick around a protection.
+**The hourly command reads by itself:** the boards of B5, and the employers' own lists on Workable, Personio and, when the team switches it on, Workday (`gradharbour/sources_ie.py`), and the career pages that big employers run themselves (`tools/board_readers.py`: Amazon and Google, and with the switch for Workday 28 more). Since 27 December it also finds every other employer that has a job for our customers now (`gradharbour/open_list.py`, see B5). A site that the team switched off for a customer is not used for them. What Scrape Studio found is with the customer's list already, when the team or GradHarbour's own check put it there: never copy a job from the page Jobs found. **A person or the scout looks at the rest.** Read politely: obey robots.txt, no log-in, no proxy, no trick around a protection.
 
 Status: **tested** in a real run, or **to test**: write down what happens.
 
@@ -73,7 +73,9 @@ Open the page to apply and note the system. It stands in the address or at the f
 Hand such a role over with the reason: `captcha`, `sign-in`, `account`, `code` or `unreadable`.
 
 ### B5. Many company boards at once
-`tools/ats_boards.py` and `gradharbour/sources_ie.py` read the open lists that employers publish. `tools/board_readers.py` does the same for Workday and for career pages that employers run themselves. Their employers are in `tools/companies.py` and `sources_ie.py`. Is an employer not among them? `python tools/find_board.py "Acme" --site <address of its careers page>` says which system it uses. To look at one more by hand:
+`tools/ats_boards.py` and `gradharbour/sources_ie.py` read the open lists that employers publish. `tools/board_readers.py` does the same for Workday and for career pages that employers run themselves. Their employers are in `tools/companies.py` and `sources_ie.py`. `gradharbour/open_list.py` finds the rest, the way career-ops does: an open list of about 800,000 jobs says which employers have one for our customers now, whoever they are, and then the employer's own board is read. Only what that board shows counts. To see who has a job of one kind: `python gradharbour/open_list.py "Staff Nurse" --place Ireland`. Employers on other systems are not on it, such as most hospitals and the public service in Ireland: a person looks there.
+
+Is an employer not among them? `python tools/find_board.py "Acme" --site <address of its careers page>` says which system it uses. To look at one more by hand:
 - Greenhouse: `https://boards-api.greenhouse.io/v1/boards/<company>/jobs`
 - Lever: `https://api.lever.co/v0/postings/<company>?mode=json`
 - Ashby: `https://api.ashbyhq.com/posting-api/job-board/<company>`
@@ -88,9 +90,10 @@ A job goes on when **all** of this is true:
 1. It is in a place that the customer accepts, on site, hybrid or remote from there, in any country (checked).
 2. The title or the daily work is one of their roles (titles that mean the same count).
 3. **The confirmed facts** have most of its must-haves. One or two "nice to have" missing is fine. One or two years more than the customer has is fine too: apply, and answer the question about years truthfully.
-4. It is open, and posted in the last 30 days, newest first. The day it was posted counts, not the day it was edited.
+4. It is open, and posted in the last 30 days. The day it was posted counts, not the day it was edited.
 5. It is not on their list yet (checked).
-6. Its fit reaches the lowest fit of the team (setting: `schedule.min_fit`), or the team asked for it.
+6. Its title is not two steps above or below their level (checked, the rule of the website): a graduate is no head of finance.
+7. Its fit reaches the lowest fit of the team (setting: `schedule.min_fit`), or the team asked for it.
 
 Leave it out and write why:
 - **Permission:** only Stamp 4, an EU passport or a spouse's Stamp 1G is accepted, or there is no sponsor and the customer needs one (checked, from what they said on the form) or their permission ends soon. Give the customer no advice about visas. Only note the reason.
@@ -104,7 +107,7 @@ Leave it out and write why:
 ## D. In which order
 1. Ask all sources and make one list: company, title, place, link, day, how to apply. `run.py start` does it.
 2. Take out what is there already and what does not fit.
-3. First what the team asked for. Then the roles that need no account, newest first.
+3. First what the team asked for. Then the roles that need no account: first those whose title, town and level fit best, and among equal ones the newest.
 4. Make the roles with an account, a CAPTCHA or a personal question ready too, and hand them over (U).
 
 ## E. The CV, truthful only
@@ -177,3 +180,4 @@ A founder (Akshay or Deepak) or Akash says "change the rule about X". The rule i
 - 2026-12-23: Jobs in any country: the customer's own places decide.
 - 2026-12-25: Moved here from `apply-desk/PLAYBOOK.md`, with the new commands. Sign-ins, accounts, codes and CAPTCHAs are the team's and not the customer's. The lowest scores are settings. SmartRecruiters is not read by a program.
 - 2026-12-27: The hourly command also reads the career pages of big employers (Deepak: use how career-ops searches for jobs). The rules of the writer ask for proof behind every verb.
+- 2026-12-27: The hourly command finds every employer that has a job for our customers now, not only those on our lists (Deepak: the way of career-ops, made to fit ApplyJet in GradHarbour). The best fit comes first and not the newest, a title may have another name for the same work, and one that is two levels off is left out.

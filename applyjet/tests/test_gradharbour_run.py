@@ -360,9 +360,9 @@ class Agent(Engine):
         def boards():
             self.asked += 1
             yield from self.board
-        self.lists, self.days = [], []                           # what was asked of the employers' own lists
+        self.lists, self.days, self.elsewhere, self.asks = [], [], [], []      # what was asked of the employers' own lists, and what employers on no list have
         for where, name, fake in ((run, "boards", boards), (run.sources_ie, "scan", lambda days, sites: self.days.append(days) or self.lists.append(list(sites)) or []),
-                                  (run, "large_employers", lambda store: [])):
+                                  (run, "large_employers", lambda store: []), (run.open_list, "scan", lambda asks: self.asks.append(list(asks)) or iter(self.elsewhere))):
             patch = unittest.mock.patch.object(where, name, fake)
             patch.start()
             self.addCleanup(patch.stop)
@@ -589,6 +589,32 @@ class Hour(Agent):
         self.assertEqual([r["company"] for r in plan["roles"]], [f"Firm {n}" for n in range(15)])
         self.go("finish", cid)
         self.assertEqual((run.POOL_DAYS, self.days), (30, [30]))
+
+    def test_best_first(self):
+        """not only the newest: the title that says it, before one that has its words, and a level that is one step off after both. Two steps off is out"""
+        self.customers("p-nora")
+        titles = ("Mid-level Digital Marketing Specialist", "Digital Marketing Specialist", "Digital Marketing Executive", "Senior Digital Marketing Executive", "Head of Digital Marketing", "Chief Digital Marketing Officer")
+        self.board[:] = [self.advert(f"Firm {n}", title=t, posted=(dt.date.fromisoformat(TODAY) - dt.timedelta(days=10 + n)).isoformat()) for n, t in enumerate(titles)]
+        plan, = self.go("start")["plan"]
+        self.assertEqual([r["role"] for r in plan["roles"]], ["Digital Marketing Executive", "Digital Marketing Specialist", "Mid-level Digital Marketing Specialist"])
+        self.go("finish", "nora-byrne")
+
+    def test_employers_on_no_list(self):
+        """the whole open list is asked with titles and places, never with a name, with what each customer does not want, and a new customer has theirs in the same hour"""
+        nora, = self.customers("p-nora", settings={"sources.sites.ashby.on": False})
+        self.elsewhere = [self.advert("Tiny Cafe", url="https://tinycafe.recruitee.com/o/marketing"), self.board[0]]
+        plan, = self.go("start")["plan"]
+        self.assertEqual(sorted(r["company"] for r in plan["roles"]), ["Acme Foods", "Globex", "Tiny Cafe"])         # each one once
+        ask, = self.asks[-1]
+        self.assertEqual((ask.words[:2], ask.off, ask.never), (["Digital Marketing Executive", "Content Marketing"], {"ashby", "workday"}, {"umbrella"}))
+        self.assertEqual([ask.fits("greenhouse:x", *x) for x in (("X", "Content Marketing Specialist", "Cork"), ("X", "Chef", "Cork"), ("X", "Marketing Executive", "Berlin, Germany"), ("Umbrella Corp.", "Marketing Executive", "Cork"))],
+                         [True, False, False, False])
+        self.assertEqual([x for x in ("Nora", "Byrne", "@example.com", "+353", "nora") if x in repr(vars(ask))], [])
+        self.go("finish", nora)
+        self.customers("p-omar")
+        self.go("start")
+        self.assertEqual((self.asked, [len(a) for a in self.asks]), (1, [1, 2]))                                     # our own lists were read once
+        self.assertIn("Tiny Cafe", {d["company"] for d in self.folder("omar-haddad").values()})
 
     def test_never_apply_there(self):
         """an employer on the customer's never list gets no work at all, and a role in a language they do not speak is counted as that"""
