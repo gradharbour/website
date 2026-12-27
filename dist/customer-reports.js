@@ -78,7 +78,22 @@ function paint() {
   period.value = picked;
   pick.hidden = reports.length < PERIODS_FROM;
   const rows = reports.filter((item) => (chosen === 'all' || item.kind === chosen) && (!picked || pick.hidden || monthOf(item) === picked));
-  list.replaceChildren(...(rows.length ? rows.map(reportRow) : [node('li', reports.length ? 'No report of this kind in this month.' : 'Your first report comes on the Monday after your applications start.', 'empty')]));
+  list.replaceChildren(...(rows.length ? rows.map(reportRow) : [nothing()]));
+}
+
+// The filters leave nothing, or there is no report yet.
+function nothing() {
+  const row = node('li', reports.length ? 'No report of this kind in this month.' : 'Your first report comes on the Monday after your applications start.', 'empty');
+  if (!reports.length) return row;
+  const all = button('Show all reports', () => {
+    chosen = 'all';
+    period.value = '';
+    paint();
+    period.focus();
+  });
+  all.className = 'cp-link';
+  row.append(' ', all);
+  return row;
 }
 
 // free: the page asks by itself because something is new (portal.js). Then nothing is said, an answer that says the same is not drawn again,

@@ -18,6 +18,16 @@ try {
 const views = [...document.querySelectorAll('[data-view]')];
 const tabs = [...document.querySelectorAll('[data-tabs] a')];
 
+// A line around the part that a link led to, for a moment. It may have been in sight already, and then nothing else would move.
+let placeEnds = 0;
+function showPlace(part) {
+  const place = part.closest('.d-card, .portal-panel') || part;
+  for (const old of document.querySelectorAll('.is-here')) old.classList.remove('is-here');
+  place.classList.add('is-here');
+  clearTimeout(placeEnds);
+  placeEnds = setTimeout(() => place.classList.remove('is-here'), 1800);
+}
+
 // moved: the customer went somewhere, so the page goes to the top and the focus to the new title. Not so when the page opens.
 function navigate(moved) {
   const name = location.hash.slice(1).split('?')[0];
@@ -32,7 +42,10 @@ function navigate(moved) {
   if (part && part !== view) {
     if (part.tagName === 'DETAILS') part.open = true;
     part.scrollIntoView({ block: 'start' });
-    if (moved) (part.querySelector('summary, h2, button') || part).focus({ preventScroll: true });
+    if (moved) {
+      (part.querySelector('summary, h2, button') || part).focus({ preventScroll: true });
+      showPlace(part);
+    }
   } else if (moved) {
     scrollTo(0, 0);
     view.querySelector('.c-title')?.focus({ preventScroll: true });
@@ -44,6 +57,14 @@ addEventListener('hashchange', ({ oldURL, newURL }) => {
   const view = byId(location.hash.slice(1).split('?')[0] || views[0].id);
   if (view && !view.hidden && views.includes(view) && (aboutRole(oldURL) || aboutRole(newURL))) return;
   navigate(!byId('workspace').hidden);
+});
+
+// A link to the place that the address names already: the address does not change, so the browser says nothing. The place is shown again.
+document.addEventListener('click', (event) => {
+  const link = event.target.closest?.('a[href^="#"]');
+  if (!link || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || link.hash !== location.hash || /^#(main|applications\?)/.test(link.hash)) return;
+  event.preventDefault();
+  navigate(true);
 });
 
 // ---------- The answers ----------
@@ -64,7 +85,8 @@ async function refresh() {
   refreshing = true;
   document.body.classList.add('is-refreshing');
   document.dispatchEvent(new CustomEvent('gh:refresh')); // the reports have an answer of their own
-  toast(await load() ? 'Up to date.' : 'We could not load everything. Please try again.');
+  const all = await load();
+  toast(all ? 'Up to date.' : 'We could not load everything. Please try again.', all);
   document.body.classList.remove('is-refreshing');
   refreshing = false;
 }

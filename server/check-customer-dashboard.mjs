@@ -298,6 +298,7 @@ try {
     await page.type('#your-contact [name="city"]', 'Dublin');
     await press('your-contact');
     await feedback('your-contact', 'Saved. Next: Right to work ›');
+    assert.equal(await page.run(`document.querySelector('#your-contact .portal-feedback').hasAttribute('data-done')`), true, 'a tick stands beside what is saved');
     assert.match(await page.text('#details-state'), /^14 things/);
     assert.equal(await page.text('#account-name'), 'Ben Test');
     await page.click('#your-contact .cp-save .cp-link');
@@ -433,6 +434,14 @@ try {
     await page.click('#c-refresh-quick');
     await page.sees('#page-said', 'Up to date.');
     await page.sees('.c-latest .cp-line', 'Our team answered you');
+    // A press on something that is in sight already still shows where it is, and a second press on the same link too.
+    const outlined = () => page.until(`document.querySelector('.is-here')?.id === 'services'`, 'a line around the services');
+    await page.click('.c-latest .cp-line', 'LinkedIn Profile Optimisation');
+    await outlined();
+    await page.run(`document.querySelector('.is-here').classList.remove('is-here')`);
+    await page.click('.c-latest .cp-line', 'LinkedIn Profile Optimisation');
+    await outlined();
+    await page.until(`!document.querySelector('.is-here')`, 'the line to go');
     await page.click('.c-latest .cp-line', 'Our team answered you');
     await page.sees('#support-history', 'Yes, it is ready.');
     assert.deepEqual(page.problems, [], DOWN);
@@ -454,7 +463,8 @@ try {
     assert.equal(await rows(), 1);
     await page.type('#job-tools [name="q"]', 'nurse');
     await page.sees('#job-list', 'No role fits');
-    await page.type('#job-tools [name="q"]', '');
+    await page.click('#job-list button', 'Show all roles');
+    assert.deepEqual([await rows(), await page.run(`document.querySelector('#job-tools [name="q"]').value`)], [7, '']);
     await page.pick('#job-tools [name="stage"]', 'Offer');
     await page.sees('#job-count', '1 role of 7');
     await page.pick('#job-tools [name="stage"]', '');
@@ -605,6 +615,13 @@ try {
     await page.sees('#your-contact .cp-save .portal-feedback', 'Saved.');
     assert.deepEqual([(await details('ada')).answers.city, one("SELECT linkedin_url AS url FROM candidate_links WHERE candidate_id = 'ada'").url,
       await page.run(`document.querySelector('#your-contact [name="linkedin"]').value`)], ['Galway', 'https://www.linkedin.com/in/ada-test', 'https://www.linkedin.com/in/ada-test']);
+    // A CV that cannot be read is said in a sentence with the way out, and not in the reader's own word for it.
+    const good = files.get('candidate-cvs/cv-ada');
+    files.set('candidate-cvs/cv-ada', new TextEncoder().encode('%PDF-1.4 broken'));
+    await page.click('#your-experience summary');
+    await page.click('#cv-read');
+    await page.sees('#your-experience .portal-feedback', 'This PDF could not be read. Upload it again as a new PDF, or type your details.');
+    if (good) files.set('candidate-cvs/cv-ada', good); else files.delete('candidate-cvs/cv-ada');
     // Without a CV nothing is sent. The page says so and asks for one.
     await page.click('#cv-remove');
     await page.click('.cp-cv .c-confirm button', 'Yes, remove');

@@ -19,7 +19,7 @@ function monthStart(day) {
   const first = Date.parse(day.slice(0, 7) + '-01T00:00:00Z');
   return first - Number(new Date(first).toLocaleTimeString('en-IE', { hour: '2-digit', hourCycle: 'h23', timeZone: 'Europe/Dublin' }).slice(0, 2)) * 3600000;
 }
-const empty = (strong, text) => el('div', { class: 'd-empty' }, el('strong', { text: strong }), text ? el('span', { text }) : null);
+const empty = (strong, text, more) => el('div', { class: 'd-empty' }, el('strong', { text: strong }), text ? el('span', { text }) : null, more);
 
 // The icon and colour of what happened, by the step of a role.
 const STEP_ICON = { submitted: ['send', 'info'], reply: ['mail', 'warn'], interview: ['day', 'violet'], offer: ['star', 'good'], rejected: ['no', 'muted'], withdrawn: ['no', 'muted'], declined: ['no', 'muted'], closed: ['no', 'muted'] };
@@ -275,7 +275,9 @@ function paintNumbers(how) {
   const body = byId('act-body');
   // An empty range says so instead of drawing a row of empty bars, and one or two weeks are said in words: that is no chart yet.
   const show = (bar, opener) => rolesSheet({ title: 'Applications sent', kicker: bar.name, rows: bar.rows, opener });
-  body.replaceChildren(!list.some((bar) => bar.rows.length) ? empty(sent.length ? 'None sent ' + words : 'No applications sent yet', sent.length ? '' : 'They appear here as our team sends them.')
+  body.replaceChildren(!list.some((bar) => bar.rows.length) ? (sent.length
+    ? empty('None sent ' + words, '', el('button', { type: 'button', class: 'cp-link', text: 'Show all so far', onclick: () => { const all = rangeButtons.querySelector('[data-key="all"]'); all.click(); all.focus(); } }))
+    : empty('No applications sent yet', 'They appear here as our team sends them.'))
     : list.length < 3 ? el('div', { class: 'd-empty' }, el('p', {}, list.flatMap((bar, index) => [index ? ' · ' : '', bar.name + ': ', bar.rows.length ? el('button', { type: 'button', class: 'c-link-btn', text: plural(bar.rows.length, 'application'), onclick: (event) => show(bar, event.currentTarget) }) : 'none'])))
     : el('ol', { class: 'c-bars' + (list.length > 8 ? ' is-dense' : ''), style: { '--n': list.length }, 'aria-label': 'Applications sent ' + words }, list.map((bar, index) => {
       const count = bar.rows.length;

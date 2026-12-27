@@ -90,7 +90,7 @@ use('support', ({ messages, next }) => {
   const last = messages.at(-1)?.createdAt;
   const before = next ? [...shown].filter(([, { message }]) => message.createdAt < last) : [];
   shown = new Map([...messages.map((message) => [message.id, keep(message)]), ...before]);
-  list.replaceChildren(...(messages.length ? [...shown.values()].map(({ row }) => row) : [el('li', { class: 'empty', text: 'No messages yet.' })]));
+  list.replaceChildren(...(messages.length ? [...shown.values()].map(({ row }) => row) : [el('li', { class: 'empty', text: 'No messages yet. Write to us above, and our answer appears here.' })]));
   if (!before.length) older = next;
   more.hidden = older === null;
 }, (error) => list.replaceChildren(el('li', {}, problem('support', error))));
@@ -116,7 +116,7 @@ form.addEventListener('submit', (event) => {
     // Who answers: an answer from our library shows at once, anything else goes to the team.
     tell(said, answered ? 'Answered below.'
       : refund ? 'Sent to the GradHarbour team. A founder reviews refund requests and replies here within 5 working days.'
-        : 'Sent to the GradHarbour team. We reply here within two working days.');
+        : 'Sent to the GradHarbour team. We reply here within two working days.', false, true);
     await read('support', { fresh: true }).catch(() => {});
   });
 });
@@ -183,7 +183,7 @@ slots.addEventListener('submit', async (event) => {
       loaded = false;
       await read('progress', { fresh: true }).catch(() => {});
       // Only the email that the server will really send is promised.
-      tell(bookSaid, 'Booked for ' + moment(chosen) + ' (' + zone() + '). ' + (confirmation === 'email' ? 'We will email you a confirmation.' : 'We will email you the call link before the session.'));
+      tell(bookSaid, 'Booked for ' + moment(chosen) + ' (' + zone() + '). ' + (confirmation === 'email' ? 'We will email you a confirmation.' : 'We will email you the call link before the session.'), false, true);
     } catch (error) {
       taken = /taken/.test(error.message);
       throw error;

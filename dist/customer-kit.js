@@ -104,11 +104,11 @@ export function problem(name, error) {
   return el('div', { class: 'd-error', role: 'alert' }, el('span', { text: error.message }), again);
 }
 
-// One line at the bottom of the page for what just happened. A screen reader reads it out.
+// One line at the bottom of the page for what just happened, with a tick when it worked. A screen reader reads it out.
 let toastEnds = 0;
-export function toast(text) {
+export function toast(text, done = true) {
   const box = byId('page-said');
-  box.replaceChildren(el('div', { class: 'd-toast', text }));
+  box.replaceChildren(el('div', { class: 'd-toast' + (done ? ' is-done' : ''), text }));
   clearTimeout(toastEnds);
   toastEnds = setTimeout(() => box.replaceChildren(), 6000);
 }

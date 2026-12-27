@@ -44,7 +44,6 @@ html:root[data-theme] body.customer-page.dash .customer-content .d-card.cp-list 
 html:root[data-theme] body.customer-page.dash .customer-content .cp-list.cp-form { padding-block: 16px 8px; }
 html:root[data-theme] body.customer-page.dash .c-user .c-avatar { background: linear-gradient(160deg, var(--k), var(--k-press)); color: #fff; }
 html:root[data-theme] body.customer-page.dash :is(.c-icons, .c-user, .c-tabs, .c-top .wordmark, .c-range) { border: 1px solid var(--cg-rim); box-shadow: var(--cg-shadow); }
-html:root[data-theme] body.customer-page.dash .c-range { background: var(--cg-row); }
 /* Where you are, in blue. */
 html:root[data-theme] body.customer-page.dash .c-tabs > .c-seg-ink { background: linear-gradient(180deg, var(--k), var(--k-press)); box-shadow: inset 0 1px 1px rgb(255 255 255 / .45), inset 0 -1px 1px rgb(255 255 255 / .15), 0 8px 18px -8px rgb(var(--k-rgb) / .8); }
 html:root[data-theme] body.customer-page.dash :is(.button.primary, button.primary) { box-shadow: inset 0 1px 1px rgb(255 255 255 / .4), 0 8px 18px -10px rgb(var(--k-rgb) / .8); }
@@ -134,6 +133,32 @@ html:root[data-theme] body.customer-page.dash #customer-home .c-next-item { min-
 .customer-page .customer-content .cp-msg { background: var(--cg-row); }
 .customer-page .customer-content .cp-msg.is-me { background: var(--g-accent-tint); }
 @media (hover: hover) and (pointer: fine) { .customer-page .customer-content .cp-rows .cp-row { margin-inline: -10px; width: calc(100% + 20px); padding-inline: 10px; border-radius: 14px; } .customer-page .customer-content .cp-rows .cp-row:hover { background: var(--cg-row); } }
+
+/* Send stands where Save stands in Details: under the boxes, on the left. */
+.customer-page .cp-compose { grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 721px) { .customer-page .cp-compose .button { justify-self: start; min-width: 104px; } }
+/* Remove is no neighbour of Replace and Download, and it looks like what it does. */
+html:root[data-theme] body.customer-page.dash #cv-remove { margin-left: auto; background: none; box-shadow: none; color: var(--d-bad); }
+@media (hover: hover) and (pointer: fine) { html:root[data-theme] body.customer-page.dash #cv-remove:hover { background: var(--d-bad-soft); } }
+/* Both links at the foot of the page look the same. */
+html:root[data-theme] body.customer-page.dash .footer-row { justify-content: flex-start; gap: 4px 24px; }
+html:root[data-theme] body.customer-page.dash .footer-row .wordmark { margin-right: auto; }
+html:root[data-theme] body.customer-page.dash .footer-row a:not(.wordmark) { color: var(--muted); font: 500 14px/1.4 var(--font); text-decoration: none; }
+html:root[data-theme] body.customer-page.dash .footer-row a:not(.wordmark):is(:hover, :focus-visible) { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+
+/* ---------- What a press did ---------- */
+/* The part that a link led to. */
+html:root[data-theme] body.customer-page.dash .customer-content .is-here { outline: 2.5px solid var(--g-accent-text); outline-offset: 3px; }
+/* A tick that draws itself beside "Saved." */
+.customer-page :is(.portal-feedback[data-done], .d-toast.is-done)::before {
+  content: ''; display: inline-block; flex: none; box-sizing: border-box; width: 7px; height: 13px; margin: 0 9px 2px 4px; border: solid #17672c; border-width: 0 2.5px 2.5px 0; transform: rotate(45deg); vertical-align: middle;
+}
+.customer-page .d-toast.is-done::before { margin: -3px 0 0 4px; }
+:root[data-theme="dark"] .customer-page :is(.portal-feedback[data-done], .d-toast.is-done)::before { border-color: #5fe083; }
+@media (prefers-reduced-motion: no-preference) {
+  .customer-page :is(.portal-feedback[data-done], .d-toast.is-done)::before { animation: cb-tick .38s .08s cubic-bezier(.3, .7, .3, 1) backwards; }
+}
+@keyframes cb-tick { 0% { clip-path: inset(100% 100% 0 0); } 35% { clip-path: inset(calc(100% - 3px) 0 0 0); } 100% { clip-path: inset(0); } }
 
 /* ---------- Tablet and phone ---------- */
 @media (max-width: 1080px) {

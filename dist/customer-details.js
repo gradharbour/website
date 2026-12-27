@@ -107,7 +107,7 @@ for (const group of groups) {
       set('details', details);
       read('progress', { fresh: true }).catch(() => {});
       const next = groups.find((other) => other !== group && openItems(other).length);
-      tell(said, typing(group) ? 'Saved. What you typed since then is not saved yet.' : off && details.service.mode === 'active' ? 'Saved. We have everything we need, so applications are on.' : 'Saved.');
+      tell(said, typing(group) ? 'Saved. What you typed since then is not saved yet.' : off && details.service.mode === 'active' ? 'Saved. We have everything we need, so applications are on.' : 'Saved.', false, !typing(group));
       if (next) said.append(' ', el('button', { type: 'button', class: 'cp-link', text: 'Next: ' + next.name + ' ›', onclick: () => { group.box.open = false; openGroup(next); } }));
     });
   });
@@ -156,11 +156,15 @@ cvInput.addEventListener('change', async () => {
     const off = have('details').service.mode === null;
     await api('/api/cv', { method: 'POST', headers: { 'content-type': 'application/pdf', 'x-filename': encodeURIComponent(file.name) }, body: file, timeout: 120000 });
     await read('details', { fresh: true }).catch(() => {});
-    tell(cvSaid, off && have('details').service.mode === 'active' ? 'CV uploaded. We have everything we need, so applications are on.' : 'CV uploaded.');
+    tell(cvSaid, off && have('details').service.mode === 'active' ? 'CV uploaded. We have everything we need, so applications are on.' : 'CV uploaded.', false, true);
   } catch (error) { tell(cvSaid, error.message, true); }
   cvInput.value = '';
   cvInput.disabled = me.fixed;
 });
+
+// What the reader of PDFs (cv-score.js) says in one word, as a sentence with the way out.
+const CV_WORDS = { password: 'This PDF is locked with a password. Upload one without a password, or type your details.',
+  load: 'The CV reader did not load. Check your connection and try again.', pdf: 'This PDF could not be read. Upload it again as a new PDF, or type your details.' };
 
 // "Fill in from my CV": the text of the uploaded PDF, read in this browser, into the boxes that are empty. The customer checks and saves it.
 byId('cv-read').addEventListener('click', async (event) => {
@@ -169,11 +173,13 @@ byId('cv-read').addEventListener('click', async (event) => {
   const said = group.form.querySelector('.portal-feedback');
   const { facts, skills, experience } = group.form.elements;
   button.disabled = true;
+  tell(said, 'Reading your CV…');
   try {
     const { cv } = have('details');
     const response = await fetch(own(cvPath(cv.id)), { signal: AbortSignal.timeout(30000), credentials: 'same-origin', cache: 'no-store' });
     if (!response.ok) throw new Error('Your CV could not be opened. Please try again.');
-    const { text, pages } = await globalThis.HBScore.readFile(new File([await response.blob()], cv.filename, { type: 'application/pdf' }));
+    const { text, pages } = await globalThis.HBScore.readFile(new File([await response.blob()], cv.filename, { type: 'application/pdf' }))
+      .catch((error) => { throw new Error(CV_WORDS[error.message] || CV_WORDS.pdf); });
     const words = text.trim();
     if (!words) throw new Error('This PDF is a picture, so its text cannot be read. Type or paste your details instead.');
     if (pages > 8 || words.length > 12000) throw new Error('This CV is too long to read here. Paste the parts that matter instead.');
@@ -289,7 +295,7 @@ addresses.addEventListener('submit', (event) => {
     const changed = ['jobsEmail', 'personalEmail'].map((name) => [name, addresses.elements[name].value.trim()]).filter(([name, value]) => value !== addressesShown[name]);
     const answer = changed.length ? await api('/api/me/addresses', { method: 'PUT', data: Object.fromEntries(changed) }) : await api('/api/me/addresses');
     showAddresses(answer);
-    tell(addressesSaid, answer.mail ? 'Saved. ' + LINK[answer.mail] : 'Saved.', answer.mail === 'failed');
+    tell(addressesSaid, answer.mail ? 'Saved. ' + LINK[answer.mail] : 'Saved.', answer.mail === 'failed', true);
     read('details', { fresh: true }).catch(() => {});
   });
 });

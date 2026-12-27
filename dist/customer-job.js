@@ -274,6 +274,11 @@ async function readPaper({ label, href, words = false }) {
   }
   try {
     const response = await fetch(href, { credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(20000) });
+    if (response.status === 404) { // there is nothing to download either
+      content.querySelector('.cp-read-head a')?.remove();
+      box.replaceChildren(el('p', { class: 'cp-small', role: 'alert', text: 'This is not ready yet. Ask us about this role and we will help you.' }));
+      return;
+    }
     if (!response.ok) throw new Error('missing');
     const text = (await response.text()).trim();
     // The page for the interview: a title, and then blocks with a heading and one point in a line.
