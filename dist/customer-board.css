@@ -1,47 +1,35 @@
-/* The customer's dashboard as glass, the way iOS does it: soft light behind the page, see-through cards whose edge catches the light, bars that blur
-   what goes by under them, and the Overview laid out as the dashboard of Operations. It loads before glass.css, which has the tokens; the selectors
-   here are one step stronger where both speak. Only dashboard.html loads it. The cards need no blur: behind them is only the soft light, never
-   text, and a phone stays quick. Contrast is read by server/check-customer-look.mjs. */
+/* The customer's dashboard: a plain white or black page, cards whose edge catches the light like the glass of iOS, bars that blur what goes by under
+   them, and the Overview laid out as the dashboard of Operations. It loads before glass.css, which has the tokens; the selectors here are one step
+   stronger where both speak. Only dashboard.html loads it. Contrast is read by server/check-customer-look.mjs. */
 
 /* ---------- The colours ---------- */
-/* --k filled buttons with white words, --k-press the same under the mouse, --k-text words and icons, --k-rgb the same as --k for tints,
-   --wash-1 and 2 the light behind the page. */
-:root { --k: #0071e3; --k-press: #0062c4; --k-text: #005cb8; --k-rgb: 0 113 227; --wash-1: #d3e6fc; --wash-2: #ece0f9; }
-:root[data-theme="dark"] { --k-text: #8cc5ff; --wash-1: #082a52; --wash-2: #25163f; }
+/* --k filled buttons with white words, --k-press the same under the mouse, --k-text words and icons, --k-rgb the same as --k for tints. */
+:root { --k: #0071e3; --k-press: #0062c4; --k-text: #005cb8; --k-rgb: 0 113 227; }
+:root[data-theme="dark"] { --k-text: #8cc5ff; }
 
 html:root[data-theme] body.customer-page.dash {
   --g-accent: var(--k); --g-accent-hover: var(--k-press); --g-accent-text: var(--k-text); --g-accent-tint: rgb(var(--k-rgb) / .13);
   --blue: var(--k-text); --blue-dark: var(--k-press); --action: var(--k); --focus: var(--k); --c-ico: var(--k-text); --p-teal: var(--k-rgb);
   --d-accent: var(--k); --d-accent-soft: rgb(var(--k-rgb) / .1);
   --gh-action: var(--k); --gh-action-hover: var(--k-press); --gh-link: var(--k-text); --gh-teal: var(--k-text); --gh-focus: var(--k);
-  --cg-page: #f2f2f7; --cg-card: rgb(255 255 255 / .58); --cg-sheen: linear-gradient(155deg, rgb(255 255 255 / .75), rgb(255 255 255 / .1) 42%, rgb(255 255 255 / .35));
-  --cg-rim: rgb(255 255 255 / .9); --cg-row: rgb(60 80 130 / .06); --cg-hair: rgb(40 50 80 / .11); --cg-track: rgb(40 50 80 / .1);
-  --cg-edge: inset 0 1px 1px #fff, inset 1px 0 1px rgb(255 255 255 / .7), inset 0 -1px 1px rgb(255 255 255 / .6), 0 0 0 .5px rgb(30 50 90 / .1);
-  --cg-shadow: var(--cg-edge), 0 1px 3px rgb(11 42 85 / .04), 0 16px 32px -20px rgb(11 42 85 / .3);
+  --cg-page: #ffffff; --cg-card: #ffffff; --cg-sheen: linear-gradient(155deg, rgb(255 255 255 / .9), rgb(235 236 241 / .32) 60%, rgb(255 255 255 / .6));
+  --cg-rim: rgb(20 20 30 / .09); --cg-row: rgb(20 20 30 / .045); --cg-hair: rgb(20 20 30 / .1); --cg-track: rgb(20 20 30 / .09);
+  --cg-edge: inset 0 1px 1px #fff, inset 0 -1px 1px rgb(255 255 255 / .8);
+  --cg-shadow: var(--cg-edge), 0 1px 3px rgb(0 0 0 / .05), 0 16px 32px -20px rgb(0 0 0 / .26);
   --muted: #505059; --d-ink-2: #505059; --gh-muted: #505059; --line: var(--cg-hair); --d-line: var(--cg-hair);
 }
 html:root[data-theme="dark"] body.customer-page.dash {
   --g-accent-tint: rgb(var(--k-rgb) / .3); --d-accent-soft: rgb(var(--k-rgb) / .28); --blue-dark: var(--k-text); --focus: var(--k-text); --gh-focus: var(--k-text);
-  --cg-page: #000000; --cg-card: rgb(52 54 64 / .42); --cg-sheen: linear-gradient(155deg, rgb(255 255 255 / .07), rgb(255 255 255 / .01) 42%, rgb(255 255 255 / .05));
+  --cg-page: #000000; --cg-card: #1c1c1e; --cg-sheen: linear-gradient(155deg, rgb(255 255 255 / .07), rgb(255 255 255 / .01) 42%, rgb(255 255 255 / .05));
   --cg-rim: rgb(255 255 255 / .1); --cg-row: rgb(255 255 255 / .05); --cg-hair: rgb(255 255 255 / .13); --cg-track: rgb(255 255 255 / .15);
   --cg-edge: inset 0 1px 1px rgb(255 255 255 / .22), inset 1px 0 1px rgb(255 255 255 / .08), inset 0 -1px 1px rgb(255 255 255 / .08);
   --cg-shadow: var(--cg-edge), 0 18px 36px -22px #000;
   --muted: #bdbdc6; --d-ink-2: #bdbdc6; --gh-muted: #bdbdc6;
 }
 
-/* ---------- The light behind the page ---------- */
-html:root[data-theme] body.customer-page.dash::before {
-  content: ''; position: fixed; z-index: -1; inset: 0; animation: none; pointer-events: none;
-  background:
-    radial-gradient(58vw 56vh at 26% -4%, var(--wash-1), transparent), radial-gradient(48vw 66vh at 102% 10%, var(--wash-2), transparent),
-    radial-gradient(56vw 54vh at 84% 106%, var(--wash-1), transparent), radial-gradient(44vw 52vh at 2% 92%, var(--wash-2), transparent), var(--cg-page);
-}
+/* ---------- The page ---------- */
+html:root[data-theme] body.customer-page.dash::before { content: none; } /* no glow */
 html:root[data-theme] body.customer-page.dash { background: var(--cg-page); }
-@media (max-width: 720px) { /* wide and soft on a narrow screen, so that no light ends in a stripe */
-  html:root[data-theme] body.customer-page.dash::before { background:
-    radial-gradient(170vw 52vh at 10% 0%, var(--wash-1), transparent), radial-gradient(170vw 46vh at 96% 46%, var(--wash-2), transparent),
-    radial-gradient(170vw 44vh at 20% 104%, var(--wash-1), transparent), var(--cg-page); }
-}
 /* The bar is clear while the page is at its top, and glass as soon as something goes by under it. */
 html:root[data-theme] body.customer-page.dash .c-top:not(.is-scrolled) { background: transparent !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
 .customer-page.dash .c-top .c-top-row { min-height: 66px; }
@@ -181,9 +169,8 @@ html:root[data-theme] body.customer-page.dash #customer-home .c-next-item { min-
   .customer-page .d-toasts { bottom: calc(92px + env(safe-area-inset-bottom)); }
 }
 
-/* ---------- For people who asked for less: solid cards on a plain page ---------- */
+/* ---------- For people who asked for less: flat cards with a clear line ---------- */
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   html:root[data-theme] body.customer-page.dash { --cg-card: var(--g-card); --cg-sheen: linear-gradient(transparent, transparent); --cg-rim: var(--control-line); --cg-hair: var(--control-line); --cg-edge: 0 0 transparent; }
-  html:root[data-theme] body.customer-page.dash::before { background: var(--cg-page); }
 }
 @media (forced-colors: active) { .customer-page :is(.cb-ring-track, .cb-ring-fill) { stroke: CanvasText; } }

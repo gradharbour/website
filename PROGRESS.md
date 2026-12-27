@@ -98,9 +98,9 @@ Update this checkpoint with branch, commit, test evidence, open questions and PR
 ## 27 December 2026: the customer's dashboard, counted like Operations
 
 - Live before it: `1e7d362` (#161), site version `f6f24245-2785-47c2-af8d-0dec06628e2d`.
-- Order by Akshay in writing: the second part of the new look. The customer's Overview is laid out like the dashboard in Operations and uses the same numbers; the menu stays on top; soft blue and lavender light by day, deep navy by night, and cards like the glass of iOS. No choice of colours.
+- Order by Akshay in writing: the second part of the new look. The customer's Overview is laid out like the dashboard in Operations and uses the same numbers; the menu stays on top; a plain white or black background, and cards with an edge like the glass of iOS. No choice of colours.
 - Branch `akshay/customer-dashboard`. `dist/board-parts.js` holds the ring and the counting rules that both sides now share. No new address, no migration, nothing in the worker or in the engine changed.
 - Overview: four numbers, "This week" (ring toward the weekly goal, in preparation, awaiting reply, what was sent each day), "Next for you", the three latest updates in a card of their own, and "Your services", which is always open now. It fits one screen of a laptop. Jobs, Reports, Details and Support keep every function and have the same cards.
 - Phones: the bar with the five tabs floats, and "Next for you" stands right under the numbers. Light or dark is also a button beside Refresh on wider screens.
 - What only the team sees (runs, tasks, unclear emails, how a role was found) stays out of the customer's page.
-- Evidence: `server/check-customer-board.mjs` holds the customer's numbers against the ones of Operations, `server/check-customer-look.mjs` is new and reads the contrast on the glass over each light behind it, and `server/check-customer-dashboard.mjs` presses its way through the page. See the pull request for the rest.
+- Evidence: `server/check-customer-board.mjs` holds the customer's numbers against the ones of Operations, `server/check-customer-look.mjs` is new and reads the contrast and holds the plain background, and `server/check-customer-dashboard.mjs` presses its way through the page. See the pull request for the rest.
