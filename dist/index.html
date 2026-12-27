@@ -41,7 +41,6 @@
   <link rel="stylesheet" href="/apple.css">
   <script defer src="/grad-motion.js"></script>
   <script defer src="/site-v3.js"></script>
-  <script defer src="/hero-video.js"></script>
 <script src="/site-ux.js" defer></script>
 </head>
 <body class="gh-public gh-home gh-v3">
@@ -75,51 +74,45 @@
   </header>
 
   <main id="main" tabindex="-1">
-    <section class="hero gh-hero v6-hero" aria-labelledby="hero-title" data-enter>
+    <section class="hero gh-hero v6-hero" aria-labelledby="hero-title">
       <div class="shell">
         <div class="v6-stage">
-          <picture class="v6-media"><source type="image/webp" srcset="/ph-campus-800.webp 800w, /ph-campus-1600.webp 1600w" sizes="(min-width: 1240px) 1200px, 100vw"><img src="/ph-campus-1600.webp" width="1600" height="900" fetchpriority="high" decoding="async" alt="Students walking and talking across a university quad"></picture>
-          <video class="v6-video" muted loop playsinline preload="none" data-src="/hero-campus.mp4" data-poster="/hero-campus-poster.webp" aria-hidden="true" tabindex="-1" hidden></video>
+          <picture class="v6-media"><source media="(max-width: 720px)" type="image/webp" srcset="/hero-campus-phone.webp"><img src="/hero-campus-poster.webp" width="1280" height="720" fetchpriority="high" decoding="async" alt="Students walking and talking across a university quad"></picture>
+          <video class="v6-video" muted loop playsinline preload="none" data-src="/hero-campus.mp4" data-src-phone="/hero-campus-phone.mp4" aria-hidden="true" tabindex="-1" hidden></video>
           <button class="v6-video-toggle" type="button" aria-label="Pause background video" hidden><span class="v6-video-icon" aria-hidden="true"></span></button>
-          <div class="hero-copy v6-copy glass">
-            <p class="v3-eyebrow">For job seekers everywhere</p>
-            <h1 id="hero-title">We apply to jobs <em>for you.</em></h1>
-            <p class="hero-lead">Our team finds the roles, tailors your CV to each one and applies for you. A named team member checks every application before it goes out.</p>
+          <script async src="/hero-video.js"></script>
+          <div class="hero-copy v6-copy">
+            <h1 id="hero-title">We apply to jobs for you.</h1>
+            <p class="hero-lead">We find the roles, tailor your CV and apply. A named team member checks every application.</p>
             <div class="actions">
               <a class="button primary gh-main-cta" href="/fit-check">Start fit check</a>
-              <a class="gh-text-link" href="/book-call">Book free call</a>
+              <a class="button light" href="/book-call">Book free call</a>
             </div>
-            <p class="v5-hero-note">Free, five questions, about two minutes.</p>
           </div>
         </div>
       </div>
     </section>
 
     <section class="section shell v3-how" id="how" tabindex="-1" aria-labelledby="how-title">
-      <div class="v3-head">
-        <h2 id="how-title">How it works</h2>
-        <a class="gh-text-link" href="/book-call">Book free call <span aria-hidden="true">&#8594;</span></a>
-      </div>
-      <ol class="v3-card v5-step-list">
-        <li><span class="v3-num" aria-hidden="true">1</span><div><h3>Start your fit check</h3><p>Five short questions, free.</p></div></li>
-        <li><span class="v3-num" aria-hidden="true">2</span><div><h3>Meet the team</h3><p>A free intro call about your goals.</p></div></li>
-        <li><span class="v3-num" aria-hidden="true">3</span><div><h3>Get a written quote</h3><p>Scope and price before any work.</p></div></li>
-        <li><span class="v3-num" aria-hidden="true">4</span><div><h3>We apply for you</h3><p>A named member of our team checks each one before it is sent.</p></div></li>
+      <div class="v3-head"><h2 id="how-title">How it works</h2></div>
+      <ol class="v8-steps">
+        <li><span class="v3-num" aria-hidden="true">1</span><div><h3>Fit check</h3><p>Five quick questions, free.</p></div></li>
+        <li><span class="v3-num" aria-hidden="true">2</span><div><h3>Intro call</h3><p>Tell us your goals, free.</p></div></li>
+        <li><span class="v3-num" aria-hidden="true">3</span><div><h3>Written quote</h3><p>Scope and price first.</p></div></li>
+        <li><span class="v3-num" aria-hidden="true">4</span><div><h3>We apply</h3><p>You get ready for interviews.</p></div></li>
       </ol>
     </section>
 
     <section class="section shell v3-get" id="proof" aria-labelledby="proof-title">
       <div class="v3-get-grid">
         <div class="v3-get-copy">
-          <h2 id="proof-title">See what you get</h2>
+          <h2 id="proof-title">See every application</h2>
           <ul class="v3-list">
-            <li>Applications sent for you, each checked by a named team member</li>
-            <li>Roles shortlisted for your goals</li>
-            <li>A tailored CV per application</li>
-            <li>A weekly and a monthly report, in your dashboard and by email</li>
-            <li>A record of every application we send</li>
+            <li>A tailored CV for each job</li>
+            <li>Replies and interviews in one place</li>
+            <li>A weekly and a monthly report</li>
           </ul>
-          <div class="actions"><a class="gh-text-link" href="/dashboard-tour">Tour the dashboard <span aria-hidden="true">&#8594;</span></a><a class="gh-text-link" href="/sample-weekly-report">See a sample report <span aria-hidden="true">&#8594;</span></a><a class="gh-text-link" href="/login#create" data-signup-link>Create your account <span aria-hidden="true">&#8594;</span></a></div>
+          <div class="actions"><a class="button secondary" href="/dashboard-tour">Tour the dashboard</a><a class="gh-text-link" href="/sample-weekly-report">See a sample report</a></div>
         </div>
         <a class="v3-shot" href="/dashboard-tour" aria-label="Tour the dashboard">
           <picture><source type="image/webp" srcset="/dashboard-preview.webp"><img src="/dashboard-preview.jpg" width="1264" height="704" loading="lazy" decoding="async" alt="Example dashboard: applications sent, employer replies and interviews this week, a chart of applications sent each day and the next steps"></picture>
@@ -132,7 +125,7 @@
     <section class="section shell v3-plans" id="plans" aria-labelledby="plans-title">
       <div class="v3-head">
         <div><h2 id="plans-title">Services</h2><p class="v3-sub">Pick the help you need. Every price comes in a written quote.</p></div>
-        <a class="gh-text-link" href="/services">Compare all services <span aria-hidden="true">&#8594;</span></a>
+        <a class="gh-text-link" href="/services">All services <span aria-hidden="true">&#8594;</span></a>
       </div>
       <div class="gh-offer" id="founding-offer" hidden></div>
       <div class="v3-plan-grid" id="price-grid">
@@ -141,33 +134,29 @@
           <span class="v7-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 3 10 14"/><path d="m21 3-7 18-4-7-7-4z"/></svg></span>
           <h3>Application Support</h3>
           <p>Our team picks the roles and applies for you.</p>
-          <ul class="v7-includes"><li>Roles picked for your goals</li><li>A CV tailored to each role</li><li>Checked by a named person first</li></ul>
-          <span class="v5-card-more">Application Support details <span aria-hidden="true">&#8594;</span></span>
+          <span class="v5-card-more">See Application Support <span aria-hidden="true">&#8594;</span></span>
         </a>
         <a class="v3-card v3-plan v5-card-link v7-plan" href="/services#cv">
           <span class="v7-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg></span>
           <h3>CV Rewrite</h3>
-          <p>Your experience, rewritten around real evidence.</p>
-          <ul class="v7-includes"><li>Written for your target role</li><li>An editable file you keep</li><li>One round of revisions</li></ul>
-          <span class="v5-card-more">CV Rewrite details <span aria-hidden="true">&#8594;</span></span>
+          <p>Rewritten around real evidence.</p>
+          <span class="v5-card-more">See CV Rewrite <span aria-hidden="true">&#8594;</span></span>
         </a>
         <a class="v3-card v3-plan v5-card-link v7-plan" href="/services#career-launch-package">
           <span class="v7-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/></svg></span>
           <h3>Career Launch Package</h3>
-          <p>One clear story across CV, LinkedIn and interview.</p>
-          <ul class="v7-includes"><li>CV Rewrite and LinkedIn</li><li>A cover letter for one vacancy</li><li>A mock interview with feedback</li></ul>
-          <span class="v5-card-more">Package details <span aria-hidden="true">&#8594;</span></span>
+          <p>CV, LinkedIn and interview, together.</p>
+          <span class="v5-card-more">See the package <span aria-hidden="true">&#8594;</span></span>
         </a>
         <a class="v3-card v3-plan v5-card-link v7-plan" href="/services#linkedin">
           <span class="v7-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/><path d="M17 4.5 19 3"/></svg></span>
           <h3>LinkedIn Profile Optimisation</h3>
-          <p>A profile recruiters understand in seconds.</p>
-          <ul class="v7-includes"><li>Headline and About rewritten</li><li>Key entries sharpened</li><li>You publish from your own account</li></ul>
-          <span class="v5-card-more">LinkedIn details <span aria-hidden="true">&#8594;</span></span>
+          <p>Clear to recruiters in seconds.</p>
+          <span class="v5-card-more">See LinkedIn <span aria-hidden="true">&#8594;</span></span>
         </a>
       </div>
       <details class="v3-card v5-cv-more" id="cv">
-        <summary><span class="v7-icon v7-icon-sm" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12l2 2 4-4"/><circle cx="12" cy="12" r="9"/></svg></span><strong>Check your CV free</strong><span>An instant score and fix list. Your file never leaves your browser.</span></summary>
+        <summary><span class="v7-icon v7-icon-sm" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 12l2 2 4-4"/><circle cx="12" cy="12" r="9"/></svg></span><strong>Check your CV free</strong><span>Instant score. Your file stays in your browser.</span></summary>
         <div class="gh-cv-panel v5-cv">
 <div class="cv-tool">
           <div class="cv-start" id="cv-start">
@@ -238,16 +227,13 @@
 
     <section class="section faq shell v3-faq" id="faq" aria-labelledby="faq-title">
       <div class="v3-head"><h2 id="faq-title">Questions</h2><a class="gh-text-link" href="/faq">All questions <span aria-hidden="true">&#8594;</span></a></div>
-      <div class="v3-card v5-rules" id="rules">
-        <h3>What we never do</h3>
-        <p class="v3-note">We never apply outside the roles and places you set, post fake reviews or sell your data. We are not immigration advisers.</p>
-      </div>
       <div class="gh-testimonials" id="testimonials" hidden></div>
       <div class="faq-list">
         <details><summary>How much does it cost?</summary><p>You get a written quote before any work starts. The fit check and intro call are free.</p></details>
         <details><summary>Can I cancel, and do you give refunds?</summary><p>Your quote says how to cancel, and if we started early you pay only for work done. Application Support also comes with our Interview Guarantee. <a href="/refunds#interview-refund">Read how the guarantee and refunds work</a>.</p></details>
         <details><summary>Is GradHarbour a real company I can trust?</summary><p>We are a career support service, not a recruitment or employment agency. Meet us first on a free intro call. <a href="/book-call">Book free call</a>.</p></details>
         <details><summary>What do you do with my data?</summary><p>We use it only to provide your service. We send your details to an employer only for a job we apply to for you, and we never sell them. You can get a copy or ask us to delete it at any time. <a href="/data-privacy">Data and privacy</a>.</p></details>
+        <details id="rules"><summary>What we never do</summary><p>We never apply outside the roles and places you set, post fake reviews or sell your data. We are not immigration advisers.</p></details>
         <details><summary>Who decides which jobs you apply to?</summary><p>Our team does, within the job titles and places you set, and a named team member checks each application before it goes out. You see every role in your dashboard, and you can pause or stop applications at any time.</p></details>
       </div>
     </section>
@@ -256,7 +242,7 @@
       <div class="gh-closing gh-photo-closing ph-cta">
         <div>
           <h2 id="contact-title">Let our team apply for you</h2>
-          <p>Free fit check. Free intro call.</p>
+          <p>The first step is free.</p>
         </div>
         <div class="actions"><a class="button light" href="/fit-check">Start fit check <span aria-hidden="true">&#8594;</span></a><a class="gh-text-link gh-on-dark" href="/book-call">Book free call</a></div>
       </div>
@@ -266,11 +252,8 @@
   <footer class="footer gh-footer v3-footer">
     <div class="shell v3-foot">
       <div class="v3-foot-brand"><a class="wordmark" href="/"><img src="/logo-76.png" width="28" height="28" loading="lazy" decoding="async" alt="">GradHarbour</a><p>We apply to jobs for you. No immigration advice.</p></div>
-      <nav class="v3-foot-links" aria-label="Footer">
-        <div><h2>Explore</h2><a href="/services">Services</a><a href="/#how">How it works</a><a href="/fit-check">Fit check</a><a href="/faq">Questions</a><a href="/about">About</a><a href="/login" data-account-link>Log in</a></div>
-        <div><h2>Legal</h2><a href="/privacy">Privacy Notice</a><a href="/data-privacy">Data and Privacy</a><a href="/terms">Terms of Service</a><a href="/refunds">Refunds and Cancellation</a></div>
-        <div><h2>Contact</h2><a href="mailto:gradharbour@gmail.com">gradharbour@gmail.com</a><a class="gh-whatsapp" href="/contact" data-public-whatsapp hidden target="_blank" rel="noopener noreferrer">WhatsApp</a><a href="/contact">Contact form</a><a href="/book-call">Book free call</a></div>
-      </nav>
+      <nav class="v3-foot-links" aria-label="Footer"><a href="/services">Services</a><a href="/faq">Questions</a><a href="/about">About</a><a href="/contact">Contact</a><a href="/book-call">Book free call</a><a class="gh-whatsapp" href="/contact" data-public-whatsapp hidden target="_blank" rel="noopener noreferrer" aria-label="WhatsApp" title="WhatsApp"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><path fill="currentColor" d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z"/></svg></a><a href="mailto:gradharbour@gmail.com">gradharbour@gmail.com</a></nav>
+      <nav class="v3-foot-legal" aria-label="Legal"><a href="/privacy">Privacy Notice</a><a href="/data-privacy">Data and Privacy</a><a href="/terms">Terms of Service</a><a href="/refunds">Refunds and Cancellation</a></nav>
       <p class="v3-foot-base">&copy; 2026 GradHarbour</p>
       <dl class="v3-foot-company" data-company hidden></dl>
     </div>

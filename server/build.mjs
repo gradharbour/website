@@ -84,7 +84,7 @@ const visit = (entry, path) => {
 for (const entry of files) if (isScript(entry)) visit(entry, []);
 // The team's own files: what /staff loads and no other page does. They show how we work, so the worker gives them to the team
 // alone (worker.mjs, teamFile; check-team-only.mjs). A script or stylesheet named staff-... is one too, also when no page names it.
-const namedIn = (entry) => (entry.type === mime.get('.html') ? [/\s(?:href|src|data-src|data-poster)="\/?([A-Za-z0-9._-]+)(?:\?[^"]*)?"/g]
+const namedIn = (entry) => (entry.type === mime.get('.html') ? [/\s(?:href|src|data-src|data-src-phone)="\/?([A-Za-z0-9._-]+)(?:\?[^"]*)?"/g]
   : entry.type === mime.get('.css') ? [/url\("?\/([A-Za-z0-9._-]+)"?\)/g] : isScript(entry) ? [/(?:\bfrom\s*|\bimport\s*\(?\s*)['"]\.?\/([A-Za-z0-9._-]+)['"]/g] : [])
   .flatMap((pattern) => [...entry.content.matchAll(pattern)].map((match) => byName.get(match[1]))).filter((other) => other && other.type !== mime.get('.html'));
 const usedBy = (pages) => {
@@ -120,7 +120,7 @@ for (const entry of ordered) {
     entry.content = entry.content.replace(/url\(("?)\/([A-Za-z0-9._-]+)\1\)/g, (all, quote, name) => `url(${quote}${versioned('/', name)}${quote})`);
   } else if (entry.type === mime.get('.html')) {
     entry.content = entry.content
-      .replace(/(\s(?:href|src|data-src|data-poster)=")(\/?)([A-Za-z0-9._-]+)(")/g, (all, before, slash, name, after) => before + versioned(slash, name) + after)
+      .replace(/(\s(?:href|src|data-src|data-src-phone)=")(\/?)([A-Za-z0-9._-]+)(")/g, (all, before, slash, name, after) => before + versioned(slash, name) + after)
       .replace(/(\ssrcset=")([^"]+)(")/g, (all, before, list, after) => before + list.split(',').map((item) => item.replace(/^(\s*)(\/?)([A-Za-z0-9._-]+)/, (whole, space, slash, name) => space + versioned(slash, name))).join(',') + after);
   }
   // Pages hash with a salt (PAGE_ETAG_SALT): changing it gives every page a new ETag, so browsers fetch a fresh copy once.

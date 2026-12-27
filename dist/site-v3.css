@@ -92,24 +92,31 @@
 .v3-price { display: block; margin-top: auto; padding-top: 20px; font-weight: 650; }
 .v3-plan .gh-text-link { min-height: 36px; font-size: 15px; }
 
-/* Footer (9 Dec 2026): three link groups, Explore, Legal and Contact, with the full page names. Columns next to the
-   brand on wide screens, under it on tablets; on phones each group is a heading over wrapping links, so it stays short. */
 .gh-v3 .v3-footer { padding: 0; background: var(--v3-card); border-top: 1px solid var(--v3-line); }
-.gh-v3 .v3-foot p { max-width: none; }
-.gh-v3 .v3-foot { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "brand links" "base base" "company company"; align-items: start; gap: 8px 48px; padding-block: 28px 12px; }
-.v3-foot-brand { grid-area: brand; display: grid; gap: 4px; align-content: start; }
-.v3-foot-brand .wordmark { min-height: 44px; font-size: 16px; }
-.v3-foot-brand p { margin: 0; color: var(--muted); font-size: 14px; }
-.gh-v3 .v3-foot-links { grid-area: links; display: grid; grid-template-columns: repeat(3, auto); gap: 0 48px; justify-items: start; }
-.gh-v3 .v3-foot-links > div { display: grid; align-content: start; justify-items: start; }
-.gh-v3 .v3-foot-links h2 { margin: 0 0 4px; font-size: 13px; font-weight: 650; line-height: 1.4; color: var(--muted); letter-spacing: 0; }
-.gh-v3 .v3-foot a:not(.wordmark) { display: inline-flex; align-items: center; justify-content: flex-start; min-height: 36px; min-width: 0; font-size: 14px; font-weight: 500; color: var(--ink); text-decoration: none; }
+/* Footer: the name and the links in one row, the legal pages small under them. What the top menu already has is not repeated. */
+.gh-v3 .v3-foot { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 0 32px; padding-block: 20px 12px; }
+.gh-v3 .v3-foot p { max-width: none; margin: 0; }
+.v3-foot-brand { display: grid; }
+.v3-foot-brand .wordmark { min-height: 36px; font-size: 16px; }
+.v3-foot-brand p { color: var(--muted); font-size: 14px; }
+.gh-v3 :is(.v3-foot-links, .v3-foot-legal) { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0 24px; }
+.gh-v3 .v3-foot a:not(.wordmark) { display: inline-flex; align-items: center; min-height: 36px; min-width: 0; margin: 0; font-size: 14px; font-weight: 500; color: var(--ink); text-decoration: none; }
+.gh-v3 .v3-foot .v3-foot-legal a { font-size: 13px; font-weight: 400; color: var(--muted); }
 .gh-v3 .v3-foot a:not(.wordmark):is(:hover, :focus-visible) { text-decoration: underline; text-underline-offset: 3px; }
+.gh-v3 .v3-foot a.gh-whatsapp { justify-content: center; min-width: 36px; }
 .gh-v3 .v3-foot a[hidden] { display: none; }
-.v3-foot-base { grid-area: base; margin: 12px 0 0; padding-top: 12px; border-top: 1px solid var(--v3-line); color: var(--muted); font-size: 13px; }
-.v3-foot-company { grid-area: company; display: flex; flex-wrap: wrap; gap: 2px 8px; margin: 0; font-size: 12px; color: var(--muted); }
+.v3-foot-legal { grid-column: 2; grid-row: 2; margin-top: 16px; }
+.v3-foot-base { grid-column: 1; grid-row: 2; margin-top: 16px !important; color: var(--muted); font-size: 13px; }
+.v3-foot-company { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 2px 8px; margin: 8px 0 0; font-size: 12px; color: var(--muted); }
 .v3-foot-company dd { margin: 0 8px 0 0; }
 .v3-foot-company[hidden] { display: none; }
+@media (max-width: 900px) {
+  .gh-v3 .v3-foot { grid-template-columns: minmax(0, 1fr); padding-block: 16px 8px; }
+  .gh-v3 :is(.v3-foot-links, .v3-foot-legal) { grid-column: 1; grid-row: auto; justify-content: flex-start; gap: 0 20px; margin-top: 4px; }
+  .gh-v3 .v3-foot a:not(.wordmark) { min-height: 44px; }
+  .v3-foot-base { grid-row: auto; margin-top: 0 !important; }
+}
+@media (max-width: 480px) { .gh-v3 .v3-foot-legal { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .v3-todo { padding: 0 6px; border: 1px dashed #b4581f; border-radius: 6px; color: #8a3c10; background: #fff4ea; }
 .gh-v3 .gh-footer nav > a:hover { transform: none; box-shadow: none; }
 
@@ -240,8 +247,6 @@
   .v3-trust li:nth-child(3) { border-left: 0; }
   .v3-trust li:nth-child(n+3) { border-top: 1px solid var(--v3-line); }
   .v3-get-grid { grid-template-columns: minmax(0, 1fr); }
-  .gh-v3 .v3-foot { grid-template-columns: minmax(0, 1fr); grid-template-areas: "brand" "links" "base" "company"; gap: 12px; }
-  .gh-v3 .v3-foot-links { gap: 0 40px; }
 }
 @media (max-width: 767px) {
   .v3-tour-grid, .v3-facts, .v3-report-grid { grid-template-columns: minmax(0, 1fr); }
@@ -255,16 +260,6 @@
   .v3-compare, .v3-steps, .v3-plan-grid { grid-template-columns: minmax(0, 1fr); }
   .v3-card { padding: 20px; }
   .v3-get-copy .actions { flex-direction: column; align-items: stretch; }
-  .gh-v3 .v3-foot { gap: 4px; padding-block: 16px 8px; }
-  .v3-foot-brand { gap: 0; }
-  /* Phones: Explore, Legal and Contact as three ruled blocks, links in two aligned columns, 44 px touch rows, so Refunds,
-     Terms, Privacy and Contact are each one clear tap (Akshay's QA round 2, 10 Dec 2026). */
-  .gh-v3 .v3-foot-links { grid-template-columns: minmax(0, 1fr); justify-items: stretch; gap: 0; margin-top: 8px; }
-  .gh-v3 .v3-foot-links > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; padding-block: 12px; border-top: 1px solid var(--v3-line); }
-  .gh-v3 .v3-foot-links h2 { grid-column: 1 / -1; margin: 0 0 2px; }
-  .gh-v3 .v3-foot-links a[href^="mailto:"] { grid-column: 1 / -1; }
-  .gh-v3 .v3-foot a:not(.wordmark) { min-height: 44px; }
-  .v3-foot-base { margin-top: 8px; padding-top: 0; min-height: 44px; display: flex; align-items: center; }
 }
 @media (prefers-reduced-motion: reduce) {
   .gh-v3 *, .gh-v3 *::before, .gh-v3 *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }

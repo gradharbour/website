@@ -13,13 +13,13 @@ body.gh-public.gh-v3 {
   --a-line: #e5e5ea;
   --a-control-line: #c6c6c8;
   --a-ink: #1c1c1e;
-  --a-muted: #6c6c70;
+  --a-muted: #5b6270;
   --a-accent: #0071e3;
   --a-accent-hover: #0062c4;
   --a-accent-text: #0066cc;
   --a-accent-tint: rgb(0 113 227 / .1);
   --a-on-accent: #ffffff;
-  --a-shadow: 0 1px 2px rgb(0 0 0 / .04), 0 8px 24px -16px rgb(0 0 0 / .18);
+  --a-shadow: 0 1px 2px rgb(20 40 80 / .05), 0 4px 10px rgb(20 40 80 / .05), 0 20px 44px -16px rgb(20 40 80 / .16);
   --a-blur: blur(30px) saturate(180%);
 
   /* Base tokens (hirebridge.css) */
@@ -58,7 +58,7 @@ body.gh-public.gh-v3 {
   --gh-link: var(--a-accent-text);
   --gh-teal: var(--a-accent-text);
   --gh-focus: var(--a-accent);
-  --gh-radius: 18px;
+  --gh-radius: 22px;
   --gh-shadow: var(--a-shadow);
 
   /* Public v3 tokens (site-v3.css): the old teal becomes the one blue */
@@ -67,7 +67,7 @@ body.gh-public.gh-v3 {
   --v3-line: var(--a-line);
   --v3-teal: var(--a-accent-text);
   --v3-teal-soft: var(--a-accent-tint);
-  --v3-radius: 18px;
+  --v3-radius: 22px;
 
   /* Card fills and shadows (hirebridge.css): grouped cards, not tinted glass */
   --glass-card: var(--a-card);
@@ -178,7 +178,7 @@ body.gh-public.gh-v3 .button.theme-toggle { background: var(--a-fill); border-co
 body.gh-public.gh-v3 :is(.v3-card, .gh-panel, .gh-legal, .v3-shot, .faq-list, .v3-faq .faq-list, .contact-form, .gh-book-form, .gh-fit-card) {
   background: var(--a-card);
   border-color: transparent;
-  border-radius: 18px;
+  border-radius: var(--v3-radius);
   box-shadow: var(--a-shadow);
 }
 :root[data-theme="dark"] body.gh-public.gh-v3 :is(.v3-card, .gh-panel, .gh-legal, .v3-shot, .faq-list, .contact-form, .gh-book-form, .gh-fit-card) {
@@ -229,6 +229,7 @@ body.gh-public.gh-v3 :is(button, .button)[aria-pressed="true"] {
 }
 
 /* Footer: the page colour, hairline on top */
+body.gh-public.gh-v3 .v3-foot .v3-foot-legal a:not(.button):not(.wordmark) { color: var(--a-muted); }
 body.gh-public.gh-v3 .v3-footer { background: var(--a-bg); border-top: .5px solid var(--a-line); box-shadow: none; }
 
 /* Ticks, numbers and tags: the one blue, readable in light and dark (the old ticks were drawn in a fixed dark teal) */
@@ -245,9 +246,6 @@ body.gh-public.gh-v3 .cv-fixes li:first-child::before,
 :root[data-theme="dark"] body.gh-public.gh-v3 .cv-fixes li:first-child::before { background: var(--a-accent); color: var(--a-on-accent); box-shadow: none; }
 :root[data-theme="dark"] body.gh-public.gh-v3 .v7-plan.v3-plan-featured { background: var(--a-card) padding-box, linear-gradient(150deg, var(--a-accent), rgb(255 255 255 / .06) 45%, var(--a-accent)) border-box; }
 
-/* Glass hero card on the campus video: Apple material, not green-black */
-:root[data-theme="dark"] body.gh-public.gh-v3 .v6-copy.glass { background: rgb(28 28 30 / .78) !important; }
-
 /* Closing bands: the blue band in light, a grey card in dark; photo bands get a neutral shade so white text stays readable */
 :root[data-theme="dark"] body.gh-public.gh-v3 .gh-closing { background: var(--a-card); }
 body.gh-public.gh-v3 .gh-closing.gh-photo-closing,
@@ -263,6 +261,139 @@ body.gh-public.gh-v3 a.gh-on-dark:not(.button):not(.wordmark):not(.v5-card-link)
 .v6-video-toggle:focus-visible { outline: 2px solid #fff; outline-offset: 3px; box-shadow: 0 0 0 5px var(--a-accent, #0071e3); }
 .v6-video-icon { display: block; width: 12px; height: 14px; box-sizing: border-box; border-left: 4px solid currentColor; border-right: 4px solid currentColor; }
 .v6-video-toggle[data-state="paused"] .v6-video-icon { width: 0; height: 0; margin-left: 4px; border-left: 12px solid currentColor; border-top: 7px solid transparent; border-bottom: 7px solid transparent; border-right: 0; }
+
+/* ===== Polished blue (27 Dec 2026) ===== */
+
+/* Corners inside corners. An item in a rounded card shares the centre of the card's corner: its radius is the card's
+   radius (--nest-r) minus everything between the two edges, border and padding (--nest-gap). It never drops under half
+   the card's radius, and from a gap of twice the radius it has the card's full radius. Set the two on the item. */
+body.gh-public.gh-v3 :is(.v3-shot > picture, .v3-shot > picture > img, .gh-quiz-options label, .v7-icon, .gh-service-icon,
+  .v5-cv-more .cv-tool, .contact-form :is(input, select, textarea):not([type="checkbox"], [type="radio"])) {
+  --nest-r: var(--v3-radius);
+  border-radius: clamp(var(--nest-r) / 2, max(var(--nest-r) - var(--nest-gap, 24px), var(--nest-r) / 2 + (var(--nest-gap, 24px) - 1.25 * var(--nest-r)) * 2 / 3), var(--nest-r));
+}
+
+/* Type: one big headline, a calm line under it, and headings closer to what they name than to what is above them */
+body.gh-public.gh-v3 main h2 { line-height: 1.12; text-wrap: balance; }
+body.gh-public.gh-v3 :is(.hero-lead, .v3-lead, .v3-sub) { line-height: 1.5; text-wrap: pretty; }
+body.gh-public.gh-v3 .v3-head h2 { font-size: clamp(28px, 3.4vw, 44px); letter-spacing: -.03em; }
+body.gh-public.gh-v3 .v3-head .v3-sub { margin-top: 8px; font-size: 18px; }
+
+/* Buttons: a light edge on top and a soft blue shadow, so the main one reads as the thing to press */
+body.gh-public.gh-v3 .button.primary { box-shadow: inset 0 1px 0 rgb(255 255 255 / .28), 0 8px 18px -8px rgb(0 113 227 / .7); }
+body.gh-public.gh-v3 main .button { padding-inline: 22px; }
+body.gh-public.gh-v3 main .button.light { box-shadow: 0 1px 2px rgb(0 0 0 / .12); }
+
+/* Home: the campus video fills the whole card on every screen, with the words straight on it */
+body.gh-public.gh-v3 .v6-hero { overflow: visible; background: none; }
+body.gh-public.gh-v3 .v6-stage {
+  display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-start; min-height: clamp(520px, 76vh, 700px); padding: clamp(24px, 5vw, 64px);
+  border-radius: 32px; overflow: hidden; background: #0a1830; box-shadow: 0 30px 60px -36px rgb(8 20 44 / .7);
+}
+body.gh-public.gh-v3 .v6-stage::after { content: ""; background: linear-gradient(90deg, rgb(8 20 44 / .78), rgb(8 20 44 / .46) 46%, rgb(8 20 44 / 0) 80%), linear-gradient(0deg, rgb(8 20 44 / .5), transparent 46%); }
+body.gh-public.gh-v3 :is(.v6-media, .v6-media img, .v6-video) { position: absolute; inset: 0; z-index: -2; width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0; object-fit: cover; object-position: 50% 60%; }
+body.gh-public.gh-v3.gh-home :is(.v6-media img, .v6-video) { animation: none; }
+body.gh-public.gh-v3 .v6-copy { position: relative; margin: 0; width: 100%; max-width: 680px; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+body.gh-public.gh-v3 main .v6-copy h1 { margin: 0; max-width: 9em; color: #fff; font-size: clamp(46px, 7vw, 88px); line-height: 1; }
+body.gh-public.gh-v3 .v6-copy .hero-lead { max-width: 33em; margin: 20px 0 0; color: #e9effa; font-size: clamp(17px, 1.6vw, 20px); }
+body.gh-public.gh-v3 .v6-copy .actions { display: flex; flex-flow: row wrap; gap: 12px; margin-top: 28px; }
+body.gh-public.gh-v3 .v6-copy .button { min-height: 52px; padding-inline: 26px; font-size: 17px; }
+@media (max-width: 720px) {
+  body.gh-public.gh-v3 .v6-stage { min-height: clamp(500px, 78svh, 640px); padding: 20px; border-radius: 26px; }
+  body.gh-public.gh-v3 .v6-stage::after { background: linear-gradient(180deg, rgb(8 20 44 / .12) 20%, rgb(8 20 44 / .84) 72%, rgb(8 20 44 / .92)); }
+  body.gh-public.gh-v3 :is(.v6-media img, .v6-video) { object-position: 50% 30%; }
+  body.gh-public.gh-v3 .v6-copy .hero-lead { margin-top: 14px; }
+  body.gh-public.gh-v3 .v6-copy .actions { gap: 10px; margin-top: 22px; }
+  body.gh-public.gh-v3 .v6-copy .button { flex: 1 1 140px; padding-inline: 12px; }
+}
+
+/* Home: four steps, one short line each */
+.v8-steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin: 0; padding: 0; list-style: none; }
+.v8-steps li { display: grid; align-content: space-between; gap: 36px; padding: 24px; border-radius: var(--v3-radius); background: var(--a-card); box-shadow: var(--a-shadow); }
+.v8-steps .v3-num { display: grid; place-items: center; width: 40px; height: 40px; margin: 0; border-radius: 50%; font-size: 17px; font-weight: 700; }
+.v8-steps h3 { margin: 0; font-size: 21px; line-height: 1.2; }
+.v8-steps p { margin: 6px 0 0; color: var(--a-muted); font-size: 16px; line-height: 1.4; }
+@media (max-width: 980px) { .v8-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 600px) {
+  .v8-steps { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .v8-steps li { grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 16px; padding: 16px; }
+}
+
+/* Home: the dashboard picture sits in a white frame, and its corners follow the frame's */
+body.gh-public.gh-v3 .v3-get-copy h2 { font-size: clamp(28px, 3.4vw, 44px); letter-spacing: -.03em; }
+body.gh-public.gh-v3 .v3-get-copy .v3-list { font-size: 18px; }
+@media (min-width: 768px) {
+  body.gh-public.gh-v3 .v3-shot { padding: 10px; overflow: visible; }
+  body.gh-public.gh-v3 .v3-shot > picture { --nest-gap: 10px; overflow: hidden; }
+  body.gh-public.gh-v3 .v3-shot > picture > img { --nest-gap: 10px; }
+  body.gh-public.gh-v3 .v3-shot .v3-tag { inset: auto auto 22px 22px; }
+}
+
+/* Home: services. The main one is the blue card, so the eye lands there first */
+body.gh-public.gh-v3 .v7-plan { padding: 24px; }
+body.gh-public.gh-v3 .v7-plan h3 { font-size: 21px; line-height: 1.2; }
+body.gh-public.gh-v3 .v7-plan > p { font-size: 16px; color: var(--a-muted); }
+body.gh-public.gh-v3 .v7-plan .v5-card-more { margin-top: auto; padding-top: 24px; color: var(--a-accent-text); }
+body.gh-public.gh-v3 .v7-plan::after { content: none; }
+body.gh-public.gh-v3 .v7-plan.v3-plan-featured,
+:root[data-theme="dark"] body.gh-public.gh-v3 .v7-plan.v3-plan-featured { border-color: transparent; color: #fff; background: #0062c4 linear-gradient(160deg, #0071e3, #0055ad); box-shadow: inset 0 1px 0 rgb(255 255 255 / .25), 0 24px 44px -20px rgb(0 98 196 / .75); }
+body.gh-public.gh-v3 .v7-plan.v3-plan-featured :is(h3, p, .v5-card-more) { color: #fff; }
+body.gh-public.gh-v3 .v7-plan.v3-plan-featured :is(.v7-icon, .v3-tag-inline),
+:root[data-theme="dark"] body.gh-public.gh-v3 .v7-plan.v3-plan-featured :is(.v7-icon, .v3-tag-inline) { background: rgb(255 255 255 / .18); color: #fff; box-shadow: none; }
+
+/* Closing band: the photo under deep blue, the same blue as the main service card */
+body.gh-public.gh-v3 .gh-closing.gh-photo-closing,
+:root[data-theme="dark"] body.gh-public.gh-v3 .gh-closing.gh-photo-closing { border-radius: 28px; background: linear-gradient(100deg, rgb(0 85 173 / .97) 0%, rgb(0 85 173 / .88) 48%, rgb(0 60 130 / .4) 100%), var(--ph) 70% 40% / cover no-repeat; box-shadow: inset 0 1px 0 rgb(255 255 255 / .2), 0 24px 44px -24px rgb(0 98 196 / .7); }
+
+/* A link next to a button lines up with it; when it wraps under the button it starts at the same edge */
+body.gh-public.gh-v3 main .actions .gh-text-link { padding-inline: 0; }
+body.gh-public.gh-v3 main .actions:has(> .button):has(> .gh-text-link) { column-gap: 22px; }
+
+/* Pages that open with a photo: the same dark blue shade and white words as the home page, readable over any photo. The
+   photo sits on the card itself, on solid navy, so the words stay readable while it loads or if it does not. */
+body.gh-public.gh-v3 :is(.gh-photo-hero, .gh-photo-card, .gh-motion-card)::before,
+body.gh-public.gh-v3 :is(.gh-photo-hero, .gh-photo-card, .gh-motion-card)::after { content: none; }
+body.gh-public.gh-v3 :is(.gh-photo-hero > .shell, .gh-photo-card, .gh-motion-card) {
+  --shade: linear-gradient(90deg, rgb(8 20 44 / .86), rgb(8 20 44 / .66) 46%, rgb(8 20 44 / .12) 84%);
+  border-radius: 28px; background: var(--shade), var(--ph) center / cover no-repeat, #16233c;
+}
+body.gh-public.gh-v3 .gh-photo-card { --shade: linear-gradient(180deg, rgb(8 20 44 / .8), rgb(8 20 44 / .7)); }
+body.gh-public.gh-v3 main :is(.gh-photo-hero, .gh-photo-card, .gh-motion-card) :is(h1, .gh-crumb, .gh-crumb [aria-current], li, a:not(.button)) { color: #fff; }
+body.gh-public.gh-v3 main :is(.gh-photo-hero, .gh-photo-card, .gh-motion-card) :is(.v3-lead, p) { color: #e9effa; }
+body.gh-public.gh-v3 main :is(.gh-photo-hero, .gh-photo-card, .gh-motion-card) .v3-list li::before { background-color: rgb(255 255 255 / .92); }
+@media (max-width: 767px) {
+  body.gh-public.gh-v3 :is(.gh-photo-hero > .shell, .gh-photo-card, .gh-motion-card) { --shade: linear-gradient(180deg, rgb(8 20 44 / .66), rgb(8 20 44 / .86)); }
+}
+
+/* Services: the main service of each group takes the full row on tablets, so no card is left alone */
+@media (min-width: 768px) and (max-width: 1023px) { .gh-v3 .v5-service-grid > .v3-plan-featured { grid-column: 1 / -1; } }
+
+/* "What we never do" shows crosses, not ticks */
+body.gh-public.gh-v3 .v3-list.v3-list-x li::before { background: var(--a-fill) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m5 5 6 6m0-6-6 6' fill='none' stroke='%235b6270' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E") center / 16px no-repeat; }
+:root[data-theme="dark"] body.gh-public.gh-v3 .v3-list.v3-list-x li::before { background: var(--a-fill) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m5 5 6 6m0-6-6 6' fill='none' stroke='%23c7c7cc' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E") center / 16px no-repeat; }
+
+/* Fit check: answers are clear to read and press; the notes come after the questions, on phones too */
+body.gh-public.gh-v3 .gh-quiz-options { margin-top: 16px; }
+body.gh-public.gh-v3 .gh-quiz-options label > span { color: var(--a-ink); }
+body.gh-public.gh-v3 .gh-quiz-options label { min-height: 52px; transition: border-color .15s ease, background-color .15s ease; }
+body.gh-public.gh-v3 .gh-quiz-options small { font-size: 14px; line-height: 1.35; color: var(--a-muted); }
+body.gh-public.gh-v3 .gh-quiz-options label:has(input:checked) { background: var(--a-accent-tint); }
+@media (hover: hover) and (pointer: fine) { body.gh-public.gh-v3 .gh-quiz-options label:hover { border-color: var(--a-accent); } }
+body.gh-public.gh-v3 .gh-book-layout:has(> .gh-book-after) { grid-template-rows: auto 1fr; row-gap: 24px; }
+@media (min-width: 981px) {
+  body.gh-public.gh-v3 .gh-book-layout > .gh-book-after { grid-column: 1; }
+  body.gh-public.gh-v3 .gh-book-layout:has(> .gh-book-after) > .gh-book-card { grid-area: 1 / 2 / span 2; }
+}
+
+/* Booking: when no time can be shown, one clear message takes the place of the empty boxes */
+body.gh-public.gh-v3 .gh-times-off > :not(.gh-no-times, .gh-whatsapp) { display: none; }
+body.gh-public.gh-v3 main:has(#call-none) { min-height: 100vh; }
+body.gh-public.gh-v3 .gh-no-times:not([hidden]) { display: grid; justify-items: start; gap: 12px; }
+body.gh-public.gh-v3 .gh-no-times p { margin: 0; }
+body.gh-public.gh-v3 .gh-no-times .actions { gap: 12px; }
+
+/* Long reading pages: about 70 letters a line */
+body.gh-public.gh-v3 .v3-doc > :is(p, ul, ol, nav, section:not(.v3-card)) { max-width: 62ch; }
 
 /* No jump while loading (audit 79). theme.js sets data-theme in the head, so scripts run: the FAQ search keeps its
    space before site-ux.js shows it, and the booking picker keeps room for the times before they arrive. */

@@ -21,8 +21,9 @@ const named = [...html.matchAll(/\s(?:href|src)="\/?([a-z0-9._-]+\.(?:css|js|png
 assert.ok(named.length >= 10, 'the home page names its files');
 for (const [, name, , v] of named) assert.equal(v, await hashOf(name), `${name} on the home page is named with its content hash`);
 for (const name of ['hirebridge.css', 'apple.css', 'site-v3.js', 'theme.js', 'logo-76.png']) assert.ok(named.some((m) => m[1] === name), `home page uses ${name}`);
-assert.match(html, /srcset="\/ph-campus-800\.webp\?v=[0-9a-f]{12} 800w, \/ph-campus-1600\.webp\?v=[0-9a-f]{12} 1600w"/, 'srcset candidates are hashed too');
+assert.match(html, /srcset="\/dashboard-mobile-300\.webp\?v=[0-9a-f]{12} 300w, \/dashboard-mobile-600\.webp\?v=[0-9a-f]{12} 600w"/, 'srcset candidates are hashed too');
 assert.match(html, /data-src="\/hero-campus\.mp4\?v=[0-9a-f]{12}"/, 'the campus video address is hashed');
+assert.match(html, /data-src-phone="\/hero-campus-phone\.mp4\?v=[0-9a-f]{12}"/, 'the phone video address is hashed');
 assert.match(html, /<link rel="canonical" href="https:\/\/gradharbour\.com\/">/, 'page links and absolute addresses are left alone');
 assert.match(html, /<a class="button primary gh-main-cta" href="\/fit-check">/);
 const css = await (await get('/site-v3.css?v=' + await hashOf('site-v3.css'))).text();

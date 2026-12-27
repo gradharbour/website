@@ -456,5 +456,11 @@ html { -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%;
 @media (pointer: coarse) {
   input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="hidden"]), textarea, select { font-size: 16px !important; }
 }
-/* Light and dark cross-fade when the theme button is pressed (theme.js); the whole page changes at once. */
-::view-transition-old(root), ::view-transition-new(root) { animation-duration: .3s; animation-timing-function: cubic-bezier(.645, .045, .355, 1); }
+/* Light and dark: pressing the theme button opens the new colours in a circle from the button, over the old ones
+   (theme.js sets the place and the class). The whole page is one picture then, so no part of it changes early or late. */
+html.theme-wipe *, html.theme-wipe *::before, html.theme-wipe *::after { view-transition-name: none !important; transition: none !important; }
+html.theme-wipe::view-transition-old(root) { animation: none; mix-blend-mode: normal; }
+html.theme-wipe::view-transition-new(root) { animation: theme-wipe .55s cubic-bezier(.4, 0, .2, 1) both; mix-blend-mode: normal; }
+html.theme-wipe .theme-icon { animation: theme-turn .55s cubic-bezier(.34, 1.4, .64, 1); }
+@keyframes theme-wipe { from { clip-path: circle(0 at var(--wipe-x) var(--wipe-y)); } to { clip-path: circle(var(--wipe-r) at var(--wipe-x) var(--wipe-y)); } }
+@keyframes theme-turn { from { transform: rotate(-180deg) scale(.7); } }

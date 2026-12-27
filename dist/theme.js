@@ -24,6 +24,23 @@
     }
   }
 
+  // A button that is out of sight (the switch in the command list of Operations) opens the circle from the top right.
+  let wipes = 0;
+  function wipe(button, flip) {
+    const box = button.getBoundingClientRect();
+    const x = box.width ? box.left + box.width / 2 : innerWidth;
+    const y = box.width ? box.top + box.height / 2 : 0;
+    root.style.setProperty('--wipe-x', x + 'px');
+    root.style.setProperty('--wipe-y', y + 'px');
+    root.style.setProperty('--wipe-r', Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y)) + 'px');
+    root.classList.add('theme-wipe');
+    const mine = ++wipes;
+    const done = () => { if (mine === wipes) root.classList.remove('theme-wipe'); };
+    const change = document.startViewTransition(flip);
+    change.ready.catch(() => {}); // A second press cuts the first one short.
+    change.finished.then(done, done);
+  }
+
   applyTheme();
   device?.addEventListener?.('change', () => { if (!chosen) applyTheme(); });
   window.addEventListener('storage', (event) => {
@@ -42,8 +59,8 @@
           try { localStorage.setItem(key, chosen); } catch {}
           applyTheme();
         };
-        // Light and dark cross-fade instead of flashing; instant where unsupported or with reduced motion.
-        if (document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) document.startViewTransition(flip);
+        // The new colours open in a circle from the button; instant where unsupported or with reduced motion.
+        if (document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) wipe(button, flip);
         else flip();
       });
     }

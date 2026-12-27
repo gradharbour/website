@@ -312,5 +312,16 @@
   }).catch(() => {});
   fetch('/api/funnel-event', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ event: 'book_view' }), keepalive: true }).catch(() => {});
   form.hidden = false;
-  load().catch((failure) => { error.textContent = failure.message; });
+  // No times to show: one message with a way on, at the top, in place of the empty boxes and a form nobody can send.
+  const again = byId('call-again');
+  const open = () => {
+    again.disabled = true;
+    return load().then(() => { byId('call-none').hidden = true; form.classList.remove('gh-times-off'); }, (failure) => {
+      byId('call-none-text').textContent = (failure instanceof TypeError || failure.name === 'TimeoutError') ? 'We could not reach GradHarbour. Check your connection and try again.' : failure.message;
+      byId('call-none').hidden = false;
+      form.classList.add('gh-times-off');
+    }).finally(() => { again.disabled = false; });
+  };
+  again.addEventListener('click', open);
+  open();
 })();

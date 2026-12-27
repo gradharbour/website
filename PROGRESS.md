@@ -83,3 +83,14 @@ Update this checkpoint with branch, commit, test evidence, open questions and PR
 - Measured with real adverts on 27 December: 425 jobs from 141 boards in 61 seconds. Accountant in Dublin 0 before and 6 now, chef in Ireland 0 and 7, nurse in Ireland 1 and 7, data analyst in London 0 and 13, chef in London 0 and 29.
 - Limits: the systems of most Irish hospitals and state bodies are not on the list, so nurses in Ireland still get few. Workday stays off as before. The computer that runs ApplyJet needs `git pull` and `pip install -r requirements.txt` once.
 - Evidence: all test files of the folder `applyjet/` and all checks of `server/`. 33 real adverts of all eight systems were opened by the tools: all open, and all readable but one, which has no text at the employer. No migration.
+
+## 27 December 2026: the public pages, polished blue
+
+- Order by Akshay in writing: a new look for the whole site that keeps every function; the campus video stays the same, runs on phones too and starts fast; no example card on it; less text on the front page. This is the first part, the public pages. The customer dashboard and Operations follow, each in its own pull request.
+- Branch `akshay/public-look-video`. The video fills the first card on every screen, with the words straight on it. The still behind it is now the video's own first frame, so nothing jumps when it starts. Phones get an upright cut of the same video (336 KB, the wide one is 745 KB). Reduced motion and data saver still download no video, and the pause button stays.
+- Front page: one headline, one line and two buttons, then four steps, the dashboard, the services, the CV check and the questions. "What we never do" now opens and closes under the questions (`/#rules` still leads there).
+- One rule for corners: an item in a rounded card has the card's radius minus the space between them, never under half of it (`--nest-r` and `--nest-gap` in `dist/apple.css`).
+- Light and dark: the new colours open in a circle from the button, on every page with the button, also the dashboard and Operations. Instant with reduced motion.
+- Footer: one row of links and one row of legal pages, about half as high. "How it works", "Fit check" and "Log in" are gone from it, because the top menu has them. WhatsApp is its logo, in one colour.
+- Repaired on the way: the About page showed ticks beside "What we never do"; on phones the notes of the fit check stood before the questions; the booking page showed empty boxes when the times could not load, and now shows one message with "Try again".
+- Evidence: see the pull request. `server/check-hero-video.mjs` now holds the new rules for phones. No migration, nothing in the worker or in the engine changed.
