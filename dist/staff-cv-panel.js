@@ -1,7 +1,8 @@
 // One tailored CV as the team judges it, the same in Jobs applied, CVs and the Apply queue: its real pages, its score with the parts, the words
 // of the advert it has and lacks, what was checked, the other versions, a comparison, the files, "Edit" for its words (staff-cv-edit.js), and "Improve CV",
-// which asks for a new one.
-//   cvPanel(cvId, { asked, story, role })   the panel, which loads itself (GET /api/staff/cvs/:id). asked(): a new CV was asked for. story: false where
+// which asks for a new one, and "Layout", which changes margins, border, font and sizes and gives the file as Word, PDF, HTML or LaTeX (staff-cv-layout.js).
+//   cvPanel(cvId, { asked, made, story, role })   the panel, which loads itself (GET /api/staff/cvs/:id). asked(): a new CV was asked for. made(id, takenBack):
+//   a new version with another layout is there; without it the panel shows that one. story: false where
 //   the page shows what happened with the role itself (staff-timeline.js). role: a function that gives where the application stands; the panel is then
 //   the right side of the CVs tab (staff-customer-cvs.js): the role above it, the page large under it, and the parts of the score folded.
 // The limits and the words of a score are those of staff-scores.js. What was never measured is left out and never shown as a zero.
@@ -104,7 +105,7 @@ export function writtenWith(made) {
   const text = !made?.writer ? '' : made.writer.cv ? own.join(', ') : ['Standard text', ...own].join(', ');
   return made?.edited ? [text, 'changed by hand'].filter(Boolean).join(', ').replace(/^c/, 'C') : text || UNKNOWN;
 }
-export const templateOf = (made) => (made?.by === 'person' ? 'Of the uploaded file' : made?.by === 'site' ? 'Of the website' : made?.template ? made.template + (made.own ? ', ' + plural(made.own, 'own value') : '') : UNKNOWN);
+export const templateOf = (made) => (made?.by === 'person' ? 'Of the uploaded file' : made?.by === 'site' ? 'Of the website' : made?.template ? made.template + (made.own ? ', ' + plural(made.own, 'own value') : '') + (made.layout ? ', own layout' : '') : made?.layout ? 'Own layout' : UNKNOWN);
 // The two lines. Owners and admins open the text and the template (made.open), other people read the names.
 function madeLines(made, first = null) {
   const line = (label, text, open) => el('div', {}, el('dt', { text: label }), el('dd', {}, open ? el('button', { type: 'button', class: 'gh-link-button', text, 'aria-label': label + ': ' + text, onclick: async (event) => {
@@ -146,7 +147,7 @@ async function comparison(cv, other, names) {
 const waits = new WeakMap();
 window.addEventListener('gh:customer-changed', ({ detail }) => { if (detail.live) document.querySelectorAll('.cvp').forEach((root) => waits.get(root)?.(detail)); });
 
-export function cvPanel(first, { asked = () => {}, story = true, role: standing = null } = {}) {
+export function cvPanel(first, { asked = () => {}, made = null, story = true, role: standing = null } = {}) {
   const root = el('section', { class: standing ? 'cvp is-whole' : 'cvp', 'aria-label': 'The CV and its score' });
   let folded = true; // the parts of the score, in the CVs tab
   let turn = 0; // an answer that comes after somebody chose another version is dropped
@@ -217,7 +218,7 @@ export function cvPanel(first, { asked = () => {}, story = true, role: standing 
     const row = el('div', { class: 'cd-ws-actions cvp-row' },
       el('a', { class: 'button secondary compact', href, download: cv.cv.filename, text: 'PDF', 'aria-label': 'Download the CV as a PDF' }),
       cv.cv.word ? el('a', { class: 'button secondary compact', href: '/api/staff/cvs/' + encodeURIComponent(cv.cv.id) + '/word', download: cv.cv.word.filename, text: 'Word', 'aria-label': 'Download the CV as a Word file' }) : null,
-      act('Open large', () => openLarge(href, cv.cv.filename)), letter, cv.improve && change(cv, opens, place), cv.improve && improve(cv, opens, place)); // null: this person may not ask for a new one
+      act('Open large', () => openLarge(href, cv.cv.filename)), layout(cv), letter, cv.improve && change(cv, opens, place), cv.improve && improve(cv, opens, place)); // null: this person may not ask for a new one
     const links = [cv.cv.runId && el('a', { class: 'd-link', href: '#control?run=' + encodeURIComponent(cv.cv.runId), text: 'The run that wrote it' }), cv.role.jobUrl && outLink(cv.role.jobUrl, 'Job advert'),
       cv.contacts && el('a', { class: 'd-link', href: '#hiring-contacts?role=' + encodeURIComponent(cv.role.id), text: plural(cv.contacts, 'HR contact') })].filter(Boolean);
     return [el('div', { class: 'cvp-top' }, versions, compare), el('div', { class: 'cvp-body' }, pages, side), row, cv.improve?.no ? note('No new CV can be asked for now. ' + cv.improve.no) : null, notKept(cv.edit.failed, checkName), place,
@@ -249,7 +250,7 @@ export function cvPanel(first, { asked = () => {}, story = true, role: standing 
     const row = el('div', { class: 'cd-ws-actions cvp-row' },
       cv.cv.word ? file(true, { href: '/api/staff/cvs/' + encodeURIComponent(cv.cv.id) + '/word', download: cv.cv.word.filename, 'aria-label': 'Download the CV as a Word file' }, 'Word file') : null,
       file(!cv.cv.word, { href, download: cv.cv.filename, 'aria-label': 'Download the CV as a PDF' }, 'PDF'),
-      work.filter((one) => !said.includes(one)), letter,
+      layout(cv), work.filter((one) => !said.includes(one)), letter,
       drop('More', () => [item('Open large', { onclick: () => openLarge(href, cv.cv.filename) }), cv.role.jobUrl && item('Job advert', { href: cv.role.jobUrl, target: '_blank', rel: 'noopener noreferrer' }),
         cv.contacts ? item(plural(cv.contacts, 'HR contact'), { href: '#hiring-contacts?role=' + encodeURIComponent(cv.role.id) }) : null,
         cv.cv.runId && item('The run that wrote it', { href: '#control?run=' + encodeURIComponent(cv.cv.runId) })], { name: 'More for this CV' }), said);
@@ -270,6 +271,19 @@ export function cvPanel(first, { asked = () => {}, story = true, role: standing 
       madeLines(cv.made, el('div', {}, el('dt', { text: 'Application' }), el('dd', { class: 'cd-ws-inline' }, standing(cv)))),
       cv.score.missing || missing.length ? el('div', { class: 'cvp-missing' }, el('h4', { text: 'What is missing' }), missing.length ? missing : note('Nothing is missing.')) : null,
       el('div', { class: 'cd-ws-row cvp-preview' }, el('h4', { text: 'Preview' }), seg), pages, more, story && fold('What happened with this role', '', () => roleStory(cv.role.id))].filter(Boolean);
+  }
+
+  // "Layout": the look of this file, never its words. Also for an older version: its files can be taken in any layout. A CV from before the words were kept has none.
+  function layout(cv) {
+    if (!cv.improve || cv.edit.older) return null;
+    return act('Layout', async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      root.querySelector('.cvp-lost')?.remove();
+      try { (await import('/staff-cv-layout.js')).layoutWindow(cv.cv.id, { saved: made || ((id) => load(id, '.cvp-version')) }); }
+      catch { button.after(el('span', { class: 'cd-ws-sub cvp-lost', role: 'alert', text: 'It could not be opened. Check your connection.' })); }
+      button.disabled = false;
+    }, { 'aria-label': 'Margins, border, font and sizes of this CV' });
   }
 
   const done = (text) => el('span', { class: 'cd-ws-sub cvp-asked', role: 'status', tabindex: '-1', text });

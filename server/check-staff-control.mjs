@@ -14,7 +14,8 @@ import worker from '../dist/server/index.js';
 const here = new URL('./', import.meta.url);
 const source = await readFile(new URL('engine-settings.mjs', here), 'utf8');
 const list = new Function('fail', 'stmt', source + '\nreturn { all: ENGINE_CATALOGUE, groups: ENGINE_GROUPS };')(null, null);
-const together = async (folder, kind) => (await Promise.all((await readdir(folder)).filter((name) => kind.test(name) && !/^(check-|engine-settings)/.test(name)).map((name) => readFile(new URL(name, folder), 'utf8')))).join('\n');
+// cv-layout.mjs reads the values that a finished CV was made with (made_json), not the settings: what the next CV looks like is still the tool's alone.
+const together = async (folder, kind) => (await Promise.all((await readdir(folder)).filter((name) => kind.test(name) && !/^(check-|engine-settings|cv-layout\.)/.test(name)).map((name) => readFile(new URL(name, folder), 'utf8')))).join('\n');
 // What stands under the list in its own file reads some of them too (the days until a follow-up).
 const [server, tool] = [await together(here, /\.mjs$/) + source.split('const ENGINE_BY_KEY')[1], await together(new URL('../applyjet/gradharbour/', here), /\.py$/) + await together(new URL('../applyjet/tools/', here), /\.py$/)];
 // The dashboard of a customer shows when the tool works again (customer-board.mjs). The server only says it: who keeps to the hours is the tool.

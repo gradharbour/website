@@ -51,6 +51,7 @@ export function editForm(cv, { button, place, sent }) {
   const count = el('p', { class: 'cd-ws-sub cvp-count', role: 'status' });
   const page = el('div', { class: 'cvp-words-edit' }, note('Loading the words…'));
   const form = miniForm('Edit the words of this CV', [note('Change the words and save. A new version is made with exactly these words, and all checks run again. It counts only when they pass. An empty box takes the line out. Job titles, employers and dates come from the facts and stay.'),
+    cv.made?.layout ? note('This CV has its own layout. The new version comes in the look of the template: open "Layout" then and begin with "The last one used for this customer".') : null,
     takeBack ? note('This role is approved. A changed CV takes the approval back, and the team decides again.') : null, page, count].filter(Boolean), takeBack ? 'Take the approval back and check' : 'Check and save', async () => {
     const lines = changed();
     if (!lines.length) throw new Error('Nothing was changed.');

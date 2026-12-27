@@ -300,7 +300,8 @@ for (const name of (await readdir(new URL('server/', root))).filter((file) => fi
   assert.doesNotMatch(code, /\sstyle=\\?["']/i, name + ': no style attributes');
   // Workers fetch accepts redirect 'follow' or 'manual' only: 'error' passes the Node checks but throws on the live site.
   assert.doesNotMatch(code, /redirect\s*:\s*['"]error['"]/, name + ": fetch redirect is 'follow' or 'manual'");
-  for (const [, css] of code.matchAll(/<style>(.*?)<\/style>/g)) assert.ok(allowedStyles.has(sha256(css)), name + ': inline style matches a policy hash');
+  // cv-files.mjs writes the CV as a file to download, which carries its own look. The site never shows it as a page (the answer is an attachment, checked in check-cv-layout.mjs).
+  if (name !== 'cv-files.mjs') for (const [, css] of code.matchAll(/<style>(.*?)<\/style>/g)) assert.ok(allowedStyles.has(sha256(css)), name + ': inline style matches a policy hash');
 }
 
 // 13. Settings: rate limits and logs in wrangler.jsonc, and GitHub Actions pinned to exact commits.

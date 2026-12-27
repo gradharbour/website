@@ -28,6 +28,7 @@ async function engineSavedFor(list, ids, read) {
 //   GET /api/staff/cvs/:id/word   its Word copy
 //   GET /api/staff/cvs/:id/letter.docx, /letter.pdf   the cover letter as a file (cv-papers.mjs)
 //   GET /api/staff/cvs/:id/words, POST .../edit       its words, and a new version with changed words (cv-papers.mjs)
+//   GET /api/staff/cvs/:id/layout, POST .../layout, POST .../files/word|pdf|html|tex   its margins, border, font and the rest (cv-layout.mjs)
 // Whoever may work on its role ('apply', staffNeed in staff.mjs and applyGate in apply-level.mjs). A CV of a customer whose data is being deleted is not there any more.
 const CV_PANEL_PARTS = [['technical', 'Technical skills'], ['abilities', 'Abilities'], ['other', 'Other words']];
 const CV_PANEL_KEPT = 'NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = v.candidate_id)';
@@ -46,7 +47,10 @@ function cvPanelChecks(detail) {
 // Why a new CV cannot be asked for, in the words the order itself would answer with (engineOrder, engine-staff.mjs), or null.
 function cvPanelNo(row, person) {
   const why = engineStop(person);
-  if (why) return ENGINE_NO[why];
+  return why ? ENGINE_NO[why] : cvRoleNo(row);
+}
+// Why this role takes no new version of its CV now, whoever makes it, or null.
+function cvRoleNo(row) {
   if (row.sent) return 'This role is already applied for. What was sent stays as it is.';
   if (row.closedAt || row.queue === 'closed') return 'This job is closed.';
   if (row.decision === 'declined') return 'The team declined this role.';
@@ -104,11 +108,12 @@ async function cvPanelWord(env, user, id) {
 
 // null: no such page.
 async function cvPanelRoute(request, env, url, user) {
-  const found = url.pathname.match(/^\/api\/staff\/cvs\/([^/]+)(?:\/(word|words|edit|letter\.docx|letter\.pdf))?$/);
+  const found = url.pathname.match(/^\/api\/staff\/cvs\/([^/]+)(?:\/(word|words|edit|layout|files\/(?:word|pdf|html|tex)|letter\.docx|letter\.pdf))?$/);
   if (!found) return null;
-  const method = found[2] === 'edit' ? 'POST' : 'GET';
-  if (request.method !== method) fail(405, 'Use ' + method + ' here.');
-  const id = decodePath(found[1]);
+  const methods = found[2] === 'layout' ? ['GET', 'POST'] : found[2] === 'edit' || found[2]?.startsWith('files/') ? ['POST'] : ['GET'];
+  if (!methods.includes(request.method)) fail(405, 'Use ' + methods.join(' or ') + ' here.');
+  const id = decodePath(found[1]), drawn = cvLayoutRoute(request, env, url, user, id, found[2]);
+  if (drawn) return drawn;
   if (!found[2]) return cvPanel(env, id, applyOnly(roleCan(await operationsRole(env, user))));
   if (found[2] === 'words') return cvWords(env, id);
   if (found[2] === 'edit') return cvEdit(request, env, user, id);

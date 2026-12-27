@@ -34,8 +34,8 @@ const factsIn = (text) => code.copyOwnedFound(text, owned).map((hit) => ({ ...hi
 
 // 2. Where to look: pages, browser code and llms.txt; Apps Script files; server modules, comments included.
 const names = async (folder, keep) => (await readdir(new URL(folder, root), { recursive: true })).map((name) => name.replaceAll('\\', '/')).filter(keep).map((name) => folder + name);
-// dist/server/ is the build, which holds every page a second time.
-const files = [...await names('dist/', (name) => /\.(html|js|txt)$/.test(name) && !name.startsWith('server/')), ...await names('docs/', (name) => name.endsWith('.gs')),
+// dist/server/ is the build, which holds every page a second time. The fonts of a CV (staff-cv-font-*.txt) are letters as base64, not text.
+const files = [...await names('dist/', (name) => /\.(html|js|txt)$/.test(name) && !name.startsWith('server/') && !name.startsWith('staff-cv-font-')), ...await names('docs/', (name) => name.endsWith('.gs')),
   ...await names('operations/', (name) => name.endsWith('.gs')), ...await names('server/', (name) => name.endsWith('.mjs') && !/^(check|eval)-/.test(name))].sort();
 assert(files.length > 100, 'the scan covers the site');
 const { allow } = JSON.parse(await read('server/knowledge-drift-allow.json'));

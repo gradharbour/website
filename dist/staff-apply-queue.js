@@ -468,7 +468,10 @@ function cloudPanel(item) {
 // Its apply pack for the person who holds it, the CV with its score, why it was chosen and what happened with it. All are read when the role is opened, never for the whole list.
 function insideOf(item) {
   if (item.cvId && cv.id !== item.cvId) {
-    cv = { id: item.cvId, panel: cvPanel(item.cvId, { story: false, asked: async (takenBack) => {
+    cv = { id: item.cvId, panel: cvPanel(item.cvId, { story: false, made: async (id, takenBack) => {
+      tell('The CV has its new layout.' + (takenBack ? ' The role waits for a decision again.' : ''));
+      await put(item.matchId, await readOne(item.matchId).catch(() => ({ ...item, cvId: id })));
+    }, asked: async (takenBack) => {
       if (!takenBack) return;
       tell('A new CV was asked for. The role waits for a decision again.');
       await put(item.matchId, await readOne(item.matchId).catch(() => item));

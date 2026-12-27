@@ -84,11 +84,19 @@ function cvs(pane, { uploaded, tailored }, { applications: roles, cvLimits }) {
     const role = roleOf.get(cv.id);
     return [role ? stageChip(role) : chip(cv.sent ? 'Sent' : cv.current ? 'Not sent yet' : 'An older version', 'muted'), role ? el('button', { type: 'button', class: 'gh-link-button', text: 'See the role', 'aria-label': 'See the role ' + role.role, onclick: () => pane.go('jobs', { job: role.id }) }) : null].filter(Boolean);
   }
+  // A new version with another layout is there: the list and the role are read again, and the CV of that role stands open.
+  async function again(cv) {
+    const role = roleOf.get(cv.id)?.id;
+    await Promise.all([pane.again('file'), pane.again('progress')]);
+    pane.changed();
+    pane.go('resume', { job: role, open: true });
+    pane.say('The CV has its new layout.');
+  }
   function see(cv, focus) {
     open = cv;
     list.querySelectorAll('[data-cv]').forEach((button) => button.setAttribute('aria-current', String(button.dataset.cv === cv.id)));
     const back = act('Back to the list', () => { box.removeAttribute('data-open'); list.querySelector('[data-cv="' + CSS.escape(cv.id) + '"]')?.focus(); }, { class: 'button secondary compact cvs-back' });
-    place.replaceChildren(back, cvPanel(cv.id, { role: () => standing(cv) }));
+    place.replaceChildren(back, cvPanel(cv.id, { role: () => standing(cv), made: () => again(cv) }));
     box.toggleAttribute('data-open', focus);
     if (focus && box.clientWidth < WIDE) { back.focus({ preventScroll: true }); box.scrollIntoView({ block: 'start' }); }
   }
@@ -104,8 +112,8 @@ function cvs(pane, { uploaded, tailored }, { applications: roles, cvLimits }) {
 
   show();
   box.append(el('div', { class: 'cvs-side' }, template(pane), el('section', { class: 'cd-ws-card' }, el('h3', { text: 'CVs made for a role' }), el('label', { class: 'cvs-search' }, 'Search', search), count, list), ...more), place);
-  // Beside the list one CV is always open: the newest, or that of the role the address names. A phone begins with the list.
+  // Beside the list one CV is always open: the newest, or that of the role the address names. A phone begins with the list, except after a new layout (open).
   const first = tailored.find((cv) => pane.options.job && roleOf.get(cv.id)?.id === pane.options.job) || tailored[0];
-  new ResizeObserver(() => { if (!open && box.clientWidth >= WIDE) see(first, false); }).observe(box);
+  new ResizeObserver(() => { if (!open && (box.clientWidth >= WIDE || pane.options.open)) see(first, Boolean(pane.options.open)); }).observe(box);
   return box;
 }

@@ -252,16 +252,24 @@ async function saveTailoredCv(request, env, user, matchId, proof = {}) {
   // they have: such a CV is not marked as checked, and then its other files are kept as they come too.
   if (user.isAgent && !proof.past) await refuseTraces(data, PDF_TYPE, proof.name);
   const clean = user.isAgent ? !proof.past : data.length <= 2 * 1024 * 1024 && !(await fileTraces(data, PDF_TYPE)).length; // a larger one costs more than a request has
+  await keepTailoredCv(env, user, match, { data, cv, sha256, clean, proof, made: await cvMadeWith(db, user, match.candidateId, proof) });
+  return json({ cv }, 201);
+}
+
+// Keeps a new version of the CV of a role, and brings the role back to the team's decision. The caller looked whether it may come and what is in the file.
+// from: the version it was made from, which must still be the newest one. more(id, at): what is written with it in the same step (cv-layout.mjs).
+async function keepTailoredCv(env, user, match, { data, cv, sha256, clean, proof = {}, made, from = null, more = () => [] }) {
+  const db = env.DB, matchId = match.id;
   await run(stmt(db, 'INSERT INTO cv_cleanup (id, candidate_id, created_at) VALUES (?, ?, ?)', cv.id, match.candidateId, cv.createdAt));
   await env.BUCKET.put(cvKey(cv.id), data, { httpMetadata: { contentType: PDF_TYPE } });
-  const at = now(), made = await cvMadeWith(db, user, match.candidateId, proof);
+  const at = now();
   const [saved] = await batch(db, [
     stmt(db, `INSERT INTO application_cv_versions (id, candidate_id, match_id, filename, bytes, created_at, sha256, ats_score,
         ats_kind, ats_detail_json, ats_missing_json, run_id, order_id, made_json)
       SELECT ?, candidate_id, id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM matches WHERE id = ? AND decision <> 'declined' AND closed_at IS NULL
-        AND NOT EXISTS (SELECT 1 FROM applications WHERE match_id = ?) RETURNING id`,
+        AND NOT EXISTS (SELECT 1 FROM applications WHERE match_id = ?) AND review_cv_id IS COALESCE(?, review_cv_id) RETURNING id`,
       cv.id, cv.filename, cv.bytes, cv.createdAt, sha256, proof.atsScore ?? null, proof.atsScore === undefined ? null : proof.atsKind ?? null,
-      proof.atsDetail ?? null, proof.atsMissing ?? null, proof.runId ?? null, proof.orderId ?? null, made, matchId, matchId),
+      proof.atsDetail ?? null, proof.atsMissing ?? null, proof.runId ?? null, proof.orderId ?? null, made, matchId, matchId, from),
     auditStaff(db, user, 'Tailored CV added', cv.id, cv.createdAt, true),
     stmt(db, `UPDATE matches SET review_cv_id = ?, decision = CASE WHEN decision = 'approved' THEN 'pending' ELSE decision END,
       decided_at = CASE WHEN decision = 'approved' THEN NULL ELSE decided_at END
@@ -279,13 +287,13 @@ async function saveTailoredCv(request, env, user, matchId, proof = {}) {
       ON CONFLICT(match_id) DO NOTHING`, at, matchId, cv.id)]),
     applydeskTaskDone(db, matchId, at),
     ...(clean ? [stmt(db, 'UPDATE application_cv_versions SET files_checked = 1 WHERE id = ?', cv.id)] : []),
+    ...more(cv.id, at),
   ]);
   if (!saved.results?.length) {
     await run(stmt(db, 'UPDATE cv_cleanup SET ready = 1 WHERE id = ?', cv.id));
     try { await flushCvCleanup(env, match.candidateId); } catch { /* Retry from the cleanup ledger. */ }
     fail(409, 'The job match changed before this CV could be attached. Refresh the shortlist.');
   }
-  return json({ cv }, 201);
 }
 
 // Attaches the Word copy of a tailored CV version (the caller checked who may). The same file again is a duplicate; a

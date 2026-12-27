@@ -15,6 +15,7 @@
 //   page.requests                                     what the page asked its server for: "GET /api/progress"
 //   browser.answer('ada', 'GET /api/progress', 500, { error: 'Try again.' });   an answer in place of the Worker's; with no status, the Worker's again
 //   browser.late('ada', 'GET /api/progress', 700);    the answer comes 700 ms later; with no time, at once again
+//   env.BROWSER = browser.binding();                  this Chrome as the browser that Cloudflare gives a Worker (server/cv-files.mjs prints a CV with it). It sees a tab of its own only
 //   await browser.close();
 //
 //   SLOW=300 node server/check-….mjs                  every answer of /api/ comes 300 ms later, as on a slow computer: a check that reads too early fails
@@ -254,5 +255,18 @@ export async function openBrowser(check, { worker, env, people }) {
   }
   const answer = (who, request, status, data = {}) => { if (status) given.set(who + ' ' + request, { status, data }); else given.delete(who + ' ' + request); };
   const late = (who, request, ms = 0) => { waits.set(who + ' ' + request, ms); };
-  return { open, answer, late, base, close };
+  function binding() {
+    let started = 0;
+    const link = () => {
+      const heard = { message: [], close: [] };
+      let targetId = null;
+      const does = { 'Target.getTargets': async () => { targetId ??= (await send('Target.createTarget', { url: 'about:blank' })).targetId; return { targetInfos: [{ targetId, type: 'page' }] }; }, 'Browser.close': async () => { if (targetId) await send('Target.closeTarget', { targetId }); return {}; } };
+      return { accept() {}, addEventListener: (type, listener) => { heard[type]?.push(listener); }, close: () => { for (const listener of heard.close) listener({}); }, async send(data) {
+        const { id, method, params, sessionId } = JSON.parse(data), answer = await (does[method] ? does[method]() : send(method, params, sessionId)).then((result) => ({ id, result }), (error) => ({ id, error: { message: error.message } }));
+        for (const listener of heard.message) listener({ data: JSON.stringify(answer) });
+      } };
+    };
+    return { get started() { return started; }, async fetch(address, { method = 'GET' } = {}) { if (method === 'POST') { started += 1; return Response.json({ sessionId: 'local-' + started }); } return { status: 101, webSocket: link() }; } };
+  }
+  return { open, answer, late, base, binding, close };
 }
