@@ -326,7 +326,7 @@ body.gh-public.gh-v3 .v3-get-copy .v3-list { font-size: 18px; }
   body.gh-public.gh-v3 .v3-shot { padding: 10px; overflow: visible; }
   body.gh-public.gh-v3 .v3-shot > picture { --nest-gap: 10px; overflow: hidden; }
   body.gh-public.gh-v3 .v3-shot > picture > img { --nest-gap: 10px; }
-  body.gh-public.gh-v3 .v3-shot .v3-tag { inset: auto auto 22px 22px; }
+  body.gh-public.gh-v3 .v3-shot .v3-tag { inset: auto auto -15px 28px; } /* on the edge of the frame, so it covers nothing of the picture */
 }
 
 /* Home: services. The main one is the blue card, so the eye lands there first */
@@ -365,8 +365,20 @@ body.gh-public.gh-v3 main :is(.gh-photo-hero, .gh-photo-card, .gh-motion-card) .
   body.gh-public.gh-v3 :is(.gh-photo-hero > .shell, .gh-photo-card, .gh-motion-card) { --shade: linear-gradient(180deg, rgb(8 20 44 / .66), rgb(8 20 44 / .86)); }
 }
 
-/* Services: the main service of each group takes the full row on tablets, so no card is left alone */
-@media (min-width: 768px) and (max-width: 1023px) { .gh-v3 .v5-service-grid > .v3-plan-featured { grid-column: 1 / -1; } }
+/* The services: what is included, one line each, with ticks that suit the card */
+body.gh-public.gh-v3 .v5-service .v3-list { gap: 6px 24px; margin: 10px 0 4px; font-size: 16px; }
+body.gh-public.gh-v3 .v9-all > .v5-service { padding: 18px 20px 10px; }
+body.gh-public.gh-v3.harbour-services #all-services { padding-block: clamp(28px, 3.5vw, 44px); }
+body.gh-public.gh-v3 .v9-services > .v7-plan { padding: 18px 20px 16px; }
+body.gh-public.gh-v3 .v9-services > .v7-plan h3 { font-size: 19px; }
+body.gh-public.gh-v3 .v9-services > .v7-plan > p { line-height: 1.4; }
+body.gh-public.gh-v3 .v9-services > .v7-plan .v5-card-more { padding-top: 12px; }
+@media (max-width: 767px) { body.gh-public.gh-v3 .v9-all .v9-foot { column-gap: 20px; } }
+@media (min-width: 768px) and (max-width: 899px) {
+  body.gh-public.gh-v3 .v9-all > .v5-service { padding: 16px; }
+  body.gh-public.gh-v3 .v9-all > .v5-service:not(.v3-plan-featured) h3 { font-size: 17px; }
+  body.gh-public.gh-v3 .v9-all > .v5-service:not(.v3-plan-featured) :is(p, li) { font-size: 15px; line-height: 1.45; }
+}
 
 /* "What we never do" shows crosses, not ticks */
 body.gh-public.gh-v3 .v3-list.v3-list-x li::before { background: var(--a-fill) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m5 5 6 6m0-6-6 6' fill='none' stroke='%235b6270' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E") center / 16px no-repeat; }

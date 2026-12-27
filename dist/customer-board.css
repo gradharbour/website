@@ -91,7 +91,7 @@ html:root[data-theme] body.customer-page.dash #home-stats .c-stat { display: gri
 .customer-page .cb-ring circle { fill: none; stroke-width: 3.4; }
 .customer-page .cb-ring-track { stroke: var(--cg-track); }
 .customer-page .cb-ring-fill { stroke: currentColor; stroke-linecap: round; }
-.customer-page .cb-ring-in { position: relative; display: grid; justify-items: center; gap: 1px; max-width: 92px; color: var(--muted); font: 500 12.5px/1.25 var(--font); text-align: center; }
+.customer-page .cb-ring-in { position: relative; display: grid; justify-items: center; gap: 1px; max-width: 70px; color: var(--muted); font: 500 12.5px/1.25 var(--font); text-align: center; }
 .customer-page .cb-ring-in strong { color: var(--ink); font: 720 32px/1 var(--font); font-variant-numeric: tabular-nums; }
 .customer-page .c-facts { display: grid; margin: 0; }
 .customer-page .c-facts > div { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 11px 0; }

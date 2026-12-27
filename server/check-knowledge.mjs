@@ -64,7 +64,8 @@ assert.equal(all.length, seeded.added);
 assert(all.every((item) => item.state === 'draft' && item.published === null));
 assert.deepEqual((await call('/api/staff/knowledge/seed', { method: 'POST', data: {} })).added, 0);
 for (const id of ['refunds', 'data-use', 'visa-questions', 'booking-call', 'reply', 'book-call', 'fit-check', 'whatsapp-hello',
-  'application-support', 'job-search', 'interview-prep', 'cv-rewrite', 'linkedin', 'career-launch']) assert(all.some((item) => item.id === id), 'seed has ' + id);
+  'application-support', 'linkedin']) assert(all.some((item) => item.id === id), 'seed has ' + id);
+assert.deepEqual(all.filter((item) => item.kind === 'service').map((item) => item.id).sort(), ['application-support', 'hr-outreach', 'linkedin', 'linkedin-posts'], 'only the services on offer');
 assert.equal(all.find((item) => item.id === 'visa-questions').bot_mode, 'handoff');
 // The starter library says what the site says since #91: the team picks the roles, the customer does not approve each one.
 for (const id of ['who-decides', 'job-logins', 'how-we-apply', 'job-accounts', 'interview-guarantee', 'never-invent', 'pause-withdraw',
@@ -312,8 +313,8 @@ view = await library();
 assert.deepEqual(view.facts.changed, ['area', 'retentionDays', 'services', 'booking', 'support']);
 await call('/api/staff/knowledge/seed', { method: 'POST', data: {} });
 assert.equal((await library()).facts.acknowledged, false, 'a later load of the starter library does not hide the notice');
-await act('cv-rewrite', 'archive', { version: (await entry('cv-rewrite')).version });
+await act('linkedin', 'archive', { version: (await entry('linkedin')).version });
 await save('old-service', { version: 0, kind: 'service', topic: 'services', service_id: 'retired', title: 'Retired service', answer: 'x' });
-assert.deepEqual((await library()).services, { noEntry: ['CV Rewrite'], notOnSale: ['Retired service'] });
+assert.deepEqual((await library()).services, { noEntry: ['LinkedIn Profile Optimisation'], notOnSale: ['Retired service'] });
 
 console.log('Passed: knowledge library seed, drafts, owner-only publish, gate, stale versions, history, rollback, archive, export, typed live values, number checks, merged reply templates, template copy and changed code facts.');

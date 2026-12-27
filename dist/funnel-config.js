@@ -13,13 +13,13 @@ window.GH_FUNNEL = Object.freeze({
   // An empty value is not shown on the live site; on 127.0.0.1 or localhost the footer shows it as a TODO so it is not forgotten.
   company: { legalName: '', croNumber: '', registeredAddress: '', location: '' },
   services: [
-    { key: 'cv', name: 'CV Rewrite', summary: 'An editable CV tailored to your target role, with one round of revisions.',
-      price: 99, priceNote: 'PLACEHOLDER - not approved', quote: '/contact?service=cv' },
-    { key: 'linkedin', name: 'LinkedIn Profile Optimisation', summary: 'A rewritten headline, About section and key experience entries you publish yourself.',
-      price: 79, priceNote: 'PLACEHOLDER - not approved', quote: '/contact?service=linkedin' },
-    { key: 'career-launch-package', name: 'Career Launch Package', summary: 'CV Rewrite and LinkedIn Profile Optimisation, a cover letter for one vacancy and a mock interview.',
-      price: 199, priceNote: 'PLACEHOLDER - not approved', quote: '/contact?service=career-launch-package', featured: true },
-    { key: 'application-support', name: 'Application Support', summary: 'We pick the roles and apply for you, with a CV tailored to each. A named team member checks each one first.',
+    { key: 'application-support', name: 'Application Support', summary: 'We find the roles, tailor your CV to every job and apply for you. A named team member checks each one first.',
       price: null, priceNote: 'PLACEHOLDER - quote only until release approval', quote: '/contact?service=application-support' },
+    { key: 'linkedin', name: 'LinkedIn Profile Optimisation', summary: 'A rewritten headline, About section and key experience entries, agreed with you and updated by our team.',
+      price: 79, priceNote: 'PLACEHOLDER - not approved', quote: '/contact?service=linkedin' },
+    { key: 'linkedin-posts', name: 'LinkedIn Daily Posts', summary: 'A fresh post for every day, in your own voice, so your profile stays active.',
+      price: null, priceNote: 'PLACEHOLDER - quote only until release approval', quote: '/contact?service=linkedin-posts' },
+    { key: 'hr-outreach', name: 'HR Email Outreach', summary: 'Short, personal emails that introduce you to HR teams where you want to work.',
+      price: null, priceNote: 'PLACEHOLDER - quote only until release approval', quote: '/contact?service=hr-outreach' },
   ],
 });

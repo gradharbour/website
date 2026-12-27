@@ -92,6 +92,8 @@ const CONTACT_SERVICES = new Map([
   ['application-support', 'Application Support'],
   ['cv', 'CV Rewrite'],
   ['linkedin', 'LinkedIn Profile Optimisation'],
+  ['linkedin-posts', 'LinkedIn Daily Posts'],
+  ['hr-outreach', 'HR Email Outreach'],
   ['career-launch-package', 'Career Launch Package'],
   ['interview', 'Interview preparation'],
   // Linked from the Refunds page (interview refund claims) and the privacy pages (copies and deletion of data).

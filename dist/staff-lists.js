@@ -42,7 +42,7 @@ export const FILTER_VALUES = {
   'enquiry.created': { source: [['linkedin', 'LinkedIn'], ['facebook', 'Facebook'], ['instagram', 'Instagram'], ['youtube', 'YouTube'], ['x', 'X'], ['whatsapp', 'WhatsApp'], ['tiktok', 'TikTok'], ['reddit', 'Reddit'],
     ['search', 'Search engine'], ['email', 'Email'], ['ads', 'Paid ads'], ['referral', 'Other website'], ['direct', 'Direct or unknown']] },
   'fitcheck.created': { source: [['fit-check', 'Fit check'], ['cv-check', 'CV check']],
-    recommended_service: [['cv', 'CV Rewrite'], ['linkedin', 'LinkedIn Profile Optimisation'], ['career-launch-package', 'Career Launch Package'], ['application-support', 'Application Support']] },
+    recommended_service: [['application-support', 'Application Support'], ['linkedin', 'LinkedIn Profile Optimisation'], ['cv', 'CV Rewrite (no longer offered)'], ['career-launch-package', 'Career Launch Package (no longer offered)']] },
   'call.booked': { kind: [['intro', 'Intro call'], ['session', '1-on-1 session']] },
   'whatsapp.handoff': { reason: [['Asked for a person'], ['No answer in the library'], ['The automatic assistant is off'], ['Daily AI answer limit reached']].map(([text]) => [text, text]) },
 };

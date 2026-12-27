@@ -80,7 +80,7 @@ await call('/api/cv-check-lead', { method: 'POST', data: cvLead, headers: { orig
 const saved = await call('/api/cv-check-lead', { method: 'POST', data: { ...cvLead, cvText: 'SECRET CV BODY' } }, 201);
 const row = sql.prepare(`SELECT l.source, l.cv_score, l.blocker, l.recommended_service, l.consent_version, e.message
   FROM funnel_leads l JOIN public_enquiries e ON e.id = l.enquiry_id WHERE l.id = ?`).get(saved.leadId);
-assert.deepEqual([row.source, row.cv_score, row.blocker, row.recommended_service, row.consent_version], ['cv-check', 62, 'resume', 'cv', 'cv-check-v1']);
+assert.deepEqual([row.source, row.cv_score, row.blocker, row.recommended_service, row.consent_version], ['cv-check', 62, 'resume', 'application-support', 'cv-check-v1']);
 assert.match(row.message, /CV structure score 62 of 100/);
 assert.match(row.message, /- Add your LinkedIn profile link\./);
 assert.equal(JSON.stringify(sql.prepare('SELECT * FROM funnel_leads').all()).includes('SECRET CV BODY'), false);

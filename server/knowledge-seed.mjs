@@ -7,10 +7,10 @@ const KB_SEED_FAQ = [
   ['who-for', 'services', 'Who is GradHarbour for?', 'Anyone looking for a job, whether it is your first role, a new field or a step up.'],
   ['get-started', 'how-it-works', 'How do I get started?', 'Take the two-minute fit check, or pick a time for a free intro call. You can also create your account now and upload your CV. Fit check: {fit_check_link} Intro call: {booking_link}'],
   ['cost', 'prices', 'How much does it cost?', 'You get a written quote with the scope, price and start date before any work starts. The fit check and intro call are free.'],
-  ['one-service', 'services', 'Can I buy just one service?', 'Yes. Each of our six services can be bought on its own: Application Support, Job Search Support, Interview preparation, CV Rewrite, LinkedIn Profile Optimisation and the Career Launch Package, which brings your CV, LinkedIn and interview work together.'],
+  ['one-service', 'services', 'Can I buy just one service?', 'Yes. You can buy any of our four on its own: Application Support, which includes a CV tailored to every job, LinkedIn Profile Optimisation, LinkedIn Daily Posts and HR Email Outreach.'],
   ['countries', 'services', 'Which countries do you cover?', 'Any country. Tell us where you want to work and our team searches there.'],
   ['who-decides', 'how-it-works', 'Who decides which jobs you apply to?', 'Our team does, within the job titles, places and other preferences you set, and a named team member checks each role and its tailored CV before it goes out. You see every role in your dashboard, and you can pause or stop applications at any time.'],
-  ['job-logins', 'account', 'Do you need my LinkedIn or Indeed login?', 'Only if you want us to apply through those sites. A team member signs in by hand, never software. The login is stored encrypted, every look at it is logged, and it is deleted 30 days after your service ends. You can say no and apply there yourself.'],
+  ['job-logins', 'account', 'Do you need my LinkedIn or Indeed login?', 'Only if you want us to apply through those sites, or to update your LinkedIn profile or post there for you. A team member signs in by hand, never software. The login is stored encrypted, every look at it is logged, and it is deleted 30 days after your service ends. You can say no and apply there yourself.'],
   ['apply-for-me', 'how-it-works', 'Can you apply for jobs on my behalf?', 'Yes, it is our main service. Where the employer allows it, we send the application for you. Otherwise we prepare everything and you send it.'],
   ['never-invent', 'how-it-works', 'Will you add anything to my CV that is not true?', 'No. We never add experience, qualifications or other facts you have not given us. We tailor how your real experience is written for each role.'],
   ['pause-withdraw', 'account', 'Can I pause or stop the applications?', 'Yes. In your dashboard, under Details, choose Pause or Stop at any time, and start again there when you want. It does not undo applications already sent.'],
@@ -41,12 +41,10 @@ const KB_SEED_POLICIES = [
 ];
 
 const KB_SEED_SERVICES = [
-  ['application-support', 'We pick the roles and apply for you, with a CV tailored to each. We agree which steps we handle. Where the employer allows it, we send the application for you; otherwise we prepare the materials for you. You track it all in your dashboard.'],
-  ['job-search', 'Find the roles worth your time: role titles, employers and places that fit your experience, and a realistic search plan.'],
-  ['interview-prep', 'Practise answers from your own examples. Bring the job description and format, and we work through likely questions and what to read.'],
-  ['cv-rewrite', 'Your summary and bullets rewritten around real evidence. You get an editable CV for your target role, with one round of revisions.'],
-  ['linkedin', 'Your headline, About and the key entries recruiters notice. You get copy you review and publish from your own account.'],
-  ['career-launch', 'One clear story across CV, LinkedIn and interview: a CV Rewrite, LinkedIn Profile Optimisation, a cover letter for one vacancy and a mock interview with feedback.'],
+  ['application-support', 'We find the right roles, tailor your CV to every job and apply for you. We agree which steps we handle. Where the employer allows it, we send the application for you; otherwise we prepare the materials for you. You track it all in your dashboard.'],
+  ['linkedin', 'Your headline, About and the key entries recruiters notice. We agree the new text with you first, then our team updates your profile.'],
+  ['linkedin-posts', 'A fresh post for every day, in your own voice, so your profile stays active. Each post is built on your real skills and projects. We agree the topics with you first, then our team writes and publishes the posts.'],
+  ['hr-outreach', 'Short, personal emails that introduce you to HR teams where you want to work. Each email is written for one company. We agree the companies with you first, then our team writes and sends the emails. An email is an introduction: whether a company replies is up to the company.'],
 ];
 
 const KB_SEED_FACTS = [
