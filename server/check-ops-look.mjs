@@ -112,11 +112,11 @@ try {
     socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
   });
   // Opens a page and waits until wanted() (a page expression) is true; returns run(expression) for that tab.
-  async function open(who, path, { theme, width, motion = 'reduce' }, wanted) {
+  async function open(who, path, { theme, width, height = 900, motion = 'reduce' }, wanted) {
     const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
     await send('Page.enable', {}, sessionId);
-    await send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: width < 500 }, sessionId);
+    await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 500 }, sessionId);
     await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: motion }, { name: 'prefers-color-scheme', value: theme }] }, sessionId);
     await send('Page.addScriptToEvaluateOnNewDocument', { source: `try { localStorage.setItem('hirebridge-theme', '${theme}'); } catch {}` }, sessionId);
     await send('Page.navigate', { url: base(who) + path }, sessionId);
@@ -247,7 +247,7 @@ try {
     // for ever, about 30 times a second (QA 23 Dec 2026). The staff console and the dashboard share the header.
     if (theme === 'light') for (const [who, path, wanted] of [['owner', '/staff#settings', `Boolean(document.querySelector('#setting-export'))`],
       ['cara', '/dashboard', `Boolean(document.querySelector('.c-range [aria-pressed="true"]'))`]]) {
-      const page = await open(who, path, { theme, width: 1280 }, wanted);
+      const page = await open(who, path, { theme, width: 1280, height: 600 }, wanted); // low: the customer's Overview fits a window of 900 and would not scroll
       const still = await page.run(`(async () => {
         const wait = (ms) => new Promise((done) => setTimeout(done, ms)), header = document.querySelector('.c-top'), trembles = [];
         let turns = 0;
