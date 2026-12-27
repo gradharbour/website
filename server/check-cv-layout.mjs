@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
-import { inflateRawSync } from 'node:zlib';
+import { inflateRawSync, inflateSync } from 'node:zlib';
 import { openBrowser } from '../scripts/browser-probe.mjs';
 import { CV_FIELDS, CV_FONTS, cvDraw, layoutClean, layoutOf } from '../dist/staff-cv-draw.js';
 import worker from '../dist/server/index.js';
@@ -202,6 +202,18 @@ try {
     assert(text.startsWith('%PDF-') && headers.get('content-type') === 'application/pdf');
     assert(!/Skia|Chrom|Creator|Producer|CreationDate/.test(text), 'nothing of the browser that printed it');
     assert(text.includes('/Author <FEFF' + [...'Nora O\'Byrne-Müller'].map((sign) => sign.charCodeAt(0).toString(16).padStart(4, '0').toUpperCase()).join('') + '>'));
+    // A line is as thick as it was set, also between two pixels of a browser. Read from the drawing itself: long flat boxes, in the scale of the page.
+    const thick = async (width) => {
+      const file = (await call(mate, FILE('first', 'pdf'), { method: 'POST', data: { layout: { ...classic, ruleWidth: width } } })).bytes, found = new Set();
+      for (let from = file.indexOf('stream\n'); from >= 0; from = file.indexOf('stream\n', file.indexOf('endstream', from) + 10)) {
+        let drawing = '';
+        try { drawing = inflateSync(file.subarray(from + 7, file.indexOf('endstream', from))).toString('latin1'); } catch { continue; }
+        const sizes = [...drawing.matchAll(/^([\d.]+) 0 0 -?[\d.]+ [\d.]+ [\d.]+ cm$/gm)].slice(0, 2).map(([, by]) => Number(by));
+        for (const [, wide, high] of drawing.matchAll(/^[\d.]+ [\d.]+ ([\d.]+) ([\d.]+) re\nf$/gm)) if (wide > 1000 && high < 100) found.add(Math.round(high * sizes[0] * sizes[1] * 1000) / 1000);
+      }
+      return [...found];
+    };
+    for (const width of [.25, 1.25, 2]) assert.deepEqual(await thick(width), [width]);
     // One browser starts in 20 seconds: a second PDF waits its turn. The day's time is used up: that is said at once.
     const real = env.BROWSER, asks = [];
     const says = (...answers) => { asks.length = 0; env.BROWSER = { fetch: (address, options = {}) => { if (options.method !== 'POST') return real.fetch(address, options); asks.push(address); const words = answers.shift(); return words ? new Response(words, { status: 429, headers: { 'retry-after': '20' } }) : real.fetch(address, options); } }; };
@@ -284,7 +296,7 @@ try {
     assert.deepEqual(await fits(page), []);
     assert.deepEqual(await page.run("[...document.querySelectorAll('.cvl-set .cd-fold h3')].map((node) => node.textContent)"), ['Margins and paper', 'Page border', 'Font and text', 'Name and contact', 'Headings', 'Jobs', 'Bullets']);
     // Page by page the window shows what the PDF has, in every font, with and without a border, and when a line of a job comes at the foot of a page.
-    const cases = [...Object.keys(CV_FONTS).map((font, at) => ({ ...classic, font, text: 12, line: 1.25, border: at % 2 ? 'single' : 'none', top: 1.5 + at / 10, gapJob: 10 })), wild, { ...wild, keep: false, text: 13 }, { ...classic, text: 14, paper: 'Letter', gapBullet: 6, keep: false }];
+    const cases = [...Object.keys(CV_FONTS).map((font, at) => ({ ...classic, font, text: 12, line: 1.25, border: at % 2 ? 'single' : 'none', top: 1.5 + at / 10, gapJob: 10 })), wild, { ...wild, keep: false, text: 13 }, { ...classic, text: 14, paper: 'Letter', gapBullet: 6, keep: false }, { ...wild, company: 8, text: 12.5, rule: 'over', ruleWidth: .25 }];
     for (const layout of cases) {
       const { layout: clean } = layoutClean(layout);
       const mine = await page.run(`(async () => {
@@ -297,6 +309,9 @@ try {
       await page.click('.cvp-row button', 'Layout');
       await page.until("document.querySelector('.cvl-sheets')?.shadowRoot.querySelectorAll('.sheet').length > 0", 'the pages');
       await page.quiet();
+      // Every line is a whole number of rows high: bold and quiet words in it add nothing, whatever the browser rounds.
+      assert.deepEqual(await page.run(`[...document.querySelector('.cvl-sheets').shadowRoot.querySelectorAll('.sheet')].flatMap((sheet) => { const by = sheet.clientWidth / parseFloat(sheet.firstChild.style.width);
+        return [...sheet.querySelectorAll('.l:not(.h, .head)')].map((line) => [line.getBoundingClientRect().height / by / parseFloat(getComputedStyle(line).lineHeight), line.textContent]).filter(([rows]) => Math.abs(rows - Math.round(rows)) > .02); })`), [], clean.font);
       const [window_, pdf] = [await seen(page), await printed(page, newest, clean)];
       assert.equal(window_.length, pdf.length, clean.font + ': as many pages as the PDF');
       window_.forEach((text, index) => assert.equal(text, pdf[index], clean.font + ' page ' + (index + 1)));

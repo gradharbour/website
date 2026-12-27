@@ -214,6 +214,13 @@ export function cvStyles(layout) {
 // The space above one line: a first company stands right under its heading, a job title without a company has the space of a company.
 export const cvBefore = (line, style, layout) => (line.first ? 0 : line.alone && layout.first === 'company' ? layout.gapJob : style.before);
 export const cvLineHeight = (layout) => { const { up, down } = CV_FONTS[layout.font]; return Math.round(layout.line * (up + down) * 10000) / 10000; };
+// The size that a line has its height from: as in Word the largest of its letters, also when those are the quiet ones.
+const cvTall = (line, style) => (line.right || line.runs.some((run) => run.quiet) ? Math.max(style.size, style.quiet.size) : style.size);
+// How high a line stands in points when its words take so many rows: with the rules of a heading, without the space around it.
+export function cvHeight(line, style, layout, rows = 1) {
+  const rules = [style.over, style.under].reduce((sum, rule) => sum + (rule ? rule.gap + rule.width : 0), 0);
+  return rows * cvLineHeight(layout) * cvTall(line, style) + rules;
+}
 
 // The border: where it stands from each edge of the paper, never over the text and never outside the paper. space: whole points, as Word has them.
 const SIDES = { all: ['top', 'right', 'bottom', 'left'], ends: ['top', 'bottom'], left: ['left'] };
@@ -232,14 +239,22 @@ const pt = (value) => Math.round(value * 1000) / 1000 + 'pt';
 export const cvFamily = (layout) => { const font = CV_FONTS[layout.font]; return [...(font.called ? [font.called] : []), layout.font, ...font.also].map((name) => '"' + name + '"').join(', ') + ', ' + font.kind; };
 export function cvCss(layout) {
   const styles = cvStyles(layout), border = cvBorder(layout), rules = [];
-  const height = cvLineHeight(layout), at = layout.bulletAt * CM, gap = layout.bulletGap * CM;
+  const height = cvLineHeight(layout), { up, down } = CV_FONTS[layout.font], at = layout.bulletAt * CM, gap = layout.bulletGap * CM;
   rules.push(`.cv { color: #${layout.ink}; font: 400 ${pt(layout.text)}/${height} ${cvFamily(layout)}; font-kerning: normal; font-variant-ligatures: none; letter-spacing: 0; text-rendering: geometricPrecision; hyphens: manual; overflow-wrap: break-word; -webkit-text-size-adjust: 100%; -webkit-print-color-adjust: exact; print-color-adjust: exact; }`,
     '.cv :is(h1, h2, h3, p, ul, li) { max-width: none; margin: 0; padding: 0; color: inherit; font: inherit; list-style: none; }', '.cv a { color: inherit; text-decoration: none; }', '.cv b { font-weight: 700; }',
-    '.cv .l { white-space: pre-wrap; break-inside: avoid; }', '.cv .keep { break-after: avoid; }', '.cv .two { display: flex; align-items: baseline; justify-content: space-between; gap: 1em; }', '.cv .two .r { flex: none; max-width: 60%; text-align: right; }');
+    '.cv .l { white-space: pre-wrap; break-inside: avoid; }', '.cv .keep { break-after: avoid; }', '.cv .two { display: flex; align-items: flex-start; justify-content: space-between; gap: 1em; }', '.cv .two .r { flex: none; max-width: 60%; text-align: right; }',
+    // Bold and quiet words stand in a line and never make it higher. Without this a browser rounds the letters of each font for itself, and the same line is
+    // a pixel higher on one computer than on another: the pages would not break where the window shows it.
+    '.cv .l :is(a, b, i, .q:not(.r)) { line-height: 0; }');
   for (const [name, style] of Object.entries(styles)) {
-    rules.push(`.cv .${name} { margin: ${pt(style.before)} 0 ${pt(style.after)}; color: #${style.colour}; font-size: ${pt(style.size)}; line-height: ${height}; text-align: ${style.align};${style.bold ? ' font-weight: 700;' : ''}${style.track ? ` letter-spacing: ${pt(style.track)};` : ''} }`);
+    rules.push(`.cv .${name} { margin: ${pt(style.before)} 0 ${pt(style.after)}; color: #${style.colour}; font-size: ${pt(style.size)}; line-height: ${pt(height * style.size)}; text-align: ${style.align};${style.bold ? ' font-weight: 700;' : ''}${style.track ? ` letter-spacing: ${pt(style.track)};` : ''} }`);
     if (style.over || style.under) rules.push(`.cv .${name} span { display: block;${style.over ? ` padding-top: ${pt(style.over.gap)}; border-top: ${pt(style.over.width)} solid #${style.over.colour};` : ''}${style.under ? ` padding-bottom: ${pt(style.under.gap)}; border-bottom: ${pt(style.under.width)} solid #${style.under.colour};` : ''} }`);
     if (style.quiet.size !== style.size || style.quiet.colour !== style.colour) rules.push(`.cv .${name} .q { color: #${style.quiet.colour}; font-size: ${pt(style.quiet.size)}; }`);
+    if (style.quiet.size > style.size) rules.push(`.cv .${name}.tall { line-height: ${pt(height * style.quiet.size)}; }`);
+    // What stands on the right is as high as the line, so letters of another size come up or down to stand on it. With margins: a place of its own (position)
+    // would put the dates behind all other words of the page in the PDF, where a program that reads CVs loses them.
+    const lower = (up - down) / 2 * (style.size - style.quiet.size);
+    if (lower) rules.push(`.cv .${name} .r { margin: ${pt(lower)} 0 ${pt(-lower)}; }`);
   }
   rules.push(layout.bullet ? `.cv .li { padding-left: ${pt(at + gap)}; text-indent: ${pt(-gap)}; }` : `.cv .li { padding-left: ${pt(at)}; }`, `.cv .li i { display: inline-block; width: ${pt(gap)}; font-style: normal; text-align: left; text-indent: 0; white-space: pre; }`,
     '.cv .first { margin-top: 0; }', `.cv .alone { margin-top: ${pt(layout.gapJob)}; }`);
@@ -259,7 +274,7 @@ export function cvTree(lines, layout, grouped = true) {
       const text = run.href ? { tag: 'a', href: run.href, kids: [run.x] } : run.x, heavy = run.bold && !style.bold;
       return heavy ? { tag: 'b', kids: [text] } : run.quiet ? { tag: 'span', cls: 'q', kids: [text] } : text;
     });
-    const cls = ['l', line.t, ...(line.keep ? ['keep'] : []), ...(line.first ? ['first'] : []), ...(line.alone && layout.first === 'company' ? ['alone'] : []), ...(line.right ? ['two'] : [])].join(' ');
+    const cls = ['l', line.t, ...(line.keep ? ['keep'] : []), ...(line.first ? ['first'] : []), ...(line.alone && layout.first === 'company' ? ['alone'] : []), ...(line.right ? ['two'] : []), ...(cvTall(line, style) > style.size ? ['tall'] : [])].join(' ');
     if (line.t === 'li') {
       const item = { tag: 'li', cls, kids: [...(layout.bullet ? [{ tag: 'i', kids: [layout.bullet + ' '] }] : []), ...kids] };
       if (grouped && out.at(-1)?.tag === 'ul') out.at(-1).kids.push(item); else out.push({ tag: 'ul', kids: [item] });

@@ -175,6 +175,9 @@ const CV_NO_PRINT = 'The PDF can not be made at this moment. Take the Word file,
 const CV_PRINT_MS = 60000; // a browser that nobody closes ends after this time
 // The plan starts one browser in 20 seconds, however short the one before was in use, and has 10 minutes of them a day. So a PDF waits its turn.
 const CV_PRINT_TRIES = 12, CV_PRINT_PAUSE = 2500;
+// The page is printed three times as large and comes back to its size on the paper: a browser draws in whole pixels, and so each thickness of a line is exact
+// (a quarter of a point is one pixel) and the letters stand where they should.
+const CV_PRINT_ZOOM = 3;
 const CV_PRINT_FULL = 'Other PDFs were first: one can be made every 20 seconds. Press again in half a minute.';
 const CV_PRINT_DAY = 'The time for PDFs is used up for today. The Word file, the page (HTML) and LaTeX still work: open the page and print it as a PDF.';
 
@@ -210,9 +213,9 @@ async function cvPrint(env, html, name) {
     cdp = cdpClient(webSocket);
     const { sessionId } = await browserPage(cdp), ask = (method, params) => cdp.send(method, params, sessionId);
     const { frameTree } = await ask('Page.getFrameTree');
-    await ask('Page.setDocumentContent', { frameId: frameTree.frame.id, html });
+    await ask('Page.setDocumentContent', { frameId: frameTree.frame.id, html: html.replace('</head>', `<style>html { zoom: ${CV_PRINT_ZOOM}; }</style></head>`) });
     await browserEval(cdp, sessionId, 'Promise.all([...document.fonts].map((font) => font.load())).then(() => document.fonts.ready).then(() => document.fonts.size)');
-    const { data } = await ask('Page.printToPDF', { preferCSSPageSize: true, printBackground: true, generateTaggedPDF: true });
+    const { data } = await ask('Page.printToPDF', { preferCSSPageSize: true, printBackground: true, generateTaggedPDF: true, scale: 1 / CV_PRINT_ZOOM });
     return cvPdfPlain(Uint8Array.from(atob(data), (sign) => sign.charCodeAt(0)), name);
   } catch (error) {
     console.error('CV print: ' + error.message);

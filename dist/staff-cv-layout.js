@@ -3,7 +3,7 @@
 //   pageStarts(lines, heights, spaces, room)   where each page begins. Tested against the printed PDF in server/check-cv-layout.mjs
 // The pages here and the files (server/cv-files.mjs) come from the same lines and measures: staff-cv-draw.js. The words never change in this window.
 import { api, own } from '/portal-shared.js';
-import { CV_FIELDS, CV_FONTS, CV_LAYOUT, cvBefore, cvBorder, cvCss, cvDraw, cvPaper, cvStyles, cvTree, layoutClean } from '/staff-cv-draw.js';
+import { CV_FIELDS, CV_FONTS, CV_LAYOUT, cvBefore, cvBorder, cvCss, cvDraw, cvHeight, cvPaper, cvStyles, cvTree, layoutClean } from '/staff-cv-draw.js';
 import { sampleDialog } from '/staff-cv-sample.js';
 import { download } from '/staff-export.js';
 import { act, el, fold, note, plural } from '/staff-customer-kit.js';
@@ -75,7 +75,9 @@ function pagesView(page) {
     look.replaceSync(cvCss(layout));
     measure.style.width = (paper.width - paper.left - paper.right) * PX + 'px';
     measure.replaceChildren(...nodes);
-    const heights = nodes.map((node) => node.getBoundingClientRect().height), spaces = lines.map((line) => ({ before: cvBefore(line, styles[line.t], layout) * PX, after: styles[line.t].after * PX }));
+    // The page says how many rows the words of a line take, and the measures say how high that is. A screen rounds heights and thin rules, each in its own way.
+    const rows = (node, line) => { const words = node.matches('.l') ? node : node.querySelector('.l'), one = (cvHeight(line, styles[line.t], layout, 2) - cvHeight(line, styles[line.t], layout)) * PX, rules = cvHeight(line, styles[line.t], layout, 0) * PX; return Math.max(1, Math.round((words.getBoundingClientRect().height - rules) / one)); };
+    const heights = lines.map((line, at) => cvHeight(line, styles[line.t], layout, rows(nodes[at], line)) * PX), spaces = lines.map((line) => ({ before: cvBefore(line, styles[line.t], layout) * PX, after: styles[line.t].after * PX }));
     return { ...pageStarts(lines, heights, spaces, (paper.height - paper.top - paper.bottom) * PX), nodes, paper };
   }
   function show(layout) {
