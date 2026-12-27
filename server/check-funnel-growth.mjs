@@ -430,13 +430,16 @@ for (const name of ['index.html', 'about.html', 'services.html', 'fit-check.html
   assert.match(html, /<meta property="og:image" content="https:\/\/[^"]+\/og-image\.png">/, name);
   assert.match(html, /<meta name="twitter:card" content="summary_large_image">/, name);
   assert.match(html, /<link rel="manifest" href="\/site\.webmanifest">/, name);
-  // Footer (9 Dec 2026): three groups, Explore, Legal and Contact, with the full page names. WhatsApp shows only when a
-  // number is set (public-settings.js).
+  // Footer (27 Dec 2026, Akshay: short, only what matters): the pages people look for, a way to reach us, and every legal
+  // page with its full name. What the top menu and the page buttons already have is not repeated. WhatsApp shows only
+  // when a number is set (public-settings.js).
   const footer = /<footer class="footer gh-footer v3-footer">([\s\S]*?)<\/footer>/.exec(html)?.[1] || '';
-  assert.deepEqual([...footer.matchAll(/<h2>([^<]+)<\/h2>/g)].map((match) => match[1]), ['Explore', 'Legal', 'Contact'], name + ' footer groups');
+  assert.deepEqual([...footer.matchAll(/<nav class="[^"]+" aria-label="([^"]+)">/g)].map((match) => match[1]), ['Footer', 'Legal'], name + ' footer groups');
   for (const link of ['href="/privacy">Privacy Notice<', 'href="/data-privacy">Data and Privacy<', 'href="/terms">Terms of Service<',
-    'href="/refunds">Refunds and Cancellation<', 'href="mailto:gradharbour@gmail.com">', 'href="/contact">Contact form<']) assert.ok(footer.includes(link), name + ' footer ' + link);
+    'href="/refunds">Refunds and Cancellation<', 'href="mailto:gradharbour@gmail.com">', 'href="/contact">Contact<']) assert.ok(footer.includes(link), name + ' footer ' + link);
+  assert.ok((footer.match(/<a /g) || []).length <= 12, name + ' footer stays short');
   assert.match(footer, /<a class="gh-whatsapp" href="\/contact" data-public-whatsapp hidden /, name + ' footer WhatsApp waits for a number');
+  assert.match(footer, /data-public-whatsapp hidden [^>]*aria-label="WhatsApp"[^>]*><svg [^>]*aria-hidden="true"/, name + ' footer WhatsApp is the logo, with its name for screen readers');
   assert.doesNotMatch(footer, /About us|Free intro call|v3-foot-contact/, name + ' footer extras');
   assert.doesNotMatch(html, /href="\/dashboard(?:\.html)?"/, name + ' shows a dashboard link to logged-out visitors');
   assert.equal([...html.matchAll(/<title>/g)].length, 1, name);

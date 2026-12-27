@@ -76,6 +76,12 @@ assert.equal(other.theme(), 'light');
 other.listeners.window.storage({ key: 'hirebridge-theme', newValue: 'dark' });
 assert.equal(other.theme(), 'dark');
 
+// The circle effect: hirebridge.css has it, for the whole page at once, and theme.js skips it with reduced motion.
+const css = await readFile(new URL('../dist/hirebridge.css', import.meta.url), 'utf8');
+assert.match(css, /html\.theme-wipe::view-transition-new\(root\) \{ animation: theme-wipe /);
+assert.match(css, /html\.theme-wipe \*[^{]*\{ view-transition-name: none !important; transition: none !important; \}/);
+assert.match(source, /startViewTransition && !matchMedia\('\(prefers-reduced-motion: reduce\)'\)\.matches\) wipe\(button, flip\);\s*else flip\(\);/);
+
 // Every page that loads theme.js carries the two theme-color tags (light and dark), and no page keeps the old colours.
 const dist = new URL('../dist/', import.meta.url);
 let pages = 0;

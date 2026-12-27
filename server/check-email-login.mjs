@@ -166,7 +166,7 @@ assert.match(html, /<a class="gh-google" href="\/auth\/sign-in">/);
 assert.match(html, /data-login-title>Log in</);
 assert.match(html, /Your first log-in creates your account\./);
 // One word for the way in (Deepak, 9 Dec 2026): the menu and the page say "Log in", never "Sign in" or "Sign up".
-assert.equal((html.match(/<a href="\/login" data-account-link>Log in<\/a>/g) || []).length, 3, 'menu, mobile menu and footer say Log in');
+assert.equal((html.match(/<a href="\/login" data-account-link>Log in<\/a>/g) || []).length, 2, 'menu and mobile menu say Log in');
 assert.doesNotMatch(html, />[^<]*\b(?:Sign in|Sign up|sign-in)\b[^<]*</i);
 assert.doesNotMatch(html, /gh-login-hint/, 'Google only: the line above the button already says it');
 assert.doesNotMatch(html, /placeholder=/, 'no example inside any box');
