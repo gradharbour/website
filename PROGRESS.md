@@ -45,3 +45,12 @@ Update this checkpoint with branch, commit, test evidence, open questions and PR
 - Next: part 3 (settings, runs, orders, facts and a pause that stops at once, migration 0048) and part 4 (the folder `applyjet/`). Migration 0049 is for team work, 0050 for found jobs.
 - Team work, part B, is built (branch `feat/my-work`, on part A): My work is the first page in Operations, with giving, giving back, a due day and Undo; from one role to the next in the Apply queue; who has it and who is the lead on Messages, Tasks, Customers and in the customer window; Today is now Overview and says only what concerns the whole firm. Emails go to the person who has the work, and the morning email is on. Tested by `server/check-my-work.mjs` with two people and the role "bookings" in a real browser. No migration.
 - Team work, part C, is built (branch `feat/team-view`, on part B): the Team view with moving by dragging and "Move to", Share out with a preview and Undo for 10 minutes, each person's days away and cover, Settings > Team work, the question "Give them to" before somebody leaves the team, and the lead in Control. Tested by `server/check-team-view.mjs` in a real browser. No migration, and no founder's OK needed.
+
+## 27 December 2026: employers' own job boards and stronger writing rules
+
+- Order by Deepak in writing: study the whole code of career-ops, take over how it searches and the new prompts for writing, in ApplyJet, in GradHarbour and in Scrape Studio.
+- Branch `career-ops-search`. ApplyJet goes from `99ff64c` to `4a1d17f`: it reads open jobs with their full advert from the employers' own boards (Workday, Workable, Personio, Recruitee, Teamtailor, BambooHR, Breezy, HireHive, HiBob, Amazon, Google and TikTok beside Greenhouse, Ashby and Lever).
+- The career pages of big employers are read as a rule. Workday stays off until somebody turns it on in Control, because applying there needs an account that a person makes.
+- The writer's rules are new: how to read an advert, the CV and the wording. A text that the team published itself in Control still wins over them. The look "Recruiter" with the company first can be chosen like the other three.
+- The list of employers comes from career-ops (CC BY 4.0) and is named in `applyjet/THIRD_PARTY.md`.
+- Evidence: all 113 checks of `server/` and all test files of the folder `applyjet/`. No migration.

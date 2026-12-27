@@ -56,14 +56,15 @@ class Search(unittest.TestCase):
 
     def test_no_employer_is_lost(self):
         """The Irish employers whose own boards the older toolkit read."""
-        self.assertLessEqual({"intercom", "stripe", "toast", "mongodb"}, set(ats_boards.GREENHOUSE))
-        self.assertIn("wayflyer", ats_boards.ASHBY)
+        boards = ats_boards.boards()
+        self.assertLessEqual({"intercom", "stripe", "toast", "mongodb"}, set(boards["greenhouse"]))
+        self.assertIn("wayflyer", boards["ashby"])
 
     def test_the_day_it_was_posted(self):
         """Greenhouse changes updated_at with every edit of an advert, so an old job looked new. Not known is better than wrong."""
         jobs = {"jobs": [{"title": "SDR", "absolute_url": "https://boards.greenhouse.io/acme/jobs/1", "updated_at": "2026-12-15T10:00:00Z", "first_published": "2026-09-01T10:00:00Z"},
                          {"title": "BDR", "absolute_url": "https://boards.greenhouse.io/acme/jobs/2", "updated_at": "2026-12-15T10:00:00Z"}]}
-        with mock.patch.object(ats_boards.requests, "get", lambda *a, **k: mock.Mock(json=lambda: jobs)):
+        with mock.patch.object(ats_boards.board_readers, "web", lambda: mock.Mock(get=lambda *a, **k: mock.Mock(json=lambda: jobs))):
             self.assertEqual([j["posted"] for j in ats_boards.greenhouse("acme", "Acme")], ["2026-09-01", ""])
 
 

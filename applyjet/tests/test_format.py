@@ -237,6 +237,55 @@ class Changed(FormatCase):
         C.put("resume.template", "classic")
         self.assertEqual(C.saved(), {})
 
+    def company_first(self):
+        C.put("resume.template", "recruiter")
+        with open(at("resumes_md", "Acme_v8.md"), "w", encoding="utf-8", newline="\n") as f:
+            f.write(MD.replace("# OLD HEADLINE", "# OLD NAME\n\n**Headline: Sales for small shops**").replace("## Key Skills", "## Core Competencies\n\nDiscovery | Demos | CRM\n\n## Key Skills")
+                    .replace("- A shop finder", "- **Shop finder (personal build, 2025):** Built a map of 40 shops.\n- Another one"))
+        return self.resume()
+
+    def test_company_first(self):
+        d = self.company_first()
+        P, by = d.paragraphs, {p.text: p for p in d.paragraphs}
+        self.assertEqual([p.text for p in P[:5]], ["Nora Byrne", "SALES FOR SMALL SHOPS", "Dublin, Ireland  |  +353 1 555 0100  |  nora@example.com  |  linkedin.com/in/example  |  example.com",
+                                                   "PROFESSIONAL SUMMARY", "Sells software to small shops in Dublin."])
+        self.assertEqual([p.text for p in P[5:9]], ["CORE COMPETENCIES", "Discovery  |  Demos  |  CRM", "KEY SKILLS", "Sales: discovery calls, demos"])
+        i = next(n for n, p in enumerate(P) if p.text.startswith("Acme"))
+        self.assertEqual([p.text for p in P[i:i + 4]], ["Acme\tMay 2023 – Present", "Sales Adviser  |  Dublin, Ireland", "Sold 40 plans a month.", "Trained two people."])
+        look = lambda p, n=0: (p.runs[n].font.size.pt, bool(p.runs[n].bold), str(p.runs[n].font.color.rgb))
+        self.assertEqual([look(P[i]), look(P[i], 1), look(P[i + 1]), look(P[i + 1], 1)], [(10.5, True, "6B21C0"), (9.5, False, "666666"), (10, True, "1A1A2E"), (9.5, False, "666666")])
+        self.assertEqual((look(P[0]), look(P[1]), look(P[3]), look(P[6])), ((21, True, "1A1A2E"), (11, True, "157C8E"), (10.5, True, "157C8E"), (9.5, False, "157C8E")))
+        self.assertEqual((P[i].paragraph_format.space_before.pt, P[i].paragraph_format.keep_with_next, P[i + 1].paragraph_format.keep_with_next), (0, True, True))
+        self.assertTrue({"Shop finder  |  personal build, 2025", "Built a map of 40 shops.", "Another one", "BSc in Business  |  Eastwall University\t2022", "Food bank, Saturdays"} <= set(by), by)
+        self.assertEqual((by["Another one"].style.name, by["Built a map of 40 shops."].style.name), ("List Bullet", "Normal"))
+        self.assertNotIn("OLD NAME", " ".join(by))
+        self.assertEqual((round(d.styles["Normal"].paragraph_format.line_spacing, 2), docstyle.spec("letter").company, docstyle.spec("letter").line), (1.08, False, None))
+
+    def test_the_headline_prints_only_there(self):
+        self.company_first()
+        C.put("resume.template", "classic")
+        text = "\n".join(p.text for p in self.resume().paragraphs)
+        self.assertNotIn("small shops\n", text.lower().split("professional summary")[0])
+        self.assertIn("Sales Adviser\nAcme  |  Dublin, Ireland\tMay 2023 – Present", text)
+
+    def test_the_checks_read_it(self):
+        """The audit and the check of the facts find title, company and dates in both layouts."""
+        want = [("Sales Adviser", "Acme  |  Dublin, Ireland\tMay 2023 – Present", False)]
+        for make in (self.company_first, lambda: (C.put("resume.template", "classic"), self.resume())):
+            make()
+            lines = [x.strip() for x in resume_audit.read_text(self.path)[0].splitlines() if x.strip()]
+            self.assertEqual(resume_audit.job_headings(lines), want)
+            self.assertEqual(guard.Paper(self.path).kind, "resume")
+        for no_job in (["Acme\tMay 2023 – Present", "- Sold 40 plans"], ["Ads certificate\t2024", "SKILLS"], ["Built a map.", "Second one  |  personal build, 2024"], ["Education", "BSc  |  Eastwall\t2022"]):
+            self.assertEqual(resume_audit.job_headings(no_job), [], no_job)
+        self.assertEqual([h for h, _, _ in resume_audit.job_headings(["Project Manager", "Acme | Cork | May 2020 – June 2021", "Sales Rep", "Olive Farm | 2019 – 2020"])], ["Project Manager", "Sales Rep"])
+
+    def test_dress(self):
+        rows = docstyle.dress([("Education", [("li", "BSc | Eastwall | Cork | 2022"), ("li", "Night school")]), ("Certifications", [("li", "Sales | HubSpot"), ("li", "Ads | 2024")]),
+                               ("Experience", [("job", "Rep"), ("li", "Sold.")])])
+        self.assertEqual([x for _, x in rows], [[("row", "BSc", "Eastwall  |  Cork", "2022"), ("li", "Night school", "", "")], [("row", "Sales", "HubSpot", ""), ("row", "Ads", "", "2024")],
+                                                [("job", "Rep", "", ""), ("li", "Sold.", "", "")]])
+
     def test_paper_colour_line_and_space(self):
         for k, v in (("page", "Letter"), ("heading_line", False), ("color", "1f4e79"), ("space", "airy"), ("size.body", 11), ("margin.side", 2.5)):
             C.put("resume." + k, v)

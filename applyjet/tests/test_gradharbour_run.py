@@ -140,7 +140,7 @@ class Repairs(Engine):
         self.op("rules", kind="cv", number=0)                    # taken back while the CV is written
         self.tool("pull", "--all")
         with ws.acting(cid):
-            self.assertTrue(run.one_role.truth.how("resume")[0].startswith("- First know the field"))
+            self.assertTrue(run.one_role.truth.how("resume")[1].startswith("- First know the field"))
         self.push(cid)
         self.assertEqual(json.loads(self.there("p-nora")["cvs"][-1]["detail"])["writer"]["cv"], 1)
 
@@ -361,7 +361,8 @@ class Agent(Engine):
             self.asked += 1
             yield from self.board
         self.lists, self.days = [], []                           # what was asked of the employers' own lists
-        for where, name, fake in ((run, "boards", boards), (run.sources_ie, "scan", lambda days, sites: self.days.append(days) or self.lists.append(list(sites)) or [])):
+        for where, name, fake in ((run, "boards", boards), (run.sources_ie, "scan", lambda days, sites: self.days.append(days) or self.lists.append(list(sites)) or []),
+                                  (run, "large_employers", lambda store: [])):
             patch = unittest.mock.patch.object(where, name, fake)
             patch.start()
             self.addCleanup(patch.stop)
@@ -453,6 +454,33 @@ class Agent(Engine):
 
     def a_minute(self):
         progress.keep(gh, self.store, at=0)
+
+
+class Large(Engine):
+    def test_large_employers(self):
+        """the career pages of big employers are read as a rule, Workday only with its switch, and a question names countries and never a customer"""
+        import ats_boards
+        import board_readers
+        self.customers("p-nora", "p-omar")
+        store, asked = self.store, []
+
+        def scan(days, all_roles, me, only):
+            asked.append((sorted(only), json.dumps(me, ensure_ascii=False, default=str)))
+            return iter([{"company": "Amazon"}])
+        own = sorted(s for s in board_readers.READERS if s not in run.sources_ie.LISTS)
+        with unittest.mock.patch.object(ats_boards, "scan", scan):
+            self.assertEqual([j["company"] for j in run.large_employers(store)], ["Amazon"])
+            self.op("settings", id="p-omar", settings={"sources.sites.workday.on": True})
+            self.tool("pull", "--all")
+            list(run.large_employers(store))
+            for id in ("p-nora", "p-omar"):
+                self.op("settings", id=id, settings={"sources.sites.boards.on": False, "sources.sites.workday.on": False})
+            self.tool("pull", "--all")
+            self.assertEqual(list(run.large_employers(store)), [])
+        self.assertEqual([only for only, _ in asked], [own, sorted([*own, "workday"])])
+        for _, me in asked:
+            self.assertIn("Ireland", me)
+            self.assertEqual([x for x in ("Nora", "Omar", "@example.com", "+353", "Cork") if x in me], [])
 
 
 class Hour(Agent):

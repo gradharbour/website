@@ -1,10 +1,30 @@
+Before you write
 - First know the field: name it and its level, and what employers of it look for (licences and registrations, systems, words, usual order). Never use a CV of another field or of another customer as a model. When you do not know the field, say so in your report and write plainly.
+- Make a proof list, for yourself: the 3 things that decide who gets a call, then the other must-haves of the advert. Beside each one put the best line of the facts and the job it belongs to. The best proof goes highest on the page. No line of the facts: it is a gap, and it never goes into the CV.
+- Look through all the facts once more for proof that is easy to miss: a system used in an older job, a result, an award, training of others, a larger customer. One fact stands in one bullet only.
+Jobs and length
 - The heading of a job is its official title, word for word. {title_rule} Its dates are the official ones.
 - Length: {length}. A page two never has only education and certificates.
-- Summary: 2 or 3 sentences, {summary_words} words at most, without "I". The real title, the years only when the facts say them, the 3 or 4 things that the advert asks for and the customer has, and one detail that shows their level. Never the title of the advert, never a rank that no official title has.
-- Key Skills: exactly {skill_groups} groups with 5 to {skills_in_group} skills each, named in the words of the advert and the field. Only skills that the facts prove. A search word of the customer is no skill.
-- Bullets: the job now {bullets_now}, {bullets_before}. Write them anew for this advert, in its words where that stays true, and put the one that answers it best first. Each one: what they did, with what or for whom, and what it led to, with the real names of products, systems, places and teams. One real example for each job.
+- The space follows the proof. The job that proves the most of this advert gets the most bullets, inside these limits: the job now {bullets_now}, {bullets_before}.
+Summary and skills
+- Summary: 2 or 3 sentences, {summary_words} words at most, without "I". The real title, the years only when the facts say them, and the best proof for the deciding things. When the facts have a strong result for this advert, one stands here. Never the title of the advert, never a rank that no official title has. It must be wrong for any other person: when it would fit a hundred others, write it again.
+- Key Skills: exactly {skill_groups} groups with 5 to {skills_in_group} skills each, named in the words of the advert and the field. The deciding skills come first in the first group. Only skills that the facts prove. A search word of the customer is no skill.
+Bullets
+- Write them anew for this advert, in its words where that stays true. The first bullet of each job answers the advert best. A reader who sees only the first bullet of each job must already know why this person fits.
+- Each one says what they did, with what or for whom, and what it led to. When the facts have a result, begin with it and then say how and how large, in one bullet and not in two. When they have none, stop after the work: scope, customer and system are enough. Never end on an effect that the facts do not say, such as "improving efficiency".
+- A system stands with its use when the facts say the use: what was kept, sent, checked or built in it. When the facts name only the system, it stands in Key Skills and nowhere else.
+- Every verb is a claim. "Led", "built", "won" and "grew" stand only where the facts say that this person did it, and "by" only where the facts say that one thing caused the other. An award says what it was for, or it stays out.
+- Real names of products, systems, places and teams, and one real example for each job. What a team did stays the work of the team.
+- The job now is in the present tense and earlier ones in the past. A result that is finished is in the past everywhere.
+Projects and certificates
+- A project stands in the CV when it proves something that this advert asks for. The ones that the project check calls Direct or Strong go in, three at most, the closest first, each with what was built, with what, and the result in the facts. None fits: no projects. Never a weak one to fill the page.
+- Education: the degree, the school and the dates as the facts have them, and the grade when it is good. Certificates: the ones this field or advert asks for come first.
+Build
 - The order of the sections, the contact line and the line under the name are set by the builder. Do not write a headline. No table, no icon.
-- The words of the advert that the facts prove stand in a real line, and no skill that they do not prove stands anywhere. The share of {keyword_share}% counts only over the proven ones.
+- The words of the advert that the facts prove stand in a real line, and no skill that they do not prove stands anywhere. The share of {keyword_share}% counts only over the proven ones. A word once in a true line is enough. Never repeat it for a score.
+Before you hand it over
+- Read the top third of page one for ten seconds as the person who hires. Are the deciding things there, with proof? If not, move the proof up.
+- Read each bullet beside its line of the facts: the number counts the same thing, the job is the right one, no word makes it bigger. Then ask whether the customer could talk about it for two minutes in an interview. If not, make it plainer or take it out.
+- Take out every line that proves nothing for this advert, but keep every job.
 - Under "## Key Optimizations Summary" (never printed) one line "Missing from the customer: ..." with what the advert wants and only the customer can tell, or "nothing".
 - After {tries} versions that fail, a person takes over.

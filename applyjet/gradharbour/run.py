@@ -60,7 +60,9 @@ CUT = re.compile(r"(?:\.{3}|\u2026)\s*(?:\W{0,3}(?:read|show|see|view) (?:more|f
 NOTHING = 3                                              # exit code of start: no model is needed
 SITES = {"greenhouse": r"greenhouse\.io", "ashby": r"ashbyhq\.com", "lever": r"lever\.co", "linkedin": r"linkedin\.com", "indeed": r"indeed\.",
          "workday": r"myworkday(jobs|site)\.com", "irishjobs": r"irishjobs\.ie", "jobsie": r"(//|\.)jobs\.ie",
-         "workable": r"workable\.com", "personio": r"personio\.(de|com)"}
+         "workable": r"workable\.com", "personio": r"personio\.(de|com)",
+         "boards": r"amazon\.jobs|google\.com/about/careers|lifeattiktok\.com|careers\.hibob\.com|recruitee\.com|teamtailor\.com|bamboohr\.com|breezy\.hr|hirehive\.com"}
+OPEN_BOARDS = ("greenhouse", "ashby", "lever")           # one short answer each, so everything is read
 
 
 def tool(cid, *words, timeout=300):
@@ -78,7 +80,7 @@ def tool(cid, *words, timeout=300):
 def boards():
     """The jobs of the open boards. The question is the same for everybody: the board's own list."""
     import ats_boards
-    yield from ats_boards.scan(POOL_DAYS, all_roles=True)
+    yield from ats_boards.scan(POOL_DAYS, all_roles=True, me=world.person({"places": ["Ireland"]}), only=OPEN_BOARDS)
 
 
 def employers(store):
@@ -86,6 +88,24 @@ def employers(store):
     a word from GradHarbour, Workday is off and the two others are on, as in its list of settings."""
     team = [gh.engine(cid) for cid in gh.linked(store)]
     yield from sources_ie.scan(POOL_DAYS, [s for s in sources_ie.LISTS if any(x.get(f"sources.sites.{s}.on", s != "workday") for x in team)])
+
+
+def large_employers(store):
+    """The jobs of the big employers that list them on Workday or on a career page of their own (tools/board_readers.py). Their lists are long, so only
+    adverts in Ireland and in the countries of our customers are opened: the question names countries, never a customer. Off and on as in employers()."""
+    import ats_boards
+    import board_readers
+    team = {cid: gh.engine(cid) for cid in gh.linked(store)}
+    wants = lambda site, usual: any(x.get(f"sources.sites.{site}.on", usual) for x in team.values())
+    systems = [s for s in board_readers.READERS if s not in sources_ie.LISTS] if wants("boards", True) else []
+    systems += ["workday"] if wants("workday", False) else []
+    if not systems:
+        return
+    lands = set()
+    for cid in team:
+        lands |= board_readers.Near(world.me(cid)).lands
+    places = sorted({"Ireland", *(world.label_of(world.place_of(world.LANDS[cc]["n"])[0]) for cc in lands if cc in world.LANDS)})
+    yield from ats_boards.scan(POOL_DAYS, all_roles=True, me=world.person({"places": places}), only=systems)
 
 
 def whole(text):
@@ -102,7 +122,7 @@ def pool(store):
     if 0 <= time.time() - kept.get("at", 0) < POOL_TIME:
         return kept["jobs"]
     rows, seen = [], set()
-    for j in itertools.chain(boards(), employers(store)):
+    for j in itertools.chain(boards(), employers(store), large_employers(store)):
         key = db.job_link(j.get("url"))
         if j.get("company") and j.get("title") and key and key not in seen:
             seen.add(key)

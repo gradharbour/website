@@ -10,7 +10,8 @@ import { settingBox, valueText } from '/staff-setting-box.js';
 import { act, chip, drop, el, fold, line, note, plural, shortList } from '/staff-customer-kit.js';
 
 const ADDRESS = '/api/staff/cv-templates';
-const ABOUT = { classic: 'Calibri, the name in the middle, headings in capitals', modern: 'Arial, everything on the left, no capitals', compact: 'Calibri, smaller, more on a page' };
+const ABOUT = { classic: 'Calibri, the name in the middle, headings in capitals', modern: 'Arial, everything on the left, no capitals', compact: 'Calibri, smaller, more on a page',
+  recruiter: 'Arial, the company first, teal headings and purple companies' };
 const item = (text, onclick) => el('button', { type: 'button', class: 'cd-pop-item', text, onclick });
 
 // ---------- One template ----------
@@ -124,7 +125,7 @@ export async function templatesView(box) {
       el('section', { class: 'wr-versions' }, el('h3', { text: 'Our templates' }), shortList(live.map(row), 'None yet. Begin with one of the looks below, or with a Word file.', 10)),
       ...(old.length ? [fold('Archived', String(old.length), () => shortList(old.map(row), '', 10))] : []),
       el('section', { class: 'wr-versions' }, el('h3', { text: 'Looks of the tool' }), el('ul', { class: 'cd-cv-list' }, model.looks.map((one) => line(one.name, ABOUT[one.id] || '', model.everybody === one.id ? chip('In use for everybody', 'good') : null, act('See the page', () => look(one), { 'aria-label': 'See the page of ' + one.name }),
-        act('New one from this', () => fresh({ values: one.values, from: one.id }), { 'aria-label': 'New template from ' + one.name })))), note('These three belong to the tool and stay as they are. The one for everybody is chosen under Defaults.')));
+        act('New one from this', () => fresh({ values: one.values, from: one.id }), { 'aria-label': 'New template from ' + one.name })))), note('These belong to the tool and stay as they are. The one for everybody is chosen under Defaults.')));
   }
   try { model = await api(ADDRESS); if (content.isConnected) draw(); }
   catch (error) { content.replaceChildren(el('p', { class: 'cd-said', role: 'alert', 'data-error': true, text: 'The templates did not load: ' + error.message }), act('Try again', () => templatesView(box))); }

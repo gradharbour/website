@@ -31,12 +31,12 @@ Every run starts as `AGENTS.md` section 4 says: setup check, the settings from t
 
 ## 1. Search (jobs posted in the last 7 days)
 
-`python tools/applyjet.py find --days 7 --max 40` [`tools/find_jobs.py`]. It combines every source in `docs/sources.md`, applies the filters, flags jobs already in the tracker as `tracked as <id>`, and writes `jobs/candidates.json` (company, title, location, url, source, posted, way, remote_in, marks, top_tier, flags). Jobs at another place or with another way of working are only counted ("Left out: ..."). For one search somewhere else: `--place "Berlin, Germany"` (may be repeated) and `--way any`, `onsite` or `remote`.
+`python tools/applyjet.py find --days 7 --max 40` [`tools/find_jobs.py`]. It combines every source in `docs/sources.md`, applies the filters, flags jobs already in the tracker as `tracked as <id>`, and writes `jobs/candidates.json` (company, title, location, url, source, posted, way, remote_in, marks, top_tier, points, why_first, flags). Jobs at another place or with another way of working are only counted ("Left out: ..."). For one search somewhere else: `--place "Berlin, Germany"` (may be repeated) and `--way any`, `onsite` or `remote`.
 
 By hand, per source:
 - Places: `python tools/world.py me` prints the ones that count. `<place>` below is each of them; for remote only add `remote`.
 - LinkedIn: `python tools/firecrawl.py search 'site:linkedin.com/jobs/view "<keyword>" "<place>"' --tbs qdr:w --limit 20`
-- ATS boards: `python tools/ats_boards.py --days 7`
+- The employers' own job boards: `python tools/ats_boards.py --days 7`. An employer that is missing: `python tools/find_board.py "Acme" --add`.
 - LinkedIn's public listings (home connection only) are part of `python tools/applyjet.py find`.
 - Indeed: the Indeed connector (`search_jobs`, with the country and town of the place) when the agent has it; otherwise Firecrawl search on the Indeed site of that country.
 
@@ -70,7 +70,7 @@ Follow the prompt `resume` (`python tools/config.py prompt resume`; it wins over
 
 Projects: `python tools/applyjet.py projects jobs/jd_<Company>_<Role>.txt` [`tools/pick_projects.py`] picks 0-3 JD-relevant project lines; paste only those.
 
-Markdown shape the builder expects (no name, contact line or headline: the builder prints name and contact from the profile):
+Markdown shape the builder expects (no name or contact line: the builder prints them from the profile):
 
 ```markdown
 ## Professional Summary
@@ -99,11 +99,13 @@ Markdown shape the builder expects (no name, contact line or headline: the build
 - notes for the candidate (stays in the .md, never in the .docx)
 ```
 
+When `python tools/docstyle.py` says that the look puts the company first, the file starts with `Headline: <3-7 words>`, has `## Core Competencies` (one line, `A | B | C`) in the place of Key Skills, and `## Skills` as the last section before the notes (section 14.1 of the prompt). The jobs are written the same way for every look.
+
 Leave out `## Selected Projects` when `projects` says none fit. Which sections a resume has, their names and their order can be changed in Customize; `python tools/config.py brief` prints what counts.
 
 ## 7. Humanise
 
-`python tools/humanize_check.py resumes_md/<Company>_v8.md "<keywords>"` must print `Humanise check: clean`. The rules are in the prompt `humanise`.
+`python tools/humanize_check.py resumes_md/<Company>_v8.md "<keywords>"` must print `Humanise check: clean`. The rules are in the prompt `humanise`. Then `python tools/claims.py resumes_md/<Company>_v8.md`: what it names is not in the facts of that job.
 
 ## 8. Build the .docx
 

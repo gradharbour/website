@@ -195,9 +195,16 @@ class Lists(World):
 
     def test_employers(self):
         """the employers of the three sites, and none of the sites that do not want us"""
-        self.assertEqual({k: len(v[1]) for k, v in ie.LISTS.items()}, {"workday": 12, "workable": 14, "personio": 7})
+        self.assertEqual({k: len(v[1]) for k, v in ie.LISTS.items()}, {"workday": 2, "workable": 14, "personio": 7})
         for slug in ie.WORKDAY:
             self.assertRegex(slug, r"^[a-z0-9-]+\.wd\d{1,3}/[A-Za-z0-9_-]+$")
+
+    def test_no_employer_twice(self):
+        """an employer whom ApplyJet's own list reads on Workday is not in ours too: else its jobs were asked for twice"""
+        import ats_boards
+        known = {slug.split(".")[0].lower() for slug in ats_boards.boards()["workday"]}
+        self.assertGreater(len(known), 10)
+        self.assertEqual(known & {slug.split(".")[0].lower() for slug in ie.WORKDAY}, set())
 
 
 class Boards(World):
@@ -206,7 +213,8 @@ class Boards(World):
         import ats_boards
         self.pages["https://api.lever.co/v0/postings/example"] = (200, json.dumps([{"text": "Clerk", "hostedUrl": "https://jobs.lever.co/example/1", "descriptionPlain": "We sell tea.",
                                                                                    "lists": [{"text": "You need", "content": "<li>Two years with stock</li>"}], "additionalPlain": "Salary 30,000."}]))
-        job, = ats_boards.lever("example", "Example Tea")
+        with unittest.mock.patch.object(ats_boards.board_readers, "web", lambda: requests):
+            job, = ats_boards.lever("example", "Example Tea")
         self.assertEqual(job["text"], "We sell tea.\n\nYou need\nTwo years with stock\n\nSalary 30,000.")
 
 

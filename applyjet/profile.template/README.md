@@ -36,7 +36,7 @@ With nothing chosen the search covers the whole country of the town on the conta
 
 ## What stays the same for every candidate
 
-The rules, gates and formats in `prompts/resume_prompt.md` (designations, Key Skills shape, ATS Hound 85 gate, two pages, no headline, file names) and the hard limits in `AGENTS.md` and `CLAUDE.md`. Examples in the prompt come from the made-up person in `profile.example/`.
+The rules, gates and formats in `prompts/resume_prompt.md` (designations, Key Skills shape, ATS Hound 85 gate, two pages, file names) and the hard limits in `AGENTS.md` and `CLAUDE.md`. Examples in the prompt come from the made-up person in `profile.example/`.
 
 ## Privacy
 

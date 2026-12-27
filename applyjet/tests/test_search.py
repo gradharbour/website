@@ -10,7 +10,7 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fakes import C, ROOT, Case, at, load  # noqa: E402  private folders, before a tool is loaded
 import profile as P  # noqa: E402  tools/profile.py
-import ats_boards, companies, find_jobs, firecrawl, linkedin_scan, open_check, remote_feeds, requests, world, ws  # noqa: E402,E401
+import ats_boards, board_readers, companies, find_jobs, firecrawl, linkedin_scan, open_check, remote_feeds, requests, world, ws  # noqa: E402,E401
 
 FEEDS = os.path.join(ROOT, "tests", "fixtures", "feeds")
 DAYS = (dt.date.today() - dt.date(2026, 12, 10)).days          # the jobs of the feeds are from December 2026
@@ -54,6 +54,10 @@ class Search(Case):
             p = mock.patch(name, fn)
             p.start()
             self.addCleanup(p.stop)
+        p = mock.patch.object(board_readers, "web", lambda: types.SimpleNamespace(get=get, post=post))
+        p.start()
+        self.addCleanup(p.stop)
+        board_readers._rules.clear()
         self.env(FIRECRAWL_API_KEY=None)
 
     def plan(self, **plan):
@@ -190,7 +194,7 @@ class Boards(Search):
 
     def test_scan(self):
         """Boards that are off are not asked. The same job at two places: the chosen one stays."""
-        jobs = {"jobs": [{"title": "Account Executive", "location": {"name": p}, "absolute_url": f"https://example.com/{n}", "updated_at": dt.date.today().isoformat(), "content": "You sell."}
+        jobs = {"jobs": [{"title": "Account Executive", "location": {"name": p}, "absolute_url": f"https://example.com/{n}", "first_published": dt.date.today().isoformat(), "content": "You sell."}
                          for n, p in enumerate(["Austin, TX", "Berlin, Germany; Munich, Germany"])] + [{"title": "Software Engineer", "location": {"name": "Berlin"}}]}
         self.play = lambda url, p: Answer(jobs) if "boards/cloudflare/" in url else Answer(status=404)
         self.plan(places=["Germany"], way="any")
@@ -198,9 +202,10 @@ class Boards(Search):
         self.assertEqual([(j["company"], j["location"]) for j in d["jobs"]], [("Cloudflare", "Berlin, Germany; Munich, Germany")])
         self.assertEqual(d["left_out"], "Left out: 1 not in a chosen place")
         self.assertFalse([a.url for a in self.asked if "deel" in a.url or "spotify" in a.url])
+        boards = companies.boards()
         for name in companies.OFF:
             kind, slug = name.split(":")
-            self.assertIn(slug, getattr(companies, kind.upper()))
+            self.assertIn(slug, boards[kind])
 
 
 class Sieve(Search):

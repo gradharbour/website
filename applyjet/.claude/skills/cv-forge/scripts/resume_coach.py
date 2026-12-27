@@ -143,7 +143,7 @@ def build(resume_path, jd_text="", title="", facts=ra.DEFAULT_FACTS, company="")
         C("Content", "Most claims carry a number (60%+)", len(bl) and (len(bl) - len(nonum)) / len(bl) >= 0.6, 10,
           f"{len(nonum)} of {len(bl)} bullets have no number."),
         C("Content", "JD title words in a designation or Key Skills", not any(f.startswith("Use the JD title words") for f in rep["fixes"]), 6,
-          "Use the JD title words in a job designation or a Key Skills label where true (no headline; never claim the target title in the summary)."),
+          "Use the JD title words in a job designation or a Key Skills label where true (never claim the target title in the summary)."),
         C("Content", f"Summary is 3 sentences, {ra.SUMMARY_MIN_WORDS}-{ra.SUMMARY_MAX_WORDS} words",
           not any(f.startswith(("Summary is", "Add a 3-sentence", "The summary names")) for f in rep["fixes"]), 4,
           f"Keep the summary to {ra.SUMMARY_MIN_WORDS}-{ra.SUMMARY_MAX_WORDS} words with your best true number, and no target title claim."),

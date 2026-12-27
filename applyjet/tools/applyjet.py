@@ -169,9 +169,9 @@ def model_must_supply():
         f"a resume below {lim['ats']:g} at the honest ceiling (the candidate decides). Sign-ins, passwords, codes and CAPTCHAs always "
         "go to the human.",
     ]
-REQUIRED_TOOLS = ["tracker.py", "find_jobs.py", "ats_boards.py", "open_check.py", "jd_fetch.py", "pick_projects.py",
+REQUIRED_TOOLS = ["tracker.py", "find_jobs.py", "ats_boards.py", "board_readers.py", "find_board.py", "open_check.py", "jd_fetch.py", "pick_projects.py",
                   "md2docx_v7.py", "docmeta.py", "humanize_check.py", "ats_hound.py", "pagecount.py", "keyword_score.py",
-                  "resume_audit.py", "run_schedule.py", "config.py", "docstyle.py", "world.py"]
+                  "resume_audit.py", "claims.py", "run_schedule.py", "config.py", "docstyle.py", "world.py"]
 OPTIONAL_TOOLS = ["page_fill.py", "letter2docx.py", "firecrawl.py", "export_crm.py", "remote_feeds.py"]
 
 
@@ -307,7 +307,7 @@ def find(args):
     if args.json:
         a.append("--json")
     a += [] if C.site_on("linkedin") else ["--no-firecrawl", "--no-linkedin-guest"]
-    a += [] if any(C.site_on(s) for s in ("greenhouse", "ashby", "lever")) else ["--no-ats"]
+    a += [] if any(C.site_on(s) for s in ("greenhouse", "ashby", "lever", "boards")) else ["--no-ats"]
     # what is not given here find_jobs.py takes from the plan by itself: remote only stays remote only
     for x in args.place or (["Anywhere"] if args.any_location else []):
         a += ["--place", x]
@@ -749,6 +749,15 @@ def gates(args):
     else:
         add("red_flags", "FAIL", "tools/resume_audit.py not present (required for the red-flag gate)", required=True)
         add("audit", "SKIP", "tools/resume_audit.py not present", required=False)
+    # every line next to the facts of its own job: a result nobody confirmed, or a number of another job
+    code, so, se = tool("claims.py", dx, "--json")
+    try:
+        found = json.loads(so)
+        must = [x for x in found if x["kind"] != "SCOPE"]
+        add("claims", "FAIL" if must else "PASS", "; ".join(f"{x['kind']} {x['where']}: {x['why']}" for x in must)[:300]
+            or "nothing that the facts do not say" + (f"; to look at: {found[0]['why']} ({found[0]['where']})"[:200] if found else ""))
+    except (ValueError, KeyError, TypeError):
+        add("claims", "FAIL", "claims.py did not run: " + (se or so).strip()[-160:])
     # 8 clean text and 9 metadata
     cs, cd, ms, mdt = gate_clean(dx, profile_author())
     add("clean_text", cs, cd)

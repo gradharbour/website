@@ -28,13 +28,16 @@ folder in `APPLYJET_PROFILE`; loader `tools/profile.py`). This skill adds the re
    never raise a scope verb; give go / conditional / skip with % fit and the biggest gap before writing.
 1. **Decode the JD.** Exact job title. 6+ must-have hard skills, 3-4 soft skills, seniority, KPIs, tools, industry words.
    Top 20-25 keywords in the JD's own wording, with acronym and long forms, in tiers (prompt §4).
+   Then the 3 things that decide the call (prompt §4F), and the 2 doubts that a recruiter will have about this person (prompt §5.1):
+   the first page answers them with facts, or the notes name them.
 2. **Map evidence.** For each must-have, find the strongest true proof in the profile. No proof means leave it out,
    or use a transferable fact and say so in the notes. Never invent.
 3. **Top third (the 7-second test).**
    - Name, then the contact line, in the document body, never the Word header or footer. The builder prints both from
      `profile/candidate.json` (contact items in order; for the example person city, phone, email, LinkedIn URL and the personal
      website, not GitHub). The .md starts at `## Professional Summary`.
-   - **No headline line under the contact line** (prompt §12). The builders never print one.
+   - **No headline line under the contact line** (prompt §12). One exception: `python tools/docstyle.py` says that the
+     look puts the company first. Then the .md starts with `Headline: ...` and has Core Competencies at the top and Skills at the end (prompt §14.1).
    - Summary: 3 sentences, 35-50 words, no "I": functional identity + real years + one real number, then 3-4 JD capabilities
      the bullets prove, then a credential or second proof point. Never claim the target title or a level not held (prompt §10).
    - Key Skills: 3-4 groups in the JD's wording, at most 5 printed lines, 1-4 word items, every item proven (prompt §7).
@@ -43,7 +46,8 @@ folder in `APPLYJET_PROFILE`; loader `tools/profile.py`). This skill adds the re
    Intern; no function word repeated across headings), next line `Company | Location | Month YYYY – Month YYYY`.
    Rules: `prompts/resume_prompt.md` Section 6. Portal work-history fields take the official titles.
    Bullets per job follow the profile's bullet guide (else 3-5 for recent relevant jobs). Each bullet is X-Y-Z or scope-and-result (`references/bullet-recipes.md`)
-   and proves a JD responsibility in the JD's words where true (prompt §8.1).
+   and proves a JD responsibility in the JD's words where true (prompt §8.1). The result stands first, and "by" is a claim too: only
+   when the facts say that this work brought this result (prompt §8.3).
    At least 60% carry a number, the first bullet per job answers the JD's top must-have, no verb is used more than twice,
    and each bullet runs 12-28 words. 8+ true numbers overall; each top keyword in Key Skills
    plus one proving bullet; acronym + long form once (`references/expert-playbook-2026.md` §3-4). Sales and marketing jobs only: `references/sales-roles.md`.
@@ -59,6 +63,7 @@ folder in `APPLYJET_PROFILE`; loader `tools/profile.py`). This skill adds the re
    ```
    python tools/resume_audit.py <resume.md|.docx|.txt> --jd <jd> --title "<JD job title>"
    python tools/humanize_check.py resumes_md/<file>.md "kw1,kw2"
+   python tools/claims.py resumes_md/<file>.md   (nothing that the facts of that job do not say; a required gate)
    python tools/ats_hound.py resumes/<prefix>-<Code>.docx <jd>   (ATS Hound: 85% gate, aim 90%; skill ats-hound)
    ```
    Audit target: **85+ and no red flags**. The audit reads the official record from `profile/facts.md` ("Proof I can use")
@@ -82,6 +87,7 @@ folder in `APPLYJET_PROFILE`; loader `tools/profile.py`). This skill adds the re
 ## Never
 - Invent or round up numbers, titles, tools, clients or team sizes. Truth beats score.
 - Put visa or work-permit status, a photo, date of birth, marital status or nationality on the CV.
-- Print a headline line under the contact line.
+- Print a headline line under the contact line, except in the look with the company first (prompt §14.1).
+- Write a result that the facts do not name ("improved", "increased", "by ..."), also not to make a line stronger.
 - Copy another person's resume content (style only).
 - Leave AI or generator traces in the text or the file metadata.

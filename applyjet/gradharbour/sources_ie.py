@@ -46,13 +46,8 @@ MOST, LONGEST = 5 * 2 ** 20, 60         # bytes and seconds: more is a file or a
 
 # Employers whose public list had jobs in Ireland on 16 December 2026. A name that is gone is named by the run: take it out then.
 # Workday: "<tenant>.<wdN>/<site>" of the address https://<tenant>.<wdN>.myworkdayjobs.com/<site>.
-WORKDAY = {
-    "workday.wd5/Workday": "Workday", "mastercard.wd1/CorporateCareers": "Mastercard",
-    "salesforce.wd12/External_Career_Site": "Salesforce", "pfizer.wd1/PfizerCareers": "Pfizer",
-    "intel.wd1/External": "Intel", "analogdevices.wd1/External": "Analog Devices", "statestreet.wd1/Global": "State Street",
-    "accenture.wd103/AccentureCareers": "Accenture", "abbott.wd5/abbottcareers": "Abbott",
-    "adobe.wd5/external_experienced": "Adobe", "stryker.wd1/StrykerCareers": "Stryker", "regeneron.wd1/Careers": "Regeneron",
-}
+# Most employers on Workday are in ApplyJet's own list, read by large_employers() in run.py. Here stand only those that are not in it.
+WORKDAY = {"analogdevices.wd1/External": "Analog Devices", "regeneron.wd1/Careers": "Regeneron"}
 WORKABLE = {
     "davy": "Davy", "al-goodbody": "A&L Goodbody", "culligan-water-ireland": "Culligan Ireland", "cpm-ireland": "CPM Ireland",
     "sky-handling-partner": "Sky Handling Partner", "winthrop-technologies": "Winthrop Technologies", "interpath-advisory": "Interpath Advisory",
@@ -165,7 +160,7 @@ def text_of(page, plain, words=None):
         rows = rows if isinstance(rows, list) else rows.get("@graph") or [rows] if isinstance(rows, dict) else []
         for x in rows:
             if isinstance(x, dict) and "JobPosting" in str(x.get("@type")) and len(str(x.get("description") or "")) > 200:
-                return plain(f"{x.get('title') or ''}<br><br>{html.unescape(str(x['description']))}")
+                return re.sub(r"\n[ \t]+", "\n", plain(f"{x.get('title') or ''}<br><br>{html.unescape(str(x['description']))}"))
     page = re.sub(r"<title\b.*?</title>", " ", page, flags=re.S | re.I)                 # it stands in the text once more
     text = (words or plain)(re.sub(r"<(script|style|nav|footer|noscript)\b[^>]*>.*?</\1>", " ", page, flags=re.S | re.I))
     return text if len(text) > 800 or len(text) > 350 and len(set(x.lower() for x in ADVERT.findall(text))) > 1 else None

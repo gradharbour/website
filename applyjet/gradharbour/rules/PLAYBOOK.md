@@ -23,7 +23,7 @@ Details of a customer never go into this file.
 
 Look at **every** source below, newest first, for the roles of the customer, with several sets of words. For a tester: `QA`, `tester`, `test engineer`, `test automation`, `SDET`, `test analyst`, `quality assurance`, and tools such as `Selenium`, `Playwright`, `Cypress`, `REST Assured`, `API testing`. Report every source that was asked, how many new jobs it gave, and which one was blocked. "Only LinkedIn" is not a finished search.
 
-**The hourly command reads by itself:** the boards of B5, and the employers' own lists on Workable, Personio and, when the team switches it on, Workday (`gradharbour/sources_ie.py`). A site that the team switched off for a customer is not used for them. What Scrape Studio found is with the customer's list already, when the team or GradHarbour's own check put it there: never copy a job from the page Jobs found. **A person or the scout looks at the rest.** Read politely: obey robots.txt, no log-in, no proxy, no trick around a protection.
+**The hourly command reads by itself:** the boards of B5, and the employers' own lists on Workable, Personio and, when the team switches it on, Workday (`gradharbour/sources_ie.py`), and the career pages that big employers run themselves (`tools/board_readers.py`: Amazon and Google, and with the switch for Workday 28 more). A site that the team switched off for a customer is not used for them. What Scrape Studio found is with the customer's list already, when the team or GradHarbour's own check put it there: never copy a job from the page Jobs found. **A person or the scout looks at the rest.** Read politely: obey robots.txt, no log-in, no proxy, no trick around a protection.
 
 Status: **tested** in a real run, or **to test**: write down what happens.
 
@@ -73,7 +73,7 @@ Open the page to apply and note the system. It stands in the address or at the f
 Hand such a role over with the reason: `captcha`, `sign-in`, `account`, `code` or `unreadable`.
 
 ### B5. Many company boards at once
-`tools/ats_boards.py` and `gradharbour/sources_ie.py` read the open lists that employers publish. Their employers are in `tools/companies.py` and `sources_ie.py`. To look at one more by hand:
+`tools/ats_boards.py` and `gradharbour/sources_ie.py` read the open lists that employers publish. `tools/board_readers.py` does the same for Workday and for career pages that employers run themselves. Their employers are in `tools/companies.py` and `sources_ie.py`. Is an employer not among them? `python tools/find_board.py "Acme" --site <address of its careers page>` says which system it uses. To look at one more by hand:
 - Greenhouse: `https://boards-api.greenhouse.io/v1/boards/<company>/jobs`
 - Lever: `https://api.lever.co/v0/postings/<company>?mode=json`
 - Ashby: `https://api.ashbyhq.com/posting-api/job-board/<company>`
@@ -176,3 +176,4 @@ A founder (Akshay or Deepak) or Akash says "change the rule about X". The rule i
 - 2026-12-22: First version, from the first full run for a real customer (17 applications). Rules from that run: every source and not LinkedIn only, long text at once, a list of what only a person can do. Then B5 and the steps of Cpl's form.
 - 2026-12-23: Jobs in any country: the customer's own places decide.
 - 2026-12-25: Moved here from `apply-desk/PLAYBOOK.md`, with the new commands. Sign-ins, accounts, codes and CAPTCHAs are the team's and not the customer's. The lowest scores are settings. SmartRecruiters is not read by a program.
+- 2026-12-27: The hourly command also reads the career pages of big employers (Deepak: use how career-ops searches for jobs). The rules of the writer ask for proof behind every verb.

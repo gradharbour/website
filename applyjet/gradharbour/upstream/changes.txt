@@ -42,11 +42,11 @@ why: nothing here sends an application; a named person of the team does. the web
 === tools/applyjet.py
 why: tools that stay out
 <<<<
-                  "gmail_scan.py", "mail_rules.py", "resume_audit.py", "run_schedule.py", "config.py", "docstyle.py", "world.py"]
+                  "gmail_scan.py", "mail_rules.py", "resume_audit.py", "claims.py", "run_schedule.py", "config.py", "docstyle.py", "world.py"]
 OPTIONAL_TOOLS = ["page_fill.py", "letter2docx.py", "apply_form.py", "firecrawl.py", "export_crm.py", "connect.py", "ai.py",
                   "remote_feeds.py"]
 ====
-                  "resume_audit.py", "run_schedule.py", "config.py", "docstyle.py", "world.py"]
+                  "resume_audit.py", "claims.py", "run_schedule.py", "config.py", "docstyle.py", "world.py"]
 OPTIONAL_TOOLS = ["page_fill.py", "letter2docx.py", "firecrawl.py", "export_crm.py", "remote_feeds.py"]
 >>>>
 
@@ -562,9 +562,9 @@ why: a letter too says only what the confirmed facts prove
 === tools/md2docx_v7.py
 why: for a customer of GradHarbour the team sets the order of the sections and the line under the name
 <<<<
-        sections = docstyle.arrange(read(f))
+    sections = docstyle.arrange(read(text))
 ====
-        sections = docstyle.arrange(read(f))
+    sections = docstyle.arrange(read(text))
     ours = progress.rules()
     if ours:
         sections = ours.layout(sections, role)
@@ -585,11 +585,15 @@ import progress  # noqa: E402  gradharbour/progress.py
 === tools/md2docx_v7.py
 why: for a customer of GradHarbour the team sets the order of the sections and the line under the name
 <<<<
-    add('name', C.display_name(), bold=True)
+        _company(add, S, sections, docstyle.headline(text), docstyle.contact_line(relocate))
+    else:
+        add('name', C.display_name(), bold=True)
 ====
-    add('name', C.display_name(), bold=True)
-    if ours and ours.headline(sections):
-        add('contact', ours.headline(sections), bold=True)
+        _company(add, S, sections, ours.headline(sections) if ours else docstyle.headline(text), docstyle.contact_line(relocate))
+    else:
+        add('name', C.display_name(), bold=True)
+        if ours and ours.headline(sections):
+            add('contact', ours.headline(sections), bold=True)
 >>>>
 
 === tools/md2docx_v7.py
@@ -647,21 +651,19 @@ why: what the form of GradHarbour says about the right to work (tools/gradharbou
 why: for a customer of the website `run.py start` looks for jobs, no agent does
 <<<<
     L += ["", "WHERE TO LOOK FOR JOBS (only these)"]
-    L += [f"  {s.get('l')}: " + ("the Indeed connector" if s.get("kind") == "indeed" else "its open list, for remote jobs only" if s.get("kind") == "feed" else f"search site:{s.get('domain')}") for s in sites()[:12]] or ["  Every site is off: do not search for jobs."]
+    L += [f"  {s.get('l')}: " + ("the Indeed connector" if s.get("kind") == "indeed" else "its open list, for remote jobs only" if s.get("kind") == "feed" else "find reads them itself (tools/companies.py)" if s.get("kind") == "boards" else f"search site:{s.get('domain')}") for s in sites()[:12]] or ["  Every site is off: do not search for jobs."]
 ====
     hourly = os.path.isfile(module("ws").path("data", "settings", "gradharbour.json"))
     L += ["", "WHERE TO LOOK FOR JOBS" + (": nowhere, python gradharbour/run.py start does it for all customers" if hourly else " (only these)")]
-    L += [] if hourly else [f"  {s.get('l')}: " + ("the Indeed connector" if s.get("kind") == "indeed" else "its open list, for remote jobs only" if s.get("kind") == "feed" else f"search site:{s.get('domain')}") for s in sites()[:12]] or ["  Every site is off: do not search for jobs."]
+    L += [] if hourly else [f"  {s.get('l')}: " + ("the Indeed connector" if s.get("kind") == "indeed" else "its open list, for remote jobs only" if s.get("kind") == "feed" else "find reads them itself (tools/companies.py)" if s.get("kind") == "boards" else f"search site:{s.get('domain')}") for s in sites()[:12]] or ["  Every site is off: do not search for jobs."]
 >>>>
 
 === tools/config.py
 why: for a customer of the website `run.py start` looks for jobs, no agent does
 <<<<
-    if any(site_on(s) for s in ("linkedin", "greenhouse", "ashby", "lever")):
-        L.append(f"  python tools/applyjet.py find{flag()} searches LinkedIn, Greenhouse, Ashby and Lever itself, where they can be reached from here.")
+    if any(site_on(s) for s in ("linkedin", "greenhouse", "ashby", "lever", "boards")):
 ====
-    if not hourly and any(site_on(s) for s in ("linkedin", "greenhouse", "ashby", "lever")):
-        L.append(f"  python tools/applyjet.py find{flag()} searches LinkedIn, Greenhouse, Ashby and Lever itself, where they can be reached from here.")
+    if not hourly and any(site_on(s) for s in ("linkedin", "greenhouse", "ashby", "lever", "boards")):
 >>>>
 
 # --- tools: the team of GradHarbour sends the applications of its customers
@@ -2170,15 +2172,6 @@ why: a person of the team reads what stands on a page that is not the advert (gr
                 wall=None if ok else next((x.partition(' says "')[2].rstrip('"') for x in se.splitlines() if ': the page says "' in x), None))
 >>>>
 
-=== tools/ats_boards.py
-why: Lever keeps what the job asks for beside the description, so the description alone is half an advert
-<<<<
-                   url=j.get("hostedUrl", ""), posted=posted, source="Lever", text=j.get("descriptionPlain", "") or "")
-====
-                   url=j.get("hostedUrl", ""), posted=posted, source="Lever", text="\n\n".join(filter(None, [
-                       j.get("descriptionPlain"), *(f"{x.get('text') or ''}\n{_plain(x.get('content'))}" for x in j.get("lists") or []), j.get("additionalPlain")])))
->>>>
-
 === AGENTS.md
 why: the website reads job mail, not this folder
 <<<<
@@ -2199,7 +2192,7 @@ why: the same for the text of an advert, and the page is read by our own text_of
 <<<<
     r = requests.get(url, headers=H, timeout=30)
     if r.ok and len(r.text) > 2000:
-        txt = page_words(r.text)
+[...]
         return txt if len(txt) > 800 else None
     return None
 ====
@@ -2209,12 +2202,18 @@ why: the same for the text of an advert, and the page is read by our own text_of
     return sources_ie.text_of(r.text, plain, page_words) if r.ok else None
 >>>>
 
-=== tools/ats_boards.py
-why: updated_at changes with every edit of an advert, so an old job looked new; not known is better than wrong
+=== tools/jd_fetch.py
+why: the same for the advert behind the page of Workday, Workable and BambooHR: every address on the way is looked at first
 <<<<
-                   url=j.get("absolute_url", ""), posted=(j.get("updated_at") or "")[:10], source="Greenhouse",
+    if system == "Workable" and not data:
+        data = open_check.behind(requests.get(url, headers=H, timeout=20).url)[1]
+    r = requests.get(data, headers={**H, "Accept": "application/json"}, timeout=20) if data else None
 ====
-                   url=j.get("absolute_url", ""), posted=(j.get("first_published") or "")[:10], source="Greenhouse",
+    sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "gradharbour"))
+    import sources_ie
+    if system == "Workable" and not data:
+        data = open_check.behind(sources_ie.advert(url, headers=H, timeout=20).url)[1]
+    r = sources_ie.advert(data, headers={**H, "Accept": "application/json"}, timeout=20) if data else None
 >>>>
 
 === tools/run_schedule.py

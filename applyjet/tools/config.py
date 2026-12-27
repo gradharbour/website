@@ -1055,9 +1055,9 @@ def brief():
     L.append(f"  Follow up {follow_days()} day{'s' if follow_days() != 1 else ''} after applying.")
     hourly = os.path.isfile(module("ws").path("data", "settings", "gradharbour.json"))
     L += ["", "WHERE TO LOOK FOR JOBS" + (": nowhere, python gradharbour/run.py start does it for all customers" if hourly else " (only these)")]
-    L += [] if hourly else [f"  {s.get('l')}: " + ("the Indeed connector" if s.get("kind") == "indeed" else "its open list, for remote jobs only" if s.get("kind") == "feed" else f"search site:{s.get('domain')}") for s in sites()[:12]] or ["  Every site is off: do not search for jobs."]
-    if not hourly and any(site_on(s) for s in ("linkedin", "greenhouse", "ashby", "lever")):
-        L.append(f"  python tools/applyjet.py find{flag()} searches LinkedIn, Greenhouse, Ashby and Lever itself, where they can be reached from here.")
+    L += [] if hourly else [f"  {s.get('l')}: " + ("the Indeed connector" if s.get("kind") == "indeed" else "its open list, for remote jobs only" if s.get("kind") == "feed" else "find reads them itself (tools/companies.py)" if s.get("kind") == "boards" else f"search site:{s.get('domain')}") for s in sites()[:12]] or ["  Every site is off: do not search for jobs."]
+    if not hourly and any(site_on(s) for s in ("linkedin", "greenhouse", "ashby", "lever", "boards")):
+        L.append(f"  python tools/applyjet.py find{flag()} searches LinkedIn and the employers' own job boards itself, where they can be reached from here.")
     L += ["", "SCHEDULE"] + ["  " + x for x in _schedule_lines()]
     bad = problems()
     if bad:

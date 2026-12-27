@@ -267,7 +267,8 @@ function applydeskSystemOf(url) {
   if (!host) return 'Unknown';
   return APPLYDESK_SYSTEMS.find(([, re]) => re.test(host))?.[0] || 'Employer site';
 }
-const APPLYDESK_SOURCE_NAMES = ['Greenhouse', 'Ashby', 'Lever', 'Workday', 'Workable', 'Personio', 'LinkedIn', 'Indeed', 'Firecrawl', 'Career page', 'GradHarbour'];
+const APPLYDESK_SOURCE_NAMES = ['Greenhouse', 'Ashby', 'Lever', 'Workday', 'Workable', 'Personio', 'Recruitee', 'Teamtailor', 'BambooHR', 'Breezy', 'HireHive', 'HiBob', 'Amazon Jobs', 'Google Careers', 'TikTok Careers',
+  'LinkedIn', 'Indeed', 'Firecrawl', 'Career page', 'GradHarbour'];
 // The source an agent sends with a match: one of the known names (any case), else "Other". Missing: null.
 function applydeskSourceName(value) {
   if (value === undefined || value === null || value === '') return null;

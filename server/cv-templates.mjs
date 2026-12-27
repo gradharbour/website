@@ -1,4 +1,4 @@
-// The look of a CV as a template (Operations > Control > Writer's rules > CV templates, dist/staff-cv-templates.js): the three looks the tool brings and our
+// The look of a CV as a template (Operations > Control > Writer's rules > CV templates, dist/staff-cv-templates.js): the four looks the tool brings and our
 // own, for everybody or for one customer. A template holds a value for each setting of the look. Which one a customer uses is their setting
 // "resume.template", so its versions, its line in the log and "Use the shared value" are those of every setting. What counts for a customer: the standard,
 // the values for everybody, the template, their own single values (engineMerge). The tool gets the finished values and never hears of a template of ours.

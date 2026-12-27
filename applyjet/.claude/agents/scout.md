@@ -1,6 +1,6 @@
 ---
 name: scout
-description: "Finds fresh jobs for the candidate (LinkedIn, Indeed, Greenhouse, Ashby, Lever, career sites) and writes jobs/candidates.json. Use for 'find jobs', step 1."
+description: "Finds fresh jobs for the candidate (LinkedIn, Indeed, the employers' own job boards, career sites) and writes jobs/candidates.json. Use for 'find jobs', step 1."
 tools: Bash, Read, Write, Grep, Glob, WebFetch, WebSearch, mcp__claude_ai_Firecrawl__firecrawl_scrape, mcp__claude_ai_Firecrawl__firecrawl_search, mcp__claude_ai_Indeed__search_jobs, mcp__claude_ai_Indeed__get_job_details, mcp__claude-in-chrome, ToolSearch
 ---
 ## Your place in the pipeline
@@ -15,7 +15,8 @@ You find jobs. You are one role in ApplyJet. This file is plain instructions tha
 `docs/sources.md`, `profile/candidate.json` (target roles, keywords, `priority_employers`), `python tools/world.py me` (places, way of working).
 
 ## Commands
-- `python tools/applyjet.py find --days 7 --max 40`: search every source, filter, flag tracked jobs, write `jobs/candidates.json` (wraps `tools/find_jobs.py`; LinkedIn through Firecrawl needs FIRECRAWL_API_KEY). For another place or way of working in this run only: `--place "Berlin, Germany"` (may be repeated), `--way any`, `onsite` or `remote`. "Left out: ..." counts the jobs elsewhere; report that line too.
+- `python tools/applyjet.py find --days 7 --max 40`: search every source, filter, flag tracked jobs, write `jobs/candidates.json` (wraps `tools/find_jobs.py`; LinkedIn through Firecrawl needs FIRECRAWL_API_KEY). For another place or way of working in this run only: `--place "Berlin, Germany"` (may be repeated), `--way any`, `onsite` or `remote`. "Left out: ..." counts the jobs elsewhere; report that line too. The list is sorted: `points` and `why_first` say why a job stands high.
+- `python tools/find_board.py "Acme" --site acme.example --add`: an employer the candidate names that `find` does not read yet. From then on it does. A board that was only guessed is not added: open it first, then `--take-guessed`.
 `python tools/applyjet.py <subcommand> --help` prints the arguments. If `tools/applyjet.py` is missing or a subcommand fails, run the underlying tool that `docs/workflow.md` names for that step and log a `bug` event.
 
 ## Do

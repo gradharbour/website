@@ -27,7 +27,9 @@ const engineLinkSite = (id, label) => engineOwn('search', 'sources.sites.' + id 
   partHint: 'Off: a job that was found there is left out. Software never applies on these sites.' });
 // The look: null stays with the look that was chosen. The limits keep a CV readable for a person and for a machine.
 const engineSizes = (key, label, from, to) => engineOwn('look', 'resume.size.' + key, label, 'choice', null, { choices: engineSteps(from, to, 0.5, ' pt') });
-const engineMargin = (key, label) => engineOwn('look', 'resume.margin.' + key, label, 'choice', null, { choices: engineChoices([1.2, 1.4, 1.5, 1.7, 1.8, 2, 2.2, 2.5], ' cm') });
+const engineMargin = (key, label) => engineOwn('look', 'resume.margin.' + key, label, 'choice', null, { choices: engineChoices(Array.from({ length: 14 }, (item, index) => (12 + index) / 10), ' cm') });
+// Dark enough on white paper for a person and for a scan (check-engine-link.mjs counts it).
+const ENGINE_COLOURS = [['000000', 'Black'], ['404040', 'Dark grey'], ['1F3864', 'Dark blue'], ['157C8E', 'Teal'], ['1E4D2B', 'Dark green'], ['6B1D2A', 'Dark red'], ['6B21C0', 'Purple']].map(([value, label]) => ({ value, label }));
 // A name holds the word that says what the section is, because an employer's system looks for it.
 const engineSection = (id, label, names, optional = true) => [...(optional ? [engineOwn('sections', 'resume.sections.' + id + '.on', label, 'switch', true, { part: 'Sections' })] : []),
   engineOwn('sections', 'resume.sections.' + id + '.l', 'Name of "' + label + '"', 'choice', names[0], { choices: engineChoices(names) })];
@@ -49,7 +51,7 @@ const ENGINE_CATALOGUE = [
     hint: 'Suggest: a person chooses. Add: they go to the list for a decision by themselves.' }),
   engineOwn('search', 'gh.jobs_most', 'Most added a day', 'choice', 'same', { choices: [{ value: 'same', label: 'As "CVs a day"' }, ...engineChoices([5, 10, 15, 20])], by: 'server' }),
   engineSite('greenhouse', 'Greenhouse', true), engineSite('ashby', 'Ashby', true), engineSite('lever', 'Lever', true),
-  engineSite('workable', 'Workable', true), engineSite('personio', 'Personio', true), engineSite('workday', 'Workday', false),
+  engineSite('workable', 'Workable', true), engineSite('personio', 'Personio', true), engineSite('boards', 'Career pages of employers', true), engineSite('workday', 'Workday', false),
   engineLinkSite('linkedin', 'LinkedIn'), engineLinkSite('indeed', 'Indeed'), engineLinkSite('irishjobs', 'IrishJobs'), engineLinkSite('jobsie', 'Jobs.ie'),
   engineOwn('rhythm', 'dailyCap', 'CVs a day', 'choice', 12, { choices: engineChoices([5, 8, 10, 12, 15, 20]), home: 'applydesk_autopilot.daily_cap', by: 'server' }),
   engineOwn('rhythm', 'goal', 'Goal a week', 'number', null, { choices: engineChoices([25, 50, 75, 100]), min: 1, max: 250, home: 'candidate_search_preferences.weekly_goal', by: 'server' }),
@@ -73,7 +75,7 @@ const ENGINE_CATALOGUE = [
   engineOwn('cv', 'resume.limits.aim', 'Goal of the ATS score', 'choice', 85, { choices: engineSteps(80, 95, 5), by: 'both' }),
   engineOwn('cv', 'gh.audit', 'Own check of the CV', 'choice', 80, { choices: engineChoices([80, 85]) }),
   engineOwn('cv', 'resume.limits.keywords', 'Words of the advert', 'choice', 95, { choices: engineChoices([90, 95, 100], ' %'), hint: 'Counted only over words the facts of the customer prove' }),
-  engineOwn('cv', 'resume.template', 'Template', 'choice', 'classic', { choices: [{ value: 'classic', label: 'Classic' }, { value: 'modern', label: 'Modern' }, { value: 'compact', label: 'Compact' }], by: 'both' }),
+  engineOwn('cv', 'resume.template', 'Template', 'choice', 'classic', { choices: [{ value: 'classic', label: 'Classic' }, { value: 'modern', label: 'Modern' }, { value: 'compact', label: 'Compact' }, { value: 'recruiter', label: 'Recruiter' }], by: 'both' }),
   engineOwn('letter', 'gh.letter', 'Cover letter', 'choice', 'asked', { choices: [{ value: 'asked', label: 'When asked for' }, { value: 'always', label: 'Always' }, { value: 'never', label: 'Never' }] }),
   engineOwn('letter', 'gh.follow_days', 'Follow up after', 'choice', 7, { choices: [...engineChoices([5, 7, 10, 14], ' days'), { value: 'never', label: 'Never' }], by: 'server' }),
   engineOwn('letter', 'gh.note', 'Notes for the writer', 'text', '', { max: 600 }),
@@ -81,13 +83,15 @@ const ENGINE_CATALOGUE = [
   engineOwn('more', 'resume.letter_name', 'File name of the letter', 'choice', '{name}-Letter-{code}', { choices: [{ value: '{name}-Letter-{code}', label: 'Name-Letter-Short name of the company' }, ...engineNames('Letter')] }),
   engineOwn('more', 'resume.page', 'Paper', 'choice', 'auto', { template: true, choices: [{ value: 'auto', label: 'A4, and Letter for the US and Canada' }, { value: 'A4', label: 'A4' }, { value: 'Letter', label: 'Letter' }] }),
   engineOwn('look', 'resume.font', 'Font', 'choice', null, { choices: ['Calibri', 'Arial', 'Georgia', 'Cambria', 'Garamond', 'Helvetica', 'Times New Roman', 'Verdana'].map((value) => ({ value, label: value })) }),
-  engineSizes('body', 'Size of the text', 9.5, 12), engineSizes('name', 'Size of the name', 16, 28), engineSizes('contact', 'Size of the contact line', 9, 11), engineSizes('heading', 'Size of the headings', 11, 15),
+  engineSizes('body', 'Size of the text', 9.5, 12), engineSizes('name', 'Size of the name', 16, 28), engineSizes('contact', 'Size of the contact line', 9, 11), engineSizes('heading', 'Size of the headings', 10, 15),
   engineSizes('job', 'Size of a job title', 10, 13), engineSizes('company', 'Size of the line under it', 9, 12), engineMargin('top', 'Margin above and below'), engineMargin('side', 'Margin left and right'),
   engineOwn('look', 'resume.space', 'Spacing', 'choice', null, { choices: [{ value: 'tight', label: 'Tight' }, { value: 'normal', label: 'Normal' }, { value: 'airy', label: 'Airy' }] }),
   engineOwn('look', 'resume.name_align', 'Place of the name', 'choice', null, { choices: [{ value: 'left', label: 'Left' }, { value: 'center', label: 'Centre' }] }),
   engineOwn('look', 'resume.heading_caps', 'Headings in capitals', 'switch', null),
   engineOwn('look', 'resume.heading_line', 'Line under headings', 'switch', null),
-  engineOwn('look', 'resume.color', 'Colour of the headings', 'choice', null, { choices: [{ value: '000000', label: 'Black' }, { value: '404040', label: 'Dark grey' }, { value: '1F3864', label: 'Dark blue' }, { value: '1E4D2B', label: 'Dark green' }, { value: '6B1D2A', label: 'Dark red' }] }),
+  engineOwn('look', 'resume.color', 'Colour of the headings', 'choice', null, { choices: ENGINE_COLOURS }),
+  engineOwn('look', 'resume.layout', 'First line of a job', 'choice', null, { choices: [{ value: 'title', label: 'Job title' }, { value: 'company', label: 'Company' }] }),
+  engineOwn('look', 'resume.color2', 'Colour of the companies', 'choice', null, { choices: ENGINE_COLOURS, hint: 'Only where the company stands first' }),
   ...ENGINE_SECTIONS.filter((entry) => entry.part),
   engineOwn('sections', 'gh.sections', 'Own order', 'order', null, { choices: [['summary', 'Summary'], ['skills', 'Skills'], ['experience', 'Experience'], ['projects', 'Projects'], ['education', 'Education'], ['certifications', 'Certifications']]
     .map(([value, label]) => ({ value, label })), hint: 'Counts before "Order of sections" under CV' }),
@@ -105,13 +109,14 @@ const ENGINE_CATALOGUE = [
   engineTeam('cloudRuns', 'Runs a day', 'number', 50, { min: 0, max: 500, home: 'crm_settings.spend', route: '/api/staff/crm/settings' }),
 ];
 // The looks of the tool as it draws them: applyjet/config/applyjet.json and _MORE in applyjet/tools/docstyle.py. check-cv-templates.mjs compares them.
-const cvLook = (font, [name, contact, heading, job, company, body], [top, side], space, align, caps, line, color) => ({ 'resume.font': font, 'resume.size.body': body, 'resume.size.name': name, 'resume.size.contact': contact,
+const cvLook = (font, [name, contact, heading, job, company, body], [top, side], space, align, caps, line, color, layout = 'title', color2 = '000000') => ({ 'resume.font': font, 'resume.size.body': body, 'resume.size.name': name, 'resume.size.contact': contact,
   'resume.size.heading': heading, 'resume.size.job': job, 'resume.size.company': company, 'resume.margin.top': top, 'resume.margin.side': side, 'resume.space': space, 'resume.name_align': align,
-  'resume.heading_caps': caps, 'resume.heading_line': line, 'resume.color': color });
+  'resume.heading_caps': caps, 'resume.heading_line': line, 'resume.color': color, 'resume.layout': layout, 'resume.color2': color2 });
 const CV_LOOKS = {
   classic: cvLook('Calibri', [20, 9.5, 12, 11, 10, 10.5], [1.5, 1.7], 'normal', 'center', true, true, '000000'),
   modern: cvLook('Arial', [20, 9, 12, 10.5, 9.5, 9.5], [1.5, 1.8], 'normal', 'left', false, true, '000000'),
   compact: cvLook('Calibri', [16, 9, 11, 10.5, 9.5, 10], [1.2, 1.4], 'tight', 'center', true, true, '000000'),
+  recruiter: cvLook('Arial', [21, 9, 10.5, 10, 10.5, 9.5], [1.4, 1.6], 'normal', 'left', true, true, '157C8E', 'company', '6B21C0'),
 };
 const ENGINE_BY_KEY = new Map(ENGINE_CATALOGUE.map((entry) => [entry.key, entry]));
 const engineCustomerKeys = ENGINE_CATALOGUE.filter((entry) => entry.home === 'engine_settings');

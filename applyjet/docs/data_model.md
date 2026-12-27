@@ -90,7 +90,7 @@ With many jobs, `close` and `skip` come first, then the job nearest to a submit,
 
 ### What `gates --id` saves
 
-`gates` has one word for each gate: `PASS`, `FAIL`, `WARN` or `SKIP`. The gates with their limits: `AGENTS.md` section 7. Their names here: `humanise`, `keywords`, `projects`, `ats_hound`, `pages`, `page_fill`, `red_flags`, `audit`, `clean_text`, `metadata`, `where` (the job itself: place, way of working, right to work, language and pay), and `people` as soon as there are clients. `gates_passed` is true only when every required one is `PASS`.
+`gates` has one word for each gate: `PASS`, `FAIL`, `WARN` or `SKIP`. The gates with their limits: `AGENTS.md` section 7. Their names here: `humanise`, `keywords`, `projects`, `ats_hound`, `pages`, `page_fill`, `red_flags`, `audit`, `claims`, `clean_text`, `metadata`, `where` (the job itself: place, way of working, right to work, language and pay), and `people` as soon as there are clients. `gates_passed` is true only when every required one is `PASS`.
 
 - `pages`: without LibreOffice it is `SKIP` and the run fails, unless Word on Windows can count the pages (`page_fill`).
 

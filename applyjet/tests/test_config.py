@@ -42,7 +42,7 @@ class Defaults(Case):
     def test_all_right_and_nothing_changed(self):
         self.assertEqual((C.problems(), C.saved(), C.backup()["config"]), ([], {}, {}))
         self.assertEqual(C.limits(), {"pages": 2, "ats": 85, "aim": 90, "keywords": 95})
-        self.assertEqual((C.follow_days(), [s["id"] for s in C.sites()], C.connections()), (7, ["indeed", "linkedin", "greenhouse", "ashby", "lever", "himalayas", "jobicy", "weworkremotely"], []))
+        self.assertEqual((C.follow_days(), [s["id"] for s in C.sites()], C.connections()), (7, ["indeed", "linkedin", "greenhouse", "ashby", "lever", "boards", "himalayas", "jobicy", "weworkremotely"], []))
 
 
 class Reading(Case):
@@ -107,7 +107,7 @@ class Writing(Case):
 
     def test_lists(self):
         C.put("sources.sites.lever.on", False)
-        self.assertEqual([s["id"] for s in C.sites()], ["indeed", "linkedin", "greenhouse", "ashby", "himalayas", "jobicy", "weworkremotely"])
+        self.assertEqual([s["id"] for s in C.sites()], ["indeed", "linkedin", "greenhouse", "ashby", "boards", "himalayas", "jobicy", "weworkremotely"])
         C.put("sources.sites.lever.on", None)
         self.assertEqual(C.saved(), {})
 

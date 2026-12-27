@@ -17,17 +17,18 @@ compares with that client's applications only.
 
 Writes jobs/candidates.json and prints a ranked table. Sources (docs/sources.md):
   - LinkedIn via Firecrawl search (needs FIRECRAWL_API_KEY)
-  - Greenhouse / Ashby / Lever board APIs (tools/ats_boards.py)
+  - the employers' own job boards (tools/ats_boards.py): Greenhouse, Ashby, Lever, Workday, Workable, Personio, Amazon, Google and others,
+    each kind only when it is on in Customize, Job sites
   - LinkedIn guest API (home connection only; skipped quietly when blocked)
   - Himalayas, Jobicy and We Work Remotely, only for "remote only" (tools/remote_feeds.py)
   - Indeed has no public API: agents with the Indeed connector should add those results themselves.
 """
-import argparse, json, os, re, sys, time
+import argparse, datetime as dt, json, os, re, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ws
 ws.use(ws.client())  # before tracker, which reads its path when it is imported
 import config as C
-from companies import by_hand, flags, is_top, keywords, left_text, linkedin_site, sieve
+from companies import by_hand, flags, is_top, keywords, left_text, linkedin_site, rank, sieve
 import tracker, world
 
 JOBS = ws.path("jobs")  # tests point this at a temp folder with APPLYJET_JOBS
@@ -92,7 +93,7 @@ def via_firecrawl(days, me):
 
 def via_ats(days, me):
     import ats_boards
-    yield from ats_boards.scan(days)
+    yield from ats_boards.scan(days, me=me, only=ats_boards.switched_on())
 
 
 def via_feeds(days, me):
@@ -127,6 +128,17 @@ def via_import(path):
                        location=r.get("location", ""), url=r.get("url") or r.get("link"), posted=r.get("posted", ""),
                        source=r.get("source", "import"), text=r.get("text", ""))
     return gen
+
+
+def _age(posted):
+    """Days since a job was posted, for sorting: the newest first, one that does not say it after them."""
+    m = re.match(r"(\d+) (hour|day|week)s? ago", str(posted or ""))
+    if m:
+        return int(m[1]) * {"hour": 0, "day": 1, "week": 7}[m[2]]
+    try:
+        return max(0, (tracker.today() - dt.date.fromisoformat(str(posted)[:10])).days)
+    except ValueError:
+        return 999
 
 
 def settings(a):
@@ -188,12 +200,13 @@ def main():
         sources.append(via_feeds)
 
     tracked, found, left = tracker.load(), {}, {}
-    order = lambda j: (bool(j["flags"]), not j["clear"], not j["top_tier"], j.get("posted") or "~")
+    order = lambda j: (bool(j["flags"]), not j["clear"], -j["points"], not j["top_tier"], _age(j.get("posted")))
     for src in sources:
         for j in sieve(src(a.days, me), me, left):
             dup = tracker.find_dup(tracked, j["company"], j["title"])
             j["flags"] = flags(j["title"], j.get("text", ""), j.pop("why")) + ([f"tracked as {dup[0]}"] if dup else [])
             j["top_tier"] = is_top(j["company"])
+            j["points"], j["why_first"] = rank(j, me)
             j.pop("text", None); j.pop("part", None)
             key = (j["company"].lower(), re.sub(r"\W+", " ", j["title"].lower()).strip())
             # the same job at several places or from several sources: the first one, unless a later one fits better
@@ -221,7 +234,7 @@ def main():
     print()
     for j in out[: a.max]:
         star = "*" if j["top_tier"] else " "
-        print(f"{star} {j['company'][:28]:28} | {j['title'][:50]:50} | {j['location'][:30]:30} | {j['source'][:20]:20} | {', '.join(j['flags'] or j['marks']) or 'ok'}\n    {j['url']}")
+        print(f"{star} {j['company'][:28]:28} | {j['title'][:50]:50} | {j['location'][:30]:30} | {j['source'][:20]:20} | {', '.join(j['flags'] or j['marks']) or 'ok'}\n    {j['points']}/6{' ' + j['why_first'] if j['why_first'] else ''} | {j['url']}")
 
 
 if __name__ == "__main__":
