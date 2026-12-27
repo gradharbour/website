@@ -32,7 +32,7 @@ const DB = { prepare: (query) => new Statement(query), async batch(queries) {
 } };
 const origin = 'https://gradharbour.example';
 const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', GRADHARBOUR_OWNER_EMAIL: 'olga@example.com', GRADHARBOUR_ACCOUNT_ORIGIN: origin, GRADHARBOUR_CONTACT_KEY: 'c'.repeat(32) };
-const people = Object.fromEntries(['olga', 'anna', 'alf', 'bea', 'ada'].map((id) => [id, { 'oai-authenticated-user-id': id, 'oai-authenticated-user-email': id + '@example.com' }]));
+const people = Object.fromEntries(['olga', 'anna', 'alf', 'bea', 'ada', 'ben'].map((id) => [id, { 'oai-authenticated-user-id': id, 'oai-authenticated-user-email': id + '@example.com' }]));
 const put = (table, row) => sql.prepare(`INSERT INTO ${table} (${Object.keys(row)}) VALUES (${Object.keys(row).map(() => '?')})`).run(...Object.values(row));
 const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Dublin' });
 const later = (day, days) => new Date(Date.parse(day + 'T12:00:00Z') + days * 86400000).toISOString().slice(0, 10);
@@ -87,6 +87,12 @@ put('applydesk_autopilot', { candidate_id: 'ben', running: 1, daily_cap: 8, star
 // ---------- 1. The numbers, counted a second time in another way ----------
 const all = await get('/api/staff/board'), ada = await get('/api/staff/board?customer=ada'), ben = await get('/api/staff/board?customer=ben');
 const rows = sql.prepare("SELECT m.candidate_id AS who, a.id, a.submitted_on AS day, a.status FROM applications a JOIN matches m ON m.id = a.match_id").all().concat({ who: 'ada', id: 'mail', day: later(today, -3), status: 'submitted' });
+// The customer's own Overview counts with dist/board-parts.js from GET /api/progress, and says the same as Operations.
+const { boardNumbers } = await import('../dist/board-parts.js');
+for (const [who, { totals }] of [['ada', ada], ['ben', ben]]) {
+  const own = await get('/api/progress', 200, who), numbers = boardNumbers(own.applications, Date.parse(own.week.start));
+  assert.deepEqual([numbers.sent, numbers.week, numbers.waiting, numbers.interviews, numbers.offers], [totals.sent, totals.week, totals.waiting, totals.interviews, totals.offers], who + ': the customer sees the numbers of Operations');
+}
 const ANSWERED = new Set(['a1', 'a3', 'a5', 'a6', 'b2']), REFUSED = new Set(['a5', 'b2']); // a receipt is no answer, and an email nobody has sorted is none yet
 for (const [name, board, who] of [['all', all, ['ada', 'ben']], ['Ada', ada, ['ada']], ['Ben', ben, ['ben']]]) {
   const mine = rows.filter((row) => who.includes(row.who)), days = (from) => mine.filter((row) => row.day >= from).length;

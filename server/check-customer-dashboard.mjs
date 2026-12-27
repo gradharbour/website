@@ -199,7 +199,7 @@ console.log('Passed links: ' + [...places].sort().map((place) => '#' + place).jo
   assert.equal(irish(new Date(mine.week.start)), thisMonday);
   assert.equal(new Date(mine.week.start).toLocaleTimeString('en-GB', { timeZone: 'Europe/Dublin' }), '00:00:00', 'the week starts at midnight Irish time');
   // The page counts with its own copy of the rule: the first date on which an application reached a step or a later one.
-  const source = await read('dist/customer-job.js');
+  const source = await read('dist/board-parts.js');
   const list = (text, name) => JSON.parse(text.match(new RegExp('const ' + name + ' = (\\[[^\\]]*\\])'))[1].replaceAll("'", '"'));
   const ORDER = list(source, 'ORDER');
   assert.deepEqual(list(await read('server/customer-services.mjs'), 'PROGRESS_REACH'), ORDER, 'the page and the server count the same steps in the same order');
@@ -282,7 +282,7 @@ try {
     assert.deepEqual(await values(page, '.c-next-item strong'), ['Upload your CV', '16 details to add or update']);
     assert.equal(await page.text('.c-tabs [data-details-count]'), '17');
     assert.match(await page.text('#act-body'), /No applications sent yet/);
-    assert.match(await page.text('#services-now'), /^Application Support · 30 days left$/);
+    assert.match(await page.text('#services-body'), /^Application Support 30 days left /);
     await page.click('.c-next-item', 'details to add');
     await page.sees('#details-state', '17 things still needed before we can apply.');
     assert.equal(await page.text('#mode-now'), 'Not on yet');
@@ -407,6 +407,9 @@ try {
       await page.gone('.d-sheet');
       assert.equal(await page.run(`document.activeElement.dataset.stage`), ['submitted', 'reply', 'interview', 'offer'][index], 'the focus is back on the number');
     }
+    // The ring and the facts of this week say what the line of the week says.
+    assert.equal(await page.run(`document.querySelector('#act-goal .cb-ring').getAttribute('aria-label') + ' / ' + document.querySelector('#home-facts dd:last-of-type').textContent`),
+      (await page.text('#home-week')).match(/(\d+) sent/)[1] + ' of 10 sent this week / ' + (10 - Number((await page.text('#home-week')).match(/(\d+) sent/)[1])) + ' to go');
     // The choice stays for this visit.
     await page.reload();
     await page.until(ready, 'the dashboard');
@@ -425,18 +428,16 @@ try {
     await page.until(ready, 'the dashboard');
     await page.gone('.c-news');
     // The services, and an answer from the team.
-    await page.click('#services summary');
     assert.match(await page.text('#services-body'), /^Application Support 30 days left .*Work on your documents LinkedIn Profile Optimisation Delivered Your new headline is live\.$/);
     write("INSERT INTO support_messages (id, candidate_id, message, created_at, reply, replied_at) VALUES ('s-1', 'ada', 'Can you check my CV?', ?, 'Yes, it is ready.', ?)", iso(-1), now);
     await page.click('#c-refresh-quick');
     await page.sees('#page-said', 'Up to date.');
-    await page.sees('.c-next .cp-line', 'Our team answered you');
-    await page.click('.c-next .cp-line', 'Our team answered you');
+    await page.sees('.c-latest .cp-line', 'Our team answered you');
+    await page.click('.c-latest .cp-line', 'Our team answered you');
     await page.sees('#support-history', 'Yes, it is ready.');
     assert.deepEqual(page.problems, [], DOWN);
     await page.close();
     const other = await show('cat', '/dashboard#services');
-    assert.equal(await other.run(`document.getElementById('services-now').textContent`), 'CV Rewrite · in progress'); // shown while the part is closed
     assert.equal(await other.text('#services-body'), 'Work on your documents CV Rewrite In progress', '"no active services" does not stand beside work that is going on');
     assert.deepEqual(other.problems, [], DOWN);
     await other.close();

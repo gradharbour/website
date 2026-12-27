@@ -5,6 +5,7 @@
 //   list(name, filter, only),        opens the applications behind a number. filter: applied, quiet, interview-now, offer or answered (the names of
 //                                    staff-customer-jobs.js). only: { from, to, place, kind }
 //   role(row), task(row), mail(row)  open one line }
+import { ring } from '/board-parts.js';
 import { chart, plotOf } from '/staff-charts.js';
 import { chip, dayLabel, dublinDay, el } from '/staff-crm-kit.js';
 import { facts, line, meter, note, part, plural, shortList, stageChip, when } from '/staff-customer-kit.js';
@@ -28,15 +29,6 @@ export function boardTiles({ totals }, how) {
 }
 
 // ---------- Today ----------
-function ring(done, goal) {
-  const make = (tag, attrs) => { const node = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value); return node; };
-  const svg = make('svg', { viewBox: '0 0 36 36', 'aria-hidden': 'true', focusable: 'false' }), circle = { cx: 18, cy: 18, r: 15.5, pathLength: 100 };
-  svg.append(make('circle', { ...circle, class: 'cb-ring-track' }));
-  const share = goal ? Math.min(100, done / goal * 100) : 0;
-  if (share) svg.append(make('circle', { ...circle, class: 'cb-ring-fill', 'stroke-dasharray': share + ' 100' }));
-  return el('div', { class: 'cb-ring', role: 'img', 'aria-label': goal ? done + ' of ' + goal + ' sent today' : done + ' sent today' }, svg,
-    el('span', { class: 'cb-ring-in', 'aria-hidden': 'true' }, el('strong', { text: number(done) }), goal ? el('span', { text: 'of ' + number(goal) }) : null, el('span', { text: 'sent today' })));
-}
 // The last seven days. The line is the goal of a day; a press on a day opens what was sent on it.
 function week({ days, goal }, how) {
   const words = 'The last 7 days', line = goal.day ? '. The line is the goal: ' + goal.day + ' a day' : '';
@@ -56,7 +48,7 @@ export function nextRunText(next, on) {
 export function boardToday(board, how, { run = [], buttons = null } = {}) {
   const { totals, goal } = board;
   return el('section', { class: 'cd-ws-card cb-today', 'aria-label': 'Today' }, el('h3', { text: 'Today' }),
-    el('div', { class: 'cb-today-top' }, ring(totals.today, goal.day),
+    el('div', { class: 'cb-today-top' }, ring(totals.today, goal.day, 'sent today'),
       el('div', { class: 'cb-today-facts' }, el('div', { class: 'cb-goal' }, el('span', { text: 'This week' }), el('strong', { text: goal.week ? number(totals.week) + ' of ' + number(goal.week) : number(totals.week) + ' sent' }),
         goal.week ? meter(totals.week / goal.week, 'This week toward the goal', totals.week >= goal.week ? 'good' : '') : el('span', { class: 'cd-ws-sub', text: 'No weekly goal yet' })), facts(run))),
     week(board, how), buttons);

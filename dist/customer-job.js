@@ -4,9 +4,9 @@ import { api, own, tell, viewing } from '/portal-shared.js';
 import { closeSheet, openSheet } from '/dash-detail.js';
 import { chip, el, go, have, moment, read, sure, time, toast, use, zone } from '/customer-kit.js';
 import { dublinDay, listState, strip, timeline } from '/timeline.js';
+import { ORDER, firstReach } from '/board-parts.js';
+export { ORDER, firstReach };
 
-// The steps in their order, as the server counts them (PROGRESS_REACH): a later step also counts as the earlier ones.
-export const ORDER = ['shortlisted', 'approved', 'submitted', 'reply', 'interview', 'offer'];
 // What the customer reads for each step: the word, its colour, and one plain sentence.
 export const STAGE = {
   shortlisted: ['Being prepared', 'info', 'Our team is preparing this application.'],
@@ -27,13 +27,6 @@ export const stageOf = (item) => (item.stage === 'declined' && item.stoppedByCus
 export const stageChip = (item) => chip(...(STAGE[stageOf(item)] || [item.stage, 'muted']).slice(0, 2));
 export const applied = (item) => item.timeline.some((step) => step.stage === 'submitted');
 export const lastDate = (item) => item.timeline.reduce((latest, step) => (step.date > latest ? step.date : latest), '');
-
-// The first moment a role reached a step or a later one (an interview counts as an employer reply), or null.
-export function firstReach(item, stage) {
-  const from = ORDER.indexOf(stage);
-  const dates = item.timeline.filter((step) => step.date && ORDER.indexOf(step.stage) >= from).map((step) => Date.parse(step.date)).filter(Number.isFinite);
-  return dates.length ? Math.min(...dates) : null;
-}
 
 // One dated step in words. What the employer wrote says more than the name of the step: "Interview invitation", "Application received".
 export function stepText(item, step) {

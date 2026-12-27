@@ -67,6 +67,22 @@ export function el(tag, attrs = {}, ...kids) {
   return element;
 }
 
+// A small line icon in a coloured tile. Built as SVG elements: the page never turns text into HTML (Trusted Types, server/security.mjs).
+const ICONS = {
+  send: 'M21 3 10 14M21 3l-7 18-4-7-7-4z', mail: 'M6 5h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3zM4 8l8 6 8-6',
+  day: 'M7 5h10a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3zM4 10h16M9 3v4M15 3v4', star: 'm12 4 2.4 5 5.6.8-4 3.9 1 5.5-5-2.6-5 2.6 1-5.5-4-3.9 5.6-.8z',
+  talk: 'M4 5h16v11H9l-5 4z', paper: 'M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6', person: 'M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8M4 20c1.5-4 4.5-6 8-6s6.5 2 8 6',
+  clock: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16M12 8v4l3 2', done: 'm5 12.500 4.500 4.500L19 7.500', no: 'M7 7l10 10M17 7 7 17',
+};
+export function icon(name, tone) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', ICONS[name]);
+  svg.append(path);
+  return el('span', { class: 'cp-ico', 'data-tone': tone, 'aria-hidden': 'true' }, svg);
+}
+
 export const plural = (count, word, many = word + 's') => count + ' ' + (count === 1 ? word : many);
 export const chip = (label, tone = 'muted') => el('span', { class: 'd-chip', 'data-tone': tone, text: label });
 // "23 Dec", with the year only when it is another one.
