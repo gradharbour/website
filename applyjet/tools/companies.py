@@ -213,7 +213,7 @@ def rank(job, me) -> tuple:
         want = _title_words(role)
         both = set(want) & set(have)
         part = len(both) / len(set(want)) if want else 0
-        p = 3 if want and f" {' '.join(want)} " in f" {' '.join(have)} " else 2 if part >= 0.6 else 1 if part >= 0.34 and both - COMMON else 0
+        p = 3 if want and f" {' '.join(want)} " in f" {' '.join(have)} " else 2 if part >= 0.6 or want and run_schedule.family_ok(job.get("title"), [role]) else 1 if part >= 0.34 and both - COMMON else 0
         if p > best:
             best, role_of = p, role.strip()
     why = [f"{('', 'a part of ', 'most of ', '')[best]}\"{role_of}\""] if best else []

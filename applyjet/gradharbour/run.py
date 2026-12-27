@@ -39,8 +39,10 @@ import db  # noqa: E402
 import few  # noqa: E402
 import gradharbour as gh  # noqa: E402  tools/gradharbour.py
 import one_role  # noqa: E402
+import open_list  # noqa: E402
 import progress  # noqa: E402
 import run_schedule  # noqa: E402
+import same_words  # noqa: E402
 import sources_ie  # noqa: E402
 import tracker  # noqa: E402
 import world  # noqa: E402
@@ -108,38 +110,75 @@ def large_employers(store):
     yield from ats_boards.scan(POOL_DAYS, all_roles=True, me=world.person({"places": places}), only=systems)
 
 
+def not_for(store, cid):
+    """(the sites that the team switched off for this customer, the employers where they never want to work)"""
+    team = gh.engine(cid)
+    never = (store.get(cid, "settings", gh.CONN) or {}).get("never_apply_to") or []
+    return {site for site in SITES if team.get(f"sources.sites.{site}.on") is False}, {gh.employer(x) for x in never} - {""}
+
+
+def looks_for():
+    """The titles that the customer we work for looks for."""
+    return [*(companies.client_says("targets", "roles") or []), *(companies.keywords() or [])]
+
+
+def every_employer(store):
+    """The jobs for our customers at employers that are on none of our lists (open_list.py): who has one now, whoever it is, then what the employer's
+    own board says. What is asked goes by titles and places. No customer is named, and none can be told from what is kept."""
+    asks = []
+    for cid in gh.linked(store):
+        with ws.acting(cid):
+            asks.append(open_list.Ask(world.me(cid), looks_for(), *not_for(store, cid), gh.employer))
+    yield from open_list.scan(asks)
+
+
 def whole(text):
     """The text that a board gives with a job, "" when it is more than one advert can be: then the page itself is read. Never a part of it."""
     text = str(text or "")
     return text if len(text) <= one_role.MOST else ""
 
 
-def pool(store):
-    """Every job of the open boards, read once in about two hours for everybody. The file is beside the database and holds nothing about a customer.
-    What Scrape Studio found is not read here: GradHarbour compares it with each customer and puts it on their list itself (server/job-fits.mjs)."""
-    path = os.path.join(os.path.dirname(os.path.abspath(ws.db_path())), "gradharbour-jobs.json")
-    kept = ws.read_json(path) or {}
-    if 0 <= time.time() - kept.get("at", 0) < POOL_TIME:
-        return kept["jobs"]
+def once(jobs):
+    """These jobs, each one once and with what the search needs. An address that could be a page of many jobs ("/o/accounts-assistant" has no number)
+    counts together with the employer and the title."""
     rows, seen = [], set()
-    for j in itertools.chain(boards(), employers(store), large_employers(store)):
-        key = db.job_link(j.get("url"))
-        if j.get("company") and j.get("title") and key and key not in seen:
+    for j in jobs:
+        key = db.job_link(j.get("url")) or (db.link_key(j.get("url")), db.job_key(j.get("company"), j.get("title")))
+        if j.get("company") and j.get("title") and j.get("url") and key not in seen:
             seen.add(key)
             rows.append({**{k: j.get(k) or "" for k in ("company", "title", "location", "url", "posted", "source")}, "text": whole(j.get("text"))})
-    if rows:
-        ws.save_json(path, {"at": time.time(), "jobs": rows})
     return rows
 
 
+def pool(store):
+    """Every job of the boards on our lists, read once in about two hours for everybody, and the jobs of every other employer (open_list.py keeps those
+    itself, so that a new customer has theirs in the same hour). The files are beside the database and hold nothing about a customer.
+    What Scrape Studio found is not read here: GradHarbour compares it with each customer and puts it on their list itself (server/job-fits.mjs)."""
+    path = os.path.join(os.path.dirname(os.path.abspath(ws.db_path())), "gradharbour-jobs.json")
+    kept = ws.read_json(path) or {}
+    rows = kept.get("jobs") if 0 <= time.time() - kept.get("at", 0) < POOL_TIME else None
+    if rows is None:
+        rows = once(itertools.chain(boards(), employers(store), large_employers(store)))
+        if rows:
+            ws.save_json(path, {"at": time.time(), "jobs": rows})
+    return once(itertools.chain(rows, every_employer(store)))
+
+
+def level_off(store, cid):
+    """How many steps the level of a title is away from what this customer looks for, as a function (same_words.steps_off)."""
+    says = store.get(cid, "settings", gh.CONN) or {}
+    return lambda title: same_words.steps_off(title, says.get("seniority"), says.get("roles") or [])
+
+
 def wanted(store, cid, rows):
-    """The jobs of the pool from the sites that the team switched on for this customer, with a title in the field of their search, and not at
-    an employer where they never want to work."""
-    never = {gh.employer(x) for x in (store.get(cid, "settings", gh.CONN) or {}).get("never_apply_to") or []} - {""}
-    team = gh.engine(cid)
-    off = [rx for site, rx in SITES.items() if team.get(f"sources.sites.{site}.on") is False]
+    """The jobs of the pool from the sites that the team switched on for this customer, with a title in the field of their search, not at an employer
+    where they never want to work, and not two steps above or below their level: a graduate is no head of finance. The website has the same rule."""
+    off, never = not_for(store, cid)
+    off, steps = [SITES[site] for site in off], level_off(store, cid)
     with ws.acting(cid):
-        return [j for j in rows if not any(re.search(rx, j["url"], re.I) for rx in off) and gh.employer(j["company"]) not in never and companies.wanted(j["title"], None, None)]
+        words = looks_for()
+        return [j for j in rows if not any(re.search(rx, j["url"], re.I) for rx in off) and gh.employer(j["company"]) not in never
+                and companies.wanted(j["title"], None, None) and not same_words.for_animals(j["title"], words) and steps(j["title"]) <= 1]
 
 
 def day_of(text):
@@ -162,8 +201,9 @@ def search(store, cid, rows, most):
         if flags:
             why = gh.why_out(" ".join(flags))
             left[why] = left.get(why, 0) + 1
-    found = ws.path("jobs", "candidates.json", cid=cid)           # the newest first: find_jobs.py puts the oldest of equal ones first
-    ws.save_json(found, sorted(ws.read_json(found) or [], key=lambda j: (bool(j["flags"]), not j["clear"], not j["top_tier"], -day_of(j.get("posted")))))
+    found, steps = ws.path("jobs", "candidates.json", cid=cid), level_off(store, cid)
+    # The best first: how well title, town and day fit (companies.rank, the way of career-ops), a level that is one step off counts less. Then the newest.
+    ws.save_json(found, sorted(ws.read_json(found) or [], key=lambda j: (bool(j["flags"]), not j["clear"], steps(j["title"]) - j.get("points", 0), not j["top_tier"], -day_of(j.get("posted")))))
     progress.note(gh, store, cid, "find", count=len(wanted_here))
     code, said = tool(cid, "applyjet.py", "shortlist", "--top", str(most), "--json")
     if code != 0:
@@ -190,8 +230,13 @@ def steps(store, cid, run):
     most = gh.engine(cid).get("gh.at_employer", 2)               # GradHarbour counts too, so another computer can't go round it
     out = [x for x in out if x["asked"] or x["step"] not in CV_STEPS or not gh.full(apps, x["id"], most)]
     no = {x["id"] for x in out if one_role.declined(apps[x["id"]], apps.values())}      # like a role that the team declined: last
-    new = lambda d: day_of(d.get("notes") if str(d.get("notes")).startswith("posted ") else d.get("created"))       # the day of the advert, else the day it came on the list
-    return sorted(out, key=lambda x: (not x["asked"], x["id"] in no, *x.pop("rank"), -new(apps[x["id"]])))[:MOST_ROLES]
+    says = lambda d: str(d.get("notes") if str(d.get("notes")).startswith("posted ") else d.get("created") or "")   # the day of the advert, else the day it came on the list
+    off = level_off(store, cid)
+
+    def suits(d):                                                # as in search(): between roles that nobody has judged yet, the one whose title, town and day fit best
+        return companies.rank({"title": d.get("role"), "company": d.get("company"), "location": d.get("location"), "posted": says(d).removeprefix("posted ")}, me)[0] - off(d.get("role"))
+    with ws.acting(cid):
+        return sorted(out, key=lambda x: (not x["asked"], x["id"] in no, *x.pop("rank"), -suits(apps[x["id"]]), -day_of(says(apps[x["id"]]))))[:MOST_ROLES]
 
 
 def plan_of(store, cid):

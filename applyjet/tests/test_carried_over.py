@@ -41,12 +41,20 @@ class Search(unittest.TestCase):
                             ("Account Executive", "AE, Mid-Market"), ("Customer Success Manager", "CSM (French speaking)"),
                             ("Software Engineer", "Software Developer"), ("Software Developer", "Backend Engineer, Software"),
                             ("Data Analyst", "Analyst, Data & Insights"), ("Marketing Executive", "Digital Marketing Exec"),
-                            ("SDR / Account Executive", "AE, Mid-Market")):
+                            ("SDR / Account Executive", "AE, Mid-Market"), ("Customer Service Representative", "Customer Experience Agent"),
+                            ("Customer Service Advisor", "Customer Support Executive"), ("Healthcare Assistant", "Health Care Assistant - Nights"), ("Healthcare Assistant", "HCA"),
+                            ("Staff Nurse", "Registered General Nurse"), ("Staff Nurse", "RGN - Theatre"), ("Warehouse Operative", "Warehouse Associate"), ("Recruiter", "Talent Acquisition Specialist"),
+                            ("HR Administrator", "Human Resources Coordinator"), ("Accounts Assistant", "Accounts Clerk"), ("Digital Marketing Executive", "Digital Marketing Specialist"),
+                            ("Frontend Engineer", "Front-End Developer"), ("Office Administrator", "Administrative Assistant"), ("QA Engineer", "Software Tester"), ("QA Engineer", "SDET II"),
+                            ("QA Engineer", "Quality Assurance Engineer"), ("Sales Executive", "Sales Rep, Cork"), ("BI Analyst", "Business Intelligence Analyst")):
             self.assertTrue(run_schedule.family_ok(title, [role]), (role, title))
 
     def test_titles_of_other_jobs(self):
         for role, title in (("SDR", "Business Development Manager"), ("Account Executive", "Accounts Payable Clerk"), ("Data Analyst", SDR),
-                            ("Software Engineer", "Sales Engineer"), ("Marketing Executive", "Account Executive")):
+                            ("Software Engineer", "Sales Engineer"), ("Marketing Executive", "Account Executive"), ("Healthcare Assistant", "Animal Care Assistant"),
+                            ("Healthcare Assistant", "Social Care Worker"), ("Healthcare Assistant", "Customer Care Assistant"), ("Staff Nurse", "Veterinary Nurse"), ("Recruiter", "Recruitment Consultant"),
+                            ("Customer Service Representative", "Customer Support Engineer"), ("Warehouse Operative", "Warehouse Manager"), ("HR Administrator", "HR Business Partner"),
+                            ("Marketing Executive", "Marketing Manager"), ("QA Engineer", "QA Analyst"), ("Accounts Assistant", "Accountant"), ("Sales Executive", "Sales Manager")):
             self.assertFalse(run_schedule.family_ok(title, [role]), (role, title))
 
     def test_a_place_in_ireland(self):

@@ -83,7 +83,8 @@ def ashby(slug, name, near=None):
 
 
 def lever(slug, name, near=None):
-    r = board_readers.web().get(f"https://api.lever.co/v0/postings/{slug}", params={"mode": "json"}, headers=H, timeout=30)
+    eu, slug = ("eu.", slug[3:]) if slug.startswith("eu/") else ("", slug)
+    r = board_readers.web().get(f"https://api.{eu}lever.co/v0/postings/{slug}", params={"mode": "json"}, headers=H, timeout=30)
     r.raise_for_status()
     for j in r.json():
         ts = j.get("createdAt")

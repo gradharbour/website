@@ -2,6 +2,7 @@
 
 same_title(title, roles): is this the job they look for, under another name? "AE, Mid-Market" is an Account Executive, a Business Development
 Manager is no SDR. tools/run_schedule.py asks it after its own comparison.
+steps_off(title, wanted, roles): how far the level in a title is from the level that a customer looks for, by the rule of the website.
 languages_in(text): the languages that a text says its writer speaks well enough for a job. "Spanish speakers" and "Italian cuisine" say nothing.
 levels_in(text): how well, for each language that a text names with its level.
 """
@@ -9,9 +10,27 @@ import re
 
 import world
 
-SAME = [(re.compile(r"\b(?:sales|business) development (?:representative|rep|associate|executive)s?\b|\b[sb]drs?\b"), "sdr"),
-        (re.compile(r"\baccount executives?\b|\baes?\b"), "ae"), (re.compile(r"\bcustomer success managers?\b|\bcsms?\b"), "csm"),
-        (re.compile(r"\bswes?\b"), "software engineer")]
+# In this order: a line reads what the lines before it wrote. Each one joins names that employers in Ireland and Britain use for one and the same job.
+# A name that only sounds like it stays out: a recruitment consultant sells, a social care worker needs a register, a QA analyst often works in a laboratory.
+SAME = [(re.compile(rx), name) for rx, name in (
+    (r"\b(?:sales|business) development (?:representative|rep|associate|executive)s?\b|\b[sb]drs?\b", "sdr"),
+    (r"\baccount executives?\b|\baes?\b", "ae"), (r"\bcustomer success managers?\b|\bcsms?\b", "csm"), (r"\bswes?\b", "software engineer"),
+    (r"\bfront end\b", "frontend"), (r"\bback end\b", "backend"), (r"\bfull stack\b", "fullstack"), (r"\bhuman resources?\b", "hr"),
+    (r"\buser experience\b", "ux"), (r"\bquality assurance\b", "qa"), (r"\bbusiness intelligence\b", "bi"), (r"\bhealth care\b", "healthcare"),
+    (r"\bcustomer (?:service|care|support|experience)s? (?:representative|rep|advis[eo]r|agent|associate|assistant|executive|exec|specialist|officer|administrator|coordinator|operator)s?\b",
+     "customer service agent"),
+    (r"(?<!animal )(?<!pet )(?<!child )(?<!day )(?<!skin )(?<!social )(?<!after )(?<!beauty )(?<!hair )(?<!car )(?<!vehicle )"
+     r"\b(?:healthcare|care) (?:assistant|support worker|worker|aide)s?\b|\bhcas?\b", "healthcare assistant"),
+    (r"\b(?:staff|registered(?: general)?|general) nurses?\b|\brg?ns?\b", "staff nurse"),
+    (r"\bwarehouse (?:operative|operator|associate|assistant|worker|colleague|team member)s?\b", "warehouse operative"),
+    (r"\bhr (?:administrator|admin|assistant|coordinator|co ordinator)s?\b", "hr administrator"),
+    (r"\b(?:talent acquisition|recruit(?:ment|ing)) (?:specialist|partner|advis[eo]r|officer)s?\b", "recruiter"),
+    (r"\b(?:accounts|accounting|finance) (?:assistant|clerk|administrator)s?\b", "accounts assistant"),
+    (r"\bmarketing (?:executive|exec|specialist|officer|associate|coordinator|co ordinator)s?\b", "marketing executive"),
+    (r"\bsales (?:executive|exec|representative|rep)s?\b", "sales executive"),
+    (r"\badmin(?:istrative|istration)? assistants?\b|\boffice admin(?:istrator)?s?\b", "office administrator"),
+    (r"\b(?:software|qa|qa automation|test automation) testers?\b|\bsdets?\b|\bsoftware (?:development )?engineers? in test\b"
+     r"|\b(?:software |automation )?(?:qa|test) automation engineers?\b|\b(?:software (?:qa|test)|automation (?:qa|test)|qa software|qa) engineers?\b", "qa engineer"))]
 SHORT = {"rep": "representative", "reps": "representative", "exec": "executive", "execs": "executive", "mgr": "manager", "sr": "senior", "jr": "junior",
          "dev": "engineer", "devs": "engineer", "developer": "engineer", "developers": "engineer", "engineers": "engineer", "assoc": "associate",
          "coord": "coordinator", "admin": "administrator", "and": ""}
@@ -23,6 +42,37 @@ def _title(text):
         text = rx.sub(name, text)
     said = [SHORT.get(w, w) for w in text.split()]
     return {w[:-1] if len(w) > 4 and w.endswith("s") and not w.endswith("ss") else w for w in said if w}
+
+
+# The levels as the website reads them (FIT_LEVELS and FIT_WANTED in server/job-fits.mjs), so that both searches leave out the same jobs.
+STEP_OF = [(0, r"\b(?:interns?|internships?|placements?|working student)\b"), (6, r"\b(?:director|head of|vice president|s?vp|general manager|managing partner|chief(?: \w+){1,3} officer)\b"),
+           (5, r"\b(?:principal|team lead(?:er)?|supervisor|lead(?!s|\s+(?:generation|gen|management|qualification|conversion|sourcing)))\b"),
+           (4, r"\b(?:senior|sr|snr|experienced|iii|iv)\b"),
+           (1, r"\b(?:graduates?|grad|trainee|apprentice(?:ship)?|entry level|early careers?)\b(?! (?:recruit|talent|admissions))"),
+           (2, r"\b(?:junior|jr|jnr)\b"), (3, r"\b(?:mid|mid level|intermediate|ii)\b")]
+WANTED = [((1, 2), r"entry|graduate|junior|intern|trainee"), ((5, 6), r"lead|manager|director|head|principal"), ((4, 4), r"senior"), ((2, 3), r"mid")]
+
+
+def step_of(title):
+    """The level that a title names, from 0 (intern) to 6 (head of), None when it names none."""
+    line = " ".join(re.findall(r"[a-z0-9]+", str(title or "").lower()))
+    return next((step for step, rx in STEP_OF if re.search(rx, line)), None)
+
+
+def steps_off(title, wanted, roles=()):
+    """How many steps the level of a title is away from what the customer looks for: their answer on the form ("entry", "mid") and the levels that
+    their own roles name. 0 when the title or the customer says nothing about it. More than 1 is another job."""
+    step, named = step_of(title), [step_of(r) for r in roles]
+    span = [*next((x for x, rx in WANTED if re.search(rx, str(wanted or ""), re.I)), ()), *(x for x in named if x is not None)]
+    return max(min(span) - step, step - max(span), 0) if span and step is not None else 0
+
+
+ANIMALS = re.compile(r"\b(?:animals?|veterinary|vets?|pets?|dogs?|equine)\b", re.I)
+
+
+def for_animals(title, roles):
+    """A care assistant or a nurse for animals is another job, unless one of the roles says so."""
+    return bool(ANIMALS.search(str(title or ""))) and not any(ANIMALS.search(str(r)) for r in roles)
 
 
 def same_title(title, roles):

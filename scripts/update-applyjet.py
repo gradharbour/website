@@ -270,7 +270,8 @@ def undefined(files):
     """Python files that do not compile, and names, modules and tools they use that are not there."""
     py = {p: d.decode("utf-8") for p, d in files.items() if p.endswith(".py")}
     here = {os.path.basename(p) for p in py}
-    std = set(sys.stdlib_module_names) | {"docx", "pypdf", "requests", "openpyxl", "win32com", "pythoncom", "pywintypes", "pymupdf", "tzdata"}
+    std = set(sys.stdlib_module_names) | {"docx", "pypdf", "requests", "openpyxl", "win32com", "pythoncom", "pywintypes", "pymupdf", "tzdata",
+                                               "zstandard", "compression"}      # the second one is in Python 3.14 and has the same in it
     found = []
     for p, src in sorted(py.items()):
         try:

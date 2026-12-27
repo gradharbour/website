@@ -71,3 +71,15 @@ Update this checkpoint with branch, commit, test evidence, open questions and PR
 - Branch `cv-page-spaces`. The page border is gone from the window "Layout", Word, PDF, HTML and LaTeX. "Space around the page" stands first: four values, each for itself, or Narrow, Moderate and Normal as in Word. A layout that was kept with a border opens without it.
 - A fault was found on the way: the window let a page be half a pixel too full, so with some margins a block stood on another page in the PDF. The window counts now as the printing browser does.
 - Evidence: `server/check-cv-layout.mjs` changes each side alone and compares window and PDF with other margins in every font. 239 more layouts were compared, also pages that are full to a hair: no difference. A test file with four different margins has them in Word, PDF, HTML and LaTeX. With the alignment "Justified" Word can hold a word more in a line than the PDF; with "Left" the lines are the same. No migration.
+
+## 27 December 2026: every employer that is hiring, not only those on our lists
+
+- Live before it: `8847693` (#159), site version `885dc426-3b1d-4638-8ab9-05ae33436f65`.
+- Order by Deepak in writing: make sure that the way career-ops searches for jobs is really part of ApplyJet inside GradHarbour, changed to fit it, for the best result.
+- What was wrong: the hourly search read about 100 employers from fixed lists, most of them in tech. For made-up customers it found nothing for an accountant or a chef in Ireland and 1 job for a nurse.
+- Branch `search-every-employer`. `applyjet/gradharbour/open_list.py` now goes the way of career-ops: first who is hiring, from the open job list of Stapply (public domain, about 800,000 jobs), then the employer's own board, then title and place, without a model. Nothing about a customer goes out, and only what the employer's own board shows counts.
+- Changed to fit ApplyJet: titles that mean the same work, the level rule of the website, the best fit first and not the newest, jobs with animals kept away from care staff, Lever's boards in Europe, and jobs whose address has no number (they were dropped without a word).
+- Two faults with places were repaired. A board that writes "Keswick, Cumbria" without a country looked as if it could be in Ireland: the list gives the country now. "Co. Meath, Ireland" was not understood as Ireland.
+- Measured with real adverts on 27 December: 425 jobs from 141 boards in 61 seconds. Accountant in Dublin 0 before and 6 now, chef in Ireland 0 and 7, nurse in Ireland 1 and 7, data analyst in London 0 and 13, chef in London 0 and 29.
+- Limits: the systems of most Irish hospitals and state bodies are not on the list, so nurses in Ireland still get few. Workday stays off as before. The computer that runs ApplyJet needs `git pull` and `pip install -r requirements.txt` once.
+- Evidence: all test files of the folder `applyjet/` and all checks of `server/`. 33 real adverts of all eight systems were opened by the tools: all open, and all readable but one, which has no text at the employer. No migration.
