@@ -1,6 +1,6 @@
 // One tailored CV as the team judges it, the same in Jobs applied, CVs and the Apply queue: its real pages, its score with the parts, the words
 // of the advert it has and lacks, what was checked, the other versions, a comparison, the files, "Edit" for its words (staff-cv-edit.js), and "Improve CV",
-// which asks for a new one, and "Layout", which changes margins, border, font and sizes and gives the file as Word, PDF, HTML or LaTeX (staff-cv-layout.js).
+// which asks for a new one, and "Layout", which changes margins, font and sizes and gives the file as Word, PDF, HTML or LaTeX (staff-cv-layout.js).
 //   cvPanel(cvId, { asked, made, story, role })   the panel, which loads itself (GET /api/staff/cvs/:id). asked(): a new CV was asked for. made(id, takenBack):
 //   a new version with another layout is there; without it the panel shows that one. story: false where
 //   the page shows what happened with the role itself (staff-timeline.js). role: a function that gives where the application stands; the panel is then
@@ -283,7 +283,7 @@ export function cvPanel(first, { asked = () => {}, made = null, story = true, ro
       try { (await import('/staff-cv-layout.js')).layoutWindow(cv.cv.id, { saved: made || ((id) => load(id, '.cvp-version')) }); }
       catch { button.after(el('span', { class: 'cd-ws-sub cvp-lost', role: 'alert', text: 'It could not be opened. Check your connection.' })); }
       button.disabled = false;
-    }, { 'aria-label': 'Margins, border, font and sizes of this CV' });
+    }, { 'aria-label': 'Space around the page, font and sizes of this CV' });
   }
 
   const done = (text) => el('span', { class: 'cd-ws-sub cvp-asked', role: 'status', tabindex: '-1', text });

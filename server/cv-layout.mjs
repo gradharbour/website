@@ -1,4 +1,4 @@
-// "Layout" of a tailored CV (dist/staff-cv-layout.js): margins, a border, font, sizes, colours and gaps, on the real pages. The words never change here. They come
+// "Layout" of a tailored CV (dist/staff-cv-layout.js): the space around the page, font, sizes, colours and gaps, on the real pages. The words never change here. They come
 // from the database and not from the request, so nobody can put other words into a file this way.
 //   GET  /api/staff/cvs/:id/layout             the words of the CV, the layout it has, and the ones to begin with
 //   POST /api/staff/cvs/:id/files/word|pdf|html|tex   { layout }: the CV as a file in this layout. Nothing is kept

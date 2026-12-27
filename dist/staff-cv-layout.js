@@ -1,14 +1,18 @@
-// "Layout" of a CV (staff-cv-panel.js): margins, a page border, the font, sizes, colours and gaps, on its real pages. Loaded when somebody opens it.
+// "Layout" of a CV (staff-cv-panel.js): the space around the page, the font, sizes, colours and gaps, on its real pages. Loaded when somebody opens it.
 //   layoutWindow(id, { saved })     the window for the CV with this id. saved(id, takenBack): a new version was made, and the approval was taken back
 //   pageStarts(lines, heights, spaces, room)   where each page begins. Tested against the printed PDF in server/check-cv-layout.mjs
 // The pages here and the files (server/cv-files.mjs) come from the same lines and measures: staff-cv-draw.js. The words never change in this window.
 import { api, own } from '/portal-shared.js';
-import { CV_FIELDS, CV_FONTS, CV_LAYOUT, cvBefore, cvBorder, cvCss, cvDraw, cvHeight, cvPaper, cvStyles, cvTree, layoutClean } from '/staff-cv-draw.js';
+import { CV_FIELDS, CV_FONTS, CV_LAYOUT, cvBefore, cvCss, cvDraw, cvHeight, cvPaper, cvStyles, cvTree, layoutClean } from '/staff-cv-draw.js';
 import { sampleDialog } from '/staff-cv-sample.js';
 import { download } from '/staff-export.js';
 import { act, el, fold, note, plural } from '/staff-customer-kit.js';
 
 const PX = 96 / 72; // a point on the screen
+// The PDF is printed three times as large (CV_PRINT_ZOOM, server/cv-files.mjs), and there a browser counts the paper in whole pixels and what stands on it in
+// 64ths of one, always the smaller one. Counted the same here, a page that is full to a hair ends where it ends in the PDF.
+const PRINTED = 3, HAIR = .03; // HAIR: what the roundings of a full page can come to, in pixels (measured in all fonts)
+const onPaper = (points) => Math.floor(Math.round(points * 1000) / 1000 * PX * PRINTED * 64 + 1e-6) / 64 / PRINTED;
 const WAIT = 90000; // a browser is started to print the PDF
 const TURN = 5000; // longer than this only when another PDF was first (cvPrint, cv-files.mjs)
 const same = (one, two) => CV_FIELDS.every(({ key }) => one[key] === two[key]);
@@ -20,7 +24,7 @@ export function pageStarts(lines, heights, spaces, room) {
   let first = 0, used = 0;
   for (let at = 0; at < lines.length; at += 1) {
     const gap = at === first ? 0 : Math.max(spaces[at - 1].after, spaces[at].before);
-    if (at > first && used + gap + heights[at] > room + .5) {
+    if (at > first && used + gap + heights[at] > room - HAIR) {
       let cut = at;
       while (cut > first && lines[cut - 1].keep) cut -= 1;
       if (cut === first) cut = at; // longer than a page: it is cut here all the same
@@ -51,8 +55,7 @@ function lettersOf(layout) {
 const SHEETS = `:host { display: grid; justify-items: center; gap: 16px; position: relative; }
 .measure { position: absolute; top: 0; left: 0; height: 0; overflow: hidden; visibility: hidden; }
 .sheet { position: relative; width: 100%; overflow: hidden; border-radius: 3px; background: #fff; box-shadow: 0 1px 5px rgb(0 0 0 / 24%); }
-.sheet > .cv { position: absolute; top: 0; left: 0; box-sizing: border-box; transform-origin: 0 0; }
-.sheet .frame { position: absolute; }`;
+.sheet > .cv { position: absolute; top: 0; left: 0; box-sizing: border-box; transform-origin: 0 0; }`;
 // The links of a page do nothing here: a press on one would leave the dashboard.
 const drawn = (part) => {
   if (typeof part === 'string') return document.createTextNode(part);
@@ -76,15 +79,18 @@ function pagesView(page) {
     measure.style.width = (paper.width - paper.left - paper.right) * PX + 'px';
     measure.replaceChildren(...nodes);
     // The page says how many rows the words of a line take, and the measures say how high that is. A screen rounds heights and thin rules, each in its own way.
-    const rows = (node, line) => { const words = node.matches('.l') ? node : node.querySelector('.l'), one = (cvHeight(line, styles[line.t], layout, 2) - cvHeight(line, styles[line.t], layout)) * PX, rules = cvHeight(line, styles[line.t], layout, 0) * PX; return Math.max(1, Math.round((words.getBoundingClientRect().height - rules) / one)); };
-    const heights = lines.map((line, at) => cvHeight(line, styles[line.t], layout, rows(nodes[at], line)) * PX), spaces = lines.map((line) => ({ before: cvBefore(line, styles[line.t], layout) * PX, after: styles[line.t].after * PX }));
-    return { ...pageStarts(lines, heights, spaces, (paper.height - paper.top - paper.bottom) * PX), nodes, paper };
+    const heights = lines.map((line, at) => {
+      const words = nodes[at].matches('.l') ? nodes[at] : nodes[at].querySelector('.l'), rules = cvHeight(line, styles[line.t], layout, 0), one = cvHeight(line, styles[line.t], layout) - rules;
+      return Math.max(1, Math.round((words.getBoundingClientRect().height - rules * PX) / (one * PX))) * onPaper(one) + onPaper(rules);
+    });
+    const spaces = lines.map((line) => ({ before: onPaper(cvBefore(line, styles[line.t], layout)), after: onPaper(styles[line.t].after) })), room = Math.round(paper.height * PX * PRINTED) / PRINTED - onPaper(paper.top) - onPaper(paper.bottom);
+    return { ...pageStarts(lines, heights, spaces, room), nodes, paper };
   }
   function show(layout) {
-    const { starts, full, nodes, paper } = count(layout), border = Boolean(cvBorder(layout));
+    const { starts, full, nodes, paper } = count(layout);
     sheets.splice(0).forEach((sheet) => sheet.remove());
     for (const [at, start] of starts.entries()) {
-      const words = nodes.slice(start, starts[at + 1]), cv = el('div', { class: 'cv' }, border ? el('div', { class: 'frame' }) : null, words), sheet = el('div', { class: 'sheet', role: 'group', 'aria-label': 'Page ' + (at + 1) }, cv), top = words[0]?.matches('.l') ? words[0] : words[0]?.querySelector('.l');
+      const words = nodes.slice(start, starts[at + 1]), cv = el('div', { class: 'cv' }, words), sheet = el('div', { class: 'sheet', role: 'group', 'aria-label': 'Page ' + (at + 1) }, cv), top = words[0]?.matches('.l') ? words[0] : words[0]?.querySelector('.l');
       if (at && top) top.style.marginTop = '0';
       Object.assign(cv.style, { width: paper.width * PX + 'px', height: paper.height * PX + 'px', padding: [paper.top, paper.right, paper.bottom, paper.left].map((side) => side * PX + 'px').join(' ') });
       sheet.paper = paper;
@@ -118,8 +124,7 @@ function* tighter(layout) {
 
 // ---------- The settings ----------
 // A setting without an effect at this moment is not shown.
-const NEEDS = { sides: (now) => now.border !== 'none', borderWidth: (now) => now.border !== 'none', borderColour: (now) => now.border !== 'none', borderFrom: (now) => now.border !== 'none', borderGap: (now) => now.border !== 'none',
-  ruleWidth: (now) => now.rule !== 'none', ruleColour: (now) => now.rule !== 'none', colour2: (now) => now.first === 'company', bulletGap: (now) => now.bullet !== '' };
+const NEEDS = { ruleWidth: (now) => now.rule !== 'none', ruleColour: (now) => now.rule !== 'none', colour2: (now) => now.first === 'company', bulletGap: (now) => now.bullet !== '' };
 // As in Word, in centimetres: top, bottom, left, right.
 const MARGINS = [['Narrow', [1.27, 1.27, 1.27, 1.27]], ['Moderate', [2.54, 2.54, 1.91, 1.91]], ['Normal', [2.54, 2.54, 2.54, 2.54]]], EDGES = ['top', 'bottom', 'left', 'right'];
 const shown = (value) => String(Math.round(value * 100) / 100);
@@ -185,7 +190,7 @@ export function layoutWindow(id, { saved = () => {} } = {}) {
     const controls = new Map(), groups = CV_LAYOUT.map((group, at) => {
       const list = group.fields.map((field) => { const made = control(field, set); controls.set(field.key, made); return made.box; });
       if (group.id === 'page') { const made = marginsControl(set); controls.set('margins', made); list.unshift(made.box); }
-      return fold(group.name, '', el('div', { class: 'cvl-fields' }, list), { open: at < (innerWidth > 760 ? 3 : 1) });
+      return fold(group.name, '', el('div', { class: 'cvl-fields' }, list), { open: at < (innerWidth > 760 ? 2 : 1) });
     });
     const begin = el('select', { 'data-key': 'begin', onchange: () => { const found = model.looks.find((look) => look.id === begin.value); if (found) set(found.layout); } }, el('option', { value: '', text: 'Own' }), model.looks.map((look) => el('option', { value: look.id, text: look.name })));
     const undo = act('Undo', () => { layout = past.pop(); tell(''); sync(); show(); }, { 'data-key': 'undo' });
