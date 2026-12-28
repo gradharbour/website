@@ -98,7 +98,7 @@ async function engineOverview(env, customer) {
       now: running ? engineRunView(running) : null, lastRun: report ? engineRunView(report) : null, orders: ordersOf.get(row.id) || [],
       toDecide: counts['ready-to-decide'] || 0, toApply: counts['ready-to-apply'] || 0, needsPerson: counts['needs-person'] || 0, appliedThisWeek: weekOf.get(row.id)?.n || 0, goal: row.goal ?? null,
       builtToday: todayOf.get(row.id)?.n || 0, dailyCap: row.dailyCap, minFit: merged['schedule.min_fit'], jobs: { ...jobFitsPlan(merged, row.dailyCap), waiting: about.jobs }, ownSettings: Object.keys(own).filter((key) => ENGINE_BY_KEY.has(key)).length,
-      cvScore: scoreOf.get(row.id)?.score ?? null, cvLimits: { goal: merged['resume.limits.aim'], lowest: merged['resume.limits.ats'] }, visaEnded: applydeskDayPast(about.visa), endedOn: about.ends && about.ends < today ? about.ends : null, facts: row.facts, mailbox: mailboxStateOf(row, at), changed: engineLastChange(row) };
+      cvScore: scoreOf.get(row.id)?.score ?? null, cvLimits: { goal: merged['resume.limits.aim'], lowest: merged['resume.limits.ats'] }, visaEnded: applydeskDayPast(about.visa), endedOn: about.ends && about.ends < today ? about.ends : null, facts: row.facts, mailbox: mailboxStateOf(row, at, jobMailboxEnabled(env)), changed: engineLastChange(row) };
   });
   return json({ at, logId: newest, catalogue: cvTemplateChoices(engineListed(news), templates), groups: ENGINE_GROUPS, customers, more: rows.length > ENGINE_LIST,
     tool: { agents, reads: agents.some((item) => item.version), runsToday: usage?.used || 0, runsMost: spend.cloudRuns, google: { ready: jobMailboxEnabled(env), used: google.used, most: CONNECT_MOST },

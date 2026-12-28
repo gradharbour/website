@@ -706,6 +706,7 @@ const readAll = async () => { write("DELETE FROM automation_state WHERE key LIKE
   write("DELETE FROM automation_state WHERE key = 'job-inbox-on'");
   const block = await call('/api/staff/candidates/sam/job-mailbox');
   assert.deepEqual([block.word, block.self, block.left], ['Not connected', true, null]);
+  assert.equal((await call('/api/staff/engine')).customers.find((one) => one.id === 'sam').mailbox.word, 'Not connected', 'and the list in Control says the same');
   assert.equal((await call('/api/staff/candidates/sam/job-mailbox', { using: { ...env, GRADHARBOUR_GOOGLE_CLIENT_ID: '' } })).word, 'Not switched on yet');
   write('DELETE FROM applydesk_autopilot');
 }
