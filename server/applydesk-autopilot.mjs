@@ -112,7 +112,7 @@ async function applydeskSettings(db) {
   const saved = await crmSetting(db, 'applydesk');
   const parallel = Number.isInteger(saved.parallel) && saved.parallel >= 1 && saved.parallel <= 8 ? saved.parallel : 4;
   return { owner: typeof saved.owner === 'string' && saved.owner ? saved.owner : null,
-    accountAccessLive: saved.accountAccessLive === true, parallel, cloudLive: saved.cloudLive === true, ownerWhatsapp: typeof saved.ownerWhatsapp === 'string' && saved.ownerWhatsapp ? saved.ownerWhatsapp : null };
+    accountAccessLive: saved.accountAccessLive === true, parallel, cloudLive: saved.cloudLive === true, cloudCodes: saved.cloudCodes === true, ownerWhatsapp: typeof saved.ownerWhatsapp === 'string' && saved.ownerWhatsapp ? saved.ownerWhatsapp : null };
 }
 
 // What stops a customer starting, in plain words, and the state name. Shared by the one-customer view and the Customers list.
@@ -311,7 +311,7 @@ async function applydeskSettingsView(env) {
 }
 
 // The settings as the audit keeps them: the switches and numbers, and only whether the owner's WhatsApp number is set (never the number).
-const applydeskSettingsLog = (value) => ({ owner: value.owner, accountAccessLive: value.accountAccessLive, cloudLive: value.cloudLive, parallel: value.parallel, ownerWhatsapp: Boolean(value.ownerWhatsapp) });
+const applydeskSettingsLog = (value) => ({ owner: value.owner, accountAccessLive: value.accountAccessLive, cloudLive: value.cloudLive, cloudCodes: value.cloudCodes, parallel: value.parallel, ownerWhatsapp: Boolean(value.ownerWhatsapp) });
 
 async function applydeskSettingsSave(request, env, user) {
   const data = await readJson(request, 2000);
@@ -325,14 +325,16 @@ async function applydeskSettingsSave(request, env, user) {
   const accountAccessLive = data.accountAccessLive ?? (await applydeskSettings(env.DB)).accountAccessLive;
   // Cloud applying (applydesk-cloud.mjs): off until an owner switches it on; the owner's own WhatsApp number gets the phone alerts.
   if (data.cloudLive !== undefined && typeof data.cloudLive !== 'boolean') fail(422, 'Cloud applying must be on or off.');
+  // Codes that a job site emails to the customer, typed by the cloud browser (applydeskCloudCode): off until an owner switches it on.
+  if (data.cloudCodes !== undefined && typeof data.cloudCodes !== 'boolean') fail(422, 'Emailed codes must be on or off.');
   let ownerWhatsapp = (await applydeskSettings(env.DB)).ownerWhatsapp;
   if (data.ownerWhatsapp !== undefined) {
     ownerWhatsapp = data.ownerWhatsapp === null || data.ownerWhatsapp === '' ? null : waClean(data.ownerWhatsapp);
     if (data.ownerWhatsapp !== null && data.ownerWhatsapp !== '' && !ownerWhatsapp) fail(422, 'Enter the WhatsApp number with its country code.');
   }
   const before = await applydeskSettings(env.DB);
-  const cloudLive = data.cloudLive ?? (await applydeskSettings(env.DB)).cloudLive;
-  const value = { owner, accountAccessLive, parallel: data.parallel, cloudLive, ownerWhatsapp };
+  const cloudLive = data.cloudLive ?? before.cloudLive, cloudCodes = data.cloudCodes ?? before.cloudCodes;
+  const value = { owner, accountAccessLive, parallel: data.parallel, cloudLive, cloudCodes, ownerWhatsapp };
   const at = now();
   const [saved] = await batch(env.DB, [
     stmt(env.DB, `INSERT INTO crm_settings (key, value, updated_by, updated_at) VALUES ('applydesk', ?1, ?2, ?3)
@@ -480,6 +482,7 @@ const QUEUE_SHOWN = 'NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE
 const QUEUE_ITEM = `SELECT q.match_id AS matchId, q.candidate_id AS candidateId, COALESCE(${CUSTOMER_NAME}, c.email) AS customer, m.company, m.role, q.state, q.reason, q.route, m.url AS jobUrl, q.note,
     m.review_cv_id AS cvId, CASE WHEN json_valid(m.fit_json) THEN m.fit_json ->> 'score' END AS fitScore, v.ats_score AS atsScore, ${cvAtsKind('v')} AS atsKind, CASE WHEN json_valid(v.ats_detail_json) THEN v.ats_detail_json ->> 'goal' END AS atsGoal, q.state_at AS stateAt, CASE WHEN q.taken_at > ?1 THEN q.taken_by END AS takenBy, q.assignee_email AS own, c.lead_email AS lead, q.due_on AS dueOn, o.updated_at AS openCheckedAt, o.value AS openCheckedBy,
     CASE WHEN EXISTS (SELECT 1 FROM automation_state sa WHERE sa.key = 'applydesk-self-applied:' || q.match_id) THEN 'customer' END AS appliedBy,
+    CASE WHEN q.state IN ('needs-person', 'waiting-customer') THEN (SELECT COUNT(*) FROM form_questions fq WHERE fq.match_id = q.match_id AND fq.answered_at IS NULL) END AS questions,
     CASE WHEN m.withdrawn_at IS NOT NULL THEN 'customer' WHEN m.decision = 'declined' THEN 'team' WHEN m.closed_at IS NOT NULL THEN 'employer' END AS stoppedBy
   FROM applydesk_queue q JOIN matches m ON m.id = q.match_id JOIN candidates c ON c.id = q.candidate_id ${CUSTOMER_NAME_JOINS}
   LEFT JOIN application_cv_versions v ON v.id = m.review_cv_id
@@ -581,8 +584,9 @@ async function applydeskQueueList(db, asked, whose = null, scope = null) {
   const values = narrow.map(([, value]) => value);
 
   const { list } = readTogether(db);
-  const [todo, counted, customers, ...rows] = await Promise.all([
+  const [todo, asks, counted, customers, ...rows] = await Promise.all([
     list(queueTodo(queueWithin(scope, 2)), takeCutoff(), ...queueScope(scope)),
+    state ? null : list(`SELECT 1 AS n FROM form_questions f JOIN applydesk_queue q ON q.match_id = f.match_id WHERE ${FORM_QUESTION_OPEN} AND ${QUEUE_SHOWN}${queueWithin(scope, 1)} LIMIT 1`, ...queueScope(scope)),
     values.length ? list(`SELECT q.state, COUNT(*) AS n FROM applydesk_queue q WHERE ${QUEUE_SHOWN}${only(1)} GROUP BY q.state`, ...values)
       : Promise.all(QUEUE_STATES.filter((name) => !QUEUE_OPEN.includes(name)).map(async (name) => ({ state: name,
         n: (await list(`SELECT COUNT(*) AS n FROM (SELECT 1 FROM applydesk_queue q WHERE q.state = ?1 AND ${QUEUE_SHOWN} LIMIT ?2)`, name, QUEUE_COUNTED + 1))[0].n }))),
@@ -595,7 +599,8 @@ async function applydeskQueueList(db, asked, whose = null, scope = null) {
   for (const row of values.length ? counted : [...todo, ...counted]) counts[row.state] += row.n;
   for (const row of todo) open.set(row.id, (open.get(row.id) || 0) + row.n);
   const { items, eligible } = await queueShown(db, rows.flat().map((row) => queueItem(row, seen)), waitingFor(todo));
-  return { items, counts, hands: handsOf(todo, eligible), ...(customers ? { customers: customers.map((one) => ({ ...one, open: open.get(one.id) || 0 })).sort((a, b) => a.name.localeCompare(b.name, 'en')) } : {}) };
+  // questions: some form asks for answers (server/form-questions.mjs), so the page reads them too.
+  return { items, counts, hands: handsOf(todo, eligible), ...(asks?.length ? { questions: true } : {}), ...(customers ? { customers: customers.map((one) => ({ ...one, open: open.get(one.id) || 0 })).sort((a, b) => a.name.localeCompare(b.name, 'en')) } : {}) };
 }
 
 async function applydeskQueueOne(db, matchId) {
@@ -1769,19 +1774,20 @@ function applydeskCodeSender(domain, portal) {
   return Boolean(portal && within(portal)) || APPLYDESK_CODE_HOSTS.some(within);
 }
 
-// The newest fresh code in the customer's job mailbox, or null. A handful of Gmail calls: one list (5 results) and the messages.
-async function applydeskCodeFromMail(env, candidateId, portal) {
-  const account = await jobMailboxAccess(env, candidateId);
+// The newest fresh code in the customer's job mailbox, or null. A handful of Gmail calls: one list (5 results) and the messages. For somebody who
+// looks again and again (applydeskCloudCode): the account they have already, and seen: the emails looked at before, which are not opened twice.
+async function applydeskCodeFromMail(env, candidateId, portal, { since = Date.now() - APPLYDESK_CODE_MAIL_MINUTES * 60000, account = null, seen = new Set() } = {}) {
+  account ||= await jobMailboxAccess(env, candidateId);
   if (!account) return null;
-  const since = Date.now() - APPLYDESK_CODE_MAIL_MINUTES * 60000;
   const hosts = [...new Set([portal, ...APPLYDESK_CODE_HOSTS].filter(Boolean))];
   const params = new URLSearchParams({ q: '-in:sent after:' + Math.floor(since / 1000) + ' subject:(code OR verification OR passcode OR "one-time") {' + hosts.map((host) => 'from:' + host).join(' ') + '}',
     maxResults: String(APPLYDESK_CODE_MAIL_RESULTS) });
   const found = await jobMailCall(env, candidateId, account, 'messages?' + params);
   const messages = [];
   for (const stub of (found.messages || []).slice(0, APPLYDESK_CODE_MAIL_RESULTS)) {
-    if (!/^[\w-]{3,200}$/.test(stub.id || '')) continue;
+    if (!/^[\w-]{3,200}$/.test(stub.id || '') || seen.has(stub.id)) continue;
     const message = await jobMailCall(env, candidateId, account, 'messages/' + encodeURIComponent(stub.id) + '?' + jobMessageMetadata());
+    seen.add(stub.id);
     if (message.id !== stub.id || message.labelIds?.some((label) => ['SENT', 'DRAFT', 'SPAM', 'TRASH'].includes(label))) continue;
     const author = jobHeader(message, 'From').trim();
     const sender = cleanEmail(author.includes('<') ? /<([^<>]+)>$/.exec(author)?.[1] : author);

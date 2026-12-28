@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Junior Data Analyst at Aldermoor</title><link rel="stylesheet" href="/look.css"><script src="/controls.js" defer></script></head>
+<body><main>
+<h1>Junior Data Analyst</h1>
+<p class="note">Aldermoor. This employer does not exist: a practice form of GradHarbour.</p>
+<form method="post" action="/submitted">
+  <div class="field"><label class="name" for="first">First Name *</label><input id="first" name="first" required></div>
+  <div class="field"><label class="name" for="last">Last Name *</label><input id="last" name="last" required></div>
+  <div class="field"><label class="name" for="email">Email *</label><input id="email" name="email" type="text" required></div>
+  <div class="field"><label class="name" for="dial">Country *</label><gh-list name="dial" options="codes" needed></gh-list></div>
+  <div class="field"><label class="name" for="phone">Phone *</label><input id="phone" name="phone" type="tel" required></div>
+  <div class="field"><label class="name" for="town">Location (City) *</label><gh-list name="town" options="towns" needed></gh-list></div>
+  <div class="field"><label class="name" for="cv">Resume/CV *</label><input id="cv" name="cv" type="file" required></div>
+  <div class="field"><label class="name" for="letter">Cover Letter</label><input id="letter" name="letter" type="file"></div>
+  <div class="field"><label class="name" for="right">Are you legally authorized to work in Ireland? *</label><gh-list name="right" options="Yes|No" needed></gh-list></div>
+  <div class="field"><label class="name" for="sponsor">Will you now or in the future require sponsorship for employment visa status? *</label><gh-list name="sponsor" options="Yes|No" needed></gh-list></div>
+  <div class="field"><label class="name" for="python">Have you used Python at work? *</label><gh-list name="python" options="Yes|No" needed></gh-list></div>
+  <div class="field"><label class="name" for="heard">How did you hear about this job? *</label><gh-list name="heard" options="LinkedIn|Company website|Referral|Other" needed></gh-list></div>
+  <div class="field"><label class="name" for="gender">Gender</label><gh-list name="gender" options="Male|Female|Decline To Self Identify"></gh-list></div>
+  <button type="submit">Submit application</button>
+</form>
+</main></body>
+</html>

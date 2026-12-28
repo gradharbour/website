@@ -3,8 +3,9 @@
 // It speaks the Chrome DevTools Protocol over the binding's WebSocket, the same endpoints @cloudflare/puppeteer 2.x uses
 // (POST /v1/devtools/browser?keep_alive= to start a browser, GET /v1/devtools/browser/<id> with Upgrade: websocket to drive
 // it), so the site needs no npm package. Each ApplyJet session is its own remote browser: nothing is shared between roles.
-// What it never does: type a password or a one-time code, solve or skip a CAPTCHA, or press Submit on its own. submit() runs
-// only from applydeskCloudApprove, after a named person approved the filled page.
+// What it never does: type a password, solve or skip a CAPTCHA, or press Submit on its own. submit() runs only from
+// applydeskCloudApprove, after a named person approved the filled page. code() types a code that was emailed to the customer: only
+// applydeskCloudCode (applydesk-cloud.mjs) calls it, once for a session, and only when an owner turned that on.
 // Limits (Browser Run, checked 15 Dec 2026): a browser closes after keep_alive with no connection, at most 20 minutes; the
 // Workers Free plan gives 10 browser minutes a day and 3 at once. The 2-hour hold for a person in applydesk-cloud.mjs is
 // therefore capped by the provider: an unused live view closes after 20 minutes and the team starts the role again.
@@ -66,14 +67,30 @@ async function browserEval(cdp, sessionId, expression, timeoutMs = BROWSER_STEP_
   return answer.result?.value;
 }
 
+// Waits until nothing on the page has changed for `still` ms and nothing says it is uploading, at most `most` ms. A fixed wait is too
+// long on a quick page and too short on a slow one, and every minute of the remote browser counts.
+const BROWSER_QUIET = (still, most) => `new Promise((done) => {
+  const start = Date.now(); let last = start;
+  const seen = new MutationObserver(() => { last = Date.now(); });
+  seen.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+  const timer = setInterval(() => {
+    const over = Date.now() - start >= ${most};
+    if (!over && (Date.now() - last < ${still} || /\\buploading\\b/i.test(document.body ? document.body.innerText : ''))) return;
+    clearInterval(timer); seen.disconnect(); done(true);
+  }, 50);
+})`;
+async function browserQuiet(cdp, sessionId, most = 1500, still = 300) {
+  try { await browserEval(cdp, sessionId, BROWSER_QUIET(still, most), most + 5000); } catch { await browserWait(still); /* the page went on to the next one */ }
+}
+
 // Waits until the page has loaded (or the time is up: a slow page is looked at as it is).
 async function browserSettle(cdp, sessionId, ms = 15000) {
   const until = Date.now() + ms;
   while (Date.now() < until) {
     try { if (await browserEval(cdp, sessionId, 'document.readyState', 5000) === 'complete') break; } catch { /* navigating */ }
-    await browserWait(500);
+    await browserWait(200);
   }
-  await browserWait(800); // forms built by script after load
+  await browserQuiet(cdp, sessionId, 1500); // forms built by script after load
 }
 
 // The page target of a session: the tab open() used, else the first tab (a new remote browser has one about:blank tab),
@@ -91,6 +108,9 @@ async function browserPage(cdp, targetId = null) {
 // button is the final submit. A final submit is a button with one of these exact labels inside a form (or the page, when
 // the employer's page has no <form>) that holds at least two visible fillable fields. A bare "Apply" or "Apply now" never
 // counts: on most careers pages that button only opens the form.
+// Words with "code" or "security" in them that ask for no secret.
+const BROWSER_ORDINARY = /post(?:al)?[ _-]?code|zip[ _-]?code|country[ _-]?(?:calling |phone |dial(?:l?ing)? )?code|area[ _-]?code|dial(?:l?ing)?[ _-]?code|calling[ _-]?code|phone[ _-]?code|promo[ _-]?code|discount[ _-]?code|referral[ _-]?code|source[ _-]?code|code of conduct|security clearance|cyber[ _-]?security|information security/gi;
+const BROWSER_SECRET = /password|passcode|one.?time|\botp\b|verification|\bcode\b|\bpin\b|2fa|mfa|token|security|confirmation (?:code|number)|captcha/i;
 const BROWSER_HELPERS = `
   const shown = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
   const describe = (el) => {
@@ -101,24 +121,53 @@ const BROWSER_HELPERS = `
     return parts.filter(Boolean).join(' ').toLowerCase();
   };
   const secret = (el) => {
-    const words = describe(el);
-    return el.type === 'password' || el.getAttribute('autocomplete') === 'one-time-code' || el.getAttribute('inputmode') === 'numeric'
-      || (el.maxLength > 0 && el.maxLength <= 8)
-      || /password|passcode|one.?time|\\botp\\b|verification|\\bcode\\b|\\bpin\\b|2fa|mfa|token|security|confirmation|captcha/.test(words);
+    if (el.type === 'password' || el.getAttribute('autocomplete') === 'one-time-code') return true;
+    const all = describe(el), words = all.replace(${BROWSER_ORDINARY}, ' ');
+    if (${BROWSER_SECRET}.test(words)) return true;
+    // A short box or one for digits that does not say what it is for: one box of a code.
+    const short = el.getAttribute('inputmode') === 'numeric' || (el.maxLength > 0 && el.maxLength <= 8);
+    return short && words === all && (el.maxLength === 1 || !/[a-z]{3}/.test(words.replace(/digits?|characters?|numbers?|please|enter|input|field|text/g, ' ')));
   };
-  const fillable = (el) => el.matches('input:not([type=hidden]):not([type=submit]):not([type=button]):not([type=checkbox]):not([type=radio]), select, textarea') && (el.type === 'file' || shown(el));
+  // A list that opens on a click (a search box with options, or a button that shows them).
+  const combo = (el) => !el.matches('select') && (el.getAttribute('role') === 'combobox' || el.getAttribute('aria-autocomplete') === 'list' || el.getAttribute('aria-haspopup') === 'listbox');
+  // What such a list shows as chosen: its own words, or the chosen value the page draws beside the box. '' when nothing is.
+  const picked = (el) => {
+    const tidy = (t) => String(t || '').replace(/\\s+/g, ' ').trim();
+    const own = tidy(el.matches('input, textarea') ? el.value : el.innerText);
+    if (own) return /^(?:select|choose|please select|please choose|pick|search|start typing)\\b|^[-.…]+$/i.test(own) ? '' : own;
+    for (let box = el.parentElement, i = 0; box && i < 5; box = box.parentElement, i++) {
+      if (box.querySelectorAll('[role=combobox], select').length > 1) break;
+      const value = box.querySelector('[class*="single-value" i], [class*="singlevalue" i], [class*="multi-value" i], [class*="multivalue" i]');
+      if (value && tidy(value.innerText)) return tidy(value.innerText);
+    }
+    return '';
+  };
+  const fillable = (el) => el.matches('input:not([type=hidden]):not([type=submit]):not([type=button]):not([type=checkbox]):not([type=radio]), select, textarea') && el.getAttribute('aria-hidden') !== 'true' && (el.type === 'file' || shown(el));
+  // The boxes of an emailed code: one box that asks for it, or four to eight boxes of one character each.
+  const codeBoxes = () => {
+    const open = [...document.querySelectorAll('input')].filter((el) => shown(el) && !el.disabled && !el.readOnly && !['hidden', 'password', 'checkbox', 'radio', 'file', 'submit', 'button', 'email', 'search'].includes(el.type));
+    const split = open.filter((el) => el.maxLength === 1);
+    if (split.length >= 4 && split.length <= 8) return split;
+    const named = open.filter((el) => el.getAttribute('autocomplete') === 'one-time-code'), boxes = named.length ? named : open.filter(secret);
+    return boxes.length === 1 ? boxes : [];
+  };
   const buttonText = (b) => (b.innerText || b.value || b.getAttribute('aria-label') || '').trim();
   const FINAL = /^(submit|submit (my |your |this )?application|send (my )?application|complete (my )?application)$/i;
   const finalButton = () => {
     for (const b of document.querySelectorAll('button, input[type=submit], [role=button]')) {
       if (!shown(b) || !FINAL.test(buttonText(b))) continue;
       const scope = b.closest('form') || document;
-      if ([...scope.querySelectorAll('input, select, textarea')].filter(fillable).length >= 2) return { button: b, scope };
+      if ([...scope.querySelectorAll('input, select, textarea, [role=combobox], button[aria-haspopup=listbox]')].filter((el) => fillable(el) || (combo(el) && shown(el))).length >= 2) return { button: b, scope };
     }
     return null;
   };
+  // The part of the page that holds the form: that of the final button, else the form with the most boxes, else the page.
+  const place = () => {
+    const boxes = (form) => [...form.querySelectorAll('input, select, textarea, button[aria-haspopup=listbox]')].filter((el) => fillable(el) || combo(el)).length;
+    return finalButton()?.scope || [...document.forms].map((form) => [form, boxes(form)]).filter(([, count]) => count).sort((a, b) => b[1] - a[1])[0]?.[0] || document;
+  };
   const required = (el) => el.required || el.getAttribute('aria-required') === 'true' || /\\*|\\(required\\)/.test(describe(el));
-  const empty = (el) => el.type === 'file' ? !(el.files && el.files.length) : !String(el.value || '').trim();
+  const empty = (el) => el.type === 'file' ? !(el.files && el.files.length) : combo(el) ? !picked(el) : !String(el.value || '').trim();
 `;
 
 // What a person must do on this page and whether the form is filled and on its last step. Runs inside the page.
@@ -139,10 +188,11 @@ const BROWSER_LOOK = `(() => {${BROWSER_HELPERS}
   const challengeFrame = (f) => /recaptcha|hcaptcha|challenges\\.cloudflare\\.com|turnstile|arkoselabs|funcaptcha|captcha/i.test(f.getAttribute('src') || '');
   if ([...document.querySelectorAll('iframe')].some((f) => challengeFrame(f) && !invisibleKind(f) && onScreen(f))
     || [...document.querySelectorAll('.g-recaptcha, .h-captcha, .cf-turnstile, [data-sitekey]')].some((el) => !invisibleKind(el) && onScreen(el))
-    || /i'?m not a robot|verify (that )?you(?:'re| are) (a )?human/i.test(document.body ? document.body.innerText : '')) flags.push('captcha');
+    || /i'?m not a robot|(?:verify|confirm|prove) (that )?you(?:'re| are) (?:(?:a )?human|not a robot)/i.test(document.body ? document.body.innerText : '')) flags.push('captcha');
   const inputs = [...document.querySelectorAll('input')].filter((el) => el.type !== 'hidden' && shown(el));
+  const split = codeBoxes().length > 1;
   if (inputs.some((el) => el.type === 'password')) flags.push('password-field');
-  if (inputs.some((el) => el.type !== 'password' && (el.getAttribute('autocomplete') === 'one-time-code' || /one.?time|\\botp\\b|verification code|security code|enter (the )?code|code (we|was) (sent|emailed)/.test(describe(el))))) flags.push('code-field');
+  if (split || inputs.some((el) => el.type !== 'password' && (el.getAttribute('autocomplete') === 'one-time-code' || /one.?time|\\botp\\b|verification code|security code|enter (the )?code|code (we|was) (sent|emailed)/.test(describe(el))))) flags.push('code-field');
   const final = finalButton();
   const fields = final ? [...final.scope.querySelectorAll('input, select, textarea')].filter(fillable).filter(required) : [];
   const unchecked = final ? [...final.scope.querySelectorAll('input[type=checkbox][required], input[type=radio][required]')]
@@ -165,7 +215,9 @@ const BROWSER_FILL = (input) => `(async () => {${BROWSER_HELPERS}
     ['full-name', /full.?name|^name\\b|your name|\\bname\\b/],
   ];
   const values = Object.fromEntries(input.fields.map((f) => [f.key, f.value]));
-  const scope = finalButton()?.scope || document.querySelector('form') || document;
+  // The saved pay is in euro for a year, and what somebody earns now is another question.
+  const OTHER_PAY = /current (salary|pay|compensation)|hour|daily|day rate|per day|month|week|£|gbp|\\$|usd|sterling|dollar/;
+  const scope = place();
   const setValue = (el, value) => {
     const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
     Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, value);
@@ -175,10 +227,12 @@ const BROWSER_FILL = (input) => `(async () => {${BROWSER_HELPERS}
   const typed = []; // what was put in each field, for the audit trail (applydesk_form_entries); never a secret field
   for (const el of scope.querySelectorAll('input, textarea')) {
     const type = (el.type || 'text').toLowerCase();
-    if (!['text', 'email', 'tel', 'url', 'textarea'].includes(type) || el.readOnly || el.disabled || !shown(el) || String(el.value || '').trim() || secret(el)) continue;
+    if (!['text', 'email', 'tel', 'url', 'textarea'].includes(type) || el.readOnly || el.disabled || !shown(el) || String(el.value || '').trim() || combo(el) || el.getAttribute('aria-hidden') === 'true' || secret(el)) continue;
     const words = describe(el);
     if (!words || /search|newsletter|subscribe|coupon|promo/.test(words)) continue;
-    const rule = rules.find(([key, re]) => values[key] && re.test(words) && !(key === 'full-name' && NOT_THE_PERSON.test(words)));
+    // A question that only has one of these words in it ("Which email tools have you used?") is no contact box: it is answered below or asked.
+    if (words.includes('?') && !/\\b(what|which)( is| are|'s|’s) your\\b|where (do|are) you\\b|\\byour (full name|name|e-?mail|phone|mobile)\\b/.test(words)) continue;
+    const rule = rules.find(([key, re]) => values[key] && re.test(words) && !(key === 'full-name' && NOT_THE_PERSON.test(words)) && !(key === 'expected-pay' && OTHER_PAY.test(words)) && !(key === 'portfolio' && /github/.test(words) && !/github/i.test(values[key])));
     if (el.tagName === 'TEXTAREA' && /cover.?letter|covering letter|motivation/.test(words)) continue; // the cover letter has its own step below
     if (rule) {
       setValue(el, values[rule[0]]); filled++;
@@ -208,6 +262,131 @@ const BROWSER_FILL = (input) => `(async () => {${BROWSER_HELPERS}
     }
   }
   return { filled, cv, coverLetter, typed };
+})()`;
+
+// Attaches the cover letter as a file, where the form asks for one. Its own step: one message carries one file.
+const BROWSER_LETTER = (letter) => `(() => {${BROWSER_HELPERS}
+  const letter = ${JSON.stringify(letter)};
+  const target = [...place().querySelectorAll('input[type=file]')].find((el) => !el.disabled && !(el.files && el.files.length) && /cover.?letter|covering letter|motivation/.test(describe(el)));
+  if (!target) return null;
+  const bytes = Uint8Array.from(atob(letter.base64), (c) => c.charCodeAt(0));
+  const box = new DataTransfer();
+  box.items.add(new File([bytes], letter.filename, { type: letter.type }));
+  target.files = box.files;
+  for (const name of ['input', 'change']) target.dispatchEvent(new Event(name, { bubbles: true }));
+  return { field: describe(target).slice(0, 200), kind: 'file', key: 'cover-letter', value: letter.filename };
+})()`;
+
+// An advert with no form on it: the address its "Apply" link leads to, or the button pressed. Only on a page without a single box to fill,
+// so nothing can be sent by it, and only a button with one of these exact labels.
+const BROWSER_APPLY = `(() => {${BROWSER_HELPERS}
+  if ([...document.querySelectorAll('input, select, textarea')].some((el) => fillable(el) && !/search|newsletter|subscribe|alert/.test(describe(el)))) return null;
+  const WORDS = /^(apply|apply now|apply here|apply online|apply today|start (your )?application|i'?m interested|apply (for|to) this (job|role|position|vacancy|opening))$/i;
+  const found = [...document.querySelectorAll('a[href], button, [role=button]')].filter((b) => shown(b) && !b.disabled && WORDS.test(buttonText(b).replace(/[→›»>]+$/, '').trim())
+    && !(b.matches('a') && !/^(https?|javascript):/.test(b.href)));
+  const link = found.find((b) => /^https?:/.test(b.href || '') && b.href.split('#')[0] !== location.href.split('#')[0]);
+  if (link) return { href: link.href };
+  if (!found.length) return null;
+  found[0].click();
+  return { pressed: true };
+})()`;
+// Whether there is a box to fill or anything to choose yet: some pages build their form after they have loaded.
+const BROWSER_HAS_FORM = `(() => {${BROWSER_HELPERS} return [...document.querySelectorAll('input, select, textarea')].some(fillable) || Boolean(document.querySelector('button[aria-haspopup=listbox], [role=radio]')); })()`;
+
+// ---------- Lists that open on a click ----------
+// Real mouse clicks and typed letters, as a person does it: these lists do not hear a value that a script puts into them.
+const BROWSER_POINT = (find) => `(() => {
+  const el = document.querySelector(${JSON.stringify(find)});
+  if (!el) return null;
+  el.scrollIntoView({ block: 'center', inline: 'nearest' });
+  const r = el.getBoundingClientRect();
+  return r.width || r.height ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
+})()`;
+const BROWSER_OPTIONS = (id) => `(() => {${BROWSER_HELPERS}
+  const el = document.querySelector('[data-gh-q="${id}"]');
+  if (!el) return { options: [] };
+  for (const old of document.querySelectorAll('[data-gh-i]')) old.removeAttribute('data-gh-i');
+  const lists = (el.getAttribute('aria-controls') || el.getAttribute('aria-owns') || '').split(/\\s+/).map((one) => one && document.getElementById(one)).filter(Boolean);
+  const inside = lists.flatMap((list) => [...list.querySelectorAll('[role=option]')]).filter(shown);
+  const found = (inside.length ? inside : [...document.querySelectorAll('[role=option]')].filter(shown)).filter((o) => o.getAttribute('aria-disabled') !== 'true').slice(0, 400);
+  found.forEach((o, i) => o.setAttribute('data-gh-i', i));
+  const texts = found.map((o) => (o.innerText || o.textContent || '').replace(/\\s+/g, ' ').trim());
+  // A long list draws only the options in sight and says how many there are.
+  const size = Math.max(0, ...found.map((o) => Number(o.getAttribute('aria-setsize')) || 0));
+  return { options: texts, part: size > found.length, busy: found.length < 2 && /^(loading|searching)/i.test(texts[0] || lists[0]?.innerText || '') };
+})()`;
+const BROWSER_PICKED = (id) => `(() => {${BROWSER_HELPERS} const el = document.querySelector('[data-gh-q="${id}"]'); return el ? picked(el) : ''; })()`;
+// Closes the list and takes back what was typed to search it.
+const BROWSER_UNTYPE = (id) => `(() => {
+  const el = document.querySelector('[data-gh-q="${id}"]');
+  if (el && el.matches('input') && el.value) { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, ''); el.dispatchEvent(new Event('input', { bubbles: true })); }
+})()`;
+async function browserClick(cdp, sessionId, find) {
+  const at = await browserEval(cdp, sessionId, BROWSER_POINT(find));
+  if (!at) return false;
+  for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 }, sessionId);
+  return true;
+}
+async function browserKey(cdp, sessionId, key, keyCode) {
+  for (const type of ['keyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: keyCode }, sessionId);
+}
+// Opens the list of a question, asks decide(options) which one says the answer, and clicks it. search: the words to type when the list is
+// empty or does not show it. Returns { option } once the page shows it as chosen, else { options } with the list closed again.
+async function browserPick(cdp, sessionId, question, search, decide) {
+  const find = `[data-gh-q="${question.id}"]`, typing = question.typing === true;
+  const read = async (ms, ready) => {
+    const until = Date.now() + ms;
+    let seen = { options: [] };
+    do { seen = await browserEval(cdp, sessionId, BROWSER_OPTIONS(question.id)) || seen; if (!seen.busy && ready(seen)) break; await browserWait(120); } while (Date.now() < until);
+    return seen;
+  };
+  if (!await browserClick(cdp, sessionId, find)) return { options: [] };
+  let seen = await read(1200, (now) => now.options.length > 0);
+  if (!seen.options.length && !typing) { await browserKey(cdp, sessionId, 'ArrowDown', 40); seen = await read(800, (now) => now.options.length > 0); }
+  let option = decide(seen.options);
+  const first = seen;
+  if (option === null && typing && search) {
+    await cdp.send('Input.insertText', { text: search }, sessionId);
+    // The page may ask its own server for them: up to 4 seconds, and until the list has stopped changing.
+    let last = '';
+    seen = await read(4000, (now) => { const text = now.options.join('|'), same = text === last; last = text; option = decide(now.options); return now.options.length > 0 && text !== first.options.join('|') && (option !== null || same); });
+    option = decide(seen.options);
+  }
+  if (option !== null) {
+    const index = seen.options.findIndex((one) => formClean(one) === option);
+    if (index >= 0 && await browserClick(cdp, sessionId, `[data-gh-i="${index}"]`)) {
+      await browserQuiet(cdp, sessionId, 800, 150);
+      if (await browserEval(cdp, sessionId, BROWSER_PICKED(question.id))) return { option };
+    }
+  }
+  await browserEval(cdp, sessionId, BROWSER_UNTYPE(question.id));
+  await browserKey(cdp, sessionId, 'Escape', 27);
+  await browserQuiet(cdp, sessionId, 500, 120);
+  // All that a person can choose from, or nothing when only a part of the list was seen: they type it then.
+  const all = first.options.length ? first : seen;
+  return { options: all.part ? [] : all.options };
+}
+
+// ---------- A code that was emailed to the customer ----------
+const BROWSER_CODE_BOX = (index) => `(() => {${BROWSER_HELPERS}
+  const boxes = codeBoxes(), box = boxes[${index}];
+  if (!box) return null;
+  if (box.value) { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(box, ''); box.dispatchEvent(new Event('input', { bubbles: true })); }
+  box.focus();
+  return { count: boxes.length };
+})()`;
+// The button that sends the code: one of these exact labels, and "Submit" only where the form holds nothing but the code.
+const BROWSER_CODE_SEND = `(() => {${BROWSER_HELPERS}
+  const boxes = codeBoxes();
+  if (!boxes.length) return false;
+  const scope = boxes[0].closest('form') || document;
+  const alone = ![...scope.querySelectorAll('input, select, textarea')].some((el) => fillable(el) && !boxes.includes(el));
+  const SEND = /^(verify|verify (my )?(code|e-?mail|email address)|confirm|confirm (code|e-?mail|email address)|continue|next)$/i;
+  const button = [...scope.querySelectorAll('button, input[type=submit], input[type=button], [role=button]')].find((b) => shown(b) && !b.disabled && b.getAttribute('aria-disabled') !== 'true'
+    && (SEND.test(buttonText(b)) || (alone && /^submit( code)?$/i.test(buttonText(b)))));
+  if (!button) return false;
+  button.click();
+  return true;
 })()`;
 
 // Presses the same final submit button BROWSER_LOOK found. Only applydeskCloudApprove reaches this, after a person approved.
@@ -334,6 +513,7 @@ function applydeskBrowserProvider(transport, readCv) {
           targetId = page.targetId;
           await cdp.send('Page.enable', {}, page.sessionId);
           await navigate(cdp, page, address.href);
+          for (const until = Date.now() + 1500; Date.now() < until && !await browserEval(cdp, page.sessionId, BROWSER_HAS_FORM);) await browserWait(250);
           // An employer page that embeds the form from an applicant-tracking host: open the form itself.
           const frame = await browserEval(cdp, page.sessionId, `([...document.querySelectorAll('iframe')].map((f) => f.src).find((src) => {
             try { return ${BROWSER_FORM_FRAMES}.test(new URL(src).hostname); } catch { return false; } }) || null)`);
@@ -343,7 +523,12 @@ function applydeskBrowserProvider(transport, readCv) {
           if (board) {
             const job = 'https://job-boards' + (board.eu ? '.eu' : '') + '.greenhouse.io/' + board.token + '/jobs/' + board.jid;
             await navigate(cdp, page, transport.mapUrl ? transport.mapUrl(job) : job);
+            return;
           }
+          // Only the advert: go on to its form. Never to a job board, where a person signs in and applies.
+          const apply = await browserEval(cdp, page.sessionId, BROWSER_APPLY);
+          if (apply?.href && !applydeskIsBoard(null, apply.href)) await navigate(cdp, page, apply.href);
+          else if (apply?.pressed) { await browserSettle(cdp, page.sessionId, 10000); await dismiss(cdp, page); }
         });
       } catch (error) {
         try { await provider.close(browser); } catch { /* the keep-alive timeout ends it */ }
@@ -354,54 +539,94 @@ function applydeskBrowserProvider(transport, readCv) {
     look(sessionId) {
       return withPage(sessionId, async (cdp, page) => { await dismiss(cdp, page); return browserEval(cdp, page.sessionId, BROWSER_LOOK); });
     },
-    // Fills the form: contact boxes, the CV and cover letter, then every question the customer's saved answers can answer
-    // (applydeskFormPlan: dropdowns, radio buttons, check boxes, text boxes). A multi-step form is followed with its Next button
-    // (never Submit), at most BROWSER_STEPS pages. It stops at the first page with a required question no saved answer covers:
-    // { unanswered } names them, and the session pauses for a person. typed: what went into each field, for the audit trail.
-    async fill(sessionId, { fields = [], cv = null, coverLetter = null, bank = null } = {}) {
-      let file = null;
-      if (cv) {
-        const bytes = await readCv(cv);
-        if (bytes && bytes.byteLength <= BROWSER_CV_MAX) {
-          let binary = '';
-          for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-          file = { filename: cv.filename || 'cv.pdf', type: cv.contentType || 'application/pdf', base64: btoa(binary) };
-        }
-      }
+    // Fills the form: contact boxes, the CV and the cover letter, then every question that the customer's saved answers or a person of the
+    // team answered (applydeskFormPlan: dropdowns, lists that open on a click, radio buttons, Yes and No buttons, check boxes, text, numbers and
+    // days). A multi-step form is followed with its Next button (never Submit), at most BROWSER_STEPS pages. It stops at the first page with a
+    // required question that nobody answered: { unanswered } names them as a person reads them, and the session waits. typed: what went into
+    // each field, for the audit trail.
+    async fill(sessionId, { fields = [], cv = null, letter = null, coverLetter = null, bank = null, given = {} } = {}) {
+      const packed = async (file) => {
+        const bytes = file && await readCv(file);
+        if (!bytes || bytes.byteLength > BROWSER_CV_MAX) return null;
+        let binary = '';
+        for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        return { filename: file.filename || 'cv.pdf', type: file.contentType || 'application/pdf', base64: btoa(binary) };
+      };
+      const file = await packed(cv);
       const safe = fields.filter((field) => field && typeof field.key === 'string' && typeof field.value === 'string' && field.value.length <= 500)
         .map((field) => ({ key: field.key, value: field.value }));
       return withPage(sessionId, async (cdp, page) => {
+        const sid = page.sessionId;
         await dismiss(cdp, page);
-        const letter = typeof coverLetter === 'string' && coverLetter.trim() && coverLetter.length <= 6000 ? coverLetter : null;
+        const words = typeof coverLetter === 'string' && coverLetter.trim() && coverLetter.length <= 6000 ? coverLetter : null;
         const total = { filled: 0, cv: false, coverLetter: false, typed: [], unanswered: [], steps: 1 };
         for (let step = 0; step < BROWSER_STEPS; step++) {
           // A later page that asks for a sign-in, a code or a CAPTCHA is never filled: the session pauses on it (applydeskCloudDrive).
-          if (step && applydeskCloudCheck(await browserEval(cdp, page.sessionId, BROWSER_LOOK))) break;
-          const result = await browserEval(cdp, page.sessionId, BROWSER_FILL({ fields: safe, cv: total.cv ? null : file, coverLetter: total.coverLetter ? null : letter })) || {};
+          if (step && applydeskCloudCheck(await browserEval(cdp, sid, BROWSER_LOOK))) break;
+          const result = await browserEval(cdp, sid, BROWSER_FILL({ fields: safe, cv: total.cv ? null : file, coverLetter: total.coverLetter ? null : words })) || {};
           total.filled += result.filled || 0;
           total.cv ||= Boolean(result.cv);
           total.coverLetter ||= Boolean(result.coverLetter);
           for (const t of result.typed || []) total.typed.push({ ...t, step });
-          await browserWait(1500); // uploads and field checks that run on change
-          let plan = { answers: [], unknown: [] };
-          // Twice: an answer can show a follow-up question (a "yes" that asks which permit).
-          for (let pass = 0; pass < 2; pass++) {
-            const { questions = [] } = await browserEval(cdp, page.sessionId, BROWSER_QUESTIONS) || {};
-            plan = applydeskFormPlan(questions, bank || {});
-            if (!plan.answers.length) break;
-            await browserEval(cdp, page.sessionId, BROWSER_ANSWER(plan.answers));
-            for (const a of plan.answers) total.typed.push({ field: a.field, kind: a.kind, key: a.key, value: a.option ?? a.value ?? 'Ticked', step });
-            await browserWait(800);
+          if (letter && !total.coverLetter && await browserEval(cdp, sid, `(() => {${BROWSER_HELPERS} return [...place().querySelectorAll('input[type=file]')].some((el) => /cover.?letter|covering letter|motivation/.test(describe(el))); })()`)) {
+            const paper = await packed(letter), attached = paper && await browserEval(cdp, sid, BROWSER_LETTER(paper));
+            if (attached) { total.coverLetter = true; total.typed.push({ ...attached, step }); }
           }
-          if (plan.unknown.length) { total.unanswered = plan.unknown; break; }
-          const before = await browserEval(cdp, page.sessionId, BROWSER_PAGE_MARK);
-          if (!await browserEval(cdp, page.sessionId, BROWSER_NEXT)) break;
-          await browserSettle(cdp, page.sessionId, 10000);
+          await browserQuiet(cdp, sid, 2500); // uploads and field checks that run on change
+          const put = new Map(), closed = new Map(); // what went into each question of this page, and the lists that need a person
+          let asks = [];
+          // Again after every round: an answer can show a follow-up question (a "yes" that asks which permit).
+          for (let round = 0; round < 4; round++) {
+            const { questions = [] } = await browserEval(cdp, sid, BROWSER_QUESTIONS) || {};
+            const plan = applydeskFormPlan(questions.filter((q) => q.kind !== 'combobox'), bank || {}, given);
+            if (plan.answers.length) await browserEval(cdp, sid, BROWSER_ANSWER(plan.answers));
+            for (const a of plan.answers) put.set(a.field + '|' + (a.kind === 'checkboxes' ? a.option : ''), { field: a.field, kind: { buttons: 'radio', number: 'text', date: 'text' }[a.kind] || a.kind, key: a.key, value: a.option ?? a.value ?? 'Ticked', step });
+            let chosen = 0;
+            asks = plan.asks;
+            for (const q of questions) {
+              if (q.kind !== 'combobox' || q.answered) continue;
+              const { open, search } = applydeskFormOpens(q, bank || {}, given);
+              if (!open) continue;
+              if (closed.has(q.label)) { asks = asks.concat(closed.get(q.label)); continue; }
+              const read = (options) => applydeskFormPlan([{ ...q, options }], bank || {}, given);
+              const done = await browserPick(cdp, sid, q, search, (options) => read(options).answers[0]?.option ?? null);
+              if (done.option) { chosen++; const { field, key } = read([done.option]).answers[0] || { field: formClean(q.label), key: null }; put.set(field + '|', { field, kind: 'select', key, value: done.option, step }); continue; }
+              // Nothing of ours fits: a required one is asked, with what the list offers.
+              closed.set(q.label, applydeskFormPlan([{ ...q, options: done.options }], {}, { company: given.company }).asks);
+              asks = asks.concat(closed.get(q.label));
+            }
+            if (!plan.answers.length && !chosen) break;
+            await browserQuiet(cdp, sid, 1000);
+          }
+          total.typed.push(...put.values());
+          if (asks.length) { total.unanswered = [...new Map(asks.map((ask) => [ask.key, ask])).values()]; break; }
+          const before = await browserEval(cdp, sid, BROWSER_PAGE_MARK);
+          if (!await browserEval(cdp, sid, BROWSER_NEXT)) break;
+          await browserSettle(cdp, sid, 10000);
           await dismiss(cdp, page);
-          if (await browserEval(cdp, page.sessionId, BROWSER_PAGE_MARK) === before) break; // the page did not move on: a person looks
+          if (await browserEval(cdp, sid, BROWSER_PAGE_MARK) === before) break; // the page did not move on: a person looks
           total.steps++;
         }
         return total;
+      });
+    },
+    // Types the code that was emailed to the customer and presses the button that sends it. false: the page has no place for this code. The
+    // code is typed and forgotten: it is in no answer, no log and no table.
+    code(sessionId, code) {
+      if (!/^[A-Za-z0-9]{4,10}$/.test(code || '')) return Promise.resolve(false);
+      return withPage(sessionId, async (cdp, page) => {
+        const boxes = await browserEval(cdp, page.sessionId, BROWSER_CODE_BOX(0));
+        if (!boxes || (boxes.count > 1 && boxes.count !== code.length)) return false;
+        for (let i = 0; i < boxes.count; i++) {
+          if (i) await browserEval(cdp, page.sessionId, BROWSER_CODE_BOX(i));
+          await cdp.send('Input.insertText', { text: boxes.count > 1 ? code[i] : code }, page.sessionId);
+        }
+        await browserQuiet(cdp, page.sessionId, 1500);
+        // Some pages go on by themselves after the last character: then there is no box and nothing to press.
+        try { await browserEval(cdp, page.sessionId, BROWSER_CODE_SEND); } catch { /* the page went on */ }
+        await browserSettle(cdp, page.sessionId, 10000);
+        await dismiss(cdp, page);
+        return true;
       });
     },
     liveView(sessionId) {
@@ -469,7 +694,7 @@ function applydeskCloudflareBrowser(env) {
     },
   }, async (cv) => {
     if (!env.BUCKET) return null;
-    const object = await env.BUCKET.get(cvFileKey(cv));
+    const object = await env.BUCKET.get(cv.fileKey || cvFileKey(cv));
     return object ? new Uint8Array(await object.arrayBuffer()) : null;
   });
 }

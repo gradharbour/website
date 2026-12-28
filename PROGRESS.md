@@ -140,3 +140,15 @@ Update this checkpoint with branch, commit, test evidence, open questions and PR
 - **A computer can be chosen for a customer.** The others leave the customer to it while it is on. When it is off, the next free one goes on.
 - Evidence: all 118 checks passed on this computer (three of them, `staff-control`, `staff-pages` and `team-view`, only when run again: they waited in vain for a page while the Python tests ran beside them), and the Python tests of `test_gradharbour*.py`. The new windows were looked at in a real browser at 1280, 820 and 390 px, light and dark.
 - Not tried: a real computer, a real log-in to Claude, a Mac. GPT and Grok are not built. GitHub runs no checks at the moment (billing).
+
+## 28 December 2026: forms are filled in, codes are typed, and only what is missing is asked
+
+- Branch `akshay/fill-forms`, step 3 of [docs/AUTO-APPLY.md](docs/AUTO-APPLY.md). Asked for by Akshay. Migration `0068` (adds one table and one column): export the live database before publishing. Not live.
+- **The whole form** is filled in from the customer's saved details. What they do not say is never guessed.
+- **What is missing is asked once**, as a card on the Apply queue and on My work: tap the answers, and the forms go on by themselves. An answer is used for later forms too. It stands in the customer's window (Details > Answers for forms), to change or remove.
+- **Emailed codes** can be typed by the cloud browser (`cloudCodes`). Off: a founder's written OK in the pull request turns it on, and PLAYBOOK.md changes with it.
+- **Consent boxes** are ticked only after a named teammate tapped it, for that one form.
+- **Ten practice forms** (`server/practice-forms/`, `check-practice-forms.mjs`): 15 missing details asked, two emailed codes typed, nothing sent.
+- Unchanged: PLAYBOOK.md, the promises on the website, `cloudLive` off and `GRADHARBOUR_SUBMISSIONS_ENABLED=false`.
+- Not tried: a real employer's form, Cloudflare's own browser, a real mailbox. Not built: free text written by an AI, Workday accounts, Outlook, GPT and Grok, questions sent by the program on a computer.
+- Evidence: 116 of the 120 checks passed in one full run on this computer. The other four passed when run again: `help` (a help text was too long) and `knowledge-drift` (the notice period "90 days" had to be explained) after a fix, `customer-window` and `staff-menu` with nothing changed (in the full run `staff-menu` reported that the computer's network had changed, and `customer-window` waited in vain for a page at that time). Two checks are new: `check-practice-forms.mjs` and `check-form-questions.mjs`. The pages were looked at in a real browser at 820 px and, dark, at 390 px. The Python tests were not run: nothing in `applyjet/` changed. One of the ten practice forms needed no question; the gaps in the others are there on purpose, so this says nothing about real forms.

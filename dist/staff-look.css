@@ -492,3 +492,43 @@ body.staff-page .cd-move { display: flex; flex-wrap: wrap; align-items: center; 
 body.staff-page .cd-move > p { margin: 0; }
 body.staff-page .cd-move > div:empty { display: none; }
 body.staff-page .cd-move > div:not(:empty) { flex: 1 0 100%; }
+
+/* ---------- Questions of employers' forms (staff-questions.js) ----------
+   Over the Apply queue and My work. Made for a finger on an iPad: the answers are large buttons, two or more in a row where they fit. */
+body.staff-page .aq-asked:not(:has(.fq:not([hidden]))) { display: none; }
+body.staff-page .fq { scroll-margin-top: 84px; margin: 18px 0; padding: 18px; border-radius: 22px; background: var(--g-fill); }
+html body.customer-page.dash.staff-page .fq > h3 { margin: 0; font-size: 19px; }
+body.staff-page .fq > .cd-ws-sub { margin: 2px 0 0; }
+body.staff-page .fq > .ck-list { margin-top: 12px; background: var(--d-card, var(--card)); }
+body.staff-page .fq-cards { display: grid; gap: 10px; margin-top: 14px; }
+body.staff-page .fq-cards:empty { display: none; }
+body.staff-page .fq-card { scroll-margin-top: 84px; min-width: 0; margin: 0; padding: 0; border: 1px solid var(--d-line); border-radius: 16px; background: var(--d-card, var(--card)); }
+body.staff-page .fq-card > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 52px; padding: 10px 16px; cursor: pointer; list-style: none; }
+body.staff-page .fq-card > summary::-webkit-details-marker { display: none; }
+body.staff-page .fq-card > summary > .cd-ws-sub { flex: 1 1 140px; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html body.customer-page.dash.staff-page .fq-form { display: grid; gap: 18px; margin: 0; padding: 6px 16px 16px; }
+body.staff-page .fq-q { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
+html body.customer-page.dash.staff-page .fq-q > :is(legend, strong, .fq-ask), html body.customer-page.dash.staff-page .fq-q > .pick > label { padding: 0; color: var(--ink); font-size: 15.5px; font-weight: 650; line-height: 1.35; overflow-wrap: anywhere; }
+body.staff-page .fq-q > legend { margin-bottom: 8px; }
+body.staff-page .fq-about { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; }
+body.staff-page .fq-about > small { color: var(--d-ink-2); font-size: 13px; }
+body.staff-page .fq-q > .cd-ws-sub { margin: 0; }
+body.staff-page .fq-ask { display: grid; gap: 8px; max-width: 640px; }
+body.staff-page .fq-q .pick { max-width: 640px; }
+body.staff-page .fq-options { display: flex; flex-wrap: wrap; gap: 8px; }
+html body.customer-page.dash.staff-page .fq-options > label { position: relative; display: grid; place-items: center; min-width: 88px; max-width: 100%; min-height: 48px; margin: 0; padding: 8px 18px; border: 1.5px solid var(--d-line); border-radius: 14px; background: transparent; color: var(--ink); font: 600 15px/1.3 var(--font); text-align: center; overflow-wrap: anywhere; cursor: pointer; }
+html body.customer-page.dash.staff-page .fq-options > label > input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; opacity: 0; cursor: pointer; }
+html body.customer-page.dash.staff-page .fq-options > label:has(:checked) { border-color: var(--k); background: var(--k-fill); color: var(--k-ink); }
+html body.customer-page.dash.staff-page .fq-options > label:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+html body.customer-page.dash.staff-page .fq-keep { display: flex; align-items: center; gap: 8px; justify-self: start; min-height: 32px; margin: 0; color: var(--d-ink-2); font-size: 13.5px; font-weight: 500; cursor: pointer; }
+html body.customer-page.dash.staff-page .fq-keep > input { flex: none; width: 18px; height: 18px; min-height: 18px; margin: 0; }
+body.staff-page .fq-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
+body.staff-page .fq-foot > .cd-ws-sub { margin: 0; }
+body.staff-page .fq .cd-said { color: var(--d-bad); }
+@media (pointer: coarse) { html body.customer-page.dash.staff-page .fq-keep { min-height: 44px; } }
+@media (max-width: 600px) {
+  body.staff-page .fq { margin: 14px 0; padding: 14px 10px 10px; border-radius: 18px; }
+  body.staff-page .fq > :is(h3, .cd-ws-sub) { padding: 0 6px; }
+  html body.customer-page.dash.staff-page .fq-options > label { flex: 1 1 40%; }
+  body.staff-page .fq-foot > .button { width: 100%; }
+}

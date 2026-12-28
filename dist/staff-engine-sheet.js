@@ -233,7 +233,7 @@ export async function defaultsView(box, { owner, changed = () => {} }) {
             words: { own: 'Set by us', same: '', odd: gone ? 'This person has no access now, so the first site owner gets the tasks' : 'This is no choice any more, so the standard counts', mark: 'set by us', back: 'Use the standard' },
             more: (entry) => (team ? '' : model.own[entry.key] ? plural(model.own[entry.key], 'customer') + (model.own[entry.key] === 1 ? ' has' : ' have') + ' a value of their own' : ''),
             change: (entry, value) => save(() => put(entry, value).then((next) => { stored(entry.key, value); return next; })), clear: (keys) => (keys[0] === 'owner' ? save(() => put(shown.find((entry) => entry.key === 'owner'), null)) : clear(keys)) }),
-          team ? el('p', { class: 'es-line' }, el('span', { text: 'Cloud applying is ' + (model.desk.cloudLive ? 'on' : 'off') + ' and the wording about account access is ' + (model.desk.accountAccessLive ? 'on' : 'off') + '. Nothing on this page changes these two.' })) : null));
+          team ? el('p', { class: 'es-line' }, el('span', { text: 'Cloud applying is ' + (model.desk.cloudLive ? 'on' : 'off') + ', emailed codes are typed ' + (model.desk.cloudCodes ? 'by the cloud browser' : 'by a person') + ', and the wording about account access is ' + (model.desk.accountAccessLive ? 'on' : 'off') + '. Nothing on this page changes these three.' })) : null));
       }))));
   }
   try { model = await api('/api/staff/engine/defaults'); draw(); }

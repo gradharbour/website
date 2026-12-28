@@ -1,7 +1,9 @@
 // ApplyJet cloud browser (Task 20; Deepak, 13 Dec 2026: "make process where you dont need physical pc to apply and also if you need
 // to apply where you take my approval for captcha or human verification"). A hosted browser session opens a Ready-to-apply role's job
-// link, fills ordinary fields from the details checklist, uploads the tailored CV, and stops. It never types a password or a code into a
-// company portal and never presses the final Submit: a person does, with "Approve and submit", and the approval is audited by name.
+// link, fills the whole form from the customer's details, uploads the tailored CV and the cover letter, and stops. What no saved answer covers is
+// never guessed: it is asked on the Apply queue page (form-questions.mjs), and the form goes on with the answer. It never types a password into a
+// company portal and never presses the final Submit: a person does, with "Approve and submit", and the approval is audited by name. A code that
+// was emailed to the customer is typed only when an owner turned cloudCodes on (applydeskCloudCode), once a session.
 //   POST /api/staff/apply-queue/:matchId/cloud/start     the person holding the role, or an owner, opens a session -> { session }
 //   GET  /api/staff/apply-queue/:matchId/cloud           owner, admin or the holder: the session and its live-view link (not stored) -> { session, liveUrl }
 //   POST /api/staff/apply-queue/:matchId/cloud/continue  "Done, continue": the person finished the step in the live view -> { session }
@@ -78,12 +80,12 @@ async function cloudWho(db, matchId) {
 // The phone alert: a staff email to the person who took the role (else the owner) and a WhatsApp message to the owner's own number.
 // kind 'needs' (reason) or 'ready'. The text names the customer, the employer and the reason; never a code, a password or a CV.
 // WhatsApp carries no link in "Ready to submit"; the email does. Failed sends are logged (name only) and never undo the session.
-async function applydeskCloudAlert(env, db, row, kind, reason, at, detail = null) {
+async function applydeskCloudAlert(env, db, row, kind, reason, at, detail = null, words = null) {
   const who = await cloudWho(db, row.match_id);
   if (!who) return;
   const link = applydeskQueueLink(env, row.match_id);
   const text = kind === 'ready' ? `Ready to submit: ${who.customer} – ${who.company}`
-    : `Needs you: ${who.customer} – ${who.company}: ${reason === 'manual' ? CLOUD_MANUAL_TEXT : APPLYDESK_REASON_TEXT[reason] || 'a person is needed'}. Open: ${link}`;
+    : `Needs you: ${who.customer} – ${who.company}: ${words || (reason === 'manual' ? CLOUD_MANUAL_TEXT : APPLYDESK_REASON_TEXT[reason] || 'a person is needed')}. Open: ${link}`;
   const queue = await stmt(db, 'SELECT taken_by, taken_at FROM applydesk_queue WHERE match_id = ?', row.match_id).first();
   const ownerEmail = await applydeskNotifyOwner(db, env);
   const to = queue && holds(queue) ? queue.taken_by : ownerEmail;
@@ -102,8 +104,8 @@ async function applydeskCloudAlert(env, db, row, kind, reason, at, detail = null
 }
 
 // The session found a human check: pause it, put the role in Needs a person with the reason, alert. note: what the person must do
-// (the form questions no saved answer covers), kept on the queue row and in the staff task.
-async function applydeskCloudPause(env, db, row, from, reason, at, note = null) {
+// (the form questions no saved answer covers), kept on the queue row and in the staff task. words: what the alert says instead of the reason.
+async function applydeskCloudPause(env, db, row, from, reason, at, note = null, words = null) {
   if (!await cloudSet(db, row.id, from, 'paused', at, { reason })) return;
   const queue = await stmt(db, 'SELECT state FROM applydesk_queue WHERE match_id = ?', row.match_id).first();
   const safe = reason === 'manual' ? 'unreadable' : reason;
@@ -111,7 +113,7 @@ async function applydeskCloudPause(env, db, row, from, reason, at, note = null) 
     try { await applydeskMove(db, env, applydeskSystem(), row.match_id, 'needs-person', { reason: safe, note: note || 'The cloud session paused for a person.' }); }
     catch (error) { console.error('ApplyJet cloud move failed:', error?.name || 'Error'); }
   }
-  await applydeskCloudAlert(env, db, row, 'needs', reason, at, note);
+  await applydeskCloudAlert(env, db, row, 'needs', reason, at, note, words);
 }
 
 // The ordinary fields from the details checklist (the same ones as the apply pack) and the tailored CV. Never a password or a code.
@@ -119,7 +121,9 @@ async function applydeskCloudInput(db, row) {
   const [match, version, permission, checklist] = await Promise.all([
     stmt(db, 'SELECT review_cv_id AS cvId FROM matches WHERE id = ?', row.match_id).first(),
     stmt(db, `SELECT v.id, v.filename, v.sha256, v.docx_key AS docxKey, v.docx_filename AS docxFilename, v.docx_sha256 AS docxSha256,
-      v.docx_bytes AS docxBytes, v.cover_letter_text AS coverLetter FROM application_cv_versions v JOIN matches m ON m.review_cv_id = v.id WHERE m.id = ?`, row.match_id).first(),
+      v.docx_bytes AS docxBytes, v.cover_letter_text AS coverLetter, p.letter_docx_name AS letterDocx, p.letter_docx_bytes AS letterDocxBytes, p.letter_docx_sha256 AS letterDocxSha256,
+      p.letter_pdf_name AS letterPdf, p.letter_pdf_bytes AS letterPdfBytes, p.letter_pdf_sha256 AS letterPdfSha256
+      FROM application_cv_versions v JOIN matches m ON m.review_cv_id = v.id LEFT JOIN cv_papers p ON p.version_id = v.id WHERE m.id = ?`, row.match_id).first(),
     stmt(db, 'SELECT profile_json FROM application_permissions WHERE candidate_id = ?', row.candidate_id).first(),
     detailsChecklist(db, row.candidate_id),
   ]);
@@ -127,9 +131,10 @@ async function applydeskCloudInput(db, row) {
   try { profile = JSON.parse(permission?.profile_json || '{}') || {}; } catch { profile = {}; }
   const text = (value) => (Array.isArray(value) ? value.map((entry) => (entry && typeof entry === 'object' ? Object.values(entry).join(' ') : String(entry))).join(', ') : String(value));
   // The checklist's merged answers: a detail the customer gave in any dashboard form (QA G17), the confirmed profile first.
-  const known = checklist.answers || profile;
+  const known = { ...profile, ...checklist.answers };
+  const bank = applydeskFormBank(known), said = { 'notice-period': bank.notice }; // "1 month", not the short form it is saved in
   const fields = checklist.items.filter((item) => item.status === 'done' && APPLYDESK_PACK_ANSWERS[item.key] && String(known[APPLYDESK_PACK_ANSWERS[item.key]] ?? '') !== '')
-    .map((item) => ({ key: item.key, label: item.label, value: text(known[APPLYDESK_PACK_ANSWERS[item.key]]) }));
+    .map((item) => ({ key: item.key, label: item.label, value: said[item.key] || text(known[APPLYDESK_PACK_ANSWERS[item.key]]) }));
   // Name and email come from the customer's own record: the same ones the team uses on any application. The email is the one on the CV.
   const person = await stmt(db, `SELECT p.name, ${applicationEmailSql('c')} AS email FROM candidates c LEFT JOIN candidate_profiles p ON p.candidate_id = c.id WHERE c.id = ?`, row.candidate_id).first();
   const name = String(person?.name || profile.name || '').trim().replace(/\s+/g, ' ');
@@ -146,9 +151,13 @@ async function applydeskCloudInput(db, row) {
   const cv = !match?.cvId || !version ? null : word
     ? { id: version.id, filename: version.docxFilename, sha256: version.docxSha256, contentType: DOCX_TYPE }
     : { id: version.id, filename: version.filename, sha256: version.sha256 };
+  // The letter as a file, for a form that asks for one: Word like the CV, else the PDF.
+  const letterFile = (kind, name, bytes, sha256) => (name && bytes <= BROWSER_CV_MAX ? { id: version.id, fileKey: letterKey(version.id, kind), filename: name, sha256, contentType: LETTER_TYPES[kind] } : null);
+  const letter = version && (letterFile('docx', version.letterDocx, version.letterDocxBytes, version.letterDocxSha256) || letterFile('pdf', version.letterPdf, version.letterPdfBytes, version.letterPdfSha256));
   // The cover letter the cloud run wrote for this CV (audit item 42): the browser puts it in an empty cover letter box, nowhere else.
-  // bank: the customer's saved answers in the words forms use, for dropdowns, radio buttons and check boxes (applydesk-forms.mjs).
-  return { fields, cv, coverLetter: version?.coverLetter || null, bank: applydeskFormBank(profile) };
+  // bank: the customer's saved answers in the words forms use, for every other question (applydesk-forms.mjs). given: what people of the team
+  // answered for this form and for the customer's forms (form-questions.mjs).
+  return { fields, cv, letter: letter || null, coverLetter: version?.coverLetter || null, bank, given: await formQuestionsGiven(db, row) };
 }
 
 // Browser minutes used today (Dublin day): each session from its start to its close, or to now while it is still open.
@@ -160,6 +169,34 @@ async function applydeskCloudMinutesUsed(db, at = now()) {
 function applydeskCloudMinutes(env) {
   const value = Number(env.APPLYDESK_BROWSER_MINUTES);
   return Number.isFinite(value) && value >= 1 && value <= 1440 ? value : CLOUD_DAY_MINUTES;
+}
+
+// A code that the employer's site emailed to the customer. Read from the customer's connected job mailbox and typed by software only when an
+// owner turned cloudCodes on, once for a session, on the site of the role or a known application system, and only a code that came after the
+// session began, from that site's own proven address (applydeskCodeFromMail). It is typed and forgotten: no table, no log, no message holds it.
+// Never at a job board, and never where the page wants proof of a human. true: typed. false: a person does it, as before.
+const CLOUD_CODE_WAITS = [1500, 2500, 4000, 5000];
+async function applydeskCloudCode(env, db, browser, row, page) {
+  if (row.route === 'job-board' || typeof browser.code !== 'function' || !(await applydeskSettings(db)).cloudCodes) return false;
+  const session = await cloudOne(db, row.id);
+  if (!session || session.code_tried_at) return false;
+  const match = await stmt(db, 'SELECT url FROM matches WHERE id = ?', row.match_id).first(), portal = applydeskCodePortal(match?.url), host = applydeskHostOf(page?.url);
+  if (!host || !applydeskCodeSender(host, portal)) return false;
+  try {
+    const account = await jobMailboxAccess(env, row.candidate_id), seen = new Set();
+    if (!account) return false;
+    for (const wait of CLOUD_CODE_WAITS) {
+      await new Promise((done) => setTimeout(done, wait));
+      const found = await applydeskCodeFromMail(env, row.candidate_id, portal, { since: Date.parse(session.created_at), account, seen });
+      if (!found) continue;
+      const at = now();
+      // Written down before it is typed: a second try would be a person's. The host only, never the code.
+      const [claimed] = await batch(db, [stmt(db, 'UPDATE applydesk_cloud_sessions SET code_tried_at = ?1, last_activity_at = ?1 WHERE id = ?2 AND code_tried_at IS NULL RETURNING id', at, row.id),
+        trackActivity(db, 'system', applydeskSystem(), 'ApplyJet used an emailed code', row.match_id, at, { candidateId: row.candidate_id, afterWrite: true, details: { host } })]);
+      return Boolean(claimed.results?.length) && await browser.code(session.provider_session_id, found.code) === true;
+    }
+  } catch (error) { console.error('ApplyJet emailed code failed:', error?.name || 'Error'); }
+  return false;
 }
 
 // Runs the session from its current page: stops on a human check (paused), at the review page (review), or hands a job-board page to the person
@@ -177,23 +214,33 @@ async function applydeskCloudDrive(env, db, browser, row, from, first = false) {
     if (await cloudSet(db, row.id, from, 'manual', at, { reason: 'manual' })) await applydeskCloudAlert(env, db, row, 'needs', 'manual', at);
     return;
   }
-  let reason = stop(await browser.look(sessionId));
-  let note = null;
-  if (!reason) {
+  // The page as it stands, and after an emailed code when it asks for one and may have it.
+  const see = async () => { const page = await browser.look(sessionId); return stop(page) === 'code' && await applydeskCloudCode(env, db, browser, row, page) ? browser.look(sessionId) : page; };
+  let page = await see();
+  let reason = stop(page), note = null, words = null;
+  // Twice at most: a code in the middle of a form, and the rest of the form after it.
+  for (let turn = 0; turn < 2 && !reason; turn++) {
     const filled = await browser.fill(sessionId, await applydeskCloudInput(db, row));
     // What went into each field is kept for the audit trail (never a secret field). A failed save never stops the session.
     try { await applydeskFormSave(db, row, filled?.typed); } catch (error) { console.error('ApplyJet form entries not saved:', error?.name || 'Error'); }
-    const page = await browser.look(sessionId);
+    const before = await browser.look(sessionId), coded = stop(before) === 'code';
+    page = coded ? await see() : before;
     reason = stop(page);
-    // A required question no saved answer covers is never guessed (audit item 45): the role waits for a person, who answers it
-    // in the live view (or asks the customer) and taps Done, continue.
-    const unanswered = Array.isArray(filled?.unanswered) ? filled.unanswered.filter((q) => typeof q === 'string' && q.trim()).slice(0, 10) : [];
-    if (!reason && unanswered.length) {
+    if (coded && !reason && turn === 0) continue;
+    if (reason) break;
+    // A required question that no saved answer covers is never guessed (audit item 45): the role waits for a person, who answers it on the
+    // Apply queue page, and the form goes on (form-questions.mjs).
+    const asks = Array.isArray(filled?.unanswered) ? filled.unanswered.filter((ask) => ask && typeof ask.key === 'string' && typeof ask.question === 'string') : [];
+    await formQuestionsSave(db, row, asks);
+    if (asks.length) {
+      const here = asks.filter((ask) => ask.kind !== 'live').length;
       reason = 'unreadable';
-      note = ('Answer in the live view (no saved answer, so nothing was guessed): ' + unanswered.map((q) => q.trim().slice(0, 120)).join('; ')).slice(0, 500);
-    } else if (!reason && page?.atReview !== true) reason = 'unreadable';
+      words = asks.length + (asks.length === 1 ? ' question to answer' : ' questions to answer');
+      note = ((here ? 'Answer in Operations, on the Apply queue page' : 'Answer in the live view') + ' (no saved answer, so nothing was guessed): ' + asks.map((ask) => ask.question.trim().slice(0, 120)).join('; ')).slice(0, 500);
+    } else if (page?.atReview !== true) reason = 'unreadable';
+    break;
   }
-  if (reason) return applydeskCloudPause(env, db, row, from, reason, now(), note);
+  if (reason) return applydeskCloudPause(env, db, row, from, reason, now(), note, words);
   const readyAt = now();
   if (await cloudSet(db, row.id, from, 'review', readyAt)) await applydeskCloudAlert(env, db, row, 'ready', null, readyAt);
 }
@@ -262,7 +309,8 @@ async function applydeskCloudContinue(env, user, matchId) {
   const session = await cloudLive(db, matchId);
   if (!session || session.state !== 'paused') fail(409, 'There is no paused session for this role.');
   const check = applydeskCloudCheck(await browser.look(session.provider_session_id));
-  if (check) {
+  // The page still wants a code: it may have come by now (applydeskCloudCode, in the run below). Anything else is still for the person.
+  if (check && !(check === 'code' && !session.code_tried_at && session.route !== 'job-board' && (await applydeskSettings(db)).cloudCodes)) {
     await stmt(db, 'UPDATE applydesk_cloud_sessions SET last_activity_at = ? WHERE id = ?', now(), session.id).run();
     fail(409, CLOUD_STILL);
   }

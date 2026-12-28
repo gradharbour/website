@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Supply Chain Planner at Fennimore Foods</title><link rel="stylesheet" href="/look.css"><script src="/controls.js" defer></script></head>
+<body><main>
+<h1>Supply Chain Planner</h1>
+<p class="note">Fennimore Foods. This employer does not exist: a practice form of GradHarbour.</p>
+<form method="post" action="/submitted">
+  <section id="one"><label class="field"><span class="name">First name *</span><input name="first" required></label>
+    <label class="field"><span class="name">Last name *</span><input name="last" required></label>
+    <label class="field"><span class="name">Email *</span><input name="email" type="email" required></label>
+    <button type="button" class="go" id="on">Continue</button></section>
+  <section id="two" hidden><h2>Enter the code we emailed you</h2><div class="code"></div></section>
+  <section id="three" hidden><label class="field"><span class="name">CV *</span><input name="cv" type="file" required></label>
+    <label class="field"><span class="name">Are you legally entitled to work in Ireland? *</span><select name="right" required><option value="">Select</option><option>Yes</option><option>No</option></select></label>
+    <label class="field"><span class="name">Current visa status *</span><select name="visa" required><option value="">Select</option><option>EU/EEA/UK citizen</option><option>Stamp 1G</option><option>Stamp 4</option></select></label>
+    <button type="submit">Submit application</button></section>
+</form>
+<script>
+  const show = (id) => { for (const part of document.querySelectorAll('section')) part.hidden = part.id !== id; };
+  const row = document.querySelector('.code');
+  for (let i = 0; i < 6; i++) row.append(Object.assign(document.createElement('input'), { maxLength: 1, inputMode: 'numeric' }));
+  row.addEventListener('input', async (event) => {
+    if (event.target.value) event.target.nextElementSibling?.focus();
+    const code = [...row.children].map((box) => box.value).join('');
+    if (code.length === 6 && (await fetch('/code', { method: 'POST', body: code })).ok) show('three');
+  });
+  document.getElementById('on').addEventListener('click', () => { if ([...document.querySelectorAll('#one input')].every((el) => el.checkValidity())) { show('two'); fetch('/send', { method: 'POST' }); } });
+</script>
+</main></body>
+</html>

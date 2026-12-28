@@ -164,7 +164,7 @@ async function engineDefaults(env) {
     odd: { ...engineOdd(engineParse(JSON.stringify(saved.customer ?? {})), engineCustomerKeys), ...engineOdd(engineParse(JSON.stringify(saved.team ?? {})), engineTeamKeys) },
     // own: how many customers have a value of their own. desk and spend: what the two other places need to be saved there (route in the list).
     own: Object.fromEntries(own.filter((item) => engineCustomerKeys.includes(ENGINE_BY_KEY.get(item.key))).map((item) => [item.key, item.n])), toolReads: agents,
-    desk: { version: versionOf('applydesk'), team: staff, cloudLive: desk.cloudLive, accountAccessLive: desk.accountAccessLive }, spend: { version: versionOf('spend'), value: spend },
+    desk: { version: versionOf('applydesk'), team: staff, cloudLive: desk.cloudLive, cloudCodes: desk.cloudCodes, accountAccessLive: desk.accountAccessLive }, spend: { version: versionOf('spend'), value: spend },
     version: row?.updatedAt ?? '', changed: row ? { updatedBy: row.updatedBy, updatedAt: row.updatedAt } : null };
 }
 
