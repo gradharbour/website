@@ -19,9 +19,18 @@ function ink(list) {
   return mark;
 }
 
+// The tabs of a menu can change height or place with no click at all (a window, a count, a letter size): then the mark is measured again.
+const watched = new WeakSet(), sizes = 'ResizeObserver' in window ? new ResizeObserver(() => placeAll()) : null;
+function watch(node) {
+  if (!sizes || watched.has(node)) return; // watching the same one twice would report it again, for ever
+  watched.add(node);
+  sizes.observe(node);
+}
+
 function place(list) {
   const tab = current(list);
   if (!tab || !tab.offsetWidth) return;
+  watch(list); watch(tab);
   const mark = ink(list);
   mark.style.width = tab.offsetWidth + 'px';
   mark.style.height = tab.offsetHeight + 'px';
@@ -66,8 +75,8 @@ document.addEventListener('pointerleave', () => { lit?.classList.remove('is-lit'
 // ---------- Header firms up after scrolling ----------
 const top = document.querySelector('.c-top');
 if (top) {
-  // A scrolled header is up to 16px lower, and the page moves up by as much. With one limit for both ways a small
-  // scroll went to and fro for ever and the whole page trembled (QA 23 Dec 2026).
+  // Only its shade changes, never its height: a header that got lower moved the page and the menu of Operations
+  // (QA 23 and 28 Dec 2026). Two limits, so that a small scroll does not go to and fro.
   const paint = () => top.classList.toggle('is-scrolled', scrollY > (top.classList.contains('is-scrolled') ? 6 : 24));
   addEventListener('scroll', paint, { passive: true });
   paint();

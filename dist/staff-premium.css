@@ -16,8 +16,8 @@ body.staff-page :is(.s-view, .d-card, .portal-panel) { scroll-margin-top: 84px; 
 body.staff-page { min-height: 100vh; min-height: 100dvh; }
 body.staff-page .shell.portal-main { width: min(1520px, calc(100% - 48px)); padding-block: 4px 40px; }
 body.staff-page #staff-loading { margin: 24px 0; }
-body.staff-page .c-top-row { min-height: 64px; }
-body.staff-page .c-top.is-scrolled .c-top-row { min-height: 56px; }
+/* One height, scrolled or not: the menu at the side is measured from this bar, so a bar that changes moves the menu (28 Dec 2026). */
+html body.customer-page.dash.staff-page .c-top .c-top-row { min-height: 56px; }
 body.staff-page .s-badge {
   margin-left: 2px; padding: 3px 7px; border-radius: 999px; background: var(--c-pill); color: var(--c-pill-ink);
   font: 700 11px/1 var(--font); letter-spacing: .01em;
@@ -43,12 +43,12 @@ html.s-side-min:not(.s-side-off) body.staff-page { --s-side-w: 76px; }
 html:not(.s-side-off) body.staff-page .s-frame { display: grid; grid-template-columns: var(--s-side-w) minmax(0, 1fr); align-items: start; }
 html:not(.s-side-off) body.staff-page .s-frame:has(.s-tabs[hidden]) { grid-template-columns: minmax(0, 1fr); }
 html:not(.s-side-off) body.staff-page .s-side {
-  position: sticky; top: var(--s-top-h, 64px); z-index: 2; display: flex; flex-direction: column; gap: 10px;
-  height: calc(100dvh - var(--s-top-h, 64px)); padding: 4px 8px 12px 16px;
+  position: sticky; top: calc(var(--s-top-h, 56px) + 2px); z-index: 2; display: flex; flex-direction: column; gap: 10px;
+  height: calc(100dvh - var(--s-top-h, 56px)); padding: 4px 8px 12px 16px;
 }
 /* All sixteen pages are in sight on a small laptop too: with a mouse the lines are lower there. What still does not fit scrolls. */
 html:not(.s-side-off) body.staff-page .s-side .s-tabs {
-  --row: clamp(30px, calc((100dvh - var(--s-top-h, 64px) - var(--below, 100px)) / 16), 44px);
+  --row: clamp(30px, calc((100dvh - var(--s-top-h, 56px) - var(--below, 100px)) / 16), 44px);
   flex: 0 1 auto; flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: 1px; min-height: 0; max-width: none; padding: 6px; border-radius: 20px;
   overflow: hidden auto; scrollbar-width: none;
 }
@@ -94,7 +94,7 @@ html.s-side-min body.staff-page .s-side .s-tabs .s-count {
 /* Behind the round button. --menu-at says how far down it stands: 0 under the top bar, 1 at the lower edge. It is dragged there, or moved with
    the arrow keys, and html.s-menu-left has it at the left. Sheets, windows and the bar of what is ticked lie over it. */
 body.staff-page .s-fab {
-  position: fixed; z-index: 28; top: calc(var(--s-top-h, 60px) + 8px + var(--menu-at, .97) * (100dvh - var(--s-top-h, 60px) - 72px)); right: 12px;
+  position: fixed; z-index: 28; top: calc(var(--s-top-h, 56px) + 8px + var(--menu-at, .97) * (100dvh - var(--s-top-h, 56px) - 72px)); right: 12px;
   display: none; place-items: center; width: 56px; height: 56px; padding: 0; cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
 }
 html body.customer-page.dash.staff-page .s-fab { border-radius: 50%; }

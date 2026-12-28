@@ -415,9 +415,7 @@ body.customer-page .c-tabs > a { position: relative; z-index: 1; }
 body.customer-page .c-tabs > .c-seg-ink { z-index: 1; }
 @media (prefers-reduced-motion: no-preference) {
   .customer-page :is(.c-icon-btn, .c-news), body.customer-page .c-top .wordmark { transition: background-color .2s var(--ease-out), transform .16s var(--ease-out); }
-  body.customer-page .c-top-row { transition: min-height .3s ease, padding .3s ease; }
 }
-body.customer-page .c-top.is-scrolled .c-top-row { min-height: 68px; }
 body.customer-page .c-top.is-scrolled :is(.c-tabs, .wordmark, .c-icons, .c-user) { box-shadow: var(--p-glass-hl), 0 10px 30px -14px rgb(10 40 34 / .35); }
 @media (max-width: 600px) { body.customer-page .c-tabs > .c-tab-ghost { display: none; } }
 
