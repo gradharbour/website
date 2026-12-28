@@ -43,6 +43,7 @@ function arrange(own) {
 }
 // The names of the groups, over the first page of each that this person has. A short menu needs none.
 function group() {
+  if (nav.querySelector('.is-carried')) return; // the names stay where they are while a page is held, or the pages would jump under the hand
   const shown = links(), starts = shown.filter((link, index) => link.dataset.group !== shown[index - 1]?.dataset.group);
   const together = shown.length > 6 && new Set(starts.map((link) => link.dataset.group)).size === starts.length;
   for (const link of nav.querySelectorAll('a')) {
