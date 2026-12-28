@@ -99,7 +99,7 @@ async function api(request, env, url) {
     if (!user) return json({ user: null });
     if (!usesDirectAccountSignIn(env)) await trackSignIn(env, user, 'platform', 'Signed in', request);
     const role = await operationsRole(env, user);
-    return json({ user: { ...user, role, can: roleCan(role), isStaff: Boolean(role), ...(isCompanyEmail(env, user.email) ? { isCompany: true } : {}), canManageAccount: !isRetiredOperator(env, user.email), ...(seenAs.has(user) ? { seeing: role } : role ? { menu: await workMenuOf(env, user), animals: await teamAnimals(env) } : {}) } });
+    return json({ user: { ...user, role, can: roleCan(role), isStaff: Boolean(role), ...(isCompanyEmail(env, user.email) ? { isCompany: true } : {}), canManageAccount: !isRetiredOperator(env, user.email), ...(seenAs.has(user) ? { seeing: role } : role ? { menu: await workMenuOf(env, user), animals: await teamAnimals(env, user) } : {}) } });
   }
   if (!user) {
     const place = mailLinkPlace(request, pathname);

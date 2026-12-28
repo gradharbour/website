@@ -923,11 +923,8 @@ async function workMenuRoute(request, env, user) {
 }
 // The animal a teammate chose as their picture (dist/staff-animals.js). Everybody on the team sees it, and only the own one can be changed.
 const WORK_ANIMALS = ['fox', 'cat', 'dog', 'panda', 'lion', 'tiger', 'bear', 'koala', 'owl', 'penguin', 'rabbit', 'frog'];
-// The ones of who is on the team now: in the answer of the log-in, so the pages do not ask for them.
-async function teamAnimals(env) {
-  const [team, rows] = await Promise.all([crmTeam(env), all(stmt(env.DB, 'SELECT email, animal FROM staff_people WHERE animal IS NOT NULL'))]), on = new Set(team.map(({ email }) => email));
-  return Object.fromEntries(rows.filter(({ email }) => on.has(email)).map(({ email, animal }) => [email, animal]));
-}
+// They come with the log-in (account-auth.mjs), so the pages do not ask for them. Somebody who left the team is not among them.
+const teamAnimals = async (env, user) => JSON.parse((await accountStanding.of(env, user)).animals || '{}');
 async function workAnimalRoute(request, env, user) {
   if (request.method !== 'PUT') fail(405, 'Use PUT for your picture.');
   const { animal, ...more } = await readJson(request, 256);
