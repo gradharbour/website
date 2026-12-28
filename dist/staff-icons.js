@@ -1,6 +1,6 @@
 // The small pictures of Operations in one place: the coloured tile beside a number or a line, and the round face with somebody's initials.
 // A new picture is one line in DRAWINGS: the path of a 24 by 24 drawing with round lines. tone: the colour of the day as it is, or violet, good, warn, rose, teal, muted
-// (icons.css has the colours). Presentation only: a screen reader hears the words beside them.
+// (part 4 of staff-look.css has the colours). Presentation only: a screen reader hears the words beside them.
 import { el } from '/staff-crm-kit.js';
 
 const DRAWINGS = {
