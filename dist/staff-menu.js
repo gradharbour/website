@@ -2,15 +2,18 @@
 // The order of the pages: they are dragged with the mouse where they stand, or put in order in the list "Arrange the menu" with a finger, the
 // mouse or two buttons. It is kept with the account (PUT /api/staff/work/menu), so it is the same on every device, and the page that stands
 // first opens first (staff-views.js).
-// The round button, which a phone always has and a computer when the person wants it: it is dragged to where it is out of the way, and opens all
-// pages in its place. Where it stands is kept on this device (staff-side.js).
+// The standard order has four groups, each with its name over its first page. An order of somebody's own keeps the names as long as the pages of
+// each group stand together.
+// A phone has a bar at its foot: four pages and More, which opens all of them. They are the first four of an order of the person's own.
+// The round button, which a phone that is turned always has and a computer when the person wants it: it is dragged to where it is out of the way,
+// and opens all pages in its place. Where it stands is kept on this device (staff-side.js).
 import { api } from '/portal-shared.js';
 import { bindTips, hideTip, openSheet } from '/dash-detail.js';
 import { el } from '/staff-crm-kit.js';
 import { workToast } from '/staff-give.js';
 
 const root = document.documentElement, side = document.getElementById('staff-side'), nav = document.getElementById('staff-tabs');
-const calm = matchMedia('(prefers-reduced-motion: reduce)'), small = matchMedia('(max-width: 720px), (max-height: 560px)');
+const calm = matchMedia('(prefers-reduced-motion: reduce)'), small = matchMedia('(max-width: 720px), (max-height: 560px)'), barred = matchMedia('(max-width: 720px)');
 const pageOf = (link) => link.hash.slice(1);
 const nameOf = (link) => link.querySelector('.s-tab-name').textContent.trim();
 const links = () => [...nav.querySelectorAll('a:not([hidden])')];
@@ -35,7 +38,18 @@ function arrange(own) {
   // A page that this person never placed, because it is new or came with another role, stands behind the one it follows in the standard order.
   STANDARD.forEach((page, index) => { if (!order.includes(page)) order.splice(index ? order.indexOf(STANDARD[index - 1]) + 1 : 0, 0, page); });
   nav.append(...order.map((page) => all.get(page)));
+  group();
   dispatchEvent(new Event('resize')); // the mark under the open page measures again (dash-premium.js)
+}
+// The names of the groups, over the first page of each that this person has. A short menu needs none.
+function group() {
+  const shown = links(), starts = shown.filter((link, index) => link.dataset.group !== shown[index - 1]?.dataset.group);
+  const together = shown.length > 6 && new Set(starts.map((link) => link.dataset.group)).size === starts.length;
+  for (const link of nav.querySelectorAll('a')) {
+    if (together && starts.includes(link)) { if (link.dataset.head !== link.dataset.group) link.dataset.head = link.dataset.group; } else if (link.dataset.head) delete link.dataset.head;
+  }
+  nav.classList.toggle('has-groups', together);
+  drawBar();
 }
 export function orderMenu(own) { kept = own ?? null; arrange(kept); }
 
@@ -66,8 +80,29 @@ async function save(order) {
 // The menu has another order now: the standard one is kept as "none", so that it stays the standard one when a page is added.
 function changed() {
   const now = links().map(pageOf), standard = STANDARD.filter((page) => now.includes(page));
+  group();
   save(now.join() === standard.join() ? null : now);
 }
+
+// ---------- The bar at the foot of a phone ----------
+const FIRST = ['my-work', 'today', 'customers', 'messages', 'tasks', 'whatsapp'];
+const more = el('button', { type: 'button', id: 'staff-bar-more', popovertarget: side.id, 'aria-label': 'More: all pages' }, drawing('M7 7h.01M17 7h.01M7 17h.01M17 17h.01'), el('span', { text: 'More' }));
+const bar = el('nav', { class: 'cp-bar s-bar', 'aria-label': 'Main pages', hidden: true });
+let drawn = '';
+function drawBar() {
+  const shown = links(), own = shown.map(pageOf), standard = own.join() === STANDARD.filter((page) => own.includes(page)).join();
+  const four = (standard ? FIRST.filter((page) => own.includes(page)).map((page) => shown[own.indexOf(page)]) : shown).slice(0, 4);
+  const waits = shown.some((link) => !four.includes(link) && link.querySelector('.s-count:not([hidden])')), here = shown.find((link) => link.hasAttribute('aria-current'));
+  const now = JSON.stringify([four.map((link) => [link.hash, link.querySelector('.s-count:not([hidden])')?.outerHTML]), here?.hash, waits]);
+  if (now === drawn) return;
+  drawn = now;
+  const at = document.activeElement?.closest?.('.s-bar a')?.hash;
+  bar.replaceChildren(...four.map((link) => el('a', { href: link.hash, 'aria-current': link === here ? 'page' : null }, link.querySelector('svg').cloneNode(true), el('span', { text: nameOf(link) }), link.querySelector('.s-count:not([hidden])')?.cloneNode(true) || null)), more);
+  more.classList.toggle('is-on', Boolean(here) && !four.includes(here));
+  more.classList.toggle('has-news', waits);
+  if (at) bar.querySelector('a[href="' + at + '"]')?.focus({ preventScroll: true });
+}
+new MutationObserver(group).observe(nav, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['aria-current', 'hidden'] });
 
 // ---------- Dragging one entry of a list ----------
 // The entry goes with the pointer and its neighbours step aside one by one. It is never taken out of the page itself, so it keeps the pointer
@@ -216,17 +251,17 @@ function openArrange(event) {
     place.replaceChildren(...Object.entries(PLACES).map(([value, words]) => new Option(words, value)));
     if (!named) { const own = new Option('Where you put it', ''); own.disabled = true; place.prepend(own); }
     place.value = named ? at + ' ' + named : '';
-    placed.hidden = !root.classList.contains('s-side-off');
+    placed.hidden = barred.matches || !root.classList.contains('s-side-off');
   };
   where();
   openSheet({ title: 'Arrange the menu', opener: event?.currentTarget, closed: () => {
     drop?.();
     list = null;
     // The menu went to another place meanwhile, and the button that opened this list went with it.
-    setTimeout(() => { if (document.activeElement === document.body || !document.activeElement.checkVisibility()) (root.classList.contains('s-side-off') ? button : arrangeIcon).focus(); });
+    setTimeout(() => { if (document.activeElement === document.body || !document.activeElement.checkVisibility()) (barred.matches ? more : root.classList.contains('s-side-off') ? button : arrangeIcon).focus(); });
   }, body: [
     el('div', { class: 's-arrange' }, small.matches ? null : el('label', {}, 'Menu', choice), placed),
-    el('p', { class: 'd-sub', text: 'Drag a page, or use the arrows. The first page opens first. The order is yours alone, on every device.' }), rows, said,
+    el('p', { class: 'd-sub', text: 'Drag a page, or use the arrows. The first page opens first, and on a phone the first four stand at the foot. The order is yours alone, on every device.' }), rows, said,
     el('button', { type: 'button', class: 'button secondary compact', text: 'Back to the standard order', onclick: () => { arrange(null); draw(); said.textContent = 'The menu has its standard order.'; changed(); } })] });
 }
 
@@ -236,15 +271,17 @@ const button = el('button', { type: 'button', id: 'staff-menu-button', class: 's
   drawing('M5 7.5h14M5 12h14M5 16.5h14'));
 const arrangeIcon = document.getElementById('staff-side-arrange');
 arrangeIcon.addEventListener('click', openArrange);
-const inPanel = el('div', { class: 's-side-foot' }, el('button', { type: 'button', class: 'button secondary compact', text: 'Arrange the menu', onclick: () => { side.hidePopover(); openArrange({ currentTarget: button }); } }), hint);
+const inPanel = el('div', { class: 's-side-foot' }, el('button', { type: 'button', class: 'button secondary compact', text: 'Arrange the menu', onclick: () => { side.hidePopover(); openArrange({ currentTarget: barred.matches ? more : button }); } }), hint);
+const headOfPanel = el('div', { class: 's-side-head' }, el('h2', { text: 'All pages' }), el('button', { type: 'button', class: 's-side-close', 'aria-label': 'Close', onclick: () => side.hidePopover() }, drawing('m7 7 10 10M17 7 7 17')));
+side.prepend(headOfPanel);
 side.append(inPanel);
-document.body.append(button);
-document.addEventListener('gh:staff-ready', () => { button.hidden = false; });
+document.body.append(button, bar);
+document.addEventListener('gh:staff-ready', () => { button.hidden = false; bar.hidden = false; group(); });
 // A page is chosen: the panel goes. So does it when an address opens a page, or Back.
 const shut = () => { if (side.matches(':popover-open')) side.hidePopover(); };
 nav.addEventListener('click', (event) => { if (event.target.closest('a')) shut(); });
 addEventListener('hashchange', shut);
-side.addEventListener('toggle', () => dispatchEvent(new Event('resize')));
+side.addEventListener('toggle', ({ newState }) => { more.classList.toggle('is-open', newState === 'open'); dispatchEvent(new Event('resize')); });
 side.addEventListener('beforetoggle', () => { let own = null; try { own = localStorage.getItem('gh-menu-button'); } catch { /* private mode */ } hint.hidden = Boolean(own); });
 
 // How far down the button stands, from its upper edge: the other way round of what staff-premium.css does with --menu-at.

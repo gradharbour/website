@@ -241,10 +241,10 @@ html body.customer-page.dash.staff-page .s-tabs a { border-radius: 10px; color: 
 html body.customer-page.dash.staff-page .s-tabs a svg { color: var(--g-accent-text); }
 html body.customer-page.dash.staff-page .s-tabs a:hover { background: var(--hover-surface); }
 html body.customer-page.dash.staff-page .s-tabs > .c-seg-ink { background: var(--g-accent); box-shadow: none; }
-html body.customer-page.dash.staff-page .s-tabs a[aria-current] { background: var(--g-accent); color: #fff; box-shadow: none; }
+html body.customer-page.dash.staff-page .s-tabs a[aria-current] { background: var(--g-accent); color: var(--g-on-accent); box-shadow: none; }
 html body.customer-page.dash.staff-page .s-tabs.has-ink > a[aria-current] { background: transparent; }
-html body.customer-page.dash.staff-page .s-tabs a[aria-current] svg { color: #fff; }
-html body.customer-page.dash.staff-page .s-side .s-tabs > a[aria-current] .s-count { background: rgb(255 255 255 / .25); color: #fff; }
+html body.customer-page.dash.staff-page .s-tabs a[aria-current] svg { color: var(--g-on-accent); }
+html body.customer-page.dash.staff-page .s-side .s-tabs > a[aria-current] .s-count { background: rgb(255 255 255 / .25); color: var(--g-on-accent); }
 
 /* ---------- Picked day and time (Support, Book a 1-on-1) ---------- */
 html body.customer-page.dash :is(#session-days, #session-times) button[aria-pressed="true"] { background: var(--g-accent); color: #fff; box-shadow: none; }

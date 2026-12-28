@@ -8,7 +8,7 @@ import { bindTips, closeSheet, openSheet } from '/dash-detail.js';
 import { customerChanged, customerDashboard, openCustomer, say, whenStaffReady } from '/staff-crm-kit.js';
 import { pick } from '/staff-pick.js';
 import { chooseLead, hasLead, leadButton, leadFilter } from '/staff-give.js';
-import { inUse, keepFocus, onScreen, onTabOpen, shortWhen, whenFree } from '/staff-desk.js';
+import { foldFilters, inUse, keepFocus, onScreen, onTabOpen, shortWhen, whenFree } from '/staff-desk.js';
 import { act, chip, drop, el, longDay, note, person, plural, shortList } from '/staff-customer-kit.js';
 import { scoreTone, scoreWord } from '/staff-scores.js';
 import { changeOf, dayBox, defaultsView, openSettings, place, problemOf, settingBox, settingsChanged, stateChip, valueText } from '/staff-engine-sheet.js';
@@ -137,8 +137,9 @@ function buildCustomers() {
   part.empty = el('p', { class: 'cd-ws-sub', role: 'status', hidden: true });
   part.more = act('Show more', () => { s.shown += ROWS; paintRows(); });
   part.bulk = el('div', { class: 'ct-bulk ctl-bulk', hidden: true, role: 'region', 'aria-label': 'Change the chosen customers' });
-  part.box = el('div', { class: 'ctl-customers' }, part.strip, part.tool, el('form', { class: 'crm-toolbar', role: 'search', onsubmit: (event) => event.preventDefault() }, el('label', {}, 'State', part.state), el('label', {}, 'Lead', part.lead), el('label', { class: 'crm-grow' }, 'Search a name', part.find)),
+  part.box = el('div', { class: 'ctl-customers' }, part.strip, part.tool, el('form', { class: 'crm-toolbar', role: 'search', onsubmit: (event) => event.preventDefault() }, el('label', { class: 'crm-grow' }, 'Search a name', part.find), el('label', {}, 'State', part.state), el('label', {}, 'Lead', part.lead)),
     el('div', { class: 'd-table-wrap ctl-wrap' }, part.table), part.empty, part.more, part.bulk);
+  part.count = foldFilters(part.box.querySelector('.crm-toolbar'), () => [part.state.value, part.lead.value].filter(Boolean).length);
 }
 
 function paintStrip() {
@@ -185,6 +186,7 @@ function paint() {
   if (!part.box.isConnected) root.replaceChildren(part.box);
   part.state.value = s.state;
   s.lead = leadFilter(part.lead, s.rows, s.lead);
+  part.count();
   paintStrip(); paintTool(); paintRows();
 }
 function setFilter(state) { s.state = state; s.shown = ROWS; paint(); }

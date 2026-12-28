@@ -7,6 +7,7 @@
 //   role(row), task(row), mail(row)  open one line }
 import { ring } from '/board-parts.js';
 import { chart, plotOf } from '/staff-charts.js';
+import { icon } from '/staff-icons.js';
 import { chip, dayLabel, dublinDay, el } from '/staff-crm-kit.js';
 import { facts, line, meter, note, part, plural, shortList, stageChip, when } from '/staff-customer-kit.js';
 
@@ -19,13 +20,13 @@ const ago = (days) => (days === 0 ? 'today' : days === 1 ? 'yesterday' : days + 
 
 // ---------- The four numbers ----------
 export function boardTiles({ totals }, how) {
-  const tile = (label, value, detail, filter) => {
-    const kids = [el('span', { class: 'cb-tile-name', text: label }), el('strong', { text: number(value) }), el('span', { class: 'cb-tile-more', text: detail })];
+  const tile = (label, value, detail, filter, picture) => {
+    const kids = [el('span', { class: 'cb-tile-name', text: label }), el('strong', { text: number(value) }), el('span', { class: 'cb-tile-more', text: detail }), icon(...picture)];
     return value ? el('button', { type: 'button', class: 'cb-tile', 'data-tile': filter, 'aria-label': label + ': ' + value + '. ' + detail + '. Open the list', onclick: () => how.list(label, filter) }, kids) : el('div', { class: 'cb-tile', 'data-tile': filter }, kids);
   };
   return el('div', { class: 'cb-tiles', role: 'group', 'aria-label': 'The applications in numbers' },
-    tile('Applications sent', totals.sent, number(totals.month) + ' this month', 'applied'), tile('Interview stage', totals.interview, totals.interviews === totals.interview ? 'At an interview now' : number(totals.interviews) + ' since the start', 'interview-now'),
-    tile('Offers', totals.offers, totals.offerFrom ? 'Newest: ' + totals.offerFrom : 'None yet', 'offer'), tile('Awaiting reply', totals.waiting, totals.waiting ? 'Oldest sent ' + ago(totals.waitingDays) : 'Nothing waits', 'quiet'));
+    tile('Applications sent', totals.sent, number(totals.month) + ' this month', 'applied', ['sent']), tile('Interview stage', totals.interview, totals.interviews === totals.interview ? 'At an interview now' : number(totals.interviews) + ' since the start', 'interview-now', ['calendar', 'warn']),
+    tile('Offers', totals.offers, totals.offerFrom ? 'Newest: ' + totals.offerFrom : 'None yet', 'offer', ['star', 'good']), tile('Awaiting reply', totals.waiting, totals.waiting ? 'Oldest sent ' + ago(totals.waitingDays) : 'Nothing waits', 'quiet', ['clock', 'violet']));
 }
 
 // ---------- Today ----------

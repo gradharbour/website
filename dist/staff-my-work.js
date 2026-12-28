@@ -327,7 +327,7 @@ function build() {
   const kinds = me.can.has('ops') ? FILTERS : FILTERS.filter(([key]) => ['all', 'tasks', me.can.has('apply') ? 'roles' : 'messages'].includes(key));
   const choose = (key) => { filter = key; paint(); };
   parts = {
-    day: el('span', { class: 'd-sub' }), stamp: el('span', { class: 'd-sub' }), refresh: el('button', { type: 'button', class: 'button secondary compact', text: 'Refresh', onclick: () => { old.all = true; read(); } }),
+    day: el('span', { class: 'd-sub' }), stamp: el('span', { class: 'd-sub' }), refresh: el('button', { type: 'button', class: 'button secondary compact lk-refresh', text: 'Refresh', onclick: () => { old.all = true; read(); } }),
     counts: el('p', { class: 'wk-counts' }), limit: el('p', { class: 'wk-limit' }), notes: el('div', { class: 'wk-notes' }), said: el('p', { class: 'portal-feedback', role: 'status', tabindex: '-1', hidden: true }), body: el('div', { class: 'wk-body' }), bar: el('div', { class: 'wk-bar g-float', role: 'group', 'aria-label': 'The chosen lines', hidden: true }),
     seg: el('div', { class: 'crm-seg wk-seg', role: 'group', 'aria-label': 'Show' }, kinds.map(([key, text]) => el('button', { type: 'button', 'data-key': key, text, onclick: () => choose(key) }))),
     select: el('select', { 'aria-label': 'Show', class: 'wk-pick', onchange: ({ target }) => choose(target.value) }, kinds.map(([value, text]) => el('option', { value, text }))),

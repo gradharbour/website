@@ -1,10 +1,11 @@
 /* The customer's dashboard: a plain white or black page, cards whose edge catches the light like the glass of iOS, bars that blur what goes by under
    them, and the Overview laid out as the dashboard of Operations. It loads before glass.css, which has the tokens; the selectors here are one step
-   stronger where both speak. Only dashboard.html loads it. Contrast is read by server/check-customer-look.mjs. */
+   stronger where both speak. dashboard.html and staff.html load it. Contrast is read by server/check-customer-look.mjs. */
 
 /* ---------- The colours ---------- */
-/* --k filled buttons with white words, --k-press the same under the mouse, --k-text words and icons, --k-rgb the same as --k for tints. */
-:root { --k: #0071e3; --k-press: #0062c4; --k-text: #005cb8; --k-rgb: 0 113 227; }
+/* --k filled buttons with white words, --k-press the same under the mouse, --k-text words and icons, --k-rgb the same as --k for tints,
+   --k-ink the words on --k, --k-fill the shaded surface of what is chosen. Operations has more colours: staff-look.css, part 1. */
+:root { --k: #0071e3; --k-press: #0062c4; --k-text: #005cb8; --k-rgb: 0 113 227; --k-ink: #fff; --k-fill: linear-gradient(180deg, var(--k), var(--k-press)); }
 :root[data-theme="dark"] { --k-text: #8cc5ff; }
 
 html:root[data-theme] body.customer-page.dash {
@@ -42,12 +43,12 @@ html:root[data-theme] body.customer-page.dash .customer-content :is(.d-card, .po
 html:root[data-theme] body.customer-page.dash .customer-content .d-card { padding: 15px 20px; }
 html:root[data-theme] body.customer-page.dash .customer-content .d-card.cp-list { padding-block: 8px; }
 html:root[data-theme] body.customer-page.dash .customer-content .cp-list.cp-form { padding-block: 16px 8px; }
-html:root[data-theme] body.customer-page.dash .c-user .c-avatar { background: linear-gradient(160deg, var(--k), var(--k-press)); color: #fff; }
+html:root[data-theme] body.customer-page.dash .c-user .c-avatar { background: var(--k-fill); color: var(--k-ink); }
 html:root[data-theme] body.customer-page.dash :is(.c-icons, .c-user, .c-tabs, .c-top .wordmark, .c-range) { border: 1px solid var(--cg-rim); box-shadow: var(--cg-shadow); }
 /* Where you are, in blue. */
-html:root[data-theme] body.customer-page.dash .c-tabs > .c-seg-ink { background: linear-gradient(180deg, var(--k), var(--k-press)); box-shadow: inset 0 1px 1px rgb(255 255 255 / .45), inset 0 -1px 1px rgb(255 255 255 / .15), 0 8px 18px -8px rgb(var(--k-rgb) / .8); }
+html:root[data-theme] body.customer-page.dash .c-tabs > .c-seg-ink { background: var(--k-fill); box-shadow: inset 0 1px 1px rgb(255 255 255 / .45), inset 0 -1px 1px rgb(255 255 255 / .15), 0 8px 18px -8px rgb(var(--k-rgb) / .8); }
 html:root[data-theme] body.customer-page.dash :is(.button.primary, button.primary) { box-shadow: inset 0 1px 1px rgb(255 255 255 / .4), 0 8px 18px -10px rgb(var(--k-rgb) / .8); }
-html:root[data-theme] body.customer-page.dash .c-tabs > a[aria-current] { color: #fff; }
+html:root[data-theme] body.customer-page.dash .c-tabs > a[aria-current] { color: var(--k-ink); }
 html:root[data-theme] body.customer-page.dash .c-tabs:not(.has-ink) > a[aria-current] { background: var(--k); }
 html:root[data-theme] body.customer-page.dash :is(#session-days, #session-times) button:not([aria-pressed="true"]) { background: var(--cg-row); }
 .customer-page.dash .c-nav-count { background: #d70015; color: #fff; }
@@ -119,7 +120,7 @@ html:root[data-theme] body.customer-page.dash #customer-home .c-next-item { min-
 .customer-page #customer-home .c-next-list > li + li, .customer-page #customer-home .cp-lines > li + li { border-top: 1px solid var(--cg-hair); }
 .customer-page #customer-home .c-next-text strong { font: 620 15px/1.35 var(--font); }
 .customer-page #customer-home .c-next-text span { color: var(--muted); font-size: 13.5px; }
-.customer-page #customer-home .c-next-item.is-key .cp-ico { background: var(--k); color: #fff; }
+.customer-page #customer-home .c-next-item.is-key .cp-ico { background: var(--k); color: var(--k-ink); }
 .customer-page #customer-home .cp-line { min-height: 54px; padding: 8px; margin-inline: -8px; width: calc(100% + 16px); border-radius: 14px; }
 @media (hover: hover) and (pointer: fine) { html:root[data-theme] body.customer-page.dash #customer-home :is(.c-next-item, .cp-line):hover { background: var(--cg-row); } }
 .customer-page .cp-line > .cp-ico { flex: none; }

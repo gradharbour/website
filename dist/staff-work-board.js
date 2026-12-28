@@ -317,6 +317,7 @@ function build() {
   const [person, personBox] = field('Person', 'person'), [by, byBox] = field('Given by', 'by'), [kind, kindBox] = field('Kind', 'kind'), [done, doneBox] = field('Done', 'done');
   parts = { person, by, kind, done, sub: el('span', { class: 'd-sub' }), refresh: act('Refresh', () => { stale.add('all'); read(); }), said: el('p', { class: 'portal-feedback', role: 'status', hidden: true }), foot: el('div'), bar: el('div', { class: 'wk-bar g-float', role: 'group', 'aria-label': 'The chosen cards', hidden: true }),
     pick: el('select', { class: 'wk-pick', 'aria-label': 'Which column', onchange: ({ target }) => { now = target.value; paint(); } }), board: el('div', { class: 'crm-board wb-board', role: 'group', 'aria-label': 'The work, by where it stands' }) };
+  parts.refresh.classList.add('lk-refresh');
   by.append(option('', 'Anyone'), option('me', 'Me'));
   done.append(...TIMES.map(([value, text]) => option(value, text)));
   root.replaceChildren(el('div', { class: 'wk-head' }, el('h2', { id: 'work-board-title' }, 'Board ', helpButton('board'), ' ', parts.sub), workSwitch('board'), el('div', { class: 'wk-tools' }, parts.refresh)),

@@ -6,7 +6,7 @@
 (() => {
   'use strict';
 
-  const CHOICE = 'gh-staff-side', PLACE = 'gh-menu-button'; // "open", "min" or "float"; "right 0.97": the side, and how far down
+  const CHOICE = 'gh-staff-side', PLACE = 'gh-menu-button', LOOK = 'gh-staff-colour'; // "open", "min" or "float"; "right 0.97": the side, and how far down
   const root = document.documentElement;
   const narrow = matchMedia('(max-width: 1023px)');
   const small = matchMedia('(max-width: 720px), (max-height: 560px)');
@@ -42,11 +42,15 @@
       entry.toggleAttribute('data-tip-side', min);
     }
   }
+  // The colour of Operations (Settings > Colour, staff-colours.js). Blue is none of the others, so nothing is kept for it.
+  const colour = (name) => { if (name !== 'blue' && /^[a-z]{2,12}$/.test(name || '')) root.dataset.look = name; else delete root.dataset.look; };
+  colour(kept(LOOK));
   apply();
   narrow.addEventListener('change', apply);
   small.addEventListener('change', apply);
-  // staff-menu.js: { choice } or { place }.
+  // staff-menu.js: { choice } or { place }; staff-colours.js: { colour }.
   addEventListener('gh:menu', ({ detail }) => {
+    if ('colour' in detail) { keep(LOOK, detail.colour); colour(detail.colour); }
     if (detail.choice) keep(CHOICE, choice = detail.choice);
     if (detail.place) keep(PLACE, place = detail.place);
     apply();
@@ -55,6 +59,7 @@
   addEventListener('storage', (event) => {
     if (event.key === CHOICE) choice = event.newValue;
     else if (event.key === PLACE) place = event.newValue;
+    else if (event.key === LOOK) return colour(event.newValue);
     else return;
     apply();
   });

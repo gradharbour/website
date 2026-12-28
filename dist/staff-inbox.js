@@ -100,7 +100,7 @@ function startAllInOne(session) {
   const waiting = el('strong', { text: '0' });
   const onlyWaiting = el('button', { type: 'button', class: 'ct-flag crm-stay', 'data-tone': 'warn', 'aria-pressed': 'false' }, 'Needs a reply ', waiting);
   const onlyMine = el('button', { type: 'button', class: 'ct-flag crm-stay', 'aria-pressed': 'false', text: 'Mine' });
-  const refresh = el('button', { type: 'button', class: 'button secondary crm-stay', text: 'Refresh', onclick: () => { say(notice, ''); loadVisible(); } });
+  const refresh = el('button', { type: 'button', class: 'button secondary crm-stay lk-refresh', text: 'Refresh', onclick: () => { say(notice, ''); loadVisible(); } });
   const notice = el('p', { class: 'portal-feedback', id: 'unified-feedback', role: 'status', tabindex: '-1', hidden: true });
   const problem = el('p', { class: 'portal-feedback', role: 'status', hidden: true });
   const list = el('ul', { class: 'wa-chats crm-chats' });

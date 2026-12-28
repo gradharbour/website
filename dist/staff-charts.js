@@ -1,7 +1,8 @@
 // One drawing for every graph of Operations: columns over weeks or days, and lying bars for steps, people or a ranking. Plain boxes by DOM calls.
 // A column or a row is one button that opens the list of exactly the things it counts (open), so a number can always be checked. One at zero, or
-// one without a list, is no button. Of two parts the second is a part of the first ("Answered" of "Sent"): the whole bar is soft blue and its
-// foot is full blue. Only two things that hold nothing of each other (apart) are two bars, each with its own list. The round button in the head
+// one without a list, is no button. Of two parts the second is a part of the first ("Answered" of "Sent"): in columns it stands beside the first,
+// in a lying bar it lies in it. Only two things that hold nothing of each other (apart) are two bars, each with its own list. The colours are
+// --lk-first and --lk-second in staff-look.css. The round button in the head
 // shows the same numbers as a table, where each number of each part is a button too.
 // All sizes are shares of the place there is, so nothing is measured: a graph that is drawn while its page is hidden is right when it opens.
 import { bindTips, hideTip, showTip } from '/dash-detail.js';
@@ -57,12 +58,15 @@ export function plotOf({ id, label = null, parts, rows, open = null, lying = fal
     const all = row.n[at];
     if (!all) return lying ? null : el('span', { class: 'ch-none' });
     const inside = parts[1] && !apart ? row.n[1] / all : 0;
-    return share('--h', all / top, el('span', { class: 'ch-bar', 'data-tone': apart && at ? 'rest' : parts[1] && !apart ? 'soft' : 'main' }, inside ? share('--p', inside, el('span', { class: 'ch-part' })) : null));
+    const tall = (side) => share('--h', all / top, el('span', { class: 'ch-bar', 'data-tone': apart && at ? 'rest' : parts[1] && !apart ? 'soft' : 'main' }, side));
+    if (lying) return tall(inside ? share('--p', inside, el('span', { class: 'ch-part' })) : null);
+    return tall(null);
   };
+  const beside = (row) => (!lying && parts[1] && !apart && row.n[1] ? share('--h', row.n[1] / top, el('span', { class: 'ch-part' }, dense ? null : el('i', { text: number(row.n[1]) }))) : null);
   const part = side || ((row) => (parts[1] && !apart && row.n[0] ? row.n[1] ? percent(row.n[1], row.n[0]) + ' ' + parts[1].name.toLowerCase() : 'none ' + parts[1].name.toLowerCase() : ''));
   const name = (row, index) => el('span', { class: 'ch-label', 'aria-hidden': 'true', text: dense && index % Math.ceil(rows.length / 6) ? '' : isNow(row) && !lying ? row.from === row.to ? 'Today' : 'This week' : row.label ?? row.name });
   const cell = (row, index, at) => {
-    const text = says(row, parts, apart ? at : undefined), room = share('--h', row.n[at] / top, el('span', { class: 'ch-room' }, !lying && row.n[at] && (!dense || row.n[at] === most) ? el('b', { text: number(row.n[at]) }) : null, bar(row, at)));
+    const text = says(row, parts, apart ? at : undefined), room = share('--h', row.n[at] / top, el('span', { class: 'ch-room' + (!lying && parts[1] && !apart ? ' is-pair' : '') }, !lying && row.n[at] && (!dense || row.n[at] === most) ? el('b', { text: number(row.n[at]) }) : null, bar(row, at), beside(row)));
     return tip(press(text, open && row.n[at] ? () => open(row, apart ? at : 0) : null, { class: 'ch-cell' }, lying ? [apart ? null : name(row, index), room, el('span', { class: 'ch-side' }, el('b', { text: number(row.n[at]) }), part(row) ? el('span', { class: 'ch-share', text: part(row) }) : null)] : [room, name(row, index)]), text);
   };
   const plot = el('ol', { class: 'ch-plot' + (dense ? ' is-dense' : '') + (!dense && rows.length > 7 ? ' is-many' : '') + (apart ? ' is-apart' : '') + (side ? ' has-share has-side' : parts[1] && !apart ? ' has-share' : ''), 'aria-label': label }, rows.map((row, index) => el('li', { class: isNow(row) ? 'is-now' : null },

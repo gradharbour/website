@@ -169,6 +169,7 @@ function build() {
     sub: el('span', { class: 'd-sub' }), stamp: el('span', { class: 'd-sub tw-stamp', role: 'status' }), refresh: act('Refresh', () => read()), said: el('p', { class: 'portal-feedback', role: 'status', hidden: true }),
     pick: el('select', { class: 'wk-pick', 'aria-label': 'Whose column', onchange: ({ target }) => { now = target.value; paint(); } }), graph: el('div', { class: 'tw-graph' }), board: el('div', { class: 'crm-board tw-board', role: 'group', 'aria-label': 'The team, one column for each person' }),
   };
+  parts.refresh.classList.add('lk-refresh');
   root.replaceChildren(el('div', { class: 'wk-head' }, el('h2', { id: 'team-work-title' }, 'Team ', helpButton('team-work'), ' ', parts.sub), workSwitch('team'), el('div', { class: 'wk-tools' }, parts.stamp, parts.refresh, el('button', { type: 'button', class: 'button primary compact', text: 'Share out', onclick: ({ currentTarget }) => openShare(currentTarget) }))), parts.said, parts.graph, parts.pick, parts.board);
 }
 function stamp() {

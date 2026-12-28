@@ -9,7 +9,7 @@ import { PLACES } from '/staff-lists.js';
 import { pick } from '/staff-pick.js';
 import { LEVELS, jobRequests } from '/staff-jobs-ask.js';
 import { linkScores } from '/staff-jobs-score.js';
-import { onNews } from '/staff-desk.js';
+import { foldFilters, onNews } from '/staff-desk.js';
 import { helpButton } from '/staff-help.js';
 import { chip, copy, customerChanged, dayLabel, dublinDay, el, openCustomer, realName, roleAddress, say, when, whenStaffReady, whenViewOpens } from '/staff-crm-kit.js';
 
@@ -112,6 +112,7 @@ function start(session) {
   const show = el('select', { name: 'status' }, el('option', { value: 'open', text: 'Open jobs' }), el('option', { value: 'closed', text: 'Closed jobs' }), el('option', { value: 'dropped', text: 'Taken out' }));
   const jobForm = el('form', { class: 'crm-toolbar', id: 'jf-search', role: 'search', 'aria-label': 'Find a job' }, el('label', { class: 'crm-grow' }, 'Search', search),
     employer, place, el('label', {}, 'Level', level), el('label', {}, 'Show', show), el('button', { type: 'submit', class: 'button secondary', text: 'Search' }));
+  const countFilters = foldFilters(jobForm, () => [employer.field.value, place.field.value, level.value, show.value !== 'open'].filter(Boolean).length);
   const askJobs = asker();
   let jobsShown = 0;
 
@@ -253,6 +254,7 @@ function start(session) {
   }
 
   function loadJobs(next = false) {
+    countFilters();
     const params = new URLSearchParams();
     const asked = { q: search.value.trim(), employer: employer.field.value.trim(), level: level.value, place: place.field.value.trim(), customer: forWhom.field.value };
     for (const [name, text] of Object.entries(asked)) if (text) params.set(name, text);
@@ -481,6 +483,7 @@ function start(session) {
   }
   more.hidden = peopleMore.hidden = true;
   const refresh = action('Refresh', () => (!links.box.hidden ? links.read() : parts.people[1].hidden ? (who() && part !== 'all' ? loadFits() : loadJobs()) : loadPeople()));
+  refresh.classList.add('lk-refresh');
   root.replaceChildren(el('h2', { text: 'Jobs found' }, helpButton('jobs-found')), status, refresh, tabs, feedback, ...Object.values(parts).map(([, box]) => box));
   // What a colleague, the check or Scrape Studio changed: the part that is on screen is read again, when nobody is at work in it.
   onNews(root, { key: 'jobs-found', drawn: jobs, read: (free) => (parts.jobs[1].hidden || !who() || part === 'all' || jobs.querySelector('details[open]') ? null : loadFits(false, free)),
