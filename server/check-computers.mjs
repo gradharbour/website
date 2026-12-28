@@ -87,12 +87,30 @@ assert.match(await (await raw('/api/agent/join/' + 'x'.repeat(43) + '/windows'))
 await call('/api/agent/join/' + 'x'.repeat(43), {}, 404);
 assert.equal((await call('/api/agent/join/' + first.ticket)).state, 'open');
 
+// ---------- The steps of adding it, as the computer tells them ----------
+const tell = (ticket, step, more = {}, status) => post('/api/agent/join/' + ticket + '/step', {}, { step, ...more }, status);
+const joining = async (who = owner) => (await call(LIST, { headers: who })).joining;
+assert.deepEqual([Object.keys((await joining())[0].steps), (await joining())[0].id, (await joining(mate)).length], [['opened'], first.id, 0], 'opened there, and nobody else but the owners hears of it');
+await tell(first.ticket, 'python');
+await tell(first.ticket, 'office', { stuck: 'LibreOffice is missing. ' + 'x'.repeat(400) });
+assert.deepEqual([(await joining())[0].stuck.step, (await joining())[0].stuck.asks, (await joining())[0].stuck.text.length], ['office', false, 200]);
+await tell(first.ticket, 'office');
+assert.deepEqual([(await joining())[0].stuck, Object.keys((await joining())[0].steps)], [null, ['opened', 'python', 'office']], 'a step that is finished takes away what stopped it');
+await tell(first.ticket, 'root', {}, 422);
+await tell('x'.repeat(43), 'python', {}, 404);
+await call('/api/agent/join/' + first.ticket + '/step', {}, 405);
+
 // ---------- An owner's computer counts at once, one line makes one computer ----------
 const key1 = newKey();
 assert.deepEqual(await join(first.ticket, key1, 'Desk PC'), { name: 'owner-desk-pc', state: 'allowed' });
 assert.deepEqual(await join(first.ticket, key1, 'Desk PC', 200), { name: 'owner-desk-pc', state: 'allowed' }, 'the same code again gets the same answer');
 await join(first.ticket, newKey(), 'Thief', 409);
 assert.match(await (await raw('/api/agent/join/' + first.ticket + '/windows')).text(), /was used already/);
+await tell(first.ticket, 'login', { stuck: 'Log in to Claude', asks: true }); // the ticket was used, and still tells the steps, for a day
+assert.deepEqual([(await joining())[0].name, (await joining())[0].stuck.asks, Boolean((await joining())[0].steps.joined)], ['owner-desk-pc', true, true]);
+put('UPDATE agent_invites SET made_at = ? WHERE id = ?', minutes(-1500), first.id);
+await tell(first.ticket, 'login', {}, 404);
+assert.equal((await joining()).length, 0);
 await call('/api/agent/join/' + first.ticket + '/app', {}, 404); // a line from a shell history or a screenshot loads no program either
 // The answer to the first line was lost, so the person makes a new one. The same computer stays one computer, under the name that it has.
 const again = await line(owner);
@@ -181,6 +199,40 @@ const busy = await row('mate-macbook-von-mate', mate);
 assert.deepEqual([busy.now.name, busy.now.step, busy.on, busy.mine, busy.may], ['Aoife', 'write', true, true, true]);
 assert.equal((await row('mate-macbook-von-mate', other)).may, false);
 
+// ---------- A customer who is kept for one computer ----------
+{
+  await call(LIST + '/owner-desk-pc', { method: 'PATCH', headers: owner, data: { works: 'auto' } });
+  put("DELETE FROM engine_orders"); put("DELETE FROM agent_leases"); put("DELETE FROM engine_runs WHERE state = 'working'");
+  const saved = () => ({ ...get("SELECT running, daily_cap AS cap, computer, version FROM applydesk_autopilot WHERE candidate_id = 'brian'") });
+  const switchTo = (data, status) => call('/api/staff/candidates/brian/autopilot', { method: 'PUT', headers: mate, data: { version: saved().version, ...data } }, status);
+  await switchTo({ action: 'cap', dailyCap: 5, computer: 'nobody-pc' }, 422);
+  await switchTo({ action: 'cap', dailyCap: 5, computer: 'owner-desk-pc' });
+  assert.deepEqual([saved().cap, saved().computer], [5, 'owner-desk-pc']);
+  await switchTo({ action: 'cap', dailyCap: 6 });
+  assert.deepEqual([saved().cap, saved().computer], [6, 'owner-desk-pc'], 'who sends no computer changes none');
+  const elsewhere = async (key) => (await agent('roster', key)).people.find((person) => person.candidateId === 'brian').elsewhere;
+  await agent('me', key1);
+  assert.deepEqual([await elsewhere(key2), await elsewhere(key1)], [true, false]);
+  await order('o3');
+  assert.equal((await beat(key2, { take: 5 })).orders.length, 0, 'the other computer leaves it');
+  assert.match((await lease(key2, 'brian', 'find', 409)).error, /kept for owner-desk-pc/);
+  put("UPDATE agent_keys SET last_seen_at = ? WHERE name = 'owner-desk-pc'", minutes(-9)); // it is off: nobody waits for it
+  assert.equal(await elsewhere(key2), false);
+  assert.equal((await beat(key2, { take: 5 })).orders.length, 1);
+  await agent('me', key1);
+  await lease(key2, 'brian', 'find'); // what it was given it finishes, although the other one is on again
+  await beat(key2, { take: 0, problem: limit });
+  put("DELETE FROM agent_leases");
+  await beat(key2, { problem: null });
+  await beat(key1, { problem: limit });
+  assert.equal(await elsewhere(key2), false, 'a computer that can not work keeps nobody waiting');
+  await beat(key1, { problem: null });
+  assert.equal(await elsewhere(key2), true);
+  await switchTo({ action: 'cap', dailyCap: 6, computer: null });
+  assert.equal(await elsewhere(key2), false);
+  put("DELETE FROM engine_orders"); put("DELETE FROM agent_leases");
+}
+
 // ---------- The key renews itself ----------
 const renewed = newKey();
 await agent('me/key', key1, { method: 'POST', data: { code: sha(renewed) } });
@@ -236,10 +288,24 @@ page.button('Windows').click();
 await page.until(() => page.document.querySelector('.cp-code'), 'the line');
 const shown = page.document.querySelector('.cp-code').value;
 assert.match(shown, /^irm https:\/\/gradharbour\.example\/api\/agent\/join\/[^/]+\/windows \| iex$/);
-await join(shown.match(/join\/([^/]+)/)[1], newKey(), 'Office');
+const newest = shown.match(/join\/([^/]+)/)[1], office = newKey(), stepsNow = () => page.document.querySelector('.ck-list').children.map((row) => row.getAttribute('data-tone')).join(' ');
+assert.equal(stepsNow(), 'wait wait wait wait wait wait wait wait wait');
+await raw('/api/agent/join/' + newest + '/windows');
+await tell(newest, 'python');
+await tell(newest, 'office', { stuck: 'LibreOffice is missing.' });
 await new Promise((resolve) => setTimeout(resolve, 3500)); // the window looks every four seconds
-await page.until(() => /Office is added/.test(page.document.body.textContent), 'the window says that the computer is there');
-assert.match(at$('computer-list').textContent, /Office.*Not seen yet.*Yours · Windows/s);
+await page.until(() => /It stopped\./.test(page.document.body.textContent), 'the window says that it stopped');
+assert.equal(stepsNow(), 'good good bad wait wait wait wait wait wait');
+assert.match(at$('computer-list').textContent, /New Windows computer Stopped.*LibreOffice: LibreOffice is missing\./s, 'and so does the list');
+for (const step of ['office', 'claude', 'program']) await tell(newest, step);
+await join(newest, office, 'Office');
+for (const step of ['login', 'test']) await tell(newest, step);
+await agent('me', office);
+await new Promise((resolve) => setTimeout(resolve, 3500));
+await page.until(() => /Office is added and works/.test(page.document.body.textContent), 'the window says that the computer is there');
+assert.equal(stepsNow(), 'good good good good good good good good good');
+assert(!at$('computer-list').textContent.includes('New Windows computer'));
+assert.match(at$('computer-list').textContent, /Office.*It waits for work.*Yours · Windows/s);
 page.button('Remove', at$('computer-list').children.find((row) => row.textContent.startsWith('Office'))).click();
 await page.until(() => at$('computer-feedback').textContent === 'Office is removed.', 'it is taken away');
 // What stops a computer and when it goes on are two sentences.

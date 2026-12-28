@@ -144,6 +144,8 @@ async function boardAnswer(env, customer, lead) {
     ask(`SELECT c.id, sp.weekly_goal AS goal, COALESCE(p.daily_cap, ${AUTOPILOT_DEFAULT_CAP}) AS cap, p.running, p.paused_until AS pausedUntil, e.settings_json AS settings, ${who.one ? "CASE WHEN json_valid(v.profile_json) THEN json_extract(v.profile_json, '$.locations') END" : 'NULL'} AS places,
         EXISTS (SELECT 1 FROM customer_services y WHERE y.candidate_id = c.id AND y.removed_at IS NULL AND y.expires_on >= :1) AS live,
         (SELECT r.finished_at FROM applydesk_runs r WHERE r.candidate_id = c.id ORDER BY r.finished_at DESC LIMIT 1) AS lastRun,
+        ${who.one ? `(SELECT json_object('step', r.step, 'done', r.done, 'total', r.total, 'computer', COALESCE(k.label, r.agent)) FROM engine_runs r LEFT JOIN agent_keys k ON k.name = r.agent WHERE r.candidate_id = c.id AND r.state = 'working')` : 'NULL'} AS work,
+        ${who.one ? "(SELECT COUNT(*) FROM applydesk_queue q WHERE q.candidate_id = c.id AND q.state = 'ready-to-decide')" : 'NULL'} AS ready, ${who.one ? "(SELECT COUNT(*) FROM applydesk_queue q WHERE q.candidate_id = c.id AND q.state = 'needs-person')" : 'NULL'} AS needs,
         c.id IN (SELECT candidate_id FROM engine_runs WHERE state = 'working') AS working, c.id IN (SELECT candidate_id FROM engine_orders WHERE kind = 'run' AND state IN ('waiting', 'taken') AND expires_at > :2) AS asked
       FROM candidates c LEFT JOIN candidate_search_preferences sp ON sp.candidate_id = c.id LEFT JOIN applydesk_autopilot p ON p.candidate_id = c.id LEFT JOIN engine_settings e ON e.candidate_id = c.id
         LEFT JOIN application_permissions v ON v.candidate_id = c.id
@@ -163,7 +165,7 @@ async function boardAnswer(env, customer, lead) {
     const goal = row.live ? row.goal || 0 : 0, { sent = 0, today: sentToday = 0, week: sentWeek = 0, waiting = 0, interview = 0, offers = 0 } = counted.get(row.id) || {}, own = engineParse(row.settings);
     counted.delete(row.id);
     return { id: row.id, sent, today: sentToday, week: sentWeek, waiting, interview, offers, goal, ...boardDayGoal(row, goal, forAll, own), lastRun: row.lastRun, pausedUntil: row.pausedUntil,
-      nextRun: row.running ? boardNextRun(row, engineMerge(forAll, own), looks[0], clock) : null, ...(who.one ? { places: row.places || '' } : {}) };
+      nextRun: row.running ? boardNextRun(row, engineMerge(forAll, own), looks[0], clock) : null, ...(who.one ? { places: row.places || '', work: jsonOr(row.work, null), ready: row.ready, needs: row.needs } : {}) };
   });
   // Somebody without a service or a switch who applied before.
   const others = [...counted].map(([id, { sent, today: sentToday, week: sentWeek, waiting, interview, offers }]) => ({ id, sent, today: sentToday, week: sentWeek, waiting, interview, offers, goal: 0, goalDay: 0, goalOwn: null, goalAuto: 0, lastRun: null, pausedUntil: null, nextRun: null }));

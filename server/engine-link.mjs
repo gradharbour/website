@@ -208,7 +208,7 @@ async function engineBeat(request, env, agent) {
     // what (team-work.mjs) is no news either, else one share-out would make the tool read every customer again.
     since === null ? [] : list(`SELECT candidate_id AS id, actor_email AS who, subject_id AS subject FROM staff_activity WHERE id > ?1 AND action NOT IN (${workActions()}) ORDER BY staff_activity.id LIMIT ` + (ENGINE_CHANGES + 1), since),
     list(enginePeopleSql(`SELECT value FROM json_each(?2) UNION SELECT candidate_id FROM engine_orders WHERE state IN ('waiting', 'taken')`), todayInDublin(), JSON.stringify(sent.map((run) => run.candidateId))),
-    list("SELECT id, candidate_id AS candidateId FROM engine_orders WHERE state = 'waiting' OR (state = 'taken' AND lease_until <= ?1) ORDER BY bulk, id LIMIT 200", at),
+    list(`SELECT o.id, o.candidate_id AS candidateId, ${computerKept('o.candidate_id', '?2', '?1', '?3')} AS kept FROM engine_orders o WHERE o.state = 'waiting' OR (o.state = 'taken' AND o.lease_until <= ?1) ORDER BY o.bulk, o.id LIMIT 200`, at, agent.name, computerSince(at)),
     list("SELECT id, candidate_id AS candidateId, agent, beat_at AS beatAt FROM engine_runs WHERE state = 'working'"),
     one("SELECT value FROM crm_settings WHERE key = 'spend'"),
     one("SELECT used FROM ops_usage WHERE day = ?1 AND kind = 'cloud-run'", founderDay(at)),
@@ -228,9 +228,9 @@ async function engineBeat(request, env, agent) {
   const rows = JSON.stringify(known.map((run) => ({ ...run, may: run.why ? 0 : 1 })));
   // Nobody works for these customers now: their orders are neither given nor kept.
   const barred = new Set(people.filter((row) => engineStop(byId.get(row.candidateId))).map((row) => row.candidateId));
-  // Orders this key may take: the customer may be worked for, and no other key is at work for them.
+  // Orders this key may take: the customer may be worked for, no other key is at work for them, and they are not kept for another computer that is on.
   const busy = new Set(working.filter((run) => run.agent !== agent.name && run.beatAt > silent).map((run) => run.candidateId));
-  const open = waiting.filter((order) => byId.has(order.candidateId) && !barred.has(order.candidateId) && !busy.has(order.candidateId)).map((order) => order.id);
+  const open = waiting.filter((order) => byId.has(order.candidateId) && !order.kept && !barred.has(order.candidateId) && !busy.has(order.candidateId)).map((order) => order.id);
 
   // A computer that is paused, or that says something stops it, gets no order. The ones it holds go back at once (computers.mjs).
   const idle = agent.works === 'paused' || computerStopped(problem, at);

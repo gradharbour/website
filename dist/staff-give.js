@@ -290,7 +290,7 @@ export async function shareWork(choice) {
 }
 
 // ---------- The menu ----------
-const NOBODY = 'nobody';
+export const NOBODY = 'nobody';
 // The drop-down of staff-pick.js, opened at the button that was pressed. Resolves with the choice, or with null when it was closed.
 // place: where it stood when it was pressed (placeOf). It can be drawn anew while the team is on its way. Null: nothing was waited for.
 export function chooseAt(button, place, label, choices, value = '') {

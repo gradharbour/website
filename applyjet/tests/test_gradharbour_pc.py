@@ -73,6 +73,32 @@ class Shapes(unittest.TestCase):
 
 
 class Alone(unittest.TestCase):
+    def test_tells_the_steps(self):
+        """adding a computer says each step, and goes on when nobody hears it"""
+        heard = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                heard.append((self.path, json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+                self.send_response(200 if len(heard) < 3 else 500)
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+            def log_message(self, *_):
+                pass
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.box.note(url=f"http://127.0.0.1:{server.server_port}")
+        pc.tell(self.box, "ticket", "login", "x" * 300, True)
+        pc.tell(self.box, "ticket", "login")
+        pc.tell(self.box, "ticket", "test", ValueError("no"))    # the website is away
+        pc.tell(self.box, "", "test")                            # no line: nobody asked
+        self.box.note(url="http://127.0.0.1:9")
+        pc.tell(self.box, "ticket", "test")
+        self.assertEqual(heard, [("/api/agent/join/ticket/step", x) for x in ({"step": "login", "stuck": "x" * 200, "asks": True}, {"step": "login"}, {"step": "test", "stuck": "no", "asks": False})])
+
     """One computer without a website: what goes wrong around the work never ends it, and never makes it run without a pause."""
 
     def setUp(self):

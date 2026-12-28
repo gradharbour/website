@@ -19,6 +19,11 @@ export const line = (title, print, ...side) => el('li', {}, el('div', { class: '
   ...[print].flat().filter(Boolean).map((text) => (typeof text === 'string' ? el('span', { class: 'cd-ws-sub', text }) : text))),
 side.some(Boolean) ? el('div', { class: 'cd-cv-side' }, side) : null);
 
+// One line of a list of things that have to be right: tone is good, now, wait, warn or bad. For the window of Start
+// (staff-start.js) and the steps of adding a computer (staff-computers.js).
+export const checkLine = (tone, text, { small = '', side = null } = {}) => el('li', { class: 'ck', 'data-tone': tone }, el('span', { class: 'ck-dot', 'aria-hidden': 'true' }),
+  el('div', { class: 'ck-main' }, el('span', { class: 'c-sr', text: { good: 'Done: ', warn: 'Missing: ', bad: 'Stopped: ', wait: 'Not yet: ', now: 'Now: ' }[tone] || '' }), el('span', { text }), small ? el('small', { text: small }) : null), side);
+
 // A list that shows its first rows and folds the rest behind "Show all N". One row over the limit shows in full, as in compact.js,
 // which only knows the lists that are in the page from the start.
 export function shortList(rows, empty, limit = 5) {
@@ -55,6 +60,9 @@ export function copyButton(text, value) {
   });
   return button;
 }
+
+// The steps of a run of the tool, in words (staff-control-runs.js, and the line in a customer's window).
+export const RUN_STEPS = { find: 'Finds jobs', shortlist: 'Picks jobs', 'open-check': 'Checks the adverts', read: 'Reads the adverts', evaluate: 'Rates the fit', write: 'Writes CVs', build: 'Makes the files', check: 'Checks the CVs', letter: 'Writes letters', push: 'Hands them to us' };
 
 // ---------- One status for a customer ----------
 // Only one, on the card, in the table and at the top of the window. row: a customer of GET /api/staff/progress. The engine's own state is
@@ -228,7 +236,7 @@ export function linkedinControl(row, said) {
   return box;
 }
 
-// The engine's switch: the one step that makes sense now. A step that can not be taken says what is missing.
+// The engine's switch: the one step that makes sense now. can: it could be taken at once. Else the window of Start says what is missing, with the button for it.
 // A pause can have a day on which the tool starts again by itself: "6 January". It lies within a year, so it needs no year.
 export const longDay = (day) => new Date(day + 'T12:00:00Z').toLocaleDateString('en-IE', { day: 'numeric', month: 'long', timeZone: 'UTC' });
 export const engineStep = (auto) => (auto.running ? { action: 'pause', label: 'Pause applying', can: true }

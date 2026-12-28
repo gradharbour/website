@@ -6,6 +6,8 @@ them, and puts them into Operations > Apply queue. A person of the team decides,
 It takes the place of the older toolkit, whose folder `apply-desk/` left this repository. **Never let both work at once:** switch off the old cloud run
 (every 2 hours) before you begin with "Start it".
 
+**Where this goes next** (the AI does the whole job and signs in as the customer; decided by Akshay, 28 Dec 2026, not in force yet): [AUTO-APPLY.md](AUTO-APPLY.md).
+
 **The shortest way for a teammate's own computer is one line: [COMPUTERS.md](COMPUTERS.md).** What follows is the way by hand, for the owner.
 
 ## Start it

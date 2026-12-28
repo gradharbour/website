@@ -7,7 +7,7 @@ import { chart } from '/staff-charts.js';
 import { newTask, whatsappLink } from '/staff-crm-kit.js';
 import { givesWork, openLeads, whose, workName } from '/staff-give.js';
 import { scorer, scoreText } from '/staff-scores.js';
-import { act, applyStatus, average, chip, copyButton, dayGoalPick, el, engineSave, engineShown, engineStep, facts, fold, later, line, linkedinControl, longDay, note, outLink, part, paying, person,
+import { RUN_STEPS, act, applyStatus, average, chip, copyButton, dayGoalPick, el, engineSave, engineShown, engineStep, facts, fold, later, line, linkedinControl, longDay, note, outLink, part, paying, person,
   plural, reached, shortList, when, words } from '/staff-customer-kit.js';
 
 const DELIVERED = { not_started: 'Not started', in_progress: 'In progress', delivered: 'Delivered' };
@@ -80,27 +80,47 @@ function switches(row, auto) {
   if (agreed) return 'The tool is off here. Their applications are on in Details.';
   return auto.running ? 'Their applications are off in Details, so nothing is done. The tool is on here.' : 'Their applications are off in Details, and the tool is off here.';
 }
+// What happens now, in one line: which computer works for them and at what, what waits for a look, and what only a person can answer.
+function liveText(own, on) {
+  const { nextRun: next, work, ready, needs } = own || {};
+  const now = next?.state === 'now' ? (work?.computer || 'A computer') + ' ' + (RUN_STEPS[work?.step]?.replace(/^./, (first) => first.toLowerCase()) || 'is at work') + (work?.total ? ', ' + (work.done || 0) + ' of ' + work.total : '') + '.'
+    : next?.state === 'asked' ? on ? 'Asked for. A computer begins in a moment.' : 'Asked for. It begins when a computer is on.' : '';
+  return [now, ready ? plural(ready, 'job') + (ready === 1 ? ' is' : ' are') + ' ready to look at.' : '', needs ? plural(needs, 'question') + ' for you.' : ''].filter(Boolean).join(' ');
+}
 // The button and what it did stand in Today (press), how it stands and what is missing on a card of its own (box).
 // redraw: the dashboard again with new numbers, after a press here.
 function engine(pane, redraw) {
   let last = null; // the switch as it was heard last. The customer's line (pane.row) is another one after every change, so it is never kept here.
   let next = null; // when it works again (nextRun of the dashboard's answer)
+  const live = el('p', { class: 'cb-live', hidden: true });
+  let timer = 0;
+  // While a computer works or is about to, the line is read again three times a minute. Only the line: what somebody has open stays as it is.
+  const follow = (board) => {
+    clearTimeout(timer);
+    const own = board?.customers[0], text = liveText(own, board?.tool.on);
+    live.textContent = text;
+    live.hidden = !text;
+    if (['now', 'asked'].includes(own?.nextRun?.state)) timer = setTimeout(async () => { if (press.isConnected && !document.hidden) follow(await pane.again('board').catch(() => board)); else if (press.isConnected) follow(board); }, 20000);
+  };
   const press = el('div', { class: 'cb-press' }), box = part('Applying for them');
   const said = el('p', { class: 'cd-said', role: 'status', tabindex: '-1' });
   const tell = (text, error = false) => { said.textContent = text; said.toggleAttribute('data-error', error); };
   // When it works again is another time now. What the press did is saved, so numbers that do not come change nothing here.
-  const again = async () => { const board = await pane.again('board').catch(() => null); if (!board) return; next = board.customers[0]?.nextRun; show(last); redraw(board); };
+  const again = async () => { const board = await pane.again('board').catch(() => null); if (!board) return; next = board.customers[0]?.nextRun; follow(board); show(last); redraw(board); };
   const show = (auto) => {
     const { action, label, can } = engineStep(auto), works = auto.running && auto.state === 'running', { row } = pane;
     last = auto;
     row.autopilotState = { ...row.autopilotState, ...auto };
+    // Start asks who, which computer and how many first (staff-start.js). While it is on, the same window changes them.
+    const form = async (running) => (await import('/staff-start.js')).openStart({ id: pane.id, name: row.name || row.email, lead: row.lead ?? null, running }, { go: (tab, options) => pane.go(tab, options), done: async (saved, text) => { show(saved); pane.changed(); tell(text); await again(); said.focus(); } });
     const step = act(label, async () => {
+      if (action === 'start') { await form(false).catch((error) => tell('This did not open: ' + error.message, true)); return; }
       step.disabled = true;
       tell('');
       try {
         show(await engineSave(pane.id, auto.version, { action }));
         pane.changed();
-        tell(action === 'pause' ? 'Paused. Nothing new goes out for this customer.' : 'Started. The next run works for this customer.');
+        tell('Paused. Nothing new goes out for this customer.');
         await again();
       } catch (error) {
         tell(error.message, true);
@@ -108,7 +128,7 @@ function engine(pane, redraw) {
         await pane.again('autopilot').then(show, () => { step.disabled = false; });
       }
       said.focus();
-    }, { class: 'button ' + (action === 'pause' ? 'secondary' : 'primary') + ' compact', disabled: can ? null : true });
+    }, { class: 'button ' + (action === 'pause' ? 'secondary' : 'primary') + ' compact' });
     const run = works && !['now', 'asked'].includes(next?.state) ? act('Run now', async () => {
       run.disabled = true;
       tell('');
@@ -122,7 +142,7 @@ function engine(pane, redraw) {
       } catch (error) { run.disabled = false; tell(error.message, true); }
       said.focus();
     }, { class: 'button primary compact' }) : null;
-    press.replaceChildren(el('div', { class: 'cd-ws-actions' }, run, step, act(row.weeklyGoal ? 'Change the weekly goal' : 'Set a weekly goal', () => settings(pane, 'rhythm'))), said);
+    press.replaceChildren(live, el('div', { class: 'cd-ws-actions' }, run, step, action === 'pause' ? act('Who does it', () => form(true).catch((error) => tell('This did not open: ' + error.message, true))) : null, act(row.weeklyGoal ? 'Change the weekly goal' : 'Set a weekly goal', () => settings(pane, 'rhythm'))), said);
     const { lastRun } = auto, [word, tone] = applyStatus(row);
     box.replaceChildren(el('div', { class: 'cd-ws-row' }, el('h3', { text: 'Applying for them' }), chip(word, tone)), note(switches(row, auto)),
       ...(can || !auto.missing?.length ? [] : [el('ul', { class: 'cd-needs' }, auto.missing.map((text) => el('li', { text })))]),
@@ -132,7 +152,7 @@ function engine(pane, redraw) {
       el('div', { class: 'cd-ws-actions' }, act('Settings', () => settings(pane, 'search')),
         row.serviceMode === 'active' ? null : act('Details', () => pane.go('details'))));
   };
-  const load = () => Promise.all([pane.ask('autopilot'), pane.ask('board').catch(() => null)]).then(([auto, board]) => { next = board?.customers[0]?.nextRun; show(auto); }, (error) => press.replaceChildren(el('p', { class: 'cd-said', role: 'alert', 'data-error': true, text: 'The switch did not load: ' + error.message }), act('Try again', load)));
+  const load = () => Promise.all([pane.ask('autopilot'), pane.ask('board').catch(() => null)]).then(([auto, board]) => { next = board?.customers[0]?.nextRun; follow(board); show(auto); }, (error) => press.replaceChildren(el('p', { class: 'cd-said', role: 'alert', 'data-error': true, text: 'The switch did not load: ' + error.message }), act('Try again', load)));
   load();
   return { press, box, again };
 }

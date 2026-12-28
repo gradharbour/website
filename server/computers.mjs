@@ -5,8 +5,12 @@
 //     sends the SHA-256 of it. Of the ticket too only the SHA-256 is stored.
 //   - An owner's computer counts at once. The one of an admin waits until an owner allows it, 7 days at most.
 //   - The program they load is packed by the build (AGENT_APP, build.mjs). A visitor and a customer never get it.
+//   - While a computer is added, it says which step is finished and what stops it (COMPUTER_STEPS). The ticket of its line opens that and nothing else
+//     once it was used, for a day.
+//   - A customer can be kept for one computer (applydesk_autopilot.computer). While that one is on, no other takes their work (computerKept).
 //
-// Without a key, with a ticket:  GET /api/agent/join/:ticket[/windows|/mac|/app], POST /api/agent/join/:ticket { code, label, app }
+// Without a key, with a ticket:  GET /api/agent/join/:ticket[/windows|/mac|/app], POST /api/agent/join/:ticket { code, label, app },
+//                                POST /api/agent/join/:ticket/step { step, stuck, asks }
 // With the computer's key:       GET, DELETE /api/agent/me, POST /api/agent/me/key { code }, GET /api/agent/app
 // The team:                      GET /api/staff/computers, POST .../invites { system }, POST .../requests/:id { allow }, PATCH, DELETE .../:name
 const COMPUTER_TICKET = /^[A-Za-z0-9_-]{43}$/;
@@ -16,6 +20,8 @@ const COMPUTER_LINE_MINUTES = 30;
 const COMPUTER_WAIT_DAYS = 7;
 const COMPUTER_LINES_A_DAY = 10;
 const COMPUTER_ON_MINUTES = 5; // a computer calls every 1 to 2 minutes
+// The steps of adding a computer, in their order (dist/staff-computers.js has the words). opened: its line was started there. joined: its key counts, or waits for an owner.
+const COMPUTER_STEPS = ['opened', 'python', 'office', 'claude', 'program', 'joined', 'login', 'test'];
 // What can stop a computer, in the words the team reads. The tool sends the code, and a text of its own for "other" and "update".
 const COMPUTER_PROBLEMS = { 'claude-missing': 'Claude is not installed on this computer: add the computer once more, with the same steps', 'claude-signed-out': 'Claude is not logged in on this computer: open Claude there and log in',
   'claude-limit': 'Claude’s limit is reached', 'office-missing': 'LibreOffice is missing on this computer: install it from libreoffice.org', update: 'The new version did not start, the old one goes on', other: 'Something is wrong on this computer' };
@@ -39,6 +45,12 @@ function computerProblem(value, at) {
 const computerStopped = (problem, at) => Boolean(problem && !COMPUTER_GOES_ON.includes(problem.code) && !(problem.until && problem.until <= at));
 // One sentence for the page. Times are for the browser, which knows the clock of the person: they stay in until.
 const computerSentence = (problem) => (problem ? (['other', 'update'].includes(problem.code) && problem.text) || COMPUTER_PROBLEMS[problem.code] : null);
+
+// The other computer that this customer is kept for, while it can work: its name, else NULL. customer: SQL for the ID. A computer that is off, paused or stopped
+// keeps nobody waiting: the first one that is free takes over. byItself: for the hourly work, which one that works only when asked does not do.
+const computerKept = (customer, me, at, since, byItself = false) => `(SELECT k.name FROM applydesk_autopilot z JOIN agent_keys k ON k.name = z.computer WHERE z.candidate_id = ${customer} AND k.name <> ${me} AND k.revoked_at IS NULL
+    AND k.works ${byItself ? "= 'auto'" : "<> 'paused'"} AND k.last_seen_at > ${since} AND (k.problem_json IS NULL OR k.problem_json ->> 'code' IN (${COMPUTER_GOES_ON.map((code) => `'${code}'`).join()}) OR k.problem_json ->> 'until' <= ${at}))`;
+const computerSince = (at) => engineLater(at, -COMPUTER_ON_MINUTES);
 
 // The orders that this key holds go back to the others. That was no failed try.
 const computerGivesBack = (db, name) => stmt(db, "UPDATE engine_orders SET state = 'waiting', taken_by = NULL, lease_until = NULL, tries = MAX(0, tries - 1) WHERE state = 'taken' AND taken_by = ?", name);
@@ -68,17 +80,19 @@ async function computerAppFile(request, env, url) {
 
 // ---------- A computer that comes with a ticket ----------
 async function computerJoinRoute(request, env, url) {
-  const [, ticket, part] = url.pathname.match(/^\/api\/agent\/join\/([^/]+)(?:\/(windows|mac|app))?$/) || [];
+  const [, ticket, part] = url.pathname.match(/^\/api\/agent\/join\/([^/]+)(?:\/(windows|mac|app|step))?$/) || [];
   if (!ticket) fail(404, 'This agent route was not found.');
   const db = env.DB, at = now(), method = request.method, script = part === 'windows' || part === 'mac';
   const hash = COMPUTER_TICKET.test(ticket) ? await serviceHex(jobEncoder.encode(ticket)) : '';
-  const read = () => stmt(db, `SELECT i.id, i.holder, i.system, i.expires_at AS expiresAt, i.used_at AS usedAt, i.key_hash AS keyHash, i.name, i.allowed, a.enabled, a.role, a.access
+  const read = () => stmt(db, `SELECT i.id, i.holder, i.system, i.expires_at AS expiresAt, i.used_at AS usedAt, i.key_hash AS keyHash, i.name, i.allowed, i.made_at AS madeAt, a.enabled, a.role, a.access
     FROM agent_invites i LEFT JOIN booking_access a ON a.email = i.holder WHERE i.ticket_hash = ?`, hash).first();
   const invite = hash ? await read() : null;
   const over = !invite || (invite.allowed === null && invite.expiresAt <= at);
+  if (part === 'step') return computerStep(request, env, over || invite.madeAt < engineLater(at, -1440) ? null : invite, at);
   if (script) {
     if (method !== 'GET') fail(405, 'Use GET.');
     if (over || invite.usedAt) return computerText(part === 'windows' ? 'Write-Host "' + COMPUTER_SPENT + '"\r\n' : 'echo "' + COMPUTER_SPENT + '"\n');
+    await run(computerStepDone(db, invite.id, 'opened', at));
     return computerText(COMPUTER_SCRIPTS[part].replaceAll('{{URL}}', url.origin).replaceAll('{{TICKET}}', ticket));
   }
   if (over) fail(404, COMPUTER_SPENT);
@@ -102,6 +116,7 @@ async function computerJoinRoute(request, env, url) {
     const moved = (await batch(db, [
       stmt(db, 'DELETE FROM agent_invites WHERE name = ?1 AND ticket_hash <> ?2 AND EXISTS (SELECT 1 FROM agent_invites i WHERE i.ticket_hash = ?2 AND i.used_at IS NULL)', had.name, hash),
       stmt(db, 'UPDATE agent_invites SET used_at = ?2, key_hash = ?3, label = ?4, name = ?5, allowed = 1, decided_at = ?2, decided_by = holder WHERE ticket_hash = ?1 AND used_at IS NULL RETURNING name', hash, at, code, label, had.name),
+      computerStepDone(db, invite.id, 'joined', at),
     ]))[1].results?.length;
     return moved ? answer({ usedAt: at, name: had.name, allowed: 1 }) : known(await read());
   }
@@ -117,6 +132,7 @@ async function computerJoinRoute(request, env, url) {
           WHERE ticket_hash = ?1 AND used_at IS NULL RETURNING id`, hash, at, code, label, engineLine(data.app, 60) || null, name, owner ? 1 : null, owner ? at : null, owner ? invite.holder : null, engineLater(at, COMPUTER_WAIT_DAYS * 1440)),
         trackActivity(db, 'staff', who, owner ? 'Computer added' : 'Computer asks to be added', name, at, { afterWrite: true }),
         ...(owner ? [computerKey(db, 'ticket_hash', hash, code, at)] : []),
+        computerStepDone(db, invite.id, 'joined', at),
         // A second line on a computer that waits already: the owners see one request, the newest.
         stmt(db, 'DELETE FROM agent_invites WHERE key_hash = ?1 AND holder = ?2 AND allowed IS NULL AND ticket_hash <> ?3 AND EXISTS (SELECT 1 FROM agent_invites i WHERE i.ticket_hash = ?3 AND i.key_hash = ?1)', code, invite.holder, hash),
       ]);
@@ -128,6 +144,17 @@ async function computerJoinRoute(request, env, url) {
       if (row?.usedAt) return known(row);
     }
   }
+}
+// A step that is finished takes away what stopped it. What it says is for the person who adds the computer and for the owners, so it opens nothing.
+const computerStepDone = (db, id, step, at) => stmt(db, "UPDATE agent_invites SET steps_json = json_set(COALESCE(steps_json, '{}'), '$.' || ?2, ?3), stuck_json = NULL WHERE id = ?1", id, step, at);
+async function computerStep(request, env, invite, at) {
+  if (request.method !== 'POST') fail(405, 'Use POST.');
+  if (!invite || !computerHolderMay(env, invite.holder, invite)) fail(404, COMPUTER_SPENT);
+  const { step, stuck, asks } = await readJson(request, 2048); // stuck: what stops this step. asks: it only waits for the person at that computer
+  if (!COMPUTER_STEPS.includes(step)) fail(422, 'Send step as one of ' + COMPUTER_STEPS.join(', ') + '.');
+  const text = stuck === undefined || stuck === null ? null : engineLine(stuck, 200) || 'It stopped without a reason.';
+  await run(text ? stmt(env.DB, 'UPDATE agent_invites SET stuck_json = ?2 WHERE id = ?1', invite.id, JSON.stringify({ step, text, asks: asks === true, at })) : computerStepDone(env.DB, invite.id, step, at));
+  return json({ heard: true });
 }
 // The key of a request that is allowed. key_hash is named once more, so that only the computer whose code won gets one.
 const computerKey = (db, by, value, code, at) => stmt(db, `INSERT INTO agent_keys (name, key_hash, scope, created_by, created_at, holder, label, system, app_version)
@@ -215,13 +242,16 @@ async function staffComputersRoute(request, env, url, user) {
 
 async function computersList(env, user, at) {
   const { one, list } = readTogether(env.DB);
-  const [keys, requests, waiting] = await Promise.all([
+  const [keys, requests, waiting, joining] = await Promise.all([
     list(`SELECT k.name, k.holder, k.label, k.system, k.works, k.problem_json AS problem, k.last_seen_at AS lastSeenAt, k.next_run_at AS nextRunAt, k.app_version AS version, k.created_at AS createdAt,
         r.candidate_id AS customer, p.name AS customerName, r.step, r.note
       FROM agent_keys k LEFT JOIN engine_runs r ON r.agent = k.name AND r.state = 'working' AND r.beat_at > ?1 LEFT JOIN candidate_profiles p ON p.candidate_id = r.candidate_id
       WHERE k.holder IS NOT NULL AND k.revoked_at IS NULL ORDER BY k.last_seen_at DESC, k.name`, engineLater(at, -ENGINE_SILENT_MINUTES)),
     list(`SELECT id, holder, system, label, used_at AS usedAt FROM agent_invites WHERE used_at IS NOT NULL AND allowed IS NULL AND expires_at > ?1 ORDER BY used_at`, at),
     one("SELECT COUNT(*) AS n FROM engine_orders WHERE state = 'waiting' AND expires_at > ?1", at),
+    // The newest line of each person that was started on a computer in the last day, until its test is over.
+    list(`SELECT id, holder, system, name, steps_json AS steps, stuck_json AS stuck FROM agent_invites i WHERE steps_json IS NOT NULL AND made_at > ?1 AND allowed IS NOT 0
+      AND NOT EXISTS (SELECT 1 FROM agent_invites n WHERE n.holder = i.holder AND n.steps_json IS NOT NULL AND (n.made_at > i.made_at OR (n.made_at = i.made_at AND n.id > i.id))) ORDER BY made_at DESC`, engineLater(at, -1440)),
   ]);
   const seen = new Map(); // a computer works for one customer at a time. Two rows are a run that ended without a word
   for (const row of keys) if (!seen.has(row.name)) seen.set(row.name, row);
@@ -231,5 +261,6 @@ async function computersList(env, user, at) {
       return { ...row, on: Boolean(row.lastSeenAt && row.lastSeenAt > engineLater(at, -COMPUTER_ON_MINUTES)), mine: row.holder === user.email, may: row.holder === user.email || Boolean(user.isOwner), keyEnds: agentKeyEnds(createdAt),
         problem: wrong && (stops || !wrong.until) ? { code: wrong.code, text: computerSentence(wrong), until: wrong.until, stops } : null, now: customer ? { customer, name: customerName || 'a customer', step, note } : null };
     }),
-    requests: requests.filter((row) => user.isOwner || row.holder === user.email).map((row) => ({ ...row, mine: row.holder === user.email })) });
+    requests: requests.filter((row) => user.isOwner || row.holder === user.email).map((row) => ({ ...row, mine: row.holder === user.email })),
+    joining: joining.filter((row) => user.isOwner || row.holder === user.email).map((row) => ({ ...row, steps: jsonOr(row.steps, {}), stuck: jsonOr(row.stuck, null), mine: row.holder === user.email })) });
 }

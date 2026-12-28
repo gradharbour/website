@@ -807,6 +807,8 @@ for (const [path, method] of [[E, 'POST'], [E + '/bulk', 'GET'], [E + '/orders',
   await staff('/api/staff/candidates/cara/autopilot', { method: 'PUT', data: { action: 'pause', version: 5 } });
   assert.deepEqual(mailKeys(), []);
   await staff('/api/staff/candidates/cara/autopilot', { method: 'PUT', data: { action: 'start', version: 6 } });
+  assert.deepEqual(rowsOf("SELECT candidate_id AS id, kind, state, asked_by AS who FROM engine_orders"), [{ id: 'cara', kind: 'run', state: 'waiting', who: 'owner@example.com' }], 'Start gives the first work out at once');
+  put('DELETE FROM engine_orders');
 
   // The limit a day: part of the switch. For somebody never started it starts nothing.
   assert.equal((await bulk([['cara', '7.0'], ['dan', '1.0']], { dailyCap: 6 })).changed, 2);

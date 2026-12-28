@@ -130,3 +130,13 @@ Update this checkpoint with branch, commit, test evidence, open questions and PR
 - Found on the way, live since #163: at log-in the animals of the team were read with a look-up for each row, which `check-command-centre.mjs` does not allow. Now it is one join.
 - **Guides**: `docs/README.md` (which guide for which task, how the data is connected), `docs/STEPS.md` (steps for the business and the project), `GEMINI.md` and `.github/copilot-instructions.md`, a new `README.md`.
 - To do after it is live: an owner moves the customers with old services, publishes the refund answer in the knowledge library, and sends the first update to the team.
+
+## 28 December 2026: adding a computer step by step, and the window of Start
+
+- Branch `akshay/auto-apply`. Asked for by Akshay. Migration `0067` (adds three columns): export the live database before publishing. Not live.
+- **Decided by Akshay:** the AI does the whole job from the customer's details, signs in as the customer, and asks the team only when a detail is missing. This is the goal, not a rule yet: PLAYBOOK.md, the promises on the website and `GRADHARBOUR_SUBMISSIONS_ENABLED=false` are unchanged. Plan, order and what a founder has to decide first: [docs/AUTO-APPLY.md](docs/AUTO-APPLY.md).
+- **Add a computer:** it installs what is missing by itself, and Operations shows each step, what it waits for and why it stopped.
+- **Start applying** opens one window: who, who steps in, which computer, how many CVs a day, and what is missing with the button for it. The first work is given out at once, not at the next hour.
+- **A computer can be chosen for a customer.** The others leave the customer to it while it is on. When it is off, the next free one goes on.
+- Evidence: all 118 checks passed on this computer (three of them, `staff-control`, `staff-pages` and `team-view`, only when run again: they waited in vain for a page while the Python tests ran beside them), and the Python tests of `test_gradharbour*.py`. The new windows were looked at in a real browser at 1280, 820 and 390 px, light and dark.
+- Not tried: a real computer, a real log-in to Claude, a Mac. GPT and Grok are not built. GitHub runs no checks at the moment (billing).
