@@ -54,8 +54,8 @@ const TONES = ['', 'violet', 'teal', 'rose'];
 const lettersOf = (name) => name.replace(/@.*/, '').split(/[\s._+-]+/).filter(Boolean).slice(0, 2).map((word) => word[0].toUpperCase()).join('') || '?';
 function draw(face) {
   const { email, name } = face.about, animal = Object.hasOwn(DRAWINGS, animals[email] ?? '') ? animals[email] : null;
-  face.toggleAttribute('data-animal', Boolean(animal));
-  if (animal) { face.removeAttribute('data-tone'); face.replaceChildren(drawing(animal)); return; }
+  if (!animal) face.removeAttribute('data-animal');
+  else { face.setAttribute('data-animal', animal); face.removeAttribute('data-tone'); face.replaceChildren(drawing(animal)); return; }
   face.dataset.tone = TONES[[...email].reduce((sum, letter) => sum + letter.codePointAt(0), 0) % TONES.length];
   face.textContent = lettersOf(name || email);
 }
