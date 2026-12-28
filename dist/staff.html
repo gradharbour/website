@@ -4,7 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <style>@media (prefers-reduced-motion: no-preference) and (scripting: enabled) { @view-transition { navigation: auto; } }</style>
 <meta name="robots" content="noindex"><meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
-<title>GradHarbour operations</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png"><script src="theme.js"></script><script src="/staff-side.js"></script>
+<title>GradHarbour operations</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png"><script src="theme.js"></script><script src="/dash-colour.js"></script><script src="/staff-side.js"></script>
 <link rel="stylesheet" href="hirebridge.css"><link rel="stylesheet" href="portal.css"><link rel="stylesheet" href="/funnel.css"><link rel="stylesheet" href="/dash.css"><link rel="stylesheet" href="/customer-v2.css"><link rel="stylesheet" href="/dash-premium.css"><link rel="stylesheet" href="/dash-polish.css"><link rel="stylesheet" href="/staff-premium.css"><link rel="stylesheet" href="/staff-crm.css">
 <link rel="stylesheet" href="/staff-customers.css"><link rel="stylesheet" href="/staff-jobs-found.css"><link rel="stylesheet" href="/staff-control.css"><link rel="stylesheet" href="/staff-work.css"><link rel="stylesheet" href="/timeline.css"><link rel="stylesheet" href="/staff-outreach.css"><link rel="stylesheet" href="/staff-charts.css">
 <script defer src="/account-menu.js"></script>
@@ -21,7 +21,7 @@
 <script type="module" src="/staff-jobs-found.js"></script>
 <script type="module" src="/staff-hiring-contacts.js"></script>
 <script type="module" src="/staff-reporting.js"></script>
-<script type="module" src="/staff-colours.js"></script>
+<script type="module" src="/dash-colour-pick.js"></script>
 <script type="module" src="/staff-launch.js"></script>
 <script type="module" src="/staff-alerts.js"></script>
 <script type="module" src="staff-command.js"></script>
@@ -31,6 +31,7 @@
   <link rel="stylesheet" href="/harbour.css">
   <link rel="stylesheet" href="/staff-harbour.css">
   <link rel="stylesheet" href="/customer-board.css">
+  <link rel="stylesheet" href="/dash-colours.css">
   <link rel="stylesheet" href="/staff-look.css">
   <link rel="stylesheet" href="/glass.css">
 </head>
@@ -56,6 +57,7 @@
 <div class="c-menu-head" aria-hidden="true"><strong data-menu-name></strong><span data-menu-email></span></div>
 <a role="menuitem" href="/dashboard" data-need="team" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>Graduate portal</a>
 <button role="menuitem" type="button" data-theme-toggle><span class="theme-icon" aria-hidden="true"></span><span><span class="theme-label">Dark</span> mode</span></button>
+<button role="menuitem" type="button" data-colour-open><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5a8.5 8.5 0 1 0 0 17c1.4 0 2-.9 2-1.9 0-1.5-1.2-1.8-1.2-3 0-1 .8-1.6 1.9-1.6h2.1c2.2 0 3.7-1.5 3.7-3.6 0-4-3.8-6.9-8.5-6.9z"/><path d="M7.7 12.2h.01M9.7 8.2h.01M14.3 8.2h.01"/></svg>Colour</button>
 <a role="menuitem" href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11 12 4l8 7"/><path d="M6 10v10h12V10"/></svg>Back to website</a>
 <hr role="separator">
 <form id="staff-signout" method="post" action="/api/auth/sign-out" target="_top" hidden><button role="menuitem" class="c-menu-signout" type="submit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h5v16h-5"/><path d="M10 8l-4 4 4 4"/><path d="M6 12h10"/></svg>Log out</button></form>

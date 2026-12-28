@@ -1,42 +1,11 @@
 /* The look of Operations: the same plain white or black page, glass cards and blue buttons as the customer's dashboard.
-   To change it later: docs/LOOK.md says where. In short: the colours, the cards and the buttons of both dashboards stand in customer-board.css, which
-   loads just before this file; what only Operations has stands here, one part after the other:
+   To change it later: docs/LOOK.md says where. In short: the colours of both dashboards stand in dash-colours.css, their cards and buttons in customer-board.css, which
+   load just before this file; what only Operations has stands here, one part after the other:
    1 colours  2 cards and buttons  3 top bar and search  4 side menu  5 phone bar and "All pages"  6 Overview  7 graphs  8 pages one by one
    The groups of the menu are data-group in staff.html. Presentation only. It loads before glass.css, so the selectors are one step stronger. */
 
 /* ---------- 1. Colours ---------- */
-/* Blue is the standard and stands in customer-board.css. Settings > Colour offers the others (dist/staff-colours.js has their names). A colour is
-   two blocks here, light and dark, and nothing else: --k and --k-press the flat colour, --k-rgb the same for tints, --k-ink words on it, --k-fill
-   the metal of buttons and of the open page, --k-text links and icons, --lk-first and --lk-second the two colours of a graph.
-   server/check-staff-look.mjs reads that words can be read on every one of them. */
-:root { --lk-first: #0071e3; --lk-second: #1a9e5c; --lk-red: #d70015; }
-:root[data-theme="dark"] { --lk-second: #22a565; }
-
-:root .lk-dot[data-look="blue"] { --k: #0071e3; --k-rgb: 0 113 227; --k-ink: #ffffff; --k-fill: linear-gradient(168deg, #2b8df0, #0071e3 45%, #0062c4); }
-:root[data-look="gold"], :root .lk-dot[data-look="gold"] { --k: #d9ae48; --k-press: #c4952e; --k-text: #7a5a08; --k-rgb: 201 154 52; --k-ink: #261b02; --lk-first: #a87a12; --lk-second: #2f6fb5;
-  --k-fill: linear-gradient(168deg, #f0d283, #d9ae48 42%, #c4952e 68%, #dfb85a); }
-:root[data-theme="dark"][data-look="gold"] { --k-text: #f0cf7a; --lk-first: #c0912c; --lk-second: #4a90e2; }
-
-:root[data-look="silver"], :root .lk-dot[data-look="silver"] { --k: #d5d9df; --k-press: #b4bbc5; --k-text: #4a525e; --k-rgb: 122 134 150; --k-ink: #1c2026; --lk-first: #6b7481; --lk-second: #0071e3;
-  --k-fill: linear-gradient(168deg, #f4f5f7, #d5d9df 42%, #b4bbc5 68%, #dfe3e8); }
-:root[data-theme="dark"][data-look="silver"] { --k-text: #d3d8df; --lk-first: #98a1ad; --lk-second: #3b8ff0; }
-
-:root[data-look="purple"], :root .lk-dot[data-look="purple"] { --k: #7340dd; --k-press: #5f2cc4; --k-text: #5a2bbd; --k-rgb: 115 64 221; --k-ink: #ffffff; --lk-first: #7340dd; --lk-second: #1a9e5c;
-  --k-fill: linear-gradient(168deg, #8155ea, #7340dd 42%, #5f2cc4 72%, #7543de); }
-:root[data-theme="dark"][data-look="purple"] { --k-text: #cbb6ff; --lk-first: #9b78f5; --lk-second: #22a565; }
-
-:root[data-look="ruby"], :root .lk-dot[data-look="ruby"] { --k: #b5143c; --k-press: #960c2f; --k-text: #a30f36; --k-rgb: 181 20 60; --k-ink: #ffffff; --lk-first: #b5143c; --lk-second: #3b7dd8;
-  --k-fill: linear-gradient(168deg, #d1284f, #b5143c 42%, #960c2f 72%, #b81a42); }
-:root[data-theme="dark"][data-look="ruby"] { --k-text: #ff9db1; --lk-first: #e0476b; --lk-second: #4a90e2; }
-
-:root[data-look="green"], :root .lk-dot[data-look="green"] { --k: #0a7247; --k-press: #075a37; --k-text: #08623d; --k-rgb: 10 114 71; --k-ink: #ffffff; --lk-first: #0a7a4c; --lk-second: #3b7dd8;
-  --k-fill: linear-gradient(168deg, #0c8251, #0a7247 42%, #075a37 72%, #0b7549); }
-:root[data-theme="dark"][data-look="green"] { --k-text: #7ee0ae; --lk-first: #23a56c; --lk-second: #4a90e2; }
-
-:root[data-look="rose"], :root .lk-dot[data-look="rose"] { --k: #e2a899; --k-press: #c98573; --k-text: #8f3f2c; --k-rgb: 201 125 105; --k-ink: #2e120b; --lk-first: #b5654f; --lk-second: #2f6fb5;
-  --k-fill: linear-gradient(168deg, #f6d3c8, #e2a899 42%, #c98573 68%, #e6b1a3); }
-:root[data-theme="dark"][data-look="rose"] { --k-text: #f5c0b1; --lk-first: #d07f6b; --lk-second: #4a90e2; }
-
+/* The colours themselves stand in dash-colours.css, which the customer's dashboard uses too. */
 html:root[data-theme] body.customer-page.dash.staff-page {
   --lk-gap: 12px; --lk-radius: 24px;
   --g-on-accent: var(--k-ink); --action-ink: var(--k-ink); --focus: var(--k-text); --gh-focus: var(--k-text);
@@ -350,24 +319,3 @@ body.staff-page .aq-toolbar > .crm-filters { display: none; }
   html body.staff-page .aq-toolbar > .crm-filters ~ * { grid-column: 1 / -1; }
   body.staff-page .aq-toolbar.is-folded > .crm-filters ~ * { display: none; }
 }
-/* A switch as on a phone: on or off at once, nothing to save. */
-body.staff-page .lk-switch { display: flex; align-items: center; justify-content: space-between; gap: 16px; max-width: 760px; min-height: 44px; margin: 0 0 6px; font: 600 15px/1.35 var(--font); cursor: pointer; }
-html:root[data-theme] body.customer-page.dash.staff-page .lk-switch input[type="checkbox"] { position: relative; flex: none; min-width: 50px; min-height: 30px; margin: 0; padding: 0; appearance: none; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--muted) 72%, var(--cg-card)); cursor: pointer; }
-html:root[data-theme] body.customer-page.dash.staff-page .lk-switch input[type="checkbox"]::after { content: ''; position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: #fff; box-shadow: 0 2px 5px rgb(0 0 0 / .3); }
-html:root[data-theme] body.customer-page.dash.staff-page .lk-switch input[type="checkbox"]:checked { background: #1a7f37; }
-html:root[data-theme] body.customer-page.dash.staff-page .lk-switch input[type="checkbox"]:checked::after { translate: 20px 0; }
-html:root[data-theme] body.customer-page.dash.staff-page .lk-switch input[type="checkbox"]:focus-visible { outline: 2.5px solid var(--focus); outline-offset: 3px; }
-@media (prefers-reduced-motion: no-preference) { html:root[data-theme] body.customer-page.dash.staff-page .lk-switch input[type="checkbox"], html:root[data-theme] body.customer-page.dash.staff-page .lk-switch input[type="checkbox"]::after { transition: background-color .2s ease, translate .24s cubic-bezier(.2, .8, .2, 1); } }
-@media (forced-colors: active) { html:root[data-theme] body.customer-page.dash.staff-page .lk-switch input[type="checkbox"] { border: 1px solid ButtonText; } html:root[data-theme] body.customer-page.dash.staff-page .lk-switch input[type="checkbox"]::after { background: ButtonText; } }
-/* Settings: the colour. A round piece of the metal, its name, and a ring round the one that is on. */
-body.staff-page .lk-colours { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; max-width: 760px; margin: 4px 0 0; padding: 0; border: 0; }
-body.staff-page .lk-colours label { position: relative; display: grid; justify-items: center; align-content: start; gap: 2px; margin: 0; padding: 14px 4px 11px; border: 1px solid var(--cg-rim); border-radius: 18px; background: var(--cg-sheen), var(--cg-card); box-shadow: var(--cg-shadow); font: 600 14px/1.2 var(--font); cursor: pointer; }
-body.staff-page .lk-colours small { color: var(--muted); font: 500 12px/1.3 var(--font); }
-body.staff-page .lk-colours input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; opacity: 0; cursor: pointer; }
-body.staff-page .lk-colours label:has(:checked) { border-color: var(--k-text); box-shadow: inset 0 0 0 1.5px var(--k-text), var(--cg-shadow); }
-body.staff-page .lk-colours label:has(:focus-visible) { outline: 2.5px solid var(--focus); outline-offset: 3px; }
-body.staff-page .lk-dot { display: grid; place-items: center; width: 44px; height: 44px; margin-bottom: 7px; border-radius: 50%; background: var(--k-fill); color: var(--k-ink); box-shadow: inset 0 1px 2px rgb(255 255 255 / .75), inset 0 -2px 3px rgb(0 0 0 / .16), 0 6px 14px -6px rgb(var(--k-rgb) / .8); }
-body.staff-page .lk-dot svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 24; stroke-dashoffset: 24; }
-body.staff-page .lk-colours :checked + .lk-dot svg { stroke-dashoffset: 0; }
-@media (prefers-reduced-motion: no-preference) { body.staff-page .lk-dot svg { transition: stroke-dashoffset .28s ease-out; } }
-@media (max-width: 720px) { body.staff-page .lk-colours { grid-template-columns: repeat(4, minmax(0, 1fr)); } body.staff-page .lk-colours label { font-size: 13px; } }

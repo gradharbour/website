@@ -39,7 +39,7 @@ other's approval. Changes made by either of them, or by an AI working for either
 
 ## The look
 
-Before changing colours, cards, icons, graphs or the menu of Operations, read [docs/LOOK.md](docs/LOOK.md): it says where each of them stands. The website and the customer's dashboard keep their own look.
+Before changing colours, cards, icons, graphs or the menu of Operations, read [docs/LOOK.md](docs/LOOK.md): it says where each of them stands. The website keeps its own look and stays blue; the customer's dashboard shares only the seven colours.
 
 ## Services: the website and Operations always match
 

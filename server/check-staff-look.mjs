@@ -4,10 +4,10 @@ import { DatabaseSync } from 'node:sqlite';
 import { openBrowser } from '../scripts/browser-probe.mjs';
 import worker from '../dist/server/index.js';
 
-// The look of Operations (dist/staff-look.css, docs/LOOK.md): every colour of Settings > Colour can be read, light and dark, each day of the week has its
-// own, one that is chosen stays, and the website and the customer's dashboard get none of it.
+// The colours of both dashboards (dist/dash-colours.css, docs/LOOK.md): every one can be read, light and dark, each day of the week has its own, one that
+// is chosen stays, on Operations and on the customer's dashboard, and the website gets none of it.
 const read = (name) => readFile(new URL('../dist/' + name, import.meta.url), 'utf8');
-const [css, board, side, colours, page, dashboard, home] = await Promise.all(['staff-look.css', 'customer-board.css', 'staff-side.js', 'staff-colours.js', 'staff.html', 'dashboard.html', 'index.html'].map(read));
+const [css, look, board, side, colours, page, dashboard, home] = await Promise.all(['dash-colours.css', 'staff-look.css', 'customer-board.css', 'dash-colour.js', 'dash-colour-pick.js', 'staff.html', 'dashboard.html', 'index.html'].map(read));
 
 // ---------- The colours themselves ----------
 const light = (hex) => { const [r, g, b] = [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
@@ -35,14 +35,16 @@ for (const name of WEEK) {
 }
 // The icon tiles: a white drawing on both stops, and initials on the ones that the round faces use.
 const icons = await read('staff-icons.js'), faces = [...icons.match(/const TONES = \[([^\]]+)\]/)[1].matchAll(/'(\w+)'/g)].map(([, name]) => name);
-for (const [, name, from, to] of css.matchAll(/--ico-(\w+): (#[0-9a-f]{6}), (#[0-9a-f]{6})/g)) for (const stop of [from, to]) assert.ok(contrast(stop, '#ffffff') >= (faces.includes(name) ? 4.5 : 3), `icon tile ${name}: ${stop}`);
+for (const [, name, from, to] of look.matchAll(/--ico-(\w+): (#[0-9a-f]{6}), (#[0-9a-f]{6})/g)) for (const stop of [from, to]) assert.ok(contrast(stop, '#ffffff') >= (faces.includes(name) ? 4.5 : 3), `icon tile ${name}: ${stop}`);
 const NAMES = Object.fromEntries([...colours.matchAll(/(\w+): \['([\w ]+)', '(\w+)'\]/g)].map(([, name, words, day]) => [name, { words, day }]));
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-assert.deepEqual(WEEK.map((name) => NAMES[name]?.day), DAYS, 'staff-side.js and staff-colours.js name the same day for each colour');
-// The website and the customer's dashboard keep their own look.
-for (const text of [dashboard, home]) assert.doesNotMatch(text, /staff-look|staff-icons|data-look/);
-assert.ok(page.indexOf('/customer-board.css') < page.indexOf('/staff-look.css') && page.indexOf('/staff-look.css') < page.indexOf('/glass.css'), 'the order of the styles');
-console.log(`Passed the colours of Operations: words on them at least ${lowest.fill.toFixed(2)}:1, links ${lowest.text.toFixed(2)}:1, seven days in one order.`);
+assert.deepEqual(WEEK.map((name) => NAMES[name]?.day), DAYS, 'dash-colour.js and dash-colour-pick.js name the same day for each colour');
+// The website has its own look, and the icon tiles are for Operations. The customer's dashboard wears the colours only.
+assert.doesNotMatch(home, /staff-look|staff-icons|dash-colour/);
+assert.doesNotMatch(dashboard, /staff-look|staff-icons/);
+for (const text of [page, dashboard]) assert.ok(text.indexOf('/customer-board.css') < text.indexOf('/dash-colours.css') && text.indexOf('/dash-colours.css') < text.indexOf('/glass.css'), 'the order of the styles');
+assert.ok(page.indexOf('/dash-colours.css') < page.indexOf('/staff-look.css') && page.indexOf('/staff-look.css') < page.indexOf('/glass.css'), 'the order of the styles of Operations');
+console.log(`Passed the colours of the dashboards: words on them at least ${lowest.fill.toFixed(2)}:1, links ${lowest.text.toFixed(2)}:1, seven days in one order.`);
 
 // ---------- In the browser: the day, the choice, the switch ----------
 const sql = new DatabaseSync(':memory:');
@@ -68,13 +70,13 @@ const DB = { prepare: (query) => new Statement(query), batch(queries) {
 const origin = 'https://gradharbour.example';
 const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', GRADHARBOUR_OWNER_EMAIL: 'olga@example.com', GRADHARBOUR_CONTACT_KEY: 'c'.repeat(32), GRADHARBOUR_BOOKING_MAIL_KEY: 'b'.repeat(32),
   GRADHARBOUR_PUBLIC_EMAIL: 'gradharbour@example.com', GRADHARBOUR_ACCOUNT_ORIGIN: origin };
-const browser = await openBrowser('look of Operations', { worker, env, people: { olga: { 'oai-authenticated-user-id': 'olga', 'oai-authenticated-user-email': 'olga@example.com' } } });
+const browser = await openBrowser('look of Operations', { worker, env, people: Object.fromEntries(['olga', 'ada'].map((id) => [id, { 'oai-authenticated-user-id': id, 'oai-authenticated-user-email': id + '@example.com' }])) });
 if (!browser) { console.log('look of Operations: no local Chrome, skipped.'); process.exit(0); }
 // Another day of the week: the clock of the page is moved on by whole days (0 = the coming Sunday).
 const CLOCK = `(() => { const Real = Date; globalThis.dayOfWeek = (day) => { const by = ((day - new Real().getDay() + 7) % 7) * 864e5; globalThis.Date = class extends Real { constructor(...given) { if (given.length) super(...given); else super(Real.now() + by); } static now() { return Real.now() + by; } }; };
   dayOfWeek(Number(new URLSearchParams(location.search).get('day') ?? 1)); })()`;
 const rgb = (hex) => `rgb(${[1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16)).join(', ')})`;
-const look = (page) => page.run("document.documentElement.dataset.look || 'blue'");
+const lookOf = (page) => page.run("document.documentElement.dataset.look || 'blue'");
 try {
   const page = await browser.open('olga', '/privacy');
   await page.ask('Page.addScriptToEvaluateOnNewDocument', { source: CLOCK });
@@ -82,7 +84,7 @@ try {
   for (const [day, name] of WEEK.entries()) {
     await page.goto('/staff?day=' + day + '#settings');
     await page.sees('#colour-setting summary', NAMES[name].words + ' today, a new colour every day');
-    assert.equal(await look(page), name, DAYS[day]);
+    assert.equal(await lookOf(page), name, DAYS[day]);
     const ink = value(block(`:root .lk-dot[data-look="${name}"]`), 'k-ink');
     assert.equal(await page.run("(() => { const button = document.createElement('button'); button.className = 'button primary'; document.querySelector('.customer-content').append(button); const { color } = getComputedStyle(button); button.remove(); return color; })()"), rgb(ink), name + ': the words of a button');
     assert.equal(await page.run("getComputedStyle(document.querySelector('#staff-tabs a[aria-current]')).color"), rgb(ink), name + ': the open page in the menu');
@@ -102,7 +104,7 @@ try {
   for (const day of [3, 6]) {
     await page.goto('/staff?day=' + day + '#settings');
     await page.sees('#colour-setting summary', 'Golden, every day');
-    assert.equal(await look(page), 'gold', 'kept on ' + DAYS[day]);
+    assert.equal(await lookOf(page), 'gold', 'kept on ' + DAYS[day]);
   }
   // The switch: on again it is the colour of the day; off again that one stays.
   await page.click('#colour-setting summary');
@@ -114,14 +116,47 @@ try {
   await page.sees('#colour-setting summary', 'Silver, every day');
   await page.goto('/staff?day=1#today');
   await page.sees('#today');
-  assert.equal(await look(page), 'silver');
-  // The customer's dashboard and the website know nothing of it.
-  for (const path of ['/', '/dashboard']) {
-    await page.goto(path + '?day=5');
-    await page.until("document.readyState === 'complete'");
-    assert.equal(await page.run("document.documentElement.hasAttribute('data-look')"), false, path);
-  }
+  assert.equal(await lookOf(page), 'silver');
+  // The account menu has the same choice, also for a teammate who has no Settings.
+  await page.click('#staff-account-button');
+  await page.click('[data-colour-open]');
+  await page.click('.d-sheet .lk-colours label', 'Purple');
+  await page.until("document.documentElement.dataset.look === 'purple'");
+  await page.click('.d-sheet-close');
+  assert.equal(await page.run('document.activeElement.id'), 'staff-account-button', 'the keyboard is back at the menu');
+  // The website knows nothing of it.
+  await page.goto('/?day=5');
+  await page.until("document.readyState === 'complete'");
+  assert.equal(await page.run("document.documentElement.hasAttribute('data-look')"), false, 'the website');
   assert.deepEqual(page.problems, []);
   await page.close();
+
+  // ---------- The customer's dashboard: the same days, the same choice ----------
+  const mine = await browser.open('ada', '/privacy', { width: 390, height: 844 });
+  await mine.ask('Page.addScriptToEvaluateOnNewDocument', { source: CLOCK });
+  const colourOf = (css, what) => mine.run(`getComputedStyle(document.querySelector('${css}')).${what}`);
+  for (const [day, name] of WEEK.entries()) {
+    await mine.goto('/dashboard?day=' + day);
+    await mine.sees('#home-stats .c-stat b, #home-stats .c-stat strong, #home-stats .c-stat');
+    assert.equal(await lookOf(mine), name, 'the dashboard on ' + DAYS[day]);
+    assert.equal(await colourOf('.c-avatar', 'color'), rgb(value(block(`:root .lk-dot[data-look="${name}"]`), 'k-ink')), name + ': the initials');
+  }
+  await mine.click('#account-button');
+  await mine.click('[data-colour-open]');
+  await mine.sees('.d-sheet h2', 'Colour');
+  assert.equal(await mine.run("document.querySelector('.d-sheet [role=switch]').checked"), true);
+  await mine.click('.d-sheet .lk-colours label', 'Silver');
+  await mine.until("document.documentElement.dataset.look === 'silver'");
+  assert.equal(await mine.run("document.querySelector('.d-sheet [role=switch]').checked"), false);
+  await mine.press('Escape');
+  assert.equal(await mine.run('document.activeElement.id'), 'account-button', 'the keyboard is back at the menu');
+  await mine.goto('/dashboard?day=2');
+  assert.equal(await lookOf(mine), 'silver', 'kept on another day');
+  await mine.click('#account-button');
+  await mine.click('[data-colour-open]');
+  await mine.click('.d-sheet .lk-switch');
+  await mine.until("document.documentElement.dataset.look === 'green'");
+  assert.deepEqual(mine.problems, []);
+  await mine.close();
 } finally { await browser.close(); }
-console.log('Passed the colour of the day: seven days, midnight, a choice that stays, the switch, and nothing of it on the website.');
+console.log('Passed the colour of the day: seven days, midnight, a choice that stays, the switch, Operations and the customer\'s dashboard, and nothing of it on the website.');

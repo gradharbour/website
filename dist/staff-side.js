@@ -6,7 +6,7 @@
 (() => {
   'use strict';
 
-  const CHOICE = 'gh-staff-side', PLACE = 'gh-menu-button', LOOK = 'gh-staff-colour', DAILY = 'gh-staff-daily'; // "open", "min" or "float"; "right 0.97": the side, and how far down
+  const CHOICE = 'gh-staff-side', PLACE = 'gh-menu-button'; // "open", "min" or "float"; "right 0.97": the side, and how far down
   const root = document.documentElement;
   const narrow = matchMedia('(max-width: 1023px)');
   const small = matchMedia('(max-width: 720px), (max-height: 560px)');
@@ -42,25 +42,11 @@
       entry.toggleAttribute('data-tip-side', min);
     }
   }
-  // The colour of Operations (Settings > Colour, staff-colours.js; the colours themselves are in staff-look.css). Every day of the week has its own,
-  // from Sunday on, unless the person turned that off: then it is the one they chose. Blue is the standard, so it needs no name on the page.
-  const WEEK = ['ruby', 'blue', 'green', 'purple', 'rose', 'gold', 'silver'];
-  function colour() {
-    const name = kept(DAILY) === 'off' ? kept(LOOK) : WEEK[new Date().getDay()];
-    const look = WEEK.includes(name) && name !== 'blue' ? name : null;
-    if ((root.dataset.look || null) !== look) { if (look) root.dataset.look = look; else delete root.dataset.look; }
-  }
-  colour();
-  setInterval(colour, 60000); // a page that stays open past midnight
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) colour(); });
   apply();
   narrow.addEventListener('change', apply);
   small.addEventListener('change', apply);
-  // staff-menu.js: { choice } or { place }; staff-colours.js: { colour } or { daily }.
+  // staff-menu.js: { choice } or { place }.
   addEventListener('gh:menu', ({ detail }) => {
-    if (detail.daily) keep(DAILY, detail.daily);
-    if (detail.colour) keep(LOOK, detail.colour);
-    if (detail.daily || detail.colour) return colour();
     if (detail.choice) keep(CHOICE, choice = detail.choice);
     if (detail.place) keep(PLACE, place = detail.place);
     apply();
@@ -69,7 +55,6 @@
   addEventListener('storage', (event) => {
     if (event.key === CHOICE) choice = event.newValue;
     else if (event.key === PLACE) place = event.newValue;
-    else if (event.key === LOOK || event.key === DAILY) return colour();
     else return;
     apply();
   });

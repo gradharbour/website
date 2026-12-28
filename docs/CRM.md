@@ -138,7 +138,7 @@ With the bridge on, each booking gets a Google Calendar event with a Meet link (
 
 Each panel shows the setting in one line and folds its form away. The server checks every value again.
 
-**Colour** gives Operations a new colour every day: blue on Monday, green, purple, rose gold, golden, silver, and ruby on Sunday. Turn that off, or press one colour to keep it. It is this person's choice on this device ([LOOK.md](LOOK.md)).
+**Colour** gives Operations a new colour every day: blue on Monday, green, purple, rose gold, golden, silver, and ruby on Sunday. Turn that off, or press one colour to keep it. It is this person's choice on this device ([LOOK.md](LOOK.md)). Teammates and customers have the same choice under **Colour** in the account menu.
 
 Two owners can have Settings open at once. Each save carries the version the page read (`versions` in `GET /api/staff/crm/settings`, `version` in the `PUT`). When someone else saved that setting first, the server answers 409 and changes nothing: the form keeps what was typed and offers Reload, which shows their version with the typed form folded under it. A script that sends no `version` saves without this check. Tasks → Projects works the same way (`updatedAt`).
 
