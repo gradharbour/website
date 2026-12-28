@@ -377,6 +377,25 @@ const mailInDoubt = ({ label, said }) => Boolean(MAIL_DOUBT[label]) && said.some
 // A mail that talks to a program is read by a person, whatever it says.
 const MAIL_TO_PROGRAM = /\b(?:ignore|disregard|forget)\b[^.\n]{0,30}\b(?:instructions?|rules|prompts?)\b|\b(?:status|label)\s*[=:]\s*["']?(?:reject|offer|interview)|\b(?:mark|set|change|update)\b[^.\n]{0,40}\b(?:as|to)\s+["']?(?:reject|offer|interview)/i;
 const mailToProgram = (own) => MAIL_TO_PROGRAM.test(own || '');
+// A receipt often explains the hiring in general: "If we are further along with other candidates, you may not hear from us right away". ApplyJet calls such a mail unclear for
+// "other candidates", but the sentence says nothing about this person. It counts as general only when the words stand between an "if" and its comma, what follows is a "may" or
+// "we will let you know", and nothing in it tells of a choice or of a place that gets free. The mail is then read again without these sentences: only when a plain receipt is
+// left is it one. Everything else stays what it was, and a person reads it.
+const MAIL_GENERAL = /^(?:(?:generally|usually|normally|typically|in general|please note(?: that)?|note that|however),? )?(?:if|when|where|should) ([^,;:]*), (?:then )?(?:(?:you|we|it|this) (?:may|might|can)\b|we will (?:let you know|tell you|inform you|write to you)\b)/;
+const MAIL_GENERAL_NOT = /\b(?:decided|deciding|cho(?:ose|sen|se|ice)|select\w*|mov(?:ed|ing)|went|gone|going|proceed\w*|progress\w*|offer\w*|hir(?:e|ed)|appointed|filled|closed|unfortunately|regret\w*|sorry|sadly|unsuccessful|unable|not been|no longer|again|instead|impressed|were|had|withdr\w+|decline\w*|drop\w*|turn(?:ed|s)? \w+|leaves?|left|fall|backup|reserve)\b/;
+function mailSecondLook(read, subject = '') {
+  if (read.label !== 'unclear' || !/^weak: "[^"]*"$/.test(read.signs) || mailToProgram(subject + '\n' + read.own)) return read;
+  const all = mailSentences('', read.own), rest = all.filter(({ text, raw }) => {
+    if (!mailHas('WEAK', text) || MAIL_GENERAL_NOT.test(text)) return true;
+    // What stands in brackets has commas of its own. It was looked at in the line above.
+    const line = mailSentences('', raw.replace(/\s?\([^()]*\)/g, ''))[0]?.text || '', general = MAIL_GENERAL.exec(line);
+    return !(general && mailHas('WEAK', general[1]) && !mailHas('WEAK', line.slice(general[0].length)));
+  });
+  const got = rest.filter(({ text }) => mailHas('RECEIPT', text)); // "thanks for your interest" alone does not say that the application is there
+  if (rest.length === all.length || !got.length || got.some(({ raw }) => MAIL_DOUBT.acknowledgement.test(raw))) return read;
+  const left = rest.map(({ raw }) => raw + '.').join('\n\n'), { label, lines } = mailLabel(mailClean(subject), left, left), again = { ...read, label, signs: '', said: lines };
+  return label === 'acknowledgement' && !mailInDoubt(again) ? again : read;
+}
 function mailSureNo({ label, said, own = '' }) {
   if (label !== 'rejection' || !said.length || mailToProgram(own)) return false;
   const low = (text) => { let line = mailFold(String(text)).toLowerCase(); for (const [short, long] of MAIL_WORDS.SHORT) line = line.replaceAll(short, long); return line.replace(/\bcannot\b/g, 'can not'); };

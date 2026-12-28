@@ -24,7 +24,7 @@ const EMPLOYER_MAIL_ANSWERS = {
   test: { name: 'test', category: 'assessment', from: [], also: [], queue: 'reply' },
   offer: { name: 'offer', category: 'offer', status: 'offer', from: ['submitted', 'interview'], also: ['rejected'], queue: 'reply' },
   needs: { name: 'needs something', category: 'info', from: [], also: [], queue: 'reply' },
-  receipt: { name: 'only a receipt', category: 'received', from: [], also: [] },
+  receipt: { name: 'application received', category: 'received', from: [], also: [] },
   nothing: { name: 'nothing', from: [], also: [] },
 };
 const EMPLOYER_MAIL_LABELS = { rejection: 'no', interview: 'interview', assessment: 'test', offer: 'offer', action: 'needs', acknowledgement: 'receipt' };
@@ -65,7 +65,7 @@ function mailSentencesFor(read, subject) {
 function employerMailDecide(mail, apps, at) {
   const domain = mail.sender.split('@')[1], sent = [...apps.values()].filter((app) => app.since <= mail.millis);
   const roles = Object.fromEntries(sent.map((app) => [app.id, { company: app.company, role: app.role, status: app.status === 'submitted' ? 'applied' : app.status, date: app.sentOn }]));
-  const read = mailRead({ sender: mail.author, subject: mail.subject, body: mail.body }, roles, sent.filter((app) => applydeskIsEmployer(app, domain)).map((app) => app.id));
+  const read = mailSecondLook(mailRead({ sender: mail.author, subject: mail.subject, body: mail.body }, roles, sent.filter((app) => applydeskIsEmployer(app, domain)).map((app) => app.id)), mail.subject);
   if (!read.at.length || read.label === 'other') return null;
   const app = read.role ? apps.get(read.role) : null, known = applydeskRegistrable(domain) !== 'gradharbour.com' && (applydeskIsAts(domain) || APPLYDESK_SHARED_HOSTS.has(applydeskRegistrable(domain)))
     && !(applydeskRegistrable(domain) === 'linkedin.com' && EMPLOYER_MAIL_MEMBER.test(mail.sender));

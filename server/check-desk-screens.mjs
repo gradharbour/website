@@ -735,7 +735,7 @@ await section('An employer email that is not clear: one press answers it, "This 
   line(first).click();
   assert.equal(line(first).getAttribute('aria-current'), 'true');
   assert.match(card(first).textContent, /Northwind, Data Analyst.*Sender not proven.*We decided about your application\..*Gmail could not prove who sent it\. It reads like a no\./);
-  assert.deepEqual(card(first).querySelectorAll('.em-answers button').map((item) => item.textContent), ['No', 'Interview', 'Test', 'Offer', 'They need something', 'Only a receipt', 'Nothing']);
+  assert.deepEqual(card(first).querySelectorAll('.em-answers button').map((item) => item.textContent), ['No', 'Interview', 'Test', 'Offer', 'They need something', 'Application received', 'Nothing']);
   page.button('No', card(first)).click();
   await page.until(() => card(first)?.textContent.includes('The role is closed.'), 'the answer');
   assert.equal(status('em-one'), 'rejected');

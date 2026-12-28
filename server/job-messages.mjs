@@ -61,7 +61,7 @@ function jobReplyKind({ id, company, role }, sender, subject, body) {
   if (JOB_AVAILABILITY.test(subject)) return 'availability';
   // An interview that moves or is cancelled says so in its subject.
   if (/\binterview\b/i.test(subject) && EMPLOYER_MAIL_MOVED.test(subject)) return /cancel/i.test(subject) ? 'interview-cancelled' : 'interview-rescheduled';
-  const read = mailRead({ sender, subject, body }, { [id]: { company, role, status: 'applied', date: '' } }, [id]), kind = JOB_REPLY[read.label] || 'review';
+  const read = mailSecondLook(mailRead({ sender, subject, body }, { [id]: { company, role, status: 'applied', date: '' } }, [id]), subject), kind = JOB_REPLY[read.label] || 'review';
   if (mailToProgram(subject + '\n' + read.own) || mailInDoubt(read) || (kind === 'rejected' && !mailSureNo(read)) || (kind === 'interview' && mailSaysMoved(read.own, EMPLOYER_MAIL_MOVED)) || (kind === 'offer' && !/(?:^|; )offer:/.test(read.signs))) return 'review';
   return kind;
 }

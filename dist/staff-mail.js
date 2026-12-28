@@ -14,8 +14,8 @@ import { correctInterviewForm, interviewWords } from '/staff-interview.js';
 const PATH = '/api/staff/employer-emails';
 // [the button, the chip once it is answered]
 const ANSWERS = { no: ['No', 'No', 'bad'], interview: ['Interview', 'Interview', 'good'], test: ['Test', 'Test', 'info'], offer: ['Offer', 'Offer', 'good'], needs: ['They need something', 'They need something', 'warn'],
-  receipt: ['Only a receipt', 'Receipt', 'muted'], nothing: ['Nothing', 'Nothing', 'muted'] };
-const READS_LIKE = { rejection: 'a no', interview: 'an interview', assessment: 'a test', offer: 'an offer', action: 'a request for something', acknowledgement: 'a receipt' };
+  receipt: ['Application received', 'Received', 'muted'], nothing: ['Nothing', 'Nothing', 'muted'] };
+const READS_LIKE = { rejection: 'a no', interview: 'an interview', assessment: 'a test', offer: 'an offer', action: 'a request for something', acknowledgement: 'a confirmation that the application arrived' };
 // Why a person reads it: the words of EMPLOYER_MAIL_WHY on the server.
 const WHY = {
   unclear: ['Not clear', 'The words can mean more than one thing.'], which: ['Which job?', 'More than one application fits. Choose the one it is about.'],
