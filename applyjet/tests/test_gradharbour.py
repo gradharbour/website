@@ -468,6 +468,8 @@ class OneCustomer(World):
         self.assertNotIn("Stamp", draft)                         # the permission itself is only in the record
         theirs_now = self.op("readFacts", id="p-nora")
         self.assertEqual((theirs_now["draft"]["text"].strip(), theirs_now["confirmed"]), (draft.strip(), None))
+        self.assertTrue(theirs_now["cv"]["id"])                  # which CV it was made from, so the page can say when there is a newer one
+        self.assertEqual(theirs_now["draft"]["cvId"], theirs_now["cv"]["id"])
         self.assertEqual([x.name for x in self.home.rglob("*") if x.suffix == ".pdf"], [])      # GradHarbour's rule: the file is never kept
         self.assertIn("never saved here", path.with_name("base_cv.txt").read_text(encoding="utf-8"))
         self.assertEqual({what for what, _ in self.missing("nora-byrne")}, {"facts"})        # only what a person has to do

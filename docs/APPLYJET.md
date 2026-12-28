@@ -40,7 +40,8 @@ says what works and what is missing.
 
 **3. The first customer.** Begin with one. In Operations > Control press Start for them. Then `python gradharbour/run.py start` writes a draft of
 their facts from the form and their CV. In Control open "Facts to check", read it against the CV, correct it and confirm it. No CV is
-written before that. The next `start` finds jobs and prints a plan.
+written before that, so whoever is responsible also has it as a task in My work. With **Confirm** the task is done and the next free computer
+goes on at once. By hand, the next `start` finds jobs and prints a plan.
 
 **4. Every hour.** Save this as `C:\ApplyJet\agent.cmd`. The model may use these commands and write in the customers' folder, and nothing else. Keep
 it so: an advert is the text of a stranger, and it can hold orders for a model.

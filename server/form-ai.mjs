@@ -22,10 +22,11 @@ const FORM_AI_NEVER = new RegExp([
   String.raw`convict|criminal|offen[cs]e|vetting|background check|disciplin|dismiss|conflict of interest|non.?compete`,
   String.raw`(?:your|state of|physical|mental) health|health condition|medical condition|illness|pregnan|reasonable adjustment|accommodations?\b`,
   String.raw`salary|\bpay\b|compensation|remuneration|\bbonus\b|(?:day|daily|hourly) rate|wage`,
-  String.raw`\baddress\b|post(?:al)? ?code|\bzip\b|eircode|\bcounty\b|phone|mobile number|e-?mail`,
+  String.raw`\baddress\b|post(?:al)? ?code|\bzip\b|eircode|\bcounty\b|mobile number|(?:phone|\be-?mail)(?!s? (?:marketing|campaigns?|newsletters?|automation|outreach|support|sales|etiquette)\b)`, // "email marketing" is a skill
   String.raw`relative|related to (?:any|some|an? (?:employee|current|member|director))|know any(?:one|body)|family member|friend|referr|referee|references?\b|emergency contact|next of kin|marital|children|your age\b|how old`,
   String.raw`relocat|notice period|start date|when (?:can|could|would) you|availab|commut|willing|prepared to|happy to|open to|working hours|how many hours|which days|\bweekends?\b|\bevenings?\b|night shifts?|shift (?:work|pattern)`,
   String.raw`(?:able|like|want) to (?:work|travel|commute|attend|start|lift|provide)\b(?! (?:here|for|at|with))`,
+  String.raw`\breceive\b|subscri|(?:may|can|could|should) we\b|(?:contact|call|reach|send|text) you\b|(?:want|like) (?:our |any )?(?:e-?mail|newsletters?|updates)|keep (?:me|you) (?:informed|updated|posted)`, // what somebody wants to get
   String.raw`signature|initials|passcode|password|verification code`].join('|'), 'i');
 
 // May the AI try this question? ask: { key, question, kind, options }, as formAsk makes it (applydesk-forms.mjs).

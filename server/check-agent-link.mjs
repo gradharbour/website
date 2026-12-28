@@ -993,6 +993,7 @@ assert.equal((await cvRead('gina', 'gina@example.com', null)).status, 401);
   assert.equal(ok.headers.get('content-type'), 'application/pdf');
   assert.equal(ok.headers.get('content-security-policy'), "default-src 'none'; sandbox");
   assert.equal(ok.headers.get('cache-control'), 'private, no-store');
+  assert.equal(ok.headers.get('x-cv-id'), sql.prepare("SELECT id FROM candidate_cvs WHERE candidate_id = 'gina'").get().id, 'which CV it is, for the draft of the facts');
   for (const [id, address] of [['gina', 'hank@example.com'], ['gina', null], ['hank', 'hank@example.com'], ['hank', 'gina@example.com'], ['nobody', 'gina@example.com'], ['alice', 'alice@example.com']]) {
     const refused = await cvRead(id, address);
     assert.equal(refused.status, 404, id + ' ' + address);

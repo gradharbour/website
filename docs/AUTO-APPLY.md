@@ -51,7 +51,7 @@ Never one shared browser for several customers: their accounts would mix. That i
 1. **The saved details** (`FORM_RULES`): no AI is needed.
 2. **The AI**, on a computer of the team that is on. It gets the facts of this customer, the advert and the questions, and answers each one with the line of the facts that proves it.
    The program there (`form_answers.py`) checks each proof: a tool, a language and its level, years, a degree or a certificate has to stand in that line. An answer without a proof does not count.
-3. **A teammate**, with a tap: only what is left. Always for a person: consent, health, convictions, relatives at the employer, and permission to work, pay, dates or working hours that the saved details do not say.
+3. **A teammate**, with a tap: only what is left. Always for a person: consent, health, convictions, relatives at the employer, and permission to work, pay, dates or working hours that the saved details do not say. So is an email address, a phone number and what somebody wants to receive ("updates about other jobs"). "Email marketing" or "phone support" is a skill, and the AI may answer it.
 
 An answer of the AI is for that one form. Beside the form stand its words and the facts they come from, so the person who looks at the filled form can check them.
 

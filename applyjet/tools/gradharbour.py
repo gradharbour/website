@@ -182,8 +182,8 @@ class Link:
     def __repr__(self):
         return f"Link({self.url!r})"
 
-    def call(self, method, path, body=None, data=None, headers=None, waits=None, raw=False, timeout=120):
-        """One call; raw: the answer is a file. No answer and errors of the server itself are tried again after a short wait. That is
+    def call(self, method, path, body=None, data=None, headers=None, waits=None, raw=False, timeout=120, heads=None):
+        """One call; raw: the answer is a file; heads: a list that gets the headers of the answer. No answer and errors of the server itself are tried again after a short wait. That is
         safe: every record carries its own key, so GradHarbour knows it when it comes twice."""
         h = {"Authorization": "Bearer " + self._key, "Accept": "application/json", "User-Agent": "ApplyJet-GradHarbour/1", **(headers or {})}
         if body is not None:
@@ -193,6 +193,8 @@ class Link:
             try:
                 with self._open(urllib.request.Request(self.url + path, data, h, method=method), timeout=timeout) as r:
                     answer = r.read()
+                    if heads is not None:
+                        heads.append(r.headers)
                 break
             except urllib.error.HTTPError as e:
                 problem, after = self._refused(e)
@@ -235,9 +237,9 @@ class Person:
         self.held = {}                         # step -> until when it is ours
         self.kept = set()                      # steps that a run took at its start and gives back at its end (gradharbour/run.py)
 
-    def read(self, part="", raw=False):
+    def read(self, part="", raw=False, heads=None):
         """What GradHarbour knows about this person. Parts of their own: /connections (their job accounts) and /cv (a file)."""
-        return self.link.call("GET", f"/api/agent/people/{urllib.parse.quote(self.id, safe='')}{part}", headers={"X-Candidate-Email": self.email}, raw=raw)
+        return self.link.call("GET", f"/api/agent/people/{urllib.parse.quote(self.id, safe='')}{part}", headers={"X-Candidate-Email": self.email}, raw=raw, heads=heads)
 
     def lease(self, kind):
         """Make sure the step for this kind of record is ours: one agent per person and step at a time."""
@@ -670,11 +672,11 @@ def looking_for(ctx):
             "declined": {r: reasons.count(r) for r in sorted(filter(None, set(reasons)))}}
 
 
-def own_cv(person):
+def own_cv(person, heads=None):
     """The lines of the CV that the customer gave GradHarbour, None when there is none for us (or their switch for automatic work is
-    off). GradHarbour's rule: read it for the facts and never keep the file."""
+    off). GradHarbour's rule: read it for the facts and never keep the file. heads: a list that gets the headers, X-CV-Id says which CV it is."""
     try:
-        data = person.read("/cv", raw=True)
+        data = person.read("/cv", raw=True, heads=heads)
     except LinkError as e:
         if e.status == 404:
             return None
@@ -781,7 +783,8 @@ def write_facts(store, cid, person, ctx, out):
     base, rev = mark.get("base") or {}, ctx.get("settingsRev")   # rev changes with their own CV too, so the file is not read each time
     if base and mark.get("digest") == typed and base.get("rev") == rev:
         return
-    cv = own_cv(person)
+    heads = []
+    cv = own_cv(person, heads)
     if cv is None and not any(form.get(k) for k in ("facts", "skills", "experience", "educationSchool", "currentTitle")):
         return
     new = facts_draft(ctx, cv)
@@ -796,7 +799,7 @@ def write_facts(store, cid, person, ctx, out):
     known = base.get("draft") or (ctx.get("facts") or {}).get("state", "none") != "none" and sha(new)
     if known != sha(new):                                        # a draft that is there and not from this computer stays: a person may be at work in it
         try:
-            person.link.call("POST", f"/api/agent/people/{urllib.parse.quote(person.id, safe='')}/facts", {"text": new[:MOST_FACTS]},
+            person.link.call("POST", f"/api/agent/people/{urllib.parse.quote(person.id, safe='')}/facts", {"text": new[:MOST_FACTS], "cvId": heads[0].get("X-CV-Id") if heads else None},
                              headers={"X-Candidate-Email": person.email})
         except LinkError as e:
             if e.status not in (403, 409):

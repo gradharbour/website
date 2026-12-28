@@ -914,11 +914,21 @@ for (const [path, method] of [[E, 'POST'], [E + '/bulk', 'GET'], [E + '/orders',
   const page = await staff(path);
   assert(calls <= 4, 'facts: ' + calls);
   assert.deepEqual([page.state, page.version, page.open, page.draft.cvId], ['check', 1, ['Team size: to be confirmed'], 'cv-cara']);
+  // No CV is written before a person confirmed them, so whoever is responsible has it as a task, once.
+  const task = () => rowsOf("SELECT status, assignee_email AS who, due_on AS due, done_by AS done, notes LIKE '%Worked at%' AS told FROM staff_tasks WHERE candidate_id = 'cara' AND title = 'Confirm the facts from the CV'");
+  const runs = () => rowsOf("SELECT state, asked_by AS who FROM engine_orders WHERE candidate_id = 'cara' AND kind = 'run'");
+  await agent('/api/agent/people/cara/facts', { method: 'POST', headers: { 'X-Candidate-Email': C.email }, data: { text: 'Worked at Acme 2020 to 2023\nTeam size is to be confirmed', cvId: 'cv-cara' } }, 201);
+  put("UPDATE customer_facts SET draft_text = ?, version = 1 WHERE candidate_id = 'cara'", page.draft.text);
+  const lead = get("SELECT lead_email AS lead FROM candidates WHERE id = 'cara'").lead;
+  assert.deepEqual(task(), [{ status: 'todo', who: lead ? null : 'owner@example.com', due: task()[0].due, done: null, told: 0 }], 'one task, without a word of the facts');
   assert.equal((await grid('cara')).facts, 'check');
   assert.match((await save({ version: 1, text: page.draft.text, confirm: true }, 422)).error, /Clear this line first: "Team size: to be confirmed"/);
   await save({ version: 0, text: 'x' }, 409);
   const good = await save({ version: 1, text: 'Worked at Acme 2020 to 2023\nTeam of 4', confirm: true });
   assert.deepEqual([good.state, good.version, good.confirmed.by, good.confirmed.cvId, good.draft.text.includes('to be confirmed')], ['confirmed', 2, 'mate@example.com', 'cv-cara', true]);
+  // The work had stopped to wait for this: the task is done and the next free computer goes on now, not with its next hour.
+  assert.deepEqual([good.goesOn, task().map(({ status, done }) => [status, done]), runs()], [true, [['done', 'mate@example.com']], [{ state: 'waiting', who: 'mate@example.com' }]]);
+  put("DELETE FROM engine_orders WHERE candidate_id = 'cara'");
   assert.equal((await file(C)).facts.text, 'Worked at Acme 2020 to 2023\nTeam of 4');
   // The tool sends the same draft again: nothing new to check. The other customer never sees any of it.
   assert.equal((await agent('/api/agent/people/cara/facts', { method: 'POST', headers: { 'X-Candidate-Email': C.email }, data: { text: 'Worked at Acme 2020 to 2023\nTeam size: to be confirmed', cvId: 'cv-cara' } })).state, 'duplicate');
@@ -929,6 +939,19 @@ for (const [path, method] of [[E, 'POST'], [E + '/bulk', 'GET'], [E + '/orders',
   assert.deepEqual([draft.state, draft.version, draft.confirmed.text], ['check', 3, 'Worked at Acme 2020 to 2023\nTeam of 4']);
   between = () => put("UPDATE customer_facts SET version = 9 WHERE candidate_id = 'cara'");
   assert.equal((await save({ version: 3, text: 'Mine', confirm: true }, 409)).current.version, 9);
+  // Confirmed again: CVs were written all the time, so nothing extra is asked for. The first time for somebody who is paused: nothing starts by itself.
+  assert.equal('goesOn' in await save({ version: 9, text: 'Worked at Acme 2020 to 2025', confirm: true }), false);
+  // Somebody wrote the facts before any computer asked for them: none stopped to wait, so none is asked to go on.
+  const kept = get("SELECT draft_text AS text, draft_cv_id AS cv, draft_at AS at FROM customer_facts WHERE candidate_id = 'cara'");
+  put("UPDATE customer_facts SET confirmed_text = NULL, confirmed_by = NULL, confirmed_at = NULL, draft_text = NULL, draft_cv_id = NULL, draft_at = NULL, version = 9 WHERE candidate_id = 'cara'");
+  assert.deepEqual(['goesOn' in await save({ version: 9, text: 'Worked at Acme 2020 to 2025', confirm: true }), runs()], [false, []]);
+  put('UPDATE customer_facts SET draft_text = ?, draft_cv_id = ?, draft_at = ? WHERE candidate_id = \'cara\'', kept.text, kept.cv, kept.at);
+  put("UPDATE customer_facts SET confirmed_text = NULL, confirmed_by = NULL, confirmed_at = NULL WHERE candidate_id = 'cara'");
+  put("UPDATE applydesk_autopilot SET running = 0 WHERE candidate_id = 'cara'");
+  assert.equal((await save({ version: 10, text: 'Worked at Acme 2020 to 2023\nTeam of 4', confirm: true })).goesOn, false);
+  assert.deepEqual(runs(), []);
+  put("UPDATE applydesk_autopilot SET running = 1 WHERE candidate_id = 'cara'");
+  put("UPDATE customer_facts SET version = 9 WHERE candidate_id = 'cara'");
   for (const data of [{ version: 9 }, { version: 9, text: ' ' }, { version: 9, text: 'x'.repeat(60001) }, { text: 'x' }, { version: 9, text: 'x', confirm: 'yes' }]) await save(data, 422);
   await staff('/api/staff/candidates/nobody/facts', {}, 404);
 }

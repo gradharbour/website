@@ -97,7 +97,7 @@ flowchart TD
   TR --> W["Follow-up task on the follow-up date, weekly and monthly reports"]
 ```
 
-Steps and code:
+Steps and code (`node scripts/apply-path.mjs` walks the whole way with made-up people, see [QA_TEST_PLAN.md](../QA_TEST_PLAN.md)):
 
 1. Roster. The agent calls `GET /api/agent/roster` with its `gha_` key. It gets the people with a live paid service, each with their services and the day each ends, whether the autopilot switch is on, whether the team may decide, the daily cap, and how many CVs were built today, plus the current leases and the `parallel` setting. The agent reads one person with `GET /api/agent/people/:id` (header `X-Candidate-Email` must match) and the base CV with `GET /api/agent/people/:id/cv`.
 2. Lease. `POST /api/agent/leases` takes a lease per customer and stage (`find`, `tailor`, `apply`, `track`; 60 to 3600 seconds) so two workers never work the same customer. `POST /api/agent/leases/release` frees it. Table `agent_leases`.
