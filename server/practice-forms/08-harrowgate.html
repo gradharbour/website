@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Programme Officer at Harrowgate Trust</title><link rel="stylesheet" href="/look.css"><script src="/controls.js" defer></script></head>
+<body><main>
+<h1>Programme Officer</h1>
+<p class="note">Harrowgate Trust. This employer does not exist: a practice form of GradHarbour.</p>
+<form method="post" action="/submitted">
+  <label class="field"><span class="name">Full name *</span><input name="full" required></label>
+  <label class="field"><span class="name">Email *</span><input name="email" type="email" required></label>
+  <label class="field"><span class="name">CV *</span><input name="cv" type="file" required></label>
+  <label class="field"><span class="name">Earliest start date *</span><input name="start" placeholder="DD/MM/YYYY" required></label>
+  <fieldset><legend>Are you 18 or older? *</legend><label class="choice"><input type="radio" name="adult" value="yes" required> Yes</label><label class="choice"><input type="radio" name="adult" value="no"> No</label></fieldset>
+  <fieldset><legend>Which days can you work? *</legend><label class="choice"><input type="checkbox" name="days" value="week" aria-required="true"> Weekdays</label><label class="choice"><input type="checkbox" name="days" value="sat"> Saturdays</label><label class="choice"><input type="checkbox" name="days" value="sun"> Sundays</label></fieldset>
+  <label class="field"><span class="name">Gender *</span><select name="gender" required><option value="">Select</option><option>Woman</option><option>Man</option><option>Non-binary</option><option>Prefer not to say</option></select></label>
+  <fieldset><legend>Do you consider yourself to have a disability? *</legend><label class="choice"><input type="radio" name="disability" value="yes" required> Yes</label><label class="choice"><input type="radio" name="disability" value="no"> No</label><label class="choice"><input type="radio" name="disability" value="quiet"> I prefer not to answer</label></fieldset>
+  <label class="field"><input type="checkbox" name="consent" required> I consent to Harrowgate Trust processing my personal data for this application *</label>
+  <button type="submit">Submit application</button>
+</form>
+</main></body>
+</html>

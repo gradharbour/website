@@ -34,7 +34,7 @@ async function applyCustomer(env, user, customer) {
 // other address must name a role in scope; an address this function does not know is refused, so a new route is closed until it is written here.
 async function applyGate(env, url, user) {
   const path = url.pathname.slice('/api/staff/'.length), part = (pattern) => path.match(pattern)?.slice(1).map((text) => text && decodePath(text));
-  if (path === 'apply-queue' || path === 'apply-queue/count') return;
+  if (path === 'apply-queue' || path === 'apply-queue/count' || path === 'apply-queue/questions') return;
   const [match] = part(/^(?:apply-queue|roles)\/([^/]+)(?:\/[a-z]+)?$/) || [], [cv] = part(/^cvs\/([^/]+)(?:\/(?:word|letter\.docx|letter\.pdf))?$/) || [], [customer, file] = part(/^candidates\/([^/]+)\/cv\/([^/]+)$/) || [], [whose] = part(/^candidates\/([^/]+)\/connect-email$/) || [];
   const found = whose ? await applyCustomer(env, user, whose) : match || cv || file ? await applyRole(env, user, match ? { match } : { cv: cv || file, customer: customer || null }) : null;
   if (!found) fail(404, APPLY_NOT_YOURS);

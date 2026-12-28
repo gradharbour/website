@@ -26,10 +26,12 @@ const { plan, bank } = __probe;
 // ---------- Part 1: the answer plan ----------
 const B = bank({ authorised: 'yes', sponsorship: 'no', relocate: 'no', drivingLicence: 'yes', noticePeriod: '1-month', educationLevel: 'master',
   visaType: 'stamp-1g' });
-assert.deepEqual(B, { authorised: 'yes', sponsorship: 'no', relocate: 'no', drivingLicence: 'yes', notice: '1 month', education: 'Master\'s degree',
+const answersOf = ({ authorised, sponsorship, relocate, drivingLicence, notice, education, visa, diversity }) => ({ authorised, sponsorship, relocate, drivingLicence, notice, education, visa, diversity });
+assert.deepEqual(answersOf(B), { authorised: 'yes', sponsorship: 'no', relocate: 'no', drivingLicence: 'yes', notice: '1 month', education: 'Master\'s degree',
   visa: 'Stamp 1G', diversity: 'prefer-not' }, 'the bank is the saved answers in the words forms use');
-assert.deepEqual(bank({}), { authorised: null, sponsorship: null, relocate: null, drivingLicence: null, notice: null, education: null, visa: null,
+assert.deepEqual(answersOf(bank({})), { authorised: null, sponsorship: null, relocate: null, drivingLicence: null, notice: null, education: null, visa: null,
   diversity: 'prefer-not' }, 'nothing saved: nothing invented');
+assert.ok(Object.entries(bank({})).every(([key, value]) => value === null || (key === 'diversity' && value === 'prefer-not') || (key === 'languages' && !value.length)), 'and nothing in the other details');
 const q = (kind, label, options = [], extra = {}) => ({ id: 'q' + label.length + kind, kind, label, options, required: true, answered: false, ...extra });
 const one = (question, b = B) => plan([question], b);
 const pick = (question, b) => one(question, b).answers[0]?.option ?? one(question, b).answers[0]?.value ?? one(question, b).answers[0]?.check ?? null;
@@ -46,22 +48,69 @@ assert.equal(pick(q('checkboxes', 'Gender', ['Woman', 'Man', 'Non-binary', 'Pref
 assert.equal(pick(q('checkbox', 'I hold a full driving licence')), true, 'a single box is ticked when the saved answer is yes');
 assert.equal(pick(q('text', 'Are you legally entitled to work in Ireland?')), 'Yes');
 // What the saved answers do not cover goes to a person. Nothing is guessed.
-const unknown = (question, b = B) => one(question, b).unknown;
+const unknown = (question, b = B) => one(question, b).asks.map((ask) => ask.question);
 assert.deepEqual(unknown(q('select', 'Do you hold a forklift licence? *', ['Yes', 'No'])), ['Do you hold a forklift licence?'], 'an unknown question');
 assert.deepEqual(unknown(q('select', 'Will you require sponsorship?', ['Yes', 'No']), bank({})), ['Will you require sponsorship?'], 'no saved answer');
 assert.deepEqual(unknown(q('select', 'What is your notice period?', ['Two weeks', 'Four weeks'])), ['What is your notice period?'], 'no option says it');
 assert.deepEqual(unknown(q('checkbox', 'I agree to the privacy notice')), ['I agree to the privacy notice'], 'a required consent is the person\'s');
-assert.deepEqual(one(q('checkbox', 'I agree to the privacy notice', [], { required: false })), { answers: [], unknown: [] }, 'an optional consent stays empty');
+assert.deepEqual(one(q('checkbox', 'I agree to the privacy notice', [], { required: false })), { answers: [], asks: [] }, 'an optional consent stays empty');
 assert.deepEqual(unknown(q('checkbox', 'I will need sponsorship')), ['I will need sponsorship'], 'a required box the answer says no to');
-assert.deepEqual(one(q('checkbox', 'I will need sponsorship', [], { required: false })), { answers: [], unknown: [] }, 'optional and the answer is no: empty');
+assert.deepEqual(one(q('checkbox', 'I will need sponsorship', [], { required: false })), { answers: [], asks: [] }, 'optional and the answer is no: empty');
 assert.deepEqual(unknown(q('checkboxes', 'Gender', ['Woman', 'Man'])), ['Gender'], 'diversity with no "prefer not" option waits');
 assert.deepEqual(unknown(q('checkboxes', 'Gender', ['Woman', 'Prefer not to say']), { ...B, diversity: 'answer-own' }), ['Gender'], 'the customer answers it');
 assert.deepEqual(unknown(q('file', 'Portfolio *')), ['Portfolio'], 'a required file other than the CV waits');
 assert.deepEqual(unknown(q('combobox', 'Country *')), ['Country'], 'a search box with options waits');
 assert.deepEqual(unknown(q('text', 'Tell us about a deal you closed *')), ['Tell us about a deal you closed'], 'a free-text question waits');
-assert.deepEqual(one(q('text', 'Anything else?', [], { required: false })), { answers: [], unknown: [] }, 'an optional question is left empty');
-assert.deepEqual(one(q('select', 'Sponsorship?', ['Yes', 'No'], { answered: true })), { answers: [], unknown: [] }, 'an answered question is left');
-assert.deepEqual(plan('nonsense', B), { answers: [], unknown: [] });
+assert.deepEqual(one(q('text', 'Anything else?', [], { required: false })), { answers: [], asks: [] }, 'an optional question is left empty');
+assert.deepEqual(one(q('select', 'Sponsorship?', ['Yes', 'No'], { answered: true })), { answers: [], asks: [] }, 'an answered question is left');
+assert.deepEqual(plan('nonsense', B), { answers: [], asks: [] });
+// The other details of the customer, each only where the question means exactly that.
+const soon = new Date(Date.now() + 40 * 86400000).toISOString().slice(0, 10), gone = '2020-01-31';
+const F = bank({ authorised: 'yes', sponsorship: 'no', noticePeriod: '1-month', educationLevel: 'bachelor', visaType: 'stamp-4', phone: '+353 85 000 0001', city: 'Cork, Ireland', locations: 'Dublin, Cork',
+  startDate: soon, visaExpiry: gone, expectedPay: 42000, educationSchool: 'Fictional University', educationSubject: 'Economics', educationYear: 2021, languages: [{ language: 'English', level: 'C1' }, { language: 'German', level: 'A2' }] });
+for (const [question, want, why] of [
+  [q('radio', 'Can you work in Ireland without sponsorship?', ['Yes', 'No']), 'Yes', 'the question the other way round'],
+  [q('radio', 'We do not offer sponsorship. Are you authorised to work in Ireland?', ['Yes', 'No']), 'Yes', 'the question is the second sentence'],
+  [q('radio', 'Are you authorised to work in Ireland?', ['I am not authorised', 'I am authorised']), 'I am authorised', '"I am not" is no yes'],
+  [q('radio', 'Are you authorised to work in the United States?', ['Yes', 'No']), null, 'the right to work in Ireland says nothing about another country'],
+  [q('radio', 'Do you have the right to work in the UK?', ['Yes', 'No']), null, 'nor about the UK'],
+  [q('radio', 'Will you require sponsorship to work in Canada?', ['Yes', 'No']), null, 'nor does the answer about sponsorship'],
+  [q('radio', 'Do you have a full, clean licence and your own car?', ['Yes', 'No']), null, 'a licence is not a car'],
+  [q('select', 'Country code', ['Germany (+49)', 'Ireland (+353)', 'United Kingdom (+44)']), 'Ireland (+353)', 'the code of the phone number'],
+  [q('select', 'Country', ['Germany', 'Ireland', 'United Kingdom']), 'Ireland', 'the country of the city'],
+  [q('select', 'City', ['Dublin, Ireland', 'Cork, Ireland']), 'Cork, Ireland', 'the city'],
+  [q('select', 'Expected salary', ['Under €30,000', '€30,000 - €40,000', '€40,000 - €50,000', '€50,000+']), '€40,000 - €50,000', 'the range that holds the amount'],
+  [q('text', 'Expected salary'), '42000', 'the amount in a box'],
+  [q('text', 'Expected monthly salary'), null, 'a pay for a month is not saved'], [q('text', 'Expected salary (GBP)'), null, 'nor one in pounds'], [q('text', 'Current salary'), null, 'nor what is earned today'],
+  [q('date', 'When can you start?'), soon, 'a day to come'], [q('text', 'Earliest start date', [], { hint: 'dd/mm/yyyy' }), soon.split('-').reverse().join('/'), 'in the order the box shows'],
+  [q('date', 'When does your visa expire?'), null, 'a day that has passed is not typed'],
+  [q('text', 'University'), 'Fictional University'], [q('select', 'Year of graduation', ['2020', '2021', '2022']), '2021'], [q('text', 'Field of study'), 'Economics'],
+  [q('radio', 'Do you have a bachelor degree?', ['Yes', 'No']), 'Yes'], [q('radio', 'Do you have a master degree?', ['Yes', 'No']), 'No'], [q('radio', 'Do you have a degree in Computer Science?', ['Yes', 'No']), null, 'a degree in something else is asked'],
+  [q('select', 'What is your level of German?', ['Basic', 'Intermediate', 'Fluent']), 'Basic'], [q('radio', 'Are you fluent in German?', ['Yes', 'No']), null, 'some German is not fluent, and a no is a person\'s to say'],
+  [q('select', 'What is your level of French?', ['Basic', 'Fluent']), null, 'a language that is not saved'],
+  [q('select', 'What is your notice period?', ['Less than 1 month', '1 month', 'More than 1 month']), '1 month'],
+  [q('select', 'What is your notice period?', ['Less than 1 month', 'More than 1 month']), null, 'less than a month is not a month'],
+  [q('text', 'Why do you want to work here?', [], { long: true }), null, 'why is never written by software'],
+]) assert.equal(pick(question, F), want, question.label + ': ' + (why || want));
+// What is asked, and what comes back from a person. An answer about one employer stays with that form; consent is asked every time.
+const asked = (question, b = F) => { const [{ keep, kind, options }] = one(question, b).asks; return [kind, keep, options.length]; };
+assert.deepEqual(asked(q('radio', 'Do you hold a forklift licence?', ['Yes', 'No'])), ['choice', true, 2]);
+assert.deepEqual(asked(q('checkboxes', 'Which shifts suit you?', ['Early', 'Late'])), ['choices', true, 2]);
+assert.deepEqual(asked(q('radio', 'Have you worked for our company before?', ['Yes', 'No'])), ['choice', false, 2], 'about this employer: only for this form');
+assert.deepEqual(asked(q('text', 'Why this role?', [], { long: true })), ['long', false, 0]);
+assert.deepEqual(asked(q('checkbox', 'I agree to the privacy notice')), ['consent', false, 0]);
+for (const label of ['PPS number', 'Passport number', 'Date of birth', 'IBAN']) assert.deepEqual(asked(q('text', label)), ['live', false, 0], label + ' is only done in the live view and never kept');
+const given = (own, kept = []) => ({ own: new Map(own), kept: new Map(kept), company: 'Initech' });
+const forklift = q('radio', 'Do you hold a forklift licence?', ['No', 'Yes, I do']), forkliftKey = one(forklift, F).asks[0].key;
+assert.equal(plan([forklift], F, given([], [[forkliftKey, 'Yes']])).answers[0].option, 'Yes, I do', 'an answer from another form, in the words of this one');
+assert.equal(plan([forklift], F, given([[forkliftKey, 'No']], [[forkliftKey, 'Yes']])).answers[0].option, 'No', 'what was said for this form comes first');
+const consent = q('checkbox', 'I agree to the privacy notice'), consentKey = one(consent, F).asks[0].key;
+assert.equal(plan([consent], F, given([], [[consentKey, 'Yes']])).asks.length, 1, 'consent given on another form counts for nothing here');
+assert.equal(plan([consent], F, given([[consentKey, 'Yes']])).answers[0].check, true, 'given for this form it is ticked');
+assert.equal(plan([q('text', 'PPS number')], F, given([['w:pps number', '1234567T']])).answers.length, 0, 'a number of somebody\'s papers is never typed');
+assert.equal(plan([q('radio', 'Have you worked for Initech before?', ['Yes', 'No'])], F, given([], [])).asks[0].keep, false, 'the employer named: only for this form');
+assert.deepEqual(plan([q('checkboxes', 'Which shifts suit you?', ['Early', 'Late', 'Night'])], F, given([['w:which shifts suit you', 'Early\nNight']])).answers.map((a) => a.option), ['Early', 'Night'], 'several choices');
+assert.deepEqual(plan([q('select', 'Which site?', ['Naas', 'Athlone'])], F, given([['w:which site', 'Galway']])).asks.map((ask) => ask.question), ['Which site?'], 'an answer this form does not offer is asked again');
 // Typed answers for the audit trail: known kinds only, never a secret, short values.
 const typed = __probe.entries([
   { field: 'Email', kind: 'text', key: 'email', value: 'eva@example.com', step: 0 },
@@ -71,10 +120,11 @@ const typed = __probe.entries([
   { field: 'Anything', kind: 'text', value: '123456' },
   { field: 'Sponsorship', kind: 'select', key: 'sponsorship', value: 'No', step: 2 },
   { field: 'Long', kind: 'text', value: 'x'.repeat(900) },
+  { field: 'Postal code', kind: 'text', key: 'postcode', value: '10115' },
   { field: 'Bad kind', kind: 'script', value: 'x' },
   { field: 'Empty', kind: 'text', value: '  ' },
 ]);
-assert.deepEqual(typed.map((t) => t.field), ['Email', 'Sponsorship', 'Long'], 'secrets, codes, unknown kinds and empty values are dropped');
+assert.deepEqual(typed.map((t) => t.field), ['Email', 'Sponsorship', 'Long', 'Postal code'], 'secrets, codes, unknown kinds and empty values are dropped');
 assert.equal(typed[1].step, 2);
 assert.equal(typed[2].value.length, 500);
 assert.deepEqual(__probe.entries('x'), []);
@@ -266,16 +316,17 @@ fillResult = { filled: 3, cv: true, typed: [
   { field: 'Will you require sponsorship?', kind: 'select', key: 'sponsorship', value: 'No', step: 0 },
   { field: 'Account password', kind: 'text', key: 'password', value: 'never-kept-1', step: 0 },
   { field: 'Enter the code we emailed', kind: 'text', value: '493817', step: 0 }],
-unanswered: ['Do you hold a forklift licence?', 'I agree to the privacy notice'] };
+unanswered: [{ key: 'w:do you hold a forklift licence', question: 'Do you hold a forklift licence?', kind: 'choice', options: ['Yes', 'No'], keep: true },
+  { key: 'w:i agree to the privacy notice', question: 'I agree to the privacy notice', kind: 'consent', options: [], keep: false }] };
 const paused = await start('mq1');
 assert.equal(paused.session.state, 'paused');
 assert.deepEqual(fills[0].bank, __probe.bank(FORM), 'the cloud input carries the bank from the customer\'s saved answers');
 const queued = sql.prepare('SELECT state, reason, note, task_id FROM applydesk_queue WHERE match_id = ?').get('mq1');
 assert.deepEqual([queued.state, queued.reason], ['needs-person', 'unreadable']);
-assert.equal(queued.note, 'Answer in the live view (no saved answer, so nothing was guessed): Do you hold a forklift licence?; I agree to the privacy notice');
+assert.equal(queued.note, 'Answer in Operations, on the Apply queue page (no saved answer, so nothing was guessed): Do you hold a forklift licence?; I agree to the privacy notice');
 const task = sql.prepare('SELECT title, notes, status FROM staff_tasks WHERE id = ?').get(queued.task_id);
 assert.ok(task && task.status === 'todo', 'a task for the team');
-assert.match(task.notes, /Note: Answer in the live view \(no saved answer, so nothing was guessed\): Do you hold a forklift licence\?/);
+assert.match(task.notes, /Note: Answer in Operations, on the Apply queue page \(no saved answer, so nothing was guessed\): Do you hold a forklift licence\?/);
 const saved = sql.prepare('SELECT field, kind, answer_key AS answerKey, value, step FROM applydesk_form_entries WHERE match_id = ? ORDER BY field').all('mq1').map((r) => ({ ...r }));
 assert.deepEqual(saved, [{ field: 'Email', kind: 'text', answerKey: 'email', value: 'eva@example.com', step: 0 },
   { field: 'Will you require sponsorship?', kind: 'select', answerKey: 'sponsorship', value: 'No', step: 0 }], 'what was typed is kept, never a secret');
@@ -394,7 +445,7 @@ try {
   }
   const unknownPage = await provider.open({ url: local + '/unknown' });
   const stopped = await provider.fill(unknownPage.sessionId, input);
-  assert.deepEqual(stopped.unanswered, ['Do you hold a forklift licence?', 'I agree to the privacy notice'], 'the questions for a person, named');
+  assert.deepEqual(stopped.unanswered.map((ask) => ask.question), ['Do you hold a forklift licence?', 'I agree to the privacy notice'], 'the questions for a person, named');
   assert.equal(await peek(unknownPage.sessionId, "document.querySelector('[name=fk]').value"), '', 'nothing guessed');
   assert.equal(await peek(unknownPage.sessionId, "document.querySelector('[name=consent]').checked"), false, 'consent never ticked by software');
   const steps = await provider.open({ url: local + '/step1' });

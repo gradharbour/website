@@ -108,6 +108,8 @@ function staffNeed(pathname, method) {
   if (method === 'GET' && (/^\/api\/staff\/apply-queue(\/[^/]+(\/pack)?)?$/.test(pathname) || /^\/api\/staff\/cvs\/[^/]+(\/(word|letter\.docx|letter\.pdf))?$/.test(pathname)
     || /^\/api\/staff\/candidates\/[^/]+\/cv\/[^/]+$/.test(pathname) || /^\/api\/staff\/roles\/[^/]+(\/(timeline|advert))?$/.test(pathname))) return 'apply';
   if (method === 'POST' && (/^\/api\/staff\/apply-queue\/[^/]+\/(take|release|move|open)$/.test(pathname) || /^\/api\/staff\/roles\/[^/]+\/notes$/.test(pathname))) return 'apply';
+  // The questions of a form that no saved answer covers (form-questions.mjs): whoever applies answers them, for the roles they may work on.
+  if (pathname === '/api/staff/apply-queue/questions') return 'apply';
   if (pathname === '/api/staff/apply-queue' || pathname.startsWith('/api/staff/apply-queue/')) return 'ops';
   // ApplyJet settings: everyone with 'ops' reads them, only owners change them. The team's approval of a queued role is 'ops'.
   if (pathname === '/api/staff/applydesk/settings') return method === 'GET' ? 'ops' : 'settings';
@@ -728,6 +730,8 @@ async function staffRoute(request, env, url, user) {
   if (accessResponse) return accessResponse;
   const setupResponse = await customerSetupRoute(request, env, url, user);
   if (setupResponse) return setupResponse;
+  const questionsResponse = await formQuestionsRoute(request, env, url, user);
+  if (questionsResponse) return questionsResponse;
   const autopilotResponse = await applydeskAutopilotRoute(request, env, url, user);
   if (autopilotResponse) return autopilotResponse;
   const cloudResponse = await applydeskCloudRoute(request, env, url, user);

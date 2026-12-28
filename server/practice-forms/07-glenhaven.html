@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Reporting Analyst at Glenhaven Group</title><link rel="stylesheet" href="/look.css"><script src="/controls.js" defer></script></head>
+<body><main>
+<h1>Reporting Analyst</h1>
+<p class="note">Glenhaven Group. This employer does not exist: a practice form of GradHarbour.</p>
+<form method="post" action="/submitted">
+  <label class="field"><span class="name">Given name *</span><input name="first" required></label>
+  <label class="field"><span class="name">Family name *</span><input name="last" required></label>
+  <label class="field"><span class="name">Email *</span><input name="email" type="email" required></label>
+  <label class="field"><span class="name">Phone *</span><input name="phone" type="tel" required></label>
+  <div class="field"><span class="name" id="country-label">Country *</span><gh-menu name="country" options="countries" needed></gh-menu></div>
+  <label class="field"><span class="name">Postal code *</span><input name="post" maxlength="8" required></label>
+  <label class="field"><span class="name">Resume *</span><input name="cv" type="file" required></label>
+  <label class="field"><span class="name">University *</span><input name="school" required></label>
+  <div class="field"><span class="name" id="degree-label">Degree *</span><gh-menu name="degree" options="High School|Bachelor's|Master's|Doctorate" needed></gh-menu></div>
+  <label class="field"><span class="name">Field of study *</span><input name="subject" required></label>
+  <div class="field"><span class="name" id="year-label">Year of graduation *</span><gh-menu name="year" options="2019|2020|2021|2022|2023" needed></gh-menu></div>
+  <div class="field"><span class="name" id="pay-label">Salary expectation *</span><gh-menu name="pay" options="Under €30,000|€30,000 - €40,000|€40,000 - €50,000|Over €50,000" needed></gh-menu></div>
+  <button type="submit">Submit application</button>
+</form>
+</main></body>
+</html>

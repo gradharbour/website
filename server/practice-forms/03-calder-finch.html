@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Graduate Operations Analyst at Calder Finch</title><link rel="stylesheet" href="/look.css"><script src="/controls.js" defer></script></head>
+<body><main>
+<h1>Graduate Operations Analyst</h1>
+<p class="note">Calder Finch. This employer does not exist: a practice form of GradHarbour.</p>
+<div>
+  <div class="field"><label class="name" for="full">Name *</label><input id="full" name="full" required></div>
+  <div class="field"><label class="name" for="email">Email *</label><input id="email" name="email" type="email" required></div>
+  <div class="field"><label class="name" for="cv">Resume *</label><input id="cv" name="cv" type="file" required></div>
+  <div class="field"><label class="name">Are you authorised to work in Ireland? *</label><gh-yesno name="right" needed></gh-yesno></div>
+  <div class="field"><label class="name">Can you work in Ireland without sponsorship, now and in the future? *</label><gh-yesno name="without" needed></gh-yesno></div>
+  <div class="field"><label class="name">Have you used Python at work? *</label><gh-yesno name="python" needed></gh-yesno></div>
+  <div class="field"><label class="name">Are you at least 18 years of age? *</label><gh-yesno name="adult" needed></gh-yesno></div>
+  <div class="field"><label class="name">Would you relocate to Cork? *</label><gh-yesno name="move" needed></gh-yesno></div>
+  <button type="button" class="go" onclick="fetch('/submitted', { method: 'POST' })">Submit Application</button>
+</div>
+</main></body>
+</html>

@@ -696,6 +696,7 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
   assert.equal(copy.cvs.length,60);
   assert(!JSON.stringify(copy).includes('Hello from Big'),'no WhatsApp messages: a number alone does not say whose chat it is');
   assert.deepEqual(copy.formEntries,[]);
+  assert.deepEqual(copy.formAnswers,[]);
   await jsonCall('/api/application-service/deletion',{...post,headers:big,data:{confirm:true}},202);
   stuckFile='big-cv-7'; // the PDF and the Word copy of one CV
   dbCalls=0;callLimit=45;
@@ -787,6 +788,7 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
     put('applydesk_collect_links',{id:'link-'+tag,candidate_id:c,site:'other',account_id:'login-'+tag,token_hash:'hash-'+tag});
     put('applydesk_cloud_sessions',{id:session,match_id:m,candidate_id:c,context_id:'context-'+tag,state:'closed'});
     put('applydesk_form_entries',{id:'entry-'+tag,session_id:session,match_id:m,candidate_id:c,kind:'text'});
+    put('form_questions',{id:'question-'+tag,candidate_id:c,match_id:m,ask_key:'country',question:'Which country does '+name+' live in?',kind:'text',keep:1,answer:'Ireland',answered_by:'owner@example.com',answered_at:at});
     put('agent_leases',{candidate_id:c,stage:'find',agent:'test-desk'});
     put('agent_records',{key:tag.padStart(32,'0'),candidate_id:c,kind:'match'});
     put('agent_records_extra',{key:tag.padStart(32,'0'),candidate_id:c,kind:'close'});

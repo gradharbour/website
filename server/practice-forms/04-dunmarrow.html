@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Finance Assistant at Dunmarrow</title><link rel="stylesheet" href="/look.css"><script src="/controls.js" defer></script></head>
+<body><main>
+<h1>Finance Assistant</h1>
+<p class="note">Dunmarrow. This employer does not exist: a practice form of GradHarbour.</p>
+<form method="post" action="/submitted">
+  <section><h2>Your contact details</h2>
+    <label class="field"><span class="name">First name *</span><input name="first" required></label>
+    <label class="field"><span class="name">Surname *</span><input name="last" required></label>
+    <label class="field"><span class="name">Email address *</span><input name="email" type="email" required></label>
+    <label class="field"><span class="name">Mobile number *</span><input name="phone" type="tel" required></label></section>
+  <section hidden><h2>Your experience</h2>
+    <label class="field"><span class="name">CV *</span><input name="cv" type="file" required></label>
+    <label class="field"><span class="name">Current job title</span><input name="title"></label>
+    <label class="field"><span class="name">How many years have you worked in finance? *</span><input name="years" type="number" min="0" required></label>
+    <label class="field"><span class="name">Highest level of education *</span><select name="education" required><option value="">Please select</option><option>Leaving Certificate</option><option>Bachelor degree</option><option>Master degree</option><option>Doctorate</option></select></label></section>
+  <section hidden><h2>The job</h2>
+    <label class="field"><span class="name">When can you start? *</span><input name="start" type="date" required></label>
+    <label class="field"><span class="name">Expected annual salary (EUR) *</span><input name="pay" type="number" required></label>
+    <label class="field"><span class="name">Do you have a full driving licence? *</span><select name="licence" required><option value="">Select</option><option value="y">Yes</option><option value="n">No</option></select></label></section>
+  <button type="button" class="go" id="on">Next</button><button type="submit" id="send" hidden>Submit application</button>
+</form>
+<script>
+  let step = 0; const parts = [...document.querySelectorAll('section')];
+  document.getElementById('on').addEventListener('click', () => {
+    if ([...parts[step].querySelectorAll('input, select')].some((el) => !el.checkValidity())) return;
+    parts[step].hidden = true; parts[++step].hidden = false;
+    if (step === parts.length - 1) { document.getElementById('on').hidden = true; document.getElementById('send').hidden = false; }
+  });
+</script>
+</main></body>
+</html>
