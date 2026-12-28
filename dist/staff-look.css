@@ -168,6 +168,7 @@ body.staff-page :is(.s-bar, .s-side-head) { display: none; }
   /* The keyboard of the phone needs the room. */
   body.staff-page:has(#staff-workspace :is(textarea, input:not([type="checkbox"], [type="radio"], [type="file"])):focus) .s-bar { display: none; }
   html.s-side-off body.staff-page .shell.portal-main { padding-bottom: calc(100px + env(safe-area-inset-bottom)); }
+  html.s-side-off { scroll-padding-bottom: calc(90px + env(safe-area-inset-bottom)); } /* a control that gets the keyboard stops above the bar */
 
   html:root[data-theme].s-side-off body.customer-page.dash.staff-page .s-side:popover-open {
     inset: auto 8px calc(8px + env(safe-area-inset-bottom)); translate: none; width: auto; max-height: calc(100dvh - 24px); gap: 6px; padding: 14px 14px 12px; border: 1px solid var(--cg-rim); border-radius: 32px;

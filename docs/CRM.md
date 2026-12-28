@@ -41,7 +41,9 @@ Under Team, Team access, each person has one choice, **Access**: Admin, Applicat
 
 ### The menu
 
-The pages stand at the left, with their names or folded to icons (Collapse menu), or behind a round button. The button with the two arrows under the pages opens **Arrange the menu**, where all of this is chosen too. That choice is kept on each device. Phones and very low screens have no room at the side, so there it is always the button.
+The pages stand at the left, with their names or folded to icons (Collapse menu), or behind a round button. The button with the two arrows under the pages opens **Arrange the menu**, where all of this is chosen too. That choice is kept on each device. Phones have a bar at the foot with the pages used most and **More**, which opens all pages in a sheet. Very low screens have no room at the side, so there it is always the button.
+
+The pages stand in four groups: Today, Customers, Jobs and Company. [LOOK.md](LOOK.md) says where to change them.
 
 - **The button** goes where the thumb is: drag it. It stays at the side where it was let go and at that height, also after a reload. The arrow keys move it too.
 - **The order of the pages** is each person's own. Drag a page in the menu with the mouse, or open **Arrange the menu** and drag it there, or press its arrows. Escape puts back what is held. It is kept with the account (`staff_people.menu`, `PUT /api/staff/work/menu`), so it is the same on every device. **Back to the standard order** undoes it. A page that is new stands behind the one it follows in the standard order.
@@ -135,6 +137,8 @@ With the bridge on, each booking gets a Google Calendar event with a Meet link (
 ## Settings (owners)
 
 Each panel shows the setting in one line and folds its form away. The server checks every value again.
+
+**Colour** gives Operations a new colour every day: blue on Monday, green, purple, rose gold, golden, silver, and ruby on Sunday. Turn that off, or press one colour to keep it. It is this person's choice on this device ([LOOK.md](LOOK.md)).
 
 Two owners can have Settings open at once. Each save carries the version the page read (`versions` in `GET /api/staff/crm/settings`, `version` in the `PUT`). When someone else saved that setting first, the server answers 409 and changes nothing: the form keeps what was typed and offers Reload, which shows their version with the typed form folded under it. A script that sends no `version` saves without this check. Tasks → Projects works the same way (`updatedAt`).
 

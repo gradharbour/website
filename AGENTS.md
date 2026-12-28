@@ -37,6 +37,10 @@ other's approval. Changes made by either of them, or by an AI working for either
    (Akshay or Deepak) in the pull request.
 4. Before starting, fetch the latest `main` and check open pull requests, so two people do not change the same thing.
 
+## The look
+
+Before changing colours, cards, icons, graphs or the menu of Operations, read [docs/LOOK.md](docs/LOOK.md): it says where each of them stands. The website and the customer's dashboard keep their own look.
+
 ## Services: the website and Operations always match
 
 Akshay, 27 Dec 2026: when a service is added, renamed, reworded or taken off sale, change it on the website **and** in Operations in the same pull request.

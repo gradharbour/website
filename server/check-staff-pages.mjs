@@ -143,11 +143,11 @@ try {
   const saved = () => JSON.stringify(['applydesk_queue', 'booking_access', 'staff_tasks', 'staff_people', 'staff_notices'].map((table) => sql.prepare('SELECT * FROM ' + table).all())), stood = saved();
   await olga.click('#see-as button', 'Applications');
   await olga.sees('.s-see-bar', 'You see Operations as Applications');
-  await olga.until(`${MENU}.join() === 'my-work,apply-queue,tasks'`, 'the menu of Applications');
+  await olga.until(`${MENU}.join() === 'my-work,tasks,apply-queue'`, 'the menu of Applications');
   await olga.run("void (location.hash = 'apply-queue')");
   await olga.click('.aq-row[data-match="free"] button', 'Take');
   await olga.sees('.aq-status', 'You are only looking, as Applications. Nothing was saved.');
-  assert.equal(await olga.run("(() => { const [bar, menu] = ['.s-see-bar', '.s-fab'].map((css) => document.querySelector(css).getBoundingClientRect()); return menu.bottom <= bar.top; })()"), true, 'the bar lies on the menu button');
+  assert.equal(await olga.run("(() => { const [bar, menu] = ['.s-see-bar', '.s-bar'].map((css) => document.querySelector(css).getBoundingClientRect()); return bar.bottom <= menu.top || menu.bottom <= bar.top; })()"), true, 'the sentence lies on the menu of the phone');
   // Her own bell, as Applications sees it: a line opens, and stays new for her.
   await olga.click('#s-bell');
   await olga.sees('#s-bell-list .nb-line.is-new', 'What a day');
