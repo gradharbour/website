@@ -200,3 +200,17 @@ html:root[data-theme] body.customer-page.dash .customer-content .is-here { outli
   html:root[data-theme] body.customer-page.dash { --cg-card: var(--g-card); --cg-sheen: linear-gradient(transparent, transparent); --cg-rim: var(--control-line); --cg-hair: var(--control-line); --cg-edge: 0 0 transparent; }
 }
 @media (forced-colors: active) { .customer-page :is(.cb-ring-track, .cb-ring-fill) { stroke: CanvasText; } }
+
+/* ---------- Services: alike ones in one line; and the bars of a phone (Akshay's pictures, 28 Dec 2026) ---------- */
+.customer-page .cp-service { gap: 4px; }
+.customer-page .cp-service .d-track { margin-top: 3px; }
+.customer-page .cp-service-names { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0; padding: 0; list-style: none; }
+.customer-page .cp-service-names li { padding: 4px 10px; border-radius: 9px; background: var(--g-fill); font: 500 13.5px/1.35 var(--font); }
+.customer-page .cp-sub + .cp-services { gap: 8px; }
+/* The page does not show through the bar at the top; on a phone it fades out before the bar at the bottom. */
+html:root[data-theme] body.customer-page.dash .c-top.is-scrolled { background: color-mix(in srgb, var(--cg-page) 97%, transparent) !important; }
+@media (max-width: 720px) {
+  html:root[data-theme] body.customer-page.dash.c-in::after { content: ''; position: fixed; z-index: 1; inset: auto 0 0; height: calc(84px + env(safe-area-inset-bottom)); background: linear-gradient(to top, var(--cg-page) 42%, transparent); pointer-events: none; }
+  html:root[data-theme] body.customer-page.dash.staff-page.c-in::after { z-index: 27; }
+  html:root[data-theme] body.customer-page.dash:has(:is(.customer-content, #staff-workspace) :is(textarea, input:not([type="checkbox"], [type="radio"], [type="file"])):focus)::after { display: none; }
+}

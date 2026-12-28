@@ -7,6 +7,11 @@ import worker from '../dist/server/index.js';
 // The colours of both dashboards (dist/dash-colours.css, docs/LOOK.md): every one can be read, light and dark, each day of the week has its own, one that
 // is chosen stays, on Operations and on the customer's dashboard, and the website gets none of it.
 const read = (name) => readFile(new URL('../dist/' + name, import.meta.url), 'utf8');
+// Safari makes a box in the top layer as tall as the screen when it has no height of its own, and pulls its rows apart.
+for (const [file, rule] of [['dash.css', '.c-menu[popover] {'], ['staff-customers.css', '.cd-pop { position: fixed'], ['staff-premium.css', '.pick-pop { position: fixed'], ['staff-premium.css', '.s-side:popover-open {\n'], ['staff-work.css', '.nb { position: fixed']]) {
+  const css = (await read(file)).replace(/\r\n/g, '\n'), at = css.indexOf(rule);
+  assert.ok(at >= 0 && /[ ;{]height: auto;/.test(css.slice(at, css.indexOf('}', at))), file + ' ' + rule + ' has a height of its own');
+}
 const [css, look, board, side, colours, page, dashboard, home] = await Promise.all(['dash-colours.css', 'staff-look.css', 'customer-board.css', 'dash-colour.js', 'dash-colour-pick.js', 'staff.html', 'dashboard.html', 'index.html'].map(read));
 
 // ---------- The colours themselves ----------
@@ -158,5 +163,18 @@ try {
   await mine.until("document.documentElement.dataset.look === 'green'");
   assert.deepEqual(mine.problems, []);
   await mine.close();
+
+  // The menu of a phone is as tall as what is in it, and services that began and end on the same days share one line (Akshay's iPhone, 28 Dec 2026).
+  const phone = await browser.open('ada', '/dashboard', { width: 390, height: 844, theme: 'light' });
+  const answer = await phone.run("fetch('/api/progress').then((r) => r.json())");
+  const runs = (label, purchasedOn, expiresOn, daysLeft) => ({ service: label.toLowerCase(), label, purchasedOn, expiresOn, daysLeft, state: 'active', endedOn: null });
+  browser.answer('ada', 'GET /api/progress', 200, { ...answer, services: [runs('Application Support', '2026-12-01', '2027-01-10', 13), runs('CV Rewrite', '2026-12-16', '2027-01-16', 19), runs('Interview preparation', '2026-12-16', '2027-01-16', 19)] });
+  await phone.goto('/dashboard');
+  await phone.until("document.querySelectorAll('#services-body .cp-service-names li').length === 2");
+  assert.equal(await phone.run("document.querySelectorAll('#services-body .d-track').length"), 2, 'three services, two bars');
+  await phone.click('#account-button');
+  const [tall, inside, wide] = await phone.run("(() => { const menu = document.getElementById('account-menu'); return [menu.offsetHeight, [...menu.children].reduce((sum, one) => sum + one.getBoundingClientRect().height, 0), menu.offsetWidth]; })()");
+  assert.ok(tall < 400 && tall - inside < 90 && wide <= 260, 'the menu is ' + wide + ' by ' + tall);
+  await phone.close();
 } finally { await browser.close(); }
 console.log('Passed the colour of the day: seven days, midnight, a choice that stays, the switch, Operations and the customer\'s dashboard, and nothing of it on the website.');
