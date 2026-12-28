@@ -327,7 +327,7 @@ const LINK = /https:\/\/gradharbour\.example(\/connect-email\/[\w-]{43})/;
   assert.equal(sent.length, 1);
   const { to, subject, text, html } = sent[0], [, first] = LINK.exec(text);
   assert.deepEqual([to, subject], ['aoife@example.com', 'Connect your job email']);
-  assert.match(text, /We use aoife\.jobs@gmail\.com for your job applications\..*we never ask for your password\.\n\nhttps:.*\n\nChoose aoife\.jobs@gmail\.com at Google, no other address\. The link works for 7 days\./s);
+  assert.match(text, /We use aoife\.jobs@gmail\.com for your job applications\..*It takes about a minute\.\n\nhttps:.*\n\nChoose aoife\.jobs@gmail\.com at Google, no other address\. The link works for 7 days\./s);
   assert.deepEqual([html.match(/<a /g).length, html.includes('href="' + origin + first + '"'), />Connect my Gmail<.*<\/a>/.test(html), html.replace(/href="[^"]*"/, '').includes(first)], [1, true, true, false], 'one button, and the link is only in it');
   assert.ok(!/ApplyJet|software|\u2014/.test(text + html));
   assert.equal(answer.connect.state, 'sent');
