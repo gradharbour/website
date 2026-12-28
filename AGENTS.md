@@ -2,6 +2,8 @@
 
 ## Start here
 
+These rules are for every person and every AI: ChatGPT, Codex, Grok, Claude, Gemini, Copilot. [docs/README.md](docs/README.md) says which guide to read for which task and where everything stands; [docs/STEPS.md](docs/STEPS.md) has the steps for the business and the project.
+
 Before anything else, read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/DATA-MODEL.md](docs/DATA-MODEL.md) and [docs/WORKFLOWS.md](docs/WORKFLOWS.md). For ApplyJet, also read [docs/APPLYJET.md](docs/APPLYJET.md).
 
 These rules apply to everyone who changes this repository or the live GradHarbour site, including ChatGPT, Codex and Claude.
@@ -45,10 +47,10 @@ Before changing colours, cards, icons, graphs or the menu of Operations, read [d
 
 Akshay, 27 Dec 2026: when a service is added, renamed, reworded or taken off sale, change it on the website **and** in Operations in the same pull request.
 
-1. `SERVICE_CATALOGUE` in `server/service-access.mjs` is the one list. `onSale: false` takes a service off sale; the customers who have it keep it.
+1. `server/services.mjs` is the one list, and all code reads it: never write a service or its name anywhere else in the code. `onSale: false` takes a service off sale; the customers who have it keep it until an owner presses "Move to today's services" at the customer, which gives what stands in `becomes`.
 2. The website: the cards on the home page, `/services`, the choices in `contact.html` and `book.html`, `dist/funnel-config.js`, the FAQ and `dist/llms.txt`.
-3. Operations: "Give a service" and what the team does under it (`COVERS` in `dist/staff-customer-services.js`), the filters of automations (`dist/staff-lists.js`), the fit check (`server/funnel.mjs`) and the knowledge library (`server/knowledge-seed.mjs`).
-4. `server/check-facts.mjs` fails when the two differ. After publishing, an owner publishes the changed answers in the knowledge library.
+3. Operations follows by itself. By hand only: which service the fit check suggests (`recommendFunnelService` in `server/funnel.mjs`) and the knowledge library (`server/knowledge-seed.mjs`).
+4. `node server/check-services-connected.mjs --list` names every place that differs from the list, so you know what to change next; it and `server/check-facts.mjs` fail until all agree. After publishing, an owner publishes the changed answers in the knowledge library.
 
 ## Customer data stays safe
 

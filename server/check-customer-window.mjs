@@ -892,6 +892,15 @@ const card = (id) => '[data-customer="' + id + '"]';
     await page.run(`document.querySelector('.cd-ws .cd-form [name="fileUrl"]').closest('form').requestSubmit()`);
     await page.sees('.cd-ws-status', 'CV Rewrite: in progress.');
     assert.deepEqual(now("SELECT status, note FROM service_deliverables WHERE candidate_id = 'ada' AND service = 'cv'"), { status: 'in_progress', note: 'First draft on Friday' });
+    // One of them is no longer offered: today's services take its place in one step.
+    await page.click('.cd-move .button', 'Move to today’s services');
+    await page.sees('.cd-move', 'Ends today and stays on record: CV Rewrite.');
+    assert.deepEqual(await page.run(`[...document.querySelectorAll('.cd-move input')].map((pick) => [pick.value, pick.checked])`),
+      [['application-support', true], ['linkedin', false], ['linkedin-posts', false], ['hr-outreach', true]]);
+    await page.click('.cd-move .cd-form button', 'Move');
+    await page.sees('.cd-ws-status', 'Moved to today’s services.');
+    assert.equal(one("SELECT COUNT(*) AS n FROM customer_services WHERE candidate_id = 'ada' AND service = 'cv-rewrite' AND removed_at IS NULL AND expires_on > '2026-12-31'").n, 0, 'the old one ended');
+    await page.gone('.cd-move');
     assert.deepEqual(page.problems, []);
     console.log('Passed Services: new dates, one taken away, two given at once, and the state of the CV work.');
   }

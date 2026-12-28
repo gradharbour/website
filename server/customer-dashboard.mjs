@@ -29,7 +29,7 @@ const customerPreparing = (db, candidateId) => stmt(db, `SELECT COUNT(*) AS tota
 
 // The work of the team on a customer's CV, LinkedIn profile, letter and interview, and the services that include it. The customer sees what is
 // begun and what one of their services includes. The letters of Application Support go out with each role, so they are no work of their own.
-const CUSTOMER_WORK = { cv: ['cv-rewrite', 'career-launch'], linkedin: ['linkedin', 'career-launch'], 'cover-letter': ['career-launch'], interview: ['interview-prep', 'career-launch'] };
+const CUSTOMER_WORK = SERVICE_WORK; // services.mjs
 
 async function customerHome(db, candidateId) {
   const reads = gatherReads(db);

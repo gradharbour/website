@@ -110,9 +110,7 @@ const WORKFLOW_SQL = {
    `,
   // A paid package waits from the day it was granted until every part of it is delivered. Ongoing services
   // (application-support, job-search) have no deliverable; the job-search and application steps measure them.
-  'paid-services': `WITH parts(service, deliverable) AS (VALUES ('cv-rewrite', 'cv'), ('linkedin', 'linkedin'),
-      ('interview-prep', 'interview'), ('career-launch', 'cv'), ('career-launch', 'linkedin'), ('career-launch', 'cover-letter'),
-      ('career-launch', 'interview')),
+  'paid-services': `WITH parts(service, deliverable) AS (VALUES ${SERVICE_WORK_ROWS}),
     open AS (SELECT g.granted_at FROM customer_services g WHERE g.removed_at IS NULL AND g.expires_on >= substr(?1, 1, 10)
       AND EXISTS (SELECT 1 FROM parts p WHERE p.service = g.service AND NOT EXISTS (SELECT 1 FROM service_deliverables d
         WHERE d.candidate_id = g.candidate_id AND d.service = p.deliverable AND d.status = 'delivered')))
@@ -219,9 +217,7 @@ const WORKFLOW_CUSTOMER_SQL = {
     (SELECT COUNT(*) FROM candidate_cvs WHERE candidate_id = ?4 AND created_at >= ?2) AS week,
     (SELECT COUNT(*) FROM cv_cleanup WHERE candidate_id = ?4) AS waiting, (SELECT MIN(created_at) FROM cv_cleanup WHERE candidate_id = ?4) AS oldestAt,
     (SELECT MAX(created_at) FROM candidate_cvs WHERE candidate_id = ?4) AS lastAt, 0 AS errors`,
-  'paid-services': `WITH parts(service, deliverable) AS (VALUES ('cv-rewrite', 'cv'), ('linkedin', 'linkedin'),
-      ('interview-prep', 'interview'), ('career-launch', 'cv'), ('career-launch', 'linkedin'), ('career-launch', 'cover-letter'),
-      ('career-launch', 'interview')),
+  'paid-services': `WITH parts(service, deliverable) AS (VALUES ${SERVICE_WORK_ROWS}),
     open AS (SELECT g.granted_at FROM customer_services g WHERE g.candidate_id = ?4 AND g.removed_at IS NULL AND g.expires_on >= substr(?1, 1, 10)
       AND EXISTS (SELECT 1 FROM parts p WHERE p.service = g.service AND NOT EXISTS (SELECT 1 FROM service_deliverables d
         WHERE d.candidate_id = g.candidate_id AND d.service = p.deliverable AND d.status = 'delivered')))

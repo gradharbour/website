@@ -444,3 +444,51 @@ html body.customer-page.dash.staff-page .pf-grid > button { display: grid; justi
 body.staff-page .pf-grid .pf { width: 60px; height: 60px; border-radius: 18px; font-size: 20px; }
 html body.customer-page.dash.staff-page .pf-grid > button[aria-pressed="true"] { border-color: var(--k); }
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) { body.staff-page .pf-grid .pf { transition: transform .2s var(--ease, ease); } body.staff-page .pf-grid > button:hover .pf { transform: scale(1.08) rotate(-3deg); } }
+
+/* ---------- Email the team (staff-team-email.js) ----------
+   The form and beside it the email as it arrives, which is always light, because that is how it is sent. */
+body.staff-page .te-box { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; align-items: start; margin-top: 16px; }
+body.staff-page .te-box[hidden] { display: none; }
+body.staff-page #team-email:has(.te-box:not([hidden])) { grid-column: 1 / -1; }
+body.staff-page .te-form { margin: 0; }
+body.staff-page .te-form fieldset { display: grid; gap: 10px; min-width: 0; margin: 0; padding: 0; border: 0; }
+body.staff-page .te-form legend { margin-bottom: 8px; padding: 0; font-size: .92rem; font-weight: 650; }
+body.staff-page .te-people { grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); }
+body.staff-page .te-form .te-person { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 8px 12px; border-radius: 14px; background: var(--g-fill); cursor: pointer; }
+body.staff-page .te-form .te-person input { flex: none; width: 20px; min-height: 20px; height: 20px; margin: 0; }
+body.staff-page .te-person span:last-child { display: grid; min-width: 0; }
+body.staff-page .te-person small { overflow: hidden; color: var(--d-ink-2); font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+body.staff-page .te-point { display: grid; gap: 8px; padding: 12px; border-radius: 16px; background: var(--g-fill); }
+body.staff-page .te-picture { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; gap: 10px; align-items: center; }
+body.staff-page .te-picture img { width: 64px; height: 48px; border-radius: 10px; object-fit: cover; }
+body.staff-page .te-foot-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+body.staff-page .te-ask { flex: 1 0 100%; margin: 0; font-weight: 650; overflow-wrap: anywhere; }
+body.staff-page .te-side { position: sticky; top: 90px; min-width: 0; }
+body.staff-page .te-side h3, body.staff-page .te-sent-title { margin: 0; font-size: 1rem; }
+body.staff-page .te-from { margin: 2px 0 10px; color: var(--d-ink-2); font-size: 13px; overflow-wrap: anywhere; }
+body.staff-page .te-mail { display: grid; gap: 14px; max-height: 70vh; overflow: auto; padding: 24px; border: 1px solid var(--d-line, rgb(128 128 128 / .25)); border-radius: 20px; background: #fff; color: #444; font: 15px/1.5 var(--font); }
+body.staff-page .te-mail p { margin: 0; color: inherit; white-space: pre-line; overflow-wrap: anywhere; }
+body.staff-page .te-mail strong { color: #111; }
+body.staff-page .te-mail .te-brand { color: #06c; font-weight: 700; }
+body.staff-page .te-mail .te-title { margin-top: -10px; color: #111; font: 700 23px/1.2 var(--font); }
+body.staff-page .te-mail :is(.is-faint, .te-foot) { color: #6b6b70; }
+body.staff-page .te-mail .te-foot { font-size: 13px; }
+body.staff-page .te-mail img { display: block; width: 100%; height: auto; border-radius: 14px; }
+body.staff-page .te-button { justify-self: start; padding: 10px 20px; border-radius: 999px; background: #06c; color: #fff; font-weight: 700; }
+body.staff-page .te-sent-title { margin-top: 20px; }
+body.staff-page .te-sent { display: grid; gap: 0; margin: 6px 0 0; padding: 0; list-style: none; }
+body.staff-page .te-sent li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 14px; padding: 10px 0; border-top: 1px solid var(--d-line, rgb(128 128 128 / .25)); }
+body.staff-page .te-sent li:first-child { border-top: 0; }
+body.staff-page .te-sent :is(span, .is-empty) { color: var(--d-ink-2); }
+@media (max-width: 960px) {
+  body.staff-page .te-box { grid-template-columns: minmax(0, 1fr); }
+  body.staff-page .te-side { position: static; }
+  body.staff-page .te-mail { max-height: none; }
+}
+@media (max-width: 600px) { body.staff-page .te-picture { grid-template-columns: 64px minmax(0, 1fr); } body.staff-page .te-picture .button { grid-column: 2; justify-self: start; } }
+
+/* Services a customer has that are no longer offered, with the step to today's (staff-customer-services.js). */
+body.staff-page .cd-move { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px; margin: 12px 0; padding: 12px 14px; border-radius: 16px; background: var(--g-fill); }
+body.staff-page .cd-move > p { margin: 0; }
+body.staff-page .cd-move > div:empty { display: none; }
+body.staff-page .cd-move > div:not(:empty) { flex: 1 0 100%; }

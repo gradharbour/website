@@ -157,10 +157,11 @@ export const daysText = (item) => (item.daysLeft === 0 ? 'ends today' : item.day
 export function servicesDrop(row, manage, { quiet = false } = {}) {
   const list = row.services || [];
   if (!list.length) return el('button', { type: 'button', class: 'cd-drop is-quiet', text: 'No paid service', 'aria-label': 'No paid service. Services of ' + nameOf(row), onclick: manage });
-  const soon = list.filter((item) => item.daysLeft <= 14);
+  const soon = list.filter((item) => item.daysLeft <= 14), old = list.filter((item) => item.onSale === false); // server/services.mjs says which are offered today
   return drop([plural(list.length, 'service'), soon.length ? chip(soon.some((item) => item.daysLeft <= 7) ? daysText(soon.reduce((a, b) => (a.daysLeft <= b.daysLeft ? a : b))) : 'ends soon', 'warn') : null], [
-    el('ul', { class: 'cd-pop-list' }, list.map((item) => el('li', {}, el('strong', { text: item.label }), el('span', { 'data-tone': item.daysLeft <= 14 ? 'warn' : null, text: daysText(item) + ' · to ' + dateLabel(item.expiresOn) })))),
-    el('button', { type: 'button', class: 'button secondary compact', text: 'Manage services', onclick: manage })], { quiet, name: plural(list.length, 'service') + ' of ' + nameOf(row) });
+    el('ul', { class: 'cd-pop-list' }, list.filter((item) => !old.includes(item)).map((item) => el('li', {}, el('strong', { text: item.label }), el('span', { 'data-tone': item.daysLeft <= 14 ? 'warn' : null, text: daysText(item) + ' · to ' + dateLabel(item.expiresOn) }))),
+      old.length ? el('li', {}, el('strong', { text: plural(old.length, 'service') + ' no longer offered' }), el('span', { text: old.map((item) => item.label).join(', ') })) : null),
+    el('button', { type: 'button', class: 'button secondary compact', text: old.length ? 'Move to today’s services' : 'Manage services', onclick: manage })], { quiet, name: plural(list.length, 'service') + ' of ' + nameOf(row) });
 }
 
 // Something that is asked for when its place is on the page: "Loading…", then what render makes of it, or the reason and a way to try again.

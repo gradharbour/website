@@ -448,7 +448,6 @@ const LEAD_STAGES = [['new', 'New'], ['contacted', 'Contacted'], ['call_booked',
 const LEAD_STAGE = Object.fromEntries(LEAD_STAGES);
 const OPEN_STAGES = new Set(['new', 'contacted', 'call_booked']);
 const LEAD_BLOCKERS = { no_replies: 'No replies', sponsorship: 'Sponsorship', resume: 'CV not getting through', no_time: 'No time', other: 'Other' };
-const LEAD_SERVICES = { cv: 'CV Rewrite', linkedin: 'LinkedIn Profile Optimisation', 'career-launch-package': 'Career Launch Package', 'application-support': 'Application Support' };
 const leads = {
   board: byId('lead-board'), more: byId('more-leads'), feedback: byId('lead-feedback'), refresh: byId('refresh-leads'), summary: byId('lead-summary'),
   rows: [], offset: null, ticket: 0, askedAt: 0, dates: null,
@@ -469,7 +468,7 @@ function leadFacts(lead) {
     ['Email', lead.email], ['Phone', lead.phone], ['Stage', LEAD_STAGE[lead.status] || lead.status],
     ['Country', country], ['Permission (self-declared)', lead.visaType],
     ['Permission ends', dateLabel(lead.permissionEnd)], ['Graduation', dateLabel(lead.graduationDate)], ['Target role', lead.targetRole],
-    ['Biggest blocker', LEAD_BLOCKERS[lead.blocker]], ['Suggested service', LEAD_SERVICES[lead.recommendedService]],
+    ['Biggest blocker', LEAD_BLOCKERS[lead.blocker]], ['Suggested service', lead.suggestedService],
     ['Intro call', lead.callAt ? when(lead.callAt) + ' Irish time' : ''],
     ['Source', [lead.utmSource, lead.utmMedium, lead.utmCampaign].filter(Boolean).join(' / ')], ['Landing page', lead.landingPage],
     ['Marketing emails', lead.marketingOptIn ? 'Opted in' : 'Not opted in'], ['Received', when(lead.createdAt)], ['Quote sent', when(lead.quoteSentAt)],

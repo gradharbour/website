@@ -49,7 +49,7 @@ async function call(path, { method = 'GET', data, headers = visitor, secret } = 
 }
 
 // Pure helpers, loaded from the Worker source without the rest of the app.
-const source = await readFile(new URL('./funnel.mjs', import.meta.url), 'utf8');
+const source = (await Promise.all(['services', 'funnel'].map((name) => readFile(new URL('./' + name + '.mjs', import.meta.url), 'utf8')))).join('\n');
 const funnel = runInNewContext(source + '\n;({ scoreFunnelLead, recommendFunnelService, introCallSlotsForDay, introCallDays, introCallOpenSlots, isBookableIntroCall, funnelCountryName, FUNNEL_VISAS });', {});
 const at = new Date('2026-12-07T09:00:00Z');
 assert.equal(funnel.scoreFunnelLead({ visaType: 'Stamp 1G', permissionEnd: '2027-08-01', graduationDate: '2026-10-01', targetRole: 'Data Analyst', phone: '+353 87 123 4567' }, at), 96);

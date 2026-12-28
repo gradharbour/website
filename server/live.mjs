@@ -26,7 +26,7 @@ const LIVE_AREAS = [
   // Who does what (team-work.mjs): for the team only.
   { area: 'work', need: 'bookings', words: ['Website message given to a teammate', 'Task given to a teammate', 'Work of a teammate given on', 'Work settings of a teammate changed', 'Team work settings changed'] },
   { area: 'work', words: ['Roles given to a teammate', 'Responsible teammate changed', 'Customer message given to a teammate', 'Call given to a teammate'] },
-  { area: 'other', words: ['Job mailbox: ', 'Account opened', 'Application service email sent', 'Service email sent', 'Account set-up email sent', 'Email sent', 'Email not sent', 'Email closed unsent', 'Booking email closed unsent',
+  { area: 'other', words: ['Job mailbox: ', 'Account opened', 'Application service email sent', 'Service email sent', 'Account set-up email sent', 'Email sent', 'Email not sent', 'Team email sent', 'Team email test sent', 'Email closed unsent', 'Booking email closed unsent',
     'Early access sign-up', 'POST /', 'PUT /', 'PATCH /', 'DELETE /', 'Lead status changed', 'Marked fit check lead', 'Reopened fit check lead', 'Closed fit check lead', 'Call outcome', 'Quote sent',
     'Login collect link', 'Portal password saved', 'Portal password deleted', '* login received from the customer', '* account marked', 'Automation key', 'Automation rule', 'Automation test run', 'Starter automation',
     'Added a person to Contacts', 'Added a company to Contacts', 'Changed a person in Contacts', 'Changed people in Contacts', 'Changed a company in Contacts', 'Merged two people in Contacts', 'Erased a person from Contacts',

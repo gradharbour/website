@@ -43,8 +43,7 @@ const AGENT_COVER_MAX = 6000;
 // last service that covers a piece of work expires, or an owner removes it in Operations, agents stop that work for the
 // person. Outcomes (status, close, email) are still recorded, so nothing already sent is lost.
 const AGENT_KIND_SERVICES = { match: ['application-support', 'job-search'], cv: ['application-support'], application: ['application-support'] };
-const AGENT_DELIVERABLE_SERVICES = { cv: ['cv-rewrite', 'career-launch'], linkedin: ['linkedin', 'career-launch'],
-  'cover-letter': ['application-support', 'career-launch'], interview: ['interview-prep', 'career-launch'] };
+const AGENT_DELIVERABLE_SERVICES = { ...SERVICE_WORK, 'cover-letter': ['application-support', ...SERVICE_WORK['cover-letter']] };
 const AGENT_STAGE_SERVICES = { find: AGENT_KIND_SERVICES.match, apply: AGENT_KIND_SERVICES.application,
   tailor: [...new Set([...AGENT_KIND_SERVICES.cv, ...Object.values(AGENT_DELIVERABLE_SERVICES).flat()])] };
 const AGENT_ANY_SERVICE = [...new Set(Object.values(AGENT_STAGE_SERVICES).flat())];

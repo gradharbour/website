@@ -35,6 +35,7 @@ const AUTOMATION_NEVER_RED = ['replies', 'interviews'];
 // that come later in the bundle.
 const automationFilterValues = () => ({
   'service.granted': { service: SERVICE_CATALOGUE.map((item) => ({ value: item.id, label: serviceChoiceName(item) })) },
+  'fitcheck.created': { recommended_service: [...FUNNEL_SERVICES].map(([value, name]) => ({ value, label: serviceChoiceName({ name, onSale: serviceOnSale(value) }) })) },
   'scrape.finished': { result: [{ value: 'ok', label: 'Finished' }, { value: 'failed', label: 'Failed' }] },
   'applydesk.needs_person': { reason: QUEUE_REASONS.map((value) => ({ value, label: APPLYDESK_REASON_TEXT[value] || value })) },
 });

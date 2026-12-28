@@ -60,7 +60,7 @@ function roleCan(role) {
 
 // What a staff request needs. Anything not listed is day-to-day operations work ('ops').
 function staffNeed(pathname, method) {
-  if (pathname === '/api/staff/access') return 'team';
+  if (['/api/staff/access', '/api/staff/team-email'].includes(pathname)) return 'team'; // who is on the team, and an email to them (team-email.mjs): owners only
   if (pathname === '/api/staff/activity') return 'audit';
   // The team's computers (computers.mjs): owners and admins see and add them, the handler looks whose it is. Allowing the one of an admin is for owners.
   if (pathname.startsWith('/api/staff/computers/requests/')) return 'team';
@@ -740,7 +740,7 @@ async function staffRoute(request, env, url, user) {
   if (hiringContactsResponse) return hiringContactsResponse;
   const studioResponse = await scrapeStudioStaffRoute(request, env, url, user);
   if (studioResponse) return studioResponse;
-  const engineResponse = await engineStaffRoute(request, env, url, user) || await cvPanelRoute(request, env, url, user) || await interviewPageRoute(request, env, url, user) || await jobFitsRoute(request, env, url, user) || await outreachStaffRoute(request, env, url, user) || await liveStaffRoute(request, env, url, user) || await workRoute(request, env, url, user) || await roleTimelineRoute(request, env, url, user) || await employerMailRoute(request, env, url, user);
+  const engineResponse = await engineStaffRoute(request, env, url, user) || await cvPanelRoute(request, env, url, user) || await interviewPageRoute(request, env, url, user) || await jobFitsRoute(request, env, url, user) || await outreachStaffRoute(request, env, url, user) || await liveStaffRoute(request, env, url, user) || await workRoute(request, env, url, user) || await teamMailRoute(request, env, url, user) || await roleTimelineRoute(request, env, url, user) || await employerMailRoute(request, env, url, user);
   if (engineResponse) return engineResponse;
   const noticesResponse = await noticesRoute(request, env, url, user);
   if (noticesResponse) return noticesResponse;

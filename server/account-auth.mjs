@@ -71,7 +71,7 @@ async function accountUser(request,env,url) {
 // gone for it too.
 const accountStandingSql=(email,id)=>`(SELECT c.id FROM candidates c WHERE c.email=${email} COLLATE NOCASE AND c.id<>${id} LIMIT 1) AS canonicalId,
     b.email IS NOT NULL AS granted,b.enabled,b.role,b.access,(SELECT p.menu FROM staff_people p WHERE p.email=${email}) AS menu,
-    (SELECT json_group_object(f.email,f.animal) FROM staff_people f WHERE f.animal IS NOT NULL AND NOT EXISTS (SELECT 1 FROM booking_access x WHERE x.email=f.email AND x.enabled<>1)) AS animals`;
+    (SELECT json_group_object(f.email,f.animal) FROM staff_people f LEFT JOIN booking_access x ON x.email=f.email WHERE f.animal IS NOT NULL AND COALESCE(x.enabled,1)=1) AS animals`;
 const accountStanding={
   known:new WeakMap(),
   keep(user,row) { this.known.set(user,{canonicalId:row.canonicalId,grant:row.granted ? {enabled:row.enabled,role:row.role,access:row.access} : null,menu:row.menu,animals:row.animals,at:Date.now()}); return user; },

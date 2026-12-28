@@ -119,3 +119,14 @@ Update this checkpoint with branch, commit, test evidence, open questions and PR
 - Teammates choose an animal as their picture (My picture in the account menu).
 - The company mailbox is never a customer: no dashboard, not added, no service, counted nowhere. Its old account was not deleted.
 - The home page shows the dashboard on the computer and on the phone on small screens too.
+
+## 28 December 2026: one list of services, email the team, guides for every AI
+
+- Asked for by Akshay, 28 Dec 2026. Branch `akshay/team-email`. No migration. Not live: shown first, and nothing was sent.
+- **One list of services** in `server/services.mjs`. Before, the names stood in nine places (contact form, fit check, leads, automations, agents, workflow, dashboard, two in Operations). Now all of them read the list, and `check-facts.mjs` stops a second list.
+- **Move to today's services**: a customer who was given services before 27 December still had the old ones. An owner moves them in one step; nothing gets shorter, the old ones stay on record under Ended, no email.
+- **Connected**: `check-services-connected.mjs` compares every page a visitor or customer opens with the list, names what to change next, and follows one change from Operations to the customer's own dashboard. It found the refund page and its answer in the library: they named two older services and left out the two new ones. Now they say LinkedIn Profile Optimisation, LinkedIn Daily Posts, HR Email Outreach or any other service. What the guarantee covers is the same.
+- **Email the team** (Team, owners only): an update with pictures from updates@gradharbour.com to people on the team only, a test to oneself first, at most 20 a day.
+- Found on the way, live since #163: at log-in the animals of the team were read with a look-up for each row, which `check-command-centre.mjs` does not allow. Now it is one join.
+- **Guides**: `docs/README.md` (which guide for which task, how the data is connected), `docs/STEPS.md` (steps for the business and the project), `GEMINI.md` and `.github/copilot-instructions.md`, a new `README.md`.
+- To do after it is live: an owner moves the customers with old services, publishes the refund answer in the knowledge library, and sends the first update to the team.

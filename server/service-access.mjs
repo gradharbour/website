@@ -3,26 +3,7 @@
 // Dates are Irish calendar dates, and access runs to the end of the expiry date. Removing access keeps the record, with
 // who removed it and when, so the customer and the team still see the history. Every change goes to the activity log.
 
-// The one list of services. A new service is a new line here; the table needs no migration. onSale: shown on /services.
-// What is on offer stands first. The website and every list in Operations follow this one: server/check-facts.mjs compares them.
-// Four are on offer since 27 Dec 2026: a CV tailored to every job is part of Application Support. The others stay for the customers who have them.
-// aliases: the keys that forms and stored rows use for the same service, such as 'cv' on the contact form.
-// server/check-knowledge-drift.mjs fails when another service list uses a key that is not here.
-const SERVICE_CATALOGUE = [
-  { id: 'application-support', name: 'Application Support', onSale: true, aliases: [] },
-  { id: 'linkedin', name: 'LinkedIn Profile Optimisation', onSale: true, aliases: [] },
-  { id: 'linkedin-posts', name: 'LinkedIn Daily Posts', onSale: true, aliases: [] },
-  { id: 'hr-outreach', name: 'HR Email Outreach', onSale: true, aliases: [] },
-  { id: 'job-search', name: 'Job Search Support', onSale: false, aliases: [] },
-  { id: 'interview-prep', name: 'Interview preparation', onSale: false, aliases: ['interview'] },
-  { id: 'cv-rewrite', name: 'CV Rewrite', onSale: false, aliases: ['cv'] },
-  { id: 'career-launch', name: 'Career Launch Package', onSale: false, aliases: ['career-launch-package'] },
-];
-const SERVICE_ACCESS = new Map(SERVICE_CATALOGUE.map(({ id, name }) => [id, name]));
-const serviceIdFor = (key) => SERVICE_CATALOGUE.find((service) => service.id === key || service.aliases.includes(key))?.id || null;
-// The name in a list the team chooses from: a service we no longer offer says so.
-const serviceChoiceName = ({ name, onSale }) => (onSale ? name : name + ' (no longer offered)');
-const serviceOnSale = (id) => SERVICE_CATALOGUE.some((service) => service.id === id && service.onSale);
+// Which services there are: server/services.mjs.
 const ACCESS_VIEWS = new Set(['active', 'ending', 'expired', 'removed', 'all']);
 const ACCESS_ENDING_DAYS = 30;
 const ACCESS_MAX_DAYS = 3 * 366;
@@ -284,6 +265,39 @@ async function removeServiceAccess(env, origin, user, candidateId, grantId) {
   return json({ services: await serviceAccessFor(db, candidateId, { staff: true }) });
 }
 
+// Move a customer from services we no longer offer to today's, in one step: the old ones end now and stay on record, the chosen ones run at least
+// to the day the old ones they replace would have ended. Nothing a customer has is made shorter. No email goes out: the names change, not the
+// promise, and the team tells the customer. body: { services: [ids on sale] }
+async function moveServiceAccess(request, env, user, candidateId) {
+  const db = env.DB, today = todayInDublin(), at = now();
+  const { services } = await readJson(request, 2048);
+  if (!Array.isArray(services) || !services.length || services.length > SERVICE_CATALOGUE.length || new Set(services).size !== services.length || !services.every(serviceOnSale)) fail(422, 'Choose from the services we offer today.');
+  const live = (await all(stmt(db, `SELECT ${ACCESS_COLUMNS} FROM customer_services x WHERE x.candidate_id = ? AND x.removed_at IS NULL AND x.expires_on >= ?`, candidateId, today)));
+  const old = live.filter((row) => !serviceOnSale(row.service));
+  if (!old.length) fail(409, 'This customer has only services we offer today. Reload the page.');
+  const last = (rows) => rows.map((row) => row.expiresOn).sort().at(-1);
+  const bought = old.map((row) => row.purchasedOn).sort()[0], note = 'In place of ' + old.map((row) => SERVICE_ACCESS.get(row.service) || row.service).join(', ');
+  const steps = [];
+  for (const service of services) {
+    const label = SERVICE_ACCESS.get(service), from = old.filter((row) => SERVICE_CATALOGUE.find(({ id }) => id === row.service)?.becomes.includes(service));
+    const has = live.find((row) => row.service === service), until = last(from.length ? from : old);
+    if (has) {
+      if (!from.length || has.expiresOn >= until) continue;
+      steps.push(stmt(db, 'UPDATE customer_services SET expires_on = ?1, updated_by = ?2, updated_at = ?3 WHERE id = ?4 AND removed_at IS NULL AND expires_on < ?1', until, user.email, at, has.id),
+        auditStaff(db, user, 'Changed ' + label + ' access (bought ' + has.purchasedOn + ', expires ' + until + ')', candidateId, at, true));
+    } else {
+      steps.push(stmt(db, `INSERT INTO customer_services (id, candidate_id, service, purchased_on, expires_on, note, granted_by, granted_at, updated_by, updated_at)
+        SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?7, ?8 WHERE NOT EXISTS (SELECT 1 FROM customer_services WHERE candidate_id = ?2 AND service = ?3 AND removed_at IS NULL AND expires_on >= ?9)`,
+      crypto.randomUUID(), candidateId, service, bought, until, note.slice(0, 300), user.email, at, today),
+        auditStaff(db, user, 'Gave ' + label + ' access (bought ' + bought + ', expires ' + until + ')', candidateId, at, true));
+    }
+  }
+  for (const row of old) steps.push(stmt(db, 'UPDATE customer_services SET removed_by = ?1, removed_at = ?2, updated_by = ?1, updated_at = ?2 WHERE id = ?3 AND candidate_id = ?4 AND removed_at IS NULL', user.email, at, row.id, candidateId),
+    auditStaff(db, user, 'Removed ' + (SERVICE_ACCESS.get(row.service) || row.service) + ' access', candidateId, at, true));
+  await batch(db, steps);
+  return json({ services: await serviceAccessFor(db, candidateId, { staff: true }) });
+}
+
 // Every customer's services in one list for Operations: active (the soonest to end first), ending in the next 30 days,
 // expired, removed, or all. Counts for each view come with it.
 async function serviceAccessOverview(db, query) {
@@ -316,14 +330,14 @@ async function liveAccessByCustomer(db, today) {
   for (const row of rows) {
     const list = byCustomer.get(row.candidateId) || [];
     list.push({ service: row.service, label: SERVICE_ACCESS.get(row.service) || row.service, expiresOn: row.expiresOn,
-      daysLeft: accessDayCount(today, row.expiresOn) });
+      daysLeft: accessDayCount(today, row.expiresOn), onSale: serviceOnSale(row.service) });
     byCustomer.set(row.candidateId, list);
   }
   return byCustomer;
 }
 
 function serviceAccessList() {
-  return SERVICE_CATALOGUE.map(({ id, name, onSale }) => ({ service: id, label: name, onSale }));
+  return SERVICE_CATALOGUE.map(({ id, name, onSale, covers, work, becomes }) => ({ service: id, label: name, onSale, covers, work, becomes }));
 }
 
 async function staffAccessRoute(request, env, url, user) {
@@ -343,6 +357,7 @@ async function staffAccessRoute(request, env, url, user) {
     fail(405, 'Use GET or POST for a customer’s services.');
   }
   const grantId = decodePath(match[2]);
+  if (grantId === 'move' && method === 'POST') return moveServiceAccess(request, env, user, id);
   if (method === 'PATCH') return changeServiceAccess(request, env, url.origin, user, id, grantId);
   if (method === 'DELETE') return removeServiceAccess(env, url.origin, user, id, grantId);
   fail(405, 'Use PATCH to change or DELETE to remove this service.');

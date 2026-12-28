@@ -19,12 +19,7 @@ const FUNNEL_BLOCKERS = new Map([
   ['other', 'Something else'],
 ]);
 // The fit check suggests Application Support or the LinkedIn profile. The other names stay for the leads that were given them.
-const FUNNEL_SERVICES = new Map([
-  ['cv', 'CV Rewrite'],
-  ['linkedin', 'LinkedIn Profile Optimisation'],
-  ['career-launch-package', 'Career Launch Package'],
-  ['application-support', 'Application Support'],
-]);
+const FUNNEL_SERVICES = new Map(['application-support', 'linkedin', 'cv', 'career-launch-package'].map((key) => [key, serviceNameFor(key)]));
 const LEAD_STATES = new Map([
   ['new', 'Reopened fit check lead'],
   ['contacted', 'Marked fit check lead contacted'],
@@ -452,7 +447,7 @@ async function staffLeads(db, query) {
     ORDER BY l.created_at DESC, l.id LIMIT ? OFFSET ?`, range.start, range.start, range.end, range.end, size + 1, offset));
   // A CV check lead also gets the fix list the person asked us to email.
   // nextTask: the lead's next open task. Every live lead should have a next step (Operations > Pipeline).
-  const leads = rows.slice(0, size).map(({ message, nextTask, ...lead }) => ({ ...lead, nextTask: nextTask ? JSON.parse(nextTask) : null,
+  const leads = rows.slice(0, size).map(({ message, nextTask, ...lead }) => ({ ...lead, suggestedService: FUNNEL_SERVICES.get(lead.recommendedService) || null, nextTask: nextTask ? JSON.parse(nextTask) : null,
     ...(lead.source === 'cv-check' ? { fixes: cvFixes(message) } : {}) }));
   return json({ leads, nextOffset: rows.length > size ? offset + size : null });
 }

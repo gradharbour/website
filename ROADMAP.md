@@ -1,5 +1,7 @@
 # ApplyJet roadmap
 
+Written on 14 December 2026. What was done since then stands in [PROGRESS.md](PROGRESS.md); the open issues on GitHub say what is left.
+
 Use [#60](https://github.com/gradharbour/website/issues/60) and the [implementation plan](docs/superpowers/plans/2026-12-13-apply-desk-autopilot.md). Check GitHub for changes before starting.
 
 1. Review the #62 and #66 regressions and finish #47 (Task 8). Verify the customer panel, cross-view updates and simultaneous takes with independent local sessions. Resolve #55's admin permission wording with the owners. Keep server authorization intact.

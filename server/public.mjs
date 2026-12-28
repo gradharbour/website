@@ -88,14 +88,7 @@ async function limitPublicForm(request, db, secret, form, limit = 5) {
 const CONTACT_FORM_TYPE = 'application/x-www-form-urlencoded';
 const CONTACT_SERVICES = new Map([
   ['pricing', 'Pricing and quotes'],
-  ['job-search', 'Job Search Support'],
-  ['application-support', 'Application Support'],
-  ['cv', 'CV Rewrite'],
-  ['linkedin', 'LinkedIn Profile Optimisation'],
-  ['linkedin-posts', 'LinkedIn Daily Posts'],
-  ['hr-outreach', 'HR Email Outreach'],
-  ['career-launch-package', 'Career Launch Package'],
-  ['interview', 'Interview preparation'],
+  ...SERVICE_CATALOGUE.map((service) => [serviceFormKey(service), service.name]), // services.mjs; older ones stay for the messages that name them
   // Linked from the Refunds page (interview refund claims) and the privacy pages (copies and deletion of data).
   ['refund', 'Refund or cancellation'],
   ['data', 'Your data: copy or deletion'],

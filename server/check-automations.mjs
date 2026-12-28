@@ -95,7 +95,7 @@ const filtered = (step, event, filterField, filterValue) => ({ ...taskRule, step
 await refused(filtered('paid-services', 'service.granted', 'service', 'LinkedIn Profile'), /Filter: service must be one of .*\blinkedin\b/);
 await refused(filtered('job-search', 'scrape.finished', 'result', 'broken'), /Filter: result must be one of ok, failed\./);
 await refused(filtered('applications', 'applydesk.needs_person', 'reason', 'Captcha'), /Filter: reason must be one of captcha, sign-in, account, code, unreadable\./);
-assert.deepEqual(Object.keys(seen.filterValues).sort(), ['applydesk.needs_person', 'scrape.finished', 'service.granted']);
+assert.deepEqual(Object.keys(seen.filterValues).sort(), ['applydesk.needs_person', 'fitcheck.created', 'scrape.finished', 'service.granted']);
 assert(seen.filterValues['service.granted'].service.some((item) => item.value === 'linkedin' && item.label), 'the page gets the values to offer');
 const openFilter = (await create(filtered('enquiries', 'enquiry.created', 'source', 'any words'))).rule;
 await call('/api/staff/automations/' + openFilter.id, { method: 'DELETE' });
@@ -110,7 +110,7 @@ const source = (name) => readFile(new URL(name, import.meta.url), 'utf8');
 const mapOf = async (file, name) => [...new Function('return ' + (await source(file)).match(new RegExp('const ' + name + ' = (new Map\\(\\[[\\s\\S]*?\\]\\));'))[1])().keys()].sort();
 const allowed = (table, column) => [...sql.prepare('SELECT sql FROM sqlite_master WHERE name = ?').get(table).sql.match(new RegExp(column + '[^,]*? IN \\(([^)]*)\\)'))[1].matchAll(/'([^']+)'/g)].map(([, value]) => value).sort();
 assert.deepEqual(codes('enquiry.created', 'source'), await mapOf('crm.mjs', 'CRM_CHANNELS'));
-assert.deepEqual(codes('fitcheck.created', 'recommended_service'), await mapOf('funnel.mjs', 'FUNNEL_SERVICES'));
+assert.deepEqual(seen.filterValues['fitcheck.created'].recommended_service.map((item) => item.label), ['Application Support', 'LinkedIn Profile Optimisation', 'CV Rewrite (no longer offered)', 'Career Launch Package (no longer offered)']);
 assert.deepEqual(codes('fitcheck.created', 'source'), allowed('funnel_leads', 'source'));
 assert.deepEqual(codes('call.booked', 'kind'), allowed('intro_calls', 'kind'));
 const chats = await source('whatsapp.mjs');
