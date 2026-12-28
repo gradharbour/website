@@ -102,7 +102,7 @@ function start(session) {
       const data = await api('/api/staff/reporting?' + new URLSearchParams({ from: start, to: end }));
       if (ticket !== selection) return;
       report(data);
-      state.textContent = (data.from === data.to ? dayLabel(data.from) : dayLabel(data.from) + ' to ' + dayLabel(data.to)) + ' · Ireland time';
+      state.textContent = (data.from === data.to ? dayLabel(data.from) : dayLabel(data.from) + ' to ' + dayLabel(data.to)) + ' · Ireland time · read at ' + new Date().toLocaleTimeString('en-IE', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false, timeZone: 'Europe/Dublin' });
     } catch (error) {
       if (ticket === selection) state.textContent = error.message;
     } finally { if (ticket === selection) body.removeAttribute('aria-busy'); }

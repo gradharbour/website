@@ -91,7 +91,7 @@ function start(session) {
   const totals = el('p', { class: 'crm-counts' });
   const search = el('input', { type: 'search', id: 'hc-search', maxlength: '80', autocomplete: 'off' });
   const onlyWith = el('input', { type: 'checkbox', id: 'hc-only-with', checked: true });
-  const refresh = el('button', { type: 'button', class: 'button secondary', text: 'Refresh' });
+  const refresh = el('button', { type: 'button', class: 'button secondary lk-refresh', text: 'Refresh' });
   // The rows as they were last loaded, with the words a search looks in. The search and the tick box show other rows of the same list, so
   // an open draft stays open.
   let rows = null;

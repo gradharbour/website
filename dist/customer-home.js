@@ -305,12 +305,16 @@ function servicesCard({ services, deliverables }) {
   const past = services.filter((item) => item.state !== 'active');
   const begun = deliverables.filter((item) => item.status !== 'not_started');
   const left = (item) => (item.daysLeft ? plural(item.daysLeft, 'day') + ' left' : 'Ends today');
-  const service = (item) => {
+  // Services that began and end on the same days are one line with one bar: six alike lines say nothing more.
+  const groups = [];
+  for (const item of active) { const like = groups.find(([one]) => one.purchasedOn === item.purchasedOn && one.expiresOn === item.expiresOn); if (like) like.push(item); else groups.push([item]); }
+  const service = (item, others = [item]) => {
     const running = item.state === 'active';
     // The time left as a bar: the share of the days from the start to the end, today included.
     const total = Math.round((Date.parse(item.expiresOn) - Date.parse(item.purchasedOn)) / DAY) + 1;
-    return el('li', { class: 'cp-service' }, el('div', { class: 'cp-service-head' }, el('strong', { text: item.label }),
+    return el('li', { class: 'cp-service' }, el('div', { class: 'cp-service-head' }, el('strong', { text: others.length > 1 ? plural(others.length, 'service') : item.label }),
       running ? chip(left(item), item.daysLeft <= 14 ? 'warn' : 'good') : chip(item.state === 'expired' ? 'Expired' : 'Ended')),
+    others.length > 1 ? el('ul', { class: 'cp-service-names' }, others.map((one) => el('li', { text: one.label }))) : null,
     el('p', { class: 'cp-small', text: dayText(item.purchasedOn) + ' to ' + dayText(running ? item.expiresOn : item.endedOn) }),
     running ? el('div', { class: 'd-track', 'aria-hidden': 'true' }, el('span', { style: { width: Math.max(2, Math.min(100, Math.round(((item.daysLeft + 1) / total) * 100))) + '%' } })) : null);
   };
@@ -319,11 +323,11 @@ function servicesCard({ services, deliverables }) {
     Number.isFinite(item.score) ? el('p', { class: 'cp-small', text: 'Profile score out of 100: ' + (Number.isFinite(item.scoreBefore) ? item.scoreBefore + ' before, ' + item.score + ' now' : item.score) }) : null,
     /^https:\/\//.test(item.fileUrl || '') ? el('a', { class: 'd-link', href: item.fileUrl, target: '_blank', rel: 'noopener noreferrer', text: 'Open the file' }) : null);
   byId('services-body').replaceChildren(...[
-    active.length ? el('ul', { class: 'cp-services' }, active.map(service))
+    active.length ? el('ul', { class: 'cp-services' }, groups.map((group) => service(group[0], group)))
       : begun.length ? null // "no active services" would be odd beside work that we do or did
         : el('p', {}, 'You have no active services right now. ', el('a', { href: '/services', text: 'See our services' }), ' or ', el('a', { href: '/book-call', text: 'book a free call' }), '.'),
     deliverables.length ? [el('h3', { class: 'cp-sub', text: 'Work on your documents' }), el('ul', { class: 'cp-services' }, deliverables.map(work))] : null,
-    past.length ? el('details', { class: 'c-howto', open: byId('services-body').querySelector('details')?.open }, el('summary', { text: 'Past services (' + past.length + ')' }), el('ul', { class: 'cp-services' }, past.map(service))) : null,
+    past.length ? el('details', { class: 'c-howto', open: byId('services-body').querySelector('details')?.open }, el('summary', { text: 'Past services (' + past.length + ')' }), el('ul', { class: 'cp-services' }, past.map((item) => service(item)))) : null,
   ].flat().filter(Boolean));
 }
 

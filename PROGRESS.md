@@ -110,3 +110,12 @@ Update this checkpoint with branch, commit, test evidence, open questions and PR
 - Services on the pages (Akshay, 27 Dec): Home has four short cards in a row, two by two on tablets, and one row that slides sideways on phones, also on /services. Both pages have the same icons.
 - Operations follows the website (Akshay, 27 Dec: "do this always"; the rule is in AGENTS.md and `server/check-facts.mjs` holds both sides together). "Give a service" shows the four on offer, with the older ones behind a closed line; every service says what the team does; CV Rewrite and Mock interview show under the work only for a customer who bought them or where they were begun; automations and the library mark what is no longer offered, and the library has a list instead of a typed id. Open: the tool for emails to people who hire writes only to Ireland, and the page about HR Email Outreach does not say so.
 - Evidence: `server/check-customer-board.mjs` holds the customer's numbers against the ones of Operations, `server/check-customer-look.mjs` is new and reads the contrast and holds the plain background, and `server/check-customer-dashboard.mjs` presses its way through the page. `server/check-ops-look.mjs` looks at the scrolling header in a low window now, because the Overview fits a window of 900 and has nothing to scroll there. GitHub could not start its own tests (billing), so all 115 checks ran on Node 24 on Akshay's computer. See the pull request for the rest.
+
+## 28 December 2026: the look of Operations, the task menu, animals, and our own mailbox
+
+- Branch `akshay/operations-look`. Asked for by Akshay. Migration `0066` (adds one column, `animal` on `staff_people`): export the live database before publishing.
+- The look: glass cards, square icons, seven colours that change each day (Colour in the account menu turns it off), graphs, one title and one main button for each page, and the phone menus as tall as what is in them. Where to change it: [docs/LOOK.md](docs/LOOK.md). The website stays blue.
+- One menu for each piece of work on My work, Board and Tasks: done, status, due day, give to a teammate, dismiss. Dismiss can be undone and counts for nobody.
+- Teammates choose an animal as their picture (My picture in the account menu).
+- The company mailbox is never a customer: no dashboard, not added, no service, counted nowhere. Its old account was not deleted.
+- The home page shows the dashboard on the computer and on the phone on small screens too.

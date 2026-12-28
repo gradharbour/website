@@ -8,6 +8,7 @@
 import { api, dateLabel } from './portal-shared.js';
 import { whenStaffReady, whenViewOpens, firstLoad, openCustomer, customerChanged, customerDashboard, el, chip, say, copy, answerList, daysAhead, dublinDay, remember, recall } from '/staff-crm-kit.js';
 import { plural, scoreChip } from '/staff-customer-kit.js';
+import { foldFilters } from '/staff-desk.js';
 import { cvPanel } from '/staff-cv-panel.js';
 import { roleStory } from '/staff-timeline.js';
 import { letterLinks } from '/staff-cv-view.js';
@@ -896,6 +897,7 @@ function paint() {
   const people = [['', 'Everybody'], ['mine', 'Mine'], ['none', 'Without a person'], ...team.filter((email) => email !== me.email).map((email) => [email, workName(email)])];
   if (parts.whose.children.length !== people.length || people.some(([value], at) => parts.whose.children[at].getAttribute('value') !== value)) parts.whose.replaceChildren(...people.map(([value, text]) => el('option', { value, text })));
   parts.whose.value = whose;
+  parts.count();
   chips.hidden = boardMode;
   for (const button of chips.querySelectorAll('button')) {
     const state = button.getAttribute('data-state');
@@ -968,7 +970,9 @@ function frame() {
     next.scrollIntoView({ block: 'nearest' });
   });
   parts = { box, chips, toggle, list, customer: customerBox, sort: order, whose: whoseBox, bar: declineBar(), next: el('div', { class: 'wk-bar aq-next g-float', hidden: true }), status: el('p', { class: 'portal-feedback aq-status', role: 'status', 'aria-live': 'polite', hidden: true }) };
-  return el('div', { class: 'aq-host' }, el('div', { class: 'aq-toolbar' }, toggle, el('label', {}, 'Search the apply queue', box), customerBox, labelled('Whose', whoseBox), labelled('Sort by', order)), chips, parts.status, parts.list, parts.bar, parts.next);
+  const toolbar = el('div', { class: 'aq-toolbar' }, toggle, el('label', { class: 'crm-grow' }, 'Search the apply queue', box), customerBox, labelled('Whose', whoseBox), labelled('Sort by', order));
+  parts.count = foldFilters(toolbar, () => [customer, whose].filter(Boolean).length);
+  return el('div', { class: 'aq-host' }, toolbar, chips, parts.status, parts.list, parts.bar, parts.next);
 }
 
 async function reload() {
@@ -1019,7 +1023,7 @@ whenStaffReady((session) => {
   const started = new Promise((resolve) => whenViewOpens(root, resolve)).then(async () => {
     const refresh = () => { tell(''); return reload().catch((error) => tell(error.message, true)); };
     root.replaceChildren(el('h2', { text: 'Apply queue' }, helpButton('apply-queue')), el('p', { text: 'Roles ApplyJet hands to the team. Take a role to work on it; the take lasts 2 hours.' }),
-      el('button', { type: 'button', class: 'button secondary', text: 'Refresh queue', onclick: refresh }), frame(), ...(me.decides ? [resultsPanel()] : []));
+      el('button', { type: 'button', class: 'button secondary lk-refresh', text: 'Refresh queue', onclick: refresh }), frame(), ...(me.decides ? [resultsPanel()] : []));
     try {
       const gone = linkedRole() ? await show({ match: linkedRole() }) : false;
       if (!linkedRole() || !readAt) await readQueue();

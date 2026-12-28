@@ -65,15 +65,16 @@ async function accountUser(request,env,url) {
   return await accountPilotAccess(env,identity) ? identity : null;
 }
 
-// What one statement said about this person: the id of the customer record that has their email, their line in the team list and the order
-// they gave the menu of Operations. It stays beside the person's object, never in it, because that object is sent to the page. It is as old
+// What one statement said about this person: the id of the customer record that has their email, their line in the team list, the order
+// they gave the menu of Operations, and the animals the team chose as pictures (only the team is told, worker.mjs). It stays beside the person's object, never in it, because that object is sent to the page. It is as old
 // as the request: after a second it counts for nothing and is read again, so a role taken away while a request waits for something slow is
 // gone for it too.
 const accountStandingSql=(email,id)=>`(SELECT c.id FROM candidates c WHERE c.email=${email} COLLATE NOCASE AND c.id<>${id} LIMIT 1) AS canonicalId,
-    b.email IS NOT NULL AS granted,b.enabled,b.role,b.access,(SELECT p.menu FROM staff_people p WHERE p.email=${email}) AS menu`;
+    b.email IS NOT NULL AS granted,b.enabled,b.role,b.access,(SELECT p.menu FROM staff_people p WHERE p.email=${email}) AS menu,
+    (SELECT json_group_object(f.email,f.animal) FROM staff_people f WHERE f.animal IS NOT NULL AND NOT EXISTS (SELECT 1 FROM booking_access x WHERE x.email=f.email AND x.enabled<>1)) AS animals`;
 const accountStanding={
   known:new WeakMap(),
-  keep(user,row) { this.known.set(user,{canonicalId:row.canonicalId,grant:row.granted ? {enabled:row.enabled,role:row.role,access:row.access} : null,menu:row.menu,at:Date.now()}); return user; },
+  keep(user,row) { this.known.set(user,{canonicalId:row.canonicalId,grant:row.granted ? {enabled:row.enabled,role:row.role,access:row.access} : null,menu:row.menu,animals:row.animals,at:Date.now()}); return user; },
   move(from,to) { this.known.set(to,this.known.get(from)); return to; },
   async of(env,user) {
     const row=this.known.get(user);

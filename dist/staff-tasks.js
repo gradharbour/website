@@ -8,8 +8,10 @@
 import { api, button, byId, link, refocus } from '/portal-shared.js';
 import { openSheet, closeSheet, clickable } from '/dash-detail.js';
 import { whenStaffReady, el, chip, say, when, dayLabel, dublinDay, shiftDay, openCustomer, openPerson, roleAddress, draggable, dropTarget } from '/staff-crm-kit.js';
+import { personFace } from '/staff-animals.js';
 import { choiceRow, pick } from '/staff-pick.js';
-import { openDue, openGive, openStatus, paintWorkBar, whose, workName } from '/staff-give.js';
+import { dismissTasks, openDue, openGive, openStatus, paintWorkBar, whose, workName } from '/staff-give.js';
+import { lineMenu } from '/staff-line-menu.js';
 import { cardOf, customerLine, customerList, findCustomer, foldFilters, forget, inSight, isOld, oneLine, onNews, onScreen, onTabOpen, pause, redraw, sayWhy, shared, shortList, shortWhen, stopLine, timeOf } from '/staff-desk.js';
 
 const STATUS = [['todo', 'To do'], ['doing', 'Doing'], ['waiting', 'Waiting'], ['done', 'Done']];
@@ -181,15 +183,21 @@ function paint() {
   paintProjects(data.projects);
 }
 
+// A task as staff-give.js knows a piece of work, and its menu (staff-line-menu.js), the same as in My work.
+const asWork = (task) => ({ kind: 'task', id: task.id, own: task.assignee, lead: task.lead, person: task.person, due: task.dueOn, title: task.title, version: task.updatedAt });
+const menuOf = (task) => (task.status === 'done' ? null : lineMenu('More for ' + task.title, () => ({ item: asWork(task), title: task.title, about: [whoHas(task), task.dueOn ? 'due ' + dayLabel(task.dueOn) : ''].filter(Boolean).join(' · '),
+  main: [['done', 'Done', () => moveTask(task, 'done')], ['open', 'Open', () => openTask(task.id)]], status: [task.status, (to) => moveTask(task, to)],
+  more: task.customerId && tasks.me.can.has('ops') ? [['person', 'Open customer', () => openCustomer({ id: task.customerId })]] : [],
+  dismiss: /^mail-[0-9a-f]{32}$/.test(task.id) ? null : () => dismissTasks([asWork(task)]) })));
 function taskCard(task) {
   const total = task.checklist.length;
   const ticked = task.checklist.filter((item) => item.done).length;
   const due = dueChip(task);
   const priority = priorityChip(task);
   const card = el('li', { class: 'crm-card' + (late(task) ? ' is-late' : ''), 'data-id': task.id },
-    el('h4', { text: task.title }),
-    oneLine([whoHas(task), task.projectName, !due && task.dueOn ? 'due ' + dayLabel(task.dueOn) : '', task.priority === 'low' ? 'low priority' : '',
-      total ? ticked + ' of ' + total + ' done' : '', task.commentCount ? plural(task.commentCount, 'comment') : '']),
+    el('div', { class: 'tk-top' }, el('h4', { text: task.title }), menuOf(task)),
+    el('div', { class: 'pf-line' }, task.person || task.assignee ? personFace(task.person || task.assignee) : null, oneLine([whoHas(task), task.projectName, !due && task.dueOn ? 'due ' + dayLabel(task.dueOn) : '', task.priority === 'low' ? 'low priority' : '',
+      total ? ticked + ' of ' + total + ' done' : '', task.commentCount ? plural(task.commentCount, 'comment') : ''])),
     due || priority ? el('div', { class: 'crm-chips' }, due, priority) : null);
   draggable(card, 'task:' + task.id);
   return clickable(card, () => openTask(task.id), 'Open task ' + task.title);
@@ -213,9 +221,9 @@ function paintBoard(list) {
 // The ticked tasks of the list, for who gives work to others. What was given is not ticked any more.
 function paintBar() {
   const t = tasks;
-  const chosen = t.data.tasks.filter((task) => t.ticked.has(task.id)).map((task) => ({ kind: 'task', id: task.id, own: task.assignee, lead: task.lead, person: task.person, due: task.dueOn, title: task.title, version: task.updatedAt }));
+  const chosen = t.data.tasks.filter((task) => t.ticked.has(task.id)).map(asWork);
   const change = async (menu, button) => { const answer = await menu(button, chosen); for (const { id } of answer?.changed || []) t.ticked.delete(id); showTicks(); };
-  paintWorkBar(t.bar, chosen.length, [['Give to', (button) => change(openGive, button)], ['Due day', (button) => change(openDue, button)], ['Status', (button) => change(openStatus, button)],
+  paintWorkBar(t.bar, chosen.length, [['Give to', (button) => change(openGive, button)], ['Due day', (button) => change(openDue, button)], ['Status', (button) => change(openStatus, button)], ['Dismiss', (button) => change((_, some) => dismissTasks(some), button)],
     ['Choose all', () => { for (const box of t.rows.querySelectorAll('tr:not([hidden]) .wk-tick input')) t.ticked.add(box.closest('tr').dataset.id); showTicks(); }]],
   { clear: () => { t.ticked.clear(); showTicks(); }, home: () => t.rows.querySelector('.wk-tick input') || t.refresh });
 }
@@ -230,7 +238,7 @@ function paintList(list) {
   const t = tasks;
   redraw(t.rows, ...(list.length ? list.map((task) => clickable(el('tr', { class: late(task) ? 'is-late' : null, 'data-id': task.id },
     // data-label names each cell on a phone, where the rows stack as small cards (staff-crm.css).
-    el('th', { scope: 'row' }, el('div', { class: 'wk-named' }, tickOf(task), el('span', { text: task.title }))), el('td', { 'data-label': 'Project', text: task.projectName || '' }),
+    el('th', { scope: 'row' }, el('div', { class: 'wk-named' }, tickOf(task), el('span', { text: task.title }), menuOf(task))), el('td', { 'data-label': 'Project', text: task.projectName || '' }),
     el('td', { 'data-label': 'Assigned to', text: whoHas(task) }), el('td', { 'data-label': 'Due' }, dueChip(task) || dayLabel(task.dueOn)),
     // Most tasks have the normal priority, so a phone leaves it out.
     el('td', { 'data-label': 'Priority', class: task.priority === 'normal' ? 'is-usual' : null }, priorityChip(task) || PRIORITY_LABEL[task.priority]),
@@ -569,16 +577,23 @@ function taskForm(data, task, comments, prefill = {}) {
     close();
     say(tasks.feedback, 'Done: ' + task.title + '.');
   }) : null;
+  // Nobody has to do it any more. A typed comment goes first here too, and Undo opens it again.
+  const drop = task && !/^mail-[0-9a-f]{32}$/.test(task.id) ? button('Dismiss', async () => {
+    if (!await talk.send(drop)) return;
+    if (!(await dismissTasks([asWork(task)]))?.changed.length) return;
+    close();
+    loadTasks();
+  }) : null;
   const close = () => { if (inSight(form)) closeSheet(); };
   // Who the task is about and where its notes point, above everything that can be changed.
   const about = el('div', { class: 'crm-about' });
   const drawAbout = () => {
-    about.replaceChildren(...[task.contactEmail ? stopLine(task.contactEmail) : null, el('div', { class: 'portal-actions' }, quick,
+    about.replaceChildren(...[task.contactEmail ? stopLine(task.contactEmail) : null, el('div', { class: 'portal-actions' }, quick, drop,
       task.customerId && task.roleId && tasks.me.can.has('ops') ? link('Open the role', roleAddress(task.customerId, task.roleId), { buttonStyle: 'secondary' }) : null,
       task.contactEmail ? button('Person and history', () => openPerson(task.contactEmail)) : null, noteLinks(task.notes)),
     task.customerId || task.contactEmail ? customerLine({ id: (tasks.me.can.has('ops') && task.customerId) || '', email: task.contactEmail || '' }) : null].filter(Boolean));
   };
-  const showQuick = () => { quick.textContent = task.status === 'done' ? 'Open again' : 'Mark done'; };
+  const showQuick = () => { quick.textContent = task.status === 'done' ? 'Open again' : 'Mark done'; if (drop) drop.hidden = task.status === 'done'; };
   if (task) { showQuick(); drawAbout(); }
   if (task && data.canDelete) {
     const remove = button('Delete task', async () => {

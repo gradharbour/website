@@ -19,9 +19,10 @@ const start = async (who, path, shape) => {
 };
 const go_ = async (page, hash) => { await page.run(`location.hash = ${JSON.stringify(hash)}`); await page.quiet(); };
 // Nothing stands out of the screen at the side, nothing that is pressed on a phone is smaller than a finger, and no box holds an example.
+// The parts of a page stand in one row that slides on a phone, as Akshay asked: the row has to fit, not each part.
 const fits = async (page, css, phone) => {
   assert.equal(await page.run('document.documentElement.scrollWidth <= innerWidth'), true, css + ' scrolls sideways');
-  assert.deepEqual(await page.run(`[...document.querySelectorAll('${css} :is(p, li, h2, h3, input, select, textarea, button)')].filter((node) => node.checkVisibility()).flatMap((node) => { const at = node.getBoundingClientRect(); return at.right > innerWidth + 1 || at.left < -1 ? [node.textContent.slice(0, 40)] : []; })`), [], css);
+  assert.deepEqual(await page.run(`[...document.querySelectorAll('${css} :is(p, li, h2, h3, input, select, textarea, button)')].filter((node) => node.checkVisibility()).flatMap((node) => { const at = node.getBoundingClientRect(), row = node.closest('.cd-seg')?.getBoundingClientRect(); if (row && row.left >= -1 && row.right <= innerWidth + 1) return []; return at.right > innerWidth + 1 || at.left < -1 ? [node.textContent.slice(0, 40)] : []; })`), [], css);
   assert.deepEqual(await page.run(`[...document.querySelectorAll('${css} [placeholder]')].map((node) => node.placeholder)`), [], css);
   assert.equal(await page.run(`[...document.querySelectorAll('${css}')].some((node) => /\\b(null|undefined|NaN)\\b/.test(node.innerText))`), false, css + ' shows a word of the program');
   if (phone) assert.deepEqual(await page.run(`[...document.querySelectorAll('${css} :is(select, .button, summary, .or-bar button, .crm-seg button)')].filter((node) => node.checkVisibility() && node.getBoundingClientRect().height < 40).map((node) => node.className + ' ' + node.textContent.slice(0, 30) + ' ' + node.getBoundingClientRect().height)`), [], css);

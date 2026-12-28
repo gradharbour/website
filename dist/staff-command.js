@@ -8,11 +8,12 @@ import { api, byId, dateLabel, plainText as plain } from '/portal-shared.js';
 import { bindTips, clickable, openSheet, closeSheet, hideTip, sheetIsOpen } from '/dash-detail.js';
 import { customerChanged, customerDashboard, dayLabel, daysAhead, draggable, dropTarget, dublinDay, firstLoad, newTask, openCustomer, openPerson, realName, shiftDay, whatsappLink, whatsappText, whenStaffReady } from '/staff-crm-kit.js';
 import { inUse, whenFree } from '/staff-desk.js';
-import { drop, STAGE } from '/staff-customer-kit.js';
+import { drop, meter, STAGE } from '/staff-customer-kit.js';
 import { workName } from '/staff-give.js';
 import { showViewFor } from '/staff-views.js';
 import { chart } from '/staff-charts.js';
 import { helpButton } from '/staff-help.js';
+import { face, icon } from '/staff-icons.js';
 import { SCORERS, points, scorer, scoreText, scoreTip, scoreTone } from '/staff-scores.js';
 
 const root = byId('command-centre');
@@ -421,7 +422,7 @@ addEventListener('scroll', placeMenu, { passive: true, capture: true });
 
 // A KPI tile: hover or focus explains the number; a click or Enter jumps to the list behind it.
 function kpi(label, value, base, cls = '', opts = {}) {
-  const tile = el('div', { class: 'd-kpi ' + cls, 'data-tip': opts.tip || null }, el('dt', { text: label }), el('dd', {}, el('span', { class: 'd-num', text: value }), base ? el('span', { class: 'd-base', text: base }) : null));
+  const tile = el('div', { class: 'd-kpi ' + cls, 'data-tip': opts.tip || null }, el('dt', { text: label }), el('dd', {}, el('span', { class: 'd-num', text: value }), base ? el('span', { class: 'd-base', text: base }) : null), opts.icon ? icon(...opts.icon) : null);
   if (opts.open) clickable(tile, opts.open, label + ': ' + value + '. ' + (opts.action || 'Show details'));
   else if (opts.tip) tile.tabIndex = 0;
   return tile;
@@ -512,6 +513,7 @@ function drawEngine() {
 }
 
 // The tab from top to bottom: what belongs to the firm, the numbers, who is behind and the next calls, and the activity log, folded.
+const foldsBelow = ['ops-alerts', 'operations-reporting'].map(byId).filter(Boolean); // two more cards of this page, each with a module of its own
 function todayParts() {
   const more = el('button', { class: 'button secondary compact s-caret', id: 'cc-today-more', type: 'button', 'aria-expanded': 'false', text: 'More', onclick: () => openMenu(more, 'More for Overview',
     menuItem(paused ? 'Resume auto-refresh' : 'Pause auto-refresh', togglePause), menuItem('Founder report', () => goTo('operations-reporting')), onTouch() ? null : menuItem('Keyboard shortcuts', openHelp)) });
@@ -523,38 +525,43 @@ function todayParts() {
     show('today');
   });
   const parts = { day: el('span', { class: 'd-sub' }), stamp: el('span', { class: 'd-sub', id: 'cc-stamp' }), first: el('div'),
-    tiles: el('dl', { class: 's-band', 'aria-label': 'The numbers' }), graph: el('div'), cards: el('div', { class: 'f-row' }), log };
+    tiles: el('dl', { class: 's-band', 'aria-label': 'The numbers' }), graph: el('div'), calls: el('div'), behind: el('div'), side: el('div', { class: 'lk-folds' }, canAudit ? feed : null, ...foldsBelow), log };
   root.replaceChildren(el('div', { class: 'd-card-head f-cc-head' }, el('h2', { id: 'cc-title', class: 'f-tools-title' }, 'Overview ', helpButton('overview'), ' ', parts.day),
-    el('div', { class: 'd-actions' }, parts.stamp, el('button', { class: 'button secondary compact', id: 'cc-refresh', type: 'button', text: 'Refresh', 'data-tip': onTouch() ? null : 'Refresh (r)', onclick: refresh }), more)),
-  parts.first, parts.tiles, parts.graph, parts.cards, ...(canAudit ? [feed] : []));
+    el('div', { class: 'd-actions' }, parts.stamp, el('button', { class: 'button secondary compact lk-refresh', id: 'cc-refresh', type: 'button', text: 'Refresh', 'data-tip': onTouch() ? null : 'Refresh (r)', onclick: refresh }), more)),
+  parts.first, parts.tiles, el('div', { class: 'lk-over' }, parts.graph, parts.calls, parts.behind, parts.side));
   return parts;
 }
 function drawToday() {
   if (!root) return;
   const { overview, progress } = data;
-  if (!overview) { today = null; return drawWithout(root, OVERVIEW); }
+  if (!overview) {
+    if (today) root.after(...foldsBelow); // they stay on the page while the numbers are away
+    today = null;
+    return drawWithout(root, OVERVIEW);
+  }
   root.removeAttribute('aria-busy');
   today ||= todayParts();
   today.day.textContent = new Date(overview.today + 'T12:00:00Z').toLocaleDateString('en-IE', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
   redraw(today.first, firmCard());
   redraw(today.tiles, ...tiles(overview.totals));
   redraw(today.graph, weeksCard(overview.weeks));
-  redraw(today.cards, behindCard(progress), callsCard(overview));
+  redraw(today.behind, behindCard(progress));
+  redraw(today.calls, callsCard(overview));
   redraw(today.log, ...recentActivity());
   setStamp();
 }
 
 // The numbers, in one row. Each tile opens the list behind it.
 const tiles = (t) => [
-  kpi('Applications', t.applicationsWeek, 'this week, ' + t.applicationsToday + ' today', '', { tip: 'Applications sent: ' + t.applicationsToday + ' today, ' + t.applicationsWeek + ' this week (since Monday), ' + t.applicationsMonth
+  kpi('Applications', t.applicationsWeek, 'this week, ' + t.applicationsToday + ' today', '', { icon: ['sent'], tip: 'Applications sent: ' + t.applicationsToday + ' today, ' + t.applicationsWeek + ' this week (since Monday), ' + t.applicationsMonth
     + ' in the last 30 days. Opens the Pipeline.', open: () => setFilters({}, true), action: 'Open the Pipeline' }),
-  kpi('Reply rate', t.replyRate == null ? '–' : t.replyRate + '%', 'last 30 days', '', { tip: (t.replyRate == null ? 'No applications were sent in the last 30 days.' : t.replies + ' of the ' + plural(t.applicationsMonth, 'application')
+  kpi('Reply rate', t.replyRate == null ? '–' : t.replyRate + '%', 'last 30 days', '', { icon: ['reply', 'violet'], tip: (t.replyRate == null ? 'No applications were sent in the last 30 days.' : t.replies + ' of the ' + plural(t.applicationsMonth, 'application')
     + ' sent in the last 30 days got a reply from the employer' + (t.replyDays == null ? '' : ', on average after ' + plural(t.replyDays, 'day')) + (t.noes ? '; ' + t.noes + ' of them said no' : '') + '.') + ' Opens the applications that wait for one.', open: () => setFilters({ status: 'submitted' }, true), action: 'Open the applications that wait for a reply' }),
-  kpi('Interviews', t.interviews, 'last 30 days', '', { tip: plural(t.interviews, 'application') + ' reached an interview in the last 30 days. Opens the applications that are at Interview now.', open: () => setFilters({ status: 'interview' }, true),
+  kpi('Interviews', t.interviews, 'last 30 days', '', { icon: ['calendar', 'warn'], tip: plural(t.interviews, 'application') + ' reached an interview in the last 30 days. Opens the applications that are at Interview now.', open: () => setFilters({ status: 'interview' }, true),
     action: 'Open the applications at Interview' }),
-  kpi('Offers', t.offers || 0, 'last 30 days', '', { tip: plural(t.offers || 0, 'offer') + ' in the last 30 days. Opens the applications that are at Offer now.', open: () => setFilters({ status: 'offer' }, true), action: 'Open the applications at Offer' }),
-  kpi('Active customers', t.activeCustomers, 'last 30 days', '', { tip: 'Customers with a new role in the last 30 days. Opens the list.', open: (event) => customersSheet(event.currentTarget), action: 'Open the list' }),
-  kpi('New leads', t.newLeads, 'last 7 days', '', { tip: 'People who sent a form in the last 7 days. Opens the leads board for those days.', open: () => leadsFrom('7d'), action: 'Open the leads board' }),
+  kpi('Offers', t.offers || 0, 'last 30 days', '', { icon: ['star', 'good'], tip: plural(t.offers || 0, 'offer') + ' in the last 30 days. Opens the applications that are at Offer now.', open: () => setFilters({ status: 'offer' }, true), action: 'Open the applications at Offer' }),
+  kpi('Active customers', t.activeCustomers, 'last 30 days', '', { icon: ['people'], tip: 'Customers with a new role in the last 30 days. Opens the list.', open: (event) => customersSheet(event.currentTarget), action: 'Open the list' }),
+  kpi('New leads', t.newLeads, 'last 7 days', '', { icon: ['growth', 'good'], tip: 'People who sent a form in the last 7 days. Opens the leads board for those days.', open: () => leadsFrom('7d'), action: 'Open the leads board' }),
 ];
 
 // Applications and answers by week. A bar opens the Pipeline with those applications.
@@ -642,18 +649,23 @@ function firmCard() {
   const missing = rest.filter((path) => answers.get(path)?.error);
   const loading = rest.length > missing.length;
   const count = loading ? 'Loading…' : missing.length ? '' : items.length + ' open';
-  return card('firm-title', 'For the firm', items.length && count ? el('span', { class: 'd-sub', text: count }) : null,
+  const box = card('firm-title', 'For the firm', items.length && count ? el('span', { class: 'd-sub', text: count }) : null,
     items.length ? lines(items, { name: 'firm', limit: 6, lead: 'chip' }) : loading ? quiet('Loading…') : missing.length ? null : quiet('Nothing is waiting.'),
     missing.length ? failure('Part of this list did not load.', missing[0]) : null);
+  if (items.length === 1 && !missing.length) { box.classList.add('is-one'); box.querySelector('.s-line-side .button').className = 'button primary compact'; } // one thing is one slim line, with its button in blue
+  return box;
 }
 
 // ----- Who is behind, and the next calls -----
+// How far this week is, as a bar. The words beside the name then say only what else is behind.
+const weekGoal = (row) => el('span', { class: 'lk-goal' }, el('span', { class: 'd-sub' }, row.appliedThisWeek + ' of ' + row.weeklyGoal, el('i', { text: ' this week' })), meter(row.appliedThisWeek / row.weeklyGoal, nameOf(row) + ' this week'));
+const whyBehind = (row) => (row.weeklyGoal ? row.behind.filter((text) => !/^Below weekly goal/.test(text)) : row.behind).join(' · ') || 'Below the weekly goal';
 function behindCard(progress) {
   if (!progress) return card('behind-title', 'Behind on their plan', null, quiet(answers.get(PROGRESS)?.error ? 'This list did not load. Press Refresh to try again.' : 'Loading…'));
   const gap = (row) => Math.max(0, (row.weeklyGoal || 0) - row.appliedThisWeek);
   const rows = progress.customers.filter((row) => row.onPlan && row.behind.length).sort((a, b) => gap(b) - gap(a) || b.pendingReview - a.pendingReview);
   return card('behind-title', 'Behind on their plan', progress.onPlan ? el('span', { class: 'd-sub', text: progress.behind + ' of ' + progress.onPlan + (progress.onPlan === 1 ? ' customer' : ' customers') }) : null,
-    rows.length ? lines(rows.map((row) => line({ text: nameOf(row), sub: row.behind.join(' · '), tip: 'Opens the customer', about: nameOf(row), links: customerLinks(row), run: () => openCustomer({ id: row.id, email: row.email }) })), { name: 'behind', limit: 4 })
+    rows.length ? lines(rows.map((row) => line({ lead: face(nameOf(row)), actions: row.weeklyGoal ? weekGoal(row) : null, text: nameOf(row), sub: whyBehind(row), tip: 'Opens the customer', about: nameOf(row), links: customerLinks(row), run: () => openCustomer({ id: row.id, email: row.email }) })), { name: 'behind', limit: 4, lead: 'face' })
       : quiet(progress.onPlan ? 'Everyone is on plan.' : 'No customer has a service yet.'));
 }
 

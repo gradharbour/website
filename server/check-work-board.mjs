@@ -288,6 +288,14 @@ const move = (cookie, id, status, more = {}) => { const { updated_at: updatedAt 
   const second = await put_(anna, seen);
   assert.deepEqual([second.changed.map(({ id }) => id), second.refused.map(({ id, why }) => [id, why]), now_().t1], [['t2'], [['t1', 'A colleague changed this task a moment ago.']], 'doing']);
   assert.deepEqual((await put_(anna, of('waiting', 't2'))).undo, [], 'where it stands already, nothing is saved');
+  // Dismissed: closed, counted for nobody, said in the history, and Undo opens it again.
+  add.task('t5', { assignee_email: 'ben@example.com', status: 'doing' });
+  const gone = await put_(anna, of('dismissed', 't5')), story = JSON.stringify(await call(anna, '/api/staff/work/history?kind=task&id=t5'));
+  assert.deepEqual([gone.changed.length, now_().t5, story.includes('Dismissed')], [1, 'done', true]);
+  await put_(anna, gone.undo);
+  assert.equal(now_().t5, 'doing', 'Undo opens a dismissed task as it was');
+  await put_(bea, of('dismissed', 't5'), 404);
+  sql.exec("DELETE FROM staff_tasks WHERE id = 't5'");
   // Only what is their own for "bookings".
   const hers = await put_(bea, [...of('done', 't3'), ...of('done', 't1')]);
   assert.deepEqual([hers.changed.map(({ id }) => id), hers.refused.map(({ why }) => why), now_().t3, now_().t1], [['t3'], ['This was not found.'], 'done bea', 'doing']);
@@ -296,6 +304,17 @@ const move = (cookie, id, status, more = {}) => { const { updated_at: updatedAt 
   sql.exec('BEGIN'); for (let n = 0; n < 500; n += 1) add.task('m' + n); sql.exec('COMMIT');
   const large = await put_(olga, many("SELECT id, updated_at AS was FROM staff_tasks WHERE id LIKE 'm%'").map((row) => ({ ...row, to: 'done' })));
   assert(large.changed.length === 500 && dbCalls <= 5, dbCalls + ' database calls for 500 tasks');
+}
+
+// ---------- 7b. The animal of a teammate ----------
+{
+  fresh();
+  const mine_ = (cookie, animal, status = 200, more = {}) => call(cookie, '/api/staff/work/animal', { method: 'PUT', status, data: { animal, ...more } }), all_ = async () => (await call(ben, '/api/session')).user.animals;
+  await mine_(bea, 'owl'); await mine_(anna, 'fox'); await mine_(anna, 'panda');
+  assert.deepEqual(await all_(), { 'anna@example.com': 'panda', 'bea@example.com': 'owl' });
+  await mine_(anna, null);
+  assert.deepEqual(await all_(), { 'bea@example.com': 'owl' }, 'back to letters');
+  for (const [animal, more] of [['dragon', {}], ['', {}], ['cat', { email: 'ben@example.com' }]]) await mine_(anna, animal, 422, more);
 }
 
 // ---------- 8. 1,000 open pieces and 5,000 done ----------

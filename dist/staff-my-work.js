@@ -8,8 +8,9 @@ import { api } from '/portal-shared.js';
 import { REASONS } from '/staff-apply-queue-rules.js';
 import { chip, dayLabel, daysSince, dublinDay, el, firstLoad, openCustomer, teamChanged, whenStaffReady } from '/staff-crm-kit.js';
 import { drop, plural } from '/staff-customer-kit.js';
-import { inUse, isOld, onScreen, onTabOpen, pause, shortWhen, timeOf, whenFree } from '/staff-desk.js';
-import { canGive, giveItems, givesWork, hasDue, keepNext, openDue, openGive, paintWorkBar, workLater, workName, workToast } from '/staff-give.js';
+import { lineMenu } from '/staff-line-menu.js';
+import { cardOf, foldAway, inUse, isOld, onScreen, onTabOpen, pause, shortWhen, timeOf, whenFree } from '/staff-desk.js';
+import { canGive, dismissTasks, giveItems, givesWork, hasDue, keepNext, moveTasks, openDue, openGive, paintWorkBar, workLater, workName, workToast } from '/staff-give.js';
 import { helpButton } from '/staff-help.js';
 import { openWorkSettings } from '/staff-work-settings.js';
 
@@ -206,7 +207,7 @@ function mainOf(item) {
     return left <= 60 && item.link ? [join(item)] : [press('Open', () => OPEN.call(item), callName(item))];
   }
   // An employer's email that a person has to read is answered in its box (staff-mail.js), and the answer finishes the task.
-  if (item.kind === 'task' && /^mail-[0-9a-f]{32}$/.test(item.id)) return [press('Read', () => OPEN.task(item), about)];
+  if (isMail(item)) return [press('Read', () => OPEN.task(item), about)];
   if (item.kind === 'task') return [press('Done', () => taskDone(item), about)];
   return [press(BUTTON[item.kind] || 'Open', () => OPEN[item.kind](item), about)];
 }
@@ -217,25 +218,24 @@ function row(item, grouped = false) {
   const title = item.kind === 'call' ? callName(item) : ['support', 'website', 'chat'].includes(item.kind) ? item.who || name || (item.kind === 'chat' ? 'WhatsApp number' : 'A visitor') : item.title;
   const words = ['support', 'website', 'chat'].includes(item.kind) && item.title ? '“' + item.title + '”' : '';
   const tick = givesWork() && canGive(item) ? el('label', { class: 'wk-tick' }, el('input', { type: 'checkbox', checked: ticked.has(key), 'aria-label': 'Choose ' + title, onchange: ({ target }) => { target.checked ? ticked.add(key) : ticked.delete(key); paintBar(); } })) : null;
-  const menu = menuOf(item);
   return el('li', { class: 'wk-line' + (grouped ? ' is-grouped' : ''), 'data-id': key, 'data-when': item.when, tabindex: '-1' }, tick ?? el('span', { class: 'wk-tick' }),
     el('div', { class: 'wk-what' }, LABEL[item.kind] ? el('span', { class: 'wk-kind', text: LABEL[item.kind] }) : null, el('button', { type: 'button', class: 'wk-title', text: title, onclick: () => OPEN[item.kind](item) }),
       words ? el('span', { class: 'wk-words', text: words }) : null, !grouped && name && name !== title ? el('span', { class: 'wk-about', text: name }) : null),
     el('div', { class: 'wk-mid' }, el('div', { class: 'wk-state' }, stateOf(item)), el('span', { class: 'wk-when', text: whenOf(item) })),
-    el('div', { class: 'wk-side' }, mainOf(item), menu.length ? drop('…', () => menuOf(item), { quiet: true, name: 'More for ' + title }) : null));
+    el('div', { class: 'wk-side' }, mainOf(item), lineMenu('More for ' + title, () => menuOf(item, title))));
 }
-// The menu of a line. Each of these opens the next one at the same button.
-function menuOf(item) {
-  const entry = (text, run) => el('button', { type: 'button', class: 'cd-pop-item', text, onclick: (event) => run(event.currentTarget.closest('.cd-drop-box').querySelector('.cd-drop')) });
-  if (!givesWork()) {
-    if (item.kind === 'website' && item.own === me.email) return [entry('Put it back', () => giveItems([item], null))];
-    return isShared(item) ? [entry('Open', () => OPEN[item.kind](item))] : [];
-  }
+// The menu of a line (staff-line-menu.js): what can be done with it, who gets it, which day, and for a task where it stands or that nobody has to do it.
+const isMail = (item) => item.kind === 'task' && /^mail-[0-9a-f]{32}$/.test(item.id); // an email that somebody has to read
+function menuOf(item, title) {
+  const over = item.kind === 'call' && minutesTo(item) <= 0, task = item.kind === 'task', own = !isShared(item), open = ['open', task || !BUTTON[item.kind] ? 'Open' : BUTTON[item.kind], () => OPEN[item.kind](item)];
   // How a call went can be said by whoever knows it, also when nobody has the call.
-  const over = isShared(item) && item.kind === 'call' && minutesTo(item) <= 0 ? [entry('Showed up', () => outcome(item, 'done', 'showed up')), entry('No-show', () => outcome(item, 'no_show', 'no-show'))] : [];
-  return [isShared(item) ? entry('Open', () => OPEN[item.kind](item)) : null, ...over, canGive(item) ? entry('Give to', (at) => openGive(at, [item])) : null, hasDue(item) ? entry('Due day', (at) => openDue(at, [item])) : null,
-    item.own && canGive(item) && item.kind !== 'chat' ? entry('Give back', () => giveItems([item], null)) : null, item.customer ? entry('Open customer', () => openCustomer({ id: item.customer.id })) : null,
-    canGive(item) ? el('button', { type: 'button', class: 'cd-pop-item wk-select', text: 'Select', onclick: () => { picking = true; ticked.add(keyOf(item)); paint(); } }) : null].filter(Boolean);
+  const main = over ? [['done', 'Showed up', () => outcome(item, 'done', 'showed up')], ['dismiss', 'No-show', () => outcome(item, 'no_show', 'no-show')]] : task && !isMail(item) && (own || givesWork()) ? [['done', 'Done', () => taskDone(item)], open] : [open];
+  const back = item.own && canGive(item) && item.kind !== 'chat' && (givesWork() || (item.kind === 'website' && item.own === me.email));
+  return { item, title, about: [item.customer?.name !== title ? item.customer?.name : '', whenOf(item)].filter(Boolean).join(' · '), main,
+    status: task && !isMail(item) && (own || givesWork()) ? [item.step, (to) => moveTasks([item], to)] : null,
+    more: [over ? open : null, back && !givesWork() ? ['back', 'Put it back', () => giveItems([item], null)] : null, item.customer && me.can.has('ops') ? ['person', 'Open customer', () => openCustomer({ id: item.customer.id })] : null,
+      givesWork() && canGive(item) ? ['select', 'Choose several', () => { picking = true; ticked.add(keyOf(item)); paint(); }] : null].filter(Boolean),
+    dismiss: task && !isMail(item) && (own || givesWork()) ? () => dismissed(item) : null };
 }
 
 // ---------- What is done here at once ----------
@@ -255,16 +255,32 @@ function outcome(item, status, words) {
 }
 async function taskDone(item) {
   const save = (status, updatedAt) => api('/api/staff/tasks/' + encodeURIComponent(item.id), { method: 'PATCH', data: { status, updatedAt } });
-  const back = take(item), key = keyOf(item);
+  const key = keyOf(item), fold = foldAway(cardOf(root, key)), back = take(item);
   leaving.add(key);
   own.counts.done += 1;
   paint();
+  const folded = fold();
   try {
     const saved = await save('done', item.version);
+    await folded;
     leaving.delete(key);
     send('gh:task-saved', { created: '' });
     workToast('Done: ' + item.title, { undo: async () => { const { updatedAt } = await save(item.step, saved.updatedAt); item.version = updatedAt; own.counts.done -= 1; back(); paint(); send('gh:task-saved', { created: '' }); } });
   } catch (error) { leaving.delete(key); own.counts.done -= 1; back(); old.kinds.add('task'); paint(); workToast(error.message, { bad: true }); read({ quiet: true }); }
+}
+// Nobody has to do it: the line folds away as with Done, and Undo brings it back (moveTasks says both).
+async function dismissed(item) {
+  const key = keyOf(item), fold = foldAway(cardOf(root, key)), back = take(item);
+  leaving.add(key);
+  paint();
+  await fold();
+  const answer = await dismissTasks([item]);
+  leaving.delete(key);
+  if (answer?.changed.length) return;
+  back();
+  old.kinds.add('task');
+  paint();
+  read({ quiet: true });
 }
 // What was given, here or on another screen of this page: the line moves by the answer it got. What is not here is read.
 function given({ changed, leads, refused, team: everybody }) {
@@ -327,7 +343,7 @@ function build() {
   const kinds = me.can.has('ops') ? FILTERS : FILTERS.filter(([key]) => ['all', 'tasks', me.can.has('apply') ? 'roles' : 'messages'].includes(key));
   const choose = (key) => { filter = key; paint(); };
   parts = {
-    day: el('span', { class: 'd-sub' }), stamp: el('span', { class: 'd-sub' }), refresh: el('button', { type: 'button', class: 'button secondary compact', text: 'Refresh', onclick: () => { old.all = true; read(); } }),
+    day: el('span', { class: 'd-sub' }), stamp: el('span', { class: 'd-sub' }), refresh: el('button', { type: 'button', class: 'button secondary compact lk-refresh', text: 'Refresh', onclick: () => { old.all = true; read(); } }),
     counts: el('p', { class: 'wk-counts' }), limit: el('p', { class: 'wk-limit' }), notes: el('div', { class: 'wk-notes' }), said: el('p', { class: 'portal-feedback', role: 'status', tabindex: '-1', hidden: true }), body: el('div', { class: 'wk-body' }), bar: el('div', { class: 'wk-bar g-float', role: 'group', 'aria-label': 'The chosen lines', hidden: true }),
     seg: el('div', { class: 'crm-seg wk-seg', role: 'group', 'aria-label': 'Show' }, kinds.map(([key, text]) => el('button', { type: 'button', 'data-key': key, text, onclick: () => choose(key) }))),
     select: el('select', { 'aria-label': 'Show', class: 'wk-pick', onchange: ({ target }) => choose(target.value) }, kinds.map(([value, text]) => el('option', { value, text }))),
@@ -407,7 +423,8 @@ function paint() {
 }
 function paintBar() {
   const chosen = [...ticked].map(byKey).filter(Boolean);
-  paintWorkBar(parts.bar, chosen.length, [['Give to', (button) => openGive(button, chosen)], ['Due day', (button) => openDue(button, chosen), chosen.some(hasDue)], ['Give back', () => giveItems(chosen, null), chosen.some((item) => item.own)]],
+  paintWorkBar(parts.bar, chosen.length, [['Give to', (button) => openGive(button, chosen)], ['Due day', (button) => openDue(button, chosen), chosen.some(hasDue)], ['Give back', () => giveItems(chosen, null), chosen.some((item) => item.own)],
+    ...(chosen.some(({ kind }) => kind === 'task') ? [['Dismiss', async () => { const answer = await dismissTasks(chosen.filter((item) => !isMail(item))); for (const { id } of answer?.changed || []) ticked.delete('task ' + id); paintBar(); }]] : [])],
     { clear: clearTicks, home: () => parts.body.querySelector('.wk-line[tabindex="0"]') || parts.refresh, open: picking && matchMedia('(max-width: 720px)').matches });
 }
 function clearTicks() { ticked.clear(); picking = false; for (const box of parts.body.querySelectorAll('.wk-tick input')) box.checked = false; parts.body.classList.remove('is-picking'); paintBar(); }

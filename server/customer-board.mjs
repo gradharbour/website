@@ -111,7 +111,7 @@ function boardDayGoal(row, week, forAll, own) {
 
 async function boardAnswer(env, customer, lead) {
   const today = todayInDublin(), at = now(), week = customerWeek(today);
-  const team = customer ? null : new Set((await crmTeam(env)).map((person) => person.email));
+  const team = customer ? null : await teamAccounts(env);
   const db = gatherReads(env.DB), who = boardWho(customer, team, lead);
   const days = accessAddDays(today, 1 - BOARD_DAYS), weeks = accessAddDays(week.startDay, 7 * (1 - BOARD_WEEKS));
   // The values after the ones that say whose numbers these are.
@@ -191,7 +191,7 @@ async function boardList(env, asked) {
   const [from, to] = ['from', 'to'].map((name) => crmDay(asked.get(name) || '', 'day') || '');
   const place = asked.get('place') || '', kind = asked.get('kind') || '', customer = field(asked.get('customer'), 'Customer', 200);
   if (place && !Object.hasOwn(BOARD_PLACES, place) || kind && !Object.hasOwn(BOARD_KIND_NAMES, kind)) fail(422, 'Choose a place or a kind of job from the dashboard.');
-  const who = boardWho(customer, customer ? null : new Set((await crmTeam(env)).map((person) => person.email)), lead), values = [...who.values], bound = (value) => '?' + values.push(value);
+  const who = boardWho(customer, customer ? null : await teamAccounts(env), lead), values = [...who.values], bound = (value) => '?' + values.push(value);
   const where = [BOARD_LISTS[list], from && `day >= ${bound(from)}`, to && `day <= ${bound(to)}`, place && `place = ${bound(place)}`, kind && `kind = ${bound(kind)}`, asked.get('answered') === '1' && 'answered'].filter(Boolean).join(' AND ');
   const rows = await all(stmt(env.DB, `WITH ${boardSent(who)} SELECT r.customer, COALESCE(${CUSTOMER_NAME}, c.email) AS name, r.role_id AS role, r.company, r.role AS title, r.day, r.stage, r.total
     FROM (SELECT s.*, ${BOARD_STAGE} AS stage, COUNT(*) OVER () AS total FROM s WHERE ${where} ORDER BY day DESC, made DESC, role_id LIMIT ${BOARD_LIST}) r ${BOARD_NAMED} ORDER BY r.day DESC, r.made DESC, r.role_id`, ...values));

@@ -224,7 +224,7 @@ body.staff-page .wb-comment { margin: 0 0 16px; }
 body.staff-page #s-bell { position: relative; }
 body.staff-page .s-bell-n { position: absolute; top: -1px; right: -1px; display: grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--d-bad); color: var(--g-solid); font: 650 11px/1 var(--font); font-variant-numeric: tabular-nums; }
 body.staff-page :is(.s-bell-n, .nb-now, .nb-foot)[hidden] { display: none; }
-body.staff-page .nb { position: fixed; inset: var(--y, 60px) var(--r, 12px) auto auto; width: min(400px, calc(100vw - 24px)); max-height: min(640px, calc(100dvh - var(--y, 60px) - 12px)); margin: 0; padding: 0; border: 0; overflow: hidden; color: var(--ink); }
+body.staff-page .nb { position: fixed; inset: var(--y, 60px) var(--r, 12px) auto auto; width: min(400px, calc(100vw - 24px)); height: auto; max-height: min(640px, calc(100dvh - var(--y, 60px) - 12px)); margin: 0; padding: 0; border: 0; overflow: hidden; color: var(--ink); }
 body.staff-page .nb:popover-open { display: flex; flex-direction: column; }
 body.staff-page .nb:focus { outline: none; }
 body.staff-page .nb-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 8px 16px 4px; }

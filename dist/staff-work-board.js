@@ -6,11 +6,13 @@
 import { api } from '/portal-shared.js';
 import { REASONS } from '/staff-apply-queue-rules.js';
 import { chip, dayLabel, draggable, dropTarget, dublinDay, el, openCustomer, recall, remember, shiftDay, whenStaffReady } from '/staff-crm-kit.js';
-import { act, drop, facts, plural } from '/staff-customer-kit.js';
+import { act, facts, plural } from '/staff-customer-kit.js';
 import { closeSheet, openSheet } from '/dash-detail.js';
+import { personFace } from '/staff-animals.js';
 import { dayAndTime, inUse, isOld, keepPlace, onScreen, onTabOpen, pause, shortList, shortWhen, timeOf, whenFree } from '/staff-desk.js';
-import { canGive, giveItems, givesWork, hasDue, moveTasks, openDue, openGive, openStatus, paintWorkBar, whose, workLater, workName, workToast, you } from '/staff-give.js';
+import { canGive, dismissTasks, giveItems, givesWork, hasDue, moveTasks, openDue, openGive, openStatus, paintWorkBar, whose, workLater, workName, workToast, you } from '/staff-give.js';
 import { helpButton } from '/staff-help.js';
+import { lineMenu } from '/staff-line-menu.js';
 import { callName, openWork, showWork, workSwitch } from '/staff-my-work.js';
 import { storyList } from '/staff-timeline.js';
 
@@ -209,11 +211,27 @@ function buttonsOf(item) {
   if (item.kind === 'follow-up') return [press('Followed up', (button) => followedUp(item, button), about)];
   return [press({ support: 'Answer', website: 'Answer', chat: 'Answer', draft: 'Read' }[item.kind] || 'Open', () => openWork(item), about)];
 }
-// Each of these opens the next menu at the same button.
-function menuOf(item) {
-  const entry = (text, run) => el('button', { type: 'button', class: 'cd-pop-item', text, onclick: (event) => run(event.currentTarget.closest('.cd-drop-box').querySelector('.cd-drop')) });
-  return [canGive(item) ? entry('Give to', (at) => openGive(at, [item])) : null, hasDue(item) ? entry('Due day', (at) => openDue(at, [item])) : null, item.own && canGive(item) && item.kind !== 'chat' ? entry('Give back', () => giveItems([item], null)) : null,
-    item.customer ? entry('Open customer', () => openCustomer({ id: item.customer.id })) : null].filter(Boolean);
+// The menu of a card is the one of a line in the list (staff-line-menu.js).
+function menuOf(item, name) {
+  const title = titleOf(item), task = item.kind === 'task', over = item.kind === 'call' && isOver(item), mail = task && /^mail-[0-9a-f]{32}$/.test(item.id); // an email somebody has to read is finished by its answer
+  const open = ['open', task ? 'Open' : { support: 'Answer', website: 'Answer', chat: 'Answer', draft: 'Read' }[item.kind] || 'Open', () => openWork(item)];
+  return { item, title, about: [item.customer?.name !== title ? item.customer?.name : '', whenOf(item)].filter(Boolean).join(' · '),
+    main: over ? [['done', 'Showed up', () => outcome(item, 'done', 'showed up')], ['dismiss', 'No-show', () => outcome(item, 'no_show', 'no-show')]] : task && !mail ? [['done', 'Done', () => setStatus([item], 'done')], open] : [open],
+    status: task && !mail ? [name, (to) => setStatus([item], to)] : null, dismiss: task && !mail ? () => dismissed([item]) : null,
+    more: [over ? open : null, item.customer && me.can.has('ops') ? ['person', 'Open customer', () => openCustomer({ id: item.customer.id })] : null].filter(Boolean) };
+}
+// Tasks that nobody has to do leave their column at once. The column Done has them when it is read again.
+async function dismissed(items) {
+  const moved = items.filter(({ kind }) => kind === 'task').map((item) => ({ item, from: columnOf(item) })).filter(({ from }) => from);
+  if (!moved.length) return null;
+  saves += 1;
+  for (const { item } of moved) shift(item);
+  paint();
+  const answer = await dismissTasks(items), kept = new Set(answer?.changed.map(({ id }) => id));
+  for (const { item, from } of moved) if (!kept.has(item.id) && !byKey(keyOf(item))) put(item, from);
+  if (kept.size < moved.length) paint();
+  mine('task');
+  return answer;
 }
 function statusBox(item, value) {
   const select = el('select', { 'aria-label': 'Status of ' + item.title, onchange: ({ target }) => setStatus([item], target.value) }, Object.entries(COLUMNS).map(([key, text]) => el('option', { value: key, text })));
@@ -223,11 +241,11 @@ function statusBox(item, value) {
 function cardOf(item, name) {
   const title = titleOf(item), task = item.kind === 'task', done = name === 'done', customer = item.customer?.name;
   const card = el('li', { class: 'crm-card wb-card' + (item.when === 'late' && !done ? ' is-late' : ''), 'data-id': keyOf(item) },
-    el('div', { class: 'wb-head' }, done || !(task || (givesWork() && canGive(item))) ? null : el('label', { class: 'wk-tick' }, el('input', { type: 'checkbox', checked: ticked.has(keyOf(item)), 'aria-label': 'Choose ' + title, onchange: ({ target }) => { if (target.checked) ticked.add(keyOf(item)); else ticked.delete(keyOf(item)); paintBar(); } })), el('span', { class: 'wk-kind', text: KIND[item.kind] }), givesWork() && !done ? drop('…', () => menuOf(item), { quiet: true, name: 'More for ' + title }) : null),
+    el('div', { class: 'wb-head' }, done || !(task || (givesWork() && canGive(item))) ? null : el('label', { class: 'wk-tick' }, el('input', { type: 'checkbox', checked: ticked.has(keyOf(item)), 'aria-label': 'Choose ' + title, onchange: ({ target }) => { if (target.checked) ticked.add(keyOf(item)); else ticked.delete(keyOf(item)); paintBar(); } })), el('span', { class: 'wk-kind', text: KIND[item.kind] }), !done ? lineMenu('More for ' + title, () => menuOf(item, name)) : null),
     el('h4', {}, el('button', { type: 'button', class: 'crm-link', text: title, onclick: () => openCard(item) })),
     WORDS.includes(item.kind) && item.title ? el('p', { class: 'wb-words', text: '“' + item.title + '”' }) : null,
     customer && customer !== title ? el('p', { class: 'crm-meta', text: customer }) : null,
-    done ? null : el('p', { class: 'crm-meta', text: whose(item) + you(item.person) + (item.given && item.given !== item.person ? ', from ' + workName(item.given) : '') }),
+    done ? null : el('p', { class: 'crm-meta pf-line' }, item.person ? personFace(item.person) : null, whose(item) + you(item.person) + (item.given && item.given !== item.person ? ', from ' + workName(item.given) : '')),
     el('p', { class: 'crm-meta wb-when', 'data-tone': item.when === 'late' && !done ? 'bad' : null, text: whenOf(item) }), stateOf(item),
     task ? statusBox(item, name) : done ? null : el('div', { class: 'wb-moves' }, el('span', { text: MOVES[item.kind] }), el('div', { class: 'wb-buttons' }, buttonsOf(item))));
   // With a finger the card would be dragged instead of the page: there the Status box does it.
@@ -302,7 +320,7 @@ function paintBar() {
     for (const row of answer?.changed || []) ticked.delete(keyOf(row));
     showTicks();
   };
-  paintWorkBar(parts.bar, items.length, [...(givesWork() ? [['Give to', (button) => change(openGive, button)], ['Due day', (button) => change(openDue, button), items.some(hasDue)]] : []), ['Status', (button) => change(openStatus, button, setStatus), items.some(({ kind }) => kind === 'task')]],
+  paintWorkBar(parts.bar, items.length, [...(givesWork() ? [['Give to', (button) => change(openGive, button)], ['Due day', (button) => change(openDue, button), items.some(hasDue)]] : []), ['Status', (button) => change(openStatus, button, setStatus), items.some(({ kind }) => kind === 'task')], ['Dismiss', (button) => change((_, some) => dismissed(some), button), items.some(({ kind }) => kind === 'task')]],
     { clear: () => { ticked.clear(); showTicks(); }, home: () => parts.board.querySelector('.wk-tick input') || parts.refresh });
 }
 function showTicks() {
@@ -317,6 +335,7 @@ function build() {
   const [person, personBox] = field('Person', 'person'), [by, byBox] = field('Given by', 'by'), [kind, kindBox] = field('Kind', 'kind'), [done, doneBox] = field('Done', 'done');
   parts = { person, by, kind, done, sub: el('span', { class: 'd-sub' }), refresh: act('Refresh', () => { stale.add('all'); read(); }), said: el('p', { class: 'portal-feedback', role: 'status', hidden: true }), foot: el('div'), bar: el('div', { class: 'wk-bar g-float', role: 'group', 'aria-label': 'The chosen cards', hidden: true }),
     pick: el('select', { class: 'wk-pick', 'aria-label': 'Which column', onchange: ({ target }) => { now = target.value; paint(); } }), board: el('div', { class: 'crm-board wb-board', role: 'group', 'aria-label': 'The work, by where it stands' }) };
+  parts.refresh.classList.add('lk-refresh');
   by.append(option('', 'Anyone'), option('me', 'Me'));
   done.append(...TIMES.map(([value, text]) => option(value, text)));
   root.replaceChildren(el('div', { class: 'wk-head' }, el('h2', { id: 'work-board-title' }, 'Board ', helpButton('board'), ' ', parts.sub), workSwitch('board'), el('div', { class: 'wk-tools' }, parts.refresh)),

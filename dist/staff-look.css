@@ -1,0 +1,446 @@
+/* The look of Operations: the same plain white or black page, glass cards and blue buttons as the customer's dashboard.
+   To change it later: docs/LOOK.md says where. In short: the colours of both dashboards stand in dash-colours.css, their cards and buttons in customer-board.css, which
+   load just before this file; what only Operations has stands here, one part after the other:
+   1 colours  2 cards and buttons  3 top bar and search  4 side menu  5 phone bar and "All pages"  6 Overview  7 graphs  8 pages one by one
+   The groups of the menu are data-group in staff.html. Presentation only. It loads before glass.css, so the selectors are one step stronger. */
+
+/* ---------- 1. Colours ---------- */
+/* The colours themselves stand in dash-colours.css, which the customer's dashboard uses too. */
+html:root[data-theme] body.customer-page.dash.staff-page {
+  --lk-gap: 12px; --lk-radius: 24px;
+  --g-on-accent: var(--k-ink); --action-ink: var(--k-ink); --focus: var(--k-text); --gh-focus: var(--k-text);
+  --g-bg: var(--cg-page); --g-edge: var(--cg-rim); --hover-surface: var(--cg-row);
+}
+html:root[data-look] body.customer-page.dash.staff-page :is(.button.primary, button.primary) { background: var(--k-fill) var(--k); text-shadow: none; }
+html:root[data-look] body.customer-page.dash.staff-page :is(.button.primary, button.primary):hover { background: var(--k-fill) var(--k); filter: brightness(1.06); }
+body.staff-page :is(input[type="checkbox"], input[type="radio"]) { accent-color: var(--k-text) !important; }
+
+/* ---------- 2. Cards and buttons ---------- */
+html:root[data-theme] body.customer-page.dash.staff-page .customer-content .portal-panel { padding: 18px 20px; }
+/* A card in a card is a quiet surface: one glass is enough. */
+html:root[data-theme] body.customer-page.dash.staff-page .customer-content :is(.d-card, .portal-panel) :is(.d-card, .portal-panel) { border-color: transparent; border-radius: 18px; background: var(--cg-row); box-shadow: none; }
+/* The name of a page stands large at its top, everywhere the same. */
+html:root[data-theme] body.customer-page.dash.staff-page .customer-content :is(.f-cc-head h2, .cd-head h2, .wk-head h2, .s-view > .portal-panel > h2:first-child, .lk-title) { font: 700 28px/1.2 var(--font); letter-spacing: -.02em; }
+html:root[data-theme] body.customer-page.dash.staff-page .d-card .d-card-head h2 { font: 650 17px/1.3 var(--font); letter-spacing: -.01em; }
+
+/* ---------- 3. Top bar and search ---------- */
+html:root[data-theme] body.staff-page .c-top-row { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "brand find actions"; }
+body.staff-page .s-seek { grid-area: find; display: flex; align-items: center; gap: 10px; width: min(440px, 100% - 12px); height: 44px; margin: 0 0 0 clamp(0px, 3vw, 44px); padding: 0 8px 0 16px; border: 1px solid var(--cg-rim); border-radius: 999px; background: var(--cg-sheen), var(--cg-card); box-shadow: var(--cg-shadow); color: var(--muted); font: 500 14.5px/1 var(--font); text-align: left; cursor: text; }
+body.staff-page .s-seek[hidden] { display: none; }
+body.staff-page .s-seek svg { flex: none; width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+body.staff-page .s-seek span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.3; }
+body.staff-page .s-seek kbd { flex: none; padding: 6px 10px; border: 0; border-radius: 999px; background: var(--cg-row); color: var(--muted); font: 600 11.5px/1.2 var(--font); }
+body.staff-page .s-seek:focus-visible { outline: 2.5px solid var(--focus); outline-offset: 2px; }
+@media (hover: hover) and (pointer: fine) { body.staff-page .s-seek:hover { color: var(--ink); } }
+@media (pointer: coarse), (max-width: 900px) { body.staff-page .s-seek kbd { display: none; } }
+@media (max-width: 720px) {
+  body.staff-page .s-seek { justify-self: end; justify-content: center; width: 44px; margin: 0; padding: 0; border-radius: 50%; color: var(--ink); }
+  body.staff-page .s-seek span { display: none; }
+  body.staff-page .s-top .c-icons > :not(#s-bell) { display: none; }
+}
+
+html:root[data-theme] body.customer-page.dash.staff-page .c-user .c-avatar { background: var(--k-fill) var(--k); color: var(--k-ink); }
+
+/* ---------- 4. The menu at the side: one card, four groups ---------- */
+html:root[data-theme]:not(.s-side-off) body.customer-page.dash.staff-page .s-side {
+  --heads: 108px; height: calc(100dvh - var(--s-top-h, 64px) - 16px); margin: 2px 6px 0 16px; padding: 6px 8px 8px; gap: 4px;
+  border: 1px solid var(--cg-rim); border-radius: 26px; background: var(--cg-sheen), var(--cg-card); box-shadow: var(--cg-shadow);
+}
+html:root[data-theme]:not(.s-side-off) body.customer-page.dash.staff-page .s-side .s-tabs {
+  --row: clamp(30px, calc((100dvh - var(--s-top-h, 64px) - var(--below, 92px) - var(--heads)) / 16), 40px);
+  padding: 0; border: 0; border-radius: 18px; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none;
+}
+html:root[data-theme]:not(.s-side-off) body.staff-page .s-side .s-tabs:not(.has-groups) { --heads: 0px; }
+@media (pointer: coarse) { html:root[data-theme]:not(.s-side-off) body.staff-page .s-side .s-tabs { --row: 44px; } }
+html:root[data-theme]:not(.s-side-off) body.customer-page.dash.staff-page .s-side .s-tabs > a { height: var(--row); padding: 0 12px; border-radius: 16px; font: 600 14.5px/1.2 var(--font); }
+html:root[data-theme]:not(.s-side-off) body.staff-page .s-side .s-tabs > :is(.c-seg-ink, .c-tab-ghost) { width: 100% !important; border-radius: 16px; }
+/* The name of a group stands over its first page and belongs to no page: a press on it opens nothing. */
+body.staff-page .s-tabs > a[data-head] { position: relative; overflow: visible; }
+body.staff-page .s-tabs > a[data-head]::before { content: attr(data-head) / ""; position: absolute; bottom: 100%; left: 0; padding: 0 12px 4px; color: var(--muted); font: 650 12px/16px var(--font); pointer-events: none; }
+body.staff-page .s-tabs > a.is-carried::before { visibility: hidden; }
+html:not(.s-side-off) body.staff-page .s-side .s-tabs > a[data-head] { margin-top: 27px; }
+html:root[data-theme] body.customer-page.dash.staff-page .s-count { background: var(--g-accent-tint); color: var(--g-accent-text); font: 650 11.5px/20px var(--font); min-width: 20px; padding: 0 6px; }
+html:root[data-theme] body.customer-page.dash.staff-page .s-count.is-red { background: var(--lk-red); color: #fff; }
+html:root[data-theme] body.customer-page.dash.staff-page .s-side-end { margin-inline: 0; padding-top: 6px; }
+/* Icons alone: a thin line stands for the name of a group. */
+html:root[data-theme].s-side-min:not(.s-side-off) body.staff-page { --s-side-w: 84px; }
+html:root[data-theme].s-side-min body.customer-page.dash.staff-page .s-side { --below: 134px; --heads: 36px; padding-inline: 6px; }
+html:root[data-theme].s-side-min body.customer-page.dash.staff-page .s-side .s-tabs > a { padding: 0; }
+html.s-side-min body.staff-page .s-side .s-tabs > a[data-head] { margin-top: 9px; }
+html.s-side-min body.staff-page .s-side .s-tabs > a[data-head]::before { content: ''; inset: -5px 14px auto; padding: 0; border-top: 1px solid var(--cg-hair); }
+html.s-side-min body.staff-page .s-side .s-tabs > a[data-head]:first-of-type { margin-top: 0; }
+html.s-side-min body.staff-page .s-side .s-tabs > a[data-head]:first-of-type::before { content: none; }
+html:root[data-theme].s-side-min body.customer-page.dash.staff-page .s-side .s-count:not(.is-red) { background: var(--k); color: var(--k-ink); }
+/* A low laptop: the names go and a little room stays, so that all pages are in sight. */
+@media (max-height: 760px) and (pointer: fine) {
+  html:root[data-theme]:not(.s-side-off) body.customer-page.dash.staff-page .s-side { --heads: 27px; }
+  html:not(.s-side-off) body.staff-page .s-side .s-tabs > a[data-head] { margin-top: 9px; }
+  html:not(.s-side-off) body.staff-page .s-side .s-tabs > a[data-head]::before { content: ''; inset: -5px 12px auto; padding: 0; border-top: 1px solid var(--cg-hair); }
+  html:not(.s-side-off) body.staff-page .s-side .s-tabs > a[data-head]:first-of-type { margin-top: 0; }
+  html:not(.s-side-off) body.staff-page .s-side .s-tabs > a[data-head]:first-of-type::before { content: none; }
+}
+
+/* The icon tiles: a small piece of coloured glass with a white drawing. Only Operations has them; the website and the customer's dashboard keep theirs.
+   To change a colour, change its two stops here. The first is the lightest: white on it stays at 3:1 or more, and at 4.5:1 or more for the round faces
+   with initials (violet, teal, rose). Which tile has which colour: data-tone, given in staff-icons.js; none = the colour of the day. */
+:root {
+  --ico-blue: #0a6fe0, #0047b0; --ico-violet: #6f50f0, #4524bd; --ico-good: #1b9449, #0b6330; --ico-warn: #dd6a00, #ad4200;
+  --ico-rose: #d42a62, #960f40; --ico-teal: #0b7894, #06506a; --ico-muted: #6b7078, #44484f;
+  --ico-light: radial-gradient(130% 95% at 18% 0%, rgb(255 255 255 / .34), rgb(255 255 255 / .06) 46%, transparent 62%);
+  --ico-edge: inset 0 1px 0 rgb(255 255 255 / .5), inset 0 0 0 1px rgb(255 255 255 / .14), inset 0 -7px 9px -7px rgb(0 0 0 / .42);
+}
+.staff-page .cp-ico[data-tone="violet"] { --ico: var(--ico-violet); --ico-glow: 95 65 215; }
+.staff-page .cp-ico[data-tone="good"] { --ico: var(--ico-good); --ico-glow: 20 120 60; }
+.staff-page .cp-ico[data-tone="warn"] { --ico: var(--ico-warn); --ico-glow: 205 95 5; }
+.staff-page .cp-ico[data-tone="rose"] { --ico: var(--ico-rose); --ico-glow: 200 35 90; }
+.staff-page .cp-ico[data-tone="teal"] { --ico: var(--ico-teal); --ico-glow: 10 110 140; }
+.staff-page .cp-ico[data-tone="muted"] { --ico: var(--ico-muted); --ico-glow: 80 85 95; }
+html:root[data-theme] body.customer-page.staff-page .cp-ico { border: 0; background: var(--ico-light), linear-gradient(168deg, var(--ico, var(--ico-blue))); color: #fff; box-shadow: var(--ico-edge), 0 1px 2px rgb(0 0 0 / .16), 0 8px 16px -8px rgb(var(--ico-glow, 10 95 210) / .75); }
+html:root[data-theme] body.customer-page.staff-page .cp-ico:not([data-tone]) { background: var(--ico-light), var(--k-fill); color: var(--k-ink); box-shadow: var(--ico-edge), 0 8px 16px -8px rgb(var(--k-rgb) / .75); }
+.staff-page .cp-ico svg { overflow: visible; filter: drop-shadow(0 1px 1px rgb(0 0 0 / .24)); }
+/* What is closed in a drawing is lightly filled, which gives it depth. */
+.staff-page :is(.cp-ico, .s-tabs a) > svg :is(rect, circle, path[d$="z"]) { fill: rgb(255 255 255 / .24); }
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .staff-page .cp-ico { transition: transform .28s cubic-bezier(.2, .9, .3, 1.3); }
+  .staff-page :is(.cb-tile, .d-kpi):hover > .cp-ico { transform: translateY(-1px) scale(1.07) rotate(-2deg); }
+}
+/* The icons of the menu: a tile in the colour of its group. The open page has a clear one on its coloured line. */
+html:root[data-theme] body.customer-page.dash.staff-page .s-tabs a > svg {
+  box-sizing: border-box; flex: none; width: 26px; height: 26px; padding: 4.5px; border-radius: 8px; stroke-width: 2; color: #fff;
+  background: var(--ico-light), linear-gradient(168deg, var(--ico, var(--ico-blue))); box-shadow: var(--ico-edge), 0 4px 8px -5px rgb(0 0 0 / .55);
+}
+.staff-page .s-tabs a[data-group="Customers"] { --ico: var(--ico-violet); }
+.staff-page .s-tabs a[data-group="Jobs"] { --ico: var(--ico-good); }
+.staff-page .s-tabs a[data-group="Company"] { --ico: var(--ico-warn); }
+.staff-page .s-tabs a:is([href="#settings"], [href="#control"]) { --ico: var(--ico-muted); }
+html:root[data-theme] body.customer-page.dash.staff-page .s-tabs a[aria-current] > svg { background: rgb(255 255 255 / .22); color: inherit; box-shadow: inset 0 1px 0 rgb(255 255 255 / .5), inset 0 0 0 1px rgb(255 255 255 / .16); }
+
+/* ---------- 5. A phone: the bar at the foot, and all pages in a sheet ---------- */
+body.staff-page :is(.s-bar, .s-side-head) { display: none; }
+@media (max-width: 720px) {
+  html.s-side-off body.staff-page .s-fab:not([hidden]) { display: none; }
+  body.staff-page .s-bar:not([hidden]) { display: flex; }
+  html:root[data-theme] body.customer-page.staff-page.c-in .s-bar {
+    position: fixed; z-index: 28; inset: auto 12px calc(10px + env(safe-area-inset-bottom)); gap: 2px; padding: 5px; border: 1px solid var(--cg-rim); border-radius: 33px;
+    background: var(--g-thick); box-shadow: var(--cg-edge), 0 14px 36px -14px rgb(0 0 0 / .45); -webkit-backdrop-filter: var(--g-blur); backdrop-filter: var(--g-blur);
+  }
+  html:root[data-theme] body.customer-page.staff-page .s-bar > :is(a, button) {
+    position: relative; display: flex; flex: 1 1 0; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-width: 0; min-height: 54px; margin: 0; padding: 0; border: 0; border-radius: 27px;
+    background: none; color: var(--muted); font: 600 11.5px/1.1 var(--font); text-decoration: none; white-space: nowrap; cursor: pointer; -webkit-tap-highlight-color: transparent;
+  }
+  body.staff-page .s-bar svg { width: 23px; height: 23px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  body.staff-page #staff-bar-more svg { stroke-width: 4; }
+  html:root[data-theme] body.customer-page.staff-page .s-bar > :is(a[aria-current], .is-on, .is-open) { background: var(--k-fill) var(--k); box-shadow: inset 0 1px 1px rgb(255 255 255 / .4), 0 6px 14px -8px rgb(var(--k-rgb) / .8); color: var(--k-ink); }
+  body.staff-page .s-bar > :is(a, button):focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+  html:root[data-theme] body.customer-page.dash.staff-page .s-bar .s-count { position: absolute; top: 3px; left: calc(50% + 4px); margin: 0; min-width: 19px; padding: 0 5px; background: var(--lk-red); color: #fff; font-size: 11px; line-height: 19px; }
+  body.staff-page #staff-bar-more.has-news::after { content: ''; position: absolute; top: 7px; left: calc(50% + 12px); width: 9px; height: 9px; border-radius: 50%; background: var(--lk-red); }
+  /* The keyboard of the phone needs the room. */
+  body.staff-page:has(#staff-workspace :is(textarea, input:not([type="checkbox"], [type="radio"], [type="file"])):focus) .s-bar { display: none; }
+  html.s-side-off body.staff-page .shell.portal-main { padding-bottom: calc(100px + env(safe-area-inset-bottom)); }
+  html.s-side-off { scroll-padding-bottom: calc(90px + env(safe-area-inset-bottom)); } /* a control that gets the keyboard stops above the bar */
+
+  html:root[data-theme].s-side-off body.customer-page.dash.staff-page .s-side:popover-open {
+    inset: auto 8px calc(8px + env(safe-area-inset-bottom)); translate: none; width: auto; max-height: calc(100dvh - 24px); gap: 6px; padding: 14px 14px 12px; border: 1px solid var(--cg-rim); border-radius: 32px;
+    background: var(--cg-sheen), var(--cg-card); -webkit-backdrop-filter: none; backdrop-filter: none;
+  }
+  body.staff-page .s-side::backdrop { background: rgb(0 0 0 / .36); }
+  body.staff-page .s-side[popover] .s-side-head { display: flex; align-items: center; justify-content: space-between; padding: 0 0 0 6px; }
+  body.staff-page .s-side-head h2 { margin: 0; font: 700 21px/1.2 var(--font); letter-spacing: -.015em; }
+  body.staff-page .s-side-close { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: var(--cg-row); color: var(--g-accent-text); cursor: pointer; }
+  html:root[data-theme] body.customer-page.dash.staff-page .s-side[popover] .s-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
+  html:root[data-theme] body.customer-page.dash.staff-page .s-side[popover] .s-tabs > a { position: relative; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 5px; min-height: 58px; padding: 8px 11px; border-radius: 17px; background: var(--cg-row); font: 600 13px/1.2 var(--font); }
+  body.staff-page .s-side[popover] .s-tabs > a[data-head] { grid-column-start: 1; margin-top: 24px; }
+  body.staff-page .s-side[popover] .s-tabs > a[data-head]::before { padding: 0 5px 5px; font-size: 12.5px; }
+  body.staff-page .s-side[popover] .s-tabs > a[data-head]:first-of-type { margin-top: 20px; }
+  html:root[data-theme] body.customer-page.dash.staff-page .s-side[popover] .s-tabs > a[aria-current] { background: var(--k-fill) var(--k); color: var(--k-ink); }
+  body.staff-page .s-side[popover] .s-tabs .s-count { position: absolute; top: 8px; right: 8px; margin: 0; }
+  body.staff-page .s-side-foot { justify-content: center; border-top: 0; }
+  body.staff-page .s-side-foot p { display: none; }
+}
+@media (max-width: 720px) and (prefers-reduced-motion: no-preference) {
+  html.s-side-off body.staff-page .s-side:popover-open { animation: lk-rise .28s cubic-bezier(.2, .8, .2, 1); }
+}
+@keyframes lk-rise { from { opacity: 0; transform: translateY(40px); } }
+
+/* ---------- 6. Overview, and the numbers of Customers ---------- */
+/* A number: what it is, how many, since when, and its picture at the right. */
+html:root[data-theme] body.customer-page.dash.staff-page :is(.customer-content .s-band .d-kpi, .cb-tile) {
+  position: relative; border: 1px solid var(--cg-rim); border-radius: 22px; background: var(--cg-sheen), var(--cg-card); box-shadow: var(--cg-shadow);
+}
+html:root[data-theme] body.staff-page .s-band .d-kpi { padding: 12px 15px 12px; }
+html:root[data-theme] body.staff-page .s-band .d-kpi dt { padding-right: 34px; color: var(--muted); font: 600 13.5px/1.35 var(--font); }
+html:root[data-theme] body.staff-page .s-band .d-kpi .d-num { font: 700 1.7rem/1.2 var(--font); letter-spacing: -.02em; }
+html:root[data-theme] body.staff-page .s-band .d-kpi .d-base { font-size: 12.5px; }
+body.staff-page :is(.s-band .d-kpi, .cb-tile) > .cp-ico { position: absolute; top: 12px; right: 12px; width: 30px; height: 30px; border-radius: 10px; }
+body.staff-page :is(.s-band .d-kpi, .cb-tile) > .cp-ico svg { width: 17px; height: 17px; }
+body.staff-page .cb-tile .cb-tile-name { padding-right: 36px; color: var(--muted); }
+@media (hover: hover) and (pointer: fine) {
+  html:root[data-theme] body.customer-page.dash.staff-page :is(.customer-content .s-band .d-kpi.d-hit, button.cb-tile):hover { border-color: color-mix(in srgb, var(--k) 45%, var(--cg-rim)); background: var(--cg-sheen), var(--cg-card); }
+}
+/* What waits for the firm: one thing is one slim line. */
+html:root[data-theme] body.customer-page.dash.staff-page .customer-content #cc-firm.is-one { padding: 8px 16px; }
+body.staff-page #cc-firm.is-one .d-card-head { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+body.staff-page .d-card { position: relative; }
+/* The graph beside the calls; who is behind beside what is rarely read. */
+body.staff-page .lk-over { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(290px, 1fr); gap: var(--lk-gap); align-items: stretch; }
+body.staff-page .lk-over > div:not(.lk-folds) > .d-card { box-sizing: border-box; height: 100%; }
+html:root[data-theme] body.customer-page.dash.staff-page .customer-content .lk-folds { align-self: start; padding: 6px 18px; border: 1px solid var(--cg-rim); border-radius: var(--lk-radius); background: var(--cg-sheen), var(--cg-card); box-shadow: var(--cg-shadow); }
+html:root[data-theme] body.customer-page.dash.staff-page .customer-content .lk-folds > :is(.d-card, .portal-panel) { margin: 0; padding: 2px 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
+html:root[data-theme] body.customer-page.dash.staff-page .customer-content .lk-folds > :not([hidden]) ~ :not([hidden]) { border-top: 1px solid var(--cg-hair); }
+html:root[data-theme] body.staff-page .lk-folds :is(#cc-feed, .set-row) > summary { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 0 10px; min-height: 58px; padding: 6px 2px; background: none; }
+html:root[data-theme] body.staff-page .lk-folds > * > summary h2, html:root[data-theme] body.staff-page .lk-folds .set-row > summary h2 { margin: 0; font: 620 15px/1.35 var(--font); letter-spacing: 0; }
+body.staff-page .lk-folds .set-row { margin: 0; }
+body.staff-page .lk-folds .set-row > summary > .crm-summary { grid-area: 2 / 1; font-size: 13.5px; white-space: normal; }
+body.staff-page .lk-folds .set-row > summary > .d-chip { grid-area: 1 / 2 / span 2; align-self: center; }
+body.staff-page .lk-folds :is(#cc-feed, .set-row) > summary::after { grid-area: 1 / 3 / span 2; align-self: center; margin-inline: 6px; }
+/* What is opened needs the width of the page. */
+body.staff-page .lk-over:has(.lk-folds details[open]) > .lk-folds { grid-column: 1 / -1; }
+body.staff-page .lk-over:has(.lk-folds details[open]) > :nth-child(3) { grid-column: 1 / -1; }
+/* A face, how far this week is, and the links. */
+body.staff-page .lk-face { width: 36px; height: 36px; border-radius: 50%; font: 650 12.5px/1 var(--font); }
+body.staff-page .s-lines.is-face > li { grid-template-columns: 36px minmax(0, 1fr) fit-content(66%) 7px; min-height: 56px; }
+body.staff-page .lk-goal { display: grid; gap: 5px; width: 118px; }
+body.staff-page .lk-goal i { font-style: normal; }
+body.staff-page .lk-goal .cd-meter { width: 100%; height: 6px; }
+html:root[data-theme] body.customer-page.dash.staff-page .cd-meter { background: var(--cg-track); }
+body.staff-page .d-card .s-lines > li + li::before { border-color: var(--cg-hair); }
+@media (max-width: 1240px) { body.staff-page .lk-over { grid-template-columns: minmax(0, 1.4fr) minmax(270px, 1fr); } }
+@media (max-width: 960px) {
+  body.staff-page .lk-over { grid-template-columns: minmax(0, 1fr); }
+  html:root[data-theme] body.staff-page .f-cc .s-band { grid-template-columns: repeat(3, minmax(0, 1fr)); overflow: visible; }
+}
+@container s-lines (max-width: 470px) {
+  body.staff-page .s-lines.is-face > li { grid-template-columns: 36px minmax(0, 1fr) auto 7px; }
+  body.staff-page .s-lines.is-face .s-line-side { gap: 2px; }
+  body.staff-page .s-line-side .lk-goal .d-sub { display: block; }
+  body.staff-page .lk-goal { width: 74px; }
+  body.staff-page .lk-goal i { display: none; }
+}
+@media (max-width: 720px) {
+  /* The six numbers are one card. */
+  html:root[data-theme] body.customer-page.dash.staff-page .customer-content .f-cc .s-band {
+    grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; margin: 0; padding: 3px 0; overflow: hidden; border: 1px solid var(--cg-rim); border-radius: var(--lk-radius); background: var(--cg-sheen), var(--cg-card); box-shadow: var(--cg-shadow);
+  }
+  html:root[data-theme] body.customer-page.dash.staff-page .customer-content .s-band .d-kpi { padding: 10px 6px 10px 13px; border: 0; border-radius: 0; background: none; box-shadow: none; }
+  html:root[data-theme] body.customer-page.dash.staff-page .customer-content .s-band .d-kpi:not(:nth-child(3n + 1)) { border-left: 1px solid var(--cg-hair); }
+  html:root[data-theme] body.customer-page.dash.staff-page .customer-content .s-band .d-kpi:nth-child(n + 4) { border-top: 1px solid var(--cg-hair); }
+  html:root[data-theme] body.staff-page .s-band .d-kpi dt { padding: 0; font-size: 12.5px; }
+  html:root[data-theme] body.staff-page .s-band .d-kpi .d-num { font-size: 1.45rem; }
+  html:root[data-theme] body.staff-page .s-band .d-kpi .d-base { font-size: 11.5px; }
+  body.staff-page .s-band .d-kpi > .cp-ico { top: 30px; right: 10px; width: 24px; height: 24px; border-radius: 8px; }
+  body.staff-page .s-band .d-kpi > .cp-ico svg { width: 14px; height: 14px; }
+  body.staff-page .s-band .d-kpi:focus-visible { outline-offset: -3px; }
+  /* Who is behind and the next calls come before the graph. */
+  body.staff-page .lk-over > :nth-child(1) { order: 1; }
+  body.staff-page .lk-over > :nth-child(4) { order: 2; }
+  /* Refresh is a round button here; its name is there for a screen reader. */
+  html:root[data-theme] body.staff-page .lk-refresh.button { width: 44px; min-width: 44px; height: 44px; min-height: 44px; padding: 0; font-size: 0; }
+  html body.staff-page .lk-refresh::before { margin: 0; font-size: 21px; }
+  /* What stands at the foot of the window stands over the bar of a phone. */
+  body.staff-page { --lk-foot: calc(82px + env(safe-area-inset-bottom)); }
+  html body.staff-page :is(.ct-bulk, .aq-bar, .jf-bar, .wk-bar, .cvt-save, .s-pipeline .d-bulk, #cd-bar):not(.s-see-bar) { bottom: var(--lk-foot); }
+  html body.staff-page .d-toasts { inset: auto 12px var(--lk-foot) 12px; max-width: none; }
+  html body.staff-page .s-see-bar { bottom: var(--lk-foot); }
+  html body.staff-page.is-seeing :is(.wk-bar:not(.s-see-bar), .aq-bar, .d-toasts) { bottom: calc(var(--lk-foot) + 66px); }
+}
+
+/* Refresh: the arrow turns while the server answers, then a tick (staff-menu.js). */
+body.staff-page .lk-refresh::before { content: '\21BB' / ''; display: inline-block; width: 1em; margin-inline-end: 6px; font: 600 16px/1 var(--font); text-align: center; }
+body.staff-page .lk-refresh.is-turning::before { animation: lk-turn .8s linear infinite; }
+body.staff-page .lk-refresh.is-fresh::before { content: '\2713' / ''; animation: lk-tick .3s ease-out; }
+@keyframes lk-turn { to { rotate: 1turn; } }
+@keyframes lk-tick { from { scale: .4; opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { body.staff-page .lk-refresh::before { animation: none !important; } }
+
+/* ---------- 7. Graphs ---------- */
+/* Every graph of Operations is drawn by staff-charts.js. Of two things the first is blue and the second green, on every page. */
+html:root[data-theme] body.staff-page .ch { --ch-soft: var(--lk-first); --ch-rest: color-mix(in srgb, var(--muted) 62%, var(--cg-card)); }
+html:root[data-theme] body.staff-page .ch .ch-title :is(h2, h3, h4) { font: 650 17px/1.3 var(--font); letter-spacing: -.01em; }
+html:root[data-theme] body.staff-page .ch-says { color: var(--muted); font-size: 14px; }
+html:root[data-theme] body.staff-page .ch-key[data-tone]::before { width: 11px; height: 11px; border-radius: 4px; }
+html:root[data-theme] body.staff-page .ch-key[data-tone="main"]:nth-child(2)::before { background: var(--lk-second); }
+html:root[data-theme] body.staff-page .ch-key[data-tone="rest"]::before, html:root[data-theme] body.staff-page .ch-bar[data-tone="rest"] { background: var(--ch-rest); }
+html:root[data-theme] body.staff-page :is(.ch-key.is-open, .ch-switch) { background-color: var(--cg-row); }
+/* A bar has a little light at its top, and rounded shoulders on a straight foot. */
+html:root[data-theme] body.staff-page .ch-bar:not([data-tone="rest"]) { background: linear-gradient(180deg, color-mix(in srgb, var(--lk-first) 86%, #fff), var(--lk-first) 55%); }
+html:root[data-theme] body.staff-page .is-lying .ch-bar:not([data-tone="rest"]) { background: linear-gradient(90deg, var(--lk-first), color-mix(in srgb, var(--lk-first) 86%, #fff)); }
+html:root[data-theme] body.staff-page .ch-part { background: linear-gradient(180deg, color-mix(in srgb, var(--lk-second) 86%, #fff), var(--lk-second) 55%); }
+html:root[data-theme] body.staff-page .is-lying .ch-part { border-radius: 5px 0 0 5px; background: var(--lk-second); box-shadow: 2px 0 0 var(--cg-card); }
+/* Two columns beside each other: the pair stands in the middle of its place. */
+body.staff-page .ch-stage .is-pair { --wide: min(30px, 38%); --slim: min(19px, 24%); }
+html:root[data-theme] body.staff-page .ch-stage .is-pair .ch-bar { inset: auto auto 0 calc(50% - (var(--wide) + var(--slim) + 3px) / 2); width: var(--wide); margin: 0; }
+html:root[data-theme] body.staff-page .ch-stage .is-pair .ch-part { inset: auto auto 0 calc(50% + (var(--wide) - var(--slim) + 3px) / 2); width: var(--slim); height: max(4px, var(--h) * 100%); border-radius: 6px 6px 0 0; transform-origin: 50% 100%; }
+html:root[data-theme] body.staff-page .ch-stage .is-pair b { right: auto; left: calc(50% - (var(--wide) + var(--slim) + 3px) / 2 - 12px); width: calc(var(--wide) + 24px); }
+body.staff-page .ch-part i { position: absolute; bottom: calc(100% + 2px); left: 50%; color: var(--muted); font: 600 11.5px/15px var(--font); font-variant-numeric: tabular-nums; transform: translateX(-50%); }
+@container ch (max-width: 480px) { body.staff-page .ch-part i { display: none; } }
+html:root[data-theme] body.staff-page .ch-stage .ch-bar { border-radius: 9px 9px 0 0; }
+html:root[data-theme] body.staff-page .ch-stage .is-dense .ch-bar { border-radius: 4px 4px 0 0; }
+html:root[data-theme] body.staff-page .ch-none { background: var(--cg-track); }
+html:root[data-theme] body.staff-page .ch-lines > * { border-color: var(--cg-hair); }
+html:root[data-theme] body.staff-page .ch-lines { border-color: var(--cg-hair); }
+html:root[data-theme] body.staff-page .ch-lines > .ch-goal { border-top: 1.5px dashed color-mix(in srgb, var(--k) 65%, var(--cg-card)); }
+html:root[data-theme] body.staff-page .is-lying .ch-room { height: 10px; border-radius: 5px; background: var(--cg-track); }
+html:root[data-theme] body.staff-page .is-lying .ch-bar { border-radius: 5px; }
+/* The mouse on one: it keeps its colour and gets a soft bed, the others go paler. */
+@media (hover: hover) and (pointer: fine) {
+  body.staff-page .ch-plot:has(.ch-cell:hover) .ch-cell:not(:hover) .ch-part { opacity: .45; }
+  html:root[data-theme] body.staff-page .ch-cell.is-open:hover { background: var(--cg-row); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  body.staff-page .ch-part { transition: opacity .18s ease; }
+  body.staff-page .ch-stage .is-waiting .ch-part { transform: scaleY(0); }
+  /* One after the other, from the left. */
+  body.staff-page .ch-stage .is-growing .ch-bar { animation: ch-up .6s calc(var(--i, 0) * 45ms) cubic-bezier(.2, .9, .25, 1.06) backwards; }
+  body.staff-page .ch-stage .is-growing .ch-part { animation: ch-up .6s calc(var(--i, 0) * 45ms + 120ms) cubic-bezier(.2, .9, .25, 1.06) backwards; }
+  body.staff-page .is-lying .is-growing .ch-bar { animation: ch-along .6s calc(var(--i, 0) * 45ms) cubic-bezier(.2, .8, .2, 1) backwards; }
+}
+body.staff-page .ch-plot > :nth-child(2) { --i: 1; } body.staff-page .ch-plot > :nth-child(3) { --i: 2; } body.staff-page .ch-plot > :nth-child(4) { --i: 3; } body.staff-page .ch-plot > :nth-child(5) { --i: 4; }
+body.staff-page .ch-plot > :nth-child(6) { --i: 5; } body.staff-page .ch-plot > :nth-child(7) { --i: 6; } body.staff-page .ch-plot > :nth-child(8) { --i: 7; } body.staff-page .ch-plot > :nth-child(n + 9) { --i: 8; }
+@media (forced-colors: active) { html:root[data-theme] body.staff-page :is(.ch-bar, .ch-part) { background: CanvasText; } html:root[data-theme] body.staff-page :is(.ch-part, .ch-bar[data-tone="rest"]) { background: GrayText; } }
+
+/* ---------- 8. Pages one by one ---------- */
+/* Customers, and the window of one customer: every card is the same glass. */
+html:root[data-theme] body.customer-page.dash.staff-page :is(.cb-grid .cd-ws-card, .cd-ws-body .cd-ws-card:not(.cd-ws-card .cd-ws-card), .cd-ws-body .cd-fold:not(.cd-ws-card .cd-fold, .cd-fold .cd-fold)) { border: 1px solid var(--cg-rim); border-radius: var(--lk-radius); background: var(--cg-sheen), var(--cg-card); box-shadow: var(--cg-shadow); }
+body.staff-page .cd-ws-body .cd-fold:not(.cd-ws-card .cd-fold, .cd-fold .cd-fold) { padding: 4px 18px; }
+html:root[data-theme] body.customer-page.dash.staff-page .cd-ws { border-radius: 28px; }
+html:root[data-theme] body.customer-page.dash.staff-page .cd-ws-tabs { gap: 4px; padding: 2px 16px 10px; scroll-padding-inline: 16px; }
+html:root[data-theme] body.customer-page.dash.staff-page .cd-ws-tabs button { min-height: 38px; padding: 0 14px; border: 0; border-radius: 999px; }
+html:root[data-theme] body.customer-page.dash.staff-page .cd-ws-tabs button[aria-selected="true"] { background: var(--k-fill) var(--k); color: var(--k-ink); box-shadow: inset 0 1px 1px rgb(255 255 255 / .4), 0 8px 16px -10px rgb(var(--k-rgb) / .9); }
+@media (pointer: coarse) { html:root[data-theme] body.customer-page.dash.staff-page .cd-ws-tabs button { min-height: 44px; } }
+@media (hover: hover) and (pointer: fine) { html:root[data-theme] body.customer-page.dash.staff-page .cd-ws-tabs button:not([aria-selected="true"]):hover { background: var(--cg-row); } }
+@media (max-width: 760px) { html:root[data-theme] body.customer-page.dash.staff-page .cd-ws { border-radius: 0; } }
+/* Apply queue: its filters wait behind one button on a phone, like those of Tasks and Contacts (foldFilters in staff-desk.js). */
+body.staff-page .aq-toolbar > .crm-filters { display: none; }
+@media (max-width: 720px) {
+  body.staff-page .aq-toolbar > .crm-filters { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+  html body.staff-page .aq-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; align-items: end; }
+  html body.staff-page .aq-toolbar > :first-child { grid-column: 1 / -1; justify-self: start; }
+  html body.staff-page .aq-toolbar > .crm-grow { grid-column: 1 / 3; }
+  html body.staff-page .aq-toolbar > .crm-filters ~ * { grid-column: 1 / -1; }
+  body.staff-page .aq-toolbar.is-folded > .crm-filters ~ * { display: none; }
+}
+
+/* What the videos teach (docs/LOOK.md): one title and one main button in the same place on every page, an empty place that says what to do,
+   corners that fit the card around them, and numbers that roll in. */
+html:root[data-theme] body.customer-page.dash.staff-page .lk-title { margin: 0 0 12px; }
+html:root[data-theme] body.customer-page.dash.staff-page .s-pipeline .d-card-head h2 { font: 700 28px/1.2 var(--font); letter-spacing: -.02em; }
+html:root[data-theme] body.customer-page.dash.staff-page .ct-head .lk-title { margin: 0; }
+html:root[data-theme] body.customer-page.dash.staff-page .customer-content :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]), select, textarea, .pick-box) { border-radius: 12px; }
+body.staff-page .cd-drop.is-quiet.is-dots { justify-content: center; width: 36px; min-height: 36px; padding: 0; border-radius: 50%; font-size: 0; }
+body.staff-page .cd-drop.is-dots[popovertarget]::after, body.staff-page .cd-drop.is-dots[aria-expanded="true"]::after { width: 18px; height: 4px; margin: 0; border: 0; transform: none; background: radial-gradient(circle, currentColor 1.8px, transparent 2.2px) 0 0 / 6px 4px; }
+@media (hover: hover) and (pointer: fine) { body.staff-page .cd-drop.is-dots:hover { background: var(--cg-row); } }
+@media (pointer: coarse) { body.staff-page .cd-drop.is-quiet.is-dots { width: 44px; min-height: 44px; } }
+/* No conversation is open yet: a speech bubble in the colour of the day, and the words under it, in the middle. On a phone the list stands alone. */
+@media (min-width: 761px) {
+  body.staff-page .harbour-inbox-thread:has(> .crm-counts:only-child) { display: grid; place-content: center; justify-items: center; gap: 14px; text-align: center; }
+  body.staff-page .harbour-inbox-thread:has(> .crm-counts:only-child)::before { content: ''; width: 52px; height: 42px; border-radius: 16px 16px 16px 5px; background: radial-gradient(circle, var(--k-ink) 2.6px, transparent 3.1px) center / 11px 11px no-repeat, radial-gradient(circle, var(--k-ink) 2.6px, transparent 3.1px) calc(50% - 11px) center / 11px 11px no-repeat, radial-gradient(circle, var(--k-ink) 2.6px, transparent 3.1px) calc(50% + 11px) center / 11px 11px no-repeat, var(--k-fill); box-shadow: 0 10px 20px -10px rgb(var(--k-rgb) / .7); }
+  body.staff-page .harbour-inbox-thread > .crm-counts:only-child { max-width: 24ch; margin: 0; font-size: 15px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  body.staff-page .s-view.is-active :is(.d-kpi .d-num, .cb-kpi b) { display: inline-block; animation: lk-roll .5s cubic-bezier(.2, .8, .2, 1) backwards; }
+}
+@keyframes lk-roll { from { opacity: 0; transform: translateY(.55em); } }
+/* The main button stands at the right of the title, on every screen. */
+body.staff-page .or-bar { position: relative; }
+body.staff-page .or-bar .os-begin { position: absolute; right: 0; bottom: calc(100% + 8px); width: auto; min-height: 40px; margin: 0; }
+body.staff-page .ct-objects { margin-bottom: 12px; }
+@media (max-width: 760px) {
+  html:root[data-theme] body.customer-page.dash.staff-page :is(.lk-title, .s-pipeline .d-card-head h2) { font-size: 24px; white-space: nowrap; }
+  body.staff-page .ct-head { gap: 4px 8px; }
+  body.staff-page .ct-head > .crm-counts { flex: 1 1 100%; order: 3; }
+  body.staff-page .ct-head > .portal-actions { flex: none; width: auto; }
+  body.staff-page .ct-objects { display: flex; }
+  /* Five parts in one line that slides, not in two lines. */
+  html body.customer-page.dash.staff-page #control-views .cd-seg { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  body.staff-page #control-views .cd-seg button { flex: none; padding: 0 9px; }
+}
+/* A message without words takes no empty line. */
+body.staff-page .crm-chat-words:not(:has(> :not(:empty))) { display: none; }
+body.staff-page .crm-card.is-dragging.is-lifted { opacity: 1; rotate: 2deg; box-shadow: 0 16px 28px -10px rgb(0 0 0 / .35); }
+/* Refresh stands beside the main button, as on the other pages. */
+body.staff-page .customer-content #task-work.portal-panel { grid-template-columns: minmax(0, 1fr) auto auto; }
+body.staff-page .customer-content #task-work.portal-panel > #refresh-tasks { grid-column: 3; grid-row: 1; align-self: start; margin: 0; }
+/* One large title on a page; the panels under it are a step smaller. */
+html:root[data-theme] body.customer-page.dash.staff-page .customer-content :is(.lk-title, .s-view > .portal-panel:not([hidden], .is-off)) ~ .portal-panel > h2:first-child { font-size: 21px; }
+/* "All pages" on a phone: the tiles stand in the panel itself, without a frame around them. */
+@media (max-width: 720px) { html:root[data-theme] body.customer-page.dash.staff-page .s-side[popover] .s-tabs { align-items: end; padding: 0; border: 0; background: none; box-shadow: none; overflow: visible; } }
+/* Customers on a phone: the two buttons beside the title, the sentence under them. */
+@media (max-width: 760px) {
+  body.staff-page #customers .cd-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 8px; }
+  body.staff-page #customers .cd-head > div:first-child { display: contents; }
+  body.staff-page #customers .cd-head h2 { margin: 0; font-size: 24px; white-space: nowrap; }
+  body.staff-page #customers .cd-head p { grid-area: 2 / 1 / auto / -1; }
+  body.staff-page #customers .cd-head-side { grid-area: 1 / 2; flex-wrap: nowrap; }
+}
+
+/* ---------- The menu of a piece of work (staff-line-menu.js) ----------
+   The two main buttons, the status, the day, the people, and at the end what is needed less. --x, --y and --h come from the script. */
+html body.customer-page.dash.staff-page .cd-pop.lm { width: 304px; max-width: calc(100vw - 24px); max-height: var(--h, 70dvh); padding: 12px; border-radius: 20px; overscroll-behavior: contain; font-weight: 400; text-align: left; white-space: normal; cursor: default; }
+body.staff-page .cd-pop.lm:popover-open { gap: 12px; }
+body.staff-page .lm-head { display: grid; gap: 2px; padding: 2px 4px 0; }
+body.staff-page .lm-head strong { display: -webkit-box; overflow: hidden; color: var(--ink); font: 650 15px/1.3 var(--font); -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+body.staff-page .lm-head span { color: var(--d-ink-2); font-size: 13px; }
+body.staff-page .lm-main { display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; gap: 8px; }
+html body.customer-page.dash.staff-page .lm-main .button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; margin: 0; padding: 0 10px; }
+body.staff-page .lm svg { flex: none; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+body.staff-page .lm-part { display: grid; gap: 4px; min-width: 0; }
+body.staff-page .lm-label { margin: 0; padding: 0 4px; color: var(--d-ink-2); font: 600 12.5px/1.4 var(--font); }
+/* One of a few: the same sliding row as the tabs. */
+body.staff-page .lm-row { display: flex; gap: 2px; min-height: 40px; padding: 3px; border-radius: 13px; background: var(--g-fill); }
+html body.customer-page.dash.staff-page .lm-row > button { flex: 1 1 auto; min-width: 0; min-height: 34px; margin: 0; padding: 0 7px; border: 0; border-radius: 10px; background: none; color: var(--d-ink-2); font: 600 13px/1.15 var(--font); white-space: nowrap; cursor: pointer; }
+html body.customer-page.dash.staff-page .lm-row > button[aria-pressed="true"] { background: var(--g-selected); color: var(--g-selected-ink); box-shadow: 0 1px 4px rgb(0 0 0 / .14); }
+body.staff-page .lm-people { display: grid; }
+body.staff-page .lm-people[aria-busy="true"]:empty { min-height: 132px; }
+body.staff-page .lm-line { gap: 10px; width: 100%; min-height: 42px; padding: 5px 8px; }
+body.staff-page .lm-line > span:last-child { display: grid; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+body.staff-page .lm-line small { color: var(--d-ink-2); font: 500 12.5px/1.3 var(--font); }
+body.staff-page .lm-line > svg { width: 20px; height: 20px; margin: 0 4px; color: var(--d-ink-2); }
+body.staff-page .lm-people .lm-line > svg { margin: 0 6px; }
+body.staff-page .lm-line[aria-pressed="true"] { background: var(--cg-row); font-weight: 650; }
+body.staff-page .lm-line[aria-pressed="true"]::after { content: ''; flex: none; width: 6px; height: 11px; margin: -3px 6px 0 0; border: solid var(--g-accent-text, var(--d-accent)); border-width: 0 2.2px 2.2px 0; transform: rotate(45deg); }
+body.staff-page .lm-end { gap: 0; padding-top: 8px; border-top: 1px solid var(--d-line); }
+body.staff-page .lm-line[data-tone="bad"], body.staff-page .lm-line[data-tone="bad"] > svg { color: color-mix(in srgb, var(--d-bad) 82%, var(--ink)); }
+body.staff-page .lm-said { margin: 0; padding: 4px; font-size: 14px; }
+@media (hover: hover) and (pointer: fine) { html body.customer-page.dash.staff-page .lm-row > button:not([aria-pressed="true"]):hover { color: var(--ink); } }
+body.staff-page .lm button:focus-visible { outline: 2px solid var(--focus, var(--d-accent)); outline-offset: -2px; }
+@media (prefers-reduced-motion: no-preference) { body.staff-page .cd-pop.lm:popover-open { animation: pick-in .16s ease-out; } }
+@media (pointer: coarse), (max-width: 600px) {
+  body.staff-page .lm-line { min-height: 48px; }
+  body.staff-page .lm-row { min-height: 50px; }
+  html body.customer-page.dash.staff-page :is(.lm-row > button, .lm-main .button) { min-height: 44px; }
+}
+/* On a phone it is a sheet from the bottom. */
+@media (max-width: 600px) {
+  html body.customer-page.dash.staff-page .cd-pop.lm, html body.customer-page.dash.staff-page .cd-pop.lm[data-above] { inset: auto 0 0 0; width: 100%; max-width: none; max-height: 82dvh; padding: 18px 16px calc(14px + env(safe-area-inset-bottom)); border-width: 1px 0 0; border-radius: 26px 26px 0 0; }
+  html body.customer-page.dash.staff-page .cd-pop.lm::backdrop { background: var(--g-scrim, rgb(0 0 0 / .4)); }
+}
+@media (max-width: 600px) and (prefers-reduced-motion: no-preference) { body.staff-page .cd-pop.lm:popover-open { animation: d-sheet-in .24s var(--ease, ease-out); } }
+/* A task card has it at the right of its title. */
+body.staff-page .tk-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+body.staff-page .tk-top h4 { flex: 1; min-width: 0; }
+body.staff-page .tk-top .cd-drop-box { margin: -7px -8px -4px 0; }
+body.staff-page .wk-named > .cd-drop-box { flex: none; }
+body.staff-page .wk-named:has(> .cd-drop-box) > :nth-last-child(2) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+
+/* ---------- People (staff-animals.js) ----------
+   The picture of a teammate: an animal they chose, or their letters on a soft colour. */
+body.staff-page .pf { display: inline-grid; flex: none; place-items: center; width: 30px; height: 30px; overflow: hidden; border-radius: 10px; background: color-mix(in srgb, var(--k) 16%, var(--surface, transparent)); color: var(--k-text); font: 700 12px/1 var(--font); letter-spacing: 0; vertical-align: middle; }
+body.staff-page .pf[data-tone="violet"] { background: rgb(124 92 224 / .18); color: color-mix(in srgb, #7c5ce0 62%, var(--ink)); }
+body.staff-page .pf[data-tone="teal"] { background: rgb(20 150 150 / .18); color: color-mix(in srgb, #149696 58%, var(--ink)); }
+body.staff-page .pf[data-tone="rose"] { background: rgb(214 72 120 / .18); color: color-mix(in srgb, #d64878 62%, var(--ink)); }
+body.staff-page .pf.is-none { background: var(--g-fill); color: var(--d-ink-2); }
+body.staff-page .pf.is-none svg { width: 18px; height: 18px; }
+body.staff-page .pf[data-animal] svg { display: block; width: 100%; height: 100%; fill: revert-layer; stroke: none; }
+body.staff-page .pf.is-fill { width: 100%; height: 100%; border-radius: inherit; background: none; color: inherit; font: inherit; }
+html:root[data-theme] body.customer-page.dash.staff-page .c-user .c-avatar { overflow: hidden; border-radius: 11px; }
+body.staff-page .pf-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
+body.staff-page .pf-line > .pf { width: 24px; height: 24px; border-radius: 8px; font-size: 10px; }
+body.staff-page h3.pf-line > .pf { width: 32px; height: 32px; border-radius: 11px; font-size: 12px; }
+body.staff-page .pick-line:has(> .pf) { grid-template-columns: auto minmax(0, 1fr); column-gap: 10px; padding-left: 32px; }
+body.staff-page .pick-line > .pf { grid-row: 1 / span 2; align-self: center; }
+/* The choice of a picture. */
+body.staff-page .pf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: 10px; margin: 14px 0; }
+html body.customer-page.dash.staff-page .pf-grid > button { display: grid; justify-items: center; gap: 6px; min-height: 0; margin: 0; padding: 10px 4px 8px; border: 2px solid transparent; border-radius: 20px; background: var(--g-fill); color: var(--ink); font: 600 13px/1.2 var(--font); cursor: pointer; }
+body.staff-page .pf-grid .pf { width: 60px; height: 60px; border-radius: 18px; font-size: 20px; }
+html body.customer-page.dash.staff-page .pf-grid > button[aria-pressed="true"] { border-color: var(--k); }
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) { body.staff-page .pf-grid .pf { transition: transform .2s var(--ease, ease); } body.staff-page .pf-grid > button:hover .pf { transform: scale(1.08) rotate(-3deg); } }

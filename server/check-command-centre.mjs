@@ -689,6 +689,7 @@ console.log('Passed Today and Customers with real amounts of data: sent dates, r
     const look = async (text) => {
       page.document.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'k', ctrlKey: true }));
       await page.settle();
+      await page.until(() => !/Loading customers/.test(page.document.querySelector('.d-palette').textContent), 'customers and leads'); // a busy computer answers later
       if (text) box().write(text);
       return found();
     };

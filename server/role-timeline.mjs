@@ -92,7 +92,7 @@ async function timelineEntries(base, { customer, role = null, before = null, top
     read(['messages'], `SELECT r.created_at AS at, s.id, r.reply AS text, r.actor_email AS who, s.match_id AS role FROM support_messages s JOIN support_replies r ON r.message_id = s.id WHERE s.candidate_id = ?1 AND (?2 IS NULL OR s.match_id = ?2)`),
     role ? [] : read(['messages'], 'SELECT i.starts_at AS at, i.kind, i.status, i.duration_min AS minutes, i.assignee_email AS who FROM intro_calls i WHERE i.candidate_id = ?1 AND ?2 IS NULL'),
     read(['team'], `SELECT t.created_at AS at, t.id, t.title, t.created_by AS who, 0 AS done FROM staff_tasks t WHERE t.candidate_id = ?1 AND (?2 IS NULL OR t.match_id = ?2)
-      UNION ALL SELECT t.done_at, t.id, t.title, COALESCE(t.done_by, ''), 1 FROM staff_tasks t WHERE t.candidate_id = ?1 AND (?2 IS NULL OR t.match_id = ?2) AND t.done_at IS NOT NULL`),
+      UNION ALL SELECT t.done_at, t.id, t.title, COALESCE(t.done_by, ''), CASE WHEN t.done_by IS NULL AND EXISTS (SELECT 1 FROM staff_activity x WHERE x.subject_id = t.id AND x.action IN ${WORK_STORY_LINES} AND x.occurred_at = t.done_at AND x.details = '${WORK_DISMISSED}') THEN 2 ELSE 1 END FROM staff_tasks t WHERE t.candidate_id = ?1 AND (?2 IS NULL OR t.match_id = ?2) AND t.done_at IS NOT NULL`),
     role ? [] : read(['service'], 'SELECT x.expires_on AS at, x.service FROM customer_services x WHERE x.candidate_id = ?1 AND ?2 IS NULL AND x.removed_at IS NULL'),
     timelineLog(db, { customer, role, before, topic }, ends),
   ]);
@@ -147,7 +147,7 @@ async function timelineEntries(base, { customer, role = null, before = null, top
   for (const row of replies) add('messages', row, 'Reply to the customer', { text: row.text, who: timelineWho(row.who), ref: messagesTab });
   const callName = (kind) => (kind === 'session' ? 'Session' : 'Call');
   for (const row of calls) if (row.at < moment) add('messages', row, callName(row.kind) + (row.status === 'cancelled' ? ' cancelled' : row.status === 'no_show' || row.status === 'no-show' ? ': the customer did not come' : ''), { who: timelineWho(row.who), text: row.minutes + ' minutes', kind: row.status === 'cancelled' ? 'bad' : '' });
-  for (const row of tasks) add('team', row, (row.done ? 'Task done: ' : 'Task made: ') + row.title, { who: timelineWho(row.who), kind: row.done ? 'good' : '', ref: '#tasks?task=' + encodeURIComponent(row.id) });
+  for (const row of tasks) add('team', row, (['Task made: ', 'Task done: ', 'Task dismissed: '][row.done]) + row.title, { who: timelineWho(row.who), kind: row.done === 1 ? 'good' : '', ref: '#tasks?task=' + encodeURIComponent(row.id) });
   for (const row of services) if (row.at < at) add('service', row, 'Service ended: ' + (SERVICE_ACCESS.get(row.service) || row.service), { kind: 'warn' });
   for (const line of log) {
     // Who decided, or what changed, stands with the record of that moment already.

@@ -135,7 +135,7 @@ function recTagList(value) {
 }
 
 async function recTeamEmails(env) {
-  return new Set((await crmTeam(env)).map((person) => person.email));
+  return await teamAccounts(env);
 }
 
 async function recOwner(env, value) {

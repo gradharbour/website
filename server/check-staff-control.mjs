@@ -541,6 +541,7 @@ try {
       assert.deepEqual(asks(page, from), [], 'the line comes from the answer, without another question');
       assert.equal(await page.run('document.activeElement.dataset.id'), 'c002:lead', 'the keyboard is back at the name');
       // The filter, then many at once.
+      if (size === 'phone') await page.click('.ctl-customers .crm-filters'); // folded away on a phone
       await page.pick('.ctl-customers select[name=lead]', 'mate@example.com');
       await page.until("document.querySelectorAll('tr[data-customer]').length === 2");
       await page.pick('.ctl-customers select[name=lead]', 'nobody');

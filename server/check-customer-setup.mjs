@@ -73,6 +73,22 @@ await call('/api/staff/customers', { method: 'POST', headers: person('stranger')
 await call('/api/staff/customers', { method: 'POST', headers: admin, data: { email: 'riya@example.com', name: 'Riya Test', channel: 'carrier-pigeon' } }, 422);
 await call('/api/staff/customers', { method: 'POST', headers: admin, data: { email: 'not-an-email', name: 'Riya Test', channel: 'whatsapp-call' } }, 422);
 assert.equal(take().length, 0);
+// Our own mailbox is never a customer (Akshay, 28 Dec 2026): not added by the team, no dashboard when it logs in, and an account it already
+// had is shown as a team account, gets no service, and its name is written in any way.
+{
+  const ours = person('ours', 'GradHarbour@gmail.com'), count = () => sql.prepare('SELECT COUNT(*) AS n FROM candidates').get().n, before = count();
+  assert.match((await call('/api/staff/customers', { method: 'POST', headers: admin, data: { email: 'GradHarbour@gmail.com', name: 'Our Mailbox', channel: 'email' } }, 422)).error, /company mailbox/);
+  assert.equal((await call('/api/session', { headers: ours })).user.isCompany, true);
+  assert.equal((await call('/api/session', { headers: person('riya') })).user.isCompany, undefined);
+  for (const [path, method] of [['/api/account', 'POST'], ['/api/dashboard', 'GET'], ['/api/application-service', 'GET'], ['/api/support', 'GET']]) assert.match((await call(path, { method, headers: ours }, 403)).error, /company mailbox/);
+  assert.equal(count(), before, 'nothing was made');
+  sql.prepare("INSERT INTO candidates (id, email, created_at) VALUES ('ours', 'gradharbour@gmail.com', ?)").run(at);
+  const row = (await call('/api/staff/progress', { headers: owner })).customers.find(({ id }) => id === 'ours');
+  assert.deepEqual([row.team, row.onPlan], [true, false]);
+  assert.match((await call('/api/staff/candidates/ours/services', { method: 'POST', headers: owner, data: { service: 'application-support', purchasedOn: at.slice(0, 10), expiresOn: at.slice(0, 10) } }, 422)).error, /company mailbox/);
+  sql.exec("DELETE FROM candidates WHERE id = 'ours'");
+  take();
+}
 
 const created = await call('/api/staff/customers', { method: 'POST', headers: admin,
   data: { email: ' Riya@Example.com ', name: 'Riya Test', channel: 'whatsapp-call', note: 'Paid on the call, wants Data Analyst roles' } }, 201);

@@ -322,12 +322,11 @@ body.gh-public.gh-v3 .v6-copy .button { min-height: 52px; padding-inline: 26px; 
 /* Home: the dashboard picture sits in a white frame, and its corners follow the frame's */
 body.gh-public.gh-v3 .v3-get-copy h2 { font-size: clamp(28px, 3.4vw, 44px); letter-spacing: -.03em; }
 body.gh-public.gh-v3 .v3-get-copy .v3-list { font-size: 18px; }
-@media (min-width: 768px) {
-  body.gh-public.gh-v3 .v3-shot { padding: 10px; overflow: visible; }
-  body.gh-public.gh-v3 .v3-shot > picture { --nest-gap: 10px; overflow: hidden; }
-  body.gh-public.gh-v3 .v3-shot > picture > img { --nest-gap: 10px; }
-  body.gh-public.gh-v3 .v3-shot .v3-tag { inset: auto auto -15px 28px; } /* on the edge of the frame, so it covers nothing of the picture */
-}
+body.gh-public.gh-v3 .v3-shot { padding: 10px; overflow: visible; }
+body.gh-public.gh-v3 .v3-shot > picture { --nest-gap: 10px; overflow: hidden; }
+body.gh-public.gh-v3 .v3-shot > picture > img { --nest-gap: 10px; }
+body.gh-public.gh-v3 .v3-shot .v3-tag { inset: auto auto -15px 28px; } /* on the edge of the frame, so it covers nothing of the picture */
+@media (max-width: 767px) { body.gh-public.gh-v3 .v3-shot { padding: 7px; } }
 
 /* Home: services. The main one is the blue card, so the eye lands there first */
 body.gh-public.gh-v3 .v7-plan { padding: 24px; }

@@ -643,7 +643,7 @@ html body.customer-page.dash.staff-page .pick-chip button { position: relative; 
 body.staff-page .pick-chip:not(:has(button)) { padding-right: 11px; }
 @media (hover: hover) { html body.customer-page.dash.staff-page .pick-chip button:hover { color: var(--ink); } }
 /* Open it floats: beside its box (--x, --y, --w and --h from staff-pick.js). */
-body.staff-page .pick-pop { position: fixed; inset: var(--y, 0) auto auto var(--x, 0); width: var(--w, 280px); max-height: var(--h, 380px); margin: 0; padding: 6px 6px 0; overflow: hidden; }
+body.staff-page .pick-pop { position: fixed; inset: var(--y, 0) auto auto var(--x, 0); width: var(--w, 280px); height: auto; max-height: var(--h, 380px); margin: 0; padding: 6px 6px 0; overflow: hidden; }
 /* Above its box it keeps its height (--open) while fewer lines are left, so the search does not move under the fingers. */
 body.staff-page .pick-pop[data-above] { inset: auto auto var(--y, 0) var(--x, 0); min-height: min(var(--open, 0px), var(--h, 380px)); }
 body.staff-page .pick-pop:popover-open { display: flex; flex-direction: column; }

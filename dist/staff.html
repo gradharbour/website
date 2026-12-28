@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <style>@media (prefers-reduced-motion: no-preference) and (scripting: enabled) { @view-transition { navigation: auto; } }</style>
-<meta name="robots" content="noindex"><meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
-<title>GradHarbour operations</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png"><script src="theme.js"></script><script src="/staff-side.js"></script>
+<meta name="robots" content="noindex"><meta name="format-detection" content="telephone=no, date=no, address=no, email=no"><meta name="chrome" content="nointentdetection"><meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<title>GradHarbour operations</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png"><script src="theme.js"></script><script src="/dash-colour.js"></script><script src="/staff-side.js"></script>
 <link rel="stylesheet" href="hirebridge.css"><link rel="stylesheet" href="portal.css"><link rel="stylesheet" href="/funnel.css"><link rel="stylesheet" href="/dash.css"><link rel="stylesheet" href="/customer-v2.css"><link rel="stylesheet" href="/dash-premium.css"><link rel="stylesheet" href="/dash-polish.css"><link rel="stylesheet" href="/staff-premium.css"><link rel="stylesheet" href="/staff-crm.css">
 <link rel="stylesheet" href="/staff-customers.css"><link rel="stylesheet" href="/staff-jobs-found.css"><link rel="stylesheet" href="/staff-control.css"><link rel="stylesheet" href="/staff-work.css"><link rel="stylesheet" href="/timeline.css"><link rel="stylesheet" href="/staff-outreach.css"><link rel="stylesheet" href="/staff-charts.css">
 <script defer src="/account-menu.js"></script>
@@ -21,6 +21,7 @@
 <script type="module" src="/staff-jobs-found.js"></script>
 <script type="module" src="/staff-hiring-contacts.js"></script>
 <script type="module" src="/staff-reporting.js"></script>
+<script type="module" src="/dash-colour-pick.js"></script>
 <script type="module" src="/staff-launch.js"></script>
 <script type="module" src="/staff-alerts.js"></script>
 <script type="module" src="staff-command.js"></script>
@@ -29,16 +30,19 @@
 <script type="module" src="/compact.js"></script>
   <link rel="stylesheet" href="/harbour.css">
   <link rel="stylesheet" href="/staff-harbour.css">
+  <link rel="stylesheet" href="/customer-board.css">
+  <link rel="stylesheet" href="/dash-colours.css">
+  <link rel="stylesheet" href="/staff-look.css">
   <link rel="stylesheet" href="/glass.css">
 </head>
 <body class="portal-page customer-page staff-page dash">
 <a class="skip-link" href="#main">Skip to content</a>
 <header class="topbar c-top s-top"><div class="shell nav-row c-top-row">
   <a class="wordmark" href="/staff" aria-label="GradHarbour operations"><img src="/logo-76.png" width="36" height="36" alt="">GradHarbour<span class="s-badge" aria-hidden="true">Ops</span></a>
+  <button type="button" class="s-seek" id="s-search" aria-label="Search or run" data-need="ops" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg><span aria-hidden="true">Search customers, jobs and pages</span><kbd aria-hidden="true">Ctrl K</kbd></button>
   <div class="nav-actions c-top-actions">
     <div class="c-icons" role="group" aria-label="Quick actions">
       <button type="button" class="c-icon-btn" data-theme-toggle data-tip="Light or dark"><span class="theme-icon" aria-hidden="true"></span><span class="theme-label c-sr">Dark</span></button>
-      <button type="button" class="c-icon-btn" id="s-search" aria-label="Search or run" data-tip="Search or run (Ctrl K)" data-need="ops" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg></button>
       <button type="button" class="c-icon-btn" id="s-help" aria-label="Keyboard shortcuts" data-tip="Shortcuts (?)" data-need="ops" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M7 10h.01M11 10h.01M15 10h.01M8 14h8"/></svg></button>
       <button type="button" class="c-icon-btn" id="s-bell" aria-label="Notifications" aria-expanded="false" data-tip="Notifications" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 1.5H5zM10 20.5h4"/></svg><span class="s-bell-n" aria-hidden="true" hidden></span></button>
     </div>
@@ -53,6 +57,8 @@
 <div class="c-menu-head" aria-hidden="true"><strong data-menu-name></strong><span data-menu-email></span></div>
 <a role="menuitem" href="/dashboard" data-need="team" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>Graduate portal</a>
 <button role="menuitem" type="button" data-theme-toggle><span class="theme-icon" aria-hidden="true"></span><span><span class="theme-label">Dark</span> mode</span></button>
+<button role="menuitem" type="button" data-colour-open><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5a8.5 8.5 0 1 0 0 17c1.4 0 2-.9 2-1.9 0-1.5-1.2-1.8-1.2-3 0-1 .8-1.6 1.9-1.6h2.1c2.2 0 3.7-1.5 3.7-3.6 0-4-3.8-6.9-8.5-6.9z"/><path d="M7.7 12.2h.01M9.7 8.2h.01M14.3 8.2h.01"/></svg>Colour</button>
+<button role="menuitem" type="button" data-need="tasks" id="staff-picture" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9.5 4.5 4l5 2.6a9 9 0 0 1 5 0l5-2.6L19 9.5c1 5.5-2.5 10.5-7 10.5s-8-5-7-10.5z"/><path d="M9 12h.01M15 12h.01M11 15.5h2"/></svg>My picture</button>
 <a role="menuitem" href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11 12 4l8 7"/><path d="M6 10v10h12V10"/></svg>Back to website</a>
 <hr role="separator">
 <form id="staff-signout" method="post" action="/api/auth/sign-out" target="_top" hidden><button role="menuitem" class="c-menu-signout" type="submit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h5v16h-5"/><path d="M10 8l-4 4 4 4"/><path d="M6 12h10"/></svg>Log out</button></form>
@@ -63,22 +69,22 @@
 <div class="s-frame">
 <aside class="s-side" id="staff-side" aria-label="Operations menu">
   <nav class="c-tabs s-tabs" id="staff-tabs" aria-label="Operations" hidden>
-    <a href="#my-work" data-need="tasks" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 6.5 1.4 1.4L8 5.2M4 12.3l1.4 1.4L8 11M4 18.1l1.4 1.4 2.6-2.7"/><path d="M11.5 6.5H20M11.5 12.3H20M11.5 18.1H20"/></svg><span class="s-tab-name">My work</span></a>
-    <a href="#today" data-need="ops" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M8 3v4M16 3v4M3.5 10h17"/><path d="M8 14h3v3H8z"/></svg><span class="s-tab-name">Overview</span></a>
-    <a href="#pipeline" data-need="ops" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="4.5" height="16" rx="1.5"/><rect x="9.75" y="4" width="4.5" height="12" rx="1.5"/><rect x="16" y="4" width="4.5" height="8" rx="1.5"/></svg><span class="s-tab-name">Pipeline</span></a>
-    <a href="#customers" data-need="ops" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2.5 9.5 9.5-4.5 9.5 4.5-9.5 4.5z"/><path d="M6.5 11.5v4.2c1.6 1.5 3.4 2.3 5.5 2.3s3.9-.8 5.5-2.3v-4.2"/><path d="M21.5 9.5v5"/></svg><span class="s-tab-name">Customers</span></a>
-    <a href="#contacts" data-need="ops" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3.5" width="16" height="17" rx="3"/><circle cx="12" cy="10" r="2.8"/><path d="M7.5 17.5c.8-2.2 2.4-3.4 4.5-3.4s3.7 1.2 4.5 3.4"/></svg><span class="s-tab-name">Contacts</span></a>
-    <a href="#jobs-found" data-need="ops" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5M8.5 11h5M11 8.5v5"/></svg><span class="s-tab-name">Jobs found</span></a>
-    <a href="#apply-queue" data-need="apply" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3.5" width="16" height="17" rx="3"/><path d="M8 8h8M8 12h8M8 16h5"/></svg><span class="s-tab-name">Apply queue</span></a>
-    <a href="#hiring-contacts" data-need="ops" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="3"/><path d="m4 7 8 6 8-6"/></svg><span class="s-tab-name">Hiring contacts</span></a>
-    <a href="#messages" data-need="bookings" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 13.5h4.5l1.5 2.5h5l1.5-2.5h4.5"/><path d="M5.5 5h13l2 8.5V19a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1v-5.5z"/></svg><span class="s-tab-name">Messages</span></a>
-    <a href="#tasks" data-need="tasks" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="m8.5 12.2 2.4 2.4 4.6-5"/></svg><span class="s-tab-name">Tasks</span></a>
-    <a href="#workflow" data-need="workflow" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.5" cy="6" r="2.5"/><circle cx="18.5" cy="12" r="2.5"/><circle cx="5.5" cy="18" r="2.5"/><path d="M8 6h3.5a3 3 0 0 1 3 3v.5M8 18h3.5a3 3 0 0 0 3-3v-.5M14.5 12H16"/></svg><span class="s-tab-name">Workflow</span></a>
-    <a href="#whatsapp" data-need="bookings" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 19.5l1.2-3.6A8 8 0 1 1 8.3 18.4z"/><path d="M9 9.5c0 3 2.5 5.5 5.5 5.5"/></svg><span class="s-tab-name">WhatsApp</span></a>
-    <a href="#growth" data-need="ops" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3.5 16.5 5.5-5.5 4 4 7.5-7.5"/><path d="M15 7.5h5.5V13"/></svg><span class="s-tab-name">Growth</span></a>
-    <a href="#team" data-need="audit" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8.5" r="3.5"/><path d="M3 19.5c.6-3.4 3-5.5 6-5.5s5.4 2.1 6 5.5"/><path d="M15.5 5.2a3.5 3.5 0 0 1 0 6.6M21 19.5c-.4-2.6-1.8-4.4-3.8-5.2"/></svg><span class="s-tab-name">Team</span></a>
-    <a href="#settings" data-need="settings" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg><span class="s-tab-name">Settings</span></a>
-    <a href="#control" data-need="service" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3 5.5 13.5h5.5L10 21l8-10.5h-5.5z"/></svg><span class="s-tab-name">Control</span></a>
+    <a href="#my-work" data-group="Today" data-head="Today" data-need="tasks" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 6.5 1.4 1.4L8 5.2M4 12.3l1.4 1.4L8 11M4 18.1l1.4 1.4 2.6-2.7"/><path d="M11.5 6.5H20M11.5 12.3H20M11.5 18.1H20"/></svg><span class="s-tab-name">My work</span></a>
+    <a href="#today" data-group="Today" data-need="ops" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M8 3v4M16 3v4M3.5 10h17"/><path d="M8 14h3v3H8z"/></svg><span class="s-tab-name">Overview</span></a>
+    <a href="#messages" data-group="Today" data-need="bookings" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 13.5h4.5l1.5 2.5h5l1.5-2.5h4.5"/><path d="M5.5 5h13l2 8.5V19a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1v-5.5z"/></svg><span class="s-tab-name">Messages</span></a>
+    <a href="#tasks" data-group="Today" data-need="tasks" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="m8.5 12.2 2.4 2.4 4.6-5"/></svg><span class="s-tab-name">Tasks</span></a>
+    <a href="#whatsapp" data-group="Today" data-need="bookings" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 19.5l1.2-3.6A8 8 0 1 1 8.3 18.4z"/><path d="M9 9.5c0 3 2.5 5.5 5.5 5.5"/></svg><span class="s-tab-name">WhatsApp</span></a>
+    <a href="#customers" data-group="Customers" data-head="Customers" data-need="ops" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2.5 9.5 9.5-4.5 9.5 4.5-9.5 4.5z"/><path d="M6.5 11.5v4.2c1.6 1.5 3.4 2.3 5.5 2.3s3.9-.8 5.5-2.3v-4.2"/><path d="M21.5 9.5v5"/></svg><span class="s-tab-name">Customers</span></a>
+    <a href="#pipeline" data-group="Customers" data-need="ops" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="4.5" height="16" rx="1.5"/><rect x="9.75" y="4" width="4.5" height="12" rx="1.5"/><rect x="16" y="4" width="4.5" height="8" rx="1.5"/></svg><span class="s-tab-name">Pipeline</span></a>
+    <a href="#contacts" data-group="Customers" data-need="ops" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3.5" width="16" height="17" rx="3"/><circle cx="12" cy="10" r="2.8"/><path d="M7.5 17.5c.8-2.2 2.4-3.4 4.5-3.4s3.7 1.2 4.5 3.4"/></svg><span class="s-tab-name">Contacts</span></a>
+    <a href="#jobs-found" data-group="Jobs" data-head="Jobs" data-need="ops" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5M8.5 11h5M11 8.5v5"/></svg><span class="s-tab-name">Jobs found</span></a>
+    <a href="#apply-queue" data-group="Jobs" data-need="apply" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3.5" width="16" height="17" rx="3"/><path d="M8 8h8M8 12h8M8 16h5"/></svg><span class="s-tab-name">Apply queue</span></a>
+    <a href="#hiring-contacts" data-group="Jobs" data-need="ops" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="3"/><path d="m4 7 8 6 8-6"/></svg><span class="s-tab-name">Hiring contacts</span></a>
+    <a href="#growth" data-group="Company" data-head="Company" data-need="ops" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3.5 16.5 5.5-5.5 4 4 7.5-7.5"/><path d="M15 7.5h5.5V13"/></svg><span class="s-tab-name">Growth</span></a>
+    <a href="#workflow" data-group="Company" data-need="workflow" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.5" cy="6" r="2.5"/><circle cx="18.5" cy="12" r="2.5"/><circle cx="5.5" cy="18" r="2.5"/><path d="M8 6h3.5a3 3 0 0 1 3 3v.5M8 18h3.5a3 3 0 0 0 3-3v-.5M14.5 12H16"/></svg><span class="s-tab-name">Workflow</span></a>
+    <a href="#team" data-group="Company" data-need="audit" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8.5" r="3.5"/><path d="M3 19.5c.6-3.4 3-5.5 6-5.5s5.4 2.1 6 5.5"/><path d="M15.5 5.2a3.5 3.5 0 0 1 0 6.6M21 19.5c-.4-2.6-1.8-4.4-3.8-5.2"/></svg><span class="s-tab-name">Team</span></a>
+    <a href="#settings" data-group="Company" data-need="settings" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg><span class="s-tab-name">Settings</span></a>
+    <a href="#control" data-group="Company" data-need="service" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3 5.5 13.5h5.5L10 21l8-10.5h-5.5z"/></svg><span class="s-tab-name">Control</span></a>
   </nav>
   <div class="s-side-end"><button type="button" class="s-side-toggle" id="staff-side-toggle"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M9.5 4.5v15"/><path class="s-chev" d="m15.5 10-2 2 2 2"/></svg><span class="s-tab-name">Collapse menu</span></button><button type="button" class="s-side-arrange" id="staff-side-arrange" aria-label="Arrange the menu" data-tip="Arrange the menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M8 19l-3-3M8 19l3-3M16 19V5M16 5l-3 3M16 5l3 3"/></svg></button></div>
 </aside>
@@ -109,7 +115,7 @@
 <div class="s-view" id="customers" data-need="ops" hidden>
 <section class="portal-panel cd" id="customer-progress" data-need="ops" hidden aria-labelledby="customer-progress-title">
   <div class="cd-head"><div><h2 id="customer-progress-title" data-help="customers">Customers</h2><p>Press a name to see their jobs, CVs, details, services and emails, and to work for them.</p></div>
-    <div class="cd-head-side"><button class="button primary compact" id="cd-new-open" type="button">New customer</button><button class="button secondary compact" id="refresh-progress" type="button">Refresh</button></div></div>
+    <div class="cd-head-side"><button class="button primary compact" id="cd-new-open" type="button">New customer</button><button class="button secondary compact lk-refresh" id="refresh-progress" type="button">Refresh</button></div></div>
   <div id="cd-new"></div>
   <p id="progress-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <div class="cb-bar"><div class="cd-seg cd-view" role="group" aria-label="View"><button type="button" id="cd-view-dashboard" aria-pressed="true">Dashboard</button><button type="button" id="cd-view-cards" aria-pressed="false">Cards</button><button type="button" id="cd-view-table" aria-pressed="false">Table</button></div>
@@ -155,22 +161,24 @@
 <section class="portal-panel aq-panel" id="aq-root"></section>
 </div>
 <div class="s-view" id="hiring-contacts" data-need="ops" hidden>
-<div class="hp-line"><div class="or-bar" id="outreach-bar"></div><span data-help="hr-emails"></span></div>
+<h2 class="lk-title" data-help="hr-emails">Hiring contacts</h2>
+<div class="or-bar" id="outreach-bar"></div>
 <section class="portal-panel" id="outreach-panel" aria-label="HR emails"></section>
 <section class="portal-panel is-off" id="hc-root" aria-label="By role"></section>
 </div>
 <div class="s-view" id="messages" data-need="bookings" hidden>
+<h2 class="lk-title" data-help="messages">Messages</h2>
 <div class="hp-line"><div class="crm-seg crm-switch" id="message-switch" role="group" aria-label="Messages to show">
   <button type="button" data-panel="unified-inbox" aria-pressed="true"><span class="crm-long">All in one</span><span class="crm-short">All</span></button>
   <button type="button" data-panel="enquiries" aria-pressed="false"><span>Website</span><span class="crm-col-count" hidden></span></button>
   <button type="button" data-panel="inbox" aria-pressed="false" data-need="ops" hidden><span>Support</span><span class="crm-col-count" hidden></span></button>
   <button type="button" data-panel="mail-drafts" aria-pressed="false" data-need="ops" hidden><span class="crm-long">Emails to approve</span><span class="crm-short">Approve</span><span class="crm-col-count" hidden></span></button>
   <button type="button" data-panel="employer-emails" aria-pressed="false" data-need="ops" hidden><span class="crm-long">Employer emails</span><span class="crm-short">Employers</span><span class="crm-col-count" hidden></span></button>
-</div><span data-help="messages"></span></div>
+</div></div>
 <section class="portal-panel" id="unified-inbox" aria-label="All in one" data-need="bookings" hidden></section>
 <section class="portal-panel is-off" id="enquiries" aria-labelledby="enquiries-title">
   <h2 id="enquiries-title">Website</h2><p>Every form on the website. Answer in Gmail or on WhatsApp, then press Mark replied.</p>
-  <button class="button secondary" id="refresh-enquiries" type="button">Refresh</button>
+  <button class="button secondary lk-refresh" id="refresh-enquiries" type="button">Refresh</button>
   <form class="crm-toolbar" id="enquiry-filters" role="search" aria-label="Filter website messages">
     <label class="crm-grow">Search<input type="search" id="enquiry-search" maxlength="100" autocomplete="off"></label>
     <span id="enquiry-dates"></span>
@@ -192,7 +200,7 @@
 </section>
 <section class="portal-panel is-off" id="mail-drafts" data-need="ops" hidden aria-labelledby="drafts-title">
   <h2 id="drafts-title">Emails to approve</h2><p>Emails to customers wait here. Read each one, change it if needed, then send or discard it.</p>
-  <button class="button secondary" id="refresh-drafts" type="button">Refresh</button>
+  <button class="button secondary lk-refresh" id="refresh-drafts" type="button">Refresh</button>
   <p id="draft-sender" class="portal-feedback" role="status" hidden></p>
   <p id="draft-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <ul id="mail-drafts-list" class="portal-list" data-compact="6"></ul>
@@ -205,14 +213,14 @@
 </section>
 <section class="portal-panel is-off" id="employer-emails" data-need="ops" hidden aria-labelledby="employer-emails-title">
   <h2 id="employer-emails-title" data-help="employer-emails">Employer emails</h2><p>Answers from employers, out of the customers' job mailboxes. A clear one moves its role by itself. These need a person.</p>
-  <button class="button secondary" id="refresh-employer-emails" type="button">Refresh</button>
+  <button class="button secondary lk-refresh" id="refresh-employer-emails" type="button">Refresh</button>
   <p id="employer-emails-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <ul id="employer-emails-list" class="portal-list" data-compact="6"></ul>
   <details class="s-fold crm-done" id="employer-emails-fold" hidden><summary>Answered lately</summary><ul id="employer-emails-done" class="portal-list" data-compact="6"></ul></details>
 </section>
 <section class="portal-panel is-off" id="inbox" data-need="ops" hidden aria-labelledby="support-title">
   <h2 id="support-title">Support</h2><p>Customers wrote these in their dashboard or by email to support@gradharbour.com.</p>
-  <button class="button secondary" id="refresh-support" type="button">Refresh</button>
+  <button class="button secondary lk-refresh" id="refresh-support" type="button">Refresh</button>
   <div class="crm-seg" id="support-whose" role="group" aria-label="Whose messages"><button type="button" data-whose="" aria-pressed="true">Everybody</button><button type="button" data-whose="mine" aria-pressed="false">Mine</button></div>
   <p id="inbox-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <ul id="staff-support" class="portal-list" data-compact="6" data-compact-pager="more-support"></ul>
@@ -224,6 +232,7 @@
 <section class="portal-panel" id="task-work">
   <h2 data-help="tasks">Tasks</h2><p>Open a task to change it<span class="crm-drag" id="task-drag">, or drag it to another column</span>.</p>
   <button class="button primary" id="new-task" type="button">New task</button>
+  <button class="button secondary compact lk-refresh" id="refresh-tasks" type="button">Refresh</button>
   <form class="crm-toolbar" id="task-filters" role="search" aria-label="Filter tasks">
     <div class="crm-seg crm-stay" id="task-views" role="group" aria-label="Show tasks as"><button type="button" data-view="board" aria-pressed="true">Board</button><button type="button" data-view="list" aria-pressed="false">List</button><button type="button" data-view="calendar" aria-pressed="false">Calendar</button></div>
     <label class="crm-grow">Search<input type="search" id="task-search" maxlength="100" autocomplete="off"></label>
@@ -232,7 +241,7 @@
       <span class="crm-custom" id="task-due-custom" hidden><label>From<input type="date" id="task-due-from" min="2020-01-01" max="2100-12-31"></label><label>To<input type="date" id="task-due-to" min="2020-01-01" max="2100-12-31"></label></span></div>
     <label>Project<select id="task-project"></select></label>
   </form>
-  <div class="crm-row"><p id="task-counts" class="crm-counts"></p><button class="button secondary compact" id="refresh-tasks" type="button">Refresh</button></div>
+  <div class="crm-row"><p id="task-counts" class="crm-counts"></p></div>
   <p id="task-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <div id="task-board" class="crm-board" role="group" aria-label="Tasks by status"></div>
   <div id="task-calendar" role="group" aria-label="Task calendar" hidden></div>
@@ -251,7 +260,7 @@
 <div class="s-view" id="workflow" data-need="workflow" hidden>
 <section class="portal-panel" id="workflow-steps">
   <h2 data-help="workflow">Workflow</h2><p>Each step from first enquiry to interview, for the whole team or one customer.</p>
-  <button class="button secondary" id="refresh-workflow" type="button">Refresh steps</button>
+  <button class="button secondary lk-refresh" id="refresh-workflow" type="button">Refresh steps</button>
   <div class="crm-row wf-head">
     <label class="wf-customer" for="wf-customer">Workflow for <select id="wf-customer"><option value="">Whole team</option></select></label>
     <div class="wf-switch" role="group" aria-label="Show the steps as"><button type="button" id="wf-view-canvas" aria-pressed="true">Canvas</button><button type="button" id="wf-view-table" aria-pressed="false">Table</button></div></div>
@@ -300,7 +309,7 @@
 <div class="s-view" id="whatsapp" data-need="bookings" hidden>
 <section class="portal-panel" id="wa-inbox">
   <h2 data-help="whatsapp">WhatsApp</h2><p id="wa-counts" class="crm-counts" aria-live="polite"></p>
-  <button class="button secondary" id="wa-refresh" type="button">Refresh</button>
+  <button class="button secondary lk-refresh" id="wa-refresh" type="button">Refresh</button>
   <div class="crm-toolbar harbour-inbox-tools" role="search" aria-label="Filter chats">
     <label class="crm-grow">Search<input id="wa-search" type="search" maxlength="120" autocomplete="off"></label>
     <div class="crm-seg" id="wa-filter" role="group" aria-label="Show chats"><button type="button" data-filter="open" aria-pressed="true">Need the team</button><button type="button" data-filter="mine" aria-pressed="false">Mine</button><button type="button" data-filter="all" aria-pressed="false">All</button></div>
@@ -350,7 +359,7 @@
 <div class="s-view" id="growth" data-need="ops" hidden>
 <section class="portal-panel" id="funnel" data-need="ops" hidden>
   <h2 data-help="growth">Calls and follow-ups</h2><p>Say how each call went, and get back to the people listed under Follow up today.</p>
-  <button class="button secondary" id="refresh-funnel" type="button">Refresh calls</button>
+  <button class="button secondary lk-refresh" id="refresh-funnel" type="button">Refresh calls</button>
   <p id="funnel-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <div class="growth-pair">
     <div><h3>Calls waiting for an outcome</h3><ul id="funnel-calls" class="portal-list" data-compact="5"></ul></div>
@@ -370,7 +379,7 @@
 </section>
 <section class="portal-panel" id="leads" data-need="ops" hidden>
   <h2>Leads pipeline</h2><p>Drag a card to its next stage, or open it. Every open lead needs a next step.</p>
-  <button class="button secondary" id="refresh-leads" type="button">Refresh leads</button>
+  <button class="button secondary lk-refresh" id="refresh-leads" type="button">Refresh leads</button>
   <div class="crm-toolbar"><span id="lead-dates"></span><p id="lead-summary" class="crm-counts"></p></div>
   <p id="lead-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <div id="lead-board" class="crm-board" data-compact-lists="4" aria-label="Leads by stage"></div>
@@ -378,7 +387,7 @@
 </section>
 <section class="portal-panel" id="channels" data-need="ops" hidden>
   <h2>Where leads come from</h2><p>Website forms by channel, read from tracked links and the page people came from.</p>
-  <button class="button secondary" id="refresh-channels" type="button">Refresh channels</button>
+  <button class="button secondary lk-refresh" id="refresh-channels" type="button">Refresh channels</button>
   <div class="crm-toolbar"><span id="channel-dates"></span></div>
   <p id="channel-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <div class="gh-table-scroll" tabindex="0" role="region" aria-label="Forms by channel"><table class="gh-founder-table"><thead><tr><th scope="col">Channel</th><th scope="col">Forms</th><th scope="col">Calls booked</th><th scope="col">Fit checks</th></tr></thead><tbody id="channel-rows"></tbody></table></div>
@@ -436,7 +445,7 @@
 <section class="portal-panel" id="agents" data-need="audit" hidden>
   <h2>Keys for ApplyJet and Scrape Studio</h2>
   <p>Each agent has its own key and works for one named person at a time. A key is shown once.</p>
-  <button class="button secondary" id="refresh-agents" type="button">Refresh agents</button>
+  <button class="button secondary lk-refresh" id="refresh-agents" type="button">Refresh agents</button>
   <div class="s-agent-key" id="agent-key" hidden>
     <p>Key for <b id="agent-key-name"></b>. Copy it now. It is not shown again. <span id="agent-key-where"></span></p>
     <div class="portal-actions"><input id="agent-key-value" readonly aria-label="New agent key"><button class="button primary" id="agent-key-copy" type="button">Copy</button><button class="button secondary" id="agent-key-done" type="button">Done</button></div>
@@ -454,7 +463,7 @@
 </section>
 <section class="portal-panel" id="activity" data-need="audit" hidden>
   <h2>Activity log</h2><p>Every change and log-in by customers, the team, agents and the website, by day. Each has a tracking ID.</p>
-  <button class="button secondary" id="refresh-staff-activity" type="button">Refresh activity</button>
+  <button class="button secondary lk-refresh" id="refresh-staff-activity" type="button">Refresh activity</button>
   <form class="portal-form s-activity-form" id="activity-search" role="search">
     <label>Search<input name="q" type="search" maxlength="120" autocomplete="off"></label>
     <label>Show<select name="topic"><option value="">Everything</option></select></label>
@@ -471,9 +480,13 @@
 <div class="s-view" id="settings" data-need="settings" hidden>
 <section class="portal-panel set-panel" aria-labelledby="settings-title">
   <h2 id="settings-title" data-help="settings">Settings</h2><p>Each row says what is set now. Open a row to change it.</p>
-  <button class="button secondary" id="refresh-settings" type="button">Refresh settings</button>
+  <button class="button secondary lk-refresh" id="refresh-settings" type="button">Refresh settings</button>
   <p id="settings-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <div class="set-list">
+  <details class="set-row" name="settings" id="colour-setting" data-need="settings" hidden>
+    <summary><h3>Colour</h3><span class="crm-summary" id="colour-summary">Blue</span></summary>
+    <div class="set-body" id="colour-body"></div>
+  </details>
   <details class="set-row" name="settings" id="launch-checklist" data-need="settings" hidden>
     <summary><h3>Launch checklist</h3><span class="crm-summary" id="launch-summary">Opening…</span></summary>
     <div class="set-body" id="launch-body"></div>

@@ -114,7 +114,7 @@ const SEARCH_ROLES = 5, SEARCH_ONE = 35;
 async function staffSearch(env, query) {
   const typed = field(query.get('q'), 'Search', 160).replace(/\s+/g, ' '), one = query.get('employer') === '1';
   if ([...typed].length < 2) return json({ roles: [], employers: [], more: false });
-  const { list } = readTogether(env.DB), team = JSON.stringify((await crmTeam(env)).map((person) => person.email)), most = one ? SEARCH_ONE : SEARCH_ROLES;
+  const { list } = readTogether(env.DB), team = JSON.stringify([...await teamAccounts(env)]), most = one ? SEARCH_ONE : SEARCH_ROLES;
   const whose = `m.candidate_id IN (SELECT c.id FROM candidates c WHERE lower(c.email) NOT IN (SELECT value FROM json_each(?1)) AND c.id NOT IN (SELECT candidate_id FROM service_deletion_requests))`;
   // "Acme analyst" and "Analyst at Acme" are the same role.
   const [roles, employers] = await Promise.all([

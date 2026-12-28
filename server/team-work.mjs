@@ -434,7 +434,7 @@ async function workStory(env, user, can, asked) {
     if (line.action.endsWith(' given to a teammate')) { add(line.at, workGivenWords(details), more); continue; }
     const over = /( to Done| replied|: Showed up|: No-show)$/.test(line.action);
     ended ||= over;
-    add(line.at, WORK_STORY_WORDS[line.action] || line.action.replace(/^Task moved/, 'Moved').replace('In progress', 'Doing').replace(/^Call outcome: /, ''), { ...more, kind: over ? 'good' : '', text: given ? workGivenWords(details) : '' });
+    add(line.at, details.dismissed ? 'Dismissed' : WORK_STORY_WORDS[line.action] || line.action.replace(/^Task moved/, 'Moved').replace('In progress', 'Doing').replace(/^Call outcome: /, ''), { ...more, kind: over && !details.dismissed ? 'good' : '', text: given ? workGivenWords(details) : '' });
   }
   if (about.done && !ended && kind !== 'support') add(about.done, kind === 'draft' ? 'Sent' : 'Done', { kind: 'good', who: about.doer ? timelineWho(about.doer) : kind === 'task' ? 'Software' : '' });
   if (about.starts) add(about.starts, about.starts > now() ? 'The call begins' : 'The call began', { next: about.starts > now(), late: false });
@@ -568,28 +568,30 @@ async function workAssignRoute(request, env, user, can) {
 // ---------- The status of tasks ----------
 // items: { id, was, to }. was: the version of the task the screen showed, so of two people only the first one moves it. One batch for all of them.
 // Undo sends back who had finished it and when (doneAt, doneBy), so what was done stays with who did it.
+// 'dismissed' closes a task that nobody has to do: it stands under Done without a person, so it counts for nobody, and its history says who dismissed it.
+const WORK_DISMISSED = '{"dismissed":true}';
 async function workStatusRoute(request, env, user, can) {
   const { items } = await readJson(request, WORK_BODY), db = env.DB, at = now();
   if (!Array.isArray(items) || !items.length || items.length > 500) fail(422, 'Choose 1 to 500 tasks.');
-  if (items.some((item) => !item || typeof item !== 'object' || !workId(item.id) || typeof item.was !== 'string' || !CRM_TASK_STATUS.has(item.to))) fail(422, 'Choose tasks and one of the listed statuses.');
+  if (items.some((item) => !item || typeof item !== 'object' || !workId(item.id) || typeof item.was !== 'string' || !(CRM_TASK_STATUS.has(item.to) || item.to === 'dismissed'))) fail(422, 'Choose tasks and one of the listed statuses.');
   if (new Set(items.map(({ id }) => id)).size !== items.length) fail(422, 'Send each task once.');
   const total = can.includes('tasks-all'), before = async (some) => new Map((await all(stmt(db, `SELECT t.id, t.status, t.updated_at AS version, t.assignee_email AS own, t.done_at AS doneAt, t.done_by AS doneBy
     FROM json_each(?1) j CROSS JOIN staff_tasks t ON t.id = j.value WHERE ?2 = 1 OR t.assignee_email = ?3`, JSON.stringify(some.map(({ id }) => id)), Number(total), user.email))).map((row) => [row.id, row]));
   const rows = await before(items), refused = [], changed = [], writes = [];
   const refuse = (id, row) => refused.push({ kind: 'task', id, now: row?.own ?? null, why: row ? 'A colleague changed this task a moment ago.' : 'This was not found.' });
-  for (const { id, was, to, undo, doneAt, doneBy } of items) {
-    const row = rows.get(id);
+  for (const { id, was, to: wanted, undo, doneAt, doneBy } of items) {
+    const row = rows.get(id), dismissed = wanted === 'dismissed', to = dismissed ? 'done' : wanted;
     if (!row || row.version !== was) refuse(id, row);
     else if (row.status === to) changed.push({ kind: 'task', id, status: to, version: was, doneBy: row.doneBy });
-    else writes.push({ id, was, to, at: undo === true && /^\d{4}-\d\d-\d\dT[\d:.]{8,12}Z$/.test(doneAt) && doneAt <= at ? doneAt : at, by: undo === true && typeof doneBy === 'string' ? cleanEmail(doneBy) || null : user.email });
+    else writes.push({ id, was, to, dismissed, at: undo === true && /^\d{4}-\d\d-\d\dT[\d:.]{8,12}Z$/.test(doneAt) && doneAt <= at ? doneAt : at, by: undo === true && typeof doneBy === 'string' ? cleanEmail(doneBy) || null : dismissed ? null : user.email });
   }
   if (!rows.size) fail(404, 'This was not found. It may have been deleted.');
   const statements = [], mine = [], still = `t.id = j.value->>'id' AND t.updated_at = j.value->>'was' AND (${total ? '1' : 't.assignee_email = '}`;
-  for (const [status, name] of CRM_TASK_STATUS) {
-    const some = writes.filter(({ to }) => to === status);
+  for (const [status, name, away = false] of [...CRM_TASK_STATUS, ['done', CRM_TASK_STATUS.get('done'), true]]) {
+    const some = writes.filter(({ to, dismissed }) => to === status && dismissed === away);
     if (!some.length) continue;
     const list = JSON.stringify(some);
-    statements.push(workLogMany(db, user, 'Task moved to ' + name, at, list, { subject: 't.id', customer: 't.candidate_id', details: 'NULL', from: `CROSS JOIN staff_tasks t ON ${still}${total ? '' : '?4'})` }));
+    statements.push(workLogMany(db, user, 'Task moved to ' + name, at, list, { subject: 't.id', customer: 't.candidate_id', details: away ? `'${WORK_DISMISSED}'` : 'NULL', from: `CROSS JOIN staff_tasks t ON ${still}${total ? '' : '?4'})` }));
     mine.push(statements.length);
     statements.push(stmt(db, `UPDATE staff_tasks AS t SET status = ?2, updated_at = ?3, done_at = ${status === 'done' ? "j.value->>'at'" : 'NULL'}, done_by = ${status === 'done' ? "j.value->>'by'" : 'NULL'}
       FROM json_each(?1) j WHERE ${still}${total ? '' : '?4'}) RETURNING id, status, done_by AS doneBy`, ...[list, status, at, ...(total ? [] : [user.email])]));
@@ -919,6 +921,18 @@ async function workMenuRoute(request, env, user) {
     ON CONFLICT(email) DO UPDATE SET menu = excluded.menu`, user.email, pages && pages.join(), now()).run();
   return json({ menu: pages });
 }
+// The animal a teammate chose as their picture (dist/staff-animals.js). Everybody on the team sees it, and only the own one can be changed.
+const WORK_ANIMALS = ['fox', 'cat', 'dog', 'panda', 'lion', 'tiger', 'bear', 'koala', 'owl', 'penguin', 'rabbit', 'frog'];
+// They come with the log-in (account-auth.mjs), so the pages do not ask for them. Somebody who left the team is not among them.
+const teamAnimals = async (env, user) => JSON.parse((await accountStanding.of(env, user)).animals || '{}');
+async function workAnimalRoute(request, env, user) {
+  if (request.method !== 'PUT') fail(405, 'Use PUT for your picture.');
+  const { animal, ...more } = await readJson(request, 256);
+  if (Object.keys(more).length || !(animal === null || WORK_ANIMALS.includes(animal))) fail(422, 'Choose one of the listed animals.');
+  await stmt(env.DB, `INSERT INTO staff_people (email, animal, version, updated_by, updated_at) VALUES (?1, ?2, 0, ?1, ?3)
+    ON CONFLICT(email) DO UPDATE SET animal = excluded.animal`, user.email, animal, now()).run();
+  return json({ animal });
+}
 const workMenuOf = async (env, user) => (await accountStanding.of(env, user)).menu?.split(',') ?? null; // read with the log-in (account-auth.mjs)
 
 const WORK_CHOICE_TEXTS = { roleDays: 'A role is due the same day or after 1, 2 or 3 working days.', messageDays: 'A message is due the same day or after 1 or 2 working days.', daysOff: 'Choose the days off, and leave at least one working day.',
@@ -953,6 +967,7 @@ async function workRoute(request, env, url, user) {
   user.tracked = true; // A change here writes its own lines, and a request that changes nothing writes none.
   if (path === '/settings') { need(get ? 'tasks' : 'settings'); return workSettingsRoute(request, env, user); }
   if (path === '/menu') { need('tasks'); return workMenuRoute(request, env, user); }
+  if (path === '/animal') { need('tasks'); return workAnimalRoute(request, env, user); }
   if (path.startsWith('/people/')) { need('tasks'); return workPersonRoute(request, env, user, can, cleanEmail(decodePath(path.slice(8)))); }
   const post = () => { if (request.method !== 'POST') fail(405, 'Use POST to give work.'); };
   if (path === '/assign') { need('tasks'); post(); return workAssignRoute(request, env, user, can); }

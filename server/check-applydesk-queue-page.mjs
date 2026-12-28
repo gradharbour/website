@@ -25,6 +25,7 @@ class Node {
   remove() { if (this.parent) this.parent.kids = this.parent.kids.filter((kid) => kid !== this); this.parent = null; }
   get children() { return this.kids.filter((kid) => typeof kid !== 'string'); } get parentElement() { return this.parent; } get tagName() { return this.tag.toUpperCase(); }
   insertBefore(node, before) { node.remove(); node.parent = this; this.kids.splice(before ? this.kids.indexOf(before) : this.kids.length, 0, node); }
+  after(node) { const { kids } = this.parent, next = kids[kids.indexOf(this) + 1]; if (next) this.parent.insertBefore(node, next); else this.parent.append(node); }
   dispatchEvent(event) { this.fire(event.type); }
   get childElementCount() { return this.kids.filter((kid) => typeof kid !== 'string').length; }
   addEventListener(name, run) { this.on.set(name, [...(this.on.get(name) || []), run]); }

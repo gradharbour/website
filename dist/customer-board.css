@@ -1,10 +1,11 @@
 /* The customer's dashboard: a plain white or black page, cards whose edge catches the light like the glass of iOS, bars that blur what goes by under
    them, and the Overview laid out as the dashboard of Operations. It loads before glass.css, which has the tokens; the selectors here are one step
-   stronger where both speak. Only dashboard.html loads it. Contrast is read by server/check-customer-look.mjs. */
+   stronger where both speak. dashboard.html and staff.html load it. Contrast is read by server/check-customer-look.mjs. */
 
 /* ---------- The colours ---------- */
-/* --k filled buttons with white words, --k-press the same under the mouse, --k-text words and icons, --k-rgb the same as --k for tints. */
-:root { --k: #0071e3; --k-press: #0062c4; --k-text: #005cb8; --k-rgb: 0 113 227; }
+/* --k filled buttons with white words, --k-press the same under the mouse, --k-text words and icons, --k-rgb the same as --k for tints,
+   --k-ink the words on --k, --k-fill the shaded surface of what is chosen. Operations has more colours: staff-look.css, part 1. */
+:root { --k: #0071e3; --k-press: #0062c4; --k-text: #005cb8; --k-rgb: 0 113 227; --k-ink: #fff; --k-fill: linear-gradient(180deg, var(--k), var(--k-press)); }
 :root[data-theme="dark"] { --k-text: #8cc5ff; }
 
 html:root[data-theme] body.customer-page.dash {
@@ -45,9 +46,9 @@ html:root[data-theme] body.customer-page.dash .customer-content .cp-list.cp-form
 html:root[data-theme] body.customer-page.dash .c-user .c-avatar { background: linear-gradient(160deg, var(--k), var(--k-press)); color: #fff; }
 html:root[data-theme] body.customer-page.dash :is(.c-icons, .c-user, .c-tabs, .c-top .wordmark, .c-range) { border: 1px solid var(--cg-rim); box-shadow: var(--cg-shadow); }
 /* Where you are, in blue. */
-html:root[data-theme] body.customer-page.dash .c-tabs > .c-seg-ink { background: linear-gradient(180deg, var(--k), var(--k-press)); box-shadow: inset 0 1px 1px rgb(255 255 255 / .45), inset 0 -1px 1px rgb(255 255 255 / .15), 0 8px 18px -8px rgb(var(--k-rgb) / .8); }
+html:root[data-theme] body.customer-page.dash .c-tabs > .c-seg-ink { background: var(--k-fill); box-shadow: inset 0 1px 1px rgb(255 255 255 / .45), inset 0 -1px 1px rgb(255 255 255 / .15), 0 8px 18px -8px rgb(var(--k-rgb) / .8); }
 html:root[data-theme] body.customer-page.dash :is(.button.primary, button.primary) { box-shadow: inset 0 1px 1px rgb(255 255 255 / .4), 0 8px 18px -10px rgb(var(--k-rgb) / .8); }
-html:root[data-theme] body.customer-page.dash .c-tabs > a[aria-current] { color: #fff; }
+html:root[data-theme] body.customer-page.dash .c-tabs > a[aria-current] { color: var(--k-ink); }
 html:root[data-theme] body.customer-page.dash .c-tabs:not(.has-ink) > a[aria-current] { background: var(--k); }
 html:root[data-theme] body.customer-page.dash :is(#session-days, #session-times) button:not([aria-pressed="true"]) { background: var(--cg-row); }
 .customer-page.dash .c-nav-count { background: #d70015; color: #fff; }
@@ -74,7 +75,7 @@ body.customer-page.dash .customer-main { padding-block: 10px 28px; }
 /* The four numbers: an icon, the number, what it is. */
 .customer-page #home-stats { gap: 12px; }
 html:root[data-theme] body.customer-page.dash #home-stats .c-stat { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 0 10px; min-height: 0; padding: 12px 18px; }
-.customer-page #home-stats .cp-ico { width: 38px; height: 38px; border-radius: 50%; }
+.customer-page #home-stats .cp-ico { width: 38px; height: 38px; border-radius: 12px; }
 .customer-page #home-stats .c-stat-num { margin: 0; padding: 0; justify-self: end; font: 720 2.2rem/1.1 var(--font); letter-spacing: -.035em; }
 .customer-page #home-stats .c-stat-label { grid-column: 1 / -1; margin: 6px 0 0; font: 620 15px/1.35 var(--font); }
 .customer-page #home-stats .c-stat-sub { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: 13.5px; }
@@ -119,7 +120,7 @@ html:root[data-theme] body.customer-page.dash #customer-home .c-next-item { min-
 .customer-page #customer-home .c-next-list > li + li, .customer-page #customer-home .cp-lines > li + li { border-top: 1px solid var(--cg-hair); }
 .customer-page #customer-home .c-next-text strong { font: 620 15px/1.35 var(--font); }
 .customer-page #customer-home .c-next-text span { color: var(--muted); font-size: 13.5px; }
-.customer-page #customer-home .c-next-item.is-key .cp-ico { background: var(--k); color: #fff; }
+.customer-page #customer-home .c-next-item.is-key .cp-ico { background: var(--k); color: var(--k-ink); }
 .customer-page #customer-home .cp-line { min-height: 54px; padding: 8px; margin-inline: -8px; width: calc(100% + 16px); border-radius: 14px; }
 @media (hover: hover) and (pointer: fine) { html:root[data-theme] body.customer-page.dash #customer-home :is(.c-next-item, .cp-line):hover { background: var(--cg-row); } }
 .customer-page .cp-line > .cp-ico { flex: none; }
@@ -199,3 +200,17 @@ html:root[data-theme] body.customer-page.dash .customer-content .is-here { outli
   html:root[data-theme] body.customer-page.dash { --cg-card: var(--g-card); --cg-sheen: linear-gradient(transparent, transparent); --cg-rim: var(--control-line); --cg-hair: var(--control-line); --cg-edge: 0 0 transparent; }
 }
 @media (forced-colors: active) { .customer-page :is(.cb-ring-track, .cb-ring-fill) { stroke: CanvasText; } }
+
+/* ---------- Services: alike ones in one line; and the bars of a phone (Akshay's pictures, 28 Dec 2026) ---------- */
+.customer-page .cp-service { gap: 4px; }
+.customer-page .cp-service .d-track { margin-top: 3px; }
+.customer-page .cp-service-names { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0; padding: 0; list-style: none; }
+.customer-page .cp-service-names li { padding: 4px 10px; border-radius: 9px; background: var(--g-fill); font: 500 13.5px/1.35 var(--font); }
+.customer-page .cp-sub + .cp-services { gap: 8px; }
+/* The page does not show through the bar at the top; on a phone it fades out before the bar at the bottom. */
+html:root[data-theme] body.customer-page.dash .c-top.is-scrolled { background: color-mix(in srgb, var(--cg-page) 97%, transparent) !important; }
+@media (max-width: 720px) {
+  html:root[data-theme] body.customer-page.dash.c-in::after { content: ''; position: fixed; z-index: 1; inset: auto 0 0; height: calc(84px + env(safe-area-inset-bottom)); background: linear-gradient(to top, var(--cg-page) 42%, transparent); pointer-events: none; }
+  html:root[data-theme] body.customer-page.dash.staff-page.c-in::after { z-index: 27; }
+  html:root[data-theme] body.customer-page.dash:has(:is(.customer-content, #staff-workspace) :is(textarea, input:not([type="checkbox"], [type="radio"], [type="file"])):focus)::after { display: none; }
+}
