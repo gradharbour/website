@@ -100,6 +100,7 @@ const ENGINE_CATALOGUE = [
     { value: 'email', label: 'Email' }, { value: 'linkedin', label: 'LinkedIn' }, { value: 'website', label: 'Website' }] }),
   engineOwn('sections', 'resume.contact_sep', 'Sign between contact details', 'choice', '  |  ', { choices: [{ value: '  |  ', label: 'Line' }, { value: '  \u00b7  ', label: 'Dot' }, { value: '  -  ', label: 'Dash' }, { value: ', ', label: 'Comma' }] }),
   engineTeam('autoStart', 'Start ready customers by themselves', 'switch', false, { hint: 'In the support hours only, because the customer gets an email' }),
+  engineTeam('autoConnect', 'Ask for the Gmail by itself', 'switch', true, { hint: 'The customer gets the connect email at Start and one reminder after 3 days' }),
   engineTeam('autoClose', 'Close a role nobody decided when its advert is closed', 'switch', false),
   engineTeam('studioOpen', 'Scrape Studio\'s look counts as "advert open"', 'switch', true),
   engineTeam('remindHours', 'Remind the team after', 'choice', 4, { choices: engineChoices([2, 3, 4, 8, 24], ' hours'), hint: 'An email to the owner of the queue, about roles that nobody has' }),

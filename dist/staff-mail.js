@@ -1,11 +1,13 @@
 // "What does this email say?" (server/employer-mail.mjs). A clear email of an employer moves its role by itself. One that is not clear waits here, in Operations >
-// Messages > Employer emails, and as one line in My work: the sentences that matter, why a person has to read them, and one press for each answer. The press does
+// Messages > Job inbox, and as one line in My work: the sentences that matter, why a person has to read them, and one press for each answer. The press does
 // what the rules would have done. "This was wrong" takes it back, whoever or whatever answered it. For the team only: a customer sees nothing of an email that waits.
+// The job inbox has every email about an application, of all customers, with the open one beside the list. The whole email comes out of the customer's Gmail in that moment:
+// nothing of it is kept with us, and the log says who opened it.
 import { api, byId, dateLabel, refocus } from '/portal-shared.js';
 import { chip, customerChanged, el, openCustomer, say, whenStaffReady } from '/staff-crm-kit.js';
-import { act } from '/staff-customer-kit.js';
+import { act, outLink } from '/staff-customer-kit.js';
 import { closeSheet, openSheet } from '/dash-detail.js';
-import { isOld, onNews, onTabOpen, panelCount, pause, redraw, time } from '/staff-desk.js';
+import { chatRow, goOn, isOld, onNews, onTabOpen, panelCount, pause, time } from '/staff-desk.js';
 import { workName } from '/staff-give.js';
 import { correctInterviewForm, interviewWords } from '/staff-interview.js';
 
@@ -21,7 +23,8 @@ const WHY = {
   program: ['Strange text', 'It has words that are meant for a computer program. Read it in the mailbox.'], long: ['Not read to the end', 'It is too long to read here, or it did not open. Read it in the mailbox.'],
   old: ['Old', 'It is more than two weeks old.'], over: ['The role moved on', 'It does not fit how the role stands now.'], moved: ['New time?', 'An interview may be off or get another time, and no new day is sure.'],
 };
-const list = { waiting: byId('employer-emails-list'), done: byId('employer-emails-done'), fold: byId('employer-emails-fold'), refresh: byId('refresh-employer-emails'), feedback: byId('employer-emails-feedback'), askedAt: 0 };
+const list = { rows: byId('employer-emails-list'), more: byId('employer-emails-more'), open: byId('employer-emails-open'), space: byId('employer-emails-space'), boxes: byId('employer-emails-box'), find: byId('employer-emails-find'),
+  only: byId('employer-emails-only'), refresh: byId('refresh-employer-emails'), feedback: byId('employer-emails-feedback'), askedAt: 0 };
 
 // What followed from the answer, in one sentence.
 function followed(mail) {
@@ -34,8 +37,47 @@ function followed(mail) {
   return mail.answer === 'receipt' ? 'The application arrived. Nothing else changed.' : 'Nothing changed.';
 }
 
-// One email. It stands in the list and in the box that My work opens, and draws itself again with the server's answer. tag: li in a list.
-function card(mail, tag, changed) {
+// ---------- The whole email ----------
+// Its words with the links in them. Only their site is shown, because the address of such a link can be ten lines long. They can be pressed when Gmail proved who sent the email.
+function wordsOf(whole) {
+  const parts = whole.text.split(/(https?:\/\/[^\s<>"')\]]+)/);
+  return parts.map((part, index) => {
+    if (index % 2 === 0) return part;
+    let site = '';
+    try { site = new URL(part).hostname.replace(/^www\./, ''); } catch { return part; }
+    return whole.links ? outLink(part, site) : site;
+  });
+}
+// open: it is asked for at once, else with a button. An email that came by forwarding, or whose Gmail is not connected any more, has only its sentences. drop: what goes away once the whole email is there.
+function wholeOf(mail, open, drop) {
+  const place = el('div', { class: 'em-whole' });
+  if (!mail.whole) { if (open) place.append(el('p', { class: 'crm-meta', text: 'Only these sentences are kept here. The rest is in the mailbox of the customer.' })); return place; }
+  const said = el('p', { class: 'portal-feedback', role: 'status', tabindex: '-1', hidden: true });
+  const button = act('Read the whole email', () => read(true));
+  async function read(pressed) {
+    say(said, '');
+    button.disabled = true;
+    place.setAttribute('aria-busy', 'true');
+    try {
+      const { whole } = await api(PATH + '/' + mail.id + '/whole');
+      const text = el('div', { class: 'em-text', tabindex: '0', role: 'group', 'aria-label': 'The whole email' }, whole.text ? wordsOf(whole) : 'This email has no words, only pictures or files.');
+      place.replaceChildren(...[text, whole.files.length ? el('p', { class: 'crm-meta', text: 'Files in it, to open in the mailbox: ' + whole.files.join(', ') }) : null, whole.cut ? el('p', { class: 'crm-meta', text: 'It is longer than this. The rest is in the mailbox.' }) : null,
+        whole.links ? null : el('p', { class: 'crm-meta', text: 'Its links cannot be pressed here, because nobody proved who sent it.' })].filter(Boolean));
+      drop?.remove();
+      if (pressed) text.focus({ preventScroll: true });
+    } catch (error) {
+      button.disabled = false;
+      place.replaceChildren(button, said);
+      say(said, error.message, true);
+    }
+    place.removeAttribute('aria-busy');
+  }
+  if (open) { place.append(el('p', { class: 'crm-meta', text: 'Loading the whole email…' })); read(false); } else place.append(button, said);
+  return place;
+}
+
+// One email. It stands beside the list and in the box that My work opens, and draws itself again with the server's answer. whole: the whole email is asked for at once.
+function card(mail, tag, changed, { whole = false, place: kept = null } = {}) {
   const box = el(tag, { class: 'crm-msg em-card', 'data-id': mail.id, tabindex: '-1' });
   const said = el('p', { class: 'portal-feedback', role: 'status', tabindex: '-1', hidden: true });
   const waits = mail.state === 'ask';
@@ -58,7 +100,8 @@ function card(mail, tag, changed) {
     show(next, mail.candidateId);
   }
   const show = (next, about) => {
-    const fresh = card(next, tag, changed);
+    // The whole email that stands here already is not asked for again.
+    const fresh = card(next, tag, changed, { whole, place: box.querySelector('.em-text') && box.querySelector('.em-whole') });
     const here = box.contains(document.activeElement) || document.activeElement === document.body;
     box.replaceWith(fresh);
     if (here) fresh.focus({ preventScroll: true });
@@ -78,7 +121,9 @@ function card(mail, tag, changed) {
   const parts = [el('div', { class: 'crm-msg-head' }, el('h3', { text: [mail.company, mail.role].filter(Boolean).join(', ') || 'An employer' }),
     el('span', { class: 'crm-chips' }, waits ? chip(why, 'warn') : mail.state === 'undone' ? chip('Taken back', 'muted') : chip(ANSWERS[mail.answer][1], ANSWERS[mail.answer][2]))),
   el('p', { class: 'crm-meta' }, [mail.customer, 'from ' + (mail.sender || 'an unknown address')].join(' · ') + ' · ', time(mail.receivedAt)),
-  mail.subject ? el('p', { class: 'em-subject', text: mail.subject }) : null, mail.said ? el('blockquote', { class: 'em-said', text: mail.said }) : null];
+  mail.subject ? el('p', { class: 'em-subject', text: mail.subject }) : null];
+  const sentences = mail.said && !kept ? el('blockquote', { class: 'em-said', text: mail.said }) : null;
+  parts.push(sentences, kept || wholeOf(mail, whole, sentences));
   const open = act('Open customer', () => { closeSheet(); openCustomer({ id: mail.candidateId, tab: 'jobs', ...(mail.roleId ? { job: mail.roleId } : {}) }); });
   if (waits) {
     parts.push(el('p', { class: 'crm-meta', text: reason + (like ? ' It reads like ' + like + '.' : '') }), mail.interview?.day ? el('p', { class: 'crm-meta', text: 'The day in it: ' + interviewWords(mail.interview) + '.' }) : null,
@@ -105,28 +150,108 @@ function card(mail, tag, changed) {
   return box;
 }
 
-// ---------- The list ----------
-// An answered email stays where it is until the list is read again, so "This was wrong" stands under the pointer and nothing jumps.
-const tell = (mail, about) => { customerChanged(about); list.askedAt = 0; count(); };
-async function count() {
-  try { panelCount('employer-emails', (await api(PATH)).count); } catch { /* the number follows with the next reading */ }
+// ---------- The job inbox ----------
+// box: the kind that somebody chose. Until then the server says what is shown: the ones that need an answer, or all of them when none does. customer: only of this one (a link from the customer's window).
+const inbox = { box: '', shown: 'ask', find: '', customer: '', emails: new Map(), next: null, open: null, ticket: 0, readAt: 0 };
+const EMPTY = { ask: 'No email waits for an answer.', all: 'No emails yet. They come as soon as a customer has connected their Gmail and an employer writes.', interview: 'No interviews yet.', offer: 'No offers yet.', test: 'No tests yet.' };
+const pressedBox = () => inbox.box || inbox.shown;
+const stateOf = (mail) => (mail.state === 'ask' ? chip('Needs an answer', 'warn') : mail.state === 'undone' ? chip('Taken back', 'muted') : chip(ANSWERS[mail.answer][1], ANSWERS[mail.answer][2]));
+
+function paint() {
+  const held = list.rows.contains(document.activeElement) ? document.activeElement.dataset.email : null, emails = [...inbox.emails.values()];
+  list.rows.replaceChildren(...(emails.length ? emails.map((mail) => chatRow({ name: 'data-email', key: mail.id, current: inbox.open === mail.id, onOpen: () => openHere(mail.id), title: mail.company || mail.sender || 'An employer',
+    about: [mail.customer, mail.role].filter(Boolean).join(', '), at: mail.receivedAt, words: mail.subject || mail.said, state: stateOf(mail) }))
+    : [el('li', { class: 'empty', text: inbox.find ? 'Nothing found. Try fewer words, or All.' : EMPTY[pressedBox()] })]));
+  if (held) [...list.rows.querySelectorAll('button')].find((item) => item.dataset.email === held)?.focus({ preventScroll: true });
+  for (const item of list.boxes.querySelectorAll('button')) item.setAttribute('aria-pressed', String(item.dataset.box === pressedBox()));
+  list.more.hidden = !inbox.next;
 }
-async function load({ news = null } = {}) {
+function countIs(number) {
+  panelCount('employer-emails', number);
+  const badge = list.boxes.querySelector('.crm-col-count');
+  badge.hidden = !number;
+  badge.textContent = String(number);
+}
+// An answered email stays in the list until it is read again, so nothing jumps under the pointer.
+const tell = (mail, about) => { customerChanged(about); if (inbox.emails.has(mail.id)) { inbox.emails.set(mail.id, mail); paint(); } list.askedAt = 0; count(); };
+async function count() {
+  try { countIs((await api(PATH + '?box=ask')).count); } catch { /* the number follows with the next reading */ }
+}
+
+function closeHere(back = true) {
+  const was = inbox.open;
+  inbox.open = null;
+  list.space.classList.remove('has-conversation');
+  list.open.replaceChildren(el('p', { class: 'crm-counts', text: 'Choose an email to read it.' }));
+  paint();
+  if (back) ([...list.rows.querySelectorAll('button')].find((item) => item.dataset.email === was) || list.find).focus();
+}
+function openHere(id) {
+  const mail = inbox.emails.get(id);
+  if (!mail) return;
+  inbox.open = id;
+  list.space.classList.add('has-conversation');
+  list.open.replaceChildren(el('button', { type: 'button', class: 'button secondary compact crm-back', text: 'Back to the emails', onclick: () => closeHere() }), card(mail, 'div', tell, { whole: true }));
+  paint();
+  // On a phone it takes the place of the list, which can be far down the page.
+  if (list.open.getBoundingClientRect().top < 0) byId('employer-emails').scrollIntoView({ block: 'start' });
+  const title = list.open.querySelector('h3');
+  title.tabIndex = -1;
+  goOn(title, list.rows);
+}
+
+async function load({ news = null, more = false } = {}) {
+  const mine = ++inbox.ticket;
   list.askedAt = Date.now();
-  const resume = pause(list.refresh);
+  const resume = pause(list.refresh, list.more);
   try {
-    const data = await api(PATH);
+    const data = await api(PATH + '?' + new URLSearchParams({ box: inbox.box || 'first', ...(inbox.find ? { find: inbox.find } : {}), ...(inbox.customer ? { customer: inbox.customer } : {}), ...(more && inbox.next ? { before: inbox.next } : {}) }));
+    if (mine !== inbox.ticket) return;
     if (news && !news()) return;
     say(list.feedback, '');
-    redraw(list.waiting, ...(data.waiting.length ? data.waiting.map((mail) => card(mail, 'li', tell)) : [el('li', { class: 'empty', text: 'No email waits for a person.' })]));
-    list.fold.hidden = !data.others.length;
-    redraw(list.done, ...data.others.map((mail) => card(mail, 'li', tell)));
-    panelCount('employer-emails', data.count);
+    inbox.shown = data.box;
+    if (!more) inbox.emails.clear();
+    for (const mail of data.emails) inbox.emails.set(mail.id, mail);
+    inbox.next = data.next;
+    list.only.hidden = !inbox.customer;
+    list.only.replaceChildren(...(inbox.customer ? ['Only the emails of ' + (data.customer || 'this customer') + '. ', act('Show everybody', () => { inbox.customer = ''; history.replaceState(history.state, '', '#employer-emails'); closeHere(false); load(); list.find.focus(); })] : []));
+    paint();
+    countIs(data.count);
   } catch (error) {
-    if (news) return;
+    if (mine !== inbox.ticket || news) return;
     list.askedAt = 0;
     say(list.feedback, error.message, true);
   } finally { resume(); }
+}
+// Refresh, and opening the list after some minutes: the mailboxes that wait longest are read now, and then the list. pressed: with the button.
+const READ_AGAIN = 4 * 60000;
+async function readNow(pressed) {
+  if (!pressed && Date.now() - inbox.readAt < READ_AGAIN) return;
+  inbox.readAt = Date.now();
+  if (pressed) say(list.feedback, 'Reading the mailboxes…');
+  const resume = pressed ? pause(list.refresh) : () => {};
+  let read = 0;
+  try { read = (await api(PATH + '/read', { method: 'POST', data: {} })).read; } catch { /* the list says it when the server does not answer */ }
+  resume();
+  if (pressed || read) await load(pressed ? {} : { news: () => !inbox.open });
+}
+function choose(box) {
+  inbox.box = box;
+  closeHere(false);
+  load();
+}
+let typing = 0;
+function search() {
+  clearTimeout(typing);
+  typing = setTimeout(() => {
+    const words = list.find.value.trim();
+    if (words === inbox.find) return;
+    inbox.find = words;
+    // Words are looked for in all emails, unless somebody chose a kind.
+    inbox.box ||= 'all';
+    closeHere(false);
+    load();
+  }, 300);
 }
 
 // ---------- One email, from My work, a task or a link ----------
@@ -136,6 +261,16 @@ async function openEmail(id, opener = document.activeElement) {
   openSheet({ kicker: 'Employer email', title: 'What does this email say?', body, opener });
 }
 function follow() {
+  // From the customer's window: only this customer, and from one of their jobs only the employer.
+  const only = location.hash.startsWith('#employer-emails?') ? new URLSearchParams(location.hash.split('?')[1]) : null;
+  if (only?.get('customer')) {
+    inbox.customer = only.get('customer').slice(0, 200);
+    inbox.box = 'all';
+    inbox.find = list.find.value = (only.get('find') || '').slice(0, 100);
+    closeHere(false);
+    load();
+    return;
+  }
   const id = /^#messages\?email=([0-9a-f]{32})$/.exec(location.hash)?.[1];
   if (!id) return;
   document.querySelector('#message-switch [data-panel="employer-emails"]')?.click();
@@ -143,10 +278,15 @@ function follow() {
 }
 
 whenStaffReady((session) => {
-  if (!list.waiting || !session.can.has('ops')) return;
-  list.refresh.addEventListener('click', () => load());
-  onNews(list.waiting, { key: 'employer-emails', about: ({ area }) => ['queue', 'messages'].includes(area), read: (news) => load({ news }), off: () => { list.askedAt = 0; } });
-  for (const part of [byId('message-switch'), list.waiting]) onTabOpen(part, () => { if (isOld(list.askedAt)) load(); });
+  if (!list.rows || !session.can.has('ops')) return;
+  closeHere(false);
+  list.refresh.addEventListener('click', () => readNow(true));
+  list.more.addEventListener('click', () => load({ more: true }));
+  list.find.addEventListener('input', search);
+  for (const item of list.boxes.querySelectorAll('button')) item.addEventListener('click', () => choose(item.dataset.box));
+  list.open.addEventListener('keydown', (event) => { if (event.key === 'Escape' && inbox.open && !/^(TEXTAREA|INPUT|SELECT)$/.test(event.target.tagName)) closeHere(); });
+  onNews(list.rows, { key: 'employer-emails', about: ({ area }) => ['queue', 'messages'].includes(area), read: (news) => load({ news }), off: () => { list.askedAt = 0; } });
+  for (const part of [byId('message-switch'), list.rows]) onTabOpen(part, () => { if (!isOld(list.askedAt)) return; load(); if (part === list.rows) readNow(false); });
   // Such a task is answered in the box, not on the card of a task (staff-tasks.js, which hears the same event).
   document.addEventListener('gh:open-task', (event) => {
     const id = /^mail-([0-9a-f]{32})$/.exec(event.detail?.id || '')?.[1];

@@ -77,7 +77,7 @@ const refused = (work, pattern) => assert.throws(work, (error) => error.status =
   assert(!('resume.font' in plain) && !('running' in plain) && !('dailyCap' in plain));
   const shared = list.engineShared(JSON.stringify({ customer: { 'schedule.min_fit': 80, 'resume.limits.aim': 80, 'gh.note': 'x', 'gh.gone': 1, 'gh.skills': 9 }, team: { sameJob: 3, nothing: 1 } }));
   assert.deepEqual(shared, { customer: { 'schedule.min_fit': 80, 'resume.limits.aim': 80, 'gh.note': 'x' }, team: { sameJob: 3 } }, 'an unknown key and a value outside the choices count as not saved');
-  assert.deepEqual(list.engineTeamValues(shared), { autoStart: false, autoClose: false, studioOpen: true, remindHours: 4, sameJob: 3 });
+  assert.deepEqual(list.engineTeamValues(shared), { autoStart: false, autoConnect: true, autoClose: false, studioOpen: true, remindHours: 4, sameJob: 3 });
   const both = list.engineMerge(shared, { 'schedule.min_fit': 90, 'resume.limits.ats': 85, 'sources.sites.linkedin.on': false });
   assert.deepEqual([both['schedule.min_fit'], both['gh.note'], both['sources.sites.linkedin.on']], [90, 'x', false]);
   assert.equal(both['resume.limits.aim'], 85, 'a goal for everybody that lies under one customer\'s lowest score is lifted to it');
@@ -715,7 +715,7 @@ for (const [path, method] of [[E, 'POST'], [E + '/bulk', 'GET'], [E + '/orders',
   assert(calls <= 4, 'defaults: ' + calls);
   assert.deepEqual([first.own, first.odd, first.toolReads, first.desk, first.spend.version, first.spend.value.cloudRuns], [{}, {}, true, { version: '', team: ['owner@example.com', 'mate@example.com'], cloudLive: false, cloudCodes: false, accountAccessLive: false }, '', 50]);
   assert.deepEqual([first.version, first.changed, first.customer], ['', null, {}]);
-  assert.deepEqual(first.team, { autoStart: false, autoClose: false, studioOpen: true, remindHours: 4, sameJob: 2, owner: null, parallel: 4, cloudRuns: 50 });
+  assert.deepEqual(first.team, { autoStart: false, autoConnect: true, autoClose: false, studioOpen: true, remindHours: 4, sameJob: 2, owner: null, parallel: 4, cloudRuns: 50 });
   assert.equal(first.catalogue.length, list.ENGINE_CATALOGUE.length);
   const save = (version, change, status, who = owner) => staff(E + '/defaults', { method: 'PUT', who, data: { version, change } }, status);
   const second = await save('', { customer: { 'schedule.min_fit': 80 }, team: { sameJob: 3 } });

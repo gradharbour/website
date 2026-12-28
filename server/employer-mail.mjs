@@ -9,7 +9,10 @@
 // One row of employer_mails for each email about an application (migration 0060): who, subject, day and the sentences that decided, never the email. A press of a
 // person does the same as the rules (employerMailActs). "This was wrong" puts the role back where it was, and the same email never acts by itself again.
 //   GET  /api/staff/employer-emails            the emails that wait for a person, then the newest others. ?customer= only of one customer, ?role= of one role
+//   GET  /api/staff/employer-emails?box=       the job inbox: all of them or one kind (EMPLOYER_MAIL_BOXES), newest first, 40 at once; first: those that need an answer, or all when none does. &find= words, &customer=, &before= the next page
+//   POST /api/staff/employer-emails/read       reads the mailboxes now that were not read in the last minutes, at most two in one press
 //   GET  /api/staff/employer-emails/:id        one of them
+//   GET  /api/staff/employer-emails/:id/whole  the whole email, out of the customer's Gmail in the moment somebody opens it. Nothing of it is kept here
 //   POST /api/staff/employer-emails/:id        { act, answer, application, interview } or { act, undo: true }. act: as it was read, so nobody changes what changed meanwhile
 //   POST /api/staff/employer-emails/undo       { update }: the same from the application, by the update that the email made. Also of an email from before this list existed
 const EMPLOYER_MAIL_DAYS = 14; // an older invitation, test, offer or request is not work any more without a person looking at it
@@ -236,7 +239,8 @@ function employerMailUndo(env, row, user, at) {
 // ---------- The team ----------
 const EMPLOYER_MAIL_ROWS = `SELECT e.id, e.candidate_id AS candidateId, e.message_id AS messageId, e.application_id AS applicationId, e.choices_json AS choices, e.sender, e.subject, e.received_at AS receivedAt, e.said, e.label, e.why, e.state, e.answer, e.act,
     e.decided_by AS decidedBy, e.decided_at AS decidedAt, e.update_id AS updateId, e.task_id AS taskId, e.meeting_json AS meeting, e.last_day AS lastDay, e.before_json AS before, u.id AS written, u.meeting_json AS writtenMeeting, a.match_id AS roleId, m.company, m.role, COALESCE(${CUSTOMER_NAME}, 'A customer') AS customer,
-    (SELECT 1 FROM mail_drafts d WHERE e.update_id IS NOT NULL AND (d.source_key = 'update:' || e.update_id OR substr(d.source_key, 1, length(e.update_id) + 8) = 'update:' || e.update_id || ':') AND d.state IN ('sending', 'sent') LIMIT 1) AS told
+    (SELECT 1 FROM mail_drafts d WHERE e.update_id IS NOT NULL AND (d.source_key = 'update:' || e.update_id OR substr(d.source_key, 1, length(e.update_id) + 8) = 'update:' || e.update_id || ':') AND d.state IN ('sending', 'sent') LIMIT 1) AS told,
+    e.message_id NOT LIKE 'cf-%' AND EXISTS (SELECT 1 FROM job_mailboxes g WHERE g.candidate_id = e.candidate_id AND g.disconnected_at IS NULL AND g.encrypted_token <> '') AS whole
   FROM employer_mails e JOIN candidates c ON c.id = e.candidate_id LEFT JOIN applications a ON a.id = e.application_id LEFT JOIN matches m ON m.id = a.match_id
     LEFT JOIN application_updates u ON u.id = e.update_id ${CUSTOMER_NAME_JOINS}`;
 const EMPLOYER_MAIL_LIST = 60; // of each kind
@@ -248,7 +252,7 @@ async function employerMailViews(db, rows) {
     WHERE a.id IN (SELECT value FROM json_each(?1))`, JSON.stringify(ids)))).map((job) => [job.id, job]) : []);
   return rows.map(({ choices, before, updateId, taskId, messageId, meeting, told, written, writtenMeeting, ...row }) => {
     const mayBe = jsonOr(choices, []).map((id) => jobs.get(id)).filter(Boolean);
-    return { ...row, company: row.company || mayBe[0]?.company || '', role: row.role || '', jobs: mayBe, interview: meeting ? interviewForm(meeting) : null, noted: row.state === 'done' && !before && row.answer !== 'nothing', update: written ? { id: written, interview: writtenMeeting ? interviewForm(writtenMeeting) : null } : null, told: Boolean(told), byItself: row.decidedBy === 'agent:applydesk' };
+    return { ...row, company: row.company || mayBe[0]?.company || '', role: row.role || '', jobs: mayBe, interview: meeting ? interviewForm(meeting) : null, noted: row.state === 'done' && !before && row.answer !== 'nothing', update: written ? { id: written, interview: writtenMeeting ? interviewForm(writtenMeeting) : null } : null, told: Boolean(told), whole: Boolean(row.whole), byItself: row.decidedBy === 'agent:applydesk' };
   });
 }
 async function employerMailOne(db, id) {
@@ -261,10 +265,68 @@ async function employerMailRequireStays(db, candidateId) {
   if (await stmt(db, 'SELECT 1 AS yes FROM service_deletion_requests WHERE candidate_id = ?', candidateId).first()) fail(409, 'This customer asked us to delete their data, so nothing changes any more.');
 }
 
+// ---------- The job inbox ----------
+const EMPLOYER_MAIL_BOXES = { all: "e.state IN ('ask', 'done', 'undone')", ask: "e.state = 'ask'", ...Object.fromEntries(['interview', 'test', 'offer', 'needs', 'no'].map((answer) => [answer, `e.state = 'done' AND e.answer = '${answer}'`])) };
+EMPLOYER_MAIL_BOXES.first = `(${EMPLOYER_MAIL_BOXES.ask} OR (e.state IN ('done', 'undone') AND NOT EXISTS (SELECT 1 FROM employer_mails w WHERE w.state = 'ask')))`;
+const EMPLOYER_MAIL_PAGE = 40;
+const EMPLOYER_MAIL_READ_CALLS = 38; // of the 50 of one request: the log-in and the rights take a few
+async function employerMailBox(db, asked) {
+  const box = field(asked.get('box'), 'Box', 20, true), customer = field(asked.get('customer'), 'Customer', 200) || null, before = asked.get('before') || '';
+  if (!Object.hasOwn(EMPLOYER_MAIL_BOXES, box)) fail(422, 'Choose which emails to show.');
+  if (before && !/^\d{4}-\d\d-\d\dT[\d:.]+Z\|[0-9a-f]{32}$/.test(before)) fail(422, 'Send before as the last answer gave it.');
+  // Each word has to stand somewhere in the customer, the job, the sender or the subject.
+  const words = field(asked.get('find'), 'Search', 100).toLowerCase().split(/\s+/).filter(Boolean).slice(0, 6), [at, id] = before.split('|'), { list, one } = readTogether(db);
+  const [rows, count, who] = await Promise.all([list(`${EMPLOYER_MAIL_ROWS} WHERE ${EMPLOYER_MAIL_BOXES[box]} AND (?1 IS NULL OR e.candidate_id = ?1) AND (?2 = '' OR (e.received_at, e.id) < (?2, ?3))
+      ${words.map((_, index) => `AND instr(lower(COALESCE(${CUSTOMER_NAME}, '') || ' ' || COALESCE(m.company, '') || ' ' || COALESCE(m.role, '') || ' ' || e.sender || ' ' || e.subject), ?${index + 4}) > 0`).join(' ')}
+      ORDER BY e.received_at DESC, e.id DESC LIMIT ${EMPLOYER_MAIL_PAGE + 1}`, customer, at, id || '', ...words),
+    one("SELECT COUNT(*) AS n FROM employer_mails WHERE state = 'ask'"), one(`SELECT COALESCE(${CUSTOMER_NAME}, 'A customer') AS name FROM candidates c ${CUSTOMER_NAME_JOINS} WHERE c.id = ?1`, customer)]);
+  const page = rows.slice(0, EMPLOYER_MAIL_PAGE), last = page.at(-1);
+  return json({ emails: await employerMailViews(db, page), next: rows.length > EMPLOYER_MAIL_PAGE ? last.receivedAt + '|' + last.id : null, count: count?.n || 0, box: box !== 'first' ? box : count?.n ? 'ask' : 'all', customer: who?.name || null });
+}
+
+// The whole email for a teammate who opens it. It is asked for at Gmail each time and never written down here; the log says who opened it, and nothing of what it says. Log-in codes are
+// hidden: they have a way of their own. The links can only be pressed when Gmail proved who sent it, else only their site stays.
+const EMPLOYER_MAIL_WHOLE = 30000; // letters
+async function employerMailWhole(env, user, row, at) {
+  if (row.messageId.startsWith('cf-')) fail(409, 'This email came by forwarding. We keep only these sentences of it.');
+  await employerMailRequireStays(env.DB, row.candidateId);
+  let message = null;
+  try {
+    const account = await jobMailboxAccess(env, row.candidateId);
+    message = account && await applydeskWholeMail(env, row.candidateId, account, row.messageId, false);
+  } catch (error) {
+    if (error?.status === 404) fail(404, 'This email is not in the Gmail any more. Somebody deleted it there.');
+    console.error('Whole email not read:', error?.oauthCode || error?.name || 'Error');
+    fail(503, 'Gmail did not answer. Try again in a minute.');
+  }
+  if (!message) fail(409, 'This Gmail is not connected any more, so only these sentences are left.');
+  if (message.id !== row.messageId) fail(503, 'Gmail did not answer. Try again in a minute.');
+  const { body } = mailOpen(message, { links: true }), sure = mailSenderProven(message, row.sender) && !(message.labelIds || []).includes('SPAM') && row.why !== 'program', files = [];
+  (function walk(part, deep) {
+    if (!part || deep > 12 || files.length >= 20) return;
+    if (part.filename) files.push(String(part.filename).replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 120));
+    for (const inner of Array.isArray(part.parts) ? part.parts : []) walk(inner, deep + 1);
+  })(message.payload, 0);
+  const text = mailHideCodes(sure ? body : body.replace(/https?:\/\/([^\s/?#]+)[^\s]*/gi, '$1')).replace(/(\S)\[code hidden\]/g, '$1 [code hidden]').replace(/[^\S\n]{2,}/g, ' ').trim();
+  user.tracked = true;
+  await run(trackActivity(env.DB, 'staff', user, 'Employer email opened', row.applicationId || row.candidateId, at, { candidateId: row.candidateId }));
+  return json({ whole: { from: jobHeader(message, 'From').trim().slice(0, 300) || row.sender, text: text.slice(0, EMPLOYER_MAIL_WHOLE), cut: Boolean(message.tooLarge) || text.length > EMPLOYER_MAIL_WHOLE, links: sure, files } });
+}
+
 async function employerMailRoute(request, env, url, user) {
-  const [, , , place, id, more] = url.pathname.split('/');
-  if (place !== 'employer-emails' || more !== undefined) return null;
+  const [, , , place, id, more, rest] = url.pathname.split('/');
+  if (place !== 'employer-emails' || rest !== undefined || (more !== undefined && more !== 'whole')) return null;
   const db = env.DB;
+  if (more) {
+    if (request.method !== 'GET') fail(405, 'Use GET to read the whole email.');
+    return employerMailWhole(env, user, await employerMailOne(db, id), now());
+  }
+  if (!id && request.method === 'GET' && url.searchParams.has('box')) return employerMailBox(db, url.searchParams);
+  // "Refresh" of the job inbox. The same reading as in the 5-minute job, in the budget of one request, and nothing of the follow-ups.
+  if (id === 'read' && request.method === 'POST') {
+    const meter = automationMeter(env), { read } = await applydeskMailTick(meter.env, now(), { meter, cap: EMPLOYER_MAIL_READ_CALLS, limit: 2, minutes: APPLYDESK_MAIL_SOON, follow: false });
+    return json({ read });
+  }
   if (!id && request.method === 'GET') {
     const customer = field(url.searchParams.get('customer'), 'Customer', 200) || null, role = field(url.searchParams.get('role'), 'Role', 200) || null;
     const { list, one } = readTogether(db), mine = '(?1 IS NULL OR e.candidate_id = ?1) AND (?2 IS NULL OR a.match_id = ?2)';

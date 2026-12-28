@@ -173,7 +173,7 @@
   <button type="button" data-panel="enquiries" aria-pressed="false"><span>Website</span><span class="crm-col-count" hidden></span></button>
   <button type="button" data-panel="inbox" aria-pressed="false" data-need="ops" hidden><span>Support</span><span class="crm-col-count" hidden></span></button>
   <button type="button" data-panel="mail-drafts" aria-pressed="false" data-need="ops" hidden><span class="crm-long">Emails to approve</span><span class="crm-short">Approve</span><span class="crm-col-count" hidden></span></button>
-  <button type="button" data-panel="employer-emails" aria-pressed="false" data-need="ops" hidden><span class="crm-long">Employer emails</span><span class="crm-short">Employers</span><span class="crm-col-count" hidden></span></button>
+  <button type="button" data-panel="employer-emails" aria-pressed="false" data-need="ops" hidden><span>Job inbox</span><span class="crm-col-count" hidden></span></button>
 </div></div>
 <section class="portal-panel" id="unified-inbox" aria-label="All in one" data-need="bookings" hidden></section>
 <section class="portal-panel is-off" id="enquiries" aria-labelledby="enquiries-title">
@@ -212,11 +212,24 @@
   </details>
 </section>
 <section class="portal-panel is-off" id="employer-emails" data-need="ops" hidden aria-labelledby="employer-emails-title">
-  <h2 id="employer-emails-title" data-help="employer-emails">Employer emails</h2><p>Answers from employers, out of the customers' job mailboxes. A clear one moves its role by itself. These need a person.</p>
+  <h2 id="employer-emails-title" data-help="employer-emails">Job inbox</h2><p>Every email about an application, out of the customers' job mailboxes. A clear one moves its role by itself.</p>
   <button class="button secondary lk-refresh" id="refresh-employer-emails" type="button">Refresh</button>
+  <div class="crm-toolbar em-tools" role="search" aria-label="Filter the job inbox">
+    <label class="crm-grow">Search a customer, company, job or subject<input type="search" id="employer-emails-find" maxlength="100" autocomplete="off"></label>
+    <div class="crm-seg em-boxes" id="employer-emails-box" role="group" aria-label="Emails to show">
+      <button type="button" data-box="ask" aria-pressed="true">Needs an answer <span class="crm-col-count" hidden></span></button>
+      <button type="button" data-box="all" aria-pressed="false">All</button>
+      <button type="button" data-box="interview" aria-pressed="false">Interviews</button>
+      <button type="button" data-box="offer" aria-pressed="false">Offers</button>
+      <button type="button" data-box="test" aria-pressed="false">Tests</button>
+    </div>
+  </div>
+  <p id="employer-emails-only" class="em-only" hidden></p>
   <p id="employer-emails-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
-  <ul id="employer-emails-list" class="portal-list" data-compact="6"></ul>
-  <details class="s-fold crm-done" id="employer-emails-fold" hidden><summary>Answered lately</summary><ul id="employer-emails-done" class="portal-list" data-compact="6"></ul></details>
+  <div class="harbour-inbox" id="employer-emails-space">
+    <div class="harbour-inbox-list"><ul id="employer-emails-list" class="wa-chats crm-chats"></ul><button class="button secondary" id="employer-emails-more" type="button" hidden>Show older</button></div>
+    <section class="harbour-inbox-thread" id="employer-emails-open" aria-label="The chosen email"></section>
+  </div>
 </section>
 <section class="portal-panel is-off" id="inbox" data-need="ops" hidden aria-labelledby="support-title">
   <h2 id="support-title">Support</h2><p>Customers wrote these in their dashboard or by email to support@gradharbour.com.</p>

@@ -2088,13 +2088,14 @@ assert.equal(swMails()[2].subject, 'Application Support has started for you');
 const many19 = ['c-together1', 'c-together2', 'c-together3'];
 for (const id of many19) customer(id);
 const manyMails = () => mails.filter((letter) => many19.some((id) => letter.to === id + '@example.com')).map((letter) => letter.to + ' ' + letter.subject).sort();
-const started19 = (id) => id + '@example.com Application Support has started for you';
+// Whoever is started and has no connected mailbox gets the email with the button for their Gmail as well (connect-self.mjs), in the same way.
+const started19 = (id) => [id + '@example.com Application Support has started for you', id + '@example.com Connect your job email'];
 await call('/api/staff/engine/bulk', { method: 'POST', headers: admin, data: { customers: many19.map((id) => ({ id, version: '0.0' })), change: { running: true } } });
 assert.deepEqual(manyMails(), [], 'the request itself sends nothing');
-for (let index = 0; index < 4 && manyMails().length < 3; index += 1) await t19.tick(env);
-assert.deepEqual(manyMails(), many19.map(started19));
+for (let index = 0; index < 4 && manyMails().length < 6; index += 1) await t19.tick(env);
+assert.deepEqual(manyMails(), many19.flatMap(started19));
 await t19.tick(env);
-assert.equal(manyMails().length, 3, 'and only once');
+assert.equal(manyMails().length, 6, 'and only once');
 assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM automation_state WHERE key LIKE 'applydesk-start-mail:%'").get().n, 0);
 
 // A customer can stop a role before it is applied: "Stop this application" closes it.

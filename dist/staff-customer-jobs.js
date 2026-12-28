@@ -203,7 +203,9 @@ function jobs(pane, { applications, cvLimits }) {
     // The interview is known from the older mailbox reader alone: a correction is written down as a new message.
     const read = item.interview && !item.updates.some((mail) => mail.interview?.day) ? opens('Correct the interview', (close) => messageForm(item, close, boxesOf(item.interview))) : null;
     if (!item.updates.length) return read && el('div', { class: 'cd-ws-actions' }, read);
-    return el('div', { class: 'cd-role-mail' }, el('h4', { text: 'Employer emails' }), read && el('div', { class: 'cd-ws-actions' }, read), shortList(item.updates.map((mail) => {
+    // The whole emails stand in the job inbox (staff-mail.js): those of this customer with the name of the employer.
+    const inbox = pane.can.has('ops') && item.updates.some((mail) => mail.source === 'email') ? el('a', { class: 'button secondary compact', href: '#employer-emails?' + new URLSearchParams({ customer: pane.id, find: item.company }), text: 'Read the whole emails' }) : null;
+    return el('div', { class: 'cd-role-mail' }, el('h4', { text: 'Employer emails' }), (read || inbox) && el('div', { class: 'cd-ws-actions' }, read, inbox), shortList(item.updates.map((mail) => {
       const edit = canCarry(mail.category) && (mail.interview || (mail.category === 'interview' && !read))
         ? opens(mail.interview ? 'Correct the interview' : 'Add the interview', (close) => correctInterviewForm(mail, { saved: (text) => saved(item, text), onCancel: close }), { class: 'gh-link-button', 'aria-label': (mail.interview ? 'Correct the interview of ' : 'Add the interview of ') + (mail.subject || mail.label) }) : null;
       const remove = act('Delete', async () => {

@@ -683,7 +683,10 @@ async function automationTick(env) {
   try { await applydeskReminders(meter.env, at, { limit: reminderRoles }); } catch (error) { stepFailed('ApplyJet reminders', error); }
   // Email tracking and follow-ups: D1 and Gmail calls are counted on the meter and stop at the cap, so rule runs keep 20 calls.
   const mailCap = AUTOMATION_TICK_CALLS - 20;
-  await step('mail', mailCap - meter.used >= APPLYDESK_MAIL_CALLS, 'ApplyJet mail tick', () => applydeskMailTick(meter.env, at, { meter, cap: mailCap }));
+  // Every second run reads the mailbox that waited longest, also when it is not an hour old: one connected Gmail is read every 10 minutes, six of them once an hour. The runs
+  // between them have their room for everything else, as before.
+  const soon = Math.floor(Date.parse(at) / 300000) % 2 === 0;
+  await step('mail', mailCap - meter.used >= APPLYDESK_MAIL_CALLS, 'ApplyJet mail tick', () => applydeskMailTick(meter.env, at, { meter, cap: mailCap, ...(soon ? { minutes: APPLYDESK_MAIL_SOON } : {}) }));
   // Portal passwords of customers whose service ended over 30 days ago (applydesk-vault.mjs): a few per tick, after the mail tick, from
   // calls the rule runs do not need (1 read and 1 delete batch a row).
   const purgeRoom = mailCap - meter.used;
@@ -710,6 +713,8 @@ async function automationTick(env) {
   // Who was paused until today starts again, or a ready customer starts by itself in the support hours when an owner turned that on: one a
   // check (engineAutoStart, engine-staff.mjs), at most 8 calls. Before the emails, so the email about the start can go in the same run.
   await step('start', left() >= 8, 'Start of ready customers', () => engineAutoStart(meter.env, at));
+  // The email that asks a customer for their Gmail (connect-self.mjs). Before the emails as well, so it goes in the same run.
+  await step('connect', left() >= CONNECT_SELF_CALLS, 'Connect emails by themselves', () => connectSelf(meter.env, at));
   await step('customer-mail', left() >= 7, 'Customer email step', () => customerMailTick(meter.env, at, { limit: Math.min(4, Math.floor((left() - 3) / 5)) }));
   // The ApplyJet "paused" email after a pause of 10 minutes, and "started" when many were started together (applydesk-autopilot.mjs): one
   // query when there is none, then up to 5 calls for each email.

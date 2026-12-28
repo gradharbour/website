@@ -5,12 +5,14 @@
 //   connectLinkPage     GET, POST /connect-email/<token>: what we ask for, and one button. Opening it changes nothing but "Opened", because mail scanners open links
 //   connectCallback     what Google answers to that button. The customer's own button on the dashboard keeps its own way (jobMailboxRoute, job-mailbox.mjs)
 // One link for a customer (connect_links): a new email ends the one before. The link is made out of the id of its email and our key when the email goes out, so
-// it stands in no table, no list and no log; the table has its hash. It ends after 7 days, once a mailbox is connected, and while nobody may work for the customer.
+// it stands in no table, no list and no log; the table has its hash. It ends after 7 days, once a mailbox is connected, and while nobody may work for the customer. A pause
+// ends nothing: employers go on writing. The first email and one reminder go out by themselves (connect-self.mjs).
 const CONNECT_PATH = '/connect-email/';
 const CONNECT_DAYS = 7;
 const CONNECT_STATE = 'link.';
 const CONNECT_COOKIE = '__Host-gh-connect';
 const CONNECT_MINUTES = 15; // from the button to the answer of Google
+const CONNECT_GATE = { evenPaused: true };
 const connectWord = () => jobBase64Url(crypto.getRandomValues(new Uint8Array(32)));
 const connectHash = (token) => mailboxHash('connect:' + token);
 const connectDaysAgo = (at, days) => new Date(Date.parse(at) - days * 86400000).toISOString();
@@ -33,7 +35,7 @@ async function connectLinkOf(env, token) {
   if (!/^[\w-]{43}$/.test(token || '')) return null;
   const db = env.DB, row = await stmt(db, `SELECT l.candidate_id AS id, l.token_hash AS hash, l.opened_at AS openedAt FROM connect_links l WHERE l.token_hash = ?1 AND NOT ${CONNECT_ENDED.replace('??', '?2')}`,
     await connectHash(token), connectDaysAgo(now(), CONNECT_DAYS)).first();
-  if (!row || !(await applydeskEligible(db, row.id)).ok) return null;
+  if (!row || !(await applydeskEligible(db, row.id, CONNECT_GATE)).ok) return null;
   const who = await jobMailboxExpected(env, row.id);
   return who && !who.deleting && jobMailboxPermitted(env, who) ? { ...row, token, expected: who.expected } : null;
 }
@@ -76,7 +78,7 @@ async function connectPeople(env, ids, at = now()) {
     WHERE CASE WHEN ?1 IS NULL THEN EXISTS (SELECT 1 FROM customer_services v WHERE v.candidate_id = c.id AND v.removed_at IS NULL AND v.expires_on >= ?2) ELSE c.id IN (SELECT value FROM json_each(?1)) END ORDER BY c.created_at, c.id LIMIT 500`,
   ids && JSON.stringify(ids), todayInDublin()));
   if (!rows.length) return [];
-  const may = await applydeskEligibleFor(db, rows.map((row) => row.id)), ours = [...await forgetOurs(env)], pilot = controlledPilot(env), soon = new Date(Date.parse(at) - CONNECT_AGAIN_MINUTES * 60000).toISOString();
+  const may = await applydeskEligibleFor(db, rows.map((row) => row.id), CONNECT_GATE), ours = [...await forgetOurs(env)], pilot = controlledPilot(env), soon = new Date(Date.parse(at) - CONNECT_AGAIN_MINUTES * 60000).toISOString();
   return rows.map(({ google, connectJson, askedAt, before, used, forwarded, ...row }) => {
     const address = pilot?.mailbox || row.address, reason = may.get(row.id)?.reason;
     const [code, left] = google && sameMailbox(google, address) ? ['same', 'This Gmail is connected already.'] : reason ? ['blocked', reason] : !jobMailboxPermitted(env, row) ? ['blocked', 'Only the pilot customer can connect a mailbox now.']
@@ -88,13 +90,14 @@ async function connectPeople(env, ids, at = now()) {
 }
 
 // The writes that ask for one email, in one batch: the link of a new email in the place of the old one, unless somebody else was faster (nothing comes back then), the email in the
-// queue, and an older one that has not gone yet out of it. kind 'reconnect': Google stopped a mailbox that worked (jobMailboxAccess), by: who asks.
-async function connectWrites(env, id, { kind = 'connect', mail = 'connect-' + id + '-' + randomWord(12, MAILBOX_LETTERS), by, at }) {
+// queue, and an older one that has not gone yet out of it. kind 'reconnect': Google stopped a mailbox that worked (jobMailboxAccess), by: who asks. again: a reminder, which
+// says so in its words (jobMailCopy).
+async function connectWrites(env, id, { kind = 'connect', mail = 'connect-' + id + '-' + randomWord(12, MAILBOX_LETTERS), by, at, again = false }) {
   const db = env.DB, [token] = await connectTokens(env, mail);
   return [stmt(db, `INSERT INTO connect_links (candidate_id, token_hash, mail_id, asked_at, asked_by) SELECT ?1, ?2, ?3, ?4, ?5 WHERE NOT EXISTS (SELECT 1 FROM service_deletion_requests WHERE candidate_id = ?1)
       ON CONFLICT(candidate_id) DO UPDATE SET token_hash = excluded.token_hash, mail_id = excluded.mail_id, asked_at = excluded.asked_at, asked_by = excluded.asked_by, opened_at = NULL, wrong_at = NULL, used_at = NULL, ended_at = NULL
       WHERE connect_links.asked_at <= ?6 RETURNING candidate_id AS id`, id, await connectHash(token), mail, at, by, new Date(Date.parse(at) - CONNECT_AGAIN_MINUTES * 60000).toISOString()),
-    stmt(db, `INSERT OR IGNORE INTO service_mail (id, candidate_id, kind, next_at) SELECT mail_id, candidate_id, ?2, ?3 FROM connect_links WHERE mail_id = ?1`, mail, kind, at),
+    stmt(db, `INSERT OR IGNORE INTO service_mail (id, candidate_id, kind, next_at, payload_json) SELECT mail_id, candidate_id, ?2, ?3, ?4 FROM connect_links WHERE mail_id = ?1`, mail, kind, at, again ? '{"again":true}' : null),
     stmt(db, `DELETE FROM service_mail WHERE candidate_id = ?1 AND kind IN ('connect', 'reconnect') AND sent_at IS NULL AND id <> ?2 AND EXISTS (SELECT 1 FROM connect_links WHERE mail_id = ?2)`, id, mail)];
 }
 // The link for one more email about a mailbox that stopped. The one that still works is used again, so that the email of yesterday does not lead to a dead page.
@@ -128,7 +131,7 @@ async function connectMailLink(env, row, origin) {
   const link = await stmt(env.DB, `SELECT l.token_hash AS hash, EXISTS (SELECT 1 FROM job_mailboxes b WHERE b.candidate_id = l.candidate_id AND b.connected_at > l.asked_at) AS connected
     FROM connect_links l WHERE l.mail_id = ? AND l.ended_at IS NULL AND l.used_at IS NULL`, row.id).first();
   if (link?.connected) return null; // the customer was faster, with the button on the dashboard
-  if (!link || !jobMailboxEnabled(env) || !(await applydeskEligible(env.DB, row.candidate_id)).ok) return none;
+  if (!link || !jobMailboxEnabled(env) || !(await applydeskEligible(env.DB, row.candidate_id, CONNECT_GATE)).ok) return none;
   const who = await jobMailboxExpected(env, row.candidate_id);
   for (const token of await connectTokens(env, row.id)) if (await connectHash(token) === link.hash) return { link: origin + CONNECT_PATH + token, address: who.expected };
   return none;
@@ -197,7 +200,7 @@ function connectPage(request, status, title, lines, more = {}) {
   for (const [name, value] of Object.entries(more)) page.headers.set(name, value);
   return page;
 }
-const connectDead = (request, env, more) => connectPage(request, 404, 'This link does not work any more', ['<p>Is your Gmail connected already? Then there is nothing more to do. If not, ask us for a new one. ' + connectAsk(env) + ' or answer our email.</p>'], more);
+const connectDead = (request, env, more) => connectPage(request, 404, 'This link does not work any more', ['<p>Is your Gmail connected already? Then there is nothing more to do. Did you get a newer email from us? Then use the button in that one. If not, ask us for a new link. ' + connectAsk(env) + ' or answer our email.</p>'], more);
 
 async function connectLinkPage(request, env, url) {
   if (!['GET', 'HEAD', 'POST'].includes(request.method)) return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD, POST' } });

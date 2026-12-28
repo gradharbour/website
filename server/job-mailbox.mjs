@@ -167,7 +167,7 @@ async function jobMailboxFinish(env,id,{code,verifier,origin}) {
         const [saved] = await batch(db,writes);
         if (saved.results.length) is = 'ok';
         // What asked the team for this is done.
-        if (is === 'ok') await run(stmt(db,"UPDATE staff_tasks SET status='done', done_at=?2, updated_at=?2 WHERE candidate_id=?1 AND status<>'done' AND substr(title,1,?4)=?3",id,at,APPLYDESK_RECONNECT_TASK,APPLYDESK_RECONNECT_TASK.length));
+        if (is === 'ok') await run(stmt(db,"UPDATE staff_tasks SET status='done', done_at=?2, updated_at=?2 WHERE candidate_id=?1 AND status<>'done' AND (substr(title,1,?4)=?3 OR substr(title,1,?6)=?5)",id,at,APPLYDESK_RECONNECT_TASK,APPLYDESK_RECONNECT_TASK.length,CONNECT_SELF_TASK,CONNECT_SELF_TASK.length));
         if (is === 'ok' && before?.encrypted_token && !before.disconnected_at && !sameMailbox(before.address,address)) {
           try { await jobGoogleRevoke(await jobDecrypt(env,before)); } catch { /* The new mailbox has taken its place here. */ }
         }

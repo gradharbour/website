@@ -41,7 +41,7 @@ const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', GRADHARBOUR_OWNER_EMAI
   MAIL: { async send(mail) { sent.push(mail); return { messageId: 'm' + sent.length }; } }, GRADHARBOUR_MAIL_FROM: 'updates@gradharbour.example',
   GRADHARBOUR_GOOGLE_CLIENT_ID: 'client-id', GRADHARBOUR_GOOGLE_CLIENT_SECRET: 'client-secret', GRADHARBOUR_PORTAL_VAULT_KEY: 'v'.repeat(40) };
 const bundle = new URL('../dist/server/index.js', import.meta.url), probe = new URL('../dist/server/_connect-link-probe.mjs', import.meta.url);
-await writeFile(probe, (await readFile(bundle, 'utf8')).replace('export default createWorker(', `export const inside = { enabled: jobMailboxEnabled, encrypt: jobEncrypt, decrypt: jobDecrypt, access: jobMailboxAccess, mailCall: jobMailCall, tokens: connectTokens, hash: connectHash, deliver: deliverWeekly, tick: applydeskMailTick, health: applydeskMailboxHealth, retention: retentionRun };
+await writeFile(probe, (await readFile(bundle, 'utf8')).replace('export default createWorker(', `export const inside = { enabled: jobMailboxEnabled, encrypt: jobEncrypt, decrypt: jobDecrypt, access: jobMailboxAccess, mailCall: jobMailCall, tokens: connectTokens, hash: connectHash, deliver: deliverWeekly, tick: applydeskMailTick, self: connectSelf, health: applydeskMailboxHealth, retention: retentionRun };
 export default createWorker(`));
 const { default: worker, inside } = await import(probe.href);
 await unlink(probe);
@@ -205,7 +205,7 @@ async function press(token) {
 }
 const linkRow = (id) => one('SELECT opened_at AS opened, wrong_at AS wrong, used_at AS used, ended_at AS ended FROM connect_links WHERE candidate_id = ?', id);
 const connected = (id) => one('SELECT address FROM job_mailboxes WHERE candidate_id = ? AND disconnected_at IS NULL', id)?.address;
-const DEAD = /<h1>This link does not work any more<\/h1><p>Is your Gmail connected already\? Then there is nothing more to do\. If not, ask us for a new one\./;
+const DEAD = /<h1>This link does not work any more<\/h1><p>Is your Gmail connected already\? Then there is nothing more to do\. Did you get a newer email from us\? Then use the button in that one\. If not, ask us for a new link\./;
 {
   const token = await link('aoife'), first = await press(token);
   assert.match(first.set, /^__Host-gh-connect=[\w-]{43}\.[\w-]{43}; Path=\/; Max-Age=900; HttpOnly; Secure; SameSite=Lax$/);
@@ -284,16 +284,22 @@ const DEAD = /<h1>This link does not work any more<\/h1><p>Is your Gmail connect
   assert.equal(JSON.stringify(['job_mailbox_states', 'job_mailboxes', 'staff_activity', 'staff_tasks'].map((table) => list('SELECT * FROM ' + table))), before);
   assert.equal((await raw(place(token), { method: 'PUT' })).status, 405);
 
-  // Guessed, foreign, older than 7 days, ended, without a service, paused, being deleted: the same page, and no word about whose it was.
+  // Guessed, foreign, older than 7 days, ended, without a service, stopped, being deleted: the same page, and no word about whose it was.
   const dead = async (one, why) => { const page = await raw(place(one)); assert.deepEqual([page.status, DEAD.test(page.text), page.text.includes('aoife')], [404, true, false], why); assert.equal((await raw(place(one), { method: 'POST' })).status, 404, why); return page.text; };
   const texts = [await dead('x'.repeat(43), 'guessed'), await dead('short', 'no token'), await dead(token + 'a', 'longer')];
   texts.push(await dead(await link('aoife', { days: 7.01 }), 'after 7 days'));
   const alive = await link('aoife', { days: 6.9 });
   assert.equal((await raw(place(alive))).status, 200);
-  for (const [why, off, on] of [['ended', "UPDATE connect_links SET ended_at = 'x'", 'UPDATE connect_links SET ended_at = NULL'], ['paused', "UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'aoife'", "UPDATE application_permissions SET mode = 'active' WHERE candidate_id = 'aoife'"],
+  for (const [why, off, on] of [['ended', "UPDATE connect_links SET ended_at = 'x'", 'UPDATE connect_links SET ended_at = NULL'], ['stopped', "UPDATE application_permissions SET mode = 'withdrawn' WHERE candidate_id = 'aoife'", "UPDATE application_permissions SET mode = 'active' WHERE candidate_id = 'aoife'"],
     ['without a service', `UPDATE customer_services SET expires_on = '${day(-5)}' WHERE candidate_id = 'aoife'`, `UPDATE customer_services SET expires_on = '${day(60)}' WHERE candidate_id = 'aoife'`],
     ['being deleted', `INSERT INTO service_deletion_requests VALUES ('aoife', '${iso(0)}')`, 'DELETE FROM service_deletion_requests']]) { sql.exec(off); texts.push(await dead(alive, why)); sql.exec(on); }
   assert.equal(new Set(texts).size, 1);
+  // A pause is no reason: employers go on writing to somebody who is paused, by the team or by the customer.
+  sql.exec("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'aoife'");
+  write("INSERT INTO applydesk_autopilot (candidate_id, running, started_at, updated_by, updated_at) VALUES ('aoife', 0, ?1, 'x', ?1)", iso(-1));
+  assert.equal((await raw(place(alive))).status, 200);
+  assert.equal((await call('/api/staff/candidates/aoife/connect-email')).left, null);
+  sql.exec("UPDATE application_permissions SET mode = 'active' WHERE candidate_id = 'aoife'"); write("DELETE FROM applydesk_autopilot WHERE candidate_id = 'aoife'");
   // It counts from the day the email went out, not from the day somebody asked for it.
   const waited = await link('aoife', { days: 9 });
   write("INSERT INTO service_mail (id, candidate_id, kind, next_at, sent_at) SELECT mail_id, 'aoife', 'connect', ?1, ?1 FROM connect_links WHERE candidate_id = 'aoife'", iso(-3));
@@ -347,14 +353,14 @@ const LINK = /https:\/\/gradharbour\.example(\/connect-email\/[\w-]{43})/;
   write('UPDATE service_mail SET next_at = ?', iso(0));
   await inside.deliver(env, origin);
   assert.equal((await raw(LINK.exec(sent.at(-1).text)[1])).status, 200);
-  // Paused before it goes: it does not go at all, and the team reads that.
+  // Stopped before it goes: it does not go at all, and the team reads that.
   write("UPDATE connect_links SET asked_at = ? WHERE candidate_id = 'aoife'", iso(-1));
   await call(path, { method: 'POST', using: refused });
-  write("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'aoife'"); write('UPDATE service_mail SET next_at = ? WHERE sent_at IS NULL', iso(0));
+  write("UPDATE application_permissions SET mode = 'withdrawn' WHERE candidate_id = 'aoife'"); write('UPDATE service_mail SET next_at = ? WHERE sent_at IS NULL', iso(0));
   const count = sent.length;
   await inside.deliver(env, origin); await inside.deliver(env, origin);
   assert.deepEqual([sent.length, mails().at(-1).why], [count, 'Not sent: its link has ended.']);
-  assert.deepEqual((await call(path)).left, "The customer's applications are paused.");
+  assert.deepEqual((await call(path)).left, 'Application Support is stopped for this customer.');
   assert.equal((await call(path)).connect.word, 'Connect email not sent');
   await call(path, { method: 'POST' }, 409);
   write("UPDATE application_permissions SET mode = 'active' WHERE candidate_id = 'aoife'");
@@ -622,6 +628,88 @@ const readAll = async () => { write("DELETE FROM automation_state WHERE key LIKE
   assert.equal(one("SELECT COUNT(*) AS n FROM staff_tasks WHERE candidate_id = 'vera' AND status = 'todo' AND title LIKE '%reconnect job email%'").n, 1);
 }
 
+// ---------- The email goes out by itself ----------
+{
+  // Everybody of the sections before is out of the way. 
+  write('DELETE FROM applydesk_autopilot'); write('DELETE FROM connect_links'); write('DELETE FROM service_mail'); write("DELETE FROM automation_state WHERE key LIKE 'connect-%' OR key = 'google-connections'"); write('DELETE FROM job_mailboxes');
+  // Two weeks of March without a holiday, so the day this runs on does not matter. The hours of the team are the usual ones, on every day of the week here.
+  const when = (days, hour) => new Date(Date.UTC(2026, 2, 2 + days, hour)).toISOString(), noon = (days) => when(days, 13), night = (days) => when(days, 2);
+  const run = async (at) => { calls = 0; return inside.self(env, at); };
+  write("INSERT OR REPLACE INTO crm_settings (key, value, updated_by, updated_at) VALUES ('support', ?, 'x', ?)", JSON.stringify({ hours: [0, 1, 2, 3, 4, 5, 6].map((day) => ({ day, start: '10:00', end: '18:00' })), replyTime: 'within two working days' }), iso(-20));
+  // The emails go now, and an email or a link of March would be too old: for the sending both were asked for a minute ago.
+  const post = async () => {
+    const before = list('SELECT candidate_id AS id, asked_at AS at FROM connect_links');
+    write('UPDATE connect_links SET asked_at = ?', iso(-1 / 1440)); write('UPDATE service_mail SET next_at = ? WHERE sent_at IS NULL', iso(-1 / 1440));
+    await inside.deliver(env, origin); await inside.deliver(env, origin);
+    for (const { id, at } of before) write('UPDATE connect_links SET asked_at = ? WHERE candidate_id = ?', at, id);
+  };
+  const running = (id, on = 1) => write("INSERT OR REPLACE INTO applydesk_autopilot (candidate_id, running, updated_by, updated_at) VALUES (?, ?, 'x', ?)", id, on, iso(-14));
+  const mark = (id) => JSON.parse(one("SELECT value FROM automation_state WHERE key = 'connect-self:' || ?", id)?.value || 'null'), tasks = (id) => list("SELECT title, status, notes FROM staff_tasks WHERE candidate_id = ? AND title LIKE 'Ask for the job Gmail: %'", id);
+  const emails = (id) => list("SELECT payload_json AS more FROM service_mail WHERE candidate_id = ? AND kind = 'connect' ORDER BY rowid", id).map(({ more }) => more), went = (id) => sent.filter((mail) => mail.to === id + '@example.com' && /connect your job email/i.test(mail.subject));
+  await customer('sela', { jobs: 'sela.jobs@gmail.com' }); await customer('sol', { jobs: 'sol.jobs@outlook.com' }); await customer('sam', { jobs: 'sam.jobs@gmail.com' }); await customer('sid', { jobs: 'sid.jobs@gmail.com' });
+  await customer('sue', { jobs: 'sue.jobs@gmail.com' }); await customer('stan', { jobs: 'stan.jobs@gmail.com' }); await customer('sven', { jobs: 'sven.jobs@gmail.com' });
+  write("DELETE FROM service_mail WHERE kind = 'welcome'");
+  // Nobody applies for anyone yet, or an owner has it off: one question to the database, and nothing goes out.
+  assert.deepEqual([await run(noon(0)), calls], [{ asked: [], tasks: 0 }, 1]);
+  for (const id of ['sela', 'sol', 'sid', 'sue', 'stan', 'sven']) running(id);
+  running('sam', 0);
+  await mailbox('sid', 'sid.jobs@gmail.com'); write("UPDATE job_mailboxes SET disconnected_at = ? WHERE candidate_id = 'sid'", iso(-14)); // the way of a mailbox that stopped
+  write("INSERT INTO job_inboxes (candidate_id, secret_hash, heard_at) VALUES ('sue', 'h', ?)", iso(-14)); // forwards already
+  write("INSERT INTO service_deletion_requests VALUES ('stan', ?)", iso(-14));
+  const sven = await call('/api/staff/candidates/sven/connect-email', { method: 'POST' }); // asked by a person
+  assert.equal(sven.connect.state, 'sent');
+  write("UPDATE connect_links SET asked_at = ? WHERE candidate_id = 'sven'", when(-1, 13));
+  const team = await call('/api/staff/engine/defaults');
+  const off = await call('/api/staff/engine/defaults', { method: 'PUT', data: { version: team.version, change: { team: { autoConnect: false } } } });
+  assert.deepEqual([await run(noon(0)), calls], [{ asked: [], tasks: 0 }, 1]);
+  await call('/api/staff/engine/defaults', { method: 'PUT', data: { version: off.version, change: { team: { autoConnect: true } } } });
+  // Started late in the evening: the email goes out with the start. Who is not at Gmail gets none, and whoever has the customer reads why.
+  const first = await run(night(0));
+  assert.ok(calls <= 14, 'calls: ' + calls);
+  assert.deepEqual(first, { asked: ['sela'], tasks: 1 });
+  assert.deepEqual([emails('sela'), emails('sol'), tasks('sol').map(({ title, status }) => [title, status]), mark('sela').step, mark('sven').step], [[null], [], [['Ask for the job Gmail: A customer', 'todo']], 1, 1]);
+  assert.match(tasks('sol')[0].notes, /not at Gmail.*free Gmail only for job applications.*Email for applications/s);
+  assert.deepEqual([await run(night(0)), calls], [{ asked: [], tasks: 0 }, 1], 'and not once more in the next run');
+  assert.equal(one("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Job mailbox: connect email, by itself'").n, 1);
+  await post();
+  assert.deepEqual(went('sela').map(({ subject }) => subject), ['Connect your job email']);
+  const old = LINK.exec(went('sela')[0].text)[1];
+  assert.equal((await raw(old)).status, 200);
+  // The reminder waits 3 days and for the hours of the team. It says that it is one, has a link of its own, and the old one leads to a page that says so.
+  assert.deepEqual((await run(noon(2))).asked, ['sven'], 'the email of a person was the first one');
+  assert.deepEqual([await run(night(4)), emails('sela').length], [{ asked: [], tasks: 0 }, 1]);
+  assert.deepEqual((await run(noon(4))).asked, ['sela']);
+  assert.deepEqual(emails('sela'), [null, '{"again":true}']);
+  await post();
+  assert.deepEqual(went('sela').map(({ subject }) => subject), ['Connect your job email', 'Reminder: connect your job email']);
+  assert.match(went('sela')[1].text, /Your Gmail is not connected yet\. This is a new link; the one before does not work any more\./);
+  const fresh = LINK.exec(went('sela')[1].text)[1];
+  assert.match((await raw(old)).text, DEAD);
+  assert.equal((await raw(fresh)).status, 200);
+  // Three more days: one task for whoever has the customer, and nothing more after that, however long it takes.
+  let made = 0;
+  for (let days = 5; days < 19; days += 1) made += (await run(noon(days))).tasks;
+  assert.deepEqual([tasks('sela').length, tasks('sven').length, tasks('sol').length, made, emails('sela').length, emails('sven').length], [1, 1, 1, 2, 2, 2]);
+  assert.deepEqual([mark('sela').step, mark('sela').next], [3, null]);
+  assert.match(tasks('sela')[0].notes, /Two emails with the button went to A customer/);
+  // The Gmail is connected: the task closes by itself.
+  google.is.sela = { name: 'sela', address: 'sela.jobs@gmail.com' };
+  const { state, cookie } = await press(fresh.split('/').at(-1));
+  assert.match((await raw(callback(state, 'sela'), { cookie })).text, /<h1>Connected</);
+  assert.equal(tasks('sela')[0].status, 'done');
+  // Somebody writes down a Gmail: the email with the button goes by itself, without a person.
+  write("UPDATE customer_addresses SET jobs_email = 'sol.jobs@gmail.com' WHERE candidate_id = 'sol'");
+  assert.deepEqual((await run(noon(20))).asked.concat(emails('sol').length), ['sol', 1]);
+  assert.deepEqual(['sam', 'sid', 'sue', 'stan'].map((id) => [emails(id).length, tasks(id).length, mark(id)]), Array(4).fill([0, 0, null]));
+  // What the customer's window says: it goes by itself, and "Not connected" instead of the steps for Cloudflare.
+  await call('/api/staff/candidates/sam/job-mailbox/address', { method: 'POST', data: { again: false } });
+  write("DELETE FROM automation_state WHERE key = 'job-inbox-on'");
+  const block = await call('/api/staff/candidates/sam/job-mailbox');
+  assert.deepEqual([block.word, block.self, block.left], ['Not connected', true, null]);
+  assert.equal((await call('/api/staff/candidates/sam/job-mailbox', { using: { ...env, GRADHARBOUR_GOOGLE_CLIENT_ID: '' } })).word, 'Not switched on yet');
+  write('DELETE FROM applydesk_autopilot');
+}
+
 // ---------- Nothing leaks ----------
 // Everything above, looked at once more: no link, no permission of Google and no value of ours is in an answer, the log or the activity log, and no address of a wrong Gmail anywhere.
 {
@@ -637,4 +725,4 @@ const readAll = async () => { write("DELETE FROM automation_state WHERE key LIKE
   assert.ok(!/another@gmail\.com/.test(JSON.stringify(list("SELECT name FROM sqlite_master WHERE type = 'table'").map(({ name }) => list('SELECT * FROM "' + name + '"')))));
 }
 
-say('Connecting a Gmail by a link: the key, reading only, the expected address, to Google and back, the page, the email, what arrives, when it stops, many at once and the limit of 100');
+say('Connecting a Gmail by a link: the key, reading only, the expected address, to Google and back, the page, the email, what arrives, when it stops, many at once, the limit of 100, and the email that goes out by itself');

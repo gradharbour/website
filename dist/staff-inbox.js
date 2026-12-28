@@ -1,5 +1,5 @@
 // Operations > Messages. A switch chooses one of five lists: All in one, Website (staff-crm.js), Support (staff-support.js),
-// Emails to approve (staff-mail-drafts.js) and Employer emails (staff-mail.js). "All in one" is made here: website messages, support, WhatsApp and employer updates in
+// Emails to approve (staff-mail-drafts.js) and Job inbox (staff-mail.js). "All in one" is made here: website messages, support, WhatsApp and employer updates in
 // one list, newest first, with the chosen one open beside it (on a phone: in its place). It uses the rows of the channels' own lists,
 // so a message is answered or changed the same way in both.
 import { api, byId, plainText } from '/portal-shared.js';

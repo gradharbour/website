@@ -74,7 +74,7 @@ export async function openStart({ id, name, lead = null, running = false }, { do
     if (!mail) return checkLine('warn', 'The inbox did not load', { side: act('Look', () => leave('account')) });
     if (['connected', 'silent'].includes(mail.state)) return checkLine('good', 'Inbox is connected');
     const asked = ['waiting', 'sent', 'opened'].includes(mail.connect?.state);
-    const small = asked ? 'The link: ' + mail.connect.word.toLowerCase() + '.' : 'You can start without it. Codes and answers of employers are not read yet.';
+    const small = asked ? 'The link: ' + mail.connect.word.toLowerCase() + '.' : mail.self && mail.googleSet && !mail.left ? (running ? 'The link goes to the customer by itself in a few minutes.' : 'The link goes to the customer by itself when you start.') : 'You can start without it. Codes and answers of employers are not read yet.';
     if (!mail.googleSet || mail.left || mail.deleting) return checkLine('warn', 'Inbox is not connected', { small, side: act('Connect', () => leave('account')) });
     const send = act(asked ? 'Send again' : 'Send link', async () => {
       send.disabled = true;

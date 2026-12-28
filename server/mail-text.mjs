@@ -62,7 +62,13 @@ function mailUntagged(page) {
   const text = mailWithoutBlocks(page).replace(/<br\s*\/?>/gi, '\n').replace(/<\/(?:p|div|li|tr|td|table|h\d)\s*>/gi, '\n\n'), end = text.lastIndexOf('>') + 1;
   return mailUnescaped(text.slice(0, end).replace(/<[^>]+>/g, ' ') + text.slice(end));
 }
-function mailOpen(message) {
+// The address of a link stands behind its words, for somebody who reads the whole email. The rules read it without: there an address is only noise.
+const mailWithLinks = (page) => page.split(/<a(?=\s)/i).map((part, index) => {
+  if (!index) return part;
+  const end = part.indexOf('>'), close = part.search(/<\/a\s*>/i), link = end > 0 && end < 5000 ? /\bhref\s*=\s*["']?(https?:\/\/[^"'\s>]{1,2000})/i.exec(part.slice(0, end))?.[1] : null;
+  return '<a' + (link && close > end ? part.slice(0, close) + ' ' + link + ' ' + part.slice(close) : part);
+}).join('');
+function mailOpen(message, { links = false } = {}) {
   const parts = [], walk = (part, deep) => {
     if (!part || typeof part !== 'object' || parts.length >= MAIL_PARTS || deep > 12) return;
     parts.push(part);
@@ -75,7 +81,7 @@ function mailOpen(message) {
   const isCalendar = (part) => type(part) === 'text/calendar' || type(part) === 'application/ics' || /\.ics$/i.test(part.filename || '');
   let body = plain ? mailDecoded(plain, 4 * MAIL_LETTERS) : '';
   // "Your mail program can not show this message" and nothing else stands in some text parts.
-  if (page && body.trim().length < 60) { const text = mailUntagged(mailDecoded(page, MAIL_HTML)); if (text.trim().length > body.trim().length) body = text; }
+  if (page && body.trim().length < 60) { const html = mailDecoded(page, MAIL_HTML), text = mailUntagged(links ? mailWithLinks(html) : html); if (text.trim().length > body.trim().length) body = text; }
   const calendar = parts.find((part) => isCalendar(part) && has(part));
   const file = !calendar && parts.find((part) => isCalendar(part) && /^[\w-]{3,2000}$/.test(part.body?.attachmentId || '') && Number(part.body.size) < 100000);
   // Long runs of spaces and empty lines, as the HTML of newsletters has them, say nothing and take the rules a hundred times as long.

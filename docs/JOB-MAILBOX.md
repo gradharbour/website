@@ -12,6 +12,13 @@ We read the mailbox of the first address in one of two ways:
 
 ## Gmail by a button
 
+**It goes out by itself** (`server/connect-self.mjs`, a step of the 5-minute check). Whoever is started and never connected a mailbox gets the email with the button once, 3 days later one reminder with a new link, and 3 days after that whoever has the customer gets one task, "Ask for the job Gmail". Then nothing more goes out by itself. The first email goes at any hour, a reminder and the task in the support hours. An email that somebody sent by hand counts as the first one. Is the address not at Gmail, the task comes at once: ask for a free Gmail only for job applications, written down as "Email for applications", and the email goes to them by itself the next day. The task closes when the Gmail is connected. An owner turns it off under Control, the values for the team, **Ask for the Gmail by itself** (`team.autoConnect`, on from the start).
+
+A pause of ApplyJet or of the applications stops none of this page: employers go on writing. A service that ended, a stopped customer and a deletion request do.
+
+By hand:
+
+
 Customer, **Account**, **Job mailbox**, **Send connect email**. For many at once: **Control**, **Send connect emails**, at most 25 in one time; it shows who gets one first. Owners and admins, and people with the access Applications for the customers of their roles, may send it. Only owners and admins can press **Disconnect**.
 
 The link in the email works for 7 days, for one mailbox, and a new email ends it. The customer needs no log-in. Only the address they apply with can be connected: with another one nothing is saved, and the block says "Wrong Gmail chosen". We may read and nothing else.
@@ -24,7 +31,7 @@ The link in the email works for 7 days, for one mailbox, and a new email ends it
 | Wrong Gmail chosen | Tell the customer which address it has to be, or correct "Email for applications". The link still works |
 | Link ended | Send again |
 | Stopped | The customer took it back at Google, or changed the password. The customer has a new email and the lead one task, which closes by itself |
-| Connected | Nothing |
+| Connected | Nothing. **Read the job emails** opens them |
 
 When the activity log says "Google gave no connection", the customer read "Google did not answer". Look in the logs of the Worker for "Gmail connection failed": `invalid_client` is a wrong value in step 7 below, 403 a Gmail API that is not switched on (step 2), anything else a Google that was slow or down.
 
@@ -44,6 +51,16 @@ When the activity log says "Google gave no connection", the customer read "Googl
 Until Google has reviewed the app, everybody sees a warning ("Google hasn't verified this app"), and at most 100 people can connect, counted over the whole life of the project. Control shows how many we used and warns from 80; at 100 no connect email goes out. Google also counts somebody who said yes with a wrong Gmail, so its own number (Audience, "OAuth user cap") can be higher than ours.
 
 The review takes weeks, so start it at 80. Google asks for: the domain proven in Search Console, the home page and the privacy page, a reason for the scope, a video of the whole way, and, because we store what we read on a server, a security assessment by an approved company, again each year. One point to settle before: Google lets people read a customer's emails only when the customer agreed to it. Our page says it above the button; ask Google whether that is enough.
+
+## The job inbox: every email about an application
+
+Operations, **Messages**, **Job inbox** (`dist/staff-mail.js`, `server/employer-mail.mjs`). All customers in one list, with the open email beside it: **Needs an answer**, **All**, **Interviews**, **Offers**, **Tests**, and a search for a customer, a company, a job or a subject. From a customer: Account, Job mailbox, **Read the job emails**, or at one job **Read the whole emails**.
+
+- **The whole email comes out of the customer's Gmail in the moment somebody opens it.** We keep who wrote, the subject, the day and the sentences that decided, and nothing else. Somebody deleted it at Gmail, or the Gmail is not connected any more: the sentences are left. An email that came by forwarding has only its sentences.
+- Codes to log in are hidden. Links can be pressed only when Gmail proved who sent the email. Files are named, and opened in the mailbox.
+- The activity log says who opened which customer's email ("Employer email opened"), and no word of it.
+- Only emails about applications come here. Private mail of the customer is not opened, not listed and not kept.
+- **How soon.** Every second run of the 5-minute check reads the mailbox that waited longest: one connected Gmail is read every 10 minutes, two every 20, and from six on each one once an hour. **Refresh** reads the two that waited longest at once, and so does opening the list after some minutes. More often is not possible on the free plan of Cloudflare: one run has 50 calls, a quiet one uses 26 before a mailbox is read, and one mailbox takes up to 15.
 
 ## Forwarding
 
@@ -72,14 +89,14 @@ The helper (`scripts/job-mailbox.gs.txt`) sends what we hand it, from that mailb
 
 | Words | What to do |
 |---|---|
-| Not connected | Press Connect |
+| Not connected | Nothing: the email with the button goes out by itself. Or press Send connect email |
 | Not switched on yet | A founder makes the two settings above |
 | Waiting for the first mail | The forwarding is not on yet, or nobody wrote. Send one mail to the mailbox from another address |
 | Mail came from another mailbox | Look at the address it names. At Gmail: correct the address, or set the forwarding in the right mailbox. Elsewhere: say whether it is theirs |
-| Silent for 2 days | Applications went out in the last 14 days and no mail came. Look whether the forwarding is still on. The lead gets one task |
+| Silent for 2 days | Applications went out in the last 14 days and no mail came. With forwarding: look whether it is still on; the lead gets one task. With a Gmail connected by the button: nothing to do, we go on looking |
 | Connected | Nothing |
 
-More than 20 unclear emails of one mailbox in 24 hours make no more tasks: they stand in Messages, employers' emails, and nothing moves.
+More than 20 unclear emails of one mailbox in 24 hours make no more tasks: they stand in the job inbox, and nothing moves.
 
 - **New secret address:** the old one stops at once, and the forwarding is set again. Use it when the address got into wrong hands.
 - **Take back the key:** the helper stops by itself with its next question. Reading goes on.
