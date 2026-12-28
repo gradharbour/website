@@ -66,7 +66,8 @@ export function personFace(email, name = '') {
   faces.add(new WeakRef(face));
   return face;
 }
-function use(next) {
+// The log-in says which animals there are (staff.js).
+export function use(next) {
   animals = next;
   try { sessionStorage.setItem(KEPT, JSON.stringify(animals)); } catch { /* it is asked for again */ }
   for (const ref of faces) { const face = ref.deref(); if (face) draw(face); else faces.delete(ref); }
@@ -75,7 +76,6 @@ const account = document.getElementById('staff-initials');
 whenStaffReady((session) => {
   me = session.email;
   if (account) { const face = personFace(me, document.getElementById('staff-name')?.textContent); face.classList.add('is-fill'); account.replaceChildren(face); }
-  if (session.can.has('tasks')) api(PATH).then((answer) => use(answer.animals), () => { /* the letters stay */ });
 });
 
 // ---------- The choice ----------

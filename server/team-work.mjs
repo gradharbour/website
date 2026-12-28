@@ -923,12 +923,13 @@ async function workMenuRoute(request, env, user) {
 }
 // The animal a teammate chose as their picture (dist/staff-animals.js). Everybody on the team sees it, and only the own one can be changed.
 const WORK_ANIMALS = ['fox', 'cat', 'dog', 'panda', 'lion', 'tiger', 'bear', 'koala', 'owl', 'penguin', 'rabbit', 'frog'];
+// The ones of who is on the team now: in the answer of the log-in, so the pages do not ask for them.
+async function teamAnimals(env) {
+  const [team, rows] = await Promise.all([crmTeam(env), all(stmt(env.DB, 'SELECT email, animal FROM staff_people WHERE animal IS NOT NULL'))]), on = new Set(team.map(({ email }) => email));
+  return Object.fromEntries(rows.filter(({ email }) => on.has(email)).map(({ email, animal }) => [email, animal]));
+}
 async function workAnimalRoute(request, env, user) {
-  if (request.method === 'GET') {
-    const [team, rows] = await Promise.all([crmTeam(env), all(stmt(env.DB, 'SELECT email, animal FROM staff_people WHERE animal IS NOT NULL'))]), on = new Set(team.map(({ email }) => email));
-    return json({ animals: Object.fromEntries(rows.filter(({ email }) => on.has(email)).map(({ email, animal }) => [email, animal])) });
-  }
-  if (request.method !== 'PUT') fail(405, 'Use GET or PUT for the pictures of the team.');
+  if (request.method !== 'PUT') fail(405, 'Use PUT for your picture.');
   const { animal, ...more } = await readJson(request, 256);
   if (Object.keys(more).length || !(animal === null || WORK_ANIMALS.includes(animal))) fail(422, 'Choose one of the listed animals.');
   await stmt(env.DB, `INSERT INTO staff_people (email, animal, version, updated_by, updated_at) VALUES (?1, ?2, 0, ?1, ?3)

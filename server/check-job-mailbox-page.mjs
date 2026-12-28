@@ -284,6 +284,7 @@ try {
     await picture(page, 'control-' + size);
     await page.click('.ctl-strip button', 'with a silent mailbox');
     await page.gone(line(cleo));
+    if (phone) await page.click('.ctl-customers .crm-filters'); // folded away on a phone
     await page.pick('.ctl-customers .crm-toolbar select', 'mailbox');
     await page.sees(line(cleo));
     await page.gone(line(ben));

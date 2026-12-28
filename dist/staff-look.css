@@ -11,8 +11,8 @@ html:root[data-theme] body.customer-page.dash.staff-page {
   --g-on-accent: var(--k-ink); --action-ink: var(--k-ink); --focus: var(--k-text); --gh-focus: var(--k-text);
   --g-bg: var(--cg-page); --g-edge: var(--cg-rim); --hover-surface: var(--cg-row);
 }
-html:root[data-look] body.customer-page.dash.staff-page :is(.button.primary, button.primary) { background: var(--k-fill); text-shadow: none; }
-html:root[data-look] body.customer-page.dash.staff-page :is(.button.primary, button.primary):hover { background: var(--k-fill); filter: brightness(1.06); }
+html:root[data-look] body.customer-page.dash.staff-page :is(.button.primary, button.primary) { background: var(--k-fill) var(--k); text-shadow: none; }
+html:root[data-look] body.customer-page.dash.staff-page :is(.button.primary, button.primary):hover { background: var(--k-fill) var(--k); filter: brightness(1.06); }
 body.staff-page :is(input[type="checkbox"], input[type="radio"]) { accent-color: var(--k-text) !important; }
 
 /* ---------- 2. Cards and buttons ---------- */
@@ -39,7 +39,7 @@ body.staff-page .s-seek:focus-visible { outline: 2.5px solid var(--focus); outli
   body.staff-page .s-top .c-icons > :not(#s-bell) { display: none; }
 }
 
-html:root[data-theme] body.customer-page.dash.staff-page .c-user .c-avatar { background: var(--k-fill); color: var(--k-ink); }
+html:root[data-theme] body.customer-page.dash.staff-page .c-user .c-avatar { background: var(--k-fill) var(--k); color: var(--k-ink); }
 
 /* ---------- 4. The menu at the side: one card, four groups ---------- */
 html:root[data-theme]:not(.s-side-off) body.customer-page.dash.staff-page .s-side {
@@ -130,7 +130,7 @@ body.staff-page :is(.s-bar, .s-side-head) { display: none; }
   }
   body.staff-page .s-bar svg { width: 23px; height: 23px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   body.staff-page #staff-bar-more svg { stroke-width: 4; }
-  html:root[data-theme] body.customer-page.staff-page .s-bar > :is(a[aria-current], .is-on, .is-open) { background: var(--k-fill); box-shadow: inset 0 1px 1px rgb(255 255 255 / .4), 0 6px 14px -8px rgb(var(--k-rgb) / .8); color: var(--k-ink); }
+  html:root[data-theme] body.customer-page.staff-page .s-bar > :is(a[aria-current], .is-on, .is-open) { background: var(--k-fill) var(--k); box-shadow: inset 0 1px 1px rgb(255 255 255 / .4), 0 6px 14px -8px rgb(var(--k-rgb) / .8); color: var(--k-ink); }
   body.staff-page .s-bar > :is(a, button):focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
   html:root[data-theme] body.customer-page.dash.staff-page .s-bar .s-count { position: absolute; top: 3px; left: calc(50% + 4px); margin: 0; min-width: 19px; padding: 0 5px; background: var(--lk-red); color: #fff; font-size: 11px; line-height: 19px; }
   body.staff-page #staff-bar-more.has-news::after { content: ''; position: absolute; top: 7px; left: calc(50% + 12px); width: 9px; height: 9px; border-radius: 50%; background: var(--lk-red); }
@@ -152,7 +152,7 @@ body.staff-page :is(.s-bar, .s-side-head) { display: none; }
   body.staff-page .s-side[popover] .s-tabs > a[data-head] { grid-column-start: 1; margin-top: 24px; }
   body.staff-page .s-side[popover] .s-tabs > a[data-head]::before { padding: 0 5px 5px; font-size: 12.5px; }
   body.staff-page .s-side[popover] .s-tabs > a[data-head]:first-of-type { margin-top: 20px; }
-  html:root[data-theme] body.customer-page.dash.staff-page .s-side[popover] .s-tabs > a[aria-current] { background: var(--k-fill); color: var(--k-ink); }
+  html:root[data-theme] body.customer-page.dash.staff-page .s-side[popover] .s-tabs > a[aria-current] { background: var(--k-fill) var(--k); color: var(--k-ink); }
   body.staff-page .s-side[popover] .s-tabs .s-count { position: absolute; top: 8px; right: 8px; margin: 0; }
   body.staff-page .s-side-foot { justify-content: center; border-top: 0; }
   body.staff-page .s-side-foot p { display: none; }
@@ -305,7 +305,7 @@ body.staff-page .cd-ws-body .cd-fold:not(.cd-ws-card .cd-fold, .cd-fold .cd-fold
 html:root[data-theme] body.customer-page.dash.staff-page .cd-ws { border-radius: 28px; }
 html:root[data-theme] body.customer-page.dash.staff-page .cd-ws-tabs { gap: 4px; padding: 2px 16px 10px; scroll-padding-inline: 16px; }
 html:root[data-theme] body.customer-page.dash.staff-page .cd-ws-tabs button { min-height: 38px; padding: 0 14px; border: 0; border-radius: 999px; }
-html:root[data-theme] body.customer-page.dash.staff-page .cd-ws-tabs button[aria-selected="true"] { background: var(--k-fill); color: var(--k-ink); box-shadow: inset 0 1px 1px rgb(255 255 255 / .4), 0 8px 16px -10px rgb(var(--k-rgb) / .9); }
+html:root[data-theme] body.customer-page.dash.staff-page .cd-ws-tabs button[aria-selected="true"] { background: var(--k-fill) var(--k); color: var(--k-ink); box-shadow: inset 0 1px 1px rgb(255 255 255 / .4), 0 8px 16px -10px rgb(var(--k-rgb) / .9); }
 @media (pointer: coarse) { html:root[data-theme] body.customer-page.dash.staff-page .cd-ws-tabs button { min-height: 44px; } }
 @media (hover: hover) and (pointer: fine) { html:root[data-theme] body.customer-page.dash.staff-page .cd-ws-tabs button:not([aria-selected="true"]):hover { background: var(--cg-row); } }
 @media (max-width: 760px) { html:root[data-theme] body.customer-page.dash.staff-page .cd-ws { border-radius: 0; } }

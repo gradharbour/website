@@ -14,7 +14,7 @@ import '/staff-support.js';
 import '/staff-tasks.js';
 import { seeButtons, seenBy } from '/staff-see-as.js';
 import { api, node, button, byId, tell, showList } from './portal-shared.js';
-import { openAnimals, personFace } from '/staff-animals.js';
+import { openAnimals, personFace, use as useAnimals } from '/staff-animals.js';
 import { mayHave, workName } from '/staff-give.js';
 import { askLeaving, openWorkSettings } from '/staff-work-settings.js';
 import { customerChanged, el, staffReady, teamChanged, whenViewOpens } from '/staff-crm-kit.js';
@@ -255,6 +255,7 @@ async function init() {
   byId('staff-loading').hidden = true;
   orderMenu(user.menu);
   byId('staff-picture').addEventListener('click', () => openAnimals(byId('staff-account-button')));
+  useAnimals(user.animals || {});
   staffReady({ role: user.role, email: user.email, can: user.can });
   document.dispatchEvent(new CustomEvent('gh:staff-ready', { detail: { role: user.role } }));
   // The bookings role sees only the older engine in Control, and no script of the rest is asked for.

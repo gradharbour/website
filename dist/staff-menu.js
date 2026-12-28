@@ -94,7 +94,7 @@ function drawBar() {
   const shown = links(), own = shown.map(pageOf), standard = own.join() === STANDARD.filter((page) => own.includes(page)).join();
   const four = (standard ? FIRST.filter((page) => own.includes(page)).map((page) => shown[own.indexOf(page)]) : shown).slice(0, 4);
   const waits = shown.some((link) => !four.includes(link) && link.querySelector('.s-count:not([hidden])')), here = shown.find((link) => link.hasAttribute('aria-current'));
-  const now = JSON.stringify([four.map((link) => [link.hash, link.querySelector('.s-count:not([hidden])')?.outerHTML]), here?.hash, waits]);
+  const now = JSON.stringify([four.map((link) => [link.hash, link.querySelector('.s-count:not([hidden])')?.textContent]), here?.hash, waits]);
   if (now === drawn) return;
   drawn = now;
   const at = document.activeElement?.closest?.('.s-bar a')?.hash;

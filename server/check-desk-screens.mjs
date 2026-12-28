@@ -1354,7 +1354,7 @@ await section('What is due first stands first, on the board and in the list; wha
   assert.deepEqual(column('done'), ['Done last', 'Done before'], 'what was done last');
   page.document.querySelector('#task-views [data-view="list"]').click();
   await page.until(() => page.document.querySelectorAll('#task-rows tr').length, 'the list');
-  assert.deepEqual(page.document.querySelectorAll('#task-rows th').map((item) => item.textContent), [...wanted, 'Done last', 'Done before']);
+  assert.deepEqual(page.document.querySelectorAll('#task-rows th').map((item) => item.textContent.replace('…', '')), [...wanted, 'Done last', 'Done before']);
   run("DELETE FROM staff_tasks WHERE id = 'No date' OR id LIKE 'Tomorrow%' OR id LIKE 'Done %'");
 });
 
@@ -1453,7 +1453,7 @@ await section('A task leads to the person it is about, to their customer window,
   assert.equal(location.hash, '#apply-queue?match=m-1');
   assert.equal(page.document.querySelector('.d-sheet').hidden, true);
   const other = await page.openTask('About nobody');
-  assert.deepEqual(other.querySelector('.crm-about').querySelectorAll('button, a').map((item) => item.textContent), ['Mark done']);
+  assert.deepEqual(other.querySelector('.crm-about').querySelectorAll('button, a').map((item) => item.textContent), ['Mark done', 'Dismiss']);
   // The customer shows by name, and is saved by address. Then their roles can be chosen: the link of one goes into the notes, and no more
   // than one. Another customer takes it out again.
   run("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, created_at) VALUES ('m-task', 'mei', 'Example Bank', 'Data Analyst', 'Dublin', 'https://jobs.example.org/7', '', ?1), ('m-more', 'mei', 'Sample Cloud', 'BI Analyst', 'Dublin', 'https://jobs.example.org/8', '', ?1)", ago(5));

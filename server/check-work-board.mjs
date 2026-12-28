@@ -309,7 +309,7 @@ const move = (cookie, id, status, more = {}) => { const { updated_at: updatedAt 
 // ---------- 7b. The animal of a teammate ----------
 {
   fresh();
-  const mine_ = (cookie, animal, status = 200, more = {}) => call(cookie, '/api/staff/work/animal', { method: 'PUT', status, data: { animal, ...more } }), all_ = async () => (await call(ben, '/api/staff/work/animal')).animals;
+  const mine_ = (cookie, animal, status = 200, more = {}) => call(cookie, '/api/staff/work/animal', { method: 'PUT', status, data: { animal, ...more } }), all_ = async () => (await call(ben, '/api/session')).user.animals;
   await mine_(bea, 'owl'); await mine_(anna, 'fox'); await mine_(anna, 'panda');
   assert.deepEqual(await all_(), { 'anna@example.com': 'panda', 'bea@example.com': 'owl' });
   await mine_(anna, null);
