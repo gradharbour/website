@@ -32,6 +32,7 @@ import threading
 import time
 import urllib.parse
 
+import minds
 import pc
 
 PAGE = pathlib.Path(__file__).resolve().parent / "window"
@@ -87,6 +88,7 @@ class Here(pc.Computer):
     def __init__(self, soon=150):
         super().__init__()
         self.work, self.soon, self.end = self.home / "window-work", soon, None
+        self.choice, self.trying, self.practice = minds.Choice(self.home), None, False
 
     def alive(self):
         pass
@@ -94,6 +96,13 @@ class Here(pc.Computer):
     def look(self):
         if time.monotonic() > self.end:                          # somebody sits at the form: better a question to them than a long wait
             raise pc.Failed("Claude is busy")
+
+    def talk(self):
+        """The AI that this computer uses for the forms (minds.py)."""
+        d = self.trying or self.choice.now()
+        if not self.practice and not self.trying and not minds.MINDS[d["kind"]]["customers"]:
+            raise pc.Failed(f"{minds.MINDS[d['kind']]['label']} works with made-up customers only. Choose Claude, or a model on this computer")
+        return minds.talk(self, self.choice, d) or super().talk()
 
     def env(self):
         tmp = str(self.work / "tmp")
@@ -472,11 +481,12 @@ class Quiet(http.server.BaseHTTPRequestHandler):
 class Desk:
     def __init__(self, computer, practice=False):
         self.computer, self.home = computer, computer.home / "practice" if practice else computer.home
+        computer.practice = bool(practice)
         self.shelf, self.browsers, self.listeners, self.lock = Shelf(self.home), {}, set(), threading.Lock()
         self.key, self.codes = secrets.token_urlsafe(32), set()
         self.practice = Practice(self.say) if practice else None
         self.files = {"/" + p.name: p.read_bytes() for p in PAGE.iterdir() if p.is_file()}     # all of it now: an update may take the folder away
-        self.asking = threading.Lock()                           # one conversation with Claude at a time
+        self.asking = threading.Lock()                           # one conversation with the AI at a time
         self.people, self.asked, self.trouble, self.renewing = [], 0, None, False
         self.server = Server(("127.0.0.1", 0), self.handler())
         self.host = f"127.0.0.1:{self.server.server_address[1]}"
@@ -509,7 +519,54 @@ class Desk:
     def state(self, now=False):
         kept = self.shelf.read()
         people = [{**p, "open": self.browser(p["id"]).now(), "sites": kept.get(short(p["id"]), {}).get("sites", {}), "kept": self.shelf.where(short(p["id"])).is_dir()} for p in self.look(now)]
-        return {"practice": bool(self.practice), "people": people, "sites": self.practice.sites() if self.practice else SITES, "slots": SLOTS, "trouble": self.trouble, "chrome": bool(find_chrome()), "newer": self.newer()}
+        return {"practice": bool(self.practice), "people": people, "sites": self.practice.sites() if self.practice else SITES, "slots": SLOTS, "trouble": self.trouble, "chrome": bool(find_chrome()), "newer": self.newer(),
+                "mind": self.mind()}
+
+    def mind(self):
+        d = self.computer.choice.now()
+        return {**d, "label": minds.MINDS[d["kind"]]["label"], "kinds": [{"kind": k, "label": v["label"], "maker": v["maker"], "needs": v["key"], "keys": v.get("keys"), "customers": v["customers"]} for k, v in minds.MINDS.items()]}
+
+    def minds(self, d):
+        """The choice of the AI. The key is put in by a person, goes to the maker of that AI alone, and is never told again."""
+        kind, port, choice = d.get("kind"), d.get("port"), self.computer.choice
+        if kind not in minds.MINDS or port is not None and not (type(port) is int and 0 < port < 65536):
+            raise Busy("Choose one of the list.")
+        what, needs, label = d.get("what"), minds.MINDS[kind]["key"], minds.MINDS[kind]["label"]
+        try:
+            if what == "forget":
+                choice.keep(kind, None)
+            elif what == "look":                                 # what it offers. With a new key: only a key that works is kept
+                key = re.sub(r"\s", "", str(d.get("key") or ""))
+                if kind == "claude":
+                    return {"models": [], "known": True}
+                if needs and not (key or choice.key(kind)):
+                    return {"models": [], "known": False}
+                if len(key) > 400 or not key.isascii():
+                    raise Busy("This is not a key.")
+                names, at = minds.models(kind, key or choice.key(kind), port)
+                if needs and key:
+                    choice.keep(kind, key)
+                return {"models": names, "known": True, "port": at}
+            elif what == "try":                                  # the exam. Who passes it is used from now on
+                model = str(d.get("model") or "")[:200]
+                if kind != "claude" and not model:
+                    raise Busy("Choose a model.")
+                with self.asking:
+                    self.computer.trying = {"kind": kind, "model": model, **({"port": port} if port else {})}
+                    try:
+                        said = minds.exam(self.computer.proven)
+                    finally:
+                        self.computer.trying = None
+                if said["passed"]:
+                    choice.use(kind, model, port, said["right"])
+                    self.changed()
+                return said
+            else:
+                raise Busy("Nothing here has this name.")
+        except (pc.Trouble, pc.Failed) as e:
+            raise Busy(f"{label}: {e}.".replace("..", ".")) from None
+        self.changed()
+        return {"ok": True}
 
     def newer(self):
         """The program that runs all day brought a new version in (pc.py). This window still is the one before."""
@@ -566,6 +623,8 @@ class Desk:
                 self.renewing = True
         elif what == "answers":
             return self.answers(who, d)
+        elif what == "minds":
+            return self.minds(d)
         else:
             raise Busy("Nothing here has this name.")
         return {"ok": True}
@@ -579,14 +638,14 @@ class Desk:
         return {"profile": {**p["profile"], "startDate": soon}, "name": p["name"], "email": p["email"], "letter": p["letter"], "files": {kind: self.practice.file(who, kind)[0] for kind in ("cv", "letter")}}
 
     def answers(self, who, d):
-        """The open questions of a form, answered from the facts by Claude and checked (form_answers.py). What no fact proves is left for a person."""
+        """The open questions of a form, answered from the facts by the AI and checked (form_answers.py). What no fact proves is left for a person."""
         p, role = next(x for x in self.practice.people if x["id"] == who) if self.practice else self.miss(), next(r for r in self.person(who)["roles"] if r["id"] == d.get("role"))
         ask = {"role": role["role"], "company": role["company"], "advert": "", "facts": p["facts"], "known": d.get("known") or [], "questions": d.get("questions") or []}
         with self.asking:
             try:
                 return {"answers": self.computer.proven(ask)["answers"]}
             except (pc.Trouble, pc.Failed, pc.Away, pc.Gone, OSError) as e:
-                return {"answers": [], "why": str(e)[:200] or "Claude is not ready on this computer."}
+                return {"answers": [], "why": str(e)[:200] or "It is not ready on this computer."}
 
     def handler(desk):
         class Window(Quiet):

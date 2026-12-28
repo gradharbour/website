@@ -813,7 +813,7 @@ class Computer:
         """Everything of a customer, their browsers with who is signed in, the key and the start with the system go. The empty program stays, with one
         sentence for whoever looks."""
         window().end(self.home)
-        for path in (self.work, self.home / "people", self.home / "desk.json"):
+        for path in (self.work, *(self.home / x for x in ("people", "desk.json", "mind.json", "minds.key"))):
             drop(path)
         for path in (self.key_file(), self.key_file().with_suffix(".next")):
             drop(path)

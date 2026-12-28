@@ -1,8 +1,9 @@
 // What the ApplyJet window shows, and its buttons. The work itself stands in work.js, the program behind it is desk.py.
 import { ask, heard, office } from '/work.js';
+import { mindDialog } from '/mind.js';
 
 const $ = (id) => document.getElementById(id);
-const make = (tag, more = {}, ...inside) => {
+export const make = (tag, more = {}, ...inside) => {
   const node = document.createElement(tag);
   for (const [name, value] of Object.entries(more)) {
     if (value === undefined || value === null || value === false && !name.startsWith('aria-')) continue;
@@ -11,7 +12,7 @@ const make = (tag, more = {}, ...inside) => {
   node.append(...inside.flat().filter((one) => one !== null && one !== undefined && one !== false));
   return node;
 };
-const button = (text, look, on, more = {}) => make('button', { type: 'button', class: look, on, text, ...more });
+export const button = (text, look, on, more = {}) => make('button', { type: 'button', class: look, on, text, ...more });
 const many = (count, one, several = one + 's') => count + ' ' + (count === 1 ? one : several);
 const day = (text) => new Date(text + 'T12:00').toLocaleDateString('en-IE', { day: 'numeric', month: 'short' });
 
@@ -161,6 +162,7 @@ function draw() {
     planned = false;
     document.body.classList.toggle('in', Boolean(chosen));
     $('mode').hidden = !now.practice;
+    $('mind-open').textContent = 'AI: ' + (now.mind?.label || '');
     $('stop-all').hidden = !desk.all().some((job) => ['work', 'queue'].includes(job.state));
     bars();
     // Somebody is writing an answer or has a list open: what is on the screen stays as it is around them.
@@ -204,5 +206,6 @@ async function listen() {
 }
 $('back').addEventListener('click', () => { chosen = null; draw(); });
 $('stop-all').addEventListener('click', () => desk.pause(desk.all()));
+$('mind-open').addEventListener('click', () => mindDialog($('mind'), now.mind, now.practice));
 $('refresh').addEventListener('click', press(() => load('refresh', {})));
 listen();
