@@ -12,7 +12,7 @@ The public website keeps its own look, and it is always blue (Akshay, 28 Dec 202
 | An icon, or a new one | `DRAWINGS` in `dist/staff-icons.js` | One line: the path of a 24 by 24 drawing. Use it with `icon('name', 'tone')` |
 | The colours of the icon tiles | `--ico-…` in part 4 of `dist/staff-look.css` (all parts below are in this file) | The words `violet`, `good`, `warn`, `rose`, `teal`, `muted`; with no word it is the colour of the day |
 | Cards, buttons, titles | part 2, and `dist/customer-board.css` for what both dashboards share | A change in `customer-board.css` also changes the customer's dashboard |
-| The top bar and the search box | part 3 | |
+| The top bar and the search box | part 3; its height in `staff-premium.css`, "Shell and top bar" | One height always, 56px: the menu at the side is measured from it (`--s-top-h`), so a bar that changes moves the menu |
 | The menu: a page in another group | `data-group` of the link in `dist/staff.html` | The first page of a group also has `data-head`, the name over it |
 | The bar at the foot of a phone, "All pages" | `bar` in `dist/staff-menu.js`, part 5 | |
 | Overview | `todayParts` in `dist/staff-command.js`, part 6 | |

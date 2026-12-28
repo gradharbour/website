@@ -281,6 +281,7 @@ html body.customer-page.dash :is(.c-top, .c-tabs, .cp-bar, .s-side) { --muted: v
 /* The head of a sheet stays while its text goes by under it. */
 html body.customer-page.dash .d-sheet { border-radius: 24px; scroll-padding-top: 90px; }
 html body.customer-page.dash .d-sheet:focus-visible { outline: none; } /* the whole sheet gets the keyboard when it opens; its first press goes to what can be used */
+html body.customer-page.dash main:focus-visible { outline: none; } /* nor does the page as a whole, which gets the keyboard from "Skip to content" or a press beside the cards */
 html body.customer-page.dash :is(.d-sheet-head, .cd-ws-top) {
   --muted: var(--g-small); --d-ink-2: var(--g-small); --g-accent-text: var(--ink);
   background: var(--g-thick); box-shadow: 0 .5px 0 var(--g-hair); -webkit-backdrop-filter: var(--g-blur); backdrop-filter: var(--g-blur);

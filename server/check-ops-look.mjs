@@ -249,12 +249,13 @@ try {
       ['cara', '/dashboard', `Boolean(document.querySelector('.c-range [aria-pressed="true"]'))`]]) {
       const page = await open(who, path, { theme, width: 1280, height: 600 }, wanted); // low: the customer's Overview fits a window of 900 and would not scroll
       const still = await page.run(`(async () => {
-        const wait = (ms) => new Promise((done) => setTimeout(done, ms)), header = document.querySelector('.c-top'), trembles = [];
+        const wait = (ms) => new Promise((done) => setTimeout(done, ms)), header = document.querySelector('.c-top'), high = header.offsetHeight, trembles = [];
         let turns = 0;
         new MutationObserver((list) => { turns += list.length; }).observe(header, { attributeFilter: ['class'] });
         for (const to of [9, 12, 20, 40]) {
           scrollTo(0, 0); await wait(500); scrollTo(0, to); await wait(600);
           turns = 0; await wait(700);
+          if (header.offsetHeight !== high) trembles.push('scrolled by ' + to + 'px: ' + header.offsetHeight + 'px high, was ' + high);
           if (turns) trembles.push('scrolled by ' + to + 'px: ' + turns + ' changes in 0.7 s');
         }
         const lower = header.classList.contains('is-scrolled'); // also says that the page was long enough to scroll

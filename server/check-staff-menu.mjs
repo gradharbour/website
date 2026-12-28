@@ -385,6 +385,49 @@ try {
   await fits(turned, 'a phone that is turned');
   await turned.close();
 
+  // ---------- The menu at the side stands still while the page is scrolled, and the highlight stays on the open page ----------
+  // The top bar got lower on a scrolled page: the menu moved up, its lines changed height, and the highlight stood between two pages (28 Dec 2026).
+  {
+    const stands = `(() => {
+      const box = (node) => { const { top, bottom } = node.getBoundingClientRect(); return [top, bottom]; }, nav = document.getElementById('staff-tabs');
+      const [open, mark] = [box(nav.querySelector('a[aria-current]')), box(nav.querySelector('.c-seg-ink'))];
+      return { places: [document.querySelector('.c-top'), document.getElementById('staff-side'), ...nav.querySelectorAll('a:not([hidden])'), document.getElementById('staff-side-toggle')].map((node) => box(node).map(Math.round)),
+        off: Math.max(Math.abs(open[0] - mark[0]), Math.abs(open[1] - mark[1])) };
+    })()`;
+    const settle = () => new Promise((done) => { setTimeout(done, 450); }); // longer than the bar and the highlight take to move
+    for (const [width, height] of [[1536, 674], [1280, 900], [1920, 1080], [820, 1180]]) {
+      const page = await browser.open('olga', '/staff#team', { width, height });
+      await page.sees('#staff-tabs', '');
+      for (const name of ['team', 'settings', 'my-work']) {
+        const where = `${width} x ${height}, ${name}`;
+        await page.click(`#staff-tabs a[href="#${name}"]`);
+        await page.until(`document.querySelector('#staff-tabs a[aria-current]').hash === '#${name}'`);
+        await page.quiet();
+        await page.run(`document.getElementById('main').style.minHeight = '3000px', scrollTo(0, 0)`); // every page is long enough to scroll
+        await settle();
+        const before = await page.run(stands);
+        assert.ok(before.off <= 1, `${where}: the highlight is on the open page, off by ${before.off}`);
+        for (const to of [12, 300, 100000]) {
+          await page.run(`scrollTo(0, ${to})`);
+          await settle();
+          const after = await page.run(stands);
+          assert.ok(await page.run('scrollY') >= 12, where + ': the page is scrolled');
+          assert.ok(after.off <= 1, `${where}, scrolled to ${to}: the highlight is on the open page, off by ${after.off}`);
+          assert.deepEqual(after.places, before.places, `${where}, scrolled to ${to}: the bar and the menu stand still`);
+        }
+      }
+      // The page as a whole can have the keyboard, and shows no ring for it.
+      await page.run(`document.getElementById('main').focus({ focusVisible: true })`);
+      assert.equal(await page.run(`getComputedStyle(document.getElementById('main')).outlineStyle`), 'none', 'no ring around the page');
+      // Lines that change height for any other reason take the highlight with them.
+      await page.run(`document.getElementById('staff-tabs').style.setProperty('--row', '33px')`);
+      await settle();
+      assert.ok((await page.run(stands)).off <= 1, `${width} x ${height}: the highlight follows lines of another height`);
+      assert.deepEqual(page.problems, []);
+      await page.close();
+    }
+  }
+
   // ---------- A teammate for bookings: only the pages of this role ----------
   const desk = await browser.open('bea', '/staff', { width: 390, height: 844 });
   await desk.sees(MORE);

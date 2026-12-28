@@ -43,11 +43,11 @@ html:root[data-theme] body.customer-page.dash.staff-page .c-user .c-avatar { bac
 
 /* ---------- 4. The menu at the side: one card, four groups ---------- */
 html:root[data-theme]:not(.s-side-off) body.customer-page.dash.staff-page .s-side {
-  --heads: 108px; height: calc(100dvh - var(--s-top-h, 64px) - 16px); margin: 2px 6px 0 16px; padding: 6px 8px 8px; gap: 4px;
+  --heads: 108px; height: calc(100dvh - var(--s-top-h, 56px) - 16px); margin: 2px 6px 0 16px; padding: 6px 8px 8px; gap: 4px;
   border: 1px solid var(--cg-rim); border-radius: 26px; background: var(--cg-sheen), var(--cg-card); box-shadow: var(--cg-shadow);
 }
 html:root[data-theme]:not(.s-side-off) body.customer-page.dash.staff-page .s-side .s-tabs {
-  --row: clamp(30px, calc((100dvh - var(--s-top-h, 64px) - var(--below, 92px) - var(--heads)) / 16), 40px);
+  --row: clamp(30px, calc((100dvh - var(--s-top-h, 56px) - var(--below, 92px) - var(--heads)) / 16), 40px);
   padding: 0; border: 0; border-radius: 18px; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none;
 }
 html:root[data-theme]:not(.s-side-off) body.staff-page .s-side .s-tabs:not(.has-groups) { --heads: 0px; }
