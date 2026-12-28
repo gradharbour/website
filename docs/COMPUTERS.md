@@ -65,6 +65,7 @@ Everything is in one folder: `%LOCALAPPDATA%\GradHarbour`, on a Mac `~/Library/A
 
 | Word | What it does |
 | --- | --- |
+| `open` | The ApplyJet window: a browser for each customer that stays signed in ([APPLYJET-WINDOW.md](APPLYJET-WINDOW.md)). `open --practice` with made-up customers |
 | `start`, `stop` | Work, and with the computer from now on; no more work until `start` |
 | `status` | What it does, and what is wrong |
 | `pause`, `resume` | No new work, and on again |
@@ -73,13 +74,13 @@ Everything is in one folder: `%LOCALAPPDATA%\GradHarbour`, on a Mac `~/Library/A
 | `remove` | Sends what is ready, then takes everything of GradHarbour off the computer |
 
 It starts when the person logs in (Windows: an entry in the start-up list; Mac: a LaunchAgent). A timer of the system looks every 15 minutes whether it
-still runs. It has no window. It works while the computer is awake and does not keep it awake.
+still runs. The work of the day has no window; the ApplyJet window is opened by a person. It works while the computer is awake and does not keep it awake.
 
 **Claude has no hands here.** It gets text and answers with text. It starts without tools, connectors and skills, in an empty folder, and the program checks
 that before it sends anything about a customer. So an advert that tells it to do something can do nothing. The program itself writes the files, runs the
 checks (`run.py check`) and sends the CV.
 
-**Nothing of a customer stays.** Their folder is deleted when their work is sent, and always when the program starts. A paper that could not be sent waits
+**Nothing of a customer stays, their browser aside.** When a person signed in for a customer in the ApplyJet window, that browser stays until the customer is off the list for 14 days, or until somebody deletes it there. Everything else goes: their folder is deleted when their work is sent, and always when the program starts. A paper that could not be sent waits
 24 hours at most. The log and `state.json` name no customer. The key stands beside the other keys in the home folder, readable by that person only.
 
 ## One key for each computer

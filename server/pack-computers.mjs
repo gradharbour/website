@@ -2,7 +2,7 @@
 // that lies in the folder can come with it. The same files give the same zip, whatever computer builds it: line ends, order and times are fixed.
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { crc32, deflateRawSync } from 'node:zlib';
@@ -30,6 +30,17 @@ export function zipOf(files) {
   return Buffer.concat([...parts, list, end]);
 }
 
+// The engine of the ApplyJet window (applyjet/gradharbour/desk.py): the code that fills in a form is the website's own, so both do the same and it is
+// tested once. Of the forms only the part that reads and answers them, nothing that asks the database.
+const ENGINE = ['job-boards', 'applydesk-browser', 'applydesk-forms'];
+const ENGINE_GIVES = ['applydeskBrowserProvider', 'applydeskCloudCheck', 'applydeskFormBank', 'applydeskIsBoard', 'applydeskSubmitConfirmed', 'formForAi', 'browserEval', 'browserPage', 'cdpClient', 'BROWSER_AFTER', 'BROWSER_PRINT'];
+export function formEngine() {
+  const parts = ENGINE.map((name) => readFileSync(join(ROOT, 'server', name + '.mjs'), 'utf8').replaceAll('\r\n', '\n').split('\n// ---------- Typed answers (audit trail) ----------')[0]);
+  return '// Made by server/pack-computers.mjs from server/' + ENGINE.join('.mjs, server/') + '.mjs. Change it there.\n' + parts.join('\n') + '\nexport { ' + ENGINE_GIVES.join(', ') + ' };\n';
+}
+// The ten made-up employers, so that anybody can try the window without a customer and without a real employer.
+const PRACTICE = join(ROOT, 'server', 'practice-forms');
+
 // { version, sha256, bytes } and the zip. null where git is not there: such a site gives out no program.
 export function packComputers() {
   let names;
@@ -44,6 +55,8 @@ export function packComputers() {
     const bytes = readFileSync(join(ROOT, 'applyjet', name));
     return [name, TEXT.test(name) ? Buffer.from(bytes.toString('utf8').replaceAll('\r\n', '\n')) : bytes];
   });
+  files.push(['gradharbour/window/engine.js', Buffer.from(formEngine())], ['gradharbour/window/logo.png', readFileSync(join(ROOT, 'dist', 'favicon-192.png'))], ...readdirSync(PRACTICE).filter((name) => /\.(?:html|js|css)$/.test(name)).sort()
+    .map((name) => ['gradharbour/window/practice/' + name, Buffer.from(readFileSync(join(PRACTICE, name), 'utf8').replaceAll('\r\n', '\n'))]));
   const hash = createHash('sha256');
   for (const [name, bytes] of files) hash.update(name + '\0' + bytes.length + '\0').update(bytes);
   const version = hash.digest('hex').slice(0, 12), zip = zipOf([...files, ['VERSION', Buffer.from(version + '\n')]]);

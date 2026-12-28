@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>ApplyJet</title>
+<link rel="icon" href="logo.png">
+<link rel="stylesheet" href="window.css">
+<script type="module" src="window.js"></script>
+</head>
+<body>
+<header class="bar">
+  <button class="back" id="back" type="button" aria-label="All customers"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+  <img src="logo.png" alt="" width="28" height="28">
+  <strong>ApplyJet</strong>
+  <span class="chip" id="mode" hidden>Practice</span>
+  <span class="grow"></span>
+  <button class="soft" id="stop-all" type="button" hidden>Stop all</button>
+  <button class="soft" id="refresh" type="button">Refresh</button>
+</header>
+<div class="notes" id="notes" role="status"></div>
+<main>
+  <nav class="people" id="people" aria-label="Customers"></nav>
+  <section class="one" id="one" aria-live="off"></section>
+</main>
+<div class="toast" id="toast" role="alert" hidden></div>
+</body>
+</html>

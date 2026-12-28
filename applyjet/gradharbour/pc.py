@@ -4,6 +4,7 @@
   start     work, and with the computer from now on          stop      no more work, until start
   status    what it does and what is wrong                   pause     no new work, until resume
   test      ask Claude about a made-up advert                update    the newest program, now
+  open      the ApplyJet window: a browser for each customer that stays signed in (desk.py). --practice: with made-up customers
   remove    send what is ready, then take everything of GradHarbour off this computer
   run       the work itself. The system starts it, without a window
 
@@ -576,6 +577,19 @@ class Computer:
             with awake():
                 self.form(o)
 
+    def proven(self, d):
+        """The answers to the questions of a form, each one held against the facts (form_answers.py): {"answers", "wrong", "left"}. Claude may correct them once."""
+        message, said = self.program("form_answers.py", "page", stdin=json.dumps(d), timeout=120)[1]["page"], {}
+        with self.talk() as talk:
+            for _ in range(2):
+                text = parts(talk.ask(message)).get("ANSWERS", "")
+                new = self.program("form_answers.py", "check", stdin=json.dumps({**d, "text": text}), timeout=120)[1]
+                said = new if len(new["answers"]) >= len(said.get("answers") or []) else said
+                if not new["wrong"]:
+                    break
+                message = "NOT READY YET:\n" + "\n".join(f"- {x}" for x in new["wrong"])[:3000] + "\nCorrect only these. What the facts do not prove is Unknown. Give the whole part === ANSWERS === again, then the line === END ==="
+        return said
+
     def form(self, order):
         """What an employer's form asks, answered from the facts (form_answers.py). What can't be proven stays open for a person. In a conversation of
         its own, so nothing of one customer is beside another, and nothing of it is written on this computer."""
@@ -583,16 +597,7 @@ class Computer:
         ends = {**who, "kind": "answers", "state": "done"}
         try:
             d = self.ask("GET", f"{path}?candidateId={urllib.parse.quote(order['candidateId'], safe='')}", more={"X-Candidate-Email": order["email"]})["ask"]
-            page = self.program("form_answers.py", "page", stdin=json.dumps(d), timeout=120)[1]["page"]
-            with self.talk() as talk:
-                message = page
-                for _ in range(2):
-                    text = parts(talk.ask(message)).get("ANSWERS", "")
-                    new = self.program("form_answers.py", "check", stdin=json.dumps({**d, "text": text}), timeout=120)[1]
-                    said = new if len(new["answers"]) >= len(said.get("answers") or []) else said
-                    if not new["wrong"]:
-                        break
-                    message = "NOT READY YET:\n" + "\n".join(f"- {x}" for x in new["wrong"])[:3000] + "\nCorrect only these. What the facts do not prove is Unknown. Give the whole part === ANSWERS === again, then the line === END ==="
+            said = self.proven(d)
             ends["answer"] = {"answers": said["answers"]}
             self.log(f"a form: {len(said['answers'])} of {len(d['questions'])} questions answered")
         except (Trouble, Failed) as e:
@@ -673,6 +678,7 @@ class Computer:
             self.wrong()
         if now - self.state.get("key_seen", 0) > DAY:
             self.renew()
+            window().sweep(self)
         stopped = bool(self.problem and self.problem["code"] != "update")
         said = self.beat(0 if stopped or self.works == "paused" else 1, "too")
         if self.wants_update(now):
@@ -724,6 +730,7 @@ class Computer:
             self.log(f"on, version {self.version()}")
             self.note(pid=os.getpid())
             self.leftovers()
+            icon(True)
             pause = 60
             while not self.leave_now():
                 try:
@@ -803,8 +810,11 @@ class Computer:
         return True
 
     def forget(self, said):
-        """Everything of a customer, the key and the start with the system go. The empty program stays, with one sentence for whoever looks."""
-        drop(self.work)
+        """Everything of a customer, their browsers with who is signed in, the key and the start with the system go. The empty program stays, with one
+        sentence for whoever looks."""
+        window().end(self.home)
+        for path in (self.work, self.home / "people", self.home / "desk.json"):
+            drop(path)
         for path in (self.key_file(), self.key_file().with_suffix(".next")):
             drop(path)
         starts_with_system(False)
@@ -905,6 +915,34 @@ def starts_with_system(on):
             subprocess.run(["launchctl", "bootstrap", f"gui/{os.getuid()}", str(path)], capture_output=True)
         else:
             drop(path)
+
+
+def icon(on):
+    """ApplyJet in the Start menu of this person, with our picture. On a Mac: gradharbour open. A made-up home gets a file that says what would be done."""
+    where = home()
+    path = where / "icon.txt" if os.environ.get("GRADHARBOUR_HOME") else pathlib.Path(os.environ["APPDATA"], "Microsoft/Windows/Start Menu/Programs/ApplyJet.lnk") if WINDOWS else None
+    if not path or on and path.exists():
+        return
+    if not on:
+        drop(path)
+    elif path.suffix == ".txt":
+        write(path, "ApplyJet: open\n")
+    else:
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            picture = (CODE / "gradharbour/window/logo.png").read_bytes()
+            (where / "applyjet.ico").write_bytes(b"\0\0\1\0\1\0" + bytes([192, 192, 0, 0, 1, 0, 32, 0]) + len(picture).to_bytes(4, "little") + (22).to_bytes(4, "little") + picture)
+            make = "$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:GH_LINK); $s.TargetPath = $env:GH_PROGRAM; $s.Arguments = $env:GH_WORDS; $s.WorkingDirectory = $env:GH_HOME; $s.IconLocation = $env:GH_ICON; $s.Save()"
+            subprocess.run(["powershell", "-NoProfile", "-Command", make], capture_output=True, timeout=60, **QUIET, env={**os.environ, "GH_LINK": str(path), "GH_PROGRAM": str(python(window=False)),
+                           "GH_WORDS": f'"{where / "start.pyw"}" open', "GH_HOME": str(where), "GH_ICON": str(where / "applyjet.ico")})
+
+
+def window():
+    """The ApplyJet window (desk.py). It stands on this file, and gets this very copy of it."""
+    sys.modules.setdefault("pc", sys.modules[__name__])
+    if str(CODE / "gradharbour") not in sys.path:
+        sys.path.insert(0, str(CODE / "gradharbour"))
+    import desk
+    return desk
 
 
 def launch(*words):
@@ -1061,6 +1099,8 @@ def stop(pc):
 
 def remove(pc):
     stop(pc)
+    window().end(pc.home)
+    icon(False)
     with lock(pc.home / "worker.lock", 60):
         if pc.state.get("name"):
             pc.leftovers()
@@ -1089,6 +1129,8 @@ def main(argv=None):
     for name, what in (("start", "work, and with the computer from now on"), ("stop", "no more work until start"), ("status", "what it does and what is wrong"), ("pause", "no new work until resume"),
                        ("resume", "work again"), ("test", "ask Claude about a made-up advert"), ("update", "the newest program, now"), ("remove", "take everything of GradHarbour off this computer")):
         sub.add_parser(name, help=what)
+    for name, what in (("open", "the ApplyJet window: a browser for each customer that stays signed in"), ("window", "the same, in this process")):
+        sub.add_parser(name, help=what).add_argument("--practice", action="store_true", help="made-up customers and employers: nothing leaves this computer")
     sub.add_parser("try")                                        # what an older program asks a newer one before it hands over: one real sign of life
     a = ap.parse_args(argv)
     if a.cmd == "setup":
@@ -1098,9 +1140,16 @@ def main(argv=None):
         return pc.run(a.wait)
     if a.cmd == "status":
         return status(pc)
+    if a.cmd in ("open", "window") and (a.practice or pc.state.get("name")):
+        if a.cmd == "window":
+            return window().main(a.practice)
+        launch("window", *(["--practice"] if a.practice else []))
+        print("The ApplyJet window opens.")
+        return 0
     if not pc.state.get("name"):
         return status(pc)
     if a.cmd == "try":
+        window()                                                 # a program whose window does not even load is not taken
         try:
             pc.beat()
         except Away:
