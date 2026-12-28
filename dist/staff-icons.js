@@ -1,6 +1,6 @@
 // The small pictures of Operations in one place: the coloured tile beside a number or a line, and the round face with somebody's initials.
-// A new picture is one line in DRAWINGS: the path of a 24 by 24 drawing with round lines. tone: blue as it is, or warn, violet, good, muted
-// (.cp-ico in customer-board.css has the colours). Presentation only: a screen reader hears the words beside them.
+// A new picture is one line in DRAWINGS: the path of a 24 by 24 drawing with round lines. tone: the colour of the day as it is, or violet, good, warn, rose, teal, muted
+// (icons.css has the colours). Presentation only: a screen reader hears the words beside them.
 import { el } from '/staff-crm-kit.js';
 
 const DRAWINGS = {
@@ -24,7 +24,7 @@ export function icon(name, tone = null) {
   return el('span', { class: 'cp-ico', 'data-tone': tone, 'aria-hidden': 'true' }, svg);
 }
 // The same person has the same colour on every page.
-const TONES = [null, 'violet', 'warn', 'good'];
+const TONES = [null, 'violet', 'teal', 'rose'];
 export function face(name) {
   const words = String(name || '?').split(/[\s@.]+/).filter(Boolean), sum = [...String(name || '')].reduce((total, letter) => total + letter.codePointAt(0), 0);
   return el('span', { class: 'cp-ico lk-face', 'data-tone': TONES[sum % TONES.length], 'aria-hidden': 'true', text: words.slice(0, 2).map((word) => word[0].toUpperCase()).join('') || '?' });

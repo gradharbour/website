@@ -316,3 +316,29 @@ button.addEventListener('keydown', (event) => {
   else return;
   event.preventDefault();
 });
+
+// ---------- Refresh ----------
+// Every Refresh button answers a press: its arrow turns until the server has answered, then a tick, also when nothing is new. The button's own page does the work.
+const answered = el('p', { class: 'c-sr', role: 'status' });
+document.body.append(answered);
+document.addEventListener('click', (event) => {
+  const button = event.target.closest?.('.lk-refresh');
+  if (!button || button.classList.contains('is-turning')) return;
+  const pressed = performance.now(), answers = [];
+  const seen = new PerformanceObserver((list) => answers.push(...list.getEntries().filter((one) => one.startTime >= pressed - 5 && new URL(one.name).pathname.startsWith('/api/'))));
+  seen.observe({ type: 'resource' });
+  answered.textContent = '';
+  button.classList.remove('is-fresh');
+  button.classList.add('is-turning');
+  const look = setInterval(() => {
+    const now = performance.now(), last = Math.max(pressed, ...answers.map((one) => one.responseEnd));
+    if (now - pressed < 15000 && (now - pressed < 500 || !answers.length || now - last < 300)) return;
+    clearInterval(look);
+    seen.disconnect();
+    button.classList.remove('is-turning');
+    if (!answers.length || answers.some((one) => one.responseStatus >= 400)) return; // the page says what went wrong
+    button.classList.add('is-fresh');
+    answered.textContent = 'Up to date.';
+    setTimeout(() => button.classList.remove('is-fresh'), 1800);
+  }, 100);
+}, true);
