@@ -109,6 +109,20 @@ html:root[data-theme].s-side-min body.customer-page.dash.staff-page .s-side .s-c
   html:not(.s-side-off) body.staff-page .s-side .s-tabs > a[data-head]:first-of-type::before { content: none; }
 }
 
+/* The icons of the menu: a tile in the colour of its group (the colours: icons.css). The open page has a clear one on its coloured line. */
+html:root[data-theme] body.customer-page.dash.staff-page .s-tabs a > svg {
+  box-sizing: border-box; flex: none; width: 26px; height: 26px; padding: 4.5px; border-radius: 8px; stroke-width: 2; color: #fff;
+  background: var(--ico-light), linear-gradient(168deg, var(--ico, var(--ico-blue))); box-shadow: var(--ico-edge), 0 4px 8px -5px rgb(0 0 0 / .55);
+}
+.staff-page .s-tabs a > svg :is(rect, circle, path[d$="z"]) { fill: rgb(255 255 255 / .24); }
+.staff-page .s-tabs a[data-group="Customers"] { --ico: var(--ico-violet); }
+.staff-page .s-tabs a[data-group="Jobs"] { --ico: var(--ico-good); }
+.staff-page .s-tabs a[data-group="Company"] { --ico: var(--ico-warn); }
+.staff-page .s-tabs a:is([href="#settings"], [href="#control"]) { --ico: var(--ico-muted); }
+html:root[data-theme] body.customer-page.dash.staff-page .s-tabs a[aria-current] > svg { background: rgb(255 255 255 / .22); color: inherit; box-shadow: inset 0 1px 0 rgb(255 255 255 / .5), inset 0 0 0 1px rgb(255 255 255 / .16); }
+/* Beside a number that has no colour of its own the tile has the colour of the day. */
+html:root body.customer-page.staff-page .cp-ico:not([data-tone]) { background: var(--ico-light), var(--k-fill); color: var(--k-ink); box-shadow: var(--ico-edge), 0 8px 16px -8px rgb(var(--k-rgb) / .75); }
+
 /* ---------- 5. A phone: the bar at the foot, and all pages in a sheet ---------- */
 body.staff-page :is(.s-bar, .s-side-head) { display: none; }
 @media (max-width: 720px) {
