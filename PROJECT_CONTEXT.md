@@ -4,7 +4,7 @@ Akshay and Deepak are equal owners of this project. The existing release and app
 
 ## Product and data flow
 
-- Public pages in `dist/` cover Ireland-focused services, fit checks, CV checks, enquiries and calls. The browser sends forms to the Worker. Follow [FUNNEL](docs/FUNNEL.md), [BOOKINGS](docs/BOOKINGS.md) and [CV-CHECKER](docs/CV-CHECKER.md).
+- Public pages in `dist/` cover the services, for job seekers in every country, fit checks, CV checks, enquiries and calls. The browser sends forms to the Worker. Follow [FUNNEL](docs/FUNNEL.md), [BOOKINGS](docs/BOOKINGS.md) and [CV-CHECKER](docs/CV-CHECKER.md).
 - `/dashboard` is the customer's view of profile and setup, services, CVs, role decisions, applications, messages and progress. Server handlers resolve the signed-in customer. Paid access and eligibility are separate from sign-in. The customer approves no role and no CV.
 - `/staff` is Operations, including the founders' dashboard. It covers contacts, bookings, tasks, workflow and knowledge, customer files, service access, team settings, activity, WhatsApp and the Apply queue. See [OPERATIONS](docs/OPERATIONS.md) and [CRM](docs/CRM.md). The UI uses capabilities to show controls. The Worker checks them independently.
 - `server/build.mjs` combines the source modules and site into the generated Worker under `dist/server/`. Edit the sources. The Worker serves HTTP, scheduled work and inbound support mail. D1 migrations in `drizzle/` define identity, CRM, candidates, matches, services, consent, queue, audit and session data. R2 holds files including CVs and cloud confirmation evidence. See [HOSTING](docs/HOSTING.md) and [DATA-STORAGE](docs/DATA-STORAGE.md).

@@ -18,7 +18,7 @@ const problems = [];
 // 1. What to look for, built from the live defaults.
 const load = async (names, out) => runInNewContext((await Promise.all(names.map((name) => read('server/' + name + '.mjs')))).join('\n') + '\n;(' + out + ');',
   { crypto, TextEncoder, URL });
-const code = await load(['facts', 'copy-rules', 'service-access', 'funnel', 'public', 'agents', 'knowledge-seed', 'knowledge'],
+const code = await load(['facts', 'services', 'copy-rules', 'service-access', 'funnel', 'public', 'agents', 'knowledge-seed', 'knowledge'],
   '{ COMPANY_EMAIL_DEFAULT, RETENTION_DAYS, INTRO_CALL_DEFAULTS, copyOwned, copyOwnedFound, serviceIdFor, CONTACT_SERVICES, FUNNEL_SERVICES, '
   + 'AGENT_KIND_SERVICES, AGENT_DELIVERABLE_SERVICES, KB_SEED_FAQ, KB_SEED_POLICIES }');
 const number = /"GRADHARBOUR_WHATSAPP_NUMBER": "([^"]*)"/.exec(await read('wrangler.jsonc'))?.[1];
@@ -77,7 +77,7 @@ for (const [file, keys] of [['server/public.mjs', [...code.CONTACT_SERVICES.keys
     if (code.serviceIdFor(key)) continue;
     const entry = allowed.find((item) => item.service === key && item.files.includes(file));
     if (entry) entry.used.add(file);
-    else problems.push(`${file}: "${key}" is not in SERVICE_CATALOGUE (server/service-access.mjs), as an id or an alias.`);
+    else problems.push(`${file}: "${key}" is not in SERVICE_CATALOGUE (server/services.mjs), as an id or an alias.`);
   }
 }
 for (const entry of allowed) {

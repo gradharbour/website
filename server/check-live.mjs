@@ -71,6 +71,7 @@ const VALUES = {
   'customer-file.mjs FILE_OPENED': lines(['Customer file opened']), 'customer-view.mjs VIEW_OPENED': lines(['Customer dashboard viewed']), 'customer-file.mjs action': [], // trackAccountEvent itself
   'employer-mail.mjs action': [], // its own log, read below
   'team-work.mjs action': [], 'team-work.mjs WORK_GIVEN[kind]': lines(made.WORK_ACTIONS), // workLog itself, and one line for each kind of work
+  'team-email.mjs action': lines(['Team email sent', 'Team email test sent']),
   'details-checklist.mjs action': lines([...made.DETAILS_STAFF_TICKS.values()].flatMap((text) => ['Marked ' + text, 'Cleared ' + text]).concat([...made.DETAILS_CUSTOMER_TICKS.values()].flatMap((text) => ['Customer marked ' + text, 'Customer cleared ' + text]))),
   'service-access.mjs': lines([...made.SERVICE_ACCESS.values()].flatMap((name) => ['Gave ' + name + ' access (bought', 'Changed ' + name + ' access (bought', 'Removed ' + name + ' access'])),
   'customer-services.mjs': lines([...made.DELIVERABLES.values()].map((name) => 'Updated ' + name + ' to delivered')),

@@ -1,16 +1,16 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 import worker from '../dist/server/index.js';
 
-// The code-owned customer facts (server/facts.mjs), the one service list (server/service-access.mjs) and the shared copy
+// The code-owned customer facts (server/facts.mjs), the one service list (server/services.mjs) and the shared copy
 // rules (server/copy-rules.mjs). Design: docs/superpowers/specs/2026-12-10-whatsapp-agent-design.md, 5.2.3 and 5.2.5.
 const read = (name) => readFile(new URL('./' + name, import.meta.url), 'utf8');
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
 // 1. One catalogue: unique ids, aliases that clash with nothing, and SERVICE_ACCESS built from it.
-const access = runInNewContext(await read('service-access.mjs') + '\n;({ SERVICE_CATALOGUE, SERVICE_ACCESS, serviceIdFor, serviceOnSale });', {});
+const access = runInNewContext(await read('services.mjs') + '\n;({ SERVICE_CATALOGUE, SERVICE_ACCESS, serviceIdFor, serviceNameFor, serviceOnSale });', {});
 const ids = plain(access.SERVICE_CATALOGUE.map((service) => service.id));
 assert.deepEqual(ids, ['application-support', 'linkedin', 'linkedin-posts', 'hr-outreach', 'job-search', 'interview-prep', 'cv-rewrite', 'career-launch']);
 assert.deepEqual(plain([...access.SERVICE_ACCESS]), plain(access.SERVICE_CATALOGUE.map((service) => [service.id, service.name])));
@@ -35,14 +35,24 @@ for (const name of ['contact.html', 'book.html']) {
   const options = pairs(await page(name), /<option value="([a-z-]+)">([^<]+)<\/option>/g).filter(([id]) => access.serviceIdFor(id));
   assert.deepEqual(options.sort(), [...offered].sort(), 'the choices in ' + name);
 }
-const covers = /const COVERS = \{([\s\S]*?)\};/.exec(await page('staff-customer-services.js'))[1];
-for (const id of ids) assert.match(covers, new RegExp("(?:^|[\\s,])'?" + id + "'?: '"), id + ' says in Operations what the team does');
+// Each one says what the team does; one that is off sale says what has its place, and that is on sale. Nobody writes a second list of services.
+for (const { id, onSale, covers, work, becomes } of access.SERVICE_CATALOGUE) {
+  assert.ok(covers.length > 10, id + ' says in Operations what the team does');
+  assert.ok(work.every((piece) => ['cv', 'linkedin', 'cover-letter', 'interview'].includes(piece)), id);
+  assert.ok(becomes.every((other) => access.serviceOnSale(other)) && !(onSale && becomes.length), id + ' becomes something on sale');
+}
+for (const folder of ['./', '../dist/']) {
+  // customer-services.mjs names the pieces of work, customer-job.js the notes for an interview.
+  for (const name of (await readdir(new URL(folder, import.meta.url))).filter((name) => /\.m?js$/.test(name) && !/^check-|^services\.mjs$|^knowledge-seed|^funnel-config/.test(name))) {
+    for (const { name: words, onSale } of access.SERVICE_CATALOGUE) if (!onSale) assert.ok(!(await read(folder + name)).includes("'" + words + "'") || ['customer-services.mjs', 'customer-job.js'].includes(name), name + ' writes "' + words + '" itself: use server/services.mjs');
+  }
+}
 
 // 2. The facts and their hash. /api/version carries the hash, so a release that changes a fact is easy to see.
 const env = { GRADHARBOUR_ACCOUNT_ORIGIN: 'https://gradharbour.example' };
 const version = await (await worker.fetch(new Request('https://gradharbour.example/api/version'), env)).json();
 assert.match(version.facts, /^[0-9a-f]{16}$/);
-const funnel = runInNewContext(await read('funnel.mjs') + '\n;({ INTRO_CALL_DEFAULTS });', {});
+const funnel = runInNewContext(await read('funnel.mjs') + '\n;({ INTRO_CALL_DEFAULTS });', { ...access });
 const support = { hours: [1, 2, 3, 4, 5].map((day) => ({ day, start: '10:00', end: '18:00' })), replyTime: 'within two working days' };
 const facts = runInNewContext(await read('facts.mjs') + '\n;({ RETENTION_DAYS, AREA, COMPANY_EMAIL_DEFAULT, factsManifest, factsHash });',
   { ...access, ...funnel, CRM_DEFAULTS: { support }, crypto, TextEncoder });

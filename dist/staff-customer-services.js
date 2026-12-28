@@ -7,13 +7,6 @@ import { act, chip, daysText, el, facts, fold, labelled, later, meter, miniForm,
 
 const SOON = 14;
 const LENGTHS = [['1 month', 1], ['3 months', 3], ['6 months', 6], ['1 year', 12]];
-// What the team does under each service (server/agents.mjs says the same for the software).
-const COVERS = { 'application-support': 'We find jobs, make a CV and a cover letter for each, and apply.',
-  linkedin: 'We agree the new text with the customer, then update their LinkedIn profile. It is scored before and after.',
-  'linkedin-posts': 'We agree the topics with the customer, then write and publish a LinkedIn post for every day.',
-  'hr-outreach': 'We agree the companies with the customer, then write and send a personal email to each HR team.', 'job-search': 'We find jobs and choose the ones that fit.', 'interview-prep': 'Mock interviews and preparation.',
-  'cv-rewrite': 'A new base CV.', 'career-launch': 'CV rewrite, LinkedIn, cover letters and mock interviews.' };
-const WORK_OF = { cv: ['cv-rewrite', 'career-launch'], linkedin: ['linkedin', 'career-launch'], 'cover-letter': ['application-support', 'career-launch'], interview: ['interview-prep', 'career-launch'] };
 // The pieces every customer can get. The others show only for a customer who bought them or for whom we began them.
 const WORK_NOW = new Set(['linkedin', 'cover-letter']);
 const STATUS = { not_started: ['Not started', 'muted'], in_progress: ['In progress', 'warn'], delivered: ['Delivered', 'good'] };
@@ -27,10 +20,15 @@ export function addMonths(day, months) {
 
 export function servicesTab(pane) {
   // The work follows the services: what was just given or taken away shows there at once.
-  const now = { items: null, services: pane.row.services || [], box: null };
+  const now = { items: null, services: pane.row.services || [], includes: {}, box: null };
   const deliverables = later(() => pane.ask('progress'), (detail) => { now.items = detail.deliverables; return work(pane, now); }, 'the work');
   const told = (services) => { now.services = services.filter((item) => item.state === 'active'); if (now.items) work(pane, now); };
-  return [later(() => pane.ask('services'), (data) => paid(pane, data, told), 'the services'), deliverables];
+  return [later(() => pane.ask('services'), (data) => {
+    // Which services include a piece of work: the one list, server/services.mjs. The letters of Application Support go out with each role.
+    for (const { service, work: pieces } of data.catalogue) for (const piece of service === 'application-support' ? ['cover-letter'] : pieces) (now.includes[piece] ||= []).push(service);
+    if (now.items) work(pane, now);
+    return paid(pane, data, told);
+  }, 'the services'), deliverables];
 }
 
 // Two dates and the usual lengths. The end is never before the start, and a service is never bought in the future.
@@ -45,12 +43,13 @@ function dates(bought = dublinDay(), ends = '') {
 
 function paid(pane, data, told) {
   const owner = pane.can.has('service-access');
-  const box = part('');
+  const box = part(''), about = new Map(data.catalogue.map((item) => [item.service, item])), older = (item) => item.state === 'active' && !about.get(item.service)?.onSale;
   const show = (answer, open = '') => {
-    const live = answer.services.filter((item) => item.state === 'active').length;
+    const live = answer.services.filter((item) => item.state === 'active').length, past = answer.services.filter((item) => item.state !== 'active');
     box.replaceChildren(el('div', { class: 'cd-ws-row' }, el('h3', { text: 'Paid services' }), chip(live ? live + ' active' : 'None active', live ? 'good' : 'muted')),
-      ...answer.services.map((item) => serviceFold(item, item.id === open)), ...(answer.services.length ? [] : [note('No paid service yet. The team and its software do no new work for this customer until an owner gives one.')]),
-      ...[owner ? giveFold(answer.catalogue) : note('Only an owner can give, change or take away a service.')]);
+      ...(owner && answer.services.some(older) ? [moveBox(answer)] : []), ...answer.services.filter((item) => item.state === 'active').map((item) => serviceFold(item, item.id === open)), ...(answer.services.length ? [] : [note('No paid service yet. The team and its software do no new work for this customer until an owner gives one.')]),
+      // What has ended waits behind one line; it stands open when it is all there is, or when one of them was just changed.
+      ...(past.length ? [fold('Ended', chip(plural(past.length, 'service'), 'muted'), () => past.map((item) => serviceFold(item, item.id === open)), { open: !live || past.some((item) => item.id === open) })] : []), ...[owner ? giveFold(answer.catalogue) : note('Only an owner can give, change or take away a service.')]);
   };
   const saved = (answer, text, open) => { show({ ...answer, catalogue: answer.catalogue || data.catalogue }, open); told(answer.services); pane.say(text); pane.changed(); };
   const path = (grant = '') => person(pane.id, 'services' + (grant ? '/' + encodeURIComponent(grant) : ''));
@@ -70,15 +69,31 @@ function paid(pane, data, told) {
       try { saved(await api(path(item.id), { method: 'DELETE' }), item.label + ' ended today. The customer sees that on their dashboard.', item.id); }
       catch (error) { remove.disabled = false; pane.say('Not taken away: ' + error.message, true); }
     }, { 'aria-label': 'Take ' + item.label + ' away' });
-    return fold(item.label, active ? chip(daysText(item), item.daysLeft <= SOON ? 'warn' : 'good') : chip(item.state === 'expired' ? 'Ended ' + dateLabel(item.endedOn) : 'Taken away ' + dateLabel(item.endedOn), 'muted'), () => [
-      note(COVERS[item.service] || ''), active ? meter((item.daysLeft + 1) / total, 'Time left of ' + item.label, item.daysLeft <= SOON ? 'warn' : '') : null,
+    return fold(item.label, active ? el('span', { class: 'cd-ws-inline' }, older(item) ? el('small', { text: 'no longer offered' }) : null, chip(daysText(item), item.daysLeft <= SOON ? 'warn' : 'good')) : chip(item.state === 'expired' ? 'Ended ' + dateLabel(item.endedOn) : 'Taken away ' + dateLabel(item.endedOn), 'muted'), () => [
+      note(about.get(item.service)?.covers || ''), active ? meter((item.daysLeft + 1) / total, 'Time left of ' + item.label, item.daysLeft <= SOON ? 'warn' : '') : null,
       facts([['Bought', dateLabel(item.purchasedOn)], ['Ends', dateLabel(item.expiresOn)], ['Team note', item.note], ['Given by', item.grantedBy + ' on ' + dateLabel(item.grantedAt)],
         ['Taken away by', item.removedBy ? item.removedBy + ' on ' + dateLabel(item.removedAt) : ''], ['Changed by', !item.removedBy && item.updatedAt !== item.grantedAt ? item.updatedBy + ' on ' + dateLabel(item.updatedAt) : '']]),
       owner && item.state !== 'removed' ? el('div', { class: 'cd-ws-actions' }, change, active ? remove : null) : null, place], { open });
   }
 
+  // From the services we no longer offer to today's, in one step. What has the place of an old one is ticked already.
+  function moveBox(answer) {
+    const place = el('div'), old = answer.services.filter(older), has = new Set(answer.services.filter((item) => item.state === 'active').map((item) => item.service));
+    const fits = new Set(old.flatMap((item) => about.get(item.service)?.becomes || [])), lost = old.filter((item) => !about.get(item.service)?.becomes.length);
+    const start = act('Move to today’s services', () => {
+      const form = miniForm('Move to today’s services', [picksOf('What this customer has from now on', data.catalogue.filter((item) => item.onSale), (item) => ({ checked: has.has(item.service) || fits.has(item.service), disabled: has.has(item.service) })),
+        note('Ends today and stays on record: ' + old.map((item) => item.label).join(', ') + '. What replaces them runs at least as long.' + (lost.length ? ' Nothing we offer today replaces ' + lost.map((item) => item.label).join(' and ') + '.' : '') + ' No email goes out, so tell the customer.')], 'Move', async () => {
+        const services = [...form.querySelectorAll('input[name="service"]:checked')].map((pick) => pick.value);
+        if (!services.length) throw new Error('Choose at least one service.');
+        saved(await api(path('move'), { method: 'POST', data: { services } }), 'Moved to today’s services.');
+      }, { onCancel: () => { place.replaceChildren(); start.focus(); } });
+      place.replaceChildren(form); form.querySelector('input:not(:disabled), button').focus();
+    });
+    return el('div', { class: 'cd-move' }, el('p', { text: plural(old.length, 'service') + ' here ' + (old.length === 1 ? 'is' : 'are') + ' no longer offered.' }), start, place);
+  }
+
   // One or more at once, with the same dates. Each is saved on its own, so one that is active already does not stop the others.
-  const picks = (legend, items) => el('fieldset', { class: 'cd-picks' }, el('legend', { text: legend }), items.map((item) => el('label', {}, el('input', { type: 'checkbox', name: 'service', value: item.service }), el('span', { text: item.label }))));
+  const picks = (legend, items) => picksOf(legend, items, () => ({}));
   const giveFold = (catalogue) => fold('Give a service', '', () => miniForm('Give a service', [
     picks('Services', catalogue.filter((item) => item.onSale)),
     fold('Older services', 'no longer offered', () => picks('Only for a customer who bought one before', catalogue.filter((item) => !item.onSale))),
@@ -101,11 +116,13 @@ function paid(pane, data, told) {
   return box;
 }
 
+const picksOf = (legend, items, state) => el('fieldset', { class: 'cd-picks' }, el('legend', { text: legend }), items.map((item) => el('label', {}, el('input', { type: 'checkbox', name: 'service', value: item.service, ...state(item) }), el('span', { text: item.label }))));
+
 // ---------- CV, LinkedIn, cover letter and interview work ----------
 // Draws the card, in the place of the one before it when there is one.
 function work(pane, now) {
   const { items } = now, live = new Set(now.services.map((item) => item.service));
-  const boughtIt = (item) => Boolean(WORK_OF[item.service]?.some((service) => live.has(service)));
+  const boughtIt = (item) => Boolean(now.includes[item.service]?.some((service) => live.has(service)));
   const rows = items.filter((item) => WORK_NOW.has(item.service) || item.status !== 'not_started' || boughtIt(item)).map((item) => {
     const bought = boughtIt(item);
     const score = Number.isFinite(item.score) ? (Number.isFinite(item.scoreBefore) ? item.scoreBefore + ' → ' : '') + item.score + ' of 100' : '';

@@ -36,13 +36,12 @@ export const ACCOUNT_TROUBLE = ['The password was changed', 'The password does n
 export const REPLY_TIMES = ['within 4 hours', 'within one working day', 'within two working days'];
 
 // What a field of an automation can hold, for the fields the server sends no list for (automationFilterValues in automations.mjs). The
-// codes are the ones the server writes: CRM_CHANNELS (crm.mjs), FUNNEL_SERVICES (funnel.mjs), the CHECKs of funnel_leads and intro_calls,
+// codes are the ones the server writes: CRM_CHANNELS (crm.mjs), the CHECKs of funnel_leads and intro_calls,
 // and the reasons in whatsapp.mjs. check-automations.mjs compares them.
 export const FILTER_VALUES = {
   'enquiry.created': { source: [['linkedin', 'LinkedIn'], ['facebook', 'Facebook'], ['instagram', 'Instagram'], ['youtube', 'YouTube'], ['x', 'X'], ['whatsapp', 'WhatsApp'], ['tiktok', 'TikTok'], ['reddit', 'Reddit'],
     ['search', 'Search engine'], ['email', 'Email'], ['ads', 'Paid ads'], ['referral', 'Other website'], ['direct', 'Direct or unknown']] },
-  'fitcheck.created': { source: [['fit-check', 'Fit check'], ['cv-check', 'CV check']],
-    recommended_service: [['application-support', 'Application Support'], ['linkedin', 'LinkedIn Profile Optimisation'], ['cv', 'CV Rewrite (no longer offered)'], ['career-launch-package', 'Career Launch Package (no longer offered)']] },
+  'fitcheck.created': { source: [['fit-check', 'Fit check'], ['cv-check', 'CV check']] },
   'call.booked': { kind: [['intro', 'Intro call'], ['session', '1-on-1 session']] },
   'whatsapp.handoff': { reason: [['Asked for a person'], ['No answer in the library'], ['The automatic assistant is off'], ['Daily AI answer limit reached']].map(([text]) => [text, text]) },
 };

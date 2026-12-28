@@ -198,6 +198,29 @@ assert.deepEqual(audit(), [
 ]);
 console.log('Passed activity log: one row per real change, with who and which customer.');
 
+// 8b. From services we no longer offer to today's (Akshay, 28 Dec 2026): in one step, never shorter, the old ones stay on record, no email.
+{
+  const move = (who, data, status = 200) => call(services('move', 'bob'), { method: 'POST', headers: who, data }, status);
+  sql.prepare("DELETE FROM customer_services WHERE candidate_id = 'bob'").run();
+  const give = (service, from, to) => call(services('', 'bob'), { method: 'POST', headers: owner, data: { service, purchasedOn: day(from), expiresOn: day(to) } }, 201);
+  await give('application-support', -20, 13);
+  for (const old of ['job-search', 'interview-prep', 'cv-rewrite', 'career-launch']) await give(old, -11, 19);
+  await give('linkedin', -11, 40);
+  const catalogue = (await call(services('', 'bob'), { headers: owner })).catalogue;
+  assert.deepEqual(plain(catalogue.find((item) => item.service === 'career-launch').becomes), ['linkedin', 'application-support']);
+  const mails = sql.prepare('SELECT COUNT(*) AS n FROM service_mail').get().n, logged = audit().length;
+  await move(admin, { services: ['linkedin'] }, 403);
+  for (const wrong of [undefined, [], ['job-search'], ['gold'], ['linkedin', 'linkedin'], 'linkedin']) await move(owner, { services: wrong }, 422);
+  const moved = plain((await move(owner, { services: ['application-support', 'linkedin', 'linkedin-posts'] })).services);
+  assert.deepEqual(moved.filter((item) => item.state === 'active').map((item) => [item.service, item.daysLeft]).sort(), [['application-support', 19], ['linkedin', 40], ['linkedin-posts', 19]], 'longer where an old one ran longer, never shorter');
+  assert.deepEqual(moved.filter((item) => item.state === 'removed').map((item) => item.service).sort(), ['career-launch', 'cv-rewrite', 'interview-prep', 'job-search'], 'the old ones stay on record');
+  assert.match(moved.find((item) => item.service === 'linkedin-posts').note, /^In place of /);
+  assert.equal(audit().length - logged, 6, 'one line each: one longer, one given, four ended');
+  assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM service_mail').get().n, mails, 'no email goes out');
+  await move(owner, { services: ['linkedin'] }, 409);
+  console.log('Passed moving to today\'s services: owners only, never shorter, on record, no email, once.');
+}
+
 // 9. A deleted customer's services go with them (the deletion list and the foreign key).
 assert.match(await readFile(new URL('./application-admin.mjs', import.meta.url), 'utf8'), /'customer_services'/);
 sql.prepare("DELETE FROM customer_services WHERE candidate_id = 'nobody'").run();

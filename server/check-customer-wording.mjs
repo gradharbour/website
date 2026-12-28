@@ -71,7 +71,7 @@ for (const [name, text] of Object.entries(html)) assert.doesNotMatch(text, /plac
 for (const [name, code] of Object.entries(js)) if (name !== 'staff-canvas.js') assert.doesNotMatch(code, /placeholder:|\.placeholder\s*=/, name);
 
 // 28. One name per service, the one in the service list, on the pages and in the forms.
-const catalogue = await read('server/service-access.mjs');
+const catalogue = await read('server/services.mjs');
 assert.match(catalogue, /id: 'application-support', name: 'Application Support'/);
 assert.match(catalogue, /id: 'job-search', name: 'Job Search Support'/);
 for (const [name, text] of [...Object.entries(html), ...Object.entries(js), ['funnel.mjs', await read('server/funnel.mjs')], ['public.mjs', await read('server/public.mjs')]]) {

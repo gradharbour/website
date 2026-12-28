@@ -47,6 +47,12 @@ function openTeamComputers() {
     .catch(() => tell(byId('computer-feedback'), 'The computers did not open. Reload the page.', true)));
 }
 
+// An update for the team by email (staff-team-email.js), for owners.
+function openTeamMail() {
+  whenViewOpens(byId('team-email'), () => import('/staff-team-email.js').then(({ openTeamEmail }) => openTeamEmail())
+    .catch(() => tell(byId('team-email-feedback'), 'This part did not open. Reload the page.', true)));
+}
+
 const accessForm = byId('booking-access-form');
 const accessFeedback = byId('access-feedback');
 const membersList = byId('booking-members');
@@ -264,6 +270,7 @@ async function init() {
   whenViewOpens(byId('access'), () => {
     if (can.has('team')) openStaffAccess();
     if (can.has('audit')) { openAudit(); openTeamComputers(); }
+    if (can.has('team')) openTeamMail();
   });
 }
 
