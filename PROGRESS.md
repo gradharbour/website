@@ -193,4 +193,6 @@ Update this checkpoint with branch, commit, test evidence, open questions and PR
 - Now: the Overview says "Confirm its facts once" with a button that leads there, one press confirms, and the next free computer goes on at once. An order that ended without any work says why. The count of waiting orders leaves out paused customers.
 - Real gaps still stop the button: a line that says "to be confirmed", a job without a title and dates, a CV without text. A named person confirms the facts, as before (CV-RULES.md).
 - A confirmation that also explains the hiring in general counts as received (`mailSecondLook`). ApplyJet's own rules and the comparison with them are unchanged.
+- Asked by Akshay as a rule for all later work: phone and tablet are also checked on their side (AGENTS.md). First finds: links, folds and the dropdown of the lead were too small for a finger there, and the head of the customer's window took too much of a low screen. Both are put right.
+- Tried with the real program and a made-up customer against this website: draft, one press on Confirm, and the next look makes the customer active with nothing missing. A CV whose jobs have no readable title and dates still stops, as it should.
 - No migration, no new setting, and the program on the computers is the same.
