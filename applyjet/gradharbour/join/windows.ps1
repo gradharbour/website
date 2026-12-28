@@ -18,26 +18,37 @@
       if ($LASTEXITCODE -eq 0 -and $path) { return $path.Trim() }
     }
   }
+  # Which step is finished, or what stops it, for the window in Operations. Nothing here waits for it or ends because of it.
+  function Tell($step, $stuck) {
+    $body = [Text.Encoding]::UTF8.GetBytes((@{ step = $step; stuck = $stuck } | ConvertTo-Json -Compress))
+    try { Invoke-RestMethod -Method Post -Uri "$url/api/agent/join/$ticket/step" -ContentType 'application/json' -Body $body -TimeoutSec 10 | Out-Null } catch { }
+  }
   function Get-Program($id, $name, $site) {
     if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { throw "$name is missing. Install it from $site, then paste a new line." }
-    Read-Host "$name is missing. Press Enter to install it (Windows may ask you once), or close this window" | Out-Null
+    Write-Host "$name is missing. Installing it now. Windows may ask you once."
     winget install --id $id -e --silent --accept-source-agreements --accept-package-agreements | Out-Null
     Refresh
   }
+  $at = 'python'
   try {
     Write-Host 'This adds your computer to GradHarbour. While it is on, it finds roles and writes CVs by itself.'
-    Write-Host 'It needs Python, LibreOffice and Claude. What is missing is installed, and you are asked first.'
+    Write-Host 'It needs Python, LibreOffice and Claude. What is missing is installed now.'
     $python = FindPython
     if (-not $python) { Get-Program 'Python.Python.3.12' 'Python' 'python.org'; $python = FindPython }
     if (-not $python) { throw 'Python was installed, but this window does not see it yet. Close it, open PowerShell again and paste a new line.' }
-    $office = @("$env:ProgramFiles\LibreOffice\program\soffice.exe", "${env:ProgramFiles(x86)}\LibreOffice\program\soffice.exe") | Where-Object { Test-Path $_ }
-    if (-not $office) { Get-Program 'TheDocumentFoundation.LibreOffice' 'LibreOffice' 'libreoffice.org' }
+    Tell $at; $at = 'office'
+    $office = @("$env:ProgramFiles\LibreOffice\program\soffice.exe", "${env:ProgramFiles(x86)}\LibreOffice\program\soffice.exe")
+    if (-not ($office | Where-Object { Test-Path $_ })) { Get-Program 'TheDocumentFoundation.LibreOffice' 'LibreOffice' 'libreoffice.org' }
+    if (-not ($office | Where-Object { Test-Path $_ })) { throw 'LibreOffice was not installed. Install it from libreoffice.org, then paste a new line.' }
     Refresh
+    Tell $at; $at = 'claude'
     if (-not (Get-Command claude -ErrorAction SilentlyContinue)) {
-      Read-Host 'Claude is missing. Press Enter to install it from claude.ai, or close this window' | Out-Null
+      Write-Host 'Claude is missing. Installing it now from claude.ai.'
       Invoke-RestMethod 'https://claude.ai/install.ps1' | Invoke-Expression
       Refresh
+      if (-not (Get-Command claude -ErrorAction SilentlyContinue)) { throw 'Claude was not installed. Install it from claude.ai, then paste a new line.' }
     }
+    Tell $at; $at = 'program'
     New-Item -ItemType Directory -Force $dir | Out-Null
     $zip = Join-Path $dir 'app.zip'; $first = Join-Path $dir 'first'
     Invoke-WebRequest -UseBasicParsing "$url/api/agent/join/$ticket/app" -OutFile $zip
@@ -46,6 +57,7 @@
     $env:GRADHARBOUR_TICKET = $ticket
     & $python -X utf8 (Join-Path $first 'gradharbour\pc.py') setup --url $url --zip $zip
   } catch {
+    Tell $at "$($_.Exception.Message)"
     Write-Host "This computer was not added: $($_.Exception.Message)" -ForegroundColor Red
   } finally {
     $env:GRADHARBOUR_TICKET = $null

@@ -8,8 +8,15 @@ presses Submit.
 
 1. **Operations > Team > Computers > Add a computer**, then **Windows** or **Mac**.
 2. On that computer open PowerShell (Windows) or Terminal (Mac), paste the line and press Enter. The line is good once and for 30 minutes.
-3. The line gets what is missing (Python, LibreOffice, Claude) and asks before each. Then log in to Claude with your own account, in the window that opens.
-4. It asks Claude about a made-up advert. When that works, the computer is on the list and begins.
+3. The line installs what is missing (Python, LibreOffice, Claude) by itself. Then log in to Claude with your own account, in the window that opens. That
+   and the note about privacy (below) are all a person has to do.
+4. It asks Claude about a made-up advert. When that works, the computer begins.
+
+**You see each step in Operations while it happens,** in the window with the line: done with its time, at work, waits for you, or stopped with the
+reason. A computer that stopped half-way also stands in the list, so nobody has to look at that screen. The steps are `COMPUTER_STEPS` in
+`server/computers.mjs`. They are kept with the line and go 90 days after it.
+
+Today a computer works with Claude. GPT and Grok come later: [AUTO-APPLY.md](AUTO-APPLY.md).
 
 The line is always for the person who made it. An owner's computer begins at once. The computer of an admin waits until an owner presses **Allow** in the
 same panel, for 7 days at most; the owners also see it under the alerts. Only owners and admins have computers. Ten lines a day for each person.
@@ -31,6 +38,11 @@ without a yes.
 
 **By itself** does the hourly work and the orders. **Only when asked** does orders only (the buttons in Control and in a customer's window). **Paused**
 does nothing, and what it held goes back at once. The person of the computer and the owners can change, rename and remove it.
+
+## Which computer works for a customer
+
+**Start applying** asks for it. **Automatic** gives the customer to the first computer that is free. When one is chosen, the others leave that customer to it
+while it is on and can work. When it is off, paused or stopped, the next free one goes on, so nobody waits. What a computer has begun it finishes.
 
 ## On the computer
 

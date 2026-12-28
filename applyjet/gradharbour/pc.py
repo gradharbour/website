@@ -865,8 +865,17 @@ def enter(text):
         input()
 
 
+def tell(pc, line, step, stuck=None, asks=False):
+    """Which step of adding this computer is finished, or what stops it, for the window in Operations. asks: it waits for the person at this computer.
+    Nothing waits for this message or ends because of it."""
+    if line:
+        with contextlib.suppress(Away, Gone, Trouble, Failed, OSError, ValueError):
+            pc.http("POST", f"/api/agent/join/{line}/step", {"step": step, **({"stuck": str(stuck)[:200], "asks": asks} if stuck else {})})
+
+
 def setup(a):
     pc, ticket = Computer(), os.environ.pop("GRADHARBOUR_TICKET", "")
+    line = ticket                                                # it goes on telling after the ticket was used
     drop(pc.home / "stopped")
     pc.home.mkdir(parents=True, exist_ok=True)
     pc.note(url=a.url.rstrip("/"))
@@ -876,18 +885,26 @@ def setup(a):
     with lock(pc.home / "worker.lock", 90) as free:
         if not free:
             drop(pc.home / "stopped")                            # it goes on with its work
-            print("This computer is at work just now. Try again in a few minutes, or run: gradharbour stop")
+            busy = "This computer is at work just now. Try again in a few minutes, or run: gradharbour stop"
+            tell(pc, line, "program", busy)
+            print(busy)
             return 1
-        version = install(pc.home, a.zip)
+        try:
+            version = install(pc.home, a.zip)
+        except BaseException as e:
+            tell(pc, line, "program", e if isinstance(e, Failed) else "The program could not be installed. The window on that computer says why.")
+            raise
+    tell(pc, line, "program")
     drop(pc.home / "stopped")
     with contextlib.suppress(Away, Gone):
         if pc.state.get("name") and not pc.state.get("ticket"):
             pc.ask("GET", "/api/agent/me")
             ticket = ""                                          # it is on the team already: the line only brought everything up to date
             print("This computer is on the team already. It was brought up to date.")
+            tell(pc, line, "joined")
     if ticket and pc.state.get("ticket") != ticket:
         join(pc, ticket, version)
-    if not claude_ready(pc):
+    if not claude_ready(pc, line):
         starts_with_system(True)
         launch("run")
         print("This computer is added, and starts to work when Claude is ready. Paste a new line to go on, or run: claude auth login")
@@ -923,36 +940,43 @@ def join(pc, ticket, version):
         drop(before)
 
 
-def claude_ready(pc):
+def claude_ready(pc, line=""):
     r = pc.command("--version")
     found = re.search(r"(\d+)\.(\d+)\.(\d+)", r.stdout) if r and r.returncode == 0 else None
     if not found:
         print(SAY["claude-missing"])
+        tell(pc, line, "claude", SAY["claude-missing"])
         return False
     if tuple(map(int, found.groups())) < OLDEST_CLAUDE:
         print("Claude on this computer is too old. Bringing it up to date.", flush=True)
         pc.command("update", timeout=600)
     if not pc.logged_in():
+        tell(pc, line, "login", "Log in to Claude with your own account, in the window on that computer.", True)
         enter("\nNow log in to Claude with your own account. Press Enter, a page opens in your browser. This program never sees your password.")
         with contextlib.suppress(OSError):
             subprocess.run([*(pc.claude or find_claude()), "auth", "login"], env=clean_env())
     if not pc.logged_in():
         print(SAY["claude-signed-out"])
+        tell(pc, line, "login", SAY["claude-signed-out"])
         return False
+    tell(pc, line, "login")
+    tell(pc, line, "test", "Read the note about privacy in the window on that computer, then press Enter.", True)
     enter("\nCustomers' CVs go through your Claude account. Switch off \"Help improve Claude\" at claude.ai/settings/data-privacy-controls.\n"
           "On a Team plan that is not needed. Press Enter when it is off.")
-    return try_claude(pc)
+    return try_claude(pc, line)
 
 
-def try_claude(pc):
+def try_claude(pc, line=""):
     try:
         with pc.talk() as talk:
             got = parts(talk.ask(EXAMPLE + "\nAfter the last part comes the line === END ===")).get("EVALUATION", "")
         good = re.search(r"SCORE\W*:?\W*[1-5]", got) and re.search(r"VERDICT", got)
+        tell(pc, line, "test")
         print("Claude works on this computer." if good else "Claude answered, but not in the right shape. The work starts all the same, and every CV is checked.")
         return True
     except (Trouble, Failed) as e:
         print(e)
+        tell(pc, line, "test", e)
         return False
     finally:
         drop(pc.work / "empty")

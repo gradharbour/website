@@ -895,7 +895,7 @@ const AGENT_ROLES = 'matches m LEFT JOIN applydesk_queue q ON q.match_id = m.id 
 const AGENT_ROLE_CHANGED = `MAX(m.created_at, ${['m.decided_at', 'm.closed_at', 'm.withdrawn_at', 'q.updated_at', 'a.updated_at',
   '(SELECT MAX(u.created_at) FROM application_updates u WHERE u.application_id = a.id)'].map((time) => `COALESCE(${time}, '')`).join(', ')})`;
 
-async function agentRoster(env) {
+async function agentRoster(env, agent) {
   const db = gatherReads(env.DB); // every read below goes to the database in one call
   const weekStart = agentWeekStart();
   const at = now();
@@ -909,7 +909,7 @@ async function agentRoster(env) {
     all(stmt(db, `SELECT m.candidate_id AS candidateId, COUNT(CASE WHEN COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) >= ?1 THEN 1 END) AS appliedThisWeek, MAX(${AGENT_ROLE_CHANGED}) AS jobsRev
       FROM application_permissions s JOIN ${AGENT_ROLES} WHERE s.mode = 'active' AND m.candidate_id = s.candidate_id GROUP BY m.candidate_id`, weekStart)),
     all(stmt(db, 'SELECT candidate_id AS candidateId, stage, agent, expires_at AS expiresAt FROM agent_leases WHERE expires_at > ? ORDER BY candidate_id, stage', at)),
-    all(stmt(db, 'SELECT candidate_id AS candidateId, running, daily_cap AS dailyCap FROM applydesk_autopilot')),
+    all(stmt(db, `SELECT candidate_id AS candidateId, running, daily_cap AS dailyCap, ${computerKept('p.candidate_id', '?1', '?2', '?3', true)} AS kept FROM applydesk_autopilot p`, agent.name, at, computerSince(at))),
     all(stmt(db, `SELECT r.candidate_id AS candidateId, COUNT(*) AS built ${AGENT_BUILT} GROUP BY r.candidate_id`, agentDayStart())),
     all(stmt(db, `SELECT c.id AS candidateId, (${ENGINE_BULK_OPEN}) AS n FROM candidates c WHERE c.id IN (SELECT candidate_id FROM engine_orders WHERE bulk = 1 AND state IN ('waiting', 'taken'))`)),
     applydeskSettings(db),
@@ -926,12 +926,13 @@ async function agentRoster(env) {
   // Only people with a live paid service are on the roster, each with their services and the day each one ends.
   // autopilot: the switch is on for this person; paused: it was on once and the team turned it off; dailyCap: the most
   // applications a day; builtToday: tailored CVs synced for them today, without those the team asked for one by one.
+  // elsewhere: kept for another computer that is on, so this one begins nothing for them.
   // settingsRev, jobsRev: the tool reads the person's file again when one of them is not the one it has.
   // lookedAt: when a run of any computer that ended well looked for roles for them, so a fresh computer does not search again. null: not in the last days.
   const working = people.map(({ candidateId, email, applicationEmail, name, weeklyGoal, paused, lookedAt, ...parts }) => {
     const live = services.get(candidateId) || [];
     return { candidateId, email, applicationEmail, name, weeklyGoal, appliedThisWeek: jobs.get(candidateId)?.appliedThisWeek || 0, services: live.filter((item) => AGENT_ANY_SERVICE.includes(item.service)),
-      autopilot: autopilot.get(candidateId)?.running === 1, paused: paused === 1, dailyCap: autopilot.get(candidateId)?.dailyCap ?? AUTOPILOT_DEFAULT_CAP,
+      autopilot: autopilot.get(candidateId)?.running === 1, elsewhere: Boolean(autopilot.get(candidateId)?.kept), paused: paused === 1, dailyCap: autopilot.get(candidateId)?.dailyCap ?? AUTOPILOT_DEFAULT_CAP,
       builtToday: builtToday.get(candidateId) || 0, settingsRev: engineRev(parts, live, shared?.updatedAt), jobsRev: jobs.get(candidateId)?.jobsRev || null, lookedAt };
   }).filter((person) => person.services.length);
   return json({ weekStart, parallel: settings.parallel, people: working, leases, knowledgeVersion: version,
@@ -1005,9 +1006,12 @@ async function agentLease(request, env, agent, release) {
     return json({ released: true });
   }
   // Finished papers of a paused computer still arrive (sync, cv). It begins nothing new.
-  if (agent.works === 'paused' && ['find', 'tailor'].includes(data.stage)) {
-    const held = await stmt(db, 'SELECT 1 AS yes FROM agent_leases WHERE candidate_id = ? AND stage = ? AND agent = ? AND expires_at > ?', person.candidateId, data.stage, agent.name, now()).first();
-    if (!held) fail(409, 'This computer is paused on the Team page.');
+  // The same for a customer who is kept for another computer that is on, unless this one was given an order for them already.
+  if (['find', 'tailor'].includes(data.stage)) {
+    const { kept } = await stmt(db, `SELECT ${computerKept('?1', '?2', '?3', '?4', true)} AS kept`, person.candidateId, agent.name, now(), computerSince(now())).first(), paused = agent.works === 'paused';
+    const held = (kept || paused) && await stmt(db, 'SELECT 1 AS yes FROM agent_leases WHERE candidate_id = ? AND stage = ? AND agent = ? AND expires_at > ?', person.candidateId, data.stage, agent.name, now()).first();
+    if (paused && !held) fail(409, 'This computer is paused on the Team page.');
+    if (kept && !held && !await stmt(db, "SELECT 1 AS yes FROM engine_orders WHERE candidate_id = ? AND state = 'taken' AND taken_by = ?", person.candidateId, agent.name).first()) fail(409, `This customer is kept for ${kept}, which is on.`);
   }
   agentAllowed(person, kind, AGENT_STAGE_SERVICES[data.stage]);
   const seconds = data.seconds ?? 900;
@@ -1053,7 +1057,7 @@ async function agentRoute(request, env, url) {
   if (computerResponse) return computerResponse;
   const linkResponse = engineLinkRoute(request, env, url, agent);
   if (linkResponse) return linkResponse;
-  if (pathname === '/api/agent/roster' && method === 'GET') return agentRoster(env);
+  if (pathname === '/api/agent/roster' && method === 'GET') return agentRoster(env, agent);
   if (pathname === '/api/agent/knowledge' && method === 'GET') return agentKnowledge(env);
   const person = pathname.match(/^\/api\/agent\/people\/([^/]+)$/);
   if (person && method === 'GET') return agentContext(request, env, decodePath(person[1]), url.searchParams.get('since'));

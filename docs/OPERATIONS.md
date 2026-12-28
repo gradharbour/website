@@ -254,7 +254,13 @@ Open a customer and go to **Account**. **Add** a site's login (the password box 
 
 ### Computers of the team
 
-Team > Computers shows which computers work, for whom, and what stops one. Each owner and admin adds their own with one line; an owner allows those of the admins ([COMPUTERS.md](COMPUTERS.md)).
+Team > Computers shows which computers work, for whom, and what stops one. Each owner and admin adds their own with one line; an owner allows those of the admins ([COMPUTERS.md](COMPUTERS.md)). While one is added, each step is seen there.
+
+### Start applying
+
+The button in a customer's window and in the menu More of their card opens one window (`dist/staff-start.js`). It asks who is responsible, who steps in when they are away, which computer works, and how many CVs a day at most. Under that it shows what is ready and what is missing, each with the button that puts it right: service, CV and answers, the facts from the CV, a computer that is on, the inbox of the customer (**Send link**), and whether sending to employers is switched on. **Start applying** gives the first work out at once. While it is on, **Who does it** opens the same window.
+
+The line under it says what happens now: which computer is at what step, what is ready to look at and what only a person can answer.
 
 ### Cloud run
 

@@ -296,12 +296,20 @@ try {
       assert.equal(sql.prepare("SELECT count(*) AS n FROM engine_orders WHERE candidate_id = 'ben' AND kind = 'run'").get().n, 1);
       await page.sees(W + ' .cb-today', 'Asked for, it starts when the computer is on'); await page.gone(W + ' .cb-press button', 'Run now');
       await page.click(W + ' .cb-press button', 'Pause applying'); await page.sees(W + ' .cb-press .cd-said', 'Paused.'); await page.sees(W + ' .cb-today', 'Not started');
-      await page.click(W + ' .cb-press button', 'Start applying'); await page.sees(W + ' .cb-press .cd-said', 'Started.');
+      await page.click(W + ' .cb-press button', 'Start applying');
+      // The window of Start: who, who steps in, which computer, how many, and what is missing. The work is asked for at once.
+      const S = '.st-dialog'; sql.exec("DELETE FROM engine_orders"); await page.sees(S + ' .ck-list', 'Service, CV and answers are complete');
+      for (const words of ['Facts from the CV are read first', 'No computer is on', 'Inbox is not connected', 'Sending to employers is switched off for everybody']) await page.sees(S + ' .ck-list', words);
+      await page.run(`document.querySelector('${S} [name=cap]').value = '5'`);
+      await page.click(S + ' button', 'Start applying'); await page.gone(S); await page.sees(W + ' .cb-press .cd-said', 'Started.');
+      assert.deepEqual({ ...sql.prepare("SELECT daily_cap AS cap, computer, (SELECT count(*) FROM engine_orders WHERE candidate_id = 'ben' AND kind = 'run' AND state = 'waiting') AS orders FROM applydesk_autopilot WHERE candidate_id = 'ben'").get() }, { cap: 5, computer: null, orders: 1 });
+      await page.sees(W + ' .cb-live', 'Asked for.');
+      await page.click(W + ' .cb-press button', 'Who does it'); await page.sees(S + ' button', 'Save'); await page.press('Escape'); await page.gone(S); await page.sees(W + ' .cb-press button', 'Pause applying');
       assert.equal(sql.prepare("SELECT running FROM applydesk_autopilot WHERE candidate_id = 'ben'").get().running, 1);
       await page.press('Escape'); await page.gone(W + '[open]');
       await page.run(`dispatchEvent(new CustomEvent('gh:open-customer', { detail: { id: 'ben' } }))`); await page.sees(W + ' .cb-press button', 'Pause applying');
       put('engine_runs', { id: 'run-board-2', candidate_id: 'ben', agent: 'desk', started_at: now, beat_at: new Date().toISOString() });
-      await page.run('document.dispatchEvent(new Event("visibilitychange"))'); await page.sees(W + ' .cb-today', 'Working now');
+      await page.run('document.dispatchEvent(new Event("visibilitychange"))'); await page.sees(W + ' .cb-today', 'Working now'); await page.sees(W + ' .cb-live', 'desk is at work');
       sql.exec("DELETE FROM engine_runs");
       await page.press('Escape'); await page.gone(W + '[open]');
       await page.run('const real = Date.now.bind(Date); Date.now = () => real() + 10 * 60000; document.dispatchEvent(new Event("visibilitychange"))');

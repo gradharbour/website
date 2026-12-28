@@ -43,10 +43,11 @@ def late():
 
 
 def picked(gh, store, data, orders):
-    """The people of the list that this computer reads: who is here already, who was asked for, and the few who wait longest."""
+    """The people of the list that this computer reads: who is here already, who was asked for, and the few who wait longest.
+    elsewhere: the team keeps them for another computer, and that one is on."""
     here, asked = {g["id"] for g in gh.linked(store).values()}, {o["candidateId"] for o in orders}
     busy = {x["candidateId"] for x in data.get("leases") or [] if x.get("stage") in ("find", "tailor") and x.get("agent") != os.environ.get("GRADHARBOUR_AGENT")}
-    due = [p for p in data["people"] if p["candidateId"] not in here | asked | busy and p.get("autopilot") and p.get("builtToday", 0) < p.get("dailyCap", 0)
+    due = [p for p in data["people"] if p["candidateId"] not in here | asked | busy and p.get("autopilot") and not p.get("elsewhere") and p.get("builtToday", 0) < p.get("dailyCap", 0)
            and (ago(p.get("lookedAt")) > AGAIN or str(p.get("jobsRev") or "") > str(p.get("lookedAt") or ""))]
     due.sort(key=lambda p: p.get("lookedAt") or "")
     want = here | asked | {p["candidateId"] for p in due[:most()]}

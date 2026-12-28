@@ -134,15 +134,20 @@ function moreDrop(row, quiet = false) {
   return drop('More', () => {
     const auto = row.autopilotState || {};
     const step = engineStep(auto);
-    return [engineShown(row) && step.can ? el('button', { type: 'button', class: 'cd-pop-item', text: step.label, onclick: () => press(row, step) }) : null,
+    return [engineShown(row) ? el('button', { type: 'button', class: 'cd-pop-item', text: step.label, onclick: () => press(row, step) }) : null,
       go('Details', 'details'), go('CVs', 'resume'), go('Emails & reports', 'emails'), go('Account', 'account'), el('a', { class: 'cd-pop-item', href: 'mailto:' + row.email, text: 'Send an email' })];
   }, { quiet, name: 'More for ' + nameOf(row) });
 }
 async function press(row, step) {
   try {
-    await engineSave(row.id, row.autopilotState.version, { action: step.action });
-    customerChanged(row.id);
-    say(feedback, step.action === 'pause' ? 'Applying is paused for ' + nameOf(row) + '.' : 'Applying started for ' + nameOf(row) + '.');
+    if (step.action !== 'start') {
+      await engineSave(row.id, row.autopilotState.version, { action: step.action });
+      customerChanged(row.id);
+      say(feedback, 'Applying is paused for ' + nameOf(row) + '.');
+      return;
+    }
+    const { openStart } = await import('/staff-start.js'); // who, which computer, how many, and what is missing
+    await openStart({ id: row.id, name: nameOf(row), lead: row.lead ?? null }, { go: (tab, options) => open(row, tab, options), done: (auto, text) => { customerChanged(row.id); say(feedback, nameOf(row) + ': ' + text); } });
   } catch (error) { customerChanged(row.id); say(feedback, error.message, true); }
 }
 const jobsButton = (row) => act('Jobs applied' + (row.appliedTotal ? ' (' + row.appliedTotal + ')' : ''), () => open(row, 'jobs'), { 'aria-label': 'Jobs applied for ' + nameOf(row) });

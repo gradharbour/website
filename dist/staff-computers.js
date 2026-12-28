@@ -4,13 +4,16 @@ import { api } from '/portal-shared.js';
 import { closeSheet, openSheet } from '/dash-detail.js';
 import { copy, el, openCustomer, say } from '/staff-crm-kit.js';
 import { inUse, keepFocus, onScreen, shortWhen } from '/staff-desk.js';
-import { act, chip, labelled, plural } from '/staff-customer-kit.js';
+import { act, checkLine, chip, labelled, plural } from '/staff-customer-kit.js';
 import { workName } from '/staff-give.js';
 import { stepText } from '/staff-control-runs.js';
 
 const COMPUTERS = '/api/staff/computers';
 const SYSTEM = { windows: 'Windows', mac: 'Mac' };
 const WORKS = [['auto', 'By itself'], ['asked', 'Only when asked'], ['paused', 'Paused']];
+// The steps of adding a computer, in the order of the server (COMPUTER_STEPS, server/computers.mjs).
+const STEPS = [['opened', 'The line was started there'], ['python', 'Python'], ['office', 'LibreOffice'], ['claude', 'Claude is installed'], ['program', 'The program of GradHarbour'], ['joined', 'The computer is on the team'],
+  ['login', 'Logged in to Claude'], ['test', 'Test with a made-up advert']];
 const byId = (id) => document.getElementById(id);
 const panel = byId('computers'), list = byId('computer-list'), said = byId('computer-feedback'), told = byId('computer-now'), add = byId('computer-add');
 const at = (name) => COMPUTERS + '/' + encodeURIComponent(name);
@@ -102,11 +105,19 @@ function requestRow(row) {
     answer.mayAllow ? el('div', { class: 'portal-actions' }, act('Allow', ({ currentTarget }) => decide(true, currentTarget), { 'aria-label': 'Allow ' + row.label }), act('Refuse', ({ currentTarget }) => decide(false, currentTarget), { 'aria-label': 'Refuse ' + row.label })) : null);
 }
 
+// A computer that somebody began to add and that does not work yet, so that a stop is seen without the window. The one on the list tells it itself.
+function joiningRow(row) {
+  if (row.steps.test || answer.computers.some((one) => one.name === row.name && one.lastSeenAt)) return null;
+  const next = STEPS.find(([step]) => !row.steps[step]) || STEPS.at(-1), stuck = row.stuck, stopped = stuck && !stuck.asks;
+  return el('li', { class: 's-member', 'data-joining': row.id }, el('h3', {}, 'New ' + SYSTEM[row.system] + ' computer ', stopped ? chip('Stopped', 'bad') : stuck ? chip('Waits for you', 'warn') : chip('Being added', 'info')),
+    el('p', { text: stuck?.asks ? stuck.text : stuck ? (STEPS.find(([step]) => step === stuck.step)?.[1] || 'Setting up') + ': ' + stuck.text : 'Now: ' + next[1] + '.' }),
+    el('p', { class: 'gh-small', text: who(row) + (stuck ? ' · ' + clock(stuck.at) : '') }));
+}
 function paint() {
   const { computers, requests, waiting } = answer, on = computers.filter((row) => row.on && row.works !== 'paused' && !row.problem?.stops).length;
   told.textContent = !computers.length ? 'No computer works yet.' : [on ? plural(on, 'computer') + ' on' : 'No computer is on', waiting ? plural(waiting, 'order') + (waiting === 1 ? ' waits' : ' wait') : 'no order waits'].join(', ') + '.'
     + (!on && waiting ? ' An order waits 24 hours at most.' : '');
-  keepFocus(list, () => list.replaceChildren(...requests.map(requestRow), ...computers.map(computerRow)));
+  keepFocus(list, () => list.replaceChildren(...requests.map(requestRow), ...answer.joining.map(joiningRow).filter(Boolean), ...computers.map(computerRow)));
   list.hidden = !list.children.length;
 }
 async function read() {
@@ -120,20 +131,35 @@ async function read() {
 function addComputer() {
   const wrong = el('p', { class: 'cd-said', role: 'status', tabindex: '-1' }), place = el('div', { class: 'cp-line' });
   let timer = 0, open = true, asked = 0;
-  const known = new Set((answer?.computers || []).map((row) => row.name));
   const stop = () => { clearTimeout(timer); timer = 0; };
-  async function look(id, until, now) {
+  // Each step as the computer tells it, and what has to be done there.
+  function drawSteps(steps, id) {
+    const row = answer.joining.find((one) => one.id === id), waits = answer.requests.some((one) => one.id === id), here = answer.computers.find((one) => one.name === row?.name);
+    const next = row?.stuck ? null : STEPS.find(([step]) => !row?.steps[step])?.[0]; // nothing goes on while it is stopped or waits
+    steps.replaceChildren(...STEPS.map(([step, text]) => {
+      const at = row?.steps[step], stuck = row?.stuck?.step === step ? row.stuck : null;
+      if (stuck) return checkLine(stuck.asks ? 'warn' : 'bad', text, { small: stuck.text });
+      if (at && step === 'joined' && waits) return checkLine('warn', text, { small: 'An owner has to allow it. The rest goes on meanwhile.' });
+      return checkLine(at ? 'good' : row && step === next ? 'now' : 'wait', text, { side: at ? el('time', { datetime: at, text: shortWhen(at) }) : null });
+    }), checkLine(here?.lastSeenAt ? 'good' : row?.steps.test ? 'now' : 'wait', 'First sync with GradHarbour', { side: here?.lastSeenAt ? el('time', { datetime: here.lastSeenAt, text: shortWhen(here.lastSeenAt) }) : null }));
+    return { row, waits, here };
+  }
+  async function look(id, until, now, steps) {
     stop();
     if (!open) return;
     try {
       if (!document.hidden) await read();
-      const waits = answer.requests.find((row) => row.id === id), here = answer.computers.find((row) => row.mine && !known.has(row.name));
       if (id !== asked) return;
-      if (here) { now.className = 'cd-said'; say(now, here.label + ' is added. You can close this window. Its name can be changed in the list.'); return; }
-      if (waits) say(now, waits.label + ' is here. An owner has to allow it, then it begins by itself.');
-      else if (Date.now() > Date.parse(until)) { now.className = 'cd-said'; say(now, 'This line is over. Make a new one.', true); return; }
+      const { row, waits, here } = drawSteps(steps, id), stuck = row?.stuck, tell = (text, bad = false) => { if (now.textContent !== text) say(now, text, bad); };
+      if (here?.lastSeenAt && row.steps.test) { now.className = 'cd-said'; tell(here.label + ' is added and works. You can close this window. Its name can be changed in the list.'); return; }
+      if (stuck && !stuck.asks) tell('It stopped. Put that right on the computer, then make a new line here and paste it there.', true);
+      else if (stuck) tell('The window on that computer waits for you.');
+      else if (waits && row?.steps.test) { now.className = 'cd-said'; tell('Everything is ready. An owner has to allow it, then it begins by itself. You can close this window.'); return; }
+      else if (here) tell(here.label + ' is added. The last steps go on by themselves.');
+      else if (row) tell('It goes on by itself. This takes a few minutes.');
+      else if (Date.now() > Date.parse(until)) { now.className = 'cd-said'; tell('This line is over. Make a new one.', true); return; }
     } catch { /* the next look tells */ }
-    if (open && id === asked) timer = setTimeout(() => look(id, until, now), 4000);
+    if (open && id === asked) timer = setTimeout(() => look(id, until, now, steps), 4000);
   }
   async function make(system, button) {
     stop();
@@ -142,15 +168,16 @@ function addComputer() {
     try {
       const { id, line, expiresAt } = await api(COMPUTERS + '/invites', { method: 'POST', data: { system } });
       asked = id;
-      const box = el('textarea', { class: 'cp-code', readonly: true, rows: '4', spellcheck: 'false', 'aria-label': 'Line for ' + SYSTEM[system] }), now = el('p', { class: 'cd-ws-sub', role: 'status', text: 'Waiting for the computer.' });
+      const box = el('textarea', { class: 'cp-code', readonly: true, rows: '4', spellcheck: 'false', 'aria-label': 'Line for ' + SYSTEM[system] }), now = el('p', { class: 'cd-ws-sub', role: 'status', text: 'Waiting for the computer.' }), steps = el('ul', { class: 'ck-list', 'aria-label': 'Steps' });
       box.value = line;
       const copied = el('button', { type: 'button', class: 'button primary compact', text: 'Copy line', onclick: async () => { copied.textContent = await copy(line) ? 'Copied' : 'Select and copy'; setTimeout(() => { copied.textContent = 'Copy line'; }, 1600); } });
       place.replaceChildren(el('ol', { class: 'cp-steps' },
         el('li', { text: system === 'windows' ? 'On that computer, press the Windows key, type PowerShell and open it.' : 'On that Mac, open Terminal. You find it with Cmd and Space.' }),
         el('li', { text: 'Paste this line and press Enter. It is good once, until ' + shortWhen(expiresAt) + '.' }),
-        el('li', { text: 'Log in to Claude with your own account when the window asks. That is needed once.' })), box, el('div', { class: 'cd-actions' }, copied), now);
+        el('li', { text: 'What is missing is installed by itself. Log in to Claude with your own account when the window asks. That is needed once.' })), box, el('div', { class: 'cd-actions' }, copied), now, steps);
       copied.focus();
-      look(id, expiresAt, now);
+      drawSteps(steps, id);
+      look(id, expiresAt, now, steps);
     } catch (error) {
       say(wrong, error.message, true);
       wrong.focus();

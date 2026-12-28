@@ -54,7 +54,8 @@ Open the customer > **Services** > **Move to today's services**. The old ones en
 | --- | --- |
 | Something in red on Overview | Press it. It opens the place and says what to do |
 | A customer got no email | The customer > Emails & reports: it says why |
-| Applications stand still | Operations > **Control**: is it on? Is a computer on? |
+| Applications stand still | The customer > **Who does it**: it lists what is missing, with a button for each. For everybody: Operations > **Control** |
+| A computer could not be added | **Team > Computers**: it says at which step it stopped and why. Then make a new line |
 | The website is down or looks broken | Go back to the version before: [RELEASE.md](RELEASE.md), "To go back". Then look for the reason |
 | Somebody saw data that is not theirs, or a key got out | [SECURITY.md](SECURITY.md) at once. Change the key first |
 
