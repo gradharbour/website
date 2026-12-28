@@ -240,19 +240,21 @@ function employerMailUndo(env, row, user, at) {
 const EMPLOYER_MAIL_ROWS = `SELECT e.id, e.candidate_id AS candidateId, e.message_id AS messageId, e.application_id AS applicationId, e.choices_json AS choices, e.sender, e.subject, e.received_at AS receivedAt, e.said, e.label, e.why, e.state, e.answer, e.act,
     e.decided_by AS decidedBy, e.decided_at AS decidedAt, e.update_id AS updateId, e.task_id AS taskId, e.meeting_json AS meeting, e.last_day AS lastDay, e.before_json AS before, u.id AS written, u.meeting_json AS writtenMeeting, a.match_id AS roleId, m.company, m.role, COALESCE(${CUSTOMER_NAME}, 'A customer') AS customer,
     (SELECT 1 FROM mail_drafts d WHERE e.update_id IS NOT NULL AND (d.source_key = 'update:' || e.update_id OR substr(d.source_key, 1, length(e.update_id) + 8) = 'update:' || e.update_id || ':') AND d.state IN ('sending', 'sent') LIMIT 1) AS told,
-    e.message_id NOT LIKE 'cf-%' AND EXISTS (SELECT 1 FROM job_mailboxes g WHERE g.candidate_id = e.candidate_id AND g.disconnected_at IS NULL AND g.encrypted_token <> '') AS whole
+    CASE WHEN e.message_id NOT LIKE 'cf-%' THEN (SELECT g.address FROM job_mailboxes g WHERE g.candidate_id = e.candidate_id AND g.disconnected_at IS NULL AND g.encrypted_token <> '') END AS gmail
   FROM employer_mails e JOIN candidates c ON c.id = e.candidate_id LEFT JOIN applications a ON a.id = e.application_id LEFT JOIN matches m ON m.id = a.match_id
     LEFT JOIN application_updates u ON u.id = e.update_id ${CUSTOMER_NAME_JOINS}`;
 const EMPLOYER_MAIL_LIST = 60; // of each kind
+// The mailbox at Gmail itself, or one email in it. It opens only where somebody is signed in to that Gmail; everybody else reads the email here.
+const gmailPage = (address, id = '') => 'https://mail.google.com/mail/?authuser=' + encodeURIComponent(address) + '#' + (id ? 'all/' + encodeURIComponent(id) : 'inbox');
 // jobs: the applications that each email can be about, asked once for the whole list. interview: the one the email names. update: the message on the
 // application that came of it, with its interview as it is now, for the form that corrects it (staffInterviewRoute, interviews.mjs).
 async function employerMailViews(db, rows) {
   const ids = [...new Set(rows.flatMap((row) => jsonOr(row.choices, [])))];
   const jobs = new Map(ids.length ? (await all(stmt(db, `SELECT a.id, m.company, m.role, a.status, COALESCE(a.submitted_on, substr(a.created_at, 1, 10)) AS sentOn FROM applications a JOIN matches m ON m.id = a.match_id
     WHERE a.id IN (SELECT value FROM json_each(?1))`, JSON.stringify(ids)))).map((job) => [job.id, job]) : []);
-  return rows.map(({ choices, before, updateId, taskId, messageId, meeting, told, written, writtenMeeting, ...row }) => {
+  return rows.map(({ choices, before, updateId, taskId, messageId, meeting, told, written, writtenMeeting, gmail, ...row }) => {
     const mayBe = jsonOr(choices, []).map((id) => jobs.get(id)).filter(Boolean);
-    return { ...row, company: row.company || mayBe[0]?.company || '', role: row.role || '', jobs: mayBe, interview: meeting ? interviewForm(meeting) : null, noted: row.state === 'done' && !before && row.answer !== 'nothing', update: written ? { id: written, interview: writtenMeeting ? interviewForm(writtenMeeting) : null } : null, told: Boolean(told), whole: Boolean(row.whole), byItself: row.decidedBy === 'agent:applydesk' };
+    return { ...row, company: row.company || mayBe[0]?.company || '', role: row.role || '', jobs: mayBe, interview: meeting ? interviewForm(meeting) : null, noted: row.state === 'done' && !before && row.answer !== 'nothing', update: written ? { id: written, interview: writtenMeeting ? interviewForm(writtenMeeting) : null } : null, told: Boolean(told), whole: Boolean(gmail), gmail: gmail ? gmailPage(gmail, messageId) : null, byItself: row.decidedBy === 'agent:applydesk' };
   });
 }
 async function employerMailOne(db, id) {
@@ -279,9 +281,9 @@ async function employerMailBox(db, asked) {
   const [rows, count, who] = await Promise.all([list(`${EMPLOYER_MAIL_ROWS} WHERE ${EMPLOYER_MAIL_BOXES[box]} AND (?1 IS NULL OR e.candidate_id = ?1) AND (?2 = '' OR (e.received_at, e.id) < (?2, ?3))
       ${words.map((_, index) => `AND instr(lower(COALESCE(${CUSTOMER_NAME}, '') || ' ' || COALESCE(m.company, '') || ' ' || COALESCE(m.role, '') || ' ' || e.sender || ' ' || e.subject), ?${index + 4}) > 0`).join(' ')}
       ORDER BY e.received_at DESC, e.id DESC LIMIT ${EMPLOYER_MAIL_PAGE + 1}`, customer, at, id || '', ...words),
-    one("SELECT COUNT(*) AS n FROM employer_mails WHERE state = 'ask'"), one(`SELECT COALESCE(${CUSTOMER_NAME}, 'A customer') AS name FROM candidates c ${CUSTOMER_NAME_JOINS} WHERE c.id = ?1`, customer)]);
+    one("SELECT COUNT(*) AS n FROM employer_mails WHERE state = 'ask'"), one(`SELECT COALESCE(${CUSTOMER_NAME}, 'A customer') AS name, (SELECT g.address FROM job_mailboxes g WHERE g.candidate_id = c.id AND g.disconnected_at IS NULL AND g.encrypted_token <> '') AS gmail FROM candidates c ${CUSTOMER_NAME_JOINS} WHERE c.id = ?1`, customer)]);
   const page = rows.slice(0, EMPLOYER_MAIL_PAGE), last = page.at(-1);
-  return json({ emails: await employerMailViews(db, page), next: rows.length > EMPLOYER_MAIL_PAGE ? last.receivedAt + '|' + last.id : null, count: count?.n || 0, box: box !== 'first' ? box : count?.n ? 'ask' : 'all', customer: who?.name || null });
+  return json({ emails: await employerMailViews(db, page), next: rows.length > EMPLOYER_MAIL_PAGE ? last.receivedAt + '|' + last.id : null, count: count?.n || 0, box: box !== 'first' ? box : count?.n ? 'ask' : 'all', customer: who?.name || null, gmail: who?.gmail ? gmailPage(who.gmail) : null });
 }
 
 // The whole email for a teammate who opens it. It is asked for at Gmail each time and never written down here; the log says who opened it, and nothing of what it says. Log-in codes are

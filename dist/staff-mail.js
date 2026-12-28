@@ -125,12 +125,14 @@ function card(mail, tag, changed, { whole = false, place: kept = null } = {}) {
   const sentences = mail.said && !kept ? el('blockquote', { class: 'em-said', text: mail.said }) : null;
   parts.push(sentences, kept || wholeOf(mail, whole, sentences));
   const open = act('Open customer', () => { closeSheet(); openCustomer({ id: mail.candidateId, tab: 'jobs', ...(mail.roleId ? { job: mail.roleId } : {}) }); });
+  // Gmail itself, for whoever is signed in to this mailbox.
+  const gmail = mail.gmail ? el('a', { class: 'button secondary compact', href: mail.gmail, target: '_blank', rel: 'noopener noreferrer', text: 'Open in Gmail ↗', title: 'Opens only where this Gmail is signed in' }) : null;
   if (waits) {
     parts.push(el('p', { class: 'crm-meta', text: reason + (like ? ' It reads like ' + like + '.' : '') }), mail.interview?.day ? el('p', { class: 'crm-meta', text: 'The day in it: ' + interviewWords(mail.interview) + '.' }) : null,
-      choose, el('div', { class: 'em-foot' }, answers(), open), said);
+      choose, el('div', { class: 'em-foot' }, answers(), open, gmail), said);
   } else if (mail.state === 'undone') {
     const again = act('Say what it says', () => { if (choose) again.parentElement.before(choose); again.replaceWith(answers()); box.querySelector('.em-answers button').focus(); });
-    parts.push(el('p', { class: 'crm-meta', text: workName(mail.decidedBy) + ' took it back. It changes nothing by itself any more.' }), el('div', { class: 'em-foot' }, again, open), said);
+    parts.push(el('p', { class: 'crm-meta', text: workName(mail.decidedBy) + ' took it back. It changes nothing by itself any more.' }), el('div', { class: 'em-foot' }, again, open, gmail), said);
   } else {
     parts.push(el('p', { class: 'crm-meta' }, followed(mail) + ' ' + (mail.byItself ? 'By itself, ' : 'By ' + workName(mail.decidedBy) + ', '), time(mail.decidedAt)));
     const place = el('div', { class: 'em-day' });
@@ -144,7 +146,7 @@ function card(mail, tag, changed, { whole = false, place: kept = null } = {}) {
       const button = event.currentTarget;
       if (window.confirm('Take this answer back? The role goes back to where it was, and so does the customer’s page.' + (mail.told ? ' The customer already got our email about it, so write to them as well.' : ''))) send({ undo: true }, button);
     });
-    parts.push(place, el('div', { class: 'portal-actions' }, day, back, open), said);
+    parts.push(place, el('div', { class: 'portal-actions' }, day, back, open, gmail), said);
   }
   box.append(...parts.filter(Boolean));
   return box;
@@ -214,7 +216,8 @@ async function load({ news = null, more = false } = {}) {
     for (const mail of data.emails) inbox.emails.set(mail.id, mail);
     inbox.next = data.next;
     list.only.hidden = !inbox.customer;
-    list.only.replaceChildren(...(inbox.customer ? ['Only the emails of ' + (data.customer || 'this customer') + '. ', act('Show everybody', () => { inbox.customer = ''; history.replaceState(history.state, '', '#employer-emails'); closeHere(false); load(); list.find.focus(); })] : []));
+    list.only.replaceChildren(...(inbox.customer ? ['Only the emails of ' + (data.customer || 'this customer') + '. ', act('Show everybody', () => { inbox.customer = ''; history.replaceState(history.state, '', '#employer-emails'); closeHere(false); load(); list.find.focus(); }),
+      ...(data.gmail ? [' ', el('a', { class: 'button secondary compact', href: data.gmail, target: '_blank', rel: 'noopener noreferrer', text: 'Open Gmail ↗', title: 'Opens only where this Gmail is signed in' })] : [])] : []));
     paint();
     countIs(data.count);
   } catch (error) {

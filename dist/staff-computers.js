@@ -131,9 +131,9 @@ function joiningRow(row) {
     el('p', { class: 'gh-small', text: who(row) + (stuck ? ' · ' + clock(stuck.at) : '') }));
 }
 function paint() {
-  const { computers, requests, waiting } = answer, on = computers.filter((row) => row.on && row.works !== 'paused' && !row.problem?.stops).length;
+  const { computers, requests, waiting, held } = answer, on = computers.filter((row) => row.on && row.works !== 'paused' && !row.problem?.stops).length;
   told.textContent = !computers.length ? 'No computer works yet.' : [on ? plural(on, 'computer') + ' on' : 'No computer is on', waiting ? plural(waiting, 'order') + (waiting === 1 ? ' waits' : ' wait') : 'no order waits'].join(', ') + '.'
-    + (!on && waiting ? ' An order waits 24 hours at most.' : '');
+    + (held ? ' ' + plural(held, 'order') + (held === 1 ? ' is' : ' are') + ' for a paused customer.' : '') + (!on && waiting ? ' An order waits 24 hours at most.' : '');
   keepFocus(list, () => list.replaceChildren(...requests.map(requestRow), ...answer.joining.map(joiningRow).filter(Boolean), ...computers.map(computerRow), ...answer.without.map(withoutRow)));
   list.hidden = !list.children.length;
 }

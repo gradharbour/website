@@ -217,7 +217,7 @@ function followBoard(now = false) {
   whenFree('customers-board', async () => { if (!await loadBoard(free)) boardOld = true; });
 }
 let atWork = ''; // the customers a run works for now
-const how = { one: false, role: (row) => openCustomer({ id: row.customer, tab: 'jobs', job: row.role }), task: ({ id }) => document.dispatchEvent(new CustomEvent('gh:open-task', { detail: { id } })),
+const how = { one: false, mailbox: () => { location.hash = '#employer-emails'; }, role: (row) => openCustomer({ id: row.customer, tab: 'jobs', job: row.role }), task: ({ id }) => document.dispatchEvent(new CustomEvent('gh:open-task', { detail: { id } })),
   mail: ({ mail }) => document.dispatchEvent(new CustomEvent('gh:open-task', { detail: { id: 'mail-' + mail } })), list: (name, filter, only = {}) => listSheet(name, filter, only) };
 // The applications behind a number, in a sheet: each line opens its role.
 const LISTS = { applied: 'sent', answered: 'sent', quiet: 'waiting', 'interview-now': 'interview', offer: 'offers' };
@@ -258,7 +258,7 @@ function paintBoard() {
   }
   // The tool runs for a customer when its own list says so: the switch alone is not enough (autopilotState).
   const on = new Set(cd.rows.filter((row) => row.autopilotState?.state === 'running').map((row) => row.id)), running = board.customers.filter((row) => on.has(row.id));
-  const order = (next) => (!next ? 4 : next.state === 'now' ? 0 : next.state === 'asked' ? 1 : next.state === 'open' ? 2 : 3);
+  const order = (next) => (!next ? 4 : next.state === 'now' ? 0 : next.state === 'asked' ? 1 : next.state === 'open' ? 2 : next.state === 'later' ? 3 : 4);
   const [first] = running.map((row) => row.nextRun).sort((a, b) => order(a) - order(b) || String(a?.at).localeCompare(String(b?.at))), last = board.customers.map((row) => row.lastRun).filter(Boolean).sort().at(-1);
   byId('cd-board').replaceChildren(el('div', { class: 'cb' }, boardTiles(board, how), el('div', { class: 'cb-grid' },
     boardToday(board, how, { run: [['Running for', plural(running.length, 'customer')], ['Next run', running.length ? nextRunText(first, board.tool.on) : ''], ['Last run', last ? when(last) : 'None yet']],

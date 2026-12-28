@@ -185,3 +185,12 @@ Update this checkpoint with branch, commit, test evidence, open questions and PR
 - New check: `server/check-job-inbox-page.mjs` (a real Chrome at 1280 and 390). `check-connect-link.mjs` and `check-employer-mail.mjs` have new parts.
 - Evidence: All 122 website checks pass in one full run on the final code (28 December 2026, this computer). The job inbox was looked at in a real Chrome at 1280 and 390, with made-up people and a played Gmail. A first full run had three failures, put right before it: a placeholder in the search box, an older check that did not know the connect email, and a time in the new part of `check-employer-mail.mjs` that failed in some minutes of the hour (now tried at ten times of the day).
 - Not tried: a real Gmail of a customer, a real email of an employer, Google's own page for the permission. Until Google has reviewed our app, at most 100 people can connect, and the app has to stand on "In production" at Google, or each connection ends after 7 days.
+
+## 28 December 2026, evening: the first computer, and what the Overview says
+
+- Asked by Akshay: "remove we never ask you for password" (#172), plain confirmations without a person, a button to show a box large, a list of applications that scrolls, a link to the mailbox, and "not working, find a solution" after the first computer was added.
+- **Why nothing happened on the first computer.** It took the order, read the CV and wrote the draft of the facts. Then it waited for a person, and no page said so. The button Confirm was grey as well: the tool marks every heading of its draft with "(to be confirmed)", and somebody had to delete all marks by hand. Every new customer would have stopped there.
+- Now: the Overview says "Confirm its facts once" with a button that leads there, one press confirms, and the next free computer goes on at once. An order that ended without any work says why. The count of waiting orders leaves out paused customers.
+- Real gaps still stop the button: a line that says "to be confirmed", a job without a title and dates, a CV without text. A named person confirms the facts, as before (CV-RULES.md).
+- A confirmation that also explains the hiring in general counts as received (`mailSecondLook`). ApplyJet's own rules and the comparison with them are unchanged.
+- No migration, no new setting, and the program on the computers is the same.
