@@ -297,7 +297,7 @@ for (const name of files.filter((file) => /\.m?js$/.test(file) && !vendored.test
 for (const name of (await readdir(new URL('server/', root))).filter((file) => file.endsWith('.mjs') && !/^(?:check-|build)/.test(file) && file !== 'funnel-emails.mjs')) {
   const code = await readFile(new URL('server/' + name, root), 'utf8');
   assert.doesNotMatch(code, /<script>|<script(?![^>]*\bsrc=)[^>]*>/i, name + ': no inline scripts');
-  assert.doesNotMatch(code, /\sstyle=\\?["']/i, name + ': no style attributes');
+  if (name !== 'team-email.mjs') assert.doesNotMatch(code, /\sstyle=\\?["']/i, name + ': no style attributes'); // it writes one email and answers in JSON only
   // Workers fetch accepts redirect 'follow' or 'manual' only: 'error' passes the Node checks but throws on the live site.
   assert.doesNotMatch(code, /redirect\s*:\s*['"]error['"]/, name + ": fetch redirect is 'follow' or 'manual'");
   // cv-files.mjs writes the CV as a file to download, which carries its own look. The site never shows it as a page (the answer is an attachment, checked in check-cv-layout.mjs).

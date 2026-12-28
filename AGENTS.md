@@ -50,7 +50,7 @@ Akshay, 27 Dec 2026: when a service is added, renamed, reworded or taken off sal
 1. `server/services.mjs` is the one list, and all code reads it: never write a service or its name anywhere else in the code. `onSale: false` takes a service off sale; the customers who have it keep it until an owner presses "Move to today's services" at the customer, which gives what stands in `becomes`.
 2. The website: the cards on the home page, `/services`, the choices in `contact.html` and `book.html`, `dist/funnel-config.js`, the FAQ and `dist/llms.txt`.
 3. Operations follows by itself. By hand only: which service the fit check suggests (`recommendFunnelService` in `server/funnel.mjs`) and the knowledge library (`server/knowledge-seed.mjs`).
-4. `server/check-facts.mjs` fails when the two differ. After publishing, an owner publishes the changed answers in the knowledge library.
+4. `node server/check-services-connected.mjs --list` names every place that differs from the list, so you know what to change next; it and `server/check-facts.mjs` fail until all agree. After publishing, an owner publishes the changed answers in the knowledge library.
 
 ## Customer data stays safe
 

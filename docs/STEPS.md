@@ -84,7 +84,7 @@ Merging changes nothing on the live site. Follow [RELEASE.md](RELEASE.md):
 
 1. `server/services.mjs`: one line. To stop one, `onSale: false`, and say in `becomes` what has its place.
 2. The texts people read: the pages named in [AGENTS.md](../AGENTS.md), Services.
-3. `node server/check-facts.mjs` says what still differs.
+3. `node server/check-services-connected.mjs --list` names every place that still differs. It also follows one change from Operations to the customer's own dashboard.
 4. After publishing: an owner publishes the changed answers in the knowledge library, and moves the customers who have the old one.
 
 ### Keep it tidy

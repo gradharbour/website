@@ -43,6 +43,22 @@ the files (R2)      ──► CVs, letters and proof
 the settings        ──► Operations > Settings and Control. Keys only in the secret settings of Cloudflare
 ```
 
+### What to change next
+
+After a change, run the check of that line. It names every place that still says something else, so nobody has to remember them.
+
+| I changed | It reaches by itself | Still by hand | The check that tells |
+| --- | --- | --- | --- |
+| A service | Operations, the customer's dashboard, emails, forms, automations | The website texts, the knowledge library | `node server/check-services-connected.mjs --list` |
+| A fact, such as how long we keep messages | Pages and answers that read it | The line in KNOWLEDGE-CHANGES.md | `node server/check-knowledge-drift.mjs --list` |
+| Who decides, what we promise | | Every page that says it | `check-customer-wording.mjs`, `check-team-decides-wording.mjs`, `check-no-customer-approval.mjs` |
+| The name of a tool | | It may never reach a customer | `check-team-only.mjs` |
+| A colour or a card | Both dashboards | | `check-staff-look.mjs`, `check-dashboard-look.mjs`, `check-customer-look.mjs` |
+| What a role may do (`ROLE_CAN`, `staffNeed` in `server/staff.mjs`) | "What each access opens" in Team | | `check-staff-roles.mjs`, `check-staff-pages.mjs` |
+| What stands in the activity log | The activity log and Live | The words in `server/live.mjs` | `check-live.mjs` |
+| A page or a button of Operations | | The help text, the tour of the page | `check-help.mjs`, `check-staff-menu.mjs` |
+| A table with something about a customer | | What deleting removes: `server/forget.mjs`, `application-admin.mjs` | `check-application-service.mjs`, `check-funnel-growth.mjs` |
+
 ## The folders
 
 | Folder | What is in it |

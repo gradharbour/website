@@ -330,7 +330,7 @@ async function liveAccessByCustomer(db, today) {
   for (const row of rows) {
     const list = byCustomer.get(row.candidateId) || [];
     list.push({ service: row.service, label: SERVICE_ACCESS.get(row.service) || row.service, expiresOn: row.expiresOn,
-      daysLeft: accessDayCount(today, row.expiresOn) });
+      daysLeft: accessDayCount(today, row.expiresOn), onSale: serviceOnSale(row.service) });
     byCustomer.set(row.candidateId, list);
   }
   return byCustomer;
