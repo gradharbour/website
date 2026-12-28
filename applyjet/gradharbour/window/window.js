@@ -162,7 +162,7 @@ function draw() {
     planned = false;
     document.body.classList.toggle('in', Boolean(chosen));
     $('mode').hidden = !now.practice;
-    $('mind-open').textContent = 'AI: ' + (now.mind?.label || '');
+    $('mind-name').textContent = now.mind ? ': ' + now.mind.label : '';
     $('stop-all').hidden = !desk.all().some((job) => ['work', 'queue'].includes(job.state));
     bars();
     // Somebody is writing an answer or has a list open: what is on the screen stays as it is around them.

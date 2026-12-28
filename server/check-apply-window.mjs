@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
-import { request } from 'node:http';
+import { createServer, request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -41,6 +41,21 @@ const until = async (what, look, ms = 25000) => {
 const folder = await mkdtemp(join(tmpdir(), 'gh-window-')), home = join(folder, 'home'), code = join(folder, 'code');
 await writeFile(join(folder, 'app.zip'), packComputers().zip);
 execFileSync(python, ['-m', 'zipfile', '-e', join(folder, 'app.zip'), code]);
+// A model on this computer, as Ollama or LM Studio offers it: it knows the exam, and one of the two says yes to everything.
+const model = createServer(async (request, response) => {
+  let body = ''; for await (const part of request) body += part;
+  const give = (data) => { const text = JSON.stringify(data); response.writeHead(200, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(text) }); response.end(text); };
+  if (request.url === '/v1/models') return give({ data: [{ id: 'reads-well' }, { id: 'says-yes' }] });
+  const { model: name, messages } = JSON.parse(body), page = messages.at(-1).content, facts = page.split('\n').filter((line) => line.startsWith('- '));
+  const KNOWS = { SQL: 'Yes', 'these tools': 'Excel\nPower BI', 'email marketing tool': 'Mailchimp', "master's": 'Yes', 'programming language': 'Python', Python: 'Yes' };
+  const PROOF = { SQL: 'SQL', 'these tools': 'Power BI', 'email marketing tool': 'Mailchimp', "master's": 'MSc', 'programming language': 'Python', Python: 'Python' };
+  const answers = [...page.matchAll(/^\[(\d+)\] .*\n\| (.*)$/gm)].map(([, n, question]) => {
+    const key = Object.keys(KNOWS).find((word) => question.includes(word)), proof = facts.find((line) => key && line.includes(PROOF[key]));
+    return '[' + n + ']\nAnswer: ' + (name === 'says-yes' ? 'Yes' : proof ? KNOWS[key] : 'Unknown') + '\nProof: ' + (proof && name !== 'says-yes' ? proof.slice(2) : '');
+  });
+  give({ choices: [{ message: { role: 'assistant', content: '=== ANSWERS ===\n' + answers.join('\n\n') + '\n=== END ===' } }] });
+});
+await new Promise((resolve) => { model.listen(0, '127.0.0.1', resolve); });
 // Claude has a stand-in that reads the facts it is given; what it says is held against them by the real form_answers.py.
 await writeFile(join(folder, 'start.py'), `import json, sys
 sys.path[:0] = [sys.argv[1]]
@@ -53,7 +68,9 @@ def proven(self, d):
         proof = next((x for x in d["facts"].splitlines() if word and word in x), "")
         text += f"[{n}]\\nAnswer: {answer if proof else 'Unknown'}\\nProof: {proof}\\n"
     return self.program("form_answers.py", "check", stdin=json.dumps({**d, "text": text}), timeout=120)[1]
-desk.Here.proven = proven
+real = desk.Here.proven
+desk.Here.proven = lambda self, d: proven(self, d) if (self.trying or self.choice.now())["kind"] == "claude" else real(self, d)
+desk.minds.MINDS["local"]["ports"] = (int(sys.argv[3]),)
 class Told(list):
     def append(self, x):
         super().append(x)
@@ -69,7 +86,7 @@ sys.exit(desk.main(True, False))
 const env = { ...process.env, GRADHARBOUR_HOME: home, GRADHARBOUR_HEADLESS: '1', CHROME_PATH: chromePath, PYTHONUTF8: '1', PYTHONDONTWRITEBYTECODE: '1' };
 delete env.NODE_OPTIONS;
 async function startDesk() {
-  const child = spawn(python, ['-X', 'utf8', join(folder, 'start.py'), join(code, 'gradharbour'), join(folder, 'told.txt')], { env, stdio: ['pipe', 'pipe', 'inherit'] }), lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  const child = spawn(python, ['-X', 'utf8', join(folder, 'start.py'), join(code, 'gradharbour'), join(folder, 'told.txt'), String(model.address().port)], { env, stdio: ['pipe', 'pipe', 'inherit'] }), lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
   const next = async () => JSON.parse((await lines.next()).value).url;
   return { child, first: await next(), more: () => { child.stdin.write('more\n'); return next(); }, end: () => new Promise((resolve) => { const late = setTimeout(() => child.kill(), 40000); child.on('exit', () => { clearTimeout(late); resolve(); }); child.stdin.end(); }) };
 }
@@ -260,6 +277,25 @@ try {
   assert.equal(before.length, 3);
   assert.doesNotMatch(before.join() + await readFile(join(home, 'practice', 'desk.json'), 'utf8'), /eva|liam|priya|example/i, 'no name in the names of the folders, and none in the list');
   step('six sign-ins');
+  // Another AI: a model on this computer. It is tested first, and one that does not know what the facts say is not used.
+  const dialog = () => look(`document.getElementById('mind').innerText`);
+  await mustClick('AI: Claude'); await until('the choice', async () => /Which AI helps/.test(await dialog()));
+  if (process.env.PICTURES) for (const [name, width, height] of [['ai-phone', 390, 844], ['ai-ipad', 820, 1180], ['ai-ipad-sideways', 1180, 820], ['ai-phone-sideways', 844, 390]]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }); await wait(200); await picture(name);
+    assert.equal(await look(`(() => { const d = document.getElementById('mind'), r = d.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight && d.scrollWidth <= d.clientWidth; })()`), true, name + ' fits');
+  }
+  const pick = (kind) => look(`document.querySelector('#mind input[value=${kind}]').click()`);
+  await pick('gpt'); await until('a box for the key', async () => /made-up customers only/i.test(await dialog()) && await look(`document.querySelector('#mind input[type=password]') !== null`));
+  await pick('local'); await until('the two models', () => look(`document.querySelectorAll('#mind select option').length === 2`));
+  await look(`(() => { const list = document.querySelector('#mind select'); list.value = 'says-yes'; list.dispatchEvent(new Event('change')); })()`);
+  await mustClick('Test and use', '#mind'); assert.match(await until('it is refused', async () => /Not used/.test(await dialog()) && dialog()), /0 of 8|1 of 8|2 of 8|3 of 8/);
+  await look(`(() => { const list = document.querySelector('#mind select'); list.value = 'reads-well'; list.dispatchEvent(new Event('change')); })()`);
+  await mustClick('Test and use', '#mind'); await until('it is used', async () => /Passed: 8 of 8/.test(await dialog()));
+  if (process.env.PICTURES) await picture('ai-passed');
+  await mustClick('Done', '#mind'); await until('the window says so', () => look(`document.getElementById('mind-open').textContent === 'AI: On this computer'`));
+  const byModel = await post('answers', { person: 'practice-eva', role: 'aldermoor', questions: [{ id: 'q', question: 'Have you used Python at work?', kind: 'choice', options: ['Yes', 'No'] }] });
+  assert.deepEqual(byModel.answers.map((one) => one.answer), ['Yes'], 'the chosen AI answers the forms');
+  step('another AI');
   // The program ends and starts again, as after a night or an update. Now by hand, with no program connected to the browser.
   await desk.end();
   step('ended');
@@ -297,6 +333,7 @@ try {
 } finally {
   await desk.end();
   viewer.kill();
+  model.close(); model.closeAllConnections();
   await wait(500);
   await rm(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }).catch(() => {});
 }

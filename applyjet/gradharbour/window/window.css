@@ -34,6 +34,9 @@ button:disabled { opacity: .45; cursor: default; }
 .bar img { border-radius: 7px; }
 .bar strong { font-size: 17px; }
 .bar button { min-height: 36px; padding: 6px 14px; white-space: nowrap; }
+.bar .round { width: 40px; min-height: 40px; padding: 0; display: grid; place-items: center; flex: none; }
+.round svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+@media (max-width: 559px) { #mind-name { display: none; } }
 .back { background: none; padding: 6px 8px 6px 0 !important; }
 .back svg { display: block; width: 24px; height: 24px; fill: none; stroke: var(--k-text); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 body:not(.in) .back { display: none; }
@@ -112,6 +115,7 @@ dialog .top h2 { flex: 1; }
 dialog .pick { background: var(--card); min-height: 52px; }
 dialog .pick .small { display: block; font-weight: 400; }
 dialog .card { margin: 12px 0 0; }
+dialog .acts { margin-top: 12px; }
 dialog .ask { margin: 10px 0; display: block; }
 .result { margin-top: 12px; padding: 10px 14px; border-radius: 14px; font-size: 14px; }
 .result b { display: block; }
