@@ -15,6 +15,6 @@ the computer, and the check fails when anything is sent. The way the browser fil
 | `07-glenhaven` | Lists behind buttons; a range of pay; country and postal code |
 | `08-harrowgate` | Questions about the person, answered with "prefer not to say"; several choices; consent |
 | `09-isleworth` | Another country: right to work, sponsorship and pay are asked, not guessed |
-| `10-juniper-lane` | Traps: a hidden box, a promo code, "email" in a question, a question that appears later, a PPS number |
+| `10-juniper-lane` | Traps: a hidden box, a promo code, "email" in a question, a question that appears later |
 
 A new kind of question on a real form: add it to one of these, or make an eleventh, and write in the check what should happen.

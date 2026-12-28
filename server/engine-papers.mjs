@@ -1,6 +1,7 @@
 // Orders that say more than a note, and answers that are more than a sentence (table engine_order_papers, docs/AGENT-LINK.md "Orders with papers").
 //   GET  /api/agent/orders/:id?candidateId=   and the header X-Candidate-Email -> { order, ask }: what the order says (agentOrderAsk)
 //   POST /api/agent/orders/:id/answer         { candidateId, email, kind, state, message?, answer? }: the end of the order (agentOrderAnswer)
+//   POST /api/agent/orders/:id/go-on          { candidateId, email }: after the answers to a form, the form goes on (formAiGoOn, form-ai.mjs)
 //   GET  /api/staff/engine/scores             the links that were scored last (engineScores)
 // Only the key that holds an order reads or answers it, for its own customer and its own kind: the answer of another order is refused. An answer
 // comes once. The same again says "duplicate", and one that comes after the team took the order back changes nothing.
@@ -30,6 +31,8 @@ const ENGINE_ANSWERS = {
   edit: (answer) => ({ lines: enginePairs(answer.lines, 12, ['line', 400], ['why', 200]), checks: enginePairs(answer.checks, 8, ['name', 24], ['note', 200]) }),
   // The page to prepare an interview (interview-pages.mjs).
   prepare(answer) { const page = interviewPageOf(answer); interviewReady(page); return page; },
+  // What a form asked: which questions have an answer, and from where (form-ai.mjs).
+  answers: formAiAnswers,
 };
 
 async function engineHeldOrder(db, agent, id) {
@@ -45,6 +48,7 @@ async function agentOrderAsk(request, env, url, agent, id) {
   const order = await engineHeldOrder(env.DB, agent, id);
   if (order?.candidateId !== person.candidateId || order.state !== 'taken') fail(404, ENGINE_NOT_HELD);
   agentAllowed(person, 'match', AGENT_ANY_SERVICE);
+  if (order.kind === 'answers') return json({ order: { id: order.id, kind: order.kind, matchId: order.matchId, note: '' }, ask: await formAiPage(env.DB, order, jsonOr(order.ask, {}).ids || []) });
   return json({ order: { id: order.id, kind: order.kind, matchId: order.matchId, note: order.note || '', ...(order.kind === 'edit' ? { made: Boolean(order.made) } : {}) }, ask: jsonOr(order.ask, null) });
 }
 
@@ -64,13 +68,14 @@ async function agentOrderAnswer(request, env, agent, id) {
   agentAllowed(person, 'match', AGENT_ANY_SERVICE);
   const late = order.kind === 'prepare' && data.state === 'done' ? await interviewPageLate(db, order, ask?.version) : null;
   const state = late ? 'failed' : data.state;
-  const label = { score: ['Link scored for a customer', 'Link could not be scored'], edit: ['Changed CV checked', 'Changed CV not kept'], prepare: ['Interview page written', 'Interview page not written'] }[order.kind][state === 'done' ? 0 : 1];
-  const at = now();
+  const label = { score: ['Link scored for a customer', 'Link could not be scored'], edit: ['Changed CV checked', 'Changed CV not kept'], prepare: ['Interview page written', 'Interview page not written'], answers: ['ApplyJet: the questions of a form were looked at', 'ApplyJet: the questions of a form were not answered'] }[order.kind][state === 'done' ? 0 : 1];
+  const at = now(), form = order.kind === 'answers' && state === 'done' ? await formAiSaved(db, order, data.answer, agent, at) : [];
   const [ended] = await batch(db, [stmt(db, `UPDATE engine_orders SET state = ?1, message = ?2, done_at = ?3, lease_until = NULL WHERE id = ?4 AND taken_by = ?5 AND state = 'taken' RETURNING id`, state, late || message, at, order.id, agent.name),
     trackActivity(db, 'agent', agent, label, order.matchId || person.candidateId, at, { candidateId: person.candidateId, afterWrite: true }),
     // Right behind the end of the order: an order that somebody took back keeps no answer.
     stmt(db, `INSERT INTO engine_order_papers (order_id, candidate_id, answer_json) SELECT id, candidate_id, ?2 FROM engine_orders WHERE id = ?1 AND taken_by = ?3 AND state = ?4 AND done_at = ?5
       ON CONFLICT(order_id) DO UPDATE SET answer_json = excluded.answer_json`, order.id, answer, agent.name, state, at),
+    ...form,
     ...(order.kind === 'prepare' && state === 'done' ? [interviewPageWritten(db, order, jsonOr(answer, null), ask.version, agent, at)] : []),
     // Only words of the CV were changed. A tool that has the letter no more leaves the new version without one: then it keeps the text it had.
     ...(order.kind === 'edit' && order.made ? [stmt(db, `UPDATE application_cv_versions SET cover_letter_text = (SELECT cover_letter_text FROM application_cv_versions WHERE id = ?2 AND match_id = ?3)

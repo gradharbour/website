@@ -1,6 +1,6 @@
 // The questions an employer's form asks and no saved answer covers (docs/AUTO-APPLY.md, step 3; Akshay, 28 Dec 2026: "only asks us when
-// needed something when insufficient info to fill"). The cloud browser writes them down (formQuestionsSave), somebody of the team answers them
-// with a tap in Operations, on an iPad as well (dist/staff-questions.js), and the form goes on by itself. An answer that is not about one
+// needed something when insufficient info to fill"). The cloud browser writes them down (formQuestionsSave), the AI answers what the customer's facts
+// prove (form-ai.mjs), somebody of the team answers the rest with a tap in Operations, on an iPad as well (dist/staff-questions.js), and the form goes on by itself. An answer that is not about one
 // employer is used for the customer's later forms too, so the same thing is asked once. Table: form_questions (0068).
 //   GET  /api/staff/apply-queue/questions                 what is open, by customer, for the roles this person may work on -> { customers, count }
 //   POST /api/staff/apply-queue/questions                 { answers: [{ id, answer, keep }] }, all of one customer -> { saved, left, goOn: [{ matchId, how }] }
@@ -8,10 +8,11 @@
 //   PUT  /api/staff/candidates/:id/form-answers           { id, answer } changes one, { id, keep: false } takes it out of use -> the same list
 // goOn: the roles whose form can go on now. how: continue (the browser is still open on the form), start (it has closed: open it again) or
 // null (cloud applying is off: the role is back in Ready to apply). The page asks for that one role at a time.
-// Never here: a password, a code, a number of somebody's papers. Such a question has kind live: it is done in the live view and never kept.
+// Never here: a password, a code, a number of somebody's papers. No application needs such a number: its box stays empty (applydesk-forms.mjs).
 const FORM_CONTROLS = { choice: 'select', choices: 'checkboxes', tick: 'checkbox', consent: 'checkbox', text: 'text', long: 'text', number: 'number', date: 'date' };
 const FORM_ANSWERS_MOST = 60;
-const FORM_QUESTION_OPEN = "f.answered_at IS NULL AND q.state IN ('needs-person', 'waiting-customer', 'ready-to-apply')";
+// Open for a person: while the AI has the questions of a form, nobody is asked (form-ai.mjs).
+const FORM_QUESTION_OPEN = `f.answered_at IS NULL AND q.state IN ('needs-person', 'waiting-customer', 'ready-to-apply') AND NOT ${formAiOpen('f.match_id', 'f.candidate_id')}`;
 const formOptions = (row) => { try { const list = JSON.parse(row.options_json || '[]'); return Array.isArray(list) ? list.filter((one) => typeof one === 'string') : []; } catch { return []; } };
 // Whether the form of this row can take the answer. Consent can only be given: whoever does not want to give it looks at the form.
 function formAnswerFits(row, answer) {
@@ -82,7 +83,6 @@ async function formQuestionsAnswer(request, env, user) {
   const answers = new Map(); // the row's id -> { id, answer, keep }
   for (const row of rows) {
     const { answer, keep } = asked.get(row.id), text = answer.replaceAll('\r\n', '\n').trim();
-    if (row.kind === 'live') fail(422, 'This one is done in the live view: ' + row.question);
     if (!formAnswerFits(row, text)) fail(422, (row.kind === 'date' ? 'Choose a day from today on: ' : row.kind === 'number' ? 'Write a number: ' : 'Choose one of the answers of the form: ') + row.question);
     answers.set(row.id, { id: row.id, answer: text, keep: row.keep && keep !== false ? 1 : 0, key: row.ask_key });
   }
@@ -98,18 +98,17 @@ async function formQuestionsAnswer(request, env, user) {
       WHERE form_questions.id = j.value ->> 'id' AND form_questions.answered_at IS NULL RETURNING form_questions.match_id AS matchId`, list, user.email, at),
     // The questions and their number, never what was answered.
     auditStaff(db, user, 'ApplyJet: answered the questions of a form', customer, at, true, { questions: rows.map((row) => row.question).slice(0, 20), roles: [...new Set(rows.map((row) => row.match_id))] }),
-    // Nothing left to ask here: the role is ready to be applied for again. Whoever answered has it, unless somebody holds it. What is only done in
-    // the live view comes last: the form is filled up to it, and the browser says so again.
+    // Nothing left to ask here: the role is ready to be applied for again. Whoever answered has it, unless somebody holds it.
     stmt(db, `UPDATE applydesk_queue SET state = 'ready-to-apply', reason = NULL, note = 'The questions of the form are answered.', state_at = ?2, updated_at = ?2,
         taken_at = CASE WHEN taken_by IS NOT NULL AND taken_at > ?4 THEN taken_at ELSE ?2 END, taken_by = CASE WHEN taken_by IS NOT NULL AND taken_at > ?4 THEN taken_by ELSE ?3 END
       WHERE match_id IN ${changed} AND state IN ('needs-person', 'waiting-customer') AND reason = 'unreadable' AND ${NOT_DELETING} AND ${APPLYDESK_JOB_OPEN}
-        AND NOT EXISTS (SELECT 1 FROM form_questions o WHERE o.match_id = applydesk_queue.match_id AND o.answered_at IS NULL AND o.kind <> 'live') RETURNING match_id AS matchId`, list, at, user.email, cut),
+        AND NOT EXISTS (SELECT 1 FROM form_questions o WHERE o.match_id = applydesk_queue.match_id AND o.answered_at IS NULL) RETURNING match_id AS matchId`, list, at, user.email, cut),
     stmt(db, `UPDATE staff_tasks SET status = 'done', done_at = ?2, updated_at = ?2 WHERE status <> 'done' AND id IN (SELECT task_id FROM applydesk_queue WHERE state = 'ready-to-apply' AND state_at = ?2 AND match_id IN ${changed})`, list, at),
   ]);
   const matches = [...new Set((saved.results || []).map((row) => row.matchId))], back = new Set((ready.results || []).map((row) => row.matchId));
-  // Which forms can go on: every answer but those for the live view is there.
+  // Which forms can go on: every answer is there.
   const [forms, settings] = await Promise.all([
-    all(stmt(db, `SELECT q.match_id AS matchId, q.taken_by AS takenBy, (SELECT COUNT(*) FROM form_questions f WHERE f.match_id = q.match_id AND f.answered_at IS NULL AND f.kind <> 'live') AS left,
+    all(stmt(db, `SELECT q.match_id AS matchId, q.taken_by AS takenBy, (SELECT COUNT(*) FROM form_questions f WHERE f.match_id = q.match_id AND f.answered_at IS NULL) AS left,
         EXISTS (SELECT 1 FROM applydesk_cloud_sessions s WHERE s.match_id = q.match_id AND s.state = 'paused') AS paused
       FROM applydesk_queue q WHERE q.match_id IN (SELECT value FROM json_each(?1)) ORDER BY q.state_at, q.match_id`, JSON.stringify(matches))), applydeskSettings(db)]);
   // Somebody who only applies can not drive the cloud browser (staff.mjs): for them the role is simply ready to apply.

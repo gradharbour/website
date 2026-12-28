@@ -143,6 +143,8 @@ const at = new Date().toISOString();
 for (const id of ['owner', 'desk', 'admin']) await call('/api/account', { method: 'POST', headers: as(id) });
 await call('/api/staff/access', { method: 'PUT', headers: owner, data: { email: 'desk@example.com', role: 'bookings', enabled: true } });
 await call('/api/staff/access', { method: 'PUT', headers: owner, data: { email: 'admin@example.com', role: 'admin', enabled: true } });
+assert.equal(outside, 1, 'a new admin gets the steps for their computer (computers.mjs)');
+outside = 0; // from here on nothing goes out
 for (const id of ['eva', 'liam', 'noname']) await call('/api/account', { method: 'POST', headers: as(id) });
 await call('/api/me/details', { method: 'PUT', headers: as('eva'), data: { values: { name: 'Eva Example', locations: 'Dublin', educationLevel: 'master',
   educationSubject: 'Marketing', roles: 'SDR', skills: 'Sales, CRM, Cold calling' } } });

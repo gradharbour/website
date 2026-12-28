@@ -606,6 +606,11 @@ body.staff-page .aq-form label { display: grid; gap: 4px; }
 body.staff-page .aq-cloud { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 8px; border-top: 1px solid var(--line, rgba(127,127,127,.3)); }
 body.staff-page .aq-cloud .button { min-height: 44px; }
 body.staff-page .aq-cloud-state { flex-basis: 100%; }
+body.staff-page .aq-said { flex-basis: 100%; }
+body.staff-page .aq-said summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
+body.staff-page .aq-said dl { display: grid; gap: 10px; margin: 4px 0 8px; }
+body.staff-page .aq-said dt { font-weight: 600; }
+body.staff-page .aq-said dd { margin: 2px 0 0; white-space: pre-line; overflow-wrap: anywhere; }
 body.staff-page .aq-check { display: flex !important; align-items: center; gap: 6px; }
 body.staff-page .aq-results { margin-top: 16px; }
 body.staff-page .aq-results summary { cursor: pointer; font-weight: 600; padding: 12px 0; }

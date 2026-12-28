@@ -542,8 +542,8 @@ function applydeskBrowserProvider(transport, readCv) {
     // Fills the form: contact boxes, the CV and the cover letter, then every question that the customer's saved answers or a person of the
     // team answered (applydeskFormPlan: dropdowns, lists that open on a click, radio buttons, Yes and No buttons, check boxes, text, numbers and
     // days). A multi-step form is followed with its Next button (never Submit), at most BROWSER_STEPS pages. It stops at the first page with a
-    // required question that nobody answered: { unanswered } names them as a person reads them, and the session waits. typed: what went into
-    // each field, for the audit trail.
+    // required question that nobody answered: { unanswered } names them as a person reads them, and the session waits. byHand: what the page insists
+    // on and only a person can do there. typed: what went into each field, for the audit trail.
     async fill(sessionId, { fields = [], cv = null, letter = null, coverLetter = null, bank = null, given = {} } = {}) {
       const packed = async (file) => {
         const bytes = file && await readCv(file);
@@ -559,7 +559,7 @@ function applydeskBrowserProvider(transport, readCv) {
         const sid = page.sessionId;
         await dismiss(cdp, page);
         const words = typeof coverLetter === 'string' && coverLetter.trim() && coverLetter.length <= 6000 ? coverLetter : null;
-        const total = { filled: 0, cv: false, coverLetter: false, typed: [], unanswered: [], steps: 1 };
+        const total = { filled: 0, cv: false, coverLetter: false, typed: [], unanswered: [], byHand: [], steps: 1 };
         for (let step = 0; step < BROWSER_STEPS; step++) {
           // A later page that asks for a sign-in, a code or a CAPTCHA is never filled: the session pauses on it (applydeskCloudDrive).
           if (step && applydeskCloudCheck(await browserEval(cdp, sid, BROWSER_LOOK))) break;
@@ -574,7 +574,7 @@ function applydeskBrowserProvider(transport, readCv) {
           }
           await browserQuiet(cdp, sid, 2500); // uploads and field checks that run on change
           const put = new Map(), closed = new Map(); // what went into each question of this page, and the lists that need a person
-          let asks = [];
+          let asks = [], byHand = [];
           // Again after every round: an answer can show a follow-up question (a "yes" that asks which permit).
           for (let round = 0; round < 4; round++) {
             const { questions = [] } = await browserEval(cdp, sid, BROWSER_QUESTIONS) || {};
@@ -582,24 +582,27 @@ function applydeskBrowserProvider(transport, readCv) {
             if (plan.answers.length) await browserEval(cdp, sid, BROWSER_ANSWER(plan.answers));
             for (const a of plan.answers) put.set(a.field + '|' + (a.kind === 'checkboxes' ? a.option : ''), { field: a.field, kind: { buttons: 'radio', number: 'text', date: 'text' }[a.kind] || a.kind, key: a.key, value: a.option ?? a.value ?? 'Ticked', step });
             let chosen = 0;
-            asks = plan.asks;
+            ({ asks, byHand } = plan);
             for (const q of questions) {
               if (q.kind !== 'combobox' || q.answered) continue;
               const { open, search } = applydeskFormOpens(q, bank || {}, given);
               if (!open) continue;
-              if (closed.has(q.label)) { asks = asks.concat(closed.get(q.label)); continue; }
+              if (closed.has(q.label)) { asks = asks.concat(closed.get(q.label).asks); byHand = byHand.concat(closed.get(q.label).byHand); continue; }
               const read = (options) => applydeskFormPlan([{ ...q, options }], bank || {}, given);
               const done = await browserPick(cdp, sid, q, search, (options) => read(options).answers[0]?.option ?? null);
               if (done.option) { chosen++; const { field, key } = read([done.option]).answers[0] || { field: formClean(q.label), key: null }; put.set(field + '|', { field, kind: 'select', key, value: done.option, step }); continue; }
               // Nothing of ours fits: a required one is asked, with what the list offers.
-              closed.set(q.label, applydeskFormPlan([{ ...q, options: done.options }], {}, { company: given.company }).asks);
-              asks = asks.concat(closed.get(q.label));
+              closed.set(q.label, applydeskFormPlan([{ ...q, options: done.options }], {}, { company: given.company }));
+              asks = asks.concat(closed.get(q.label).asks);
+              byHand = byHand.concat(closed.get(q.label).byHand);
             }
             if (!plan.answers.length && !chosen) break;
             await browserQuiet(cdp, sid, 1000);
           }
           total.typed.push(...put.values());
-          if (asks.length) { total.unanswered = [...new Map(asks.map((ask) => [ask.key, ask])).values()]; break; }
+          total.unanswered = [...new Map(asks.map((ask) => [ask.key, ask])).values()];
+          total.byHand = [...new Set(byHand)];
+          if (asks.length || byHand.length) break;
           const before = await browserEval(cdp, sid, BROWSER_PAGE_MARK);
           if (!await browserEval(cdp, sid, BROWSER_NEXT)) break;
           await browserSettle(cdp, sid, 10000);

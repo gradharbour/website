@@ -48,6 +48,7 @@ const packs = new Map(); // matchId -> apply pack of a role this person holds
 const foldedPacks = new Set(); // the packs somebody folded, so a repaint does not unfold them
 const codes = new Map(); // matchId -> a log-in code this person asked for: in memory only, and gone after CODE_MINUTES (the server keeps none)
 const CODE_MINUTES = 10;
+const readsSaid = new Set(); // the roles whose answers of the AI are open to read
 const left = new Map(); // matchId -> what this person left open on the role: its forms with the words typed in them, its "More"
 let cv = { id: null, panel: null }; // the CV panel of the opened role, so a repaint keeps what is open in it
 let story = { id: null, panel: null }; // the same for what happened with it (staff-timeline.js)
@@ -448,6 +449,13 @@ function actionParts(item) {
 // Cloud apply: the live session for a role this person may act on. The server gates every call (and answers 409/503 when cloud applying
 // is off or no browser is connected); that message shows in the status line. The live-view link goes only into the link's href.
 const cloudRun = (item, verb, done) => () => act(item, 'cloud/' + verb, {}, done);
+// What the AI wrote into the form and the fact each answer comes from: to be read before anything is sent.
+function aiSaid(item, said) {
+  const box = el('details', { class: 'aq-said', open: readsSaid.has(item.matchId) }, el('summary', { text: plural(said.length, 'answer') + ' written by the AI' }),
+    el('dl', {}, said.map(({ question, answer, proof }) => el('div', {}, el('dt', { text: question }), el('dd', { text: answer }), proof ? el('dd', { class: 'cd-ws-sub', text: 'From the facts: ' + proof }) : null))));
+  box.addEventListener('toggle', () => { if (box.open) readsSaid.add(item.matchId); else readsSaid.delete(item.matchId); });
+  return box;
+}
 function cloudPanel(item) {
   const found = clouds.get(item.matchId);
   const session = found?.session;
@@ -464,8 +472,10 @@ function cloudPanel(item) {
     }),
   };
   return el('div', { class: 'aq-cloud portal-actions', 'data-cloud': session.state },
-    el('p', { class: 'cd-ws-sub aq-cloud-state', text: 'Cloud session: ' + (CLOUD_STATES[session.state] || session.state) + (session.pauseReason ? ' (' + (item.questions ? 'the form asks something' : REASONS[session.pauseReason] || session.pauseReason) + ')' : '') }),
-    showLiveView(session, mine || me.owner) && isLink(found.liveUrl) ? outside('Open live view', found.liveUrl, !buttons.includes('approve')) : null,
+    el('p', { class: 'cd-ws-sub aq-cloud-state', text: 'Cloud session: ' + (session.answering ? 'The AI answers what the form asks. You are asked only for what is missing.'
+      : (CLOUD_STATES[session.state] || session.state) + (session.pauseReason ? ' (' + (item.questions ? 'the form asks something' : REASONS[session.pauseReason] || session.pauseReason) + ')' : '')) }),
+    found.said?.length ? aiSaid(item, found.said) : null,
+    showLiveView(session, mine || me.owner) && isLink(found.liveUrl) ? outside('Open live view', found.liveUrl, !session.answering && !buttons.includes('approve')) : null,
     buttons.map((name) => make[name]().node));
 }
 
@@ -545,6 +555,7 @@ function rowFor(item) {
       me.decides ? el('button', { type: 'button', class: 'crm-link aq-name', title: 'Open their jobs applied', text: item.customer, onclick: () => showJob(item) }) : el('span', { class: 'aq-name', tabindex: '-1', text: item.customer }),
       // The list and the lane already say the state. The chip says why a person or an answer is needed.
       item.questions ? chip(plural(item.questions, 'question') + ' to answer', 'warn') : item.reason && !DONE.includes(item.state) ? chip(REASONS[item.reason] || item.reason, item.state === 'needs-person' ? 'warn' : 'muted') : null,
+      item.answering ? chip('The AI answers its form') : null,
       item.advertClosedAt ? chip('Advert closed', 'warn') : null,
       daysAhead(item).map((mark) => chip(...mark)),
       // A role the customer applied to on their own (recorded by ApplyJet) says so.

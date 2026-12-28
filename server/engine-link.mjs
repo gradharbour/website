@@ -19,7 +19,7 @@ const ENGINE_STEPS = ['find', 'shortlist', 'open-check', 'read', 'evaluate', 'wr
 const ENGINE_WAITS = ['fact', 'form', 'cv', 'status', 'login', 'other']; // what a run waits for a person for
 const ENGINE_ORDER_KINDS = { run: { label: 'Full run' }, find: { label: 'Look for jobs' }, cv: { label: 'Write the CV', role: true }, letter: { label: 'Write the letter', role: true },
   'open-check': { label: 'Look again whether the adverts are open' }, score: { label: 'Score a link', link: true }, edit: { label: 'Check the changed CV', role: true, paper: true },
-  prepare: { label: 'Prepare the interview', role: true, paper: true, interview: true } };
+  prepare: { label: 'Prepare the interview', role: true, paper: true, interview: true }, answers: { label: 'Answer a form', role: true, paper: true } };
 const ENGINE_LEASE_MINUTES = 15;
 const ENGINE_SILENT_MINUTES = 20;
 const ENGINE_ORDER_HOURS = 24;
@@ -130,7 +130,7 @@ function engineStop(person) {
 // that comes too late still counts when nobody else took it.
 const engineTidyOrders = (db, at) => stmt(db, `UPDATE engine_orders SET
     state = CASE WHEN state = 'taken' AND tries >= ${ENGINE_TRIES} THEN 'failed' WHEN expires_at <= ?1 THEN 'expired' ELSE 'waiting' END,
-    message = CASE WHEN state = 'taken' AND tries >= ${ENGINE_TRIES} THEN 'Taken ${ENGINE_TRIES} times and never finished.' WHEN expires_at <= ?1 THEN 'Nobody took it within ${ENGINE_ORDER_HOURS} hours.' END,
+    message = CASE WHEN state = 'taken' AND tries >= ${ENGINE_TRIES} THEN 'Taken ${ENGINE_TRIES} times and never finished.' WHEN expires_at <= ?1 THEN CASE kind WHEN 'answers' THEN 'No computer was free in time, so a person was asked.' ELSE 'Nobody took it within ${ENGINE_ORDER_HOURS} hours.' END END,
     done_at = CASE WHEN (state = 'taken' AND tries >= ${ENGINE_TRIES}) OR expires_at <= ?1 THEN ?1 END, lease_until = NULL
   WHERE (state = 'waiting' AND expires_at <= ?1) OR (state = 'taken' AND lease_until <= ?1)`, at);
 // "score", "edit" and "prepare" end with their answer (agentOrderAnswer, engine-papers.mjs). A tool that says "done" without one is older than these
@@ -194,6 +194,9 @@ async function engineBeat(request, env, agent) {
   const nextRunAt = data.nextRunAt === undefined || data.nextRunAt === null ? null : engineTime(data.nextRunAt);
   if (data.nextRunAt && !nextRunAt) fail(422, 'Send nextRunAt as a date and time.');
   const since = data.since === undefined || data.since === null ? null : data.since;
+  // The questions of a form that waits with its page open (form-ai.mjs) go only to a tool that says it can answer them: forms "too" beside other orders, "only" in
+  // the middle of its work for somebody.
+  const forms = ['too', 'only'].includes(data.forms) ? data.forms : null;
   if (since !== null && (!Number.isSafeInteger(since) || since < 0)) fail(422, 'Send since as the number of the last answer.');
   let take = data.take ?? ENGINE_TAKE;
   if (!Number.isInteger(take) || take < 0 || take > ENGINE_TAKE) fail(422, 'Send take as a whole number from 0 to ' + ENGINE_TAKE + '.');
@@ -208,7 +211,7 @@ async function engineBeat(request, env, agent) {
     // what (team-work.mjs) is no news either, else one share-out would make the tool read every customer again.
     since === null ? [] : list(`SELECT candidate_id AS id, actor_email AS who, subject_id AS subject FROM staff_activity WHERE id > ?1 AND action NOT IN (${workActions()}) ORDER BY staff_activity.id LIMIT ` + (ENGINE_CHANGES + 1), since),
     list(enginePeopleSql(`SELECT value FROM json_each(?2) UNION SELECT candidate_id FROM engine_orders WHERE state IN ('waiting', 'taken')`), todayInDublin(), JSON.stringify(sent.map((run) => run.candidateId))),
-    list(`SELECT o.id, o.candidate_id AS candidateId, ${computerKept('o.candidate_id', '?2', '?1', '?3')} AS kept FROM engine_orders o WHERE o.state = 'waiting' OR (o.state = 'taken' AND o.lease_until <= ?1) ORDER BY o.bulk, o.id LIMIT 200`, at, agent.name, computerSince(at)),
+    list(`SELECT o.id, o.kind, o.candidate_id AS candidateId, ${computerKept('o.candidate_id', '?2', '?1', '?3')} AS kept FROM engine_orders o WHERE o.state = 'waiting' OR (o.state = 'taken' AND o.lease_until <= ?1) ORDER BY o.kind <> 'answers', o.bulk, o.id LIMIT 200`, at, agent.name, computerSince(at)),
     list("SELECT id, candidate_id AS candidateId, agent, beat_at AS beatAt FROM engine_runs WHERE state = 'working'"),
     one("SELECT value FROM crm_settings WHERE key = 'spend'"),
     one("SELECT used FROM ops_usage WHERE day = ?1 AND kind = 'cloud-run'", founderDay(at)),
@@ -230,7 +233,9 @@ async function engineBeat(request, env, agent) {
   const barred = new Set(people.filter((row) => engineStop(byId.get(row.candidateId))).map((row) => row.candidateId));
   // Orders this key may take: the customer may be worked for, no other key is at work for them, and they are not kept for another computer that is on.
   const busy = new Set(working.filter((run) => run.agent !== agent.name && run.beatAt > silent).map((run) => run.candidateId));
-  const open = waiting.filter((order) => byId.has(order.candidateId) && !order.kept && !barred.has(order.candidateId) && !busy.has(order.candidateId)).map((order) => order.id);
+  // The questions of a form need no run and no files, so any computer may answer them.
+  const open = waiting.filter((order) => byId.has(order.candidateId) && !barred.has(order.candidateId)
+    && (order.kind === 'answers' ? forms : forms !== 'only' && !order.kept && !busy.has(order.candidateId))).map((order) => order.id);
 
   // A computer that is paused, or that says something stops it, gets no order. The ones it holds go back at once (computers.mjs).
   const idle = agent.works === 'paused' || computerStopped(problem, at);
@@ -242,7 +247,7 @@ async function engineBeat(request, env, agent) {
     stmt(db, "UPDATE engine_orders SET lease_until = ?1 WHERE state = 'taken' AND taken_by = ?2 AND candidate_id NOT IN (SELECT value FROM json_each(?3))", engineLater(at, ENGINE_LEASE_MINUTES), agent.name, JSON.stringify([...barred])),
     ...(open.length && take ? [stmt(db, `UPDATE engine_orders SET state = 'taken', taken_by = ?2, taken_at = ?3, lease_until = ?4, tries = tries + 1, message = NULL WHERE state = 'waiting' AND id IN (
         SELECT o.id FROM engine_orders o WHERE o.state = 'waiting' AND o.id IN (SELECT value FROM json_each(?1))
-        ORDER BY o.bulk, o.id LIMIT max(0, ?5 - (SELECT COUNT(*) FROM engine_orders h WHERE h.state = 'taken' AND h.taken_by = ?2)))`, JSON.stringify(open), agent.name, at, engineLater(at, ENGINE_LEASE_MINUTES), take)] : []),
+        ORDER BY o.kind <> 'answers', o.bulk, o.id LIMIT max(0, ?5 - (SELECT COUNT(*) FROM engine_orders h WHERE h.state = 'taken' AND h.taken_by = ?2${forms === 'only' ? " AND h.kind = 'answers'" : ''})))`, JSON.stringify(open), agent.name, at, engineLater(at, ENGINE_LEASE_MINUTES), take)] : []),
     ...(known.length ? [
       // A new run takes the place of an older one of the same key, and of any that has been silent. A late beat of an older run does not.
       stmt(db, `UPDATE engine_runs SET state = 'stopped', finished_at = ?2 WHERE state = 'working' AND EXISTS (SELECT 1 FROM json_each(?1) r WHERE r.value ->> 'candidateId' = engine_runs.candidate_id
@@ -265,7 +270,7 @@ async function engineBeat(request, env, agent) {
     stmt(db, "SELECT id, candidate_id AS candidateId, agent FROM engine_runs WHERE state = 'working'"),
   ]);
   const [holds, alive] = results.slice(-2).map((result) => result.results || []);
-  const held = holds.filter((order) => !barred.has(order.candidateId));
+  const held = holds.filter((order) => !barred.has(order.candidateId) && (forms || order.kind !== 'answers'));
   for (const { candidateId } of holds) if (barred.has(candidateId) && !stop.some((item) => item.candidateId === candidateId)) stop.push({ candidateId, why: engineStop(byId.get(candidateId)) });
   const mine = new Set(alive.filter((run) => run.agent === agent.name).map((run) => run.candidateId + ' ' + run.id));
   const taken = new Set(alive.map((run) => run.candidateId));
@@ -277,7 +282,7 @@ async function engineBeat(request, env, agent) {
   const all = since === null || since > last || lines.length > ENGINE_CHANGES || lines.some((line) => !line.id && line.subject === 'engine');
   return json({ at, everySeconds: held.length || known.some((run) => mine.has(run.candidateId + ' ' + run.id)) ? 60 : 120, since: last,
     changed: all ? null : [...new Set(lines.filter((line) => line.id && line.who !== agent.email).map((line) => line.id))],
-    stop, orders: held.map((order) => ({ ...order, note: order.note || '' })), runsLeftToday: Math.max(0, cap - (usage?.used || 0)),
+    stop, orders: held.map((order) => ({ ...order, note: order.note || '', ...(order.kind === 'answers' ? { email: byId.get(order.candidateId)?.email } : {}) })), runsLeftToday: Math.max(0, cap - (usage?.used || 0)),
     works: agent.works, app: computerApp() });
 }
 
@@ -399,6 +404,8 @@ function engineLinkRoute(request, env, url, agent) {
   const paper = url.pathname.match(/^\/api\/agent\/orders\/([^/]+)(\/answer)?$/);
   if (paper && request.method === (paper[2] ? 'POST' : 'GET')) return paper[2] ? agentOrderAnswer(request, env, agent, decodePath(paper[1])) : agentOrderAsk(request, env, url, agent, decodePath(paper[1]));
   if (request.method !== 'POST') return null;
+  const goOn = url.pathname.match(/^\/api\/agent\/orders\/([^/]+)\/go-on$/);
+  if (goOn) return formAiGoOn(request, env, agent, decodePath(goOn[1]));
   if (url.pathname === '/api/agent/beat') return engineBeat(request, env, agent);
   if (url.pathname === '/api/agent/evals') return engineEvals(request, env, agent);
   const facts = url.pathname.match(/^\/api\/agent\/people\/([^/]+)\/facts$/);

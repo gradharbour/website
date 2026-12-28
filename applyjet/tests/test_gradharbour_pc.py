@@ -27,6 +27,7 @@ import test_gradharbour_day as day  # noqa: E402  first: with it comes the guard
 from test_gradharbour_run import base, db, run  # noqa: E402
 
 import few  # noqa: E402
+import form_answers  # noqa: E402
 import pc  # noqa: E402
 
 FAKE = base.HERE / "gradharbour" / "claude.py"
@@ -262,7 +263,7 @@ class Computers(day.Day):
                 with unittest.mock.patch.dict(os.environ, {**self.env(), "USERPROFILE": str(folder), "HOME": str(folder)}, clear=True), contextlib.closing(db.Store()) as test.store, \
                         unittest.mock.patch.object(test, "home", self.work), unittest.mock.patch.object(sys, "stdin", io.StringIO(stdin or "")):
                     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                        code = {"run.py": run, "few.py": few}[name].main(list(words))
+                        code = {"run.py": run, "few.py": few, "form_answers.py": form_answers}[name].main(list(words))
                 test.store = test.first
                 run.gh.STOP.clear()
                 self.calls = [*getattr(self, "calls", []), (words[0], code, out.getvalue())]
@@ -323,6 +324,55 @@ class Computers(day.Day):
         first = json.loads(heard.splitlines()[0])
         self.assertEqual((first["folder"], first["env"], first["args"][first["args"].index("--tools") + 1]), ([], [], ""))
         self.assertEqual(self.op("computers")["computers"][0]["problem"], None)
+
+    ASKS = [{"question": "Have you used Mailchimp?", "kind": "choice", "options": ["Yes", "No"]}, {"question": "Have you used Salesforce?", "kind": "choice", "options": ["Yes", "No"]}]
+    SAYS = "[1]\nAnswer: Yes\nProof: Runs the monthly and weekly email newsletters in Mailchimp to 9,500 subscribers.\n[2]\nAnswer: Yes\nProof: Mailchimp, Google Analytics"
+
+    def form_of(self, match):
+        return [(x["answer"], x["by"]) for x in self.op("form_asks", match=match)["questions"]]
+
+    def test_form(self):
+        """a form that waits comes before all other work: what the facts prove is answered, the rest stays open for a person, and nothing of it stays here"""
+        self.ready("p-nora")
+        a = self.computer()
+        self.op("form_asks", id="p-nora", match="f-1", questions=self.ASKS)
+        self.says(answers=self.SAYS)
+        self.assertEqual(self.turn(a), 1)
+        self.assertEqual(self.form_of("f-1"), [("Yes", "AI"), (None, None)])
+        self.assertEqual(self.built("p-nora"), [0], "the CV comes with the next look")
+        first, again = [x for x in self.texts() if "ANSWERS" in x]
+        self.assertIn("| Have you used Mailchimp?", first)
+        self.assertIn("[2] no fact names Salesforce", again)
+        for secret in (str(self.root), "gha_", "+353", "@example.com", "Stamp", "p-nora"):
+            self.assertNotIn(secret, first + again)
+        self.clean(a)
+        log = (a.folder / "log" / "worker.log").read_text(encoding="utf-8")
+        self.assertIn("a form: 1 of 2 questions answered", log)
+        self.assertNotRegex(log, "Salesforce|Acme|Mailchimp")
+
+    def test_form_between(self):
+        """a form that comes in the middle of a CV does not wait for its end. Claude's limit gives it to a person, and the CV later to a better hour"""
+        self.board[:] = self.board[:1]
+        self.ready("p-nora")
+        a = self.computer()
+        whole = a.whole
+
+        def ask_now(*words):
+            if not self.op("form_asks", match="f-2")["questions"]:
+                self.op("form_asks", id="p-nora", match="f-2", questions=self.ASKS)
+            return whole(*words)
+        a.whole = ask_now
+        self.says(answers=self.SAYS)
+        with unittest.mock.patch.object(pc, "FORMS", 0):
+            self.turn(a)
+        self.assertEqual(self.form_of("f-2"), [("Yes", "AI"), (None, None)])
+        self.assertEqual(self.built("p-nora"), [1])
+        self.op("form_asks", id="p-nora", match="f-3", questions=self.ASKS)
+        self.says("limit", answers=self.SAYS)
+        self.turn(a)
+        self.assertEqual(self.form_of("f-3"), [(None, None), (None, None)])
+        order = self.op("state")["orders"][-1]
+        self.assertEqual((order["kind"], order["state"], a.problem["code"]), ("answers", "failed", "claude-limit"))
 
     def test_answers(self):
         """an answer without its end is asked for again, names of files in it lead nowhere, a failed check comes back with only what is wrong"""

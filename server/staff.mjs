@@ -265,7 +265,9 @@ async function updateStaffAccess(request, env, owner) {
   }
   const [saved] = results.at(-1).results;
   const stopped = computers.length ? results.at(-1 - computers.length).results.length : 0;
-  return json({ saved: true, ...(stopped ? { computers: stopped } : {}), member: { email, role: staffLevel(saved), enabled: saved.enabled === 1 }, ...(over ? { given: over.given(results.slice(2)) } : {}) });
+  // Somebody who becomes an admin can connect a computer: the steps come by email.
+  const steps = role === 'admin' && input.enabled && level !== 'admin' ? await computerMail(env, email, email, computerFirstMail(env, email), at, engineLater(at, -COMPUTER_MAIL_MINUTES)) : null;
+  return json({ saved: true, ...(stopped ? { computers: stopped } : {}), ...(steps === 'sent' ? { steps } : {}), member: { email, role: staffLevel(saved), enabled: saved.enabled === 1 }, ...(over ? { given: over.given(results.slice(2)) } : {}) });
 }
 
 const ENQUIRY_STATES = new Map([

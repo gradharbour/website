@@ -151,9 +151,9 @@ async function saveStaffAccess(email, next, was, leaving = null) {
   for (const control of controls) control.disabled = true;
   accessFeedback.hidden = true;
   try {
-    const { member, given, computers } = await api('/api/staff/access', { method: 'PUT', data: { email, role, enabled, was, ...(leaving?.giveTo ? { giveTo: leaving.giveTo } : {}) } });
+    const { member, given, computers, steps } = await api('/api/staff/access', { method: 'PUT', data: { email, role, enabled, was, ...(leaving?.giveTo ? { giveTo: leaving.giveTo } : {}) } });
     accessForm.reset();
-    tell(accessFeedback, (member.enabled ? ROLE_LABEL[member.role] + ' access for ' + member.email + '.' : 'Access removed for ' + member.email + '.') + (leaving ? whoHasIt(leaving, given) : '') + (computers ? ' ' + (computers === 1 ? 'Their computer stops' : 'Their ' + computers + ' computers stop') + ' now.' : ''));
+    tell(accessFeedback, (member.enabled ? ROLE_LABEL[member.role] + ' access for ' + member.email + '.' : 'Access removed for ' + member.email + '.') + (leaving ? whoHasIt(leaving, given) : '') + (computers ? ' ' + (computers === 1 ? 'Their computer stops' : 'Their ' + computers + ' computers stop') + ' now.' : '') + (steps ? ' The steps to connect their computer are emailed.' : ''));
     teamChanged();
     if (leaving) customerChanged(null, { live: true, all: true }); // the lead of many customers can be another one now: every list asks again when it is seen
     await renderStaffAccess().catch(() => {

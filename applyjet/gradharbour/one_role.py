@@ -43,9 +43,10 @@ def read(path):
         return ""
 
 
-def facts():
-    """The confirmed facts as the writer may use them: without contact details, wishes, permission and every line that nobody confirmed."""
-    text = read("profile/facts.md")
+def facts(text=None):
+    """The confirmed facts as the writer may use them: without contact details, wishes, permission and every line that nobody confirmed. Of the customer whose
+    data is open, or of this text."""
+    text = read("profile/facts.md") if text is None else text
     sure, out, skip = set(truth.confirmed_lines(text)), [], False
     for line in text.splitlines():
         if line.startswith("## "):

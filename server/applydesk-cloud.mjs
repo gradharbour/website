@@ -59,11 +59,13 @@ function applydeskBrowser(env) {
   return browser && CLOUD_METHODS.every((name) => typeof browser[name] === 'function') ? browser : null;
 }
 
-const cloudView = (row) => row && ({ id: row.id, matchId: row.match_id, state: row.state, pauseReason: row.pause_reason, route: row.route, approvedBy: row.approved_by,
+// answering: the AI has the questions of the form. asks: a person can answer some.
+const CLOUD_ROW = `SELECT s.*, ${formAiOpen('s.match_id', 's.candidate_id')} AS answering, EXISTS (SELECT 1 FROM form_questions f WHERE f.match_id = s.match_id AND f.answered_at IS NULL) AS asks FROM applydesk_cloud_sessions s`;
+const cloudView = (row) => row && ({ id: row.id, matchId: row.match_id, state: row.state, pauseReason: row.pause_reason, ...(row.state === 'paused' && row.asks ? row.answering ? { answering: true } : { asks: true } : {}), route: row.route, approvedBy: row.approved_by,
   approvedAt: row.approved_at, lastActivityAt: row.last_activity_at, createdAt: row.created_at, closedAt: row.closed_at, closedReason: row.closed_reason });
-const cloudLive = (db, matchId) => stmt(db, `SELECT * FROM applydesk_cloud_sessions WHERE match_id = ? AND state IN ${CLOUD_LIVE_STATES}`, matchId).first();
+const cloudLive = (db, matchId) => stmt(db, `${CLOUD_ROW} WHERE s.match_id = ? AND s.state IN ${CLOUD_LIVE_STATES}`, matchId).first();
 const cloudLatest = (db, matchId) => stmt(db, 'SELECT * FROM applydesk_cloud_sessions WHERE match_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1', matchId).first();
-const cloudOne = (db, id) => stmt(db, 'SELECT * FROM applydesk_cloud_sessions WHERE id = ?', id).first();
+const cloudOne = (db, id) => stmt(db, CLOUD_ROW + ' WHERE s.id = ?', id).first();
 
 // Moves a session from one state to another only while it is in the state the caller read; false when someone else got there first.
 async function cloudSet(db, id, from, to, at, extra = {}) {
@@ -228,15 +230,19 @@ async function applydeskCloudDrive(env, db, browser, row, from, first = false) {
     reason = stop(page);
     if (coded && !reason && turn === 0) continue;
     if (reason) break;
-    // A required question that no saved answer covers is never guessed (audit item 45): the role waits for a person, who answers it on the
-    // Apply queue page, and the form goes on (form-questions.mjs).
+    // A required question that no saved answer covers is never guessed (audit item 45): the AI answers what the facts prove, a person the rest on
+    // the Apply queue page, and the form goes on (form-ai.mjs, form-questions.mjs).
     const asks = Array.isArray(filled?.unanswered) ? filled.unanswered.filter((ask) => ask && typeof ask.key === 'string' && typeof ask.question === 'string') : [];
+    const byHand = (Array.isArray(filled?.byHand) ? filled.byHand : []).filter((label) => typeof label === 'string' && label).map((label) => label.slice(0, 120)).join('; ');
     await formQuestionsSave(db, row, asks);
+    // The AI of a team computer tries first (form-ai.mjs): the page waits for it, and nobody is told yet.
+    if (asks.length && await formAiAsk(db, row, asks)) return void await cloudSet(db, row.id, from, 'paused', now(), { reason: 'unreadable' });
     if (asks.length) {
-      const here = asks.filter((ask) => ask.kind !== 'live').length;
       reason = 'unreadable';
-      words = asks.length + (asks.length === 1 ? ' question to answer' : ' questions to answer');
-      note = ((here ? 'Answer in Operations, on the Apply queue page' : 'Answer in the live view') + ' (no saved answer, so nothing was guessed): ' + asks.map((ask) => ask.question.trim().slice(0, 120)).join('; ')).slice(0, 500);
+      ({ words, note } = formLeftWords(asks.map((ask) => ask.question)));
+    } else if (byHand) {
+      [reason, words] = ['unreadable', 'the form insists on something only a person can fill'];
+      note = ('The form insists on this, and only a person can fill it, in the live view. It is not kept here: ' + byHand).slice(0, 500);
     } else if (page?.atReview !== true) reason = 'unreadable';
     break;
   }
@@ -291,13 +297,17 @@ async function applydeskCloudStart(env, user, matchId) {
     try { await browser.close(String(opened.sessionId)); } catch { /* the provider's own timeout wipes it */ }
     fail(409, 'This session changed. Reload.');
   }
+  await applydeskCloudOn(env, db, browser, id, true);
+  return json({ session: cloudView(await cloudOne(db, id)) });
+}
+// A session that runs: fills its page and the next ones. Whatever goes wrong there is for a person.
+async function applydeskCloudOn(env, db, browser, id, first = false) {
   const row = await cloudOne(db, id);
-  try { await applydeskCloudDrive(env, db, browser, row, 'running', true); }
+  try { await applydeskCloudDrive(env, db, browser, row, 'running', first); }
   catch (error) {
     console.error('ApplyJet cloud run failed:', error?.name || 'Error');
     await applydeskCloudPause(env, db, row, 'running', 'unreadable', now());
   }
-  return json({ session: cloudView(await cloudOne(db, id)) });
 }
 
 async function applydeskCloudContinue(env, user, matchId) {
@@ -316,12 +326,7 @@ async function applydeskCloudContinue(env, user, matchId) {
   }
   if (!await cloudSet(db, session.id, 'paused', 'running', now())) fail(409, 'This session changed. Reload.');
   await run(auditStaff(db, user, 'ApplyJet continued a cloud session', queue.candidate_id, now(), false, { role: matchId }));
-  const row = await cloudOne(db, session.id);
-  try { await applydeskCloudDrive(env, db, browser, row, 'running'); }
-  catch (error) {
-    console.error('ApplyJet cloud run failed:', error?.name || 'Error');
-    await applydeskCloudPause(env, db, row, 'running', 'unreadable', now());
-  }
+  await applydeskCloudOn(env, db, browser, session.id);
   return json({ session: cloudView(await cloudOne(db, session.id)) });
 }
 
@@ -426,7 +431,9 @@ async function applydeskCloudView(env, user, matchId) {
   if (browser && live.provider_session_id && ['paused', 'review', 'manual', 'running'].includes(live.state)) {
     try { liveUrl = await browser.liveView(live.provider_session_id); } catch (error) { console.error('ApplyJet live view failed:', error?.name || 'Error'); }
   }
-  return json({ session: cloudView(live), liveUrl });
+  // What the AI wrote into the form: whoever approves it reads that first.
+  const said = ['paused', 'review'].includes(live.state) ? await formAiSaid(db, live) : [];
+  return json({ session: cloudView(live), liveUrl, ...(said.length ? { said } : {}) });
 }
 
 // The 5-minute tick: sessions untouched for 15 minutes (2 hours while a person has them) are closed and wiped. Nothing is kept but a confirmation screenshot.

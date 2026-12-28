@@ -25,6 +25,16 @@ same panel, for 7 days at most; the owners also see it under the alerts. Only ow
 With a personal plan, "Help improve Claude" has to be off at claude.ai/settings/data-privacy-controls: the program asks for that and does not go on
 without a yes.
 
+## The email with the steps
+
+The person of a computer gets it by email, from noreply@, in three cases. It holds no line and no key: they sign in and make their own line.
+
+- **The first time:** when an owner gives somebody Admin access. **Email the steps** in the same panel sends it to anybody who may have a computer and has none.
+- **Not connected:** no sign for 24 hours, Saturday and Sunday left out. One email for each time it is lost, between 8 and 20 o'clock in Ireland. A paused computer sends none.
+- **Needs you:** something stops it for half an hour that only the person there can put right. Claude's limit is none of that: it ends by itself.
+
+`computerMails` in `server/computers.mjs`, run by the 5-minute job. **Email the steps** at a computer that is off sends it now.
+
 ## What the panel says
 
 | Word | Meaning |
@@ -38,6 +48,11 @@ without a yes.
 
 **By itself** does the hourly work and the orders. **Only when asked** does orders only (the buttons in Control and in a customer's window). **Paused**
 does nothing, and what it held goes back at once. The person of the computer and the owners can change, rename and remove it.
+
+## A form that waits
+
+When a form of an employer asks something the saved details do not say, a computer that is on answers it from the customer's facts, before all its other work and also in the middle of it.
+What no fact proves is left for a teammate ([AUTO-APPLY.md](AUTO-APPLY.md)).
 
 ## Which computer works for a customer
 

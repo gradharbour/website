@@ -139,6 +139,16 @@ const OPS = {
   async interviewPage({ match, ask, page, version, shown }) {
     return site(ask ? 'POST' : page ? 'PUT' : 'GET', `/api/staff/roles/${match}/interview-page`, owner, page && { page, version, shown });
   },
+  // A form that waits for the AI (server/form-ai.mjs): what the cloud browser writes when it meets questions. The answers come back with { match }.
+  form_asks({ id, match, questions }) {
+    if (!questions) return { questions: rows('SELECT id, question, answer, answered_by AS by FROM form_questions WHERE match_id = ? ORDER BY rowid', match) };
+    sql.prepare("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, created_at) VALUES (?, ?, 'Acme Foods', 'Marketing Executive', 'Cork', ?, '', ?)").run(match, id, 'https://careers.acme.example/' + match, now());
+    sql.prepare("INSERT INTO role_adverts (match_id, body, agent, read_at) VALUES (?, 'You write our newsletter.', 'test', ?)").run(match, now());
+    for (const [n, { question, kind, options = [] }] of questions.entries()) sql.prepare('INSERT INTO form_questions (id, candidate_id, match_id, ask_key, question, kind, options_json, keep, asked_at) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)')
+      .run(match + '-q' + (n + 1), id, match, 'w:' + question.toLowerCase(), question, kind, JSON.stringify(options), now());
+    const [{ order }] = rows("INSERT INTO engine_orders (candidate_id, kind, match_id, asked_by, asked_at, expires_at) VALUES (?, 'answers', ?, 'owner@example.com', ?, ?) RETURNING id AS 'order'", id, match, now(), new Date(Date.now() + 360000).toISOString());
+    sql.prepare('INSERT INTO engine_order_papers (order_id, candidate_id, ask_json) VALUES (?, ?, ?)').run(order, id, JSON.stringify({ ids: questions.map((_, n) => match + '-q' + (n + 1)) }));
+  },
   async orderBack({ id }) { await site('DELETE', '/api/staff/engine/orders/' + id, owner); },
   // Operations > Control > Writer's rules: a draft, and the owner publishes it (number: an earlier version again, 0 is the standard).
   async rules({ kind, text, number }) {

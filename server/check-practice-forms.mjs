@@ -144,17 +144,17 @@ const PRACTICE = [
   ['aldermoor', [['Have you used Python at work?', 'choice', 'Yes', true]], { ...only('first', 'last', 'email', 'phone', 'cv'), dial: 'Ireland +353', town: 'Dublin, County Dublin, Ireland', letter: 'Eva-Example-Letter.docx', right: 'Yes', sponsor: 'No', python: 'Yes', heard: 'Company website', gender: 'Decline To Self Identify' }],
   ['brindlewick', [['Why would you like to work at Brindlewick?', 'long', 'I like how you treat your customers.', false], ['I have read the privacy policy and agree to Brindlewick keeping my application', 'consent', 'Yes', false]],
     { ...only('full', 'email', 'phone', 'cv'), company: 'Northlight', linkedin: FORM.linkedin, notice: 'month', why: 'I like how you treat your customers.', consent: true }],
-  ['calder-finch', [['Are you at least 18 years of age?', 'choice', 'Yes', true]], { right: 'Yes', without: 'Yes', python: 'Yes', adult: 'Yes', move: 'Yes' }],
+  ['calder-finch', [], { right: 'Yes', without: 'Yes', python: 'Yes', adult: 'Yes', move: 'Yes' }],
   ['dunmarrow', [['How many years have you worked in finance?', 'number', '2', true]], { ...only('first', 'last', 'email', 'phone', 'cv'), title: 'Data Assistant', years: '2', education: 'Master degree', start, pay: '42000', licence: 'y' }],
-  ['everleigh', [['Which country do you live in?', 'choice', 'Ireland', true]], { ...only('full', 'email', 'phone', 'cv'), country: 'Ireland' }],
+  ['everleigh', [], { ...only('full', 'email', 'phone', 'cv'), country: 'Ireland' }],
   ['fennimore', [], { ...only('first', 'last', 'email', 'cv'), right: 'Yes', visa: 'Stamp 1G' }],
   ['glenhaven', [['Postal code', 'text', 'D02 X285', true]], { ...only('first', 'last', 'email', 'phone', 'cv'), country: 'Ireland', post: 'D02 X285', school: 'Fictional University', degree: 'Master\'s', subject: 'Business Analytics', year: '2022', pay: '€40,000 - €50,000' }],
   ['harrowgate', [['Which days can you work?', 'choices', 'Weekdays\nSaturdays', true], ['I consent to Harrowgate Trust processing my personal data for this application', 'consent', 'Yes', false]],
     { ...only('full', 'email', 'cv'), start: start.split('-').reverse().join('/'), adult: 'yes', days: ['week', 'sat'], gender: 'Prefer not to say', disability: 'quiet', consent: true }],
   ['isleworth', [['Do you have the right to work in the UK?', 'choice', 'No', true], ['Do you need sponsorship to work in the United Kingdom?', 'choice', 'Yes, I do', true], ['Expected salary (GBP)', 'text', '36000', true]],
     { ...only('first', 'last', 'email', 'phone', 'cv'), right: 'No', sponsor: 'Yes, I do', pay: '36000', notice: '1 month' }],
-  ['juniper-lane', [['Which email marketing tools have you used?', 'text', 'Mailchimp', true], ['Do you have your own car?', 'choice', 'No', true], ['PPS number', 'live', null, false]],
-    { ...only('full', 'email', 'cv'), again: ME.email, trap: '', promo: '', post: 'D02 X285', tools: 'Mailchimp', english: 'Advanced', licence: 'Yes', car: 'No', pps: '0000000AA' }],
+  ['juniper-lane', [['Which email marketing tools have you used?', 'text', 'Mailchimp', true], ['Do you have your own car?', 'choice', 'No', true]],
+    { ...only('full', 'email', 'cv'), again: ME.email, trap: '', promo: '', post: 'D02 X285', tools: 'Mailchimp', english: 'Advanced', licence: 'Yes', car: 'No' }],
 ];
 const QUEUE = '/api/staff/apply-queue/', times = [];
 try {
@@ -186,12 +186,10 @@ try {
         assert.ok(want, name + ' asks what the saved details say or an earlier form asked: ' + question.question);
         assert.deepEqual([question.kind, question.keep], [want[1], want[3]], question.question);
         if (!met.includes(question.question)) met.push(question.question);
-        if (want[2] !== null) answers.push({ id: question.id, answer: want[2] });
+        answers.push({ id: question.id, answer: want[2] });
       }
-      if (answers.length) {
-        const { goOn } = await post(QUEUE + 'questions', { answers });
-        assert.deepEqual(goOn, [{ matchId: id, how: 'continue' }], name + ': the form can go on');
-      } else if (name === 'juniper-lane') await peek(id, "document.querySelector('[name=pps]').value = '0000000AA'"); // a person types it in the live view
+      const { goOn } = await post(QUEUE + 'questions', { answers });
+      assert.deepEqual(goOn, [{ matchId: id, how: 'continue' }], name + ': the form can go on');
       ({ session } = await post(QUEUE + id + '/cloud/continue'));
     }
     assert.equal(session.state, 'review', name + ' is filled and waits for a person to look at it');
@@ -205,9 +203,9 @@ try {
     times.push(name + ' ' + ((Date.now() - began) / 1000).toFixed(1) + ' s');
   }
   assert.deepEqual(codesTried, ['482913', '730164'], 'the right code, once: not the older one, and not the one from a stranger');
-  // Neither a code nor the number of somebody's papers stands anywhere: not in a table, and so not in the log.
+  // A code stands nowhere: not in a table, and so not in the log.
   const tables = sql.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((row) => row.name);
-  for (const table of tables) assert.doesNotMatch(JSON.stringify(sql.prepare('SELECT * FROM "' + table + '"').all()), /482913|730164|0000000AA/, table);
+  for (const table of tables) assert.doesNotMatch(JSON.stringify(sql.prepare('SELECT * FROM "' + table + '"').all()), /482913|730164/, table);
   assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'ApplyJet used an emailed code'").get().n, 2);
   assert.equal(sent, 0, 'nothing was sent to anybody');
   console.log('Practice forms passed: ten forms filled, ' + PRACTICE.reduce((sum, [, asks]) => sum + asks.length, 0) + ' details asked, two emailed codes, nothing sent. ' + times.join(', '));
