@@ -536,17 +536,19 @@ html.gh-menu-open .gh-sticky-cta { display: none; }
 @media (max-width: 720px) { .v6-video { top: 0; bottom: auto; height: auto; aspect-ratio: 4 / 3; z-index: 0; border-radius: 22px; object-position: 55% 60%; } }
 @media (prefers-reduced-motion: reduce) { .v6-video { display: none; } }
 
-/* v6 dashboard preview: phone view beside the desktop shot; phones see the phone view only */
+/* v6 dashboard preview: phone view over the corner of the desktop shot, on a phone too (Akshay, 28 Dec 2026) */
 .v6-phone { position: absolute; z-index: 2; right: 5%; bottom: -18%; width: 23%; padding: 6px; border-radius: 30px; background: #141417; box-shadow: 0 30px 60px -20px rgb(17 17 19 / .55), inset 0 0 0 1px rgb(255 255 255 / .08); }
 .v6-phone img, .v3-shot .v6-phone img { display: block; width: 100%; height: auto; aspect-ratio: auto; object-fit: initial; border-radius: 24px; }
 .v3-shot:hover .v6-phone img { transform: none; }
 .v6-phone { transition: transform var(--dur-3, .4s) var(--ease, ease); }
 .v3-shot:hover .v6-phone { transform: translateY(-8px); }
 @media (max-width: 720px) {
-  .v3-shot { aspect-ratio: auto; height: 420px; background: radial-gradient(120% 80% at 50% 0%, rgb(16 76 140 / .22), transparent 70%), #eef2f0; }
-  .v3-shot > picture { display: none; }
-  .v6-phone { left: 50%; right: auto; top: 48px; bottom: auto; width: 230px; transform: translateX(-50%); }
-  .v3-shot:hover .v6-phone { transform: translateX(-50%); }
+  /* The desktop picture shows its left part, so its words are larger; under it there is room for the phone that hangs over the edge. */
+  .v3-shot { aspect-ratio: 11 / 10; margin-bottom: 76px; }
+  .v3-shot > picture > img { aspect-ratio: auto; }
+  .v6-phone { right: 4%; bottom: -62px; width: 37%; max-width: 190px; padding: 4px; border-radius: 22px; }
+  .v6-phone img, .v3-shot .v6-phone img { border-radius: 18px; }
+  .v3-shot:hover .v6-phone { transform: none; }
 }
 :root[data-theme="dark"] .v3-shot { background-color: #18181b; }
 /* open mobile menu: solid header with the X, dim backdrop behind the sheet */
