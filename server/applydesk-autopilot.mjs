@@ -63,11 +63,12 @@ function applydeskDayPast(day) {
 // deletion, permission, service, right to work, paused.
 // A job-board role (LinkedIn, Indeed, Glassdoor) needs no extra consent: the founder removed the account-access gate on 15 Dec 2026
 // (spec 2026-12-15-apply-desk-connections-design.md); the team runs the customer's job accounts. Software still never applies there.
-const applydeskEligible = async (db, candidateId) => (await applydeskEligibleFor(db, [candidateId])).get(candidateId);
+const applydeskEligible = async (db, candidateId, options) => (await applydeskEligibleFor(db, [candidateId], options)).get(candidateId);
 
 // The same answer for many customers (the Apply queue) in one database call, however many there are: a Map of customer id to { ok, reason }.
 // null: everybody who ever had the service on or asked to be deleted (team-work.mjs). Of the profile only the date is read, not the whole form.
-async function applydeskEligibleFor(db, candidateIds) {
+// evenPaused: a pause is no reason. For the job mailbox, because employers go on writing to somebody who is paused (connect-link.mjs).
+async function applydeskEligibleFor(db, candidateIds, { evenPaused = false } = {}) {
   if (candidateIds && !candidateIds.length) return new Map();
   const asked = candidateIds && JSON.stringify([...new Set(candidateIds)]);
   const which = asked ? 'candidate_id IN (SELECT value FROM json_each(?1))' : '?1 IS NULL';
@@ -88,10 +89,10 @@ async function applydeskEligibleFor(db, candidateIds) {
     if (deleting.has(id)) return BLOCK_DELETING;
     // Never turned on, paused and stopped are three different things to put right, so each says which it is (QA 23 Dec 2026).
     if (!permission) return BLOCK_SERVICE_OFF;
-    if (permission.mode !== 'active') return permission.mode === 'paused' ? BLOCK_SERVICE_PAUSED : BLOCK_SERVICE_STOPPED;
+    if (permission.mode !== 'active' && !(evenPaused && permission.mode === 'paused')) return permission.mode === 'paused' ? BLOCK_SERVICE_PAUSED : BLOCK_SERVICE_STOPPED;
     if (!covered.has(id)) return BLOCK_ENDED;
     if (applydeskDayPast(permission.visaExpiry)) return BLOCK_EXPIRED;
-    if (row && row.running !== 1 && row.started_at) return BLOCK_PAUSED;
+    if (!evenPaused && row && row.running !== 1 && row.started_at) return BLOCK_PAUSED;
     return null;
   };
   return new Map([...(candidateIds ?? [...permissionBy.keys(), ...deleting])].map((id) => {
@@ -1423,6 +1424,7 @@ async function applydeskAutopilotRoute(request, env, url, user) {
 // Budget: with a meter, D1 calls (counted by the metered env) and Gmail calls (counted here) stay under cap; a mailbox is started
 // only with APPLYDESK_MAIL_CALLS left, a message with APPLYDESK_MAIL_MESSAGE_CALLS, a follow-up with APPLYDESK_FOLLOW_CALLS.
 const APPLYDESK_MAIL_MINUTES = 60;
+const APPLYDESK_MAIL_SOON = 4; // minutes: so old a reading is done again by every second run of the 5-minute job, and by somebody who presses Refresh in the job inbox
 const APPLYDESK_MAIL_BOXES = 25;
 const APPLYDESK_MAIL_CALLS = 15; // a mailbox: stamp, replies read, applications, token, list, a message or two
 const APPLYDESK_REPLY_ROW_CALLS = 14; // what one delegated_work row needs to come at least one message further in jobReadReplies: token, thread, what is known, a message
@@ -1668,13 +1670,14 @@ async function applydeskFollowUps(env, db, at, limit = APPLYDESK_FOLLOW_ITEMS) {
 
 const MAILBOX_SILENT_HOUR = '07'; // UTC, so that the task is there when the day begins in Ireland
 // Returns { read, followUps }: mailboxes read this tick and follow-up tasks made. meter ({ used }) and cap: the call budget (see above).
-async function applydeskMailTick(env, at = now(), { limit = APPLYDESK_MAIL_BOXES, meter = null, cap = Infinity } = {}) {
+// minutes: how old the last reading has to be. follow: false reads mailboxes and nothing else.
+async function applydeskMailTick(env, at = now(), { limit = APPLYDESK_MAIL_BOXES, meter = null, cap = Infinity, minutes = APPLYDESK_MAIL_MINUTES, follow: mayFollow = true } = {}) {
   const db = env.DB;
   const result = { read: 0, followUps: 0 };
   const room = () => (meter ? cap - meter.used : Infinity);
   // Without a meter there is no processor time to save either (the checks).
   const load = meter ? { mails: APPLYDESK_MAIL_FULL, letters: APPLYDESK_MAIL_FULL_LETTERS } : { mails: Infinity, letters: Infinity };
-  const before = applydeskHoursAgo(at, APPLYDESK_MAIL_MINUTES / 60);
+  const before = applydeskHoursAgo(at, APPLYDESK_MAIL_MINUTES / 60), due = applydeskHoursAgo(at, minutes / 60);
   // Gmail calls are not D1 calls: they count on the same meter through the env's mailMeter (see jobGoogleJson).
   const menv = meter ? Object.create(env, { mailMeter: { value: meter } }) : env;
   const items = () => Math.min(APPLYDESK_FOLLOW_ITEMS, Math.floor((room() - 1) / APPLYDESK_FOLLOW_CALLS));
@@ -1697,7 +1700,7 @@ async function applydeskMailTick(env, at = now(), { limit = APPLYDESK_MAIL_BOXES
     }
   };
   try {
-    const stamp = await stmt(db, "SELECT value FROM automation_state WHERE key = 'applydesk_mail_at'").first(), followDue = !stamp || stamp.value <= before;
+    const stamp = await stmt(db, "SELECT value FROM automation_state WHERE key = 'applydesk_mail_at'").first(), followDue = mayFollow && (!stamp || stamp.value <= before);
     // While the hourly follow-ups are due, they go first in every second run: many mailboxes, or a very full one, must not keep them waiting for ever, nor they the mailboxes.
     const followFirst = followDue && Math.floor(Date.parse(at) / 300000) % 2 === 1;
     if (followFirst) await follow();
@@ -1706,12 +1709,14 @@ async function applydeskMailTick(env, at = now(), { limit = APPLYDESK_MAIL_BOXES
         LEFT JOIN automation_state s ON s.key = 'applydesk-mail:' || b.candidate_id
         WHERE b.disconnected_at IS NULL AND b.encrypted_token <> '' AND (s.value IS NULL OR s.value <= ?1)
           AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = b.candidate_id)
-        ORDER BY s.value IS NOT NULL, s.value, b.candidate_id LIMIT ?2`, before, Math.min(limit, APPLYDESK_MAIL_BOXES)));
+        ORDER BY s.value IS NOT NULL, s.value, b.candidate_id LIMIT ?2`, due, Math.min(limit, APPLYDESK_MAIL_BOXES)));
       for (const box of boxes) {
         // One that could open nothing is not started: it keeps its place at the front of the next run.
         if (room() < APPLYDESK_MAIL_CALLS || load.mails <= 0 || load.letters <= 0) break;
-        await stmt(db, `INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?2)
-          ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, 'applydesk-mail:' + box.candidateId, at).run();
+        // Taken for this run. The 5-minute job and somebody who presses Refresh can come at the same moment: one of them reads it.
+        const mine = await stmt(db, `INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?2)
+          ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at WHERE automation_state.value <= ?3 RETURNING key`, 'applydesk-mail:' + box.candidateId, at, due).first();
+        if (!mine) continue;
         result.read += 1;
         // The service's own sends first, row by row while a row's worst case still fits; then the Applied roles. Work the budget cut short leaves
         // the mailbox due again, behind the ones that wait longer: hundreds of new emails in one mailbox do not keep the others from being read.

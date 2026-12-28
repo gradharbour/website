@@ -37,7 +37,7 @@ const LIVE_AREAS = [
     page: ['CV uploaded', 'CV deleted', 'Session booked', 'Application service', 'Data deletion requested', 'Account data deletion approved', 'Job mailbox', 'Email for applications', 'Personal email', 'Deliverable saved', 'Details saved', 'Customer set-up', 'Customer marked',
       'Customer cleared', 'Marked job email added', 'Cleared job email added', 'Set the weekly goal', 'Removed the weekly goal', 'LinkedIn link', 'Weekly report', 'Monthly report', 'Unsubscribed from tips and offers'] },
   { area: null, words: ['Signed in', 'Signed out', 'Password ', 'Wrong password entered', 'Sign-in paused', 'Emailed code locked', 'Account created with email', 'Customer file opened', 'Customer dashboard viewed', 'CV downloaded', 'Cover letter downloaded',
-    'Base CV read', 'News for the team', 'Exported CRM data', 'Portal password viewed', '* password viewed', 'Portal code viewed', 'LinkedIn code shown'] },
+    'Base CV read', 'Employer email opened', 'News for the team', 'Exported CRM data', 'Portal password viewed', '* password viewed', 'Portal code viewed', 'LinkedIn code shown'] },
 ];
 // Services and the team's work on them are named in their lines. Their lists stand in other files, so the table is put together on first use.
 let liveWords;

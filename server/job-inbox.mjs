@@ -216,7 +216,8 @@ const mailboxStateSql = (customer) => `(SELECT json_object('made', i.made_at, 'h
   EXISTS (SELECT 1 FROM matches rm JOIN applications ra ON ra.match_id = rm.id WHERE rm.candidate_id = ${customer}.id AND ra.created_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-14 days')) AS appliedLately,
   (SELECT g.disconnected_at FROM job_mailboxes g JOIN service_mail r ON r.id = 'reconnect-' || g.candidate_id || '-' || g.connected_at WHERE g.candidate_id = ${customer}.id AND g.disconnected_at IS NOT NULL) AS stoppedAt, ${connectStateSql(customer)},
   EXISTS (SELECT 1 FROM automation_state sw WHERE sw.key = '${JOBS_ON}') AS inboxOn`;
-function mailboxStateOf(row, at = now()) {
+// google: our app at Google is set up, so forwarding is the second way: that its two settings are missing is no news then.
+function mailboxStateOf(row, at = now(), google_ready = false) {
   const inbox = jsonOr(row.inboxJson, null), google = jsonOr(row.googleJson, null), made = Boolean(inbox?.made);
   const heardAt = [inbox?.heard, google && (google.read || google.since)].filter(Boolean).sort().at(-1) || null;
   // Its helper asks four times an hour when it has something to ask, and at least every few hours.
@@ -228,7 +229,7 @@ function mailboxStateOf(row, at = now()) {
   if (row.stoppedAt && !google && !inbox?.heard) return say('stopped', 'Stopped');
   if (!google && !inbox?.heard && !inbox?.asked && connect && connect.state !== 'connected' && !(made && connect.state === 'ended')) return say(connect.state === 'ended' ? 'none' : 'asked', connect.word);
   if (!made && !google) return say('none', 'Not connected');
-  if (!google && !row.inboxOn) return say('off', 'Not switched on yet');
+  if (!google && !row.inboxOn) return google_ready ? say('none', 'Not connected') : say('off', 'Not switched on yet');
   if (!heardAt && inbox?.asked) return say('check', 'Mail came from another mailbox');
   if (!heardAt) return say('waiting', 'Waiting for the first mail');
   const days = Math.floor((Date.parse(at) - Date.parse(heardAt)) / 86400000);
@@ -406,13 +407,13 @@ async function mailboxBlock(env, id) {
   const db = env.DB, at = now();
   const row = await stmt(db, `SELECT c.id, c.email, ${applicationEmailSql('c')} AS address, a.jobs_email IS NOT NULL AS own, i.secret_enc AS secretEnc, i.key_version AS keyVersion, i.confirm_enc AS confirmEnc, i.confirm_version AS confirmVersion, i.confirm_until AS confirmUntil,
       i.mails, i.others, i.proven_from AS provenFrom, i.helper_key_hash IS NOT NULL AS helper, i.helper_version AS helperVersion, i.helper_since AS helperSince, i.helper_heard_at AS helperHeardAt, ${mailboxStateSql('c')},
-      EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = c.id) AS deleting
+      EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = c.id) AS deleting, ${CONNECT_SELF_ON} AS selfOn
     FROM candidates c LEFT JOIN customer_addresses a ON a.candidate_id = c.id LEFT JOIN job_inboxes i ON i.candidate_id = c.id WHERE c.id = ?`, id).first();
   if (!row) fail(404, 'This customer was not found.');
   const keys = vaultKeys(env), secret = keys && await mailboxOpened(keys, 'job-inbox', id, row.secretEnc, row.keyVersion);
   const confirm = keys && row.confirmUntil > at ? jsonOr(await mailboxOpened(keys, 'job-inbox-confirm', id, row.confirmEnc, row.confirmVersion), null) : null;
-  const state = mailboxStateOf(row, at), set = jobMailboxEnabled(env), left = set ? (await connectPeople(env, [id], at))[0].left : null;
-  return { ...state, connect: connectStateOf(row.connectJson, at), address: row.address, ownAddress: Boolean(row.own), gmail: /@(?:gmail|googlemail)\.com$/i.test(row.address), secret: secret ? JOBS_ADDRESS(secret) : null, secretLost: Boolean(row.secretEnc && !secret), ready: Boolean(keys), googleSet: set, left, on: Boolean(row.inboxOn), test: JOBS_ADDRESS(JOBS_TEST),
+  const set = jobMailboxEnabled(env), state = mailboxStateOf(row, at, set), left = set ? (await connectPeople(env, [id], at))[0].left : null;
+  return { ...state, connect: connectStateOf(row.connectJson, at), address: row.address, ownAddress: Boolean(row.own), gmail: /@(?:gmail|googlemail)\.com$/i.test(row.address), secret: secret ? JOBS_ADDRESS(secret) : null, secretLost: Boolean(row.secretEnc && !secret), ready: Boolean(keys), googleSet: set, left, self: set && Boolean(row.selfOn), on: Boolean(row.inboxOn), test: JOBS_ADDRESS(JOBS_TEST),
     confirm, mails: row.mails || 0, others: row.others || 0, helper: row.helper ? { since: row.helperSince, heardAt: row.helperHeardAt, version: row.helperVersion } : null, deleting: Boolean(row.deleting) };
 }
 const mailboxRowMade = (db, id) => stmt(db, 'INSERT OR IGNORE INTO job_inboxes (candidate_id) VALUES (?)', id);

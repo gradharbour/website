@@ -391,7 +391,7 @@ await section('The switch shows what waits in each list, and the address follows
   await page.until(() => /Support \d.*approve \d/.test(page.choices().join()), 'the numbers on the switch');
   await page.settle();
   const waiting = one("SELECT COUNT(*) AS n FROM support_messages WHERE reply IS NULL").n;
-  assert.deepEqual(page.choices(), ['All in one', 'Website 2', 'Support ' + waiting, 'Emails to approve 2', 'Employer emails']);
+  assert.deepEqual(page.choices(), ['All in one', 'Website 2', 'Support ' + waiting, 'Emails to approve 2', 'Job inbox']);
   page.document.querySelector('#message-switch [data-panel="inbox"]').click();
   assert.equal(page.panel(), 'inbox');
   assert.equal(location.hash, '#inbox', 'reloading the page opens the same list');
@@ -710,7 +710,7 @@ await section('Refresh on WhatsApp asks once for each press, and leaves the numb
   await page.until(() => /555 ?5555/.test(number.value), 'the number of the other owner');
 });
 
-// ---------- Employer emails (staff-mail.js, server/employer-mail.mjs) ----------
+// ---------- The job inbox (staff-mail.js, server/employer-mail.mjs) ----------
 await section('An employer email that is not clear: one press answers it, "This was wrong" takes it back, and a task of it opens the same box.', async () => {
   const mail = (number, why, roles, meeting = null) => {
     const id = String(number).repeat(32);
@@ -728,21 +728,27 @@ await section('An employer email that is not clear: one press answers it, "This 
   window.confirm = () => true;
   page.go('#employer-emails');
   const card = (id) => page.document.querySelectorAll('.em-card').find((item) => item.dataset.id === id);
-  await page.until(() => card(first), 'the emails');
-  assert.equal(page.choices().at(-1), 'Employer emails 2');
+  const line = (id) => page.document.querySelectorAll('#employer-emails-list button').find((item) => item.dataset.email === id);
+  await page.until(() => line(first), 'the emails');
+  assert.equal(page.choices().at(-1), 'Job inbox 2');
+  assert.match(line(first).textContent, /Northwind.*Data Analyst.*Email 3.*Needs an answer/);
+  line(first).click();
+  assert.equal(line(first).getAttribute('aria-current'), 'true');
   assert.match(card(first).textContent, /Northwind, Data Analyst.*Sender not proven.*We decided about your application\..*Gmail could not prove who sent it\. It reads like a no\./);
   assert.deepEqual(card(first).querySelectorAll('.em-answers button').map((item) => item.textContent), ['No', 'Interview', 'Test', 'Offer', 'They need something', 'Only a receipt', 'Nothing']);
   page.button('No', card(first)).click();
   await page.until(() => card(first)?.textContent.includes('The role is closed.'), 'the answer');
   assert.equal(status('em-one'), 'rejected');
   assert.ok(page.document.activeElement === card(first), 'the keyboard stays at the email');
-  await page.until(() => page.choices().at(-1) === 'Employer emails 1', 'the number on the switch');
+  await page.until(() => page.choices().at(-1) === 'Job inbox 1', 'the number on the switch');
   page.button('This was wrong', card(first)).click();
   await page.until(() => card(first)?.textContent.includes('took it back'), 'the way back');
   assert.equal(status('em-one'), 'submitted');
   page.button('Say what it says', card(first)).click();
   assert.ok(page.button('Offer', card(first)), 'and it can be answered again');
   // Which application: nothing is sent before one is chosen.
+  line(second).click();
+  assert.equal(card(first), undefined, 'one email is open at a time');
   page.requests.length = 0;
   page.button('Interview', card(second)).click();
   assert.match(card(second).textContent, /Choose which application it is about\./);

@@ -512,6 +512,47 @@ const PLAIN = { status: 'submitted', follow: day(2), interview: false, offer: fa
   console.log(`300 new emails: ${runs} runs. 25 mailboxes: ${ticks} runs, at most ${most} calls and ${slowest.toFixed(1)} ms with the database in it.`);
 }
 
+// ---------- 6b. More often than once an hour ----------
+{
+  // The real 5-minute job. Each mailbox is read once an hour at the latest, and every second run reads the one that waited longest. The clock is set here, so both kinds of run are seen.
+  const stamp = (id) => one("SELECT value FROM automation_state WHERE key = 'applydesk-mail:' || ?", id)?.value, clock = Date.now, SLOT = 300000, even = (Math.floor(clock() / SLOT / 2) + 4) * 2 * SLOT + 1000;
+  const boxes = list("SELECT candidate_id AS id FROM job_mailboxes WHERE disconnected_at IS NULL AND encrypted_token <> '' ORDER BY 1").map(({ id }) => id);
+  const set = (at, minutes, id) => { for (const one of id ? [id] : boxes) write("INSERT OR REPLACE INTO automation_state (key, value, updated_at) VALUES ('applydesk-mail:' || ?1, ?2, ?2)", one, new Date(at - minutes * 60000).toISOString()); };
+  const five = async (at, work = async (waits) => worker.scheduled({ cron: '*/5 * * * *' }, env, { waitUntil: (one) => waits.push(one) })) => {
+    const waits = [], real = globalThis.fetch;
+    let asked = 0;
+    globalThis.fetch = (...args) => { asked += 1; return real(...args); };
+    const past = new Date(at - 1).toISOString();
+    calls = 0; Date.now = () => at;
+    const RealDate = globalThis.Date;
+    globalThis.Date = class extends RealDate { constructor(...args) { super(...(args.length ? args : [at])); } };
+    try { await work(waits); await Promise.all(waits); } finally { globalThis.fetch = real; globalThis.Date = RealDate; Date.now = clock; }
+    return { all: calls + asked, read: boxes.filter((id) => stamp(id) >= past) };
+  };
+  for (let n = 0; n < 4; n += 1) { set(even, 3); await five(even); } // what else is due goes first
+  set(even, 10); const longest = boxes.at(-1); set(even, 20, longest);
+  const soon = await five(even);
+  assert.deepEqual(soon.read, [longest], 'the one that waited longest');
+  assert.ok(soon.all <= 50, 'calls: ' + soon.all);
+  set(even, 3); assert.deepEqual((await five(even)).read, [], 'not again after 3 minutes');
+  set(even, 20); assert.deepEqual((await five(even + SLOT)).read, [], 'the run between them leaves the room to everything else');
+  // The hourly follow-ups are done: else they go first in this run, and the mailboxes in the next one.
+  write("INSERT OR REPLACE INTO automation_state (key, value, updated_at) VALUES ('applydesk_mail_at', ?1, ?1)", new Date(even).toISOString());
+  set(even, 70); await five(even + SLOT);
+  assert.ok(boxes.some((id) => stamp(id) > new Date(even - 69 * 60000).toISOString()), 'and an hour is never passed over: ' + boxes.map(stamp));
+  // Refresh in the job inbox: two mailboxes in one press, the ones that waited longest, and not again within minutes.
+  const refresh = async (headers = mate, status = 200) => call('/api/staff/employer-emails/read', { headers, data: {} }, status);
+  set(clock(), 10); set(clock(), 30, longest);
+  assert.deepEqual([(await refresh()).read, stamp(longest) > iso(-1 / 1440)], [2, true]);
+  set(clock(), 1); assert.equal((await refresh()).read, 0);
+  await refresh(bookings, 403); await refresh(aoife, 403);
+  // Two at the same moment read a mailbox once.
+  set(clock(), 1); set(clock(), 30, longest);
+  assert.deepEqual((await Promise.all([refresh(), refresh()])).map(({ read }) => read).sort(), [0, 1]);
+  // The runs above were played up to 45 minutes ahead, and a mailbox remembers how far it was read: back to now, else the emails below lie before that.
+  write("UPDATE automation_state SET value = ?1 WHERE key LIKE 'applydesk-mail-cursor:%' AND value > ?1", iso(0));
+}
+
 // ---------- 7. Follow-ups follow the emails ----------
 {
   const chased = async () => { await read(); return list("SELECT title, notes FROM staff_tasks WHERE title LIKE 'Follow up: %' ORDER BY title"); };
@@ -580,6 +621,85 @@ const PLAIN = { status: 'submitted', follow: day(2), interview: false, offer: fa
   // Days until the first reply: sent five days ago, answered today.
   write("DELETE FROM application_updates WHERE candidate_id <> 'cara'"); write("UPDATE applications SET status = 'submitted', first_interview_at = NULL, first_offer_at = NULL WHERE match_id NOT IN (SELECT id FROM matches WHERE candidate_id = 'cara')");
   assert.ok([5, 6].includes((await call('/api/staff/overview')).totals.replyDays)); assert.ok([5, 6].includes((await inside.founder(env, iso(1))).replyDays));
+}
+
+// ---------- 9. The job inbox, and the whole email out of the customer's Gmail ----------
+{
+  const inboxOf = async (query, headers = mate, status = 200) => call('/api/staff/employer-emails?' + new URLSearchParams(query), { headers }, status);
+  const whole = async (id, status = 200, headers = mate) => call('/api/staff/employer-emails/' + row(id).id + '/whole', { headers }, status);
+  const everything = () => JSON.stringify(list("SELECT name FROM sqlite_master WHERE type = 'table'").map(({ name }) => list('SELECT * FROM "' + name + '"')));
+  const first = role('Zephyr Foods'), long = mail('talent@zephyrfoods.example', 'Interview invitation', 'We would like to invite you to an interview for the Data Analyst role.', { file: 'BEGIN:VCALENDAR', html: `<style>p{color:red}</style><p>Dear Aoife,</p>
+    <p>We would like to invite you to an interview for the Data Analyst role. Please tell us when you are free next week.</p><p>Bring the purple umbrella. <a class="b" href="https://talent.zephyrfoods.example/slots?a=1&amp;b=2">Choose a time</a></p><p>Your verification code is 482913.</p><a href="javascript:alert(1)">Press</a>` });
+  await read();
+  const got = await box(long);
+  assert.deepEqual([got.whole, got.answer, got.company], [true, 'interview', 'Zephyr Foods']);
+  opened.length = 0;
+  const before = everything(), { whole: letter } = await whole(long);
+  assert.match(letter.text, /Dear Aoife,.*Bring the purple umbrella\. Choose a time https:\/\/talent\.zephyrfoods\.example\/slots\?a=1&b=2/s);
+  assert.deepEqual([letter.links, letter.cut, letter.files, letter.from], [true, false, ['invite.ics'], 'Talent Team <talent@zephyrfoods.example>']);
+  assert.ok(!/482913|javascript:|color:red|<p>/.test(letter.text) && letter.text.includes('[code hidden]'), letter.text);
+  // It is asked for at Gmail each time. Here only one line is new, who opened it, and no word of the email.
+  assert.deepEqual(opened, [long]);
+  assert.ok(!everything().includes('purple umbrella') && !before.includes('purple umbrella'));
+  assert.equal(list("SELECT actor_email AS who FROM staff_activity WHERE action = 'Employer email opened' AND candidate_id = 'aoife'").length, 1);
+  assert.equal(everything().length - before.length < 600, true, 'nothing else is written');
+  // Nobody proved who sent it: the words stay, and of a link only its site.
+  role('Yonder Labs'); const forged = mail('talent@yonderlabs.example', 'Your application', 'Unfortunately, you have not been selected for the Data Analyst role at Yonder Labs. Read more: https://evil.example/login?x=1', { proven: false });
+  await read();
+  const { whole: doubt } = await whole(forged);
+  assert.deepEqual([doubt.links, /https?:/.test(doubt.text), doubt.text.includes('evil.example'), doubt.text.includes('login')], [false, false, true, false]);
+  // Gmail does not answer, or somebody deleted the email there: said in words, and nothing is lost here.
+  broken = 500; assert.match((await whole(long, 503)).error, /Gmail did not answer/); broken = null;
+  const kept = inbox.get('aoife'); inbox.set('aoife', kept.filter(({ id }) => id !== long));
+  assert.match((await whole(long, 404)).error, /not in the Gmail any more/);
+  inbox.set('aoife', kept);
+  // It came by forwarding: only the sentences are here, and Gmail is not asked.
+  write("UPDATE employer_mails SET message_id = 'cf-1' WHERE message_id = ?", forged);
+  assert.equal((await box('cf-1')).whole, false);
+  assert.match((await whole('cf-1', 409)).error, /came by forwarding/);
+  write("UPDATE employer_mails SET message_id = ? WHERE message_id = 'cf-1'", forged);
+  // Who may: the team that does the applications. A customer and "Bookings" never, and nobody writes to that address.
+  await whole(long, 403, aoife); await whole(long, 403, bookings);
+  await call('/api/staff/employer-emails/' + row(long).id + '/whole', { headers: mate, data: { a: 1 } }, 405);
+  await call('/api/staff/employer-emails/' + 'f'.repeat(32) + '/whole', { headers: mate }, 404);
+  write("INSERT INTO service_deletion_requests VALUES ('aoife', ?)", iso(0));
+  assert.ok((await whole(long, 409)).error);
+  write('DELETE FROM service_deletion_requests');
+  assert.equal(everything().includes('purple umbrella'), false);
+
+  // The list: one kind or all of them, newest first, 40 at once, for one customer, and by words that stand anywhere in it.
+  write('DELETE FROM employer_mails');
+  const kinds = ['ask', 'interview', 'test', 'offer', 'needs', 'no', 'undone'];
+  for (let n = 0; n < 91; n += 1) {
+    const kind = kinds[n % 7], state = ['ask', 'undone'].includes(kind) ? kind : 'done';
+    write(`INSERT INTO employer_mails (id, candidate_id, message_id, application_id, choices_json, sender, subject, received_at, said, label, why, state, answer, decided_by, decided_at, created_at) VALUES (?1, ?2, ?3, ?4, ?5, 'talent@zephyrfoods.example', ?6, ?7, 'Words.', 'other', 'unclear', ?8, ?9, ?10, ?11, ?7)`,
+      n.toString(16).padStart(32, '0'), n % 13 ? 'aoife' : 'bob', 'list-' + n, n % 13 ? 'a-' + first : null, JSON.stringify(n % 13 ? ['a-' + first] : []), 'Letter ' + n, iso(-1 - Math.floor(n / 2) / 100), state, state === 'done' ? kind : null, state === 'ask' ? null : 'mate@example.com', state === 'ask' ? null : iso(0));
+  }
+  const seen = []; let next = '', rounds = 0;
+  do { const answer = await inboxOf({ box: 'all', ...(next ? { before: next } : {}) }); seen.push(...answer.emails.map(({ subject }) => subject)); next = answer.next; rounds += 1; assert.equal(answer.count, 13); } while (next);
+  assert.deepEqual([rounds, seen.length, new Set(seen).size], [3, 91, 91], 'each one once, also when two came in the same moment');
+  for (const kind of kinds.slice(0, 6)) assert.deepEqual([...new Set((await inboxOf({ box: kind })).emails.map((one) => one.state === 'ask' ? 'ask' : one.answer))], [kind]);
+  // Nobody chose yet: what waits. When nothing waits, all of them.
+  const start = await inboxOf({ box: 'first' });
+  assert.deepEqual([start.box, start.emails.length, start.emails.every(({ state }) => state === 'ask')], ['ask', 13, true]);
+  write("UPDATE employer_mails SET state = 'done', answer = 'nothing' WHERE state = 'ask'");
+  const calm = await inboxOf({ box: 'first' });
+  assert.deepEqual([calm.box, calm.emails.length, calm.count], ['all', 40, 0]);
+  write("UPDATE employer_mails SET state = 'ask', answer = NULL WHERE answer = 'nothing'");
+  const bobs = await inboxOf({ box: 'all', customer: 'bob' });
+  assert.deepEqual([bobs.emails.length, new Set(bobs.emails.map(({ candidateId }) => candidateId)).size, typeof bobs.customer], [7, 1, 'string']);
+  assert.deepEqual((await inboxOf({ box: 'all', find: 'zephyr LETTER 17' })).emails.map(({ subject }) => subject), ['Letter 17']);
+  assert.deepEqual((await inboxOf({ box: 'all', find: "100% _ ' none" })).emails, []);
+  calls = 0; await inboxOf({ box: 'all', find: 'letter', customer: 'aoife' });
+  assert.ok(calls <= 8, 'calls: ' + calls);
+  for (const query of [{ box: 'every' }, { box: '' }, { box: 'toString' }, { box: 'all', before: '1 OR 1=1' }, { box: 'all', find: 'x'.repeat(101) }]) await inboxOf(query, mate, 422);
+  await inboxOf({ box: 'all' }, bookings, 403); await inboxOf({ box: 'all' }, aoife, 403);
+  // Google took the permission back: the sentences stay and the page says why there is no more.
+  write("INSERT INTO employer_mails (id, candidate_id, message_id, application_id, choices_json, sender, subject, received_at, said, label, why, state, created_at) VALUES (?1, 'aoife', ?2, ?3, ?4, 'talent@zephyrfoods.example', 'Interview invitation', ?5, 'Words.', 'interview', 'unclear', 'ask', ?5)", 'e'.repeat(32), long + '-again', 'a-' + first, JSON.stringify(['a-' + first]), iso(0));
+  broken = 'token';
+  assert.match((await call('/api/staff/employer-emails/' + 'e'.repeat(32) + '/whole', { headers: mate }, 409)).error, /not connected any more/);
+  broken = null;
+  assert.equal((await call('/api/staff/employer-emails/' + 'e'.repeat(32), { headers: mate })).email.whole, false);
 }
 
 console.log('Passed: an employer’s email moves the job once, what is not clear waits for a person, one press for each answer, taking it back, nothing is lost, follow-ups follow the emails, and the numbers are the same everywhere.');

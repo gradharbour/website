@@ -74,7 +74,7 @@ function block(pane, first) {
     const connect = can && (data.secret || !data.secretLost) ? press(open ? 'Close the steps' : done ? 'Show the steps' : data.googleSet ? 'Use forwarding' : 'Connect', 'connect', async () => {
       if (!open && !data.secret) await send('/address', 'POST', { again: false });
       open = !open;
-    }, { class: 'button ' + (open || done || ask || asked ? 'secondary' : 'primary') + ' compact', 'aria-expanded': String(open) }) : null;
+    }, { class: 'button ' + (open || done || ask || asked || data.by === 'google' ? 'secondary' : 'primary') + ' compact', 'aria-expanded': String(open) }) : null;
     const renew = can && (data.secret || data.secretLost) ? press('New secret address', 'renew', async () => {
       if (!window.confirm('Make a new secret address? The old one stops at once, and the forwarding has to be set again in the mailbox.')) return;
       await send('/address', 'POST', { again: true });
@@ -90,6 +90,7 @@ function block(pane, first) {
       await send('/google', 'DELETE');
       pane.say(data.revoked ? 'Disconnected. Google has taken our access back too.' : 'Disconnected here. Google did not answer: the customer can also remove our access in their Google account.');
     }) : null;
+    const inbox = pane.can.has('ops') && data.heardAt ? el('a', { class: 'button secondary compact', href: '#employer-emails?customer=' + encodeURIComponent(pane.id), text: 'Read the job emails' }) : null;
     const heading = el('h3', { text: 'Job mailbox', tabindex: '-1' }, helpButton('job-mailbox'));
     box.replaceChildren(...[el('div', { class: 'cd-ws-row' }, heading, chip(data.word, data.state === 'asked' && mail?.state === 'wrong' ? 'warn' : mailboxTone(data.state))),
       facts([['Address', data.address], mail && ['Connect email', mail.word + ', ' + when(mail.at)], ['Last mail heard', data.heardAt ? when(data.heardAt) : 'None yet'], ['Can send', data.canSend ? 'Yes' : 'No'], data.helper && ['Helper last heard', data.helper.heardAt ? when(data.helper.heardAt) : 'Not yet']]),
@@ -98,12 +99,13 @@ function block(pane, first) {
       data.state === 'stopped' ? note('Google does not let us read this Gmail any more. An email asked the customer to connect it again.') : null,
       mail?.state === 'wrong' ? note('The customer chose another Gmail. Nothing was connected. They need ' + data.address + '.') : null,
       data.googleSet && data.left && data.by !== 'google' && !data.deleting ? note('No connect email now: ' + data.left) : null,
-      data.state === 'silent' ? note('Applications went out in the last 14 days, and no mail came. Look in the mailbox whether the forwarding is still on.') : null,
+      offer && !reads && !mail && data.self ? note('The connect email goes out by itself when applying starts. You can also send it now.') : null,
+      data.state === 'silent' ? note(data.by === 'google' ? 'Applications went out in the last 14 days, and no email about them came yet. We go on looking.' : 'Applications went out in the last 14 days, and no mail came. Look in the mailbox whether the forwarding is still on.') : null,
       data.deleting ? note('This customer asked us to delete the account. Nothing is connected any more.') : !data.ready ? note('The place for secrets is not set up yet, so nothing can be connected here.') : null,
       data.googleSet || data.deleting ? null : note('Google connection is not set up yet. Use forwarding.'),
       data.secretLost && can ? note('The secret address cannot be read any more. Make a new one.') : null,
       data.asked ? stranger() : null, data.on || data.deleting || (data.googleSet && !open) ? null : switchOn(),
-      el('div', { class: 'cd-ws-actions' }, ask, connect, renew, back, end), open && data.secret && can ? steps() : null].filter(Boolean));
+      el('div', { class: 'cd-ws-actions' }, ask, inbox, connect, renew, back, end), open && data.secret && can ? steps() : null].filter(Boolean));
     if (focus) (box.querySelector('[data-id="' + focus + '"]') || heading).focus({ preventScroll: true });
     return heading;
   }
