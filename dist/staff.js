@@ -183,6 +183,10 @@ const LATER = {
   'hiring-contacts': () => import('/staff-outreach.js'),
 };
 const isRead = new Set();
+// The mouse on its name, or the keyboard: the browser fetches the script already, so the page opens at once. It does not run before it is opened.
+for (const [name, read] of Object.entries(LATER)) for (const type of ['pointerenter', 'focus']) document.querySelector(`#staff-tabs a[href="#${name}"]`)?.addEventListener(type, () => {
+  if (!isRead.has(name)) for (const [, href] of String(read).matchAll(/import\(["'`]([^"'`]+)["'`]\)/g)) if (!document.head.querySelector(`link[href="${href}"]`)) document.head.append(Object.assign(document.createElement('link'), { rel: 'prefetch', as: 'script', href }));
+}, { once: true });
 let contactAsked = null; // somebody pressed "Open in Contacts" before Contacts was there
 document.addEventListener('gh:open-contact', (event) => { if (!isRead.has('contacts')) contactAsked = event.detail; });
 

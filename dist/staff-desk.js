@@ -371,6 +371,25 @@ export function keepPlace(box, draw) {
   (now?.querySelectorAll(PRESSED)[place] || now?.querySelector(PRESSED))?.focus({ preventScroll: true });
 }
 
+// A line that is finished folds away instead of jumping out of the list. Asked before the list is drawn anew; what it gives is called after.
+// Only a picture of the line folds: nobody can press it, and a list drawn anew meanwhile simply takes it away.
+export function foldAway(line) {
+  const next = line?.nextElementSibling?.dataset.id, list = line?.parentElement;
+  if (!next || matchMedia('(prefers-reduced-motion: reduce)').matches) return () => {};
+  const height = line.offsetHeight, shadow = line.cloneNode(true), box = list.closest('.portal-panel');
+  for (const part of [shadow, ...shadow.querySelectorAll('*')]) for (const name of ['id', 'data-id', 'popovertarget']) part.removeAttribute(name);
+  shadow.inert = true;
+  shadow.setAttribute('aria-hidden', 'true');
+  return () => {
+    const below = box && cardOf(box, next);
+    if (!below || !height) return null;
+    below.before(shadow);
+    const folding = shadow.animate([{ height: height + 'px', opacity: 1, overflow: 'hidden' }, { height: height + 'px', opacity: 0, overflow: 'hidden', translate: '12px 0', offset: .4 }, { height: 0, minHeight: 0, paddingBlock: 0, opacity: 0, overflow: 'hidden', translate: '12px 0' }], { duration: 280, easing: 'cubic-bezier(.3, .7, .2, 1)', fill: 'forwards' });
+    folding.onfinish = folding.oncancel = () => shadow.remove();
+    return new Promise((done) => { setTimeout(done, 280); }); // the list is drawn anew after it, not in the middle of it
+  };
+}
+
 // ---------- Long columns ----------
 // A column of cards, or a timeline, shows its first entries and the rest on request. One entry over the limit shows in full, because a
 // button would take the same room. key: what was opened stays open when the list is drawn again. wrap: the button as one more entry.

@@ -160,18 +160,20 @@
 <section class="portal-panel aq-panel" id="aq-root"></section>
 </div>
 <div class="s-view" id="hiring-contacts" data-need="ops" hidden>
-<div class="hp-line"><div class="or-bar" id="outreach-bar"></div><span data-help="hr-emails"></span></div>
+<h2 class="lk-title" data-help="hr-emails">Hiring contacts</h2>
+<div class="or-bar" id="outreach-bar"></div>
 <section class="portal-panel" id="outreach-panel" aria-label="HR emails"></section>
 <section class="portal-panel is-off" id="hc-root" aria-label="By role"></section>
 </div>
 <div class="s-view" id="messages" data-need="bookings" hidden>
+<h2 class="lk-title" data-help="messages">Messages</h2>
 <div class="hp-line"><div class="crm-seg crm-switch" id="message-switch" role="group" aria-label="Messages to show">
   <button type="button" data-panel="unified-inbox" aria-pressed="true"><span class="crm-long">All in one</span><span class="crm-short">All</span></button>
   <button type="button" data-panel="enquiries" aria-pressed="false"><span>Website</span><span class="crm-col-count" hidden></span></button>
   <button type="button" data-panel="inbox" aria-pressed="false" data-need="ops" hidden><span>Support</span><span class="crm-col-count" hidden></span></button>
   <button type="button" data-panel="mail-drafts" aria-pressed="false" data-need="ops" hidden><span class="crm-long">Emails to approve</span><span class="crm-short">Approve</span><span class="crm-col-count" hidden></span></button>
   <button type="button" data-panel="employer-emails" aria-pressed="false" data-need="ops" hidden><span class="crm-long">Employer emails</span><span class="crm-short">Employers</span><span class="crm-col-count" hidden></span></button>
-</div><span data-help="messages"></span></div>
+</div></div>
 <section class="portal-panel" id="unified-inbox" aria-label="All in one" data-need="bookings" hidden></section>
 <section class="portal-panel is-off" id="enquiries" aria-labelledby="enquiries-title">
   <h2 id="enquiries-title">Website</h2><p>Every form on the website. Answer in Gmail or on WhatsApp, then press Mark replied.</p>
@@ -229,6 +231,7 @@
 <section class="portal-panel" id="task-work">
   <h2 data-help="tasks">Tasks</h2><p>Open a task to change it<span class="crm-drag" id="task-drag">, or drag it to another column</span>.</p>
   <button class="button primary" id="new-task" type="button">New task</button>
+  <button class="button secondary compact lk-refresh" id="refresh-tasks" type="button">Refresh</button>
   <form class="crm-toolbar" id="task-filters" role="search" aria-label="Filter tasks">
     <div class="crm-seg crm-stay" id="task-views" role="group" aria-label="Show tasks as"><button type="button" data-view="board" aria-pressed="true">Board</button><button type="button" data-view="list" aria-pressed="false">List</button><button type="button" data-view="calendar" aria-pressed="false">Calendar</button></div>
     <label class="crm-grow">Search<input type="search" id="task-search" maxlength="100" autocomplete="off"></label>
@@ -237,7 +240,7 @@
       <span class="crm-custom" id="task-due-custom" hidden><label>From<input type="date" id="task-due-from" min="2020-01-01" max="2100-12-31"></label><label>To<input type="date" id="task-due-to" min="2020-01-01" max="2100-12-31"></label></span></div>
     <label>Project<select id="task-project"></select></label>
   </form>
-  <div class="crm-row"><p id="task-counts" class="crm-counts"></p><button class="button secondary compact lk-refresh" id="refresh-tasks" type="button">Refresh</button></div>
+  <div class="crm-row"><p id="task-counts" class="crm-counts"></p></div>
   <p id="task-feedback" class="portal-feedback" role="status" tabindex="-1" hidden></p>
   <div id="task-board" class="crm-board" role="group" aria-label="Tasks by status"></div>
   <div id="task-calendar" role="group" aria-label="Task calendar" hidden></div>

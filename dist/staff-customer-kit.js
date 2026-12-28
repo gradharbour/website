@@ -146,6 +146,7 @@ let drops = 0;
 export function drop(label, kids, { name = '', quiet = false, form = false } = {}) {
   const pop = el('div', { class: 'cd-pop' + (form ? ' is-form' : ''), popover: 'auto', id: 'cd-pop-' + ++drops });
   const opener = el('button', { type: 'button', class: quiet ? 'cd-drop is-quiet' : 'button secondary compact cd-drop', popovertarget: pop.id, 'aria-label': name || null }, label);
+  if (label === '…') opener.classList.add('is-dots'); // three dots alone: a round button (staff-look.css)
   const close = hang(pop, opener, () => pop.replaceChildren(...[typeof kids === 'function' ? kids() : kids].flat().filter(Boolean)));
   // A choice closes the list; a press on its plain text does not.
   pop.addEventListener('click', (event) => { if (event.target.closest('a, button')) close(); });

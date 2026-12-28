@@ -129,7 +129,7 @@ const OBJECTS = {
 function frame() {
   objects.append(...Object.entries(OBJECTS).map(([key, { label }]) => el('button', { type: 'button', 'data-object': key, text: label,
     onclick: () => { state.object = key; show(); } })));
-  root.append(el('h2', { id: 'contacts-title', class: 'c-sr', text: 'Contacts' }), el('div', { class: 'ct-head' }, objects, helpButton('contacts'), counts, actions), feedback, body);
+  root.append(el('div', { class: 'ct-head' }, el('h2', { id: 'contacts-title', class: 'lk-title' }, 'Contacts ', helpButton('contacts')), counts, actions), objects, feedback, body);
 }
 
 function show() {

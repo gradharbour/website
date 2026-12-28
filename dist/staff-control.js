@@ -465,6 +465,9 @@ function show({ customer = '', state = '', page = '' } = {}) {
     byId('control-views').querySelectorAll('button')[[...VIEWS.map(([name]) => name)].indexOf(id)].focus({ preventScroll: true });
     currentTarget.blur?.();
   } }))));
+  // On a phone the row slides: the chosen part is brought into sight.
+  const views = byId('control-views').firstChild, chosen = views.querySelector('[aria-pressed="true"]');
+  if (chosen && views.scrollWidth > views.clientWidth) views.scrollLeft = chosen.offsetLeft - views.offsetLeft - (views.clientWidth - chosen.offsetWidth) / 2;
   say(feedback, '');
   s.runs = null;
   if (s.view === 'customers') { if (s.rows) { paint(); follow(); } else load(); }

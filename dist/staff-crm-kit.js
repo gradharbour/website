@@ -301,7 +301,8 @@ export function draggable(card, id) {
   card.addEventListener('dragstart', (event) => {
     event.dataTransfer.effectAllowed = 'move';
     event.dataTransfer.setData('text/plain', id);
-    card.classList.add('is-dragging');
+    card.classList.add('is-dragging', 'is-lifted'); // lifted: only for the picture the browser takes now and carries under the mouse
+    requestAnimationFrame(() => card.classList.remove('is-lifted'));
   });
   card.addEventListener('dragend', () => card.classList.remove('is-dragging'));
 }

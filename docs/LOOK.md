@@ -36,3 +36,16 @@ A new colour every day is on from the start, on Operations and on the customer's
 - `check-staff-scroll`: nothing is cut off or covered, on five screen sizes.
 - `check-charts`: the graphs. `check-ops-look` and `check-staff-pages`: every page.
 - `check-customer-look`: the customer's dashboard keeps its own look.
+
+## The rules every page of Operations follows
+
+They come from the design videos Akshay chose (December 2026). Keep them when a page is added or changed; most stand at the end of `dist/staff-look.css`.
+
+1. **One large title** per page, 28 px (24 on a phone): `class="lk-title"`, or the first `h2` of the first panel. The titles of the panels under it are 21 px.
+2. **The main button is at the right of the title**, on every screen, with Refresh beside it.
+3. **Tabs stand in one row.** On a phone the row slides and the chosen tab is brought into sight. They never wrap.
+4. **An empty place says what to do next.** A conversation nobody has opened shows a speech bubble and one sentence.
+5. **Inner corners fit the card**: the corner of the card minus the space between, never under half of it. Boxes to type in have 12 px.
+6. **Three dots alone** are a round button: `drop('…', …)` in `staff-customer-kit.js` does it.
+7. **Calm movement**: numbers roll in, a finished line folds away (`foldAway` in `staff-desk.js`), a dragged card lifts. All of it stops when the device asks for less motion.
+8. **Pages open at once**: the script of a page is fetched when the mouse or the keyboard reaches its name in the menu (`LATER` in `staff.js`).

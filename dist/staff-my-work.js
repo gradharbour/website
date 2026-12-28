@@ -8,7 +8,7 @@ import { api } from '/portal-shared.js';
 import { REASONS } from '/staff-apply-queue-rules.js';
 import { chip, dayLabel, daysSince, dublinDay, el, firstLoad, openCustomer, teamChanged, whenStaffReady } from '/staff-crm-kit.js';
 import { drop, plural } from '/staff-customer-kit.js';
-import { inUse, isOld, onScreen, onTabOpen, pause, shortWhen, timeOf, whenFree } from '/staff-desk.js';
+import { cardOf, foldAway, inUse, isOld, onScreen, onTabOpen, pause, shortWhen, timeOf, whenFree } from '/staff-desk.js';
 import { canGive, giveItems, givesWork, hasDue, keepNext, openDue, openGive, paintWorkBar, workLater, workName, workToast } from '/staff-give.js';
 import { helpButton } from '/staff-help.js';
 import { openWorkSettings } from '/staff-work-settings.js';
@@ -255,12 +255,14 @@ function outcome(item, status, words) {
 }
 async function taskDone(item) {
   const save = (status, updatedAt) => api('/api/staff/tasks/' + encodeURIComponent(item.id), { method: 'PATCH', data: { status, updatedAt } });
-  const back = take(item), key = keyOf(item);
+  const key = keyOf(item), fold = foldAway(cardOf(root, key)), back = take(item);
   leaving.add(key);
   own.counts.done += 1;
   paint();
+  const folded = fold();
   try {
     const saved = await save('done', item.version);
+    await folded;
     leaving.delete(key);
     send('gh:task-saved', { created: '' });
     workToast('Done: ' + item.title, { undo: async () => { const { updatedAt } = await save(item.step, saved.updatedAt); item.version = updatedAt; own.counts.done -= 1; back(); paint(); send('gh:task-saved', { created: '' }); } });
