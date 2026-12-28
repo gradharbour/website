@@ -226,6 +226,7 @@ What the tool sends:
 | `settings` | with the first and the last beat of a run: `{unknown, more}`, what only one side knows. `unknown`: keys of our list this version does not know (it is older and works without them). `more`: `[{key, name}]`, settings of the tool that are not in our list (it is newer). At most 20 of each. Left out: nothing changes. Control shows the plain names with "New" |
 | `since` | the `since` of the last answer, or the `logId` of the roster |
 | `take` | how many orders it wants to hold, 0 to 5 (5 when left out) |
+| `forms` | `too`: also an order `answers`, before all others. `only`: nothing but that, for a computer in the middle of other work; `take` then counts only these. Left out: an older tool, it gets none |
 | `runs` | up to 8, one for each person: `{runId, candidateId, email, orderId?, settingsRev?, startedAt?, step, done, total, note, steps, waits}`. `runId` is made by the tool, 8 to 64 of letters, digits, `.`, `_` and `-`, the same on every repeat. `step`: `find`, `shortlist`, `open-check`, `read`, `evaluate`, `write`, `build`, `check`, `letter`, `push`. `note` up to 200 characters. `steps` `[{step,at,seconds,count}]`, the last 40 are kept. `waits` `[{kind,matchId,text}]`, up to 20, `kind` `fact`, `form`, `cv`, `status`, `login` or `other` |
 | `orders` | the orders it finished: `[{id, state, message, runId?}]` with `state` `done` or `failed` |
 
@@ -242,7 +243,7 @@ What comes back:
 Orders for one role come before those of "Write all waiting CVs again". An order is held for 15 minutes and every beat makes that longer. One that lapses goes back to waiting and fails after the third
 time; one that nobody takes within 24 hours expires. One run works for each person. A run that does not beat for 20 minutes gives
 way to a new one. Kinds: `run` (a full run), `find`, `cv` and `letter` (for the role `matchId`), `open-check`, `score`
-(a link), `edit` (changed words of a CV) and `prepare` (a page to prepare an interview), see below. No order can apply, log in, send an email or approve.
+(a link), `edit` (changed words of a CV), `prepare` (a page to prepare an interview) and `answers` (the open questions of a form), see below. No order can apply, log in, send an email or approve.
 
 ### Orders with papers
 
@@ -257,6 +258,11 @@ tool on that computer is older and does not know the order.
 | `score` | `{link}`: an https address of a public page. `matchId` is a mark made from the link, so the same link is open once for a customer | `{link,score,title,company,location,titleFits,fits,facts,missing}`: the score of the customer's own CV, 0 to 100, the words of the advert that stand in it, the words only their facts have, and the words that are nowhere. Nothing is put on a list |
 | `edit` | `{cvId,text,lines}`: the newest CV of the role, its whole text with the changed words, and only the changed lines `{n,text}` | First the new version comes with `PUT /api/agent/cv`, then `done`. When a check does not pass: `failed` with a `message` and `{lines:[{line,why}],checks:[{name,note}]}`, the lines that stand in no fact and the checks that failed |
 | `prepare` | `{role,company,link,cv,version}`: the role, the text of the CV that was sent, and the version of the page the team saw | `{questions,examples,ask,know}`: four texts, one point in a line. The page is a draft: the customer sees it when a teammate shows it |
+
+| `answers` | `{role,company,advert,facts,known,questions:[{id,question,kind,options}]}`: a form that is open in the cloud browser and what it asks. Such an order also has `email` in the beat | `{answers:[{id,answer,proof}]}`: only what a line of the facts proves; the rest is left out and a teammate is asked. An option has to be one of the options |
+
+After an `answers` order the tool calls `POST /api/agent/orders/:id/go-on` `{candidateId,email}`: the browser fills in the rest of the form. This can take two minutes. When nobody calls it, the
+5-minute job asks a teammate.
 
 `GET /api/agent/orders/:id` also says `made` for an `edit`: true when the new version arrived already, for a tool that lost the answer.
 `done` without a new version is refused (`409`), and so is a CV for an `edit` when the role got a newer version in the meantime. `cv`

@@ -122,7 +122,8 @@ Leave it out and write why:
 Take it from GradHarbour's Apply queue: a "Not for me" of the customer shows only there.
 1. Use the saved answers exactly: name, email, phone, address, pay, notice, first day, permission, diversity. "How did you hear about this job": the place where the role was found, or "Company website" or "Online job board" when the form does not name it. Diversity: "Prefer not to say", unless the customer wants to answer it.
 2. **Every answer is true.** "No" when the customer does not have it. Years are the real number. Never "Yes" to pass a filter. The job title is the plain real one.
-3. A question that no saved answer covers and only the customer can answer (an opinion, "how have you used AI", convictions, anything personal): stop, and ask them (U).
+3. A question that no saved answer covers and only the customer can answer (an opinion, "how have you used AI", convictions, anything personal): stop, and ask them (U). In the cloud browser the AI answers first: only what a line of the confirmed facts proves, and that line is shown beside the form. The rest is asked. Consent, health, convictions and relatives are always for a person.
+   A PPS number, a passport or bank details are never asked of a customer and never filled in: no application needs them. An optional box stays empty; when a form insists, tell the team (U).
 4. **Long text** comes from the confirmed facts, as the customer speaks, 220 to 300 words for a letter. Put it into the field at once, not key by key: LinkedIn loses letters. Read it back.
 5. A letter only when the form asks for one, or as the team set it.
 6. Tick only the consent that the form needs. Take the tick away from "follow company" and from marketing.
@@ -181,3 +182,4 @@ A founder (Akshay or Deepak) or Akash says "change the rule about X". The rule i
 - 2026-12-25: Moved here from `apply-desk/PLAYBOOK.md`, with the new commands. Sign-ins, accounts, codes and CAPTCHAs are the team's and not the customer's. The lowest scores are settings. SmartRecruiters is not read by a program.
 - 2026-12-27: The hourly command also reads the career pages of big employers (Deepak: use how career-ops searches for jobs). The rules of the writer ask for proof behind every verb.
 - 2026-12-27: The hourly command finds every employer that has a job for our customers now, not only those on our lists (Deepak: the way of career-ops, made to fit ApplyJet in GradHarbour). The best fit comes first and not the newest, a title may have another name for the same work, and one that is two levels off is left out.
+- 2026-12-28: The AI answers the questions of a form from the confirmed facts, with proof, and a person is asked only for the rest (Akshay). A PPS number is never asked: applying does not need it (Akshay).

@@ -16,9 +16,9 @@ const went = new Map(); // matchId -> [tone, text, small] of the forms that went
 
 const today = () => new Date().toISOString().slice(0, 10);
 const rolesOf = (questions) => [...new Map(questions.flatMap(({ roles }) => roles).map((role) => [role.matchId, role])).values()];
-// The words for "Ask the customer", at most the 500 letters that email takes. Consent and what is only typed in the live view are not among them.
+// The words for "Ask the customer", at most the 500 letters that email takes. Consent is not among them.
 function askedText(matchId) {
-  const words = known.flatMap(({ questions }) => questions).filter(({ kind, roles }) => !['live', 'consent'].includes(kind) && roles.some((role) => role.matchId === matchId)).map(({ question }) => '- ' + question);
+  const words = known.flatMap(({ questions }) => questions).filter(({ kind, roles }) => kind !== 'consent' && roles.some((role) => role.matchId === matchId)).map(({ question }) => '- ' + question);
   let text = 'The application form asks:';
   for (const line of words) if (text.length + line.length < 499) text += '\n' + line;
   return words.length ? text : '';
@@ -36,7 +36,6 @@ function questionBox(question, several, changed) {
   drafts.set(id, draft);
   const say = (answer) => { draft.answer = answer; changed(); };
   const names = several ? roles.map(({ company }) => company).join(', ') : '';
-  if (kind === 'live') return el('div', { class: 'fq-q' }, el('strong', { text: question.question }), el('p', { class: 'cd-ws-sub', text: 'Type this one in the live view' + (names ? ' of ' + names : '') + '. It is never kept here.' }));
   // Under the answer, on one line: which forms ask it, and whether the next ones get the same answer.
   const about = names || keep ? el('div', { class: 'fq-about' }, keep ? el('label', { class: 'fq-keep' }, el('input', { type: 'checkbox', checked: draft.keep, onchange: ({ target }) => { draft.keep = target.checked; } }), 'Use it for later forms too') : null, names ? el('small', { text: names }) : null) : null;
   const buttons = (type, choices, chosen, onchange) => el('fieldset', { class: 'fq-q' }, el('legend', { text: kind === 'consent' ? 'The form asks you to agree: ' + question.question : question.question }),
@@ -78,20 +77,20 @@ export function questionsBox({ only = null } = {}) {
     // Somebody is typing: the cards wait until the box is left.
     if (cards.contains(document.activeElement) && /^(?:text|number|date|)$/.test(document.activeElement.getAttribute('type') || '') && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) { later = true; return tellNews(); }
     [drawn, later] = [now, false];
-    const count = list.reduce((sum, { questions }) => sum + questions.length, 0), live = list.every(({ questions }) => questions.every(({ kind }) => kind === 'live'));
+    const count = list.reduce((sum, { questions }) => sum + questions.length, 0);
     title.textContent = count ? 'Forms ask for ' + plural(count, 'answer') : 'Forms';
-    print.textContent = count && !live ? 'The saved details do not say this. Tap the answers and the forms go on by themselves.' : '';
+    print.textContent = count ? 'The saved details do not say this. Tap the answers and the forms go on by themselves.' : '';
     print.hidden = !print.textContent;
     cards.replaceChildren(...list.map((customer, index) => cardOf(customer, opened.get(customer.id) ?? !index)));
     tellNews();
   }
 
   function cardOf(customer, open) {
-    const { questions } = customer, roles = rolesOf(questions), asked = questions.filter(({ kind }) => kind !== 'live');
-    const answered = () => asked.filter(({ id }) => drafts.get(id)?.answer);
+    const { questions } = customer, roles = rolesOf(questions);
+    const answered = () => questions.filter(({ id }) => drafts.get(id)?.answer);
     const said = el('p', { class: 'cd-said', role: 'alert', hidden: true });
     const save = el('button', { type: 'submit', class: 'button primary compact' });
-    const paint = () => { const count = answered().length; save.disabled = !count; save.textContent = count && count < asked.length ? 'Save ' + count + ' of ' + asked.length : 'Save and go on'; };
+    const paint = () => { const count = answered().length; save.disabled = !count; save.textContent = count && count < questions.length ? 'Save ' + count + ' of ' + questions.length : 'Save and go on'; };
     const form = el('form', { class: 'fq-form', novalidate: true, onsubmit: async (event) => {
       event.preventDefault();
       const sent = answered();
@@ -107,7 +106,7 @@ export function questionsBox({ only = null } = {}) {
         await goOn(customer, roles, answer);
       } catch (error) { said.textContent = error.message; said.hidden = false; paint(); }
     } }, questions.map((question) => questionBox(question, roles.length > 1, paint)), said,
-    el('div', { class: 'fq-foot' }, asked.length ? save : null, el('span', { class: 'cd-ws-sub' }, 'Open ', roles.flatMap((role, index) => [index ? ', ' : '', openRole(role)]))));
+    el('div', { class: 'fq-foot' }, save, el('span', { class: 'cd-ws-sub' }, 'Open ', roles.flatMap((role, index) => [index ? ', ' : '', openRole(role)]))));
     paint();
     const card = el('details', { class: 'fq-card', 'data-customer': customer.id, open }, el('summary', {}, el('strong', { text: customer.name }), el('span', { class: 'cd-ws-sub', text: roles.map(({ company }) => company).join(', ') }), chip(plural(questions.length, 'question'), 'warn')), form);
     card.addEventListener('toggle', () => opened.set(customer.id, card.open));
@@ -130,7 +129,8 @@ export function questionsBox({ only = null } = {}) {
       try {
         const { session } = await api(BASE + encodeURIComponent(matchId) + '/cloud/' + how, { method: 'POST', data: {}, timeout: CLOUD_WAIT });
         went.set(matchId, session.state === 'review' ? ['good', at.company + ': the form is filled', 'Look at it before anything is sent.', at]
-          : session.pauseReason === 'unreadable' ? ['warn', at.company + ' asks for something more', '', at]
+          : session.answering ? ['now', at.company + ' asks more, the AI answers it', 'You are asked only for what the customer’s facts do not say.', at]
+            : session.asks ? ['warn', at.company + ' asks for something more', '', at]
             : session.pauseReason ? ['warn', at.company + ' needs a person', REASONS[session.pauseReason] || '', at] : ['good', at.company + ' went on', '', at]);
       } catch (error) { went.set(matchId, ['bad', at.company + ' did not go on', error.message, at]); }
       tellNews();
@@ -141,8 +141,8 @@ export function questionsBox({ only = null } = {}) {
 
   box.addEventListener('focusout', () => setTimeout(() => { if (later) draw(); }));
   box.textFor = askedText;
-  // Whether this role's form asks for something that is answered here, and not only in the live view.
-  box.asks = (matchId) => mine().some(({ questions }) => questions.some(({ kind, roles }) => kind !== 'live' && roles.some((role) => role.matchId === matchId)));
+  // Whether this role's form asks for something this person may answer.
+  box.asks = (matchId) => mine().some(({ questions }) => questions.some(({ roles }) => roles.some((role) => role.matchId === matchId)));
   // Opens the card of one customer and goes to its first question.
   box.show = (customer) => {
     const card = [...cards.children].find((one) => one.getAttribute('data-customer') === customer);

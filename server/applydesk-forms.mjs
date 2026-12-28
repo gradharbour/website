@@ -3,7 +3,8 @@
 //   Yes and No buttons, check boxes, text, numbers, days), applydeskFormPlan answers each one from the customer's saved details and from what
 //   people of the team answered, and the browser sets those answers. A required question that none of them answers is never guessed: the
 //   session pauses and the question is asked in Operations (form-questions.mjs). A box that gives consent is ticked only when a person said so
-//   for this very form. FORM_RULES says which saved detail answers which question; server/practice-forms has forms to try a new rule on.
+//   for this very form. A number of somebody's papers (PPS, passport) is neither asked nor kept: the box stays empty, and a form that insists
+//   on it is for a person. FORM_RULES says which saved detail answers which question; server/practice-forms has forms to try a new rule on.
 //   Multi-step forms: the browser presses Next or Continue only (never Submit) and answers the next page the same way.
 //   Typed answers (56): what the browser put in each field is saved in applydesk_form_entries for the audit trail. Never a password,
 //   a code or anything from a secret field (the browser never fills those, and applydeskFormEntries drops any that look like one).
@@ -22,7 +23,8 @@ const FORM_NO = /^\s*(?:no|n|false|i am not|i'?m not|i do not|i don'?t|i have no
 const FORM_DECLINE = /prefer not|decline to|do not wish|don'?t wish|not to (?:say|disclose|answer|self-identify)|rather not|choose not|not disclosed|i don'?t want to answer/i;
 const FORM_CONSENT = /privacy|consent|i agree|agree to|terms|gdpr|data protection|acknowledge|i confirm|confirm that|i certify|i declare|accurate and complete|true and complete/i;
 const FORM_DIVERSITY = /\bgender\b|\bsex\b|pronoun|ethnic|\brace\b|racial|disabilit|veteran|sexual orientation|transgender|religio|belief/i;
-// Numbers of a person's papers, their bank and their birthday: never kept by us and never typed by software. A person does it in the live view.
+// Numbers of a person's papers, their bank and their birthday. No application needs them (Akshay, 28 Dec 2026: "pps number is not taken"): they are
+// never asked, never kept and never typed by software. An optional box stays empty.
 const FORM_PRIVATE = /social security|\bssn\b|\bpps\b|\bppsn\b|passport (?:no|num)|national insurance|\bnino\b|\biban\b|sort code|bank (?:account|details)|(?:credit|debit) card|date of birth|birth ?da(?:te|y)|\bdob\b/i;
 // About this employer or this role alone, so the answer is never used on another form.
 const FORM_OWN = /\bwhy\b|\bthis (?:role|position|job|company|team|opportunity|vacancy)\b|\bour\b|\bus\b|\bwe\b|worked (?:for|at|with)|previously (?:employed|applied|worked|interviewed)|(?:employed|interviewed) (?:by|at|with)|relative|family member|referr|conflict of interest|non.?compete|cover letter|motivat|interest(?:s|ed)? you/i;
@@ -61,6 +63,12 @@ function formHome(bank) {
   if (/^Stamp |Employment Permit$/.test(bank.visa || '')) return ['Ireland'];
   const phone = String(bank.phone || '').replace(/[^\d+]/g, '').replace(/^00/, '+');
   return FORM_COUNTRIES.filter(([, , code]) => code && phone.startsWith('+' + code)).map(([name]) => name);
+}
+// The country the customer lives in: written beside their city, else what their phone and their permission both say. Never from where they want to work.
+function formLives(bank) {
+  const named = formCountries(bank.city).filter((name) => name !== 'EU')[0];
+  if (named || !bank.city) return named;
+  return formHome({ visa: bank.visa })[0] === 'Ireland' && formHome({ phone: bank.phone })[0] === 'Ireland' ? 'Ireland' : undefined;
 }
 // "Authorised to work where you apply" says nothing about a country the customer does not apply in: such a question is asked, once for each country.
 const formAbroad = (bank, words) => formCountries(words).find((name) => !formHome(bank).includes(name)) || null;
@@ -118,12 +126,13 @@ const FORM_RULES = [
     (b) => { const modes = String(b.modes || '').split(',').map((mode) => mode.trim()).filter(Boolean); return { text: modes.length === 1 ? modes[0] : null }; }],
   ['heard', /how did you (?:hear|find|learn|come across)|where did you (?:hear|see|find)|referral source|application source|source of (?:your|this) application/i, () => ({ heard: true })],
   ['diversity', FORM_DIVERSITY, (b) => (b.diversity === 'answer-own' ? { key: null, own: true } : { decline: true })],
-  ['country', /^(?:your )?(?:current )?country(?: of residence| you live in| ?(?:\/|or) ?region)?$|(?:which|what) country (?:do|are) you\b.{0,20}\b(?:live|reside|based|located|living)|country (?:where|in which) you (?:live|reside)/i, (b) => ({ country: formCountries(b.city).filter((name) => name !== 'EU')[0] })],
+  ['country', /^(?:your )?(?:current )?country(?: of residence| you live in| ?(?:\/|or) ?region)?$|(?:which|what) country (?:do|are) you\b.{0,20}\b(?:live|reside|based|located|living)|country (?:where|in which) you (?:live|reside)/i, (b) => ({ country: formLives(b) })],
   ['city', /^(?:your )?(?:current )?(?:city|town|location)(?: ?\(city\)| of residence| or county)?$|where (?:are|do) you (?:currently )?(?:live|based|located|living)/i, (b) => ({ place: b.city })],
   ['postcode', /\bpost(?:al)? ?code\b|\bzip(?: ?code)?\b|\beircode\b/i, () => ({})],
   ['address', /^(?:home |street |current |full |postal )*address(?: line 1| \(line 1\))?$|^street$/i, () => ({})],
   ['county', /^(?:state|county|province|region)(?: ?(?:\/|or) ?(?:state|county|province|region))*$/i, () => ({})],
-  ['over-18', /(?:over|at least|above|aged?) (?:the age of )?18|18 (?:years|or (?:older|over))/i, () => ({})],
+  // Whoever finished a degree is of age. Anything less says nothing about it.
+  ['over-18', /(?:over|at least|above|aged?) (?:the age of )?18|18 (?:years|or (?:older|over))/i, (b) => ({ yesNo: FORM_DEGREES.indexOf(b.education) >= 2 && b.year && b.year <= Number(formToday().slice(0, 4)) ? true : undefined })],
 ];
 // The saved pay is in euro for a year. Any other question about pay is another question.
 function formEuroYear(words) { return !/\bhour|\bdaily\b|\bday rate|per day|month|weekly|per week|£|\bgbp\b|\$|\busd\b|sterling|dollar|\bchf\b|₹|\binr\b/i.test(words); }
@@ -245,7 +254,7 @@ function formReading(q, bank, company = '') {
   const label = formClean(q.label).slice(0, 300), words = formAsked(label), about = formWordsOnly(company);
   const consent = FORM_CONSENT.test(label), own = consent || q.long === true || FORM_OWN.test(label) || Boolean(about && (' ' + formWordsOnly(label) + ' ').includes(' ' + about + ' '));
   const plain = ('w:' + formWordsOnly(label)).slice(0, FORM_KEY_MAX);
-  if (!label || FORM_PRIVATE.test(label) || ['file', 'odd'].includes(q.kind)) return { label, key: plain, want: null, own: true, live: true };
+  if (!label || FORM_PRIVATE.test(label) || ['file', 'odd'].includes(q.kind)) return { label, key: plain, want: null, own: true, byHand: true };
   if (consent && q.kind === 'checkbox') return { label, key: plain, want: null, own: true, consent: true }; // consent is a person's to give, every time
   // A list of phone codes says so itself, whatever it is called ("Country" beside the phone number).
   const codes = (q.options || []).filter((option) => /\+\s?\d{1,4}\b/.test(option)).length;
@@ -260,29 +269,33 @@ const formSays = (want) => Boolean(want && ['yesNo', 'text', 'date', 'amount', '
 
 // questions: [{ id, kind: select|radio|buttons|combobox|checkbox|checkboxes|text|number|date|file, label, required, options, answered, long, hint }]
 // from the page. given: what people of the team answered: { own: Map(key -> answer) for this form, kept: Map(key -> answer) to use again }.
-// Returns { answers: [{ id, kind, option | check | value, field, key }], asks: [{ key, question, kind, options, keep }] }. For each question
+// Returns { answers: [{ id, kind, option | check | value, field, key }], asks: [{ key, question, kind, options, keep }], byHand: [label] }. byHand:
+// what a form insists on and only a person can do, on the page itself (a number of somebody's papers, another file). For each question
 // first what a person said for this form, then the customer's saved details, then what a person said for all forms. A required question that
 // none of them answers is asked, never guessed. A box that gives consent is only ticked when a person said so for this very form.
 function applydeskFormPlan(questions, bank = {}, { own = new Map(), kept = new Map(), company = '' } = {}) {
-  const answers = [], asks = new Map();
+  const answers = [], asks = new Map(), byHand = new Set();
   for (const q of Array.isArray(questions) ? questions : []) {
     if (!q || q.answered) continue;
-    const read = formReading(q, bank, company), said = !read.live && own.has(read.key) ? formPutPerson(q, own.get(read.key)) : null;
+    const read = formReading(q, bank, company), said = !read.byHand && own.has(read.key) ? formPutPerson(q, own.get(read.key)) : null;
     const put = said ?? (formSays(read.want) ? formPut(q, read.want) : null) ?? (!read.own && kept.has(read.key) ? formPutPerson(q, kept.get(read.key)) : null);
     const base = { id: q.id, kind: q.kind, field: read.label.slice(0, 200), key: read.key };
     if (put?.leave) continue;
     if (put?.options) answers.push(...put.options.map((option) => ({ ...base, option })));
     else if (put) answers.push({ ...base, ...put });
-    else if (q.required === true && !asks.has(read.key)) asks.set(read.key, formAsk(q, read));
+    else if (q.required === true && !asks.has(read.key)) {
+      const ask = read.byHand ? null : formAsk(q, read);
+      if (ask) asks.set(read.key, ask); else byHand.add((read.label || 'A box with no name').slice(0, 120));
+    }
   }
-  return { answers, asks: [...asks.values()].slice(0, 30) };
+  return { answers, asks: [...asks.values()].slice(0, 30), byHand: [...byHand].slice(0, 10) };
 }
-// The question as a person reads it. kind: choice, choices, tick, consent, text, long, number, date, or live: only in the live view.
+// The question as a person reads it. kind: choice, choices, tick, consent, text, long, number or date. null: a list that shows nothing to choose from.
 function formAsk(q, read) {
   const options = [...new Set((q.options || []).map(formClean).filter((option) => option && !FORM_NOTHING.test(option)))].slice(0, 400).map((option) => option.slice(0, 200));
-  const kind = read.live ? 'live' : read.consent ? 'consent' : q.kind === 'checkbox' ? 'tick' : FORM_LISTS.includes(q.kind) && options.length ? (q.kind === 'checkboxes' ? 'choices' : 'choice')
-    : ['checkboxes', 'radio', 'select', 'buttons'].includes(q.kind) ? 'live' : q.long ? 'long' : q.kind === 'combobox' ? 'text' : q.kind;
-  return { key: read.key, question: read.label || 'A question with no label', kind, options: ['choice', 'choices'].includes(kind) ? options : [], keep: !read.own && kind !== 'live' };
+  const kind = read.consent ? 'consent' : q.kind === 'checkbox' ? 'tick' : FORM_LISTS.includes(q.kind) && options.length ? (q.kind === 'checkboxes' ? 'choices' : 'choice')
+    : ['checkboxes', 'radio', 'select', 'buttons'].includes(q.kind) ? null : q.long ? 'long' : q.kind === 'combobox' ? 'text' : q.kind;
+  return kind && { key: read.key, question: read.label, kind, options: ['choice', 'choices'].includes(kind) ? options : [], keep: !read.own };
 }
 // Whether a list that opens on a click is worth opening, and the words to search it for.
 function applydeskFormOpens(q, bank = {}, { own = new Map(), kept = new Map(), company = '' } = {}) {

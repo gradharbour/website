@@ -208,7 +208,7 @@ Before a database is restored, press **Stop all**: an older copy does not know w
 
 Operations > Apply queue (owners and admins). The red count on the tab is the roles waiting for a person that nobody holds.
 
-**Forms ask for answers.** At the top of the page, and of My work, stands one card for each customer whose form asks something the saved details do not say. Tap the answers and press **Save and go on**: the forms go on one after the other, and each line says how far it came. "Use it for later forms too" is ticked: the same thing is not asked again. A consent box is ticked for that one form only, by the person who taps it. A PPS number or a password is typed in the live view and never kept. What was answered stands in the customer's window under Details > Answers for forms.
+**Forms ask for answers.** At the top of the page, and of My work, stands one card for each customer whose form asks something that neither the saved details nor the AI could answer. The AI goes first, when a computer of the team is on: the role says "The AI answers its form", and its answers stand beside the filled form with the facts they come from. Tap the answers and press **Save and go on**: the forms go on one after the other, and each line says how far it came. "Use it for later forms too" is ticked: the same thing is not asked again. A consent box is ticked for that one form only, by the person who taps it. A PPS number is never asked: no application needs it, and its box stays empty. What was answered stands in the customer's window under Details > Answers for forms.
 
 | State | Means | Next states | Time limit |
 |---|---|---|---|

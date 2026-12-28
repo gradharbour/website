@@ -233,6 +233,94 @@ assert.equal((await row('mate-macbook-von-mate', other)).may, false);
   put("DELETE FROM engine_orders"); put("DELETE FROM agent_leases");
 }
 
+// ---------- The email with the steps ----------
+{
+  const sent = [], plain = globalThis.fetch, clock = Date;
+  let works = true;
+  globalThis.fetch = async (input, init) => { assert.equal(String(input), 'https://api.resend.com/emails'); if (works) sent.push(JSON.parse(init.body)); return new Response('{"id":"x"}', { status: works ? 200 : 500 }); };
+  env.GRADHARBOUR_RESEND_KEY = 're_' + 'a'.repeat(24);
+  env.GRADHARBOUR_ACCOUNT_ORIGIN = origin;
+  const email = (who, data, status) => post(LIST + '/email', who, data, status), last = () => sent.at(-1), list = async (who = owner) => call(LIST, { headers: who });
+  // The first time: by the button, and by itself when somebody becomes an admin.
+  await access('fresh', 'bookings');
+  assert.equal(sent.length, 0);
+  assert.equal((await access('fresh', 'admin')).steps, 'sent');
+  assert.deepEqual([last().to, last().subject, last().from], [['fresh@example.com'], 'Connect your computer to GradHarbour', 'GradHarbour <noreply@gradharbour.example>']);
+  assert.match(last().text, /open https:\/\/gradharbour\.example\/staff#team and sign in.*Add a computer.*Log in to Claude.*An owner allows a new computer/s);
+  assert.doesNotMatch(last().text, /api\/agent|gha_|iex|curl/, 'no line and no key');
+  assert.equal((await access('fresh', 'admin')).steps, undefined, 'once');
+  const none = (await list()).without;
+  assert.deepEqual(none.map((one) => [one.email, Boolean(one.mailedAt)]), [['other@example.com', false], ['fresh@example.com', true]]);
+  assert.deepEqual((await list(other)).without.map((one) => one.email), ['other@example.com'], 'others are for the owners');
+  await email(owner, { email: 'fresh@example.com' }, 429);
+  await email(other, { email: 'fresh@example.com' }, 403);
+  await email(booker, {}, 403);
+  await email(owner, { email: 'desk@example.com' }, 422);
+  await email(owner, { email: 'stranger@example.com' }, 422);
+  put("DELETE FROM automation_state WHERE key LIKE 'computer-mail:%'");
+  works = false;
+  await email(other, {}, 503);
+  works = true;
+  await email(other, {});
+  assert.deepEqual(last().to, ['other@example.com'], 'one that failed can be sent again at once');
+  // Lost: Tuesday 27 October 2026, ten in the morning in Ireland. Every other computer is on.
+  const day = '2026-10-27T10:00:00.000Z', before = (hours) => new clock(clock.parse(day) - hours * 3600000).toISOString();
+  let at = day;
+  globalThis.Date = class extends clock { constructor(...args) { super(...(args.length ? args : [at])); } static now() { return clock.parse(at); } };
+  const kept = sql.prepare('SELECT name, last_seen_at, problem_json, works FROM agent_keys').all();
+  const tick = async (time = day) => { at = time; const n = sent.length, waits = []; await worker.scheduled({ cron: '*/5 * * * *', scheduledTime: clock.parse(time) }, env, { waitUntil: (promise) => waits.push(promise) }); await Promise.all(waits); return sent.slice(n).filter((one) => /^Your computer/.test(one.subject)); };
+  const stands = (seen, problem = null, works = 'auto') => { put('UPDATE agent_keys SET last_seen_at = ?, problem_json = NULL', before(-200)); put("UPDATE agent_keys SET last_seen_at = ?, problem_json = ?, works = ? WHERE name = 'mate-macbook-von-mate'", seen, problem && JSON.stringify(problem), works); };
+  const label = kept.find((one) => one.name === 'mate-macbook-von-mate') && get("SELECT label FROM agent_keys WHERE name = 'mate-macbook-von-mate'").label;
+  stands(before(20));
+  assert.equal((await tick()).length, 0, 'a night is no news');
+  stands(before(25), null, 'paused');
+  assert.equal((await tick()).length, 0, 'nor is a paused one');
+  stands(before(25));
+  assert.equal((await tick('2026-10-27T03:00:00.000Z')).length, 0, 'nobody is written to at night');
+  works = false;
+  assert.equal((await tick()).length, 0);
+  works = true;
+  const [gone] = await tick();
+  assert.deepEqual([gone.to, gone.subject], [['mate@example.com'], 'Your computer ' + label + ' is not connected']);
+  assert.match(gone.text, /last connected on 26 Oct at 09:00, Irish time.*within 15 minutes.*Add a computer.*Press Remove/s);
+  assert.equal((await tick()).length, 0, 'one email for one loss');
+  assert.equal((await list()).computers.find((one) => one.name === 'mate-macbook-von-mate').mailedAt, day);
+  stands(before(-1)); // it came back, and is lost once more
+  assert.equal((await tick('2026-10-28T14:00:00.000Z')).length, 1);
+  put("DELETE FROM automation_state WHERE key LIKE 'computer-mail:%'");
+  stands('2026-10-30T17:00:00.000Z'); // a Friday evening
+  assert.equal((await tick('2026-10-31T18:30:00.000Z')).length, 0, 'the weekend does not count');
+  assert.equal((await tick('2026-11-02T10:00:00.000Z')).length, 0);
+  assert.equal((await tick('2026-11-03T10:00:00.000Z')).length, 1);
+  // Something there needs the person.
+  put("DELETE FROM automation_state WHERE key LIKE 'computer-mail:%'");
+  stands(day, { code: 'claude-limit', at: before(2) });
+  assert.equal((await tick()).length, 0, 'a limit ends by itself');
+  stands(day, { code: 'claude-signed-out', at: before(0.2) });
+  assert.equal((await tick()).length, 0, 'not at once');
+  stands(day, { code: 'claude-signed-out', at: before(1) });
+  const [needs] = await tick();
+  assert.equal(needs.subject, 'Your computer ' + label + ' needs you');
+  assert.match(needs.text, /Claude is not logged in on this computer: open Claude there and log in\./);
+  stands(day, { code: 'other', text: 'C:/Users/Mia/secret', at: before(1) });
+  put("DELETE FROM automation_state WHERE key LIKE 'computer-mail:%'");
+  assert.doesNotMatch((await tick())[0].text, /Mia/, 'the words of the computer stay in Operations');
+  // By the button at the computer.
+  at = before(-1);
+  await email(other, { name: 'mate-macbook-von-mate' }, 403);
+  await email(mate, { name: 'mate-macbook-von-mate' });
+  assert.equal(last().subject, 'Your computer ' + label + ' needs you');
+  stands(at);
+  await email(owner, { name: 'mate-macbook-von-mate' }, 409);
+  await email(owner, { name: 'nobody-pc' }, 404);
+  assert.match(get("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Computer steps emailed'").n + '', /^2$/);
+  globalThis.Date = clock;
+  globalThis.fetch = plain;
+  delete env.GRADHARBOUR_RESEND_KEY; delete env.GRADHARBOUR_ACCOUNT_ORIGIN;
+  for (const one of kept) put('UPDATE agent_keys SET last_seen_at = ?, problem_json = ?, works = ? WHERE name = ?', one.last_seen_at, one.problem_json, one.works, one.name);
+  await access('fresh', 'admin', false);
+}
+
 // ---------- The key renews itself ----------
 const renewed = newKey();
 await agent('me/key', key1, { method: 'POST', data: { code: sha(renewed) } });
@@ -270,18 +358,29 @@ assert.match((await agent('roster', 'gha_' + 'g'.repeat(43), {}, 401)).error, /n
 await agent('me', renewed, { method: 'DELETE' });
 await agent('me', renewed, {}, 401);
 const words = sql.prepare("SELECT DISTINCT action FROM staff_activity WHERE action LIKE 'Computer%' ORDER BY action").all().map((one) => one.action);
-assert.deepEqual(words, ['Computer added', 'Computer allowed', 'Computer asks to be added', 'Computer changed', 'Computer line made', 'Computer refused', 'Computer renewed its key', 'Computer taken away']);
+assert.deepEqual(words, ['Computer added', 'Computer allowed', 'Computer asks to be added', 'Computer changed', 'Computer line made', 'Computer refused', 'Computer renewed its key', 'Computer steps emailed', 'Computer taken away']);
 
 // ---------- The panel under Team, with clicks ----------
 const { openPage } = await import('../scripts/page-probe.mjs');
 globalThis.setInterval = () => 0; // the look once a minute would keep this check from ending
 const page = await openPage({ html: ['team'], modules: ['staff-computers.js'], session: { role: 'owner', email: 'owner@example.com', can: ['ops', 'team', 'audit'] },
-  fetch: (path, init) => raw(path, { method: init?.method, data: init?.body && JSON.parse(init.body), headers: owner }) });
+  fetch: (path, init) => (String(path).startsWith('https://api.resend.com') ? new Response('{}') : raw(path, { method: init?.method, data: init?.body && JSON.parse(init.body), headers: owner })) });
 const at$ = (id) => page.document.getElementById(id);
 at$('computers').hidden = false;
 page.show('team');
 await page.modules.staffComputers.openComputers();
 await page.until(() => at$('computer-now').textContent.startsWith('No computer is on'), 'the words when nothing works');
+// Who has none, or one that is not connected, gets the steps by email.
+assert.match(at$('computer-list').textContent, /Race Not seen yet.*Email me the steps/s);
+put("UPDATE agent_keys SET revoked_at = ? WHERE label = 'Race'", minutes(0));
+await page.modules.staffComputers.openComputers();
+assert.match(at$('computer-list').textContent, /Your computer Not connected yet.*The email says how to connect one/s);
+page.button('Email me the steps').click();
+await page.until(() => /The email did not go out/.test(at$('computer-feedback').textContent), 'no mail service, no email');
+env.GRADHARBOUR_RESEND_KEY = 're_' + 'a'.repeat(24);
+page.button('Email me the steps').click();
+await page.until(() => at$('computer-feedback').textContent === 'The steps are in your mailbox.', 'the steps are sent');
+assert.match(at$('computer-list').textContent, /The email says how to connect one · emailed at /);
 page.button('Add a computer', at$('computers')).click();
 await page.until(() => page.button('Windows'), 'the window');
 page.button('Windows').click();

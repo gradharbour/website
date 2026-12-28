@@ -284,7 +284,7 @@ const AUTOMATION_RUN_CALLS = 4;
 // never read once three automations were on, and nobody was told).
 const AUTOMATION_WAITING = 'tick_waiting';
 const AUTOMATION_STEPS = { mail: 'Job emails and follow-ups', purge: 'Portal password clean-up', watchdog: 'ApplyJet watchdog', mailboxes: 'Job mailbox check',
-  needs: 'Needs a person digest', cloud: 'Cloud session clean-up', start: 'Ready customers start by themselves', 'customer-mail': 'Customer emails', pause: 'ApplyJet start and pause emails',
+  needs: 'Needs a person digest', cloud: 'Cloud session clean-up', forms: 'Forms that wait for the AI', start: 'Ready customers start by themselves', 'customer-mail': 'Customer emails', pause: 'ApplyJet start and pause emails',
   drafts: 'Email drafts', support: 'Support AI drafts', 'jobs-fill': 'Jobs found for customers' };
 
 // Wraps env.DB for one tick so every D1 call (a batch counts once) adds to meter.used; fetches are added by the runner.
@@ -704,6 +704,9 @@ async function automationTick(env) {
   // is not on the meter), the drafts step up to 12 (one batch per kind of draft), and 3 calls stay free for the clean-up below.
   // A busy tick leaves them to the next one, and the 07:00 run (accessScheduled) sends every queued customer email once a day.
   const left = () => AUTOMATION_TICK_CALLS - 3 - meter.used;
+  // A form whose questions no computer answered in time: a person is asked (form-ai.mjs). One query when there is none, else up to 12 calls. First,
+  // because its page is open and waits.
+  await step('forms', left() >= 12, 'ApplyJet forms that wait', () => formAiLate(meter.env, at));
   // Who was paused until today starts again, or a ready customer starts by itself in the support hours when an owner turned that on: one a
   // check (engineAutoStart, engine-staff.mjs), at most 8 calls. Before the emails, so the email about the start can go in the same run.
   await step('start', left() >= 8, 'Start of ready customers', () => engineAutoStart(meter.env, at));
@@ -711,6 +714,8 @@ async function automationTick(env) {
   // The ApplyJet "paused" email after a pause of 10 minutes, and "started" when many were started together (applydesk-autopilot.mjs): one
   // query when there is none, then up to 5 calls for each email.
   await step('pause', left() >= 6, 'ApplyJet start and pause emails', () => applydeskPauseMails(meter.env, at, { limit: Math.min(4, Math.floor((left() - 1) / 5)) }));
+  // The person of a computer that is not connected any more, or that needs them (computers.mjs).
+  await step('pc', left() >= 5, 'Email about a computer', () => computerMails(meter.env, at));
   await step('drafts', left() >= 12, 'Email drafts step', () => mailDraftsTick(meter.env, at));
   // AI draft answers to support@ mail (support-drafts.mjs): one mail a tick, up to 10 calls with its model fetch. Without the
   // model key it makes no call; with the key but the owner's switch off, one.

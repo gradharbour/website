@@ -483,6 +483,7 @@ const QUEUE_ITEM = `SELECT q.match_id AS matchId, q.candidate_id AS candidateId,
     m.review_cv_id AS cvId, CASE WHEN json_valid(m.fit_json) THEN m.fit_json ->> 'score' END AS fitScore, v.ats_score AS atsScore, ${cvAtsKind('v')} AS atsKind, CASE WHEN json_valid(v.ats_detail_json) THEN v.ats_detail_json ->> 'goal' END AS atsGoal, q.state_at AS stateAt, CASE WHEN q.taken_at > ?1 THEN q.taken_by END AS takenBy, q.assignee_email AS own, c.lead_email AS lead, q.due_on AS dueOn, o.updated_at AS openCheckedAt, o.value AS openCheckedBy,
     CASE WHEN EXISTS (SELECT 1 FROM automation_state sa WHERE sa.key = 'applydesk-self-applied:' || q.match_id) THEN 'customer' END AS appliedBy,
     CASE WHEN q.state IN ('needs-person', 'waiting-customer') THEN (SELECT COUNT(*) FROM form_questions fq WHERE fq.match_id = q.match_id AND fq.answered_at IS NULL) END AS questions,
+    CASE WHEN q.state = 'ready-to-apply' AND ${formAiOpen('q.match_id', 'q.candidate_id')} THEN 1 END AS answering,
     CASE WHEN m.withdrawn_at IS NOT NULL THEN 'customer' WHEN m.decision = 'declined' THEN 'team' WHEN m.closed_at IS NOT NULL THEN 'employer' END AS stoppedBy
   FROM applydesk_queue q JOIN matches m ON m.id = q.match_id JOIN candidates c ON c.id = q.candidate_id ${CUSTOMER_NAME_JOINS}
   LEFT JOIN application_cv_versions v ON v.id = m.review_cv_id

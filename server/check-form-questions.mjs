@@ -29,16 +29,17 @@ const ask = (question, kind, keep = true, options = []) => ({ key: 'w:' + questi
 const PYTHON = ask('Have you used Python at work?', 'choice', true, ['Yes', 'No']), COUNTRIES = ['Austria', 'Belgium', 'Croatia', 'Denmark', 'Estonia', 'Finland', 'France', 'Germany', 'Ireland', 'Spain'];
 const FORMS = {
   'a-1': [PYTHON, ask('Why would you like to work here?', 'long', false), ask('I agree to the privacy policy of Aldermoor', 'consent', false)],
-  'a-2': [PYTHON, ask('Which country do you live in?', 'choice', true, COUNTRIES), ask('Which days can you work?', 'choices', true, ['Weekdays', 'Saturdays', 'Sundays']), ask('PPS number', 'live', false)],
+  'a-2': [PYTHON, ask('Which country do you live in?', 'choice', true, COUNTRIES), ask('Which days can you work?', 'choices', true, ['Weekdays', 'Saturdays', 'Sundays'])],
   'b-1': [PYTHON, ask('How many years have you worked in finance?', 'number')],
   'b-2': [ask('From which day can you start?', 'date')],
 };
+const BY_HAND = { 'a-2': ['PPS number'] }; // a form that insists on what nobody needs to apply
 const pages = new Map(), fills = [];
 const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', GRADHARBOUR_OWNER_EMAIL: 'olga@example.com', GRADHARBOUR_CONTACT_KEY: 'c'.repeat(32), APPLYDESK_BROWSER_MINUTES: '1440', BUCKET: { put() {}, get() { return null; }, delete() {} },
   APPLYDESK_BROWSER: {
     async open({ url }) { const sessionId = 's' + (pages.size + 1); pages.set(sessionId, new URL(url).pathname.slice(1)); return { sessionId }; },
     async look() { return { text: 'Apply for Analyst', flags: [], atReview: true }; },
-    async fill(sessionId, { given }) { const form = pages.get(sessionId); fills.push(form); return { unanswered: FORMS[form].filter((one) => !given.own.has(one.key) && !(one.keep && given.kept.has(one.key))) }; },
+    async fill(sessionId, { given }) { const form = pages.get(sessionId); fills.push(form); return { unanswered: FORMS[form].filter((one) => !given.own.has(one.key) && !(one.keep && given.kept.has(one.key))), byHand: BY_HAND[form] || [] }; },
     async liveView(sessionId) { return 'https://live.browser.example/view/' + sessionId; }, async submit() { throw new Error('nothing is sent'); }, async close() {},
   } };
 globalThis.fetch = async () => Response.json({ id: 'e' }); // the team's own email: nothing leaves the check
@@ -82,7 +83,7 @@ assert.deepEqual(await call('olga', ASKED), { customers: [], count: 0 });
 for (const id of Object.keys(COMPANY)) await start(id);
 let { customers, count } = await call('olga', ASKED);
 const of = (list, id) => list.find((customer) => customer.id === id)?.questions ?? [], named = (list, text) => list.find(({ question }) => question.startsWith(text));
-assert.deepEqual([customers.map(({ name }) => name), count, of(customers, 'ada').length], [['Ada Demo', 'Ben Demo'], 9, 6]);
+assert.deepEqual([customers.map(({ name }) => name), count, of(customers, 'ada').length], [['Ada Demo', 'Ben Demo'], 8, 5]);
 assert.deepEqual(named(of(customers, 'ada'), 'Have').roles.map(({ company }) => company), ['Aldermoor', 'Brindlewick'], 'the same question on two forms is asked once');
 assert.deepEqual([queue('a-1').state, queue('a-1').reason], ['needs-person', 'unreadable']);
 assert.match(queue('a-1').note, /Answer in Operations, on the Apply queue page/);
@@ -90,7 +91,7 @@ const line = (await call('olga', '/api/staff/work')).items.find(({ id }) => id =
 assert.equal(line.questions, 3, 'My work says how many');
 await call('bea', ASKED, {}, 403);
 await call('ada', ASKED, {}, 403);
-assert.equal((await call('anna', ASKED)).count, 9, 'a role in nobody’s hands is asked of everybody');
+assert.equal((await call('anna', ASKED)).count, 8, 'a role in nobody’s hands is asked of everybody');
 sql.prepare("UPDATE applydesk_queue SET taken_by = 'olga@example.com', taken_at = ? WHERE match_id <> 'b-2'").run(new Date().toISOString());
 assert.deepEqual((await call('anna', ASKED)).customers.map(({ id, questions }) => [id, questions.length]), [['ben', 1]], 'a role that somebody else holds is theirs');
 assert.deepEqual((await call('petra', ASKED)).customers.map(({ id, questions }) => [id, questions.map(({ question }) => question)]), [['ben', ['From which day can you start?']]], 'who only applies sees the roles that are theirs');
@@ -98,7 +99,7 @@ assert.deepEqual((await call('petra', ASKED)).customers.map(({ id, questions }) 
 // ---------- What is refused ----------
 const id = (customer, text) => named(of(customers, customer), text).id;
 for (const [list, why] of [[[], /1 to 60/], [[{ id: id('ada', 'Have'), answer: '' }], /Write an answer/], [[{ id: id('ada', 'Have'), answer: 'Perhaps' }], /one of the answers of the form/],
-  [[{ id: id('ada', 'PPS'), answer: '1234567AA' }], /live view/], [[{ id: id('ada', 'I agree'), answer: 'No' }], /one of the answers/], [[{ id: id('ben', 'How many'), answer: 'two' }], /number/], [[{ id: id('ben', 'From'), answer: day(-3) }], /from today on/],
+  [[{ id: id('ada', 'I agree'), answer: 'No' }], /one of the answers/], [[{ id: id('ben', 'How many'), answer: 'two' }], /number/], [[{ id: id('ben', 'From'), answer: day(-3) }], /from today on/],
   [[{ id: id('ada', 'Have'), answer: 'Yes' }, { id: id('ben', 'Have'), answer: 'Yes' }], /one customer at a time/]]) assert.match((await answer('olga', list, 422)).error, why);
 await answer('olga', [{ id: 'nothing', answer: 'Yes' }], 409);
 assert.match((await answer('anna', [{ id: id('ada', 'Have'), answer: 'Yes' }], 409)).error, /olga@example\.com is working on this role/);
@@ -117,7 +118,7 @@ const wide = (page) => page.run('document.documentElement.scrollWidth - document
 try {
   const page = await browser.open('olga', '/staff#apply-queue', { width: 820, height: 1180 });
   const CARD = '#apply-queue .fq-card', card = (who) => `${CARD}[data-customer="${who}"]`, option = '.fq-options label';
-  await page.sees('#apply-queue .fq h3', 'Forms ask for 8 answers');
+  await page.sees('#apply-queue .fq h3', 'Forms ask for 7 answers');
   await page.sees('#apply-queue .aq-row', '3 questions to answer');
   assert.equal(await page.run(`[...document.querySelectorAll('${CARD}')].map((node) => node.open).join()`), 'true,false', 'the first customer is open');
   assert.equal(await page.run(`document.querySelector('${card('ada')} [type=submit]').disabled`), true, 'nothing to save yet');
@@ -136,14 +137,16 @@ try {
   await page.click('.pick-line', 'Ireland');
   for (const days of ['Weekdays', 'Saturdays']) await page.click(card('ada') + ' ' + option, days);
   await page.sees(card('ada') + ' [type=submit]', 'Save and go on');
-  await page.sees(card('ada'), 'Type this one in the live view');
+  assert.doesNotMatch(await page.run(`document.querySelector('${card('ada')}').innerText`), /PPS/, 'a number of somebody’s papers is not asked');
   assert.ok(await wide(page) <= 0, 'nothing stands beyond the edge');
   await picture(page, 'answered-820');
   fills.length = 0;
   await page.click(card('ada') + ' [type=submit]');
   await page.sees('#apply-queue .fq .ck', 'Aldermoor: the form is filled');
-  await page.sees('#apply-queue .fq .ck', 'Brindlewick asks for something more'); // the number of the papers is typed in the live view
+  await page.sees('#apply-queue .fq .ck', 'Brindlewick needs a person'); // it insists on a number that is never asked here
   await page.quiet();
+  assert.deepEqual([queue('a-2').state, one("SELECT COUNT(*) AS n FROM form_questions WHERE question LIKE 'PPS%'").n], ['needs-person', 0]);
+  assert.match(queue('a-2').note, /only a person can fill it.*PPS number/);
   assert.deepEqual([fills, one("SELECT state FROM applydesk_cloud_sessions WHERE match_id = 'a-1'").state], [['a-1', 'a-2'], 'review'], 'one form after the other');
   assert.ok(await page.run("document.querySelector('#apply-queue .fq .ck').getBoundingClientRect().top") > 60, 'how far the forms are is in sight');
   await picture(page, 'gone-on-820');
@@ -164,13 +167,14 @@ try {
   await page.sees('#apply-queue .fq .ck', 'Dunmarrow: the form is filled');
   assert.deepEqual(rows("SELECT keep FROM form_questions WHERE match_id = 'b-1' ORDER BY question").map(({ keep }) => keep), [0, 1]);
 
-  // My work on a phone: the same card for my own roles.
+  // My work on a phone: the same card for my own roles. The next page of that form asks for one thing more.
+  put('form_questions', { id: 'late', candidate_id: 'ada', match_id: 'a-2', ask_key: 'w:which tools do you know', question: 'Which tools do you know?', kind: 'text', keep: 1, asked_at: new Date().toISOString() });
   const phone = await browser.open('olga', '/staff#my-work', { width: 390, height: 844, theme: 'dark' });
   await phone.sees('#my-work .fq h3', 'Forms ask for 1 answer');
-  await phone.sees('#my-work .fq-card', 'PPS number');
+  await phone.sees('#my-work .fq-card', 'Which tools do you know?');
   await phone.click('#my-work .wk-part[data-part="later"] .gh-link-button', 'Show');
   await phone.sees('#my-work .wk-line', '1 question to answer');
-  await phone.sees('#my-work .wk-line[data-id="role a-2"] .wk-main', 'Open'); // only the live view takes this one
+  await phone.sees('#my-work .wk-line[data-id="role a-2"] .wk-main', 'Answer');
   assert.ok(await wide(phone) <= 0, 'nothing stands beyond the edge of a phone');
   await picture(phone, 'my-work-390');
   assert.deepEqual([page.problems, phone.problems], [[], []]);

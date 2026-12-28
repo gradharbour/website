@@ -31,6 +31,7 @@ import threading
 import time
 import traceback
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 
@@ -42,12 +43,13 @@ BEAT = 100                     # seconds between two signs of life
 ANSWER = 600                   # seconds that one answer of Claude may take
 OVERLOAD = (300, 300, 300)     # waits when Claude is too busy
 TRIES = 3                      # answers in a wrong shape before a role is given up
+FORMS = 60                     # seconds between two looks for a form that waits, in the middle of a customer's work
 AWAY = 3                       # exit code of "try" when GradHarbour can't be reached
 RENEW = 30 * DAY               # the key gets a new one when it ends sooner than this
 OLDEST_CLAUDE = (2, 1, 259)    # knows --safe-mode and --tools ""
 MODEL = "sonnet"
 THEN = re.compile(r"^Then: python gradharbour/run\.py (fit|check) (\S+) (\S+)\s*$", re.M)
-PART = re.compile(r"^=== (EVALUATION|CV|LETTER|END) ===[ \t]*$", re.M)
+PART = re.compile(r"^=== (EVALUATION|CV|LETTER|ANSWERS|END) ===[ \t]*$", re.M)
 SAY = {"claude-missing": "Claude is not installed. Paste a new line from Operations > Team > Computers, it installs it.",
        "claude-signed-out": "Nobody is logged in to Claude here. Run: claude auth login", "claude-limit": "Claude's limit is reached. The work goes on by itself.",
        "office-missing": "LibreOffice is missing. Install it from libreoffice.org, the work goes on by itself."}
@@ -335,7 +337,7 @@ class Computer:
         self.work, self.state_path = self.home / "work", self.home / "state.json"
         self.state = self.load()
         self.due, self.seen, self.problem, self.told, self.quitting, self.restart = 0, {}, None, 0, False, False
-        self.works, self.newest, self.late = "auto", None, {}
+        self.works, self.newest, self.late, self.forms_seen = "auto", None, {}, 0
 
     # ---- what we remember
     def load(self):
@@ -370,12 +372,12 @@ class Computer:
         write(path, f"GRADHARBOUR_URL={self.state['url']}\nGRADHARBOUR_AGENT_KEY={key}\n", secret=True)
 
     # ---- the website
-    def http(self, method, path, body=None, key=None, raw=False, timeout=30):
+    def http(self, method, path, body=None, key=None, raw=False, timeout=30, more=None):
         """(status, answer). Only to the address of the line, and only over https, a test on this computer aside."""
         url = self.state["url"]
         if not re.match(r"https://|http://(127\.0\.0\.1|localhost)[:/]", url + "/"):
             raise SystemExit("The address of GradHarbour has to begin with https.")
-        head = {"Accept": "application/json", "User-Agent": "ApplyJet-GradHarbour/1", **({"Authorization": "Bearer " + key} if key else {}), **({"Content-Type": "application/json"} if body is not None else {})}
+        head = {"Accept": "application/json", "User-Agent": "ApplyJet-GradHarbour/1", **({"Authorization": "Bearer " + key} if key else {}), **({"Content-Type": "application/json"} if body is not None else {}), **(more or {})}
         try:
             with OPEN(urllib.request.Request(url + path, None if body is None else json.dumps(body).encode(), head, method=method), timeout=timeout) as r:
                 data = r.read()
@@ -389,9 +391,9 @@ class Computer:
         except (OSError, ValueError, http.client.HTTPException) as e:       # the last one: half an answer
             raise Away(f"GradHarbour can not be reached ({type(e).__name__})") from None
 
-    def ask(self, method, path, body=None, raw=False, timeout=30):
+    def ask(self, method, path, body=None, raw=False, timeout=30, more=None):
         """The same with our key. A key that is not known is asked for twice, ten minutes apart, before anything of this computer is taken away."""
-        status, said = self.http(method, path, body, self.read_key(self.key_file()), raw, timeout)
+        status, said = self.http(method, path, body, self.read_key(self.key_file()), raw, timeout, more)
         if status == 401:
             raise Gone()
         if self.state.get("refused"):
@@ -400,11 +402,12 @@ class Computer:
             raise Away(f"GradHarbour refused {method} {path.split('?')[0]}: {status}")
         return said
 
-    def beat(self, take=0):
+    def beat(self, take=0, forms=None):
+        """A sign of life, and what there is to do. forms: "too" also a form that waits for its answers, "only" nothing but that."""
         p = self.problem
         said = self.ask("POST", "/api/agent/beat", {
             "schema": "gradharbour.applyjet.beat.v1", "app": self.version(), "take": take, "nextRunAt": iso(self.due) if self.due > time.time() else None,
-            "problem": p and {"code": p["code"], "text": p.get("text") or None, "until": iso(p["until"]) if p.get("until") else None}})
+            "problem": p and {"code": p["code"], "text": p.get("text") or None, "until": iso(p["until"]) if p.get("until") else None}, **({"forms": forms} if forms else {})})
         self.told, self.works, self.newest = time.monotonic(), said.get("works") or "auto", (said.get("app") or {}).get("version")
         return said
 
@@ -527,6 +530,7 @@ class Computer:
                 if p.get("stop") or not then or self.works == "paused":
                     return not then
                 self.look()
+                self.waiting_forms()
                 what, role, page = then[1], then[3], p["page"]
                 want = "EVALUATION" if what == "fit" else "LETTER" if "WRITE THE LETTER:" in page else "CV"
                 message = self.whole(page, cid, role)
@@ -552,6 +556,53 @@ class Computer:
             message = f"NOT READY YET: {self.plain(said, cid)[:1500]}\nAnswer with the whole corrected part === {want} ===, then the line === END ==="
         self.program("few.py", "give", cid, role, want)          # a person takes this role. The others go on
         return self.program("run.py", "next", cid, "--json")[1]
+
+    # ---- a form whose page is open and waits
+    def waiting_forms(self):
+        """In the middle of a customer's work: the page of a form is open somewhere, so it does not wait until this customer is done."""
+        if time.monotonic() - self.forms_seen < FORMS:
+            return
+        self.forms_seen = time.monotonic()
+        with contextlib.suppress(Away):                          # the work here goes on without network, and the website asks a person
+            self.forms(self.new(self.beat(1, "only"), form=True))
+
+    def new(self, said, form=False):
+        """The orders of this beat that were not begun in the last ten minutes: the forms, or everything else."""
+        return [o for o in said.get("orders") or [] if (o.get("kind") == "answers") == form and time.time() - self.seen.get(o["id"], 0) > 600]
+
+    def forms(self, orders):
+        for o in orders:
+            self.seen[o["id"]] = time.time()
+            with awake():
+                self.form(o)
+
+    def form(self, order):
+        """What an employer's form asks, answered from the facts (form_answers.py). What can't be proven stays open for a person. In a conversation of
+        its own, so nothing of one customer is beside another, and nothing of it is written on this computer."""
+        path, who, trouble, said = f"/api/agent/orders/{order['id']}", {"candidateId": order["candidateId"], "email": order["email"]}, None, {}
+        ends = {**who, "kind": "answers", "state": "done"}
+        try:
+            d = self.ask("GET", f"{path}?candidateId={urllib.parse.quote(order['candidateId'], safe='')}", more={"X-Candidate-Email": order["email"]})["ask"]
+            page = self.program("form_answers.py", "page", stdin=json.dumps(d), timeout=120)[1]["page"]
+            with self.talk() as talk:
+                message = page
+                for _ in range(2):
+                    text = parts(talk.ask(message)).get("ANSWERS", "")
+                    new = self.program("form_answers.py", "check", stdin=json.dumps({**d, "text": text}), timeout=120)[1]
+                    said = new if len(new["answers"]) >= len(said.get("answers") or []) else said
+                    if not new["wrong"]:
+                        break
+                    message = "NOT READY YET:\n" + "\n".join(f"- {x}" for x in new["wrong"])[:3000] + "\nCorrect only these. What the facts do not prove is Unknown. Give the whole part === ANSWERS === again, then the line === END ==="
+            ends["answer"] = {"answers": said["answers"]}
+            self.log(f"a form: {len(said['answers'])} of {len(d['questions'])} questions answered")
+        except (Trouble, Failed) as e:
+            trouble = e if isinstance(e, Trouble) else None
+            ends.update(state="failed", message=str(e)[:300])
+            self.log(f"a form: {e}")
+        self.ask("POST", path + "/answer", ends)
+        self.ask("POST", path + "/go-on", who, timeout=150)      # the browser fills the rest of the form while we wait
+        if trouble:
+            raise trouble
 
     def round(self):
         """One look: a customer from the start to the end, or nothing to do. True when there was one."""
@@ -623,7 +674,7 @@ class Computer:
         if now - self.state.get("key_seen", 0) > DAY:
             self.renew()
         stopped = bool(self.problem and self.problem["code"] != "update")
-        said = self.beat(0 if stopped or self.works == "paused" else 1)
+        said = self.beat(0 if stopped or self.works == "paused" else 1, "too")
         if self.wants_update(now):
             if self.update():
                 self.quitting = self.restart = True
@@ -634,12 +685,16 @@ class Computer:
                 self.wrong()
                 stopped = False
                 self.beat(0)
-        orders = [o["id"] for o in said.get("orders") or [] if now - self.seen.get(o["id"], 0) > 600]
-        if stopped or self.works == "paused" or not (orders or self.works == "auto" and now >= self.due):
+        orders, waits = [o["id"] for o in self.new(said)], self.new(said, form=True)
+        if stopped or self.works == "paused" or not (orders or waits or self.works == "auto" and now >= self.due):
             return BEAT
-        self.seen.update(dict.fromkeys(orders, now))
-        self.due = now + HOUR + random.uniform(0, 300)           # so that computers do not all come at once
         try:
+            if waits:                                            # first: the page of the form is open. The rest comes with the next look
+                self.able()
+                self.forms(waits)
+                return 1
+            self.seen.update(dict.fromkeys(orders, now))
+            self.due = now + HOUR + random.uniform(0, 300)       # so that computers do not all come at once
             self.able()
             if self.round():
                 self.due = 0                                     # there may be another one

@@ -19,7 +19,8 @@ signs in, enters codes and presses Submit.
 
 | The site asks | Answer |
 | --- | --- |
-| A question we have no answer to | Never guessed. The team is asked, or the customer with one press |
+| A question that the saved details do not say | The AI answers it from the customer's facts and names the line that proves it. No proof: never guessed, the team is asked, or the customer with one press |
+| A PPS number, passport or bank details | Never asked and never kept. The box stays empty; a form that insists goes to a person |
 | A code by email | Read from the connected inbox and entered at once. No AI sees it, and it is not kept |
 | A Workday account | One for each employer, with the customer's job email. The password is made and kept in the locked store |
 | A picture test (CAPTCHA) | It is there to check for a person. No AI solves it and nothing goes round it: a teammate does it in the live page |
@@ -33,17 +34,26 @@ Never one shared browser for several customers: their accounts would mix. That i
 | --- | --- | --- | --- |
 | 1 | Add a computer: each step is seen live, nothing is asked that the program can do by itself | Start gives three finished CVs for a practice customer and nobody helps | **Built.** Not tried on a real computer yet |
 | 2 | The window of Start: who, who steps in, which computer, how many, what is missing. The work is given out at once | Every missing thing has a button that fixes it | **Built** |
-| 3 | The whole form is filled in from the customer's details, emailed codes are entered, and a missing detail is asked for on the iPad | Ten practice forms are complete, and only truly missing details were asked for | **Built, with practice forms only.** Ten made-up employers, 15 details asked, two emailed codes, nothing sent (`node server/check-practice-forms.mjs`). Not tried on a real employer's form |
+| 3 | The whole form is filled in from the customer's details, emailed codes are entered, and a missing detail is asked for on the iPad | Ten practice forms are complete, and only truly missing details were asked for | **Built, with practice forms only.** Ten made-up employers, two emailed codes, nothing sent (`node server/check-practice-forms.mjs`). The AI answers first (`node server/check-form-ai.mjs`). Not tried on a real employer's form, nor with a real answer of Claude |
 | 4 | GPT, then Grok, then Grok's own computer in the cloud | All write CVs for the same five adverts and pass the same check | Open. A program with tools has to be locked first, as `Talk` in `pc.py` does for Claude |
 | 5 | Signing in: a browser that stays signed in for each customer, Workday accounts, Outlook by link, the inbox every 5 minutes | One Workday application is complete from start to end and nobody helped | Open |
 | 6 | Real applications: ten that a founder watches, then five a day, then more | | Open. Real sending is off (`GRADHARBOUR_SUBMISSIONS_ENABLED=false`) |
 
 ## What step 3 does not do yet
 
-- **Free text** ("Why do you want to work here?") is asked of a teammate each time. No AI writes it.
+- **The AI needs a computer that is on.** Without one a teammate gets the card at once, as before. When no computer takes the questions within 6 minutes, or one does not finish within 15, a teammate gets it too.
 - **Emailed codes stay with a person** until an owner turns `cloudCodes` on. That is an engine switch: it needs a founder's written OK in the pull request, and the line about codes in PLAYBOOK.md changes with it.
 - **Consent boxes** are ticked only after a named teammate tapped "Tick it for this form", for that one form, every time. Nothing ticks one by itself.
-- The program on a computer (`pc.py`) does not ask through these cards yet. Workday accounts and Outlook come with step 5.
+- Workday accounts and Outlook come with step 5.
+
+## Who answers a question of a form
+
+1. **The saved details** (`FORM_RULES`): no AI is needed.
+2. **The AI**, on a computer of the team that is on. It gets the facts of this customer, the advert and the questions, and answers each one with the line of the facts that proves it.
+   The program there (`form_answers.py`) checks each proof: a tool, a language and its level, years, a degree or a certificate has to stand in that line. An answer without a proof does not count.
+3. **A teammate**, with a tap: only what is left. Always for a person: consent, health, convictions, relatives at the employer, and permission to work, pay, dates or working hours that the saved details do not say.
+
+An answer of the AI is for that one form. Beside the form stand its words and the facts they come from, so the person who looks at the filled form can check them.
 
 ## To decide before step 5 and 6
 
@@ -64,6 +74,7 @@ Each needs a founder's written OK in the pull request, and a line in the change 
 | The cloud browser | [APPLYDESK-CLOUD.md](APPLYDESK-CLOUD.md) |
 | What a saved answer says to a question of a form | `FORM_RULES` in `server/applydesk-forms.mjs`. A new kind of question: one line there and a case in `check-applydesk-forms.mjs` |
 | What is asked, answered and used again | `server/form-questions.mjs`, table `form_questions`; the cards on the Apply queue and My work are `dist/staff-questions.js` |
+| What the AI answers | `server/form-ai.mjs` (who gets what, for how long), `applyjet/gradharbour/form_answers.py` (the page for the AI and the check of its proofs), `form` in `pc.py` |
 | Emailed codes | `applydeskCloudCode` in `server/applydesk-cloud.mjs`, `applydeskCodeFromMail` in `server/applydesk-autopilot.mjs`; the switch `cloudCodes` is off |
 | The ten practice forms | [server/practice-forms/README.md](../server/practice-forms/README.md) |
 | The inbox by link | [JOB-MAILBOX.md](JOB-MAILBOX.md) |

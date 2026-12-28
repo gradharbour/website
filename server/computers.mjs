@@ -8,11 +8,13 @@
 //   - While a computer is added, it says which step is finished and what stops it (COMPUTER_STEPS). The ticket of its line opens that and nothing else
 //     once it was used, for a day.
 //   - A customer can be kept for one computer (applydesk_autopilot.computer). While that one is on, no other takes their work (computerKept).
+//   - The person of a computer gets an email with the steps: the first time, and once when it is not connected any more or needs them
+//     (computerMails). It holds no line, no ticket and no key.
 //
 // Without a key, with a ticket:  GET /api/agent/join/:ticket[/windows|/mac|/app], POST /api/agent/join/:ticket { code, label, app },
 //                                POST /api/agent/join/:ticket/step { step, stuck, asks }
 // With the computer's key:       GET, DELETE /api/agent/me, POST /api/agent/me/key { code }, GET /api/agent/app
-// The team:                      GET /api/staff/computers, POST .../invites { system }, POST .../requests/:id { allow }, PATCH, DELETE .../:name
+// The team:                      GET /api/staff/computers, POST .../invites { system }, POST .../email { email or name }, POST .../requests/:id { allow }, PATCH, DELETE .../:name
 const COMPUTER_TICKET = /^[A-Za-z0-9_-]{43}$/;
 const COMPUTER_SYSTEMS = { windows: 'Windows', mac: 'Mac' };
 const COMPUTER_WORKS = ['auto', 'asked', 'paused'];
@@ -46,10 +48,12 @@ const computerStopped = (problem, at) => Boolean(problem && !COMPUTER_GOES_ON.in
 // One sentence for the page. Times are for the browser, which knows the clock of the person: they stay in until.
 const computerSentence = (problem) => (problem ? (['other', 'update'].includes(problem.code) && problem.text) || COMPUTER_PROBLEMS[problem.code] : null);
 
+// Nothing stops the computer k just now. at: SQL for the time.
+const computerFree = (at) => `(k.problem_json IS NULL OR k.problem_json ->> 'code' IN (${COMPUTER_GOES_ON.map((code) => `'${code}'`).join()}) OR k.problem_json ->> 'until' <= ${at})`;
 // The other computer that this customer is kept for, while it can work: its name, else NULL. customer: SQL for the ID. A computer that is off, paused or stopped
 // keeps nobody waiting: the first one that is free takes over. byItself: for the hourly work, which one that works only when asked does not do.
 const computerKept = (customer, me, at, since, byItself = false) => `(SELECT k.name FROM applydesk_autopilot z JOIN agent_keys k ON k.name = z.computer WHERE z.candidate_id = ${customer} AND k.name <> ${me} AND k.revoked_at IS NULL
-    AND k.works ${byItself ? "= 'auto'" : "<> 'paused'"} AND k.last_seen_at > ${since} AND (k.problem_json IS NULL OR k.problem_json ->> 'code' IN (${COMPUTER_GOES_ON.map((code) => `'${code}'`).join()}) OR k.problem_json ->> 'until' <= ${at}))`;
+    AND k.works ${byItself ? "= 'auto'" : "<> 'paused'"} AND k.last_seen_at > ${since} AND ${computerFree(at)})`;
 const computerSince = (at) => engineLater(at, -COMPUTER_ON_MINUTES);
 
 // The orders that this key holds go back to the others. That was no failed try.
@@ -185,6 +189,52 @@ async function computerAgentRoute(request, env, url, agent) {
   return json({ renewed: true, expiresAt: agentKeyEnds(code === agent.keyHash ? agent.createdAt : at) });
 }
 
+// ---------- The email to the person of a computer ----------
+const COMPUTER_MAIL = 'computer-mail:'; // in automation_state, with the name of the computer, or with the email address for the first steps: when it went out
+const COMPUTER_MAIL_MINUTES = 10; // a button sends the same email once in this time
+const COMPUTER_STUCK_MINUTES = 30; // what stops a computer is often over by itself
+const computerSteps = (env, email) => `1. On the computer you want to connect, open ${automationOrigin(env)}/staff#team and sign in.
+2. Under Computers press Add a computer, then Windows or Mac, and copy the line it shows.
+3. Windows: open PowerShell from the Start menu. Mac: open Terminal. Paste the line and press Enter.
+4. Log in to Claude with your own account when the window asks. The rest goes by itself, and Operations shows each step.
+
+The line is good once and for ${COMPUTER_LINE_MINUTES} minutes. Make it yourself, at that computer, and send it to nobody.` + (isOwnerEmail(env, email) ? '' : ' An owner allows a new computer, then it begins.');
+const computerFirstMail = (env, email) => ['Connect your computer to GradHarbour',
+  'Connect your computer once. While it is on, it finds roles, writes CVs and answers forms for our customers by itself. You need a Windows computer or a Mac, and your own Claude account.\n\n' + computerSteps(env, email)];
+const computerWaits = (problem, at) => computerStopped(problem, at) && problem.code !== 'claude-limit'; // that one ends by itself
+// What stops it, or else that it is off. The computer's own words stay in Operations.
+function computerLostMail(env, row, at) {
+  const problem = jsonOr(row.problem, null), seen = new Date(row.seen), last = `\n\nYou do not use it any more? Press Remove at Operations, Team, Computers: ${automationOrigin(env)}/staff#team`;
+  if (computerWaits(problem, at)) return [`Your computer ${row.label} needs you`, `${row.label} takes no work now. ${problem.code === 'other' ? 'Something is wrong there: Operations, Team, Computers says what' : COMPUTER_PROBLEMS[problem.code]}.\n\nIt goes on by itself after that. To add it once more:\n\n`
+    + computerSteps(env, row.holder) + last];
+  return [`Your computer ${row.label} is not connected`, (row.seenAt ? `${row.label} was last connected on ${engineDayName.format(seen)} at ${engineClock.format(seen)}, Irish time. Until it is back it takes no work.` : `${row.label} was added and has not connected yet.`) + '\n\n'
+    + 'Turn it on, log in to it and look whether it has internet. It connects by itself within 15 minutes.\n\nIs it on and still not connected? Then add it once more:\n\n' + computerSteps(env, row.holder) + last];
+}
+// Claimed first, so that two runs send one. since: an email after this time counts as sent.
+async function computerMail(env, key, to, [subject, text], at, since, tries = false) {
+  const db = env.DB, mark = COMPUTER_MAIL + key;
+  const mine = await stmt(db, `INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+    WHERE automation_state.value <= ?3 RETURNING key`, mark, at, since).first();
+  if (!mine) return 'wait';
+  const result = await applydeskTeamMail(env, to, subject, text, mark + ':' + at);
+  if (result === 'sent') { if (tries) await run(stmt(db, 'DELETE FROM automation_state WHERE key = ?', 'computer-mail-try:' + key)); return result; }
+  if (!tries || !await applydeskTried(db, 'computer-mail-try:' + key, at)) await run(stmt(db, 'DELETE FROM automation_state WHERE key = ? AND value = ?', mark, at));
+  return result;
+}
+// The 5-minute job (automations.mjs): one computer a run, 8 to 20 o'clock in Ireland, one email for each time it is lost. Off counts after 24 hours,
+// Saturday and Sunday left out: a computer that is off at the weekend is no news. One query when there is none, else up to 4 calls.
+async function computerMails(env, at) {
+  const { year, month, day, hour } = dublinParts(new Date(at)), weekday = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+  if (hour < 8 || hour >= 20) return 0;
+  const off = weekday % 6 ? engineLater(at, weekday === 1 ? -4320 : -1440) : '';
+  const rows = await all(stmt(env.DB, `SELECT * FROM (SELECT k.name, k.holder, k.label, k.problem_json AS problem, k.last_seen_at AS seenAt, COALESCE(k.last_seen_at, k.created_at) AS seen, a.enabled, a.role, a.access, s.value AS mailed,
+      CASE WHEN COALESCE(k.last_seen_at, k.created_at) < ?1 THEN COALESCE(k.last_seen_at, k.created_at) WHEN k.problem_json ->> 'at' < ?2 AND ${computerFree('?3')} IS NOT TRUE AND k.problem_json ->> 'code' <> 'claude-limit' THEN k.problem_json ->> 'at' END AS since
+    FROM agent_keys k LEFT JOIN booking_access a ON a.email = k.holder LEFT JOIN automation_state s ON s.key = '${COMPUTER_MAIL}' || k.name
+    WHERE k.holder IS NOT NULL AND k.revoked_at IS NULL AND k.works <> 'paused') WHERE since IS NOT NULL AND (mailed IS NULL OR mailed < since) ORDER BY since`, off, engineLater(at, -COMPUTER_STUCK_MINUTES), at));
+  const row = rows.find((one) => computerHolderMay(env, one.holder, one));
+  return row && await computerMail(env, row.name, row.holder, computerLostMail(env, row, at), at, row.since, true) === 'sent' ? 1 : 0;
+}
+
 // ---------- The team ----------
 async function staffComputersRoute(request, env, url, user) {
   const { pathname } = url, method = request.method, db = env.DB, at = now();
@@ -202,6 +252,26 @@ async function staffComputersRoute(request, env, url, user) {
     if (!made.results?.length) fail(429, 'That were ' + COMPUTER_LINES_A_DAY + ' lines in a day. Go on tomorrow.');
     const address = url.origin + '/api/agent/join/' + ticket + '/' + system;
     return json({ id, expiresAt, line: system === 'windows' ? 'irm ' + address + ' | iex' : 'curl -fsSL ' + address + ' | bash' }, 201);
+  }
+  if (pathname === '/api/staff/computers/email' && method === 'POST') {
+    const { email, name } = await readJson(request, 1024);
+    let to = cleanEmail(email) || user.email, key = to, mail;
+    if (name !== undefined) {
+      const row = await stmt(db, `SELECT name, holder, label, problem_json AS problem, last_seen_at AS seenAt, COALESCE(last_seen_at, created_at) AS seen FROM agent_keys WHERE name = ? AND holder IS NOT NULL AND revoked_at IS NULL`, String(name)).first();
+      if (!row) fail(404, 'This computer is not on the list any more.');
+      if (row.seenAt > computerSince(at) && !computerWaits(jsonOr(row.problem, null), at)) fail(409, 'This computer is connected.');
+      [to, key, mail] = [row.holder, row.name, computerLostMail(env, row, at)];
+    }
+    if (to !== user.email && !user.isOwner) fail(403, 'Only an owner emails the steps to somebody else.');
+    if (!mail) {
+      if (!(await crmTeam(env)).some((person) => person.email === to && ['owner', 'admin'].includes(person.role))) fail(422, 'Only owners and admins have computers. Give this person Admin access first.');
+      mail = computerFirstMail(env, to);
+    }
+    const result = await computerMail(env, key, to, mail, at, engineLater(at, -COMPUTER_MAIL_MINUTES));
+    if (result === 'wait') fail(429, 'This email went out a few minutes ago.');
+    if (result !== 'sent') fail(503, 'The email did not go out. Try again in a few minutes.');
+    await run(auditStaff(db, user, 'Computer steps emailed', key, at));
+    return json({ sent: true });
   }
   const asked = pathname.match(/^\/api\/staff\/computers\/requests\/([^/]+)$/);
   if (asked && method === 'POST') {
@@ -242,7 +312,7 @@ async function staffComputersRoute(request, env, url, user) {
 
 async function computersList(env, user, at) {
   const { one, list } = readTogether(env.DB);
-  const [keys, requests, waiting, joining] = await Promise.all([
+  const [keys, requests, waiting, joining, mailed, team] = await Promise.all([
     list(`SELECT k.name, k.holder, k.label, k.system, k.works, k.problem_json AS problem, k.last_seen_at AS lastSeenAt, k.next_run_at AS nextRunAt, k.app_version AS version, k.created_at AS createdAt,
         r.candidate_id AS customer, p.name AS customerName, r.step, r.note
       FROM agent_keys k LEFT JOIN engine_runs r ON r.agent = k.name AND r.state = 'working' AND r.beat_at > ?1 LEFT JOIN candidate_profiles p ON p.candidate_id = r.candidate_id
@@ -252,13 +322,18 @@ async function computersList(env, user, at) {
     // The newest line of each person that was started on a computer in the last day, until its test is over.
     list(`SELECT id, holder, system, name, steps_json AS steps, stuck_json AS stuck FROM agent_invites i WHERE steps_json IS NOT NULL AND made_at > ?1 AND allowed IS NOT 0
       AND NOT EXISTS (SELECT 1 FROM agent_invites n WHERE n.holder = i.holder AND n.steps_json IS NOT NULL AND (n.made_at > i.made_at OR (n.made_at = i.made_at AND n.id > i.id))) ORDER BY made_at DESC`, engineLater(at, -1440)),
+    list(`SELECT substr(key, ${COMPUTER_MAIL.length + 1}) AS id, value FROM automation_state WHERE key >= '${COMPUTER_MAIL}' AND key < 'computer-mail;'`),
+    crmTeam(env),
   ]);
+  const mails = new Map(mailed.map((row) => [row.id, row.value]));
   const seen = new Map(); // a computer works for one customer at a time. Two rows are a run that ended without a word
   for (const row of keys) if (!seen.has(row.name)) seen.set(row.name, row);
-  return json({ at, newest: AGENT_APP?.version || null, waiting: waiting?.n || 0, mayAllow: Boolean(user.isOwner),
+  // Who may have a computer and has none, for the button that emails the steps.
+  const without = team.filter(({ email, role }) => ['owner', 'admin'].includes(role) && (user.isOwner || email === user.email) && ![...keys, ...requests].some((row) => row.holder === email));
+  return json({ at, newest: AGENT_APP?.version || null, waiting: waiting?.n || 0, mayAllow: Boolean(user.isOwner), without: without.map(({ email }) => ({ email, mine: email === user.email, mailedAt: mails.get(email) || null })),
     computers: [...seen.values()].map(({ problem, createdAt, step, note, customer, customerName, ...row }) => {
       const wrong = jsonOr(problem, null), stops = computerStopped(wrong, at);
-      return { ...row, on: Boolean(row.lastSeenAt && row.lastSeenAt > engineLater(at, -COMPUTER_ON_MINUTES)), mine: row.holder === user.email, may: row.holder === user.email || Boolean(user.isOwner), keyEnds: agentKeyEnds(createdAt),
+      return { ...row, on: Boolean(row.lastSeenAt && row.lastSeenAt > engineLater(at, -COMPUTER_ON_MINUTES)), mine: row.holder === user.email, may: row.holder === user.email || Boolean(user.isOwner), keyEnds: agentKeyEnds(createdAt), mailedAt: mails.get(row.name) || null,
         problem: wrong && (stops || !wrong.until) ? { code: wrong.code, text: computerSentence(wrong), until: wrong.until, stops } : null, now: customer ? { customer, name: customerName || 'a customer', step, note } : null };
     }),
     requests: requests.filter((row) => user.isOwner || row.holder === user.email).map((row) => ({ ...row, mine: row.holder === user.email })),

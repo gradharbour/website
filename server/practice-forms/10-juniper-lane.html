@@ -16,7 +16,6 @@
   <label class="field"><span class="name">What is your level of English? *</span><select name="english" required><option value="">Select</option><option>Beginner</option><option>Intermediate</option><option>Advanced</option><option>Native</option></select></label>
   <label class="field"><span class="name">Do you have a full driving licence? *</span><select name="licence" id="licence" required><option value="">Select</option><option>Yes</option><option>No</option></select></label>
   <label class="field" id="more" hidden><span class="name">Do you have your own car? *</span><select name="car" required disabled><option value="">Select</option><option>Yes</option><option>No</option></select></label>
-  <label class="field"><span class="name">PPS number *</span><input name="pps" required></label>
   <button type="submit">Submit application</button>
 </form>
 <script>document.getElementById('licence').addEventListener('change', (event) => { const more = document.getElementById('more'); more.hidden = event.target.value !== 'Yes'; more.querySelector('select').disabled = more.hidden; });</script>

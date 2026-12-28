@@ -57,8 +57,9 @@ for line in sys.stdin:
     how = p["next"].pop(0) if p.get("next") else ""
     with open(FILE, "w", encoding="utf-8") as f:
         json.dump(p, f)
-    kind = next((k for k in ("EVALUATION", "CV", "LETTER") if f"part === {k} ===" in text), "CV")
-    answer = f"=== {kind} ===\n{JUDGED if kind == 'EVALUATION' else 'Dear Hiring Team,' if kind == 'LETTER' else '# CV'}\n=== END ==="
+    kind = next((k for k in ("EVALUATION", "CV", "LETTER", "ANSWERS") if f"part === {k} ===" in text), "CV")
+    said = {"EVALUATION": JUDGED, "LETTER": "Dear Hiring Team,", "ANSWERS": p.get("answers", "")}.get(kind, "# CV")
+    answer = f"=== {kind} ===\n{said}\n=== END ==="
     if how == "cut":
         result(answer[:-20])
     elif how == "paths":

@@ -80,13 +80,30 @@ function computerRow(row) {
   const [word, sentence] = stateOf(row), works = el('select', { 'data-id': 'works:' + row.name, 'aria-label': 'How ' + row.label + ' works' }, WORKS.map(([value, text]) => el('option', { value, text })));
   works.value = row.works;
   works.addEventListener('change', () => { works.disabled = true; change(row, { works: works.value }, row.label + ': ' + WORKS.find(([value]) => value === works.value)[1].toLowerCase() + '.'); });
+  const lost = row.problem?.stops ? row.problem.code !== 'claude-limit' : !row.on && row.works !== 'paused';
   const old = answer.newest && row.version && !row.version.includes(answer.newest) ? 'gets the new version by itself' : '';
   return el('li', { class: 's-member', 'data-computer': row.name }, el('h3', {}, row.label, ' ', word),
     el('p', {}, sentence), row.problem && !row.problem.stops ? el('p', { text: 'Last problem: ' + row.problem.text }) : null,
-    el('p', { class: 'gh-small', text: [who(row), SYSTEM[row.system], old].filter(Boolean).join(' · ') }),
-    row.may ? el('div', { class: 'portal-actions' }, works, act('Rename', ({ currentTarget }) => rename(row, currentTarget), { 'data-id': 'name:' + row.name, 'aria-label': 'Rename ' + row.label }),
+    el('p', { class: 'gh-small', text: [who(row), SYSTEM[row.system], old, lost && mailed(row)].filter(Boolean).join(' · ') }),
+    row.may ? el('div', { class: 'portal-actions' }, works, act('Rename', ({ currentTarget }) => rename(row, currentTarget), { 'data-id': 'name:' + row.name, 'aria-label': 'Rename ' + row.label }), lost ? mailButton({ name: row.name }, row.mine, row.name) : null,
       act('Remove', ({ currentTarget }) => remove(row, currentTarget), { 'data-id': 'gone:' + row.name, 'aria-label': 'Remove ' + row.label })) : null);
 }
+// The email with the steps, to the person of a computer that is lost or needs them, or to somebody who has none yet.
+const mailButton = (data, mine, key) => act(mine ? 'Email me the steps' : 'Email the steps', async ({ currentTarget }) => {
+  currentTarget.disabled = true;
+  try {
+    await api(COMPUTERS + '/email', { method: 'POST', data });
+    await read();
+    say(said, mine ? 'The steps are in your mailbox.' : 'The steps are emailed.');
+  } catch (error) {
+    currentTarget.disabled = false;
+    say(said, error.message, true);
+  }
+  said.focus();
+}, { 'data-id': 'mail:' + key });
+const mailed = (row) => (row.mailedAt ? 'emailed ' + clock(row.mailedAt) : '');
+const withoutRow = (row) => el('li', { class: 's-member', 'data-without': row.email }, el('h3', {}, row.mine ? 'Your computer' : workName(row.email), ' ', chip('Not connected yet', 'muted')),
+  el('p', { class: 'gh-small', text: ['The email says how to connect one', mailed(row)].filter(Boolean).join(' · ') }), el('div', { class: 'portal-actions' }, mailButton({ email: row.email }, row.mine, row.email)));
 function requestRow(row) {
   const decide = async (allow, button) => {
     for (const other of button.parentNode.children) other.disabled = true;
@@ -117,7 +134,7 @@ function paint() {
   const { computers, requests, waiting } = answer, on = computers.filter((row) => row.on && row.works !== 'paused' && !row.problem?.stops).length;
   told.textContent = !computers.length ? 'No computer works yet.' : [on ? plural(on, 'computer') + ' on' : 'No computer is on', waiting ? plural(waiting, 'order') + (waiting === 1 ? ' waits' : ' wait') : 'no order waits'].join(', ') + '.'
     + (!on && waiting ? ' An order waits 24 hours at most.' : '');
-  keepFocus(list, () => list.replaceChildren(...requests.map(requestRow), ...answer.joining.map(joiningRow).filter(Boolean), ...computers.map(computerRow)));
+  keepFocus(list, () => list.replaceChildren(...requests.map(requestRow), ...answer.joining.map(joiningRow).filter(Boolean), ...computers.map(computerRow), ...answer.without.map(withoutRow)));
   list.hidden = !list.children.length;
 }
 async function read() {

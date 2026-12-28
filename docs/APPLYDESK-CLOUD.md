@@ -33,12 +33,13 @@ The customer dashboard has no list of these accounts (23 Dec 2026): the team con
 
 ## Missing details and emailed codes (28 Dec 2026, step 3 of [AUTO-APPLY.md](AUTO-APPLY.md))
 
-**What no saved answer says is asked once.** `applydeskFormPlan` gives an answer or an ask for every required question. The asks are kept in `form_questions` (migration `0068`), and a teammate answers them with a tap (`dist/staff-questions.js`). Then the page goes on with that form by itself: `continue` while the browser is open, `start` when it has closed.
+**What no saved answer says is asked once.** `applydeskFormPlan` gives an answer or an ask for every required question. The asks are kept in `form_questions` (migration `0068`). **The AI answers first** (`server/form-ai.mjs`): a computer of the team that is on gets an order `answers`, and what the facts prove is filled in without anybody. Only what is left is a card, and a teammate answers it with a tap (`dist/staff-questions.js`). Then the page goes on with that form by itself: `continue` while the browser is open, `start` when it has closed.
 
 - An answer is used for the customer's later forms too, unless the teammate unticks it. "Why us?", consent and everything that names the employer are for that form only. The remembered answers stand in the customer's window: Details > Answers for forms, to change or remove.
-- A number of somebody's papers (PPS, passport), a password or a second CV has kind `live`: it is typed in the live view and never kept.
+- A number of somebody's papers (PPS, passport, bank, date of birth) is never asked and never kept: no application needs it. An optional box stays empty. When a form insists on it, or on another file, the role goes to **Needs a person** and the note names the box (`byHand`).
 - "I agree" and privacy boxes: a named teammate taps "Tick it for this form". It is never used again.
 - Who sees them: owners and admins; somebody with the access Applications only for the roles that are theirs. They answer, and an owner or admin starts the cloud browser. Agents are refused.
+- The AI never gets a question about consent, health, disability, convictions, relatives or papers (`FORM_AI_NEVER`). Its answers are for that form only, `answered_by` is `AI`, and the Apply queue shows them with the facts they come from. No computer on: a teammate is asked at once. Not taken within 6 minutes, or not finished within 15: the 5-minute job asks a teammate.
 - The log says which questions were answered and by whom, never the answers.
 
 **Emailed codes** (`cloudCodes` in the ApplyJet settings, owners only, **off**): when it is on and the page asks for a code, the site looks in the customer's connected job mailbox for a few seconds, types the code and presses the button beside it. Once for each session, then a person does it. Only on the employer's own site or a known application system, never on a job board, and only a code that came after the session began, from that site, with a passed sender check (DMARC). The code is not kept, not logged and given to no AI. Off: a person types it, as before.
