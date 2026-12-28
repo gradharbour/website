@@ -696,7 +696,7 @@ async function staffServicesRoute(request, env, url, user) {
   const { pathname } = url;
   const method = request.method;
   if (pathname === '/api/staff/progress' && method === 'GET') {
-    const reading = crmTeam(env).then((people) => new Set(people.map((person) => person.email)));
+    const reading = teamAccounts(env);
     const customer = url.searchParams.get('customer');
     return customer ? founderCustomer(env.DB, reading, field(customer, 'Customer', 320)) : founderProgress(env.DB, reading);
   }

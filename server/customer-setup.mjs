@@ -42,6 +42,7 @@ async function setupCreate(request, env, user) {
   const data = await readJson(request, 4000);
   const email = cleanEmail(data.email);
   if (!email) fail(422, 'Enter the customer\'s email address.');
+  if (isCompanyEmail(env, email)) fail(422, COMPANY_IS_NO_CUSTOMER);
   const name = field(data.name, 'Name', 120, true);
   const channel = setupChannel(data.channel);
   const note = field(data.note, 'Note', 300);

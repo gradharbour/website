@@ -164,6 +164,25 @@ function showAccount({ name, email, isStaff }) {
   byId('staff-link').hidden = !isStaff && !viewing;
 }
 
+// Our own mailbox is no customer: it gets the way out instead of a dashboard, and the way to Operations if it has one.
+function showCompany(user) {
+  const box = byId('signin'), [text] = box.querySelectorAll('p'), go = box.querySelector('.button'), out = byId('signout').cloneNode(true);
+  byId('signin-title').textContent = 'This is our own mailbox.';
+  text.textContent = user.email + ' is the GradHarbour company address, so it has no customer dashboard. Log out, then log in with your own email address.';
+  out.removeAttribute('id');
+  out.hidden = false;
+  out.className = 'company-out';
+  const press = out.querySelector('button');
+  press.removeAttribute('role');
+  press.className = 'button ' + (user.isStaff ? 'secondary' : 'primary');
+  press.textContent = 'Log out';
+  box.querySelector('.c-tour-link').remove();
+  if (user.isStaff) Object.assign(go, { href: '/staff', textContent: 'Open Operations' });
+  else go.remove();
+  text.after(out);
+  if (user.isStaff) out.prepend(go);
+}
+
 // The name the customer gave in Details, once it is there.
 use('details', ({ answers }) => { if (answers.name) showAccount({ ...me.user, name: answers.name }); });
 
@@ -189,8 +208,9 @@ async function start() {
   try {
     const { user } = await api('/api/session');
     loading.hidden = true;
-    byId('signin').hidden = Boolean(user);
+    byId('signin').hidden = Boolean(user) && !user.isCompany;
     if (!user) return;
+    if (user.isCompany) return showCompany(user);
     me.user = user;
     me.fixed = Boolean(viewing) || user.canManageAccount === false;
     document.body.classList.toggle('is-fixed', me.fixed);

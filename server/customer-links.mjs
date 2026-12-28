@@ -327,7 +327,7 @@ async function deliverWeekly(env, origin, onlyId = null, { limit = 50 } = {}) {
   if (sender === 'gmail') return { sent: 0, failed: 0, handed: (await serviceMailDue(db, onlyId, SERVICE_MAIL_TRIES, limit)).length, ready: true, sender };
   const tries = serviceMailBridge(env) === 'fallback' ? SERVICE_MAIL_RESEND_TRIES : SERVICE_MAIL_TRIES;
   const rows = await serviceMailDue(db, onlyId, tries, limit);
-  const team = rows.some((row) => row.kind === 'welcome') ? new Set((await crmTeam(env)).map((person) => person.email)) : new Set();
+  const team = rows.some((row) => row.kind === 'welcome') ? await teamAccounts(env) : new Set();
   let sent = 0;
   let failed = 0;
   let givenUp = null;
@@ -433,7 +433,7 @@ async function serviceMailExpire(env, at = now(), { limit = 20 } = {}) {
     ORDER BY m.next_at LIMIT ?5`, SERVICE_MAIL_ENDED, at, new Date(Date.parse(at) - SERVICE_MAIL_DAYS * 86400000).toISOString(),
   new Date(Date.parse(at) - WELCOME_MAIL_DAYS * 86400000).toISOString(), limit));
   if (!rows.length) return { closed: 0, late: 0 };
-  const team = rows.some((row) => row.kind === 'welcome') ? new Set((await crmTeam(env)).map((person) => person.email)) : new Set();
+  const team = rows.some((row) => row.kind === 'welcome') ? await teamAccounts(env) : new Set();
   const writes = [];
   const late = [];
   for (const row of rows) {

@@ -204,6 +204,7 @@ async function grantServiceAccess(request, env, origin, user, candidateId) {
   const today = todayInDublin();
   const { purchasedOn, expiresOn } = accessDates(input, today);
   const note = field(input.note, 'Note', 300);
+  if (isCompanyEmail(env, (await stmt(db, 'SELECT email FROM candidates WHERE id = ?', candidateId).first())?.email)) fail(422, COMPANY_IS_NO_CUSTOMER);
   if (expiresOn >= today) {
     const live = await liveAccess(db, candidateId, service, today);
     if (live) accessTaken(label, live);

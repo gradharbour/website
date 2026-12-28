@@ -9,6 +9,10 @@ const RETENTION_DAYS = 90;
 const AREA = 'Any country';
 // Shown when GRADHARBOUR_PUBLIC_EMAIL is not set.
 const COMPANY_EMAIL_DEFAULT = 'gradharbour@gmail.com';
+// Our own mailbox is never a customer (Akshay, 28 Dec 2026): it opens no dashboard, cannot be added or given a service, and an account it
+// already has is shown as a team account and counted nowhere.
+const COMPANY_IS_NO_CUSTOMER = 'This is the GradHarbour company mailbox, so it cannot be a customer. Use another email address.';
+const isCompanyEmail = (env, email) => Boolean(email) && [COMPANY_EMAIL_DEFAULT, cleanEmail(env.GRADHARBOUR_PUBLIC_EMAIL)].includes(cleanEmail(email));
 
 // Reads the other modules' constants when it is called, so the module order in build.mjs does not matter.
 function factsManifest() {

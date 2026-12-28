@@ -99,7 +99,7 @@ async function api(request, env, url) {
     if (!user) return json({ user: null });
     if (!usesDirectAccountSignIn(env)) await trackSignIn(env, user, 'platform', 'Signed in', request);
     const role = await operationsRole(env, user);
-    return json({ user: { ...user, role, can: roleCan(role), isStaff: Boolean(role), canManageAccount: !isRetiredOperator(env, user.email), ...(seenAs.has(user) ? { seeing: role } : role ? { menu: await workMenuOf(env, user) } : {}) } });
+    return json({ user: { ...user, role, can: roleCan(role), isStaff: Boolean(role), ...(isCompanyEmail(env, user.email) ? { isCompany: true } : {}), canManageAccount: !isRetiredOperator(env, user.email), ...(seenAs.has(user) ? { seeing: role } : role ? { menu: await workMenuOf(env, user) } : {}) } });
   }
   if (!user) {
     const place = mailLinkPlace(request, pathname);
@@ -125,6 +125,8 @@ async function api(request, env, url) {
     await trackRequest(env, 'staff', user, request, pathname, response);
     return teamAnswer(response, pathname);
   }
+  // Our own mailbox has no dashboard, and opening one would make it a customer (facts.mjs).
+  if (isCompanyEmail(env, user.email)) fail(403, 'This is the GradHarbour company mailbox, not a customer account.');
   const managesExistingData = (request.method === 'DELETE' && /^\/api\/cv\/[^/]+$/.test(pathname))
     || (request.method === 'POST' && /^\/api\/(?:me\/(?:applications|applydesk)\/stop|matches\/[^/]+\/decision)$/.test(pathname));
   if (isRetiredOperator(env, user.email) && !managesExistingData && !['GET', 'HEAD'].includes(request.method)) {
