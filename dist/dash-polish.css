@@ -49,4 +49,4 @@
 .c-viewing .button { flex: none; margin: 0; background: var(--g-card); }
 .is-fixed .customer-content button[type="submit"] { opacity: .45; }
 /* The company mailbox has no dashboard: its way out (portal.js, showCompany). */
-.customer-signin .company-out { display: flex; flex-wrap: wrap; gap: 12px; margin: 0 0 12px; }
+body.customer-page .customer-signin form.company-out { display: flex; flex-wrap: wrap; gap: 12px; margin: 0 0 12px; padding: 0; border: 0; background: none; box-shadow: none; }
