@@ -108,6 +108,11 @@ async function crmTeam(env) {
   });
 }
 
+// The addresses whose accounts are not customers: the team's, and our own mailbox.
+async function teamAccounts(env) {
+  return new Set([...(await crmTeam(env)).map((person) => person.email), COMPANY_EMAIL_DEFAULT, cleanEmail(env.GRADHARBOUR_PUBLIC_EMAIL)].filter(Boolean));
+}
+
 function crmCleanSetting(key, value, team) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) fail(422, 'Send the settings as an object.');
   const on = (input, label) => {

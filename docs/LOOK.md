@@ -49,3 +49,9 @@ They come from the design videos Akshay chose (December 2026). Keep them when a 
 6. **Three dots alone** are a round button: `drop('…', …)` in `staff-customer-kit.js` does it.
 7. **Calm movement**: numbers roll in, a finished line folds away (`foldAway` in `staff-desk.js`), a dragged card lifts. All of it stops when the device asks for less motion.
 8. **Pages open at once**: the script of a page is fetched when the mouse or the keyboard reaches its name in the menu (`LATER` in `staff.js`).
+
+## The menu of a piece of work, and the pictures of the team
+
+- The menu behind the three dots on My work, Board and Tasks is one file, `dist/staff-line-menu.js`: the main buttons, Status, Due, Give to, and at the end Dismiss. Each page only says what is in it (`menuOf`). Its look is the part "The menu of a piece of work" in `dist/staff-look.css`; on a phone it is a sheet from the bottom.
+- The animals are drawn in `dist/staff-animals.js`. A new one: draw it there, and add its name to `WORK_ANIMALS` in `server/team-work.mjs`. `personFace(email)` puts the picture of a teammate anywhere. They are for Operations only; customers never see them.
+- Every box that opens over the page needs `height: auto` and `align-content: start`. Without them Safari on an iPhone stretches it over the whole screen.

@@ -378,6 +378,36 @@ try {
   calm.problems.length = 0; // the refused answer
 
   // ---------- "Bookings": website messages, chats and own tasks, nothing more ----------
+  // The menu of a line (staff-line-menu.js): dismiss a task, and Undo; give it to a teammate; the arrows; and the own picture beside the name.
+  {
+    put('staff_tasks', { id: 'menu', title: 'Task menu', status: 'todo', priority: 'normal', created_by: 'olga@example.com', created_at: iso(9), updated_at: iso(9), assignee_email: 'olga@example.com', due_on: day(-1) });
+    const page = await browser.open('olga', '/staff'), dots = line('task menu') + ' .is-dots', now_ = () => { const { status, own, by } = one("SELECT status, assignee_email AS own, done_by AS by FROM staff_tasks WHERE id = 'menu'"); return [status, own, by]; };
+    await page.sees(line('task menu'));
+    await page.click(dots);
+    await page.sees('.lm:popover-open .lm-people', 'Anna');
+    assert.equal(await page.run("(() => { const box = document.querySelector('.lm:popover-open').getBoundingClientRect(); return box.top >= 0 && box.left >= 0 && box.bottom <= innerHeight && box.right <= innerWidth; })()"), true, 'the menu is inside the window');
+    await page.run("document.querySelector('.lm:popover-open button').focus()");
+    await page.press('End');
+    assert.equal(await page.run('document.activeElement.innerText'), 'Dismiss');
+    await page.press('Enter');
+    await page.sees('.wk-toast', 'dismissed');
+    assert.deepEqual(now_(), ['done', 'olga@example.com', null], 'closed, and counted for nobody');
+    await page.click('.wk-undo');
+    await page.sees(line('task menu'));
+    assert.equal(now_()[0], 'todo');
+    await page.click(dots);
+    await page.click('.lm:popover-open .lm-people button', 'Anna');
+    await page.sees('.wk-toast', 'now with Anna');
+    assert.equal(now_()[1], 'anna@example.com');
+    await page.click('#staff-account-button');
+    await page.click('#staff-picture');
+    await page.click('.pf-grid button', 'Owl');
+    await page.until("document.querySelector('#staff-account-button [data-animal=\"owl\"]')", 'the owl in the account button');
+    assert.equal(one("SELECT animal FROM staff_people WHERE email = 'olga@example.com'").animal, 'owl');
+    sql.exec("DELETE FROM staff_tasks WHERE id = 'menu'");
+    await page.close?.();
+  }
+
   const bea = await browser.open('bea', '/staff', { width: 390, height: 844 });
   await bea.sees(line('task desk'));
   await bea.click('[data-part="shared"] h3 button', 'Show');

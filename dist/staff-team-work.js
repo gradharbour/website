@@ -4,6 +4,7 @@
 // GET /api/staff/work/team counts all open work, so it is asked for when the page is opened and older than ten minutes, after an own
 // change, and by itself at most every five minutes while somebody uses the page. Else a line says that something changed.
 import { api } from '/portal-shared.js';
+import { personFace } from '/staff-animals.js';
 import { chart } from '/staff-charts.js';
 import { draggable, dropTarget, el, openCustomer, whenStaffReady } from '/staff-crm-kit.js';
 import { act, plural } from '/staff-customer-kit.js';
@@ -151,7 +152,7 @@ function columnBox(column) {
   if (none || mayDoRoles(column)) dropTarget(cards, 'team', (id) => dropped(id, who));
   if (!groups.length) cards.append(el('li', { class: 'crm-none', text: 'No roles' }));
   return el('section', { class: 'crm-col tw-col', 'data-who': who, 'aria-label': nameOf(who) },
-    el('h3', {}, el('button', { type: 'button', class: 'tw-name', text: nameOf(who) + (away ? ', away to ' + shortWhen(away.until) : ''), onclick: () => showWork('list', none ? 'shared' : who) })),
+    el('h3', { class: 'pf-line' }, none ? null : personFace(who), el('button', { type: 'button', class: 'tw-name', text: nameOf(who) + (away ? ', away to ' + shortWhen(away.until) : ''), onclick: () => showWork('list', none ? 'shared' : who) })),
     // Somebody who is away has nothing now: it is with who covers.
     away ? facts(away.cover ? workName(away.cover) + ' covers' : 'Nobody covers', customers ? plural(customers, 'customer') : '')
       : facts(open + ' open', late ? el('span', { 'data-tone': 'bad', text: late + ' late' }) : ''),

@@ -131,6 +131,10 @@ Who does what (`server/team-work.mjs`, migration `0049`). The pages are My work,
 
 **What counts as work.** Roles in Ready to decide, Ready to apply and Needs a person, messages from customers, website messages, calls, WhatsApp chats that wait or are with a person, tasks, follow-ups, emails to approve and service work in progress. Roles of a customer the team may not act for now are only counted, as stopped. A follow-up, an email to approve and service work are always the lead's.
 
+**Dismiss.** A task that nobody has to do is closed with Dismiss: in the menu behind the three dots (My work, Board, Tasks), in the opened task, and for several ticked ones. It then stands under Done without a person, so it counts for nobody, its history says who dismissed it, and Undo opens it again. An email that somebody has to read is not dismissed but answered.
+
+**Our own mailbox.** The company address (`GRADHARBOUR_PUBLIC_EMAIL`, and gradharbour@gmail.com) is never a customer: it opens no dashboard, cannot be added or given a service, and an account it already has is shown as a team account and counted nowhere (`isCompanyEmail`, `server/facts.mjs`).
+
 **Late, today, later.** A role is due one working day after it came into its step, a message one working day after it came, a call at its time, a task and a follow-up on their day. Weekends and Irish public holidays do not count. An owner changes the days, the days off and the number of roles a day (Settings > Team work). The number of roles a day takes nothing away and stops nothing by itself: My work and the Team view say when somebody has more, and sharing out gives nobody more than that.
 
 **Who may do what.**

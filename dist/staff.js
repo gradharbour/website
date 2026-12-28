@@ -14,6 +14,7 @@ import '/staff-support.js';
 import '/staff-tasks.js';
 import { seeButtons, seenBy } from '/staff-see-as.js';
 import { api, node, button, byId, tell, showList } from './portal-shared.js';
+import { openAnimals, personFace } from '/staff-animals.js';
 import { mayHave, workName } from '/staff-give.js';
 import { askLeaving, openWorkSettings } from '/staff-work-settings.js';
 import { customerChanged, el, staffReady, teamChanged, whenViewOpens } from '/staff-crm-kit.js';
@@ -78,7 +79,7 @@ const accessPick = (email, levels, now) => {
   return select;
 };
 function accessLine(email, says, select, work = null) {
-  const row = el('li', { class: 's-member', 'data-email': email }, el('h3', { text: email }), el('p', { text: says }),
+  const row = el('li', { class: 's-member', 'data-email': email }, el('h3', { class: 'pf-line' }, personFace(email), el('span', { text: email })), el('p', { text: says }),
     el('div', { class: 'portal-actions' }, el('label', { class: 's-access-pick' }, el('span', { text: 'Access' }), select), work));
   return row;
 }
@@ -253,6 +254,7 @@ async function init() {
   byId('staff-workspace').hidden = false;
   byId('staff-loading').hidden = true;
   orderMenu(user.menu);
+  byId('staff-picture').addEventListener('click', () => openAnimals(byId('staff-account-button')));
   staffReady({ role: user.role, email: user.email, can: user.can });
   document.dispatchEvent(new CustomEvent('gh:staff-ready', { detail: { role: user.role } }));
   // The bookings role sees only the older engine in Control, and no script of the rest is asked for.

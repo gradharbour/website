@@ -3,7 +3,7 @@
 //   pick('Target roles', 'roles', { value, choices, many: true, own: true, maxlength: '400' })
 // The box is a real field of its form: form.elements.roles.value is exactly what a text box would hold, several choices joined with ", ".
 // It is written only when somebody chooses or types, so an answer from before this list stays letter for letter as it is, also when it is not in
-// the list. own: what is typed can be used as it is. choices: words, { value, label, more }, or a function that gives them when it opens.
+// the list. own: what is typed can be used as it is. choices: words, { value, label, more, face } (face makes a small picture before it), or a function that gives them when it opens.
 import { plainText } from '/portal-shared.js';
 import { el } from '/staff-crm-kit.js';
 
@@ -109,7 +109,7 @@ export function pick(label, name, { value = '', choices = [], many = false, own 
     if (own && typed && ![...lines, ...every].some((item) => same(item.label, typed) || same(item.value, typed))) lines.push({ value: typed, label: (many ? 'Add “' : 'Use “') + typed + '”', own: true });
     const isOn = (item) => (item.value ? have.some((text) => same(text, item.value)) : !have.length);
     list.replaceChildren(...lines.map((item, index) => el('li', { role: 'option', id: id + '-' + index, class: item.own ? 'pick-line is-own' : 'pick-line', 'aria-selected': String(!item.own && isOn(item)), onclick: () => { at = index; choose(item); } },
-      el('span', { text: item.label }), item.more ? el('small', { text: item.more }) : null)));
+      item.face?.() || null, el('span', { text: item.label }), item.more ? el('small', { text: item.more }) : null)));
     told.textContent = !lines.length ? (own ? 'Type it in the box above.' : 'Nothing here fits.') : over > 0 ? over + ' more. Type to find them.' : '';
     const kept = stay === null ? (typed ? 0 : lines.findIndex((item) => item.value && isOn(item))) : lines.findIndex((item) => same(item.value, stay));
     go(many && stay === null ? 0 : Math.max(0, kept));

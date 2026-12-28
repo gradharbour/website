@@ -7,6 +7,7 @@
 //   workBadge(item)                "Anna (lead)" on a line of any screen, which follows what is given on this page by itself; workMenu(item) its button
 //   paintWorkBar(bar, …)            the bar of what is ticked on a page: how many, its buttons, and × to choose nothing
 //   giveItems, giveLeads           the same without a menu, for a button that says already who gets it
+//   giveChoices(team, items), openDay(button, items), dismissTasks(items)   parts of the menu of one line (staff-line-menu.js)
 //   openStatus(button, tasks)     the statuses, for tasks with their version. moveTasks(tasks, status) moves them without asking
 //   chooseAt(button, null, label, choices)  the menu itself, for another question about work
 // items: { kind, id, own, lead, person, title, customer: { id, name } }, a line of GET /api/staff/work or made by the screen. Every one of them
@@ -16,6 +17,7 @@
 import { api } from '/portal-shared.js';
 import { dayLabel, el, whenStaffReady } from '/staff-crm-kit.js';
 import { hang } from '/staff-customer-kit.js';
+import { personFace } from '/staff-animals.js';
 import { beforeList } from '/staff-desk.js';
 import { pick } from '/staff-pick.js';
 
@@ -231,6 +233,7 @@ export async function giveItems(items, to, { due } = {}) {
   workToast((done.length ? about(done) + where + '.' : 'Nothing was changed.') + whyNot(answer.refused, items.length), { undo: back, bad: !done.length });
   return answer;
 }
+// to: a status, or 'dismissed' for a task that nobody has to do. It is closed then without a person who did it.
 // tasks: { id, title, version }. Of two people who move the same task only the first one does, and the second one hears of it.
 export const TASK_STATUS = { todo: 'To do', doing: 'Doing', waiting: 'Waiting', done: 'Done' };
 export async function moveTasks(tasks, to, others = 0) {
@@ -240,13 +243,14 @@ export async function moveTasks(tasks, to, others = 0) {
   try { answer = await send(tasks.map(({ id, version }) => ({ id, was: version, to }))); } catch (error) { workToast(error.message, { bad: true }); return null; }
   saved();
   const n = answer.changed.length, left = others ? ' ' + count(others, 'other follows its', 'others follow their') + ' record.' : '';
-  workToast((n ? (n === 1 ? names.get(answer.changed[0].id) || 'One task' : count(n, 'task')) + ': ' + TASK_STATUS[to] + '.' : 'Nothing was changed.') + whyNot(answer.refused, tasks.length) + left, { bad: !n, undo: answer.undo.length ? async () => {
+  workToast((n ? (n === 1 ? names.get(answer.changed[0].id) || 'One task' : count(n, 'task')) + ': ' + (to === 'dismissed' ? 'dismissed' : TASK_STATUS[to]) + '.' : 'Nothing was changed.') + whyNot(answer.refused, tasks.length) + left, { bad: !n, undo: answer.undo.length ? async () => {
     const again = await send(answer.undo);
     saved();
     workToast(undone(again), { bad: !again.changed.length });
   } : null });
   return answer;
 }
+export const dismissTasks = (items) => { const tasks = items.filter(({ kind }) => kind === 'task'); return moveTasks(tasks, 'dismissed', items.length - tasks.length); };
 // move: how the screen moves them, when it shows more than a message.
 export async function openStatus(button, items, move = moveTasks) {
   const tasks = items.filter(({ kind }) => kind === 'task'), to = await chooseAt(button, null, 'Status', Object.entries(TASK_STATUS).map(([value, label]) => ({ value, label })));
@@ -332,16 +336,20 @@ const oneOf = (values) => { const all = new Set(values.map((value) => value ?? n
 function choicesOf(people, lead) {
   const byOpen = [...people].sort((a, b) => Boolean(a.away) - Boolean(b.away) || a.open - b.open || (a.email < b.email ? -1 : 1));
   const first = byOpen.filter(({ email }) => email === lead);
-  return [...first, ...byOpen.filter(({ email }) => email !== lead)].map((person) => ({ value: person.email, label: (person.email === lead ? 'Lead: ' : '') + workName(person.email) + you(person.email), more: load(person) }));
+  return [...first, ...byOpen.filter(({ email }) => email !== lead)].map((person) => ({ value: person.email, label: (person.email === lead ? 'Lead: ' : '') + workName(person.email) + you(person.email), more: load(person), face: () => personFace(person.email) }));
 }
-export async function openGive(button, items) {
-  const team = await teamFor(button);
-  if (!team) return null;
+// Who can get these items: the lead first, then who has the least open, "Nobody" last. has: who has them all now.
+export function giveChoices(team, items) {
   const lead = oneOf(items.map((item) => item.lead)), has = oneOf(items.map((item) => item.own || item.lead));
   // A role that waits for a decision is for somebody who may decide on it, as a lead does.
   const people = team.people.filter(({ role }) => items.every(({ kind, step }) => mayHave(role, kind) && (kind !== 'role' || step !== 'ready-to-decide' || mayHave(role, 'lead'))));
   const leads = items.some((item) => item.lead);
-  const to = await chooseAt(button, team.place, 'Give to', [...choicesOf(people, lead), { value: NOBODY, label: leads ? 'Nobody (back to the lead)' : 'Nobody (shared list)' }], has || '');
+  return { has, choices: [...choicesOf(people, lead), { value: NOBODY, label: leads ? 'Nobody (back to the lead)' : 'Nobody (shared list)' }] };
+}
+export async function openGive(button, items) {
+  const team = await teamFor(button);
+  if (!team) return null;
+  const { has, choices } = giveChoices(team, items), to = await chooseAt(button, team.place, 'Give to', choices, has || '');
   return to === null ? null : giveItems(items, to === NOBODY ? null : to);
 }
 export async function openLeads(button, customers) {
@@ -370,6 +378,11 @@ export async function openDue(button, items) {
     ...(own ? [{ value: 'usual', label: items.every(({ kind }) => kind === 'task') ? 'No due day' : 'The usual day' }] : [])], '');
   if (day === 'choose') return chooseDay(button, team.place, team.today, items);
   return day === null ? null : giveItems(items, undefined, { due: day === 'usual' ? null : day });
+}
+// Another day than the ones a menu offers by name.
+export async function openDay(button, items) {
+  const team = await teamFor(button);
+  return team && chooseDay(button, team.place, team.today, items);
 }
 // A small form at the button, with one date.
 function chooseDay(button, place, today, items) {
