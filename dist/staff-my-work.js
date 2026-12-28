@@ -177,7 +177,7 @@ const press = (text, run, about) => el('button', { type: 'button', class: 'butto
 function stateOf(item) {
   const out = [];
   if (item.kind === 'role') {
-    out.push(item.step === 'needs-person' ? chip('Needs a person' + (item.reason ? ': ' + (REASONS[item.reason] || item.reason) : ''), 'warn') : el('span', { text: item.step === 'ready-to-decide' ? 'To decide' : 'Ready to apply' }));
+    out.push(item.questions ? chip(plural(item.questions, 'question') + ' to answer', 'warn') : item.step === 'needs-person' ? chip('Needs a person' + (item.reason ? ': ' + (REASONS[item.reason] || item.reason) : ''), 'warn') : el('span', { text: item.step === 'ready-to-decide' ? 'To decide' : 'Ready to apply' }));
     if (item.held) out.push(el('span', { text: (item.held.by === me.email ? 'You have it open' : workName(item.held.by) + ' has it open') + ' until ' + timeOf(item.held.until) }));
     if (item.why === 'held') out.push(el('span', { text: item.own || item.lead ? workName(item.own || item.lead) + '’s role' : 'Nobody’s own role' }));
   }
@@ -199,6 +199,7 @@ function whenOf(item) {
 function mainOf(item) {
   const about = item.title || item.who || LABEL[item.kind];
   if (isShared(item) && (canGive(item) && (me.can.has('ops') || ['website', 'chat'].includes(item.kind)))) return [press(givesWork() ? 'Give to me' : 'Take it', () => giveItems([item], me.email), about)];
+  if (item.kind === 'role' && item.questions && !whom && asked?.asks(item.id) && (!item.held || item.held.by === me.email)) return [press('Answer', () => asked.show(item.customer.id), about)];
   if (item.kind === 'role') return item.held && item.held.by !== me.email ? [] : [press(item.step === 'ready-to-decide' ? 'Decide' : 'Open', () => OPEN.role(item), about)];
   if (item.kind === 'call') {
     const left = minutesTo(item);
@@ -344,13 +345,13 @@ function build() {
   const choose = (key) => { filter = key; paint(); };
   parts = {
     day: el('span', { class: 'd-sub' }), stamp: el('span', { class: 'd-sub' }), refresh: el('button', { type: 'button', class: 'button secondary compact lk-refresh', text: 'Refresh', onclick: () => { old.all = true; read(); } }),
-    counts: el('p', { class: 'wk-counts' }), limit: el('p', { class: 'wk-limit' }), notes: el('div', { class: 'wk-notes' }), said: el('p', { class: 'portal-feedback', role: 'status', tabindex: '-1', hidden: true }), body: el('div', { class: 'wk-body' }), bar: el('div', { class: 'wk-bar g-float', role: 'group', 'aria-label': 'The chosen lines', hidden: true }),
+    counts: el('p', { class: 'wk-counts' }), limit: el('p', { class: 'wk-limit' }), notes: el('div', { class: 'wk-notes' }), asked: el('div', {}, asked), said: el('p', { class: 'portal-feedback', role: 'status', tabindex: '-1', hidden: true }), body: el('div', { class: 'wk-body' }), bar: el('div', { class: 'wk-bar g-float', role: 'group', 'aria-label': 'The chosen lines', hidden: true }),
     seg: el('div', { class: 'crm-seg wk-seg', role: 'group', 'aria-label': 'Show' }, kinds.map(([key, text]) => el('button', { type: 'button', 'data-key': key, text, onclick: () => choose(key) }))),
     select: el('select', { 'aria-label': 'Show', class: 'wk-pick', onchange: ({ target }) => choose(target.value) }, kinds.map(([value, text]) => el('option', { value, text }))),
   };
   root.replaceChildren(el('div', { class: 'wk-head' }, el('h2', { id: 'my-work-title' }, (whom === 'shared' ? 'Without a person' : whom ? workName(whom) + '’s work' : 'My work') + ' ', whom ? null : helpButton('my-work'), ' ', parts.day),
     workSwitch(whom ? 'team' : 'list'), el('div', { class: 'wk-tools' }, parts.stamp, parts.refresh, whom ? el('button', { type: 'button', class: 'button secondary compact wk-back', text: 'Back to the team', onclick: () => showWork('team') }) : drop('…', settings, { quiet: true, name: 'More for My work' }))),
-  el('div', { class: 'wk-sums' }, parts.counts, parts.limit, parts.seg, parts.select), parts.notes, parts.said, parts.body, parts.bar);
+  el('div', { class: 'wk-sums' }, parts.counts, parts.limit, parts.seg, parts.select), parts.notes, parts.asked, parts.said, parts.body, parts.bar);
 }
 // Own settings: a sheet of its own (staff-work-settings.js).
 const settings = () => [el('button', { type: 'button', class: 'cd-pop-item', text: 'Days away and morning email', onclick: () => openWorkSettings(root.querySelector('.wk-tools .cd-drop'), { email: me.email, own: true, roles: me.can.has('apply') }) }),
@@ -377,6 +378,24 @@ function part(name, title, items, kids = []) {
 }
 const foldButton = (open, run, about) => el('button', { type: 'button', class: 'gh-link-button', 'aria-expanded': String(open), 'aria-label': (open ? 'Hide ' : 'Show ') + about, text: open ? 'Hide' : 'Show', onclick: run });
 const wanted = ({ item }) => filter === 'all' || GROUP[item.kind] === filter;
+
+// What the forms of my roles ask, over the list (staff-questions.js). Read again when a role of mine has other questions than before.
+let asked = null, askedOf = '';
+async function readAsked() {
+  parts.asked.hidden = Boolean(whom);
+  if (whom) return;
+  const roles = own.items.filter(({ kind, questions }) => kind === 'role' && questions), now = roles.map(({ id, questions }) => id + ':' + questions).sort().join(' ');
+  if (now === askedOf) return;
+  askedOf = now;
+  try {
+    const { questionsBox } = await import('/staff-questions.js');
+    const fresh = !asked;
+    asked ||= questionsBox({ only: () => new Set((whom ? [] : own?.items || []).filter(({ questions }) => questions).map(({ id }) => id)) });
+    if (!parts.asked.contains(asked)) parts.asked.replaceChildren(asked);
+    await asked.read();
+    if (fresh) paint(); // the lines get their button Answer
+  } catch { askedOf = ''; }
+}
 
 function paint() {
   if (!root) return;
@@ -420,6 +439,7 @@ function paint() {
   keepLine(() => parts.body.replaceChildren(...sections.filter(Boolean)));
   parts.body.classList.toggle('is-picking', picking || ticked.size > 0);
   paintBar();
+  readAsked();
 }
 function paintBar() {
   const chosen = [...ticked].map(byKey).filter(Boolean);

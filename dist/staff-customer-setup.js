@@ -120,6 +120,7 @@ function details(pane, list, service, known) {
     part('', el('div', { class: 'cd-ws-row' }, el('h3', { text: 'Their details' }), missing ? chip(missing + ' needed', 'warn') : list.open ? chip('Out of date', 'warn') : chip('Complete', 'good')),
       el('div', { class: 'cd-ws-tools' }, el('label', {}, 'Details came by', channel), el('label', { class: 'cd-ws-find' }, 'Note for the team', remark)),
       cvFold(pane, cv, needed('CV'), channel, again), factsFold(pane, known), groups,
+      fold(REMEMBERED, '', () => later(() => api(person(pane.id, 'form-answers')), (given) => rememberedView(pane, given), 'the answers'), { open: pane.options.part === REMEMBERED }),
       fold('Email addresses', '', () => later(() => api(person(pane.id, 'addresses')), (given) => addressForm(pane, given), 'the addresses'), { open: pane.options.part === 'Email addresses' }),
       fold('Job mailbox and log-ins', items.find((item) => item.key === 'job-email')?.status === 'done' ? 'Connected' : 'Not connected', () => el('ul', { class: 'cd-cv-list' }, items.filter((item) => item.group === 'Job email').map((item) => mailboxLine(pane, item)))),
       fold('Set-up history', plural(service.setups.length, 'step'), () => shortList(service.setups.map((item) => line(DONE[item.action] || item.action, [when(item.at) + ' · ' + item.staffEmail + ' · ' + (service.channels.find((one) => one.value === item.channel)?.label || item.channel), item.note])), 'The team did nothing here yet.'))),
@@ -163,6 +164,34 @@ function cvFold(pane, cv, open, channel, again) {
       await api(person(pane.id, 'cv?channel=' + encodeURIComponent(channel.value)), { method: 'POST', body: file, headers: { 'content-type': 'application/pdf', 'X-Filename': encodeURIComponent(file.name) } });
       await again('CV uploaded. The customer sees it on their dashboard.', 'CV');
     }, { tone: cv ? 'secondary' : 'primary' })], { open: pane.options.part === 'CV' });
+}
+
+// ---------- Answers for forms ----------
+// What a teammate answered on one form and is used for the next ones (server/form-questions.mjs). The team alone sees it.
+const REMEMBERED = 'Answers for forms';
+function rememberedView(pane, { answers }) {
+  const place = el('div', { class: 'cd-later' });
+  const save = async (data) => api(person(pane.id, 'form-answers'), { method: 'PUT', data });
+  const show = (list, said = '') => {
+    place.replaceChildren(...[note('Given once by the team and used again on later forms.'),
+      shortList(list.map((item) => answerLine(item)), 'None yet. When a form asks something the details do not say, the answer is kept here.'), said ? note(said) : null].filter(Boolean));
+    if (said) { const line = place.lastElementChild; line.setAttribute('role', 'status'); line.tabIndex = -1; line.focus({ preventScroll: true }); }
+  };
+  function answerLine(item) {
+    const row = line(item.question, [item.answer.split('\n').join(', '), when(item.at) + ' · ' + item.by], act('Change', () => {
+      const box = item.options.length && item.kind !== 'choices' ? { options: item.options.map((option) => [option, option]) } : item.kind === 'tick' ? { options: [['Yes', 'Ticked'], ['No', 'Left empty']] }
+        : { kind: item.kind === 'date' ? 'date' : ['long', 'choices'].includes(item.kind) ? 'textarea' : 'text', maxlength: '4000', required: true, hint: item.kind === 'choices' ? 'One on each line: ' + item.options.join(', ') : '' };
+      const form = miniForm('Change the answer', labelled(item.question, 'answer', { value: item.answer, ...box }), 'Save', async (sent) => { show((await save({ id: item.id, answer: sent.elements.answer.value })).answers, 'Saved. The next form gets this answer.'); }, { onCancel: () => form.replaceWith(row) });
+      row.replaceWith(form);
+      form.elements.answer.focus();
+    }, { 'aria-label': 'Change the answer to ' + item.question }), act('Remove', async (event) => {
+      event.target.disabled = true;
+      try { show((await save({ id: item.id, keep: false })).answers, 'Removed. The next form asks again.'); } catch (error) { event.target.disabled = false; pane.say(error.message, true); }
+    }, { 'aria-label': 'Remove the answer to ' + item.question }));
+    return row;
+  }
+  show(answers);
+  return place;
 }
 
 // ---------- The facts a CV may use ----------

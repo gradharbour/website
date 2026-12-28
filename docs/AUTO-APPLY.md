@@ -33,10 +33,17 @@ Never one shared browser for several customers: their accounts would mix. That i
 | --- | --- | --- | --- |
 | 1 | Add a computer: each step is seen live, nothing is asked that the program can do by itself | Start gives three finished CVs for a practice customer and nobody helps | **Built.** Not tried on a real computer yet |
 | 2 | The window of Start: who, who steps in, which computer, how many, what is missing. The work is given out at once | Every missing thing has a button that fixes it | **Built** |
-| 3 | The whole form is filled in from the customer's details, emailed codes are entered, and a missing detail is asked for on the iPad | Ten practice forms are complete, and only truly missing details were asked for | Open |
+| 3 | The whole form is filled in from the customer's details, emailed codes are entered, and a missing detail is asked for on the iPad | Ten practice forms are complete, and only truly missing details were asked for | **Built, with practice forms only.** Ten made-up employers, 15 details asked, two emailed codes, nothing sent (`node server/check-practice-forms.mjs`). Not tried on a real employer's form |
 | 4 | GPT, then Grok, then Grok's own computer in the cloud | All write CVs for the same five adverts and pass the same check | Open. A program with tools has to be locked first, as `Talk` in `pc.py` does for Claude |
 | 5 | Signing in: a browser that stays signed in for each customer, Workday accounts, Outlook by link, the inbox every 5 minutes | One Workday application is complete from start to end and nobody helped | Open |
 | 6 | Real applications: ten that a founder watches, then five a day, then more | | Open. Real sending is off (`GRADHARBOUR_SUBMISSIONS_ENABLED=false`) |
+
+## What step 3 does not do yet
+
+- **Free text** ("Why do you want to work here?") is asked of a teammate each time. No AI writes it.
+- **Emailed codes stay with a person** until an owner turns `cloudCodes` on. That is an engine switch: it needs a founder's written OK in the pull request, and the line about codes in PLAYBOOK.md changes with it.
+- **Consent boxes** are ticked only after a named teammate tapped "Tick it for this form", for that one form, every time. Nothing ticks one by itself.
+- The program on a computer (`pc.py`) does not ask through these cards yet. Workday accounts and Outlook come with step 5.
 
 ## To decide before step 5 and 6
 
@@ -55,4 +62,8 @@ Each needs a founder's written OK in the pull request, and a line in the change 
 | A customer kept for one computer | `applydesk_autopilot.computer`, `computerKept` in `server/computers.mjs` |
 | The live line in a customer's window | `liveText` in `dist/staff-customer-overview.js`, `work` in `server/customer-board.mjs` |
 | The cloud browser | [APPLYDESK-CLOUD.md](APPLYDESK-CLOUD.md) |
+| What a saved answer says to a question of a form | `FORM_RULES` in `server/applydesk-forms.mjs`. A new kind of question: one line there and a case in `check-applydesk-forms.mjs` |
+| What is asked, answered and used again | `server/form-questions.mjs`, table `form_questions`; the cards on the Apply queue and My work are `dist/staff-questions.js` |
+| Emailed codes | `applydeskCloudCode` in `server/applydesk-cloud.mjs`, `applydeskCodeFromMail` in `server/applydesk-autopilot.mjs`; the switch `cloudCodes` is off |
+| The ten practice forms | [server/practice-forms/README.md](../server/practice-forms/README.md) |
 | The inbox by link | [JOB-MAILBOX.md](JOB-MAILBOX.md) |

@@ -584,8 +584,9 @@ async function applydeskQueueList(db, asked, whose = null, scope = null) {
   const values = narrow.map(([, value]) => value);
 
   const { list } = readTogether(db);
-  const [todo, counted, customers, ...rows] = await Promise.all([
+  const [todo, asks, counted, customers, ...rows] = await Promise.all([
     list(queueTodo(queueWithin(scope, 2)), takeCutoff(), ...queueScope(scope)),
+    state ? null : list(`SELECT 1 AS n FROM form_questions f JOIN applydesk_queue q ON q.match_id = f.match_id WHERE ${FORM_QUESTION_OPEN} AND ${QUEUE_SHOWN}${queueWithin(scope, 1)} LIMIT 1`, ...queueScope(scope)),
     values.length ? list(`SELECT q.state, COUNT(*) AS n FROM applydesk_queue q WHERE ${QUEUE_SHOWN}${only(1)} GROUP BY q.state`, ...values)
       : Promise.all(QUEUE_STATES.filter((name) => !QUEUE_OPEN.includes(name)).map(async (name) => ({ state: name,
         n: (await list(`SELECT COUNT(*) AS n FROM (SELECT 1 FROM applydesk_queue q WHERE q.state = ?1 AND ${QUEUE_SHOWN} LIMIT ?2)`, name, QUEUE_COUNTED + 1))[0].n }))),
@@ -598,7 +599,8 @@ async function applydeskQueueList(db, asked, whose = null, scope = null) {
   for (const row of values.length ? counted : [...todo, ...counted]) counts[row.state] += row.n;
   for (const row of todo) open.set(row.id, (open.get(row.id) || 0) + row.n);
   const { items, eligible } = await queueShown(db, rows.flat().map((row) => queueItem(row, seen)), waitingFor(todo));
-  return { items, counts, hands: handsOf(todo, eligible), ...(customers ? { customers: customers.map((one) => ({ ...one, open: open.get(one.id) || 0 })).sort((a, b) => a.name.localeCompare(b.name, 'en')) } : {}) };
+  // questions: some form asks for answers (server/form-questions.mjs), so the page reads them too.
+  return { items, counts, hands: handsOf(todo, eligible), ...(asks?.length ? { questions: true } : {}), ...(customers ? { customers: customers.map((one) => ({ ...one, open: open.get(one.id) || 0 })).sort((a, b) => a.name.localeCompare(b.name, 'en')) } : {}) };
 }
 
 async function applydeskQueueOne(db, matchId) {

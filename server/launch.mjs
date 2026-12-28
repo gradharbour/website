@@ -117,6 +117,7 @@ async function launchView(env) {
   const switches = [
     { id: 'submissions', label: 'Real employer submissions', on: env.GRADHARBOUR_SUBMISSIONS_ENABLED === 'true' },
     { id: 'cloudLive', label: 'Cloud applying', on: desk.cloudLive },
+    { id: 'cloudCodes', label: 'Emailed codes typed by the cloud browser', on: desk.cloudCodes },
     { id: 'accountAccessLive', label: 'Account access wording', on: desk.accountAccessLive },
   ];
   const required = items.filter((entry) => entry.required);

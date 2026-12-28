@@ -131,6 +131,7 @@ const workHot = (since) => `(${since} < :message_soon) + (${since} < :message_la
 const WORK_KINDS = {
   role: { own: 'q.assignee_email', person: workOwn, most: 300, order: "stopped, hot DESC, step <> 'needs-person', COALESCE(due, since)",
     what: () => `q.match_id AS id, m.role || ' at ' || m.company AS title, q.state AS step, q.reason, q.due_on AS due, q.state_at AS since,
+      CASE WHEN q.state = 'needs-person' AND q.reason = 'unreadable' THEN (SELECT NULLIF(COUNT(*), 0) FROM form_questions f WHERE f.match_id = q.match_id AND f.answered_at IS NULL) END AS questions,
       CASE WHEN q.taken_at > :cut THEN q.taken_by END AS taken, q.taken_at AS takenAt,
       CASE WHEN q.due_on IS NOT NULL THEN (q.due_on <= :today) + (q.due_on < :today) ELSE (q.state_at < :role_soon) + (q.state_at < :role_late) END AS hot,
       ${WORK_OVER} OR q.candidate_id NOT ${workIn('may')} AS stopped`,
@@ -213,7 +214,7 @@ function workItem(kind, row, team, me, full) {
   // Why nobody has it. Without the right to open customers a lead is not named.
   if (!person) item.nobody = workNobody(own, full ? row.lead : null, team);
   if (row.taken) item.held = { by: row.taken, until: new Date(Date.parse(row.takenAt) + TAKE_MS).toISOString() };
-  for (const key of ['step', 'reason', 'who', 'link', 'version', 'priority', 'role']) if (row[key] !== undefined && row[key] !== null) item[key] = row[key];
+  for (const key of ['step', 'reason', 'questions', 'who', 'link', 'version', 'priority', 'role']) if (row[key] !== undefined && row[key] !== null) item[key] = row[key];
   return item;
 }
 

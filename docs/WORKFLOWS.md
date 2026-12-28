@@ -215,6 +215,8 @@ Routes (staff, need `ops`; the handler also checks that the caller holds the rol
 
 | Route | What it does |
 | --- | --- |
+| `GET`, `POST /api/staff/apply-queue/questions` | What forms ask and no saved answer says, by customer; the answers of one customer, and which forms go on (`server/form-questions.mjs`) |
+| `GET`, `PUT /api/staff/candidates/:id/form-answers` | The answers used again on later forms: read, change, take out of use |
 | `POST /api/staff/apply-queue/:matchId/cloud/start` | The holder, or an owner, opens a session on a `ready-to-apply` role |
 | `GET /api/staff/apply-queue/:matchId/cloud` | Session state and the live-view link (the link is not stored) |
 | `POST .../cloud/continue` | "Done, continue": the person finished the step in the live view |

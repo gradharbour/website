@@ -159,7 +159,8 @@ async function act(item, verb, data, done, follow = true) {
   let saved = null;
   let fresh;
   try {
-    saved = await api(path(item, verb), { method: 'POST', data: data ?? {} });
+    // The cloud browser fills a whole form in one step, and may wait for an emailed code.
+    saved = await api(path(item, verb), { method: 'POST', data: data ?? {}, ...(verb.startsWith('cloud/') ? { timeout: 150000 } : {}) });
     tell(saved.already ? 'Somebody decided this role before you. It was ' + saved.match.decision + '.' : done);
     stepTaken([item.candidateId]);
   } catch (error) {
@@ -175,6 +176,7 @@ async function act(item, verb, data, done, follow = true) {
   busy.delete(item.matchId);
   rowOf(item.matchId)?.removeAttribute('aria-busy');
   if (fresh !== undefined) await put(item.matchId, fresh);
+  if (fresh?.questions) { formsAsk = true; readForms(); } // the form it just filled asks for something
   // The work on this role is over for now: sent, closed, decided, or it waits for the customer.
   if (saved && (verb === 'gone' || (verb === 'decide' && !data.take) || (verb === 'move' && ['applied', 'closed', 'waiting-customer'].includes(data.to)))) {
     window.dispatchEvent(new CustomEvent('gh:roles-done', { detail: { ids: [item.matchId] } })); // My work takes it off its list before it reads the customer again
@@ -390,6 +392,8 @@ function stepsFor(item) {
   }
   const all = [];
   if (flagged && me.decides && (!item.takenBy || mine || me.owner)) all.push(markGone());
+  // What its form asks is answered in the box at the top of the page, for all forms of the customer at once.
+  if (item.questions && forms?.asks(item.matchId) && (!item.takenBy || mine || me.owner)) all.push(choice('Answer', () => forms.show(item.candidateId), { main: true, primary: true }));
   if (!item.takenBy) {
     all.push(choice('Take', () => (asksPosting(item) ? takeForm(item) : take(item)), { main: true, primary: !flagged }));
   } else if (mine) {
@@ -412,7 +416,7 @@ function stepsFor(item) {
   }
   if (asksCustomer(item)) {
     all.push(choice('Ask the customer', () => openForm(item, 'Ask the customer', () => [labelled('Message for the customer (never type a password or a code)',
-      el('textarea', { name: 'customerNote', rows: '3', maxlength: '500' }))], 'Send to the customer', (form) =>
+      el('textarea', { name: 'customerNote', rows: '3', maxlength: '500', value: item.questions && forms ? forms.textFor(item.matchId) : '' }))], 'Send to the customer', (form) =>
       move('waiting-customer', { askCustomer: true, customerNote: form.querySelector('textarea').value.trim() || undefined }, 'The customer has been asked.')), next));
   }
   if (item.state === 'ready-to-apply' || item.state === 'needs-person') all.push(markApplied(next));
@@ -460,7 +464,7 @@ function cloudPanel(item) {
     }),
   };
   return el('div', { class: 'aq-cloud portal-actions', 'data-cloud': session.state },
-    el('p', { class: 'cd-ws-sub aq-cloud-state', text: 'Cloud session: ' + (CLOUD_STATES[session.state] || session.state) + (session.pauseReason ? ' (' + (REASONS[session.pauseReason] || session.pauseReason) + ')' : '') }),
+    el('p', { class: 'cd-ws-sub aq-cloud-state', text: 'Cloud session: ' + (CLOUD_STATES[session.state] || session.state) + (session.pauseReason ? ' (' + (item.questions ? 'the form asks something' : REASONS[session.pauseReason] || session.pauseReason) + ')' : '') }),
     showLiveView(session, mine || me.owner) && isLink(found.liveUrl) ? outside('Open live view', found.liveUrl, !buttons.includes('approve')) : null,
     buttons.map((name) => make[name]().node));
 }
@@ -540,7 +544,7 @@ function rowFor(item) {
       } })) : null,
       me.decides ? el('button', { type: 'button', class: 'crm-link aq-name', title: 'Open their jobs applied', text: item.customer, onclick: () => showJob(item) }) : el('span', { class: 'aq-name', tabindex: '-1', text: item.customer }),
       // The list and the lane already say the state. The chip says why a person or an answer is needed.
-      item.reason && !DONE.includes(item.state) ? chip(REASONS[item.reason] || item.reason, item.state === 'needs-person' ? 'warn' : 'muted') : null,
+      item.questions ? chip(plural(item.questions, 'question') + ' to answer', 'warn') : item.reason && !DONE.includes(item.state) ? chip(REASONS[item.reason] || item.reason, item.state === 'needs-person' ? 'warn' : 'muted') : null,
       item.advertClosedAt ? chip('Advert closed', 'warn') : null,
       daysAhead(item).map((mark) => chip(...mark)),
       // A role the customer applied to on their own (recorded by ApplyJet) says so.
@@ -552,7 +556,7 @@ function rowFor(item) {
       Number.isFinite(item.fitScore) ? chip('Fit ' + item.fitScore + ' of 100') : null, scoreChip(item.atsScore, item.atsKind, item.atsLimits ?? {})) : null,
     item.blocked && item.state !== 'closed' ? el('p', { class: 'aq-blocked', text: item.blocked }) : null,
     item.advertClosedAt ? el('p', { class: 'aq-note', text: 'Scrape Studio saw the advert closed on ' + dateLabel(item.advertClosedAt.slice(0, 10)) + '.' }) : null,
-    item.note ? el('p', { class: 'aq-note', text: 'Note: ' + datesInWords(item.note) }) : null));
+    item.note && !(item.questions && forms?.asks(item.matchId)) ? el('p', { class: 'aq-note', text: 'Note: ' + datesInWords(item.note) }) : null));
   const kept = leftOn(item);
   const [bar, more] = actionParts(item);
   const open = opened === item.matchId;
@@ -566,7 +570,7 @@ function rowFor(item) {
 // Everything a row is drawn from. A row that would read the same is left alone, so nothing moves under a finger and what is open stays open.
 const drawn = new Map(); // matchId -> { from, row }
 const drawnFrom = (item) => JSON.stringify([{ ...item, waitedHours: waited(item.waitedHours) }, focus === item.matchId, opened === item.matchId, boardMode, leftOn(item).form, codes.get(item.matchId),
-  opened === item.matchId && packs.get(item.matchId), clouds.get(item.matchId), news.get(item.matchId)]);
+  opened === item.matchId && packs.get(item.matchId), clouds.get(item.matchId), news.get(item.matchId), Boolean(item.questions && forms?.asks(item.matchId))]);
 function rowNode(item) {
   const from = drawnFrom(item);
   const last = drawn.get(item.matchId);
@@ -697,6 +701,20 @@ function otherwise() {
   focus = opened = null;
 }
 
+// The questions of the forms, over the list (staff-questions.js): read when the page opens, with Refresh and after news, if the queue says there are any.
+const formsPlace = el('div', { class: 'aq-asked' });
+let forms = null;
+let formsAsk = false;
+async function readForms() {
+  if (!formsAsk && !forms?.childElementCount) return;
+  try {
+    const { questionsBox } = await import('/staff-questions.js');
+    if (!forms) formsPlace.replaceChildren(forms = questionsBox());
+    await forms.read();
+    if (items.some((item) => item.questions)) paintRows();
+  } catch { /* the rows say how many questions a form has, and Refresh queue asks again */ }
+}
+
 // Reads what is on the screen: the first rows of every state, more of a state that shows more, and the linked or opened role when it stands
 // further down. quiet: nobody asked for it (gh:changed), so a role that is in use here stays as it is and says what happened to it.
 // Returns false when a newer read is on its way. What this person changed while the answer was on its way is newer than the answer: asked again.
@@ -740,6 +758,7 @@ async function readQueue({ quiet = false } = {}) {
   for (const id of [...news.keys()]) if (!inUse.includes(id)) news.delete(id);
   items = fresh;
   ({ counts, hands } = first);
+  formsAsk = Boolean(first.questions);
   customers = first.customers || customers;
   team = first.team || team;
   if (focus && !roleById(focus)) focus = null;
@@ -820,6 +839,7 @@ async function follow() {
     // Not looked at: the number in the menu is enough, and the queue is read when somebody comes back to it.
     if (!onScreen()) { readAt = 0; await readCount(); return; }
     if (await readQueue({ quiet: true })) paint();
+    readForms();
   } catch { /* nobody asked for it; the next change tries again */ }
 }
 
@@ -978,6 +998,7 @@ function frame() {
 async function reload() {
   if (!await readQueue()) return;
   paint();
+  readForms();
   await Promise.all([readClouds(), opened ? readPack(roleById(opened)) : null]);
   paintRows();
 }
@@ -1023,12 +1044,13 @@ whenStaffReady((session) => {
   const started = new Promise((resolve) => whenViewOpens(root, resolve)).then(async () => {
     const refresh = () => { tell(''); return reload().catch((error) => tell(error.message, true)); };
     root.replaceChildren(el('h2', { text: 'Apply queue' }, helpButton('apply-queue')), el('p', { text: 'Roles ApplyJet hands to the team. Take a role to work on it; the take lasts 2 hours.' }),
-      el('button', { type: 'button', class: 'button secondary lk-refresh', text: 'Refresh queue', onclick: refresh }), frame(), ...(me.decides ? [resultsPanel()] : []));
+      el('button', { type: 'button', class: 'button secondary lk-refresh', text: 'Refresh queue', onclick: refresh }), formsPlace, frame(), ...(me.decides ? [resultsPanel()] : []));
     try {
       const gone = linkedRole() ? await show({ match: linkedRole() }) : false;
       if (!linkedRole() || !readAt) await readQueue();
       if (!focus) filter = firstState(items, counts, me.email, STATES); // a link, or the state another page asks for, comes after this and wins
       paintLinked(gone).catch(() => {});
+      readForms();
     } catch (error) {
       parts.list.replaceChildren();
       tell(error.message + ' Press Refresh queue.', true);

@@ -112,7 +112,8 @@ async function formQuestionsAnswer(request, env, user) {
     all(stmt(db, `SELECT q.match_id AS matchId, q.taken_by AS takenBy, (SELECT COUNT(*) FROM form_questions f WHERE f.match_id = q.match_id AND f.answered_at IS NULL AND f.kind <> 'live') AS left,
         EXISTS (SELECT 1 FROM applydesk_cloud_sessions s WHERE s.match_id = q.match_id AND s.state = 'paused') AS paused
       FROM applydesk_queue q WHERE q.match_id IN (SELECT value FROM json_each(?1)) ORDER BY q.state_at, q.match_id`, JSON.stringify(matches))), applydeskSettings(db)]);
-  const mine = (form) => user.isOwner || form.takenBy === user.email;
+  // Somebody who only applies can not drive the cloud browser (staff.mjs): for them the role is simply ready to apply.
+  const mine = (form) => !scope && (user.isOwner || form.takenBy === user.email);
   const goOn = forms.filter((form) => !form.left && (form.paused || back.has(form.matchId))).map((form) => ({ matchId: form.matchId, how: !settings.cloudLive || !mine(form) ? null : form.paused ? 'continue' : 'start' }));
   return json({ saved: answers.size, left: forms.reduce((sum, form) => sum + form.left, 0), goOn });
 }

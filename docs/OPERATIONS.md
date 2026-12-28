@@ -159,7 +159,7 @@ Who does what (`server/team-work.mjs`, migration `0049`). The pages are My work,
 
 ## ApplyJet autopilot
 
-ApplyJet finds roles for a customer, builds a tailored CV for each and hands the roles to the team through the Apply queue. Software never approves a role, submits an application, solves a CAPTCHA or types a code. It was built on the branch `apply-desk-autopilot-design`, which was merged into `main` on 15 December 2026 (pull request 72). `docs/superpowers/HANDOFF-apply-desk-autopilot.md` is the record from before that, with the design in the spec next to it. The agent routes are in `docs/AGENT-LINK.md`, the hosted browser in `docs/APPLYDESK-CLOUD.md`, what the agent does in `applyjet/gradharbour/rules/RUN.md`.
+ApplyJet finds roles for a customer, builds a tailored CV for each and hands the roles to the team through the Apply queue. Software never approves a role, submits an application or solves a CAPTCHA. It types an emailed code only when an owner turned that on; it is off. It was built on the branch `apply-desk-autopilot-design`, which was merged into `main` on 15 December 2026 (pull request 72). `docs/superpowers/HANDOFF-apply-desk-autopilot.md` is the record from before that, with the design in the spec next to it. The agent routes are in `docs/AGENT-LINK.md`, the hosted browser in `docs/APPLYDESK-CLOUD.md`, what the agent does in `applyjet/gradharbour/rules/RUN.md`.
 
 **Control** (Operations > Control, `/staff#control`; the old address `#engine` still leads there; owners and admins) is where the tool that finds roles and writes CVs is started, paused and set up. `server/engine-staff.mjs` answers it, `docs/AGENT-LINK.md` lists its routes.
 
@@ -207,6 +207,8 @@ Before a database is restored, press **Stop all**: an older copy does not know w
 ### Apply queue
 
 Operations > Apply queue (owners and admins). The red count on the tab is the roles waiting for a person that nobody holds.
+
+**Forms ask for answers.** At the top of the page, and of My work, stands one card for each customer whose form asks something the saved details do not say. Tap the answers and press **Save and go on**: the forms go on one after the other, and each line says how far it came. "Use it for later forms too" is ticked: the same thing is not asked again. A consent box is ticked for that one form only, by the person who taps it. A PPS number or a password is typed in the live view and never kept. What was answered stands in the customer's window under Details > Answers for forms.
 
 | State | Means | Next states | Time limit |
 |---|---|---|---|
