@@ -1,12 +1,15 @@
-// Operations > Settings > Colour: the colour of the buttons, of the open page in the menu and of the graphs. Blue is the standard.
-// The choice is this person's on this device, like dark mode: nobody else sees it and nothing is sent to the server. staff-side.js puts it on
-// the page before it is drawn (data-look). A new colour is one line here and two blocks in staff-look.css, part 1.
+// Operations > Settings > Colour: the colour of the buttons, of the open page in the menu and of the graphs. Every day of the week has its own;
+// who wants one colour turns that off, or presses the colour. The choice is this person's on this device, like dark mode: nobody else sees it and
+// nothing is sent to the server. staff-side.js puts the colour on the page before it is drawn (data-look) and has the order of the week.
+// To change a colour: its two blocks in staff-look.css, part 1. To change a day: WEEK in staff-side.js and the day here.
 import { byId } from '/portal-shared.js';
 import { el } from '/staff-crm-kit.js';
 
-const COLOURS = { blue: 'Blue', gold: 'Golden', silver: 'Silver', purple: 'Purple', ruby: 'Ruby', green: 'Green' };
+const COLOURS = { blue: ['Blue', 'Monday'], green: ['Green', 'Tuesday'], purple: ['Purple', 'Wednesday'], rose: ['Rose gold', 'Thursday'], gold: ['Golden', 'Friday'], silver: ['Silver', 'Saturday'], ruby: ['Ruby', 'Sunday'] };
 const root = document.documentElement, body = byId('colour-body'), line = byId('colour-summary');
-const now = () => (Object.hasOwn(COLOURS, root.dataset.look || '') ? root.dataset.look : 'blue');
+const now = () => root.dataset.look || 'blue';
+const isDaily = () => { try { return localStorage.getItem('gh-staff-daily') !== 'off'; } catch { return true; } };
+const tell = (detail) => dispatchEvent(new CustomEvent('gh:menu', { detail }));
 
 function tick() {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
@@ -16,15 +19,21 @@ function tick() {
   return svg;
 }
 if (body && line) {
-  const inputs = Object.entries(COLOURS).map(([name, words]) => ({ name, words, input: el('input', { type: 'radio', name: 'look', value: name }) }));
+  const inputs = Object.keys(COLOURS).map((name) => el('input', { type: 'radio', name: 'look', value: name }));
+  const daily = el('input', { type: 'checkbox', role: 'switch', id: 'colour-daily' });
   const paint = () => {
-    for (const { name, input } of inputs) input.checked = name === now();
-    line.textContent = COLOURS[now()];
+    daily.checked = isDaily();
+    for (const input of inputs) input.checked = input.value === now();
+    line.textContent = COLOURS[now()][0] + (daily.checked ? ' today, a new colour every day' : ', every day');
   };
-  for (const { name, input } of inputs) input.addEventListener('change', () => dispatchEvent(new CustomEvent('gh:menu', { detail: { colour: name } })));
-  body.append(el('p', { text: 'For the buttons, the menu and the graphs. Only you see it, on this device.' }),
+  // Turned off, the colour of today stays until another one is pressed. A press on a colour means that one, so it turns the week off.
+  daily.addEventListener('change', () => { tell(daily.checked ? { daily: 'on' } : { daily: 'off', colour: now() }); paint(); });
+  for (const input of inputs) input.addEventListener('change', () => { tell({ daily: 'off', colour: input.value }); paint(); });
+  body.append(el('label', { class: 'lk-switch' }, 'A new colour every day', daily),
     el('fieldset', { class: 'lk-colours' }, el('legend', { class: 'c-sr', text: 'Colour' }),
-      inputs.map(({ name, words, input }) => el('label', {}, input, el('span', { class: 'lk-dot', 'data-look': name, 'aria-hidden': 'true' }, tick()), words))));
+      inputs.map((input) => el('label', {}, input, el('span', { class: 'lk-dot', 'data-look': input.value, 'aria-hidden': 'true' }, tick()), COLOURS[input.value][0], el('small', { text: COLOURS[input.value][1] })))),
+    el('p', { class: 'crm-meta', text: 'Press a colour to keep it every day. Only you see it, on this device.' }));
   paint();
-  new MutationObserver(paint).observe(root, { attributes: true, attributeFilter: ['data-look'] }); // also when another tab changes it
+  new MutationObserver(paint).observe(root, { attributes: true, attributeFilter: ['data-look'] }); // another tab changed it, or another day began
+  addEventListener('storage', paint);
 }
