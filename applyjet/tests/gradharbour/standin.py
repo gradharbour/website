@@ -51,6 +51,13 @@ def clean(url):
     return urllib.parse.urlunsplit((*u[:3], "&".join(x for x in u.query.split("&") if not db.TRACKING.fullmatch(x.partition("=")[0])), ""))
 
 
+class File(bytes):
+    """The customer's own CV. id: which one it is, sent with it as X-CV-Id."""
+    @property
+    def id(self):
+        return "cv-" + hashlib.sha256(self).hexdigest()[:12]
+
+
 def day(text):
     try:
         return "2020-01-01" <= dt.date.fromisoformat(text).isoformat()
@@ -125,7 +132,8 @@ class GradHarbour:
 
     def take_facts(self, p, r):
         need(p["autopilot"], 409, "The team paused the daily work for this person. Do no new work for them until it is started again.")
-        p["facts"] = {**p["facts"], "draft": r["text"], "version": p["facts"]["version"] + 1}
+        need(r.get("cvId") in (None, p["file"] and p["file"].id), 409, "The customer has another CV now. Read it and send the facts again.")
+        p["facts"], p["draftOf"] = {**p["facts"], "draft": r["text"], "version": p["facts"]["version"] + 1}, r.get("cvId")
         return 201, {"state": "created", "version": p["facts"]["version"]}
 
     def built(self, p):
@@ -297,10 +305,12 @@ class GradHarbour:
         self.people[id]["facts"] = {**facts, "confirmed" if confirm else "draft": text, "version": facts["version"] + 1}
 
     def op_readFacts(self, id):
-        return {k: v and {"text": v} for k, v in self.people[id]["facts"].items() if k != "version"}
+        p = self.people[id]
+        return {"draft": p["facts"]["draft"] and {"text": p["facts"]["draft"], "cvId": p["draftOf"]}, "confirmed": p["facts"]["confirmed"] and {"text": p["facts"]["confirmed"]},
+                "cv": p["file"] and {"id": p["file"].id}}
 
     def op_cv(self, id, email, **file):
-        self.person(id, email)["file"] = base64.b64decode(file["base64"])
+        self.person(id, email)["file"] = File(base64.b64decode(file["base64"]))
 
     def op_mode(self, id, mode):
         self.people[id]["mode"] = mode
@@ -429,7 +439,7 @@ def start():
                 return                                           # done, but the answer never arrives
             answer = answer if isinstance(answer, bytes) else json.dumps(answer).encode()
             self.send_response(status)
-            for name, value in {"Content-Length": str(len(answer)), **(fault["headers"] if fault else {})}.items():
+            for name, value in {"Content-Length": str(len(answer)), **({"X-CV-Id": answer.id} if isinstance(answer, File) else {}), **(fault["headers"] if fault else {})}.items():
                 self.send_header(name, value)
             self.end_headers()
             self.wfile.write(answer)

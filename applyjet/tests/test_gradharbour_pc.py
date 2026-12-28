@@ -155,7 +155,7 @@ class Alone(unittest.TestCase):
         def able():
             if full[0]:
                 raise pc.Trouble("other", "The disk of this computer is full")
-        with unittest.mock.patch.multiple(box, able=able, beat=lambda take=0: {}, round=lambda: False):
+        with unittest.mock.patch.multiple(box, able=able, beat=lambda take=0, *forms: {}, round=lambda: False):
             box.turn()
             self.assertTrue(box.problem)
             full[0] = False
@@ -185,7 +185,7 @@ class Alone(unittest.TestCase):
 
         def customer(cid):
             raise pc.Trouble("office-missing", "LibreOffice does not work on this computer")
-        with unittest.mock.patch.multiple(box, able=lambda: None, beat=lambda take=0: {}, program=program, customer=customer):
+        with unittest.mock.patch.multiple(box, able=lambda: None, beat=lambda take=0, *forms: {}, program=program, customer=customer):
             for _ in range(4):
                 box.turn()
         self.assertEqual(len(rounds), 1)

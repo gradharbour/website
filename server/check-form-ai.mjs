@@ -31,13 +31,14 @@ const DB = { prepare: (query) => new Statement(query), batch(queries) {
 const ask = (question, kind, options = [], keep = true, key = 'w:' + question.toLowerCase()) => ({ key, question, kind, options, keep });
 const YESNO = ['Yes', 'No'];
 const MAY = [ask('Have you used Python at work?', 'choice', YESNO), ask('How many years have you worked in finance?', 'number'), ask('Why would you like to work here?', 'long', [], false),
-  ask('Which of these tools have you used?', 'choices', ['Excel', 'Tableau', 'SAP']), ask('I have a full driving licence', 'tick'), ask('What is your highest level of education?', 'choice', ['Bachelor', 'Master'], true, 'education-level')];
+  ask('Which of these tools have you used?', 'choices', ['Excel', 'Tableau', 'SAP']), ask('I have a full driving licence', 'tick'), ask('What is your highest level of education?', 'choice', ['Bachelor', 'Master'], true, 'education-level'),
+  ask('Which email marketing tools have you used?', 'text'), ask('Have you worked in phone support?', 'choice', YESNO)]; // a skill, not an address or a number
 // What only the customer or the team may say. Each one would be a promise or something private.
 const NEVER = [ask('I agree to the privacy policy', 'consent', [], false), ask('From which day can you start?', 'date'), ask('Do you need a visa to work here?', 'choice', YESNO), ask('Are you legally allowed to work in Ireland?', 'choice', YESNO),
   ask('Do you have any criminal convictions?', 'choice', YESNO), ask('Do you have a health condition?', 'choice', YESNO), ask('What is your gender?', 'choice', ['Woman', 'Man', 'Prefer not to say']), ask('What salary do you expect?', 'text'),
   ask('What is your notice period?', 'text'), ask('Are you willing to relocate?', 'choice', YESNO), ask('Which county do you live in?', 'text'), ask('Are you related to anybody who works here?', 'choice', YESNO),
   ask('Do you have a relative at this company?', 'choice', YESNO), ask('Who can we ask for a reference?', 'text'), ask('I confirm that everything here is true', 'tick'), ask('Are you able to work weekends?', 'choice', YESNO),
-  ask('Which days can you work?', 'choices', ['Weekdays', 'Saturdays']), ask('What is your date of birth?', 'text'), ask('Which city do you know best?', 'choice', Array.from({ length: 61 }, (_, n) => 'City ' + n)), ask('Which country do you live in?', 'choice', ['Ireland', 'Spain'], true, 'country')];
+  ask('Which days can you work?', 'choices', ['Weekdays', 'Saturdays']), ask('Email', 'text'), ask('What is the e-mail address of your manager?', 'text'), ask('On which phone number can we call you?', 'text'), ask('Would you like to receive email newsletters?', 'choice', YESNO), ask('What is your date of birth?', 'text'), ask('Which city do you know best?', 'choice', Array.from({ length: 61 }, (_, n) => 'City ' + n)), ask('Which country do you live in?', 'choice', ['Ireland', 'Spain'], true, 'country')];
 const FORMS = { 'a-1': [[MAY[0], MAY[2]]], 'a-2': [[...MAY, ...NEVER]], 'a-3': [[MAY[1]], [MAY[3], NEVER[0]]], 'a-4': [[NEVER[0]]], 'a-5': [[MAY[4]]], 'a-6': [[MAY[4]]], 'a-7': [[MAY[4]]], 'b-1': [[MAY[0]]] };
 const pages = new Map(), submitted = [];
 const mails = [];

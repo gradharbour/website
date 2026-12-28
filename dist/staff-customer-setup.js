@@ -216,7 +216,10 @@ function factsView(pane, page) {
   pane.written = null;
   const save = async (text, confirm) => {
     let told = confirm ? 'Confirmed. The next CV is written from these facts.' : 'Saved as the draft. Read it, then confirm it.', wrong = false;
-    try { await api(person(pane.id, 'facts'), { method: 'PUT', data: { version, text, ...(confirm ? { confirm } : {}) } }); }
+    try {
+      const { goesOn } = await api(person(pane.id, 'facts'), { method: 'PUT', data: { version, text, ...(confirm ? { confirm } : {}) } });
+      if (goesOn) told = 'Confirmed. The next free computer goes on with this customer now.';
+    }
     catch (error) {
       if (error.status !== 409) throw error; // the text stays where it is, with the reason under it
       [told, wrong] = [error.message + (confirm ? '' : ' Yours is still in the box below.'), true];

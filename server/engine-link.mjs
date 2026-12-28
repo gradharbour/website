@@ -354,6 +354,14 @@ async function engineEvals(request, env, agent) {
 }
 
 // ---------- POST /api/agent/people/:id/facts ----------
+// The first draft waits for a person, and no CV is written before that. So whoever is responsible for the customer gets it as a task (My work), once.
+// engineFactsSave (engine-staff.mjs) ends the task and asks a computer to go on.
+const ENGINE_FACTS_TASK = 'Confirm the facts from the CV';
+const ENGINE_FACTS_NOTE = 'No CV is written before that. Open the customer, then Details and "Facts for the CV". Read them beside the CV, put right what is wrong and press Confirm. The work goes on by itself then.';
+const engineFactsTask = (db, candidateId, owner, id, at) => stmt(db, `INSERT INTO staff_tasks (id, title, notes, status, priority, assignee_email, due_on, checklist, position, created_by, created_at, updated_at, candidate_id)
+  SELECT ?2, '${ENGINE_FACTS_TASK}', '${ENGINE_FACTS_NOTE}', 'todo', 'high', CASE WHEN c.lead_email IS NULL THEN ?3 END, ?4, '[]', ?5, 'applydesk', ?6, ?6, c.id FROM candidates c JOIN customer_facts f ON f.candidate_id = c.id
+  WHERE c.id = ?1 AND f.confirmed_text IS NULL AND (c.lead_email IS NOT NULL OR ?3 IS NOT NULL)
+    AND NOT EXISTS (SELECT 1 FROM staff_tasks t WHERE t.candidate_id = c.id AND t.title = '${ENGINE_FACTS_TASK}' AND t.created_by = 'applydesk' AND t.status <> 'done')`, candidateId, id, owner, todayInDublin(Date.parse(at)), Date.parse(at), at);
 const engineFactsText = (value) => typeof value === 'string' ? value.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim() : '';
 
 async function engineFacts(request, env, agent, candidateId) {
@@ -371,11 +379,13 @@ async function engineFacts(request, env, agent, candidateId) {
   if (data.cvId && data.cvId !== cv?.id) fail(409, 'The customer has another CV now. Read it and send the facts again.');
   const cvId = data.cvId || null;
   if (saved && saved.draft === text && saved.cvId === cvId) return json({ state: 'duplicate', version: saved.version });
-  const at = now();
+  const at = now(), taskId = crypto.randomUUID(), owner = await applydeskNotifyOwner(db, env);
   const [written] = await batch(db, [stmt(db, `INSERT INTO customer_facts (candidate_id, draft_text, draft_cv_id, draft_at, updated_at) SELECT id, ?2, ?3, ?4, ?4 FROM candidates WHERE id = ?1
       ON CONFLICT(candidate_id) DO UPDATE SET draft_text = excluded.draft_text, draft_cv_id = excluded.draft_cv_id, draft_at = excluded.draft_at, version = customer_facts.version + 1, updated_at = excluded.updated_at
       RETURNING version`, candidateId, text, cvId, at),
-    trackActivity(db, 'agent', agent, 'Facts drafted', candidateId, at, { candidateId, afterWrite: true })]);
+    trackActivity(db, 'agent', agent, 'Facts drafted', candidateId, at, { candidateId, afterWrite: true }),
+    engineFactsTask(db, candidateId, owner, taskId, at),
+    trackActivity(db, 'system', applydeskSystem(), 'ApplyJet: created a task', taskId, at, { candidateId, afterWrite: true })]);
   if (!written.results?.length) fail(404, 'No person with this candidate id and email.'); // deleted just now
   return json({ state: 'created', version: written.results[0].version }, 201);
 }

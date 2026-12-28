@@ -168,7 +168,7 @@ assert.doesNotMatch(aoifeText, /brian/i, 'Aoife’s export holds nothing of Bria
   await call('/api/staff/candidates/iso-aoife/facts', { method: 'PUT', headers: owner, data: { version: 1, text: 'Zebra facts', confirm: true } });
   await call('/api/staff/engine/orders', { method: 'POST', headers: owner, data: { customers: ['iso-aoife'], kind: 'find', note: 'Zebra order' } }, 201);
   const beat = (runs) => tool('/api/agent/beat', { method: 'POST', data: { schema: 'gradharbour.applyjet.beat.v1', runs } });
-  assert.deepEqual((await beat([{ runId: 'r-iso-00001', ...A, step: 'find', note: 'Zebra run' }])).orders.map((order) => order.candidateId), ['iso-aoife']);
+  assert.deepEqual((await beat([{ runId: 'r-iso-00001', ...A, step: 'find', note: 'Zebra run' }])).orders.map((order) => [order.candidateId, order.kind]), [['iso-aoife', 'run'], ['iso-aoife', 'find']], 'hers alone: the one that her confirmed facts gave, and the one just asked for');
   // Brian's id with Aoife's email, and her run under his name.
   assert.deepEqual((await beat([{ runId: 'r-iso-00002', candidateId: 'iso-brian', email: A.email }])).stop, [{ candidateId: 'iso-brian', why: 'unknown' }]);
   await tool('/api/agent/runs', { method: 'POST', data: { ...B, runId: 'r-iso-00001', startedAt: at, finishedAt: at } }, 409);

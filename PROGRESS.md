@@ -133,7 +133,7 @@ Update this checkpoint with branch, commit, test evidence, open questions and PR
 
 ## 28 December 2026: adding a computer step by step, and the window of Start
 
-- Branch `akshay/auto-apply`. Asked for by Akshay. Migration `0067` (adds three columns): export the live database before publishing. Not live.
+- Branch `akshay/auto-apply`. Asked for by Akshay. Migration `0067` (adds three columns). Live since 28 December 2026 (#166).
 - **Decided by Akshay:** the AI does the whole job from the customer's details, signs in as the customer, and asks the team only when a detail is missing. This is the goal, not a rule yet: PLAYBOOK.md, the promises on the website and `GRADHARBOUR_SUBMISSIONS_ENABLED=false` are unchanged. Plan, order and what a founder has to decide first: [docs/AUTO-APPLY.md](docs/AUTO-APPLY.md).
 - **Add a computer:** it installs what is missing by itself, and Operations shows each step, what it waits for and why it stopped.
 - **Start applying** opens one window: who, who steps in, which computer, how many CVs a day, and what is missing with the button for it. The first work is given out at once, not at the next hour.
@@ -143,7 +143,7 @@ Update this checkpoint with branch, commit, test evidence, open questions and PR
 
 ## 28 December 2026: forms are filled in, codes are typed, and only what is missing is asked
 
-- Branch `akshay/fill-forms`, step 3 of [docs/AUTO-APPLY.md](docs/AUTO-APPLY.md). Asked for by Akshay. Migration `0068` (adds one table and one column): export the live database before publishing. Not live.
+- Branch `akshay/fill-forms`, step 3 of [docs/AUTO-APPLY.md](docs/AUTO-APPLY.md). Asked for by Akshay. Migration `0068` (adds one table and one column). Live since 28 December 2026 (#167).
 - **The whole form** is filled in from the customer's saved details. What they do not say is never guessed.
 - **What is missing is asked once**, as a card on the Apply queue and on My work: tap the answers, and the forms go on by themselves. An answer is used for later forms too. It stands in the customer's window (Details > Answers for forms), to change or remove.
 - **Emailed codes** can be typed by the cloud browser (`cloudCodes`). Off: a founder's written OK in the pull request turns it on, and PLAYBOOK.md changes with it.
@@ -155,7 +155,7 @@ Update this checkpoint with branch, commit, test evidence, open questions and PR
 
 ## 28 December 2026: the AI answers forms first, no PPS number, and an email for a computer that is gone
 
-- Branch `akshay/ai-answers`. Asked for by Akshay: most decisions by the AI, so that teammates are asked less; no PPS question and no box for it; the steps to connect a computer by email, the first time and when the connection is lost. No migration. Not live.
+- Branch `akshay/ai-answers`. Asked for by Akshay: most decisions by the AI, so that teammates are asked less; no PPS question and no box for it; the steps to connect a computer by email, the first time and when the connection is lost. No migration. Live since 28 December 2026 (#168, `bc45357`, site version `ae3627b6-dd69-4b1d-9f3b-8e1caec9e68d`).
 - **The AI answers first** (`server/form-ai.mjs`, `applyjet/gradharbour/form_answers.py`): a computer of the team that is on answers what the saved details do not say, also "Why do you want to work here?". Each answer names the line of the facts that proves it, and the program refuses it when that line does not say so. A teammate is asked only for the rest, or when no computer is on or answers within minutes.
 - **Always for a person:** consent, permission to work, health, convictions, relatives, pay and dates that the saved details do not say. The answers of the AI are for that one form, and the person who checks the filled form sees them with their proof.
 - **PPS, passport, bank details:** never asked, never kept. An optional box stays empty, and a form that insists goes to a person.
@@ -163,3 +163,13 @@ Update this checkpoint with branch, commit, test evidence, open questions and PR
 - PLAYBOOK.md F3 changed, with a line in its change log. Unchanged: `cloudLive` and `cloudCodes` off, `GRADHARBOUR_SUBMISSIONS_ENABLED=false`, and the promises on the website.
 - Tests: all 121 checks pass on the final code: 120 in one full run, and `check-charts.mjs` three times out of three afterwards. In the full run its small card with the numbers of a week was not there once. This change does not touch that page or that check, and why it happened is not proven. The program of the computers: 9 whole runs against the website's real code and 230 other tests pass. New: `server/check-form-ai.mjs`, `applyjet/tests/test_form_answers.py`.
 - Not tried: a real answer of Claude, a real computer of the team, a real employer's form, a real email.
+
+## 28 December 2026: the whole way of an application, tested as one
+
+- Branch `akshay/apply-path-test`, asked for by Akshay: "test the main part starting for apply job everything is connected and data is stored correctly". No migration.
+- New: `scripts/apply-path.mjs`. Two made-up customers, one computer of the team and an employer on this computer, from Start applying to an interview, with the real website code, the real program and a real Chrome. 63 looks into the pages, the database and the files. Claude, the job search, Google and the employer are played.
+- Found and put right: after the facts of a new customer were confirmed, no computer went on before its next hour (now the first confirmation of a draft asks the next free one); nobody was told that the facts wait (now one task for whoever is responsible); the draft did not say which CV it came from (now it does, so a newer CV shows); a question about email marketing as a skill went to a person (now the AI may answer it, and what somebody wants to receive is always for a person).
+- The first form of the "go on" order was too wide: it also came when no computer had waited, and four of the program's tests showed it. `server/check-engine-link.mjs` covers both cases now. Two tests of the computer's program had an old stand-in and failed on `main` too; put right.
+- Evidence: all 121 website checks pass in one full run on the final code (28 December 2026, this computer). The walk: 63 looks, all right. The program: 114 of 114 tests that run against the website’s real code.
+- Not run here: `applyjet/tests/test_open_list.py` needs the package zstandard, which this computer does not have. The files it tests are unchanged.
+- Not tried: a real computer of the team on the live site, a real answer of Claude, a real employer's form.

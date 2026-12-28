@@ -20,6 +20,15 @@ All 33 Worker checks and 73 Python tests passed locally. The Chrome regression r
 
 `server/check-dashboard-look.mjs` (part of `run-checks.sh`) guards the Apple-style look of `/staff` and `/dashboard`: `glass.css` loads last on both pages, text and button colours meet 4.5:1 contrast in light and dark, and no green or teal brand colour is left among its tokens.
 
+## The whole way of an application
+
+```sh
+node server/build.mjs
+node scripts/apply-path.mjs        # PICTURES=<folder> keeps pictures, LOUD=1 says more when it stops
+```
+
+About a minute. It needs Chrome and the Python of `applyjet/`. Two made-up customers, one made-up computer, a made-up employer on this computer, and the website's real code: Start applying, the customer's inbox, the facts, a job, a CV, the team's yes, the form in a real browser, the answers of the AI and of a person, "Approve and submit", an interview by email, and what the customer and Operations show at the end. After each step it reads the database and the files. Claude, Google and the employer are played, so it says nothing about how good a CV or an answer is. Run it after a change to ApplyJet, the Apply queue or the cloud browser. It is not part of `run-checks.sh`.
+
 ## Acceptance evidence and remaining work
 
 | Open issue | Local evidence | Still to check |

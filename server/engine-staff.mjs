@@ -424,6 +424,17 @@ async function engineFactsPage(env, id) {
     confirmed: row?.confirmed_text ? { text: row.confirmed_text, cvId: row.confirmed_cv_id, by: row.confirmed_by, at: row.confirmed_at } : null } };
 }
 
+// Confirmed: the task about it is done (engineFactsTask, engine-link.mjs). waited: a draft was there and nothing was confirmed yet, so the work had stopped to
+// wait for it. The next free computer is asked to go on at once then and not with its next hour: the same order that "Run now" gives. Only when this save won.
+function engineFactsGoOn(db, id, user, at, waited) {
+  const mine = 'EXISTS (SELECT 1 FROM customer_facts f WHERE f.candidate_id = ?1 AND f.confirmed_at = ?2 AND f.confirmed_by = ?3)';
+  return [
+    stmt(db, `UPDATE staff_tasks SET status = 'done', done_at = ?2, done_by = ?3, updated_at = ?2 WHERE candidate_id = ?1 AND title = '${ENGINE_FACTS_TASK}' AND created_by = 'applydesk' AND status <> 'done' AND ${mine}`, id, at, user.email),
+    ...(waited ? [engineTidyOrders(db, at), stmt(db, `INSERT INTO engine_orders (candidate_id, kind, match_id, note, asked_by, asked_at, expires_at) SELECT candidate_id, 'run', '', NULL, ?3, ?2, ?4 FROM applydesk_autopilot
+      WHERE candidate_id = ?1 AND running = 1 AND ${mine} ON CONFLICT(candidate_id, kind, match_id) WHERE state IN ('waiting', 'taken') DO NOTHING`, id, at, user.email, engineLater(at, ENGINE_ORDER_HOURS * 60))] : []),
+  ];
+}
+
 // Without confirm the text is kept as the draft. With confirm it becomes the only text a CV may use, and the tool's draft stays beside it.
 async function engineFactsSave(request, env, user, id) {
   const db = env.DB;
@@ -438,7 +449,7 @@ async function engineFactsSave(request, env, user, id) {
   if (deleting) fail(409, BLOCK_DELETING);
   const stale = async () => json({ error: 'The facts changed in the meantime. Look at the new text first.', current: (await engineFactsPage(env, id)).view }, 409);
   if (view.version !== data.version) return stale();
-  const at = now();
+  const at = now(), waited = Boolean(data.confirm && !view.confirmed && view.draft);
   const [saved] = await batch(db, [
     data.confirm ? stmt(db, `INSERT INTO customer_facts (candidate_id, confirmed_text, confirmed_cv_id, confirmed_by, confirmed_at, version, updated_at) SELECT c.id, ?2, ?3, ?4, ?5, 1, ?5 FROM candidates c WHERE c.id = ?1 AND (?6 = 0 OR EXISTS (SELECT 1 FROM customer_facts f WHERE f.candidate_id = c.id))
         ON CONFLICT(candidate_id) DO UPDATE SET confirmed_text = excluded.confirmed_text, confirmed_cv_id = excluded.confirmed_cv_id, confirmed_by = excluded.confirmed_by, confirmed_at = excluded.confirmed_at, version = customer_facts.version + 1,
@@ -447,8 +458,11 @@ async function engineFactsSave(request, env, user, id) {
         ON CONFLICT(candidate_id) DO UPDATE SET draft_text = excluded.draft_text, draft_at = excluded.draft_at, version = customer_facts.version + 1, updated_at = excluded.updated_at
         WHERE customer_facts.version = ?5 RETURNING version`, id, text, view.cv?.id ?? null, at, data.version),
     trackActivity(db, 'staff', user, data.confirm ? 'Facts confirmed' : 'Facts changed', id, at, { candidateId: id, afterWrite: true }),
+    ...(data.confirm ? engineFactsGoOn(db, id, user, at, waited) : []),
   ]);
-  return saved.results?.length ? json((await engineFactsPage(env, id)).view) : stale();
+  if (!saved.results?.length) return stale();
+  // goesOn: a computer was asked to go on with this customer.
+  return json({ ...(await engineFactsPage(env, id)).view, ...(waited ? { goesOn: Boolean(await stmt(db, "SELECT 1 AS yes FROM engine_orders WHERE candidate_id = ? AND kind = 'run' AND state IN ('waiting', 'taken')", id).first()) } : {}) });
 }
 
 // ---------- Orders ----------

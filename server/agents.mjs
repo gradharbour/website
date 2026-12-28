@@ -769,6 +769,7 @@ async function agentBaseCv(request, env, agent, candidateId) {
     throw error;
   }
   await run(trackActivity(db, 'agent', agent, 'Base CV read', cv.id, now(), { candidateId: person.candidateId }));
+  response.headers.set('X-CV-Id', cv.id); // the draft of the facts says with it which CV it was made from
   return response;
 }
 
