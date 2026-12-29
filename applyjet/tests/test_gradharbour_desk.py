@@ -31,14 +31,26 @@ class Window(unittest.TestCase):
         env = unittest.mock.patch.dict(os.environ, {"GRADHARBOUR_HOME": folder.name, "USERPROFILE": folder.name, "HOME": folder.name})
         env.start()
         self.addCleanup(env.stop)
-        self.home, self.people = pathlib.Path(folder.name), list(PEOPLE)
+        self.home, self.people, self.told, self.site = pathlib.Path(folder.name), list(PEOPLE), [], {}
         test = self
 
         class Site(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
+                if self.path.startswith("/api/agent/window"):
+                    return self.window()
                 self.send_response(200 if self.path == "/api/agent/roster" and test.people is not None else 401)
                 self.end_headers()
                 self.wfile.write(json.dumps({"people": test.people}).encode())
+
+            def do_POST(self):
+                self.window(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+
+            def window(self, body=None):
+                test.told.append((self.path.removeprefix("/api/agent/window"), body))
+                status, said = test.site.get(test.told[-1][0], (404, {"error": "Not found."}))
+                self.send_response(status)
+                self.end_headers()
+                self.wfile.write(said if isinstance(said, bytes) else json.dumps(said).encode())
 
             def log_message(self, *_):
                 pass
@@ -78,6 +90,48 @@ class Window(unittest.TestCase):
             self.assertNotIn(word, text)
         window.do("signed", {"person": "c-nora", "site": "linkedin", "yes": False})
         self.assertEqual(json.loads((self.home / "desk.json").read_text()), {})
+
+    def desk(self, practice=False):
+        window = desk.Desk(self.box)
+        window.practice = practice                               # the made-up employers are in the packed program only
+        self.addCleanup(window.server.server_close)
+        self.addCleanup(window.server.shutdown)
+        return window
+
+    def test_roles_of_a_customer(self):
+        """a real role comes from GradHarbour, only while it gives it. Its facts stay in this program, and only they answer a question"""
+        role = {"id": "m-1", "company": "Aldermoor", "role": "Analyst", "url": "https://jobs.example.com/1"}
+        self.site.update({"": (200, {"live": True, "people": [{"id": "c-nora", "roles": [role]}]}), "/roles/m-1/cv": (200, b"%PDF-made-up"),
+                          "/roles/m-1/open": (200, {"fields": [{"key": "first-name", "value": "Nora"}], "facts": {"facts": "- Python", "advert": "Reports", "known": [["Q", "A"]]}})})
+        window = self.desk()
+        self.assertEqual([p["roles"] for p in window.state()["people"]], [[role], []])
+        self.assertEqual(window.role("c-nora", "m-1"), {"fields": [{"key": "first-name", "value": "Nora"}]})
+        self.assertEqual(window.file("c-nora", "m-1", "cv"), b"%PDF-made-up")
+        with self.assertRaises(KeyError):
+            window.file("c-nora", "m-1", "../key")
+        with unittest.mock.patch.object(desk.Here, "proven", lambda _, d: {"answers": d}):
+            asked = window.answers("c-nora", {"role": "m-1", "questions": [{"id": "q"}], "known": [["Q2", "A2"]]})["answers"]
+        self.assertEqual([asked[x] for x in ("facts", "advert", "known", "company")], ["- Python", "Reports", [["Q", "A"], ["Q2", "A2"]], "Aldermoor"])
+        self.site["/roles/m-1/open"] = (409, {"error": "Somebody else has this role now."})
+        with self.assertRaisesRegex(desk.Busy, "Somebody else has this role now"):
+            window.role("c-nora", "m-1")
+        with self.assertRaisesRegex(desk.Busy, "not on the list"):
+            window.role("c-omar", "m-1")                         # the role of another customer
+
+    def test_link(self):
+        """what the window tells Operations: practice always says that it is practice, and a computer without a connection goes on working"""
+        self.site["/forms"] = (200, {"answers": [], "looks": [], "refused": []})
+        self.assertEqual(self.desk(True).do("link", {"forms": [{"form": "practice-eva:aldermoor", "practice": False}, "x"], "looks": []}), {"on": True, "why": "", "answers": [], "looks": [], "refused": []})
+        self.assertEqual(self.told[-1], ("/forms", {"forms": [{"form": "practice-eva:aldermoor", "practice": True}], "looks": []}))
+        self.desk().do("link", {"forms": [{"form": "m-1", "practice": True}]})
+        self.assertIs(self.told[-1][1]["forms"][0]["practice"], False)
+        self.site["/forms"] = (401, {})
+        self.assertEqual(self.desk(True).do("link", {}), {"on": False, "why": "This computer is not on GradHarbour's list any more."})
+        self.site["/forms"] = (503, {})
+        self.assertIs(self.desk(True).do("link", {})["on"], False)
+        self.box.note(name=None)
+        many = len(self.told)
+        self.assertEqual((self.desk(True).do("link", {"forms": []}), len(self.told)), ({"on": None, "why": ""}, many))
 
     def test_who_leaves(self):
         """off the list for 14 days: the browser goes. Back on it before that: it stays. A website that is away deletes nobody"""

@@ -789,6 +789,8 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
     put('applydesk_cloud_sessions',{id:session,match_id:m,candidate_id:c,context_id:'context-'+tag,state:'closed'});
     put('applydesk_form_entries',{id:'entry-'+tag,session_id:session,match_id:m,candidate_id:c,kind:'text'});
     put('form_questions',{id:'question-'+tag,candidate_id:c,match_id:m,ask_key:'country',question:'Which country does '+name+' live in?',kind:'text',keep:1,answer:'Ireland',answered_by:'owner@example.com',answered_at:at});
+    put('window_forms',{id:'window-'+tag,agent:'test-computer',form:m,candidate_id:c,match_id:m,state:'ask',note:'One question about '+name,asks_json:'[{"question":"Where does '+name+' live?"}]',state_at:at,seen_at:at});
+    put('window_looks',{id:'look-'+tag,form_id:'window-'+tag,asked_by:'owner@example.com',asked_at:at,offer:'v=0'});
     put('agent_leases',{candidate_id:c,stage:'find',agent:'test-desk'});
     put('agent_records',{key:tag.padStart(32,'0'),candidate_id:c,kind:'match'});
     put('agent_records_extra',{key:tag.padStart(32,'0'),candidate_id:c,kind:'close'});
@@ -861,7 +863,7 @@ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE actor_i
       .filter(({value})=>words.some(word=>String(value??'').toLowerCase().includes(word))).map(()=>table+'.'+column));
   });
   // Whose column it is when it is not the customer's.
-  const notTheirs=['booking_access.email','staff_people.email','staff_notices.email','hiring_contacts.email','hiring_contact_optouts.email','hiring_contact_sends.email','outreach_mails.email','availability_replies.address'];
+  const notTheirs=['booking_access.email','staff_people.email','staff_notices.email','push_devices.email','hiring_contacts.email','hiring_contact_optouts.email','hiring_contact_sends.email','outreach_mails.email','availability_replies.address'];
   const holds=tables.flatMap(table=>columns[table].map(column=>table+'.'+column.name))
     .filter(place=>/\.(candidate_id|match_id|application_id|work_id|account_id|email|recipient|address|phone|wa_id|reply_email|to_email|from_address|contact_email|login_email)$/.test(place)&&!notTheirs.includes(place));
   put('service_deletion_requests',{candidate_id:gone.id});

@@ -1,5 +1,6 @@
 // What the ApplyJet window shows, and its buttons. The work itself stands in work.js, the program behind it is desk.py.
 import { ask, heard, office } from '/work.js';
+import { link } from '/link.js';
 import { mindDialog } from '/mind.js';
 
 const $ = (id) => document.getElementById(id);
@@ -37,6 +38,7 @@ function box(person) {
   return [Math.round(left + n * 28), Math.round((screen.availTop || 0) + n * 28), Math.round(Math.max(680, (screen.availWidth || 1400) - left - 170)), Math.round(Math.max(520, (screen.availHeight || 900) - 170))];
 }
 const desk = office({ changed: () => draw(), box, slots: () => now.slots });
+const operations = link(desk, { names: (id) => now.people.find((one) => one.id === id)?.name || '', practice: () => Boolean(now.practice), changed: () => draw() });
 // For the tests: the forms as they stand, and somebody who answers.
 window.applyjet = { jobs: () => desk.all(), answer: (job, said) => desk.answer(job, job.asks.map((one) => ({ ask: one, answer: said[one.question] ?? 'Yes' }))) };
 
@@ -103,7 +105,7 @@ function inside(job, person) {
   const again = (text = 'Go on') => button(text, 'main', () => desk.start([job])), show = button('Show it', 'soft', press(() => desk.show(job))), halt = button('Stop', 'soft', () => desk.pause([job]));
   const acts = { new: [again('Start')], queue: [halt], work: [show, halt], you: job.reason === 'board' ? [button('Open it by hand', 'main', press(() => byHand(person, { role: job.role })))] : ['by-hand', 'look'].includes(job.reason) ? [again(), show] : [show, halt],
     ready: [button('Show it, I press Submit', 'main', press(() => desk.show(job)))], paused: [again()], stop: [again()], sent: [], ask: [] }[job.state];
-  const typed = [...job.typed.values()], who = { AI: 'the AI, from the facts', you: 'you', details: 'the saved details' };
+  const typed = [...job.typed.values()], who = { AI: 'the AI, from the facts', you: 'you', Operations: 'somebody in Operations', details: 'the saved details' };
   return make('div', { class: 'inner' }, make('p', { class: 'say', text: job.note || 'The form is filled in while you watch. You press Submit.' }), job.help ? make('p', { class: 'small', text: job.help }) : null,
     job.state === 'ask' ? make('form', { on: (event) => {
       event.preventDefault();
@@ -150,6 +152,9 @@ function bars() {
     over && note(over, ''),
     !now.chrome && now.chrome !== undefined && note('Chrome is not installed on this computer. Install it from google.com/chrome.', ''),
     now.trouble && note(now.trouble, ''),
+    operations.state().on === false && note('Operations does not see these forms just now: ' + operations.state().why, ''),
+    // Whoever sits here always sees that somebody looks, whichever customer is open.
+    ...desk.all().flatMap((job) => [...job.watch].map(([by, end]) => note(by + ' looks at the form of ' + job.company + ' live', 'mail seen', button('End it', 'soft', () => end(), { 'aria-label': 'End the live look of ' + by })))),
     now.newer && note('A new version of ApplyJet is here. It starts by itself when no form is under way.', 'mail', button('Start it now', 'main', press(() => ask('renew', {})))),
     ...mails.map((mail) => note('Practice email from ' + mail.company + ': your code is ' + mail.code, 'mail', button('Done', 'soft', () => { mails = mails.filter((one) => one !== mail); draw(); }))),
   ].filter(Boolean));

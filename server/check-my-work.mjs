@@ -57,7 +57,7 @@ role('a-2', 'ada', { due_on: day(-2) }, false); // nobody looked at its advert
 role('a-3', 'ada', { due_on: day(-1) });
 role('b-1', 'ben', { due_on: day(5) });
 put('support_messages', { id: 'question', candidate_id: 'ben', message: 'When do you send the next one?', created_at: iso(1) });
-put('public_enquiries', { id: 'visitor', reply_email: 'visitor@example.com', customer_name: 'Vera Visitor', message: 'Hello, what do you offer?', created_at: iso(1) });
+put('public_enquiries', { id: 'visitor', reply_email: 'visitor@example.com', customer_name: 'Vera Visitor', message: 'Hello, what do you offer?', created_at: iso() }); // just now: an hour ago would be yesterday, right after midnight
 task('one', { due_on: day(0), assignee_email: 'olga@example.com' });
 task('two', { due_on: day(0), assignee_email: 'olga@example.com' });
 task('desk', { due_on: day(0), assignee_email: 'bea@example.com' });

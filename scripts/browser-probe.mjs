@@ -17,6 +17,7 @@
 //   browser.late('ada', 'GET /api/progress', 700);    the answer comes 700 ms later; with no time, at once again
 //   env.BROWSER = browser.binding();                  this Chrome as the browser that Cloudflare gives a Worker (server/cv-files.mjs prints a CV with it). It sees a tab of its own only,
 //                                                     the same one for every connection with its number
+//   openBrowser('…', { …, flags: ['--disable-features=…'] })   more words for the command line of Chrome
 //   await browser.close();
 //
 //   SLOW=300 node server/check-….mjs                  every answer of /api/ comes 300 ms later, as on a slow computer: a check that reads too early fails
@@ -40,7 +41,7 @@ const quote = (...values) => values.filter((value) => value !== undefined).map((
 const SIGHT = `globalThis.sight = (css, text) => [...document.querySelectorAll(css)].find((node) => node.checkVisibility({ visibilityProperty: true }) && node.getClientRects().length
   && (text === undefined || (node.innerText ?? node.textContent).includes(text))) ?? null;`;
 
-export async function openBrowser(check, { worker, env, people }) {
+export async function openBrowser(check, { worker, env, people, flags = [] }) {
   const program = PLACES.find((path) => path && existsSync(path));
   if (!program) {
     if (process.env.CI) throw new Error('No Chrome found for the ' + check + ' check: set CHROME_PATH.');
@@ -83,7 +84,7 @@ export async function openBrowser(check, { worker, env, people }) {
   // A wide page has a mouse on every computer. GitHub's has none, and there (hover: hover) would be false. A phone page stays without one.
   const MOUSE = '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4';
   const chrome = spawn(program, ['--headless=new', '--remote-debugging-port=0', '--user-data-dir=' + folder, '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--hide-scrollbars',
-    '--disable-extensions', '--disable-background-networking', MOUSE, ...(process.platform === 'linux' ? ['--no-sandbox'] : []), 'about:blank'], { stdio: 'ignore' });
+    '--disable-extensions', '--disable-background-networking', MOUSE, ...flags, ...(process.platform === 'linux' ? ['--no-sandbox'] : []), 'about:blank'], { stdio: 'ignore' });
   let socket;
   async function close() {
     socket?.close();
@@ -131,7 +132,9 @@ export async function openBrowser(check, { worker, env, people }) {
     const dialogs = [];
     const requests = [];
     const open = new Map(); // questions to /api/ without an answer yet
+    let helper = null; // the number Chrome gives the service worker of this page
     listeners.set(sessionId, (method, params) => {
+      if (method === 'ServiceWorker.workerRegistrationUpdated') helper = params.registrations.find((one) => !one.isDeleted)?.registrationId ?? helper;
       if (method === 'Runtime.exceptionThrown') problems.push(params.exceptionDetails.exception?.description || params.exceptionDetails.text);
       if (method === 'Runtime.consoleAPICalled' && params.type === 'error') problems.push(params.args.map((arg) => arg.description || arg.value).join(' '));
       if (method === 'Log.entryAdded' && params.entry.level === 'error') problems.push(params.entry.text + ' ' + (params.entry.url || '').replace(base(who), ''));
@@ -215,6 +218,12 @@ export async function openBrowser(check, { worker, env, people }) {
           if (!open.size) { await run('new Promise((done) => { setTimeout(done, 60); })'); if (!open.size) return; } // the page reads and draws it
           if (left < 0) throw new Error(who + ': no answer to ' + [...open.values()].join(', '));
         }
+      },
+      // For 'ServiceWorker.deliverPushMessage': an alert, as Google or Apple hands it over.
+      async registration() {
+        await ask('ServiceWorker.enable');
+        for (const end = performance.now() + PATIENCE; helper === null; await sleep(30)) if (performance.now() > end) throw new Error(who + ': the page has no service worker');
+        return helper;
       },
       gone: (css, text) => until(`!sight(${quote(css, text)})`, css + (text === undefined ? '' : ' "' + text + '"') + ' to go'),
       text: (css) => run(`(sight(${quote(css)})?.innerText ?? '').replace(/\\s+/g, ' ').trim()`),

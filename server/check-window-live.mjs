@@ -1,0 +1,287 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { request } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { DatabaseSync } from 'node:sqlite';
+import { openBrowser } from '../scripts/browser-probe.mjs';
+import worker from '../dist/server/index.js';
+import { packComputers } from './pack-computers.mjs';
+
+// The whole way from a form on a computer of the team to a phone and back: the packed program with a real Chrome for a made-up customer, the website, and
+// Operations on a "phone" in another Chrome. A question is answered on the phone and the form goes on. A human check is done by hand in the live view, and so is
+// Submit. An alert opens the right form. Fictional people and employers only, nothing leaves the computer. PICTURES=<folder> keeps pictures of every size.
+const python = [process.env.PYTHON, ...(process.platform === 'win32' ? [join(process.env.USERPROFILE || '', '.cache/codex-runtimes/codex-primary-runtime/dependencies/python/python.exe'), 'python'] : ['python3', 'python'])].find((path) => {
+  try { return path && execFileSync(path, ['-c', 'import sys; print(sys.version_info >= (3, 9))'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() === 'True'; } catch { return false; }
+});
+if (!python) { if (process.env.CI) throw new Error('The live view needs Python: set PYTHON.'); console.log('Live view: skipped, there is no Python on this computer.'); process.exit(0); }
+const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+const born = Date.now(), step = (what) => { if (process.env.TIMES) console.log(((Date.now() - born) / 1000).toFixed(1) + ' s: ' + what); };
+const until = async (what, look, ms = process.env.QUICK ? 15000 : 60000) => {
+  let last = '';
+  for (const end = Date.now() + ms; Date.now() < end; await wait(120)) { try { const found = await look(); if (found) return found; } catch (error) { last = error.message; } }
+  throw new Error('Waited too long: ' + (typeof what === 'string' ? what : await what()) + (last && '. ' + last));
+};
+
+// ---------- The website, with an owner and the computer of that owner ----------
+const sql = new DatabaseSync(':memory:');
+sql.exec('PRAGMA foreign_keys=ON');
+const migrations = new URL('../drizzle/', import.meta.url);
+for (const name of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) sql.exec(await readFile(new URL(name, migrations), 'utf8'));
+class Statement {
+  constructor(query, args = []) { this.query = query; this.args = args; }
+  bind(...args) {
+    const indexed = [], query = this.query.replace(/\?(\d+)/g, (_, index) => { indexed.push(args[Number(index) - 1]); return '?'; });
+    return new Statement(query, indexed.length ? indexed : args);
+  }
+  read() { const prepared = sql.prepare(this.query); return prepared.columns().length ? { success: true, results: prepared.all(...this.args) } : { success: true, results: [], meta: prepared.run(...this.args) }; }
+  first() { return this.read().results[0] || null; } all() { return this.read(); } run() { return this.read(); }
+}
+const DB = { prepare: (query) => new Statement(query), batch(queries) {
+  sql.exec('BEGIN');
+  try { const result = queries.map((query) => query.read()); sql.exec('COMMIT'); return result; } catch (error) { sql.exec('ROLLBACK'); throw error; }
+} };
+const pushes = [], strangers = [];
+globalThis.fetch = async (url) => { // nothing leaves the check
+  if (String(url).includes('/v1/turn/keys/')) return Response.json({ iceServers: [{ urls: ['stun:127.0.0.1:9'] }] });
+  (String(url).startsWith('https://fcm.googleapis.com/') ? pushes : strangers).push(String(url));
+  return new Response(null, { status: 201 });
+};
+const olga = { 'oai-authenticated-user-id': 'olga', 'oai-authenticated-user-email': 'olga@example.com' };
+const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', GRADHARBOUR_OWNER_EMAIL: 'olga@example.com', GRADHARBOUR_CONTACT_KEY: 'c'.repeat(32), GRADHARBOUR_TURN_KEY_ID: 'k', GRADHARBOUR_TURN_TOKEN: 't', BUCKET: { put() {}, get() { return null; }, delete() {} } };
+const phone = await openBrowser('live view', { worker, env, people: { olga, computer: {} } });
+if (!phone) { console.log('Live view: skipped, there is no Chrome on this computer.'); process.exit(0); }
+const desk = await openBrowser('window of the computer', { worker, env, people: { computer: {} }, flags: ['--disable-features=WebRtcHideLocalIpsWithMdns'] }); // as the program opens it (desk.py, window)
+const site = (base, path, data) => {
+  const address = base + path;
+  return new Promise((resolve, reject) => {
+    const ask = request(address, { method: 'POST', headers: { origin: new URL(address).origin, 'content-type': 'application/json' } }, (answer) => { let text = ''; answer.on('data', (part) => { text += part; }); answer.on('end', () => (answer.statusCode < 300 ? resolve(JSON.parse(text)) : reject(new Error(answer.statusCode + ' ' + text)))); });
+    ask.on('error', reject); ask.end(JSON.stringify(data));
+  });
+};
+
+// ---------- The program, as a computer has it ----------
+const folder = await mkdtemp(join(tmpdir(), 'gh-live-')), home = join(folder, 'home'), code = join(folder, 'code'), url = phone.base('computer'), key = 'gha_' + 'k'.repeat(43);
+await writeFile(join(folder, 'app.zip'), packComputers().zip);
+execFileSync(python, ['-m', 'zipfile', '-e', join(folder, 'app.zip'), code]);
+const { line } = await site(phone.base('olga'), '/api/staff/computers/invites', { system: 'windows' });
+const joined = await site(url, '/api/agent/join/' + line.match(/join\/([A-Za-z0-9_-]{43})\//)[1], { code: createHash('sha256').update(key).digest('hex'), label: 'Desk', app: 'v1' });
+await mkdir(home); await mkdir(join(folder, 'keys'));
+await writeFile(join(home, 'state.json'), JSON.stringify({ url, name: joined.name }));
+await writeFile(join(folder, 'keys', joined.name + '.env'), `GRADHARBOUR_URL=${url}\nGRADHARBOUR_AGENT_KEY=${key}\n`);
+// The AI knows nothing here, so that every question goes to a person.
+await writeFile(join(folder, 'start.py'), `import json, pathlib, sys
+sys.path[:0] = [sys.argv[1]]
+import desk
+desk.pc.keys = lambda: pathlib.Path(sys.argv[2])
+desk.Here.proven = lambda self, d: self.program("form_answers.py", "check", stdin=json.dumps({**d, "text": "".join(f"[{n}]\\nAnswer: Unknown\\nProof: \\n" for n in range(1, len(d["questions"]) + 1))}), timeout=120)[1]
+sys.exit(desk.main(True, False))
+`);
+const child = spawn(python, ['-X', 'utf8', join(folder, 'start.py'), join(code, 'gradharbour'), join(folder, 'keys')], { stdio: ['pipe', 'pipe', 'inherit'],
+  env: { ...process.env, NODE_OPTIONS: '', GRADHARBOUR_HOME: home, GRADHARBOUR_HEADLESS: '1', PYTHONUTF8: '1', PYTHONDONTWRITEBYTECODE: '1' } });
+const over = new Promise((resolve) => { child.on('exit', resolve); });
+
+try {
+  const address = JSON.parse((await createInterface({ input: child.stdout })[Symbol.asyncIterator]().next()).value).url;
+  const there = await desk.open('computer', '/robots.txt', { width: 460, height: 900 });
+  await there.ask('Page.navigate', { url: address });
+  await there.sees('.person', 'Eva Example'); await there.click('.person', 'Eva Example');
+  const job = (role) => there.run(`(({ state, note, tab, typed, watch, steps }) => ({ state, note, tab, watch: [...watch.keys()], typed: [...typed.values()].map((t) => [t.label, t.value, t.by]), steps: steps.map((s) => s.text) }))(applyjet.jobs().find((j) => j.id === 'practice-eva/${role}'))`);
+  const began = (role) => there.run(`(() => { const one = document.querySelector('[data-job="practice-eva/${role}"]'); if (one.querySelector('.inner')) return true; one.querySelector('.top').click(); return false; })()`);
+  const start = async (role) => { await until('the form ' + role, () => began(role)); await there.click('[data-job="practice-eva/' + role + '"] button', 'Start'); };
+  const inForm = (tab, expression) => there.run(`(async () => { const { cdpClient, browserPage, browserEval } = await import('/engine.js'), { line } = await import('/work.js');
+    const cdp = cdpClient(line('practice-eva')); try { return await browserEval(cdp, (await browserPage(cdp, ${JSON.stringify(tab)})).sessionId, ${JSON.stringify(expression)}); } finally { await cdp.close(); } })()`);
+  const shown = async (role, state) => until(async () => role + ' ' + state + ': ' + JSON.stringify(await job(role)), async () => { const one = await job(role); return one.state === state && one; });
+  const pictures = process.env.PICTURES; if (pictures) await mkdir(pictures, { recursive: true });
+  const picture = async (page, name) => { if (pictures) await writeFile(join(pictures, name + '.png'), Buffer.from((await page.ask('Page.captureScreenshot', { format: 'png' })).data, 'base64')); };
+  step('open');
+
+  // ---------- A question: asked on the computer, answered on the phone ----------
+  await start('juniper-lane');
+  await shown('juniper-lane', 'ask');
+  const page = await phone.open('olga', '/staff#apply-queue', { width: 390, height: 844 });
+  const CARD = '#apply-queue .fw .fq-card', cardOf = (company) => page.run(`[...document.querySelectorAll('${CARD}')].find((one) => one.textContent.includes('${company}'))?.dataset.form`);
+  const juniper = `${CARD}[data-form="${await until('the form on the phone', () => cardOf('Juniper Lane'))}"]`;
+  assert.match(await page.text(juniper + ' summary'), /Juniper Lane.*Eva Example · Marketing Executive.*Practice.*Has a question/);
+  await page.sees(juniper + ' .fq-form', 'Which email marketing tools have you used?');
+  step('on the phone');
+  await picture(page, 'question-phone');
+  assert.equal(await page.run(`document.querySelector('${juniper} button[type=submit]').disabled`), true, 'nothing goes back before every question has an answer');
+  const box = (words) => page.run(`[...document.querySelectorAll('${juniper} label.fq-ask')].find((one) => one.textContent.includes('${words}')).querySelector('input, textarea').name`);
+  await page.click(juniper + ' .fq-options label', 'No');
+  await page.type(`${juniper} [name="${await box('Postcode')}"]`, 'D02 X285');
+  await page.type(`${juniper} [name="${await box('Which email marketing tools')}"]`, 'Mailchimp');
+  await page.click(juniper + ' button', 'Save and go on');
+  const done = await shown('juniper-lane', 'ready');
+  assert.deepEqual([await inForm(done.tab, 'window.filled().tools'), done.typed.find(([label]) => /marketing/.test(label)).slice(1)], ['Mailchimp', ['Mailchimp', 'Operations']], 'the answer stands in the form, and the window says where it came from');
+  await page.sees(juniper + ' summary', 'Ready to submit');
+  step('answered');
+
+  // ---------- A human check: by hand, in the live view on the phone ----------
+  await start('kestrel-bay');
+  const stuck = await shown('kestrel-bay', 'you');
+  const kestrel = `${CARD}[data-form="${await until('the human check on the phone', () => cardOf('Kestrel Bay'))}"]`;
+  await page.sees(kestrel + ' summary', 'Needs a person');
+  if (!await page.run(`document.querySelector('${kestrel}').open`)) await page.click(kestrel + ' summary');
+  await picture(page, 'human-check-phone');
+  await page.click(kestrel + ' button', 'See it live');
+  await page.until(`document.querySelector('.ll canvas')?.width > 300 && document.querySelector('.ll-over').hidden`, 'the live picture');
+  assert.deepEqual((await job('kestrel-bay')).watch, ['olga'], 'the computer says who looks');
+  await there.sees('.seen', 'olga looks at the form of Kestrel Bay live');
+  step('live');
+  // Where something of the page stands in the picture on the phone. The picture slides under a finger, as a person does it, until it is in sight.
+  const spot = async (css) => {
+    const { x, y } = await inForm(stuck.tab, `(({ left, top, width, height }) => ({ x: (left + width / 2) / innerWidth, y: (top + height / 2) / innerHeight }))(document.querySelector('${css}').getBoundingClientRect())`);
+    return page.run(`(() => { const stage = document.querySelector('.ll-stage'), canvas = stage.querySelector('canvas');
+      stage.scrollLeft = ${x} * canvas.clientWidth - stage.clientWidth / 2; stage.scrollTop = ${y} * canvas.clientHeight - stage.clientHeight / 2;
+      const box = canvas.getBoundingClientRect(); return { x: box.left + ${x} * box.width, y: box.top + ${y} * box.height }; })()`);
+  };
+  const tap = async (css) => { const at = await spot(css); await page.ask('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] }); await page.ask('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); };
+  const fits = `(() => { const wide = innerWidth, out = [], all = [...document.querySelectorAll('.ll, .ll *')].filter((x) => x.checkVisibility() && !x.matches('canvas, .ll-dot'));
+    for (const x of all) { const r = x.getBoundingClientRect(); if (r.right > wide + 1 || r.left < -1 || r.bottom > innerHeight + 1 || r.top < -1) out.push(x.tagName + '.' + x.className + ' stands out: ' + [r.left, r.top, r.right, r.bottom].map(Math.round)); }
+    for (const x of document.querySelectorAll('.ll button')) if (x.checkVisibility() && (x.getBoundingClientRect().height < 34 || x.scrollWidth > x.clientWidth + 1)) out.push('button ' + x.textContent);
+    if (document.querySelector('.ll-stage').clientHeight < 190) out.push('the picture has ' + document.querySelector('.ll-stage').clientHeight + ' px');
+    if (/undefined|null|NaN|object Object/.test(document.querySelector('.ll').innerText)) out.push('a word that no person writes');
+    return out; })()`;
+  const SIZES = { phone: [390, 844], 'phone-sideways': [844, 390], ipad: [820, 1180], 'ipad-sideways': [1180, 820], tablet: [1024, 768], small: [320, 640], computer: [1366, 768] };
+  const resize = async ([width, height], scheme = 'light') => {
+    await page.ask('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: true });
+    await page.ask('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }, { name: 'prefers-color-scheme', value: scheme }] });
+    await wait(200);
+  };
+  assert.equal(await page.text('.ll-help'), 'The page asks whether you are human. Do it here in the picture. The form goes on by itself.');
+  for (const [name, size] of Object.entries(SIZES)) for (const scheme of ['light', 'dark']) {
+    await resize(size, scheme);
+    assert.deepEqual(await page.run(fits), [], 'live view, ' + name + ', ' + scheme);
+    assert.equal(await page.run("document.querySelector('.ll-stage').scrollTop"), 0, 'after turning to ' + name + ' the top of the form is still in sight');
+    if (scheme === 'light' || name === 'phone') await picture(page, 'live-' + name + '-' + scheme);
+  }
+  await resize(SIZES.phone);
+  step('live sizes');
+  assert.equal(await inForm(stuck.tab, "document.getElementById('form').hidden"), true, 'only a person does the human check');
+  await tap('#human');
+  await shown('kestrel-bay', 'ready'); // it goes on by itself
+  await page.sees('.ll-state', 'Ready to submit');
+  step('human check done');
+  // What a person types on the phone stands in the form on the computer.
+  await tap('[name=full]');
+  await until('the box', () => inForm(stuck.tab, "document.activeElement?.name === 'full'"));
+  await page.type('.ll-words', ' Jr');
+  await page.click('.ll-foot button', 'Type it');
+  assert.equal(await until('the typed words', () => inForm(stuck.tab, "/Jr/.test(window.filled().full) && window.filled().full")), 'Eva Example Jr');
+  for (let n = 0; n < 3; n += 1) await page.click('.ll-foot button', 'Delete');
+  await until('the deleted letters', () => inForm(stuck.tab, "window.filled().full === 'Eva Example'"));
+  // A password goes in at the computer only.
+  await inForm(stuck.tab, "Object.assign(document.querySelector('[name=full]'), { type: 'password' })");
+  await page.type('.ll-words', 'secret'); await page.click('.ll-foot button', 'Type it');
+  await page.until("/never here/.test(document.querySelector('.ll-help').textContent)", 'no password from a phone');
+  assert.equal(await inForm(stuck.tab, "document.querySelector('[name=full]').value"), 'Eva Example');
+  await inForm(stuck.tab, "Object.assign(document.querySelector('[name=full]'), { type: 'text' })");
+  await picture(page, 'live-ready-phone');
+  await tap('button[type=submit]'); // Submit, by a person, on the phone
+  await shown('kestrel-bay', 'sent');
+  await page.until("/Sent/.test(document.querySelector('.ll-help').textContent)", 'Sent, on the phone');
+  await page.click('.ll-top button', 'Close');
+  await until('the end of the look', async () => !(await job('kestrel-bay')).watch.length);
+  assert.equal((await job('juniper-lane')).state, 'ready', 'the other form was not sent');
+  step('sent');
+
+  // ---------- The person at the computer ends a look. A job site is never shown. ----------
+  await page.click(juniper + ' summary').catch(() => {});
+  if (!await page.run(`document.querySelector('${juniper}').open`)) await page.click(juniper + ' summary');
+  await page.click(juniper + ' button', 'See it live');
+  await page.until(`document.querySelector('.ll canvas')?.width > 300 && document.querySelector('.ll-over').hidden`, 'the second live picture');
+  await there.click('.seen button', 'End it');
+  await page.until("/has ended/.test(document.querySelector('.ll-over').textContent)", 'the end, on the phone');
+  await page.click('.ll-top button', 'Close');
+  assert.deepEqual(await there.run(`(async () => {
+    const { lookAt, gathered } = await import('/look.js'), asked = [], heard = [], peer = new RTCPeerConnection(), channel = peer.createDataChannel('look');
+    channel.onmessage = ({ data }) => heard.push(typeof data === 'string' ? JSON.parse(data).t : 'picture');
+    const cdp = { async send(method) { asked.push(method); return method === 'Target.attachToTarget' ? { sessionId: 's' } : method === 'Target.getTargets' ? { targetInfos: [{ targetId: 't', type: 'page' }] }
+      : method === 'Runtime.evaluate' ? { result: { value: { w: 800, h: 600, url: 'https://ie.linkedin.com/jobs/view/1', title: 'x' } } } : {}; } };
+    await peer.setLocalDescription(await peer.createOffer()); await gathered(peer);
+    const sdp = await lookAt({ tab: 't', state: 'you', note: '', help: '' }, { offer: peer.localDescription.sdp, by: 'x' }, [], { watched() {}, tab: (job, work) => work(cdp, 't'), start() {} });
+    await peer.setRemoteDescription({ type: 'answer', sdp });
+    for (let n = 0; n < 100 && !heard.includes('hidden'); n += 1) await new Promise((done) => setTimeout(done, 100));
+    channel.send(JSON.stringify({ t: 'tap', x: 0.5, y: 0.5 })); await new Promise((done) => setTimeout(done, 1300)); peer.close();
+    return [heard.includes('hidden'), heard.includes('picture'), asked.some((one) => /Input|captureScreenshot/.test(one))]; })()`), [true, false, false], 'LinkedIn is neither shown nor touched');
+  // An owner switches real customers off: the window stops its forms and ends the looks at them.
+  assert.deepEqual(await there.run(`(async () => {
+    const { link } = await import('/link.js'), real = window.fetch, said = [], watch = new Map([['olga', () => said.push('look ended')]]);
+    const job = { id: 'x/made-up-1', role: 'made-up-1', person: 'x', company: 'x', title: 'x', state: 'work', note: '', asks: [], watch };
+    window.fetch = (path, more) => (path === '/link' && more.body.includes('made-up-1') ? Promise.resolve(Response.json({ on: true, live: false, refused: [], answers: [], looks: [] })) : real(path, more));
+    link({ all: () => [job], pause: ([one]) => { said.push('stopped ' + one.role); one.state = 'new'; }, note() {}, answer() {} }, { names: () => 'x', practice: () => false, changed() {} });
+    for (let n = 0; n < 100 && said.length < 2; n += 1) await new Promise((done) => setTimeout(done, 100));
+    window.fetch = real; return said; })()`), ['stopped made-up-1', 'look ended']);
+  step('ended');
+
+  // ---------- An alert ----------
+  await start('brindlewick');
+  const waits = await shown('brindlewick', 'ask');
+  assert.ok(waits.note);
+  await page.ask('Browser.grantPermissions', { permissions: ['notifications'], origin: phone.base('olga') });
+  // Google's part has a stand-in: this Chrome gets an address, and the alert is handed to it below.
+  await page.ask('Page.addScriptToEvaluateOnNewDocument', { source: `let kept = null; PushManager.prototype.getSubscription = async () => kept;
+    PushManager.prototype.subscribe = async (options) => { globalThis.pushKey = options.applicationServerKey.length; return kept = { endpoint: 'https://fcm.googleapis.com/fcm/send/made-up', unsubscribe: async () => { kept = null; return true; } }; };` });
+  await page.reload();
+  const brindle = await until('the third form on the phone', () => cardOf('Brindlewick'));
+  await page.click('.fw-head button', 'Alerts on this device');
+  await page.click('.ph button', 'Turn on here');
+  await page.sees('.ph', 'Alerts are on');
+  assert.equal(await page.run('pushKey'), 65);
+  await page.click('.ph button', 'Send a test');
+  await page.sees('.ph', 'Sent. It comes in a moment.');
+  assert.deepEqual(pushes, ['https://fcm.googleapis.com/fcm/send/made-up']);
+  const wide = `(() => { const out = [], wide = innerWidth; if (document.documentElement.scrollWidth > wide) out.push('the page slides sideways');
+    for (const x of document.querySelectorAll('.fw *, .ph *')) if (x.checkVisibility() && !x.closest('svg') && x.getClientRects().length) { const r = x.getBoundingClientRect(); if (r.right > wide + 1 || r.left < -1) out.push(x.tagName + '.' + x.className + ' stands out: ' + Math.round(r.left) + ' ' + Math.round(r.right)); }
+    for (const x of document.querySelectorAll('.fw button, .ph button')) if (x.checkVisibility() && x.scrollWidth > x.clientWidth + 1) out.push('button ' + x.textContent);
+    if (/undefined|null|NaN|object Object/.test(document.querySelector('.fw').innerText)) out.push('a word that no person writes');
+    return out.slice(0, 5); })()`;
+  for (const [name, size] of Object.entries(SIZES)) for (const scheme of ['light', 'dark']) {
+    await resize(size, scheme);
+    assert.deepEqual(await page.run(wide), [], 'alerts, ' + name + ', ' + scheme);
+    if (scheme === 'light') await picture(page, 'alerts-' + name);
+  }
+  await resize(SIZES.phone);
+  await page.press('Escape');
+  await page.gone('.ph');
+  for (const [name, size] of Object.entries(SIZES)) for (const scheme of ['light', 'dark']) {
+    await resize(size, scheme);
+    await page.run(`document.querySelector('.fw').scrollIntoView()`);
+    assert.deepEqual(await page.run(wide), [], 'forms, ' + name + ', ' + scheme);
+    if (scheme === 'light' || name === 'ipad') await picture(page, 'forms-' + name + '-' + scheme);
+  }
+  await resize(SIZES.phone);
+  step('sizes');
+  // The form waits longer than a moment: the server sends, and the phone shows what it is about, without the name of the customer.
+  pushes.length = 0;
+  sql.exec("UPDATE window_forms SET told_at = NULL, state_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 minute') WHERE company = 'Brindlewick'; UPDATE window_forms SET told_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-10 minutes'), state_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE company <> 'Brindlewick'");
+  await until('the alert', () => pushes.length === 1);
+  const registrationId = await page.registration();
+  await page.ask('ServiceWorker.deliverPushMessage', { origin: phone.base('olga'), registrationId, data: '' });
+  const alert = await until('the words of the alert', () => page.run("navigator.serviceWorker.getRegistration('/staff').then((one) => one.getNotifications()).then((all) => all.map((one) => ({ title: one.title, body: one.body, url: one.data.url })))").then((all) => all[0]));
+  assert.match(alert.title, /^(\d forms wait for a person|Brindlewick asks something)$/);
+  assert.match(alert.body, /Brindlewick|Open it and answer/);
+  assert.doesNotMatch(JSON.stringify(alert), /Eva/);
+  assert.equal(alert.url, '/staff#apply-queue?form=' + brindle);
+  await page.goto('/staff'); await page.goto(alert.url);
+  await page.until(`document.querySelector('${CARD}[data-form="${brindle}"]')?.open && [...document.querySelectorAll('${CARD}')].filter((one) => one.open).length === 1`, 'the form of the alert, open');
+  assert.ok(await page.run(`(({ top }) => top >= 0 && top < innerHeight / 2)(document.querySelector('${CARD}[data-form="${brindle}"]').getBoundingClientRect())`), 'and in sight');
+  await picture(page, 'from-the-alert');
+  step('alert');
+
+  assert.deepEqual(strangers, [], 'nothing went to anybody else');
+  assert.deepEqual(page.problems, []);
+  assert.deepEqual(there.problems.filter((one) => !/robots|ERR_INCOMPLETE|ERR_CONNECTION/.test(one)), []);
+  console.log('Live view passed: a question answered on the phone, a human check and Submit by hand in the live view, an alert that opens its form; ' + Object.keys(SIZES).length + ' screens, light and dark.');
+} finally {
+  child.stdin.end();
+  const late = setTimeout(() => child.kill(), 40000);
+  await over; clearTimeout(late);
+  await Promise.all([phone.close(), desk.close()]);
+  await rm(folder, { recursive: true, force: true, maxRetries: 8, retryDelay: 300 }).catch(() => {});
+}

@@ -1054,6 +1054,8 @@ async function agentRoute(request, env, url) {
   if (agent.scope !== 'all') fail(403, 'This key is for Scrape Studio. It opens jobs, scrape requests and hiring contacts only.');
   const computerResponse = await computerAgentRoute(request, env, url, agent);
   if (computerResponse) return computerResponse;
+  const windowResponse = await windowAgentRoute(request, env, url, agent); // the ApplyJet window on it (window-link.mjs)
+  if (windowResponse) return windowResponse;
   const linkResponse = engineLinkRoute(request, env, url, agent);
   if (linkResponse) return linkResponse;
   if (pathname === '/api/agent/roster' && method === 'GET') return agentRoster(env, agent);

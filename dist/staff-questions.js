@@ -10,7 +10,7 @@ import { pick } from '/staff-pick.js';
 const BASE = '/api/staff/apply-queue/';
 const FEW = 8; // up to so many answers are buttons, a longer list is searched
 const CLOUD_WAIT = 150000; // a step of the cloud browser fills a whole form and may wait for an emailed code
-const drafts = new Map(); // question id -> { answer, keep }, not saved yet
+export const drafts = new Map(); // question id -> { answer, keep }, not saved yet
 let known = []; // the customers with their questions, as last read
 const went = new Map(); // matchId -> [tone, text, small] of the forms that went on
 
@@ -30,7 +30,7 @@ function openRole({ matchId, company }, text = company) {
 }
 
 // One question with the control its form has. changed() after every answer.
-function questionBox(question, several, changed) {
+export function questionBox(question, several, changed) {
   const { id, kind, options, keep, roles } = question, name = 'fq-' + id;
   const draft = drafts.get(id) || { answer: '', keep };
   drafts.set(id, draft);

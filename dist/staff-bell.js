@@ -9,6 +9,7 @@ import { act, drop, labelled, miniForm, note, when } from '/staff-customer-kit.j
 import { shortWhen, timeOf } from '/staff-desk.js';
 import { staffTeam, workName, workToast } from '/staff-give.js';
 import { openWork, workCounts } from '/staff-my-work.js';
+import { openAlerts } from '/staff-phone.js';
 
 const PATH = '/api/staff/notices';
 const button = document.getElementById('s-bell');
@@ -46,8 +47,9 @@ const all = el('button', { type: 'button', class: 'gh-link-button', text: 'Mark 
 const news = el('button', { type: 'button', class: 'button secondary compact nb-new', text: 'Show what is new', hidden: true, onclick: () => { load(); panel.focus(); } });
 const more = el('button', { type: 'button', class: 'button secondary compact', text: 'Show more', hidden: true, onclick: showMore });
 const write = el('button', { type: 'button', class: 'gh-link-button', text: 'News for the team', hidden: true, onclick: () => { close(); openNews(); } });
+const device = el('button', { type: 'button', class: 'gh-link-button', text: 'Alerts on this device', hidden: true, onclick: () => { close(); openAlerts(); } });
 const panel = el('div', { class: 'g-float nb', id: 's-bell-list', popover: 'auto', role: 'dialog', 'aria-labelledby': 's-bell-title', tabindex: '-1' },
-  el('div', { class: 'nb-head' }, el('h2', { id: 's-bell-title', text: 'Notifications' }), all), el('div', { class: 'nb-body' }, now, news, said, list, more), el('div', { class: 'nb-foot' }, write));
+  el('div', { class: 'nb-head' }, el('h2', { id: 's-bell-title', text: 'Notifications' }), all), el('div', { class: 'nb-body' }, now, news, said, list, more), el('div', { class: 'nb-foot' }, write, device));
 document.body.append(panel);
 const isOpen = () => panel.matches(':popover-open');
 const close = () => { if (isOpen()) panel.hidePopover(); };
@@ -104,7 +106,8 @@ function paint() {
   now.hidden = !now.children.length;
   all.hidden = !fresh || looking();
   write.hidden = !answer?.writes;
-  write.parentElement.hidden = write.hidden;
+  device.hidden = !me.can.has('ops');
+  write.parentElement.hidden = write.hidden && device.hidden;
   more.hidden = !answer?.more;
   said.textContent = problem ? 'This did not load: ' + problem : !answer ? 'Loading…' : items.length ? '' : 'Nothing here yet. You see here what colleagues give you' + (me.can.has('ops') ? ', what they finish, and what your customers write.' : ' and what they tell the team.');
   said.hidden = !said.textContent;

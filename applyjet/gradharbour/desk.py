@@ -1,7 +1,8 @@
 """desk.py: the ApplyJet window on a computer of the team. In plain words: APPLYJET-WINDOW.md in the docs of the website.
 
   gradharbour open               the customers of GradHarbour, each with a browser of their own that stays signed in
-  gradharbour open --practice    the same with three made-up customers and ten made-up employers. Nothing leaves this computer
+  gradharbour open --practice    the same with three made-up customers and eleven made-up employers. No real customer and no real employer.
+                                 On a computer that is connected, Operations shows these forms as practice (server/window-link.mjs)
 
 Every customer has a Chrome of their own in a folder of its own, so any number of LinkedIn, Indeed or Gmail accounts stay signed in beside each other and
 none can see another. That Chrome is opened in one of two ways, never both at once:
@@ -39,7 +40,7 @@ PAGE = pathlib.Path(__file__).resolve().parent / "window"
 KEEP = 14 * pc.DAY              # how long the browser of a customer stays who is not on GradHarbour's list any more
 SLOTS = 3                       # customers whose forms are filled in at the same time. The page reads it
 ORDERS = {"Target.getTargets", "Target.attachToTarget", "Target.detachFromTarget", "Target.createTarget", "Target.activateTarget", "Page.enable", "Page.navigate", "Page.bringToFront",
-          "Runtime.evaluate", "Input.dispatchMouseEvent", "Input.dispatchKeyEvent", "Input.insertText"}
+          "Page.captureScreenshot", "Runtime.evaluate", "Input.dispatchMouseEvent", "Input.dispatchKeyEvent", "Input.insertText"}
 BY_HAND = re.compile(r"(?:^|\.)(?:linkedin|indeed|glassdoor)\.[a-z.]{2,6}$")
 SITES = [{"key": "linkedin", "label": "LinkedIn", "url": "https://www.linkedin.com/jobs/", "board": True}, {"key": "indeed", "label": "Indeed", "url": "https://ie.indeed.com/", "board": True},
          {"key": "job-email", "label": "Gmail", "url": "https://mail.google.com/"}, {"key": "glassdoor", "label": "Glassdoor", "url": "https://www.glassdoor.ie/", "board": True},
@@ -104,6 +105,15 @@ class Here(pc.Computer):
             raise pc.Failed(f"{minds.MINDS[d['kind']]['label']} works with made-up customers only. Choose Claude, or a model on this computer")
         return minds.talk(self, self.choice, d) or super().talk()
 
+    def call(self, method, path, body=None, raw=False):
+        """To GradHarbour with this computer's key. When it says no, in its own words."""
+        if not self.state.get("name") or not self.state.get("url"):
+            raise Busy("This computer is not connected to GradHarbour. Add it in Operations, Team, Computers.")
+        status, said = self.http(method, path, body, self.read_key(self.key_file()), raw)
+        if status >= 400:
+            raise Busy("This computer is not on GradHarbour's list any more." if status == 401 else str((said or {}).get("error") or f"GradHarbour refused it ({status}).")[:300])
+        return said
+
     def env(self):
         tmp = str(self.work / "tmp")
         return {**{k: v for k, v in os.environ.items() if not k.startswith(("APPLYJET_", "GRADHARBOUR_"))}, "TMP": tmp, "TEMP": tmp, "TMPDIR": tmp, "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1"}
@@ -117,6 +127,9 @@ class Here(pc.Computer):
 
 
 # ------------------------------------------------------------------ one Chrome -------
+PATIENCE = 25                                                    # seconds: a slow computer needs its time to write down who is signed in
+
+
 class Chrome:
     """The browser of one customer. mode: None, "hand" or "work"."""
 
@@ -156,7 +169,7 @@ class Chrome:
             else:
                 with contextlib.suppress(OSError):
                     os.kill(pid, 15)
-        for _ in range(40):
+        for _ in range(4 * PATIENCE):
             if self.stayed() is None:
                 return True
             time.sleep(0.25)
@@ -284,7 +297,7 @@ class Chrome:
         else:
             child.terminate()
         try:
-            child.wait(25 if hard else 10)                       # a slow computer needs its time to write down who is signed in
+            child.wait(PATIENCE)
         except subprocess.TimeoutExpired:
             if not hard:
                 return False
@@ -488,6 +501,7 @@ class Desk:
         self.files = {"/" + p.name: p.read_bytes() for p in PAGE.iterdir() if p.is_file()}     # all of it now: an update may take the folder away
         self.asking = threading.Lock()                           # one conversation with the AI at a time
         self.people, self.asked, self.trouble, self.renewing = [], 0, None, False
+        self.papers = {}                                         # (customer, role) -> what the AI may answer from. In memory only
         self.server = Server(("127.0.0.1", 0), self.handler())
         self.host = f"127.0.0.1:{self.server.server_address[1]}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -509,12 +523,29 @@ class Desk:
             self.asked = time.monotonic()
             try:
                 got = self.computer.ask("GET", "/api/agent/roster")["people"]
-                self.people = [{"id": p["candidateId"], "name": p.get("name") or p["email"], "email": p.get("applicationEmail") or p["email"], "roles": []} for p in got]
+                ready = {p["id"]: p["roles"] for p in self.roles()}
+                self.people = [{"id": p["candidateId"], "name": p.get("name") or p["email"], "email": p.get("applicationEmail") or p["email"], "roles": ready.get(p["candidateId"], [])} for p in got]
                 self.trouble = None
                 self.shelf.sweep({short(p["id"]) for p in self.people})
             except (pc.Away, pc.Gone) as e:                      # the browsers open all the same, for whoever was on the list a moment ago
                 self.trouble = str(e) or "This computer is not on GradHarbour's list any more."
         return self.people
+
+    def roles(self):
+        """The real roles that are ready, while an owner has the window switched on for them (server/window-link.mjs)."""
+        with contextlib.suppress(Busy):                          # an older GradHarbour does not know the question
+            return self.computer.call("GET", "/api/agent/window")["people"]
+        return []
+
+    def link(self, d):
+        """What the window tells Operations, and what comes back. A practice form always says that it is one."""
+        if not self.computer.state.get("name"):
+            return {"on": None, "why": ""}                       # practice on a computer that is not connected: nobody has to be told
+        forms = [{**one, "practice": bool(self.practice)} for one in d.get("forms") or [] if isinstance(one, dict)]
+        try:
+            return {"on": True, "why": "", **self.computer.call("POST", "/api/agent/window/forms", {"forms": forms, "looks": d.get("looks") or []})}
+        except (Busy, pc.Away) as e:
+            return {"on": False, "why": str(e)}
 
     def state(self, now=False):
         kept = self.shelf.read()
@@ -577,9 +608,12 @@ class Desk:
     def person(self, who):
         return next((p for p in self.people or self.look() if p["id"] == who), None) or self.miss()
 
+    def part(self, who, role):
+        return next((r for r in self.person(who)["roles"] if r["id"] == role), None) or self.miss("role")
+
     @staticmethod
-    def miss():
-        raise Busy("This customer is not on the list any more.")
+    def miss(what="customer"):
+        raise Busy(f"This {what} is not on the list any more.")
 
     def browser(self, who):
         p = self.person(who)
@@ -625,22 +659,35 @@ class Desk:
             return self.answers(who, d)
         elif what == "minds":
             return self.minds(d)
+        elif what == "link":
+            return self.link(d)
         else:
             raise Busy("Nothing here has this name.")
         return {"ok": True}
 
     def role(self, who, role):
-        """What goes into the form of one role. Today for the made-up customers only: the real ones come with the next step (docs/APPLYJET-WINDOW.md)."""
+        """What goes into the form of one role: of a made-up customer from this program, of a real one from GradHarbour, which gives it only while an owner has it switched on."""
         if not self.practice:
-            raise Busy("Real applications are not switched on in this window.")
+            self.part(who, role)
+            said = self.computer.call("POST", f"/api/agent/window/roles/{urllib.parse.quote(role, safe='')}/open", {})
+            self.papers[who, role] = said.pop("facts")
+            return said
         p = next(x for x in self.practice.people if x["id"] == who)
         soon = time.strftime("%Y-%m-%d", time.localtime(time.time() + 45 * pc.DAY))
-        return {"profile": {**p["profile"], "startDate": soon}, "name": p["name"], "email": p["email"], "letter": p["letter"], "files": {kind: self.practice.file(who, kind)[0] for kind in ("cv", "letter")}}
+        return {"profile": {**p["profile"], "startDate": soon}, "name": p["name"], "email": p["email"], "letter": p["letter"], "files": {kind: {"name": self.practice.file(who, kind)[0], "type": "application/pdf"} for kind in ("cv", "letter")}}
+
+    def file(self, who, role, kind):
+        if kind not in ("cv", "letter"):
+            raise KeyError(kind)
+        return self.practice.file(who, kind)[1] if self.practice else self.computer.call("GET", f"/api/agent/window/roles/{urllib.parse.quote(role, safe='')}/{kind}", raw=True)
 
     def answers(self, who, d):
         """The open questions of a form, answered from the facts by the AI and checked (form_answers.py). What no fact proves is left for a person."""
-        p, role = next(x for x in self.practice.people if x["id"] == who) if self.practice else self.miss(), next(r for r in self.person(who)["roles"] if r["id"] == d.get("role"))
-        ask = {"role": role["role"], "company": role["company"], "advert": "", "facts": p["facts"], "known": d.get("known") or [], "questions": d.get("questions") or []}
+        role = self.part(who, d.get("role"))
+        page = self.papers.get((who, role["id"]), {}) if not self.practice else {"facts": next(x for x in self.practice.people if x["id"] == who)["facts"]}
+        ask = {"role": role["role"], "company": role["company"], "advert": page.get("advert") or "", "facts": page.get("facts") or "", "known": [*page.get("known", []), *(d.get("known") or [])], "questions": d.get("questions") or []}
+        if not ask["facts"].strip():
+            return {"answers": [], "why": "The facts of this customer are not confirmed yet."}
         with self.asking:
             try:
                 return {"answers": self.computer.proven(ask)["answers"]}
@@ -667,11 +714,11 @@ class Desk:
                         return self.say(desk.state())
                     if url.path == "/role":
                         return self.say(desk.role(asked["person"], asked["role"]))
-                    if url.path == "/file" and desk.practice:
-                        return self.give(200, desk.practice.file(asked["person"], asked["kind"])[1], "application/pdf")
+                    if url.path == "/file":
+                        return self.give(200, desk.file(asked["person"], asked["role"], asked["kind"]), "application/octet-stream")
                     if url.path == "/events":
                         return self.events()
-                except Busy as e:
+                except (Busy, pc.Away) as e:
                     return self.say({"error": str(e)}, 409)
                 except (KeyError, StopIteration):
                     return self.say({"error": "Not found."}, 404)
@@ -734,7 +781,8 @@ class Desk:
         if not found:
             raise Busy("Chrome is not installed on this computer. Install it from google.com/chrome.")
         return subprocess.Popen([found, f"--app={self.address()}", f"--user-data-dir={self.home / 'window'}", "--no-first-run", "--no-default-browser-check", "--disable-sync", "--window-position=0,0", "--window-size=460,900",
-                                 "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                 "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding",
+                                 "--disable-features=WebRtcHideLocalIpsWithMdns"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)   # the last one: a phone in the same Wi-Fi finds this window (look.js)
 
     def close(self, all_=False):
         """The browsers at work close. One that is open by hand stays, because somebody may be in the middle of something, unless all of it has to go."""

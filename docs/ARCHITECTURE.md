@@ -364,6 +364,7 @@ Keys for scripts and services:
 | Name | Type | Meaning |
 | --- | --- | --- |
 | `GRADHARBOUR_CONTACT_KEY` | secret | 32 or more characters. Opens the public forms and signs private booking links. |
+| `GRADHARBOUR_TURN_KEY_ID`, `GRADHARBOUR_TURN_TOKEN` | setting, secret | Optional. Cloudflare's relay for the live view in networks that block a direct line |
 | `GRADHARBOUR_SIGNUP_KEY` | secret | Early-access sign-up key |
 | `GRADHARBOUR_BRIDGE_KEY` | secret | Signs calls from `crm-bridge.gs`; equals Script property `BRIDGE_KEY` |
 | `GRADHARBOUR_BOOKING_MAIL_KEY` | secret | Key for `booking-mail.gs` |
@@ -412,6 +413,7 @@ Set outside the Worker:
 | `GRADHARBOUR_SUBMISSIONS_ENABLED` | Worker variable | Off when not set; `false` in `wrangler.jsonc` | Real submissions to employers. Cloud apply "Approve and submit" also needs it (409 otherwise). |
 | `accountAccessLive` | same row | `false` | Shows the job-board items on the details checklist. Since 15 Dec 2026 it no longer gates takes, Applied, cloud start or the vault reveal (founder decision: no consent record) |
 | `cloudLive` | same row | `false` | Cloud apply sessions |
+| `windowLive` | same row | `false` | Forms of real customers in the ApplyJet window on a computer of the team (`server/window-link.mjs`). Without it: made-up customers only |
 | `parallel` | same row | 4 (range 1 to 8) | Workers at once in the routine |
 | `ownerWhatsapp` | same row | none | Number for needs-you alerts |
 | `applydesk_autopilot.running` | Per customer | off | Autopilot on or paused for one customer |

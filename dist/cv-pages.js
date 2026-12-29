@@ -1,18 +1,12 @@
 // The pages of a CV, drawn on the page with the site's own PDF reader, for every page that shows one. The security rules that forbid frames and
 // plugins stay as they are. Loaded only when somebody opens a CV.
+import { allowScript } from '/trusted.js';
+
 const READER = '/pdf-reader-6.5.438.mjs';
 const WORKER = '/pdf-worker-6.5.438.mjs';
 const MAX_PAGES = 6;
 
-// The page requires Trusted Types. This default policy lets exactly the PDF reader's worker load as a script.
-if (window.trustedTypes && !window.trustedTypes.defaultPolicy) {
-  window.trustedTypes.createPolicy('default', {
-    createScriptURL(value) {
-      const url = new URL(value, location.href);
-      return url.origin === location.origin && !url.search && !url.hash && url.pathname === WORKER ? url.href : null;
-    },
-  });
-}
+allowScript(WORKER);
 
 let reader = null;
 async function loadReader() {

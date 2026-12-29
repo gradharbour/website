@@ -87,7 +87,7 @@ export function office({ changed, box, slots = () => 3 }) {
         } finally { await cdp.close(); }
       },
       connect,
-    }, async (file) => new Uint8Array(await (await fetch('/file?' + new URLSearchParams({ person: job.person, kind: file.kind }))).arrayBuffer()));
+    }, async (file) => new Uint8Array(await (await fetch('/file?' + new URLSearchParams({ person: job.person, role: job.role, kind: file.kind }))).arrayBuffer()));
   }
   // One order to the tab of a form, outside of the form filler.
   async function inTab(job, work) {
@@ -97,6 +97,7 @@ export function office({ changed, box, slots = () => 3 }) {
   const there = (job) => inTab(job, async (cdp, tab) => (await cdp.send('Target.getTargets')).targetInfos.some((one) => one.targetId === tab)).catch(() => false);
   const front = (job) => inTab(job, (cdp, tab) => cdp.send('Target.activateTarget', { targetId: tab }));
 
+  // For the made-up customers. Of a real role GradHarbour sends the same, ready to fill in.
   function fieldsOf({ profile, name, email }) {
     const bank = applydeskFormBank(profile), words = name.trim().split(/\s+/);
     const fields = { 'first-name': words[0], 'last-name': words.slice(1).join(' '), 'full-name': name, email, phone: profile.phone, linkedin: profile.linkedin, portfolio: profile.portfolio, city: profile.city,
@@ -125,7 +126,10 @@ export function office({ changed, box, slots = () => 3 }) {
     const filler = browser(job), stop = () => { if (job.stopped) throw new Error(STOPPED); };
     set(job, 'work', 'Opens the page');
     await ask('work', { person: job.person, box: box(job.person) });
-    const paper = await ask('role?' + new URLSearchParams({ person: job.person, role: job.role })), { bank, fields } = fieldsOf(paper);
+    const paper = await ask('role?' + new URLSearchParams({ person: job.person, role: job.role })), { bank, fields } = paper.fields ? paper : fieldsOf(paper);
+    // What somebody of the team answered for this customer before.
+    for (const [key, answer] of paper.given?.own || []) if (!job.own.has(key)) job.own.set(key, answer);
+    const before = new Map(paper.given?.kept || []);
     stop();
     if (!job.session || !await there(job)) {
       job.session = (await filler.open({ url: job.url })).sessionId;
@@ -140,10 +144,10 @@ export function office({ changed, box, slots = () => 3 }) {
       if (reason) { await person(job, filler, reason); continue; }
       stop();
       job.note = 'Fills in the form'; changed();
-      const kind = (name, words) => paper.files[name] && { kind: name, filename: paper.files[name], contentType: words };
-      const done = await filler.fill(job.session, { fields, bank, cv: kind('cv', 'application/pdf'), letter: kind('letter', 'application/pdf'), coverLetter: paper.letter,
-        given: { own: job.own, kept: new Map([...keptOf(job.person)].map(([key, one]) => [key, one.answer])), company: job.company } });
-      for (const one of done.typed) job.typed.set(one.key + '|' + one.field, { label: FIELDS[one.key] || one.field, value: String(one.value ?? ''), by: job.proofs.has(one.key) ? 'AI' : job.said.has(one.key) ? 'you' : 'details', proof: job.proofs.get(one.key) });
+      const kind = (name) => paper.files[name] && { kind: name, filename: paper.files[name].name, contentType: paper.files[name].type };
+      const done = await filler.fill(job.session, { fields, bank, cv: kind('cv'), letter: kind('letter'), coverLetter: paper.letter,
+        given: { own: job.own, kept: new Map([...before, ...[...keptOf(job.person)].map(([key, one]) => [key, one.answer])]), company: job.company } });
+      for (const one of done.typed) job.typed.set(one.key + '|' + one.field, { label: FIELDS[one.key] || one.field, value: String(one.value ?? ''), by: job.proofs.has(one.key) ? 'AI' : job.said.has(one.key) ? job.said.get(one.key) : 'details', proof: job.proofs.get(one.key) });
       if (done.typed.length) did(job, 'Filled in ' + done.typed.length + (done.typed.length === 1 ? ' box' : ' boxes'));
       stop();
       const after = await filler.look(job.session);
@@ -213,7 +217,7 @@ export function office({ changed, box, slots = () => 3 }) {
       for (const person of people) for (const role of person.roles) {
         const id = person.id + '/' + role.id;
         if (!jobs.has(id)) jobs.set(id, { id, person: person.id, role: role.id, company: role.company, title: role.role, url: role.url, board: applydeskIsBoard(null, role.url), state: 'new', note: '', help: '', asks: [], steps: [],
-          typed: new Map(), own: new Map(), said: new Set(), tried: new Set(), proofs: new Map(), lines: new Set(), session: null, tab: null });
+          typed: new Map(), own: new Map(), said: new Map(), tried: new Set(), proofs: new Map(), lines: new Set(), watch: new Map(), session: null, tab: null });
       }
       for (const [id, job] of jobs) if (!people.some((one) => one.id === job.person) && !hands.has(job.person)) jobs.delete(id);
     },
@@ -225,15 +229,22 @@ export function office({ changed, box, slots = () => 3 }) {
         else if (hands.get(job.person) === job) { job.stopped = true; job.lines.forEach((one) => one.close()); }
       }
     },
-    answer(job, answers) {
+    answer(job, answers, from = '') {
       for (const { ask: one, answer } of answers) {
-        job.own.set(one.key, answer); job.said.add(one.key);
+        job.own.set(one.key, answer); job.said.set(one.key, from || 'you');
         if (one.keep) keptOf(job.person).set(one.key, { question: one.question, answer });
-        did(job, 'You said: ' + one.question + ' ' + answer.split('\n').join(', '));
+        did(job, (from ? 'Answered in ' + from + ': ' : 'You said: ') + one.question + ' ' + answer.split('\n').join(', '));
       }
       queue(job);
     },
     show: (job) => front(job),
+    note: did,
+    tab: inTab,
+    // Somebody looks at this form from another device (look.js). end: closes that look.
+    watched(job, by, on, end) {
+      if (on) job.watch.set(by, end); else job.watch.delete(by);
+      did(job, by + (on ? ' looks at this form live' : ' has closed the live look'));
+    },
     busy: (person) => hands.has(person) || mine(person).some((job) => ['ask', 'you', 'ready', 'queue'].includes(job.state)),
   };
 }

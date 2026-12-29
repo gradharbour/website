@@ -1,0 +1,97 @@
+// Alerts on the phone of a teammate (docs/APPLYJET-WINDOW.md, "Alerts on your phone"). Web Push without any words in it: Apple, Google, Microsoft or
+// Mozilla only learn that there is something. The page behind it (dist/staff-worker.js) asks this server what it is, with the teammate's own log-in.
+// Turned on by the person on their own phone, for owners and admins. On an iPhone or iPad Operations has to be on the Home Screen first: Apple wants that.
+//   GET    /api/staff/push        { key, devices: [{ id, label, addedAt }] }, the devices of this person
+//   POST   /api/staff/push        { endpoint, label } turns this device on
+//   DELETE /api/staff/push/:id    turns one off
+//   POST   /api/staff/push/test   sends one to all devices of this person -> { sent }
+// Table: push_devices (0069). The key pair is made here the first time and kept sealed (automation_state, 'push-key').
+const PUSH_KEY = 'push-key', PUSH_MOST = 10;
+const PUSH_HOSTS = /^(?:fcm\.googleapis\.com|(?:[a-z0-9-]+\.)*push\.apple\.com|(?:[a-z0-9-]+\.)*notify\.windows\.com|(?:[a-z0-9-]+\.)*push\.services\.mozilla\.com)$/;
+
+// The key that seals the private half: from the vault's key, else the site's own secret.
+async function pushSeal(env) {
+  const secret = vaultKeys(env)?.current.secret || (typeof env.GRADHARBOUR_CONTACT_KEY === 'string' && env.GRADHARBOUR_CONTACT_KEY.length >= 32 ? env.GRADHARBOUR_CONTACT_KEY : null);
+  if (!secret) return null;
+  const base = await crypto.subtle.importKey('raw', jobEncoder.encode(secret), 'HKDF', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(32), info: jobEncoder.encode('push-key') }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+// { open: the public half as browsers take it, sign: the private one }. Another secret on the server: a new pair, and every phone turns alerts on again.
+async function pushKeys(env) {
+  const db = env.DB, seal = await pushSeal(env);
+  if (!seal) return null;
+  const read = async () => {
+    const row = await stmt(db, 'SELECT value FROM automation_state WHERE key = ?', PUSH_KEY).first(), kept = jsonOr(row?.value, null);
+    if (!kept?.sealed) return null;
+    try {
+      const d = jobDecoder.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: jobUnbase64(kept.iv) }, seal, jobUnbase64(kept.sealed))), open = jobUnbase64(kept.open);
+      const jwk = { kty: 'EC', crv: 'P-256', x: jobBase64Url(open.subarray(1, 33)), y: jobBase64Url(open.subarray(33)), d };
+      return { open: kept.open, sign: await crypto.subtle.importKey('jwk', jwk, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']) };
+    } catch { return { broken: row.value }; }
+  };
+  const found = await read();
+  if (found && !found.broken) return found;
+  const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']), iv = crypto.getRandomValues(new Uint8Array(12));
+  const [open, jwk] = await Promise.all([crypto.subtle.exportKey('raw', pair.publicKey), crypto.subtle.exportKey('jwk', pair.privateKey)]);
+  const sealed = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, seal, jobEncoder.encode(jwk.d)); // that number alone: automation_state holds 400 letters
+  const value = JSON.stringify({ open: jobBase64Url(new Uint8Array(open)), iv: jobBase64Url(iv), sealed: jobBase64Url(new Uint8Array(sealed)) }), at = now();
+  await batch(db, [
+    ...(found ? [stmt(db, 'DELETE FROM automation_state WHERE key = ? AND value = ?', PUSH_KEY, found.broken), stmt(db, 'DELETE FROM push_devices')] : []),
+    stmt(db, 'INSERT INTO automation_state (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO NOTHING', PUSH_KEY, value, at)]);
+  const made = await read(); // two at the same time: the first one counts
+  return made?.broken ? null : made;
+}
+
+// One alert to one device: true when its maker took it. A device that is gone is forgotten.
+async function pushOne(env, keys, device) {
+  const part = (value) => jobBase64Url(jobEncoder.encode(JSON.stringify(value)));
+  const said = part({ typ: 'JWT', alg: 'ES256' }) + '.' + part({ aud: new URL(device.endpoint).origin, exp: Math.floor(Date.now() / 1000) + 6 * 3600, sub: automationOrigin(env) });
+  const signed = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, keys.sign, jobEncoder.encode(said));
+  try {
+    const answer = await fetch(device.endpoint, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(10000),
+      headers: { Authorization: `vapid t=${said}.${jobBase64Url(new Uint8Array(signed))}, k=${keys.open}`, TTL: '3600', Urgency: 'high', 'Content-Length': '0' } });
+    await answer.body?.cancel();
+    if (answer.status === 404 || answer.status === 410) await stmt(env.DB, 'DELETE FROM push_devices WHERE id = ?', device.id).run();
+    else if (answer.ok) return true;
+    else console.error('Push refused:', answer.status);
+  } catch (error) { console.error('Push failed:', error?.name || 'Error'); }
+  return false;
+}
+// To every device of these people. Who is no longer an owner or an admin gets none, whatever stands in the table.
+async function pushTo(env, emails) {
+  const team = new Set((await crmTeam(env)).filter((one) => roleCan(one.role).includes('ops')).map((one) => one.email)), who = [...new Set(emails)].filter((one) => team.has(one));
+  if (!who.length) return 0;
+  const devices = await all(stmt(env.DB, 'SELECT id, endpoint FROM push_devices WHERE email IN (SELECT value FROM json_each(?)) LIMIT 40', JSON.stringify(who)));
+  const keys = devices.length ? await pushKeys(env) : null;
+  if (!keys) return 0;
+  const good = (await Promise.all(devices.map(async (one) => (await pushOne(env, keys, one) ? one.id : null)))).filter(Boolean);
+  if (good.length) await stmt(env.DB, 'UPDATE push_devices SET worked_at = ?1 WHERE id IN (SELECT value FROM json_each(?2))', now(), JSON.stringify(good)).run();
+  return good.length;
+}
+
+async function staffPushRoute(request, env, url, user) {
+  const db = env.DB, method = request.method, one = url.pathname.match(/^\/api\/staff\/push\/([0-9a-f-]{36})$/);
+  if (url.pathname === '/api/staff/push' && method === 'GET') {
+    return json({ key: (await pushKeys(env))?.open ?? null, devices: await all(stmt(db, 'SELECT id, label, endpoint, added_at AS addedAt FROM push_devices WHERE email = ? ORDER BY added_at', user.email)) });
+  }
+  if (url.pathname === '/api/staff/push' && method === 'POST') {
+    const data = await readJson(request, 3000), at = now();
+    let address = null;
+    try { address = new URL(data.endpoint); } catch { /* said below */ }
+    // Only the four makers of browsers: the server never writes to an address that somebody made up.
+    if (address?.protocol !== 'https:' || address.port || address.username || !PUSH_HOSTS.test(address.hostname) || data.endpoint.length > 1000) fail(422, 'This browser cannot get alerts.');
+    if (!await pushKeys(env)) fail(503, 'Alerts are not set up on the server yet.');
+    const [saved] = await batch(db, [
+      stmt(db, `INSERT INTO push_devices (id, email, endpoint, label, added_at) SELECT ?1, ?2, ?3, ?4, ?5 WHERE (SELECT COUNT(*) FROM push_devices WHERE email = ?2 AND endpoint <> ?3) < ?6
+        ON CONFLICT(endpoint) DO UPDATE SET email = excluded.email, label = excluded.label RETURNING id`, crypto.randomUUID(), user.email, address.href, engineLine(data.label, 40) || 'A browser', at, PUSH_MOST),
+      auditStaff(db, user, 'Turned alerts on for a device', null, at, true)]);
+    if (!saved.results?.length) fail(409, 'You have alerts on ' + PUSH_MOST + ' devices. Turn one off first.');
+    return json({ id: saved.results[0].id }, 201);
+  }
+  if (one && method === 'DELETE') {
+    await batch(db, [stmt(db, 'DELETE FROM push_devices WHERE id = ? AND email = ? RETURNING id', one[1], user.email), auditStaff(db, user, 'Turned alerts off for a device', null, now(), true)]);
+    return json({ removed: true });
+  }
+  if (url.pathname === '/api/staff/push/test' && method === 'POST') return json({ sent: await pushTo(env, [user.email]) });
+  return null;
+}

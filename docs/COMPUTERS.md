@@ -16,7 +16,7 @@ presses Submit.
 reason. A computer that stopped half-way also stands in the list, so nobody has to look at that screen. The steps are `COMPUTER_STEPS` in
 `server/computers.mjs`. They are kept with the line and go 90 days after it.
 
-Today a computer works with Claude. GPT and Grok come later: [AUTO-APPLY.md](AUTO-APPLY.md).
+Finding jobs and writing CVs is Claude's work today. What a form asks can be answered by any AI, also one on the computer itself: [APPLYJET-WINDOW.md](APPLYJET-WINDOW.md#any-ai).
 
 The line is always for the person who made it. An owner's computer begins at once. The computer of an admin waits until an owner presses **Allow** in the
 same panel, for 7 days at most; the owners also see it under the alerts. Only owners and admins have computers. Ten lines a day for each person.

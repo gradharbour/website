@@ -9,7 +9,7 @@ import { createInterface } from 'node:readline';
 import { packComputers } from './pack-computers.mjs';
 
 // The ApplyJet window (docs/APPLYJET-WINDOW.md) as a computer of the team gets it: the packed program, a real Chrome for each of three made-up customers, and
-// the ten made-up employers. Each form gets the details of its own customer, sign-ins stay apart and stay, nobody else can give an order, nothing goes
+// the eleven made-up employers. Each form gets the details of its own customer, sign-ins stay apart and stay, nobody else can give an order, nothing goes
 // out before a person presses Submit. Fictional people only, nothing leaves the computer. PICTURES=<folder> keeps pictures of every size.
 const chromePath = [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser',
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find((path) => path && existsSync(path));
@@ -125,6 +125,9 @@ const jobs = () => look(`applyjet.jobs().map((j) => ({ id: j.id, person: j.perso
 // What stands in the Chrome of a customer, and what a person does there. It goes the way of the window's own orders.
 const inChrome = (person, tab, expression) => look(`(async () => { const { cdpClient, browserPage, browserEval } = await import('/engine.js'), { line } = await import('/work.js');
   const cdp = cdpClient(line(${JSON.stringify(person)})); try { return await browserEval(cdp, (await browserPage(cdp, ${JSON.stringify(tab)})).sessionId, ${JSON.stringify(expression)}); } finally { await cdp.close(); } })()`);
+const press = (person, tab, css) => look(`(async () => { const { cdpClient, browserPage, browserEval } = await import('/engine.js'), { line } = await import('/work.js');
+  const cdp = cdpClient(line(${JSON.stringify(person)})); try { const { sessionId } = await browserPage(cdp, ${JSON.stringify(tab)}), box = await browserEval(cdp, sessionId, ${JSON.stringify("(({ left, top, width, height }) => ({ x: left + width / 2, y: top + height / 2 }))(document.querySelector('" + css + "').getBoundingClientRect())")});
+    for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, ...box, button: 'left', clickCount: 1 }, sessionId); } finally { await cdp.close(); } })()`);
 const post = (what, data) => look(`fetch('/${what}', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: ${JSON.stringify(JSON.stringify(data))} }).then(async (r) => ({ status: r.status, ...(await r.json().catch(() => ({}))) }))`);
 const picture = async (name) => { if (process.env.PICTURES) { await mkdir(process.env.PICTURES, { recursive: true }); await writeFile(join(process.env.PICTURES, name + '.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64')); } };
 
@@ -139,7 +142,7 @@ try {
   const job = async (person, role) => (await jobs()).find((one) => one.id === person + '/' + role);
   step('open');
   if (PART === 'forms') {
-  // ---------- Three customers, ten forms each ----------
+  // ---------- Three customers, eleven forms each ----------
   for (const name of Object.values(PEOPLE)) { await choose(name); await mustClick('Start all', '#one'); }
   // Stop works in the middle of a form. What a person writes meanwhile stays when it goes on.
   await choose('Liam Sample');
@@ -151,10 +154,10 @@ try {
   const SAID = { 'Why would you like to work at Brindlewick?': 'I like how you treat your customers.', 'How many years have you worked in finance?': '2', 'Postal code': 'D02 X285', 'Which days can you work?': 'Weekdays\nSaturdays',
     'Do you have the right to work in the UK?': 'No', 'Do you need sponsorship to work in the United Kingdom?': 'Yes, I do', 'Expected salary (GBP)': '36000', 'Which email marketing tools have you used?': 'Dotdigital', 'Do you have your own car?': 'No', 'Have you used Python at work?': 'No', 'What is your notice period?': 'Less than 1 month',
     'What is your level of English?': 'Advanced' };
-  const CODES = { everleigh: '482913', fennimore: '730164' }, asked = {}, most = { work: 0 }, typedCode = new Set();
+  const CODES = { everleigh: '482913', fennimore: '730164' }, asked = {}, most = { work: 0 }, typedCode = new Set(), ticked = new Set();
   const began = Date.now();
   // Somebody of the team: answers what is asked, types the codes, and nothing else.
-  await until(async () => 'thirty forms. ' + (await jobs()).filter((job) => job.state !== 'ready').map((job) => [job.id, job.state, job.note, ...job.steps.slice(-3)].join(' | ')).join('\n'), async () => {
+  await until(async () => 'all the forms. ' + (await jobs()).filter((job) => job.state !== 'ready').map((job) => [job.id, job.state, job.note, ...job.steps.slice(-3)].join(' | ')).join('\n'), async () => {
     const all = await jobs();
     most.work = Math.max(most.work, new Set(all.filter((job) => job.state === 'work').map((job) => job.person)).size);
     for (const job of all) {
@@ -165,6 +168,8 @@ try {
         await inChrome(job.person, job.tab, `(() => { const code = ${JSON.stringify(CODES[job.role])}, boxes = [...document.querySelectorAll('input')].filter((x) => x.offsetParent);
           if (boxes.length > 1) boxes.forEach((x, n) => { x.value = code[n]; x.dispatchEvent(new Event('input', { bubbles: true })); }); else { boxes[0].value = code; boxes[0].dispatchEvent(new Event('input', { bubbles: true })); }
           [...document.querySelectorAll('button')].find((x) => x.offsetParent && /verify|continue|confirm|check/i.test(x.textContent))?.click(); })()`);
+      } else if (job.state === 'you' && job.reason === 'captcha' && job.role === 'kestrel-bay') {
+        if (!ticked.has(job.id)) { ticked.add(job.id); await press(job.person, job.tab, '#human'); } // the human check: a real press, as a person makes it
       } else if (job.state === 'you' && job.reason !== 'code') throw new Error(job.id + ' waits for ' + job.reason + ': ' + job.note);
       if (job.state === 'ask') {
         for (const one of job.asks) {
@@ -176,6 +181,7 @@ try {
     }
     return all.every((job) => job.state === 'ready');
   }, 60000);
+  assert.equal(ticked.size, 3, 'a human check waits for a person, each time');
   const took = ((Date.now() - began) / 1000).toFixed(0);
   assert.equal(most.work, 3, 'three customers at the same time');
   assert.ok(!asked['practice-eva'].some((one) => /Python|email marketing/.test(one)), 'what the facts prove is answered without a person');
@@ -194,7 +200,7 @@ try {
       brindlewick: { full, email: mail, phone, cv, linkedin: 'https://www.linkedin.com/in/' + (me.first + '-' + me.last).toLowerCase(), notice: me.notice[0], why: SAID['Why would you like to work at Brindlewick?'], consent: true },
       'calder-finch': { right: 'Yes', without: 'Yes', python: me.python, adult: 'Yes', move: me.move }, dunmarrow: { first: me.first, last: me.last, email: mail, phone, cv, title: me.title, years: '2', pay: me.pay }, everleigh: { full, email: mail, phone, cv, country: 'Ireland' },
       fennimore: { first: me.first, last: me.last, email: mail, cv, right: 'Yes', visa: me.visa }, glenhaven: { first: me.first, last: me.last, email: mail, phone, cv, country: 'Ireland', post: 'D02 X285', school: me.school, year: me.year }, harrowgate: { full, email: mail, cv, adult: 'yes', days: ['week', 'sat'], consent: true },
-      isleworth: { first: me.first, last: me.last, email: mail, phone, cv, right: 'No', sponsor: 'Yes, I do', pay: '36000', notice: me.notice[1] }, 'juniper-lane': { full, email: mail, again: mail, cv, trap: '', promo: '', post: 'D02 X285', tools: me.tools, english: me.english, licence: me.licence } }[one.role];
+      isleworth: { first: me.first, last: me.last, email: mail, phone, cv, right: 'No', sponsor: 'Yes, I do', pay: '36000', notice: me.notice[1] }, 'juniper-lane': { full, email: mail, again: mail, cv, trap: '', promo: '', post: 'D02 X285', tools: me.tools, english: me.english, licence: me.licence }, 'kestrel-bay': { full, email: mail, cv } }[one.role];
     for (const [field, value] of Object.entries(want)) assert.deepEqual(has[field], value, one.id + ', ' + field);
     for (const other of Object.values(WHO)) if (other !== me) assert.doesNotMatch(JSON.stringify(has), new RegExp(other.first + '|' + other.last + '\\b(?! *Institute)|000000' + other.phone), one.id + ' has nothing of ' + other.first);
   }));
@@ -244,7 +250,7 @@ try {
   await send('Emulation.setDeviceMetricsOverride', { width: 1180, height: 820, deviceScaleFactor: 1, mobile: false });
 
   step('sizes');
-  console.log('ApplyJet window, forms passed: 30 forms for three customers in ' + took + ' s, each with its own details, one sent by a person; ' + Object.keys(SIZES).length + ' screens, light and dark.');
+  console.log('ApplyJet window, forms passed: 33 forms for three customers in ' + took + ' s, each with its own details, one sent by a person; ' + Object.keys(SIZES).length + ' screens, light and dark.');
   } else {
   // ---------- Only our own window ----------
   const base = new URL(desk.first).origin, host = new URL(desk.first).host;
@@ -331,6 +337,7 @@ try {
   }
   assert.deepEqual(problems, [], 'no error on the page');
 } finally {
+  await writeFile(join(home, 'practice', 'window.end'), ''); // the browsers that are open by hand close too: nothing of this check stays behind
   await desk.end();
   viewer.kill();
   model.close(); model.closeAllConnections();

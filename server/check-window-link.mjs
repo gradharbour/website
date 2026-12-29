@@ -1,0 +1,284 @@
+import assert from 'node:assert/strict';
+import { createHash, webcrypto } from 'node:crypto';
+import { readFile, readdir } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
+import worker from '../dist/server/index.js';
+
+// The link between the ApplyJet window on a computer and Operations (server/window-link.mjs), and the alerts on a phone (server/push.mjs): who may read and
+// say what, that a real role goes nowhere while the switch is off, how questions and answers travel, one look at a form, and which phones hear of it.
+// The computer, the makers of the phones and the emails are stand-ins. Fictional example.com people only. The window itself: check-window-live.mjs.
+const sql = new DatabaseSync(':memory:');
+sql.exec('PRAGMA foreign_keys=ON');
+const migrations = new URL('../drizzle/', import.meta.url);
+for (const name of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) sql.exec(await readFile(new URL(name, migrations), 'utf8'));
+let calls = 0;
+class Statement {
+  constructor(query, args = []) { this.query = query; this.args = args; }
+  bind(...args) {
+    const indexed = [], query = this.query.replace(/\?(\d+)/g, (_, index) => { indexed.push(args[Number(index) - 1]); return '?'; });
+    return new Statement(query, indexed.length ? indexed : args);
+  }
+  read() { const prepared = sql.prepare(this.query); return prepared.columns().length ? { success: true, results: prepared.all(...this.args) } : { success: true, results: [], meta: prepared.run(...this.args) }; }
+  first() { calls++; return this.read().results[0] || null; } all() { calls++; return this.read(); } run() { calls++; return this.read(); }
+}
+const DB = { prepare: (query) => new Statement(query), batch(queries) {
+  calls++;
+  sql.exec('BEGIN');
+  try { const result = queries.map((query) => query.read()); sql.exec('COMMIT'); return result; } catch (error) { sql.exec('ROLLBACK'); throw error; }
+} };
+
+const mails = [], pushes = [], gone = new Set();
+globalThis.fetch = async (url, options = {}) => {
+  if (String(url).startsWith('https://api.resend.com')) { mails.push(JSON.parse(options.body)); return Response.json({ id: 'e' }); }
+  if (String(url).includes('/v1/turn/keys/')) return Response.json({ iceServers: [{ urls: ['turn:turn.example:443'], username: 'u', credential: 'c' }] });
+  pushes.push({ url: String(url), headers: options.headers, body: options.body });
+  return new Response(null, { status: gone.has(String(url)) ? 410 : 201 });
+};
+const files = new Map();
+const env = { DB, GRADHARBOUR_ACCOUNT_SIGN_IN: 'headers', GRADHARBOUR_OWNER_EMAIL: 'olga@example.com', GRADHARBOUR_CONTACT_KEY: 'c'.repeat(32), GRADHARBOUR_RESEND_KEY: 're_test_' + 'x'.repeat(24), GRADHARBOUR_PUBLIC_EMAIL: 'gradharbour@example.com',
+  BUCKET: { put() {}, delete() {}, async get(key) { return files.has(key) ? { arrayBuffer: async () => files.get(key).buffer } : { arrayBuffer: async () => new TextEncoder().encode('%PDF-made-up').buffer }; } } };
+
+const origin = 'https://gradharbour.example', person = (id) => ({ origin, 'oai-authenticated-user-id': id, 'oai-authenticated-user-email': id + '@example.com' });
+let ip = 0;
+async function ask(path, { method = 'GET', data, headers = person('olga') } = {}) {
+  calls = 0;
+  const response = await worker.fetch(new Request(origin + path, { method, headers: { ...headers, 'CF-Connecting-IP': '192.0.2.' + (ip++ % 250 + 1), ...(data ? { 'content-type': 'application/json' } : {}) }, body: data ? JSON.stringify(data) : undefined }), env);
+  assert.ok(calls <= 50, method + ' ' + path + ' took ' + calls + ' database calls');
+  return response;
+}
+async function call(path, more = {}, status = 200) {
+  const response = await ask(path, more), text = await response.text();
+  assert.equal(response.status, status, (more.method || 'GET') + ' ' + path + ' ' + text);
+  return text ? JSON.parse(text) : {};
+}
+const put = (table, row) => sql.prepare(`INSERT INTO ${table} (${Object.keys(row)}) VALUES (${Object.keys(row).map(() => '?')})`).run(...Object.values(row));
+const one = (query, ...args) => { const row = sql.prepare(query).get(...args); return row && { ...row }; }, run = (query, ...args) => sql.prepare(query).run(...args);
+const minutes = (count) => new Date(Date.now() + count * 60000).toISOString(), at = minutes(-60);
+const post = (data, who = 'olga') => ({ method: 'POST', data, headers: person(who) });
+
+// ---------- The team, two customers, five roles, three computers ----------
+for (const [who, role, access] of [['anna', 'admin', ''], ['alf', 'bookings', 'applications'], ['bea', 'bookings', '']]) put('booking_access', { email: who + '@example.com', enabled: 1, role, access, updated_at: at });
+for (const [id, name] of [['ada', 'Ada Demo'], ['ben', 'Ben Demo']]) {
+  put('candidates', { id, email: id + '@example.com', created_at: at });
+  put('candidate_profiles', { candidate_id: id, name, location: 'Dublin', education_level: 'x', target_roles: 'x', skills: 'x', employment_preferences: 'x', updated_at: at });
+  put('candidate_cvs', { candidate_id: id, id: 'cv-' + id, filename: 'cv.pdf', bytes: 10, created_at: at });
+  put('application_permissions', { candidate_id: id, mode: 'active', revision: 1, cv_id: 'cv-' + id, profile_json: '{"visaType":"eu-eea-uk"}', updated_at: at });
+  put('customer_services', { id: 'svc-' + id, candidate_id: id, service: 'application-support', purchased_on: '2025-01-01', expires_on: '2099-12-31', granted_by: 'olga@example.com', granted_at: at, updated_by: 'olga@example.com', updated_at: at });
+  put('applydesk_autopilot', { candidate_id: id, running: 1, daily_cap: 4, started_at: at, updated_by: 'olga@example.com', updated_at: at });
+}
+put('customer_facts', { candidate_id: 'ada', confirmed_text: '# Ada Demo\n\n## Skills\n- Python, Excel\n', confirmed_cv_id: 'cv-ada', confirmed_by: 'olga@example.com', confirmed_at: at, updated_at: at });
+for (const [id, taken, route] of [['a-1', null, 'company-portal'], ['a-2', null, 'company-portal'], ['a-3', 'anna@example.com', 'company-portal'], ['a-4', null, 'job-board'], ['b-1', null, 'company-portal']]) {
+  const customer = id[0] === 'a' ? 'ada' : 'ben';
+  put('matches', { id, candidate_id: customer, company: 'Company ' + id, role: 'Analyst', location: 'Dublin', url: route === 'job-board' ? 'https://www.linkedin.com/jobs/view/1' : 'https://careers.' + id + '.example/' + id, notes: '', created_at: at });
+  put('application_cv_versions', { id: 'v-' + id, candidate_id: customer, match_id: id, filename: 'tailored.pdf', bytes: 10, created_at: at });
+  run("UPDATE matches SET review_cv_id = ?, decision = 'approved' WHERE id = ?", 'v-' + id, id);
+  put('applydesk_queue', { match_id: id, candidate_id: customer, state: 'ready-to-apply', route, assignee_email: 'olga@example.com', taken_by: taken, taken_at: taken && minutes(-1), state_at: at, updated_at: at });
+  put('automation_state', { key: 'applydesk-open:' + id, value: 'olga@example.com', updated_at: at });
+}
+async function computer(who, label) {
+  const { line } = await call('/api/staff/computers/invites', post({ system: 'windows' }, who), 201);
+  const key = 'gha_' + label.padStart(43, 'k');
+  await call('/api/agent/join/' + line.match(/join\/([A-Za-z0-9_-]{43})\//)[1], { method: 'POST', headers: {}, data: { code: createHash('sha256').update(key).digest('hex'), label, app: 'v1' } }, 201);
+  const waits = one("SELECT id FROM agent_invites WHERE holder = ? AND used_at IS NOT NULL AND allowed IS NULL", who + '@example.com');
+  if (waits) await call('/api/staff/computers/requests/' + waits.id, post({ allow: true })); // the computer of an admin: an owner allows it
+  return key;
+}
+const key = await computer('olga', 'One'), second = await computer('anna', 'Two');
+const agent = (path, data, status, by = key) => call('/api/agent/window' + path, { ...(data ? { method: 'POST', data } : {}), headers: { authorization: 'Bearer ' + by } }, status);
+const tell = (forms, looks = [], by = key) => agent('/forms', { forms: [forms].flat(), looks }, 200, by);
+const form = (more) => ({ form: 'practice-eva:everleigh', practice: true, person: 'Eva Example', company: 'Everleigh Foods', role: 'Data analyst', state: 'work', reason: null, note: '', asks: [], ...more });
+const YESNO = { kind: 'choice', options: ['Yes', 'No'] };
+const ASKS = [{ key: 'w:car', question: 'Do you have your own car?', ...YESNO, keep: true }, { key: 'w:why', question: 'Why us?', kind: 'long', options: [], keep: false }];
+const forms = (who = 'olga') => call('/api/staff/window', { headers: person(who) });
+const queue = (id) => one('SELECT state, reason, note, taken_by AS by FROM applydesk_queue WHERE match_id = ?', id);
+
+// ---------- Who may read it ----------
+for (const who of ['alf', 'bea', 'ada']) for (const path of ['', '/next', '/line']) assert.ok([401, 403].includes((await ask('/api/staff/window' + path, { headers: person(who) })).status), who + ' may not read ' + path);
+for (const who of ['alf', 'bea', 'ada']) assert.ok([401, 403].includes((await ask('/api/staff/push', { headers: person(who) })).status), who + ' has no alerts');
+assert.equal((await ask('/api/agent/window', { headers: {} })).status, 401);
+assert.equal((await ask('/api/staff/window', { headers: {} })).status, 401);
+
+// ---------- Practice: a question goes to Operations and its answer comes back ----------
+await tell([form({ state: 'ask', note: '2 questions for you', asks: ASKS }), form({ form: 'practice-liam:aldermoor', person: 'Liam Sample', company: 'Aldermoor' })]);
+let { forms: list, live } = await forms();
+assert.equal(live, false);
+assert.deepEqual(list.map(({ id, since, ...row }) => row), [{ form: 'practice-eva:everleigh', practice: true, customerId: null, matchId: null, person: 'Eva Example', company: 'Everleigh Foods', role: 'Data analyst', state: 'ask', reason: null, note: '2 questions for you',
+  answered: false, computer: 'One', asks: ASKS, on: true, mine: true, holder: 'olga@example.com' }, { ...list[1], id: undefined, since: undefined, company: 'Aldermoor' }].map(({ id, since, ...row }) => row));
+assert.deepEqual((await forms('anna')).forms.map((row) => row.mine), [false, false], 'an admin sees the forms of a colleague');
+const eva = list[0].id, answer = (answers, status, id = eva, who) => call('/api/staff/window/forms/' + id + '/answers', post({ answers }, who), status);
+await answer([{ key: 'w:car', answer: 'Yes' }], 422);
+await answer([{ key: 'w:car', answer: 'Maybe' }, { key: 'w:why', answer: 'x' }], 422);
+await answer([{ key: 'w:car', answer: 'Yes' }, { key: 'w:car', answer: 'No' }], 422);
+assert.deepEqual((await tell([])).answers, []);
+await answer([{ key: 'w:car', answer: 'Yes' }, { key: 'w:why', answer: 'It is near.', keep: true }], 200);
+assert.equal((await forms()).forms[0].answered, true);
+assert.deepEqual((await tell([], [], second)).answers, [], 'another computer hears nothing of it');
+const given = [{ form: 'practice-eva:everleigh', answers: [{ key: 'w:car', answer: 'Yes', keep: true }, { key: 'w:why', answer: 'It is near.', keep: false }] }];
+assert.deepEqual((await tell([])).answers, given);
+assert.deepEqual((await tell(form({ state: 'ask', note: '2 questions for you', asks: ASKS }))).answers, given, 'until the computer has them, they come again');
+assert.deepEqual((await tell(form({ state: 'queue' }))).answers, []);
+await answer([{ key: 'w:car', answer: 'Yes' }, { key: 'w:why', answer: 'x' }], 409);
+await tell(form({ state: 'ask', asks: [ASKS[0]] }));
+assert.deepEqual((await tell([])).answers, [], 'old answers never go into a new question');
+// Nonsense is refused, and says nothing to anybody.
+for (const wrong of [{ state: 'submit' }, { form: '../x' }, { state: 'ask', asks: [{ key: 'k', question: 'q', kind: 'password', options: [] }] }, { state: 'ask', asks: 'x' }]) await agent('/forms', { forms: [form(wrong)] }, 422);
+
+// ---------- A real role: nothing at all while the switch is off ----------
+assert.deepEqual(await agent(''), { live: false, people: [] });
+await agent('/roles/a-1/open', {}, 409);
+await agent('/roles/a-1/cv', null, 409);
+const real = (more) => ({ form: 'a-1', practice: false, person: 'x', company: 'x', role: 'x', state: 'work', note: '', asks: [], ...more });
+assert.deepEqual((await tell(real())).refused, [{ form: 'a-1', why: 'Forms of real customers are not switched on for the window.' }]);
+assert.equal(one("SELECT COUNT(*) AS n FROM window_forms WHERE practice = 0").n, 0);
+const settings = (data, who, status) => call('/api/staff/applydesk/settings', { method: 'PUT', data: { owner: null, parallel: 4, ...data }, headers: person(who) }, status);
+await settings({ windowLive: true }, 'anna', 403);
+await settings({ windowLive: 'yes' }, 'olga', 422);
+await settings({ windowLive: true }, 'olga', 200);
+await settings({}, 'olga', 200);
+assert.equal((await forms()).live, true, 'saving something else leaves the switch as it is');
+
+// ---------- A real role: the way of every other form ----------
+assert.deepEqual((await agent('')).people.map((row) => [row.id, row.roles.map((role) => role.id)]), [['ada', ['a-1', 'a-2']], ['ben', ['b-1']]], 'no job site, and nothing a colleague has in hand');
+await agent('/roles/a-3/open', {}, 409);
+await agent('/roles/a-4/open', {}, 404);
+await agent('/roles/nothing/open', {}, 404);
+assert.equal((await tell(real())).refused[0].why, 'Somebody else has this role now.', 'a role is opened before anything is said about it');
+const paper = await agent('/roles/a-1/open', {});
+assert.equal(queue('a-1').by, 'olga@example.com');
+assert.ok(paper.fields.some((field) => field.key === 'first-name' && field.value === 'Ada') && paper.fields.some((field) => field.key === 'email' && field.value === 'ada@example.com'));
+assert.deepEqual([paper.files.cv.name, paper.facts.facts.includes('Python'), paper.given], ['tailored.pdf', true, { own: [], kept: [] }]);
+const cv = await ask('/api/agent/window/roles/a-1/cv', { headers: { authorization: 'Bearer ' + key } });
+assert.deepEqual([cv.status, cv.headers.get('content-type'), await cv.text()], [200, 'application/pdf', '%PDF-made-up']);
+assert.equal((await ask('/api/agent/window/roles/a-1/cv', { headers: { authorization: 'Bearer ' + second } })).status, 409, 'the file goes only to who has the role');
+await agent('/roles/a-1/letter', null, 404);
+
+await tell(real({ state: 'ask', asks: ASKS }));
+assert.deepEqual([queue('a-1').state, queue('a-1').reason], ['needs-person', 'unreadable']);
+const row = (await forms()).forms.find((item) => item.matchId === 'a-1');
+assert.deepEqual([row.practice, row.person, row.company, row.role], [false, 'Ada Demo', 'Company a-1', 'Analyst'], 'the names come from our own records, never from the computer');
+assert.equal(one("SELECT person FROM window_forms WHERE form = 'a-1'").person, null);
+await answer([{ key: 'w:car', answer: 'No' }, { key: 'w:why', answer: 'x' }], 409, row.id);
+const asked = (await call('/api/staff/apply-queue/questions')).customers[0].questions;
+assert.deepEqual(asked.map(({ question }) => question).sort(), ['Do you have your own car?', 'Why us?']);
+assert.deepEqual((await tell([])).answers, []);
+await call('/api/staff/apply-queue/questions', post({ answers: asked.map(({ id, kind, keep }) => ({ id, answer: kind === 'choice' ? 'No' : 'I like it.', ...(keep ? { keep: true } : {}) })) }));
+const back = (await tell([])).answers;
+assert.deepEqual(back[0].answers.toSorted((a, b) => (a.key < b.key ? -1 : 1)), [{ key: 'w:car', answer: 'No', keep: true }, { key: 'w:why', answer: 'I like it.', keep: false }]);
+assert.equal((await tell(real({ state: 'ask', asks: ASKS }))).answers.length, 1, 'told a second time after a lost answer: what somebody said stays');
+await agent('/roles/a-2/open', {});
+assert.deepEqual((await agent('/roles/a-2/open', {})).given.kept, [['w:car', 'No']], 'the next form of this customer does not ask it again');
+await tell({ ...real({ state: 'you', reason: 'captcha', note: 'The page asks whether you are human' }), form: 'a-2' });
+assert.deepEqual([queue('a-2').state, queue('a-2').reason], ['needs-person', 'captcha']);
+// The take of a form that stands open does not run out.
+run("UPDATE applydesk_queue SET taken_at = ? WHERE match_id = 'a-2'", minutes(-150));
+await tell([]);
+assert.ok(one("SELECT taken_at AS t FROM applydesk_queue WHERE match_id = 'a-2'").t > minutes(-1));
+
+// ---------- Alerts ----------
+const push = (method, path = '', data, who = 'olga', status = 200) => call('/api/staff/push' + path, { method, data, headers: person(who) }, status);
+const open = (await push('GET')).key;
+assert.equal((await push('GET', '', undefined, 'anna')).key, open, 'one key for everybody');
+assert.match(open, /^B[A-Za-z0-9_-]{86}$/);
+assert.doesNotMatch(one("SELECT value FROM automation_state WHERE key = 'push-key'").value, /"d"/, 'the private half is sealed');
+for (const endpoint of ['https://evil.example/x', 'http://fcm.googleapis.com/x', 'https://fcm.googleapis.com.evil.example/x', 'https://user@fcm.googleapis.com/x', 'https://fcm.googleapis.com:8443/x', 'https://127.0.0.1/', 'x', undefined]) await push('POST', '', { endpoint, label: 'x' }, 'olga', 422);
+const PHONE = 'https://fcm.googleapis.com/fcm/send/olga', PAD = 'https://web.push.apple.com/anna';
+await push('POST', '', { endpoint: PHONE, label: 'iPhone' }, 'olga', 201);
+await push('POST', '', { endpoint: PHONE, label: 'iPhone' }, 'olga', 201);
+await push('POST', '', { endpoint: PAD, label: 'iPad' }, 'anna', 201);
+assert.deepEqual((await push('GET')).devices.map((item) => [item.label, item.endpoint]), [['iPhone', PHONE]], 'everybody sees their own devices only');
+assert.equal((await push('POST', '/test', {})).sent, 1);
+assert.deepEqual([pushes.length, pushes[0].url, pushes[0].body, pushes[0].headers.TTL], [1, PHONE, undefined, '3600'], 'an alert carries no words');
+const [, token, by] = pushes[0].headers.Authorization.match(/^vapid t=([^,]+), k=(.+)$/), [head, claims, signature] = token.split('.'), text = (part) => Buffer.from(part, 'base64url');
+const verify = await webcrypto.subtle.importKey('raw', text(open), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+assert.ok(by === open && await webcrypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, verify, text(signature), new TextEncoder().encode(head + '.' + claims)), 'Apple and Google can check that it is from us');
+const { aud, exp, sub } = JSON.parse(text(claims));
+assert.ok(aud === 'https://fcm.googleapis.com' && exp * 1000 - Date.now() < 86400000 && sub.startsWith('https://'));
+
+const reset = () => { pushes.length = 0; mails.length = 0; run('UPDATE window_forms SET told_at = NULL, state_at = ?', minutes(-1)); };
+run("DELETE FROM window_forms");
+await tell(form({ state: 'you', reason: 'captcha', note: 'The page asks whether you are human' }));
+pushes.length = 0;
+await tell([]);
+assert.equal(pushes.length, 0, 'who sits there does it at once: no alert in the first moment');
+reset(); await tell([]);
+assert.deepEqual(pushes.map(({ url }) => url), [PHONE], 'practice: only the person of this computer');
+await tell([]); await tell(form({ form: 'practice-eva:other', company: 'Other', state: 'ready', note: 'Filled in' }));
+run("UPDATE window_forms SET state_at = ? WHERE told_at IS NULL", minutes(-1)); await tell([]);
+assert.equal(pushes.length, 1, 'one alert a minute, however many forms wait');
+assert.deepEqual(await call('/api/staff/window/next'), { count: 2, id: one("SELECT id FROM window_forms ORDER BY state_at, rowid").id, company: 'Everleigh Foods', state: 'you', reason: 'captcha' });
+assert.equal((await call('/api/staff/window/next', { headers: person('anna') })).count, 0);
+assert.doesNotMatch(JSON.stringify(await call('/api/staff/window/next')), /Eva/, 'no customer is named on a locked screen');
+run('DELETE FROM window_forms');
+await tell(real({ state: 'ready', note: 'Filled in. Read it, then press Submit yourself' }));
+reset(); await tell([]);
+assert.deepEqual(pushes.map(({ url }) => url).sort(), [PHONE, PAD].sort(), 'a real role: every owner and admin who turned alerts on');
+assert.deepEqual(mails.map(({ to, subject }) => [to, subject]), [[['olga@example.com'], 'Ada Demo, Company a-1: the form is ready to submit']], 'and one email to who has the role');
+assert.match(mails[0].text, /press Submit yourself\.\nOpen: https:\/\/\S+#apply-queue\?match=a-1$/);
+gone.add(PHONE); run("UPDATE booking_access SET enabled = 0 WHERE email = 'anna@example.com'");
+reset(); await tell([]);
+assert.deepEqual([pushes.map(({ url }) => url), (await push('GET')).devices], [[PHONE], []], 'who left the team hears nothing, a phone that is gone is forgotten');
+run("UPDATE booking_access SET enabled = 1 WHERE email = 'anna@example.com'");
+const pad = (await push('GET', '', undefined, 'anna')).devices[0].id;
+await push('DELETE', '/' + pad); assert.equal((await push('GET', '', undefined, 'anna')).devices.length, 1, 'nobody turns off the device of a colleague');
+await push('DELETE', '/' + pad, undefined, 'anna'); assert.equal((await push('GET', '', undefined, 'anna')).devices.length, 0);
+
+// The switch goes off while a real form stands open: nobody looks at it from here any more, and it is not taken up again.
+const openReal = "SELECT id FROM window_forms WHERE form = 'a-1'", watch = (status) => call('/api/staff/window/forms/' + one(openReal).id + '/look', post({ offer: 'v=0 phone' }), status);
+await watch(201);
+await settings({ windowLive: false }, 'olga', 200);
+await watch(409);
+const off = await tell(real({ state: 'you', note: 'x' }));
+assert.deepEqual([off.live, off.refused.length, off.looks], [false, 1, []], 'the window hears of it, and a look that was asked for before is not opened');
+run('DELETE FROM window_looks');
+
+// ---------- Submit was pressed by a person at the computer, just when the switch went off ----------
+assert.equal((await tell({ ...real({ state: 'sent', note: 'Sent' }), form: 'b-1' })).refused.length, 1, 'not of a form that this computer never had');
+assert.deepEqual((await tell(real({ state: 'sent', note: 'Sent' }))).refused, [], 'what was sent is recorded all the same');
+await settings({ windowLive: true }, 'olga', 200);
+assert.equal(queue('a-1').state, 'applied');
+assert.ok(one("SELECT 1 AS yes FROM applications WHERE match_id = 'a-1'"));
+assert.doesNotMatch(JSON.stringify(sql.prepare("SELECT * FROM applydesk_queue WHERE match_id = 'a-1'").get().note), /olga|computer|ApplyJet|window/i, 'the note is one the customer may read');
+await tell(real({ state: 'sent', note: 'Sent' }));
+assert.equal(one("SELECT COUNT(*) AS n FROM applications WHERE match_id = 'a-1'").n, 1, 'told twice, counted once');
+
+// ---------- One look ----------
+await tell(form({ state: 'you', reason: 'captcha', note: 'x' }));
+const id = one("SELECT id FROM window_forms WHERE form = 'practice-eva:everleigh'").id, look = (data, status, who) => call('/api/staff/window/forms/' + id + '/look', post(data, who), status), looked = (which, who = 'olga') => call('/api/staff/window/looks/' + which, { headers: person(who) });
+await look({ offer: 'x' }, 422); await look({}, 422);
+const first = await look({ offer: 'v=0 phone' }, 201);
+assert.deepEqual(await looked(first.id), {});
+assert.deepEqual((await tell([], [], second)).looks, []);
+let heard = await tell([]);
+assert.deepEqual([heard.looks, heard.line], [[{ id: first.id, offer: 'v=0 phone', by: 'olga', form: 'practice-eva:everleigh' }], [{ urls: ['stun:stun.cloudflare.com:3478'] }]]);
+await tell([], [{ id: first.id, answer: 'v=0 wrong' }], second);
+assert.deepEqual(await looked(first.id), {}, 'only the computer of this form answers');
+await tell([], [{ id: first.id, answer: 'v=0 computer' }]);
+assert.deepEqual(await looked(first.id, 'anna'), {}, 'only who asked reads it');
+assert.deepEqual(await looked(first.id), { answer: 'v=0 computer' });
+assert.deepEqual([await looked(first.id), one('SELECT COUNT(*) AS n FROM window_looks').n], [{}, 0], 'read once, then gone');
+const no = await look({ offer: 'v=0 phone' }, 201);
+await tell([], [{ id: no.id, no: 'This form has no page open just now.' }]);
+assert.deepEqual(await looked(no.id), { no: 'This form has no page open just now.' });
+await look({ offer: 'v=0 phone' }, 201);
+run('UPDATE window_looks SET asked_at = ?', minutes(-2));
+assert.deepEqual([(await tell([])).looks, one('SELECT COUNT(*) AS n FROM window_looks').n], [[], 0], 'gone after a minute');
+Object.assign(env, { GRADHARBOUR_TURN_KEY_ID: 'k', GRADHARBOUR_TURN_TOKEN: 't' });
+assert.equal((await call('/api/staff/window/line')).line[0].credential, 'c');
+assert.ok(one("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'ApplyJet: opened a form on a computer live'").n >= 3, 'every look stands in the activity');
+run('UPDATE window_forms SET seen_at = ?', minutes(-3));
+await look({ offer: 'v=0 phone' }, 409);
+assert.equal((await forms()).forms.find((item) => item.id === id).on, false);
+assert.equal((await call('/api/staff/window/next')).count, 0, 'no alert for a window that is closed');
+
+// ---------- What goes, goes ----------
+await tell([form(), { ...real(), form: 'a-2' }]);
+run('UPDATE window_forms SET seen_at = ?', minutes(-25 * 60));
+const clean = async () => { const jobs = []; await worker.scheduled({ cron: '0 8 * * *', scheduledTime: Date.parse('2026-12-29T08:00:00Z') }, env, { waitUntil: (job) => jobs.push(job) }); await Promise.all(jobs); };
+await clean();
+assert.deepEqual(sql.prepare('SELECT form FROM window_forms ORDER BY form').all().map((item) => item.form), ['a-1', 'a-2'], 'practice is gone after a day');
+run("UPDATE window_forms SET seen_at = ? WHERE form = 'a-1'", minutes(-8 * 24 * 60)); await clean();
+assert.deepEqual(sql.prepare('SELECT form FROM window_forms').all().map((item) => item.form), ['a-2'], 'a real form after a week');
+run("UPDATE agent_keys SET revoked_at = ? WHERE label = 'One'", minutes(0));
+assert.equal((await forms()).forms.length, 0, 'a computer that was taken off the list shows nothing');
+assert.equal((await ask('/api/agent/window', { headers: { authorization: 'Bearer ' + key } })).status, 401);
+console.log('Link of the ApplyJet window passed: real roles only with the switch, questions and answers both ways, one look, alerts to the right phones.');
