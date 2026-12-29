@@ -236,3 +236,11 @@ Update this checkpoint with branch, commit, test evidence, open questions and PR
 - Found and corrected on the way: Cancel in the file picker closed the whole template; the window Layout could end a page earlier than the PDF; the window stayed open while the program was removed; removing ended with an error line; three test files and the made-up phone numbers of the window were on no list of the updater, so the next ApplyJet would have been stopped there.
 - The new look was opened in Microsoft Word 16 on this computer, once as ApplyJet makes it and once as the window Layout does: one page each, the same lines and the right fonts.
 - Not tried: inspiration CVs of real people made with Canva or LaTeX, a Mac.
+
+## 29 December 2026: every check passes on Linux too
+
+- Asked for by Akshay: finish what is open. Branch `akshay/checks-on-linux`. No migration, no new setting. Not live yet.
+- Why: GitHub has started no check since 27 December (the billing of the account), so all checks were run on a Linux computer with Chrome, as GitHub does. Five of 125 failed. One of them was only a slow computer.
+- **ApplyJet window on Linux** (`applyjet/gradharbour/desk.py`): Chrome did not start when the program had ten or more files open, because `/bin/sh` of Debian and Ubuntu takes only numbers of one digit there. And an answer that ends the connection now says so, so the next question is not lost. Windows was not affected by the first.
+- **Operations** (`dist/staff-look.css`): with a wide letter "Active customers" ran out of its tile between 961 and 1500 px, so the picture now stands beside the number there, as on a phone. On a narrow phone (up to 480 px) "Start outreach" covered the "?" beside "Hiring contacts" and now has its own row.
+- **The check of the live view** waited 10 seconds for a picture that can take 10.4. It now waits 30 (`server/check-window-live.mjs`). The live view itself is unchanged.
