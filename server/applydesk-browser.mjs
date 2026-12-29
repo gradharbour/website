@@ -495,7 +495,7 @@ const BROWSER_GREENHOUSE = (openedUrl) => `(() => {${BROWSER_HELPERS}
 // The provider. transport: { acquire(keepAliveMs) -> browser id, connect(browser id) -> WebSocket-like } so the checks can
 // drive a local Chrome (and an optional mapUrl(url) -> url to send the Greenhouse board address to a local page); readCv(cv) -> Uint8Array | null reads the tailored CV from the file store. The session id ApplyJet
 // stores is "<browser id>|<tab id>": every later step works in the tab open() used, never a popup that opened since.
-function applydeskBrowserProvider(transport, readCv) {
+function applydeskBrowserProvider(transport, readCv, most = BROWSER_CV_MAX) {
   const split = (sessionId) => { const [browser, target] = String(sessionId).split('|'); return { browser, target: target || null }; };
   // A remote browser may take one connection at a time and frees it a moment after the last one closed: retry briefly.
   const connect = async (browser) => {
@@ -572,7 +572,7 @@ function applydeskBrowserProvider(transport, readCv) {
     async fill(sessionId, { fields = [], cv = null, letter = null, coverLetter = null, bank = null, given = {} } = {}) {
       const packed = async (file) => {
         const bytes = file && await readCv(file);
-        if (!bytes || bytes.byteLength > BROWSER_CV_MAX) return null;
+        if (!bytes || bytes.byteLength > most) return null;
         let binary = '';
         for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
         return { filename: file.filename || 'cv.pdf', type: file.contentType || 'application/pdf', base64: btoa(binary) };

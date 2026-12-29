@@ -33,6 +33,23 @@ async function formQuestionsSave(db, row, asks, at = now()) {
   ]);
 }
 
+// A form asks what somebody answered on another form of this customer while this one was on its way: it has that answer too. Not a second time for the same form:
+// if the answer did not help there, a person looks at it. -> how many of its questions have their answer now
+async function formQuestionsKnown(db, row, asks, { own, kept }) {
+  const known = asks.filter((ask) => ask.keep && !own.has(ask.key) && kept.has(ask.key) && formAnswerFits({ kind: ask.kind, options_json: JSON.stringify(ask.options) }, kept.get(ask.key))).map(({ key }) => key);
+  if (known.length) await run(stmt(db, `UPDATE form_questions SET answer = k.answer, answered_by = k.answered_by, answered_at = k.answered_at FROM (SELECT ask_key, answer, answered_by, answered_at, MAX(answered_at) FROM form_questions
+      WHERE candidate_id = ?2 AND match_id <> ?1 AND keep = 1 AND answered_at IS NOT NULL AND ask_key IN (SELECT value FROM json_each(?3)) GROUP BY ask_key) k
+    WHERE form_questions.match_id = ?1 AND form_questions.ask_key = k.ask_key AND form_questions.answered_at IS NULL`, row.match_id, row.candidate_id, JSON.stringify(known)));
+  return known;
+}
+
+// The whole form is filled in at a computer: what is still open here was typed into the page itself, so nobody is asked any more. The role waits for Submit alone.
+const formQuestionsDone = (db, row, at) => batch(db, [
+  stmt(db, 'DELETE FROM form_questions WHERE match_id = ? AND answered_at IS NULL', row.match_id),
+  stmt(db, `UPDATE applydesk_queue SET state = 'ready-to-apply', reason = NULL, note = 'The form is filled in. Read it, then press Submit.', state_at = ?2, updated_at = ?2 WHERE match_id = ?1 AND state = 'needs-person' AND ${NOT_DELETING} AND ${APPLYDESK_JOB_OPEN}`, row.match_id, at),
+  stmt(db, `UPDATE staff_tasks SET status = 'done', done_at = ?2, updated_at = ?2 WHERE status <> 'done' AND id IN (SELECT task_id FROM applydesk_queue WHERE match_id = ?1 AND state = 'ready-to-apply')`, row.match_id, at),
+]);
+
 // What people answered, for the form of this role: { own, kept, company } as applydeskFormPlan reads it.
 async function formQuestionsGiven(db, row) {
   const [rows, job] = await Promise.all([
@@ -86,6 +103,20 @@ async function formQuestionsAnswer(request, env, user) {
     if (!formAnswerFits(row, text)) fail(422, (row.kind === 'date' ? 'Choose a day from today on: ' : row.kind === 'number' ? 'Write a number: ' : 'Choose one of the answers of the form: ') + row.question);
     answers.set(row.id, { id: row.id, answer: text, keep: row.keep && keep !== false ? 1 : 0, key: row.ask_key });
   }
+  const { saved, matches, back } = await formAnswersPut(db, user, customer, rows, answers, at, cut);
+  // Which forms can go on: every answer is there.
+  const [forms, settings] = await Promise.all([
+    all(stmt(db, `SELECT q.match_id AS matchId, q.taken_by AS takenBy, (SELECT COUNT(*) FROM form_questions f WHERE f.match_id = q.match_id AND f.answered_at IS NULL) AS left,
+        EXISTS (SELECT 1 FROM applydesk_cloud_sessions s WHERE s.match_id = q.match_id AND s.state = 'paused') AS paused
+      FROM applydesk_queue q WHERE q.match_id IN (SELECT value FROM json_each(?1)) ORDER BY q.state_at, q.match_id`, JSON.stringify(matches))), applydeskSettings(db)]);
+  // Somebody who only applies can not drive the cloud browser (staff.mjs): for them the role is simply ready to apply.
+  const mine = (form) => !scope && (user.isOwner || form.takenBy === user.email);
+  const goOn = forms.filter((form) => !form.left && (form.paused || back.has(form.matchId))).map((form) => ({ matchId: form.matchId, how: !settings.cloudLive || !mine(form) ? null : form.paused ? 'continue' : 'start' }));
+  return json({ saved, left: forms.reduce((sum, form) => sum + form.left, 0), goOn });
+}
+
+// Saves what somebody answered: rows are the questions, answers has { id, answer, keep, key } for each of them.
+async function formAnswersPut(db, user, customer, rows, answers, at, cut) {
   // The same question on this customer's other forms has its answer too, where that form offers it.
   const again = new Map([...answers.values()].filter((one) => one.keep).map((one) => [one.key, one.answer]));
   if (again.size) {
@@ -105,16 +136,18 @@ async function formQuestionsAnswer(request, env, user) {
         AND NOT EXISTS (SELECT 1 FROM form_questions o WHERE o.match_id = applydesk_queue.match_id AND o.answered_at IS NULL) RETURNING match_id AS matchId`, list, at, user.email, cut),
     stmt(db, `UPDATE staff_tasks SET status = 'done', done_at = ?2, updated_at = ?2 WHERE status <> 'done' AND id IN (SELECT task_id FROM applydesk_queue WHERE state = 'ready-to-apply' AND state_at = ?2 AND match_id IN ${changed})`, list, at),
   ]);
-  const matches = [...new Set((saved.results || []).map((row) => row.matchId))], back = new Set((ready.results || []).map((row) => row.matchId));
-  // Which forms can go on: every answer is there.
-  const [forms, settings] = await Promise.all([
-    all(stmt(db, `SELECT q.match_id AS matchId, q.taken_by AS takenBy, (SELECT COUNT(*) FROM form_questions f WHERE f.match_id = q.match_id AND f.answered_at IS NULL) AS left,
-        EXISTS (SELECT 1 FROM applydesk_cloud_sessions s WHERE s.match_id = q.match_id AND s.state = 'paused') AS paused
-      FROM applydesk_queue q WHERE q.match_id IN (SELECT value FROM json_each(?1)) ORDER BY q.state_at, q.match_id`, JSON.stringify(matches))), applydeskSettings(db)]);
-  // Somebody who only applies can not drive the cloud browser (staff.mjs): for them the role is simply ready to apply.
-  const mine = (form) => !scope && (user.isOwner || form.takenBy === user.email);
-  const goOn = forms.filter((form) => !form.left && (form.paused || back.has(form.matchId))).map((form) => ({ matchId: form.matchId, how: !settings.cloudLive || !mine(form) ? null : form.paused ? 'continue' : 'start' }));
-  return json({ saved: answers.size, left: forms.reduce((sum, form) => sum + form.left, 0), goOn });
+  return { saved: answers.size, matches: [...new Set((saved.results || []).map((row) => row.matchId))], back: new Set((ready.results || []).map((row) => row.matchId)) };
+}
+// What somebody answered in the ApplyJet window (window-link.mjs), as if they had said it in Operations. Often the question never came this far: they sat there and answered at once.
+async function formAnswersSaid(db, user, row, said, at) {
+  const good = said.filter((one) => !FORM_PRIVATE.test(one.question) && formAnswerFits({ kind: one.kind, options_json: JSON.stringify(one.options) }, one.answer));
+  if (!good.length) return;
+  await run(stmt(db, `INSERT INTO form_questions (id, candidate_id, match_id, ask_key, question, kind, options_json, keep, asked_at)
+    SELECT j.value ->> 'id', ?2, ?1, j.value ->> 'key', j.value ->> 'question', j.value ->> 'kind', j.value -> 'options', j.value ->> 'keep', ?4 FROM json_each(?3) j WHERE true
+    ON CONFLICT(match_id, ask_key) DO UPDATE SET answer = NULL, answered_by = NULL, answered_at = NULL`, row.match_id, row.candidate_id, JSON.stringify(good.map((one) => ({ ...one, id: crypto.randomUUID(), keep: one.keep ? 1 : 0 }))), at));
+  const by = new Map(good.map((one) => [one.key, one]));
+  const rows = (await all(stmt(db, 'SELECT * FROM form_questions WHERE match_id = ? AND answered_at IS NULL', row.match_id))).filter((one) => by.has(one.ask_key));
+  await formAnswersPut(db, user, row.candidate_id, rows, new Map(rows.map((one) => [one.id, { id: one.id, answer: by.get(one.ask_key).answer, keep: one.keep && by.get(one.ask_key).keep ? 1 : 0, key: one.ask_key }])), at, takeCutoff());
 }
 
 // ---------- The answers used again, in the customer's window ----------

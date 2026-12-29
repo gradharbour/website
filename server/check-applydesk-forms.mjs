@@ -17,7 +17,7 @@ import { DatabaseSync } from 'node:sqlite';
 const bundle = new URL('../dist/server/index.js', import.meta.url);
 const probeFile = new URL('../dist/server/forms-probe.mjs', import.meta.url);
 await writeFile(probeFile, (await readFile(bundle, 'utf8')).replace('export default createWorker(',
-  'export const __probe = { plan: applydeskFormPlan, bank: applydeskFormBank, entries: applydeskFormEntries, sourceName: applydeskSourceName,'
+  'export const __probe = { plan: applydeskFormPlan, bank: applydeskFormBank, names: applydeskFormNames, forAi: formForAi, entries: applydeskFormEntries, sourceName: applydeskSourceName,'
   + ' systemOf: applydeskSystemOf, provider: applydeskBrowserProvider, reasons: APPLYDESK_DECLINE_REASONS, cloudInput: applydeskCloudInput };\nexport default createWorker('));
 const { __probe, default: worker } = await import(probeFile.href);
 await rm(probeFile);
@@ -98,15 +98,40 @@ for (const [question, want, why] of [
 for (const [question, details, want, why] of [
   ['Are you over 18?', { educationLevel: 'bachelor', educationYear: new Date().getFullYear() + 1 }, null, 'a degree that is not finished proves nothing'], ['Are you over 18?', { educationLevel: 'certificate', educationYear: 2020 }, null, 'nor does a certificate'],
   ['Are you over 21?', { educationLevel: 'master', educationYear: 2020 }, null, 'another age is another question'],
-  ['Country', { city: 'Dublin', phone: '+353 85 000 0001', visaType: 'stamp-1g' }, 'Ireland', 'an Irish number and an Irish permission'], ['Country', { city: 'Dublin', phone: '+353 85 000 0001', visaType: 'eu-eea-uk' }, null, 'a passport says nothing about where somebody lives'],
+  ['Country', { city: 'Dublin', phone: '+353 85 000 0001', visaType: 'stamp-1g' }, 'Ireland', 'an Irish number and an Irish permission'], ['Country', { city: 'Newtown', phone: '+353 85 000 0001', visaType: 'eu-eea-uk' }, null, 'a passport says nothing about where somebody lives'],
+  ['Country', { city: 'Dublin', phone: '+353 85 000 0001', visaType: 'eu-eea-uk' }, 'Ireland', 'a town in Ireland and an Irish number'], ['Country', { city: 'Dún Laoghaire', phone: '085 000 0001', visaType: 'citizen' }, 'Ireland', 'the number as people in Ireland write it'],
+  ['Country', { city: 'Dublin', phone: '+1 614 555 0100', visaType: 'citizen' }, null, 'there is a Dublin in Ohio too'], ['Country', { city: 'Dublin, Ohio', phone: '085 000 0001', visaType: 'citizen' }, null, 'and this one says so'],
   ['Country', { city: 'Leeds', phone: '+44 7700 900000', visaType: 'stamp-1g' }, null, 'the two do not agree'], ['Country', { phone: '+353 85 000 0001', visaType: 'stamp-1g', locations: 'Dublin, Ireland' }, null, 'where somebody wants to work is not where they live'],
 ]) assert.equal(pick(q('select', question, question === 'Country' ? ['Germany', 'Ireland', 'United Kingdom'] : ['Yes', 'No']), bank(details)), want, question + ': ' + why);
+// Details as people type them: the towns without the country, the number without its code.
+const D = bank({ authorised: 'yes', sponsorship: 'no', visaType: 'citizen', phone: '085 000 0001', city: 'Dublin', locations: 'Dublin, Cork' }), CODES = ['Germany +49', 'Ireland +353', 'United Kingdom +44'];
+const TOWNS = ['Dublin, California, United States', 'Dublin, County Dublin, Ireland', 'Dublin, Georgia, United States'];
+for (const [question, details, want, why] of [
+  [q('radio', 'Are you authorised to work in Ireland?', ['Yes', 'No']), D, 'Yes', 'Dublin and Cork are in Ireland'], [q('radio', 'Are you authorised to work in the UK?', ['Yes', 'No']), D, null, 'and not in the UK'],
+  [q('radio', 'Are you authorised to work in Ireland?', ['Yes', 'No']), bank({ authorised: 'yes', locations: 'London, Leeds', phone: '+44 7700 900000' }), null, 'nobody said a word of Ireland'],
+  [q('radio', 'Are you authorised to work in Ireland?', ['Yes', 'No']), bank({ authorised: 'yes', locations: 'Berlin, Germany; Dublin', phone: '+49 30 000000' }), 'Yes', 'a country named and a town of another'],
+  [q('radio', 'Are you authorised to work in Ireland?', ['Yes', 'No']), bank({ authorised: 'yes', locations: 'Dublin, United States', phone: '+1 614 555 0100' }), null, 'another Dublin'],
+  [q('select', 'Country', CODES), bank({ phone: '085 000 0001', city: 'Dublin, OH' }), null, 'and another'], [q('select', 'Location (City)', TOWNS), D, TOWNS[1], 'the Dublin of this customer'], [q('select', 'Location (City)', TOWNS), bank({ city: 'Dublin', phone: '+1 614 555 0100', locations: 'Dublin, Ohio' }), null, 'no Dublin for sure'],
+  [q('select', 'Country', CODES), D, 'Ireland +353', 'an Irish mobile number of somebody in Dublin'], [q('select', 'Country', CODES), bank({ phone: '085 000 0001', city: 'Passau' }), null, 'the same digits somewhere else'],
+  [q('select', 'Country', CODES), bank({ phone: '00353 85 000 0003', city: 'Galway' }), 'Ireland +353', '00 is a +'],
+]) assert.equal(pick(question, details), want, question.label + ': ' + why);
+for (const [typed, want] of [['+353 (0)85 000 0002', '+353 85 000 0002'], ['+44(0)7700 900000', '+44 7700 900000'], ['00353 85 000 0003', '+353 85 000 0003'], ['085 000 0001', '085 000 0001'], ['(01) 000 0000', '(01) 000 0000'], [' +353 85 000 0001 ', '+353 85 000 0001'], ['', null]])
+  assert.equal(bank({ phone: typed }).phone, want, 'a number that a form takes: ' + typed);
+// First and last name: from the full name where there is only one way to read it. Else a person says it, once for all forms, whatever a form calls the box.
+for (const [full, first, last] of [['Riya Test', 'Riya', 'Test'], ['  Seán  Ó Súilleabháin ', 'Seán', 'Ó Súilleabháin'], ['Ana de Souza', 'Ana', 'de Souza'], ['Conor O\'Brien', 'Conor', 'O\'Brien'], ['Sunita', 'Sunita', undefined],
+  ['Ana de la Cruz', 'Ana', 'de la Cruz'], ['Omar Al Farsi', 'Omar', 'Al Farsi'], ['María de los Ángeles García', undefined, undefined], ['Nguyen Le Anh', undefined, undefined], ['María José García-Márquez', undefined, undefined], ['Sai Teja Reddy Konda', undefined, undefined], ['', undefined, undefined]]) {
+  const fields = Object.fromEntries(__probe.names(full).map(({ key, value }) => [key, value]));
+  assert.deepEqual([fields['full-name'], fields['first-name'], fields['last-name']], [full.trim().replace(/\s+/g, ' ') || undefined, first, last], 'the name ' + full);
+}
+for (const [label, key] of [['First name', 'first-name'], ['Given Name(s) *', 'first-name'], ['Forename', 'first-name'], ['Legal first name', 'first-name'], ['Last Name', 'last-name'], ['Surname *', 'last-name'], ['Family name', 'last-name'], ['Preferred first name', 'w:preferred first name'], ['First name of your manager', 'w:first name of your manager']])
+  assert.deepEqual(one(q('text', label), D).asks.map((ask) => [ask.key, ask.keep, key.startsWith('w:') || __probe.forAi(ask)]), [[key, true, key.startsWith('w:')]], label + ': the AI never makes up a name');
 // What is asked, and what comes back from a person. An answer about one employer stays with that form; consent is asked every time.
 const asked = (question, b = F) => { const [{ keep, kind, options }] = one(question, b).asks; return [kind, keep, options.length]; };
 assert.deepEqual(asked(q('radio', 'Do you hold a forklift licence?', ['Yes', 'No'])), ['choice', true, 2]);
 assert.deepEqual(asked(q('checkboxes', 'Which shifts suit you?', ['Early', 'Late'])), ['choices', true, 2]);
 assert.deepEqual(asked(q('radio', 'Have you worked for our company before?', ['Yes', 'No'])), ['choice', false, 2], 'about this employer: only for this form');
 assert.deepEqual(asked(q('text', 'Why this role?', [], { long: true })), ['long', false, 0]);
+assert.deepEqual([asked(q('text', 'What is your preferred programming language?')), asked(q('text', 'Who referred you?'))], [['text', true, 0], ['text', false, 0]], '"preferred" is no referral: kept for the next form');
 assert.deepEqual(asked(q('checkbox', 'I agree to the privacy notice')), ['consent', false, 0]);
 // No application needs the number of somebody's papers: never asked, never kept, never typed. Its box stays empty, and a form that insists on it is for a person.
 for (const label of ['PPS number', 'Passport number', 'Date of birth', 'IBAN']) {

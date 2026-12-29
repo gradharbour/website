@@ -4,13 +4,16 @@ One window on a computer of the team for all customers. Every customer has a bro
 are filled in while you watch. The work asked for by Akshay on 28 December 2026: "logins can be saved for multiple people, even multiple LinkedIn accounts".
 
 **Where it stands.** The browsers work for everybody on GradHarbour's list. Filling in forms works with three made-up customers and eleven made-up employers
-(`--practice`). For real customers it is built and tested with made-up ones, and off: the switch `windowLive` needs a founder's written OK
-([the link to Operations](#the-link-to-operations)). Nothing here sends anything by itself.
+(`--practice`). For real customers it is built and tested with made-up ones, and off until an owner switches one customer on, with a founder's written OK
+([the link to Operations](#the-link-to-operations)). The first OK: Akshay, 29 December 2026, for their own profile only. Nothing here sends anything by itself.
 
 ## Open it
 
 `gradharbour open`, or **ApplyJet** in the Start menu of Windows. `gradharbour open --practice` opens it with made-up customers: no real customer, no real employer.
 It comes with the program of the computers ([COMPUTERS.md](COMPUTERS.md)), so there is nothing to install.
+
+**No form yet?** The window says what comes first for this customer, each with a button to its place in Operations: real forms switched on (an owner), the facts for the CV confirmed, roles approved, and their CVs
+written (by themselves). After that the roles stand there and **Start all** is at the top. Whoever comes back to the window from Operations sees it at once; the arrow at the top right looks again too.
 
 ## Many accounts, side by side
 
@@ -44,11 +47,17 @@ When a form begins, a browser that is open by hand is closed first, politely. Wh
 | Word | What it means |
 | --- | --- |
 | Working | It fills in. **Stop** stops at once, what stands there stays |
-| Question | Nobody knows the answer: not the saved details, not an earlier answer, and the AI found no proof in the facts. Asked once for all forms of the customer |
+| Question | Nobody knows the answer: not the saved details, not an earlier answer, and the AI found no proof in the facts. Asked once for all forms of the customer, today and later |
 | Your turn | A code from an email, a CAPTCHA, an account or a sign-in. Do it in the browser of the customer, and the form goes on by itself |
 | Submit it | Everything is filled in. Read it and press Submit yourself. The window sees the thank-you page and says **Sent** |
 | Stopped | **Go on** fills in only what is still empty. What a person wrote is never changed |
 | Look here | Something went wrong, in one sentence |
+
+**The CV did not arrive.** A form without its CV or letter stops and says so. Nothing else is ever handed over in its place. A file of more than 2.8 MB is refused too: many employers do not take it either.
+
+**Names and numbers as people write them.** "Riya Test" and "Seán Ó Súilleabháin" have one first and one last name. In a name of three or more words nobody can be sure where the last name begins, so it is
+asked once, and a name of one word asks for the last name. `00353 85 …` and `+353 (0)85 …` go into a form as `+353 85 …`. A mobile number as people in Ireland write it (`085 …`) counts as Irish when the
+customer lives in a town in Ireland (`server/applydesk-forms.mjs`).
 
 **What it filled in** shows every answer and where it comes from: the saved details, you, or the AI with the line of the facts that proves it.
 
@@ -88,20 +97,21 @@ While the window is open, Operations shows its forms at the top of the **Apply q
 | What | How |
 | --- | --- |
 | How far each form is | Every few seconds: working, has a question, needs a person, ready to submit, sent |
-| A question | Answered in Operations or in the window, whichever is first. The form goes on by itself, and the window says who answered |
+| A question | Answered in Operations or in the window, whichever is first. The form goes on by itself, and the window says who answered. An answer from the window is saved in Operations too, and one from another form is used at once |
 | A practice form | Says **Practice**. It is gone after a day |
 | No connection | The window goes on working, says so, and tells Operations later |
 
-**Real roles.** Only while an owner has `windowLive` on (`PUT /api/staff/applydesk/settings`, off by itself; Control > Defaults says how it stands). Then the window lists the roles that are ready to
-apply, have a CV and go through the employer's own form.
+**Real roles.** Only of the customers whom an owner switched on, one by one: Control > the customer > Settings > **Real forms in the ApplyJet window** (`PUT /api/staff/applydesk/window`; the list is `windowFor`,
+empty by itself). Nobody can switch everybody on at once. Control > Defaults says for how many customers it is on. For them the window lists the roles that are ready to
+apply, have a CV and go through the employer's own form. A role of anybody else is refused, whatever a computer asks for: its list, its details, its CV and letter, its answers and a live view.
 Opening one takes it for the person of that computer, as **Take** does. Its questions go to "Forms ask for an answer", its state to the Apply queue, and **Applied** is written when the
 employer's page has said thank you after a person pressed Submit. LinkedIn, Indeed and Glassdoor are not on that list: they stay by hand.
 
 **The computer stays awake** while a form is under way or waits for somebody, until nothing has moved for three hours. The screen may go dark. A laptop still sleeps when its lid is closed or its
 battery runs low, so it stays open and plugged in.
 
-**Switched off again.** Within a few seconds the window stops its real forms, and every live view of one closes. What stands in a form stays there. What a person has already sent is still
-recorded, so that nobody sends it twice.
+**Switched off again.** Within a few seconds the window stops the real forms of this customer, and every live view of one closes. The forms of other customers go on. What stands in a form stays there, and its card says why it stopped. What a person
+sends all the same is still recorded, so that nobody sends it twice.
 
 ## Alerts on your phone
 
@@ -175,13 +185,14 @@ Checks, each of them with made-up people and without the internet:
 | --- | --- |
 | `node server/check-apply-window.mjs` | The packed program with real browsers: 33 forms for three customers, accounts that stay, another AI, every size upright and sideways |
 | `node server/check-window-live.mjs` | Computer, website and "phone" together: a question answered on the phone, a human check and Submit in the live view, an alert that opens its form |
+| `node server/check-window-real.mjs` | Real roles from end to end: three made-up customers with details as people type them, 15 forms, every box and file compared, Submit by a person, what is stored, a missing CV, one switched off, the program opened again |
 | `node server/check-window-link.mjs` | The server's half: who may see what, the switch, answers, alerts, what is deleted when |
 | `python applyjet/tests/test_gradharbour_desk.py` and `test_gradharbour_minds.py` | The program behind the window, and the AIs |
 
-Pictures of all sizes: `PICTURES=<folder>` before the first two.
+Pictures of all sizes: `PICTURES=<folder>` before the first two; the third keeps two of its cards.
 
 ## What comes next
 
-1. **Real applications in this window:** `windowLive`, with a founder's written OK, first for one customer beside a person.
+1. **Real applications in this window:** the first ones for Akshay's own profile, with Akshay beside it. Every further customer needs a founder's written OK.
 2. **The other services** from the same window: outreach by email, and LinkedIn messages, requests, posts and profiles, written here and sent by a person.
 3. **GPT, Grok and Gemini for real customers,** when their makers stand on the privacy notice, and for the CVs.

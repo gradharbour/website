@@ -27,7 +27,7 @@ const FORM_DIVERSITY = /\bgender\b|\bsex\b|pronoun|ethnic|\brace\b|racial|disabi
 // never asked, never kept and never typed by software. An optional box stays empty.
 const FORM_PRIVATE = /social security|\bssn\b|\bpps\b|\bppsn\b|passport (?:no|num)|national insurance|\bnino\b|\biban\b|sort code|bank (?:account|details)|(?:credit|debit) card|date of birth|birth ?da(?:te|y)|\bdob\b/i;
 // About this employer or this role alone, so the answer is never used on another form.
-const FORM_OWN = /\bwhy\b|\bthis (?:role|position|job|company|team|opportunity|vacancy)\b|\bour\b|\bus\b|\bwe\b|worked (?:for|at|with)|previously (?:employed|applied|worked|interviewed)|(?:employed|interviewed) (?:by|at|with)|relative|family member|referr|conflict of interest|non.?compete|cover letter|motivat|interest(?:s|ed)? you/i;
+const FORM_OWN = /\bwhy\b|\bthis (?:role|position|job|company|team|opportunity|vacancy)\b|\bour\b|\bus\b|\bwe\b|worked (?:for|at|with)|previously (?:employed|applied|worked|interviewed)|(?:employed|interviewed) (?:by|at|with)|relative|family member|\breferr|conflict of interest|non.?compete|cover letter|motivat|interest(?:s|ed)? you/i;
 const FORM_RIGHT = /(?:authori[sz]ed|eligible|entitled|permitted|allowed|legally able|right|permission) to (?:live and )?(?:legally )?work|work authori[sz]ation|right to work|legally work/i;
 // The countries a question names, with the code of their phones. EU stands for itself: a permission for one country is not one for all of it.
 const FORM_COUNTRIES = [['Ireland', /(?<!northern )\bireland\b|\bROI\b/i, '353'], ['United Kingdom', /\bunited kingdom\b|\bUK\b|\bgreat britain\b|\bengland\b|\bscotland\b|\bwales\b|\bnorthern ireland\b/i, '44'],
@@ -56,19 +56,31 @@ const formWordsOnly = (text) => formFold(text).replace(/'/g, '').replace(/[^\p{L
 const formToday = () => new Date().toISOString().slice(0, 10);
 const formComing = (date) => (/^\d{4}-\d{2}-\d{2}$/.test(date || '') && date >= formToday() ? date : null);
 
+// People write "Dublin, Cork" and mean the ones in Ireland. Not when a country overseas or a state of the US stands beside it.
+const FORM_IRISH_TOWN = /(?<!\p{L})(?:dublin|d[uú]n laoghaire|cork|galway|limerick|waterford|kilkenny|sligo|athlone|dundalk|drogheda|wexford|wicklow|tralee|killarney|letterkenny|kildare|naas|maynooth|carlow|ennis|mullingar|tullamore|portlaoise|swords|bray|navan|donegal|kerry|mayo|westmeath|meath|louth|laois|offaly|longford|leitrim|roscommon|cavan|monaghan|tipperary|castlebar|shannon)(?!\p{L})/iu;
+const FORM_US_STATE = /\b(?:ohio|california|georgia|texas|virginia|pennsylvania|michigan|new hampshire|new york|massachusetts|connecticut|maryland|ontario|OH|CA|GA|TX|VA|PA|MI|NH|NY|MA|CT|MD|ON)\b/;
+const formIrishTown = (text) => FORM_IRISH_TOWN.test(String(text || '')) && !formCountries(text).some((name) => ['United States', 'Canada', 'Australia', 'New Zealand'].includes(name)) && !FORM_US_STATE.test(String(text).replace(/\b[a-z]{3,}\b/gi, (word) => word.toLowerCase()));
+// A number as a form takes it: "00353" is "+353", and nobody dials the (0) after the code of a country.
+const formPhone = (text) => String(text ?? '').trim().replace(/^00(?=[1-9])/, '+').replace(/^(\+\d{1,3})\s*\(0\)\s*/, '$1 ') || null;
+// The same with the code of its country. A mobile number as people in Ireland write it ("085 ...") has none: it counts as Irish only for somebody in a town of Ireland.
+function formPhoneWhole({ phone, city }) {
+  const digits = String(phone || '').replace(/[^\d+]/g, '').replace(/^00/, '+');
+  return /^08[35679]\d{7}$/.test(digits) && formIrishTown(city) ? '+353' + digits.slice(1) : digits;
+}
 // Where the customer may work, as far as their saved answers name a country: their locations, else their Irish permission, else their phone.
 function formHome(bank) {
   const named = formCountries(bank.places);
+  if (!named.includes('Ireland') && formIrishTown(bank.places)) named.push('Ireland');
   if (named.length) return named;
   if (/^Stamp |Employment Permit$/.test(bank.visa || '')) return ['Ireland'];
-  const phone = String(bank.phone || '').replace(/[^\d+]/g, '').replace(/^00/, '+');
+  const phone = formPhoneWhole(bank);
   return FORM_COUNTRIES.filter(([, , code]) => code && phone.startsWith('+' + code)).map(([name]) => name);
 }
-// The country the customer lives in: written beside their city, else what their phone and their permission both say. Never from where they want to work.
+// The country the customer lives in: written beside their city, else an Irish phone together with an Irish permission or a town in Ireland. Never from where they want to work.
 function formLives(bank) {
   const named = formCountries(bank.city).filter((name) => name !== 'EU')[0];
   if (named || !bank.city) return named;
-  return formHome({ visa: bank.visa })[0] === 'Ireland' && formHome({ phone: bank.phone })[0] === 'Ireland' ? 'Ireland' : undefined;
+  return formPhoneWhole(bank).startsWith('+353') && (formIrishTown(bank.city) || formHome({ visa: bank.visa })[0] === 'Ireland') ? 'Ireland' : undefined;
 }
 // "Authorised to work where you apply" says nothing about a country the customer does not apply in: such a question is asked, once for each country.
 const formAbroad = (bank, words) => formCountries(words).find((name) => !formHome(bank).includes(name)) || null;
@@ -79,7 +91,10 @@ const formSubject = (bank, words) => { const found = FORM_LANGUAGE.exec(words)?.
 // other words), date, amount, year, place, country, dial, heard, decline. Nothing in it: the saved answers do not say it, and a person is asked.
 // key: the name the person's answer is remembered under, when it is not that of the rule; null: under the words of the question.
 const FORM_RULES = [
-  ['dial', /country (?:calling |phone |dial(?:l?ing)? )?code|phone (?:country|code)|dial(?:l?ing)? code|calling code/i, (b) => ({ dial: b.phone })],
+  ['dial', /country (?:calling |phone |dial(?:l?ing)? )?code|phone (?:country|code)|dial(?:l?ing)? code|calling code/i, (b) => ({ dial: formPhoneWhole(b) })],
+  // Said by a person when the full name can be read in more than one way (applydeskFormNames), once for all forms, whatever a form calls the box.
+  ['first-name', /^(?:your |legal )?(?:(?:first|given)[ -]?names?|forenames?)(?: ?\(s\))?$/i, () => ({})],
+  ['last-name', /^(?:your |legal )?(?:(?:last|family)[ -]?names?|surnames?)(?: ?\(s\))?$/i, () => ({})],
   ['visa-until', /(?:visa|permit|permission|stamp|\birp\b|leave to remain|work authori[sz]ation)\b.{0,60}(?:expir|valid until|end date|run out)|expir\w*(?: date)? (?:of|on) (?:your |the )?(?:current )?(?:visa|permit|permission|stamp|irp)/i, (b) => ({ date: formComing(b.visaUntil) })],
   ['sponsorship', /sponsor/i, (b, words) => {
     const needs = { needs: true, no: false }[b.sponsorship], abroad = formAbroad(b, words), right = FORM_RIGHT.test(words);
@@ -152,8 +167,18 @@ function applydeskFormBank(profile = {}) {
   return { authorised: profile.authorised || null, sponsorship: profile.sponsorship || null, relocate: profile.relocate || null,
     drivingLicence: profile.drivingLicence || null, notice: pick(FORM_NOTICE_LABELS, 'noticePeriod'), education: pick(FORM_EDUCATION_LABELS, 'educationLevel'),
     visa: pick(FORM_VISA_LABELS, 'visaType'), diversity: profile.diversity || 'prefer-not',
-    phone: text('phone'), city: text('city'), places: text('locations'), start: text('startDate'), visaUntil: text('visaExpiry'), pay: whole('expectedPay'), minimumPay: whole('minimumPay'),
+    phone: formPhone(profile.phone), city: text('city'), places: text('locations'), start: text('startDate'), visaUntil: text('visaExpiry'), pay: whole('expectedPay'), minimumPay: whole('minimumPay'),
     school: text('educationSchool'), subject: text('educationSubject'), year: whole('educationYear'), modes: text('workModes'), languages: Array.isArray(profile.languages) ? profile.languages : [] };
+}
+
+// The name for the boxes of a form: [{ key, label, value }]. "Riya Test" and "Seán Ó Súilleabháin" read one way only. In "María José García" and "Sai Teja Reddy Konda"
+// nobody but the customer knows where the last name begins, so the two boxes are asked. One word is the first name, and the last name is asked.
+const FORM_LAST_NAME = /^(?:(?:ó|o|ní|ni|nic|mac|mc|de|de la|de los|de las|di|da|do|dos|das|del|della|du|van|van de|van den|van der|von|bin|bint|ibn|al|el|st\.?) )?\S+$/i;
+function applydeskFormNames(full) {
+  const name = String(full ?? '').trim().replace(/\s+/g, ' '), [first, ...rest] = name.split(' ');
+  if (!name) return [];
+  const sure = !rest.length || FORM_LAST_NAME.test(rest.join(' '));
+  return [...(sure && rest.length ? [{ key: 'last-name', label: 'Last name', value: rest.join(' ') }] : []), ...(sure ? [{ key: 'first-name', label: 'First name', value: first }] : []), { key: 'full-name', label: 'Full name', value: name }];
 }
 
 // What is asked: the one question of a longer text. "We do not offer sponsorship. Are you authorised to work here?" asks about the second.

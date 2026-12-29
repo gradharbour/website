@@ -7,6 +7,7 @@
 //   GET /api/staff/candidates/:id/autopilot    -> { autopilot: autopilotState }
 //   PUT /api/staff/candidates/:id/autopilot    body { action: 'start' | 'pause' | 'cap', version, dailyCap? } -> { autopilot }
 //   GET|PUT /api/staff/applydesk/settings      owner, parallel (owners change them; 'ops' reads) -> { settings, version }
+//   PUT     /api/staff/applydesk/window        { customer, on }, owners only: may the ApplyJet window fill in the real forms of this customer?
 //   POST /api/staff/apply-queue/:matchId/decide body { decision: 'approve' | 'decline', reason?, take? } -> { match, item, already? }; a decline needs a reason
 //        (APPLYDESK_DECLINE_REASONS in applydesk-forms.mjs), kept on the match so the cloud run ranks similar roles lower (audit item 56).
 //        take: true with an approve also takes the role, when its posting was seen open in the last 24 hours
@@ -113,7 +114,7 @@ async function applydeskSettings(db) {
   const saved = await crmSetting(db, 'applydesk');
   const parallel = Number.isInteger(saved.parallel) && saved.parallel >= 1 && saved.parallel <= 8 ? saved.parallel : 4;
   return { owner: typeof saved.owner === 'string' && saved.owner ? saved.owner : null,
-    accountAccessLive: saved.accountAccessLive === true, parallel, cloudLive: saved.cloudLive === true, cloudCodes: saved.cloudCodes === true, windowLive: saved.windowLive === true, ownerWhatsapp: typeof saved.ownerWhatsapp === 'string' && saved.ownerWhatsapp ? saved.ownerWhatsapp : null };
+    accountAccessLive: saved.accountAccessLive === true, parallel, cloudLive: saved.cloudLive === true, cloudCodes: saved.cloudCodes === true, windowFor: Array.isArray(saved.windowFor) ? saved.windowFor.filter((id) => typeof id === 'string') : [], ownerWhatsapp: typeof saved.ownerWhatsapp === 'string' && saved.ownerWhatsapp ? saved.ownerWhatsapp : null };
 }
 
 // What stops a customer starting, in plain words, and the state name. Shared by the one-customer view and the Customers list.
@@ -312,7 +313,7 @@ async function applydeskSettingsView(env) {
 }
 
 // The settings as the audit keeps them: the switches and numbers, and only whether the owner's WhatsApp number is set (never the number).
-const applydeskSettingsLog = (value) => ({ owner: value.owner, accountAccessLive: value.accountAccessLive, cloudLive: value.cloudLive, cloudCodes: value.cloudCodes, windowLive: value.windowLive, parallel: value.parallel, ownerWhatsapp: Boolean(value.ownerWhatsapp) });
+const applydeskSettingsLog = (value) => ({ owner: value.owner, accountAccessLive: value.accountAccessLive, cloudLive: value.cloudLive, cloudCodes: value.cloudCodes, parallel: value.parallel, ownerWhatsapp: Boolean(value.ownerWhatsapp) });
 
 async function applydeskSettingsSave(request, env, user) {
   const data = await readJson(request, 2000);
@@ -328,25 +329,41 @@ async function applydeskSettingsSave(request, env, user) {
   if (data.cloudLive !== undefined && typeof data.cloudLive !== 'boolean') fail(422, 'Cloud applying must be on or off.');
   // Codes that a job site emails to the customer, typed by the cloud browser (applydeskCloudCode): off until an owner switches it on.
   if (data.cloudCodes !== undefined && typeof data.cloudCodes !== 'boolean') fail(422, 'Emailed codes must be on or off.');
-  // Forms of real customers in the window on the team's computers (window-link.mjs): off until an owner switches it on.
-  if (data.windowLive !== undefined && typeof data.windowLive !== 'boolean') fail(422, 'The window for real customers must be on or off.');
+  if (data.windowLive !== undefined) fail(422, 'Real forms are switched on for one customer at a time, in the settings of that customer.');
   let ownerWhatsapp = (await applydeskSettings(env.DB)).ownerWhatsapp;
   if (data.ownerWhatsapp !== undefined) {
     ownerWhatsapp = data.ownerWhatsapp === null || data.ownerWhatsapp === '' ? null : waClean(data.ownerWhatsapp);
     if (data.ownerWhatsapp !== null && data.ownerWhatsapp !== '' && !ownerWhatsapp) fail(422, 'Enter the WhatsApp number with its country code.');
   }
   const before = await applydeskSettings(env.DB);
-  const cloudLive = data.cloudLive ?? before.cloudLive, cloudCodes = data.cloudCodes ?? before.cloudCodes, windowLive = data.windowLive ?? before.windowLive;
-  const value = { owner, accountAccessLive, parallel: data.parallel, cloudLive, cloudCodes, windowLive, ownerWhatsapp };
+  const cloudLive = data.cloudLive ?? before.cloudLive, cloudCodes = data.cloudCodes ?? before.cloudCodes;
+  const value = { owner, accountAccessLive, parallel: data.parallel, cloudLive, cloudCodes, ownerWhatsapp };
   const at = now();
   const [saved] = await batch(env.DB, [
     stmt(env.DB, `INSERT INTO crm_settings (key, value, updated_by, updated_at) VALUES ('applydesk', ?1, ?2, ?3)
-      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = excluded.updated_at
+      ON CONFLICT(key) DO UPDATE SET value = json_set(excluded.value, '$.windowFor', json(COALESCE(crm_settings.value -> '$.windowFor', '[]'))), updated_by = excluded.updated_by, updated_at = excluded.updated_at
       WHERE ?4 IS NULL OR crm_settings.updated_at = ?4 RETURNING key`, JSON.stringify(value), user.email, at, data.version ?? null),
     trackActivity(env.DB, 'staff', user, 'Changed ApplyJet settings', 'applydesk', at, { afterWrite: true, details: { before: applydeskSettingsLog(before), after: applydeskSettingsLog(value) } }),
   ]);
   if (!saved.results?.length) fail(409, SETTINGS_STALE);
   return applydeskSettingsView(env);
+}
+
+// The customers whose real forms the ApplyJet window on the team's computers may fill in (window-link.mjs): nobody, until an owner puts one on the list. Only this
+// changes the list, in the database itself, so that no other save brings back a customer who was just taken off.
+async function applydeskWindowFor(request, env, user) {
+  const db = env.DB, { customer, on } = await readJson(request, 2000), at = now();
+  if (typeof customer !== 'string' || !customer || typeof on !== 'boolean') fail(422, 'Send customer, and on as true or false.');
+  const found = await stmt(db, 'SELECT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = c.id) AS deleting FROM candidates c WHERE c.id = ?', customer).first();
+  if (!found) fail(404, 'No customer has this ID.');
+  if (on && found.deleting) fail(409, BLOCK_DELETING);
+  await batch(db, [
+    stmt(db, `INSERT INTO crm_settings (key, value, updated_by, updated_at) SELECT 'applydesk', json_object('windowFor', json_array(?1)), ?2, ?3 WHERE ?4 OR EXISTS (SELECT 1 FROM crm_settings WHERE key = 'applydesk')
+      ON CONFLICT(key) DO UPDATE SET updated_by = excluded.updated_by, updated_at = excluded.updated_at, value = json_set(crm_settings.value, '$.windowFor',
+        json((SELECT json_group_array(value) FROM (SELECT value FROM json_each(crm_settings.value, '$.windowFor') WHERE value <> ?1 UNION ALL SELECT ?1 WHERE ?4))))
+      WHERE ?4 <> EXISTS (SELECT 1 FROM json_each(crm_settings.value, '$.windowFor') WHERE value = ?1)`, customer, user.email, at, Number(on)),
+    trackActivity(db, 'staff', user, 'ApplyJet window: switched real forms ' + (on ? 'on' : 'off'), customer, at, { afterWrite: true, candidateId: customer })]);
+  return json({ customer, on });
 }
 
 // Saying no harms nobody: a role of a customer the team may not act for now (paused, no permission, service ended) can still be
@@ -1391,6 +1408,10 @@ async function applydeskAutopilotRoute(request, env, url, user) {
     if (request.method === 'GET') return applydeskSettingsView(env);
     if (request.method === 'PUT') return applydeskSettingsSave(request, env, user);
     fail(405, 'Use GET or PUT for the ApplyJet settings.');
+  }
+  if (url.pathname === '/api/staff/applydesk/window') {
+    if (request.method !== 'PUT') fail(405, 'Use PUT to switch the real forms of a customer.');
+    return applydeskWindowFor(request, env, user);
   }
   const decide = url.pathname.match(/^\/api\/staff\/apply-queue\/([^/]+)\/decide$/);
   if (decide) {

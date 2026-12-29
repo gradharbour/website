@@ -713,7 +713,7 @@ for (const [path, method] of [[E, 'POST'], [E + '/bulk', 'GET'], [E + '/orders',
 {
   const first = await staff(E + '/defaults');
   assert(calls <= 4, 'defaults: ' + calls);
-  assert.deepEqual([first.own, first.odd, first.toolReads, first.desk, first.spend.version, first.spend.value.cloudRuns], [{}, {}, true, { version: '', team: ['owner@example.com', 'mate@example.com'], cloudLive: false, cloudCodes: false, windowLive: false, accountAccessLive: false }, '', 50]);
+  assert.deepEqual([first.own, first.odd, first.toolReads, first.desk, first.spend.version, first.spend.value.cloudRuns], [{}, {}, true, { version: '', team: ['owner@example.com', 'mate@example.com'], cloudLive: false, cloudCodes: false, windowFor: 0, accountAccessLive: false }, '', 50]);
   assert.deepEqual([first.version, first.changed, first.customer], ['', null, {}]);
   assert.deepEqual(first.team, { autoStart: false, autoConnect: true, autoClose: false, studioOpen: true, remindHours: 4, sameJob: 2, owner: null, parallel: 4, cloudRuns: 50 });
   assert.deepEqual(list.ENGINE_CATALOGUE.map((entry) => entry.key).filter((key) => !first.catalogue.some((entry) => entry.key === key)), ['gh.style'], 'how a CV is written belongs to a template (check-cv-templates.mjs)');

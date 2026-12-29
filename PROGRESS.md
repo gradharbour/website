@@ -236,3 +236,20 @@ Update this checkpoint with branch, commit, test evidence, open questions and PR
 - Found and corrected on the way: Cancel in the file picker closed the whole template; the window Layout could end a page earlier than the PDF; the window stayed open while the program was removed; removing ended with an error line; three test files and the made-up phone numbers of the window were on no list of the updater, so the next ApplyJet would have been stopped there.
 - The new look was opened in Microsoft Word 16 on this computer, once as ApplyJet makes it and once as the window Layout does: one page each, the same lines and the right fonts.
 - Not tried: inspiration CVs of real people made with Canva or LaTeX, a Mac.
+
+## 29 December 2026: real forms in the ApplyJet window, for one customer at a time
+
+- Founder's OK, Akshay, 29 December 2026, in writing: real forms in the ApplyJet window **for Akshay's own profile only**, and Akshay presses Submit on every form. Branch `akshay/window-one-customer`. No migration and no new setting in the host. The program on the computers gets a new version by itself.
+- Before: the switch `windowLive` counted for every customer at once, so it could not be switched on under this OK. Now there is a list of customers, `windowFor`, empty by itself. An owner puts one customer on it in Control > the customer > Settings. A `windowLive` that was saved before counts for nobody.
+- Everybody who is not on the list is refused in every way in: the list of roles, opening one, the CV and the letter, what a computer says about a form, answers and a live view. Switched off again, only the forms of this customer stop. A customer who is deleted leaves the list.
+- Akshay also asked for a rigorous test with real customers' data. `server/check-window-real.mjs` takes three made-up customers with messy, real-looking details from their own log-in to Submit, with the packed program, a Chrome each and employers that write down what they get. It found, all fixed with a test that failed first:
+  - "Start all" stopped every form but one: the server refused a role that nobody had taken yet as "Somebody else has this role now."
+  - A CV that was missing on the server: the form went on, and the employer would have got an error text as the CV. Now it stops and says so. A CV of more than 700 KB was left out without a word: now up to 2.8 MB goes in.
+  - An Irish number without +353 led to three needless questions. Numbers with 00353 or (0) went into forms as typed.
+  - "María José García-Márquez" got "José García-Márquez" as the last name by a guess. Names of three or more words are asked once now.
+  - An answer given at the computer was forgotten when the window closed and stayed open in Operations. It is saved now. A question answered on one form while the next was on its way came twice.
+  - "Preferred ..." was read as "referred": such an answer was asked again on every form.
+  - A form of somebody who was switched off still offered "I press Submit".
+  - An empty window said only "No forms here yet", and Akshay asked where the button to start is. It now shows what comes first, with a button to each place in Operations.
+  - 22 buttons in the settings of a customer were too small on a phone held sideways.
+- Not switched on by this change. After the release an owner switches it on, and the facts of the profile have to be confirmed before a CV is made and a role can show in the window.

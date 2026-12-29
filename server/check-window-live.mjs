@@ -218,6 +218,14 @@ try {
     link({ all: () => [job], pause: ([one]) => { said.push('stopped ' + one.role); one.state = 'new'; }, note() {}, answer() {} }, { names: () => 'x', practice: () => false, changed() {} });
     for (let n = 0; n < 100 && said.length < 2; n += 1) await new Promise((done) => setTimeout(done, 100));
     window.fetch = real; return [...said, ...calls]; })()`), ['stopped made-up-1', 'look ended', true]);
+  // Only one of two customers: the form of that one stops, the other goes on.
+  assert.deepEqual(await there.run(`(async () => {
+    const { link } = await import('/link.js'), real = window.fetch, said = [];
+    const jobs = ['made-up-2', 'made-up-3'].map((role) => ({ id: 'x/' + role, role, person: role, company: 'x', title: 'x', state: 'work', note: '', asks: [], watch: new Map([['olga', () => said.push('look at ' + role + ' ended')]]) }));
+    window.fetch = (path, more) => (path === '/link' && more.body.includes('made-up-2') ? Promise.resolve(Response.json({ on: true, live: true, refused: [{ form: 'made-up-2', why: 'Off.' }], answers: [], looks: [] })) : real(path, more));
+    link({ all: () => jobs, pause: ([one]) => { said.push('stopped ' + one.role); one.state = 'new'; }, note: (one, text) => said.push(one.role + ': ' + text), answer() {} }, { names: () => 'x', practice: () => false, changed() {} });
+    for (let n = 0; n < 100 && said.length < 3; n += 1) await new Promise((done) => setTimeout(done, 100));
+    window.fetch = real; return [...said, jobs[1].state]; })()`), ['made-up-2: Operations: Off.', 'stopped made-up-2', 'look at made-up-2 ended', 'work']);
   step('ended');
 
   // ---------- An alert ----------

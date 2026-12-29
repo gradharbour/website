@@ -65,7 +65,7 @@ const YOU = {
 const FIELDS = { 'first-name': 'First name', 'last-name': 'Last name', 'full-name': 'Name', email: 'Email', phone: 'Phone', linkedin: 'LinkedIn', portfolio: 'Website', city: 'City', 'current-employer': 'Employer now', 'current-title': 'Job title now',
   'notice-period': 'Notice period', 'expected-pay': 'Expected pay', cv: 'CV', 'cover-letter': 'Cover letter' };
 const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
-const STOPPED = 'stopped by a person';
+const STOPPED = 'stopped by a person', FILE_MOST = 2.8e6; // a file goes to the browser as text, a third longer, and desk.py takes 4 MB in one piece
 
 export function office({ changed, box, slots = () => 3 }) {
   const jobs = new Map(), kept = new Map(), hands = new Map(); // hands: customer -> the form that has their browser just now
@@ -87,7 +87,14 @@ export function office({ changed, box, slots = () => 3 }) {
         } finally { await cdp.close(); }
       },
       connect,
-    }, async (file) => new Uint8Array(await (await fetch('/file?' + new URLSearchParams({ person: job.person, role: job.role, kind: file.kind }))).arrayBuffer()));
+    }, async ({ kind }) => {
+      const answer = await fetch('/file?' + new URLSearchParams({ person: job.person, role: job.role, kind })), name = kind === 'cv' ? 'The CV' : 'The cover letter';
+      // An error in words is no file: the employer would get it as the CV.
+      if (!answer.ok) throw new Error(name + ' did not arrive. ' + ((await answer.json().catch(() => null))?.error || 'Is this computer online?'));
+      const bytes = new Uint8Array(await answer.arrayBuffer());
+      if (!bytes.length || bytes.length > FILE_MOST) throw new Error(name + (bytes.length ? ' is too large for a form: ' + (bytes.length / 1e6).toFixed(1) + ' MB.' : ' is empty.') + ' Make a new one in Operations.');
+      return bytes;
+    }, FILE_MOST);
   }
   // One order to the tab of a form, outside of the form filler.
   async function inTab(job, work) {
@@ -201,9 +208,10 @@ export function office({ changed, box, slots = () => 3 }) {
   async function watch() {
     for (;;) {
       await wait(2000);
-      for (const job of [...jobs.values()].filter((one) => one.state === 'ready')) {
+      const filled = (one) => one.print && ['ready', 'stop'].includes(one.state);
+      for (const job of [...jobs.values()].filter(filled)) {
         const now = await inTab(job, async (cdp, tab) => browserEval(cdp, (await browserPage(cdp, tab)).sessionId, BROWSER_PRINT, 5000)).catch(() => null);
-        if (job.state === 'ready' && now && applydeskSubmitConfirmed(job.print, now)) { did(job, 'You sent it. The employer has it'); set(job, 'sent', 'Sent'); }
+        if (filled(job) && now && applydeskSubmitConfirmed(job.print, now)) { did(job, 'You sent it. The employer has it'); set(job, 'sent', 'Sent'); }
       }
     }
   }
@@ -216,7 +224,7 @@ export function office({ changed, box, slots = () => 3 }) {
     roles(people) {
       for (const person of people) for (const role of person.roles) {
         const id = person.id + '/' + role.id;
-        if (!jobs.has(id)) jobs.set(id, { id, person: person.id, role: role.id, company: role.company, title: role.role, url: role.url, board: applydeskIsBoard(null, role.url), state: 'new', note: '', help: '', asks: [], steps: [],
+        if (!jobs.has(id)) jobs.set(id, { id, person: person.id, role: role.id, company: role.company, title: role.role, url: role.url, board: applydeskIsBoard(null, role.url), state: 'new', note: '', help: '', asks: [], steps: [], fresh: [],
           typed: new Map(), own: new Map(), said: new Map(), tried: new Set(), proofs: new Map(), lines: new Set(), watch: new Map(), session: null, tab: null });
       }
       for (const [id, job] of jobs) if (!people.some((one) => one.id === job.person) && !hands.has(job.person)) jobs.delete(id);
@@ -229,10 +237,13 @@ export function office({ changed, box, slots = () => 3 }) {
         else if (hands.get(job.person) === job) { job.stopped = true; job.lines.forEach((one) => one.close()); }
       }
     },
+    // A form that waits for somebody is not wanted any more. If they send it all the same, in the page that still stands there, that is noticed (watch).
+    off(job, why) { set(job, 'stop', why, { help: 'Close its page and do not send it.' }); },
     answer(job, answers, from = '') {
       for (const { ask: one, answer } of answers) {
         job.own.set(one.key, answer); job.said.set(one.key, from || 'you');
         if (one.keep) keptOf(job.person).set(one.key, { question: one.question, answer });
+        if (!from) job.fresh.push({ ...one, answer }); // Operations hears it too (link.js): the next form of this customer has it, on another day as well
         did(job, (from ? 'Answered in ' + from + ': ' : 'You said: ') + one.question + ' ' + answer.split('\n').join(', '));
       }
       queue(job);
