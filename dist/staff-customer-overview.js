@@ -7,7 +7,7 @@ import { chart } from '/staff-charts.js';
 import { newTask, whatsappLink } from '/staff-crm-kit.js';
 import { givesWork, openLeads, whose, workName } from '/staff-give.js';
 import { scorer, scoreText } from '/staff-scores.js';
-import { RUN_STEPS, act, applyStatus, average, chip, copyButton, dayGoalPick, el, engineSave, engineShown, engineStep, facts, fold, later, line, linkedinControl, longDay, note, outLink, part, paying, person,
+import { RUN_STEPS, act, applyStatus, average, chip, copyButton, dayGoalPick, el, engineSave, engineShown, engineStep, facts, fold, later, line, linkedinControl, longDay, note, outLink, part, paying, openMailbox, person,
   plural, reached, shortList, when, words } from '/staff-customer-kit.js';
 
 const DELIVERED = { not_started: 'Not started', in_progress: 'In progress', delivered: 'Delivered' };
@@ -82,9 +82,10 @@ function switches(row, auto) {
 }
 // What happens now, in one line: which computer works for them and at what, what waits for a look, and what only a person can answer.
 function liveText(own, on) {
-  const { nextRun: next, work, ready, needs } = own || {};
+  const { nextRun: next, work, ready, needs, missed } = own || {};
   const now = next?.state === 'now' ? (work?.computer || 'A computer') + ' ' + (RUN_STEPS[work?.step]?.replace(/^./, (first) => first.toLowerCase()) || 'is at work') + (work?.total ? ', ' + (work.done || 0) + ' of ' + work.total : '') + '.'
-    : next?.state === 'asked' ? on ? 'Asked for. A computer begins in a moment.' : 'Asked for. It begins when a computer is on.' : '';
+    : next?.state === 'asked' ? on ? 'Asked for. A computer begins in a moment.' : 'Asked for. It begins when a computer is on.'
+    : next?.state === 'facts' ? 'The CV is read. Confirm its facts once, then the work goes on by itself.' : missed ? 'The last start did nothing. ' + missed : '';
   return [now, ready ? plural(ready, 'job') + (ready === 1 ? ' is' : ' are') + ' ready to look at.' : '', needs ? plural(needs, 'question') + ' for you.' : ''].filter(Boolean).join(' ');
 }
 // The button and what it did stand in Today (press), how it stands and what is missing on a card of its own (box).
@@ -98,7 +99,7 @@ function engine(pane, redraw) {
   const follow = (board) => {
     clearTimeout(timer);
     const own = board?.customers[0], text = liveText(own, board?.tool.on);
-    live.textContent = text;
+    live.replaceChildren(text, ...(own?.nextRun?.state === 'facts' ? [act('Look and confirm', () => pane.go('details', { part: 'Facts for the CV' }), { class: 'button primary compact' })] : []));
     live.hidden = !text;
     if (['now', 'asked'].includes(own?.nextRun?.state)) timer = setTimeout(async () => { if (press.isConnected && !document.hidden) follow(await pane.again('board').catch(() => board)); else if (press.isConnected) follow(board); }, 20000);
   };
@@ -129,7 +130,7 @@ function engine(pane, redraw) {
       }
       said.focus();
     }, { class: 'button ' + (action === 'pause' ? 'secondary' : 'primary') + ' compact' });
-    const run = works && !['now', 'asked'].includes(next?.state) ? act('Run now', async () => {
+    const run = works && !['now', 'asked', 'facts'].includes(next?.state) ? act('Run now', async () => {
       run.disabled = true;
       tell('');
       try {
@@ -161,7 +162,7 @@ function engine(pane, redraw) {
 function dashboard(pane, board, tool) {
   const { row } = pane, [own] = board.customers;
   const leave = (event, detail) => { document.querySelector('.cd-ws').close(); document.dispatchEvent(new CustomEvent(event, { detail })); }; // a task and an email open beside the page
-  const how = { one: true, list: (name, filter, only) => pane.go('jobs', { filter: filter === 'answered' ? 'reply' : filter, only: only && { ...only, name } }), role: (item) => pane.go('jobs', { job: item.role }),
+  const how = { one: true, mailbox: pane.can.has('ops') ? () => openMailbox(pane) : null, list: (name, filter, only) => pane.go('jobs', { filter: filter === 'answered' ? 'reply' : filter, only: only && { ...only, name } }), role: (item) => pane.go('jobs', { job: item.role }),
     task: ({ id }) => leave('gh:open-task', { id }), mail: ({ mail }) => leave('gh:open-task', { id: 'mail-' + mail }) };
   const auto = row.autopilotState || {};
   const next = !tool ? '' : auto.state === 'running' ? nextRunText(own?.nextRun, board.tool.on) : auto.pausedUntil || own?.pausedUntil ? longDay(auto.pausedUntil || own.pausedUntil) : 'Not started';

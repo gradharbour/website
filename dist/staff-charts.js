@@ -2,11 +2,12 @@
 // A column or a row is one button that opens the list of exactly the things it counts (open), so a number can always be checked. One at zero, or
 // one without a list, is no button. Of two parts the second is a part of the first ("Answered" of "Sent"): in columns it stands beside the first,
 // in a lying bar it lies in it. Only two things that hold nothing of each other (apart) are two bars, each with its own list. The colours are
-// --lk-first and --lk-second in staff-look.css. The round button in the head
-// shows the same numbers as a table, where each number of each part is a button too.
+// --lk-first and --lk-second in staff-look.css. The round buttons in the head: one
+// shows the same numbers as a table, where each number of each part is a button too, the other shows the graph large (staff-large.js).
 // All sizes are shares of the place there is, so nothing is measured: a graph that is drawn while its page is hidden is right when it opens.
 import { bindTips, hideTip, showTip } from '/dash-detail.js';
 import { dublinDay, el } from '/staff-crm-kit.js';
+import { largeButton } from '/staff-large.js';
 
 const LABELS_TO = 12; // with more columns than this only the highest number is written
 const listsOpen = new Set(); // graphs whose list somebody opened: they stay open when newer numbers come
@@ -143,5 +144,6 @@ export function chart({ id, title, note = '', parts, rows, open = null, all = nu
   };
   turn();
   const line = told ?? headline(rows, parts, lying, apart);
-  return box(el('div', { class: 'ch-head' }, heading, change), line ? el('p', { class: 'ch-says', text: line }) : null, parts[1] ? el('div', { class: 'ch-keys' }, parts.map(key)) : null, plot, list);
+  const whole = box(el('div', { class: 'ch-head' }, heading, el('div', { class: 'ch-tools' }, change, largeButton(title, () => whole))), line ? el('p', { class: 'ch-says', text: line }) : null, parts[1] ? el('div', { class: 'ch-keys' }, parts.map(key)) : null, plot, list);
+  return whole;
 }

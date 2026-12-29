@@ -633,6 +633,8 @@ const PLAIN = { status: 'submitted', follow: day(2), interview: false, offer: fa
   await read();
   const got = await box(long);
   assert.deepEqual([got.whole, got.answer, got.company], [true, 'interview', 'Zephyr Foods']);
+  // The way to the same email at Gmail, for whoever is signed in to that mailbox there.
+  assert.equal(got.gmail, 'https://mail.google.com/mail/?authuser=' + encodeURIComponent(sql.prepare('SELECT address FROM job_mailboxes WHERE candidate_id = ?').get(got.candidateId).address) + '#all/' + encodeURIComponent(long));
   opened.length = 0;
   const before = everything(), { whole: letter } = await whole(long);
   assert.match(letter.text, /Dear Aoife,.*Bring the purple umbrella\. Choose a time https:\/\/talent\.zephyrfoods\.example\/slots\?a=1&b=2/s);

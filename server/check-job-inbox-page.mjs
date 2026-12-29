@@ -126,6 +126,7 @@ try {
     assert.equal(await seen(page, OPEN), !phone);
     await page.quiet();
     await fits(page, size + ', the list'); await picture(page, size + '-1-list');
+    if (phone) await page.sideways(async (side) => { await fits(page, side + ', the list'); await picture(page, side + '-1-list'); });
     // ---------- 2. The whole email ----------
     const before = opened.length;
     await page.click(LIST + ' button', 'Northwind');
@@ -139,6 +140,10 @@ try {
     assert.equal(await page.run('document.activeElement.tagName'), 'H3', 'the keyboard is at the email');
     await page.quiet();
     await fits(page, size + ', the email'); await picture(page, size + '-2-email');
+    if (phone) await page.sideways(async (side) => { await fits(page, side + ', the email'); await picture(page, side + '-2-email'); });
+    // The way to the same email at Gmail stands beside the answers.
+    assert.match(await page.run(`document.querySelector('${OPEN} a[href^="https://mail.google.com/"]').href`), /\?authuser=aoife\.jobs%40gmail\.com#all\/./);
+    await page.run(`document.querySelector('${OPEN} a[href^="https://mail.google.com/"]').scrollIntoView({ block: 'center' })`); await page.quiet(); await picture(page, size + '-2-answers');
     // ---------- 3. One press answers it ----------
     if (!phone) {
       await page.click(OPEN + ' .em-answers button', 'No');
@@ -181,13 +186,14 @@ try {
     assert.deepEqual(await rows(page), ['Contoso', 'Tailspin'], 'and what was looked for stays');
     // ---------- 7. From a customer to their emails ----------
     await page.run("location.hash = '#customers?customer=aoife&tab=account'");
-    await page.until("sight('.cd-ws a', 'Read the job emails')", 'the way to the emails');
+    await page.until("sight('.cd-ws a', 'Open mailbox')", 'the way to the emails');
     await page.run("document.querySelector('.cd-ws a[href^=\"#employer-emails\"]').scrollIntoView({ block: 'center' })"); await page.quiet(); await picture(page, size + '-4-customer');
     assert.deepEqual(await page.run("[...document.querySelectorAll('.cd-ws .button.primary')].filter((node) => node.checkVisibility() && node.textContent === 'Use forwarding').length"), 0, 'a Gmail that is connected needs no forwarding');
-    await page.click('.cd-ws a', 'Read the job emails');
+    await page.click('.cd-ws a', 'Open mailbox');
     await page.until(`document.querySelector('#employer-emails-only').checkVisibility() && document.querySelectorAll('${LIST} button').length === 2`, 'only this customer');
     assert.match(await page.run(words('#employer-emails-only')), /^Only the emails of Aoife Byrne\. /);
     assert.equal(await page.run("Boolean(document.querySelector('.cd-ws')?.open)"), false, 'the window is closed');
+    assert.equal(await page.run("document.querySelector('#employer-emails-only a').href"), 'https://mail.google.com/mail/?authuser=aoife.jobs%40gmail.com#inbox');
     await page.click('#employer-emails-only button', 'Show everybody');
     await page.until(`document.querySelectorAll('${LIST} button').length === 40`, 'everybody again');
     // A customer who is not connected: the email with the button goes by itself, and no steps for Cloudflare.

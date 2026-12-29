@@ -140,7 +140,7 @@ const processors = { 'api.anthropic.com': 'Anthropic', 'graph.facebook.com': 'Me
 const noPersonalData = {
   'boards-api.greenhouse.io': 'reads public job listings', 'job-boards.greenhouse.io': 'links to public job listings',
   'job-boards': "an employer's application page (\"the employer's application provider\" on the pages)",
-  'cloudflare-dns.com': 'looks up a company domain (Cloudflare, named)', 'wa.me': 'a link the visitor opens', 'www.linkedin.com': 'a link',
+  'cloudflare-dns.com': 'looks up a company domain (Cloudflare, named)', 'wa.me': 'a link the visitor opens', 'mail.google.com': "a link the team opens to a customer's own Gmail: it holds only the address of that Gmail, and Google is named", 'www.linkedin.com': 'a link',
   'www.irishimmigration.ie': 'a link in an email', 'agent.internal': 'an internal address',
   'fake.host': 'an internal address',
 };
