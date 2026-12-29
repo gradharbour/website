@@ -3,11 +3,6 @@
   const form = document.getElementById('fit-check-form');
   if (!form) return;
   const config = window.GH_FUNNEL || { services: [] };
-  const visas = {
-    IE: [['Stamp 2', 'I am studying in Ireland'], ['Stamp 1G', 'I have graduated and can work'], ['Stamp 1', 'I hold an employment permit'],
-      ['Stamp 4', 'I can work without a permit'], ['EU/Irish/UK citizen', 'EU, EEA, Swiss, UK or Irish citizen'],
-      ['I live outside Ireland', 'I live in another country'], ['Not sure', 'I am not sure']],
-  };
   const steps = [...form.querySelectorAll('.gh-quiz-step')];
   const error = document.getElementById('fit-error');
   const back = document.getElementById('fit-back');
@@ -78,7 +73,6 @@
     draftNote(true);
     const answers = { ...(kept || {}), ...(tab || {}) };
     const pick = (name) => { const input = form.querySelector('input[name="' + name + '"][value="' + CSS.escape(String(answers[name] || '')) + '"]'); if (input) input.checked = true; };
-    renderVisas();
     pick('visaType');
     pick('blocker');
     for (const name of ['permissionEnd', 'graduationDate', 'targetRole', 'name', 'email', 'phone']) {
@@ -89,20 +83,6 @@
     let reached = 0;
     while (reached < resume && !problem(reached)) reached++;
     return skipped(reached) ? reached + 1 : reached;
-  }
-
-  function renderVisas() {
-    const box = document.getElementById('fit-visa-options');
-    const previous = checked('visaType');
-    box.replaceChildren(...visas.IE.map(([option, hint]) => {
-      const label = document.createElement('label');
-      const input = Object.assign(document.createElement('input'), { type: 'radio', name: 'visaType', value: option, checked: option === previous });
-      const text = document.createElement('span');
-      text.append(option === 'EU/Irish/UK citizen' ? 'Citizen or settled' : option === 'Not sure' ? 'I am not sure' : option);
-      if (option !== 'Not sure') text.append(Object.assign(document.createElement('small'), { textContent: hint }));
-      label.append(input, text);
-      return label;
-    }));
   }
 
   function problem(index) {
@@ -179,7 +159,7 @@
   form.addEventListener('change', (event) => { if (event.target.name === 'visaType') mark(); remember(); });
   form.addEventListener('input', remember);
   back.addEventListener('click', () => { const to = Math.max(0, step - 1); show(skipped(to) ? to - 1 : to); remember(); });
-  document.getElementById('fit-restart')?.addEventListener('click', () => { forget(); requestId = ''; form.reset(); renderVisas(); show(0); });
+  document.getElementById('fit-restart')?.addEventListener('click', () => { forget(); requestId = ''; form.reset(); show(0); });
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const issue = problem(step);
@@ -210,7 +190,6 @@
     }
   });
   form.hidden = false;
-  renderVisas();
   const resumeAt = restore();
   if (resumeAt > 0) show(resumeAt);
 })();

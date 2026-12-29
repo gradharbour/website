@@ -90,7 +90,15 @@
             <h2 tabindex="-1">What is your visa or citizenship status?</h2>
             <p class="contact-field-help">Choose the closest option, as you understand it. "I am not sure" is fine.</p>
             <p class="contact-field-help">Why we ask: your status and dates show how much time you have to find a job, so we can suggest the right service. We do not check them or give immigration advice.</p>
-            <div class="gh-quiz-options" id="fit-visa-options"></div>
+            <div class="gh-quiz-options">
+              <label><input type="radio" name="visaType" value="Stamp 2"><span>Stamp 2<small>I am studying in Ireland</small></span></label>
+              <label><input type="radio" name="visaType" value="Stamp 1G"><span>Stamp 1G<small>I have graduated and can work</small></span></label>
+              <label><input type="radio" name="visaType" value="Stamp 1"><span>Stamp 1<small>I hold an employment permit</small></span></label>
+              <label><input type="radio" name="visaType" value="Stamp 4"><span>Stamp 4<small>I can work without a permit</small></span></label>
+              <label><input type="radio" name="visaType" value="EU/Irish/UK citizen"><span>Citizen or settled<small>EU, EEA, Swiss, UK or Irish citizen</small></span></label>
+              <label><input type="radio" name="visaType" value="I live outside Ireland"><span>I live outside Ireland<small>I live in another country</small></span></label>
+              <label><input type="radio" name="visaType" value="Not sure"><span>I am not sure</span></label>
+            </div>
           </fieldset>
           <fieldset class="gh-quiz-step" data-step="1" hidden>
             <h2 tabindex="-1">What dates are you working with?</h2>

@@ -411,6 +411,8 @@ body.gh-public.gh-v3 .v3-doc > :is(p, ul, ol, nav, section:not(.v3-card)) { max-
 html[data-theme] body.gh-public.gh-v3 .gh-faq-search[hidden] { display: grid !important; visibility: hidden; }
 /* The booking form keeps its space until book-call.js shows it; once a booking is confirmed or managed it really hides. */
 html[data-theme] body.gh-public.gh-v3 .gh-book-card:not(:has(#call-confirmed:not([hidden]), #call-manage:not([hidden]))) #intro-call-form[hidden] { display: grid !important; visibility: hidden; }
+/* The fit check keeps the room of its first question until fit-check.js shows it; when the reading takes its place it really hides. */
+html[data-theme] body.gh-public.gh-v3 .gh-book-card:not(:has(#fit-result:not([hidden]))) #fit-check-form[hidden] { display: grid !important; visibility: hidden; }
 body.gh-public.gh-v3 .gh-book-card .gh-slot-grid.gh-soonest:empty { min-height: 159px; }
 body.gh-public.gh-v3 .gh-book-card .gh-slot-days:empty { min-height: 60px; }
 body.gh-public.gh-v3 .gh-book-card .gh-slot-grid:not(.gh-soonest):empty { min-height: 214px; }
