@@ -542,15 +542,20 @@ async function queueAdvertsClosed(list, items) {
 // atsLimits: the goal and the lowest score an ATS Hound score is judged by here, the same as in the panel of the CV (cvPanel, cv-panel.mjs).
 async function queueShown(db, items, others = []) {
   const { list } = readTogether(db), scored = items.filter((item) => item.atsKind === 'ats-hound').map((item) => item.candidateId);
-  const [eligible, adverts, limits, full, days] = await Promise.all([applydeskEligibleFor(db, [...items.map((item) => item.candidateId), ...others]), queueAdvertsClosed(list, items), scored.length ? cvLimitsFor(list, scored) : null,
-    employerFull(list, items.filter((item) => item.state === 'ready-to-decide' && !item.cvId)),
-    roleDays(list, items.filter((item) => ['applied', 'reply'].includes(item.state)).map((item) => item.matchId))]);
+  const noCv = items.filter((item) => item.state === 'ready-to-decide' && !item.cvId);
+  const [eligible, adverts, limits, full, days, facts] = await Promise.all([applydeskEligibleFor(db, [...items.map((item) => item.candidateId), ...others]), queueAdvertsClosed(list, items), scored.length ? cvLimitsFor(list, scored) : null,
+    employerFull(list, noCv),
+    roleDays(list, items.filter((item) => ['applied', 'reply'].includes(item.state)).map((item) => item.matchId)),
+    noCv.length ? list('SELECT candidate_id AS id FROM customer_facts WHERE candidate_id IN (SELECT value FROM json_each(?1)) AND draft_text IS NOT NULL AND confirmed_text IS NULL', JSON.stringify([...new Set(noCv.map((item) => item.candidateId))])) : []]);
+  const unread = new Set(facts.map((row) => row.id));
   // A role still open in the queue although it was stopped (rows from before QA 23 Dec 2026) says so; its holder or an owner can close it.
   for (const item of items) {
     const own = item.atsKind === 'ats-hound' && limits.get(item.candidateId);
     item.advertClosedAt = adverts.get(item.matchId) ?? null;
     Object.assign(item, days.get(item.matchId));
-    item.employerFull = full.get(item.matchId); // why its CV is not written yet
+    // Why its CV is not written yet: too many open at this employer, or nobody has confirmed the facts.
+    item.employerFull = full.get(item.matchId);
+    item.factsWait = (item.state === 'ready-to-decide' && !item.cvId && unread.has(item.candidateId)) || undefined;
     item.atsLimits = own ? { goal: item.atsGoal ?? own.goal, lowest: own.lowest } : null;
     item.blocked = (QUEUE_OPEN.includes(item.state) && APPLYDESK_STOPPED[item.stoppedBy]) || (eligible.get(item.candidateId)?.reason ?? null);
     item.stoppedBy = item.atsGoal = undefined;
@@ -560,12 +565,16 @@ async function queueShown(db, items, others = []) {
 
 // The queue as the page reads it: the first rows of every state in one call, or the next ones of one state. With 2,000 roles waiting nobody
 // reads them all, so the filter, the order and the search are done here. Work to do comes with the longest waiting first or as it is asked for,
-// finished roles always with the newest first (QA 23 and 24 Dec 2026). The two scorers of a CV are never compared: ATS Hound first, then the share
+// finished roles always with the newest first (QA 23 and 24 Dec 2026). Customers nobody may work for now stand last in every order, and with the longest waiting
+// first a role that has its CV stands before one that has none, because nothing is approved without it (Akshay, 29 Dec 2026).
+// The two scorers of a CV are never compared: ATS Hound first, then the share
 // of the advert's words. Finished roles only ever become more, so they are never all read (an index holds them in order) and they are counted up to
 // QUEUE_COUNTED: 1001 means more than 1,000. The roles still to do, and a search, are read whole.
 const QUEUE_ROWS = 200; // the most rows of a state in one answer, and what comes when the caller does not say
 const QUEUE_COUNTED = 1000;
 const QUEUE_SORTS = { wait: '', fit: 'fitScore IS NULL, fitScore DESC,', cv: "atsScore IS NULL, atsKind <> 'ats-hound', atsScore DESC," };
+const QUEUE_PAUSED = `q.candidate_id IN (SELECT candidate_id FROM applydesk_autopilot WHERE running <> 1 AND started_at IS NOT NULL UNION ALL SELECT candidate_id FROM application_permissions WHERE mode <> 'active')`;
+const queueOrder = (state, sort) => (!QUEUE_OPEN.includes(state) ? 'q.state_at DESC' : QUEUE_PAUSED + ', ' + (sort === 'wait' && state === 'ready-to-decide' ? 'm.review_cv_id IS NULL, ' : QUEUE_SORTS[sort]) + ' q.state_at');
 const QUEUE_READ_ORDER = ['needs-person', ...QUEUE_STATES.filter((state) => state !== 'needs-person')]; // a person needed: before all the rest
 
 // The roles still to do, for each customer and state: how many there are (n), and how many of them wait for a person while nobody holds them and
@@ -614,7 +623,7 @@ async function applydeskQueueList(db, asked, whose = null, scope = null) {
     state ? null : list(`SELECT c.id, COALESCE(${CUSTOMER_NAME}, c.email) AS name FROM candidates c ${CUSTOMER_NAME_JOINS}
       WHERE EXISTS (SELECT 1 FROM applydesk_queue q WHERE q.candidate_id = c.id${queueWithin(scope, 1)}) AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = c.id)`, ...queueScope(scope)),
     ...(state ? [state] : QUEUE_READ_ORDER).map((name) => list(`${QUEUE_ITEM} AND q.state = ?2${only(5)}
-      ORDER BY ${QUEUE_OPEN.includes(name) ? QUEUE_SORTS[sort] + ' q.state_at' : 'q.state_at DESC'}, q.match_id LIMIT ?3 OFFSET ?4`, takeCutoff(), name, limit, from, ...values)),
+      ORDER BY ${queueOrder(name, sort)}, q.match_id LIMIT ?3 OFFSET ?4`, takeCutoff(), name, limit, from, ...values)),
   ]);
   const counts = Object.fromEntries(QUEUE_STATES.map((name) => [name, 0])), open = new Map(), seen = openCutoff();
   for (const row of values.length ? counted : [...todo, ...counted]) counts[row.state] += row.n;

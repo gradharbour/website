@@ -103,7 +103,7 @@ class Window(unittest.TestCase):
     def test_roles_of_a_customer(self):
         """a real role comes from GradHarbour, only while it gives it. Its facts stay in this program, and only they answer a question"""
         role = {"id": "m-1", "company": "Aldermoor", "role": "Analyst", "url": "https://jobs.example.com/1"}
-        first = {"id": "c-omar", "on": False, "facts": "check", "decide": 18, "cv": 0, "ready": 0, "board": 0}
+        first = {"id": "c-omar", "on": False, "facts": "check", "decide": 18, "write": 17, "cv": 0, "ready": 0, "board": 11}
         self.site.update({"": (200, {"live": True, "people": [{"id": "c-nora", "roles": [role]}], "next": [first]}), "/roles/m-1/cv": (200, b"%PDF-made-up"),
                           "/roles/m-1/open": (200, {"fields": [{"key": "first-name", "value": "Nora"}], "facts": {"facts": "- Python", "advert": "Reports", "known": [["Q", "A"]]}})})
         window = self.desk()
@@ -163,7 +163,7 @@ class Window(unittest.TestCase):
             with self.assertRaisesRegex(desk.Busy, "not connected"):
                 window.do("operations", {"person": "c-nora", "page": "prompts"})
         self.assertEqual(went, [base + "control?view=rules", base + "control?view=rules&page=templates", base + "customers?customer=c-nora&tab=resume",
-                                base + "control?settings=c-nora", base + "customers?customer=c-nora&tab=details", base + "customers?customer=c-nora&tab=jobs"])
+                                base + "control?settings=c-nora", base + "customers?customer=c-nora&tab=details&part=facts", base + "apply-queue?customer=c-nora"])
 
     def test_awake(self):
         """the computer stays awake while the window says that a form is under way, and no longer than that"""

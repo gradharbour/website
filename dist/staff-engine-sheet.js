@@ -132,7 +132,7 @@ export async function openSettings({ id, name = '', opener = null, tab = 'search
       save({}, on ? 'Switched off. An open form stops within seconds.' : 'Switched on. Roles that are ready show in the ApplyJet window.',
         () => api('/api/staff/applydesk/window', { method: 'PUT', data: { customer: id, on: !on } }).then(() => ({ ...model, realForms: { on: !on, mayChange } })));
     };
-    return el('p', { class: 'es-line' }, el('span', { text: 'Real forms in the ApplyJet window: ' + (on ? 'on' : 'off') }), mayChange ? el('button', { type: 'button', class: 'gh-link-button', 'data-id': 'window', text: on ? 'Switch off' : 'Switch on', onclick: change }) : null);
+    return el('p', { class: 'es-line' }, el('span', { text: 'Real forms in the ApplyJet window: ' + (on ? 'on' : 'off') + (mayChange ? '' : '. Only an owner can switch them ' + (on ? 'off.' : 'on.')) }), mayChange ? el('button', { type: 'button', class: 'gh-link-button', 'data-id': 'window', text: on ? 'Switch off' : 'Switch on', onclick: change }) : null);
   }
   const leaveFor = (detail) => { closeSheet(); openCustomer({ id, email: model.customer.email, ...detail }); };
   function head() {

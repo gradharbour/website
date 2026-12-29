@@ -167,15 +167,18 @@ async function windowAlert(env, agent, at) {
 }
 
 // ---------- The real roles for a window ----------
-// What comes first, for whoever has no form there yet: is the customer switched on, are the facts confirmed, how many roles wait for a decision or a CV, how many
-// are ready, and how many of those are on a job site, where a person applies by hand. Numbers, never a role, for the same customers as agentRoster.
+// What comes first, for whoever has no form there yet: is the customer switched on, are the facts confirmed, how many roles are to be decided (decide), how many of
+// those have no CV yet (write; the CV comes before Approve), approved without a CV (cv), ready, and how many of all of these are on a job site, where a person applies
+// by hand (board). A job site is known by its link too, as in applydeskIsBoard. Numbers, never a role, for the same customers as agentRoster.
+const BOARD_LINKS = "(m.url LIKE '%linkedin.%' OR m.url LIKE '%indeed.%' OR m.url LIKE '%glassdoor.%')";
 const windowNext = async (db, chosen) => (await all(stmt(db, `SELECT p.candidate_id AS id, CASE WHEN f.confirmed_text IS NOT NULL THEN 'confirmed' WHEN f.draft_text IS NOT NULL THEN 'check' ELSE 'none' END AS facts,
-    COUNT(CASE WHEN q.state = 'ready-to-decide' THEN 1 END) AS decide, COUNT(CASE WHEN q.state = 'ready-to-apply' AND m.review_cv_id IS NULL THEN 1 END) AS cv,
-    COUNT(CASE WHEN q.state = 'ready-to-apply' AND m.review_cv_id IS NOT NULL THEN 1 END) AS ready, COUNT(CASE WHEN q.state = 'ready-to-apply' AND m.review_cv_id IS NOT NULL AND q.route = 'job-board' THEN 1 END) AS board
+    COUNT(CASE WHEN q.state = 'ready-to-decide' THEN 1 END) AS decide, COUNT(CASE WHEN q.state = 'ready-to-decide' AND m.review_cv_id IS NULL THEN 1 END) AS write,
+    COUNT(CASE WHEN q.state = 'ready-to-apply' AND m.review_cv_id IS NULL THEN 1 END) AS cv, COUNT(CASE WHEN q.state = 'ready-to-apply' AND m.review_cv_id IS NOT NULL THEN 1 END) AS ready,
+    json_group_array(CASE WHEN q.state IN ('ready-to-decide', 'ready-to-apply') THEN CASE WHEN q.route = 'job-board' THEN 'job-board' WHEN ${BOARD_LINKS} THEN m.url END END) AS links
   FROM application_permissions p LEFT JOIN customer_facts f ON f.candidate_id = p.candidate_id
   LEFT JOIN (applydesk_queue q JOIN matches m ON m.id = q.match_id AND m.closed_at IS NULL AND m.withdrawn_at IS NULL) ON q.candidate_id = p.candidate_id
   WHERE p.mode = 'active' AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = p.candidate_id) GROUP BY p.candidate_id ORDER BY p.candidate_id`)))
-  .map(({ id, ...row }) => ({ id, on: chosen.includes(id), ...row }));
+  .map(({ id, links, ...row }) => ({ id, on: chosen.includes(id), ...row, board: JSON.parse(links).filter((link) => link && applydeskIsBoard(link)).length }));
 
 async function windowWork(env, agent) {
   const db = env.DB;

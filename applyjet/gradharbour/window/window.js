@@ -149,15 +149,20 @@ function inside(job, person) {
 // No form yet: what comes first, with a button to its place in Operations (windowNext in server/window-link.mjs).
 function firstSteps(person) {
   const { next } = person, name = person.name.split(' ')[0];
-  if (!next) return make('div', { class: 'card empty' }, make('h2', { text: 'No form is ready yet' }), make('p', { text: 'Approve a role in Operations. When its CV is written, it stands here with a button to start.' }));
-  const step = (title, done, text, page) => make('div', { class: 'row', 'data-done': done ? 'yes' : 'no' }, make('span', { class: 'tick', 'aria-hidden': 'true', text: done ? '✓' : '' }), make('div', {}, make('b', { text: title }), make('div', { class: 'small', text })),
-    done || !page ? null : button('Open', 'soft', press(async () => { await ask('operations', { person: person.id, page }); toast('It is open in your browser.'); }), { 'aria-label': title + ': open it in Operations' }));
-  const facts = next.facts === 'confirmed', chosen = next.cv + next.ready;
+  if (!next) return make('div', { class: 'card empty' }, make('h2', { text: 'No form is ready yet' }), make('p', { text: 'When the CV of a role is written and you approve it in Operations, it stands here with a button to start.' }));
+  let first = true;
+  const step = (title, done, text, page) => {
+    const open = page && button('Open', first ? 'main' : 'soft', press(async () => { await ask('operations', { person: person.id, page }); toast('It is open in your browser.'); }), { 'aria-label': title + ': open it in Operations' });
+    if (open) first = false;
+    return make('div', { class: 'row', 'data-done': done ? 'yes' : 'no' }, make('span', { class: 'tick', 'aria-hidden': 'true', text: done ? '✓' : '' }), make('div', {}, make('b', { text: title }), make('div', { class: 'small', text })), open || null);
+  };
+  // Nothing is approved without its CV, and no CV is written before the facts are confirmed.
+  const facts = next.facts === 'confirmed', none = next.write ?? 0, waiting = next.decide - none, coming = none + next.cv, written = waiting + next.ready;
   return make('div', { class: 'card steps' }, make('h2', { text: 'What comes first' }), make('p', { class: 'small', text: 'When all four are done, each role stands here and the button to start is at the top.' }),
-    step('Real forms', next.on, next.on ? 'Switched on for ' + name : 'Switched off. An owner of GradHarbour switches them on for ' + name + '.', 'switch'),
-    step('Facts for the CV', facts, facts ? 'Confirmed' : next.facts === 'check' ? 'Read them once and press Confirm. No CV is written before that.' : 'Not there yet. They are made from the customer’s own CV and details.', 'facts'),
-    step('Roles', chosen, (next.decide ? many(next.decide, 'role waits', 'roles wait') + ' for Approve or Decline' : chosen ? '' : 'None is waiting. New ones are found by themselves.') + (chosen ? (next.decide ? '. ' : '') + many(chosen, 'role') + ' approved' : ''), 'roles'),
-    step('CVs', next.ready, next.ready ? many(next.ready, 'CV') + ' written' : next.cv ? 'Being written for ' + many(next.cv, 'role') : 'Written by themselves for the roles you approve'),
+    step('Facts for the CV', facts, facts ? 'Confirmed' : next.facts === 'check' ? 'Read them once and press Confirm. The CVs are written after that.' : 'Not there yet. They are made from the customer’s own CV and details.', !facts && 'facts'),
+    step('CVs', written, !written && !coming ? 'No role is waiting. New ones are found by themselves.' : (written ? many(written, 'CV') + ' written' + (coming ? ', ' + coming + ' to come' : '') : many(coming, 'CV') + ' to come') + (!coming ? '' : facts ? '. They are written by themselves.' : ' when the facts are confirmed')),
+    step('Approve the roles', next.ready, [waiting && many(waiting, 'role waits', 'roles wait') + ' for Approve or Decline', next.ready && many(next.ready, 'role') + ' approved'].filter(Boolean).join('. ') || 'You approve each role when its CV is there.', waiting && 'roles'),
+    step('Real forms', next.on, next.on ? 'Switched on for ' + name : 'Switched off. An owner of GradHarbour switches them on for ' + name + '.', !next.on && 'switch'),
     next.board ? make('p', { class: 'small', text: many(next.board, 'role is', 'roles are') + ' on a job site such as LinkedIn. A person applies there by hand, from the Apply queue.' }) : null);
 }
 function applications(person) {
@@ -203,12 +208,17 @@ function bars() {
     ...mails.map((mail) => note('Practice email from ' + mail.company + ': your code is ' + mail.code, 'mail', button('Done', 'soft', () => { mails = mails.filter((one) => one !== mail); draw(); }))),
   ].filter(Boolean));
 }
-let planned = false;
+// While a button is held down nothing is drawn: the button would be replaced by a new one between press and release, and the press would be lost.
+let planned = false, held = false, missed = false;
+addEventListener('pointerdown', () => { held = true; }, true);
+for (const end of ['pointerup', 'pointercancel', 'blur']) addEventListener(end, () => setTimeout(() => { held = false; if (missed) draw(); }, 60), true); // the click comes right after
 function draw() {
   if (planned) return;
   planned = true;
   requestAnimationFrame(() => {
     planned = false;
+    missed = held;
+    if (held) return;
     document.body.classList.toggle('in', Boolean(chosen));
     $('mode').hidden = !now.practice;
     $('mind-name').textContent = now.mind ? ': ' + now.mind.label : '';
