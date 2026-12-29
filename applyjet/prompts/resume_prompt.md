@@ -294,8 +294,8 @@ Company | Location | Month Year – Month Year
 ## Key Optimizations Summary   (optional notes: fit table, keyword map, gaps; stays in the .md, never printed)
 ```
 
-### 14.1 The layouts with a headline (templates GradHarbour and Recruiter)
-`python tools/docstyle.py` says how resumes look now. When it prints "the job title first with the dates" (GradHarbour), write the .md as above and put one line above its first section: `Headline: <the direction in 3-7 words>` (not for a customer of GradHarbour: there the builder writes it). Nothing else changes.
+### 14.1 The layouts with a headline
+`python tools/docstyle.py` says how resumes look now. When it prints "the job title first with the dates", write the .md as above and put one line above its first section: `Headline: <the direction in 3-7 words>`. Leave it out when the rules of the team say that the builder writes it. Nothing else changes.
 
 When it prints "the company first" (Recruiter), write the .md with the same job headings as above (the builder turns them round) and with three differences:
 ```

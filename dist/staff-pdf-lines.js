@@ -99,14 +99,14 @@ export async function pdfLines(bytes) {
         const under = look.rules.filter((rule) => rule.y < row.y + 1 && rule.y > row.y - row.size * 1.1 && rule.x > row.x - 40 && rule.x < row.x + row.room).reduce((sum, rule) => sum + rule.long, 0) > row.room * .4;
         if (on) { last.text += ' ' + row.text; last.low = row.y; last.end = row.end; last.final = row.final; last.rule ||= under; heights.push([Math.round(down / (row.size * (HIGH[row.font] || 1.15)) * 50) / 50, 1]); continue; }
         const middle = (row.x + row.end) / 2;
-        last = { ...row, low: row.y, color, rule: under, align: Math.abs(middle - wide / 2) < 5 && row.x > wide * .15 ? 'center' : 'left', style: '' };
+        last = { ...row, low: row.y, color, rule: under, align: Math.abs(middle - wide / 2) < 5 && row.x > wide * .15 ? 'center' : 'left' };
         lines.push(last);
         if (!row.list) left = Math.min(left, row.x);
         if (n === 1) top = Math.max(top ?? 0, row.y + row.size * .95);
       }
     }
     const line = most(heights) ?? 1.1;
-    return { lines: lines.map(({ text, size, font, bold, color, rule, align, list, style, first }) => ({ text: text.replace(/[ \t]+/g, ' '), size, first: first.size, font, bold, color, rule, align, list, style, line })), paper,
+    return { lines: lines.map(({ text, size, font, bold, color, rule, align, list, first }) => ({ text: text.replace(/[ \t]+/g, ' '), size, first: first.size, font, bold, color, rule, align, list, line })), paper,
       margin: Number.isFinite(left) && top !== null ? { top: (paper.high - top) / POINTS, side: left / POINTS } : null, pages: doc.numPages, badly: [...badly] };
   } finally { await task.destroy().catch(() => {}); }
 }

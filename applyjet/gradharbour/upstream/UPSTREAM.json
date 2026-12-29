@@ -5,7 +5,7 @@
  "licence": "MIT, the text is in applyjet/LICENSE",
  "lists": {
   "allow.txt": "3fcfa8d19925655d77a3e4b777a3d7e3b5dbb3f0b4f421f2d06fd61957c655ef",
-  "changes.txt": "338a6ee5b1a65d4f7258a5a7f95ac919bcb02dbfd64e9e79bdb0f038a639f09f"
+  "changes.txt": "fb5b6dabdd89427151015d48673b5f3b949d20d6f9387c5bc1b3074d47d5ceee"
  },
  "replaced": {
   ".claude/agents/apply-assistant.md": "c8f5200ca888fdba5297dcdc0d0e6a69b21974ccdafe95b41d17541f47f42bc7",
@@ -91,7 +91,7 @@
   "prompts/inspiration_analysis.md": "0bd3d8202ceab1ac3ae85b74b600f75c22e8ae43fde177d5c2cdc147a6a873c9",
   "prompts/jd_analysis.md": "5eef3caf61312f86f9d58c9e3bce981cf7ad0e912f9ea971b54ce3200b7d1bae",
   "prompts/referral.md": "f1d8d2327ed3035b0e56d680a856bd03a5f307cdf7fc24b56f9591ce720c7e0d",
-  "prompts/resume_prompt.md": "2891fd6678c306c87b521dd72caa778027b5183865b2227e037e8c82d3039f99",
+  "prompts/resume_prompt.md": "e9eade5f652fd2a475a9b95e804d50c5c2141808de40c81d1b3b25fa23570b9c",
   "reports/.keep": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "requirements.txt": "5385ca32e5cfea2326ddea81c287cf18eb67e9397c076803285b5aeb2f675215",
   "setup.sh": "19661308f04703442114787f00d3cde8c3ea20093c206caac2ef305f2d6c60e8",

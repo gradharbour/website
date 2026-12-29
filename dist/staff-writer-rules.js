@@ -67,10 +67,10 @@ export async function rulesView(box, { owner }) {
       el('label', { class: 'es-field wr-which' }, 'Prompt', el('select', { 'data-id': 'rules:which', onchange: ({ target }) => { at = target.value; tell(''); draw(); } },
         model.kinds.map((one) => el('option', { value: one.id, text: one.label + (one.draft ? ', draft' : ''), selected: one.id === at })))),
       el('p', { class: 'wr-now' }, chip(kind.standard ? 'Standard in use' : 'Version ' + kind.number + ' in use', 'good'), last ? el('span', { class: 'cd-ws-sub', text: 'Since ' + shortWhen(last.at) + ', by ' + last.actor }) : null),
-      el('div', { class: 'wr-locked' }, el('h3', { text: 'Always added after the text, and stronger than it' }), el('ul', {}, kind.locked.map((line) => el('li', { text: line })))),
       el('label', { class: 'es-field' }, kind.draft ? 'The draft' : 'The text', text),
       el('div', { class: 'es-under' }, keep, count), said,
       Object.keys(kind.words).length ? el('p', { class: 'cd-ws-sub wr-words' }, 'Filled in from the settings: ', Object.entries(kind.words).map(([word, label], index) => [index ? ', ' : '', el('code', { text: '{' + word + '}' }), ' ' + label]).flat()) : null,
+      el('div', { class: 'wr-locked' }, el('h3', { text: 'Always added after the text, and stronger than it' }), el('ul', {}, kind.locked.map((line) => el('li', { text: line })))),
       kind.draft ? el('section', { class: 'wr-draft' }, el('h3', { text: 'What the draft changes' }), note('Saved ' + shortWhen(kind.draftAt) + ' by ' + kind.draftBy + '. Until it is published, ' + nameOf(kind) + ' counts.'), changes(kind),
         owner ? el('label', { class: 'es-field' }, 'What changed, in a few words', why) : note('An owner publishes it.'),
         el('div', { class: 'cd-ws-actions' }, owner ? el('button', { type: 'button', class: 'button primary compact', 'data-id': 'rules:publish', text: 'Publish', onclick: () => {
