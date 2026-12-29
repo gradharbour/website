@@ -1896,7 +1896,7 @@ async function applydeskMailboxHealth(env, at = now(), { limit = 3 } = {}) {
       const send = !(row.noticed && !row.mailed), link = send ? await connectAgainLink(env, row.candidateId, 'reconnect-' + row.candidateId + '-' + at, at) : '';
       if (send && !await applydeskCustomerMail(env, 'applydesk-mbox:' + row.candidateId + ':' + at, row.email, 'Reconnect your job email',
         'We can no longer read your job email, so we cannot see replies from employers.\n\nPlease reconnect it ' + (link ? 'with this link: ' + link : 'in your GradHarbour dashboard, under Details: ' + automationOrigin(env) + '/dashboard#profile')
-        + '\n\nIt takes about a minute. We never ask for your password.' + customerSignOff())) {
+        + '\n\nIt takes about a minute.' + customerSignOff())) {
         if (await applydeskTried(db, 'applydesk-mbox-try:' + row.candidateId + ':' + row.disconnectedAt, at)) await applydeskStampState(db, 'applydesk-mbox:' + row.candidateId, at, at);
         continue;
       }
