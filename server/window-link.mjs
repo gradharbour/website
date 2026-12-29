@@ -1,0 +1,270 @@
+// The ApplyJet window on the computers of the team, linked to Operations (docs/APPLYJET-WINDOW.md, "The link to Operations"). The window tells how far
+// each form is and what it asks; Operations shows it on every device, takes the answers and lets an owner or admin look at a form live. Rules:
+//   - A real role goes to a window only while an owner has windowLive on (ApplyJet settings, off by itself), and only to the computer of the person who
+//     has the role in hand. Its questions, its state and its note go the way every other form goes: form_questions and applydeskMove.
+//   - A practice form is made up: it stands apart, says so, and is gone after a day.
+//   - Nothing here presses Submit. "sent" means that a person pressed it on the computer and the employer's page said thank you.
+//   - A live look is a line between two browsers, the computer's and the phone's. This server only brings the two addresses together, for a moment.
+// The computer, with its key:
+//   GET  /api/agent/window                          { live, people: [{ id, roles: [{ id, company, role, url }] }] }, the real roles that are ready
+//   POST /api/agent/window/roles/:matchId/open      takes the role and gives what goes into its form
+//   GET  /api/agent/window/roles/:matchId/cv|letter the file
+//   POST /api/agent/window/forms                    { forms: [what changed], looks: [{ id, answer or no }] } -> { answers, looks, refused }
+// The team (owners and admins):
+//   GET  /api/staff/window                          { forms, live }
+//   GET  /api/staff/window/next                     { count, company, state } for the alert on the phone (dist/staff-worker.js)
+//   POST /api/staff/window/forms/:id/answers        { answers: [{ key, answer, keep }] }, practice only: a real role is answered in the Apply queue
+//   POST /api/staff/window/forms/:id/look           { offer } -> { id };  GET /api/staff/window/looks/:id -> { answer } or { no }
+//   GET  /api/staff/window/line                     the servers that help two browsers to find each other
+// Tables: window_forms, window_looks (0069).
+const WINDOW_STATES = ['queue', 'work', 'ask', 'you', 'ready', 'paused', 'stop', 'sent'];
+const WINDOW_WAITS = "('ask', 'you', 'ready')";
+const WINDOW_REASONS = { captcha: 'captcha', 'sign-in': 'sign-in', account: 'account', code: 'code' }; // the rest is "unreadable"
+const WINDOW_MOST = 60; // forms in one call
+const WINDOW_ON_MS = 60000; // a window that is open calls every 5 to 20 seconds
+const WINDOW_LOOK_MS = 60000;
+const WINDOW_GRACE_MS = 20000; // who sits there answers at once: no alert
+const WINDOW_QUIET_MS = 60000; // one alert a minute at most, however many forms wait
+const WINDOW_OFF = 'Forms of real customers are not switched on for the window.';
+const windowBefore = (at, ms) => new Date(Date.parse(at) - ms).toISOString();
+
+function windowAsks(list) {
+  if (!Array.isArray(list) || list.length > FORM_ANSWERS_MOST) fail(422, 'Send asks as a list of up to ' + FORM_ANSWERS_MOST + ' questions.');
+  return list.map((one) => {
+    const options = one?.options ?? [];
+    if (!engineObject(one) || typeof one.key !== 'string' || !one.key || one.key.length > 200 || typeof one.question !== 'string' || !one.question.trim() || !Object.hasOwn(FORM_CONTROLS, one.kind)
+      || !Array.isArray(options) || options.length > 400 || options.some((text) => typeof text !== 'string' || text.length > 300)) fail(422, 'A question needs key, question, kind and options.');
+    return { key: one.key, question: one.question.trim().slice(0, 300), kind: one.kind, options, keep: one.keep === true };
+  });
+}
+function windowForm(one) {
+  if (!engineObject(one) || typeof one.form !== 'string' || !/^[\w.:-]{1,120}$/.test(one.form) || !WINDOW_STATES.includes(one.state)) fail(422, 'A form needs its name and one of the states ' + WINDOW_STATES.join(', ') + '.');
+  return { form: one.form, practice: one.practice === true, person: engineLine(one.person, 120), company: engineLine(one.company, 160), role: engineLine(one.role, 160), state: one.state,
+    reason: typeof one.reason === 'string' && /^[a-z-]{1,20}$/.test(one.reason) ? one.reason : null, note: engineLine(one.note, 300) || '', asks: one.state === 'ask' ? windowAsks(one.asks ?? []) : [] };
+}
+
+// A real role: the computer's person has it in hand and an owner has the switch on.
+async function windowRole(env, agent, matchId, live) {
+  const db = env.DB, row = await queueRowLive(db, matchId);
+  if (!(live ?? (await applydeskSettings(db)).windowLive)) fail(409, WINDOW_OFF);
+  if (!row || row.route === 'job-board') fail(404, 'This role is not for the window.');
+  if (row.taken_by !== agent.holder) fail(409, 'Somebody else has this role now.');
+  return row;
+}
+// What happened at a real form goes into the Apply queue, as with the cloud browser.
+async function windowRoleSaid(env, agent, one, at, before, live) {
+  // Somebody pressed Submit in a form that this computer had: that is so, whatever an owner switched off meanwhile and whoever has the role now. Unsaid, it would be sent twice.
+  const db = env.DB, gone = one.state === 'sent' && before ? await queueRowLive(db, one.form) : null, row = gone || await windowRole(env, agent, one.form, live), system = applydeskSystem();
+  // The same questions told again, after a lost answer of the server: what somebody answered meanwhile stays.
+  if (one.state === 'ask' && !(before?.state === 'ask' && JSON.stringify(jsonOr(before.asks, [])) === JSON.stringify(one.asks))) await formQuestionsSave(db, row, one.asks, at);
+  if (['ask', 'you'].includes(one.state) && row.state === 'ready-to-apply') {
+    const note = one.state === 'ask' ? formLeftWords(one.asks.map(({ question }) => question)).note : 'On the computer of ' + agent.holder + ': ' + one.note;
+    await applydeskMove(db, env, system, row.match_id, 'needs-person', { reason: WINDOW_REASONS[one.reason] || 'unreadable', note: note.slice(0, 500) });
+  }
+  // The customer reads this note, so it names nobody of the team.
+  if (one.state === 'sent' && ['ready-to-apply', 'needs-person'].includes(row.state)) await applydeskMove(db, env, system, row.match_id, 'applied', { note: 'The employer’s page confirmed it' });
+  return row;
+}
+
+async function windowTold(request, env, agent) {
+  const db = env.DB, data = await readJson(request, 400000), at = now();
+  const { forms: sent = [], looks = [] } = data;
+  if (!Array.isArray(sent) || sent.length > WINDOW_MOST || !Array.isArray(looks) || looks.length > 5) fail(422, 'Send forms and looks as lists.');
+  const refused = [], rows = [], forms = sent.map(windowForm), live = Boolean((await applydeskSettings(db)).windowLive);
+  const before = new Map(forms.some((one) => !one.practice) ? (await all(stmt(db, 'SELECT form, state, asks_json AS asks FROM window_forms WHERE agent = ?', agent.name))).map((one) => [one.form, one]) : []);
+  for (const one of forms) {
+    let role = null;
+    if (!one.practice) {
+      // One form that is not this computer's any more does not stop the news of the others.
+      try { role = await windowRoleSaid(env, agent, one, at, before.get(one.form), live); } catch (error) { if (!(error?.status < 500)) throw error; refused.push({ form: one.form, why: error.message }); continue; }
+    }
+    rows.push({ id: crypto.randomUUID(), ...one, practice: one.practice ? 1 : 0, ...(role ? { person: null, company: null, role: null, candidate: role.candidate_id, match: role.match_id } : { candidate: null, match: null }) });
+  }
+  const answers = looks.filter((one) => engineObject(one) && typeof one.id === 'string' && (typeof one.answer === 'string' ? one.answer.startsWith('v=0') && one.answer.length <= 20000 : typeof one.no === 'string'));
+  const [, , , , , mine, asked] = (await batch(db, [
+    // What was answered stays only while the form asks for the same things.
+    stmt(db, `INSERT INTO window_forms (id, agent, form, practice, candidate_id, match_id, person, company, role, state, reason, note, asks_json, state_at, seen_at)
+      SELECT j.value ->> 'id', ?1, j.value ->> 'form', j.value ->> 'practice', j.value ->> 'candidate', j.value ->> 'match', j.value ->> 'person', j.value ->> 'company', j.value ->> 'role', j.value ->> 'state', j.value ->> 'reason',
+        j.value ->> 'note', j.value -> 'asks', ?2, ?2 FROM json_each(?3) j WHERE true
+      ON CONFLICT(agent, form) DO UPDATE SET state = excluded.state, reason = excluded.reason, note = excluded.note, asks_json = excluded.asks_json, seen_at = excluded.seen_at,
+        answers_json = CASE WHEN excluded.state = 'ask' AND excluded.asks_json = window_forms.asks_json THEN window_forms.answers_json END,
+        told_at = CASE WHEN excluded.state = window_forms.state AND excluded.note = window_forms.note THEN window_forms.told_at END,
+        state_at = CASE WHEN excluded.state = window_forms.state AND excluded.note = window_forms.note THEN window_forms.state_at ELSE excluded.state_at END`, agent.name, at, JSON.stringify(rows)),
+    stmt(db, `UPDATE window_looks SET answer = j.value ->> 'answer', refused = substr(j.value ->> 'no', 1, 200) FROM json_each(?2) j
+      WHERE window_looks.id = j.value ->> 'id' AND window_looks.answer IS NULL AND EXISTS (SELECT 1 FROM window_forms f WHERE f.id = window_looks.form_id AND f.agent = ?1)`, agent.name, JSON.stringify(answers)),
+    // The window is open: once every 20 seconds is enough to know.
+    stmt(db, 'UPDATE window_forms SET seen_at = ?2 WHERE agent = ?1 AND seen_at < ?3 AND seen_at > ?4', agent.name, at, windowBefore(at, 20000), windowBefore(at, 12 * 3600000)),
+    // A form that stands open there stays in the hand of this person: a take ends after two hours, a day at the computer does not.
+    stmt(db, `UPDATE applydesk_queue SET taken_at = ?2 WHERE taken_by = ?3 AND taken_at < ?4 AND state <> 'closed' AND match_id IN (SELECT match_id FROM window_forms WHERE agent = ?1 AND match_id IS NOT NULL
+      AND state IN ('queue', 'work', 'ask', 'you', 'ready') AND seen_at > ?5)`, agent.name, at, agent.holder, windowBefore(at, 30 * 60000), windowBefore(at, WINDOW_ON_MS)),
+    stmt(db, 'DELETE FROM window_looks WHERE asked_at < ?', windowBefore(at, WINDOW_LOOK_MS)),
+    stmt(db, `SELECT form, match_id AS matchId, asks_json AS asks, answers_json AS answers FROM window_forms WHERE agent = ?1 AND state = 'ask' AND (practice = 1 OR ?2) AND (answers_json IS NOT NULL OR (match_id IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM form_questions q WHERE q.match_id = window_forms.match_id AND q.answered_at IS NULL)))`, agent.name, Number(live)),
+    stmt(db, `SELECT l.id, l.offer, l.asked_by AS by, f.form FROM window_looks l JOIN window_forms f ON f.id = l.form_id WHERE f.agent = ?1 AND l.answer IS NULL AND l.refused IS NULL AND l.asked_at > ?2 AND (f.practice = 1 OR ?3)`, agent.name, windowBefore(at, WINDOW_LOOK_MS), Number(live)),
+  ])).map((result) => result.results || []);
+  const given = [];
+  for (const row of mine) {
+    if (!row.matchId) { given.push({ form: row.form, answers: jsonOr(row.answers, []) }); continue; }
+    const keys = new Set(jsonOr(row.asks, []).map(({ key }) => key));
+    const said = await all(stmt(db, 'SELECT ask_key AS key, answer, keep FROM form_questions WHERE match_id = ? AND answered_at IS NOT NULL', row.matchId));
+    given.push({ form: row.form, answers: said.filter(({ key }) => keys.has(key)).map((one) => ({ ...one, keep: Boolean(one.keep) })) });
+  }
+  await windowAlert(env, agent, at);
+  // live: with the switch off, the window stops its real forms by itself (link.js).
+  return json({ live, answers: given, looks: asked.length ? asked.map((one) => ({ ...one, by: one.by.split('@')[0] })) : [], refused, ...(asked.length ? { line: await windowLine(env) } : {}) });
+}
+
+// Forms that wait for a person longer than a moment: an alert on the phones. For practice only the person of this computer, for a real role every owner and admin
+// who turned alerts on, and one email to the person of this computer, so that it is heard of without a phone too.
+const WINDOW_SAYS = { ask: 'has a question', you: 'needs a person', ready: 'is ready to submit' };
+async function windowAlert(env, agent, at) {
+  const db = env.DB;
+  const told = await all(stmt(db, `UPDATE window_forms SET told_at = ?2 WHERE agent = ?1 AND state IN ${WINDOW_WAITS} AND told_at IS NULL AND state_at <= ?3 AND NOT EXISTS (SELECT 1 FROM window_forms o WHERE o.agent = ?1 AND o.told_at > ?4)
+    RETURNING match_id AS matchId, state, note, state_at AS since`, agent.name, at, windowBefore(at, WINDOW_GRACE_MS), windowBefore(at, WINDOW_QUIET_MS)));
+  if (!told.length) return;
+  try {
+    const real = told.filter((one) => one.matchId);
+    await pushTo(env, real.length ? [agent.holder, ...(await crmTeam(env)).map((one) => one.email)] : [agent.holder]);
+    if (!real.length) return;
+    const names = new Map((await all(stmt(db, `SELECT m.id, m.company, m.role, COALESCE(${CUSTOMER_NAME}, c.email) AS customer FROM matches m JOIN candidates c ON c.id = m.candidate_id ${CUSTOMER_NAME_JOINS} WHERE m.id IN (SELECT value FROM json_each(?))`,
+      JSON.stringify(real.map((one) => one.matchId))))).map((row) => [row.id, row]));
+    const lines = real.map((one) => { const who = names.get(one.matchId); return [`${who.customer}, ${who.company}: the form ${WINDOW_SAYS[one.state]}`, `${who.role}. ${one.note.replace(/\.?$/, '.')}\nOpen: ${applydeskQueueLink(env, one.matchId)}`]; });
+    await applydeskTeamMail(env, agent.holder, lines.length === 1 ? lines[0][0] : lines.length + ' forms wait for you', lines.map((line) => line.join('\n')).join('\n\n'), 'window:' + real[0].matchId + ':' + real[0].since);
+  } catch (error) { console.error('Window alert failed:', error?.name || 'Error'); }
+}
+
+// ---------- The real roles for a window ----------
+async function windowWork(env, agent) {
+  const db = env.DB;
+  if (!(await applydeskSettings(db)).windowLive) return json({ live: false, people: [] });
+  const rows = await all(stmt(db, `SELECT q.match_id AS id, q.candidate_id AS person, q.route, m.company, m.role, m.url FROM applydesk_queue q JOIN matches m ON m.id = q.match_id
+    WHERE q.state IN ('ready-to-apply', 'needs-person') AND (q.state = 'ready-to-apply' OR q.taken_by = ?1) AND (q.taken_by IS NULL OR q.taken_by = ?1 OR q.taken_at <= ?2)
+      AND m.closed_at IS NULL AND m.withdrawn_at IS NULL AND m.decision <> 'declined' AND m.review_cv_id IS NOT NULL AND ${QUEUE_SHOWN}
+      AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.match_id = q.match_id) ORDER BY q.state_at, q.match_id LIMIT 300`, agent.holder, takeCutoff()));
+  const eligible = await applydeskEligibleFor(db, [...new Set(rows.map((row) => row.person))]), people = new Map();
+  for (const { person, route, ...role } of rows) {
+    if (!eligible.get(person)?.ok || applydeskIsBoard(route, role.url)) continue;
+    if (!people.has(person)) people.set(person, { id: person, roles: [] });
+    people.get(person).roles.push(role);
+  }
+  return json({ live: true, people: [...people.values()] });
+}
+async function windowOpen(env, agent, matchId) {
+  const db = env.DB;
+  if (!(await applydeskSettings(db)).windowLive) fail(409, WINDOW_OFF);
+  const user = { id: 'agent:' + agent.name, email: agent.holder };
+  const found = await queueRowLive(db, matchId);
+  if (!found || found.route === 'job-board') fail(404, 'This role is not for the window.');
+  await applydeskRequireEligible(db, user, found.candidate_id);
+  await applydeskTake(db, user, matchId);
+  const input = await applydeskCloudInput(db, found);
+  if (!input.cv) fail(409, 'This role has no tailored CV yet.');
+  // What the AI may answer from: the same page that the computers read for the cloud browser (form-ai.mjs).
+  const { questions, ...facts } = await formAiPage(db, { matchId, candidateId: found.candidate_id }, []);
+  const file = (one) => one && { name: one.filename, type: one.contentType || 'application/pdf' };
+  return json({ fields: input.fields, bank: input.bank, letter: input.coverLetter, files: { cv: file(input.cv), letter: file(input.letter) }, facts,
+    given: { own: [...input.given.own], kept: [...input.given.kept] } });
+}
+async function windowFile(env, agent, matchId, kind) {
+  const row = await windowRole(env, agent, matchId), input = await applydeskCloudInput(env.DB, row), file = kind === 'cv' ? input.cv : input.letter;
+  const bytes = file && await applydeskFileBytes(env, file);
+  if (!bytes) fail(404, 'This role has no such file.');
+  return new Response(bytes, { headers: { 'Content-Type': file.contentType || 'application/pdf', 'Cache-Control': 'no-store' } });
+}
+
+async function windowAgentRoute(request, env, url, agent) {
+  const { pathname } = url, method = request.method;
+  if (pathname !== '/api/agent/window' && !pathname.startsWith('/api/agent/window/')) return null;
+  if (!agent.holder) fail(403, 'Only the key of a teammate’s computer does this.');
+  if (pathname === '/api/agent/window' && method === 'GET') return windowWork(env, agent);
+  if (pathname === '/api/agent/window/forms' && method === 'POST') return windowTold(request, env, agent);
+  const role = pathname.match(/^\/api\/agent\/window\/roles\/([^/]+)\/(open|cv|letter)$/);
+  if (role?.[2] === 'open' && method === 'POST') return windowOpen(env, agent, decodePath(role[1]));
+  if (role && role[2] !== 'open' && method === 'GET') return windowFile(env, agent, decodePath(role[1]), role[2]);
+  return null;
+}
+
+// ---------- Operations ----------
+// The browsers find each other over a public helper of Cloudflare. With a TURN key of Cloudflare the line also stands where a phone network lets nothing in.
+async function windowLine(env) {
+  const plain = [{ urls: ['stun:stun.cloudflare.com:3478'] }];
+  if (!env.GRADHARBOUR_TURN_KEY_ID || !env.GRADHARBOUR_TURN_TOKEN) return plain;
+  try {
+    const answer = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(env.GRADHARBOUR_TURN_KEY_ID)}/credentials/generate-ice-servers`, { method: 'POST', signal: AbortSignal.timeout(5000),
+      headers: { Authorization: 'Bearer ' + env.GRADHARBOUR_TURN_TOKEN, 'Content-Type': 'application/json' }, body: JSON.stringify({ ttl: 3600 }) });
+    const { iceServers } = await answer.json();
+    if (answer.ok && Array.isArray(iceServers) && iceServers.length) return iceServers;
+    console.error('TURN refused:', answer.status);
+  } catch (error) { console.error('TURN failed:', error?.name || 'Error'); }
+  return plain;
+}
+
+async function windowForms(env, user) {
+  const db = env.DB, at = now();
+  const [rows, settings] = await Promise.all([all(stmt(db, `SELECT w.id, w.form, w.practice, w.candidate_id AS customerId, w.match_id AS matchId, COALESCE(${CUSTOMER_NAME}, c.email, w.person) AS person, COALESCE(m.company, w.company) AS company,
+      COALESCE(m.role, w.role) AS role, w.state, w.reason, w.note, w.asks_json, w.answers_json IS NOT NULL AS answered, w.state_at AS since, w.seen_at AS seenAt, k.label AS computer, k.holder
+    FROM window_forms w JOIN agent_keys k ON k.name = w.agent AND k.revoked_at IS NULL LEFT JOIN candidates c ON c.id = w.candidate_id ${CUSTOMER_NAME_JOINS} LEFT JOIN matches m ON m.id = w.match_id
+    WHERE w.seen_at > ?1 AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = w.candidate_id)
+    ORDER BY w.state IN ${WINDOW_WAITS} DESC, w.state_at, w.rowid LIMIT 200`, windowBefore(at, 24 * 3600000))), applydeskSettings(db)]);
+  return { live: settings.windowLive, forms: rows.map(({ asks_json: asks, seenAt, holder, ...row }) => {
+    const on = seenAt > windowBefore(at, WINDOW_ON_MS); // when it was last seen counts only once it is closed: else the list would read differently every time
+    return { ...row, practice: Boolean(row.practice), answered: Boolean(row.answered), asks: jsonOr(asks, []), on, ...(on ? {} : { seenAt }), mine: holder === user.email, holder };
+  }) };
+}
+
+async function staffWindowRoute(request, env, url, user) {
+  const { pathname } = url, method = request.method, db = env.DB, at = now();
+  if (pathname === '/api/staff/window' && method === 'GET') return json(await windowForms(env, user));
+  if (pathname === '/api/staff/window/line' && method === 'GET') return json({ line: await windowLine(env) });
+  if (pathname === '/api/staff/window/next' && method === 'GET') {
+    const waits = (await windowForms(env, user)).forms.filter((one) => one.on && ['ask', 'you', 'ready'].includes(one.state) && !one.answered && (!one.practice || one.mine));
+    return json({ count: waits.length, id: waits[0]?.id ?? null, company: waits[0]?.company ?? null, state: waits[0]?.state ?? null, reason: waits[0]?.reason ?? null });
+  }
+  const looked = pathname.match(/^\/api\/staff\/window\/looks\/([0-9a-f-]{36})$/);
+  if (looked && method === 'GET') {
+    // Read once, then gone.
+    const row = await stmt(db, 'DELETE FROM window_looks WHERE id = ? AND asked_by = ? AND (answer IS NOT NULL OR refused IS NOT NULL) RETURNING answer, refused', looked[1], user.email).first();
+    return json(row ? (row.answer ? { answer: row.answer } : { no: row.refused }) : {});
+  }
+  const one = pathname.match(/^\/api\/staff\/window\/forms\/([0-9a-f-]{36})\/(answers|look)$/);
+  if (!one || method !== 'POST') return null;
+  if (user.isAgent) fail(403, 'Only a named person can do this.');
+  const row = await stmt(db, `SELECT w.*, k.holder FROM window_forms w JOIN agent_keys k ON k.name = w.agent AND k.revoked_at IS NULL WHERE w.id = ? AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = w.candidate_id)`, one[1]).first();
+  if (!row) fail(404, 'This form is not on a computer any more. Reload the page.');
+  if (row.seen_at < windowBefore(at, WINDOW_ON_MS)) fail(409, 'The window on that computer is closed.');
+  const data = await readJson(request, 100000);
+  if (one[2] === 'look') {
+    if (typeof data.offer !== 'string' || !data.offer.startsWith('v=0') || data.offer.length > 20000) fail(422, 'This browser cannot open a live look.');
+    if (row.candidate_id) {
+      if (!(await applydeskSettings(db)).windowLive) fail(409, WINDOW_OFF);
+      await applydeskRequireEligible(db, user, row.candidate_id);
+    }
+    if (['queue', 'sent'].includes(row.state)) fail(409, 'This form has no page open just now.');
+    const id = crypto.randomUUID();
+    await batch(db, [
+      stmt(db, 'DELETE FROM window_looks WHERE form_id = ? AND asked_by = ?', row.id, user.email),
+      stmt(db, 'INSERT INTO window_looks (id, form_id, asked_by, asked_at, offer) VALUES (?, ?, ?, ?, ?)', id, row.id, user.email, at, data.offer),
+      auditStaff(db, user, 'ApplyJet: opened a form on a computer live', row.match_id || row.form, at, true, { computer: row.agent, practice: Boolean(row.practice) })]);
+    return json({ id }, 201);
+  }
+  if (row.match_id) fail(409, 'Answer the questions of a real role in the Apply queue.');
+  if (row.state !== 'ask') fail(409, 'This form asks nothing any more.');
+  const asks = new Map(jsonOr(row.asks_json, []).map((ask) => [ask.key, ask])), given = Array.isArray(data.answers) ? data.answers : [];
+  if (given.length !== asks.size || new Set(given.map((answer) => answer?.key)).size !== asks.size) fail(422, 'Answer every question of the form.');
+  const answers = given.map((answer) => {
+    const ask = asks.get(answer?.key), text = typeof answer?.answer === 'string' ? answer.answer.replaceAll('\r\n', '\n').trim() : '';
+    if (!ask || !text || text.length > 4000 || !formAnswerFits({ kind: ask.kind, options_json: JSON.stringify(ask.options) }, text)) fail(422, 'Choose one of the answers of the form: ' + (ask?.question || 'an unknown question'));
+    return { key: ask.key, answer: text, keep: ask.keep && answer.keep !== false };
+  });
+  const [saved] = await batch(db, [
+    stmt(db, "UPDATE window_forms SET answers_json = ?1 WHERE id = ?2 AND state = 'ask' AND asks_json = ?3 RETURNING id", JSON.stringify(answers), row.id, row.asks_json),
+    auditStaff(db, user, 'ApplyJet: answered the questions of a practice form', row.form, at, true, { computer: row.agent, questions: answers.length })]);
+  if (!saved.results?.length) fail(409, 'This form changed. Reload the page.');
+  return json({ saved: answers.length });
+}
+
+// Once a day (publicCleanup): practice after a day, a real form a week after its window was last open. What happened with the role stands in the Apply queue.
+const windowCleanup = (db, at) => [
+  stmt(db, 'DELETE FROM window_forms WHERE seen_at < ?1 AND (practice = 1 OR seen_at < ?2)', windowBefore(at, 24 * 3600000), windowBefore(at, 7 * 24 * 3600000)),
+  stmt(db, 'DELETE FROM window_looks WHERE asked_at < ?', windowBefore(at, WINDOW_LOOK_MS)),
+];

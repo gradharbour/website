@@ -720,9 +720,11 @@ function applydeskCloudflareBrowser(env) {
       socket.accept();
       return socket;
     },
-  }, async (cv) => {
-    if (!env.BUCKET) return null;
-    const object = await env.BUCKET.get(cv.fileKey || cvFileKey(cv));
-    return object ? new Uint8Array(await object.arrayBuffer()) : null;
-  });
+  }, (cv) => applydeskFileBytes(env, cv));
+}
+// The CV or letter that goes into a form, from the file store.
+async function applydeskFileBytes(env, cv) {
+  if (!env.BUCKET) return null;
+  const object = await env.BUCKET.get(cv.fileKey || cvFileKey(cv));
+  return object ? new Uint8Array(await object.arrayBuffer()) : null;
 }

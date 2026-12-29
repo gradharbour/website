@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Data Coordinator at Kestrel Bay</title><link rel="stylesheet" href="/look.css"><script src="/controls.js" defer></script></head>
+<body><main>
+<h1>Data Coordinator</h1>
+<p class="note">Kestrel Bay. This employer does not exist: a practice form of GradHarbour.</p>
+<section id="gate"><h2>Please verify you are human</h2><p>A person ticks this box, on the computer or in the live view on a phone. Software stops here.</p>
+  <label class="choice"><input type="checkbox" id="human"> I am a person</label></section>
+<form method="post" action="/submitted" id="form" hidden>
+  <label class="field"><span class="name">Full name *</span><input name="full" required></label>
+  <label class="field"><span class="name">Email *</span><input name="email" type="email" required></label>
+  <label class="field"><span class="name">CV *</span><input name="cv" type="file" required></label>
+  <button type="submit">Submit application</button>
+</form>
+<script>
+  // Only a real press counts, as with a real human check: a click that a script makes does nothing.
+  document.getElementById('human').addEventListener('click', (event) => {
+    if (!event.isTrusted) return event.preventDefault();
+    document.getElementById('gate').remove(); document.getElementById('form').hidden = false;
+  });
+</script>
+</main></body>
+</html>

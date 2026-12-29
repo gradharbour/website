@@ -56,6 +56,7 @@ async function publicCleanup(env) {
     stmt(env.DB, "DELETE FROM funnel_leads WHERE status <> 'converted' AND updated_at < ?", leads),
     stmt(env.DB, 'DELETE FROM signup_rate_limits WHERE window < ?', Math.floor(at / 900000)),
     stmt(env.DB, 'DELETE FROM inbound_mail WHERE candidate_id IS NULL AND received_at < ?', before(RETENTION_DAYS)),
+    ...windowCleanup(env.DB, now()), // the forms in the windows of the team's computers (window-link.mjs)
   ]);
   const [messages, calls, oldLeads, rateLimits] = results.map((result) => result.meta?.changes ?? 0);
   console.log('Daily cleanup:', JSON.stringify({ messages, calls, leads: oldLeads, rateLimits }));

@@ -21,10 +21,10 @@ run='
   if node "$2" > "$log" 2>&1; then echo "PASS $2 ($(($(date +%s) - start)) s)"; else printf "FAIL %s\n%s\n" "$2" "$(tail -n "$TAIL" "$log")"; fi'
 some() { xargs -P "$1" -I{} sh -c "$run" sh "$logs" {}; }
 {
-  # These two wait for pages for more than a minute each, so they run one after the other beside the others, also when those run one at a time.
-  grep -E 'applydesk-browser|apply-window' "$logs/list" | some 1 &
+  # These three wait for pages for more than a minute each, so they run one after the other beside the others, also when those run one at a time.
+  grep -E 'applydesk-browser|apply-window|window-live' "$logs/list" | some 1 &
   # Of the others, those that open a browser take longest, so they start first.
-  { grep -E -- '-look|-forms|-questions|-my-work' "$logs/list"; grep -vE -- '-look|-forms|-questions|-my-work|applydesk-browser|apply-window|static-assets' "$logs/list"; } | some $((JOBS > 1 ? JOBS - 1 : 1))
+  { grep -E -- '-look|-forms|-questions|-my-work' "$logs/list"; grep -vE -- '-look|-forms|-questions|-my-work|applydesk-browser|apply-window|window-live|static-assets' "$logs/list"; } | some $((JOBS > 1 ? JOBS - 1 : 1))
   wait
   # This one builds the worker in another shape and back, so it runs alone, after the others.
   grep static-assets "$logs/list" | some 1

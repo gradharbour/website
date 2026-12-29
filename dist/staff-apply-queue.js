@@ -726,6 +726,23 @@ async function readForms() {
   } catch { /* the rows say how many questions a form has, and Refresh queue asks again */ }
 }
 
+// The forms on the computers of the team (staff-window.js), for who may decide. An alert on a phone opens one of them: /staff#apply-queue?form=<id>.
+const windowPlace = el('div', { class: 'aq-window' });
+let windows = null;
+const linkedForm = () => (location.hash.startsWith('#apply-queue') ? new URLSearchParams(location.hash.split('?')[1] || '').get('form') : null);
+async function readWindows(show = null) {
+  if (!me.decides) return;
+  try {
+    if (!windows) {
+      if (!(await api('/api/staff/window')).forms.length) return;
+      const { windowBox } = await import('/staff-window.js');
+      windowPlace.replaceChildren(windows ??= windowBox());
+    }
+    await windows.read();
+    if (show) windows.show(show);
+  } catch { /* the queue itself says when the server is away */ }
+}
+
 // Reads what is on the screen: the first rows of every state, more of a state that shows more, and the linked or opened role when it stands
 // further down. quiet: nobody asked for it (gh:changed), so a role that is in use here stays as it is and says what happened to it.
 // Returns false when a newer read is on its way. What this person changed while the answer was on its way is newer than the answer: asked again.
@@ -1010,6 +1027,7 @@ async function reload() {
   if (!await readQueue()) return;
   paint();
   readForms();
+  readWindows();
   await Promise.all([readClouds(), opened ? readPack(roleById(opened)) : null]);
   paintRows();
 }
@@ -1055,13 +1073,14 @@ whenStaffReady((session) => {
   const started = new Promise((resolve) => whenViewOpens(root, resolve)).then(async () => {
     const refresh = () => { tell(''); return reload().catch((error) => tell(error.message, true)); };
     root.replaceChildren(el('h2', { text: 'Apply queue' }, helpButton('apply-queue')), el('p', { text: 'Roles ApplyJet hands to the team. Take a role to work on it; the take lasts 2 hours.' }),
-      el('button', { type: 'button', class: 'button secondary lk-refresh', text: 'Refresh queue', onclick: refresh }), formsPlace, frame(), ...(me.decides ? [resultsPanel()] : []));
+      el('button', { type: 'button', class: 'button secondary lk-refresh', text: 'Refresh queue', onclick: refresh }), formsPlace, windowPlace, frame(), ...(me.decides ? [resultsPanel()] : []));
     try {
       const gone = linkedRole() ? await show({ match: linkedRole() }) : false;
       if (!linkedRole() || !readAt) await readQueue();
       if (!focus) filter = firstState(items, counts, me.email, STATES); // a link, or the state another page asks for, comes after this and wins
       paintLinked(gone).catch(() => {});
       readForms();
+      await readWindows(linkedForm());
     } catch (error) {
       parts.list.replaceChildren();
       tell(error.message + ' Press Refresh queue.', true);
@@ -1073,6 +1092,7 @@ whenStaffReady((session) => {
     started.then(async () => {
       // The plain tab address changes neither state nor role: another part of the page may just have asked for one. It only reads
       // the queue again when the numbers on screen are old.
+      if (linkedForm()) return readWindows(linkedForm());
       if (!match) { if (Date.now() - readAt > STALE) await reload(); return; }
       await paintLinked(await show({ match }));
     }).catch((error) => tell(error.message + ' Press Refresh queue.', true)); // the roles on screen are old, so that is said
@@ -1096,6 +1116,8 @@ whenStaffReady((session) => {
     else { const work = changes.filter(({ area, customer: id }) => area === 'work' && id).map(({ customer: id }) => id); if (work.length) followWork(work); }
   });
   window.addEventListener('gh:work-changed', ({ detail }) => given(detail));
+  // The first form on a computer shows by itself. After that the box reads its own news.
+  window.addEventListener('gh:live', () => { if (!windows && onScreen()) started.then(() => readWindows()); });
   // Saved by this person in the customer's window or on another screen: dist/live.js leaves that out, so the queue asks here.
   window.addEventListener('gh:customer-changed', ({ detail }) => { if (!detail.live && !ownStep) follow(); });
 });

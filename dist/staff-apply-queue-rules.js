@@ -95,3 +95,6 @@ export function cloudControls({ item, session, holder, owner }) {
 
 // The live view link is offered while the person can use the session; the server only returns a link in these states.
 export const showLiveView = (session, canAct) => Boolean(canAct && session && ['running', 'paused', 'review', 'manual'].includes(session.state));
+
+// How far a form is in the ApplyJet window on a computer (server/window-link.mjs).
+export const FORM_STATE = { queue: ['Waits its turn', 'muted'], work: ['Being filled in', 'info'], ask: ['Has a question', 'warn'], you: ['Needs a person', 'warn'], ready: ['Ready to submit', 'good'], paused: ['Stopped', 'muted'], stop: ['Look at it', 'bad'], sent: ['Sent', 'good'] };

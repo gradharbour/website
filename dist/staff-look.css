@@ -532,3 +532,45 @@ body.staff-page .fq .cd-said { color: var(--d-bad); }
   html body.customer-page.dash.staff-page .fq-options > label { flex: 1 1 40%; }
   body.staff-page .fq-foot > .button { width: 100%; }
 }
+
+/* ---------- Forms on the computers of the team (staff-window.js, staff-live-look.js, staff-phone.js) ---------- */
+body.staff-page .aq-window:not(:has(.fw:not([hidden]))) { display: none; }
+body.staff-page .fw-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+html body.customer-page.dash.staff-page .fw-head h3 { margin: 0; font-size: 19px; }
+body.staff-page .fw-head .cd-ws-sub, body.staff-page .fw-say { margin: 2px 0 0; }
+body.staff-page .fw-rest:not(:empty) { margin-top: 10px; }
+html body.customer-page.dash.staff-page .fw-rest summary { padding-inline: 12px; }
+body.staff-page .fw .fq-foot > .cd-ws-sub { flex: 1 1 200px; min-width: 0; }
+body.staff-page .ph { display: grid; gap: 16px; }
+body.staff-page .ph .cd-ws-sub, body.staff-page .ph .cd-said { margin: 0; }
+body.staff-page .ph-steps { display: grid; gap: 8px; margin: 0; padding-left: 22px; }
+body.staff-page .nb-foot { display: flex; flex-wrap: wrap; gap: 4px 18px; }
+/* The live look fills the whole screen. The notch of a phone and the bar at its foot stay free. */
+body.staff-page .ll { display: none; width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); border: 0; background: var(--d-card, var(--card)); color: var(--ink); }
+body.staff-page .ll[open] { display: grid; grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr); }
+body.staff-page .ll-top { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 6px 14px; }
+body.staff-page .ll-top > div { display: grid; flex: 1 1 auto; min-width: 0; }
+body.staff-page .ll-top > div > * { overflow: hidden; margin: 0; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 380px) { body.staff-page .ll-top { flex-wrap: wrap; gap: 2px 12px; } body.staff-page .ll-top > div { flex-basis: calc(100% - 100px); } body.staff-page .ll-top > .ll-state { order: 1; } }
+body.staff-page .ll-help { margin: 0; padding: 0 14px 8px; color: var(--d-ink-2); font-size: 14px; }
+body.staff-page .ll-middle { position: relative; grid-row: 3; min-height: 0; background: var(--g-fill); }
+body.staff-page .ll-stage { position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain; touch-action: none; user-select: none; -webkit-user-select: none; cursor: pointer; }
+body.staff-page .ll-stage:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+body.staff-page .ll-stage canvas { display: block; margin: 0 auto; }
+body.staff-page .ll-over { position: absolute; inset: 0; display: grid; place-content: center; margin: 0; padding: 24px; background: color-mix(in srgb, var(--d-card, var(--card)) 82%, transparent); text-align: center; font-size: 16px; font-weight: 600; }
+body.staff-page .ll-over[hidden] { display: none; }
+body.staff-page .ll-dot { position: absolute; width: 36px; height: 36px; margin: -18px 0 0 -18px; border: 2px solid var(--k); border-radius: 50%; opacity: 0; pointer-events: none; animation: ll-dot .5s ease-out; }
+@keyframes ll-dot { from { opacity: 1; scale: .4; } to { opacity: 0; scale: 1.2; } }
+html body.customer-page.dash.staff-page .ll-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; padding: 10px 14px; border: 0; grid-row: 4; }
+html body.customer-page.dash.staff-page .ll-foot label { flex: 1 0 100%; margin: 0 0 -4px; color: var(--d-ink-2); font-size: 13px; font-weight: 600; }
+html body.customer-page.dash.staff-page .ll-words { flex: 1 1 220px; width: auto; min-width: 0; min-height: 44px; margin: 0; font-size: 16px; }
+@media (max-width: 600px) { html body.customer-page.dash.staff-page .ll-words { flex-basis: calc(100% - 96px); } }
+/* A phone on its side: every line counts, so all of it stands in one row. */
+@media (max-height: 480px) {
+  body.staff-page .ll-top { min-height: 44px; padding-block: 2px; }
+  body.staff-page .ll-help { overflow: hidden; padding-bottom: 4px; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+  html body.customer-page.dash.staff-page .ll-foot { flex-wrap: nowrap; padding-block: 6px; }
+  html body.customer-page.dash.staff-page .ll-foot label { flex: 0 1 auto; max-width: 96px; margin: 0; line-height: 1.2; }
+  html body.customer-page.dash.staff-page .ll-words { flex-basis: 120px; min-height: 40px; }
+}
+@media (prefers-reduced-motion: reduce) { body.staff-page .ll-dot { animation: none; } }

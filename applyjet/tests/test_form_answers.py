@@ -84,6 +84,21 @@ class Answers(unittest.TestCase):
         self.bad("one of the options", "Have you worked in retail?", "choice", YESNO, "Yes, for two years", SHOP)
         self.bad("one of the options", "Have you worked in retail?", "choice", YESNO, "Yes\nNo", SHOP)
 
+    def test_degree(self):
+        """BSc is a bachelor's degree and MSc a master's, in the subject that the form names, and only when it is finished"""
+        master = {"facts": FACTS.replace(DEGREE, "MSc in Business Analytics, Lee Valley University, Cork, Ireland, Sep 2021 - Jun 2022")}
+        self.assertIn(DEGREE, FACTS)
+        for asked in ("Do you hold a bachelor's degree?", "Do you have a Bachelor\u2019s degree or higher?", "Have you completed a bachelor's or master's degree?", "Do you have a bachelor's degree in Marketing?"):
+            self.good(asked, "choice", YESNO, "Yes", DEGREE)
+        for asked in ("Do you hold a master's degree?", "Do you have at least a bachelor's degree?", "Do you have a master's degree in business?"):
+            self.good(asked, "choice", YESNO, "Yes", "MSc in Business Analytics, Lee Valley University, Cork, Ireland, Sep 2021 - Jun 2022", **master)
+        self.bad("does not name this degree", "Do you hold a master's degree?", "choice", YESNO, "Yes", DEGREE)
+        self.bad("does not name this degree", "Do you hold a bachelor's and a master's degree?", "choice", YESNO, "Yes", DEGREE)
+        self.bad("does not name this degree", "Do you hold a bachelor's degree?", "choice", YESNO, "Yes", MAIL)
+        self.bad("does not name this subject", "Do you have a bachelor's degree in Engineering?", "choice", YESNO, "Yes", DEGREE)
+        later = DEGREE.replace("Jun 2022", "Jun 2099")
+        self.bad("not finished", "Do you hold a bachelor's degree?", "choice", YESNO, "Yes", later, facts=FACTS.replace(DEGREE, later))
+
     def test_no(self):
         """the facts never say no. A teammate can have said it, and an employer that no fact names was never theirs"""
         self.assertIsNone(self.one("Have you managed a team?", "choice", YESNO, "No", MAIL))

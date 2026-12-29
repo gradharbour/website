@@ -9,7 +9,7 @@ signs in, enters codes and presses Submit.
 
 | Part | What it does |
 | --- | --- |
-| An AI (Claude today, GPT and Grok later) | Finds jobs, writes the CV and the answers. It gets text and gives text, and has no tools |
+| An AI (Claude; for the questions of a form [any other](APPLYJET-WINDOW.md#any-ai) too) | Finds jobs, writes the CV and the answers. It gets text and gives text, and has no tools |
 | GradHarbour | The only record: customers, facts, jobs, CVs, who has what, every result. Every AI and every screen reads the same rows |
 | A cloud browser for each customer | Signs in as that customer, fills in the form, sends it, keeps the proof |
 | The customer's inbox, connected by link | Brings codes and answers of employers |
@@ -34,8 +34,8 @@ Never one shared browser for several customers: their accounts would mix. That i
 | --- | --- | --- | --- |
 | 1 | Add a computer: each step is seen live, nothing is asked that the program can do by itself | Start gives three finished CVs for a practice customer and nobody helps | **Built.** Not tried on a real computer yet |
 | 2 | The window of Start: who, who steps in, which computer, how many, what is missing. The work is given out at once | Every missing thing has a button that fixes it | **Built** |
-| 3 | The whole form is filled in from the customer's details, emailed codes are entered, and a missing detail is asked for on the iPad | Ten practice forms are complete, and only truly missing details were asked for | **Built, with practice forms only.** Ten made-up employers, two emailed codes, nothing sent (`node server/check-practice-forms.mjs`). The AI answers first (`node server/check-form-ai.mjs`). Not tried on a real employer's form, nor with a real answer of Claude |
-| 4 | GPT, then Grok, then Grok's own computer in the cloud | All write CVs for the same five adverts and pass the same check | Open. A program with tools has to be locked first, as `Talk` in `pc.py` does for Claude |
+| 3 | The whole form is filled in from the customer's details, emailed codes are entered, and a missing detail is asked for on the iPad | The practice forms are complete, and only truly missing details were asked for | **Built, with practice forms only.** Ten made-up employers, two emailed codes, nothing sent (`node server/check-practice-forms.mjs`). The AI answers first (`node server/check-form-ai.mjs`). Not tried on a real employer's form, nor with a real answer of Claude |
+| 4 | GPT, then Grok, then Grok's own computer in the cloud | All write CVs for the same five adverts and pass the same check | Questions of a form: built (`minds.py`), for made-up customers until the makers stand on the privacy notice. CVs: open |
 | 5 | Signing in: a browser that stays signed in for each customer, Workday accounts, Outlook by link, the inbox every 5 minutes | One Workday application is complete from start to end and nobody helped | Open |
 | 6 | Real applications: ten that a founder watches, then five a day, then more | | Open. Real sending is off (`GRADHARBOUR_SUBMISSIONS_ENABLED=false`) |
 
@@ -76,5 +76,5 @@ Each needs a founder's written OK in the pull request, and a line in the change 
 | What is asked, answered and used again | `server/form-questions.mjs`, table `form_questions`; the cards on the Apply queue and My work are `dist/staff-questions.js` |
 | What the AI answers | `server/form-ai.mjs` (who gets what, for how long), `applyjet/gradharbour/form_answers.py` (the page for the AI and the check of its proofs), `form` in `pc.py` |
 | Emailed codes | `applydeskCloudCode` in `server/applydesk-cloud.mjs`, `applydeskCodeFromMail` in `server/applydesk-autopilot.mjs`; the switch `cloudCodes` is off |
-| The ten practice forms | [server/practice-forms/README.md](../server/practice-forms/README.md) |
+| The eleven practice forms | [server/practice-forms/README.md](../server/practice-forms/README.md) |
 | The inbox by link | [JOB-MAILBOX.md](JOB-MAILBOX.md) |

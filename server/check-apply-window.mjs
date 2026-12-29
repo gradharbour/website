@@ -2,14 +2,14 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
-import { request } from 'node:http';
+import { createServer, request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { packComputers } from './pack-computers.mjs';
 
 // The ApplyJet window (docs/APPLYJET-WINDOW.md) as a computer of the team gets it: the packed program, a real Chrome for each of three made-up customers, and
-// the ten made-up employers. Each form gets the details of its own customer, sign-ins stay apart and stay, nobody else can give an order, nothing goes
+// the eleven made-up employers. Each form gets the details of its own customer, sign-ins stay apart and stay, nobody else can give an order, nothing goes
 // out before a person presses Submit. Fictional people only, nothing leaves the computer. PICTURES=<folder> keeps pictures of every size.
 const chromePath = [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser',
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find((path) => path && existsSync(path));
@@ -41,6 +41,21 @@ const until = async (what, look, ms = 25000) => {
 const folder = await mkdtemp(join(tmpdir(), 'gh-window-')), home = join(folder, 'home'), code = join(folder, 'code');
 await writeFile(join(folder, 'app.zip'), packComputers().zip);
 execFileSync(python, ['-m', 'zipfile', '-e', join(folder, 'app.zip'), code]);
+// A model on this computer, as Ollama or LM Studio offers it: it knows the exam, and one of the two says yes to everything.
+const model = createServer(async (request, response) => {
+  let body = ''; for await (const part of request) body += part;
+  const give = (data) => { const text = JSON.stringify(data); response.writeHead(200, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(text) }); response.end(text); };
+  if (request.url === '/v1/models') return give({ data: [{ id: 'reads-well' }, { id: 'says-yes' }] });
+  const { model: name, messages } = JSON.parse(body), page = messages.at(-1).content, facts = page.split('\n').filter((line) => line.startsWith('- '));
+  const KNOWS = { SQL: 'Yes', 'these tools': 'Excel\nPower BI', 'email marketing tool': 'Mailchimp', "master's": 'Yes', 'programming language': 'Python', Python: 'Yes' };
+  const PROOF = { SQL: 'SQL', 'these tools': 'Power BI', 'email marketing tool': 'Mailchimp', "master's": 'MSc', 'programming language': 'Python', Python: 'Python' };
+  const answers = [...page.matchAll(/^\[(\d+)\] .*\n\| (.*)$/gm)].map(([, n, question]) => {
+    const key = Object.keys(KNOWS).find((word) => question.includes(word)), proof = facts.find((line) => key && line.includes(PROOF[key]));
+    return '[' + n + ']\nAnswer: ' + (name === 'says-yes' ? 'Yes' : proof ? KNOWS[key] : 'Unknown') + '\nProof: ' + (proof && name !== 'says-yes' ? proof.slice(2) : '');
+  });
+  give({ choices: [{ message: { role: 'assistant', content: '=== ANSWERS ===\n' + answers.join('\n\n') + '\n=== END ===' } }] });
+});
+await new Promise((resolve) => { model.listen(0, '127.0.0.1', resolve); });
 // Claude has a stand-in that reads the facts it is given; what it says is held against them by the real form_answers.py.
 await writeFile(join(folder, 'start.py'), `import json, sys
 sys.path[:0] = [sys.argv[1]]
@@ -53,7 +68,9 @@ def proven(self, d):
         proof = next((x for x in d["facts"].splitlines() if word and word in x), "")
         text += f"[{n}]\\nAnswer: {answer if proof else 'Unknown'}\\nProof: {proof}\\n"
     return self.program("form_answers.py", "check", stdin=json.dumps({**d, "text": text}), timeout=120)[1]
-desk.Here.proven = proven
+real = desk.Here.proven
+desk.Here.proven = lambda self, d: proven(self, d) if (self.trying or self.choice.now())["kind"] == "claude" else real(self, d)
+desk.minds.MINDS["local"]["ports"] = (int(sys.argv[3]),)
 class Told(list):
     def append(self, x):
         super().append(x)
@@ -69,7 +86,7 @@ sys.exit(desk.main(True, False))
 const env = { ...process.env, GRADHARBOUR_HOME: home, GRADHARBOUR_HEADLESS: '1', CHROME_PATH: chromePath, PYTHONUTF8: '1', PYTHONDONTWRITEBYTECODE: '1' };
 delete env.NODE_OPTIONS;
 async function startDesk() {
-  const child = spawn(python, ['-X', 'utf8', join(folder, 'start.py'), join(code, 'gradharbour'), join(folder, 'told.txt')], { env, stdio: ['pipe', 'pipe', 'inherit'] }), lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  const child = spawn(python, ['-X', 'utf8', join(folder, 'start.py'), join(code, 'gradharbour'), join(folder, 'told.txt'), String(model.address().port)], { env, stdio: ['pipe', 'pipe', 'inherit'] }), lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
   const next = async () => JSON.parse((await lines.next()).value).url;
   return { child, first: await next(), more: () => { child.stdin.write('more\n'); return next(); }, end: () => new Promise((resolve) => { const late = setTimeout(() => child.kill(), 40000); child.on('exit', () => { clearTimeout(late); resolve(); }); child.stdin.end(); }) };
 }
@@ -108,6 +125,9 @@ const jobs = () => look(`applyjet.jobs().map((j) => ({ id: j.id, person: j.perso
 // What stands in the Chrome of a customer, and what a person does there. It goes the way of the window's own orders.
 const inChrome = (person, tab, expression) => look(`(async () => { const { cdpClient, browserPage, browserEval } = await import('/engine.js'), { line } = await import('/work.js');
   const cdp = cdpClient(line(${JSON.stringify(person)})); try { return await browserEval(cdp, (await browserPage(cdp, ${JSON.stringify(tab)})).sessionId, ${JSON.stringify(expression)}); } finally { await cdp.close(); } })()`);
+const press = (person, tab, css) => look(`(async () => { const { cdpClient, browserPage, browserEval } = await import('/engine.js'), { line } = await import('/work.js');
+  const cdp = cdpClient(line(${JSON.stringify(person)})); try { const { sessionId } = await browserPage(cdp, ${JSON.stringify(tab)}), box = await browserEval(cdp, sessionId, ${JSON.stringify("(({ left, top, width, height }) => ({ x: left + width / 2, y: top + height / 2 }))(document.querySelector('" + css + "').getBoundingClientRect())")});
+    for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, ...box, button: 'left', clickCount: 1 }, sessionId); } finally { await cdp.close(); } })()`);
 const post = (what, data) => look(`fetch('/${what}', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: ${JSON.stringify(JSON.stringify(data))} }).then(async (r) => ({ status: r.status, ...(await r.json().catch(() => ({}))) }))`);
 const picture = async (name) => { if (process.env.PICTURES) { await mkdir(process.env.PICTURES, { recursive: true }); await writeFile(join(process.env.PICTURES, name + '.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64')); } };
 
@@ -122,7 +142,7 @@ try {
   const job = async (person, role) => (await jobs()).find((one) => one.id === person + '/' + role);
   step('open');
   if (PART === 'forms') {
-  // ---------- Three customers, ten forms each ----------
+  // ---------- Three customers, eleven forms each ----------
   for (const name of Object.values(PEOPLE)) { await choose(name); await mustClick('Start all', '#one'); }
   // Stop works in the middle of a form. What a person writes meanwhile stays when it goes on.
   await choose('Liam Sample');
@@ -134,10 +154,10 @@ try {
   const SAID = { 'Why would you like to work at Brindlewick?': 'I like how you treat your customers.', 'How many years have you worked in finance?': '2', 'Postal code': 'D02 X285', 'Which days can you work?': 'Weekdays\nSaturdays',
     'Do you have the right to work in the UK?': 'No', 'Do you need sponsorship to work in the United Kingdom?': 'Yes, I do', 'Expected salary (GBP)': '36000', 'Which email marketing tools have you used?': 'Dotdigital', 'Do you have your own car?': 'No', 'Have you used Python at work?': 'No', 'What is your notice period?': 'Less than 1 month',
     'What is your level of English?': 'Advanced' };
-  const CODES = { everleigh: '482913', fennimore: '730164' }, asked = {}, most = { work: 0 }, typedCode = new Set();
+  const CODES = { everleigh: '482913', fennimore: '730164' }, asked = {}, most = { work: 0 }, typedCode = new Set(), ticked = new Set();
   const began = Date.now();
   // Somebody of the team: answers what is asked, types the codes, and nothing else.
-  await until(async () => 'thirty forms. ' + (await jobs()).filter((job) => job.state !== 'ready').map((job) => [job.id, job.state, job.note, ...job.steps.slice(-3)].join(' | ')).join('\n'), async () => {
+  await until(async () => 'all the forms. ' + (await jobs()).filter((job) => job.state !== 'ready').map((job) => [job.id, job.state, job.note, ...job.steps.slice(-3)].join(' | ')).join('\n'), async () => {
     const all = await jobs();
     most.work = Math.max(most.work, new Set(all.filter((job) => job.state === 'work').map((job) => job.person)).size);
     for (const job of all) {
@@ -148,6 +168,8 @@ try {
         await inChrome(job.person, job.tab, `(() => { const code = ${JSON.stringify(CODES[job.role])}, boxes = [...document.querySelectorAll('input')].filter((x) => x.offsetParent);
           if (boxes.length > 1) boxes.forEach((x, n) => { x.value = code[n]; x.dispatchEvent(new Event('input', { bubbles: true })); }); else { boxes[0].value = code; boxes[0].dispatchEvent(new Event('input', { bubbles: true })); }
           [...document.querySelectorAll('button')].find((x) => x.offsetParent && /verify|continue|confirm|check/i.test(x.textContent))?.click(); })()`);
+      } else if (job.state === 'you' && job.reason === 'captcha' && job.role === 'kestrel-bay') {
+        if (!ticked.has(job.id)) { ticked.add(job.id); await press(job.person, job.tab, '#human'); } // the human check: a real press, as a person makes it
       } else if (job.state === 'you' && job.reason !== 'code') throw new Error(job.id + ' waits for ' + job.reason + ': ' + job.note);
       if (job.state === 'ask') {
         for (const one of job.asks) {
@@ -159,6 +181,7 @@ try {
     }
     return all.every((job) => job.state === 'ready');
   }, 60000);
+  assert.equal(ticked.size, 3, 'a human check waits for a person, each time');
   const took = ((Date.now() - began) / 1000).toFixed(0);
   assert.equal(most.work, 3, 'three customers at the same time');
   assert.ok(!asked['practice-eva'].some((one) => /Python|email marketing/.test(one)), 'what the facts prove is answered without a person');
@@ -177,7 +200,7 @@ try {
       brindlewick: { full, email: mail, phone, cv, linkedin: 'https://www.linkedin.com/in/' + (me.first + '-' + me.last).toLowerCase(), notice: me.notice[0], why: SAID['Why would you like to work at Brindlewick?'], consent: true },
       'calder-finch': { right: 'Yes', without: 'Yes', python: me.python, adult: 'Yes', move: me.move }, dunmarrow: { first: me.first, last: me.last, email: mail, phone, cv, title: me.title, years: '2', pay: me.pay }, everleigh: { full, email: mail, phone, cv, country: 'Ireland' },
       fennimore: { first: me.first, last: me.last, email: mail, cv, right: 'Yes', visa: me.visa }, glenhaven: { first: me.first, last: me.last, email: mail, phone, cv, country: 'Ireland', post: 'D02 X285', school: me.school, year: me.year }, harrowgate: { full, email: mail, cv, adult: 'yes', days: ['week', 'sat'], consent: true },
-      isleworth: { first: me.first, last: me.last, email: mail, phone, cv, right: 'No', sponsor: 'Yes, I do', pay: '36000', notice: me.notice[1] }, 'juniper-lane': { full, email: mail, again: mail, cv, trap: '', promo: '', post: 'D02 X285', tools: me.tools, english: me.english, licence: me.licence } }[one.role];
+      isleworth: { first: me.first, last: me.last, email: mail, phone, cv, right: 'No', sponsor: 'Yes, I do', pay: '36000', notice: me.notice[1] }, 'juniper-lane': { full, email: mail, again: mail, cv, trap: '', promo: '', post: 'D02 X285', tools: me.tools, english: me.english, licence: me.licence }, 'kestrel-bay': { full, email: mail, cv } }[one.role];
     for (const [field, value] of Object.entries(want)) assert.deepEqual(has[field], value, one.id + ', ' + field);
     for (const other of Object.values(WHO)) if (other !== me) assert.doesNotMatch(JSON.stringify(has), new RegExp(other.first + '|' + other.last + '\\b(?! *Institute)|000000' + other.phone), one.id + ' has nothing of ' + other.first);
   }));
@@ -227,7 +250,7 @@ try {
   await send('Emulation.setDeviceMetricsOverride', { width: 1180, height: 820, deviceScaleFactor: 1, mobile: false });
 
   step('sizes');
-  console.log('ApplyJet window, forms passed: 30 forms for three customers in ' + took + ' s, each with its own details, one sent by a person; ' + Object.keys(SIZES).length + ' screens, light and dark.');
+  console.log('ApplyJet window, forms passed: 33 forms for three customers in ' + took + ' s, each with its own details, one sent by a person; ' + Object.keys(SIZES).length + ' screens, light and dark.');
   } else {
   // ---------- Only our own window ----------
   const base = new URL(desk.first).origin, host = new URL(desk.first).host;
@@ -260,6 +283,25 @@ try {
   assert.equal(before.length, 3);
   assert.doesNotMatch(before.join() + await readFile(join(home, 'practice', 'desk.json'), 'utf8'), /eva|liam|priya|example/i, 'no name in the names of the folders, and none in the list');
   step('six sign-ins');
+  // Another AI: a model on this computer. It is tested first, and one that does not know what the facts say is not used.
+  const dialog = () => look(`document.getElementById('mind').innerText`);
+  await mustClick('AI: Claude'); await until('the choice', async () => /Which AI helps/.test(await dialog()));
+  if (process.env.PICTURES) for (const [name, width, height] of [['ai-phone', 390, 844], ['ai-ipad', 820, 1180], ['ai-ipad-sideways', 1180, 820], ['ai-phone-sideways', 844, 390]]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }); await wait(200); await picture(name);
+    assert.equal(await look(`(() => { const d = document.getElementById('mind'), r = d.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight && d.scrollWidth <= d.clientWidth; })()`), true, name + ' fits');
+  }
+  const pick = (kind) => look(`document.querySelector('#mind input[value=${kind}]').click()`);
+  await pick('gpt'); await until('a box for the key', async () => /made-up customers only/i.test(await dialog()) && await look(`document.querySelector('#mind input[type=password]') !== null`));
+  await pick('local'); await until('the two models', () => look(`document.querySelectorAll('#mind select option').length === 2`));
+  await look(`(() => { const list = document.querySelector('#mind select'); list.value = 'says-yes'; list.dispatchEvent(new Event('change')); })()`);
+  await mustClick('Test and use', '#mind'); assert.match(await until('it is refused', async () => /Not used/.test(await dialog()) && dialog()), /0 of 8|1 of 8|2 of 8|3 of 8/);
+  await look(`(() => { const list = document.querySelector('#mind select'); list.value = 'reads-well'; list.dispatchEvent(new Event('change')); })()`);
+  await mustClick('Test and use', '#mind'); await until('it is used', async () => /Passed: 8 of 8/.test(await dialog()));
+  if (process.env.PICTURES) await picture('ai-passed');
+  await mustClick('Done', '#mind'); await until('the window says so', () => look(`document.getElementById('mind-open').textContent === 'AI: On this computer'`));
+  const byModel = await post('answers', { person: 'practice-eva', role: 'aldermoor', questions: [{ id: 'q', question: 'Have you used Python at work?', kind: 'choice', options: ['Yes', 'No'] }] });
+  assert.deepEqual(byModel.answers.map((one) => one.answer), ['Yes'], 'the chosen AI answers the forms');
+  step('another AI');
   // The program ends and starts again, as after a night or an update. Now by hand, with no program connected to the browser.
   await desk.end();
   step('ended');
@@ -289,14 +331,16 @@ try {
   step('found again');
   // Sign out everywhere: the browser of this customer goes, the others stay.
   await choose('Priya Muster'); await mustClick('Delete', '#one'); await mustClick('Yes, delete', '#one');
-  await until('one folder less', async () => (await readdir(people)).length === 2, 20000);
+  await until(async () => 'one folder less. The page says: ' + await look(`document.body.innerText.slice(-600)`), async () => (await readdir(people)).length === 2, 20000);
   assert.equal(Object.keys((await look(`fetch('/state').then((r) => r.json())`)).people.find((one) => one.id === 'practice-priya').sites).length, 0);
   console.log('ApplyJet window, accounts passed: six accounts stay signed in side by side, nobody else can open the window or give an order.');
   }
   assert.deepEqual(problems, [], 'no error on the page');
 } finally {
+  await writeFile(join(home, 'practice', 'window.end'), ''); // the browsers that are open by hand close too: nothing of this check stays behind
   await desk.end();
   viewer.kill();
+  model.close(); model.closeAllConnections();
   await wait(500);
   await rm(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }).catch(() => {});
 }

@@ -135,6 +135,7 @@ try {
     const at = () => page.run('document.activeElement.getAttribute("aria-label")');
     assert.equal(await page.run(`document.querySelectorAll('${W} .ch-plot button[tabindex="0"]').length`), 1);
     await page.press('ArrowRight'); assert.match(await at(), / · 2 sent · 1 answered/, 'over the empty weeks to the next one');
+    await page.sees('.d-tip:not([hidden])', ' · 2 sent · 1 answered · 50%'); // it comes a moment after the key
     assert.match(await page.text('.d-tip:not([hidden])'), /^Week of .* · 2 sent · 1 answered · 50%$/, 'the small card for the keyboard');
     await page.press('End'); assert.match(await at(), / · 1 sent · 0 answered/);
     await page.press('ArrowRight'); assert.match(await at(), / · 1 sent · 0 answered/, 'the last one stays');

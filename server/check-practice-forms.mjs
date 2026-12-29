@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-// Ten practice forms from the first page to the last (docs/AUTO-APPLY.md, step 3). The whole way as it is in use: the worker, a real Chrome on
+// Eleven practice forms from the first page to the last (docs/AUTO-APPLY.md, step 3). The whole way as it is in use: the worker, a real Chrome on
 // this computer, the forms of server/practice-forms, and a made-up job mailbox for the emailed codes. For one made-up customer every form is
 // filled, only what her saved details do not say is asked, an answer is asked once for all ten, and everything stops before Submit. Fictional
 // people and employers only; nothing leaves the computer. PICTURES=<folder> keeps a picture of each filled form.
@@ -136,7 +136,7 @@ const inTab = async (matchId, method, params) => {
 };
 const peek = async (matchId, expression) => (await inTab(matchId, 'Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result.value;
 
-// ---------- The ten forms ----------
+// ---------- The eleven forms ----------
 // asks: what has to be asked, and what somebody of the team answers. filled: what must stand in the form in the end.
 const ME = { full: 'Eva Example', first: 'Eva', last: 'Example', email: 'eva@example.com', phone: '+353 85 000 0001', cv: 'Eva-Example-CV.pdf' };
 const only = (...names) => Object.fromEntries(names.map((name) => [name, ME[name]]));
@@ -155,10 +155,11 @@ const PRACTICE = [
     { ...only('first', 'last', 'email', 'phone', 'cv'), right: 'No', sponsor: 'Yes, I do', pay: '36000', notice: '1 month' }],
   ['juniper-lane', [['Which email marketing tools have you used?', 'text', 'Mailchimp', true], ['Do you have your own car?', 'choice', 'No', true]],
     { ...only('full', 'email', 'cv'), again: ME.email, trap: '', promo: '', post: 'D02 X285', tools: 'Mailchimp', english: 'Advanced', licence: 'Yes', car: 'No' }],
+  ['kestrel-bay', [], only('full', 'email', 'cv')],
 ];
 const QUEUE = '/api/staff/apply-queue/', times = [];
 try {
-  assert.equal(PRACTICE.length, 10);
+  assert.equal(PRACTICE.length, 11);
   for (const [name, asks, filled] of PRACTICE) {
     const began = Date.now(), id = 'role-' + name;
     sql.prepare("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, created_at) VALUES (?, 'eva', ?, 'Analyst', 'Dublin', ?, '', ?)").run(id, name[0].toUpperCase() + name.slice(1), 'http://jobs.' + name + '.example:' + site.address().port + '/job', at);
@@ -173,6 +174,15 @@ try {
       // Off, a person does it, as before. On, "Done, continue" looks for it.
       assert.deepEqual([session.state, session.pauseReason, codesTried.length], ['paused', 'code', 0], 'a code waits for a person while the switch is off');
       await settings({ cloudCodes: true });
+      ({ session } = await post(QUEUE + id + '/cloud/continue'));
+    }
+    if (name === 'kestrel-bay') {
+      // A human check: software stops, also when it is asked to go on. A person ticks the box, and the form goes on.
+      assert.deepEqual([session.state, session.pauseReason], ['paused', 'captcha']);
+      await post(QUEUE + id + '/cloud/continue', {}, 409);
+      assert.equal(await peek(id, "document.getElementById('form').hidden"), true, 'software never gets past it');
+      const { x, y } = await peek(id, "(({ left, top, width, height }) => ({ x: left + width / 2, y: top + height / 2 }))(document.getElementById('human').getBoundingClientRect())");
+      for (const type of ['mousePressed', 'mouseReleased']) await inTab(id, 'Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
       ({ session } = await post(QUEUE + id + '/cloud/continue'));
     }
     const met = [];
@@ -208,7 +218,7 @@ try {
   for (const table of tables) assert.doesNotMatch(JSON.stringify(sql.prepare('SELECT * FROM "' + table + '"').all()), /482913|730164/, table);
   assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'ApplyJet used an emailed code'").get().n, 2);
   assert.equal(sent, 0, 'nothing was sent to anybody');
-  console.log('Practice forms passed: ten forms filled, ' + PRACTICE.reduce((sum, [, asks]) => sum + asks.length, 0) + ' details asked, two emailed codes, nothing sent. ' + times.join(', '));
+  console.log('Practice forms passed: eleven forms filled, ' + PRACTICE.reduce((sum, [, asks]) => sum + asks.length, 0) + ' details asked, two emailed codes, nothing sent. ' + times.join(', '));
 } finally {
   chrome.kill();
   site.close();

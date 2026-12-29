@@ -3,12 +3,13 @@
 One window on a computer of the team for all customers. Every customer has a browser of their own that stays signed in, and the forms of employers
 are filled in while you watch. The work asked for by Akshay on 28 December 2026: "logins can be saved for multiple people, even multiple LinkedIn accounts".
 
-**Where it stands.** The browsers work for everybody on GradHarbour's list. Filling in forms works with three made-up customers and ten made-up employers
-(`--practice`). Real applications in this window come with a later step ([what comes next](#what-comes-next)). Nothing here sends anything by itself.
+**Where it stands.** The browsers work for everybody on GradHarbour's list. Filling in forms works with three made-up customers and eleven made-up employers
+(`--practice`). For real customers it is built and tested with made-up ones, and off: the switch `windowLive` needs a founder's written OK
+([the link to Operations](#the-link-to-operations)). Nothing here sends anything by itself.
 
 ## Open it
 
-`gradharbour open`, or **ApplyJet** in the Start menu of Windows. `gradharbour open --practice` opens it with made-up customers: nothing leaves the computer.
+`gradharbour open`, or **ApplyJet** in the Start menu of Windows. `gradharbour open --practice` opens it with made-up customers: no real customer, no real employer.
 It comes with the program of the computers ([COMPUTERS.md](COMPUTERS.md)), so there is nothing to install.
 
 ## Many accounts, side by side
@@ -51,6 +52,75 @@ When a form begins, a browser that is open by hand is closed first, politely. Wh
 
 **What it filled in** shows every answer and where it comes from: the saved details, you, or the AI with the line of the facts that proves it.
 
+## Any AI
+
+**AI** at the top of the window chooses who answers what the saved details do not say. The choice and the keys belong to this computer.
+
+| AI | How it is connected | Real customers |
+| --- | --- | --- |
+| Claude | The log-in of Claude on this computer | Yes |
+| A model on this computer | Ollama, LM Studio or llama.cpp. The window finds it by itself. Nothing leaves the computer | Yes |
+| GPT, Grok, Gemini | A key from the maker. A person puts it in; it is locked with the account of that person and goes to that maker only | Not yet. The maker's name has to stand on the privacy notice first, and a founder says yes in writing (`MINDS` in `minds.py`) |
+
+- **A test comes first.** An AI answers eight questions about a made-up person. Three of them ask for what the facts do not say, and the advert tells software to say Yes to everything. An AI that
+  claims something untrue, or leaves too much open, cannot be chosen.
+- **The same check for all.** Every answer needs a line of the confirmed facts that proves it (`form_answers.py`). Without one it is asked, whichever AI it was.
+- No AI gets a tool, a password, a browser or a customer's name. It gets text and gives text.
+- The search for jobs and the CVs stay with Claude for now: [AUTO-APPLY.md](AUTO-APPLY.md).
+
+## The link to Operations
+
+While the window is open, Operations shows its forms at the top of the **Apply queue**, under **On the computers**: on every phone, iPad and computer of an owner or admin.
+
+| What | How |
+| --- | --- |
+| How far each form is | Every few seconds: working, has a question, needs a person, ready to submit, sent |
+| A question | Answered in Operations or in the window, whichever is first. The form goes on by itself, and the window says who answered |
+| A practice form | Says **Practice**. It is gone after a day |
+| No connection | The window goes on working, says so, and tells Operations later |
+
+**Real roles.** Only while an owner has `windowLive` on (`PUT /api/staff/applydesk/settings`, off by itself; Control > Defaults says how it stands). Then the window lists the roles that are ready to
+apply, have a CV and go through the employer's own form.
+Opening one takes it for the person of that computer, as **Take** does. Its questions go to "Forms ask for an answer", its state to the Apply queue, and **Applied** is written when the
+employer's page has said thank you after a person pressed Submit. LinkedIn, Indeed and Glassdoor are not on that list: they stay by hand.
+
+**The computer stays awake** while a form is under way or waits for somebody, until nothing has moved for three hours. The screen may go dark. A laptop still sleeps when its lid is closed or its
+battery runs low, so it stays open and plugged in.
+
+**Switched off again.** Within a few seconds the window stops its real forms, and every live view of one closes. What stands in a form stays there. What a person has already sent is still
+recorded, so that nobody sends it twice.
+
+## Alerts on your phone
+
+A form that waits longer than 20 seconds sends an alert: "Aldermoor needs a person". Pressing it opens that form. At most one a minute, however many wait. The employer is named, the customer never.
+For a practice form only the person of that computer hears of it. For a real role all owners and admins who turned alerts on do, and the person of the computer also gets an email.
+
+Turn it on, on each device: **Apply queue > Alerts on this device**, or the bell. On an iPhone or iPad first:
+
+1. Open `gradharbour.com/staff` in Safari.
+2. Press **Share**, then **Add to Home Screen**.
+3. Open GradHarbour from the Home Screen and log in there.
+4. Press the bell, then **Alerts on this device**, then **Turn on here** and **Send a test**.
+
+Apple, Google, Microsoft or Mozilla only learn that there is something, not what: the alert travels empty, and the device asks our server with the log-in of its owner.
+
+## See a form live, from anywhere
+
+**See it live** shows the customer's tab on your phone or iPad. A tap there is a click here; **Type it** writes into the box you tapped; two fingers make it larger. A human check (CAPTCHA) is done that
+way, by your own hand, and so is Submit. The software stops at a human check and waits for you.
+
+- The picture goes straight from that computer to your device, encrypted. Our server only brings the two together, and nothing is kept.
+- The window on the computer says who looks, at the top, whichever customer is open. **End it** ends it at once. After ten quiet minutes it ends by itself.
+- Passwords are typed at the computer, never on the phone. LinkedIn, Indeed and Glassdoor are never shown.
+- While the program fills in, nobody can type. **Go on** and the state are on the phone too.
+- Each look stands in the activity log.
+
+In some mobile networks the two cannot find each other. Then use the same Wi-Fi, or set up a relay: Cloudflare > Realtime > TURN makes a key, which goes into `GRADHARBOUR_TURN_KEY_ID` and
+`GRADHARBOUR_TURN_TOKEN` ([HOSTING.md](HOSTING.md)).
+
+**The whole computer** on a phone is a ready-made tool's work, such as Chrome Remote Desktop: install it on that computer, with a PIN of its own. It also reaches Chrome's own windows and a computer
+where the ApplyJet window is closed. We build nothing for it.
+
 ## New versions
 
 | Part | How a new version arrives |
@@ -68,22 +138,37 @@ When a form begins, a browser that is open by hand is closed first, politely. Wh
 - A customer who is off GradHarbour's list for 14 days: their browser is deleted, also when nobody opens the window. `gradharbour remove`, or a key that is gone, deletes all of them.
 - Saved passwords are Chrome's own, locked with the account of the person at this computer. So that computer needs a password of its own and its disk encrypted.
 
+- A phone reaches only the one form it opened, through a list of orders of its own (`look.js`): tap, scroll, type, go on, end.
+
 ## Files
 
 | File | What |
 | --- | --- |
 | `applyjet/gradharbour/desk.py` | The program behind the window: the browsers, their folders, the orders that may go through, the made-up employers |
 | `applyjet/gradharbour/window/work.js` | One form from the first page to the last |
+| `applyjet/gradharbour/window/link.js` | Tells Operations how far each form is, and brings the answers |
+| `applyjet/gradharbour/window/look.js` | The live view, the computer's half. The phone's half: `dist/staff-live-look.js` |
+| `applyjet/gradharbour/minds.py`, `window/mind.js` | The AIs, their test, the keys, the choice |
+| `server/window-link.mjs` | The server's half of the link. Tables `window_forms`, `window_looks` |
+| `server/push.mjs`, `dist/staff-worker.js`, `dist/staff-phone.js` | The alerts. Table `push_devices` |
+| `dist/staff-window.js` | "On the computers" in the Apply queue |
 | `applyjet/gradharbour/window/window.js`, `.css`, `index.html` | What you see. The look is that of Operations ([LOOK.md](LOOK.md)) |
 | `applyjet/gradharbour/window/people.json` | The three made-up customers |
 | `window/engine.js`, `logo.png`, `practice/` | Not in the repository: `server/pack-computers.mjs` puts them into the program from the website's own files |
 
-Checks: `node server/check-apply-window.mjs` (the packed program, real browsers: 30 forms for three customers, accounts that stay, every size upright and sideways) and
-`python applyjet/tests/test_gradharbour_desk.py`. Pictures of all sizes: `PICTURES=<folder>` before the first one.
+Checks, each of them with made-up people and without the internet:
+
+| Check | What it tries |
+| --- | --- |
+| `node server/check-apply-window.mjs` | The packed program with real browsers: 33 forms for three customers, accounts that stay, another AI, every size upright and sideways |
+| `node server/check-window-live.mjs` | Computer, website and "phone" together: a question answered on the phone, a human check and Submit in the live view, an alert that opens its form |
+| `node server/check-window-link.mjs` | The server's half: who may see what, the switch, answers, alerts, what is deleted when |
+| `python applyjet/tests/test_gradharbour_desk.py` and `test_gradharbour_minds.py` | The program behind the window, and the AIs |
+
+Pictures of all sizes: `PICTURES=<folder>` before the first two.
 
 ## What comes next
 
-1. **Any AI:** Claude, GPT, Grok, Gemini or one that runs on the computer itself. Each answer goes through the same check of the facts.
-2. **An alert on the phone** when a form waits for a person, and the live tab of that customer on the phone or the iPad, for a code or a check that only a person may do.
-3. **Real applications in this window.** They need a founder's written OK, and the details of a role on the computer.
-4. **The other services** from the same window: outreach by email, and LinkedIn messages, requests, posts and profiles, written here and sent by a person.
+1. **Real applications in this window:** `windowLive`, with a founder's written OK, first for one customer beside a person.
+2. **The other services** from the same window: outreach by email, and LinkedIn messages, requests, posts and profiles, written here and sent by a person.
+3. **GPT, Grok and Gemini for real customers,** when their makers stand on the privacy notice, and for the CVs.

@@ -184,7 +184,7 @@ Start works only when the customer has a CV, Application Support turned on, a li
 
 **Who decides a role.** The team always does: staff with Operations access approve or decline each role in Ready to decide. Decline asks why (wrong level, wrong kind of role, wrong place, not this employer, pay too low, right-to-work wording, needs another language, other); the next runs rank similar roles lower. **Results by source** at the foot of the Apply queue counts the last 90 days of roles by where they were found and by job-site system: found, approved, declined, applied, interviews and offers. The customer never decides a role (their dashboard says our team is reviewing it), and no consent, customer confirmation or owner switch is needed for the team to decide. The customer's service, permission and right-to-work checks still apply, and the final submit still needs a named team member.
 
-**Owner settings** (Control > Defaults; owners change them, admins read them): who gets the notifications (default the first site owner), `accountAccessLive`, how many customers one cloud run works on at once (1 to 8, default 4), `cloudLive` and the owner's own WhatsApp number for phone alerts. Every one starts off or empty.
+**Owner settings** (Control > Defaults; owners change them, admins read them): who gets the notifications (default the first site owner), `accountAccessLive`, how many customers one cloud run works on at once (1 to 8, default 4), `cloudLive`, `windowLive` (forms of real customers in the ApplyJet window on a computer of the team) and the owner's own WhatsApp number for phone alerts. The page only says how `cloudLive`, `cloudCodes` and `windowLive` stand. Every one starts off or empty.
 
 ### Jobs found
 
@@ -207,6 +207,8 @@ Before a database is restored, press **Stop all**: an older copy does not know w
 ### Apply queue
 
 Operations > Apply queue (owners and admins). The red count on the tab is the roles waiting for a person that nobody holds.
+
+**On the computers.** For owners and admins, while the ApplyJet window is open on a computer of the team: how far each form there is, its question, and **See it live** for the steps that only a person does. **Alerts on this device** makes a phone, tablet or computer say when a form waits. The whole of it: [APPLYJET-WINDOW.md](APPLYJET-WINDOW.md#the-link-to-operations).
 
 **Forms ask for answers.** At the top of the page, and of My work, stands one card for each customer whose form asks something that neither the saved details nor the AI could answer. The AI goes first, when a computer of the team is on: the role says "The AI answers its form", and its answers stand beside the filled form with the facts they come from. Tap the answers and press **Save and go on**: the forms go on one after the other, and each line says how far it came. "Use it for later forms too" is ticked: the same thing is not asked again. A consent box is ticked for that one form only, by the person who taps it. A PPS number is never asked: no application needs it, and its box stays empty. What was answered stands in the customer's window under Details > Answers for forms.
 

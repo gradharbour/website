@@ -684,6 +684,9 @@ async function staffRoute(request, env, url, user) {
   const launchResponse = await launchRoute(request, env, url, user);
   if (launchResponse) return launchResponse;
   if (pathname === '/api/staff/computers' || pathname.startsWith('/api/staff/computers/')) return staffComputersRoute(request, env, url, user);
+  // The forms in the windows on those computers (window-link.mjs), and alerts on a phone (push.mjs).
+  const windowOrPush = pathname.startsWith('/api/staff/window') ? await staffWindowRoute(request, env, url, user) : pathname.startsWith('/api/staff/push') ? await staffPushRoute(request, env, url, user) : null;
+  if (windowOrPush) return windowOrPush;
   const alertsResponse = await opsAlertsRoute(request, env, url);
   if (alertsResponse) return alertsResponse;
   if (method === 'GET') {
