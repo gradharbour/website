@@ -80,6 +80,36 @@ async function byHand(person, what) {
   await ask('hand', { person: person.id, box: box(person.id), ...what });
 }
 
+// ---------- CV and prompts ----------
+// What the AI writes by for this customer. It is changed in Operations, by a person who is logged in there. Who comes back from it sees what counts now.
+const written = new Map();
+function writes(person) {
+  const kept = written.get(person.id) || { at: 0 };
+  written.set(person.id, kept);
+  if (!kept.going && Date.now() - kept.at > 300000) {
+    kept.going = true;
+    ask('writing', { person: person.id }).then((said) => { kept.said = said; kept.error = ''; }, (error) => { kept.error = error.message; }).finally(() => { kept.going = false; kept.at = Date.now(); draw(); });
+  }
+  return kept;
+}
+const again = () => { for (const one of written.values()) one.at = 0; draw(); };
+const plain = (text) => text.replace(/\{(\w+)\}/g, (all, word) => '[' + word.replaceAll('_', ' ') + ']');
+const linesOf = (text) => plain(text).split('\n').map((line) => (line.startsWith('- ') ? make('li', { text: line.slice(2) }) : make('li', { class: 'part' }, make('b', { text: line }))));
+function writing(person) {
+  const { said, error } = writes(person), first = person.name.split(' ')[0];
+  const go = (text, page, name) => button(text, 'soft', press(async () => { await ask('operations', { person: person.id, page }); toast('It is open in your browser.'); }), { 'aria-label': name });
+  const row = (name, text, act) => make('div', { class: 'row' }, make('div', {}, make('b', { text: name }), make('div', { class: 'small', text })), act);
+  const fold = (part, title, lines) => make('details', { 'data-part': part }, make('summary', { text: title }), make('ul', { class: 'list' }, lines));
+  const card = (...inside) => make('div', { class: 'card writing' }, make('h2', { text: 'CV and prompts' }), make('p', { class: 'small', text: 'What the AI writes by. You change it in Operations.' }), inside);
+  if (!said) return card(make('div', { class: 'row small', text: error || 'Loading…' }));
+  const { template, prompts } = said, own = prompts.filter((one) => one.number), page = now.practice ? 'templates' : 'customer';
+  return card(row('CV template: ' + template.name, template.mine ? 'Chosen for ' + first : 'The one for everybody', go('Change', page, 'Change the CV template')),
+    row('Inspiration CV', 'The look of a CV you like, and how it is written, as a template.', go('Add', page, 'Add an inspiration CV')),
+    row('Prompts', own.length ? 'Changed by the team: ' + own.map((one) => one.label).join(', ') : 'The standard ones', go('Change', 'prompts', 'Change the prompts')),
+    template.style ? fold('style', 'How the CV is written', linesOf(template.style.replace(/^(?!- )/gm, '- '))) : null,
+    fold('prompts', 'Read the prompts (' + prompts.length + ')', prompts.flatMap((one) => [make('li', { class: 'title' }, make('b', { text: one.label }), make('span', { class: 'chip', text: one.number ? 'Version ' + one.number : 'Standard' })), ...linesOf(one.text)])));
+}
+
 function question(job, one, n) {
   const id = 'q' + n, field = (node) => make('label', { class: 'ask' }, make('span', { text: one.question }), node), last = asking?.[one.key];
   const keep = (value) => { asking = { ...asking, [one.key]: value }; };
@@ -137,7 +167,7 @@ function onePerson() {
   // What waits for a person opens by itself, until somebody closes it.
   if (opened === null || !jobs.some((job) => job.id === opened) && opened !== '') opened = (jobs.find((job) => NEEDS.includes(job.state)) || jobs.find((job) => job.state === 'work'))?.id ?? null;
   const main = going.length ? button('Stop', 'soft', () => desk.pause(jobs)) : can.length ? button(can.length > 1 && can.every((job) => job.state === 'new') ? 'Start all' : 'Go on with ' + can.length, 'main', () => desk.start(can)) : null;
-  return [make('div', { class: 'head' }, make('div', {}, make('h1', { text: person.name }), make('p', { class: 'small', text: person.email })), main), ...applications(person), accounts(person),
+  return [make('div', { class: 'head' }, make('div', {}, make('h1', { text: person.name }), make('p', { class: 'small', text: person.email })), main), ...applications(person), writing(person), accounts(person),
     make('div', { class: 'card' }, make('h2', { text: 'Browser' }), make('div', { class: 'row' }, make('div', {}, make('b', { text: person.open === 'work' ? 'Open, at work' : person.open ? 'Open, by hand' : 'Closed' }), make('div', { class: 'small', text: 'Closing keeps every account signed in.' })),
       button('Close it', 'soft', press(() => { desk.pause(jobs); return ask('shut', { person: person.id }); }), { disabled: !person.open })),
     make('div', { class: 'row' }, make('div', {}, make('b', { text: 'Sign out everywhere here' }), make('div', { class: 'small', text: 'Deletes this browser from this computer: accounts, saved passwords and all.' })),
@@ -212,5 +242,6 @@ async function listen() {
 $('back').addEventListener('click', () => { chosen = null; draw(); });
 $('stop-all').addEventListener('click', () => desk.pause(desk.all()));
 $('mind-open').addEventListener('click', () => mindDialog($('mind'), now.mind, now.practice));
-$('refresh').addEventListener('click', press(() => load('refresh', {})));
+$('refresh').addEventListener('click', press(() => { again(); return load('refresh', {}); }));
+window.addEventListener('focus', again);
 listen();

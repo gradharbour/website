@@ -2416,3 +2416,241 @@ why: what is about a customer never goes into git, without an exception
 ====
 2. Never commit or push what a run made: resumes, letters, postings and lists are personal, and `.gitignore` keeps them out of git.
 >>>>
+
+# --- the look GradHarbour (28 December 2026)
+
+=== config/schema.json
+why: the look GradHarbour, our standard, and its layout: the job title first with the dates
+<<<<
+    "template": {"enum": ["classic", "modern", "compact", "recruiter"]},
+====
+    "template": {"enum": ["gradharbour", "classic", "modern", "compact", "recruiter"]},
+>>>>
+
+=== config/schema.json
+why: the look GradHarbour, our standard, and its layout: the job title first with the dates
+<<<<
+    "layout": {"enum": ["title", "company"], "description": "What stands first in a job: the job title, or the company with the dates"},
+====
+    "layout": {"enum": ["title", "company", "role"], "description": "What stands first in a job: the job title, the company with the dates, or the job title with the dates"},
+>>>>
+
+=== tools/docstyle.py
+why: the look GradHarbour, our standard, and its layout: the job title first with the dates
+<<<<
+  dress(sections)                   the same sections for the layout "company" (template "recruiter")
+====
+  dress(sections, "title")          the same sections as short rows, for the layouts "company" (template "recruiter") and "role" ("gradharbour")
+>>>>
+
+=== tools/docstyle.py
+why: the look GradHarbour, our standard, and its layout: the job title first with the dates
+<<<<
+           "ink": "2B2B2B", "dark": "1A1A2E", "grey": "666666", "rule": "D9D9D9"}
+====
+           "ink": "2B2B2B", "dark": "1A1A2E", "grey": "666666", "rule": "D9D9D9"}
+# The layout "role": the job title first with the dates, then the company with the place. The rest as in the layout "company", in calmer colours.
+ROLE = {"gap": {"name": (0, 0), "head": (0, 1), "contact": (1, 0), "h": (8, 3), "job": (5, 0), "co": (0, 1), "li": (0, 1),
+                "proj": (3, 0), "row": (0, 1), "p": (0, 1), "lp": (0, 8)},
+        "line": .88, "head": .5, "track": .5, "bullet": (.5, .38), "ink": "1F2328", "dark": "14181F", "grey": "50565E", "rule": "AEB8C6"}
+>>>>
+
+=== tools/docstyle.py
+why: the look GradHarbour, our standard, and its layout: the job title first with the dates
+<<<<
+_MORE = {
+====
+_MORE = {
+    "gradharbour": {"font": "Calibri", "size": {"name": 22, "contact": 9.5, "heading": 11.5, "job": 11, "company": 10.5, "body": 10.5},
+                    "margin": {"top": 1.4, "side": 1.6}, "space": "normal", "name_align": "left", "heading_caps": True,
+                    "heading_line": True, "color": "1F3864", "layout": "role", "color2": "1F3864"},
+>>>>
+
+=== tools/docstyle.py
+why: the look GradHarbour, our standard, and its layout: the job title first with the dates
+<<<<
+TEMPLATES = ("classic", *_MORE)
+====
+TEMPLATES = (*list(_MORE)[:1], "classic", *list(_MORE)[1:])
+>>>>
+
+=== tools/docstyle.py
+why: the look GradHarbour, our standard, and its layout: the job title first with the dates
+<<<<
+    company = r.get("layout") == "company" and not letter
+====
+    first = "title" if letter else r.get("layout")
+    rows = {"company": COMPANY, "role": ROLE}.get(first)  # the measures of a layout with short rows, None for the plain one
+>>>>
+
+=== tools/docstyle.py
+why: the look GradHarbour, our standard, and its layout: the job title first with the dates
+<<<<
+    gaps = COMPANY["gap"] if company else GAP
+    if company:
+        line = round(line * COMPANY["line"], 2)
+====
+    gaps = rows["gap"] if rows else GAP
+    if rows:
+        line = round(line * rows["line"], 2)
+>>>>
+
+=== tools/docstyle.py
+why: the look GradHarbour, our standard, and its layout: the job title first with the dates
+<<<<
+              "head": size["heading"] + COMPANY["head"], "proj": size["job"], "row": size["body"]},
+        gap={k: (a * gap, b * gap) for k, (a, b) in gaps.items()},
+        left=r.get("name_align") == "left", caps=r.get("heading_caps") is not False, rule=r.get("heading_line") is not False,
+        color=color("color"), company=company, color2=color("color2"))
+====
+              "head": size["heading"] + (rows or COMPANY)["head"], "proj": size["job"], "row": size["body"]},
+        gap={k: (a * gap, b * gap) for k, (a, b) in gaps.items()},
+        left=r.get("name_align") == "left", caps=r.get("heading_caps") is not False, rule=r.get("heading_line") is not False,
+        color=color("color"), rows=rows, company=first == "company", color2=color("color2"))
+>>>>
+
+=== tools/docstyle.py
+why: the look GradHarbour, our standard, and its layout: the job title first with the dates
+<<<<
+    """The line "Headline: ..." above the first section of a .md. Only the layout "company" prints it."""
+====
+    """The line "Headline: ..." above the first section of a .md. Only the layouts "company" and "role" print it."""
+>>>>
+
+=== tools/docstyle.py
+why: the look GradHarbour, our standard, and its layout: the job title first with the dates
+<<<<
+def dress(sections):
+    """The lines of the layout "company": [(title, [(kind, left, middle, right)])]. The text of the .md stays the same for every
+    layout. KEEP IN STEP with dress() in web/src/js/36_md_docx.js.
+      co   company, "", dates          job   job title, place          proj  project, what it was
+====
+def dress(sections, first="company"):
+    """The lines of the layouts "company" and "role" (first: "title"): [(title, [(kind, left, middle, right)])]. The text of the .md stays
+    the same for every layout. KEEP IN STEP with dress() in web/src/js/36_md_docx.js and dressed() in dist/staff-cv-draw.js of the website.
+      co   company, "", dates          job   job title, place          proj  project, what it was
+      first "title":                   job   job title, "", dates      co    company, place
+>>>>
+
+=== tools/docstyle.py
+why: the look GradHarbour, our standard, and its layout: the job title first with the dates
+<<<<
+                new += [("co", name, "", dates), ("job", text, place, "")]
+====
+                new += [("job", text, "", dates), ("co", name, place, "")] if first == "title" else [("co", name, "", dates), ("job", text, place, "")]
+>>>>
+
+=== tools/docstyle.py
+why: the look GradHarbour, our standard, and its layout: the job title first with the dates
+<<<<
+    if s.company:
+        print(f"Jobs     the company first, in colour {s.color2}, then the job title. A line 'Headline: ...' above the first section prints under the name")
+====
+    if s.rows:
+        order = "the company first, in colour {0}, then the job title" if s.company else "the job title first with the dates, then the company in colour {0}"
+        print(f"Jobs     {order.format(s.color2)}. A line 'Headline: ...' above the first section prints under the name")
+>>>>
+
+=== tools/md2docx_v7.py
+why: the look GradHarbour, our standard, and its layout: the job title first with the dates
+<<<<
+One exception: 'Headline: ...' there prints under the name in the layout "company"
+(template "recruiter"), and in no other. '## ' sections; job =
+====
+One exception: 'Headline: ...' there prints under the name in the layouts "company"
+(template "recruiter") and "role" ("gradharbour"), and in no other. '## ' sections; job =
+>>>>
+
+=== tools/md2docx_v7.py
+why: the look GradHarbour, our standard, and its layout: the job title first with the dates
+<<<<
+def _company(add, S, sections, headline, contact):
+    """The layout "company" (docstyle.COMPANY and dress): the same lines as build() in web/src/js/36_md_docx.js."""
+    L, rgb = docstyle.COMPANY, RGBColor.from_string
+====
+def _rows(add, S, sections, headline, contact):
+    """The layouts "company" and "role" (docstyle.COMPANY, ROLE and dress): the same lines as build() in web/src/js/36_md_docx.js."""
+    L, rgb = S.rows, RGBColor.from_string
+>>>>
+
+=== tools/md2docx_v7.py
+why: the look GradHarbour, our standard, and its layout: the job title first with the dates
+<<<<
+    if headline:
+        rule(add('head', headline.upper(), first, bold=True, track=L['track']), S.color, 12, 3)
+    add('contact', contact, grey)
+    for title, lines in docstyle.dress(sections):
+====
+    if headline and S.company:
+        rule(add('head', headline.upper(), first, bold=True, track=L['track']), S.color, 12, 3)
+    elif headline:
+        add('head', headline, first, bold=True)
+    add('contact', contact, grey)
+    for title, lines in docstyle.dress(sections, 'company' if S.company else 'title'):
+>>>>
+
+=== tools/md2docx_v7.py
+why: the look GradHarbour, our standard, and its layout: the job title first with the dates
+<<<<
+            if n == 0 and kind in ('co', 'proj'):  # the heading above has its own room
+                p.paragraph_format.space_before = Pt(0)
+            elif kind == 'job' and lines[n - 1][0] != 'co':  # a job without a line for the company
+====
+            if n == 0 and kind in (('co', 'proj') if S.company else ('job', 'proj')):  # the heading above has its own room
+                p.paragraph_format.space_before = Pt(0)
+            elif S.company and kind == 'job' and lines[n - 1][0] != 'co':  # a job without a line for the company
+>>>>
+
+=== tools/md2docx_v7.py
+why: the look GradHarbour, our standard, and its layout: the job title first with the dates
+<<<<
+        if kind in ('name', 'contact') and not S.left:
+====
+        if kind in ('name', 'contact', *(['head'] if S.rows and not S.company else [])) and not S.left:
+>>>>
+
+=== tools/md2docx_v7.py
+why: the look GradHarbour, our standard, and its layout: the job title first with the dates
+<<<<
+        if kind in ('co', 'row'):
+====
+        if kind in ('co', 'row', *(['job'] if S.rows else [])):
+>>>>
+
+=== tools/md2docx_v7.py
+why: the look GradHarbour, our standard, and its layout: the job title first with the dates
+<<<<
+    if S.company:
+        _company(add, S, sections, ours.headline(sections) if ours else docstyle.headline(text), docstyle.contact_line(relocate))
+====
+    if S.rows:
+        _rows(add, S, sections, ours.headline(sections) if ours else docstyle.headline(text), docstyle.contact_line(relocate))
+>>>>
+
+=== docs/resume_rules.md
+why: the look GradHarbour prints a line under the name too
+<<<<
+- No headline line under the contact details, except in the look with the company first (template Recruiter): `python tools/docstyle.py` says which look is on, and section 14.1 of the prompt has its shape. No name or contact line in the .md: the builder prints them from the profile.
+====
+- No headline line under the contact details, except in the looks GradHarbour and Recruiter: `python tools/docstyle.py` says which look is on, and section 14.1 of the prompt has its shape. No name or contact line in the .md: the builder prints them from the profile.
+>>>>
+
+=== prompts/resume_prompt.md
+why: the look GradHarbour prints a line under the name too
+<<<<
+- **No headline line**, with one exception: the layout with the company first prints one (Section 14.1).
+====
+- **No headline line**, except in the two layouts that print one (Section 14.1).
+>>>>
+
+=== prompts/resume_prompt.md
+why: the look GradHarbour prints a line under the name too
+<<<<
+### 14.1 The layout with the company first (template Recruiter)
+`python tools/docstyle.py` says how resumes look now. When it prints "the company first", write the .md with the same job headings as above (the builder turns them round) and with three differences:
+====
+### 14.1 The layouts with a headline
+`python tools/docstyle.py` says how resumes look now. When it prints "the job title first with the dates", write the .md as above and put one line above its first section: `Headline: <the direction in 3-7 words>`. Leave it out when the rules of the team say that the builder writes it. Nothing else changes.
+
+When it prints "the company first" (Recruiter), write the .md with the same job headings as above (the builder turns them round) and with three differences:
+>>>>

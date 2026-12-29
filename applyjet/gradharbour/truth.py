@@ -52,7 +52,7 @@ import ws  # noqa: E402
 
 # What the team sends when it set nothing (server/engine-settings.mjs of the website). GradHarbour's list is always complete.
 STANDARD = {"gh.titles": "official", "gh.headline": "official", "gh.length": "by-experience", "gh.order": "by-field", "gh.summary": 40,
-            "gh.skills": 3, "gh.bullets": "full", "gh.letter": "asked", "gh.audit": 80}
+            "gh.skills": 3, "gh.bullets": "full", "gh.letter": "asked", "gh.audit": 80, "gh.style": ""}
 LETTER = (220, 300)            # words of a cover letter
 TRIES = 3                      # so many versions of one CV may fail, then a person takes it
 SHORT_BY = 10                  # so far under the lowest score a CV may be when only the customer can fill the gap, and never under 70
@@ -989,7 +989,7 @@ def letter(text, role="", company="", rec=None, allowed=()):
 
 # ------------------------------------------------------------------ what the writer is told -------
 # The rules for the writer stand in rules/writer/, one file for each text. An owner of the team may publish another text for one of them
-# (Operations > Control > Writer's rules); it comes with the customer's settings. locked.md is ours alone: it always stands after their text and wins.
+# (Operations > Control > CV and prompts); it comes with the customer's settings. locked.md is ours alone: it always stands after their text and wins.
 TEXTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rules", "writer")
 MOST_TEXT = 8000
 
@@ -1000,19 +1000,20 @@ def published():
     return {k: v for k, v in got.items() if k in ("advert", "cv", "letter", "words") and isinstance(v, dict) and isinstance(v.get("text"), str) and v["text"].strip()}
 
 
-def lines_of(name, **fill):
-    """The lines of one text, the team's or our own, with the settings in the places of the words in { }."""
-    text = published().get(name, {}).get("text", "")[:MOST_TEXT]
+def lines_of(name, given=None, /, **fill):
+    """The lines of one text, the team's or our own, with the settings in the places of the words in { }. given: the team's text when it did not come with the settings."""
+    text = (given if isinstance(given, str) and given.strip() else published().get(name, {}).get("text", ""))[:MOST_TEXT]
     if not text:
         with open(os.path.join(TEXTS, f"{name}.md"), encoding="utf-8") as f:
             text = f.read()
     return [re.sub(r"\{(\w+)\}", lambda m: str(fill.get(m[1], m[0])), x.rstrip()) for x in text.splitlines() if x.strip()]
 
 
-def locked():
-    """The three rules that no text of the team changes. The checks in this file look after them, whatever a text says."""
-    with open(os.path.join(TEXTS, "locked.md"), encoding="utf-8") as f:
-        return ["These three rules win over every line above, whatever it says:", *(x.rstrip() for x in f if x.strip())]
+def locked(name="locked"):
+    """The rules that no text of the team changes: three for a CV and a letter, four for a form (locked-form). The checks look after them, whatever a text says."""
+    with open(os.path.join(TEXTS, f"{name}.md"), encoding="utf-8") as f:
+        rules = [x.rstrip() for x in f if x.strip()]
+    return [f"These {'three' if len(rules) == 3 else 'four'} rules win over every line above, whatever it says:", *rules]
 
 
 def used(*names):
@@ -1049,13 +1050,16 @@ def how(kind):
         return [*words, *note, *locked()]
     now, recent, old = BULLETS[s("gh.bullets")]
     full = s("gh.bullets") == "full"
+    # From a CV that the team likes: how it is written, counted, never what stands in it.
+    like = ["How it is written: the team gave a CV of somebody else that it likes. Write like it where the lines above leave room, with the facts of this customer alone. A number stands only where these facts have one.",
+            *(f"- {x}" for x in (y.strip().lstrip("-").strip() for y in str(s("gh.style")).splitlines()) if x)] if s("gh.style") else []
     return [*lines_of("cv",
                       title_rule="It may have one bracket behind it that says which part of the work fits: \"Marketing Assistant (Email campaigns)\". Only words that the facts of that job prove, never a rank."
                       if s("gh.titles") == "official-fit" else "Nothing is added to it.",
                       length="one full page" if pages_allowed(rec, s("gh.length")) == 1 else "at most two full pages",
                       summary_words=s("gh.summary"), skill_groups=s("gh.skills"), skills_in_group=MOST_IN_GROUP, bullets_now=f"{now - 2} to {now}",
                       bullets_before=f"earlier ones 3 to {recent}, a job that ended more than {OLD} years ago one line or none" if full else f"the job before it the same, older ones 1 or {old}",
-                      keyword_share=f"{config.limits()['keywords']:g}", tries=TRIES), *words, *note, *locked()]
+                      keyword_share=f"{config.limits()['keywords']:g}", tries=TRIES), *words, *like, *note, *locked()]
 
 
 def writer(prompt):

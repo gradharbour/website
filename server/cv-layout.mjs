@@ -23,7 +23,7 @@ function cvLayoutNo(row) {
 }
 
 // ---------- What stands above the first heading, and the paper ----------
-// The tool wrote the contact line into the Word file from the details of that day, so it is read there. Without a Word file it is made from the details of today.
+// The tool wrote the contact line into the Word file from the details of that day, and under the name the job title it chose, so both are read there. Without a Word file it is made from the details of today.
 const CV_CONTACT = /@|linkedin\.com|\+?\d[\d ()./-]{6,}\d/i;
 const cvUnescaped = (xml) => xml.replace(/<[^>]+>/g, '').replace(/&(lt|gt|quot|apos|amp|#\d+|#x[0-9a-f]+);/gi, (all, sign) => ({ lt: '<', gt: '>', quot: '"', apos: "'", amp: '&' })[sign.toLowerCase()] ?? String.fromCodePoint(sign[1].toLowerCase() === 'x' ? parseInt(sign.slice(2), 16) : Number(sign.slice(1))));
 async function cvWordHead(env, id) {
@@ -35,9 +35,12 @@ async function cvWordHead(env, id) {
       if (/<w:pStyle w:val="Heading1"/.test(paragraph) || lines.length > 5) break;
       lines.push((paragraph.match(/<w:t(?: [^>]*)?>[^<]*<\/w:t>/g) || []).map(cvUnescaped).join(''));
     }
-    return { contact: lines.slice(1).find((line) => CV_CONTACT.test(line))?.trim() ?? null, paper: Math.abs(width - 12240) < 40 ? 'Letter' : 'A4' };
-  } catch { return { contact: null, paper: 'A4' }; }
+    const at = lines.findIndex((line, index) => index && CV_CONTACT.test(line));
+    return { contact: lines[at]?.trim() ?? null, headline: at === 2 ? lines[1].trim() : '', paper: Math.abs(width - 12240) < 40 ? 'Letter' : 'A4' };
+  } catch { return { contact: null, headline: '', paper: 'A4' }; }
 }
+// One look writes the headline in capitals. The words of the CV have it, or the same title, as it is written.
+const cvHeadline = (read, source) => (read ? Array.from(source.matchAll(/^(?:\**headline\s*:\**\s*(.+?)\**|\*\*(.+?)\*\*|#{3,}\s+(.+?))\s*$/gim), ([, ...told]) => told.find(Boolean)).find((title) => title.toLowerCase() === read.toLowerCase()) ?? read : '');
 async function cvContactOf(env, row, values) {
   const details = jsonOr(row.profile, {}) || {}, short = (address) => String(address || '').replace(/^https?:\/\/(?:www\.)?/i, '').replace(/\/+$/, '');
   const known = { city: details.city, phone: details.phone, email: row.email, linkedin: short((await linkedinFor(env.DB, row.candidateId)).url), website: short(details.portfolio) };
@@ -63,7 +66,7 @@ async function cvLayoutPage(env, id) {
   if (!row.source) fail(409, CV_NO_WORDS);
   const made = jsonOr(row.made, null), values = made?.values || {}, head = await cvWordHead(env, id);
   const plain = layoutOf(values, head.paper);
-  const page = { name: cvSeen(row.name).trim(), contact: head.contact ?? await cvContactOf(env, row, values), source: row.source, sections: cvSectionsOf(values) };
+  const page = { name: cvSeen(row.name).trim(), headline: cvHeadline(head.headline, row.source), contact: head.contact ?? await cvContactOf(env, row, values), source: row.source, sections: cvSectionsOf(values) };
   return { row, made, page, plain, paper: head.paper, layout: cvLayoutKept(made?.layout, plain) ?? plain };
 }
 // A layout that was kept with a CV. A setting that came later has the value it has without one.

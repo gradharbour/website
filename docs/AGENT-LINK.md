@@ -181,7 +181,7 @@ The server enforces the run's rules (audit item 47):
 | `pages` | the CV's page count (0 to 50) |
 | `humanize` | how many phrases the audit asks to rewrite (0 to 1000) |
 | `missing` | up to 40 advert keywords the CV lacks, each up to 80 characters; the first 20 distinct ones are kept |
-| `writer` | `{cv,words,letter}`: the numbers of the writer's rules it was written with (see Writer's rules below), 0 for the standard. The numbers of the moment when the writer read them, not of the upload |
+| `writer` | `{cv,words,letter}`: the numbers of the prompts it was written with (see Prompts below), 0 for the standard. The numbers of the moment when the writer read them, not of the upload |
 | `scorer`, `rules`, `goal` | who scored it (up to 40 characters), the `settingsRev` it was written by (up to 64), and the goal it was measured against (0 to 100) |
 | `keywords` | `{found, total}` |
 | `matched` | up to 40 advert keywords the CV has, each up to 40 characters |
@@ -303,24 +303,26 @@ write for a customer, so two of them cannot both take the last place.
 ## CV templates
 
 The team keeps its own templates for the look of a CV (`server/cv-templates.mjs`). The tool never hears of one: `settings` carries its values as finished
-settings, over the values for everybody and under the customer's own, and `resume.template` is `classic` then. With each new CV the site writes down which
+settings, over the values for everybody and under the customer's own, and `resume.template` is `classic` then. `gh.style` is how an inspiration CV is written, in up to 900
+characters of short lines; the tool shows it to the writer after the prompt for the CV and before the locked rules (`truth.py`). With each new CV the site writes down which
 template and values were in force when it arrived.
 
-## Writer's rules
+## Prompts
 
-Four texts tell the writer how to work: reading an advert (`advert`), the CV (`cv`), the letter (`letter`) and human wording (`words`). The standard has
-one source, `applyjet/gradharbour/rules/writer/`; the build puts it into the website, and `check-writer-rules.mjs` fails when the two differ. In
-Operations > Control > Writer's rules an admin saves a draft and an owner publishes it. `GET /api/agent/people/:id` carries what is published as
+Five texts tell the AI how to work: reading an advert (`advert`), the CV (`cv`), the letter (`letter`), human wording (`words`) and answers in employers' forms (`form`,
+in the tables `writer_texts` and `writer_texts_versions`). The standard has one source, `applyjet/gradharbour/rules/writer/`; the build puts it into the website, and `check-writer-rules.mjs` fails when the two differ. In
+Operations > Control > CV and prompts an admin saves a draft and an owner publishes it. `GET /api/agent/people/:id` carries what is published as
 `writer: {cv:{number,text}}`; a text that is not there is the standard. A word in `{ }` is filled in from the customer's settings by the tool.
 
-Behind every text the tool puts the three rules of `locked.md`: only confirmed facts, the official titles and dates, and nothing about a visa, an age, a
-photo or software. The checks of a CV and the lowest score stand in `truth.py` and `config.py`, not in a text, so a text that tells the writer to go
+Behind every text the tool puts rules that no text changes. For the CV and the letter the three of `locked.md`: only confirmed facts, the official titles and dates, and nothing
+about a visa, an age, a photo or software. For forms the four of `locked-form.md`: a line of the facts as proof for every answer, Unknown when there is none, No only when it is
+proven, and nothing about pay, visas, health or moving house. Operations shows them under each text. The checks of a CV and the lowest score stand in `truth.py` and `config.py`, not in a text, so a text that tells the writer to go
 round them changes nothing: such a CV does not pass (`test_no_way_round`, five attempts). The server refuses a text over 8,000 characters, with a key,
 an email address, a customer's name, a link, code or a command.
 
 | Route | What it does |
 | --- | --- |
-| `GET /api/staff/writer-rules` | the texts with their drafts and the last 20 versions, the locked rules. Owners and admins |
+| `GET /api/staff/writer-rules` | the texts with their drafts, the last 20 versions and the locked rules of each. Owners and admins |
 | `GET /api/staff/writer-rules/:kind/:number` | the text of one version |
 | `PUT /api/staff/writer-rules/:kind` | `{version,text}` saves the draft; `text: null` throws it away. Owners and admins |
 | `POST /api/staff/writer-rules/:kind/publish`, `/again` | `{version,note}` publishes the draft, `{version,number}` uses an earlier version again (0: the standard). Owners |

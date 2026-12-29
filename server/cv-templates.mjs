@@ -1,5 +1,5 @@
-// The look of a CV as a template (Operations > Control > Writer's rules > CV templates, dist/staff-cv-templates.js): the four looks the tool brings and our
-// own, for everybody or for one customer. A template holds a value for each setting of the look. Which one a customer uses is their setting
+// The look of a CV as a template (Operations > Control > CV and prompts > CV templates, dist/staff-cv-templates.js): the five looks the tool brings and our
+// own, for everybody or for one customer. A template may also say how the CV is written (gh.style), for the AI: that is how a CV that somebody likes counts. A template holds a value for each setting of the look. Which one a customer uses is their setting
 // "resume.template", so its versions, its line in the log and "Use the shared value" are those of every setting. What counts for a customer: the standard,
 // the values for everybody, the template, their own single values (engineMerge). The tool gets the finished values and never hears of a template of ours.
 //   GET  /api/staff/cv-templates                 the looks, our templates, the settings a template holds, the customers one can be for
@@ -7,7 +7,8 @@
 //   PUT  /api/staff/cv-templates/:id             { version, name, values }
 //   POST /api/staff/cv-templates/:id/archive     { version, archived }: nobody new can choose it, who uses it keeps it
 //   POST /api/staff/cv-templates/:id/delete      { version }: only one that nobody uses
-// "New template from a Word file" reads the file in the browser (dist/staff-docx-look.js). The file and its words never come here.
+// "Add an inspiration CV" reads a Word or PDF file in the browser (dist/staff-cv-read.js). The file and its words never come here, only its look and what was
+// counted in it, as a text that a person can change.
 const CV_TEMPLATE_ID = /^own-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const CV_TEMPLATES_MOST = 200;
 // The settings a template holds: the look, the sections with their names and order, and the two marked "template" in the list (paper, bullets).
@@ -20,7 +21,7 @@ function cvTemplateValues(values) {
 }
 
 // The values in words, for the owner's export.
-const cvTemplateWords = (values) => cvTemplateEntries().filter((entry) => values[entry.key] !== undefined).map((entry) => {
+const cvTemplateWords = (values) => cvTemplateEntries().filter((entry) => ![undefined, ''].includes(values[entry.key])).map((entry) => {
   const value = values[entry.key], label = (item) => entry.choices?.find((choice) => choice.value === item)?.label ?? String(item);
   return entry.label + ': ' + (entry.kind === 'switch' ? (value ? 'On' : 'Off') : [value].flat().map(label).join(', '));
 }).join('\n');
@@ -75,7 +76,7 @@ async function cvTemplatesView(env) {
     one("SELECT value FROM crm_settings WHERE key = 'engine'"),
     list(`SELECT c.id, COALESCE(${CUSTOMER_NAME}, c.email) AS name FROM candidates c ${CUSTOMER_NAME_JOINS} WHERE EXISTS (SELECT 1 FROM customer_services s WHERE s.candidate_id = c.id AND s.removed_at IS NULL)
       AND NOT EXISTS (SELECT 1 FROM service_deletion_requests x WHERE x.candidate_id = c.id) ORDER BY name COLLATE NOCASE LIMIT 500`), engineNews(env.DB)]);
-  const everybody = engineShared(shared?.value).customer['resume.template'] ?? 'classic';
+  const everybody = engineShared(shared?.value).customer['resume.template'] ?? ENGINE_BY_KEY.get('resume.template').standard;
   return { everybody, looks: Object.keys(CV_LOOKS).map((id) => ({ id, name: cvLookName(id), values: cvTemplateFull({}, id) })), templates: rows.map((row) => ({ ...cvTemplateRow(row), everybody: row.id === everybody })), customers,
     catalogue: engineListed(more, cvTemplateEntries()), groups: ENGINE_GROUPS };
 }
@@ -114,6 +115,9 @@ async function cvTemplatesRoute(request, env, url, user) {
     if (!person) fail(404, 'No customer has this ID.');
     if (person.deleting) fail(409, BLOCK_DELETING);
   } else if (await writerNamesCustomer(db, name)) fail(422, 'The name of a customer stands in the name. Make it a template for this customer only, or choose another name.');
+  // The AI reads it, so it is held to what every prompt is held to: no names, no links, no keys, no commands.
+  const wrong = values['gh.style'] && await writerProblem(db, null, values['gh.style'], ENGINE_BY_KEY.get('gh.style').max);
+  if (wrong) fail(422, 'How it is written: ' + wrong);
   if (Object.keys(CV_LOOKS).some((look) => cvLookName(look).toLowerCase() === name.toLowerCase())) fail(422, 'The tool has a look with this name. Choose another name.');
   const same = await stmt(db, 'SELECT 1 AS yes FROM cv_templates WHERE lower(name) = lower(?1) AND id <> ?2 AND (candidate_id IS NULL OR ?3 IS NULL OR candidate_id = ?3)', name, id || '', old.customer).first();
   if (same) fail(409, 'There is a template with this name. Choose another name.');

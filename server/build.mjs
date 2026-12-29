@@ -176,7 +176,7 @@ await writeFile(new URL('server/index.js', output), [
   `const MAILBOX_SCRIPT = ${JSON.stringify((await readFile(new URL('../scripts/job-mailbox.gs.txt', import.meta.url), 'utf8')).replaceAll('\r\n', '\n').split(HOME_ORIGIN).join(SITE_ORIGIN))};\n`,
   `const AGENT_APP = ${JSON.stringify(computerApp?.about || null)}, COMPUTER_SCRIPTS = ${JSON.stringify(joinScripts())};\n`,
   // The standard of the writer's rules has one source: the files of the tool (writer-rules.mjs).
-  `const WRITER_STANDARD = Object.freeze(${JSON.stringify(Object.fromEntries(await Promise.all(['advert', 'cv', 'letter', 'words', 'locked'].map(async (name) =>
+  `const WRITER_STANDARD = Object.freeze(${JSON.stringify(Object.fromEntries(await Promise.all(['advert', 'cv', 'letter', 'words', 'form', 'locked', 'locked-form'].map(async (name) =>
     [name, (await readFile(new URL(`../applyjet/gradharbour/rules/writer/${name}.md`, import.meta.url), 'utf8')).replaceAll('\r\n', '\n').trim()]))))});\n`,
   ...source,
   `export default createWorker(new Map(${JSON.stringify(assets)}));\n`,

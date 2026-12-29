@@ -224,3 +224,15 @@ Update this checkpoint with branch, commit, test evidence, open questions and PR
 - New part 7 of `server/check-public-look.mjs`: the scripts come 1.2 seconds late, on 390, 768, 844x390, 1024x768 and 1280, light and dark, and nothing may move. It fails on the old page and passes on the new one.
 - Evidence: all 122 website checks pass in one full run on this code (29 December 2026, this computer). Looked at before and after at the five sizes, while loading and when ready.
 - Not tried: a real phone on a slow connection.
+
+## 29 December 2026: CV template, prompts and inspiration CVs, and the program installed on a real laptop
+
+- Asked for by Akshay: change the CV template and the prompts, add a CV that one likes as inspiration, make ApplyJet's template the best it can be, and test installing on this laptop. Branch `akshay/applyjet-resume`, on top of `akshay/applyjet-any-ai`. Migration `0070` (two new tables, add-only): export the live database first.
+- **Template:** a fifth look, **GradHarbour**, is the standard for every new CV of a customer without a template of their own: job title first with its dates, then the employer and the place, dark blue headings, one column. The tool, the window Layout and the PDF draw it from the same measures. CVs that are there stay as they are.
+- **Prompts:** Control > CV and prompts has a fifth text, "Answers in forms", with drafts, versions and a founder who publishes. What no text can change stands under each, now also for forms.
+- **Inspiration CV:** a Word file or a PDF is read in the browser and never sent. Its look and how it is written are taken, never its words or whose it is.
+- **In the ApplyJet window:** the card "CV and prompts" shows all of it and opens the right page of Operations.
+- **Installing:** `scripts/try-install.mjs` passed on Windows 11 from the line in Operations to removing it ([COMPUTERS.md](docs/COMPUTERS.md#tried-on-a-real-computer)).
+- Found and corrected on the way: Cancel in the file picker closed the whole template; the window Layout could end a page earlier than the PDF; the window stayed open while the program was removed; removing ended with an error line; three test files and the made-up phone numbers of the window were on no list of the updater, so the next ApplyJet would have been stopped there.
+- The new look was opened in Microsoft Word 16 on this computer, once as ApplyJet makes it and once as the window Layout does: one page each, the same lines and the right fonts.
+- Not tried: inspiration CVs of real people made with Canva or LaTeX, a Mac.

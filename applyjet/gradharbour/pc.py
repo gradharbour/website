@@ -1107,7 +1107,7 @@ def remove(pc):
             with contextlib.suppress(Gone, Away):
                 pc.ask("DELETE", "/api/agent/me")
         pc.forget("This computer was taken off the team.")
-    left = [x for x in pc.home.iterdir() if x.name not in ("py", "worker.lock")]
+    left = [x for x in pc.home.iterdir() if x.name not in ("py", "worker.lock", "gradharbour.cmd")]      # Windows still reads the last one: it goes below
     for path in left:
         drop(path)
     if WINDOWS and pathlib.Path(sys.executable).is_relative_to(pc.home):          # this Python can't delete itself

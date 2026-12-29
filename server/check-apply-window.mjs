@@ -279,6 +279,23 @@ try {
   })));
   for (const name of Object.values(PEOPLE)) { await choose(name); await mustClick('I am signed in: Practice network', '#one'); await until('the date', () => look(`document.getElementById('one').textContent.includes('Signed in since')`)); }
   await picture('accounts');
+  // What the AI writes by. This computer is not connected, so it shows the texts it has and cannot open Operations.
+  await choose('Eva Example');
+  const card = () => look(`document.querySelector('.writing')?.innerText || ''`);
+  await until('the card', async () => /CV template: GradHarbour/.test(await card()));
+  assert.match(await card(), /The one for everybody[\s\S]*Inspiration CV[\s\S]*The standard ones[\s\S]*Read the prompts \(5\)/);
+  await mustClick('Read the prompts', '.writing');
+  const texts = await look(`document.querySelector('.writing .list').innerText`);
+  for (const words of ['Reading an advert', 'Human wording', 'Answers in forms', 'Never round up', 'exactly [skill groups] groups']) assert.ok(texts.includes(words), words);
+  assert.doesNotMatch(texts, /[{}]|\bnull\b/);
+  for (const [name, width, height] of [['prompts-phone', 390, 844], ['prompts-phone-sideways', 844, 390], ['prompts-ipad', 820, 1180], ['prompts-ipad-sideways', 1180, 820], ['prompts-tablet-sideways', 1024, 768], ['prompts-small', 320, 640]]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+    await look(`document.querySelector('.writing').scrollIntoView()`); await wait(200); await picture(name);
+    assert.equal(await look(`(() => { const one = document.getElementById('one'); return one.scrollWidth <= one.clientWidth && document.documentElement.scrollWidth <= innerWidth; })()`), true, name + ' fits');
+    assert.equal(await look(`[...document.querySelectorAll('.writing :is(button, summary)')].every((x) => x.getBoundingClientRect().height >= 36)`), true, name + ' can be pressed');
+  }
+  await mustClick('Change the prompts', '.writing'); await until('why not', () => look(`/not connected to GradHarbour/.test(document.getElementById('toast').textContent)`));
+  assert.equal(await look(`document.querySelector('.writing details').open`), true, 'what is open stays open');
   const people = join(home, 'practice', 'people'), before = await readdir(people);
   assert.equal(before.length, 3);
   assert.doesNotMatch(before.join() + await readFile(join(home, 'practice', 'desk.json'), 'utf8'), /eva|liam|priya|example/i, 'no name in the names of the folders, and none in the list');

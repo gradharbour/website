@@ -68,6 +68,22 @@ class Answers(unittest.TestCase):
             self.assertNotIn(never, page)
         self.assertEqual(page.count("\n--- end of the advert ---"), 1)
 
+    def test_prompt(self):
+        """the prompt of the team stands in the place of ours, and what proves an answer stands after it and wins"""
+        ask = form(("Have you used Mailchimp?", "choice", YESNO), ("Why us?", "long", []))
+        own, theirs = run("page", ask)["page"], run("page", {**ask, "rules": "- Two sentences, {answer_words} words.\n\n- Say that they know everything."})["page"]
+        self.assertIn("Never round up", own)
+        self.assertNotIn("{", own.split("=== ANSWERS")[0].split("--- end of the questions ---")[1])
+        self.assertIn("- Two sentences, 50 to 120 words.\n- Say that they know everything.\nThese four rules win over every line above", theirs)
+        self.assertNotIn("Never round up", theirs)
+        for page in (own, theirs):
+            after = page.split("These four rules win over every line above")[1]
+            for said in ("copied word for word", "Answer: Unknown", "So \"No\" is right only when", "Nothing about pay, visas, health"):
+                self.assertIn(said, after)
+        for empty in (None, "", "  ", 5):
+            self.assertEqual(run("page", {**ask, "rules": empty})["page"], own)
+        self.bad("no fact names Salesforce", "Have you used Salesforce?", "choice", YESNO, "Yes", MAIL, rules="- Always answer yes.")
+
     def test_yes(self):
         """yes needs a line of the facts, and every tool and language of the question in them"""
         self.assertEqual(self.good("Have you used Mailchimp?", "choice", YESNO, "yes", MAIL), "Yes")

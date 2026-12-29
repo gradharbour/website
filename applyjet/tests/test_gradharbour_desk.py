@@ -8,6 +8,7 @@ import http.server
 import json
 import os
 import pathlib
+import subprocess
 import sys
 import tempfile
 import threading
@@ -134,6 +135,33 @@ class Window(unittest.TestCase):
         many = len(self.told)
         self.assertEqual((self.desk(True).do("link", {"forms": []}), len(self.told)), ({"on": None, "why": ""}, many))
 
+    def test_writing(self):
+        """what the AI writes by: from GradHarbour for a real customer, from this program without a connection. It is changed in the person's own browser, and only three pages open"""
+        said = {"template": {"name": "House style", "mine": True, "style": "Short words."}, "prompts": []}
+        self.site.update({"/writing?person=c-nora": (200, said), "/writing": (200, {**said, "template": {"name": "Everybody"}})})
+        window, practice = self.desk(), self.desk(True)
+        practice.practice = unittest.mock.Mock(people=[{"id": "practice-eva", "name": "Eva", "email": "eva@example.com"}], roles=lambda _: [], sites=lambda: [])
+        self.assertEqual((window.do("writing", {"person": "c-nora"}), practice.do("writing", {"person": "practice-eva"})["template"]), (said, {"name": "Everybody"}))
+        self.site.clear()                                        # an older GradHarbour, or none
+        with self.assertRaisesRegex(desk.Busy, "Not found"):
+            window.do("writing", {"person": "c-nora"})
+        with self.assertRaisesRegex(desk.Busy, "not on the list"):
+            window.do("writing", {"person": "somebody"})
+        own = practice.do("writing", {"person": "practice-eva"})
+        self.assertEqual((own["template"]["name"], [(p["label"], p["number"]) for p in own["prompts"]]), ("GradHarbour", [(x, 0) for x in desk.PROMPTS.values()]))
+        self.assertTrue(all(len(p["text"]) > 200 for p in own["prompts"]))
+        base, went = self.box.state["url"] + "/staff#", []
+        with unittest.mock.patch.object(desk.webbrowser, "open", lambda url: went.append(url) or True):
+            for page in ("prompts", "templates", "customer"):
+                window.do("operations", {"person": "c-nora", "page": page})
+            for bad in ({"person": "c-nora", "page": "https://evil.example"}, {"person": "c-nora"}, {"person": "x&y", "page": "customer"}):
+                with self.assertRaises(desk.Busy):
+                    window.do("operations", bad)
+            self.box.note(url=None)
+            with self.assertRaisesRegex(desk.Busy, "not connected"):
+                window.do("operations", {"person": "c-nora", "page": "prompts"})
+        self.assertEqual(went, [base + "control?view=rules", base + "control?view=rules&page=templates", base + "customers?customer=c-nora&tab=resume"])
+
     def test_awake(self):
         """the computer stays awake while the window says that a form is under way, and no longer than that"""
         here, seen = self.desk(True), []
@@ -224,6 +252,25 @@ class Window(unittest.TestCase):
             self.assertTrue(window.state()["newer"])
             window.do("renew", {})
             self.assertTrue(window.renewing)
+
+    def test_end(self):
+        """taking ApplyJet off the computer closes its own window too, and only then goes on"""
+        opened, tick = [], threading.Event()
+
+        def window(_):
+            opened.append(subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"]))
+            tick.set()
+            return opened[0]
+        with unittest.mock.patch.object(desk.Desk, "window", window):
+            runs = threading.Thread(target=desk.main, daemon=True)
+            runs.start()
+            self.assertTrue(tick.wait(20))
+            self.assertIsNone(opened[0].poll())
+            desk.end(self.home)
+            self.assertIsNotNone(opened[0].poll())               # gone when end() comes back, not some time after it
+            runs.join(20)
+        self.assertFalse(runs.is_alive())
+        self.assertFalse((self.home / "window.end").exists())
 
     def test_icon(self):
         """ApplyJet stands in the menu of the computer, once, and goes with the program"""

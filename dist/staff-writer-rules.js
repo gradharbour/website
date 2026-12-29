@@ -1,4 +1,4 @@
-// Operations > Control > Writer's rules: the text that the writer of a CV follows, one at a time. An admin writes a draft, an owner publishes it.
+// Operations > Control > CV and prompts > Prompts: the texts that the AI writes by, one at a time. An admin writes a draft, an owner publishes it.
 // Three rules stand above the box and nobody changes them. The checks and the versions are the server's (writer-rules.mjs).
 import { api } from '/portal-shared.js';
 import { openSheet } from '/dash-detail.js';
@@ -12,7 +12,7 @@ const lines = (text) => text.split('\n').map((line) => line.trim()).filter(Boole
 const nameOf = (kind) => (kind.standard ? 'the standard text' : 'version ' + kind.number);
 
 export async function rulesView(box, { owner }) {
-  const content = el('div', { class: 'wr' }, note('Loading the rules…')), said = el('p', { class: 'cd-said', role: 'status', tabindex: '-1' });
+  const content = el('div', { class: 'wr' }, note('Loading the prompts…')), said = el('p', { class: 'cd-said', role: 'status', tabindex: '-1' });
   let model = null, at = 'cv', busy = false;
   box.replaceChildren(content);
   const tell = (text, error = false) => { said.textContent = text; said.toggleAttribute('data-error', error); if (text) said.scrollIntoView({ block: 'nearest' }); };
@@ -64,19 +64,19 @@ export async function rulesView(box, { owner }) {
     const why = el('input', { type: 'text', maxlength: '200', 'data-id': 'rules:why' });
     const last = kind.versions[0];
     keepFocus(content, () => content.replaceChildren(...[
-      el('label', { class: 'es-field wr-which' }, 'Text', el('select', { 'data-id': 'rules:which', onchange: ({ target }) => { at = target.value; tell(''); draw(); } },
+      el('label', { class: 'es-field wr-which' }, 'Prompt', el('select', { 'data-id': 'rules:which', onchange: ({ target }) => { at = target.value; tell(''); draw(); } },
         model.kinds.map((one) => el('option', { value: one.id, text: one.label + (one.draft ? ', draft' : ''), selected: one.id === at })))),
       el('p', { class: 'wr-now' }, chip(kind.standard ? 'Standard in use' : 'Version ' + kind.number + ' in use', 'good'), last ? el('span', { class: 'cd-ws-sub', text: 'Since ' + shortWhen(last.at) + ', by ' + last.actor }) : null),
-      el('div', { class: 'wr-locked' }, el('h3', { text: 'Always added after the text, and stronger than it' }), el('ul', {}, model.locked.map((line) => el('li', { text: line })))),
       el('label', { class: 'es-field' }, kind.draft ? 'The draft' : 'The text', text),
       el('div', { class: 'es-under' }, keep, count), said,
       Object.keys(kind.words).length ? el('p', { class: 'cd-ws-sub wr-words' }, 'Filled in from the settings: ', Object.entries(kind.words).map(([word, label], index) => [index ? ', ' : '', el('code', { text: '{' + word + '}' }), ' ' + label]).flat()) : null,
+      el('div', { class: 'wr-locked' }, el('h3', { text: 'Always added after the text, and stronger than it' }), el('ul', {}, kind.locked.map((line) => el('li', { text: line })))),
       kind.draft ? el('section', { class: 'wr-draft' }, el('h3', { text: 'What the draft changes' }), note('Saved ' + shortWhen(kind.draftAt) + ' by ' + kind.draftBy + '. Until it is published, ' + nameOf(kind) + ' counts.'), changes(kind),
         owner ? el('label', { class: 'es-field' }, 'What changed, in a few words', why) : note('An owner publishes it.'),
         el('div', { class: 'cd-ws-actions' }, owner ? el('button', { type: 'button', class: 'button primary compact', 'data-id': 'rules:publish', text: 'Publish', onclick: () => {
           if (typed.has(at)) return tell('Save the draft first. What you typed is not in it yet.', true);
           if (!why.value.trim()) { tell('Say in a few words what changed.', true); why.focus(); return undefined; }
-          return save('/publish', 'POST', { note: why.value.trim() }, 'Published. It counts from the next run, and each new CV keeps its number.');
+          return save('/publish', 'POST', { note: why.value.trim() }, at === 'form' ? 'Published. It counts from the next form.' : 'Published. It counts from the next run, and each new CV keeps its number.');
         } }) : null, act('Throw the draft away', () => save('', 'PUT', { text: null }, 'The draft is gone.', () => typed.delete(at)), { 'data-id': 'rules:drop' }))) : null,
       el('section', { class: 'wr-versions' }, el('h3', { text: 'Versions' }), kind.versions.length ? el('ol', {}, kind.versions.map((one) => el('li', {},
         el('div', {}, el('strong', { text: 'Version ' + one.number }), chip(ACTIONS[one.action], 'muted'), one.number === kind.number ? chip('In use', 'good') : null, el('span', { text: one.note }), el('small', { text: shortWhen(one.at) + ', ' + one.actor })),
@@ -88,5 +88,5 @@ export async function rulesView(box, { owner }) {
   }
 
   try { model = await api(ADDRESS); if (content.isConnected) draw(); }
-  catch (error) { content.replaceChildren(el('p', { class: 'cd-said', role: 'alert', 'data-error': true, text: 'The rules did not load: ' + error.message }), act('Try again', () => rulesView(box, { owner }))); }
+  catch (error) { content.replaceChildren(el('p', { class: 'cd-said', role: 'alert', 'data-error': true, text: 'The prompts did not load: ' + error.message }), act('Try again', () => rulesView(box, { owner }))); }
 }

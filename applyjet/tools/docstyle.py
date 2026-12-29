@@ -10,7 +10,7 @@ In Python:
   spec("resume")                    every measure of a resume ("letter": of a letter); page = the paper for this job
   contact_line(relocate)            the line under the name, with "Open to relocation" when this job allows it
   arrange([(title, lines), ...])    the sections in the person's order, without those that are off, with own names
-  dress(sections)                   the same sections for the layout "company" (template "recruiter")
+  dress(sections, "title")          the same sections as short rows, for the layouts "company" (template "recruiter") and "role" ("gradharbour")
   file_name("resume", "MH", company="MintHaven", role="Sales Rep")      -> "Nora-Byrne-MH.docx"
   template("modern")                the values a template stands for
 """
@@ -35,12 +35,19 @@ COMPANY = {"gap": {"name": (0, 1), "head": (1, 5), "contact": (0, 0), "h": (9, 4
            "track": .8,             # points between the letters of the headings and the headline
            "bullet": (.55, .4),     # cm: where the text of a bullet starts, and how far the bullet stands before it
            "ink": "2B2B2B", "dark": "1A1A2E", "grey": "666666", "rule": "D9D9D9"}
+# The layout "role": the job title first with the dates, then the company with the place. The rest as in the layout "company", in calmer colours.
+ROLE = {"gap": {"name": (0, 0), "head": (0, 1), "contact": (1, 0), "h": (8, 3), "job": (5, 0), "co": (0, 1), "li": (0, 1),
+                "proj": (3, 0), "row": (0, 1), "p": (0, 1), "lp": (0, 8)},
+        "line": .88, "head": .5, "track": .5, "bullet": (.5, .38), "ink": "1F2328", "dark": "14181F", "grey": "50565E", "rule": "AEB8C6"}
 LETTER = {"size": .5, "margin": .7}  # a letter has text half a point bigger and margins 0.7 cm wider than the resume
 RELOCATE = "Open to relocation"      # at the end of the contact line; the place in it never changes
 
 # A template is a set of values. Picking one saves all of them, so the builders never look at its name.
 # "classic" is what config/applyjet.json says.
 _MORE = {
+    "gradharbour": {"font": "Calibri", "size": {"name": 22, "contact": 9.5, "heading": 11.5, "job": 11, "company": 10.5, "body": 10.5},
+                    "margin": {"top": 1.4, "side": 1.6}, "space": "normal", "name_align": "left", "heading_caps": True,
+                    "heading_line": True, "color": "1F3864", "layout": "role", "color2": "1F3864"},
     "modern": {"font": "Arial", "size": {"name": 20, "contact": 9, "heading": 12, "job": 10.5, "company": 9.5, "body": 9.5},
                "margin": {"top": 1.5, "side": 1.8}, "space": "normal", "name_align": "left", "heading_caps": False,
                "heading_line": True, "color": "000000", "layout": "title", "color2": "000000"},
@@ -51,7 +58,7 @@ _MORE = {
                   "margin": {"top": 1.4, "side": 1.6}, "space": "normal", "name_align": "left", "heading_caps": True,
                   "heading_line": True, "color": "157C8E", "layout": "company", "color2": "6B21C0"},
 }
-TEMPLATES = ("classic", *_MORE)
+TEMPLATES = (*list(_MORE)[:1], "classic", *list(_MORE)[1:])
 
 # Which section a heading belongs to, by its words. "Education & Certifications" belongs to two.
 WORDS = {"summary": r"summary|profile|objective|about me", "skills": r"skill|competenc|expertise",
@@ -80,25 +87,26 @@ def spec(kind="resume", page=None):
     as not given. page = the paper for this one document: world.paper(job, me) says which. The setting "auto" (by the country
     of the job) is A4 as long as no job is named."""
     r, std, letter = C.cfg("resume"), _standard(), kind == "letter"
-    company = r.get("layout") == "company" and not letter
+    first = "title" if letter else r.get("layout")
+    rows = {"company": COMPANY, "role": ROLE}.get(first)  # the measures of a layout with short rows, None for the plain one
     size, margin = ({k: _num((r.get(part) or {}).get(k), v) for k, v in std[part].items()} for part in ("size", "margin"))
     line, gap = SPACE.get(r.get("space"), SPACE["normal"])
     width, height = PAPER.get(page or r.get("page"), PAPER["A4"])
     if letter:
         margin = {k: round(v + LETTER["margin"], 2) for k, v in margin.items()}
-    gaps = COMPANY["gap"] if company else GAP
-    if company:
-        line = round(line * COMPANY["line"], 2)
+    gaps = rows["gap"] if rows else GAP
+    if rows:
+        line = round(line * rows["line"], 2)
     color = lambda k: str(r.get(k) or "").upper() if re.fullmatch(r"[0-9A-Fa-f]{6}", str(r.get(k) or "")) else "000000"
     return SimpleNamespace(
         font=r.get("font") or std["font"], width=width, height=height, top=margin["top"], side=margin["side"],
         line=None if line == SPACE["normal"][0] else line,  # None = the line spacing of the empty Word file, also 1.15
         size={"name": size["name"], "contact": size["contact"], "h": size["heading"], "job": size["job"], "co": size["company"],
               "li": size["body"], "p": size["body"], "lp": size["body"] + LETTER["size"],
-              "head": size["heading"] + COMPANY["head"], "proj": size["job"], "row": size["body"]},
+              "head": size["heading"] + (rows or COMPANY)["head"], "proj": size["job"], "row": size["body"]},
         gap={k: (a * gap, b * gap) for k, (a, b) in gaps.items()},
         left=r.get("name_align") == "left", caps=r.get("heading_caps") is not False, rule=r.get("heading_line") is not False,
-        color=color("color"), company=company, color2=color("color2"))
+        color=color("color"), rows=rows, company=first == "company", color2=color("color2"))
 
 
 def contact_line(relocate=False):
@@ -141,7 +149,7 @@ _PROJECT = re.compile(r"\*\*(.+?)(?:\s*\(([^()]+)\))?\s*:?\s*\*\*\s*:?\s*(.*)")
 
 
 def headline(lines):
-    """The line "Headline: ..." above the first section of a .md. Only the layout "company" prints it."""
+    """The line "Headline: ..." above the first section of a .md. Only the layouts "company" and "role" print it."""
     for ln in lines:
         if ln.startswith("## "):
             break
@@ -151,10 +159,11 @@ def headline(lines):
     return ""
 
 
-def dress(sections):
-    """The lines of the layout "company": [(title, [(kind, left, middle, right)])]. The text of the .md stays the same for every
-    layout. KEEP IN STEP with dress() in web/src/js/36_md_docx.js.
+def dress(sections, first="company"):
+    """The lines of the layouts "company" and "role" (first: "title"): [(title, [(kind, left, middle, right)])]. The text of the .md stays
+    the same for every layout. KEEP IN STEP with dress() in web/src/js/36_md_docx.js and dressed() in dist/staff-cv-draw.js of the website.
       co   company, "", dates          job   job title, place          proj  project, what it was
+      first "title":                   job   job title, "", dates      co    company, place
       row  degree, school, dates       comp  the strongest skills      p, li as they are; a group of skills has no bullet here"""
     out = []
     for title, lines in sections:
@@ -166,7 +175,7 @@ def dress(sections):
                 skip = n + 1
                 who, _, dates = lines[skip][1].partition("\t")
                 name, _, place = who.partition("  |  ")
-                new += [("co", name, "", dates), ("job", text, place, "")]
+                new += [("job", text, "", dates), ("co", name, place, "")] if first == "title" else [("co", name, "", dates), ("job", text, place, "")]
                 continue
             cells = [x.strip() for x in text.split("|")]
             project = _PROJECT.fullmatch(text) if kind == "li" and key == "projects" else None
@@ -257,8 +266,9 @@ def main(argv=None):
     s = spec()
     print(f"Name     {s.size['name']:g} pt, {'left' if s.left else 'centre'}; contact line {s.size['contact']:g} pt: {out['contact']}")
     print(f"Headings {s.size['h']:g} pt{', capitals' if s.caps else ''}{', with a line' if s.rule else ''}, colour {s.color}")
-    if s.company:
-        print(f"Jobs     the company first, in colour {s.color2}, then the job title. A line 'Headline: ...' above the first section prints under the name")
+    if s.rows:
+        order = "the company first, in colour {0}, then the job title" if s.company else "the job title first with the dates, then the company in colour {0}"
+        print(f"Jobs     {order.format(s.color2)}. A line 'Headline: ...' above the first section prints under the name")
     print("Sections " + ", ".join(x["name"] + ("" if x["on"] else " (off)") for x in out["sections"]))
     print(f"Files    {out['files']['resume']}, {out['files']['letter']} (example: company Acme, code ACM)")
     return 0

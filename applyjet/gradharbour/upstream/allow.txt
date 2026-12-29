@@ -19,6 +19,9 @@ own tests/test_truth.py
 own tests/test_sources_ie.py
 own tests/test_open_list.py
 own tests/test_gradharbour_window.py
+own tests/test_gradharbour_desk.py
+own tests/test_gradharbour_minds.py
+own tests/test_form_answers.py
 own tests/test_linkedin_profile.py
 own tests/test_carried_over.py
 own tests/gradharbour/
@@ -223,6 +226,7 @@ ok +353 20 91
 ok 020 91
 ok 00353-20-91
 ok +353 1 555 01
+ok +353 85 000 000
 ok 01 555 01
 ok +353 20 920 0666
 ok +351 000 000

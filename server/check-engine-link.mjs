@@ -33,7 +33,7 @@ const refused = (work, pattern) => assert.throws(work, (error) => error.status =
   const dark = (value) => /^[0-9A-F]{6}$/.test(value) && 1.05 / (light(value) + .05) >= 4.5;
   const percent = (value) => Number.isInteger(value) && value >= 0 && value <= 100;
   const knows = {
-    'resume.template': (value) => ['classic', 'modern', 'compact', 'recruiter'].includes(value), 'resume.layout': (value) => ['title', 'company'].includes(value),
+    'resume.template': (value) => ['gradharbour', 'classic', 'modern', 'compact', 'recruiter'].includes(value), 'resume.layout': (value) => ['title', 'role', 'company'].includes(value),
     'resume.font': (value) => ['Calibri', 'Arial', 'Georgia', 'Cambria', 'Garamond', 'Helvetica', 'Times New Roman', 'Verdana'].includes(value),
     'resume.page': (value) => ['auto', 'A4', 'Letter'].includes(value), 'resume.space': (value) => ['tight', 'normal', 'airy'].includes(value),
     'resume.name_align': (value) => ['left', 'center'].includes(value), 'resume.heading_caps': (value) => typeof value === 'boolean', 'resume.heading_line': (value) => typeof value === 'boolean',
@@ -716,7 +716,7 @@ for (const [path, method] of [[E, 'POST'], [E + '/bulk', 'GET'], [E + '/orders',
   assert.deepEqual([first.own, first.odd, first.toolReads, first.desk, first.spend.version, first.spend.value.cloudRuns], [{}, {}, true, { version: '', team: ['owner@example.com', 'mate@example.com'], cloudLive: false, cloudCodes: false, windowLive: false, accountAccessLive: false }, '', 50]);
   assert.deepEqual([first.version, first.changed, first.customer], ['', null, {}]);
   assert.deepEqual(first.team, { autoStart: false, autoConnect: true, autoClose: false, studioOpen: true, remindHours: 4, sameJob: 2, owner: null, parallel: 4, cloudRuns: 50 });
-  assert.equal(first.catalogue.length, list.ENGINE_CATALOGUE.length);
+  assert.deepEqual(list.ENGINE_CATALOGUE.map((entry) => entry.key).filter((key) => !first.catalogue.some((entry) => entry.key === key)), ['gh.style'], 'how a CV is written belongs to a template (check-cv-templates.mjs)');
   const save = (version, change, status, who = owner) => staff(E + '/defaults', { method: 'PUT', who, data: { version, change } }, status);
   const second = await save('', { customer: { 'schedule.min_fit': 80 }, team: { sameJob: 3 } });
   assert.deepEqual([second.customer, second.team.sameJob, second.changed.updatedBy], [{ 'schedule.min_fit': 80 }, 3, 'owner@example.com']);

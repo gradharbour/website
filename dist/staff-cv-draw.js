@@ -3,7 +3,7 @@
 //   CV_LAYOUT                       every setting of a layout, in groups, with its bounds. The window draws its controls from it, the server checks with it
 //   layoutOf(values, paper)         the layout that the values of a template mean (server/cv-templates.mjs)
 //   layoutClean(raw)                { layout } with every setting inside its bounds, or { wrong: the name of the first one that is not }
-//   cvDraw(page, layout)            the lines of the CV: page = { name, contact, source, sections }. source: the words as the tool sent them (cv_papers)
+//   cvDraw(page, layout)            the lines of the CV: page = { name, headline, contact, source, sections }. source: the words as the tool sent them (cv_papers)
 //   cvStyles(layout), cvPaper(layout)   the measures of each kind of line and of the paper, in points
 //   cvCss(layout), cvTree(lines, layout), cvMarkup(tree)  the same as a style sheet and as elements
 // The words, the order and the measures are those of the tool (applyjet/tools/docstyle.py and md2docx_v7.py): keep them in step. What a layout adds (four
@@ -43,7 +43,7 @@ export const CV_LAYOUT = [
   { id: 'headings', name: 'Headings', fields: [letters('heading', 'Heading size', 8, 20), colour('colour', 'Colour of the headings'), onOff('caps', 'Headings in capitals'), number('track', 'Space between letters', 0, 3, .1, 'pt', .05),
     choice('rule', 'Line', [['none', 'None'], ['under', 'Under'], ['over', 'Above'], ['both', 'Both']]), number('ruleWidth', 'Thickness of the line', .25, 3, .25, 'pt', .25), choice('ruleColour', 'Colour of the line', [['heading', 'As the heading'], ['grey', 'Light grey']]),
     number('gapHeading', 'Space above', 0, 30, 1, 'pt', .1), number('gapUnder', 'Space below', 0, 15, .5, 'pt', .1)] },
-  { id: 'jobs', name: 'Jobs', fields: [choice('first', 'First line of a job', [['title', 'Job title'], ['company', 'Company']]), letters('job', 'Job title size', 8, 16), letters('company', 'Company size', 8, 16), colour('colour2', 'Colour of the companies', 'Only where the company stands first'),
+  { id: 'jobs', name: 'Jobs', fields: [choice('first', 'First line of a job', [['title', 'Job title'], ['role', 'Job title and dates'], ['company', 'Company and dates']]), letters('job', 'Job title size', 8, 16), letters('company', 'Company size', 8, 16), colour('colour2', 'Colour of the companies', 'Only where the company stands first'),
     choice('dates', 'Dates', [['right', 'On the right'], ['inline', 'In the line']]), number('gapJob', 'Space above a job', 0, 20, .5, 'pt', .1), onOff('keep', 'Keep the bullets of a job on one page')] },
   { id: 'bullets', name: 'Bullets', fields: [choice('bullet', 'Sign', [['•', '•'], ['–', '–'], ['·', '·'], ['›', '›'], ['»', '»'], ['', 'None']]), number('bulletAt', 'Indent', 0, 2, .05, 'cm'), number('bulletGap', 'From sign to text', .2, 1.5, .05, 'cm', .005),
     number('gapBullet', 'Space between bullets', 0, 10, .5, 'pt', .1)] },
@@ -66,15 +66,15 @@ export function layoutClean(raw) {
 const SPACE = { tight: [1, .75], normal: [1.15, 1], airy: [1.3, 1.4] };
 // paper: for the value "auto", which follows the country of the job.
 export function layoutOf(values, paper = 'A4') {
-  const said = (key, other) => values?.['resume.' + key] ?? other, company = said('layout') === 'company', [line, gap] = SPACE[said('space')] || SPACE.normal;
+  const said = (key, other) => values?.['resume.' + key] ?? other, company = said('layout') === 'company', role = said('layout') === 'role', [line, gap] = SPACE[said('space')] || SPACE.normal;
   const top = said('margin.top', 1.5), side = said('margin.side', 1.7), ink = said('color', '000000'), text = said('size.body', 10.5);
   const raw = {
     top, bottom: top, left: side, right: side, paper: ['A4', 'Letter'].includes(said('page')) ? said('page') : paper === 'Letter' ? 'Letter' : 'A4',
-    font: CV_FONTS[said('font')] ? said('font') : 'Calibri', text, line: company ? line * .94 : line, gapText: 2 * gap, align: 'left', ink: company ? '2B2B2B' : '000000',
-    name: said('size.name', 20), nameAlign: said('name_align') === 'left' ? 'left' : 'center', nameCaps: !company, contact: said('size.contact', 9.5), links: true, strong: company ? '1A1A2E' : '000000', quiet: company ? '666666' : '333333',
-    heading: said('size.heading', 12), colour: ink, caps: said('heading_caps', true), track: company ? .8 : 0, rule: said('heading_line', true) ? 'under' : 'none', ruleWidth: .75, ruleColour: company ? 'grey' : 'heading', gapHeading: (company ? 9 : 8) * gap, gapUnder: (company ? 4 : 3) * gap,
-    first: company ? 'company' : 'title', job: said('size.job', 11), company: said('size.company', 10), colour2: said('color2', '000000'), dates: 'right', gapJob: (company ? 7 : 5) * gap, keep: true,
-    bullet: '•', bulletAt: company ? .15 : 0, bulletGap: company ? .4 : .635, gapBullet: 0,
+    font: CV_FONTS[said('font')] ? said('font') : 'Calibri', text, line: company ? line * .94 : role ? line * .88 : line, gapText: (role ? 1 : 2) * gap, align: 'left', ink: company ? '2B2B2B' : role ? '1F2328' : '000000',
+    name: said('size.name', 20), nameAlign: said('name_align') === 'left' ? 'left' : 'center', nameCaps: !company && !role, contact: said('size.contact', 9.5), links: true, strong: company ? '1A1A2E' : role ? '14181F' : '000000', quiet: company ? '666666' : role ? '50565E' : '333333',
+    heading: said('size.heading', 12), colour: ink, caps: said('heading_caps', true), track: company ? .8 : role ? .5 : 0, rule: said('heading_line', true) ? 'under' : 'none', ruleWidth: .75, ruleColour: company || role ? 'grey' : 'heading', gapHeading: (company ? 9 : 8) * gap, gapUnder: (company ? 4 : 3) * gap,
+    first: company ? 'company' : role ? 'role' : 'title', job: said('size.job', 11), company: said('size.company', 10), colour2: said('color2', '000000'), dates: 'right', gapJob: (company ? 7 : 5) * gap, keep: true,
+    bullet: '•', bulletAt: company ? .15 : role ? .12 : 0, bulletGap: company ? .4 : role ? .38 : .635, gapBullet: 0,
   };
   for (const field of CV_FIELDS) if (field.kind === 'number') raw[field.key] = Math.min(field.max, Math.max(field.min, raw[field.key]));
   return layoutClean(raw).layout;
@@ -99,14 +99,19 @@ function headlineOf(lines) {
   return '';
 }
 
-// Where the company stands first: co (company, dates) and then job (title, place), proj (project, what it was), row (degree, school, dates), comp (the strongest skills).
-function dressed(items, key) {
+// The layouts with short rows. "company": co (company, dates) and then job (title, place). "role": job (title, dates) and then co (company, place). Both: proj (project,
+// what it was), row (degree, school, dates), comp (the strongest skills). As dress() in applyjet/tools/docstyle.py.
+export const cvRows = (layout) => layout.first !== 'title';
+// The kinds of line that have words on the right.
+export const cvTwo = (layout) => ['co', 'row', ...(layout.first === 'role' ? ['job'] : [])];
+function dressed(items, key, role) {
   const out = [];
   for (let at = 0; at < items.length; at += 1) {
     const item = items[at], next = items[at + 1], parts = cells(item.x);
     if (item.t === 'job' && next?.t === 'co') {
       const [company, ...place] = next.x.split(BAR);
-      out.push({ t: 'co', x: company, right: next.right }, { t: 'job', x: item.x, more: place.join(BAR) });
+      if (role) out.push({ t: 'job', x: item.x, right: next.right }, { t: 'co', x: company, more: place.join(BAR) });
+      else out.push({ t: 'co', x: company, right: next.right }, { t: 'job', x: item.x, more: place.join(BAR) });
       at += 1;
       continue;
     }
@@ -119,7 +124,7 @@ function dressed(items, key) {
     else if (item.t === 'p' && key === 'skills' && parts.length > 2) out.push({ t: 'comp', x: parts.join(BAR) });
     else out.push(item);
   }
-  return out.map((item, at) => (at === 0 && ['co', 'proj'].includes(item.t) ? { ...item, first: true } : item.t === 'job' && out[at - 1]?.t !== 'co' ? { ...item, alone: true } : item));
+  return out.map((item, at) => (at === 0 && [role ? 'job' : 'co', 'proj'].includes(item.t) ? { ...item, first: true } : !role && item.t === 'job' && out[at - 1]?.t !== 'co' ? { ...item, alone: true } : item));
 }
 
 // Characters that nobody sees, such as a soft hyphen out of a pasted text, never go into a file: a reader of traces (server/file-traces.mjs) stops it for them.
@@ -135,8 +140,9 @@ function addressOf(text) {
 const contactRuns = (text, links) => text.split(/(\s*[|·,]\s+|\s+-\s+)/).filter(Boolean).map((part) => { const address = links ? addressOf(part.trim()) : null; return { x: part, ...(address ? { href: address } : {}) }; });
 
 // sections: { off: [keys that are switched off], names: { key: another heading }, order: [keys] or null }
-export function cvDraw({ name, contact, source, sections = {} }, layout) {
-  const lines = cvSeen(source).replace(/\r\n?/g, '\n').split('\n').map((line) => line.trimEnd()).filter((line) => line.trim()), company = layout.first === 'company';
+// headline: the line under the name, where it is known. Else the one that stands in the words, which only the layouts with short rows show.
+export function cvDraw({ name, headline: known = '', contact, source, sections = {} }, layout) {
+  const lines = cvSeen(source).replace(/\r\n?/g, '\n').split('\n').map((line) => line.trimEnd()).filter((line) => line.trim()), company = layout.first === 'company', rows = cvRows(layout);
   const { off = [], names = {}, order = null } = sections, found = [];
   let part = null, last = '';
   for (const line of lines) {
@@ -162,15 +168,15 @@ export function cvDraw({ name, contact, source, sections = {} }, layout) {
     const place = (section) => { const at = section.keys.length ? order.indexOf(section.keys[0]) : -1; return at < 0 ? 99 : at; };
     shown = shown.map((section, at) => ({ section, at, place: place(section) })).sort((a, b) => a.place - b.place || a.at - b.at).map((item) => item.section);
   }
-  const headline = company ? headlineOf(lines) : '', person = cvSeen(name).trim();
+  const headline = cvSeen(known).trim() || (rows ? headlineOf(lines) : ''), person = cvSeen(name).trim();
   const out = [{ t: 'name', runs: [plainRun(layout.nameCaps ? person.toUpperCase() : person)] }];
-  if (headline) out.push({ t: 'head', runs: [plainRun(headline.toUpperCase())] });
+  if (headline) out.push(rows ? { t: 'head', runs: [plainRun(company ? headline.toUpperCase() : headline)] } : { t: 'contact', runs: [plainRun(headline, { bold: true })] });
   if (contact) out.push({ t: 'contact', runs: contactRuns(cvSeen(contact), layout.links) });
   for (const section of shown) {
     const title = section.keys.length === 1 && names[section.keys[0]] || section.title;
     out.push({ t: 'h', runs: [plainRun(layout.caps ? title.toUpperCase() : title)] });
-    for (const item of company ? dressed(section.items, section.keys[0] || '') : section.items) {
-      const strong = ['job', 'proj', 'co'].includes(item.t) && !(item.t === 'co' && !company) || (item.t === 'row' && section.keys.includes('education'));
+    for (const item of rows ? dressed(section.items, section.keys[0] || '', !company) : section.items) {
+      const strong = ['job', 'proj', 'co'].includes(item.t) && !(item.t === 'co' && !rows) || (item.t === 'row' && section.keys.includes('education'));
       const runs = ['li', 'p', 'comp'].includes(item.t) ? boldRuns(item.x) : [plainRun(item.x, strong ? { bold: true } : {})];
       if (item.more) runs.push({ x: BAR + item.more, quiet: true });
       if (item.right && layout.dates === 'inline') runs.push({ x: BAR + item.right, quiet: true });
@@ -182,29 +188,29 @@ export function cvDraw({ name, contact, source, sections = {} }, layout) {
 }
 
 // ---------- The measures ----------
-const GREY = 'D9D9D9';
+const GREY = 'D9D9D9', CALM = 'AEB8C6'; // of the line under a heading
 export const cvPaper = (layout) => { const [width, height] = CV_PAPERS[layout.paper]; return { width, height, top: layout.top * CM, bottom: layout.bottom * CM, left: layout.left * CM, right: layout.right * CM }; };
 // Each kind of line: its size, and the space before and after it in points. Between two lines Word leaves the larger of the two spaces, never both: so do the
 // page (margins that meet become one) and LaTeX (\addvspace). over, under: the rules of a heading.
 export function cvStyles(layout) {
-  const company = layout.first === 'company', small = layout.gapText / 2, { quiet } = layout;
-  const rule = { width: layout.ruleWidth, gap: company ? 3 : 1, colour: layout.ruleColour === 'grey' ? GREY : layout.colour };
+  const company = layout.first === 'company', role = layout.first === 'role', small = layout.gapText / 2, { quiet } = layout;
+  const rule = { width: layout.ruleWidth, gap: company || role ? 3 : 1, colour: layout.ruleColour === 'grey' ? (role ? CALM : GREY) : layout.colour };
   const text = { size: layout.text, colour: layout.ink, before: 0, after: layout.gapText, align: layout.align };
   const styles = {
-    name: { size: layout.name, bold: true, colour: layout.strong, before: 0, after: small, align: layout.nameAlign },
-    head: { size: layout.heading + .5, bold: true, colour: layout.colour, before: small, after: 5 * small, align: layout.nameAlign, track: layout.track, under: { width: 1.5, gap: 3, colour: layout.colour } },
-    contact: { size: layout.contact, colour: company ? quiet : layout.ink, before: 0, after: company ? 0 : 1.5 * layout.gapText, align: layout.nameAlign },
+    name: { size: layout.name, bold: true, colour: layout.strong, before: 0, after: role ? 0 : small, align: layout.nameAlign },
+    head: role ? { size: layout.heading + .5, bold: true, colour: layout.colour, before: 0, after: layout.gapText, align: layout.nameAlign } : { size: layout.heading + .5, bold: true, colour: layout.colour, before: small, after: 5 * small, align: layout.nameAlign, track: layout.track, under: { width: 1.5, gap: 3, colour: layout.colour } },
+    contact: { size: layout.contact, colour: company || role ? quiet : layout.ink, before: role ? layout.gapText : 0, after: company || role ? 0 : 1.5 * layout.gapText, align: layout.nameAlign },
     h: { size: layout.heading, bold: true, colour: layout.colour, before: layout.gapHeading, after: layout.gapUnder, align: 'left', track: layout.track, over: ['over', 'both'].includes(layout.rule) ? rule : null, under: ['under', 'both'].includes(layout.rule) ? rule : null },
     job: company ? { size: layout.job, colour: layout.strong, before: small, after: layout.gapText, align: 'left' } : { size: layout.job, colour: layout.strong, before: layout.gapJob, after: 0, align: 'left' },
-    co: company ? { size: layout.company, colour: layout.colour2, before: layout.gapJob, after: 0, align: 'left' } : { size: layout.company, colour: quiet, before: 0, after: layout.gapText, align: 'left' },
-    proj: { size: layout.job, colour: layout.colour2, before: layout.gapJob * 5 / 7, after: small, align: 'left' },
+    co: company ? { size: layout.company, colour: layout.colour2, before: layout.gapJob, after: 0, align: 'left' } : role ? { size: layout.company, colour: layout.colour2, before: 0, after: layout.gapText, align: 'left' } : { size: layout.company, colour: quiet, before: 0, after: layout.gapText, align: 'left' },
+    proj: { size: layout.job, colour: layout.colour2, before: layout.gapJob * (role ? 3 / 5 : 5 / 7), after: role ? 0 : small, align: 'left' },
     row: { size: layout.text, colour: layout.ink, before: 0, after: layout.gapText, align: 'left' },
     li: { ...text, after: layout.gapBullet },
     p: text,
     comp: { ...text, colour: layout.colour, align: 'left' },
   };
-  // The quiet words in a line (a place, dates) have the size of the text where the company stands first, else that of their line.
-  for (const style of Object.values(styles)) style.quiet = { size: company ? layout.text : style.size, colour: quiet };
+  // The quiet words in a line (a place, dates) have the size of the text in the layouts with short rows, else that of their line.
+  for (const style of Object.values(styles)) style.quiet = { size: company || role ? layout.text : style.size, colour: quiet };
   return styles;
 }
 // The space above one line: a first company stands right under its heading, a job title without a company has the space of a company.
@@ -219,9 +225,10 @@ export function cvHeight(line, style, layout, rows = 1) {
 }
 
 // ---------- As a style sheet and elements ----------
-const pt = (value) => Math.round(value * 1000) / 1000 + 'pt';
 export const cvFamily = (layout) => { const font = CV_FONTS[layout.font]; return [...(font.called ? [font.called] : []), layout.font, ...font.also].map((name) => '"' + name + '"').join(', ') + ', ' + font.kind; };
-export function cvCss(layout) {
+// times: so many times as large, as the PDF is printed (CV_PRINT_ZOOM, server/cv-files.mjs).
+export function cvCss(layout, times = 1) {
+  const pt = (value) => Math.round(value * times * 1000) / 1000 + 'pt';
   const styles = cvStyles(layout), rules = [];
   const height = cvLineHeight(layout), { up, down } = CV_FONTS[layout.font], at = layout.bulletAt * CM, gap = layout.bulletGap * CM;
   rules.push(`.cv { color: #${layout.ink}; font: 400 ${pt(layout.text)}/${height} ${cvFamily(layout)}; font-kerning: normal; font-variant-ligatures: none; letter-spacing: 0; text-rendering: geometricPrecision; hyphens: manual; overflow-wrap: break-word; -webkit-text-size-adjust: 100%; -webkit-print-color-adjust: exact; print-color-adjust: exact; }`,
@@ -247,7 +254,7 @@ export function cvCss(layout) {
 
 // A line as { tag, cls, kids }, kids: texts and more of them. grouped: the bullets of a job in one list, as a reader wants them; the window takes each line alone.
 export function cvTree(lines, layout, grouped = true) {
-  const tag = { name: 'h1', h: 'h2', job: layout.first === 'title' ? 'h3' : 'p', co: layout.first === 'company' ? 'h3' : 'p', proj: 'h3' }, styles = cvStyles(layout), out = [];
+  const tag = { name: 'h1', h: 'h2', job: layout.first === 'company' ? 'p' : 'h3', co: layout.first === 'company' ? 'h3' : 'p', proj: 'h3' }, styles = cvStyles(layout), out = [];
   for (const line of lines) {
     const style = styles[line.t];
     const kids = line.runs.map((run) => {

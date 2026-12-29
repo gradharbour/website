@@ -3,7 +3,9 @@
   page     what Claude reads: the questions, the advert, the facts and the answers the customer gave before         -> {"page"}
   check    what Claude wrote, held against the same facts           -> {"answers": [{id, answer, proof}], "wrong": [what to correct], "left": how many}
 
-Both read one JSON text: what GradHarbour sent ({role, company, advert, facts, known, questions}), and for check also "text", the answer of Claude.
+Both read one JSON text: what GradHarbour sent ({role, company, advert, facts, known, questions, rules}), and for check also "text", the answer of Claude.
+rules: the prompt "Answers in forms" as the team wrote it (Operations > Control > CV and prompts). Without it rules/writer/form.md counts. What proves an answer
+and what is never said stands here in the code, after that text, so no text goes round it.
 Nothing is written to a file. Every answer needs a line of the facts, word for word. What can be counted is counted here: a tool, a language, years,
 a degree. "No" is an answer only where somebody of the team said so before, because the facts name what a person has done and not what they have not.
 What is not proven stays open, and a person of the team is asked.
@@ -66,13 +68,8 @@ def page(d):
     return "\n".join([
         *out, "--- end of the questions ---", "",
         "Answer for the customer, truthfully, from the facts. A person of the team reads your answers before the form is sent.",
-        "- Proof: the line of the facts, or of what they told us, that the answer comes from, copied word for word. Several lines stand each on a line of its own. No answer goes without one.",
-        "- The facts do not say it, or you are not sure: Answer: Unknown. A person is asked then. That is better than a guess.",
-        "- The facts say what somebody has done, not what they have not done. So \"No\" is right only when what they told us says so, or for \"Have you worked here before?\" when no fact names this employer.",
-        "- Years: count from the dates of the jobs that fit the question, and give the headings of those jobs as the proof. Never round up.",
-        "- A tool, a language or a degree counts only when the facts name it.",
-        "- An answer in sentences is written as \"I\": plain British English, one or two facts that fit the job, and what draws the customer to this work. No praise, no dash as a pause. Of names, only this employer, the role and those in the facts. "
-        "Nothing about pay, visas, health or moving house.", "",
+        *truth.lines_of("form", d.get("rules"), answer_words=f"{LONG[0] + 10} to {LONG[1] - 30}"),
+        *truth.locked("locked-form"), "",
         "Answer with the part === ANSWERS ===, exactly in this shape, with every question:", "", "[1]", "Answer: Yes", "Proof: Wrote the weekly report in Excel", "", "[2]", "Answer: Unknown", "Proof:", "",
         "After the last part comes the line === END ==="])
 

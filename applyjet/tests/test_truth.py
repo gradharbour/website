@@ -706,6 +706,13 @@ class Files(unittest.TestCase):
             self.assertEqual(truth.written_with(JOB), {"cv": 4, "words": 0, "letter": 0}, "a version that came while the CV is written changes nothing about this CV")
             one_role.to_write("another", self.job(letter_needed=None), ME, told=True)
             self.assertEqual(truth.written_with("another"), {"cv": 4, "words": 0}, "the writer still has the text from before")
+            # A CV that the team likes: how it is written stands before the locked rules, and only the writer of the CV hears it.
+            team(gh_style="Bullets: 4 in the newest job.\n- Short words.")
+            like = truth.how("resume")
+            self.assertEqual(like[-4:], truth.locked())
+            self.assertEqual([x for x in like if x not in own], ["How it is written: the team gave a CV of somebody else that it likes. Write like it where the lines above leave room, with the facts of this customer alone. "
+                                                                 "A number stands only where these facts have one.", "- Bullets: 4 in the newest job.", "- Short words."])
+            self.assertNotIn("Short words", " ".join(truth.how("cover_letter") + truth.how("advert")))
             team()                                               # back to our own text: the CV still knows the number
             self.assertEqual((truth.how("resume"), truth.written_with(JOB)["cv"]), (own, 4))
 

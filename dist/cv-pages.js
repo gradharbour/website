@@ -9,7 +9,7 @@ const MAX_PAGES = 6;
 allowScript(WORKER);
 
 let reader = null;
-async function loadReader() {
+export async function loadReader() {
   if (!reader) {
     reader = import(READER).then((pdf) => { pdf.GlobalWorkerOptions.workerSrc = WORKER; return pdf; });
     reader.catch(() => { reader = null; });

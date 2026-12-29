@@ -3,16 +3,19 @@
 //   pageStarts(lines, heights, spaces, room)   where each page begins. Tested against the printed PDF in server/check-cv-layout.mjs
 // The pages here and the files (server/cv-files.mjs) come from the same lines and measures: staff-cv-draw.js. The words never change in this window.
 import { api, own } from '/portal-shared.js';
-import { CV_FIELDS, CV_FONTS, CV_LAYOUT, cvBefore, cvCss, cvDraw, cvHeight, cvPaper, cvStyles, cvTree, layoutClean } from '/staff-cv-draw.js';
-import { sampleDialog } from '/staff-cv-sample.js';
+import { CV_FIELDS, CV_LAYOUT, cvBefore, cvCss, cvDraw, cvHeight, cvPaper, cvStyles, cvTree, layoutClean } from '/staff-cv-draw.js';
+import { drawn, lettersOf, sampleDialog } from '/staff-cv-sample.js';
 import { download } from '/staff-export.js';
 import { act, el, fold, note, plural } from '/staff-customer-kit.js';
 
 const PX = 96 / 72; // a point on the screen
 // The PDF is printed three times as large (CV_PRINT_ZOOM, server/cv-files.mjs), and there a browser counts the paper in whole pixels and what stands on it in
-// 64ths of one, always the smaller one. Counted the same here, a page that is full to a hair ends where it ends in the PDF.
+// 64ths of one, always the smaller one. Counted the same here, a page that is full to a hair ends where it ends in the PDF. The pages of the window are as large and
+// are shown smaller: the same words in a smaller size can need a row more, and then every line after them stands somewhere else.
 const PRINTED = 3, HAIR = .03; // HAIR: what the roundings of a full page can come to, in pixels (measured in all fonts)
 const onPaper = (points) => Math.floor(Math.round(points * 1000) / 1000 * PX * PRINTED * 64 + 1e-6) / 64 / PRINTED;
+const whole = (points) => Math.ceil(points * PX * PRINTED - 1e-6); // the paper: a part of a pixel counts as one
+const sides = (paper) => [paper.top, paper.right, paper.bottom, paper.left].map((side) => side * PX * PRINTED + 'px').join(' ');
 const WAIT = 90000; // a browser is started to print the PDF
 const TURN = 5000; // longer than this only when another PDF was first (cvPrint, cv-files.mjs)
 const same = (one, two) => CV_FIELDS.every(({ key }) => one[key] === two[key]);
@@ -35,55 +38,30 @@ export function pageStarts(lines, heights, spaces, room) {
   return { starts, full: Math.min(1, used / room) };
 }
 
-// The letters that this computer may not have come with the site, the same that the PDF carries (scripts/cv-fonts.py).
-const letters = new Map();
-function lettersOf(layout) {
-  const { file, called } = CV_FONTS[layout.font];
-  if (!file) return null;
-  if (!letters.has(file)) {
-    letters.set(file, (async () => {
-      const answer = await fetch('/staff-cv-font-' + file + '.txt', { credentials: 'same-origin' });
-      if (!answer.ok) throw new Error('The font did not load.');
-      const [, ...both] = (await answer.text()).split('\n').map((line) => line.trim());
-      await Promise.all([[both[0], '400'], [both[1], '700']].map(async ([text, weight]) => { document.fonts.add(await new FontFace(called, Uint8Array.from(atob(text), (sign) => sign.charCodeAt(0)), { weight }).load()); }));
-      return true;
-    })().catch((error) => { letters.delete(file); throw error; }));
-  }
-  return letters.get(file);
-}
-
 const SHEETS = `:host { display: grid; justify-items: center; gap: 16px; position: relative; }
-.measure { position: absolute; top: 0; left: 0; height: 0; overflow: hidden; visibility: hidden; }
+.aside { position: absolute; top: 0; left: 0; width: 0; height: 0; overflow: hidden; visibility: hidden; }
+.measure { box-sizing: border-box; }
 .sheet { position: relative; width: 100%; overflow: hidden; border-radius: 3px; background: #fff; box-shadow: 0 1px 5px rgb(0 0 0 / 24%); }
 .sheet > .cv { position: absolute; top: 0; left: 0; box-sizing: border-box; transform-origin: 0 0; }`;
-// The links of a page do nothing here: a press on one would leave the dashboard.
-const drawn = (part) => {
-  if (typeof part === 'string') return document.createTextNode(part);
-  const made = document.createElement(part.tag);
-  if (part.cls) made.className = part.cls;
-  made.append(...part.kids.map(drawn));
-  return made;
-};
-
 function pagesView(page) {
-  const host = el('div', { class: 'cvl-sheets' }), root = host.attachShadow({ mode: 'open' }), [fixed, look] = [new CSSStyleSheet(), new CSSStyleSheet()], measure = el('div', { class: 'measure cv', 'aria-hidden': 'true' }), sheets = [];
+  const host = el('div', { class: 'cvl-sheets' }), root = host.attachShadow({ mode: 'open' }), [fixed, look] = [new CSSStyleSheet(), new CSSStyleSheet()], measure = el('div', { class: 'measure cv' }), sheets = [];
   fixed.replaceSync(SHEETS);
   root.adoptedStyleSheets = [look, fixed];
-  root.append(measure);
-  const scale = () => { for (const sheet of sheets) { const [cv, { width, height }] = [sheet.firstChild, sheet.paper], by = sheet.clientWidth / (width * PX); sheet.style.height = height * PX * by + 'px'; cv.style.transform = 'scale(' + by + ')'; } };
+  root.append(el('div', { class: 'aside', 'aria-hidden': 'true' }, measure));
+  const scale = () => { for (const sheet of sheets) { const [cv, { width, height }] = [sheet.firstChild, sheet.paper], by = sheet.clientWidth / whole(width); sheet.style.height = whole(height) * by + 'px'; cv.style.transform = 'scale(' + by + ')'; } };
   new ResizeObserver(scale).observe(host);
   // How many pages a layout gives, and how full the last one is.
   function count(layout) {
     const lines = cvDraw(page, layout), styles = cvStyles(layout), paper = cvPaper(layout), nodes = cvTree(lines, layout, false).map(drawn);
-    look.replaceSync(cvCss(layout));
-    measure.style.width = (paper.width - paper.left - paper.right) * PX + 'px';
+    look.replaceSync(cvCss(layout, PRINTED));
+    Object.assign(measure.style, { width: whole(paper.width) + 'px', padding: sides(paper) });
     measure.replaceChildren(...nodes);
     // The page says how many rows the words of a line take, and the measures say how high that is. A screen rounds heights and thin rules, each in its own way.
     const heights = lines.map((line, at) => {
       const words = nodes[at].matches('.l') ? nodes[at] : nodes[at].querySelector('.l'), rules = cvHeight(line, styles[line.t], layout, 0), one = cvHeight(line, styles[line.t], layout) - rules;
-      return Math.max(1, Math.round((words.getBoundingClientRect().height - rules * PX) / (one * PX))) * onPaper(one) + onPaper(rules);
+      return Math.max(1, Math.round((words.getBoundingClientRect().height / PRINTED - rules * PX) / (one * PX))) * onPaper(one) + onPaper(rules);
     });
-    const spaces = lines.map((line) => ({ before: onPaper(cvBefore(line, styles[line.t], layout)), after: onPaper(styles[line.t].after) })), room = Math.round(paper.height * PX * PRINTED) / PRINTED - onPaper(paper.top) - onPaper(paper.bottom);
+    const spaces = lines.map((line) => ({ before: onPaper(cvBefore(line, styles[line.t], layout)), after: onPaper(styles[line.t].after) })), room = whole(paper.height) / PRINTED - onPaper(paper.top) - onPaper(paper.bottom);
     return { ...pageStarts(lines, heights, spaces, room), nodes, paper };
   }
   function show(layout) {
@@ -92,7 +70,7 @@ function pagesView(page) {
     for (const [at, start] of starts.entries()) {
       const words = nodes.slice(start, starts[at + 1]), cv = el('div', { class: 'cv' }, words), sheet = el('div', { class: 'sheet', role: 'group', 'aria-label': 'Page ' + (at + 1) }, cv), top = words[0]?.matches('.l') ? words[0] : words[0]?.querySelector('.l');
       if (at && top) top.style.marginTop = '0';
-      Object.assign(cv.style, { width: paper.width * PX + 'px', height: paper.height * PX + 'px', padding: [paper.top, paper.right, paper.bottom, paper.left].map((side) => side * PX + 'px').join(' ') });
+      Object.assign(cv.style, { width: whole(paper.width) + 'px', height: whole(paper.height) + 'px', padding: sides(paper) });
       sheet.paper = paper;
       sheets.push(sheet);
     }
@@ -124,7 +102,7 @@ function* tighter(layout) {
 
 // ---------- The settings ----------
 // A setting without an effect at this moment is not shown.
-const NEEDS = { ruleWidth: (now) => now.rule !== 'none', ruleColour: (now) => now.rule !== 'none', colour2: (now) => now.first === 'company', bulletGap: (now) => now.bullet !== '' };
+const NEEDS = { ruleWidth: (now) => now.rule !== 'none', ruleColour: (now) => now.rule !== 'none', colour2: (now) => now.first !== 'title', bulletGap: (now) => now.bullet !== '' };
 // As in Word, in centimetres: top, bottom, left, right.
 const MARGINS = [['Narrow', [1.27, 1.27, 1.27, 1.27]], ['Moderate', [2.54, 2.54, 1.91, 1.91]], ['Normal', [2.54, 2.54, 2.54, 2.54]]], EDGES = ['top', 'bottom', 'left', 'right'];
 const shown = (value) => String(Math.round(value * 100) / 100);

@@ -188,7 +188,7 @@
    "type": "object",
    "additionalProperties": false,
    "properties": {
-    "template": {"enum": ["classic", "modern", "compact", "recruiter"]},
+    "template": {"enum": ["gradharbour", "classic", "modern", "compact", "recruiter"]},
     "font": {"enum": ["Calibri", "Arial", "Georgia", "Cambria", "Garamond", "Helvetica", "Times New Roman", "Verdana"]},
     "size": {
      "type": "object",
@@ -217,7 +217,7 @@
     "heading_caps": {"type": "boolean"},
     "heading_line": {"type": "boolean"},
     "color": {"type": "string", "pattern": "^[0-9A-Fa-f]{6}$", "means": "a colour such as 000000", "description": "Colour of the headings"},
-    "layout": {"enum": ["title", "company"], "description": "What stands first in a job: the job title, or the company with the dates"},
+    "layout": {"enum": ["title", "company", "role"], "description": "What stands first in a job: the job title, the company with the dates, or the job title with the dates"},
     "color2": {"type": "string", "pattern": "^[0-9A-Fa-f]{6}$", "means": "a colour such as 000000", "description": "Colour of the companies and projects in the layout company"},
     "sections": {
      "type": "array",

@@ -4,12 +4,12 @@ import { DatabaseSync } from 'node:sqlite';
 import { openBrowser } from '../scripts/browser-probe.mjs';
 import worker from '../dist/server/index.js';
 
-// Operations > Control > Writer's rules (server/writer-rules.mjs, dist/staff-writer-rules.js): the standard has one source, an admin drafts and an
+// Operations > Control > CV and prompts > Prompts (server/writer-rules.mjs, dist/staff-writer-rules.js): the standard has one source, an admin drafts and an
 // owner publishes, every version keeps who, when and what, what cannot be a rule is refused, and the tool hears only what is published.
 // That no text goes round the checks of a CV is proven where the checks stand (applyjet/tests/test_truth.py, test_no_way_round).
 
 const here = new URL('./', import.meta.url), files = new URL('../applyjet/gradharbour/', here);
-const standard = Object.fromEntries(await Promise.all(['advert', 'cv', 'letter', 'words', 'locked'].map(async (name) => [name, (await readFile(new URL(`rules/writer/${name}.md`, files), 'utf8')).replaceAll('\r\n', '\n').trim()])));
+const standard = Object.fromEntries(await Promise.all(['advert', 'cv', 'letter', 'words', 'form', 'locked', 'locked-form'].map(async (name) => [name, (await readFile(new URL(`rules/writer/${name}.md`, files), 'utf8')).replaceAll('\r\n', '\n').trim()])));
 
 const sql = new DatabaseSync(':memory:');
 sql.exec('PRAGMA foreign_keys=ON');
@@ -63,10 +63,12 @@ const send = (who, path, method, data, status) => call(who, RULES + path, { meth
     assert.deepEqual([text, plain], [standard[id], true], id + ': the website shows exactly the text of the tool');
     assert.deepEqual([...new Set([...text.matchAll(/\{(\w+)\}/g)].map((match) => match[1]))].sort(), Object.keys(words).sort(), id + ': each word in { } is explained, and no other');
   }
-  assert.deepEqual(view.locked.map((line) => '- ' + line), standard.locked.split('\n'));
-  assert.equal(view.locked.length, 3);
-  const truth = await readFile(new URL('truth.py', files), 'utf8');
+  for (const { id, locked } of view.kinds) assert.deepEqual([locked.map((line) => '- ' + line).join('\n'), locked.length], id === 'form' ? [standard['locked-form'], 4] : [standard.locked, 3], id + ': what no text changes');
+  const truth = (await Promise.all(['truth.py', 'form_answers.py'].map((name) => readFile(new URL(name, files), 'utf8')))).join('\n');
   for (const word of view.kinds.flatMap((one) => Object.keys(one.words))) assert(truth.includes(word + '='), 'the tool fills in ' + word);
+  // The ApplyJet window names them as Operations does, also without a connection (desk.py).
+  const [, names] = /^PROMPTS = (\{.*\})$/m.exec(await readFile(new URL('desk.py', files), 'utf8'));
+  assert.deepEqual(JSON.parse(names), Object.fromEntries(view.kinds.map(({ id, label }) => [id, label])));
   console.log('Passed the standard: the website and the tool have the same text, and every word in { } is filled in.');
 }
 
@@ -105,6 +107,18 @@ const tool = () => call({}, '/api/agent/people/nora', { headers: { authorization
   // The text that counts already, or null, is no draft.
   assert.equal(kind(await send(mate, '/letter', 'PUT', { version: 0, text: standard.letter }), 'letter').draft, null);
   assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM staff_activity WHERE action LIKE 'Writer’s rules: %'").get().n, 6, 'one line for each change, and none for a refusal');
+  // The text for forms stands in a table of its own. It goes with the questions of a form, so the settings of a customer know nothing of it.
+  const quiet = await tool();
+  view = await send(mate, '/form', 'PUT', { version: 0, text: '- Two sentences, {answer_words} words.' });
+  assert.deepEqual([kind(view, 'form').draft, kind(view, 'form').number], ['- Two sentences, {answer_words} words.', 0]);
+  assert.match((await send(mate, '/form', 'PUT', { version: 1, text: '- {tries} times.' }, 422)).error, /In this text these are: \{answer_words\}/);
+  await send(mate, '/form/publish', 'POST', { version: 1, note: 'x' }, 403);
+  view = await send(owner, '/form/publish', 'POST', { version: 1, note: 'Shorter answers' });
+  assert.deepEqual([kind(view, 'form').number, kind(view, 'form').versions.map((one) => one.note), kind(view).versions.length], [1, ['Shorter answers'], 4], 'each text has its own versions');
+  assert.deepEqual([(await tool()).writer, (await tool()).settingsRev], [{}, quiet.settingsRev]);
+  assert.equal((await call(mate, RULES + '/form/1')).text, '- Two sentences, {answer_words} words.');
+  assert.equal(kind(await send(owner, '/form/again', 'POST', { version: 2, number: 0 }), 'form').standard, true);
+  assert.deepEqual(['writer_rules', 'writer_texts'].map((table) => sql.prepare("SELECT COUNT(*) AS n FROM " + table + " WHERE kind = 'form'").get().n), [0, 1]);
   console.log('Passed who may do what: a draft counts nowhere, an owner publishes, the slower one is told, and every version stays.');
 }
 
@@ -140,7 +154,7 @@ const tool = () => call({}, '/api/agent/people/nora', { headers: { authorization
 const browser = await openBrowser('writer-rules', { worker, env, people: { owner, mate, bookings } });
 if (!browser) { console.log('Skipped the page of the rules: no Chrome on this computer.'); process.exit(0); }
 try {
-  for (const [size, shape] of Object.entries({ desktop: { width: 1280, height: 900 }, phone: { width: 390, height: 844 } })) {
+  for (const [size, shape] of Object.entries({ desktop: { width: 1280, height: 900 }, phone: { width: 390, height: 844 }, 'phone sideways': { width: 844, height: 390 } })) {
     const wide = async (page) => assert.equal(await page.run('document.documentElement.scrollWidth <= innerWidth'), true, 'no wider than the page');
     const inSight = (page, what) => page.until("(() => { const { top, bottom } = document.querySelector('.cd-said').getBoundingClientRect(); return top >= 64 && bottom <= innerHeight; })()", what + ': the answer stands where one can read it');
     const [first, second] = [await browser.open('mate', '/staff#control?view=rules', shape), await browser.open('owner', '/staff#control?view=rules', shape)];
@@ -184,5 +198,5 @@ try {
     assert.deepEqual([first.problems.filter((line) => !line.includes('409 (Conflict)')), first.problems.length, second.problems], [[], 1, []]);
     for (const page of [first, second]) await page.close();
   }
-  console.log('Passed the page on a desktop and a phone: an admin drafts, an owner publishes, reads an old version and goes back to the standard.');
+  console.log('Passed the page on a desktop and a phone, upright and sideways: an admin drafts, an owner publishes, reads an old version and goes back to the standard.');
 } finally { await browser.close(); }

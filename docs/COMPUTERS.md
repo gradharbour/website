@@ -116,8 +116,12 @@ There is no run in the cloud from this panel: no button, no `cloud.sh` and no se
 most. The way with a Claude Code cloud routine is in [APPLYJET.md](APPLYJET.md) and works as before. Linux has no line either: `pc.py run` works there by
 hand, but nobody has tried it.
 
-## Not tried yet
+## Tried on a real computer
 
-A Mac, a real log-in and a real answer of Claude, the start-up entry and the timer of a real system, and the installers (winget, claude.ai). The tests use
-a stand-in for Claude and made-up home folders (`applyjet/tests/test_gradharbour_pc.py`, `server/check-computers.mjs`). Try one Windows computer and one
-Mac first, with `gradharbour test`, before the whole team adds theirs.
+`node scripts/try-install.mjs` goes the whole way on the computer it runs on, with a website of its own, made-up customers and a home folder of its own: the line from Operations in a
+real PowerShell, a real answer of the Claude that is logged in there, a new version that arrives by itself, the window with its practice forms, and removing it. On 28 December 2026 it
+passed on Windows 11: installed in 35 to 50 seconds, a new version in 6 seconds, the window on the screen in 6 seconds, everything gone after removing. It found two faults, both put right:
+the window stayed open while the program was removed, and removing ended with "The batch file cannot be found."
+
+**Not tried yet:** a Mac, the start-up entry, the timer and the entry in the Start menu of a real home folder, and the installers for a computer without Python or Claude (winget,
+claude.ai). Try one Mac first, with `gradharbour test`, before the whole team adds theirs.

@@ -106,11 +106,11 @@ function cv(id, candidate, match, { when = -300, source = SOURCE, made = TEMPLAT
 }
 role('m1', 'nora'); cv('first', 'nora', 'm1');
 const LAYOUT = (id) => '/api/staff/cvs/' + id + '/layout', FILE = (id, kind) => '/api/staff/cvs/' + id + '/files/' + kind;
-const classic = layoutOf({}), wild = { ...layoutOf({ 'resume.layout': 'company' }), font: 'Garamond', top: 2.2, bottom: 2, left: 2.4, right: 2.6, text: 11.5, align: 'justify', rule: 'both', gapBullet: 2, bullet: '–' };
+const classic = layoutOf({}), ours = layoutOf({ 'resume.layout': 'role', 'resume.color': '1F3864', 'resume.color2': '1F3864', 'resume.name_align': 'left', 'resume.size.company': 10.5 }), wild = { ...layoutOf({ 'resume.layout': 'company' }), font: 'Garamond', top: 2.2, bottom: 2, left: 2.4, right: 2.6, text: 11.5, align: 'justify', rule: 'both', gapBullet: 2, bullet: '–' };
 
 // ---------- The values ----------
 {
-  for (const look of [{}, { 'resume.layout': 'company' }, { 'resume.font': 'Verdana', 'resume.space': 'airy', 'resume.size.body': 14 }]) assert.deepEqual(layoutClean(layoutOf(look)).layout, layoutOf(look), 'the layout of a template is inside the bounds');
+  for (const look of [{}, { 'resume.layout': 'company' }, { 'resume.layout': 'role' }, { 'resume.font': 'Verdana', 'resume.space': 'airy', 'resume.size.body': 14 }]) assert.deepEqual(layoutClean(layoutOf(look)).layout, layoutOf(look), 'the layout of a template is inside the bounds');
   for (const field of CV_FIELDS) {
     const wrong = { number: [field.max + 1, field.min - 1, '2', null, NaN], switch: ['yes', 1, null], colour: ['red', '#000000', 'GGGGGG', 0], choice: ['x', null, 7] }[field.kind];
     for (const value of [...wrong, undefined]) assert.equal(layoutClean({ ...classic, [field.key]: value }).wrong, field.label, field.key + ' ' + value);
@@ -123,6 +123,14 @@ const classic = layoutOf({}), wild = { ...layoutOf({ 'resume.layout': 'company' 
   assert(text.includes('clear writing') && lines.filter((line) => line.t === 'h').length === 6);
   const parts = (sections) => cvDraw({ name: 'Nora', contact: '', source: SOURCE, sections }, { ...classic, caps: false }).filter((line) => line.t === 'h').map((line) => line.runs[0].x);
   assert.deepEqual(parts({ off: ['projects', 'certifications'], names: { skills: 'Strengths' }, order: ['summary', 'experience', 'skills', 'education', 'projects', 'certifications'] }), ['Professional Summary', 'Professional Experience', 'Strengths', 'Education'], 'the sections as the settings of the customer say');
+  // The look of GradHarbour: the job title with its dates, the company with its place under it, and the line under the name as the tool wrote it.
+  const rows = cvDraw({ name: 'Nora', contact: '', source: SOURCE }, ours), said = rows.map((line) => [line.t, line.runs.map((run) => run.x).join(''), line.right || '']);
+  assert.deepEqual(said.slice(0, 2), [['name', 'Nora', ''], ['head', 'Data Analyst | SQL, Python & Power BI', '']]);
+  const at = said.findIndex(([kind]) => kind === 'job');
+  assert.deepEqual(said.slice(at, at + 2), [['job', 'Data Analyst', 'Mar 2023 - Present'], ['co', 'Northwind Foods Ltd  |  Limerick, Ireland', '']]);
+  assert.deepEqual([rows[at].first, rows.filter((line) => line.t === 'job').length], [true, 3], 'the first job stands right under its heading');
+  const head = (layout, more = {}) => cvDraw({ name: 'Nora', contact: 'x@example.com', source: SOURCE, headline: 'BI Analyst', ...more }, layout).slice(0, 3).map((line) => line.t + ' ' + line.runs.map((run) => run.x).join(''));
+  assert.deepEqual([head(ours), head(wild)[1], head(classic)], [['name Nora', 'head BI Analyst', 'contact x@example.com'], 'head BI ANALYST', ['name NORA', 'contact BI Analyst', 'contact x@example.com']], 'the title that the tool chose stands in every look');
   console.log('Passed the values: each setting inside its bounds, half points for letters, and the words without notes, permits and hidden characters.');
 }
 
@@ -132,7 +140,7 @@ const classic = layoutOf({}), wild = { ...layoutOf({ 'resume.layout': 'company' 
   assert.deepEqual(view.layout, classic);
   assert.deepEqual([view.cv, view.own, view.no, view.takeBack, view.print], [{ id: 'first', filename: 'Nora-Byrne-CV.pdf' }, false, null, false, false]);
   assert.deepEqual([view.page.name, view.page.contact], ['Nora O\'Byrne-Müller', 'Limerick, Ireland  |  +353 85 000 0000  |  nora@example.com'], 'without a Word file the contact line comes from the details');
-  assert.deepEqual(view.looks.map((look) => look.id), ['made', 'classic', 'modern', 'compact', 'recruiter']);
+  assert.deepEqual(view.looks.map((look) => look.id), ['made', 'gradharbour', 'classic', 'modern', 'compact', 'recruiter']);
   for (const look of view.looks) assert.deepEqual(layoutClean(look.layout).layout, look.layout, look.id);
   for (const who of [bookings, sender, nora]) for (const [path, method] of [[LAYOUT('first'), 'GET'], [LAYOUT('first'), 'POST'], ...['word', 'pdf', 'html', 'tex'].map((kind) => [FILE('first', kind), 'POST'])]) {
     const response = await worker.fetch(new Request(origin + path, { method, headers: { origin, ...who, 'content-type': 'application/json', 'CF-Connecting-IP': '192.0.2.8' }, body: method === 'POST' ? JSON.stringify({ layout: wild }) : undefined }), env);
@@ -164,7 +172,7 @@ const plain = (xml) => xml.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace
 const squeezed = (text) => text.replace(/[\s•–]+/g, '');
 const wordsOf = (layout) => cvDraw({ name: 'Nora O\'Byrne-Müller', contact: 'Limerick, Ireland  |  +353 85 000 0000  |  nora@example.com', source: SOURCE }, layout).map((line) => line.runs.map((run) => run.x).join('') + (line.right || '')).join('');
 {
-  for (const layout of [classic, wild, { ...classic, font: 'Palatino Linotype', top: .5, bottom: 5, left: 3.3, right: .8, paper: 'Letter', bullet: '', dates: 'inline' }]) {
+  for (const layout of [classic, ours, wild, { ...classic, font: 'Palatino Linotype', top: .5, bottom: 5, left: 3.3, right: .8, paper: 'Letter', bullet: '', dates: 'inline' }]) {
     const word = await call(mate, FILE('first', 'word'), { method: 'POST', data: { layout } }), parts = unzip(word.bytes), document = parts['word/document.xml'];
     assert.match(word.headers.get('content-disposition'), /attachment.*Nora-Byrne-CV\.docx/);
     assert.deepEqual(Object.keys(parts).filter((name) => /app\.xml|custom|comment/i.test(name)), [], 'nothing that says what made the file');
@@ -187,7 +195,7 @@ const wordsOf = (layout) => cvDraw({ name: 'Nora O\'Byrne-Müller', contact: 'Li
   assert.match((await call(mate, FILE('first', 'pdf'), { method: 'POST', data: { layout: classic }, status: 503 })).error, /PDF can not be made/, 'without a browser');
   await call(mate, LAYOUT('first'), { method: 'POST', data: { layout: wild }, status: 503 });
   assert.equal(one("SELECT COUNT(*) AS n FROM application_cv_versions WHERE match_id = 'm1'").n, 1, 'nothing half made stays');
-  assert.equal(one("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'CV downloaded'").n, 9);
+  assert.equal(one("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'CV downloaded'").n, 12);
   console.log('Passed the files: Word, HTML and LaTeX with every word once, the four margins and the font that were chosen.');
 }
 
@@ -298,7 +306,7 @@ try {
     assert.deepEqual(await fits(page), []);
     assert.deepEqual(await page.run("[...document.querySelectorAll('.cvl-set .cd-fold h3')].map((node) => node.textContent)"), ['Space around the page', 'Font and text', 'Name and contact', 'Headings', 'Jobs', 'Bullets']);
     // Page by page the window shows what the PDF has, in every font, with other space on each side, and when a line of a job comes at the foot of a page.
-    const cases = [...Object.keys(CV_FONTS).map((font, at) => ({ ...classic, font, text: 12, line: 1.25, top: 1.5 + at / 10, bottom: 2.4 - at / 10, left: 1.2 + at / 10, right: 2.5 - at / 10, gapJob: 10 })), wild, { ...wild, keep: false, text: 13 }, { ...classic, text: 14, paper: 'Letter', gapBullet: 6, keep: false }, { ...wild, company: 8, text: 12.5, rule: 'over', ruleWidth: .25 }];
+    const cases = [...Object.keys(CV_FONTS).map((font, at) => ({ ...classic, font, text: 12, line: 1.25, top: 1.5 + at / 10, bottom: 2.4 - at / 10, left: 1.2 + at / 10, right: 2.5 - at / 10, gapJob: 10 })), ours, { ...ours, text: 13, name: 28 }, wild, { ...wild, keep: false, text: 13 }, { ...classic, text: 14, paper: 'Letter', gapBullet: 6, keep: false }, { ...wild, company: 8, text: 12.5, rule: 'over', ruleWidth: .25 }];
     for (const layout of cases) {
       const { layout: clean } = layoutClean(layout);
       const mine = await page.run(`(async () => {
@@ -326,7 +334,7 @@ try {
   for (const size of [{ width: WIDE, height: 900 }, { width: 390, height: 844 }]) {
     const phone = size.width < 500, job = phone ? 'm2' : 'm1', page = await opened('mate', size, job), id = one('SELECT review_cv_id AS id FROM matches WHERE id = ?', job).id;
     assert.deepEqual(await fits(page), []);
-    const value = (key) => page.run(`document.querySelector('.cvl [data-key="${key}"]').value`), space = () => page.run("(({ paddingTop, paddingBottom, paddingLeft, paddingRight }) => [paddingTop, paddingBottom, paddingLeft, paddingRight].map((side) => Math.round(parseFloat(side) / 96 * 254) / 100))(getComputedStyle(document.querySelector('.cvl-sheets').shadowRoot.querySelector('.sheet .cv')))");
+    const value = (key) => page.run(`document.querySelector('.cvl [data-key="${key}"]').value`), space = () => page.run("(({ paddingTop, paddingBottom, paddingLeft, paddingRight }) => [paddingTop, paddingBottom, paddingLeft, paddingRight].map((side) => Math.round(parseFloat(side) / 288 * 254) / 100))(getComputedStyle(document.querySelector('.cvl-sheets').shadowRoot.querySelector('.sheet .cv')))");
     assert.deepEqual([await value('left'), await value('font'), await space()], ['2.4', 'Garamond', [2.2, 2, 2.4, 2.6]]);
     // Each side for itself: the page shows it at once, and the other three stay.
     for (const [at, [side, chosen]] of [['top', 3.1], ['bottom', .9], ['left', 1.6], ['right', 3.4]].entries()) {

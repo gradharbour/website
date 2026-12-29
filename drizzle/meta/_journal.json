@@ -470,6 +470,13 @@
       "when": 1801929600000,
       "tag": "0069_window_link",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "6",
+      "when": 1802016000000,
+      "tag": "0070_writer_texts",
+      "breakpoints": true
     }
   ]
 }
