@@ -173,6 +173,11 @@ html:root[data-theme] body.staff-page .s-band .d-kpi .d-num { font: 700 1.7rem/1
 html:root[data-theme] body.staff-page .s-band .d-kpi .d-base { font-size: 12.5px; }
 body.staff-page :is(.s-band .d-kpi, .cb-tile) > .cp-ico { position: absolute; top: 12px; right: 12px; width: 30px; height: 30px; border-radius: 10px; }
 body.staff-page :is(.s-band .d-kpi, .cb-tile) > .cp-ico svg { width: 17px; height: 17px; }
+/* Between a tablet and a wide screen a long name and its picture do not fit on one line: the picture stands beside the number, as on a phone. */
+@media (min-width: 961px) and (max-width: 1500px) {
+  html:root[data-theme] body.staff-page .s-band .d-kpi dt { padding-right: 0; }
+  body.staff-page .s-band .d-kpi > .cp-ico { top: 36px; }
+}
 body.staff-page .cb-tile .cb-tile-name { padding-right: 36px; color: var(--muted); }
 @media (hover: hover) and (pointer: fine) {
   html:root[data-theme] body.customer-page.dash.staff-page :is(.customer-content .s-band .d-kpi.d-hit, button.cb-tile):hover { border-color: color-mix(in srgb, var(--k) 45%, var(--cg-rim)); background: var(--cg-sheen), var(--cg-card); }
@@ -340,9 +345,10 @@ body.staff-page .cd-drop.is-dots[popovertarget]::after, body.staff-page .cd-drop
   body.staff-page .s-view.is-active :is(.d-kpi .d-num, .cb-kpi b) { display: inline-block; animation: lk-roll .5s cubic-bezier(.2, .8, .2, 1) backwards; }
 }
 @keyframes lk-roll { from { opacity: 0; transform: translateY(.55em); } }
-/* The main button stands at the right of the title, on every screen. */
+/* The main button stands at the right of the title. On a narrow phone it would cover the help beside the title, so there it has its own row. */
 body.staff-page .or-bar { position: relative; }
 body.staff-page .or-bar .os-begin { position: absolute; right: 0; bottom: calc(100% + 8px); width: auto; min-height: 40px; margin: 0; }
+@media (max-width: 480px) { body.staff-page .or-bar .os-begin { position: static; width: 100%; min-height: 44px; } }
 body.staff-page .ct-objects { margin-bottom: 12px; }
 @media (max-width: 760px) {
   html:root[data-theme] body.customer-page.dash.staff-page :is(.lk-title, .s-pipeline .d-card-head h2) { font-size: 24px; white-space: nowrap; }

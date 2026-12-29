@@ -418,6 +418,19 @@ body.gh-public.gh-v3 .gh-book-card .gh-slot-days:empty { min-height: 60px; }
 body.gh-public.gh-v3 .gh-book-card .gh-slot-grid:not(.gh-soonest):empty { min-height: 214px; }
 @media (max-width: 720px) { body.gh-public.gh-v3 .gh-book-card .gh-slot-grid:not(.gh-soonest):empty { min-height: 326px; } }
 
+/* Booking days: a thin scrollbar under the row. */
+body.gh-public.gh-v3 .gh-slot-days { scrollbar-width: thin; scrollbar-color: var(--a-control-line) transparent; }
+
+/* The headline of the home page can be read from the first moment and stands still in under half a second. */
+@media (prefers-reduced-motion: no-preference) {
+  body.gh-public.gh-v3.gh-home .v6-copy { animation: gh-settle .45s cubic-bezier(.2, .7, .2, 1) backwards; }
+  body.gh-public.gh-v3.gh-home .v6-copy > * { animation: none; }
+}
+@keyframes gh-settle {
+  from { translate: 0 12px; }
+  to { translate: 0 0; }
+}
+
 /* Focus ring for keyboard users */
 body.gh-public.gh-v3 :is(.button, button, a, summary):focus-visible { outline: 2px solid var(--a-accent); outline-offset: 3px; }
 
