@@ -195,7 +195,7 @@ function rememberedView(pane, { answers }) {
 }
 
 // ---------- The facts a CV may use ----------
-// The tool writes a draft from the CV, a person confirms it once, and only the confirmed text is given to the tool (engineFactsPage in
+// The tool writes a draft from the CV, a person reads it and confirms it once with one press, and only the confirmed text is given to the tool (engineFactsPage in
 // server/engine-staff.mjs). Draft and confirmed text stand side by side; a line the other one does not have is marked.
 const FACTS = 'Facts for the CV';
 const lineOf = (text) => text.trim().replace(/\s+/g, ' ');
@@ -242,9 +242,9 @@ function factsView(pane, page) {
   return [
     note(!check && !confirmed ? 'There is no draft yet. The tool makes one from the CV, and a person confirms it here.'
       : !check ? 'The tool writes CVs from this text only.'
-        : confirmed ? 'If nobody confirms the draft, CVs are written from the confirmed text, as before.' : 'If nobody confirms the draft, the tool writes no CV for this customer.'),
+        : confirmed ? 'If nobody confirms the draft, CVs are written from the confirmed text, as before.' : 'This is what the customer’s own CV and form say. Read it once and press Confirm. No CV is written before that.'),
     check && draft.cvId && cv && draft.cvId !== cv.id ? note('The customer has sent another CV since this draft was made.') : null,
-    check && open.length ? [el('p', { class: 'cd-ws-sub', text: 'Clear these lines first. They still say "to be confirmed":' }), el('ul', { class: 'cd-needs' }, open.map((text) => el('li', { text })))] : null,
+    check && open.length ? [el('p', { class: 'cd-ws-sub', text: 'Settle these lines first, under "Change the text":' }), el('ul', { class: 'cd-needs' }, open.map((text) => el('li', { text })))] : null,
     check || confirmed ? el('div', { class: 'cd-fact-pair' }, check ? factsText('Draft', draft, confirmed, 'From ' + when(draft.at)) : null, confirmed ? factsText('Confirmed', confirmed, check ? draft : null, when(confirmed.at) + ' by ' + confirmed.by) : null) : null,
     check ? el('div', { class: 'cd-ws-actions' }, press) : null,
     fold(check || confirmed ? 'Change the text' : 'Write the facts yourself', '', change, { open: written != null }),

@@ -90,7 +90,7 @@ function block(pane, first) {
       await send('/google', 'DELETE');
       pane.say(data.revoked ? 'Disconnected. Google has taken our access back too.' : 'Disconnected here. Google did not answer: the customer can also remove our access in their Google account.');
     }) : null;
-    const inbox = pane.can.has('ops') && data.heardAt ? el('a', { class: 'button secondary compact', href: '#employer-emails?customer=' + encodeURIComponent(pane.id), text: 'Read the job emails' }) : null;
+    const inbox = pane.can.has('ops') && data.heardAt ? el('a', { class: 'button secondary compact', href: '#employer-emails?customer=' + encodeURIComponent(pane.id), text: 'Open mailbox' }) : null;
     const heading = el('h3', { text: 'Job mailbox', tabindex: '-1' }, helpButton('job-mailbox'));
     box.replaceChildren(...[el('div', { class: 'cd-ws-row' }, heading, chip(data.word, data.state === 'asked' && mail?.state === 'wrong' ? 'warn' : mailboxTone(data.state))),
       facts([['Address', data.address], mail && ['Connect email', mail.word + ', ' + when(mail.at)], ['Last mail heard', data.heardAt ? when(data.heardAt) : 'None yet'], ['Can send', data.canSend ? 'Yes' : 'No'], data.helper && ['Helper last heard', data.helper.heardAt ? when(data.helper.heardAt) : 'Not yet']]),

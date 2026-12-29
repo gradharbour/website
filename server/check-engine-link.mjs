@@ -930,6 +930,28 @@ for (const [path, method] of [[E, 'POST'], [E + '/bulk', 'GET'], [E + '/orders',
   assert.deepEqual([good.goesOn, task().map(({ status, done }) => [status, done]), runs()], [true, [['done', 'mate@example.com']], [{ state: 'waiting', who: 'mate@example.com' }]]);
   put("DELETE FROM engine_orders WHERE candidate_id = 'cara'");
   assert.equal((await file(C)).facts.text, 'Worked at Acme 2020 to 2023\nTeam of 4');
+  // The program's own marks on its draft (facts_draft in applyjet/tools/gradharbour.py) are not work for anybody: whoever reads it confirms all of it with one press.
+  {
+    const written = await readFile(new URL('../applyjet/tools/gradharbour.py', import.meta.url), 'utf8');
+    for (const words of ['**DRAFT, {UNSURE}.**', '\\n\\n## {h} ({UNSURE})\\n\\n', '- Missing: one line for each job', '(No text could be read.']) assert(written.includes(words), 'the program writes ' + words);
+    const marked = (more) => '# Candidate facts: Cara Demo\n\n**DRAFT, to be confirmed.** From the customer\'s form and their own CV. [draft 0123456789ab]\n\n## Experience (to be confirmed)\n\n### Analyst | Acme, Dublin | Jan 2020 - Mar 2023\n' + more + '\n## Education (to be confirmed)\n\n- Highest: Master';
+    const kept = get("SELECT * FROM customer_facts WHERE candidate_id = 'cara'"), drafted = (text) => put("UPDATE customer_facts SET draft_text = ?, draft_at = ?, confirmed_text = NULL, confirmed_at = NULL, confirmed_by = NULL WHERE candidate_id = 'cara'", text, new Date().toISOString());
+    drafted(marked('- Reports'));
+    const read = await staff(path);
+    assert.deepEqual([read.state, read.open, read.draft.text], ['check', [], '# Candidate facts: Cara Demo\n\n## Experience\n\n### Analyst | Acme, Dublin | Jan 2020 - Mar 2023\n- Reports\n## Education\n\n- Highest: Master']);
+    const sure = await save({ version: read.version, text: read.draft.text, confirm: true });
+    assert.deepEqual([sure.state, sure.goesOn, (await file(C)).facts.text], ['confirmed', true, read.draft.text], 'one press, and the work goes on');
+    // A page that was open before this change sends the marks along: they go here too. What the program could not read is a real question.
+    drafted(marked('- Reports'));
+    assert.equal((await save({ version: sure.version, text: marked('- Reports'), confirm: true })).confirmed.text, read.draft.text);
+    for (const line of ['- Team size (to be confirmed)', '- Missing: one line for each job, written like this', '(No text could be read. Open the CV in GradHarbour\'s Operations.)']) {
+      drafted(marked(line));
+      const page = await staff(path);
+      assert.deepEqual(page.open, [line]); assert.match((await save({ version: page.version, text: page.draft.text, confirm: true }, 422)).error, /^Clear this line first/);
+    }
+    put("DELETE FROM engine_orders WHERE candidate_id = 'cara'");
+    put("UPDATE customer_facts SET draft_text = ?, draft_at = ?, confirmed_text = ?, confirmed_at = ?, confirmed_by = ?, version = ? WHERE candidate_id = 'cara'", kept.draft_text, kept.draft_at, kept.confirmed_text, kept.confirmed_at, kept.confirmed_by, kept.version);
+  }
   // The tool sends the same draft again: nothing new to check. The other customer never sees any of it.
   assert.equal((await agent('/api/agent/people/cara/facts', { method: 'POST', headers: { 'X-Candidate-Email': C.email }, data: { text: 'Worked at Acme 2020 to 2023\nTeam size: to be confirmed', cvId: 'cv-cara' } })).state, 'duplicate');
   assert.equal((await staff(path)).state, 'confirmed');
