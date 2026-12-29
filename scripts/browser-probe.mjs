@@ -208,6 +208,13 @@ export async function openBrowser(check, { worker, env, people }) {
     }
     const page = {
       problems, dialogs, requests, ask, run, until, click, drag, wheel, press,
+      // The same page on a phone and on a tablet that somebody turned on its side, and back. look('phone-side' or 'tablet-side') runs at each.
+      async sideways(look) {
+        const screen = (wide, high, touch) => Promise.all([ask('Emulation.setDeviceMetricsOverride', { width: wide, height: high, deviceScaleFactor: 1, mobile: touch }),
+          ask('Emulation.setTouchEmulationEnabled', { enabled: touch, maxTouchPoints: touch ? 5 : 1 })]);
+        for (const [name, wide, high] of [['phone-side', 844, 390], ['tablet-side', 1024, 768]]) { await screen(wide, high, true); await page.quiet(); await look(name); }
+        await screen(width, height, phone); await page.quiet();
+      },
       sees: (css, text) => until(`Boolean(sight(${quote(css, text)}))`, css + (text === undefined ? '' : ' "' + text + '"')),
       async quiet() {
         // Counted in steps, not by the clock: when the whole computer stands still for a while, an answer that is here is not read yet.

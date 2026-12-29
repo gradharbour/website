@@ -8,10 +8,10 @@
 import { ring } from '/board-parts.js';
 import { chart, plotOf } from '/staff-charts.js';
 import { icon } from '/staff-icons.js';
+import { largeButton } from '/staff-large.js';
 import { chip, dayLabel, dublinDay, el } from '/staff-crm-kit.js';
-import { facts, line, meter, note, part, plural, shortList, stageChip, when } from '/staff-customer-kit.js';
+import { act, facts, line, meter, note, part, plural, stageChip, when } from '/staff-customer-kit.js';
 
-const LINES = 6, SOON = 5; // how many lines a card shows first
 const shortDay = (day) => new Date(day + 'T12:00:00Z').toLocaleDateString('en-IE', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 const fullDay = (day) => new Date(day + 'T12:00:00Z').toLocaleDateString('en-IE', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
 const clock = new Intl.DateTimeFormat('en-IE', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Europe/Dublin' });
@@ -40,6 +40,7 @@ function week({ days, goal }, how) {
 export function nextRunText(next, on) {
   if (!next) return 'No time is chosen';
   if (next.state === 'now') return 'Working now';
+  if (next.state === 'facts') return 'When the facts are confirmed';
   if (next.state === 'asked') return on ? 'Asked for, it starts in a moment' : 'Asked for, it starts when the computer is on';
   const at = next.at && (dublinDay(new Date(next.at)) === dublinDay() ? 'Today' : dayLabel(dublinDay(new Date(next.at)))) + ', ' + clock.format(new Date(next.at));
   if (next.state === 'later') return at;
@@ -61,6 +62,13 @@ const about = (row, how, more = '') => [how.one ? '' : row.name, more].filter(Bo
 const opens = (title, print, side, onclick, label) => el('li', {}, el('button', { type: 'button', class: 'cb-line', 'aria-label': label, onclick }, el('span', { class: 'cb-line-main' }, el('strong', { text: title }), print ? el('span', { class: 'cd-ws-sub', text: print }) : null), el('span', { class: 'cb-line-side' }, side)));
 // One application of the list behind a number for everybody.
 export const boardLine = (row, onclick) => opens(row.company, [row.name, row.title].join(' · '), [el('time', { text: dayLabel(row.day) }), stageChip(row)], onclick, row.title + ' at ' + row.company + ', ' + row.name);
+// A card with a list: the first six lines show, the rest comes with scrolling inside the card, and the round button shows all of it large. foot: what stands under the list.
+function listCard(title, rows, empty, foot = null) {
+  const list = rows.length ? el('ul', { class: 'cd-cv-list' }, rows) : note(empty);
+  const card = part('', el('div', { class: 'cb-head' }, el('h3', { text: title }), rows.length ? largeButton(title, () => card) : null),
+    rows.length > 6 ? el('div', { class: 'cb-scroll', tabindex: '0', role: 'group', 'aria-label': title + ', ' + rows.length + ' lines' }, list) : list, foot);
+  return card;
+}
 const REMIND = { interview: 'Interview', follow: 'Follow up', task: 'Task' };
 export function boardReminders({ reminders, remindersTotal, today }, how) {
   const rows = reminders.map((row) => {
@@ -69,17 +77,18 @@ export function boardReminders({ reminders, remindersTotal, today }, how) {
     return opens(title, about(row, how, REMIND[row.kind]), chip(day + time, late ? 'bad' : row.day === today || row.kind === 'interview' ? 'warn' : 'muted'), () => (row.kind === 'task' ? how.task(row) : how.role(row)), REMIND[row.kind] + ': ' + title + (how.one ? '' : ', ' + row.name) + '. ' + day + time);
   });
   const more = remindersTotal > reminders.length ? note('The first ' + reminders.length + ' of ' + remindersTotal + '.') : null;
-  return part('Reminders', shortList(rows, 'No interview, follow-up or task waits.', SOON), more);
+  return listCard('Reminders', rows, 'No interview, follow-up or task waits.', more);
 }
-export function boardNewest({ newest }, how) {
-  return part('Latest applications', shortList(newest.map((row) => opens(row.company, about(row, how, row.title), [el('time', { text: shortDay(row.day) }), stageChip(row)], () => how.role(row), row.title + ' at ' + row.company + (how.one ? '' : ', ' + row.name))), 'No application was sent yet.', LINES));
+export function boardNewest({ newest, totals }, how) {
+  return listCard('Latest applications', newest.map((row) => opens(row.company, about(row, how, row.title), [el('time', { text: shortDay(row.day) }), stageChip(row)], () => how.role(row), row.title + ' at ' + row.company + (how.one ? '' : ', ' + row.name))), 'No application was sent yet.',
+    totals.sent > newest.length ? act('Open all ' + number(totals.sent), () => how.list('Applications sent', 'applied'), { class: 'button secondary compact cb-foot', 'data-leaves': '' }) : null);
 }
 const SAID = { received: ['Received', 'muted'], interview: ['Interview', 'good'], refusal: ['Refusal', 'bad'], offer: ['Offer', 'good'], unclear: ['Not clear', 'warn'], assessment: ['Assessment', 'info'], update: ['Update', 'info'] };
 export function boardReplies({ replies }, how) {
-  return part('Employers’ replies', shortList(replies.map((row) => {
+  return listCard('Employers’ replies', replies.map((row) => {
     const who = row.company || 'An employer', print = about(row, how, row.title || row.subject || '');
     return opens(who, print, [el('time', { text: when(row.at).replace(/ \d{4},/, ',') }), chip(...SAID[row.kind])], () => (row.mail ? how.mail(row) : how.role(row)), SAID[row.kind][0] + ' from ' + who + (row.title ? ', ' + row.title : '') + (how.one ? '' : ', ' + row.name) + (row.mail ? '. Open the email' : ''));
-  }), 'No message of an employer is here yet.', LINES));
+  }), 'No message of an employer is here yet.', how.mailbox ? act('Open mailbox', how.mailbox, { class: 'button secondary compact cb-foot', 'data-leaves': '' }) : null);
 }
 
 // ---------- The graphs ----------

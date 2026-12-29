@@ -9,6 +9,7 @@ body.staff-page .ch .ch-title h2 { font-size: 17px; }
 .staff-page .tw-graph > .ch { padding-top: 18px; }
 .staff-page :is(.ch-note, .ch-few, .ch-says) { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.4; }
 .staff-page .ch-says { margin-top: -6px; color: var(--ink); font-size: 15px; }
+.staff-page .ch-tools { display: flex; flex: none; gap: 8px; }
 .staff-page .ch-switch { display: grid; flex: none; place-items: center; width: 32px; height: 32px; margin: -5px -4px -5px 0; padding: 0; border: 0; border-radius: 50%; background: var(--g-fill); color: var(--muted); cursor: pointer; }
 .staff-page .ch-switch svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
 /* The legend. Each word opens its own list over the whole graph. */
@@ -115,6 +116,7 @@ body.staff-page .ch-scroll .d-table :is(th, td):not(:first-child) { width: 84px;
   .staff-page .ch-keys:has(.is-open) { gap: 0; margin: -6px; }
   .staff-page .ch-key.is-open { min-height: 44px; }
   .staff-page .ch-switch { width: 44px; height: 44px; margin: -11px -10px -11px 0; }
+  .staff-page .ch-tools { gap: 6px; }
   .staff-page .is-lying .is-apart .ch-cell { min-height: 44px; }
   .staff-page .is-lying .ch-cell { min-height: 52px; }
 }

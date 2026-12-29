@@ -134,7 +134,7 @@ body.staff-page .cd-ws > * { grid-area: 1 / 1; }
 body.staff-page .cd-ws-top { z-index: 2; align-self: start; min-width: 0; }
 body.staff-page .cd-ws-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 16px 20px 10px; }
 body.staff-page .cd-avatar.is-large { width: 48px; height: 48px; font-size: 17px; }
-body.staff-page .cd-ws-who { display: grid; flex: 1 1 280px; gap: 3px; min-width: 0; }
+body.staff-page .cd-ws-who { display: grid; flex: 1 1 200px; gap: 3px; min-width: 0; }
 body.staff-page .cd-ws-name { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 body.staff-page .cd-ws-name h2, body.staff-page .cd-ws-head > h2 { margin: 0; font: 700 1.3rem/1.25 var(--font); overflow-wrap: anywhere; }
 body.staff-page .cd-ws-head > h2 { flex: 1; }
@@ -496,7 +496,7 @@ body.staff-page .cb-today-facts { display: grid; flex: 1 1 220px; gap: 8px; min-
 body.staff-page .cb-goal { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; font-size: 14px; }
 body.staff-page .cb-goal > :nth-child(3) { grid-column: 1 / -1; }
 body.staff-page select.cb-goal-pick { width: auto; min-width: 0; min-height: 36px; padding: 4px 8px; border: 1px solid var(--d-line); border-radius: 9px; background: var(--d-card); color: var(--ink); font: 500 14px/1.3 var(--font); }
-@media (max-width: 760px) { body.staff-page select.cb-goal-pick { min-height: 44px; } }
+@media (max-width: 760px), (pointer: coarse) { body.staff-page select.cb-goal-pick { min-height: 44px; } }
 body.staff-page .cb-today-cell { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 body.staff-page .cb-today-cell[data-tone="good"] > span { color: var(--d-good); font-weight: 600; }
 body.staff-page .cb-places { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
@@ -518,6 +518,20 @@ body.staff-page :is(button.cb-tile, .cb-line):focus-visible { outline: 2px solid
   body.staff-page .cb-tile strong { font-size: 27px; }
   body.staff-page .cb-ring { width: 112px; height: 112px; }
 }
+
+/* A card with a list: its title beside the round button, and six lines that scroll inside the card. The seventh looks out, so everybody sees that there is more. */
+body.staff-page .cb-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+body.staff-page .cb-scroll { max-height: 348px; margin: 0 -10px; padding: 0 10px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--cg-track, var(--d-line)) transparent; }
+body.staff-page .cb-scroll:focus-visible { outline: 2px solid var(--focus, var(--d-accent)); outline-offset: 2px; border-radius: 10px; }
+body.staff-page .cb-foot { justify-self: start; align-self: end; }
+
+/* One box large, over the page (staff-large.js). A list shows all its lines, a graph gets the height. */
+body.staff-page dialog.lg { box-sizing: border-box; width: min(1080px, calc(100vw - 32px)); height: fit-content; max-height: calc(100dvh - 32px); margin: auto; padding: 0; overflow: auto; align-content: start; border: 1px solid var(--cg-rim, var(--d-line)); border-radius: 24px; background: var(--cg-sheen), var(--cg-card); color: var(--ink); overscroll-behavior: contain; }
+body.staff-page dialog.lg::backdrop { background: rgb(0 0 0 / .5); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+body.staff-page dialog.lg > :is(*, .cd-ws-card) { box-sizing: border-box; width: auto; height: auto; min-height: 0; margin: 0; padding: 22px 24px; border: 0; background: none; box-shadow: none; }
+body.staff-page dialog.lg .cb-scroll { max-height: none; margin: 0; padding: 0; overflow: visible; }
+body.staff-page dialog.lg .ch-stage { min-height: min(58dvh, 520px); }
+@media (max-width: 600px) { body.staff-page dialog.lg { width: calc(100vw - 16px); max-height: calc(100dvh - 24px); } body.staff-page dialog.lg > :is(*, .cd-ws-card) { padding: 18px 16px; } }
 
 /* Pipeline as a board: a column for each step. It scrolls sideways inside itself, never the page. */
 body.staff-page .cd-ws-tools > [hidden] { display: none; }
@@ -694,3 +708,16 @@ body.staff-page .cvp-text:focus-visible { outline: 2px solid var(--focus); outli
   body.staff-page .cvp-head > div:last-child { flex: none; }
 }
 @media (max-width: 760px) { body.staff-page .cvp-view button { min-height: 44px; } }
+
+/* ---------- A phone or a tablet on its side ---------- */
+/* It is wide, so the width does not tell that a finger presses here. A phone on its side is also low: the window takes all of it, and its head is flat. */
+@media (pointer: coarse) {
+  body.staff-page :is(.cd-ws, dialog.lg, #cd-board) :is(.gh-link-button, .button, summary, select) { min-height: 44px; }
+  body.staff-page .cd-drop.is-quiet { min-height: 44px; }
+  body.staff-page .cd-ws-who .gh-link-button { margin-block: -10px; }
+}
+@media (max-height: 480px) {
+  body.staff-page .cd-ws { height: calc(100dvh - 12px); }
+  body.staff-page .cd-ws-head { padding: 8px 20px 2px; }
+  body.staff-page .cd-avatar.is-large { width: 40px; height: 40px; font-size: 15px; }
+}

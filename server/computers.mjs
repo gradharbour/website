@@ -318,7 +318,9 @@ async function computersList(env, user, at) {
       FROM agent_keys k LEFT JOIN engine_runs r ON r.agent = k.name AND r.state = 'working' AND r.beat_at > ?1 LEFT JOIN candidate_profiles p ON p.candidate_id = r.candidate_id
       WHERE k.holder IS NOT NULL AND k.revoked_at IS NULL ORDER BY k.last_seen_at DESC, k.name`, engineLater(at, -ENGINE_SILENT_MINUTES)),
     list(`SELECT id, holder, system, label, used_at AS usedAt FROM agent_invites WHERE used_at IS NOT NULL AND allowed IS NULL AND expires_at > ?1 ORDER BY used_at`, at),
-    one("SELECT COUNT(*) AS n FROM engine_orders WHERE state = 'waiting' AND expires_at > ?1", at),
+    // No computer may take the order of a customer whose applying is paused, so it is counted apart.
+    one(`SELECT COUNT(*) AS n, COUNT(CASE WHEN EXISTS (SELECT 1 FROM applydesk_autopilot z WHERE z.candidate_id = o.candidate_id AND z.started_at IS NOT NULL AND z.running = 0) THEN 1 END) AS held
+      FROM engine_orders o WHERE o.state = 'waiting' AND o.expires_at > ?1`, at),
     // The newest line of each person that was started on a computer in the last day, until its test is over.
     list(`SELECT id, holder, system, name, steps_json AS steps, stuck_json AS stuck FROM agent_invites i WHERE steps_json IS NOT NULL AND made_at > ?1 AND allowed IS NOT 0
       AND NOT EXISTS (SELECT 1 FROM agent_invites n WHERE n.holder = i.holder AND n.steps_json IS NOT NULL AND (n.made_at > i.made_at OR (n.made_at = i.made_at AND n.id > i.id))) ORDER BY made_at DESC`, engineLater(at, -1440)),
@@ -330,7 +332,7 @@ async function computersList(env, user, at) {
   for (const row of keys) if (!seen.has(row.name)) seen.set(row.name, row);
   // Who may have a computer and has none, for the button that emails the steps.
   const without = team.filter(({ email, role }) => ['owner', 'admin'].includes(role) && (user.isOwner || email === user.email) && ![...keys, ...requests].some((row) => row.holder === email));
-  return json({ at, newest: AGENT_APP?.version || null, waiting: waiting?.n || 0, mayAllow: Boolean(user.isOwner), without: without.map(({ email }) => ({ email, mine: email === user.email, mailedAt: mails.get(email) || null })),
+  return json({ at, newest: AGENT_APP?.version || null, waiting: (waiting?.n || 0) - (waiting?.held || 0), held: waiting?.held || 0, mayAllow: Boolean(user.isOwner), without: without.map(({ email }) => ({ email, mine: email === user.email, mailedAt: mails.get(email) || null })),
     computers: [...seen.values()].map(({ problem, createdAt, step, note, customer, customerName, ...row }) => {
       const wrong = jsonOr(problem, null), stops = computerStopped(wrong, at);
       return { ...row, on: Boolean(row.lastSeenAt && row.lastSeenAt > engineLater(at, -COMPUTER_ON_MINUTES)), mine: row.holder === user.email, may: row.holder === user.email || Boolean(user.isOwner), keyEnds: agentKeyEnds(createdAt), mailedAt: mails.get(row.name) || null,

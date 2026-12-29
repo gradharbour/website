@@ -12,7 +12,7 @@
 // Presentation only: the server checks every request.
 import { api } from '/portal-shared.js';
 import { customerDashboard, whenStaffReady } from '/staff-crm-kit.js';
-import { act, applyStatus, chip, copyButton, customerChanged, el, initials, nameOf, note, person, servicesDrop, when } from '/staff-customer-kit.js';
+import { act, applyStatus, chip, copyButton, customerChanged, el, initials, nameOf, note, openMailbox, person, servicesDrop, when } from '/staff-customer-kit.js';
 import { customerRow, rowOnItsWay } from '/staff-desk.js';
 import { moveWork } from '/staff-give.js';
 import { overviewTab } from '/staff-customer-overview.js';
@@ -118,6 +118,7 @@ function paintHead() {
       el('div', { class: 'cd-ws-name' }, el('h2', { id: 'cd-ws-title', text: nameOf(row) }), chip(...applyStatus(row)), flags),
       row.name ? el('p', {}, el('span', { text: row.email }), copyButton('Copy', row.email)) : el('p', {}, el('span', { text: 'No name yet' }), copyButton('Copy email', row.email))),
     el('div', { class: 'cd-ws-side' }, servicesDrop(row, () => pane.go('services')),
+      act('Mailbox', () => openMailbox(pane), { 'aria-label': 'Open the job mailbox of ' + nameOf(row) }),
       el('a', { class: 'button primary compact', href: customerDashboard(row.id), target: '_blank', rel: 'noopener', text: 'Dashboard ↗', 'aria-label': 'Open the dashboard of ' + nameOf(row) + ' as they see it' })),
     act('Close', () => win.box.close(), { class: 'button secondary compact cd-ws-close' }));
   return flags;
