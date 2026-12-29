@@ -126,12 +126,19 @@ for (const wrong of [{ state: 'submit' }, { form: '../x' }, { state: 'ask', asks
 // ---------- A real role: only of a customer whom an owner switched on ----------
 const OFF = 'Real forms are not switched on for this customer.';
 // Nobody is switched on, and the window can say what comes first for each customer: numbers, never a role or a detail.
-const next = async () => (await agent('')).next, step = { on: false, facts: 'confirmed', decide: 0, cv: 0, ready: 0, board: 0 };
+const next = async () => (await agent('')).next, step = { on: false, facts: 'confirmed', decide: 0, write: 0, cv: 0, ready: 0, board: 0 };
 assert.deepEqual(await agent(''), { live: false, people: [], next: [{ id: 'ada', ...step, ready: 4, board: 1 }, { id: 'ben', ...step, facts: 'none', ready: 1 }] });
 put('customer_facts', { candidate_id: 'ben', draft_text: '# Ben Demo', draft_at: at, updated_at: at });
 run("UPDATE applydesk_queue SET state = 'ready-to-decide' WHERE match_id = 'a-1'");
 run("UPDATE matches SET review_cv_id = NULL WHERE id = 'a-2'");
 assert.deepEqual(await next(), [{ id: 'ada', ...step, decide: 1, cv: 1, ready: 2, board: 1 }, { id: 'ben', ...step, facts: 'check', ready: 1 }]);
+// The CV comes before Approve. A job site is known by the link, whatever the row says; an employer with its name in the link is none.
+const links = sql.prepare("SELECT id, url FROM matches").all();
+run("UPDATE matches SET review_cv_id = NULL, url = 'https://ie.linkedin.com/jobs/view/1' WHERE id = 'a-1'");
+run("UPDATE matches SET url = 'https://jobs.example.com/linkedin.com/1' WHERE id = 'a-3'");
+assert.deepEqual((await next())[0], { id: 'ada', ...step, decide: 1, write: 1, cv: 1, ready: 2, board: 2 });
+for (const { id, url } of links) run('UPDATE matches SET url = ? WHERE id = ?', url, id);
+run("UPDATE matches SET review_cv_id = 'v-a-1' WHERE id = 'a-1'");
 run("UPDATE matches SET closed_at = ? WHERE id IN ('a-1', 'a-4')", at);
 run("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'ben'");
 assert.deepEqual(await next(), [{ id: 'ada', ...step, cv: 1, ready: 1 }], 'a job that is closed counts for nothing, and only the customers on the list of the computer');

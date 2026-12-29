@@ -207,7 +207,13 @@ function factsText(title, { text }, other, by) {
 }
 function factsFold(pane, known) {
   const label = !known ? '' : known.state === 'check' ? chip('To check', 'warn') : known.state === 'confirmed' ? 'Confirmed ' + dateLabel(known.confirmed.at) : 'None yet';
-  return fold(FACTS, label, () => later(() => pane.ask('facts'), (page) => factsView(pane, page), 'the facts'), { open: pane.options.part === FACTS });
+  const asked = pane.options.part === FACTS;
+  const box = fold(FACTS, label, () => later(() => pane.ask('facts'), (page) => {
+    // Somebody was led here: the window goes to this part, down to the button, however long the text is.
+    if (asked) requestAnimationFrame(() => { box.scrollIntoView({ block: 'start' }); box.querySelector('[data-confirm]')?.scrollIntoView({ block: 'nearest' }); });
+    return factsView(pane, page);
+  }, 'the facts'), { open: asked });
+  return box;
 }
 function factsView(pane, page) {
   const { state, version, cv, open, draft, confirmed } = page, check = state === 'check';
@@ -233,7 +239,7 @@ function factsView(pane, page) {
   const press = act('Confirm', async () => {
     press.disabled = true;
     try { await save(draft.text, true); } catch (error) { press.disabled = false; pane.say(error.message, true); }
-  }, { class: 'button primary compact', disabled: open.length ? true : null });
+  }, { class: 'button primary compact', 'data-confirm': '', disabled: open.length ? true : null });
   const change = () => {
     const form = miniForm('The facts', labelled('One fact on each line', 'facts', { kind: 'textarea', rows: '12', maxlength: '60000', required: true, value: written ?? (check ? draft : confirmed)?.text ?? '' }), 'Save as the draft',
       (sent) => save(sent.elements.facts.value, false), { tone: 'secondary' });

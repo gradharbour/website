@@ -253,3 +253,15 @@ Update this checkpoint with branch, commit, test evidence, open questions and PR
   - An empty window said only "No forms here yet", and Akshay asked where the button to start is. It now shows what comes first, with a button to each place in Operations.
   - 22 buttons in the settings of a customer were too small on a phone held sideways.
 - Not switched on by this change. After the release an owner switches it on, and the facts of the profile have to be confirmed before a CV is made and a role can show in the window.
+
+## 29 December 2026: the first steps of ApplyJet lead to the right button
+
+- Akshay tried the steps after the release and said it does not feel as if it works. Looked at on the live site, without pressing anything that saves. Branch `akshay/applyjet-first-steps`. No migration, no new setting.
+- What was wrong, all fixed with a test that failed first:
+  - The window named the steps in the wrong order: roles approved, then CVs. In fact nothing can be approved without its CV, and no CV is written before the facts are confirmed. 17 of Akshay's 18 roles had no Approve button for that reason, and nothing said why.
+  - "Open" beside the roles led to the Pipeline of the customer, where nothing can be approved. It now opens the Apply queue with only their roles. "Open" beside the facts led to a closed part; now it is open and **Confirm** is on the screen.
+  - The Apply queue began with 61 roles of a paused customer that nobody can press anything on. They stand last now, and what can be approved stands first.
+  - An admin saw "Real forms in the ApplyJet window: off" and no button. Now it says that only an owner can switch them on.
+  - Nobody was told that 11 of the 18 roles are on LinkedIn, which the window never fills in. The window says it now, also for a role whose row does not name the job site.
+- `server/check-window-real.mjs` now presses each of these buttons and looks whether the next button is really on the screen: a laptop, a phone and a tablet held sideways, as an admin and as an owner, with facts as long as a real person's.
+- Not done for Akshay: confirming the facts, approving and the switch stay a person's press.

@@ -109,7 +109,7 @@ const ASKED = {
 const SAME = { 'First Name': 'First name', 'Given name': 'First name', 'Last Name': 'Last name', Surname: 'Last name', 'Family name': 'Last name', Postcode: 'Postal code' };
 
 const signedIn = (id, email = id + '@example.com') => ({ 'oai-authenticated-user-id': id, 'oai-authenticated-user-email': email });
-const people = { olga: signedIn('olga'), computer: {}, ...Object.fromEntries(Object.entries(CUSTOMERS).map(([id, person]) => [id, signedIn(id, person.email)])) };
+const people = { olga: signedIn('olga'), anna: signedIn('anna'), computer: {}, ...Object.fromEntries(Object.entries(CUSTOMERS).map(([id, person]) => [id, signedIn(id, person.email)])) };
 let ip = 0;
 async function call(who, path, data, method = data ? 'POST' : 'GET', status = 200) {
   const answer = await worker.fetch(new Request('https://gradharbour.example' + path, { method, headers: { origin: 'https://gradharbour.example', 'CF-Connecting-IP': '198.51.100.' + (ip++ % 250 + 1), ...people[who], ...(data ? { 'content-type': 'application/json' } : {}) }, ...(data ? { body: JSON.stringify(data) } : {}) }), env, { waitUntil() {} });
@@ -146,6 +146,7 @@ const pageOf = (name) => `http://${name}.localhost:${employer.address().port}/jo
 
 // ---------- They come in as they do in use ----------
 await call('olga', '/api/account', {});
+put('booking_access', { email: 'anna@example.com', enabled: 1, role: 'admin', access: '', updated_at: new Date().toISOString() });
 const papers = {}, at = new Date(Date.now() - 60000).toISOString(), today = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Dublin' });
 for (const [id, person] of Object.entries(CUSTOMERS)) {
   await call(id, '/api/account', {});
@@ -179,7 +180,7 @@ const view = await openBrowser('real customers in the window', { worker, env, pe
 if (!view) { console.log('Real customers in the window: skipped, there is no Chrome on this computer.'); employer.close(); process.exit(0); }
 
 // ---------- The program, as a computer has it ----------
-const folder = await mkdtemp(join(tmpdir(), 'gh-real-')), home = join(folder, 'home'), code = join(folder, 'code'), url = view.base('computer'), key = 'gha_' + 'k'.repeat(43), told = join(folder, 'told.txt');
+const folder = await mkdtemp(join(tmpdir(), 'gh-real-')), home = join(folder, 'home'), code = join(folder, 'code'), url = view.base('computer'), key = 'gha_' + 'k'.repeat(43), told = join(folder, 'told.txt'), went = join(folder, 'went.txt');
 await writeFile(join(folder, 'app.zip'), packComputers().zip);
 execFileSync(python, ['-m', 'zipfile', '-e', join(folder, 'app.zip'), code]);
 const { line } = await call('olga', '/api/staff/computers/invites', { system: 'windows' }, 'POST', 201);
@@ -203,9 +204,10 @@ def proven(self, d):
         text += f"[{n}]\\nAnswer: {answer if proof else 'Unknown'}\\nProof: {proof}\\n"
     return self.program("form_answers.py", "check", stdin=json.dumps({**d, "text": text}), timeout=120)[1]
 desk.Here.proven = proven
+desk.webbrowser.open = lambda url: bool(pathlib.Path(sys.argv[4]).write_text(url, encoding="utf-8"))
 sys.exit(desk.main(False, False))
 `);
-const open = () => spawn(python, ['-X', 'utf8', join(folder, 'start.py'), join(code, 'gradharbour'), join(folder, 'keys'), told], { stdio: ['pipe', 'pipe', 'inherit'],
+const open = () => spawn(python, ['-X', 'utf8', join(folder, 'start.py'), join(code, 'gradharbour'), join(folder, 'keys'), told, went], { stdio: ['pipe', 'pipe', 'inherit'],
   env: { ...process.env, NODE_OPTIONS: '', GRADHARBOUR_HOME: home, GRADHARBOUR_HEADLESS: '1', PYTHONUTF8: '1', PYTHONDONTWRITEBYTECODE: '1' } });
 let child = open(), over = new Promise((resolve) => { child.on('exit', resolve); });
 
@@ -230,14 +232,38 @@ try {
   // No form yet: the window says what comes first, with a button to the place in Operations.
   const steps = () => there.run("[...document.querySelectorAll('.steps .row')].map((row) => [row.querySelector('b').innerText, row.dataset.done, row.querySelector('button')?.getAttribute('aria-label') || ''])");
   await there.click('.person', 'Conor'); await there.sees('.steps', 'What comes first');
-  assert.deepEqual(await steps(), [['Real forms', 'no', 'Real forms: open it in Operations'], ['Facts for the CV', 'yes', ''], ['Roles', 'yes', ''], ['CVs', 'yes', '']]);
+  assert.deepEqual(await steps(), [['Facts for the CV', 'yes', ''], ['CVs', 'yes', ''], ['Approve the roles', 'yes', ''], ['Real forms', 'no', 'Real forms: open it in Operations']], 'in the order in which it happens');
   put('matches', { id: 'conor-x', candidate_id: 'conor', company: 'X', role: 'Analyst', location: 'Dublin', url: pageOf('x'), notes: '', created_at: at });
   put('applydesk_queue', { match_id: 'conor-x', candidate_id: 'conor', state: 'ready-to-decide', route: 'company-portal', assignee_email: 'olga@example.com', state_at: at, updated_at: at });
   sql.exec("UPDATE applydesk_queue SET state = 'ready-to-decide' WHERE match_id = 'conor-aldermoor'; UPDATE customer_facts SET draft_text = confirmed_text, draft_at = confirmed_at, confirmed_text = NULL, confirmed_at = NULL WHERE candidate_id = 'conor'");
   await there.run("window.dispatchEvent(new Event('focus'))"); // back from Operations: it looks again by itself
-  await until('the steps that are left', async () => (await steps()).every(([, done]) => done === 'no'));
-  assert.match(await there.run("document.querySelector('.steps').innerText"), /2 roles wait for Approve or Decline/);
+  await until('the steps that are left', async () => (await steps()).map(([, done]) => done).join() === 'no,yes,no,no');
+  sql.prepare("UPDATE customer_facts SET draft_text = draft_text || ? WHERE candidate_id = 'conor'").run('- One more fact about the work at Example\n'.repeat(60));
+  const card = await there.run("document.querySelector('.steps').innerText");
+  assert.match(card, /1 CV written, 1 to come when the facts are confirmed/); assert.match(card, /1 role waits for Approve or Decline/);
+  assert.deepEqual(await there.run("[...document.querySelectorAll('.steps button')].map((one) => one.classList.contains('main'))"), [true, false, false], 'one of them is next');
   await picture(there, 'first-steps');
+  // Each button leads to the place in Operations where the next press is, and that press is on the screen. An admin decides; the switch is an owner's.
+  const follow = async (who, step, where, press, name) => {
+    await rm(went, { force: true });
+    await there.click(`.steps button[aria-label="${step}: open it in Operations"]`);
+    const address = new URL(await until('the address of ' + step, () => readFile(went, 'utf8')));
+    const page = await view.open(who, address.pathname + address.hash, { width: 1536, height: 674 });
+    const seen = () => page.run(`(() => { const one = [...document.querySelectorAll(${JSON.stringify(where)})].find((node) => node.innerText.trim() === ${JSON.stringify(press)} && node.checkVisibility()); if (!one || one.disabled) return false;
+      const { left, top, width, height } = one.getBoundingClientRect(), over = document.elementFromPoint(left + width / 2, top + height / 2); return Boolean(over && one.contains(over)); })()`);
+    await until(async () => press + ' at ' + address.hash + ': ' + (await page.run("(document.querySelector('dialog[open]') || document.querySelector('.s-view.is-active') || document.body).innerText")).slice(0, 700), seen, 15000);
+    await picture(page, name);
+    await page.sideways(async (size) => { await page.goto('/robots.txt'); await page.goto(address.pathname + address.hash); await until(press + ' on a ' + size, seen, 8000); await picture(page, name + '-' + size); });
+    return page;
+  };
+  await (await follow('anna', 'Facts for the CV', '.cd-ws button', 'Confirm', 'open-facts')).close();
+  const queue = await follow('anna', 'Approve the roles', '#apply-queue .aq-row button', 'Approve', 'open-roles');
+  assert.deepEqual(await queue.run("[...document.querySelectorAll('.aq-row')].map((row) => [row.dataset.match, [...row.querySelectorAll('button')].some((one) => one.innerText === 'Confirm the facts')])"), [['conor-aldermoor', false], ['conor-x', true]], 'only this customer, first what can be decided');
+  await queue.close();
+  await (await follow('olga', 'Real forms', '.d-sheet button', 'Switch on', 'open-switch')).close();
+  const admin = await view.open('anna', '/staff#control?settings=conor');
+  await admin.sees('.d-sheet .es-head', 'Real forms in the ApplyJet window: off. Only an owner can switch them on.');
+  await admin.close();
   sql.exec("DELETE FROM applydesk_queue WHERE match_id = 'conor-x'; DELETE FROM matches WHERE id = 'conor-x'; UPDATE applydesk_queue SET state = 'ready-to-apply' WHERE match_id = 'conor-aldermoor'; UPDATE customer_facts SET confirmed_text = draft_text, confirmed_at = draft_at, draft_text = NULL, draft_at = NULL WHERE candidate_id = 'conor'");
   await there.run("document.getElementById('back').click()");
   for (const id of ON) await call('olga', '/api/staff/applydesk/window', { customer: id, on: true }, 'PUT');

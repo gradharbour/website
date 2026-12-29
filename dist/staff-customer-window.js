@@ -1,7 +1,7 @@
 // One customer's window in Operations (owners and admins): what the team knows of this customer and does for them, in eight tabs over whatever
 // screen is open. Every name in Operations opens it (openCustomer in staff-crm-kit.js), and so does an address, which the window keeps while it
 // is open: /staff#customers?customer=<id or email>&tab=jobs&job=<match or application>, or
-// &tab=timeline&topic=<topic>. Each tab is a module of its own and gets a `pane`:
+// &tab=timeline&topic=<topic>, or &tab=details&part=facts. Each tab is a module of its own and gets a `pane`:
 //   id, row, can, options   the customer, their line of the list (GET /api/staff/progress), what the teammate may do, how the tab was opened
 //   given                   what the open tab does when a role or the customer got another person
 //   ask(part), again(part)  one answer about the customer, asked for once, or anew: 'progress', 'file', 'services', 'autopilot', 'board', …
@@ -272,10 +272,11 @@ window.addEventListener('gh:work-changed', async ({ detail }) => {
   pane.given?.();
 });
 
+const PARTS = { facts: 'Facts for the CV' }; // the parts an address can open
 function fromAddress() {
   if (location.hash.startsWith(PLACE)) {
     const query = new URLSearchParams(location.hash.slice(PLACE.length));
-    if (query.get('customer')) { win.stepped = false; open({ id: query.get('customer'), tab: query.get('tab') || '', job: query.get('job') || '', topic: query.get('topic') || '' }); return; }
+    if (query.get('customer')) { win.stepped = false; open({ id: query.get('customer'), tab: query.get('tab') || '', job: query.get('job') || '', topic: query.get('topic') || '', part: PARTS[query.get('part')] || '' }); return; }
   }
   // A link in the window went to another screen, or the person went back: the window closes and leaves the address alone. Back where it was
   // opened, the page stands as far down as before and the keyboard is on what opened it.

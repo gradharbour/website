@@ -3169,6 +3169,33 @@ delete env.GRADHARBOUR_RESEND_KEY;
     assert.deepEqual(ids(await read('sort=cv')), [two, one, three, four]);
     await call(QUEUE + '?sort=luck', { headers: admin }, 422);
   });
+  // Akshay, 29 Dec 2026: the page opened with 61 roles of a paused customer that nobody can press anything on, and the 18 to decide lay far below.
+  await qa('what can be decided now stands first, and a customer nobody may work for last', async () => {
+    sql.prepare('UPDATE matches SET review_cv_id = NULL WHERE id = ?').run(three);
+    assert.deepEqual(ids(await read()), [two, four, one, three], 'nothing is approved without its CV');
+    assert.deepEqual(ids(await read('sort=fit')), [one, four, two, three], 'somebody who asks for the best fit gets it');
+    sql.prepare("INSERT INTO applydesk_autopilot (candidate_id, running, daily_cap, started_at, version, updated_by, updated_at) VALUES ('c-bo', 0, 4, ?, 1, 'x', ?)").run(at, at);
+    for (const by of ['the tool is paused', 'the service is paused']) {
+      assert.deepEqual(ids(await read()), [one, three, two, four], by);
+      assert.deepEqual(ids(await read('sort=fit')), [one, three, four, two], by + ', in every order');
+      assert.deepEqual(ids(await read('state=ready-to-decide&limit=2')), [one, three], by + ': the first page');
+      assert.deepEqual(ids(await read('state=ready-to-decide&limit=2&from=2')), [two, four], by + ': the next page');
+      sql.prepare("DELETE FROM applydesk_autopilot WHERE candidate_id = 'c-bo'").run();
+      sql.prepare("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'c-bo'").run();
+    }
+    sql.prepare("UPDATE application_permissions SET mode = 'active' WHERE candidate_id = 'c-bo'").run();
+    assert.deepEqual(ids(await read()), [two, four, one, three]);
+  });
+  await qa('a role says when its CV waits for the facts', async () => {
+    const waits = async () => (await read()).items.filter((item) => item.factsWait).map((item) => item.matchId);
+    assert.deepEqual(await waits(), [], 'no draft of the facts yet');
+    sql.prepare("INSERT INTO customer_facts (candidate_id, draft_text, draft_at, updated_at) VALUES ('c-ann', '# Ann', ?, ?)").run(at, at);
+    assert.deepEqual(await waits(), [three], 'not the one that has its CV');
+    sql.prepare("UPDATE customer_facts SET confirmed_text = draft_text, confirmed_at = draft_at WHERE candidate_id = 'c-ann'").run();
+    assert.deepEqual(await waits(), [], 'confirmed once: CVs are written from that');
+    sql.prepare("DELETE FROM customer_facts WHERE candidate_id = 'c-ann'").run();
+    sql.prepare("UPDATE matches SET review_cv_id = 'v-' || id WHERE id = ?").run(three);
+  });
   await qa('one customer: their roles, and the numbers of them', async () => {
     const all = await read();
     assert.deepEqual(all.customers.map(({ id, name, open }) => [id, name, open]), [['c-bo', 'Bo Brook', 3], ['c-ann', 'Órla Ann', 3]]);

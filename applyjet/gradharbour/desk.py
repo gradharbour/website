@@ -52,7 +52,7 @@ CODES = {"everleigh": "482913", "fennimore": "730164"}          # what the made-
 # What the AI writes by. The names are those of Operations (server/writer-rules.mjs), and so are the pages where a person changes it. {} is the customer.
 PROMPTS = {"advert": "Reading an advert", "cv": "CV", "letter": "Letter", "words": "Human wording", "form": "Answers in forms"}
 PLACES = {"prompts": "control?view=rules", "templates": "control?view=rules&page=templates", "customer": "customers?customer={}&tab=resume",
-          "switch": "control?settings={}", "facts": "customers?customer={}&tab=details", "roles": "customers?customer={}&tab=jobs"}
+          "switch": "control?settings={}", "facts": "customers?customer={}&tab=details&part=facts", "roles": "apply-queue?customer={}"}
 
 
 class Busy(Exception):

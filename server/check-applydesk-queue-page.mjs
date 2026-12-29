@@ -503,6 +503,29 @@ await qa('the queue of one customer, and another order', async () => {
   assert.equal(rows().length, 6);
   everything.splice(-2); await refresh();
 });
+await qa('an address opens the roles of one customer, where there is something to decide', async () => {
+  everything.push(make('hers', 'needs-person', { candidateId: 'c-2', customer: 'Second Tester' }), make('hers-new', 'ready-to-decide', { candidateId: 'c-2', customer: 'Second Tester', cvId: 'cv-2' }));
+  await type('nothing has this'); sentToServer = [];
+  place.hash = '#apply-queue?customer=c-2'; await page.fire('hashchange'); await settle();
+  assert.deepEqual([rows(), names('hers-new'), root.querySelector('.pick-value').value, box().value], [['hers-new'], ['Approve', 'Decline'], 'c-2', ''], sentToServer.join(' | '));
+  everything.pop();
+  place.hash = '#apply-queue?customer=c-1'; await page.fire('hashchange'); await settle();
+  place.hash = '#apply-queue?customer=c-2'; await page.fire('hashchange'); await settle();
+  assert.deepEqual(rows(), ['hers'], 'nothing to decide: where the work is');
+  everything.pop();
+  place.hash = ''; root.querySelector('.pick-value').value = ''; await root.querySelector('.pick-value').fire('change'); await refresh(); await showState('needs-person');
+});
+await qa('a role whose CV waits for the facts leads there', async () => {
+  const opened = []; page.addEventListener('gh:open-customer', (event) => opened.push(event.detail));
+  everything.push(make('no-facts', 'ready-to-decide', { factsWait: true, employerFull: '2 are open at this employer' }), make('no-cv', 'ready-to-decide'));
+  await refresh(); await showState('ready-to-decide');
+  assert.match(row('no-facts').textContent, /No tailored CV yet: the facts are not confirmed/);
+  assert.deepEqual([names('no-facts')[0], names('no-cv')[0]], ['Confirm the facts', 'Add the CV']);
+  assert.ok(!names('no-facts').includes('Add the CV') || row('no-facts').querySelectorAll('.primary').length === 1, 'one main button');
+  await press('no-facts', 'Confirm the facts');
+  assert.deepEqual(opened, [{ id: 'c-1', tab: 'details', part: 'Facts for the CV' }]);
+  everything.splice(-2); await refresh(); await showState('needs-person');
+});
 await qa('ticks and one Decline for many, with a reason; what stays says why', async () => {
   const ready = { cvId: 'cv-9' };
   everything.push(make('no-1', 'ready-to-decide', ready), make('no-2', 'ready-to-decide', ready), make('no-3', 'ready-to-decide', { ...ready, refuses: true }), make('no-4', 'ready-to-decide', { ...ready, takenBy: 'mate@example.invalid' }), make('no-5', 'ready-to-decide', { ...ready, blocked: 'The customer paused their applications.' }));

@@ -12,8 +12,9 @@ are filled in while you watch. The work asked for by Akshay on 28 December 2026:
 `gradharbour open`, or **ApplyJet** in the Start menu of Windows. `gradharbour open --practice` opens it with made-up customers: no real customer, no real employer.
 It comes with the program of the computers ([COMPUTERS.md](COMPUTERS.md)), so there is nothing to install.
 
-**No form yet?** The window says what comes first for this customer, each with a button to its place in Operations: real forms switched on (an owner), the facts for the CV confirmed, roles approved, and their CVs
-written (by themselves). After that the roles stand there and **Start all** is at the top. Whoever comes back to the window from Operations sees it at once; the arrow at the top right looks again too.
+**No form yet?** The window says what comes first for this customer, in the order in which it happens: 1. the facts for the CV confirmed, 2. the CVs written (by themselves), 3. the roles approved, which needs their CV,
+4. real forms switched on (an owner). Each button opens Operations where the next press is: **Confirm** under the facts, **Approve** in the Apply queue of this customer, **Switch on** in their settings. The blue one is next.
+It also says how many roles are on a job site such as LinkedIn: those never come into the window. After that the roles stand there and **Start all** is at the top. Whoever comes back to the window from Operations sees it at once; the arrow at the top right looks again too.
 
 ## Many accounts, side by side
 

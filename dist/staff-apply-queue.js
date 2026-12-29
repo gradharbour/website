@@ -384,7 +384,8 @@ function stepsFor(item) {
     const atOnce = takesAtOnce(item, me.email);
     return [flagged ? markGone() : null, atOnce ? choice('Approve and take', () => approveTake(item), { main: true, primary: true }) : null,
       item.cvId ? choice('Approve', () => act(item, 'decide', { decision: 'approve' }, 'Role approved.'), { main: true, primary: !flagged && !atOnce })
-      : choice('Add the CV', () => showJob(item), { main: true, primary: !flagged }), choice('Decline', () => openForm(item, 'Decline', () => [labelled('Why decline this role',
+      : item.factsWait ? choice('Confirm the facts', () => openCustomer({ id: item.candidateId, tab: 'details', part: 'Facts for the CV' }), { main: true, primary: !flagged })
+      : choice('Add the CV', () => showJob(item), { main: true, primary: !flagged }), item.factsWait && !item.cvId ? choice('Add the CV', () => showJob(item)) : null, choice('Decline', () => openForm(item, 'Decline', () => [labelled('Why decline this role',
       el('select', { name: 'declineReason' }, el('option', { value: '', text: 'Choose a reason' }), [...Object.entries(DECLINE_REASONS), [JOB_GONE, 'The job is closed']].map(([id, text]) => el('option', { value: id, text }))))], 'Decline role', (form) => {
       const reason = form.querySelector('select').value;
       if (reason === JOB_GONE) return () => jobGone(item);
@@ -572,7 +573,7 @@ function rowFor(item) {
   const [bar, more] = actionParts(item);
   const open = opened === item.matchId;
   const details = el('button', { type: 'button', class: 'button secondary compact aq-details', 'aria-expanded': String(open), 'aria-label': 'Details of ' + about, text: 'Details', onclick: () => toggleRole(item) });
-  const side = el('div', { class: 'aq-side' }, item.state === 'ready-to-decide' && !item.cvId ? el('span', { class: 'cd-ws-sub', text: 'No tailored CV yet' + (item.employerFull ? ': ' + item.employerFull : '') }) : null, details, bar);
+  const side = el('div', { class: 'aq-side' }, item.state === 'ready-to-decide' && !item.cvId ? el('span', { class: 'cd-ws-sub', text: 'No tailored CV yet' + (item.factsWait ? ': the facts are not confirmed' : item.employerFull ? ': ' + item.employerFull : '') }) : null, details, bar);
   for (const part of [side, more, kept.forms.get(kept.form), newsLine(item.matchId), codeLine(item), cloudPanel(item), open ? insideOf(item) : null]) if (part) row.append(part);
   if (busy.has(item.matchId)) row.setAttribute('aria-busy', 'true');
   return row;
@@ -1056,13 +1057,21 @@ async function show({ state, match, narrow = false }) {
 async function paintLinked(gone) {
   paint();
   tell(gone ? 'This role is no longer in the Apply queue.' : '', gone);
-  parts.list.querySelector('.is-focus')?.scrollIntoView({ block: 'center' });
+  (parts.list.querySelector('.is-focus') || (linkedCustomer() && parts.list.querySelector('.aq-row')))?.scrollIntoView({ block: 'center' });
   await Promise.all([readClouds(), opened ? readPack(roleById(opened)) : null]);
   paintRows();
   // What was pressed to come here is gone: the keyboard goes on at the role, not at the top of the page.
   if (document.activeElement === document.body && onScreen()) parts.list.querySelector('.is-focus .aq-details')?.focus({ preventScroll: true });
 }
 const linkedRole = () => new URLSearchParams(location.hash.split('?')[1] || '').get('match');
+// The roles of one customer: /staff#apply-queue?customer=<id>, from the ApplyJet window. Where something is to be decided, or else where the work is.
+const linkedCustomer = () => (location.hash.startsWith('#apply-queue') ? new URLSearchParams(location.hash.split('?')[1] || '').get('customer') : null);
+async function showCustomer(id) {
+  otherwise();
+  [search, customer, boardMode] = ['', id, false];
+  chooseWhose('');
+  if (await readQueue()) filter = STATES.includes('ready-to-decide') && counts['ready-to-decide'] ? 'ready-to-decide' : firstState(items, counts, me.email, STATES);
+}
 
 whenStaffReady((session) => {
   if (!root || !session.can.has('apply')) return;
@@ -1076,8 +1085,9 @@ whenStaffReady((session) => {
       el('button', { type: 'button', class: 'button secondary lk-refresh', text: 'Refresh queue', onclick: refresh }), formsPlace, windowPlace, frame(), ...(me.decides ? [resultsPanel()] : []));
     try {
       const gone = linkedRole() ? await show({ match: linkedRole() }) : false;
-      if (!linkedRole() || !readAt) await readQueue();
-      if (!focus) filter = firstState(items, counts, me.email, STATES); // a link, or the state another page asks for, comes after this and wins
+      if (linkedCustomer()) await showCustomer(linkedCustomer());
+      else if (!linkedRole() || !readAt) await readQueue();
+      if (!focus && !linkedCustomer()) filter = firstState(items, counts, me.email, STATES); // a link, or the state another page asks for, comes after this and wins
       paintLinked(gone).catch(() => {});
       readForms();
       await readWindows(linkedForm());
@@ -1093,6 +1103,7 @@ whenStaffReady((session) => {
       // The plain tab address changes neither state nor role: another part of the page may just have asked for one. It only reads
       // the queue again when the numbers on screen are old.
       if (linkedForm()) return readWindows(linkedForm());
+      if (linkedCustomer()) { await showCustomer(linkedCustomer()); return paintLinked(false); }
       if (!match) { if (Date.now() - readAt > STALE) await reload(); return; }
       await paintLinked(await show({ match }));
     }).catch((error) => tell(error.message + ' Press Refresh queue.', true)); // the roles on screen are old, so that is said
