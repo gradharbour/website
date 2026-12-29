@@ -213,4 +213,5 @@ Update this checkpoint with branch, commit, test evidence, open questions and PR
 - **In the ApplyJet window:** the card "CV and prompts" shows all of it and opens the right page of Operations.
 - **Installing:** `scripts/try-install.mjs` passed on Windows 11 from the line in Operations to removing it ([COMPUTERS.md](docs/COMPUTERS.md#tried-on-a-real-computer)).
 - Found and corrected on the way: Cancel in the file picker closed the whole template; the window Layout could end a page earlier than the PDF; the window stayed open while the program was removed; removing ended with an error line; three test files and the made-up phone numbers of the window were on no list of the updater, so the next ApplyJet would have been stopped there.
-- Not tried: Microsoft Word itself (the files were read back and turned into PDFs by other programs), CVs made by Word, Canva and LaTeX of real people, a Mac.
+- The new look was opened in Microsoft Word 16 on this computer, once as ApplyJet makes it and once as the window Layout does: one page each, the same lines and the right fonts.
+- Not tried: inspiration CVs of real people made with Canva or LaTeX, a Mac.
