@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile, readdir } from 'node:fs/promises';
+import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { openBrowser } from '../scripts/browser-probe.mjs';
 import worker from '../dist/server/index.js';
@@ -130,10 +130,10 @@ assert.deepEqual([row.appliedTotal, row.appliedThisWeek, row.interviews, row.off
 // ---------- 2. Reminders, the newest applications and replies ----------
 assert.deepEqual(ada.reminders.map((row) => [row.kind, row.what, row.day]), [['follow', 'Company a7', later(today, -2)], ['task', 'Task one', later(today, 1)], ['interview', 'Company a3', later(today, 2)], ['task', 'Task two', null]]);
 assert.deepEqual([all.remindersTotal, ben.remindersTotal], [4, 0]);
-assert.deepEqual(ada.newest.map((row) => row.role), ['m-a2', 'm-a1', 'm-a3', 'm-mail', 'm-a4', 'm-a5']);
-assert.deepEqual(ada.newest.map((row) => row.stage), ['submitted', 'reply', 'interview', 'submitted', 'submitted', 'rejected']);
+assert.deepEqual(ada.newest.map((row) => row.role), ['m-a2', 'm-a1', 'm-a3', 'm-mail', 'm-a4', 'm-a5', 'm-a6', 'm-a7', 'm-a8'], 'all of them, up to 40');
+assert.deepEqual(ada.newest.map((row) => row.stage), ['submitted', 'reply', 'interview', 'submitted', 'submitted', 'rejected', 'offer', 'submitted', 'submitted']);
 assert.deepEqual(ada.replies.map((row) => [row.company, row.kind, row.mail]), [['Company a7', 'unclear', MAIL], ['Company a1', 'update', null], ['Company a5', 'refusal', null], ['Company a3', 'interview', null], ['Company a6', 'offer', null], ['Company a4', 'received', null]]);
-assert.equal(all.replies.length, 6); assert.equal(all.replies.find((row) => row.customer === 'ben').name, 'Ben Demo');
+assert.equal(all.replies.length, 7); assert.equal(all.replies.find((row) => row.customer === 'ben').name, 'Ben Demo');
 assert(!/cleo|Cleo|Anna Admin/.test(JSON.stringify(all)), 'an account that is being deleted and one of the team are not in the numbers for everybody');
 assert.deepEqual(all.customers.map((row) => [row.id, row.sent, row.week, row.waiting, row.interview, row.offers]).sort(), [['ada', 9, ada.totals.week, 5, 1, 1], ['ben', 2, ben.totals.week, 1, 0, 0]]);
 
@@ -166,6 +166,17 @@ assert.deepEqual([start.state, new Date(start.at).toLocaleString('sv-SE', { time
 put('engine_runs', { id: 'run-board-1', candidate_id: 'ben', agent: 'desk', started_at: now, beat_at: now });
 assert.deepEqual(await next(), { state: 'now' });
 sql.exec("DELETE FROM engine_runs");
+// The CV is read and nobody confirmed its facts yet: nothing is written before that, so the page says it. Confirmed facts with a newer draft stop nothing.
+put('customer_facts', { candidate_id: 'ben', draft_text: 'Worked at Acme', draft_at: now, updated_at: now });
+assert.deepEqual(await next(), { state: 'facts' });
+sql.exec("UPDATE customer_facts SET confirmed_text = 'Worked at Acme', confirmed_at = '2026-01-01T00:00:00.000Z', confirmed_by = 'olga@example.com'"); assert.notEqual((await next()).state, 'facts');
+sql.exec('DELETE FROM customer_facts');
+// An order that ended without any work: the page says why, until there is a newer one.
+const missed = async () => (await get('/api/staff/board?customer=ben')).customers[0].missed, ran = (state, message) => put('engine_orders', { candidate_id: 'ben', kind: 'run', match_id: '', asked_by: 'olga@example.com', asked_at: now, expires_at: later(today, 1), state, message, done_at: state === 'waiting' ? null : now });
+assert.equal(await missed(), null);
+ran('failed', 'No work for this customer now: the service is over'); assert.equal(await missed(), 'No work for this customer now: the service is over');
+ran('done', null); assert.equal(await missed(), null);
+sql.exec('DELETE FROM engine_orders');
 
 // ---------- 5. Owners and admins only, a handful of calls, and through indexes ----------
 await get('/api/staff/board', 200, 'anna'); for (const who of ['alf', 'bea', 'ada']) { await get('/api/staff/board', 403, who); await get('/api/staff/board?customer=ada', 403, who); await get('/api/staff/board?list=sent', 403, who); }
@@ -187,6 +198,13 @@ const fits = async (page, css, phone) => {
 };
 const tiles = (board) => [['Applications sent', board.totals.sent], ['Interview stage', board.totals.interview], ['Offers', board.totals.offers], ['Awaiting reply', board.totals.waiting]].map(([name, value]) => name + ' ' + value);
 const tilesOf = (page, css) => page.run(`[...document.querySelectorAll('${css} .cb-tile')].map((tile) => tile.querySelector('.cb-tile-name').textContent + ' ' + tile.querySelector('strong').textContent)`);
+const picture = async (page, name) => { if (process.env.PICTURES) await writeFile(process.env.PICTURES + '/' + name + '.png', Buffer.from((await page.ask('Page.captureScreenshot', { format: 'png' })).data, 'base64')); };
+// A phone and a tablet on their side: nothing scrolls sideways, every button is large enough for a finger, and most of a window is left for what stands in it.
+const sideways = (page, css, name) => page.sideways(async (size) => {
+  await picture(page, name + '-' + size); await fits(page, css, true);
+  const room = await page.run(`(() => { const [box, head] = ['.cd-ws-body', '.cd-ws-top'].map((part) => document.querySelector('${css} ' + part)?.getBoundingClientRect()); return box ? (box.bottom - head.bottom) / innerHeight : 1; })()`);
+  assert(room > .5, name + ', ' + size + ': only ' + Math.round(room * 100) + '% of the screen is left under the head of the window');
+});
 // The news of what another teammate did: the line of the log that tells them, and the page asks now.
 const news = async (page, customer) => { put('staff_activity', { actor_id: 'anna', actor_email: 'anna@example.com', action: 'Application recorded', subject_id: customer, candidate_id: customer, occurred_at: now }); await page.run('document.dispatchEvent(new Event("visibilitychange"))'); };
 try {
@@ -201,7 +219,7 @@ try {
     assert.equal(await page.run(`document.querySelectorAll('${B} .cb-week .ch-plot li').length`), 7);
     assert((await texts(page, B + ' .cb-line')).filter((text) => /Ada Demo|Ben Demo/.test(text)).length === all.reminders.length + all.newest.length + all.replies.length, 'every line says whose it is');
     assert.equal(await page.run(`document.querySelector('#cd-lists').checkVisibility()`), false, 'no number twice: the totals of the cards are not here');
-    await fits(page, B, phone);
+    await fits(page, B, phone); if (phone) await sideways(page, B, 'board');
     // What a number opens holds as many lines as it says, and a line opens its role.
     await page.click(B + ' .cb-tile', 'Awaiting reply');
     await page.sees('.d-sheet .cb-list li');
@@ -242,10 +260,37 @@ try {
     assert.match(await page.text(W + ' .cb-goal'), new RegExp('This week\\s*' + ada.totals.week + ' of 12'));
     if (!phone) assert(await page.run(`document.querySelector('${W}').getBoundingClientRect().width > innerWidth - 60 && document.querySelector('${W}').getBoundingClientRect().height > innerHeight - 40`), 'the window is nearly as large as the page');
     assert.equal(await page.run(`getComputedStyle(document.querySelector('${W} .cb-grid')).gridTemplateColumns.split(' ').length`), phone ? 1 : 3);
-    await fits(page, W, phone);
+    await fits(page, W, phone); if (phone) await sideways(page, W, 'window');
     const back = async () => { await page.click(W + ' [role="tab"]', 'Overview'); await page.sees(W + ' .cb-grid', 'From found to offer'); };
     const roles = (n, what) => page.until(`document.querySelectorAll('${W} .cd-role').length === ${n} && !document.querySelector('${W} .cb-grid')`, what + ': ' + n + ' roles');
     for (const [name, n] of [['Applications sent', ada.totals.sent], ['Interview stage', ada.totals.interview], ['Offers', ada.totals.offers], ['Awaiting reply', ada.totals.waiting]]) { await page.click(W + ' .cb-tile', name); await roles(n, name); await back(); }
+    // The long list scrolls inside its card, and every card of a list or a graph can be shown large and small again.
+    const card = (title) => `[...document.querySelectorAll('${W} .cb-grid .cd-ws-card')].find((node) => node.querySelector('h3')?.textContent === '${title}')`;
+    assert.deepEqual(await page.run(`(() => { const list = ${card('Latest applications')}.querySelector('.cb-scroll'); list.scrollTop = 999; return [list.querySelectorAll('.cb-line').length, list.scrollTop > 0, list.tabIndex, list.getAttribute('aria-label')]; })()`), [ada.newest.length, true, 0, 'Latest applications, ' + ada.newest.length + ' lines']);
+    await page.run(`${card('Latest applications')}.scrollIntoView({ block: 'center' })`); await page.quiet(); await picture(page, 'lists-' + size);
+    const large = async (title) => { await page.click(W + ` [aria-label="Show large: ${title}"]`); await page.sees('dialog.lg[open] h3', title); await page.quiet(); };
+    await large('Latest applications');
+    assert.deepEqual(await page.run(`(() => { const box = document.querySelector('dialog.lg'), list = box.querySelector('.cb-scroll'); return [list.scrollHeight <= list.clientHeight + 1, box.scrollWidth <= box.clientWidth, box.getBoundingClientRect().right <= innerWidth, box.scrollHeight - list.offsetHeight < 140, Boolean(${card('Latest applications')})]; })()`), [true, true, true, true, false], 'all lines stand in the large one');
+    await fits(page, 'dialog.lg', phone); if (phone) await sideways(page, 'dialog.lg', 'large-list');
+    await picture(page, 'large-list-' + size);
+    await page.press('Escape'); await page.gone('dialog.lg[open]');
+    assert.deepEqual(await page.run(`[document.querySelector('${W}').open, ${card('Latest applications')}.contains(document.activeElement), document.activeElement.getAttribute('aria-label')]`), [true, true, 'Show large: Latest applications'], 'the window stays, and the keyboard is where it was');
+    await large('Latest applications'); await page.click('dialog.lg .lg-button'); await page.gone('dialog.lg[open]');
+    await large('Latest applications'); await page.click('dialog.lg .cb-line', 'Company a4'); await page.gone('dialog.lg[open]'); await page.sees(W + ' .cd-role[open]', 'Marketing Executive'); await back();
+    assert.deepEqual(await page.run(`[...document.querySelectorAll('${W} .cb-grid .lg-button')].map((node) => node.getAttribute('aria-label').slice(12))`), ['Reminders', 'Latest applications', 'Employers’ replies', 'Applications by week', 'Where we applied', 'Kind of job', 'From found to offer']);
+    await large('Applications by week');
+    await picture(page, 'large-graph-' + size); if (phone) await sideways(page, 'dialog.lg', 'large-graph');
+    await page.click('dialog.lg .ch-key', 'sent'); await page.gone('dialog.lg[open]'); await roles(ada.weeks.reduce((sum, row) => sum + row.sent, 0), 'from the large graph'); await back();
+    // On a tablet all buttons of the head stand in one line.
+    if (!phone) {
+      const wide = (width, height) => page.ask('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+      await wide(768, 1024); await page.quiet();
+      assert.equal(await page.run(`new Set([...document.querySelectorAll('${W} .cd-ws-side > *, ${W} .cd-ws-close')].map((node) => { const { top, height } = node.getBoundingClientRect(); return Math.round((top + height / 2) / 8); })).size`), 1, 'one line of buttons');
+      await picture(page, 'window-tablet'); await wide(shape.width, shape.height); await page.quiet();
+    }
+    // Without a connected mailbox the button leads to where it is connected.
+    await page.click(W + ' .cd-ws-side button', 'Mailbox'); await page.sees(W + ' .cd-ws-card', 'Job mailbox'); await back();
+    await picture(page, 'window-' + size);
     // A bar opens exactly what it counts, and says so over the list.
     await page.click(`${W} .cb-week .ch-cell[aria-label*="Open the list"]`); // the first day with something
     const first = ada.days.find((day) => day.sent);
@@ -307,7 +352,18 @@ try {
       await page.click(W + ' .cb-press button', 'Who does it'); await page.sees(S + ' button', 'Save'); await page.press('Escape'); await page.gone(S); await page.sees(W + ' .cb-press button', 'Pause applying');
       assert.equal(sql.prepare("SELECT running FROM applydesk_autopilot WHERE candidate_id = 'ben'").get().running, 1);
       await page.press('Escape'); await page.gone(W + '[open]');
+      // The computer read the CV and stopped for a person: the page says so and leads there, and one press confirms the facts and lets the work go on.
+      sql.exec("DELETE FROM engine_orders");
+      put('customer_facts', { candidate_id: 'ben', draft_text: '**DRAFT, to be confirmed.** From their own CV.\n\n## Experience (to be confirmed)\n\n### Analyst | Acme, Dublin | Jan 2020 - Mar 2023', draft_at: now, draft_cv_id: 'cv-ben', updated_at: now });
       await page.run(`dispatchEvent(new CustomEvent('gh:open-customer', { detail: { id: 'ben' } }))`); await page.sees(W + ' .cb-press button', 'Pause applying');
+      await page.sees(W + ' .cb-live', 'Confirm its facts once'); await page.sees(W + ' .cb-today', 'When the facts are confirmed'); await page.gone(W + ' .cb-press button', 'Run now');
+      await page.quiet(); await picture(page, 'facts-overview'); await sideways(page, W, 'facts-overview');
+      await page.click(W + ' .cb-live button', 'Look and confirm'); await page.sees(W + ' .cd-fact-text', 'Analyst | Acme');
+      assert.equal((await page.text(W + ' .cd-fact-text')).includes('to be confirmed'), false);
+      await page.run(`[...document.querySelectorAll('${W} button')].find((node) => node.textContent === 'Confirm').scrollIntoView({ block: 'center' })`); await page.quiet(); await picture(page, 'facts-confirm'); await sideways(page, W, 'facts-confirm');
+      await page.click(W + ' button.primary', 'Confirm'); await page.sees(W + ' .cd-ws-status', 'The next free computer goes on with this customer now.');
+      assert.deepEqual({ ...sql.prepare("SELECT f.confirmed_by AS who, (SELECT count(*) FROM engine_orders WHERE candidate_id = 'ben' AND kind = 'run' AND state = 'waiting') AS orders FROM customer_facts f WHERE f.candidate_id = 'ben'").get() }, { who: 'olga@example.com', orders: 1 });
+      await page.click(W + ' [role="tab"]', 'Overview'); await page.sees(W + ' .cb-live', 'Asked for.');
       put('engine_runs', { id: 'run-board-2', candidate_id: 'ben', agent: 'desk', started_at: now, beat_at: new Date().toISOString() });
       await page.run('document.dispatchEvent(new Event("visibilitychange"))'); await page.sees(W + ' .cb-today', 'Working now'); await page.sees(W + ' .cb-live', 'desk is at work');
       sql.exec("DELETE FROM engine_runs");

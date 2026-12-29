@@ -16,7 +16,7 @@ presses Submit.
 reason. A computer that stopped half-way also stands in the list, so nobody has to look at that screen. The steps are `COMPUTER_STEPS` in
 `server/computers.mjs`. They are kept with the line and go 90 days after it.
 
-Today a computer works with Claude. GPT and Grok come later: [AUTO-APPLY.md](AUTO-APPLY.md).
+Finding jobs and writing CVs is Claude's work today. What a form asks can be answered by any AI, also one on the computer itself: [APPLYJET-WINDOW.md](APPLYJET-WINDOW.md#any-ai).
 
 The line is always for the person who made it. An owner's computer begins at once. The computer of an admin waits until an owner presses **Allow** in the
 same panel, for 7 days at most; the owners also see it under the alerts. Only owners and admins have computers. Ten lines a day for each person.
@@ -65,6 +65,7 @@ Everything is in one folder: `%LOCALAPPDATA%\GradHarbour`, on a Mac `~/Library/A
 
 | Word | What it does |
 | --- | --- |
+| `open` | The ApplyJet window: a browser for each customer that stays signed in ([APPLYJET-WINDOW.md](APPLYJET-WINDOW.md)). `open --practice` with made-up customers |
 | `start`, `stop` | Work, and with the computer from now on; no more work until `start` |
 | `status` | What it does, and what is wrong |
 | `pause`, `resume` | No new work, and on again |
@@ -73,13 +74,14 @@ Everything is in one folder: `%LOCALAPPDATA%\GradHarbour`, on a Mac `~/Library/A
 | `remove` | Sends what is ready, then takes everything of GradHarbour off the computer |
 
 It starts when the person logs in (Windows: an entry in the start-up list; Mac: a LaunchAgent). A timer of the system looks every 15 minutes whether it
-still runs. It has no window. It works while the computer is awake and does not keep it awake.
+still runs. The work of the day has no window; the ApplyJet window is opened by a person. The day's work begins only while the
+computer is awake, and keeps it awake for the customer it is working on. The window keeps it awake while a form is under way.
 
 **Claude has no hands here.** It gets text and answers with text. It starts without tools, connectors and skills, in an empty folder, and the program checks
 that before it sends anything about a customer. So an advert that tells it to do something can do nothing. The program itself writes the files, runs the
 checks (`run.py check`) and sends the CV.
 
-**Nothing of a customer stays.** Their folder is deleted when their work is sent, and always when the program starts. A paper that could not be sent waits
+**Nothing of a customer stays, their browser aside.** When a person signed in for a customer in the ApplyJet window, that browser stays until the customer is off the list for 14 days, or until somebody deletes it there. Everything else goes: their folder is deleted when their work is sent, and always when the program starts. A paper that could not be sent waits
 24 hours at most. The log and `state.json` name no customer. The key stands beside the other keys in the home folder, readable by that person only.
 
 ## One key for each computer

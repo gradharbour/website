@@ -113,7 +113,7 @@ async function applydeskSettings(db) {
   const saved = await crmSetting(db, 'applydesk');
   const parallel = Number.isInteger(saved.parallel) && saved.parallel >= 1 && saved.parallel <= 8 ? saved.parallel : 4;
   return { owner: typeof saved.owner === 'string' && saved.owner ? saved.owner : null,
-    accountAccessLive: saved.accountAccessLive === true, parallel, cloudLive: saved.cloudLive === true, cloudCodes: saved.cloudCodes === true, ownerWhatsapp: typeof saved.ownerWhatsapp === 'string' && saved.ownerWhatsapp ? saved.ownerWhatsapp : null };
+    accountAccessLive: saved.accountAccessLive === true, parallel, cloudLive: saved.cloudLive === true, cloudCodes: saved.cloudCodes === true, windowLive: saved.windowLive === true, ownerWhatsapp: typeof saved.ownerWhatsapp === 'string' && saved.ownerWhatsapp ? saved.ownerWhatsapp : null };
 }
 
 // What stops a customer starting, in plain words, and the state name. Shared by the one-customer view and the Customers list.
@@ -312,7 +312,7 @@ async function applydeskSettingsView(env) {
 }
 
 // The settings as the audit keeps them: the switches and numbers, and only whether the owner's WhatsApp number is set (never the number).
-const applydeskSettingsLog = (value) => ({ owner: value.owner, accountAccessLive: value.accountAccessLive, cloudLive: value.cloudLive, cloudCodes: value.cloudCodes, parallel: value.parallel, ownerWhatsapp: Boolean(value.ownerWhatsapp) });
+const applydeskSettingsLog = (value) => ({ owner: value.owner, accountAccessLive: value.accountAccessLive, cloudLive: value.cloudLive, cloudCodes: value.cloudCodes, windowLive: value.windowLive, parallel: value.parallel, ownerWhatsapp: Boolean(value.ownerWhatsapp) });
 
 async function applydeskSettingsSave(request, env, user) {
   const data = await readJson(request, 2000);
@@ -328,14 +328,16 @@ async function applydeskSettingsSave(request, env, user) {
   if (data.cloudLive !== undefined && typeof data.cloudLive !== 'boolean') fail(422, 'Cloud applying must be on or off.');
   // Codes that a job site emails to the customer, typed by the cloud browser (applydeskCloudCode): off until an owner switches it on.
   if (data.cloudCodes !== undefined && typeof data.cloudCodes !== 'boolean') fail(422, 'Emailed codes must be on or off.');
+  // Forms of real customers in the window on the team's computers (window-link.mjs): off until an owner switches it on.
+  if (data.windowLive !== undefined && typeof data.windowLive !== 'boolean') fail(422, 'The window for real customers must be on or off.');
   let ownerWhatsapp = (await applydeskSettings(env.DB)).ownerWhatsapp;
   if (data.ownerWhatsapp !== undefined) {
     ownerWhatsapp = data.ownerWhatsapp === null || data.ownerWhatsapp === '' ? null : waClean(data.ownerWhatsapp);
     if (data.ownerWhatsapp !== null && data.ownerWhatsapp !== '' && !ownerWhatsapp) fail(422, 'Enter the WhatsApp number with its country code.');
   }
   const before = await applydeskSettings(env.DB);
-  const cloudLive = data.cloudLive ?? before.cloudLive, cloudCodes = data.cloudCodes ?? before.cloudCodes;
-  const value = { owner, accountAccessLive, parallel: data.parallel, cloudLive, cloudCodes, ownerWhatsapp };
+  const cloudLive = data.cloudLive ?? before.cloudLive, cloudCodes = data.cloudCodes ?? before.cloudCodes, windowLive = data.windowLive ?? before.windowLive;
+  const value = { owner, accountAccessLive, parallel: data.parallel, cloudLive, cloudCodes, windowLive, ownerWhatsapp };
   const at = now();
   const [saved] = await batch(env.DB, [
     stmt(env.DB, `INSERT INTO crm_settings (key, value, updated_by, updated_at) VALUES ('applydesk', ?1, ?2, ?3)
@@ -1896,7 +1898,7 @@ async function applydeskMailboxHealth(env, at = now(), { limit = 3 } = {}) {
       const send = !(row.noticed && !row.mailed), link = send ? await connectAgainLink(env, row.candidateId, 'reconnect-' + row.candidateId + '-' + at, at) : '';
       if (send && !await applydeskCustomerMail(env, 'applydesk-mbox:' + row.candidateId + ':' + at, row.email, 'Reconnect your job email',
         'We can no longer read your job email, so we cannot see replies from employers.\n\nPlease reconnect it ' + (link ? 'with this link: ' + link : 'in your GradHarbour dashboard, under Details: ' + automationOrigin(env) + '/dashboard#profile')
-        + '\n\nIt takes about a minute. We never ask for your password.' + customerSignOff())) {
+        + '\n\nIt takes about a minute.' + customerSignOff())) {
         if (await applydeskTried(db, 'applydesk-mbox-try:' + row.candidateId + ':' + row.disconnectedAt, at)) await applydeskStampState(db, 'applydesk-mbox:' + row.candidateId, at, at);
         continue;
       }

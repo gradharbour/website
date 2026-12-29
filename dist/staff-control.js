@@ -93,6 +93,7 @@ function nowCell(row) {
   if (order) return menu(row.id + ':now', (order.state === 'taken' ? 'Taken ' : 'Asked ') + shortWhen(order.askedAt), () => [
     el('ul', { class: 'cd-pop-list' }, row.orders.map((one) => el('li', {}, el('strong', { text: orderName(one.kind) }), el('span', { text: 'Asked by ' + one.askedBy })))),
     item('Take it back', () => takeBack(row, order.id))], 'Asked ' + shortWhen(order.askedAt) + ' for ' + row.name);
+  if (row.running && row.facts === 'check' && !last) return el('button', { type: 'button', class: 'crm-link', 'data-id': row.id + ':now', 'data-tone': 'warn', text: 'Facts to confirm', 'aria-label': 'Facts of ' + row.name + ' to confirm', onclick: () => go(row, 'details', { part: 'Facts for the CV' }) });
   if (last) return failed(row) ? open(last.id, 'Failed ' + shortWhen(last.finishedAt), 'bad') : open(last.id, 'Last run ' + shortWhen(last.finishedAt));
   return el('span', { class: 'crm-meta', text: 'No run yet' });
 }
@@ -116,7 +117,7 @@ function tr(row) {
     td('score', 'CV score', Number.isFinite(score) ? el('span', { class: 'ctl-score', 'data-tone': tone, 'data-tip': 'ATS Hound, the average of the CVs of the last 30 days. ' + scoreWord(score, 'ats-hound', row.cvLimits) + ': goal ' + row.cvLimits.goal + ', lowest ' + row.cvLimits.lowest + '.', tabindex: '0', text: String(score) }) : el('span', { text: '-', 'aria-label': 'None yet' })),
     td('mail', 'Mailbox', el('button', { type: 'button', class: 'crm-link', 'data-id': row.id + ':mailbox', 'data-tone': ['silent', 'check', 'stopped'].includes(row.mailbox.state) ? 'warn' : null, text: row.mailbox.word, 'aria-label': 'Mailbox of ' + who + ': ' + row.mailbox.word, onclick: () => go(row, 'account', { part: 'Job mailbox' }) })),
     td('more', '', el('button', { type: 'button', class: 'button secondary compact ctl-set', 'data-id': row.id + ':settings', text: 'Settings', 'aria-label': 'Settings of ' + who, onclick: settings }),
-      menu(row.id + ':more', 'More', () => [item('Settings', settings, { class: 'cd-pop-item ctl-wide' }), row.running ? item('Run now', () => askMany('run', [row.id])) : null, item('Overview', () => go(row, 'overview')), item('Details', () => go(row, 'details')), item('Jobs applied', () => go(row, 'jobs')), item('CVs', () => go(row, 'resume')), item('Reports and emails', () => go(row, 'emails')),
+      menu(row.id + ':more', 'More', () => [item('Settings', settings, { class: 'cd-pop-item ctl-wide' }), row.running ? item('Run now', () => askMany('run', [row.id])) : null, item('Overview', () => go(row, 'overview')), item('Details', () => go(row, 'details')), item('Jobs applied', () => go(row, 'jobs')), item('CVs', () => go(row, 'resume')), item('Reports and emails', () => go(row, 'emails')), ['connected', 'silent'].includes(row.mailbox.state) ? item('Open mailbox', () => { location.hash = '#employer-emails?customer=' + encodeURIComponent(row.id); }) : null,
         item('Messages', () => document.dispatchEvent(new CustomEvent('gh:open-message', { detail: { name: row.email } }))), item('Their runs', () => setView('runs', { customer: row.id })), item('Jobs found', () => found(row)),
         s.me.can.has('audit') ? el('a', { class: 'cd-pop-item', href: customerDashboard(row.id), target: '_blank', rel: 'noopener', text: 'Their page as they see it' }) : null], 'More for ' + who)));
 }

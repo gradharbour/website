@@ -37,22 +37,6 @@ const CLOUD_START_MINUTES = 3;
 const CLOUD_STOP_MINUTES = 1;
 const CLOUD_MINUTES_UP = 'Today\'s cloud browser minutes are nearly used up. Apply by hand in a normal browser, or start the session tomorrow.';
 const CLOUD_UNCONFIRMED = 'Submit was pressed but no confirmation was seen. Check the portal before trying again.';
-// What on the page needs a person, from the flags the browser reports and the visible text. Order matters: a CAPTCHA first, then a code,
-// a new account (its form has a password box too), then a sign-in. A wrong guess only pauses a session, which is the safe side.
-const CLOUD_CHECKS = [
-  ['captcha', 'captcha', /captcha|verify (?:that )?you(?:'re| are) (?:a )?human|are you a robot|not a robot|unusual traffic|security check/i],
-  ['code', 'code-field', /verification code|security code|one[- ]time (?:code|passcode|password)|enter the (?:6-digit )?code|passcode we sent/i],
-  ['account', null, /create (?:an |your )?account|register (?:an account )?to apply|sign up to apply/i],
-  // A sign-in wall, not a "Log in" link in the page header (audit item 50): a password box, or words that ask for a sign-in first.
-  ['sign-in', 'password-field', /\b(?:sign|log)[- ]?(?:in|on) (?:to (?:apply|continue|proceed|view|access|your account|start)|first|before|required|is required)\b|\bplease (?:sign|log)[- ]?(?:in|on)\b|\byou (?:must|need to|have to|will need to) (?:be )?(?:sign(?:ed)?|log(?:ged)?)[- ]?(?:in|on)\b|\b(?:sign|log)[- ]?in (?:required|needed)\b/i],
-];
-function applydeskCloudCheck(page) {
-  const flags = Array.isArray(page?.flags) ? page.flags : [];
-  const text = typeof page?.text === 'string' ? page.text : '';
-  for (const [reason, flag, words] of CLOUD_CHECKS) if ((flag && flags.includes(flag)) || words.test(text)) return reason;
-  return null;
-}
-
 function applydeskBrowser(env) {
   // A provider set by the checks, else Cloudflare Browser Run when the BROWSER binding is connected (applydesk-browser.mjs).
   const browser = env.APPLYDESK_BROWSER || applydeskCloudflareBrowser(env);

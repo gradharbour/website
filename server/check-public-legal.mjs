@@ -12,7 +12,7 @@ const page = Object.fromEntries(await Promise.all([...legalPages, 'faq.html', 's
   .map(async (name) => [name, await read('dist/' + name)])));
 
 // G18. Every legal page says when it was last updated, in the same place: a muted line right under the heading.
-const updated = { 'refunds.html': ['2026-12-17', '17 December 2026'], 'privacy.html': ['2026-12-25', '25 December 2026'] };
+const updated = { 'refunds.html': ['2026-12-17', '17 December 2026'], 'privacy.html': ['2026-12-29', '29 December 2026'], 'terms.html': ['2026-12-28', '28 December 2026'] };
 for (const name of legalPages) {
   const [day, words] = updated[name] || ['2026-12-23', '23 December 2026'];
   assert.match(page[name], new RegExp('</h1>\\n\\s*<p class="v3-updated">Last updated: <time datetime="' + day + '">' + words + '</time></p>'), name + ' last updated');
@@ -136,11 +136,11 @@ for (const [name, html] of [['privacy.html', /<section id="retention">([\s\S]*?)
 // H3. Every outside service the server sends data to is named on both privacy pages. A new address in server code fails
 // here until it is named on the pages or listed as carrying no personal data.
 const processors = { 'api.anthropic.com': 'Anthropic', 'graph.facebook.com': 'Meta', 'api.resend.com': 'Resend', 'accounts.google.com': 'Google',
-  'oauth2.googleapis.com': 'Google', 'www.googleapis.com': 'Google', 'gmail.googleapis.com': 'Google' };
+  'oauth2.googleapis.com': 'Google', 'www.googleapis.com': 'Google', 'gmail.googleapis.com': 'Google', 'rtc.live.cloudflare.com': 'Cloudflare' };
 const noPersonalData = {
   'boards-api.greenhouse.io': 'reads public job listings', 'job-boards.greenhouse.io': 'links to public job listings',
   'job-boards': "an employer's application page (\"the employer's application provider\" on the pages)",
-  'cloudflare-dns.com': 'looks up a company domain (Cloudflare, named)', 'wa.me': 'a link the visitor opens', 'www.linkedin.com': 'a link',
+  'cloudflare-dns.com': 'looks up a company domain (Cloudflare, named)', 'wa.me': 'a link the visitor opens', 'mail.google.com': "a link the team opens to a customer's own Gmail: it holds only the address of that Gmail, and Google is named", 'www.linkedin.com': 'a link',
   'www.irishimmigration.ie': 'a link in an email', 'agent.internal': 'an internal address',
   'fake.host': 'an internal address',
 };

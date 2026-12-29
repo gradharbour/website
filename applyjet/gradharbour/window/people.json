@@ -1,0 +1,32 @@
+{
+  "employers": [["aldermoor", "Aldermoor", "Junior Data Analyst"], ["brindlewick", "Brindlewick", "Customer Success Associate"], ["calder-finch", "Calder Finch", "Graduate Operations Analyst"],
+    ["dunmarrow", "Dunmarrow", "Finance Assistant"], ["everleigh", "Everleigh Systems", "Support Engineer"], ["fennimore", "Fennimore Foods", "Supply Chain Planner"], ["glenhaven", "Glenhaven Group", "Reporting Analyst"],
+    ["harrowgate", "Harrowgate Trust", "Programme Officer"], ["isleworth", "Isleworth & Hart", "Sales Coordinator, London"], ["juniper-lane", "Juniper Lane", "Marketing Executive"],
+    ["kestrel-bay", "Kestrel Bay", "Data Coordinator"]],
+  "people": [
+    {
+      "id": "practice-eva", "name": "Eva Example", "email": "eva@example.com",
+      "profile": { "phone": "+353 85 000 0001", "city": "Dublin", "visaType": "stamp-1g", "sponsorship": "no", "authorised": "yes", "noticePeriod": "1-month", "expectedPay": 42000, "minimumPay": 36000, "educationLevel": "master",
+        "educationSchool": "Fictional University", "educationSubject": "Business Analytics", "educationYear": 2022, "languages": [{ "language": "English", "level": "C1" }], "relocate": "yes", "drivingLicence": "yes",
+        "currentTitle": "Data Assistant", "currentEmployer": "Northlight", "linkedin": "https://www.linkedin.com/in/eva-example", "locations": "Dublin, Ireland" },
+      "letter": "Dear team,\nI prepare weekly reports at Northlight and would like to do the same for you.\nEva Example",
+      "facts": "## Experience\n### Data Assistant | Northlight, Dublin | Jan 2023 - Present\n- Wrote the weekly sales report in Excel and Power BI\n- Cleaned customer lists with Python and SQL\n- Sent the monthly newsletter with Mailchimp\n\n## Education\n- MSc Business Analytics, Fictional University, 2022\n\n## Tools\n- Excel, Power BI, Python, SQL, Mailchimp"
+    },
+    {
+      "id": "practice-liam", "name": "Liam Sample", "email": "liam@example.com",
+      "profile": { "phone": "+353 85 000 0002", "city": "Cork, Ireland", "visaType": "eu-eea-uk", "sponsorship": "no", "authorised": "yes", "noticePeriod": "2-weeks", "expectedPay": 47000, "minimumPay": 40000, "educationLevel": "bachelor",
+        "educationSchool": "Made-up College", "educationSubject": "Accounting", "educationYear": 2019, "languages": [{ "language": "English", "level": "native" }], "relocate": "yes", "drivingLicence": "yes",
+        "currentTitle": "Accounts Assistant", "currentEmployer": "Southgate", "linkedin": "https://www.linkedin.com/in/liam-sample", "locations": "Cork, Ireland" },
+      "letter": "Dear team,\nI keep the books at Southgate and enjoy clear numbers.\nLiam Sample",
+      "facts": "## Experience\n### Accounts Assistant | Southgate, Cork | Feb 2020 - Present\n- Kept the purchase ledger in Sage and Excel\n- Prepared the month-end figures for the finance manager\n\n## Education\n- BSc Accounting, Made-up College, 2019\n\n## Tools\n- Sage, Excel"
+    },
+    {
+      "id": "practice-priya", "name": "Priya Muster", "email": "priya@example.com",
+      "profile": { "phone": "+353 85 000 0003", "city": "Galway, Ireland", "visaType": "stamp-4", "sponsorship": "no", "authorised": "yes", "noticePeriod": "3-months", "expectedPay": 55000, "minimumPay": 50000, "educationLevel": "master",
+        "educationSchool": "Example Institute", "educationSubject": "Computer Science", "educationYear": 2020, "languages": [{ "language": "English", "level": "C2" }], "relocate": "no", "drivingLicence": "no",
+        "currentTitle": "Support Engineer", "currentEmployer": "Westbrook", "linkedin": "https://www.linkedin.com/in/priya-muster", "locations": "Galway, Ireland" },
+      "letter": "Dear team,\nI look after 200 users at Westbrook and like to solve problems for people.\nPriya Muster",
+      "facts": "## Experience\n### Support Engineer | Westbrook, Galway | Sep 2020 - Present\n- Looked after 200 users in Jira and ServiceNow\n- Wrote small tools in Python\n\n## Education\n- MSc Computer Science, Example Institute, 2020\n\n## Tools\n- Jira, ServiceNow, Python"
+    }
+  ]
+}

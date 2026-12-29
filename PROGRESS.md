@@ -186,6 +186,35 @@ Update this checkpoint with branch, commit, test evidence, open questions and PR
 - Evidence: All 122 website checks pass in one full run on the final code (28 December 2026, this computer). The job inbox was looked at in a real Chrome at 1280 and 390, with made-up people and a played Gmail. A first full run had three failures, put right before it: a placeholder in the search box, an older check that did not know the connect email, and a time in the new part of `check-employer-mail.mjs` that failed in some minutes of the hour (now tried at ten times of the day).
 - Not tried: a real Gmail of a customer, a real email of an employer, Google's own page for the permission. Until Google has reviewed our app, at most 100 people can connect, and the app has to stand on "In production" at Google, or each connection ends after 7 days.
 
+## 28 December 2026, evening: the first computer, and what the Overview says
+
+- Asked by Akshay: "remove we never ask you for password" (#172), plain confirmations without a person, a button to show a box large, a list of applications that scrolls, a link to the mailbox, and "not working, find a solution" after the first computer was added.
+- **Why nothing happened on the first computer.** It took the order, read the CV and wrote the draft of the facts. Then it waited for a person, and no page said so. The button Confirm was grey as well: the tool marks every heading of its draft with "(to be confirmed)", and somebody had to delete all marks by hand. Every new customer would have stopped there.
+- Now: the Overview says "Confirm its facts once" with a button that leads there, one press confirms, and the next free computer goes on at once. An order that ended without any work says why. The count of waiting orders leaves out paused customers.
+- Real gaps still stop the button: a line that says "to be confirmed", a job without a title and dates, a CV without text. A named person confirms the facts, as before (CV-RULES.md).
+- A confirmation that also explains the hiring in general counts as received (`mailSecondLook`). ApplyJet's own rules and the comparison with them are unchanged.
+- Asked by Akshay as a rule for all later work: phone and tablet are also checked on their side (AGENTS.md). First finds: links, folds and the dropdown of the lead were too small for a finger there, and the head of the customer's window took too much of a low screen. Both are put right.
+- Tried with the real program and a made-up customer against this website: draft, one press on Confirm, and the next look makes the customer active with nothing missing. A CV whose jobs have no readable title and dates still stops, as it should.
+- No migration, no new setting, and the program on the computers is the same.
+
+## 28 December 2026: the ApplyJet window, first version
+
+- Asked for by Akshay: an app on the computer where the logins of many customers are saved, many LinkedIn and many Indeed accounts too, where one sees and changes what happens while a form is filled in. Guide: [APPLYJET-WINDOW.md](docs/APPLYJET-WINDOW.md). Branch `akshay/applyjet-app`, no migration.
+- Built: `gradharbour open`, a real Chrome for each customer that stays signed in, forms filled in live with stop and go on, questions to the AI first and then to a person, ten made-up employers to practise with, new versions by themselves. The form filler is the website's own, now shared with the program (`formEngine` in `server/pack-computers.mjs`).
+- Found and corrected on the way, in the cloud browser too: a required question with the buttons Yes and No never counted as answered when the answer was No, and a box that is switched off counted as empty.
+- Decided: LinkedIn, Indeed and Glassdoor stay by hand, in a browser that no program is connected to. Submit is always a person's. No open port.
+- Needs a founder's eye before the release: one new sentence in the privacy notice and one in the terms (a customer's accounts can stay signed in on a computer of the team).
+- Not tried: a Mac. Next: any AI and a local one, an alert on the phone with the live tab, then real applications in the window (a founder's written OK).
+
+## 28 December 2026: the window linked to Operations, any AI, alerts and the live view
+
+- Asked for by Akshay: any AI, also a local one; an alert on the phone when an application is stuck; the browser seen and used from a phone for a human check; everything connected to GradHarbour's server and tested. Guide: [APPLYJET-WINDOW.md](docs/APPLYJET-WINDOW.md). Branch `akshay/applyjet-any-ai`, on top of the window. Migration `0069` (three new tables, add-only).
+- Built: "On the computers" in the Apply queue, answers both ways, alerts by Web Push without words in them, a live view from browser to browser, GPT, Grok, Gemini and a model on the computer beside Claude, each after a test. An eleventh practice employer has a human check.
+- Decided: Operations on the phone's Home Screen is the app, with email beside it, in place of an app of our own, WhatsApp or Telegram. A ready-made tool shows a whole computer. Passwords are never typed on the phone. LinkedIn, Indeed and Glassdoor are never shown and never filled in.
+- Off until a founder's written OK: `windowLive`, forms of real customers in the window. GPT, Grok and Gemini work with made-up customers only until their makers stand on the privacy notice.
+- Found and corrected on the way: a live view that stayed on "Ready to submit" after Submit; a person at the computer who saw only in one place that somebody looks; an answer from Operations that the window called its own; a window that went on with real forms after the switch went off; a computer that fell asleep while a form waited for somebody with a phone; a customer whose browser was deleted only in part when Chrome still held a file. Tried once with visible windows on Windows 11, one of them minimised.
+- Not tried: a real iPhone, iPad or Mac; a real key of OpenAI, xAI or Google and a real local model (all had stand-ins); two devices in different networks.
+
 ## 29 December 2026: the fit check stops jumping while it loads
 
 - Branch `akshay/fit-check-jump`. Asked for by Akshay. No migration. Not live yet.

@@ -114,6 +114,17 @@ def levels(text):
     return {name for name, words in LEVELS if re.search(rf"(?<![\w.])(?:{words})(?![\w])", low)}
 
 
+def degree(asked, proof):
+    """What is wrong with this proof for "Do you hold a master's degree in Business?". The facts write it as MSc, so its words alone do not find it."""
+    want, have, text = levels(asked), {x for p in proof if not truth.under_way(p) for x in levels(p)}, " ".join(proof)
+    rank = [name for name, _ in LEVELS]                          # the highest first
+    more = re.search(r"or (?:higher|above|more|equivalent)|at least|minimum", asked, re.I)
+    if not (any(rank.index(x) <= max(map(rank.index, want)) for x in have) if more else want & have if re.search(r"\bor\b|/", asked, re.I) else want <= have):
+        return "the facts say that this degree is not finished" if want & {x for p in proof for x in levels(p)} - have else "the proof does not name this degree"
+    subject = [w for w in truth.words_in(asked, 4) if not re.match(r"have|hold|full|valid|current|relevant|master|bachelor|doctor|degree|honours|level|higher|above|least|minimum|equivalent|complet|obtain|finish|universit|college|educat|qualif|diploma", w)]
+    return "" if set(subject) <= set(truth.knows(subject, text)) else "the proof does not name this subject"
+
+
 def names_unproven(asked, answer, rec):
     """Tools and languages of a question that is answered with yes, which no fact names. "Excel or Sheets" needs one of the two."""
     tools, out = truth.tools_in("x " + asked), []
@@ -168,7 +179,9 @@ def judge(q, answer, proof, d, proofs, rec):
     wrong = []
     if kind in ("choice", "tick") and (kind == "tick" or re.match(r"yes\b", answer, re.I)):
         wrong += [f"no fact names {x}" for x in names_unproven(asked, "", rec)]
-        if PAPER.search(asked) and not truth.knows([w for w in truth.words_in(asked, 4) if not re.match(r"have|hold|full|valid|current|relevant", w)], " ".join(whole)):
+        if levels(asked):
+            wrong += [x for x in [degree(asked, whole)] if x]
+        elif PAPER.search(asked) and not truth.knows([w for w in truth.words_in(asked, 4) if not re.match(r"have|hold|full|valid|current|relevant", w)], " ".join(whole)):
             wrong.append("the proof does not name this paper")
         need = span(" ".join(re.findall(r"(?:at least |more than |over |minimum (?:of )?)?\S+ years?", asked, re.I))) if re.search(r"years?\b", asked, re.I) else None
         if need and years(proof, rec) < need[0]:

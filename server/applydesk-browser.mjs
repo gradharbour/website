@@ -104,6 +104,22 @@ async function browserPage(cdp, targetId = null) {
   return { targetId: target.targetId, sessionId };
 }
 
+// What on the page needs a person, from the flags the browser reports and the visible text. Order matters: a CAPTCHA first, then a code,
+// a new account (its form has a password box too), then a sign-in. A wrong guess only pauses a session, which is the safe side.
+const BROWSER_CHECKS = [
+  ['captcha', 'captcha', /captcha|verify (?:that )?you(?:'re| are) (?:a )?human|are you a robot|not a robot|unusual traffic|security check/i],
+  ['code', 'code-field', /verification code|security code|one[- ]time (?:code|passcode|password)|enter the (?:6-digit )?code|passcode we sent/i],
+  ['account', null, /create (?:an |your )?account|register (?:an account )?to apply|sign up to apply/i],
+  // A sign-in wall, not a "Log in" link in the page header (audit item 50): a password box, or words that ask for a sign-in first.
+  ['sign-in', 'password-field', /\b(?:sign|log)[- ]?(?:in|on) (?:to (?:apply|continue|proceed|view|access|your account|start)|first|before|required|is required)\b|\bplease (?:sign|log)[- ]?(?:in|on)\b|\byou (?:must|need to|have to|will need to) (?:be )?(?:sign(?:ed)?|log(?:ged)?)[- ]?(?:in|on)\b|\b(?:sign|log)[- ]?in (?:required|needed)\b/i],
+];
+function applydeskCloudCheck(page) {
+  const flags = Array.isArray(page?.flags) ? page.flags : [];
+  const text = typeof page?.text === 'string' ? page.text : '';
+  for (const [reason, flag, words] of BROWSER_CHECKS) if ((flag && flags.includes(flag)) || words.test(text)) return reason;
+  return null;
+}
+
 // Page-side helpers shared by every script, so look, fill and submit agree on what is visible, what is a code box and which
 // button is the final submit. A final submit is a button with one of these exact labels inside a form (or the page, when
 // the employer's page has no <form>) that holds at least two visible fillable fields. A bare "Apply" or "Apply now" never
@@ -194,9 +210,18 @@ const BROWSER_LOOK = `(() => {${BROWSER_HELPERS}
   if (inputs.some((el) => el.type === 'password')) flags.push('password-field');
   if (split || inputs.some((el) => el.type !== 'password' && (el.getAttribute('autocomplete') === 'one-time-code' || /one.?time|\\botp\\b|verification code|security code|enter (the )?code|code (we|was) (sent|emailed)/.test(describe(el))))) flags.push('code-field');
   const final = finalButton();
-  const fields = final ? [...final.scope.querySelectorAll('input, select, textarea')].filter(fillable).filter(required) : [];
+  // The buttons Yes and No often stand on a hidden box that only Yes ticks. With No chosen the question is answered all the same.
+  const saidNo = (el) => {
+    let box = el.parentElement;
+    for (let i = 0; i < 2 && box; i++, box = box.parentElement) {
+      const pair = [...box.querySelectorAll('button, [role=button]')].filter((b) => /^(yes|no)$/i.test((b.innerText || '').trim()));
+      if (pair.length) return pair.length === 2 && pair.some((b) => ['aria-checked', 'aria-pressed', 'data-gh-picked'].some((name) => b.getAttribute(name) === 'true') || /(^|[\\s_-])(active|selected|checked|chosen)([\\s_-]|$)/i.test(b.getAttribute('class') || ''));
+    }
+    return false;
+  };
+  const fields = final ? [...final.scope.querySelectorAll('input, select, textarea')].filter((el) => fillable(el) && !el.disabled).filter(required) : []; // a box that is switched off asks nothing
   const unchecked = final ? [...final.scope.querySelectorAll('input[type=checkbox][required], input[type=radio][required]')]
-    .filter((el) => !final.scope.querySelector('input[name="' + CSS.escape(el.name) + '"]:checked')) : [];
+    .filter((el) => !final.scope.querySelector('input[name="' + CSS.escape(el.name) + '"]:checked') && !saidNo(el)) : [];
   const text = (document.body ? document.body.innerText : '').replace(/\\s+\\n/g, '\\n').slice(0, ${BROWSER_TEXT_MAX});
   return { text, flags, atReview: Boolean(final) && fields.length > 0 && !fields.some(empty) && unchecked.length === 0, url: location.href };
 })()`;
@@ -695,9 +720,11 @@ function applydeskCloudflareBrowser(env) {
       socket.accept();
       return socket;
     },
-  }, async (cv) => {
-    if (!env.BUCKET) return null;
-    const object = await env.BUCKET.get(cv.fileKey || cvFileKey(cv));
-    return object ? new Uint8Array(await object.arrayBuffer()) : null;
-  });
+  }, (cv) => applydeskFileBytes(env, cv));
+}
+// The CV or letter that goes into a form, from the file store.
+async function applydeskFileBytes(env, cv) {
+  if (!env.BUCKET) return null;
+  const object = await env.BUCKET.get(cv.fileKey || cvFileKey(cv));
+  return object ? new Uint8Array(await object.arrayBuffer()) : null;
 }

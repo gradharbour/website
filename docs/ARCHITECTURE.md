@@ -142,6 +142,7 @@ There are no `import` statements and no npm packages. `server/build.mjs` concate
 | Application engine (older path) | `application-service.mjs`, `application-jobs.mjs`, `application-admin.mjs` (also customer export and deletion), `forget.mjs` (what deleting a customer and Erase in Contacts share: what is this person's, and what stays because it may be somebody else's), `job-mailbox.mjs`, `job-messages.mjs`, `job-updates.mjs`, `public-job-sources.mjs` |
 | Pilot controls (older path) | `pilot-availability.mjs`, `pilot-controlled.mjs`, `pilot-identity.mjs`, `pilot-notices.mjs`, `pilot-operations.mjs` |
 | Agent link | `agents.mjs`, `engine-link.mjs` (beats, orders, evaluations, facts), `engine-settings.mjs` (the one list of settings), `engine-staff.mjs` (Control, the team's side), `engine-papers.mjs` (orders that say more than a note, and their answers), `interview-pages.mjs` (the page to prepare an interview), `live.mjs`, `cv-panel.mjs`, `cv-papers.mjs` (what stands beside a CV: [AGENT-LINK.md](AGENT-LINK.md), The window of a CV), `cv-layout.mjs` (the window Layout: what may be chosen, the four downloads, the new version), `cv-files.mjs` (writes a CV as Word, HTML and LaTeX and prints the PDF with the site's browser), `job-fits.mjs` `team-work.mjs` and `apply-level.mjs` (small parts that later pages build on), `applydesk-contacts.mjs` (hiring contacts), `scrape-studio.mjs` (jobs from the team's own scraper, and the team's requests to it: `docs/SCRAPE-STUDIO.md`) |
+| Job sites, and which of them are by hand | `job-boards.mjs`. With `applydesk-browser.mjs` and the rules of `applydesk-forms.mjs` it is also the form filler of the ApplyJet window on the team's computers ([APPLYJET-WINDOW.md](APPLYJET-WINDOW.md)) |
 | ApplyJet autopilot | `applydesk-autopilot.mjs` (live), `applydesk-vault.mjs` (live), `applydesk-connections.mjs` (on the branch, not live), `applydesk-cloud.mjs` (on the branch, not live), `support-inbox.mjs` (on the branch, not live), `details-checklist.mjs` (on the branch, not live) |
 | WhatsApp | `whatsapp.mjs` |
 | Tests | 33 `check-*.mjs` scripts |
@@ -363,6 +364,7 @@ Keys for scripts and services:
 | Name | Type | Meaning |
 | --- | --- | --- |
 | `GRADHARBOUR_CONTACT_KEY` | secret | 32 or more characters. Opens the public forms and signs private booking links. |
+| `GRADHARBOUR_TURN_KEY_ID`, `GRADHARBOUR_TURN_TOKEN` | setting, secret | Optional. Cloudflare's relay for the live view in networks that block a direct line |
 | `GRADHARBOUR_SIGNUP_KEY` | secret | Early-access sign-up key |
 | `GRADHARBOUR_BRIDGE_KEY` | secret | Signs calls from `crm-bridge.gs`; equals Script property `BRIDGE_KEY` |
 | `GRADHARBOUR_BOOKING_MAIL_KEY` | secret | Key for `booking-mail.gs` |
@@ -411,6 +413,7 @@ Set outside the Worker:
 | `GRADHARBOUR_SUBMISSIONS_ENABLED` | Worker variable | Off when not set; `false` in `wrangler.jsonc` | Real submissions to employers. Cloud apply "Approve and submit" also needs it (409 otherwise). |
 | `accountAccessLive` | same row | `false` | Shows the job-board items on the details checklist. Since 15 Dec 2026 it no longer gates takes, Applied, cloud start or the vault reveal (founder decision: no consent record) |
 | `cloudLive` | same row | `false` | Cloud apply sessions |
+| `windowLive` | same row | `false` | Forms of real customers in the ApplyJet window on a computer of the team (`server/window-link.mjs`). Without it: made-up customers only |
 | `parallel` | same row | 4 (range 1 to 8) | Workers at once in the routine |
 | `ownerWhatsapp` | same row | none | Number for needs-you alerts |
 | `applydesk_autopilot.running` | Per customer | off | Autopilot on or paused for one customer |

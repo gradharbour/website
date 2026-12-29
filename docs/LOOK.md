@@ -8,6 +8,7 @@ The public website keeps its own look, and it is always blue (Akshay, 28 Dec 202
 |---|---|---|
 | A colour, for both dashboards | `dist/dash-colours.css` | Each colour is two blocks, light and dark. Blue is the standard and stands in `dist/customer-board.css` |
 | Which day has which colour | `WEEK` in `dist/dash-colour.js` (Sunday first) and `COLOURS` in `dist/dash-colour-pick.js` | Both must say the same day. The check compares them |
+| The round button with two arrows | `dist/staff-large.js`, its style `dialog.lg` in `dist/staff-customers.css` | It shows a box large over the page. Every graph has it by itself; a list gets it with `listCard()` in `dist/staff-board.js` |
 | The colours of the graphs | `--lk-first` and `--lk-second` in `dist/dash-colours.css` | Every graph is drawn by `dist/staff-charts.js`, its style is part 7 of `dist/staff-look.css` |
 | An icon, or a new one | `DRAWINGS` in `dist/staff-icons.js` | One line: the path of a 24 by 24 drawing. Use it with `icon('name', 'tone')` |
 | The colours of the icon tiles | `--ico-…` in part 4 of `dist/staff-look.css` (all parts below are in this file) | The words `violet`, `good`, `warn`, `rose`, `teal`, `muted`; with no word it is the colour of the day |
