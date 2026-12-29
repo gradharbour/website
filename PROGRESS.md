@@ -215,6 +215,16 @@ Update this checkpoint with branch, commit, test evidence, open questions and PR
 - Found and corrected on the way: a live view that stayed on "Ready to submit" after Submit; a person at the computer who saw only in one place that somebody looks; an answer from Operations that the window called its own; a window that went on with real forms after the switch went off; a computer that fell asleep while a form waited for somebody with a phone; a customer whose browser was deleted only in part when Chrome still held a file. Tried once with visible windows on Windows 11, one of them minimised.
 - Not tried: a real iPhone, iPad or Mac; a real key of OpenAI, xAI or Google and a real local model (all had stand-ins); two devices in different networks.
 
+## 29 December 2026: the fit check stops jumping while it loads
+
+- Branch `akshay/fit-check-jump`. Asked for by Akshay. No migration. Not live yet.
+- Before: until the script had come, the card of `/fit-check` was 42 px high, then it opened to about 918 px and pushed the note and the footer down. Now the seven answers of the first question stand in the page itself (`dist/fit-check.html`) and the card keeps their room from the first paint (`dist/apple.css`). Words and look are unchanged.
+- Without JavaScript the card stays small and says what to do, and no empty room is left when the reading takes the place of the questions.
+- The answers stood in `dist/fit-check.js` before. `server/check-funnel.mjs` now compares the ones in the page with the list the server accepts.
+- New part 7 of `server/check-public-look.mjs`: the scripts come 1.2 seconds late, on 390, 768, 844x390, 1024x768 and 1280, light and dark, and nothing may move. It fails on the old page and passes on the new one.
+- Evidence: all 122 website checks pass in one full run on this code (29 December 2026, this computer). Looked at before and after at the five sizes, while loading and when ready.
+- Not tried: a real phone on a slow connection.
+
 ## 29 December 2026: CV template, prompts and inspiration CVs, and the program installed on a real laptop
 
 - Asked for by Akshay: change the CV template and the prompts, add a CV that one likes as inspiration, make ApplyJet's template the best it can be, and test installing on this laptop. Branch `akshay/applyjet-resume`, on top of `akshay/applyjet-any-ai`. Migration `0070` (two new tables, add-only): export the live database first.
