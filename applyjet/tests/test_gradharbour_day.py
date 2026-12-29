@@ -8,6 +8,7 @@ the Word file and the ten checks have tests of their own (tests/test_truth.py), 
 """
 import json
 import pathlib
+import re
 import sys
 import time
 import unittest
@@ -18,8 +19,10 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import test_gradharbour_run as hours  # noqa: E402  first: with it comes the guard that no test reaches the network
 from test_gradharbour_run import base, db, gh, progress, run, ws  # noqa: E402
 
+import guard  # noqa: E402
 import one_role  # noqa: E402
 import own_words  # noqa: E402
+import truth  # noqa: E402
 
 TODAY = base.TODAY
 CV_LINES = """Professional Summary
@@ -60,6 +63,23 @@ class Pages(unittest.TestCase):
         for line, wanted in (("Team Lead at Example Freight, Naas - Jan 2019 to Present", "### Team Lead | Example Freight, Naas | Jan 2019 to Present"),
                              ("Grew sales from 2019 to 2021", None), ("Led 12 people in Naas", None), ("MSc Logistics, Example College, 2015 - 2016", None)):
             self.assertEqual(own_words.job_line(line), wanted, line)
+
+    def test_title_above(self):
+        """many CVs have the title on a line of its own above "Company | City | dates": the checks then read the title, the employer and the dates, and no word changes"""
+        lines = ["Work Experience", "QA Test Engineer", "Example TV (via Sample Group) | Dublin, Ireland | June 2025 - Present", "• Tests the apps", "Test Engineer - Contract",
+                 "Example Networks | Cork, Ireland | January 2021 - February 2024", "• Mentored junior testers", "Barista | Sample Coffee | Cork | 06/2019 - 08/2020"]
+        facts = "## Experience\n\n" + "\n".join(own_words.sort_out(lines)["experience"]) + "\n"
+        got = own_words.titles_first(facts)
+        self.assertEqual([(x["title"], x["company"]) for x in truth.record(got).jobs],
+                         [("QA Test Engineer", "Example TV (via Sample Group), Dublin, Ireland"), ("Test Engineer - Contract", "Example Networks, Cork, Ireland"), ("Barista", "Sample Coffee, Cork")])
+        known = [names for names, _ in guard._employers(guard._Text(got))]
+        for company in ("Example TV (via Sample Group)", "Example Networks", "Sample Coffee"):
+            self.assertTrue(any(names & guard._names(company) for names in known), company)
+        words = lambda text: sorted(re.findall(r"[\w()/]+", text))
+        self.assertEqual(words(got), words(facts))
+        self.assertEqual(own_words.titles_first(got), got)
+        for text in ("- Worked with the QA Lead\n\n### Example Ltd | Dublin | 2020 - 2021\n", "- QA Lead\n\n### Test Engineer | Example Ltd, Dublin | 2020 - 2021\n", "- Test Engineer\n\n## Education\n"):
+            self.assertEqual(own_words.titles_first(text), text)
 
     def test_judged(self):
         """what the agent wrote about a role is read, and a missing part is named"""

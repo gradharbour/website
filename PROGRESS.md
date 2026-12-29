@@ -266,3 +266,11 @@ Update this checkpoint with branch, commit, test evidence, open questions and PR
 - `server/check-window-real.mjs` now presses each of these buttons and looks whether the next button is really on the screen: a laptop, a phone and a tablet held sideways, as an admin and as an owner, with facts as long as a real person's.
 - A press with the mouse could get lost: the window draws itself again with every bit of news, and a button that was replaced between press and release did nothing. It happened most while forms were being filled in. Now nothing is drawn while a button is held down (`draw` in `window.js`). Seen first as a test that failed only when the computer was busy.
 - Not done for Akshay: confirming the facts, approving and the switch stay a person's press.
+
+## 29 December 2026: a CV with the job title above the company
+
+- Akshay confirmed the facts of their profile, and the next run wrote no CV. Branch `akshay/facts-with-the-title-above`. No migration, no new setting.
+- Why: many CVs have the title on one line and "Company | City | dates" under it. The draft of the facts kept these as two lines, and the checks read the company as the title and the city as the employer. So every CV was refused: "Employer ... is not in facts.md". Now each such pair is one line, "### Title | Company, City | dates", in the copy that the writer and the checks read (`titles_first` in `applyjet/gradharbour/own_words.py`). The confirmed text at GradHarbour stays as it is, so nobody has to confirm anything again.
+- Only a line that names a job, in capitals as a title is, becomes the title. "Worked with the QA Lead" does not.
+- Left as it is: a role whose page has no sign that the job is still open goes to a person, also when its text can be read.
+- Akshay is an owner of Operations too since 29 December 2026, as they asked in writing: their address stands in `GRADHARBOUR_OWNER_EMAIL` after the two that were there.
