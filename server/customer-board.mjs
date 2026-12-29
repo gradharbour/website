@@ -5,7 +5,7 @@
 // Owners and admins (staffNeed: 'ops'). Every number about applications is counted from one list (boardSent) made with the rules the other
 // pages use: SENT_DAY, repliedSql, firstReachSql, EMPLOYER_REFUSED and customerWeek (customer-services.mjs, interviews.mjs). So a number is the
 // length of the list it opens. For everybody the team's own accounts and the ones that are being deleted are left out.
-const BOARD_DAYS = 7, BOARD_WEEKS = 6, BOARD_NEWEST = 6, BOARD_REMINDERS = 40, BOARD_LIST = 500;
+const BOARD_DAYS = 7, BOARD_WEEKS = 6, BOARD_NEWEST = 40, BOARD_REMINDERS = 40, BOARD_LIST = 500;
 
 // Where somebody applied, by the address of the advert; without one, by where it was found. An employer's own page or the system behind it is
 // the company's site. column names: m is matches.
@@ -87,6 +87,7 @@ function boardClock(at) {
 function boardNextRun(row, settings, look, { at, today, time }) {
   if (row.working) return { state: 'now' };
   if (row.asked) return { state: 'asked' };
+  if (row.facts) return { state: 'facts' }; // the draft of the facts waits for a person, and no CV is written before that
   const names = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
   for (let ahead = 0; ahead <= 7; ahead++) {
     const day = accessAddDays(today, ahead);
@@ -146,10 +147,13 @@ async function boardAnswer(env, customer, lead) {
         (SELECT r.finished_at FROM applydesk_runs r WHERE r.candidate_id = c.id ORDER BY r.finished_at DESC LIMIT 1) AS lastRun,
         ${who.one ? `(SELECT json_object('step', r.step, 'done', r.done, 'total', r.total, 'computer', COALESCE(k.label, r.agent)) FROM engine_runs r LEFT JOIN agent_keys k ON k.name = r.agent WHERE r.candidate_id = c.id AND r.state = 'working')` : 'NULL'} AS work,
         ${who.one ? "(SELECT COUNT(*) FROM applydesk_queue q WHERE q.candidate_id = c.id AND q.state = 'ready-to-decide')" : 'NULL'} AS ready, ${who.one ? "(SELECT COUNT(*) FROM applydesk_queue q WHERE q.candidate_id = c.id AND q.state = 'needs-person')" : 'NULL'} AS needs,
-        c.id IN (SELECT candidate_id FROM engine_runs WHERE state = 'working') AS working, c.id IN (SELECT candidate_id FROM engine_orders WHERE kind = 'run' AND state IN ('waiting', 'taken') AND expires_at > :2) AS asked
+        c.id IN (SELECT candidate_id FROM engine_runs WHERE state = 'working') AS working, c.id IN (SELECT candidate_id FROM engine_orders WHERE kind = 'run' AND state IN ('waiting', 'taken') AND expires_at > :2) AS asked,
+        EXISTS (SELECT 1 FROM customer_facts f WHERE f.candidate_id = c.id AND f.confirmed_text IS NULL AND f.draft_text IS NOT NULL) AS facts,
+        ${who.one ? `(SELECT o.message FROM engine_orders o WHERE o.candidate_id = c.id AND o.kind = 'run' AND o.state IN ('failed', 'expired') AND o.done_at > :3 AND NOT EXISTS (SELECT 1 FROM engine_orders n WHERE n.candidate_id = o.candidate_id AND n.kind = 'run' AND n.id > o.id)
+          AND NOT EXISTS (SELECT 1 FROM applydesk_runs r WHERE r.candidate_id = o.candidate_id AND r.finished_at > o.done_at))` : 'NULL'} AS missed
       FROM candidates c LEFT JOIN candidate_search_preferences sp ON sp.candidate_id = c.id LEFT JOIN applydesk_autopilot p ON p.candidate_id = c.id LEFT JOIN engine_settings e ON e.candidate_id = c.id
         LEFT JOIN application_permissions v ON v.candidate_id = c.id
-      WHERE ${who.is('c.id')}${who.one ? '' : ' AND c.id IN (SELECT candidate_id FROM applydesk_autopilot UNION SELECT candidate_id FROM customer_services WHERE removed_at IS NULL AND expires_on >= :1)'}`, today, at),
+      WHERE ${who.is('c.id')}${who.one ? '' : ' AND c.id IN (SELECT candidate_id FROM applydesk_autopilot UNION SELECT candidate_id FROM customer_services WHERE removed_at IS NULL AND expires_on >= :1)'}`, today, at, ...(who.one ? [engineLater(at, -1440)] : [])),
     engineSharedRow(db),
     all(stmt(db, "SELECT last_seen_at AS seen, next_run_at AS next FROM agent_keys WHERE scope = 'all' AND revoked_at IS NULL")),
     interviewRoles(db, { customer: customer || null }),
@@ -165,7 +169,7 @@ async function boardAnswer(env, customer, lead) {
     const goal = row.live ? row.goal || 0 : 0, { sent = 0, today: sentToday = 0, week: sentWeek = 0, waiting = 0, interview = 0, offers = 0 } = counted.get(row.id) || {}, own = engineParse(row.settings);
     counted.delete(row.id);
     return { id: row.id, sent, today: sentToday, week: sentWeek, waiting, interview, offers, goal, ...boardDayGoal(row, goal, forAll, own), lastRun: row.lastRun, pausedUntil: row.pausedUntil,
-      nextRun: row.running ? boardNextRun(row, engineMerge(forAll, own), looks[0], clock) : null, ...(who.one ? { places: row.places || '', work: jsonOr(row.work, null), ready: row.ready, needs: row.needs } : {}) };
+      nextRun: row.running ? boardNextRun(row, engineMerge(forAll, own), looks[0], clock) : null, ...(who.one ? { places: row.places || '', work: jsonOr(row.work, null), ready: row.ready, needs: row.needs, missed: row.missed || null } : {}) };
   });
   // Somebody without a service or a switch who applied before.
   const others = [...counted].map(([id, { sent, today: sentToday, week: sentWeek, waiting, interview, offers }]) => ({ id, sent, today: sentToday, week: sentWeek, waiting, interview, offers, goal: 0, goalDay: 0, goalOwn: null, goalAuto: 0, lastRun: null, pausedUntil: null, nextRun: null }));

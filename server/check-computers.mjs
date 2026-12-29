@@ -181,6 +181,11 @@ assert(get("SELECT finished_at AS at FROM engine_runs WHERE id = 'run-0001'").at
 const limit = { code: 'claude-limit', until: minutes(90) };
 assert.equal((await beat(key1, { take: 5, problem: limit })).orders.length, 0);
 assert.equal(get("SELECT state FROM engine_orders WHERE id = 1").state, 'waiting', 'a computer that can not work gives its order back');
+// An order of a customer whose applying is paused waits for no computer, so it is counted apart.
+const counts = async () => { const { waiting, held } = await call(LIST, { headers: owner }); return [waiting, held]; };
+assert.deepEqual(await counts(), [1, 0]);
+put("UPDATE applydesk_autopilot SET running = 0 WHERE candidate_id = 'aoife'"); assert.deepEqual(await counts(), [0, 1]);
+put("UPDATE applydesk_autopilot SET running = 1 WHERE candidate_id = 'aoife'");
 const row = async (name, who = owner) => (await call(LIST, { headers: who })).computers.find((one) => one.name === name);
 assert.deepEqual([(await row('owner-desk-pc')).problem.stops, (await row('owner-desk-pc')).problem.until], [true, limit.until]);
 await beat(key1); // an older tool says nothing about problems, and nothing changes

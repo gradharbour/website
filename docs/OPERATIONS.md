@@ -114,7 +114,7 @@ Owners and admins see how it goes in two places that look and count alike: **Ove
 - **Four numbers:** Applications sent, Interview stage (at an interview now), Offers, Awaiting reply. A press opens the applications a number counts.
 - **Today:** what was sent today against the goal of the day, this week against the weekly goal, the next and the last run, and the last seven days. The goal of a day is a fifth of the weekly goal. Without one it is the most CVs a day, while the tool is on for that customer. In the window Today also holds Start applying, Pause applying and Run now.
 - **Reminders:** interviews ahead or without a date, follow-up days that have come, and open tasks about the customer.
-- **Latest applications** and **Employers' replies:** the newest six of each. "Not clear" opens the email that a person has to sort.
+- **Latest applications** and **Employers' replies:** the newest 40 of each. Six lines show, the rest comes with scrolling inside the box. The round button with two arrows shows a box or a graph large, and small again. "Not clear" opens the email that a person has to sort.
 - **Graphs:** six weeks, where we applied (from the address of the advert) and the kind of job (from words of the title). A bar opens its list.
 
 The customer's own Overview (`/dashboard`) has the same look and says the same numbers: sent, this week, awaiting reply, interviews and offers are counted by rules in `dist/board-parts.js`, and `server/check-customer-board.mjs` holds both sides against each other. Runs, tasks and emails that a person has to sort stay with the team.

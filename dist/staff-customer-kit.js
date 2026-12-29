@@ -11,6 +11,15 @@ export const plural = (count, word) => count + ' ' + (count === 1 ? word : /[^ae
 const moment = new Intl.DateTimeFormat('en-IE', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Dublin' });
 export const when = (value) => (value ? moment.format(new Date(value)) : '');
 
+// The job emails of one customer. Without a connected mailbox there are none: then the block where it is connected opens, and says how it stands.
+export async function openMailbox(pane) {
+  try {
+    const { heardAt, state } = await pane.ask('job-mailbox');
+    if (heardAt || ['connected', 'silent'].includes(state)) location.hash = '#employer-emails?customer=' + encodeURIComponent(pane.id);
+    else pane.go('account', { part: 'Job mailbox' });
+  } catch (error) { pane.say(error.message, true); }
+}
+
 // The part of a tab about one thing: a heading and what belongs to it.
 export const part = (title, ...kids) => el('section', { class: 'cd-ws-card' }, title ? el('h3', { text: title }) : null, ...kids);
 export const note = (text) => el('p', { class: 'cd-ws-sub', text });

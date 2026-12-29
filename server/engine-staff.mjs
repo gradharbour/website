@@ -411,16 +411,21 @@ async function engineCustomerSave(request, env, user, id) {
 }
 
 // ---------- A customer's facts ----------
-const ENGINE_OPEN_FACT = /to be confirmed/i;
+// What a person has to settle first: a line that says "to be confirmed", and what the program could not read out of the CV (facts_draft in applyjet/tools/gradharbour.py):
+// a job without its title and dates, or a CV without text.
+const ENGINE_OPEN_FACT = /to be confirmed|^\W*missing: one line for each job|no text could be read/i;
+// The program marks every part of its draft and says so in a paragraph at the top. Whoever reads the draft and presses Confirm confirms all parts, so nobody has to
+// take the marks out by hand. A mark on a line of its own stays: that one is a real question.
+const engineFactsRead = (text) => (text || '').split('\n').filter((line) => !/^\*\*DRAFT, to be confirmed\.\*\*/.test(line)).map((line) => line.replace(/^(## .*\S) \(to be confirmed\)\s*$/, '$1')).join('\n').replace(/\n{3,}/g, '\n\n').trim();
 const engineOpenFacts = (text) => (text || '').split('\n').filter((line) => ENGINE_OPEN_FACT.test(line)).map((line) => line.trim().slice(0, 200)).slice(0, 50);
 async function engineFactsPage(env, id) {
   const { one } = readTogether(env.DB);
   const [person, row, cv] = await Promise.all([one('SELECT id, EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = candidates.id) AS deleting FROM candidates WHERE id = ?', id), one('SELECT * FROM customer_facts WHERE candidate_id = ?', id),
     one('SELECT id, filename, created_at AS createdAt FROM candidate_cvs WHERE candidate_id = ?', id)]);
   if (!person) fail(404, 'No customer has this ID.');
-  const newer = Boolean(row?.draft_at && (!row.confirmed_at || row.draft_at > row.confirmed_at) && row.draft_text !== row.confirmed_text);
-  return { deleting: Boolean(person.deleting), view: { state: newer ? 'check' : row?.confirmed_text ? 'confirmed' : 'none', version: row?.version ?? 0, cv, open: engineOpenFacts(newer ? row.draft_text : row?.confirmed_text),
-    draft: row?.draft_text ? { text: row.draft_text, cvId: row.draft_cv_id, at: row.draft_at } : null,
+  const drafted = engineFactsRead(row?.draft_text), newer = Boolean(row?.draft_at && (!row.confirmed_at || row.draft_at > row.confirmed_at) && row.draft_text !== row.confirmed_text);
+  return { deleting: Boolean(person.deleting), view: { state: newer ? 'check' : row?.confirmed_text ? 'confirmed' : 'none', version: row?.version ?? 0, cv, open: engineOpenFacts(newer ? drafted : row?.confirmed_text),
+    draft: row?.draft_text ? { text: drafted, cvId: row.draft_cv_id, at: row.draft_at } : null,
     confirmed: row?.confirmed_text ? { text: row.confirmed_text, cvId: row.confirmed_cv_id, by: row.confirmed_by, at: row.confirmed_at } : null } };
 }
 
@@ -439,12 +444,12 @@ function engineFactsGoOn(db, id, user, at, waited) {
 async function engineFactsSave(request, env, user, id) {
   const db = env.DB;
   const data = await readJson(request, 262144);
-  const text = engineFactsText(data.text);
+  const text = engineFactsRead(engineFactsText(data.text));
   if (!text || text.length > ENGINE_FACTS_MAX) fail(422, 'Write the facts, up to ' + ENGINE_FACTS_MAX + ' characters.');
   if (!Number.isSafeInteger(data.version) || data.version < 0) fail(422, 'Send the version you last saw.');
   if (data.confirm !== undefined && typeof data.confirm !== 'boolean') fail(422, 'Send confirm as true or false.');
   const open = engineOpenFacts(text);
-  if (data.confirm && open.length) fail(422, 'Clear this line first: "' + open[0] + '".' + (open.length > 1 ? ' ' + (open.length - 1) + ' more still say "to be confirmed".' : ''));
+  if (data.confirm && open.length) fail(422, 'Clear this line first: "' + open[0] + '".' + (open.length > 1 ? ' ' + (open.length - 1) + ' more wait as well.' : ''));
   const { deleting, view } = await engineFactsPage(env, id);
   if (deleting) fail(409, BLOCK_DELETING);
   const stale = async () => json({ error: 'The facts changed in the meantime. Look at the new text first.', current: (await engineFactsPage(env, id)).view }, 409);

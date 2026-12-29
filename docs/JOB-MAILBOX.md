@@ -31,7 +31,7 @@ The link in the email works for 7 days, for one mailbox, and a new email ends it
 | Wrong Gmail chosen | Tell the customer which address it has to be, or correct "Email for applications". The link still works |
 | Link ended | Send again |
 | Stopped | The customer took it back at Google, or changed the password. The customer has a new email and the lead one task, which closes by itself |
-| Connected | Nothing. **Read the job emails** opens them |
+| Connected | Nothing. **Open mailbox** opens them. So does **Mailbox** at the top of the window |
 
 When the activity log says "Google gave no connection", the customer read "Google did not answer". Look in the logs of the Worker for "Gmail connection failed": `invalid_client` is a wrong value in step 7 below, 403 a Gmail API that is not switched on (step 2), anything else a Google that was slow or down.
 
@@ -54,10 +54,11 @@ The review takes weeks, so start it at 80. Google asks for: the domain proven in
 
 ## The job inbox: every email about an application
 
-Operations, **Messages**, **Job inbox** (`dist/staff-mail.js`, `server/employer-mail.mjs`). All customers in one list, with the open email beside it: **Needs an answer**, **All**, **Interviews**, **Offers**, **Tests**, and a search for a customer, a company, a job or a subject. From a customer: Account, Job mailbox, **Read the job emails**, or at one job **Read the whole emails**.
+Operations, **Messages**, **Job inbox** (`dist/staff-mail.js`, `server/employer-mail.mjs`). All customers in one list, with the open email beside it: **Needs an answer**, **All**, **Interviews**, **Offers**, **Tests**, and a search for a customer, a company, a job or a subject. From a customer: **Mailbox** at the top of their window, **Open mailbox** in the box Employers' replies, or at one job **Read the whole emails**. **Open in Gmail** leads to the same email at Google: it opens only where somebody is signed in to that Gmail.
 
 - **The whole email comes out of the customer's Gmail in the moment somebody opens it.** We keep who wrote, the subject, the day and the sentences that decided, and nothing else. Somebody deleted it at Gmail, or the Gmail is not connected any more: the sentences are left. An email that came by forwarding has only its sentences.
 - Codes to log in are hidden. Links can be pressed only when Gmail proved who sent the email. Files are named, and opened in the mailbox.
+- **"We received your application" needs nobody.** Many such emails also explain the hiring in general ("if other candidates fit better, you may not hear from us right away"). ApplyJet's rules call that unclear, so the website looks a second time without such sentences (`mailSecondLook`, `server/mail-rules.mjs`). Whatever says something about this application stays with a person.
 - The activity log says who opened which customer's email ("Employer email opened"), and no word of it.
 - Only emails about applications come here. Private mail of the customer is not opened, not listed and not kept.
 - **How soon.** Every second run of the 5-minute check reads the mailbox that waited longest: one connected Gmail is read every 10 minutes, two every 20, and from six on each one once an hour. **Refresh** reads the two that waited longest at once, and so does opening the list after some minutes. More often is not possible on the free plan of Cloudflare: one run has 50 calls, a quiet one uses 26 before a mailbox is read, and one mailbox takes up to 15.
