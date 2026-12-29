@@ -134,11 +134,10 @@ sql.prepare('DELETE FROM funnel_leads WHERE id = ?').run(kept.id);
 sql.prepare('DELETE FROM public_enquiries WHERE id = ?').run(kept.enquiry_id);
 // The page: the same words as the server, no dates question, and a result without "in Ireland" or the Irish immigration link.
 const quizPage = await readFile(new URL('../dist/fit-check.js', import.meta.url), 'utf8');
-assert.match(quizPage, /\['I live outside Ireland', '[^']+'\]/);
 assert.match(quizPage, /const noDates = \(\) => citizen\(\) \|\| outside\(\);/);
 assert.match(quizPage, /permissionEnd: noDates\(\) \? '' :/);
-const offered = /IE: (\[\[[\s\S]*?\]\]),/.exec(quizPage)[1];
-assert.deepEqual([...offered.matchAll(/\['([^']+)', '/g)].map((row) => row[1]), [...funnel.FUNNEL_VISAS.get('IE')], 'the page and the server offer the same answers');
+const quizForm = await readFile(new URL('../dist/fit-check.html', import.meta.url), 'utf8');
+assert.deepEqual([...quizForm.matchAll(/name="visaType" value="([^"]+)"/g)].map((row) => row[1]), [...funnel.FUNNEL_VISAS.get('IE')], 'the page and the server offer the same answers');
 console.log('Passed fit check honeypot, validation, UTM capture and the existing contact acknowledgement queue.');
 
 // Intro-call booking: open slots, double-booking refusal and the existing booking mail queue.

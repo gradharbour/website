@@ -185,3 +185,13 @@ Update this checkpoint with branch, commit, test evidence, open questions and PR
 - New check: `server/check-job-inbox-page.mjs` (a real Chrome at 1280 and 390). `check-connect-link.mjs` and `check-employer-mail.mjs` have new parts.
 - Evidence: All 122 website checks pass in one full run on the final code (28 December 2026, this computer). The job inbox was looked at in a real Chrome at 1280 and 390, with made-up people and a played Gmail. A first full run had three failures, put right before it: a placeholder in the search box, an older check that did not know the connect email, and a time in the new part of `check-employer-mail.mjs` that failed in some minutes of the hour (now tried at ten times of the day).
 - Not tried: a real Gmail of a customer, a real email of an employer, Google's own page for the permission. Until Google has reviewed our app, at most 100 people can connect, and the app has to stand on "In production" at Google, or each connection ends after 7 days.
+
+## 29 December 2026: the fit check stops jumping while it loads
+
+- Branch `akshay/fit-check-jump`. Asked for by Akshay. No migration. Not live yet.
+- Before: until the script had come, the card of `/fit-check` was 42 px high, then it opened to about 918 px and pushed the note and the footer down. Now the seven answers of the first question stand in the page itself (`dist/fit-check.html`) and the card keeps their room from the first paint (`dist/apple.css`). Words and look are unchanged.
+- Without JavaScript the card stays small and says what to do, and no empty room is left when the reading takes the place of the questions.
+- The answers stood in `dist/fit-check.js` before. `server/check-funnel.mjs` now compares the ones in the page with the list the server accepts.
+- New part 7 of `server/check-public-look.mjs`: the scripts come 1.2 seconds late, on 390, 768, 844x390, 1024x768 and 1280, light and dark, and nothing may move. It fails on the old page and passes on the new one.
+- Evidence: all 122 website checks pass in one full run on this code (29 December 2026, this computer). Looked at before and after at the five sizes, while loading and when ready.
+- Not tried: a real phone on a slow connection.

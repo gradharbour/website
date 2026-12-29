@@ -18,6 +18,7 @@ import { inflateSync } from 'node:zlib';
 //    background has 4.5:1 contrast. Green stays for status only.
 // 6. Fit check, book call and contact: one card, not a card inside a card; card headings at most 28px; time and day chips
 //    are capsules.
+// 7. The fit check on a slow connection: its script comes a second late, and nothing on the page moves when it does, on every screen, upright and sideways.
 const dist = new URL('../dist/', import.meta.url);
 const read = (path) => readFile(new URL(path, dist), 'utf8');
 
@@ -140,7 +141,9 @@ if (!chromePath) {
   process.exit(0);
 }
 const worker = (await import(new URL('../dist/server/index.js?public-look', import.meta.url).href)).default;
+let late = 0; // how many milliseconds the page's scripts take longer than the page. theme.js stands in the head and comes first
 const server = createServer(async (request, response) => {
+  if (late && /\.js(\?|$)/.test(request.url) && !request.url.startsWith('/theme.js')) await new Promise((resolve) => setTimeout(resolve, late));
   const answer = await worker.fetch(new Request('http://127.0.0.1' + request.url, { headers: { 'CF-Connecting-IP': '192.0.2.40' } }), {});
   response.writeHead(answer.status, Object.fromEntries(answer.headers));
   response.end(Buffer.from(await answer.arrayBuffer()));
@@ -276,6 +279,63 @@ try {
     assert.ok(shift.value.total < 0.02, `${where}: the page moves while loading (layout shift ${shift.value.total.toFixed(3)}: ${shift.value.sources.join(', ')})`);
     await send('Target.closeTarget', { targetId });
     checked++;
+  }
+  // The fit check with its scripts a second late, as on a slow phone. Its first question keeps its room from the first paint.
+  for (const theme of ['light', 'dark']) for (const [width, height] of [[390, 844], [844, 390], [768, 1024], [1024, 768], [1280, 900]]) {
+    const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
+    const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
+    const run = async (expression) => { const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, returnByValue: true }, sessionId); assert.ok(!exceptionDetails, exceptionDetails?.exception?.description); return result.value; };
+    const until = async (what, expression) => { for (let i = 0; i < 200; i++) { if (await run(expression)) return; await new Promise((resolve) => setTimeout(resolve, 50)); } assert.fail(`/fit-check ${theme} ${width}x${height}: waited in vain for ${what}`); };
+    await send('Page.enable', {}, sessionId);
+    await send('Network.enable', {}, sessionId);
+    await send('Network.setCacheDisabled', { cacheDisabled: true }, sessionId);
+    await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 900 }, sessionId);
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: `try { localStorage.setItem('hirebridge-theme', '${theme}'); } catch {}` + LAYOUT_SHIFT }, sessionId);
+    late = 1200;
+    await send('Page.navigate', { url: origin + '/fit-check' }, sessionId);
+    // Places in the layout, without the slide-in of grad-motion.js, which moves nothing else.
+    const measure = `(() => { const top = (css) => { let sum = 0; for (let e = document.querySelector(css); e; e = e.offsetParent) sum += e.offsetTop; return sum; };
+      return { card: top('.gh-book-card'), cardHeight: document.querySelector('.gh-book-card').offsetHeight, after: top('.gh-book-after'), footer: top('footer') }; })()`;
+
+    await until('the page', "document.querySelector('footer') && document.styleSheets.length > 5 && performance.getEntriesByName('first-contentful-paint').length");
+    assert.equal(await run("document.getElementById('fit-check-form').hidden"), true, 'the script is not there yet');
+    const before = await run(measure);
+    await until('the first question', "!document.getElementById('fit-check-form').hidden");
+    late = 0;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const where = `/fit-check ${theme} ${width}x${height}, slow scripts`, shift = await run('window.__ghShift()');
+    assert.deepEqual(await run(measure), before, `${where}: the card, the note below it and the footer stay where they were`);
+    assert.ok(shift.total < 0.02, `${where}: the page moves while loading (layout shift ${shift.total.toFixed(3)}: ${shift.sources.join(', ')})`);
+    // A visitor who comes back finds the question where they stopped, with the answer kept; "Clear my answers" starts again.
+    const at = "[...document.querySelectorAll('.gh-quiz-step')].findIndex((step) => !step.hidden)", chosen = `document.querySelector('input[name="visaType"]:checked')?.value ?? ''`;
+    await run(`document.querySelector('input[name="visaType"][value="I live outside Ireland"]').click(); document.getElementById('fit-next').click()`);
+    assert.equal(await run(at), 2, `${where}: nobody outside Ireland is asked for Irish dates`);
+    await send('Page.reload', {}, sessionId);
+    await until('the question where the visitor stopped', `document.getElementById('fit-check-form') && !document.getElementById('fit-check-form').hidden && ${at} === 2`);
+    assert.equal(await run(chosen), 'I live outside Ireland', `${where}: the answer is kept in this tab`);
+    await run("document.getElementById('fit-restart').click()");
+    assert.deepEqual([await run(at), await run(chosen)], [0, ''], `${where}: "Clear my answers" starts again`);
+    // The reading takes the place of the form: no empty room stays above it.
+    assert.ok(await run(`(() => { const form = document.getElementById('fit-check-form'), panel = document.getElementById('fit-result'); form.hidden = true; panel.hidden = false;
+      return form.getClientRects().length === 0 && panel.getBoundingClientRect().top - panel.parentElement.getBoundingClientRect().top < 60; })()`), `${where}: the reading stands at the top of the card`);
+    await send('Target.closeTarget', { targetId });
+    checked++;
+  }
+  // Without JavaScript: the line that says so, and no empty box.
+  {
+    const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
+    const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
+    await send('Page.enable', {}, sessionId);
+    await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true }, sessionId);
+    await send('Emulation.setScriptExecutionDisabled', { value: true }, sessionId);
+    events.length = 0;
+    await send('Page.navigate', { url: origin + '/fit-check' }, sessionId);
+    for (let i = 0; i < 100 && !events.some((e) => e.method === 'Page.loadEventFired' && e.sessionId === sessionId); i++) await new Promise((resolve) => setTimeout(resolve, 100));
+    const { root } = await send('DOM.getDocument', {}, sessionId);
+    const { nodeId } = await send('DOM.querySelector', { nodeId: root.nodeId, selector: '.gh-book-card' }, sessionId);
+    const { model } = await send('DOM.getBoxModel', { nodeId }, sessionId);
+    assert.ok(model.height > 60 && model.height < 200, `/fit-check without JavaScript: a card of ${model.height}px for one line`);
+    await send('Target.closeTarget', { targetId });
   }
   socket.close();
   console.log(`public look: apple.css last on ${pages.length} public pages; tokens, colours and logo pass; ${checked} page views in Chrome have no teal, no faint links and no layout shift`);
