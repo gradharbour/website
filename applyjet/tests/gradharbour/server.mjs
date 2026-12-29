@@ -150,7 +150,7 @@ const OPS = {
     sql.prepare('INSERT INTO engine_order_papers (order_id, candidate_id, ask_json) VALUES (?, ?, ?)').run(order, id, JSON.stringify({ ids: questions.map((_, n) => match + '-q' + (n + 1)) }));
   },
   async orderBack({ id }) { await site('DELETE', '/api/staff/engine/orders/' + id, owner); },
-  // Operations > Control > Writer's rules: a draft, and the owner publishes it (number: an earlier version again, 0 is the standard).
+  // Operations > Control > CV and prompts: a draft, and the owner publishes it (number: an earlier version again, 0 is the standard).
   async rules({ kind, text, number }) {
     const version = async () => (await site('GET', '/api/staff/writer-rules', owner)).kinds.find((one) => one.id === kind).version;
     if (number !== undefined) return site('POST', `/api/staff/writer-rules/${kind}/again`, owner, { version: await version(), number });

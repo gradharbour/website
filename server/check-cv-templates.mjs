@@ -4,9 +4,10 @@ import { readFile, readdir } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { crc32, deflateRawSync } from 'node:zlib';
 import { openBrowser } from '../scripts/browser-probe.mjs';
+import { cvStyles, layoutOf } from '../dist/staff-cv-draw.js';
 import worker from '../dist/server/index.js';
 
-// The templates of a CV (server/cv-templates.mjs, dist/staff-cv-templates.js, dist/staff-docx-look.js) and what a CV was made with: only values of the
+// The templates of a CV (server/cv-templates.mjs, dist/staff-cv-templates.js, dist/staff-cv-read.js) and what a CV was made with: only values of the
 // list, who may do what, the order in which values count, a template of another customer is refused, a CV keeps the look it was made with, the look of
 // a real Word file is read in the browser without its words, and a deleted customer takes their own templates along.
 
@@ -77,7 +78,20 @@ const tool = (id = 'nora') => call({}, '/api/agent/people/' + id, { headers: { .
     for (const [name, value] of Object.entries(flat)) assert.equal(looks[id][name], value, id + ': ' + name + ' is as in the tool');
   }
   assert.deepEqual(Object.keys(looks).sort(), Object.keys(own).sort());
-  console.log('Passed the looks: the website and the tool draw the same four.');
+  // The two layouts with short rows: every space, size and colour of a line is that of the tool.
+  const text = (await readFile(new URL('../applyjet/tools/docstyle.py', here), 'utf8')).replaceAll('\r\n', '\n'), SPACE = { tight: .75, normal: 1, airy: 1.4 };
+  for (const [name, first, look] of [['COMPANY', 'company', 'recruiter'], ['ROLE', 'role', 'gradharbour']]) {
+    const tool = JSON.parse(text.match(new RegExp('^' + name + ' = (\\{[\\s\\S]*?"rule": "\\w+"\\})', 'm'))[1].replace(/#.*$/gm, '').replace(/\(([^()]*)\)/g, '[$1]').replace(/([[{:,]\s*)\.(\d)/g, '$10.$2'));
+    for (const space of Object.keys(SPACE)) {
+      const layout = layoutOf({ ...looks[look], 'resume.space': space }), styles = cvStyles(layout), near = (one, two, what) => assert(Math.abs(one - two) < .051, name + ' ' + space + ' ' + what + ': ' + one + ' and ' + two);
+      assert.deepEqual([layout.first, layout.ink, layout.strong, layout.quiet, styles.h.under.colour], [first, tool.ink, tool.dark, tool.grey, tool.rule]);
+      near(layout.line, { tight: 1, normal: 1.15, airy: 1.3 }[space] * tool.line, 'lines');
+      near(layout.bulletAt + layout.bulletGap, tool.bullet[0], 'text of a bullet'); near(layout.bulletGap, tool.bullet[1], 'bullet');
+      near(styles.h.track, tool.track, 'letters of a heading'); near(styles.head.size, layout.heading + tool.head, 'line under the name');
+      for (const [kind, [before, after]] of Object.entries(tool.gap)) if (!['lp', 'li'].includes(kind)) { near(styles[kind].before, before * SPACE[space], kind + ' before'); near(styles[kind].after, after * SPACE[space], kind + ' after'); }
+    }
+  }
+  console.log('Passed the looks: the website and the tool draw the same five.');
 }
 
 // ---------- Rights and values ----------
@@ -87,6 +101,9 @@ let house, private_;
   for (const [values, why] of [[{ 'resume.font': 'Comic Sans MS' }, /"Font" is one of/], [{ 'schedule.max_per_run': 99 }, /./], [{ 'resume.template': 'modern' }, /./], [{ 'resume.size.body': '10' }, /"Size of the text"/], [{ 'gh.sections': ['summary'] }, /names each of these once/], [{ 'resume.limits.ats': 60 }, /./], [{ evil: '<b>' }, /./]])
     assert.match((await make(mate, { name: 'Bad', values }, 422)).error, why, JSON.stringify(values));
   for (const values of [null, [], 'x']) await make(mate, { name: 'Bad', values }, 422);
+  // How it is written goes to the AI, so it is held to what every prompt is held to.
+  for (const [text, why] of [['Write like Nora Byrne.', /How it is written: The name of a customer/], ['See https://example.com', /a link/], ['Ask nora@example.com', /email address/], ['Use gha_' + 'aB3'.repeat(15), /key or a password/], ['{tries} times', /filled in by nothing\.$/],
+    ['a'.repeat(901), /takes up to 900 characters/]]) assert.match((await make(mate, { name: 'Bad', values: { 'gh.style': text } }, 422)).error, why, text.slice(0, 40));
   await make(mate, { name: ' ' }, 422);
   await make(mate, { name: 'classic' }, 422);
   assert.match((await make(mate, { name: 'For Nora Byrne' }, 422)).error, /name of a customer/);
@@ -130,6 +147,11 @@ let house, private_;
   assert.notEqual((await tool()).settingsRev, now.settingsRev, 'the tool reads the settings again');
   assert.equal(await name(), 26);
   await settings('nora', { clear: ['resume.font'] });
+  // How it is written comes with the template and from nowhere else.
+  assert.equal(now.settings['gh.style'], undefined, 'a template that says nothing about it');
+  assert.match((await settings('nora', { settings: { 'gh.style': 'x' } }, 422)).error, /is not changed here/);
+  await send(mate, '/' + house, 'PUT', { version: find(await call(mate, PAGE), house).version, name: 'House style', values: { 'resume.font': 'Georgia', 'resume.size.name': 26, 'resume.sections.projects.on': false, 'gh.style': 'Bullets: 4 in the newest job.\nShort words.' } });
+  assert.deepEqual([(await tool()).settings['gh.style'], (await tool('theo')).settings['gh.style']], ['Bullets: 4 in the newest job.\nShort words.', undefined]);
   // One of another customer: not in their list, refused, for everybody too, and never copied.
   view = await call(mate, ENGINE('theo'));
   assert(!JSON.stringify(view).includes(private_) && !JSON.stringify(view).includes('Nora Byrne own'));
@@ -175,7 +197,7 @@ let cv, old;
   assert.equal((await call(mate, '/api/staff/cvs/' + cv)).made.edited, undefined);
   put('DELETE FROM application_cv_versions WHERE id IN (?, ?)', before.id, edited.id);
   const { made } = await call(mate, '/api/staff/cvs/' + cv);
-  assert.deepEqual([made.by, made.template, made.templateId, made.values['resume.font'], made.values['resume.size.name'], made.writer, made.own, made.open], ['tool', 'House style', house, 'Georgia', 26, { cv: 0, words: 0 }, 0, true]);
+  assert.deepEqual([made.by, made.template, made.templateId, made.values['resume.font'], made.values['resume.size.name'], made.values['gh.style'].split('\n')[1], made.writer, made.own, made.open], ['tool', 'House style', house, 'Georgia', 26, 'Short words.', { cv: 0, words: 0 }, 0, true]);
   assert.match((await call(mate, '/api/staff/writer-rules/cv/0')).text, /\S/, 'the standard text it was written with can be read');
   // It keeps the look it was made with, whatever happens to the template.
   await send(mate, '/' + house, 'PUT', { version: one('SELECT version FROM cv_templates WHERE id = ?', house).version, name: 'New house style', values: { 'resume.font': 'Arial' } });
@@ -218,9 +240,28 @@ const word = docx({ body: [p('Secret Person', { size: 44, bold: true, jc: 'cente
   head('Work Experience'), p('Chief Secret', { size: 23, bold: true }), p('Hidden Company', { size: 20 }), p('Did a thing of some length that stands in a list of things.', { extra: '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>' }), head('Education'), p('BSc of Things'), head('Skills'), p('One, two &amp; three'),
   '<w:tbl><w:tr><w:tc>' + p('In a table') + '</w:tc></w:tr></w:tbl><w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="850" w:left="1134" w:right="1134" w:bottom="850"/><w:cols w:num="2"/></w:sectPr>'].join('') });
 
+// ---------- A real PDF ----------
+// Made by hand: Helvetica, a teal line under each heading, the company first with its dates on the right, bullets over two lines, one drawn as a dot.
+function paper(...pages) {
+  const parts = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [' + pages.map((page, n) => (5 + n * 2) + ' 0 R').join(' ') + '] /Count ' + pages.length + ' >>', '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>', ...pages.flatMap((page, n) => ['<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.3 841.9] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ' + (6 + n * 2) + ' 0 R >>',
+      '<< /Length ' + Buffer.byteLength(page, 'latin1') + ' >>\nstream\n' + page + '\nendstream'])];
+  let out = '%PDF-1.4\n';
+  const places = parts.map((part, n) => { const place = out.length; out += (n + 1) + ' 0 obj\n' + part + '\nendobj\n'; return place; }), start = out.length;
+  out += 'xref\n0 ' + (parts.length + 1) + '\n0000000000 65535 f \n' + places.map((place) => String(place).padStart(10, '0') + ' 00000 n \n').join('') + 'trailer\n<< /Size ' + (parts.length + 1) + ' /Root 1 0 R >>\nstartxref\n' + start + '\n%%EOF\n';
+  return Buffer.from(out, 'latin1');
+}
+const say = (x, y, text, size = 10, font = 'F1', color = '0 0 0') => `${color} rg BT /${font} ${size} Tf 1 0 0 1 ${x} ${y} Tm (${text.replace(/[()\\]/g, '\\$&')}) Tj ET`, title = (y, text) => say(57, y, text, 12, 'F2', '0.082 0.486 0.557') + `\n0.082 0.486 0.557 rg 57 ${y - 4} 481 0.7 re f`;
+const BULLET = '\u0095'; // in the letters of Windows
+const liked = paper([say(57, 780, 'Secret Person', 24, 'F2'), say(57, 762, 'Galway | secret@example.org | 087 123 4567', 9), title(735, 'PROFILE'), say(57, 718, 'Ships reports that people read. Knows retail and transport from four years of work in both of them.'),
+  title(690, 'WORK EXPERIENCE'), say(57, 672, 'Hidden Company Ltd', 10.5, 'F2', '0.42 0.13 0.75'), say(470, 672, '2022 - 2026', 10), say(57, 659, 'Data Analyst', 10),
+  say(62, 645, BULLET), say(75, 645, 'Cut the month end from 3 days to 1 with a report that the whole finance team now opens on the first'), say(75, 633, 'morning of the month.'), say(62, 619, BULLET), say(75, 619, 'Built 14 dashboards for the shops.'),
+  '0 0 0 rg 63 608 3 3 re f', say(75, 606, 'Trained 5 new people in the tool.'), say(57, 588, 'Hidden Transport', 10.5, 'F2', '0.42 0.13 0.75'), say(470, 588, '2020 - 2022', 10), say(57, 575, 'Junior Analyst', 10), say(62, 561, BULLET), say(75, 561, 'Checked timetables against ticket data.'),
+  title(530, 'SKILLS'), say(57, 513, 'Tools:', 10, 'F2'), say(90, 513, 'Excel, SQL, Power BI, Python'), say(57, 500, 'Work:', 10, 'F2'), say(90, 500, 'reports, forecasts, stock')].join('\n'), [title(780, 'EDUCATION'), say(57, 763, 'BSc of Things, 2020')].join('\n'));
+
 // ---------- Files that are broken, on purpose or not ----------
 {
-  const { readLook } = await import('../dist/staff-docx-look.js'), { catalogue } = await call(mate, PAGE), read = (bytes) => readLook(new File([bytes], 'cv.docx'), catalogue);
+  const { readLook } = await import('../dist/staff-cv-read.js'), { catalogue } = await call(mate, PAGE), read = (bytes) => readLook(new File([bytes], 'cv.docx'), catalogue);
   await assert.rejects(read(Buffer.concat([Buffer.from('d0cf11e0a1b11ae1', 'hex'), Buffer.alloc(3000)])), /has a password or is an old Word file/, 'a file with a password is a Word file, and the page says what to do');
   await assert.rejects(read(docx({ body: p('x'.repeat(13 * 1024 * 1024)) })), /holds too much/, 'a small file that is huge when it is unpacked');
   await assert.rejects(read(docx({ body: '<w:sdt>'.repeat(60000) + p('Name') + '</w:sdt>'.repeat(60000) })), /The file is damaged/, 'words for a person, not those of the browser');
@@ -230,6 +271,8 @@ const word = docx({ body: [p('Secret Person', { size: 44, bold: true, jc: 'cente
     await read(docx({ whole: '<w:document><w:body>' + p('Name') + '</w:body></w:document>' + (name === 'a long name' ? '<' : '') + piece.repeat(name === 'a long value' ? 20 : 250000) })).catch(() => {});
     assert(performance.now() - start < 4000, name + ' that never ends took ' + Math.round(performance.now() - start) + ' ms');
   }
+  const moved = { slice: () => { throw Object.assign(new Error('x'), { name: 'NotReadableError' }); } };
+  await assert.rejects(readLook(moved, []), /changed or moved while it was read\. Choose it once more/);
   console.log('Passed the broken files: each one is refused in plain words, and none holds the page.');
 }
 
@@ -237,8 +280,8 @@ const browser = await openBrowser('cv-templates', { worker, env, people: { owner
 if (!browser) console.log('Skipped the pages: no Chrome on this computer.');
 else {
   try {
-    for (const [size, shape] of Object.entries({ desktop: { width: 1280, height: 900 }, phone: { width: 390, height: 844 } })) {
-      const small = size === 'phone', title = 'From Word ' + size;
+    for (const [size, shape] of Object.entries({ desktop: { width: 1280, height: 900 }, phone: { width: 390, height: 844 }, 'phone sideways': { width: 844, height: 390 }, 'tablet sideways': { width: 1024, height: 768 } })) {
+      const small = size === 'phone', title = 'From Word ' + size, count = one('SELECT COUNT(*) AS n FROM cv_templates').n;
       const page = await browser.open('mate', '/staff#control?view=rules&page=templates', shape);
       if (process.env.WIDE) await page.run("const wide = new CSSStyleSheet(); wide.replaceSync('* { letter-spacing: .45px !important; }'); document.adoptedStyleSheets = [...document.adoptedStyleSheets, wide]; 1");
       const fits = async (what) => {
@@ -252,6 +295,13 @@ else {
       // Not a Word file, then a damaged one, then the real one.
       await page.upload('.cvt-file', 'note.docx', Buffer.from('just some words that are no zip at all'));
       await page.sees('.cvt-word', 'This is not a Word file');
+      await page.upload('.cvt-file', 'broken.pdf', Buffer.from('%PDF-1.4 and then nothing'));
+      await page.sees('.cvt-word', 'This PDF could not be read.');
+      await page.upload('.cvt-file', 'scan.pdf', paper('0 0 0.5 rg 50 50 400 600 re f'));
+      await page.sees('.cvt-word', 'A picture of a CV cannot be read.');
+      // A file window that is closed without a file says "cancel" too. This window stays open.
+      await page.run("document.querySelector('.cvt-file').dispatchEvent(new Event('cancel', { bubbles: true })); 1");
+      assert.equal(await page.run("Boolean(document.querySelector('.cvt-dialog[open]'))"), true, 'the window stays');
       await page.upload('.cvt-file', 'big.docx', Buffer.alloc(2 * 1024 * 1024 + 1));
       await page.sees('.cvt-word', 'larger than 2 MB');
       const asked = page.requests.length;
@@ -259,7 +309,28 @@ else {
       await page.sees('.cvt-word', 'Taken from the file');
       const told = await page.text('.cvt-word');
       for (const words of ['Two columns', 'Tables', 'Font: Georgia', 'Size of the text: 10.5 pt', 'Size of the name: 22 pt', 'Margin left and right: 2 cm', 'Colour of the headings: Dark blue', 'Headings in capitals: Off', 'Order of the sections: Summary, Experience, Education, Skills', 'Name of "Summary": Profile']) assert(told.includes(words), words + ' in ' + told);
-      assert(!/Secret|Hidden|Galway|secret@/.test(await page.run('document.body.innerText')), 'no word of the person stands on the page');
+      const style = () => page.run("document.querySelector('.cvt-form textarea').value"), nobody = async () => assert(!/Secret|Hidden|Galway|secret@/.test(await page.run("document.body.innerText + [...document.querySelectorAll('textarea')].map((box) => box.value)")), 'no word of the person stands on the page');
+      assert.equal(await style(), 'Summary: 1 sentence, 17 words together, without "I".\nSkills: one list of about 3, without groups.\nThe jobs are told in sentences, not in bullets.');
+      await nobody();
+      // The same with a PDF, and only one half of it.
+      await page.upload('.cvt-file', 'cv.pdf', liked);
+      await page.sees('.cvt-word', 'Font: Helvetica');
+      const print = await page.text('.cvt-word');
+      for (const words of ['Paper: A4', 'Margin left and right: 2 cm', 'Size of the name: 24 pt', 'Size of the contact line: 9 pt', 'First line of a job: Company and dates', 'Spacing: Normal', 'Colour of the companies: Purple', 'Headings in capitals: On', 'Line under headings: On', 'Colour of the headings: Teal',
+        'Order of the sections: Summary, Experience, Skills, Education']) assert(print.includes(words), size + ': ' + words + ' in ' + print);
+      assert.equal(await style(), ['Length: 2 pages.', 'Summary: 2 sentences, 18 words together, without "I".', 'Skills: 2 named groups with about 4 skills each.', 'Bullets: 3 in the newest job, about 1 in each earlier one.',
+        'A bullet has mostly 5 to 7 words and ends with a full stop.', 'About 8 of 10 bullets have a number, and 5 of 10 bring it in the first five words.', 'A bullet begins with the verb.'].join('\n'));
+      await nobody();
+      const font = () => page.run("getComputedStyle(document.querySelector('.cvt-page').shadowRoot.querySelector('.name')).fontFamily");
+      assert.match(await font(), /Helvetica/);
+      await page.click('.cvt-word label', 'Its look');
+      assert.match(await font(), /Georgia/, 'the look from before, and how it is written stays');
+      assert.match(await style(), /2 pages/);
+      await page.click('.cvt-word label', 'How it is written');
+      assert.match(await style(), /^Summary: 1 sentence/);
+      await page.upload('.cvt-file', 'cv.docx', word);
+      await page.sees('.cvt-word', 'Font: Georgia');
+      await page.run("(() => { const box = document.querySelector('.cvt-form textarea'); box.value += '\\nShort and plain words.'; box.dispatchEvent(new Event('input', { bubbles: true })); })()");
       assert.deepEqual(page.requests.slice(asked).filter((line) => !/^GET \/api\/(live|staff\/(progress|live|news|notices|presence))/.test(line) && !/^GET /.test(line)), [], 'the file goes nowhere');
       await fits('the form');
       // Without a name nothing is saved. A changed value shows on the page beside it.
@@ -267,11 +338,14 @@ else {
       await page.sees('.cvt-dialog .cd-said', 'Give the template a name.');
       await page.type('.cvt-form input[type="text"]', title);
       await page.pick('.cvt-form [data-setting="resume.size.name"] select', '4');
-      assert.equal(await page.run("document.querySelector('.cvt-page').style.getPropertyValue('--name')"), '18');
+      assert.equal(await page.run("getComputedStyle(document.querySelector('.cvt-page').shadowRoot.querySelector('.name')).fontSize"), '24px', '18 points');
       await page.click('.cvt-dialog button', 'Save the template');
       await page.gone('.cvt-dialog');
       await page.sees('.cvt [data-template]', title);
       const saved = one('SELECT * FROM cv_templates WHERE name = ?', title), values = JSON.parse(saved.values_json);
+      assert.match(values['gh.style'], /Summary: 1 sentence[\s\S]*\nShort and plain words\.$/);
+      assert.match(await page.text('.cvt [data-template="' + saved.id + '"]'), /Look and how it is written/);
+      assert.equal(one('SELECT COUNT(*) AS n FROM cv_templates').n, count + 1);
       assert.deepEqual([values['resume.font'], values['resume.size.name'], values['resume.name_align'], values['resume.sections.summary.l'], values['gh.sections'].slice(0, 4)], ['Georgia', 18, 'center', 'Profile', ['summary', 'experience', 'education', 'skills']]);
       assert(!/Secret|Hidden|Galway/.test(JSON.stringify(saved)));
       // Escape asks when something was changed, and closes nothing else.

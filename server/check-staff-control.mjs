@@ -23,7 +23,8 @@ const SHOWN = ['schedule.days', 'schedule.slots'];
 for (const { key, by, home } of list.all) {
   const read = home === 'engine_settings' ? ["'", '"'].some((mark) => server.includes(mark + key + mark)) : new RegExp('\\b' + key + '\\b').test(server);
   // The note for the writer: the server keeps it out of the log and out of a copy, and does nothing with what it says.
-  if (key !== 'gh.note' && !SHOWN.includes(key)) assert.equal(read, by !== 'tool', key + (by === 'tool' ? ' is said to be the tool’s alone, and the server reads it' : ' is said to be read by the server'));
+  // How a CV is written (gh.style) stands in a CV template: the server hands it over from there and does nothing with it either (check-cv-templates.mjs).
+  if (!['gh.note', 'gh.style'].includes(key) && !SHOWN.includes(key)) assert.equal(read, by !== 'tool', key + (by === 'tool' ? ' is said to be the tool’s alone, and the server reads it' : ' is said to be read by the server'));
   // The names that are ours: the tool reads each of them itself. The others are its own (check-engine-link.mjs).
   if (by !== 'server' && key.startsWith('gh.')) assert(tool.includes(key), key + ' is read by the tool');
 }
@@ -213,7 +214,7 @@ try {
       if (size === 'phone') assert.deepEqual(await page.run("[...document.querySelectorAll('.d-sheet :is(button, select, input[type=text], .crm-check, .es-choice label)')].filter((item) => item.checkVisibility() && item.getBoundingClientRect().height < 43.5).map((item) => item.textContent + ' ' + item.getBoundingClientRect().height)"), [], label + ': 44 points');
     }
     assert.equal(await page.run("document.querySelectorAll('.d-sheet .es-head[data-setting=running]').length"), 1);
-    assert.deepEqual([...found, 'running'].sort(), list.all.filter((entry) => entry.who === 'ops').map((entry) => entry.key).sort(), 'each setting of a customer once in the sheet, none missing');
+    assert.deepEqual([...found, 'running'].sort(), list.all.filter((entry) => entry.who === 'ops' && entry.home !== 'cv_templates').map((entry) => entry.key).sort(), 'each setting of a customer once in the sheet, none missing');
     // Own value, and back to the shared one.
     await page.click('.d-sheet .cd-seg button', 'Search');
     await page.sees('.d-sheet [data-setting="schedule.min_fit"]', 'Own value');

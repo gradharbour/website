@@ -16,8 +16,8 @@ Tilia -> TIL, XYZ -> XYZ). If the file already exists for another company, add t
 letter (MHA). Second role at the same company: add a short tag (MH-SDR).
 Markdown: the builder prints the name and contact line itself: every line before the
 first '## ' heading is ignored ('# NAME' or a contact line in the .md never prints).
-One exception: 'Headline: ...' there prints under the name in the layout "company"
-(template "recruiter"), and in no other. '## ' sections; job =
+One exception: 'Headline: ...' there prints under the name in the layouts "company"
+(template "recruiter") and "role" ("gradharbour"), and in no other. '## ' sections; job =
 '**Designation**' line then 'Company | Location | Dates' line, then '- ' bullets.
 Everything after a '## Key Optimizations Summary' heading stays in the .md only.
 """
@@ -123,16 +123,18 @@ def read(lines):
     return out
 
 
-def _company(add, S, sections, headline, contact):
-    """The layout "company" (docstyle.COMPANY and dress): the same lines as build() in web/src/js/36_md_docx.js."""
-    L, rgb = docstyle.COMPANY, RGBColor.from_string
+def _rows(add, S, sections, headline, contact):
+    """The layouts "company" and "role" (docstyle.COMPANY, ROLE and dress): the same lines as build() in web/src/js/36_md_docx.js."""
+    L, rgb = S.rows, RGBColor.from_string
     ink, dark, grey, first, second = (rgb(x) for x in (L['ink'], L['dark'], L['grey'], S.color, S.color2))
     small, body = '  |  ', S.size['p']
     add('name', C.author(), dark, bold=True)
-    if headline:
+    if headline and S.company:
         rule(add('head', headline.upper(), first, bold=True, track=L['track']), S.color, 12, 3)
+    elif headline:
+        add('head', headline, first, bold=True)
     add('contact', contact, grey)
-    for title, lines in docstyle.dress(sections):
+    for title, lines in docstyle.dress(sections, 'company' if S.company else 'title'):
         p = add('h', title.upper() if S.caps else title, first, bold=True, track=L['track'])
         if S.rule:
             rule(p, L['rule'], space=3)
@@ -145,9 +147,9 @@ def _company(add, S, sections, headline, contact):
                 runs(p, small + middle, body, grey)
             if right:
                 runs(p, '\t' + right, body, grey)
-            if n == 0 and kind in ('co', 'proj'):  # the heading above has its own room
+            if n == 0 and kind in (('co', 'proj') if S.company else ('job', 'proj')):  # the heading above has its own room
                 p.paragraph_format.space_before = Pt(0)
-            elif kind == 'job' and lines[n - 1][0] != 'co':  # a job without a line for the company
+            elif S.company and kind == 'job' and lines[n - 1][0] != 'co':  # a job without a line for the company
                 p.paragraph_format.space_before = Pt(S.gap['co'][0])
             if kind == 'li':
                 p.paragraph_format.left_indent, p.paragraph_format.first_line_indent = Cm(L['bullet'][0]), Cm(-L['bullet'][1])
@@ -177,7 +179,7 @@ def build(md_name, role_name, company="", role="", page=None, relocate=False):
     def add(kind, text, color=BLACK, bold=False, track=0):
         p = d.add_paragraph(style='List Bullet') if kind == 'li' else d.add_paragraph()
         pf = p.paragraph_format
-        if kind in ('name', 'contact') and not S.left:
+        if kind in ('name', 'contact', *(['head'] if S.rows and not S.company else [])) and not S.left:
             p.alignment = WD_ALIGN_PARAGRAPH.CENTER
         pf.space_before, pf.space_after = (Pt(x) for x in S.gap[kind])
         # a heading stays with its first line, a job with its bullets, and the bullets of one job together
@@ -186,14 +188,14 @@ def build(md_name, role_name, company="", role="", page=None, relocate=False):
             blocks[-1][1].paragraph_format.keep_with_next = True
         pf.keep_together = True
         pf.widow_control = True
-        if kind in ('co', 'row'):
+        if kind in ('co', 'row', *(['job'] if S.rows else [])):
             pf.tab_stops.add_tab_stop(Cm(S.width - 2 * S.side), WD_TAB_ALIGNMENT.RIGHT)
         runs(p, text, S.size[kind], color, bold_all=bold, track=track)
         blocks.append((kind, p))
         return p
 
-    if S.company:
-        _company(add, S, sections, ours.headline(sections) if ours else docstyle.headline(text), docstyle.contact_line(relocate))
+    if S.rows:
+        _rows(add, S, sections, ours.headline(sections) if ours else docstyle.headline(text), docstyle.contact_line(relocate))
     else:
         add('name', C.display_name(), bold=True)
         if ours and ours.headline(sections):

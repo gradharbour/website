@@ -48,7 +48,7 @@ function cvWordFile({ name, title }, lines, layout) {
     const [id, label, level] = called[kind], normal = kind === 'p';
     const list = kind !== 'li' ? '' : layout.bullet ? '<w:numPr><w:numId w:val="1"/></w:numPr>' : '', indent = kind !== 'li' ? '' : layout.bullet ? `<w:ind w:left="${at + gap}" w:hanging="${gap}"/>` : `<w:ind w:left="${at}"/>`;
     const rules = style.over || style.under ? `<w:pBdr>${edge('top', style.over)}${edge('bottom', style.under)}</w:pBdr>` : '';
-    const tabs = ['co', 'row'].includes(kind) ? `<w:tabs><w:tab w:val="right" w:pos="${width}"/></w:tabs>` : '';
+    const tabs = cvTwo(layout).includes(kind) ? `<w:tabs><w:tab w:val="right" w:pos="${width}"/></w:tabs>` : '';
     return `<w:style w:type="paragraph"${normal ? ' w:default="1"' : ''}${/^(?:Normal|Title|Subtitle|Heading\d|ListBullet)$/.test(id) ? '' : ' w:customStyle="1"'} w:styleId="${id}"><w:name w:val="${label}"/>${normal ? '' : '<w:basedOn w:val="Normal"/>'}<w:qFormat/>`
       + `<w:pPr>${kind === 'h' ? '<w:keepNext/>' : ''}<w:keepLines/>${list}${rules}${tabs}<w:spacing w:before="${cvTwips(style.before)}" w:after="${cvTwips(style.after)}"/>${indent}${normal ? place(style.align) : `<w:jc w:val="${style.align === 'justify' ? 'both' : style.align}"/>`}`
       + `${level === undefined ? '' : `<w:outlineLvl w:val="${level}"/>`}</w:pPr><w:rPr>${look(style)}</w:rPr></w:style>`;
@@ -106,7 +106,7 @@ function cvTexFile({ name, title }, lines, layout) {
   const signs = { '•': '\\textbullet', '–': '\\textendash', '·': '\\textperiodcentered', '›': '\\guilsinglright', '»': '\\guillemotright' };
   // Each kind of line is a command, so the look can be changed at the top of the file. [space above], the words and, for a company or a school, the right side.
   const command = ([kind, style]) => {
-    const two = ['co', 'row'].includes(kind), bullet = kind === 'li';
+    const two = cvTwo(layout).includes(kind), bullet = kind === 'li';
     const indent = bullet ? `\\leftskip=${cm(layout.bulletAt + (layout.bullet ? layout.bulletGap : 0))} ` : '', sign = bullet && layout.bullet ? `\\llap{\\makebox[${cm(layout.bulletGap)}][l]{${signs[layout.bullet]}}}` : '';
     const words = `${size(style.size)}${style.bold ? '\\bfseries' : ''}${ink(style.colour)}${places[style.align]}${indent}\\noindent\\strut ${sign}${style.track ? '\\cvspaced{#2}' : '#2'}`;
     return `\\newcommand{\\${CV_TEX_NAMES[kind]}}[${two ? 3 : 2}][${cvRound(style.before)}]{\\par\\addvspace{#1pt}${style.over ? `${rule(style.over)}\\nobreak\\vskip ${pt(style.over.gap)}` : ''}%\n  {${words}${two ? `\\ifx&#3&\\else\\rightskip=0pt\\parfillskip=0pt\\hfill\\mbox{\\cvquiet{#3}}\\fi` : ''}\\strut\\par}%\n`
@@ -147,7 +147,7 @@ function cvTexFile({ name, title }, lines, layout) {
 \\newcommand{\\cvkeep}{\\global\\cvkepttrue} % the next line stays on the page of the one after it
 \\newcommand{\\cvend}[1]{\\ifcvkept\\nobreak\\fi\\global\\cvkeptfalse\\addvspace{#1pt}}
 \\newcommand{\\cvbar}{\\hspace{.5em}\\textbar\\hspace{.5em}}
-\\newcommand{\\cvquiet}[1]{{${layout.first === 'company' ? size(layout.text) : ''}${ink(layout.quiet)}#1}}
+\\newcommand{\\cvquiet}[1]{{${cvRows(layout) ? size(layout.text) : ''}${ink(layout.quiet)}#1}}
 ${Object.entries(styles).filter(([kind]) => used.has(kind)).map(command).join('\n')}
 
 \\begin{document}
@@ -155,7 +155,7 @@ ${Object.entries(styles).filter(([kind]) => used.has(kind)).map(command).join('\
   const body = lines.map((line) => {
     const style = styles[line.t], before = cvBefore(line, style, layout);
     const words = line.runs.map((run) => { const text = cvTexText(run.x), linked = run.href ? `\\href{${run.href.replace(/[\\{}%#]/g, (sign) => '\\' + sign)}}{${text}}` : text; return run.bold && !style.bold ? `\\textbf{${linked}}` : run.quiet ? `\\cvquiet{${linked}}` : linked; }).join('');
-    return (line.t === 'h' ? '\n' : '') + (line.keep ? '\\cvkeep' : '') + '\\' + CV_TEX_NAMES[line.t] + (before === style.before ? '' : `[${cvRound(before)}]`) + `{${words}}` + (['co', 'row'].includes(line.t) ? `{${line.right ? cvTexText(line.right) : ''}}` : '');
+    return (line.t === 'h' ? '\n' : '') + (line.keep ? '\\cvkeep' : '') + '\\' + CV_TEX_NAMES[line.t] + (before === style.before ? '' : `[${cvRound(before)}]`) + `{${words}}` + (cvTwo(layout).includes(line.t) ? `{${line.right ? cvTexText(line.right) : ''}}` : '');
   }).join('\n');
   return head + body + '\n\n\\end{document}\n';
 }

@@ -1,0 +1,4 @@
+- Proof: the line of the facts, or of what they told us, that the answer comes from, copied word for word. Several lines stand each on a line of its own. No answer goes without one.
+- The facts do not say it, or you are not sure: Answer: Unknown. A person is asked then. That is better than a guess.
+- The facts say what somebody has done, not what they have not done. So "No" is right only when what they told us says so, or for "Have you worked here before?" when no fact names this employer.
+- Of names, only this employer, the role and those in the facts. Nothing about pay, visas, health or moving house, and no email, phone number or link.

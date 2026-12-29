@@ -222,9 +222,12 @@ body.staff-page .cvt-word { display: grid; gap: 10px; }
 body.staff-page .cvt-word:empty { display: none; }
 body.staff-page .cvt-word h3 { margin: 0 0 4px; font: 600 14px/1.35 var(--font); }
 body.staff-page .cvt-word ul { margin: 0; }
+body.staff-page .cvt-word [data-tone="plain"] ul { display: block; padding: 0; }
+body.staff-page .cvt-word [data-tone="plain"] li { display: inline; }
+body.staff-page .cvt-word [data-tone="plain"] li:not(:last-child)::after { content: " \b7  "; color: var(--d-soft, var(--muted)); }
 body.staff-page .cvt-word [data-tone="warn"] { padding: 10px 12px; border-radius: 12px; background: var(--d-warn-soft); }
 body.staff-page .cvt-rows { display: grid; gap: 8px; }
-body.staff-page .cvt-rows .cd-fold { padding: 2px 14px; }
+body.staff-page :is(.cvt-rows, .cvt-form) > .cd-fold { padding: 2px 14px; }
 body.staff-page .cvt-save { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 0; background: var(--surface); }
 body.staff-page .cvt-one { display: grid; gap: 8px; width: min(100%, 640px); margin: 0 auto; }
 body.staff-page .cvs-template { justify-items: start; }

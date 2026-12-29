@@ -8,6 +8,7 @@
 //   - A default of null means "the look decides": the tool's look (resume.template) brings its own font, spacing and headings, and
 //     naming one here would undo the look. Such a setting is left out of the finished list until somebody chooses.
 //   - resume.template is one of the tool's looks or a template of ours (cv-templates.mjs). The tool gets the values of ours, never its id.
+//   - gh.style, how a CV is written, stands only in a template of ours (home 'cv_templates'): it comes from a CV that somebody likes, together with its look.
 //   - A saved value that is no longer one of the choices counts as not saved.
 // Each entry: key, label, group, kind ('choice' one of the choices, 'switch' on or off, 'list' several of the choices, 'order' all of the
 // choices in an order, 'number' min to max, 'text' up to max characters, 'hours' from and to), choices, standard (the default), who may change it ('ops' owners and admins, for one
@@ -71,11 +72,12 @@ const ENGINE_CATALOGUE = [
   engineOwn('cv', 'gh.summary', 'Summary', 'choice', 40, { choices: engineChoices([40, 50], ' words') }),
   engineOwn('cv', 'gh.skills', 'Skill groups', 'choice', 3, { choices: engineChoices([3, 4]) }),
   engineOwn('cv', 'gh.bullets', 'Bullets', 'choice', 'full', { template: true, choices: [{ value: 'full', label: 'Full' }, { value: 'short', label: 'Short' }] }),
+  engineOwn('cv', 'gh.style', 'How it is written', 'text', '', { template: true, home: 'cv_templates', max: 900 }),
   engineOwn('cv', 'resume.limits.ats', 'Lowest ATS score', 'choice', ENGINE_ATS_LOWEST, { choices: engineSteps(ENGINE_ATS_LOWEST, 85, 5), hint: 'A CV with a lower score is not accepted.', by: 'both' }),
   engineOwn('cv', 'resume.limits.aim', 'Goal of the ATS score', 'choice', 85, { choices: engineSteps(80, 95, 5), by: 'both' }),
   engineOwn('cv', 'gh.audit', 'Own check of the CV', 'choice', 80, { choices: engineChoices([80, 85]) }),
   engineOwn('cv', 'resume.limits.keywords', 'Words of the advert', 'choice', 95, { choices: engineChoices([90, 95, 100], ' %'), hint: 'Counted only over words the facts of the customer prove' }),
-  engineOwn('cv', 'resume.template', 'Template', 'choice', 'classic', { choices: [{ value: 'classic', label: 'Classic' }, { value: 'modern', label: 'Modern' }, { value: 'compact', label: 'Compact' }, { value: 'recruiter', label: 'Recruiter' }], by: 'both' }),
+  engineOwn('cv', 'resume.template', 'Template', 'choice', 'gradharbour', { choices: [{ value: 'gradharbour', label: 'GradHarbour' }, { value: 'classic', label: 'Classic' }, { value: 'modern', label: 'Modern' }, { value: 'compact', label: 'Compact' }, { value: 'recruiter', label: 'Recruiter' }], by: 'both' }),
   engineOwn('letter', 'gh.letter', 'Cover letter', 'choice', 'asked', { choices: [{ value: 'asked', label: 'When asked for' }, { value: 'always', label: 'Always' }, { value: 'never', label: 'Never' }] }),
   engineOwn('letter', 'gh.follow_days', 'Follow up after', 'choice', 7, { choices: [...engineChoices([5, 7, 10, 14], ' days'), { value: 'never', label: 'Never' }], by: 'server' }),
   engineOwn('letter', 'gh.note', 'Notes for the writer', 'text', '', { max: 600 }),
@@ -90,8 +92,8 @@ const ENGINE_CATALOGUE = [
   engineOwn('look', 'resume.heading_caps', 'Headings in capitals', 'switch', null),
   engineOwn('look', 'resume.heading_line', 'Line under headings', 'switch', null),
   engineOwn('look', 'resume.color', 'Colour of the headings', 'choice', null, { choices: ENGINE_COLOURS }),
-  engineOwn('look', 'resume.layout', 'First line of a job', 'choice', null, { choices: [{ value: 'title', label: 'Job title' }, { value: 'company', label: 'Company' }] }),
-  engineOwn('look', 'resume.color2', 'Colour of the companies', 'choice', null, { choices: ENGINE_COLOURS, hint: 'Only where the company stands first' }),
+  engineOwn('look', 'resume.layout', 'First line of a job', 'choice', null, { choices: [{ value: 'title', label: 'Job title' }, { value: 'role', label: 'Job title and dates' }, { value: 'company', label: 'Company and dates' }] }),
+  engineOwn('look', 'resume.color2', 'Colour of the companies', 'choice', null, { choices: ENGINE_COLOURS, hint: 'Where the dates stand in the first line of a job' }),
   ...ENGINE_SECTIONS.filter((entry) => entry.part),
   engineOwn('sections', 'gh.sections', 'Own order', 'order', null, { choices: [['summary', 'Summary'], ['skills', 'Skills'], ['experience', 'Experience'], ['projects', 'Projects'], ['education', 'Education'], ['certifications', 'Certifications']]
     .map(([value, label]) => ({ value, label })), hint: 'Counts before "Order of sections" under CV' }),
@@ -114,6 +116,7 @@ const cvLook = (font, [name, contact, heading, job, company, body], [top, side],
   'resume.size.heading': heading, 'resume.size.job': job, 'resume.size.company': company, 'resume.margin.top': top, 'resume.margin.side': side, 'resume.space': space, 'resume.name_align': align,
   'resume.heading_caps': caps, 'resume.heading_line': line, 'resume.color': color, 'resume.layout': layout, 'resume.color2': color2 });
 const CV_LOOKS = {
+  gradharbour: cvLook('Calibri', [22, 9.5, 11.5, 11, 10.5, 10.5], [1.4, 1.6], 'normal', 'left', true, true, '1F3864', 'role', '1F3864'),
   classic: cvLook('Calibri', [20, 9.5, 12, 11, 10, 10.5], [1.5, 1.7], 'normal', 'center', true, true, '000000'),
   modern: cvLook('Arial', [20, 9, 12, 10.5, 9.5, 9.5], [1.5, 1.8], 'normal', 'left', false, true, '000000'),
   compact: cvLook('Calibri', [16, 9, 11, 10.5, 9.5, 10], [1.2, 1.4], 'tight', 'center', true, true, '000000'),
@@ -121,6 +124,7 @@ const CV_LOOKS = {
 };
 const ENGINE_BY_KEY = new Map(ENGINE_CATALOGUE.map((entry) => [entry.key, entry]));
 const engineCustomerKeys = ENGINE_CATALOGUE.filter((entry) => entry.home === 'engine_settings');
+const ENGINE_SETTABLE = ENGINE_CATALOGUE.filter((entry) => entry.home !== 'cv_templates'); // what the pages of the settings show
 const engineTeamKeys = ENGINE_CATALOGUE.filter((entry) => entry.home === 'crm_settings.engine');
 
 // ---------- One value ----------
@@ -192,6 +196,7 @@ function engineMerge(shared, own, templates = []) {
     if (value !== null) merged[entry.key] = value;
   }
   merged['resume.template'] = template ? 'classic' : id;
+  if (template?.values['gh.style']) merged['gh.style'] = template.values['gh.style'];
   merged['resume.limits.aim'] = Math.max(merged['resume.limits.aim'], merged['resume.limits.ats']);
   return merged;
 }

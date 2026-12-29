@@ -35,12 +35,12 @@ function template(pane) {
     const group = (label, keep) => { const list = entry.choices.filter(keep); return list.length ? el('optgroup', { label }, list.map((one) => el('option', { value: one.value, text: one.label }))) : null; };
     const ours = (one) => String(one.value).startsWith('own-');
     const select = el('select', { disabled: model.deleting, onchange: () => (select.value ? use({ settings: { [entry.key]: select.value } }, 'Saved. The next CV has this template.') : use({ clear: [entry.key] }, 'Saved. The template for everybody counts.')) },
-      el('option', { value: '', text: 'As for everybody (' + name(model.shared[entry.key] ?? 'classic') + ')' }), group('Looks of the tool', (one) => !ours(one)), group('Our templates', (one) => ours(one) && !one.own), group('Only for this customer', (one) => one.own));
+      el('option', { value: '', text: 'As for everybody (' + name(model.shared[entry.key] ?? entry.standard) + ')' }), group('Looks of the tool', (one) => !ours(one)), group('Our templates', (one) => ours(one) && !one.own), group('Only for this customer', (one) => one.own));
     select.value = now;
-    box.replaceChildren(el('label', { class: 'cvs-search' }, 'Template for the next CVs', select), ...(model.deleting ? [] : [el('button', { type: 'button', class: 'gh-link-button', text: 'New template for this customer', onclick: async () => {
-      try { await (await import('/staff-cv-templates.js')).newTemplate({ customer: { id: pane.id, name: model.customer.name }, saved: (id) => use({ settings: { [entry.key]: id } }, 'Saved. The next CV has this template.') }); }
+    box.replaceChildren(el('label', { class: 'cvs-search' }, 'Template for the next CVs', select), ...(model.deleting ? [] : [...[['New template for this customer', false], ['Add an inspiration CV', true]].map(([text, file]) => el('button', { type: 'button', class: 'gh-link-button', text, onclick: async () => {
+      try { await (await import('/staff-cv-templates.js')).newTemplate({ customer: { id: pane.id, name: model.customer.name }, file, saved: (id) => use({ settings: { [entry.key]: id } }, 'Saved. The next CV has this template.') }); }
       catch (error) { tell(error.message, true); }
-    } })]), said);
+    } }))]), said);
   }
   return later(() => pane.ask('engine'), (model) => { draw(model); return box; }, 'the template');
 }

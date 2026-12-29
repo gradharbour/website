@@ -49,7 +49,7 @@ async function formAiAsk(db, session, asks, at = now()) {
 // What the computer reads: the questions that are still open, and what the answers may come from. Put together when it asks, so nothing of it is kept twice.
 async function formAiPage(db, order, ids) {
   const [[role], questions, before] = (await batch(db, [
-    stmt(db, `SELECT m.role, m.company, substr(a.body, 1, 20000) AS advert, f.confirmed_text AS facts FROM matches m LEFT JOIN role_adverts a ON a.match_id = m.id LEFT JOIN customer_facts f ON f.candidate_id = m.candidate_id
+    stmt(db, `SELECT m.role, m.company, substr(a.body, 1, 20000) AS advert, f.confirmed_text AS facts, ${WRITER_FORM_SQL} AS rules FROM matches m LEFT JOIN role_adverts a ON a.match_id = m.id LEFT JOIN customer_facts f ON f.candidate_id = m.candidate_id
       WHERE m.id = ?1 AND m.candidate_id = ?2`, order.matchId, order.candidateId),
     stmt(db, 'SELECT id, question, kind, options_json FROM form_questions WHERE match_id = ?1 AND answered_at IS NULL AND id IN (SELECT value FROM json_each(?2)) ORDER BY asked_at, rowid', order.matchId, JSON.stringify(ids)),
     // What people of the team said for this customer's forms, the newest answer to each question. Not what the AI said itself.
@@ -59,7 +59,8 @@ async function formAiPage(db, order, ids) {
   const saved = [['Highest education', education], ['School or university', school], ['Field of study', subject], ['Year of the degree', year],
     ['Languages', languages.map((one) => (one?.language ? one.language + (one.level ? ' (' + one.level + ')' : '') : '')).filter(Boolean).join(', ')]].filter(([, answer]) => answer);
   const told = before.filter(({ question, kind }) => formForAi({ key: 'w:', question, kind: kind === 'date' ? 'date' : 'text' }));
-  return { role: role?.role || '', company: role?.company || '', advert: role?.advert || '', facts: role?.facts || '',
+  // rules: what an owner published under CV and prompts > Answers in forms. Without it the tool's own text counts.
+  return { role: role?.role || '', company: role?.company || '', advert: role?.advert || '', facts: role?.facts || '', ...(role?.rules ? { rules: role.rules } : {}),
     known: [...saved.map(([question, answer]) => ({ question, answer: String(answer) })), ...told.map(({ question, answer }) => ({ question, answer }))],
     questions: questions.map((row) => ({ id: row.id, question: row.question, kind: row.kind, options: formOptions(row) })) };
 }

@@ -13,7 +13,7 @@ The one resume prompt is `prompts/resume_prompt.md` (read it with `python tools/
 
 ## Structure (details in the prompt)
 
-- No headline line under the contact details, except in the look with the company first (template Recruiter): `python tools/docstyle.py` says which look is on, and section 14.1 of the prompt has its shape. No name or contact line in the .md: the builder prints them from the profile.
+- No headline line under the contact details, except in the looks GradHarbour and Recruiter: `python tools/docstyle.py` says which look is on, and section 14.1 of the prompt has its shape. No name or contact line in the .md: the builder prints them from the profile.
 - Summary, Key Skills groups, bullets per job, education wording and certifications: exactly as the prompt says.
 - Bullets in X-Y-Z form ("Accomplished X, as measured by Y, by doing Z"): plain verbs, numbers over adjectives, no action verb more than twice, 12-28 words, at least 60% with a true number, no duty openers ("Responsible for", "Helped").
 - Projects: only projects relevant to this JD, 0-3 one-line projects from `profile/projects_certs.md`. Direct and Strong first, at most 3; Supporting only to reach 2 and only if it still proves a JD word; never Irrelevant; no projects section when nothing fits. Never add a project because it is a usual pick for the job family. Pick with `python tools/applyjet.py projects jobs/jd_<Company>_<Role>.txt`; the gates check it with `python tools/pick_projects.py <jd> --check <md>` (must print `PROJECT CHECK: clean`).

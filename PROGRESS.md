@@ -203,3 +203,14 @@ Update this checkpoint with branch, commit, test evidence, open questions and PR
 - Off until a founder's written OK: `windowLive`, forms of real customers in the window. GPT, Grok and Gemini work with made-up customers only until their makers stand on the privacy notice.
 - Found and corrected on the way: a live view that stayed on "Ready to submit" after Submit; a person at the computer who saw only in one place that somebody looks; an answer from Operations that the window called its own; a window that went on with real forms after the switch went off; a computer that fell asleep while a form waited for somebody with a phone; a customer whose browser was deleted only in part when Chrome still held a file. Tried once with visible windows on Windows 11, one of them minimised.
 - Not tried: a real iPhone, iPad or Mac; a real key of OpenAI, xAI or Google and a real local model (all had stand-ins); two devices in different networks.
+
+## 29 December 2026: CV template, prompts and inspiration CVs, and the program installed on a real laptop
+
+- Asked for by Akshay: change the CV template and the prompts, add a CV that one likes as inspiration, make ApplyJet's template the best it can be, and test installing on this laptop. Branch `akshay/applyjet-resume`, on top of `akshay/applyjet-any-ai`. Migration `0070` (two new tables, add-only): export the live database first.
+- **Template:** a fifth look, **GradHarbour**, is the standard for every new CV of a customer without a template of their own: job title first with its dates, then the employer and the place, dark blue headings, one column. The tool, the window Layout and the PDF draw it from the same measures. CVs that are there stay as they are.
+- **Prompts:** Control > CV and prompts has a fifth text, "Answers in forms", with drafts, versions and a founder who publishes. What no text can change stands under each, now also for forms.
+- **Inspiration CV:** a Word file or a PDF is read in the browser and never sent. Its look and how it is written are taken, never its words or whose it is.
+- **In the ApplyJet window:** the card "CV and prompts" shows all of it and opens the right page of Operations.
+- **Installing:** `scripts/try-install.mjs` passed on Windows 11 from the line in Operations to removing it ([COMPUTERS.md](docs/COMPUTERS.md#tried-on-a-real-computer)).
+- Found and corrected on the way: Cancel in the file picker closed the whole template; the window Layout could end a page earlier than the PDF; the window stayed open while the program was removed; removing ended with an error line; three test files and the made-up phone numbers of the window were on no list of the updater, so the next ApplyJet would have been stopped there.
+- Not tried: Microsoft Word itself (the files were read back and turned into PDFs by other programs), CVs made by Word, Canva and LaTeX of real people, a Mac.

@@ -270,6 +270,29 @@ await look({ offer: 'v=0 phone' }, 409);
 assert.equal((await forms()).forms.find((item) => item.id === id).on, false);
 assert.equal((await call('/api/staff/window/next')).count, 0, 'no alert for a window that is closed');
 
+// ---------- What the AI writes by ----------
+{
+  const writing = (person, status, by) => agent('/writing' + (person ? '?person=' + person : ''), undefined, status, by);
+  const { template, prompts } = await writing('ada');
+  assert.deepEqual(template, { name: 'GradHarbour', mine: false, style: '' });
+  assert.deepEqual(prompts.map(({ id, label, number }) => [id, label, number]), [['advert', 'Reading an advert', 0], ['cv', 'CV', 0], ['letter', 'Letter', 0], ['words', 'Human wording', 0], ['form', 'Answers in forms', 0]]);
+  assert.ok(prompts.every((item) => item.text.length > 200));
+  // A template of a customer's own and a published prompt. Drafts stay in Operations.
+  const { id: own } = await call('/api/staff/cv-templates', post({ name: 'Ada her own', customer: 'ada', values: { 'gh.style': 'Bullets: 4 in the newest job.' } }), 201);
+  put('engine_settings', { candidate_id: 'ada', settings_json: JSON.stringify({ 'resume.template': own }), version: 1, updated_by: 'olga@example.com', updated_at: at });
+  put('writer_rules', { kind: 'cv', text: '- Short.', number: 3, draft: '- A draft.', version: 4, updated_by: 'olga@example.com', updated_at: at });
+  put('writer_texts', { kind: 'form', draft: '- Another draft.', version: 1, updated_by: 'olga@example.com', updated_at: at });
+  const now = await writing('ada');
+  assert.deepEqual([now.template, now.prompts[1]], [{ name: 'Ada her own', mine: true, style: 'Bullets: 4 in the newest job.' }, { id: 'cv', label: 'CV', text: '- Short.', number: 3 }]);
+  assert.deepEqual([now.prompts[4].number, JSON.stringify(now).includes('draft')], [0, false]);
+  for (const who of ['ben', '']) assert.ok(!JSON.stringify(await writing(who)).includes('Ada'), 'nobody else hears of it');
+  await writing('nobody', 404);
+  run("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'ben'"); await writing('ben', 404);
+  run("UPDATE application_permissions SET mode = 'active' WHERE candidate_id = 'ben'");
+  for (const method of ['POST', 'PUT']) assert.ok([404, 405].includes((await ask('/api/agent/window/writing', { method, data: {}, headers: { authorization: 'Bearer ' + key } })).status), 'a computer only reads it');
+  assert.equal((await ask('/api/agent/window/writing', { headers: {} })).status, 401);
+}
+
 // ---------- What goes, goes ----------
 await tell([form(), { ...real(), form: 'a-2' }]);
 run('UPDATE window_forms SET seen_at = ?', minutes(-25 * 60));

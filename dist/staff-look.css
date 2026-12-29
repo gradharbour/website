@@ -238,7 +238,7 @@ body.staff-page .d-card .s-lines > li + li::before { border-color: var(--cg-hair
   html body.staff-page .lk-refresh::before { margin: 0; font-size: 21px; }
   /* What stands at the foot of the window stands over the bar of a phone. */
   body.staff-page { --lk-foot: calc(82px + env(safe-area-inset-bottom)); }
-  html body.staff-page :is(.ct-bulk, .aq-bar, .jf-bar, .wk-bar, .cvt-save, .s-pipeline .d-bulk, #cd-bar):not(.s-see-bar) { bottom: var(--lk-foot); }
+  html body.staff-page :is(.ct-bulk, .aq-bar, .jf-bar, .wk-bar, .cvt-save:not(.cvt-dialog *), .s-pipeline .d-bulk, #cd-bar):not(.s-see-bar) { bottom: var(--lk-foot); }
   html body.staff-page .d-toasts { inset: auto 12px var(--lk-foot) 12px; max-width: none; }
   html body.staff-page .s-see-bar { bottom: var(--lk-foot); }
   html body.staff-page.is-seeing :is(.wk-bar:not(.s-see-bar), .aq-bar, .d-toasts) { bottom: calc(var(--lk-foot) + 66px); }

@@ -46,7 +46,7 @@ python scripts/mail-rules.py <that folder>
 |---|---|---|
 | A setting that the team should set | One entry in `ENGINE_CATALOGUE` (`server/engine-settings.mjs`), and its name in `test_catalogue` | The tool uses its own standard |
 | A check of a CV | `CHECKS` in `dist/staff-cv-panel.js`, its plain name | The window of the CV shows the name as the tool sends it |
-| A rule for the writer | The standard texts in `applyjet/gradharbour/rules/writer/` | The team can write it in Control > Writer's rules |
+| A rule for the writer | The standard texts in `applyjet/gradharbour/rules/writer/` | The team can write it in Control > CV and prompts |
 | A source of jobs | Nothing, or `allow.txt` for a new file | |
 
 A setting that only one side knows is no error. Control shows it with its plain name and the note "new", and a tool that is older says in one

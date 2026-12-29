@@ -177,7 +177,7 @@ async function engineNews(db) {
   return { unknown, more };
 }
 // Our list with the tools that do not know a setting yet beside it.
-const engineListed = (news, list = ENGINE_CATALOGUE) => (news.unknown.size ? list.map((entry) => (news.unknown.has(entry.key) ? { ...entry, unknownTo: news.unknown.get(entry.key) } : entry)) : list);
+const engineListed = (news, list = ENGINE_SETTABLE) => (news.unknown.size ? list.map((entry) => (news.unknown.has(entry.key) ? { ...entry, unknownTo: news.unknown.get(entry.key) } : entry)) : list);
 
 // ---------- POST /api/agent/beat ----------
 // Two calls besides the key: one batch reads what is known now, one puts everything in place and reads back what holds.

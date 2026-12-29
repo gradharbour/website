@@ -9,6 +9,8 @@
 //   GET  /api/agent/window                          { live, people: [{ id, roles: [{ id, company, role, url }] }] }, the real roles that are ready
 //   POST /api/agent/window/roles/:matchId/open      takes the role and gives what goes into its form
 //   GET  /api/agent/window/roles/:matchId/cv|letter the file
+//   GET  /api/agent/window/writing[?person=id]      { template: { name, mine, style }, prompts: [{ id, label, text, number }] }: what the AI writes by for this
+//                                                   customer, or for everybody. The window shows it. It is changed in Operations, never with a computer's key
 //   POST /api/agent/window/forms                    { forms: [what changed], looks: [{ id, answer or no }] } -> { answers, looks, refused }
 // The team (owners and admins):
 //   GET  /api/staff/window                          { forms, live }
@@ -172,11 +174,24 @@ async function windowFile(env, agent, matchId, kind) {
   return new Response(bytes, { headers: { 'Content-Type': file.contentType || 'application/pdf', 'Cache-Control': 'no-store' } });
 }
 
+// What the AI writes by: the CV template that counts for this customer, how it is written, and the five prompts as an owner published them.
+async function windowWriting(db, id) {
+  const { one, list } = readTogether(db);
+  const [person, shared, own, templates, prompts] = await Promise.all([
+    id === null ? {} : one(`SELECT c.id FROM candidates c JOIN application_permissions p ON p.candidate_id = c.id WHERE c.id = ? AND p.mode = 'active' AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = c.id)`, id),
+    one("SELECT value FROM crm_settings WHERE key = 'engine'"), one('SELECT settings_json AS json FROM engine_settings WHERE candidate_id = ?', id), list(CV_TEMPLATES_OF, id), writerRulesView(db)]);
+  if (!person) fail(404, 'This customer is not on the list any more.');
+  const chosen = engineTemplate(engineShared(shared?.value), engineParse(own?.json), templates.map(cvTemplateRow));
+  return json({ template: { name: chosen.template?.name ?? cvLookName(chosen.id), mine: chosen.mine, style: chosen.template?.values['gh.style'] || '' },
+    prompts: prompts.kinds.map(({ id: kind, label, text, number, standard }) => ({ id: kind, label, text, number: standard ? 0 : number })) });
+}
+
 async function windowAgentRoute(request, env, url, agent) {
   const { pathname } = url, method = request.method;
   if (pathname !== '/api/agent/window' && !pathname.startsWith('/api/agent/window/')) return null;
   if (!agent.holder) fail(403, 'Only the key of a teammate’s computer does this.');
   if (pathname === '/api/agent/window' && method === 'GET') return windowWork(env, agent);
+  if (pathname === '/api/agent/window/writing' && method === 'GET') return windowWriting(env.DB, url.searchParams.get('person'));
   if (pathname === '/api/agent/window/forms' && method === 'POST') return windowTold(request, env, agent);
   const role = pathname.match(/^\/api\/agent\/window\/roles\/([^/]+)\/(open|cv|letter)$/);
   if (role?.[2] === 'open' && method === 'POST') return windowOpen(env, agent, decodePath(role[1]));

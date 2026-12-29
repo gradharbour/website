@@ -1,12 +1,16 @@
-// The look of a CV out of a Word file (.docx), read in this browser: "Read a Word file" in a template (staff-cv-templates.js). The file is not sent
-// anywhere and nothing of its words is kept. What comes out are values of the settings a template has, each one a choice of its list.
-//   readLook(file, catalogue)   -> { values, found: [text], lost: [text] }. Throws an error with words for the page when it cannot be read.
+// A CV that somebody likes, a Word file (.docx) or a PDF, read in this browser: "Add an inspiration CV" and "Read a CV you like" in a template
+// (staff-cv-templates.js). The file is not sent anywhere and nothing of its words is kept. What comes out is its look, as values of the settings a template has,
+// each one a choice of its list, and how it is written, as a text of what was counted in it: how many bullets, how long, how many with a number.
+//   readLook(file, catalogue)   -> { values, found: [text], lost: [text], style: text }. Throws an error with words for the page when it cannot be read.
 // A .docx is a zip with XML in it. The page forbids scripts to turn text into a document (Trusted Types), so the XML is read by a few lines of our own.
+// A PDF is read by the site's PDF reader (staff-pdf-lines.js).
 export const MOST = 2 * 1024 * 1024; // of the file
+const MOST_PDF = 5 * 1024 * 1024;
 const MOST_PART = 12 * 1024 * 1024; // of one part once it is unpacked, so a small file cannot fill the memory
-const NOT_WORD = 'This is not a Word file (.docx). Open it in Word and save it as .docx first.';
+const NOT_WORD = 'This is not a Word file (.docx) or a PDF. Open it in Word and save it as .docx first.';
 const LOCKED = 'This file has a password or is an old Word file (.doc). Open it in Word, take the password away and save it as .docx.';
 const DAMAGED = 'The file is damaged. Open it in Word, save it again and try once more.';
+const NO_WORDS = 'There are no words in this file, so there is no look to read. A picture of a CV cannot be read.';
 const problem = (text) => Object.assign(new Error(text), { told: true });
 
 // ---------- The zip ----------
@@ -107,8 +111,8 @@ function looks(styles, theme) {
       shares.push(mine);
     }
     // The look of most of its letters.
-    const words = shares.map((one) => one.text).join(''), most = shares.sort((a, b) => b.text.trim().length - a.text.trim().length)[0];
-    return { ...out, ...most, bold: shares.some((one) => one.bold), text: words.replace(/\s+/g, ' ').trim() };
+    const words = shares.map((one) => one.text).join(''), first = shares.find((one) => one.text.trim())?.size, most = shares.sort((a, b) => b.text.trim().length - a.text.trim().length)[0];
+    return { ...out, ...most, first, bold: shares.some((one) => one.bold), text: words.replace(/\s+/g, ' ').trim() };
   };
 }
 
@@ -120,16 +124,79 @@ const SERIF = /serif|roman|garamond|georgia|cambria|book|baskerville|palatino|ce
 const most = (list) => { const count = new Map(); for (const [value, weight] of list) count.set(value, (count.get(value) || 0) + weight); return [...count].sort((a, b) => b[1] - a[1])[0]?.[0]; };
 const round = (value) => Math.round(value * 10) / 10;
 const rgb = (hex) => [0, 2, 4].map((at) => parseInt(hex.slice(at, at + 2), 16));
+const YEAR = /\b(?:19|20)\d\d\b/, TITLE = /\b(?:manager|engineer|analyst|assistant|developer|executive|officer|specialist|consultant|coordinator|administrator|director|designer|nurse|teacher|accountant|representative|associate|intern|lead|scientist|technician|advis[eo]r|supervisor|architect|chef|driver|operator|clerk|agent|carer|worker|recruiter|buyer|planner)\b/i;
+
+// ---------- How it is written: only what can be counted, never a word of the file ----------
+const VERBS = /^(?:\w{3,}ed|led|built|grew|won|ran|cut|made|wrote|set|sold|taught|kept|drove|brought|took|held|found|gave|oversaw|spoke|\w{4,}(?:es|s))\b/i;
+const wordsIn = (text) => text.split(/\s+/).filter((word) => /[\p{L}\d]/u.test(word)).length;
+const middle = (list) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)];
+const tenths = (list, test) => Math.round(list.filter(test).length / list.length * 10);
+const some = (count, one, several = one + 's') => count + ' ' + (count === 1 ? one : several);
+function writing(told, heads, pages) {
+  const parts = new Map(), notes = [];
+  let at = null;
+  for (const line of told) { const head = heads.find((one) => one.text === line.text); if (head) at = head.id; else if (at) parts.set(at, [...(parts.get(at) || []), line]); }
+  const own = (id) => parts.get(id) || [], bullet = (line) => line.list || /^[\u2022\u25aa\u25cf\u25e6\uf0b7]/.test(line.text);
+  if (pages) notes.push('Length: ' + some(pages, 'page') + '.');
+  const about = own('summary');
+  if (about.length) {
+    const text = about.map((line) => line.text).join(' ');
+    notes.push('Summary: ' + (about.filter(bullet).length > 1 ? some(about.length, 'bullet') : some((text.match(/[.!?](?=\s|$)/g) || [1]).length, 'sentence')) + ', ' + wordsIn(text) + ' words together' + (/\b(?:I|my)\b/.test(text) ? ', written as "I".' : ', without "I".'));
+  } else if (heads.length) notes.push('No summary at the top.');
+  const skills = own('skills'), groups = skills.filter((line) => /^[^:]{2,40}:\s*\S/.test(line.text)), items = (text) => text.replace(/^[^:]*:/, '').split(/[,;|\u2022\u00b7]/).filter((one) => one.trim()).length;
+  if (groups.length > 1) notes.push('Skills: ' + groups.length + ' named groups with about ' + middle(groups.map((line) => items(line.text))) + ' skills each.');
+  else if (skills.length) notes.push('Skills: one list of about ' + (skills.length > 3 && skills.every((line) => items(line.text) < 2) ? skills.length : items(skills.map((line) => line.text).join(', '))) + ', without groups.');
+  // The bullets of each job: those that follow each other.
+  const jobs = [];
+  let before = false;
+  for (const line of own('experience')) { const now = bullet(line); if (now) { if (!before) jobs.push([]); jobs.at(-1).push(line.text); } before = now; }
+  const all = jobs.flat(), long = all.map(wordsIn).sort((a, b) => a - b);
+  if (all.length > 2) {
+    const later = jobs.slice(1).map((job) => job.length), number = (text) => /\d/.test(text.replace(new RegExp(YEAR, 'g'), ''));
+    notes.push('Bullets: ' + jobs[0].length + ' in the newest job' + (later.length ? ', about ' + middle(later) + ' in each earlier one.' : '.'));
+    notes.push('A bullet has mostly ' + long[Math.floor(long.length * .2)] + ' to ' + long[Math.floor((long.length - 1) * .8)] + ' words' + (tenths(all, (text) => /[.!]$/.test(text)) > 5 ? ' and ends with a full stop.' : ', without a full stop at the end.'));
+    const share = tenths(all, number), front = tenths(all, (text) => number(text.split(/\s+/).slice(0, 5).join(' ')));
+    notes.push((share ? 'About ' + share + ' of 10 bullets have a number' : 'The bullets have no numbers') + (front ? ', and ' + front + ' of 10 bring it in the first five words.' : '.'));
+    if (tenths(all, (text) => VERBS.test(text)) > 5) notes.push('A bullet begins with the verb.');
+  } else if (own('experience').length) notes.push('The jobs are told in sentences, not in bullets.');
+  return notes.join('\n');
+}
 
 export async function readLook(file, catalogue) {
-  try { return await lookOf(file, catalogue); } catch (error) { throw error.told ? error : problem(DAMAGED); }
+  try { return await lookOf(file, catalogue); } catch (error) {
+    // Saved, moved or synced by another program between choosing it and reading it.
+    if (error?.name === 'NotReadableError') throw problem('The file changed or moved while it was read. Choose it once more.');
+    throw error?.told ? error : problem(DAMAGED);
+  }
 }
-async function lookOf(file, catalogue) {
+// What a CV of ours never has, because the systems of employers read it badly.
+const BADLY = 'employers\' systems read this badly, so the CV is made without it.';
+async function fromWord(file) {
   const zip = await unzip(file), page = tree(await zip.read('word/document.xml')), body = kid(page, 'document', 'body');
   if (!body) throw problem(NOT_WORD);
   const look = looks(tree(await zip.read('word/styles.xml')), tree(await zip.read('word/theme/theme1.xml')));
-  const lines = [...all(body, 'p', 'txbxContent')].map(look), told = lines.filter((line) => line.text);
-  if (!told.length) throw problem('There are no words in this file, so there is no look to read. A picture of a CV cannot be read.');
+  const paper = [...all(body, 'sectPr')].at(-1), wide = Number(kid(paper, 'pgSz')?.at.w) / 20, margin = kid(paper, 'pgMar')?.at, badly = [], count = (name) => [...all(body, name)].length;
+  if ([...all(body, 'cols')].some((one) => Number(one.at.num) > 1 || one.kids.filter((col) => col.name === 'col').length > 1)) badly.push('Two columns: ' + BADLY);
+  if (count('tbl')) badly.push('Tables: ' + BADLY);
+  if (count('txbxContent')) badly.push('Text boxes: ' + BADLY);
+  if (count('pic') || count('imagedata') || zip.names.some((one) => /^word\/media\//.test(one))) badly.push('Pictures and icons: ' + BADLY);
+  for (const one of zip.names.filter((name) => /^word\/(?:header|footer)\d*\.xml$/.test(name)).slice(0, 6)) if ([...all(tree(await zip.read(one)), 't')].some((text) => text.text.trim())) { badly.push('Words above or below the page: ' + BADLY); break; }
+  return { lines: [...all(body, 'p', 'txbxContent')].map(look), wide, margin: margin && { top: Math.abs(Number(margin.top)) / 567, side: Number(margin.left ?? margin.start) / 567 }, badly };
+}
+async function fromPdf(file) {
+  if (file.size > MOST_PDF) throw problem('The file is larger than 5 MB. Save it smaller and try again.');
+  const { pdfLines } = await import('/staff-pdf-lines.js'), bytes = new Uint8Array(await file.arrayBuffer());
+  let read;
+  try { read = await pdfLines(bytes); } catch (error) { throw problem(error?.name === 'PasswordException' ? 'This PDF has a password. Save it without one and try again.' : 'This PDF could not be read. Save it again as a PDF, or as a Word file, and try once more.'); }
+  const { paper, badly, ...rest } = read;
+  return { ...rest, wide: paper.wide, columns: badly.includes('columns'), badly: badly.map((one) => (one === 'columns' ? 'Two columns: ' : 'Pictures and icons: ') + BADLY) };
+}
+
+async function lookOf(file, catalogue) {
+  const pdf = new TextDecoder('latin1').decode(await file.slice(0, 1024).arrayBuffer()).includes('%PDF-');
+  const { lines, wide, margin, badly, pages = null, columns = false } = await (pdf ? fromPdf : fromWord)(file), told = lines.filter((line) => line.text);
+  if (!told.length) throw problem(NO_WORDS);
+  const { layoutOf } = await import('/staff-cv-draw.js');
   const byKey = new Map(catalogue.map((entry) => [entry.key, entry])), values = {}, found = [], lost = [];
   // The closest choice of a setting, said with what stands in the file when the two are not the same.
   const near = (key, value, unit) => {
@@ -139,11 +206,14 @@ async function lookOf(file, catalogue) {
     found.push(entry.label + ': ' + choice.label + (Math.abs(choice.value - value) > .05 ? ' (' + round(value) + ' ' + unit + ' in the file)' : ''));
   };
   const take = (key, value) => { const entry = byKey.get(key), choice = entry?.choices?.find((one) => one.value === value); if (!entry) return; values[key] = value; found.push(entry.label + ': ' + (choice?.label ?? (value ? 'On' : 'Off'))); };
+  const tint = (key, color) => {
+    const entry = byKey.get(key), far = (one) => rgb(one).reduce((sum, value, at) => sum + (value - rgb(color)[at]) ** 2, 0), close = entry?.choices.reduce((best, one) => (far(one.value) < far(best.value) ? one : best));
+    if (close) { values[key] = close.value; found.push(entry.label + ': ' + close.label + (close.value === color ? '' : ' (the closest to the one in the file)')); }
+  };
 
   // The paper.
-  const paper = [...all(body, 'sectPr')].at(-1), wide = Number(kid(paper, 'pgSz')?.at.w), margin = kid(paper, 'pgMar')?.at;
-  if (wide) { const letter = Math.abs(wide - 12240) < 120; if (letter || Math.abs(wide - 11906) < 120) take('resume.page', letter ? 'Letter' : 'A4'); else lost.push('The size of the paper: it is neither A4 nor Letter.'); }
-  if (margin) { near('resume.margin.top', Math.abs(Number(margin.top)) / 567, 'cm'); near('resume.margin.side', Number(margin.left ?? margin.start) / 567, 'cm'); }
+  if (wide) { const letter = Math.abs(wide - 612) < 6; if (letter || Math.abs(wide - 595.3) < 6) take('resume.page', letter ? 'Letter' : 'A4'); else lost.push('The size of the paper: it is neither A4 nor Letter.'); }
+  if (margin) { near('resume.margin.top', margin.top, 'cm'); near('resume.margin.side', margin.side, 'cm'); }
 
   // The headings of the sections: a short line of its own that names one and stands out.
   const usual = most(told.map((line) => [line.size, line.text.length])), heads = [];
@@ -157,7 +227,7 @@ async function lookOf(file, catalogue) {
   const font = String(most(told.map((line) => [line.font, line.text.length])) || ''), fonts = byKey.get('resume.font')?.choices.map((one) => one.value) || [], known = fonts.find((one) => one.toLowerCase() === font.toLowerCase()) || SAME_FONT[font.toLowerCase()];
   if (known) take('resume.font', known);
   else { values['resume.font'] = SERIF.test(font) ? 'Cambria' : 'Calibri'; lost.push('The font "' + font.slice(0, 40) + '": it is not on every computer, so an employer could see another one. ' + values['resume.font'] + ' is used.'); }
-  const start = told.slice(0, Math.max(1, Math.min(5, firstHead))), name = start.reduce((best, line) => (line.size > best.size ? line : best)), contact = start.find((line) => line !== name && /@|linkedin|\+?\d[\d ()-]{6,}/i.test(line.text));
+  const start = told.slice(0, Math.max(1, Math.min(5, firstHead))), name = (columns ? told : start).reduce((best, line) => (line.size > best.size ? line : best)), contact = (columns ? told : start).find((line) => line !== name && /@|linkedin|\+?\d[\d ()-]{6,}/i.test(line.text));
   const texts = plainLines.filter((line) => line !== name && line !== contact);
   if (texts.length) near('resume.size.body', most(texts.map((line) => [line.size, line.text.length])), 'pt');
   near('resume.size.name', name.size, 'pt');
@@ -170,19 +240,22 @@ async function lookOf(file, catalogue) {
   const work = heads.find((head) => head.id === 'experience');
   if (work) {
     const at = told.findIndex((line) => line.text === work.text), [title, company] = told.slice(at + 1, at + 3).filter((line) => !line.list && !heads.some((head) => head.text === line.text));
-    if (title) near('resume.size.job', title.size, 'pt');
-    if (title && company) near('resume.size.company', company.size, 'pt');
+    // Which stands first, the title or the company, and whether the dates stand beside it.
+    const place = !title ? null : company && TITLE.test(company.text) && !TITLE.test(title.text) ? 'company' : YEAR.test(title.text) ? 'role' : 'title', [job, employer] = place === 'company' ? [company, title] : [title, company];
+    if (place) { take('resume.layout', place); near('resume.size.job', job.first ?? job.size, 'pt'); }
+    if (employer) near('resume.size.company', employer.first ?? employer.size, 'pt');
+    if (employer && place !== 'title') tint('resume.color2', employer.color);
   }
   const gap = most(texts.map((line) => [line.line, line.text.length])) ?? 1;
-  take('resume.space', gap < 1.08 ? 'tight' : gap <= 1.22 ? 'normal' : 'airy');
+  // The lines of a layout with short rows stand closer, so the spacing is the one that comes nearest with the layout that was read.
+  const far = (space) => Math.abs(layoutOf({ ...values, 'resume.space': space }).line - gap);
+  take('resume.space', ['normal', 'tight', 'airy'].reduce((best, space) => (far(space) < far(best) ? space : best)));
 
   if (heads.length) {
     near('resume.size.heading', most(heads.map((head) => [head.size, 1])), 'pt');
     take('resume.heading_caps', heads.filter((head) => head.caps || head.word === head.word.toUpperCase()).length * 2 > heads.length);
     take('resume.heading_line', heads.filter((head) => head.rule).length * 2 > heads.length);
-    const color = most(heads.map((head) => [head.color, 1])), colours = byKey.get('resume.color')?.choices || [], far = (one) => rgb(one).reduce((sum, value, at) => sum + (value - rgb(color)[at]) ** 2, 0);
-    const close = colours.reduce((best, one) => (far(one.value) < far(best.value) ? one : best), colours[0]);
-    if (close) { values['resume.color'] = close.value; found.push('Colour of the headings: ' + close.label + (close.value === color ? '' : ' (the closest to the one in the file)')); }
+    tint('resume.color', most(heads.map((head) => [head.color, 1])));
     const order = byKey.get('gh.sections')?.choices.map((one) => one.value) || [], label = (id) => byKey.get('gh.sections').choices.find((one) => one.value === id).label;
     values['gh.sections'] = [...heads.map((head) => head.id), ...order.filter((id) => !heads.some((head) => head.id === id))];
     found.push('Order of the sections: ' + heads.map((head) => label(head.id)).join(', '));
@@ -194,12 +267,5 @@ async function lookOf(file, catalogue) {
     if (heads.length < SECTIONS.length) found.push('Not in the file and still on: ' + order.filter((id) => !heads.some((head) => head.id === id)).map(label).join(', '));
   } else lost.push('The sections: no heading such as "Experience" or "Education" was recognised, so their order and names stay as they are.');
 
-  // What a CV of ours never has, because the systems of employers read it badly.
-  const badly = 'employers\' systems read this badly, so the CV is made without it.', count = (name) => [...all(body, name)].length;
-  if ([...all(body, 'cols')].some((one) => Number(one.at.num) > 1 || one.kids.filter((col) => col.name === 'col').length > 1)) lost.push('Two columns: ' + badly);
-  if (count('tbl')) lost.push('Tables: ' + badly);
-  if (count('txbxContent')) lost.push('Text boxes: ' + badly);
-  if (count('pic') || count('imagedata') || zip.names.some((one) => /^word\/media\//.test(one))) lost.push('Pictures and icons: ' + badly);
-  for (const one of zip.names.filter((name) => /^word\/(?:header|footer)\d*\.xml$/.test(name)).slice(0, 6)) if ([...all(tree(await zip.read(one)), 't')].some((text) => text.text.trim())) { lost.push('Words above or below the page: ' + badly); break; }
-  return { values, found, lost };
+  return { values, found, lost: [...lost, ...badly], style: writing(told, heads, pages).slice(0, byKey.get('gh.style')?.max ?? 900) };
 }

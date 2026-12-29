@@ -561,6 +561,7 @@ body.staff-page .cvp-made dd { min-width: 0; margin: 0; overflow-wrap: anywhere;
 body.staff-page .cvp-made .gh-link-button { text-align: left; }
 @media (max-width: 760px) { body.staff-page .cvp-made .gh-link-button { min-height: 44px; } }
 body.staff-page .cvt-dialog { width: min(1040px, calc(100vw - 32px)); max-width: none; }
+body.staff-page .cvt-dialog :is(.cv-view-bar, .cvt-save) { background: var(--g-solid, var(--surface)); }
 body.staff-page .cvt-dialog h2 { margin: 0; font: 600 1.05rem/1.3 var(--font); }
 body.staff-page .cvt-body { display: grid; gap: 14px; min-width: 0; padding: 16px 18px 20px; }
 body.staff-page .cvt-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); align-items: start; gap: 18px; min-width: 0; }
@@ -568,31 +569,8 @@ body.staff-page .cvt-read { display: grid; align-content: start; gap: 10px; min-
 body.staff-page .cvt-dialog :is(.cvt-read, .cvt-values) :is(h3, ul) { margin: 0; }
 body.staff-page .cvt-dialog h3 { font: 600 15px/1.35 var(--font); }
 body.staff-page .cvt-values { display: grid; gap: 2px; min-width: 0; }
-/* The page is paper: white with its own ink also when the screen is dark. One point of paper is --pt wide, whatever the width of its place. */
-body.staff-page .cvt-sheet { container-type: inline-size; min-width: 0; margin: 0; }
-body.staff-page .cvt-page { --pt: calc(100cqw / var(--width)); box-sizing: border-box; height: calc(var(--height) * var(--pt)); padding: calc(var(--top) * var(--pt)) calc(var(--side) * var(--pt)); overflow: hidden; border-radius: 4px; background: #fff;
-  box-shadow: 0 1px 4px rgb(0 0 0 / 22%); color: #000; font: 400 calc(var(--body) * var(--pt)) / calc(var(--line) * 1.2) var(--family); }
-html body.staff-page .cvt-page :is(p, ul, li) { max-width: none; margin: 0; color: inherit; font-family: inherit; font-size: inherit; line-height: inherit; letter-spacing: 0; }
-html body.staff-page .cvt-page p { margin-bottom: calc(2 * var(--gap) * var(--pt)); }
-html body.staff-page .cvt-page :is(.cvt-name, .cvt-contact) { text-align: center; }
-html body.staff-page .cvt-page[data-left] :is(.cvt-name, .cvt-contact) { text-align: left; }
-html body.staff-page .cvt-page .cvt-name { font-size: calc(var(--name) * var(--pt)); font-weight: 700; }
-html body.staff-page .cvt-page .cvt-contact { font-size: calc(var(--contact) * var(--pt)); white-space: pre-wrap; }
-html body.staff-page .cvt-page .cvt-heading { margin: calc(8 * var(--gap) * var(--pt)) 0 calc(3 * var(--gap) * var(--pt)); color: var(--colour); font-size: calc(var(--heading) * var(--pt)); font-weight: 700; }
-html body.staff-page .cvt-page[data-caps] .cvt-heading { text-transform: uppercase; }
-html body.staff-page .cvt-page[data-line] .cvt-heading { border-bottom: max(1px, calc(.6 * var(--pt))) solid var(--colour); }
-html body.staff-page .cvt-page .cvt-job { display: flex; justify-content: space-between; gap: 1em; margin: calc(5 * var(--gap) * var(--pt)) 0 0; font-size: calc(var(--job) * var(--pt)); }
-html body.staff-page .cvt-page .cvt-company { font-size: calc(var(--company) * var(--pt)); font-style: italic; }
-html body.staff-page .cvt-page:not([data-company]) .is-company, html body.staff-page .cvt-page[data-company] :is(.cvt-job, .cvt-company):not(.is-company) { display: none; }
-html body.staff-page .cvt-page[data-company] { color: #2b2b2b; }
-html body.staff-page .cvt-page[data-company] :is(.cvt-name, .cvt-company strong) { color: #1a1a2e; }
-html body.staff-page .cvt-page[data-company] :is(.cvt-contact, .cvt-job span, .cvt-company) { color: #666; }
-html body.staff-page .cvt-page[data-company][data-line] .cvt-heading { border-color: #d9d9d9; }
-html body.staff-page .cvt-page[data-company] .cvt-job { margin-top: calc(7 * var(--gap) * var(--pt)); font-size: calc(var(--company) * var(--pt)); }
-html body.staff-page .cvt-page .cvt-job.is-company strong { color: var(--colour2); }
-html body.staff-page .cvt-page .cvt-company.is-company { font-size: calc(var(--job) * var(--pt)); font-style: normal; white-space: pre-wrap; }
-html body.staff-page .cvt-page ul { padding-left: 1.5em; list-style: disc; }
-html body.staff-page .cvt-page li { margin-bottom: calc(1 * var(--gap) * var(--pt)); }
+/* The page is paper: white with its own ink also when the screen is dark. Its looks stand in staff-cv-draw.js. */
+body.staff-page .cvt-sheet { min-width: 0; margin: 0; }
 
 /* ---------- "Layout" of a CV: the settings beside its pages (staff-cv-layout.js). Each side scrolls by itself, so the pages stay in sight ---------- */
 body.staff-page .cvl-dialog { width: min(1240px, calc(100vw - 32px)); height: calc(100dvh - 32px); max-height: none; overflow: hidden; }

@@ -268,7 +268,7 @@ A recruiter gives the top third of page 1 about six seconds. Cover the rest and 
 ## 12. ATS optimisation
 - Tier 1 keywords first, exact JD phrases where true, standard tool names, keywords proven in experience, no stuffing, no hidden text.
 - Section order: name, contact line, Professional Summary, Key Skills, Professional Experience, Selected Projects (left out when no project fits the JD, §9), Education, Certifications.
-- **No headline line**, with one exception: the layout with the company first prints one (Section 14.1).
+- **No headline line**, except in the two layouts that print one (Section 14.1).
 - One column, standard headings, selectable text, simple bullets. No tables in content, text boxes, icons, photos, skill bars, charts, header/footer content.
 - Spell like the posting, British or American. Names and official titles never change.
 - Never put anything from `resume_never` in `profile/candidate.json` on the resume (visa, work permit, right to work or citizenship of any country, photo, date of birth, marital status, nationality).
@@ -294,8 +294,10 @@ Company | Location | Month Year – Month Year
 ## Key Optimizations Summary   (optional notes: fit table, keyword map, gaps; stays in the .md, never printed)
 ```
 
-### 14.1 The layout with the company first (template Recruiter)
-`python tools/docstyle.py` says how resumes look now. When it prints "the company first", write the .md with the same job headings as above (the builder turns them round) and with three differences:
+### 14.1 The layouts with a headline (templates GradHarbour and Recruiter)
+`python tools/docstyle.py` says how resumes look now. When it prints "the job title first with the dates" (GradHarbour), write the .md as above and put one line above its first section: `Headline: <the direction in 3-7 words>` (not for a customer of GradHarbour: there the builder writes it). Nothing else changes.
+
+When it prints "the company first" (Recruiter), write the .md with the same job headings as above (the builder turns them round) and with three differences:
 ```
 Headline: <the direction in 3-7 words>
 

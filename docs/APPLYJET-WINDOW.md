@@ -68,6 +68,19 @@ When a form begins, a browser that is open by hand is closed first, politely. Wh
 - No AI gets a tool, a password, a browser or a customer's name. It gets text and gives text.
 - The search for jobs and the CVs stay with Claude for now: [AUTO-APPLY.md](AUTO-APPLY.md).
 
+## CV and prompts
+
+The card **CV and prompts** at each customer shows what the next CV and the answers follow:
+
+| Row | What it shows | Its button |
+| --- | --- | --- |
+| CV template | The template of this customer, and how the CV is written when it comes from an inspiration CV | **Change** opens this customer's CVs in Operations |
+| Inspiration CV | | **Add** opens the templates in Operations, where a Word file or a PDF of a CV that you like is read |
+| Prompts | The five texts, ours or those of the team | **Change** opens them in Operations |
+
+Everything is changed in one place, in Operations, so it is the same on every computer and can be done from a phone or an iPad too. The buttons open the browser of the person at the
+computer, never a customer's. The card looks again when you come back to the window. More: [OPERATIONS.md](OPERATIONS.md).
+
 ## The link to Operations
 
 While the window is open, Operations shows its forms at the top of the **Apply queue**, under **On the computers**: on every phone, iPad and computer of an owner or admin.
@@ -149,7 +162,7 @@ where the ApplyJet window is closed. We build nothing for it.
 | `applyjet/gradharbour/window/link.js` | Tells Operations how far each form is, and brings the answers |
 | `applyjet/gradharbour/window/look.js` | The live view, the computer's half. The phone's half: `dist/staff-live-look.js` |
 | `applyjet/gradharbour/minds.py`, `window/mind.js` | The AIs, their test, the keys, the choice |
-| `server/window-link.mjs` | The server's half of the link. Tables `window_forms`, `window_looks` |
+| `server/window-link.mjs` | The server's half of the link. Tables `window_forms`, `window_looks`. `GET /api/agent/window/writing?person=` gives the card CV and prompts, read only and without drafts |
 | `server/push.mjs`, `dist/staff-worker.js`, `dist/staff-phone.js` | The alerts. Table `push_devices` |
 | `dist/staff-window.js` | "On the computers" in the Apply queue |
 | `applyjet/gradharbour/window/window.js`, `.css`, `index.html` | What you see. The look is that of Operations ([LOOK.md](LOOK.md)) |

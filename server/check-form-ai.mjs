@@ -147,6 +147,12 @@ await read(first, key, 404);
 const { ask: page } = await read(first, other);
 assert.deepEqual([page.role, page.company, page.advert, page.facts.startsWith('# Ada Demo')], ['Analyst', 'Company a-1', 'We look for an analyst who likes numbers.', true]);
 assert.deepEqual(page.known, [{ question: 'Which tools do you like?', answer: 'Excel' }], 'what a person said before, without pay, and not what the AI said itself');
+// The prompt "Answers in forms" comes along once an owner published one. A draft does not.
+assert.equal(page.rules, undefined);
+run("INSERT INTO writer_texts (kind, draft, updated_by, updated_at) VALUES ('form', '- A draft.', 'olga@example.com', ?1)", at);
+assert.equal((await read(first, other)).ask.rules, undefined);
+run("UPDATE writer_texts SET text = '- Two sentences.', number = 1, updated_at = ?1", at);
+assert.equal((await read(first, other)).ask.rules, '- Two sentences.');
 assert.deepEqual(page.questions.map(({ question, kind, options }) => [question, kind, options]), [['Have you used Python at work?', 'choice', YESNO], ['Why would you like to work here?', 'long', []]]);
 
 // ---------- Its answers ----------

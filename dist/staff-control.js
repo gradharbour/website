@@ -1,5 +1,5 @@
 // Operations > Control: every customer the tool works for in one list, to start, pause and set them up one by one or up to 100 at once, with
-// the runs (staff-control-runs.js), the values for everybody (staff-engine-sheet.js) and the writer's rules (staff-writer-rules.js). What has a home on another screen is linked.
+// the runs (staff-control-runs.js), the values for everybody (staff-engine-sheet.js) and the prompts (staff-writer-rules.js). What has a home on another screen is linked.
 //   #control   #control?view=runs&customer=&state=   #control?run=   #control?view=defaults   #control?view=outreach   #control?view=rules   #control?settings=
 // The list is read when the tab opens. After that a save changes its line from its own answer, a change by somebody else reads only that
 // customer, and what the tool does now comes with the page's own live answer (live.js). The whole list is never read by a clock.
@@ -16,7 +16,7 @@ import { rulesView } from '/staff-writer-rules.js';
 import { orderName, quiet, runsView, runSheet, stepText } from '/staff-control-runs.js';
 
 const ENGINE = '/api/staff/engine';
-const VIEWS = [['customers', 'Customers'], ['runs', 'Runs'], ['defaults', 'Defaults'], ['outreach', 'HR outreach'], ['rules', 'Writer’s rules']];
+const VIEWS = [['customers', 'Customers'], ['runs', 'Runs'], ['defaults', 'Defaults'], ['outreach', 'HR outreach'], ['rules', 'CV and prompts']];
 const ROWS = 50, MOST = 100, FEW = 5; // drawn at once, changed at once (server/engine-staff.mjs), read one by one after somebody else's change
 const byId = (id) => document.getElementById(id);
 const panel = byId('control-panel'), root = byId('control-root'), feedback = byId('control-feedback');
@@ -477,14 +477,14 @@ function show({ customer = '', state = '', page = '' } = {}) {
   else if (s.view === 'outreach') { const box = el('div'); root.replaceChildren(box); import('/staff-outreach.js').then((screen) => screen.outreachControl(box, { owner: s.me.can.has('settings') }), (error) => say(feedback, error.message, true)); }
   else { const box = el('div'); root.replaceChildren(box); defaultsView(box, { owner: s.me.can.has('settings'), changed: () => { s.all = true; } }); }
 }
-// The two pages of "Writer's rules": what the writer is told, and how the CV looks.
+// The two pages of "CV and prompts": what the AI is told, and how the CV looks.
 function rulesPages(page) {
-  const box = el('div'), seg = el('div', { class: 'cd-seg ctl-pages', role: 'group', 'aria-label': 'Part of the writer\'s rules' });
+  const box = el('div'), seg = el('div', { class: 'cd-seg ctl-pages', role: 'group', 'aria-label': 'Part of CV and prompts' });
   const see = (id) => {
     [...seg.children].forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.page === id)));
     if (id === 'templates') import('/staff-cv-templates.js').then((screen) => screen.templatesView(box), (error) => say(feedback, error.message, true)); else rulesView(box, { owner: s.me.can.has('settings') });
   };
-  seg.append(...[['rules', 'Rules'], ['templates', 'CV templates']].map(([id, text]) => el('button', { type: 'button', text, 'data-page': id, onclick: ({ currentTarget }) => {
+  seg.append(...[['rules', 'Prompts'], ['templates', 'CV templates']].map(([id, text]) => el('button', { type: 'button', text, 'data-page': id, onclick: ({ currentTarget }) => {
     if (currentTarget.getAttribute('aria-pressed') === 'true') return;
     stay(id === 'templates' ? { page: id } : {});
     see(id);

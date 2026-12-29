@@ -32,6 +32,7 @@ import sys
 import threading
 import time
 import urllib.parse
+import webbrowser
 
 import minds
 import pc
@@ -46,6 +47,11 @@ SITES = [{"key": "linkedin", "label": "LinkedIn", "url": "https://www.linkedin.c
          {"key": "job-email", "label": "Gmail", "url": "https://mail.google.com/"}, {"key": "glassdoor", "label": "Glassdoor", "url": "https://www.glassdoor.ie/", "board": True},
          {"key": "irishjobs", "label": "IrishJobs", "url": "https://www.irishjobs.ie/"}, {"key": "jobs-ie", "label": "Jobs.ie", "url": "https://www.jobs.ie/"}]
 CODES = {"everleigh": "482913", "fennimore": "730164"}          # what the made-up employers email
+
+
+# What the AI writes by. The names are those of Operations (server/writer-rules.mjs), and so are the pages where a person changes it. {} is the customer.
+PROMPTS = {"advert": "Reading an advert", "cv": "CV", "letter": "Letter", "words": "Human wording", "form": "Answers in forms"}
+PLACES = {"prompts": "control?view=rules", "templates": "control?view=rules&page=templates", "customer": "customers?customer={}&tab=resume"}
 
 
 class Busy(Exception):
@@ -614,6 +620,28 @@ class Desk:
             return pc.CODE.parent == self.computer.home / "app" and (self.computer.home / "app" / "current.txt").read_text(encoding="utf-8").strip() != pc.CODE.name
         return False
 
+    def writing(self, who):
+        """What the AI writes by for this customer: the CV template that counts, how it is written, and the prompts. A made-up customer has what everybody has, and
+        without a connection the texts of this program are shown. Nothing here changes any of it: this computer's key has no right to."""
+        self.person(who)
+        try:
+            return self.computer.call("GET", "/api/agent/window/writing" + ("" if self.practice else "?person=" + urllib.parse.quote(who, safe="")))
+        except (Busy, pc.Away) as e:
+            if not self.practice:
+                raise Busy(str(e)) from None
+        texts = pathlib.Path(__file__).parent / "rules" / "writer"
+        return {"template": {"name": "GradHarbour", "mine": False, "style": ""}, "prompts": [{"id": k, "label": v, "text": (texts / f"{k}.md").read_text(encoding="utf-8").strip(), "number": 0} for k, v in PROMPTS.items()]}
+
+    def operations(self, who, page):
+        """Opens a page of Operations in the browser of whoever sits here, where they are logged in with their own name and rights."""
+        if page not in PLACES:
+            raise Busy("This page is not on the list.")
+        if not self.computer.state.get("url"):
+            raise Busy("This computer is not connected to GradHarbour. Add it in Operations, Team, Computers.")
+        self.person(who)
+        if not webbrowser.open(self.computer.state["url"].rstrip("/") + "/staff#" + PLACES[page].format(urllib.parse.quote(who, safe=""))):
+            raise Busy("No browser opened. Open Operations by hand.")
+
     def person(self, who):
         return next((p for p in self.people or self.look() if p["id"] == who), None) or self.miss()
 
@@ -666,6 +694,10 @@ class Desk:
                 self.renewing = True
         elif what == "answers":
             return self.answers(who, d)
+        elif what == "writing":
+            return self.writing(who)
+        elif what == "operations":
+            self.operations(who, d.get("page"))
         elif what == "minds":
             return self.minds(d)
         elif what == "link":
@@ -694,7 +726,7 @@ class Desk:
         """The open questions of a form, answered from the facts by the AI and checked (form_answers.py). What no fact proves is left for a person."""
         role = self.part(who, d.get("role"))
         page = self.papers.get((who, role["id"]), {}) if not self.practice else {"facts": next(x for x in self.practice.people if x["id"] == who)["facts"]}
-        ask = {"role": role["role"], "company": role["company"], "advert": page.get("advert") or "", "facts": page.get("facts") or "", "known": [*page.get("known", []), *(d.get("known") or [])], "questions": d.get("questions") or []}
+        ask = {"role": role["role"], "company": role["company"], "advert": page.get("advert") or "", "facts": page.get("facts") or "", "known": [*page.get("known", []), *(d.get("known") or [])], "questions": d.get("questions") or [], "rules": page.get("rules")}
         if not ask["facts"].strip():
             return {"answers": [], "why": "The facts of this customer are not confirmed yet."}
         with self.asking:
@@ -825,7 +857,7 @@ def main(practice=False, show=True):
             return 0
         for path in (again, over):
             pc.drop(path)
-        desk = Desk(computer, practice)
+        desk, shown = Desk(computer, practice), None
         try:
             if show:
                 shown = desk.window()
@@ -842,11 +874,11 @@ def main(practice=False, show=True):
                     print(json.dumps({"url": desk.address()}), flush=True)
         finally:
             desk.close(over.exists())
+            if shown and shown.poll() is None:                   # our own window goes too: its folder is free before anybody else goes on
+                shown.terminate()
+                shown.wait(20)
             pc.drop(over)
     if desk.renewing:                                            # the same window again, from the new version. Browsers that are open by hand stay open
-        if show:
-            shown.terminate()
-            shown.wait(20)
         pc.launch("window", *(["--practice"] if practice else []))
     return 0
 
