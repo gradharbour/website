@@ -100,13 +100,13 @@ export async function openSettings({ id, name = '', opener = null, tab = 'search
   const tell = ({ text, error }) => { said.textContent = text; said.toggleAttribute('data-error', error); };
 
   // One save after the other, each with the version the one before it brought.
-  function save(change, told = 'Saved.') {
+  function save(change, told = 'Saved.', put = () => api(person(id, 'engine'), { method: 'PUT', data: { version: model.version, change } })) {
     waiting += 1;
     tell(typing('Saving…'));
     chain = chain.then(async () => {
       let words = typing(told);
       try {
-        model = await api(person(id, 'engine'), { method: 'PUT', data: { version: model.version, change } });
+        model = await put();
         for (const [key, value] of Object.entries(change.settings || {})) stored(key, value);
         customerChanged(id, { engine: model });
       } catch (error) {
@@ -125,6 +125,15 @@ export async function openSettings({ id, name = '', opener = null, tab = 'search
     try { await (await import('/staff-cv-templates.js')).newTemplate({ customer: { id, name: model.customer.name }, saved: (template) => save({ settings: { 'resume.template': template } }, 'Saved. The next CV has this template.') }); }
     catch (error) { tell(typing(error.message, true)); }
   };
+  // May the ApplyJet window on the team's computers fill in the real forms of this customer? An owner says so, for one customer at a time.
+  function realForms({ on, mayChange }) {
+    const change = () => {
+      if (!on && !window.confirm('Fill in real forms for ' + model.customer.name + ' in the ApplyJet window? A person presses Submit on every form.')) return;
+      save({}, on ? 'Switched off. An open form stops within seconds.' : 'Switched on. Roles that are ready show in the ApplyJet window.',
+        () => api('/api/staff/applydesk/window', { method: 'PUT', data: { customer: id, on: !on } }).then(() => ({ ...model, realForms: { on: !on, mayChange } })));
+    };
+    return el('p', { class: 'es-line' }, el('span', { text: 'Real forms in the ApplyJet window: ' + (on ? 'on' : 'off') }), mayChange ? el('button', { type: 'button', class: 'gh-link-button', 'data-id': 'window', text: on ? 'Switch off' : 'Switch on', onclick: change }) : null);
+  }
   const leaveFor = (detail) => { closeSheet(); openCustomer({ id, email: model.customer.email, ...detail }); };
   function head() {
     const { state, running, missing, usedSince, toolReads, changed, started, pausedUntil } = model;
@@ -139,7 +148,8 @@ export async function openSettings({ id, name = '', opener = null, tab = 'search
       problem ? act(problem[0] + ': go there', () => leaveFor({ tab: problem[1], part: problem[2] })) : null,
       note(usedSince ? 'The tool works with these settings since ' + shortWhen(usedSince) + '.' : toolReads ? 'The tool takes these settings with its next run.' : 'No tool that reads these settings is connected yet. They are kept for it.'),
       el('p', { class: 'es-line' }, el('span', { text: changed ? 'Last change ' + shortWhen(changed.updatedAt) + ' by ' + changed.updatedBy : 'Nothing was changed for this customer yet.' }),
-        changed ? el('button', { type: 'button', class: 'gh-link-button', text: 'History', onclick: () => leaveFor({ tab: 'timeline', topic: 'runs' }) }) : null));
+        changed ? el('button', { type: 'button', class: 'gh-link-button', text: 'History', onclick: () => leaveFor({ tab: 'timeline', topic: 'runs' }) }) : null),
+      model.deleting ? null : realForms(model.realForms));
   }
   function draw() {
     const kept = typed.size;
@@ -233,7 +243,7 @@ export async function defaultsView(box, { owner, changed = () => {} }) {
             words: { own: 'Set by us', same: '', odd: gone ? 'This person has no access now, so the first site owner gets the tasks' : 'This is no choice any more, so the standard counts', mark: 'set by us', back: 'Use the standard' },
             more: (entry) => (team ? '' : model.own[entry.key] ? plural(model.own[entry.key], 'customer') + (model.own[entry.key] === 1 ? ' has' : ' have') + ' a value of their own' : ''),
             change: (entry, value) => save(() => put(entry, value).then((next) => { stored(entry.key, value); return next; })), clear: (keys) => (keys[0] === 'owner' ? save(() => put(shown.find((entry) => entry.key === 'owner'), null)) : clear(keys)) }),
-          team ? el('p', { class: 'es-line' }, el('span', { text: 'Cloud applying is ' + (model.desk.cloudLive ? 'on' : 'off') + ', emailed codes are typed ' + (model.desk.cloudCodes ? 'by the cloud browser' : 'by a person') + ', real customers in the ApplyJet window are ' + (model.desk.windowLive ? 'on' : 'off') + ', and the wording about account access is ' + (model.desk.accountAccessLive ? 'on' : 'off') + '. Nothing on this page changes these four.' })) : null));
+          team ? el('p', { class: 'es-line' }, el('span', { text: 'Cloud applying is ' + (model.desk.cloudLive ? 'on' : 'off') + ', emailed codes are typed ' + (model.desk.cloudCodes ? 'by the cloud browser' : 'by a person') + ', the ApplyJet window fills in real forms for ' + (model.desk.windowFor ? plural(model.desk.windowFor, 'customer') : 'nobody') + ', and the wording about account access is ' + (model.desk.accountAccessLive ? 'on' : 'off') + '. Nothing on this page changes these four.' })) : null));
       }))));
   }
   try { model = await api('/api/staff/engine/defaults'); draw(); }

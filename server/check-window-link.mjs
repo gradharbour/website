@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import worker from '../dist/server/index.js';
 
 // The link between the ApplyJet window on a computer and Operations (server/window-link.mjs), and the alerts on a phone (server/push.mjs): who may read and
-// say what, that a real role goes nowhere while the switch is off, how questions and answers travel, one look at a form, and which phones hear of it.
+// say what, that a real role goes nowhere unless an owner switched this very customer on, how questions and answers travel, one look at a form, and which phones hear of it.
 // The computer, the makers of the phones and the emails are stand-ins. Fictional example.com people only. The window itself: check-window-live.mjs.
 const sql = new DatabaseSync(':memory:');
 sql.exec('PRAGMA foreign_keys=ON');
@@ -123,26 +123,69 @@ assert.deepEqual((await tell([])).answers, [], 'old answers never go into a new 
 // Nonsense is refused, and says nothing to anybody.
 for (const wrong of [{ state: 'submit' }, { form: '../x' }, { state: 'ask', asks: [{ key: 'k', question: 'q', kind: 'password', options: [] }] }, { state: 'ask', asks: 'x' }]) await agent('/forms', { forms: [form(wrong)] }, 422);
 
-// ---------- A real role: nothing at all while the switch is off ----------
-assert.deepEqual(await agent(''), { live: false, people: [] });
+// ---------- A real role: only of a customer whom an owner switched on ----------
+const OFF = 'Real forms are not switched on for this customer.';
+// Nobody is switched on, and the window can say what comes first for each customer: numbers, never a role or a detail.
+const next = async () => (await agent('')).next, step = { on: false, facts: 'confirmed', decide: 0, cv: 0, ready: 0, board: 0 };
+assert.deepEqual(await agent(''), { live: false, people: [], next: [{ id: 'ada', ...step, ready: 4, board: 1 }, { id: 'ben', ...step, facts: 'none', ready: 1 }] });
+put('customer_facts', { candidate_id: 'ben', draft_text: '# Ben Demo', draft_at: at, updated_at: at });
+run("UPDATE applydesk_queue SET state = 'ready-to-decide' WHERE match_id = 'a-1'");
+run("UPDATE matches SET review_cv_id = NULL WHERE id = 'a-2'");
+assert.deepEqual(await next(), [{ id: 'ada', ...step, decide: 1, cv: 1, ready: 2, board: 1 }, { id: 'ben', ...step, facts: 'check', ready: 1 }]);
+run("UPDATE matches SET closed_at = ? WHERE id IN ('a-1', 'a-4')", at);
+run("UPDATE application_permissions SET mode = 'paused' WHERE candidate_id = 'ben'");
+assert.deepEqual(await next(), [{ id: 'ada', ...step, cv: 1, ready: 1 }], 'a job that is closed counts for nothing, and only the customers on the list of the computer');
+run("UPDATE matches SET closed_at = NULL WHERE id IN ('a-1', 'a-4')");
+run("UPDATE application_permissions SET mode = 'active' WHERE candidate_id = 'ben'");
+run("UPDATE applydesk_queue SET state = 'ready-to-apply' WHERE match_id = 'a-1'");
+run("UPDATE matches SET review_cv_id = 'v-a-2' WHERE id = 'a-2'");
+run("DELETE FROM customer_facts WHERE candidate_id = 'ben'");
+// The switch for everybody that there was before counts for nobody.
+put('crm_settings', { key: 'applydesk', value: '{"parallel":4,"windowLive":true}', updated_by: 'olga@example.com', updated_at: at });
+assert.deepEqual([(await agent('')).people, (await next()).map((row) => row.on), (await forms()).live], [[], [false, false], false]);
 await agent('/roles/a-1/open', {}, 409);
 await agent('/roles/a-1/cv', null, 409);
 const real = (more) => ({ form: 'a-1', practice: false, person: 'x', company: 'x', role: 'x', state: 'work', note: '', asks: [], ...more });
-assert.deepEqual((await tell(real())).refused, [{ form: 'a-1', why: 'Forms of real customers are not switched on for the window.' }]);
+assert.deepEqual((await tell(real())).refused, [{ form: 'a-1', why: OFF }]);
 assert.equal(one("SELECT COUNT(*) AS n FROM window_forms WHERE practice = 0").n, 0);
 const settings = (data, who, status) => call('/api/staff/applydesk/settings', { method: 'PUT', data: { owner: null, parallel: 4, ...data }, headers: person(who) }, status);
-await settings({ windowLive: true }, 'anna', 403);
-await settings({ windowLive: 'yes' }, 'olga', 422);
-await settings({ windowLive: true }, 'olga', 200);
+const switched = (customer, on, status, who = 'olga') => call('/api/staff/applydesk/window', { method: 'PUT', data: { customer, on }, headers: person(who) }, status);
+await settings({ windowLive: true }, 'olga', 422); // nobody switches everybody on at once
+for (const who of ['anna', 'alf', 'bea']) await switched('ada', true, 403, who);
+await switched('ada', 'yes', 422); await switched(['ada'], true, 422); await switched('nobody', true, 404);
+put('service_deletion_requests', { candidate_id: 'ben', requested_at: at });
+await switched('ben', true, 409);
+run("DELETE FROM service_deletion_requests WHERE candidate_id = 'ben'");
+assert.equal((await forms()).live, false);
+assert.deepEqual(await switched('ada', true, 200), { customer: 'ada', on: true });
+await switched('ada', true, 200);
 await settings({}, 'olga', 200);
 assert.equal((await forms()).live, true, 'saving something else leaves the switch as it is');
+assert.deepEqual(sql.prepare("SELECT action, actor_email AS by FROM staff_activity WHERE candidate_id = 'ada' AND action LIKE '%real forms%'").all().map((row) => ({ ...row })), [{ action: 'ApplyJet window: switched real forms on', by: 'olga@example.com' }], 'who switched it, once');
+
+// ---------- Everybody else stays out, wherever a computer asks ----------
+assert.deepEqual((await agent('')).people.map((row) => [row.id, row.roles.map((role) => role.id)]), [['ada', ['a-1', 'a-2']]], 'only the customer who is switched on');
+assert.deepEqual((await next()).map((row) => row.on), [true, false]);
+run("UPDATE applydesk_queue SET taken_by = 'olga@example.com', taken_at = ? WHERE match_id = 'b-1'", minutes(-1));
+for (const [path, data] of [['open', {}], ['cv'], ['letter']]) assert.equal((await agent('/roles/b-1/' + path, data, 409)).error, OFF, path);
+assert.deepEqual((await tell({ ...real(), form: 'b-1' })).refused, [{ form: 'b-1', why: OFF }]);
+assert.equal(one("SELECT COUNT(*) AS n FROM window_forms WHERE practice = 0").n, 0);
+run("UPDATE applydesk_queue SET taken_by = NULL, taken_at = NULL WHERE match_id = 'b-1'");
+await switched('ben', true, 200);
 
 // ---------- A real role: the way of every other form ----------
 assert.deepEqual((await agent('')).people.map((row) => [row.id, row.roles.map((role) => role.id)]), [['ada', ['a-1', 'a-2']], ['ben', ['b-1']]], 'no job site, and nothing a colleague has in hand');
 await agent('/roles/a-3/open', {}, 409);
 await agent('/roles/a-4/open', {}, 404);
 await agent('/roles/nothing/open', {}, 404);
-assert.equal((await tell(real())).refused[0].why, 'Somebody else has this role now.', 'a role is opened before anything is said about it');
+// "Start all" puts every role of a customer in a row. The window tells of each at once and takes it only when its turn comes: until then nobody has it, and that is no reason to stop it.
+for (const state of ['queue', 'work', 'paused', 'stop']) assert.deepEqual((await tell(real({ state, asks: [] }))).refused, [], state + ': nobody has the role yet, and nobody else either');
+assert.deepEqual([queue('a-1').state, queue('a-1').by], ['ready-to-apply', null], 'and saying so takes nothing');
+assert.deepEqual((await tell({ ...real({ state: 'queue', asks: [] }), form: 'a-3' })).refused, [{ form: 'a-3', why: 'Somebody else has this role now.' }], 'a colleague has this one in hand');
+run("UPDATE applydesk_queue SET taken_at = ? WHERE match_id = 'a-3'", minutes(-150));
+assert.deepEqual((await tell({ ...real({ state: 'queue', asks: [] }), form: 'a-3' })).refused, [], 'a take that ran out is nobody’s');
+run("UPDATE applydesk_queue SET taken_at = ? WHERE match_id = 'a-3'", minutes(-1)); run("DELETE FROM window_forms WHERE form IN ('a-1', 'a-3')");
+for (const state of ['ask', 'you', 'ready', 'sent']) assert.equal((await tell(real({ state }))).refused[0]?.why, 'Somebody else has this role now.', state + ': a role is opened before anything is said about its form');
 const paper = await agent('/roles/a-1/open', {});
 assert.equal(queue('a-1').by, 'olga@example.com');
 assert.ok(paper.fields.some((field) => field.key === 'first-name' && field.value === 'Ada') && paper.fields.some((field) => field.key === 'email' && field.value === 'ada@example.com'));
@@ -167,7 +210,44 @@ assert.deepEqual(back[0].answers.toSorted((a, b) => (a.key < b.key ? -1 : 1)), [
 assert.equal((await tell(real({ state: 'ask', asks: ASKS }))).answers.length, 1, 'told a second time after a lost answer: what somebody said stays');
 await agent('/roles/a-2/open', {});
 assert.deepEqual((await agent('/roles/a-2/open', {})).given.kept, [['w:car', 'No']], 'the next form of this customer does not ask it again');
-await tell({ ...real({ state: 'you', reason: 'captcha', note: 'The page asks whether you are human' }), form: 'a-2' });
+// It was on its way already when that was answered, and asks all the same: it gets the answer at once, and nobody is asked a second time.
+const two = (more) => ({ ...real(more), form: 'a-2' }), back2 = async (more) => (await tell(two(more))).answers.filter((item) => item.form === 'a-2').map((item) => item.answers), openNow = async () => (await call('/api/staff/apply-queue/questions')).customers.flatMap((item) => item.questions.map(({ question }) => question));
+const answered = (key, id = 'a-2') => one('SELECT answer, keep, answered_by AS by FROM form_questions WHERE match_id = ? AND ask_key = ?', id, key);
+assert.deepEqual(await back2({ state: 'ask', asks: [ASKS[0]] }), [[{ key: 'w:car', answer: 'No', keep: true }]], 'the answer of the other form');
+assert.deepEqual([queue('a-2').state, await openNow(), answered('w:car').by], ['ready-to-apply', [], 'olga@example.com']);
+// It asks the same once more: the answer does not help here, so a person looks at it. Never a circle.
+await tell(two({ state: 'work' }));
+assert.deepEqual([await back2({ state: 'ask', asks: [ASKS[0]] }), queue('a-2').state, await openNow()], [[], 'needs-person', ['Do you have your own car?']]);
+// Two questions, one of them known: only the other is asked, and both come back together. An answer that this form does not offer is no answer.
+const SHIFTS = { key: 'w:shifts', question: 'Which shifts suit you?', kind: 'choice', options: ['Early', 'Late'], keep: true }, days = (options) => ({ key: 'w:days', question: 'Which days?', kind: 'choice', options, keep: true });
+run("DELETE FROM form_questions WHERE match_id = 'a-2'");
+await tell(two({ state: 'work' }));
+assert.deepEqual([await back2({ state: 'ask', asks: [ASKS[0], SHIFTS] }), await openNow(), queue('a-2').note.includes('car')], [[], ['Which shifts suit you?'], false]);
+
+// Somebody at the computer answers it in the window: Operations has the answer too, asks nobody any more and uses it on the next form.
+const said = (more) => ({ ...SHIFTS, answer: 'Late', ...more });
+await tell(two({ state: 'work', said: [said()] }));
+assert.deepEqual([answered('w:shifts'), await openNow(), queue('a-2').state], [{ answer: 'Late', keep: 1, by: 'olga@example.com' }, [], 'ready-to-apply']);
+assert.deepEqual((await agent('/roles/a-1/open', {})).given.kept.toSorted(), [['w:car', 'No'], ['w:shifts', 'Late']], 'also on another day, when the window has forgotten it');
+// So quickly answered that Operations never heard the question. What is about one employer stays with this form.
+await tell(two({ state: 'work', said: [days(['Weekdays', 'Weekends']), { ...ASKS[1], key: 'w:why us' }].map((item) => said({ ...item, answer: item.kind === 'long' ? 'I like it.' : 'Weekends' })) }));
+assert.deepEqual([answered('w:days').answer, answered('w:why us')], ['Weekends', { answer: 'I like it.', keep: 0, by: 'olga@example.com' }]);
+// Never a number of somebody's papers, nor an answer that the form does not offer. And neither stops the news of the form.
+assert.deepEqual((await tell(two({ state: 'work', said: [said({ key: 'w:pps number', question: 'PPS number', kind: 'text', options: [], answer: '1234567T' }), said({ key: 'w:size', answer: 'Night' })] }))).refused, []);
+assert.deepEqual([answered('w:pps number'), answered('w:size')], [undefined, undefined]);
+for (const wrong of [{}, [1], [said({ answer: '' })], [said({ answer: 'x'.repeat(4001) })]]) await agent('/forms', { forms: [two({ state: 'work', said: wrong })], looks: [] }, 422);
+assert.equal((await back2({ state: 'ask', asks: [days(['Mondays'])] })).length, 0, 'other choices: asked again');
+
+// Only of a role that this computer has in hand.
+run("UPDATE applydesk_queue SET taken_by = NULL, taken_at = NULL WHERE match_id = 'a-2'");
+await tell(two({ state: 'work', said: [said({ key: 'w:not mine', question: 'Not mine?' })] }));
+assert.equal(answered('w:not mine'), undefined);
+run("UPDATE applydesk_queue SET taken_by = 'olga@example.com', taken_at = ? WHERE match_id = 'a-2'", minutes(0));
+
+// Typed into the form itself, and Go on: nothing is open there any more, so nothing is asked in Operations either.
+await tell(two({ state: 'ready', note: 'Filled in. Read it, then press Submit yourself' }));
+assert.deepEqual([await openNow(), queue('a-2').state, queue('a-2').by, one("SELECT COUNT(*) AS n FROM staff_tasks t JOIN applydesk_queue q ON q.task_id = t.id WHERE q.match_id = 'a-2' AND t.status <> 'done'").n], [[], 'ready-to-apply', 'olga@example.com', 0]);
+await tell(two({ state: 'you', reason: 'captcha', note: 'The page asks whether you are human' }));
 assert.deepEqual([queue('a-2').state, queue('a-2').reason], ['needs-person', 'captcha']);
 // The take of a form that stands open does not run out.
 run("UPDATE applydesk_queue SET taken_at = ? WHERE match_id = 'a-2'", minutes(-150));
@@ -225,16 +305,26 @@ await push('DELETE', '/' + pad, undefined, 'anna'); assert.equal((await push('GE
 // The switch goes off while a real form stands open: nobody looks at it from here any more, and it is not taken up again.
 const openReal = "SELECT id FROM window_forms WHERE form = 'a-1'", watch = (status) => call('/api/staff/window/forms/' + one(openReal).id + '/look', post({ offer: 'v=0 phone' }), status);
 await watch(201);
-await settings({ windowLive: false }, 'olga', 200);
+// One of two customers: the forms of the other go on.
+await agent('/roles/b-1/open', {});
+await tell([real({ state: 'work' }), { ...real({ state: 'work' }), form: 'b-1' }]);
+await switched('ada', false, 200);
 await watch(409);
+const half = await tell([]);
+assert.deepEqual([half.live, half.refused, half.looks], [true, [{ form: 'a-1', why: OFF }], []], 'the window hears of it at its next call, though this form had nothing new to say');
+assert.deepEqual((await tell([])).refused, [], 'and once: the window calls every few seconds, and wrote the same line into the form each time');
+assert.deepEqual((await forms()).forms.filter((row) => !row.practice).map((row) => [row.form, row.state, row.note]), [['b-1', 'work', ''], ['a-1', 'stop', OFF]], 'Operations shows it as stopped, and the other one as it is');
+assert.deepEqual((await agent('')).people.map((row) => row.id), ['ben']);
+await switched('ben', false, 200);
+run("DELETE FROM window_forms WHERE form = 'b-1'");
 const off = await tell(real({ state: 'you', note: 'x' }));
 assert.deepEqual([off.live, off.refused.length, off.looks], [false, 1, []], 'the window hears of it, and a look that was asked for before is not opened');
 run('DELETE FROM window_looks');
 
 // ---------- Submit was pressed by a person at the computer, just when the switch went off ----------
-assert.equal((await tell({ ...real({ state: 'sent', note: 'Sent' }), form: 'b-1' })).refused.length, 1, 'not of a form that this computer never had');
+assert.deepEqual((await tell({ ...real({ state: 'sent', note: 'Sent' }), form: 'b-1' })).refused.map((item) => item.form), ['b-1'], 'not of a form that this computer never had');
 assert.deepEqual((await tell(real({ state: 'sent', note: 'Sent' }))).refused, [], 'what was sent is recorded all the same');
-await settings({ windowLive: true }, 'olga', 200);
+await switched('ada', true, 200);
 assert.equal(queue('a-1').state, 'applied');
 assert.ok(one("SELECT 1 AS yes FROM applications WHERE match_id = 'a-1'"));
 assert.doesNotMatch(JSON.stringify(sql.prepare("SELECT * FROM applydesk_queue WHERE match_id = 'a-1'").get().note), /olga|computer|ApplyJet|window/i, 'the note is one the customer may read');

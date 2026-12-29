@@ -118,19 +118,12 @@ async function applydeskCloudInput(db, row) {
   const text = (value) => (Array.isArray(value) ? value.map((entry) => (entry && typeof entry === 'object' ? Object.values(entry).join(' ') : String(entry))).join(', ') : String(value));
   // The checklist's merged answers: a detail the customer gave in any dashboard form (QA G17), the confirmed profile first.
   const known = { ...profile, ...checklist.answers };
-  const bank = applydeskFormBank(known), said = { 'notice-period': bank.notice }; // "1 month", not the short form it is saved in
+  const bank = applydeskFormBank(known), said = { 'notice-period': bank.notice, phone: bank.phone }; // "1 month", not the short form it is saved in
   const fields = checklist.items.filter((item) => item.status === 'done' && APPLYDESK_PACK_ANSWERS[item.key] && String(known[APPLYDESK_PACK_ANSWERS[item.key]] ?? '') !== '')
     .map((item) => ({ key: item.key, label: item.label, value: said[item.key] || text(known[APPLYDESK_PACK_ANSWERS[item.key]]) }));
   // Name and email come from the customer's own record: the same ones the team uses on any application. The email is the one on the CV.
   const person = await stmt(db, `SELECT p.name, ${applicationEmailSql('c')} AS email FROM candidates c LEFT JOIN candidate_profiles p ON p.candidate_id = c.id WHERE c.id = ?`, row.candidate_id).first();
-  const name = String(person?.name || profile.name || '').trim().replace(/\s+/g, ' ');
-  if (name) {
-    const parts = name.split(' ');
-    fields.unshift({ key: 'full-name', label: 'Full name', value: name });
-    // One word: it is the first name, and a last-name box stays for the person to fill.
-    fields.unshift({ key: 'first-name', label: 'First name', value: parts[0] });
-    if (parts.length > 1) fields.unshift({ key: 'last-name', label: 'Last name', value: parts.slice(1).join(' ') });
-  }
+  fields.unshift(...applydeskFormNames(person?.name || profile.name));
   if (person?.email) fields.unshift({ key: 'email', label: 'Email', value: person.email });
   // Founder rule (15 Dec 2026): forms get the tailored Word CV when it has one the browser can carry, else the PDF as before.
   const word = version?.docxKey && version.docxBytes <= BROWSER_CV_MAX;

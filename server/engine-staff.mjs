@@ -164,7 +164,7 @@ async function engineDefaults(env) {
     odd: { ...engineOdd(engineParse(JSON.stringify(saved.customer ?? {})), engineCustomerKeys), ...engineOdd(engineParse(JSON.stringify(saved.team ?? {})), engineTeamKeys) },
     // own: how many customers have a value of their own. desk and spend: what the two other places need to be saved there (route in the list).
     own: Object.fromEntries(own.filter((item) => engineCustomerKeys.includes(ENGINE_BY_KEY.get(item.key))).map((item) => [item.key, item.n])), toolReads: agents,
-    desk: { version: versionOf('applydesk'), team: staff, cloudLive: desk.cloudLive, cloudCodes: desk.cloudCodes, windowLive: desk.windowLive, accountAccessLive: desk.accountAccessLive }, spend: { version: versionOf('spend'), value: spend },
+    desk: { version: versionOf('applydesk'), team: staff, cloudLive: desk.cloudLive, cloudCodes: desk.cloudCodes, windowFor: desk.windowFor.length, accountAccessLive: desk.accountAccessLive }, spend: { version: versionOf('spend'), value: spend },
     version: row?.updatedAt ?? '', changed: row ? { updatedBy: row.updatedBy, updatedAt: row.updatedAt } : null };
 }
 
@@ -381,9 +381,9 @@ async function engineBulk(request, env, user) {
 }
 
 // ---------- One customer's settings ----------
-async function engineCustomer(env, id) {
+async function engineCustomer(env, user, id) {
   const db = gatherReads(env.DB);
-  const [[row], services, shared, parts, may] = await Promise.all([engineRowsOf(db, [id]), agentLiveServices(db, id), engineSharedRow(db), stmt(db, `SELECT ${ENGINE_REV} FROM candidates c WHERE c.id = ?`, id).first(), applydeskEligibleFor(db, [id])]);
+  const [[row], services, shared, parts, may, desk] = await Promise.all([engineRowsOf(db, [id]), agentLiveServices(db, id), engineSharedRow(db), stmt(db, `SELECT ${ENGINE_REV} FROM candidates c WHERE c.id = ?`, id).first(), applydeskEligibleFor(db, [id]), applydeskSettings(db)]);
   if (!row) fail(404, 'No customer has this ID.');
   const settingsRev = engineRev(parts, services, shared?.updatedAt);
   // since: when the tool first began a run with exactly this.
@@ -393,7 +393,8 @@ async function engineCustomer(env, id) {
   return { customer: { id, name: row.name, email: row.email }, catalogue: cvTemplateChoices(engineListed(news), templates, [own['resume.template'], forAll.customer['resume.template']]).filter((entry) => entry.who === 'ops'), groups: ENGINE_GROUPS.filter((group) => group.id !== 'team'), version: engineVersion(row),
     state, missing: may.get(id).reason === BLOCK_EXPIRED ? [...missing, BLOCK_EXPIRED] : missing, visaEnded: may.get(id).reason === BLOCK_EXPIRED, deleting: Boolean(row.deleting), running: row.running === 1, started: Boolean(row.startedAt), pausedUntil: row.pausedUntil, dailyCap: row.dailyCap, goal: row.goal ?? null,
     template: chosen.template ? { id: chosen.id, name: chosen.template.name, values: chosen.template.values } : null, // one of ours: what it says counts before the values for everybody
-    own, odd: engineOdd(saved, engineCustomerKeys), shared: forAll.customer, settings: { ...engineMerge(forAll, own, templates), 'resume.template': chosen.id }, settingsRev, toolReads, usedSince: used?.since ?? null, facts: row.facts, changed: engineLastChange(row) };
+    own, odd: engineOdd(saved, engineCustomerKeys), shared: forAll.customer, settings: { ...engineMerge(forAll, own, templates), 'resume.template': chosen.id }, settingsRev, toolReads, usedSince: used?.since ?? null, facts: row.facts, changed: engineLastChange(row),
+    realForms: { on: desk.windowFor.includes(id), mayChange: Boolean(user.isOwner) } }; // may the ApplyJet window fill in the real forms of this customer (applydeskWindowFor)?
 }
 // The own values that still fit the list, as the merge sees them.
 const engineChangeless = (saved) => Object.fromEntries(engineCustomerKeys.filter((entry) => Object.hasOwn(saved, entry.key) && engineValue(entry, saved[entry.key]) !== undefined).map((entry) => [entry.key, saved[entry.key]]));
@@ -405,9 +406,9 @@ async function engineCustomerSave(request, env, user, id) {
   if (no && no.code !== 'same') {
     if (no.code === 'unknown') fail(404, no.why);
     if (no.code === 'scores') fail(422, no.why);
-    return json({ error: no.why, code: no.code, current: await engineCustomer(env, id) }, 409);
+    return json({ error: no.why, code: no.code, current: await engineCustomer(env, user, id) }, 409);
   }
-  return json(await engineCustomer(env, id));
+  return json(await engineCustomer(env, user, id));
 }
 
 // ---------- A customer's facts ----------
@@ -622,7 +623,7 @@ async function engineStaffRoute(request, env, url, user) {
   if (one) {
     only('GET', 'PUT');
     const id = decodePath(one[1]);
-    if (one[2] === 'engine') return method === 'GET' ? json(await engineCustomer(env, id)) : engineCustomerSave(request, env, user, id);
+    if (one[2] === 'engine') return method === 'GET' ? json(await engineCustomer(env, user, id)) : engineCustomerSave(request, env, user, id);
     return method === 'GET' ? json((await engineFactsPage(env, id)).view) : engineFactsSave(request, env, user, id);
   }
   if (pathname !== '/api/staff/engine' && !pathname.startsWith('/api/staff/engine/')) return null;

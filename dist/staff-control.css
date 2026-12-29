@@ -188,7 +188,11 @@ html body.customer-page.dash.staff-page .ctl-older > .portal-panel { margin: 0; 
   body.staff-page .ctl-bulk .ct-bulk-count { order: -2; }
   body.staff-page .ctl-bulk .ctl-clear { order: -1; }
   body.staff-page .ctl-bulk-row { flex: 1 1 100%; }
+}
+/* A finger: a phone upright, and a phone or tablet on its side, which is as wide as a small desktop. */
+@media (max-width: 720px), (pointer: coarse) {
   body.staff-page :is(.es-sheet, .es-defaults, .wr, .ctl-older, .d-sheet) :is(.gh-link-button, .button, .crm-check, .es-field select, .es-field input, .es-hours select) { min-height: 44px; }
+  body.staff-page .d-sheet .cd-seg button, body.staff-page :is(.es-sheet, .es-defaults, .d-sheet) .es-choice label { min-height: 44px; }
 }
 
 /* ---------- The facts a CV may use, in the customer's window ---------- */

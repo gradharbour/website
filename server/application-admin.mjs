@@ -266,6 +266,8 @@ async function serviceApproveDeletion(request,env,user) {
   const queries = [
     ...elsewhere,
     ...outreachForgetCustomer(db,id,now()),
+    // The list of customers whose real forms the ApplyJet window fills in (applydeskWindowFor).
+    stmt(db,`UPDATE crm_settings SET value=json_set(value,'$.windowFor',json((SELECT json_group_array(j.value) FROM json_each(crm_settings.value,'$.windowFor') j WHERE j.value<>?1))) WHERE key='applydesk' AND instr(value,?1)>0`,id),
     ...forgetChatRows(db,chats.ids),
     ...texts.queries,
     ...contacts.apart.map(row=>stmt(db,'UPDATE crm_people SET merged_into=NULL,candidate_id=? WHERE id=?',row.account,row.id)),

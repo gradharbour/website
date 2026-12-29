@@ -51,7 +51,8 @@ CODES = {"everleigh": "482913", "fennimore": "730164"}          # what the made-
 
 # What the AI writes by. The names are those of Operations (server/writer-rules.mjs), and so are the pages where a person changes it. {} is the customer.
 PROMPTS = {"advert": "Reading an advert", "cv": "CV", "letter": "Letter", "words": "Human wording", "form": "Answers in forms"}
-PLACES = {"prompts": "control?view=rules", "templates": "control?view=rules&page=templates", "customer": "customers?customer={}&tab=resume"}
+PLACES = {"prompts": "control?view=rules", "templates": "control?view=rules&page=templates", "customer": "customers?customer={}&tab=resume",
+          "switch": "control?settings={}", "facts": "customers?customer={}&tab=details", "roles": "customers?customer={}&tab=jobs"}
 
 
 class Busy(Exception):
@@ -537,8 +538,9 @@ class Desk:
             self.asked = time.monotonic()
             try:
                 got = self.computer.ask("GET", "/api/agent/roster")["people"]
-                ready = {p["id"]: p["roles"] for p in self.roles()}
-                self.people = [{"id": p["candidateId"], "name": p.get("name") or p["email"], "email": p.get("applicationEmail") or p["email"], "roles": ready.get(p["candidateId"], [])} for p in got]
+                said = self.roles()
+                ready, first = {p["id"]: p["roles"] for p in said["people"]}, {p["id"]: p for p in said.get("next") or []}
+                self.people = [{"id": p["candidateId"], "name": p.get("name") or p["email"], "email": p.get("applicationEmail") or p["email"], "roles": ready.get(p["candidateId"], []), "next": first.get(p["candidateId"])} for p in got]
                 self.trouble = None
                 self.shelf.sweep({short(p["id"]) for p in self.people})
             except (pc.Away, pc.Gone) as e:                      # the browsers open all the same, for whoever was on the list a moment ago
@@ -546,10 +548,10 @@ class Desk:
         return self.people
 
     def roles(self):
-        """The real roles that are ready, while an owner has the window switched on for them (server/window-link.mjs)."""
+        """The real roles that are ready, while an owner has the window switched on for them, and what comes first for everybody else (server/window-link.mjs)."""
         with contextlib.suppress(Busy):                          # an older GradHarbour does not know the question
-            return self.computer.call("GET", "/api/agent/window")["people"]
-        return []
+            return self.computer.call("GET", "/api/agent/window")
+        return {"people": []}
 
     def link(self, d):
         """What the window tells Operations, and what comes back. A practice form always says that it is one."""

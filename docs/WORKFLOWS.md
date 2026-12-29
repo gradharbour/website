@@ -154,7 +154,8 @@ Control:
 | --- | --- | --- |
 | Per-customer Start and Pause | The customer's window and the **More** menu of their card: `PUT /api/staff/candidates/:id/autopilot` with `action` `start`, `pause`, `cap` and the row `version` (stale versions are refused). Start opens a window first: who, which computer (`computer`), how many (`dailyCap`), and what is missing; it also asks for the first run at once. A pause until a day is set in Control and ends with any start or plain pause here (docs/OPERATIONS.md) | Off. `start` needs a CV, Application Support turned on, a live paid service that covers applying, and target roles and locations. |
 | Daily cap | `applydesk_autopilot.daily_cap` | 12 (range 1 to 20). At most 5 job-board applications a day inside that cap. |
-| Global settings | `GET` or `PUT /api/staff/applydesk/settings` (read `ops`, write owner), one JSON row in `crm_settings` key `applydesk`: `owner`, `accountAccessLive`, `parallel`, `cloudLive`, `cloudCodes`, `windowLive`, `ownerWhatsapp` | All off or null; `parallel` 4 |
+| Global settings | `GET` or `PUT /api/staff/applydesk/settings` (read `ops`, write owner), one JSON row in `crm_settings` key `applydesk`: `owner`, `accountAccessLive`, `parallel`, `cloudLive`, `cloudCodes`, `ownerWhatsapp`, and `windowFor`, which only the next row changes | All off or null; `parallel` 4 |
+| Real forms in the ApplyJet window | `PUT /api/staff/applydesk/window` `{ customer, on }` (owner), in the settings of one customer in Control | Nobody |
 | Worker isolation | Each customer: own temp folder, own lease, own run summary row. A worker never opens another customer's folder. | |
 
 Task map (plan order is 1 to 6, 17, 13, 14, 15, 16, 18, 19, 20, then 7 to 12). Status is from the HANDOFF (13 December) and the branch on 15 December 2026; everything marked "Branch" is on `main` now.

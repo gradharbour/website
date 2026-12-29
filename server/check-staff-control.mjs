@@ -225,6 +225,21 @@ try {
     await page.click('.d-sheet [data-setting="schedule.min_fit"] button', 'Use the shared value (70)');
     await page.sees('.d-sheet [data-setting="schedule.min_fit"]', 'Same for everybody');
     assert.equal(one("SELECT settings_json AS v FROM engine_settings WHERE candidate_id = 'c001'").v, '{}');
+    // Real forms in the ApplyJet window: for this one customer, by an owner, after a question.
+    const windowList = () => JSON.parse(one("SELECT value AS v FROM crm_settings WHERE key = 'applydesk'")?.v ?? '{}').windowFor ?? [];
+    await page.sees('.d-sheet .es-head', 'Real forms in the ApplyJet window: off');
+    await page.run('window.asked = []; window.confirm = (text) => { asked.push(text); return asked.length > 1; }');
+    await page.click('.d-sheet .es-head [data-id=window]', 'Switch on');
+    assert.deepEqual(windowList(), [], 'not without a yes');
+    await page.click('.d-sheet .es-head [data-id=window]', 'Switch on');
+    await page.sees('.d-sheet .es-head', 'Real forms in the ApplyJet window: on');
+    assert.match(await page.run('asked.at(-1)'), /Person 001.*a person presses Submit/i);
+    assert.deepEqual(windowList(), ['c001']);
+    await page.click('.d-sheet .es-head [data-id=window]', 'Switch off');
+    await page.sees('.d-sheet .es-head', 'Real forms in the ApplyJet window: off');
+    assert.deepEqual([windowList(), await page.run('asked.length')], [[], 2], 'off goes without a question');
+    // On its side the phone is as wide as a small desktop, and a finger presses here all the same.
+    if (size === 'phone') await page.sideways(async (side) => assert.deepEqual(await page.run("[...document.querySelectorAll('.d-sheet :is(button, select, input[type=text], .crm-check, .es-choice label)')].filter((item) => item.checkVisibility() && item.getBoundingClientRect().height < 43.5).map((item) => item.textContent + ' ' + item.getBoundingClientRect().height)"), [], side + ': large enough for a finger'));
     // A saved value that is no choice any more stays in sight.
     await call(owner, '/api/staff/candidates/c001/engine');
     put("UPDATE engine_settings SET settings_json = '{\"gh.skills\":9}', version = version + 1 WHERE candidate_id = 'c001'");

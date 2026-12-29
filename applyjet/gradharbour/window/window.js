@@ -146,9 +146,23 @@ function inside(job, person) {
     typed.length ? make('details', { 'data-part': 'typed' }, make('summary', { text: 'What it filled in (' + typed.length + ')' }), make('ul', { class: 'list' }, typed.map((one) => make('li', {}, make('b', { text: one.value.length > 240 ? one.value.slice(0, 240) + '…' : one.value }), make('div', { class: 'small', text: one.label + ' · from ' + who[one.by] + (one.proof ? ': “' + one.proof + '”' : '') }))))) : null,
     job.steps.length ? make('details', { 'data-part': 'steps' }, make('summary', { text: 'Step by step (' + job.steps.length + ')' }), make('ul', { class: 'list' }, job.steps.map((one) => make('li', {}, make('span', { class: 'small', text: one.at.toLocaleTimeString('en-IE', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) + '  ' }), one.text)))) : null);
 }
+// No form yet: what comes first, with a button to its place in Operations (windowNext in server/window-link.mjs).
+function firstSteps(person) {
+  const { next } = person, name = person.name.split(' ')[0];
+  if (!next) return make('div', { class: 'card empty' }, make('h2', { text: 'No form is ready yet' }), make('p', { text: 'Approve a role in Operations. When its CV is written, it stands here with a button to start.' }));
+  const step = (title, done, text, page) => make('div', { class: 'row', 'data-done': done ? 'yes' : 'no' }, make('span', { class: 'tick', 'aria-hidden': 'true', text: done ? '✓' : '' }), make('div', {}, make('b', { text: title }), make('div', { class: 'small', text })),
+    done || !page ? null : button('Open', 'soft', press(async () => { await ask('operations', { person: person.id, page }); toast('It is open in your browser.'); }), { 'aria-label': title + ': open it in Operations' }));
+  const facts = next.facts === 'confirmed', chosen = next.cv + next.ready;
+  return make('div', { class: 'card steps' }, make('h2', { text: 'What comes first' }), make('p', { class: 'small', text: 'When all four are done, each role stands here and the button to start is at the top.' }),
+    step('Real forms', next.on, next.on ? 'Switched on for ' + name : 'Switched off. An owner of GradHarbour switches them on for ' + name + '.', 'switch'),
+    step('Facts for the CV', facts, facts ? 'Confirmed' : next.facts === 'check' ? 'Read them once and press Confirm. No CV is written before that.' : 'Not there yet. They are made from the customer’s own CV and details.', 'facts'),
+    step('Roles', chosen, (next.decide ? many(next.decide, 'role waits', 'roles wait') + ' for Approve or Decline' : chosen ? '' : 'None is waiting. New ones are found by themselves.') + (chosen ? (next.decide ? '. ' : '') + many(chosen, 'role') + ' approved' : ''), 'roles'),
+    step('CVs', next.ready, next.ready ? many(next.ready, 'CV') + ' written' : next.cv ? 'Being written for ' + many(next.cv, 'role') : 'Written by themselves for the roles you approve'),
+    next.board ? make('p', { class: 'small', text: many(next.board, 'role is', 'roles are') + ' on a job site such as LinkedIn. A person applies there by hand, from the Apply queue.' }) : null);
+}
 function applications(person) {
   const jobs = desk.jobs(person.id);
-  if (!jobs.length) return [make('div', { class: 'card empty' }, make('h2', { text: 'No forms here yet' }), make('p', { text: 'Today this window keeps the accounts signed in. Filling in forms works with made-up customers first: open it with “gradharbour open --practice”.' }))];
+  if (!jobs.length) return [firstSteps(person)];
   const sent = jobs.filter((job) => job.state === 'sent').length, meter = make('div', { class: 'meter', role: 'img', 'aria-label': sent + ' of ' + jobs.length + ' sent' }, make('i'));
   meter.firstChild.style.setProperty('--done', sent / jobs.length);
   const order = ['ask', 'you', 'ready', 'stop', 'work', 'paused', 'queue', 'new', 'sent'];
@@ -242,6 +256,8 @@ async function listen() {
 $('back').addEventListener('click', () => { chosen = null; draw(); });
 $('stop-all').addEventListener('click', () => desk.pause(desk.all()));
 $('mind-open').addEventListener('click', () => mindDialog($('mind'), now.mind, now.practice));
+// Back from Operations, where somebody did one of the first steps: what is left now?
+addEventListener('focus', () => { if (document.querySelector('.steps')) load('refresh', {}).catch(() => {}); });
 $('refresh').addEventListener('click', press(() => { again(); return load('refresh', {}); }));
 window.addEventListener('focus', again);
 listen();

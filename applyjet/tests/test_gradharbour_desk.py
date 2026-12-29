@@ -103,10 +103,12 @@ class Window(unittest.TestCase):
     def test_roles_of_a_customer(self):
         """a real role comes from GradHarbour, only while it gives it. Its facts stay in this program, and only they answer a question"""
         role = {"id": "m-1", "company": "Aldermoor", "role": "Analyst", "url": "https://jobs.example.com/1"}
-        self.site.update({"": (200, {"live": True, "people": [{"id": "c-nora", "roles": [role]}]}), "/roles/m-1/cv": (200, b"%PDF-made-up"),
+        first = {"id": "c-omar", "on": False, "facts": "check", "decide": 18, "cv": 0, "ready": 0, "board": 0}
+        self.site.update({"": (200, {"live": True, "people": [{"id": "c-nora", "roles": [role]}], "next": [first]}), "/roles/m-1/cv": (200, b"%PDF-made-up"),
                           "/roles/m-1/open": (200, {"fields": [{"key": "first-name", "value": "Nora"}], "facts": {"facts": "- Python", "advert": "Reports", "known": [["Q", "A"]]}})})
         window = self.desk()
         self.assertEqual([p["roles"] for p in window.state()["people"]], [[role], []])
+        self.assertEqual([p["next"] for p in window.state()["people"]], [None, first])                             # what comes first, for who has no form yet
         self.assertEqual(window.role("c-nora", "m-1"), {"fields": [{"key": "first-name", "value": "Nora"}]})
         self.assertEqual(window.file("c-nora", "m-1", "cv"), b"%PDF-made-up")
         with self.assertRaises(KeyError):
@@ -136,7 +138,7 @@ class Window(unittest.TestCase):
         self.assertEqual((self.desk(True).do("link", {"forms": []}), len(self.told)), ({"on": None, "why": ""}, many))
 
     def test_writing(self):
-        """what the AI writes by: from GradHarbour for a real customer, from this program without a connection. It is changed in the person's own browser, and only three pages open"""
+        """what the AI writes by: from GradHarbour for a real customer, from this program without a connection. It is changed in the person's own browser, and only the pages of the list open"""
         said = {"template": {"name": "House style", "mine": True, "style": "Short words."}, "prompts": []}
         self.site.update({"/writing?person=c-nora": (200, said), "/writing": (200, {**said, "template": {"name": "Everybody"}})})
         window, practice = self.desk(), self.desk(True)
@@ -152,7 +154,7 @@ class Window(unittest.TestCase):
         self.assertTrue(all(len(p["text"]) > 200 for p in own["prompts"]))
         base, went = self.box.state["url"] + "/staff#", []
         with unittest.mock.patch.object(desk.webbrowser, "open", lambda url: went.append(url) or True):
-            for page in ("prompts", "templates", "customer"):
+            for page in ("prompts", "templates", "customer", "switch", "facts", "roles"):
                 window.do("operations", {"person": "c-nora", "page": page})
             for bad in ({"person": "c-nora", "page": "https://evil.example"}, {"person": "c-nora"}, {"person": "x&y", "page": "customer"}):
                 with self.assertRaises(desk.Busy):
@@ -160,7 +162,8 @@ class Window(unittest.TestCase):
             self.box.note(url=None)
             with self.assertRaisesRegex(desk.Busy, "not connected"):
                 window.do("operations", {"person": "c-nora", "page": "prompts"})
-        self.assertEqual(went, [base + "control?view=rules", base + "control?view=rules&page=templates", base + "customers?customer=c-nora&tab=resume"])
+        self.assertEqual(went, [base + "control?view=rules", base + "control?view=rules&page=templates", base + "customers?customer=c-nora&tab=resume",
+                                base + "control?settings=c-nora", base + "customers?customer=c-nora&tab=details", base + "customers?customer=c-nora&tab=jobs"])
 
     def test_awake(self):
         """the computer stays awake while the window says that a form is under way, and no longer than that"""
