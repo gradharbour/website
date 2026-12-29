@@ -335,7 +335,7 @@ try {
   while (!/Changed/.test(await olga.text(TEAM + ' .tw-stamp'))) { assert.ok(Date.now() < end, 'no word of the change within 20 seconds'); await wait(200); }
   await olga.click(TEAM + ' .wk-tools button', 'Refresh');
   await olga.sees(card('olga', 'ivy'));
-  assert.doesNotMatch(await olga.text(TEAM + ' .tw-stamp'), /Changed/);
+  await upToDate();
   await ben.click('.wk-undo');
   await ben.sees(card('ben', 'ivy'));
   await fits(ben, 'the team of Ben');

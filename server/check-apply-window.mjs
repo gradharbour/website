@@ -331,7 +331,7 @@ try {
   step('found again');
   // Sign out everywhere: the browser of this customer goes, the others stay.
   await choose('Priya Muster'); await mustClick('Delete', '#one'); await mustClick('Yes, delete', '#one');
-  await until('one folder less', async () => (await readdir(people)).length === 2, 20000);
+  await until(async () => 'one folder less. The page says: ' + await look(`document.body.innerText.slice(-600)`), async () => (await readdir(people)).length === 2, 20000);
   assert.equal(Object.keys((await look(`fetch('/state').then((r) => r.json())`)).people.find((one) => one.id === 'practice-priya').sites).length, 0);
   console.log('ApplyJet window, accounts passed: six accounts stay signed in side by side, nobody else can open the window or give an order.');
   }

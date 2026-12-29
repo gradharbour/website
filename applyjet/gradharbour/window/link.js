@@ -3,13 +3,19 @@
 import { ask } from '/work.js';
 import { lookAt } from '/look.js';
 
-const UNDER_WAY = ['work', 'ask', 'you', 'ready'], MOST = 60;
+const UNDER_WAY = ['work', 'ask', 'you', 'ready'], MOST = 60, STILL = 3 * 3600000;
 export function link(desk, { names, practice, changed }) {
   const told = new Map(), answers = [];
-  let last = 0, late = 0, going = false, state = { on: null, why: '' };
+  let last = 0, late = 0, going = false, moved = 0, before = '', state = { on: null, why: '' };
   // While the program fills a form in, its small steps are nobody's news.
   const report = (job) => ({ form: practice() ? job.id.replace('/', ':') : job.role, person: names(job.person), company: job.company, role: job.title, state: job.state, reason: job.reason || null,
     note: ['work', 'queue'].includes(job.state) ? '' : job.note, asks: job.asks.map(({ key, question, kind, options, keep }) => ({ key, question, kind, options: options || [], keep: Boolean(keep) })) });
+  // The computer stays awake for a form that is under way or waits for somebody with a phone, until nothing has moved for three hours.
+  const awake = () => {
+    const now = live().map((job) => job.id + job.state + job.steps?.length + [...job.watch.keys()]).join();
+    if (now !== before) { before = now; moved = Date.now(); }
+    return live().some((job) => job.state === 'queue' || UNDER_WAY.includes(job.state)) && Date.now() - moved < STILL;
+  };
   const live = () => desk.all().filter((job) => job.state !== 'new');
   // Operations does not want this form filled in here any more: it stops, and nobody looks at it from another device.
   const halt = (job) => { desk.pause([job]); for (const end of [...job.watch.values()]) end(); };
@@ -19,7 +25,7 @@ export function link(desk, { names, practice, changed }) {
     const news = live().map((job) => [job, JSON.stringify(report(job))]).filter(([job, text]) => told.get(job.id) !== text).slice(0, MOST), looks = answers.splice(0, 5);
     going = true; last = Date.now();
     try {
-      const said = await ask('link', { forms: news.map(([, text]) => JSON.parse(text)), looks });
+      const said = await ask('link', { forms: news.map(([, text]) => JSON.parse(text)), looks, awake: awake() });
       if (said.on !== state.on || said.why !== state.why) { state = { on: said.on, why: said.why || '' }; changed(); }
       if (!said.on) { answers.unshift(...looks); late = Date.now() + 30000; return; }
       late = 0;

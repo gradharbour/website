@@ -33,6 +33,7 @@ const PLACES = [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/Applica
   '/usr/bin/chromium', '/usr/bin/chromium-browser', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'];
 const KEYS = { ' ': 32, Backspace: 8, Tab: 9, Enter: 13, Escape: 27, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 };
 const PATIENCE = 10000; // a slow computer gets this long for each step, by performance.now(): some checks stop Date.now()
+const LOOKS = 15; // and this many looks at least: beside other checks one look alone can take seconds, and then nobody has seen yet whether something stands still
 const SLOW = (process.env.SLOW || '').split(',').map(Number).filter(Boolean);
 const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 const quote = (...values) => values.filter((value) => value !== undefined).map((value) => JSON.stringify(value)).join(', ');
@@ -158,16 +159,16 @@ export async function openBrowser(check, { worker, env, people, flags = [] }) {
     }
     async function until(expression, label = expression) {
       let last;
-      for (const end = performance.now() + PATIENCE; ; await sleep(30)) {
+      for (let looks = 1, end = performance.now() + PATIENCE; ; looks += 1, await sleep(30)) {
         try { last = await run(expression); if (last) return last; } catch (error) { last = error.message; } // a page that is loading has nothing to ask yet
-        if (performance.now() > end) throw new Error(who + ': waited in vain for ' + label + ' (' + JSON.stringify(last) + '). The page says: ' + (await run("(document.querySelector('dialog[open]') ?? document.body).innerText").catch(() => '')).replace(/\s+/g, ' ').slice(0, 1200));
+        if (performance.now() > end && looks >= LOOKS) throw new Error(who + ': waited in vain for ' + label + ' (' + JSON.stringify(last) + '). The page says: ' + (await run("(document.querySelector('dialog[open]') ?? document.body).innerText").catch(() => '')).replace(/\s+/g, ' ').slice(0, 1200));
       }
     }
     // Where to press: the middle of the element, once it is in sight, stands still and nothing covers it.
     async function spotOf(css, text) {
       let before = '';
       let spot;
-      for (const end = performance.now() + PATIENCE; ; await sleep(40)) {
+      for (let looks = 1, end = performance.now() + PATIENCE; ; looks += 1, await sleep(40)) {
         spot = await run(`(() => {
           const node = sight(${quote(css, text)});
           if (!node) return { why: 'is not in sight' };
@@ -178,7 +179,7 @@ export async function openBrowser(check, { worker, env, people, flags = [] }) {
         const now = spot.why ? '' : spot.x + ' ' + spot.y;
         if (now && now === before) return spot; // twice at the same place: it does not move any more
         before = now;
-        if (performance.now() > end) throw new Error(who + ': ' + css + (text ? ' "' + text + '"' : '') + ' ' + (spot.why || 'does not stand still'));
+        if (performance.now() > end && looks >= LOOKS) throw new Error(who + ': ' + css + (text ? ' "' + text + '"' : '') + ' ' + (spot.why || 'does not stand still'));
       }
     }
     async function click(css, text) {

@@ -3,6 +3,7 @@ the made-up employers: node server/check-apply-window.mjs of the website.
 
   python tests/test_gradharbour_desk.py [name of a test ...]
 """
+import contextlib
 import http.server
 import json
 import os
@@ -132,6 +133,40 @@ class Window(unittest.TestCase):
         self.box.note(name=None)
         many = len(self.told)
         self.assertEqual((self.desk(True).do("link", {"forms": []}), len(self.told)), ({"on": None, "why": ""}, many))
+
+    def test_awake(self):
+        """the computer stays awake while the window says that a form is under way, and no longer than that"""
+        here, seen = self.desk(True), []
+
+        @contextlib.contextmanager
+        def awake():
+            seen.append("on")
+            yield
+            seen.append("off")
+        steps = iter([False, True, True, False, True])
+
+        def turn():
+            here.do("link", {"forms": [], "awake": next(steps)})
+            seen.append("turn")
+        self.site["/forms"] = (200, {"answers": [], "looks": [], "refused": []})
+        with unittest.mock.patch.object(pc, "awake", awake):
+            desk.stay(here, lambda: seen.count("turn") < 5, turn)
+        self.assertEqual(seen, ["turn", "turn", "on", "turn", "turn", "off", "turn"])
+        self.assertGreater(here.up_till, 0)
+        self.assertNotIn("awake", self.told[-1][1])
+        with unittest.mock.patch.object(desk.time, "monotonic", lambda: here.up_till + 1):       # the page went away without a word
+            with unittest.mock.patch.object(pc, "awake", awake):
+                desk.stay(here, lambda: len(seen) < 8, lambda: seen.append("alone"))
+        self.assertEqual(seen[7:], ["alone"])
+
+    def test_forget(self):
+        """a customer's browser is deleted whole, also when a helper of Chrome holds a file of it for some seconds more"""
+        self.fill("c-nora", "c-omar")
+        here = self.desk()
+        held = open(self.home / "people" / desk.short("c-nora") / "held", "w")
+        threading.Timer(2.5, held.close).start()
+        self.assertEqual(here.do("forget", {"person": "c-nora"}), {"ok": True})
+        self.assertEqual({x.name for x in (self.home / "people").iterdir()}, {desk.short("c-omar")})
 
     def test_who_leaves(self):
         """off the list for 14 days: the browser goes. Back on it before that: it stays. A website that is away deletes nobody"""

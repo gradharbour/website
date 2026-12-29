@@ -161,8 +161,8 @@ class Chrome:
         """None, "hand" or "work", also for a browser that an earlier window opened."""
         return self.mode if self.on() else "hand" if self.stayed() is not None else None
 
-    def end_of(self, pid):
-        """Asks a browser from before to close, as a person does. False: it stays open."""
+    def end_of(self, pid, hard=False):
+        """Asks a browser from before to close, as a person does. hard: ends it when it does not. False: it stays open."""
         if pid:
             if pc.WINDOWS and not os.environ.get("GRADHARBOUR_HEADLESS"):
                 subprocess.run(["taskkill", "/PID", str(pid)], capture_output=True, **pc.QUIET)
@@ -173,6 +173,11 @@ class Chrome:
             if self.stayed() is None:
                 return True
             time.sleep(0.25)
+        if hard and pid and (not pc.WINDOWS or is_chrome(pid)):
+            with contextlib.suppress(OSError):
+                subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, **pc.QUIET) if pc.WINDOWS else os.kill(pid, 9)
+            time.sleep(1)
+            return self.stayed() is None
         return False
 
     def flags(self, box):
@@ -288,7 +293,7 @@ class Chrome:
         child = self.child
         if child is None or child.poll() is not None:
             before = self.stayed()
-            return before is None or self.end_of(before)
+            return before is None or self.end_of(before, hard)
         if self.mode == "work":
             with self.pipe, contextlib.suppress(OSError):        # the one order that the window can not give
                 os.write(self.to, b'{"id":1,"method":"Browser.close"}\0')
@@ -337,9 +342,11 @@ class Shelf:
             sites[site] = time.strftime("%Y-%m-%d")
         self.change(key, sites=sites)
 
-    def forget(self, key):
-        """Everything of one customer. True when nothing is left."""
-        gone = pc.drop(self.where(key))
+    def forget(self, key, wait=0):
+        """Everything of one customer. wait: how many seconds the helpers of a Chrome that was just closed may still hold a file. True when nothing is left."""
+        end = time.monotonic() + wait
+        while not (gone := pc.drop(self.where(key))) and time.monotonic() < end:
+            time.sleep(0.5)
         if gone:
             self.change(key, sites=None, missing=None)
         return gone
@@ -501,6 +508,7 @@ class Desk:
         self.files = {"/" + p.name: p.read_bytes() for p in PAGE.iterdir() if p.is_file()}     # all of it now: an update may take the folder away
         self.asking = threading.Lock()                           # one conversation with the AI at a time
         self.people, self.asked, self.trouble, self.renewing = [], 0, None, False
+        self.up_till = 0                                         # until when the computer stays awake for a form
         self.papers = {}                                         # (customer, role) -> what the AI may answer from. In memory only
         self.server = Server(("127.0.0.1", 0), self.handler())
         self.host = f"127.0.0.1:{self.server.server_address[1]}"
@@ -539,6 +547,7 @@ class Desk:
 
     def link(self, d):
         """What the window tells Operations, and what comes back. A practice form always says that it is one."""
+        self.up_till = time.monotonic() + 90 if d.get("awake") is True else 0          # the window calls at least every 30 seconds
         if not self.computer.state.get("name"):
             return {"on": None, "why": ""}                       # practice on a computer that is not connected: nobody has to be told
         forms = [{**one, "practice": bool(self.practice)} for one in d.get("forms") or [] if isinstance(one, dict)]
@@ -649,7 +658,7 @@ class Desk:
             self.shelf.signed(short(who), d["site"], d.get("yes") is True)
             self.changed()
         elif what == "forget":
-            if not self.browser(who).shut(hard=True) or not self.shelf.forget(short(who)):
+            if not self.browser(who).shut(hard=True) or not self.shelf.forget(short(who), PATIENCE):
                 raise Busy("Some files are still in use. Close the window of this customer and try again.")
             self.changed()
         elif what == "renew":
@@ -794,6 +803,17 @@ class Desk:
         self.server.shutdown()
 
 
+def stay(desk, going, turn):
+    """As long as the window is open. While a form is under way the computer does not fall asleep: somebody may answer it from a phone."""
+    while going():
+        if time.monotonic() < desk.up_till:
+            with pc.awake():
+                while going() and time.monotonic() < desk.up_till:
+                    turn()
+        else:
+            turn()
+
+
 def main(practice=False, show=True):
     """Runs until the window is closed. show: False for a test, which opens the page itself and says "more" for another address."""
     computer = Here()
@@ -809,11 +829,13 @@ def main(practice=False, show=True):
         try:
             if show:
                 shown = desk.window()
-                while shown.poll() is None and not over.exists() and not desk.renewing:
+
+                def turn():
                     if again.exists():
                         pc.drop(again)
                         desk.window()
                     time.sleep(0.5)
+                stay(desk, lambda: shown.poll() is None and not over.exists() and not desk.renewing, turn)
             else:
                 print(json.dumps({"url": desk.address()}), flush=True)
                 while sys.stdin.readline():

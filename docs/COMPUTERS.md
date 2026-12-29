@@ -74,7 +74,8 @@ Everything is in one folder: `%LOCALAPPDATA%\GradHarbour`, on a Mac `~/Library/A
 | `remove` | Sends what is ready, then takes everything of GradHarbour off the computer |
 
 It starts when the person logs in (Windows: an entry in the start-up list; Mac: a LaunchAgent). A timer of the system looks every 15 minutes whether it
-still runs. The work of the day has no window; the ApplyJet window is opened by a person. It works while the computer is awake and does not keep it awake.
+still runs. The work of the day has no window; the ApplyJet window is opened by a person. The day's work begins only while the
+computer is awake, and keeps it awake for the customer it is working on. The window keeps it awake while a form is under way.
 
 **Claude has no hands here.** It gets text and answers with text. It starts without tools, connectors and skills, in an empty folder, and the program checks
 that before it sends anything about a customer. So an advert that tells it to do something can do nothing. The program itself writes the files, runs the

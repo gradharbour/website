@@ -212,11 +212,12 @@ try {
   // An owner switches real customers off: the window stops its forms and ends the looks at them.
   assert.deepEqual(await there.run(`(async () => {
     const { link } = await import('/link.js'), real = window.fetch, said = [], watch = new Map([['olga', () => said.push('look ended')]]);
+    const calls = []; // and as long as a form is under way, the computer is asked to stay awake
     const job = { id: 'x/made-up-1', role: 'made-up-1', person: 'x', company: 'x', title: 'x', state: 'work', note: '', asks: [], watch };
-    window.fetch = (path, more) => (path === '/link' && more.body.includes('made-up-1') ? Promise.resolve(Response.json({ on: true, live: false, refused: [], answers: [], looks: [] })) : real(path, more));
+    window.fetch = (path, more) => (path === '/link' && more.body.includes('made-up-1') ? (calls.push(JSON.parse(more.body).awake), Promise.resolve(Response.json({ on: true, live: false, refused: [], answers: [], looks: [] }))) : real(path, more));
     link({ all: () => [job], pause: ([one]) => { said.push('stopped ' + one.role); one.state = 'new'; }, note() {}, answer() {} }, { names: () => 'x', practice: () => false, changed() {} });
     for (let n = 0; n < 100 && said.length < 2; n += 1) await new Promise((done) => setTimeout(done, 100));
-    window.fetch = real; return said; })()`), ['stopped made-up-1', 'look ended']);
+    window.fetch = real; return [...said, ...calls]; })()`), ['stopped made-up-1', 'look ended', true]);
   step('ended');
 
   // ---------- An alert ----------

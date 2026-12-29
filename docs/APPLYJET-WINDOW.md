@@ -84,6 +84,9 @@ apply, have a CV and go through the employer's own form.
 Opening one takes it for the person of that computer, as **Take** does. Its questions go to "Forms ask for an answer", its state to the Apply queue, and **Applied** is written when the
 employer's page has said thank you after a person pressed Submit. LinkedIn, Indeed and Glassdoor are not on that list: they stay by hand.
 
+**The computer stays awake** while a form is under way or waits for somebody, until nothing has moved for three hours. The screen may go dark. A laptop still sleeps when its lid is closed or its
+battery runs low, so it stays open and plugged in.
+
 **Switched off again.** Within a few seconds the window stops its real forms, and every live view of one closes. What stands in a form stays there. What a person has already sent is still
 recorded, so that nobody sends it twice.
 
