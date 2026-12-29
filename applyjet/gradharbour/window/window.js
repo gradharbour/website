@@ -208,12 +208,17 @@ function bars() {
     ...mails.map((mail) => note('Practice email from ' + mail.company + ': your code is ' + mail.code, 'mail', button('Done', 'soft', () => { mails = mails.filter((one) => one !== mail); draw(); }))),
   ].filter(Boolean));
 }
-let planned = false;
+// While a button is held down nothing is drawn: the button would be replaced by a new one between press and release, and the press would be lost.
+let planned = false, held = false, missed = false;
+addEventListener('pointerdown', () => { held = true; }, true);
+for (const end of ['pointerup', 'pointercancel', 'blur']) addEventListener(end, () => setTimeout(() => { held = false; if (missed) draw(); }, 60), true); // the click comes right after
 function draw() {
   if (planned) return;
   planned = true;
   requestAnimationFrame(() => {
     planned = false;
+    missed = held;
+    if (held) return;
     document.body.classList.toggle('in', Boolean(chosen));
     $('mode').hidden = !now.practice;
     $('mind-name').textContent = now.mind ? ': ' + now.mind.label : '';

@@ -272,6 +272,18 @@ try {
   assert.deepEqual((await jobs()).map((item) => item.role).toSorted(), ON.flatMap((id) => ROLES[id].map((name) => id + '-' + name)).toSorted(), 'the roles of these three and of nobody else');
   step('switched on');
 
+  // News of the program draws the window again. A press that is going on right then still counts, however long somebody holds the button.
+  // With a mouse, whose press and release are two things: a finger's tap comes all at once.
+  const spot = await there.run(`(() => { const one = [...document.querySelectorAll('.person')].find((node) => node.innerText.includes(${JSON.stringify(CUSTOMERS[ON[0]].first)})); one.scrollIntoView({ block: 'center' });
+    const { left, top, width, height } = one.getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2, button: 'left', clickCount: 1 }; })()`);
+  await there.ask('Input.dispatchMouseEvent', { type: 'mousePressed', ...spot });
+  await there.run("document.querySelectorAll('.person').forEach((one) => { one.dataset.before = 'yes'; }); window.dispatchEvent(new Event('focus'))");
+  await wait(500);
+  await there.ask('Input.dispatchMouseEvent', { type: 'mouseReleased', ...spot });
+  await until('the customer whose button was held while news came in', () => there.run("document.body.classList.contains('in')"), 3000);
+  await until('the news that came in meanwhile', () => there.run("!document.querySelector('.person[data-before]')"), 3000);
+  await there.run("document.getElementById('back').click()");
+
   // ---------- All forms, three customers side by side ----------
   const press = async (id, button) => { await there.click('.person', CUSTOMERS[id].first); await there.click('#one button', button); await there.run(`document.getElementById('back').click()`); };
   for (const id of ON) await press(id, 'Start all');

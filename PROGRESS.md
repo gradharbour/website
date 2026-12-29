@@ -264,4 +264,5 @@ Update this checkpoint with branch, commit, test evidence, open questions and PR
   - An admin saw "Real forms in the ApplyJet window: off" and no button. Now it says that only an owner can switch them on.
   - Nobody was told that 11 of the 18 roles are on LinkedIn, which the window never fills in. The window says it now, also for a role whose row does not name the job site.
 - `server/check-window-real.mjs` now presses each of these buttons and looks whether the next button is really on the screen: a laptop, a phone and a tablet held sideways, as an admin and as an owner, with facts as long as a real person's.
+- A press with the mouse could get lost: the window draws itself again with every bit of news, and a button that was replaced between press and release did nothing. It happened most while forms were being filled in. Now nothing is drawn while a button is held down (`draw` in `window.js`). Seen first as a test that failed only when the computer was busy.
 - Not done for Akshay: confirming the facts, approving and the switch stay a person's press.
