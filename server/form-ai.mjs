@@ -8,35 +8,12 @@
 //   4. It says "go on" (POST /api/agent/orders/:id/go-on, formAiGoOn): with every answer there the browser fills the rest of the form, else a person is
 //      asked for what is left. When the computer never comes back, the 5-minute check does that (formAiLate).
 // The AI never gives consent and never says anything about permission to work, health, pay, dates, addresses or what somebody is willing to do: that is a
-// person's to say (formForAi). It never presses Submit: the form stops at its last page, where a person reads what the AI wrote (formAiSaid).
+// person's to say (formForAi, applydesk-forms.mjs). It never presses Submit: the form stops at its last page, where a person reads what the AI wrote (formAiSaid).
 const FORM_AI = 'AI'; // answered_by
 // Short, because the open page counts as browser time (CLOUD_DAY_MINUTES). A computer calls every 1 to 2 minutes.
 const FORM_AI_MINUTES = 6; // how long a computer has to take the order
 const FORM_AI_HELD_MINUTES = 15; // a computer that took it and does not end it
 const FORM_AI_AFTER_MINUTES = 3; // an order that ended without its "go on"
-const FORM_AI_OPTIONS = 60;
-// The rules of applydesk-forms.mjs whose answer may stand in the confirmed facts. What the others ask is known from the customer, or from nobody.
-const FORM_AI_RULES = ['education-held', 'education-level', 'school', 'study-subject', 'study-year', 'language', 'driving-licence'];
-const FORM_AI_NEVER = new RegExp([
-  String.raw`\bvisas?\b|\bpermit\b|\bstamp\b|sponsor|immigra|nationalit|citizen|passport`, // permission
-  String.raw`convict|criminal|offen[cs]e|vetting|background check|disciplin|dismiss|conflict of interest|non.?compete`,
-  String.raw`(?:your|state of|physical|mental) health|health condition|medical condition|illness|pregnan|reasonable adjustment|accommodations?\b`,
-  String.raw`salary|\bpay\b|compensation|remuneration|\bbonus\b|(?:day|daily|hourly) rate|wage`,
-  String.raw`\baddress\b|post(?:al)? ?code|\bzip\b|eircode|\bcounty\b|mobile number|(?:phone|\be-?mail)(?!s? (?:marketing|campaigns?|newsletters?|automation|outreach|support|sales|etiquette)\b)`, // "email marketing" is a skill
-  String.raw`relative|related to (?:any|some|an? (?:employee|current|member|director))|know any(?:one|body)|family member|friend|referr|referee|references?\b|emergency contact|next of kin|marital|children|your age\b|how old`,
-  String.raw`relocat|notice period|start date|when (?:can|could|would) you|availab|commut|willing|prepared to|happy to|open to|working hours|how many hours|which days|\bweekends?\b|\bevenings?\b|night shifts?|shift (?:work|pattern)`,
-  String.raw`(?:able|like|want) to (?:work|travel|commute|attend|start|lift|provide)\b(?! (?:here|for|at|with))`,
-  String.raw`\breceive\b|subscri|(?:may|can|could|should) we\b|(?:contact|call|reach|send|text) you\b|(?:want|like) (?:our |any )?(?:e-?mail|newsletters?|updates)|keep (?:me|you) (?:informed|updated|posted)`, // what somebody wants to get
-  String.raw`signature|initials|passcode|password|verification code`].join('|'), 'i');
-
-// May the AI try this question? ask: { key, question, kind, options }, as formAsk makes it (applydesk-forms.mjs).
-function formForAi({ key, question, kind, options = [] }) {
-  if (!['choice', 'choices', 'tick', 'text', 'long', 'number'].includes(kind) || options.length > FORM_AI_OPTIONS) return false;
-  if (!key.startsWith('w:') && !FORM_AI_RULES.includes(key.split(':')[0])) return false;
-  if ([FORM_AI_NEVER, FORM_RIGHT, FORM_DIVERSITY, FORM_PRIVATE, FORM_CONSENT].some((never) => never.test(question))) return false;
-  return kind !== 'tick' || /\bi (?:have|hold|can|speak)\b|\bi am (?:a |an )/i.test(question); // any other box states something for the person themself
-}
-
 // Whether the AI has the questions of a role, in SQL. match, customer: SQL for the two. While it does, nobody of the team is asked. An order
 // whose time is over does not count, also when no computer is there to end it. A function, because modules
 // before this one use it while they load.

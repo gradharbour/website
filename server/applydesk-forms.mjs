@@ -137,6 +137,13 @@ const FORM_RULES = [
 // The saved pay is in euro for a year. Any other question about pay is another question.
 function formEuroYear(words) { return !/\bhour|\bdaily\b|\bday rate|per day|month|weekly|per week|£|\bgbp\b|\$|\busd\b|sterling|dollar|\bchf\b|₹|\binr\b/i.test(words); }
 
+// The customer's own labels for three of the saved answers. form-details.mjs shows them to the team.
+const FORM_VISA_LABELS = new Map([['eu-eea-uk', 'EU, EEA or UK citizen'], ['stamp-4', 'Stamp 4'], ['stamp-1g', 'Stamp 1G'], ['stamp-2', 'Stamp 2'],
+  ['critical-skills', 'Critical Skills Employment Permit'], ['general-employment', 'General Employment Permit'], ['citizen', 'Citizen or permanent resident where I want to work'], ['other', 'Other']]);
+const FORM_NOTICE_LABELS = new Map([['immediate', 'Immediate'], ['1-week', '1 week'], ['2-weeks', '2 weeks'], ['1-month', '1 month'], ['2-months', '2 months'], ['3-months', '3 months']]);
+const FORM_EDUCATION_LABELS = new Map([['secondary', 'Secondary school'], ['certificate', 'Certificate or diploma'], ['bachelor', 'Bachelor\'s degree'],
+  ['master', 'Master\'s degree'], ['phd', 'PhD'], ['other', 'Other']]);
+
 // The customer's saved answers in the words forms use (customerKnownAnswers). Nothing is invented: an answer the customer did not give is
 // left out, and a question that needs it goes to a person.
 function applydeskFormBank(profile = {}) {
@@ -303,6 +310,31 @@ function applydeskFormOpens(q, bank = {}, { own = new Map(), kept = new Map(), c
   const said = own.get(read.key) ?? (read.own ? undefined : kept.get(read.key)), want = read.want || {};
   const words = said ?? want.text ?? want.country ?? (want.place ? String(want.place).split(',')[0].trim() : want.year ? String(want.year) : null);
   return { open: q.required === true || said !== undefined || formSays(want), search: typeof words === 'string' ? words.split('\n')[0].slice(0, 80) : null };
+}
+
+// ---------- What the AI may answer (form-ai.mjs, and the ApplyJet window) ----------
+const FORM_AI_OPTIONS = 60;
+// The rules of applydesk-forms.mjs whose answer may stand in the confirmed facts. What the others ask is known from the customer, or from nobody.
+const FORM_AI_RULES = ['education-held', 'education-level', 'school', 'study-subject', 'study-year', 'language', 'driving-licence'];
+const FORM_AI_NEVER = new RegExp([
+  String.raw`\bvisas?\b|\bpermit\b|\bstamp\b|sponsor|immigra|nationalit|citizen|passport`, // permission
+  String.raw`convict|criminal|offen[cs]e|vetting|background check|disciplin|dismiss|conflict of interest|non.?compete`,
+  String.raw`(?:your|state of|physical|mental) health|health condition|medical condition|illness|pregnan|reasonable adjustment|accommodations?\b`,
+  String.raw`salary|\bpay\b|compensation|remuneration|\bbonus\b|(?:day|daily|hourly) rate|wage`,
+  String.raw`\baddress\b|post(?:al)? ?code|\bzip\b|eircode|\bcounty\b|mobile number|(?:phone|\be-?mail)(?!s? (?:marketing|campaigns?|newsletters?|automation|outreach|support|sales|etiquette)\b)`, // "email marketing" is a skill
+  String.raw`relative|related to (?:any|some|an? (?:employee|current|member|director))|know any(?:one|body)|family member|friend|referr|referee|references?\b|emergency contact|next of kin|marital|children|your age\b|how old`,
+  String.raw`relocat|notice period|start date|when (?:can|could|would) you|availab|commut|willing|prepared to|happy to|open to|working hours|how many hours|which days|\bweekends?\b|\bevenings?\b|night shifts?|shift (?:work|pattern)`,
+  String.raw`(?:able|like|want) to (?:work|travel|commute|attend|start|lift|provide)\b(?! (?:here|for|at|with))`,
+  String.raw`\breceive\b|subscri|(?:may|can|could|should) we\b|(?:contact|call|reach|send|text) you\b|(?:want|like) (?:our |any )?(?:e-?mail|newsletters?|updates)|keep (?:me|you) (?:informed|updated|posted)`, // what somebody wants to get
+  String.raw`signature|initials|passcode|password|verification code`].join('|'), 'i');
+
+
+// May the AI try this question? ask: { key, question, kind, options }, as formAsk makes it (applydesk-forms.mjs).
+function formForAi({ key, question, kind, options = [] }) {
+  if (!['choice', 'choices', 'tick', 'text', 'long', 'number'].includes(kind) || options.length > FORM_AI_OPTIONS) return false;
+  if (!key.startsWith('w:') && !FORM_AI_RULES.includes(key.split(':')[0])) return false;
+  if ([FORM_AI_NEVER, FORM_RIGHT, FORM_DIVERSITY, FORM_PRIVATE, FORM_CONSENT].some((never) => never.test(question))) return false;
+  return kind !== 'tick' || /\bi (?:have|hold|can|speak)\b|\bi am (?:a |an )/i.test(question); // any other box states something for the person themself
 }
 
 // ---------- Form questions: page scripts (run inside the employer's page by applydesk-browser.mjs) ----------

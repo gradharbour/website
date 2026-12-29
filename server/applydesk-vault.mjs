@@ -15,22 +15,6 @@
 // Glassdoor, IrishJobs, Jobs.ie) any valid login email is accepted, as the customer's existing account may use their own address.
 // The 5-minute tick deletes the rows of a customer whose paid service ended more than 30 days ago (applydeskVaultPurge).
 const VAULT_UNSET = 'The portal vault is not set up yet.';
-// A LinkedIn, Indeed or Glassdoor link, any country: linkedin.com and its subdomains, indeed.com and its subdomains, other indeed.<tld>
-// hosts, glassdoor.com and its country domains (glassdoor.ie, glassdoor.co.uk, glassdoor.com.au, ...): CONNECTION_SITES in applydesk-connections.mjs.
-// These are by hand only.
-// The server decides the job-board route from the role's own link (never from what a client sends); route 'job-board' is also kept.
-function applydeskIsBoard(...values) {
-  return values.some((value) => {
-    if (value === 'job-board') return true;
-    if (!value) return false;
-    // A plain address is not parsed: the queue asks this for up to 1,600 roles in one answer, and parsing was most of its computing time.
-    const plain = PLAIN_LINK.exec(value);
-    if (plain) return CONNECTION_BOARD_NAME.test(plain[1]) && connectionBoardHost(plain[1]);
-    let host = '';
-    try { host = new URL(String(value)).hostname.toLowerCase(); } catch { return false; }
-    return connectionBoardHost(host);
-  });
-}
 const VAULT_PURGE_DAYS = 30;
 const VAULT_PURGE_PER_TICK = 3;
 const vaultEncoder = new TextEncoder();

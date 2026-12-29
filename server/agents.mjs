@@ -78,8 +78,6 @@ async function agentFromRequest(request, env) {
 
 // A job link without tracking parameters (stored and shown), and its comparison key, which also ignores case, www.,
 // parameter order and a trailing slash. Fragments are dropped unless they are app routes (#/ or #!).
-// A plain link (no port, no user, nothing written in another alphabet) says its host and its path without being parsed.
-const PLAIN_LINK = /^https?:\/\/((?!(?:[^/?#]*\.)?xn--)(?:[a-z0-9-]+\.)+[a-z]{2,})(?=[/?#]|$)/i;
 const PLAIN_PATH = /^(?:\/(?!\.)[a-z0-9._~-]*)*$/i;
 function agentTidyUrl(href) {
   const url = new URL(href);

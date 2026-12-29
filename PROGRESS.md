@@ -196,3 +196,12 @@ Update this checkpoint with branch, commit, test evidence, open questions and PR
 - Asked by Akshay as a rule for all later work: phone and tablet are also checked on their side (AGENTS.md). First finds: links, folds and the dropdown of the lead were too small for a finger there, and the head of the customer's window took too much of a low screen. Both are put right.
 - Tried with the real program and a made-up customer against this website: draft, one press on Confirm, and the next look makes the customer active with nothing missing. A CV whose jobs have no readable title and dates still stops, as it should.
 - No migration, no new setting, and the program on the computers is the same.
+
+## 28 December 2026: the ApplyJet window, first version
+
+- Asked for by Akshay: an app on the computer where the logins of many customers are saved, many LinkedIn and many Indeed accounts too, where one sees and changes what happens while a form is filled in. Guide: [APPLYJET-WINDOW.md](docs/APPLYJET-WINDOW.md). Branch `akshay/applyjet-app`, no migration.
+- Built: `gradharbour open`, a real Chrome for each customer that stays signed in, forms filled in live with stop and go on, questions to the AI first and then to a person, ten made-up employers to practise with, new versions by themselves. The form filler is the website's own, now shared with the program (`formEngine` in `server/pack-computers.mjs`).
+- Found and corrected on the way, in the cloud browser too: a required question with the buttons Yes and No never counted as answered when the answer was No, and a box that is switched off counted as empty.
+- Decided: LinkedIn, Indeed and Glassdoor stay by hand, in a browser that no program is connected to. Submit is always a person's. No open port.
+- Needs a founder's eye before the release: one new sentence in the privacy notice and one in the terms (a customer's accounts can stay signed in on a computer of the team).
+- Not tried: a Mac. Next: any AI and a local one, an alert on the phone with the live tab, then real applications in the window (a founder's written OK).
