@@ -147,6 +147,7 @@ function jobMailCopy(row,origin) {
   // The welcome (audit item 37): the first name and one next step.
   if (row.kind==='welcome') return ['Welcome to GradHarbour'+(row.name?', '+String(row.name).trim().split(/\s+/)[0].slice(0,40):''),hi+'Welcome to GradHarbour. Your account is open.\n\n'
     +'Your next step: upload your CV in your dashboard. Our team needs it before we can start.\n\n'+cvPage];
+  if (row.kind==='leaving' || row.kind==='unused') return accountMailCopy(row.kind,data,hi,origin);
   if (row.kind==='onboarding') return ['One step left: upload your CV',hi+'You opened your GradHarbour account but have not uploaded your CV yet. Upload it and save your job preferences in your dashboard, and our team can start.\n\n'+cvPage];
   // link and address: made when the email goes out (connectMailLink, connect-link.mjs).
   if (row.kind==='reconnect') return ['Reconnect your job email',hi+'We can no longer read your job-search email, so we cannot see replies from employers. Please reconnect it '+(row.link?'with this link':'in your dashboard, under Details')+'. It takes about a minute. Our team keeps preparing roles for you in the meantime.\n\n'

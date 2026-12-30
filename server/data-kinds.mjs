@@ -15,6 +15,9 @@
 //   edit, editIf         what may be changed: column: [label, kind of value, most letters or the choices, needed, what stands there when it is empty]; and when
 //   touch, also, note    a change also moves updated_at; other columns that follow from it; more statements that belong to it
 //   shelf                true: it can be archived and deleted. 'delete': only deleted, 'archive': only archived. 'leave': an account, which goes with everything
+//   mark, put, days      an account without a service has no shelf in its own table: mark tells where it stands, put gives the statements for "delete" and "restore" (the first one
+//                        counts), and days is how long it can be put back. leave: an owner may let it go at once, as a customer. guard: who is never deleted here
+//   rule                 a setting that belongs to the list, which the page shows above it
 //   stop                 when that has to wait: [condition on r, what to do first, only for this act]
 //   fixed                why nothing can be changed, archived or deleted here
 //   moves                an act moves updated_at too: something else tells by it that the list is another one
@@ -24,9 +27,11 @@ const DP_GROUPS = [['people', 'People'], ['messages', 'Messages'], ['emails', 'E
 
 const DP_CUSTOMER = 'c.id = r.candidate_id';
 // Who has a service, or had one, is a customer. An account that never had one stands in a list of its own.
-const DP_SERVED = 'EXISTS (SELECT 1 FROM customer_services s WHERE s.candidate_id = r.id AND s.removed_at IS NULL)';
+const DP_SERVED = accountServed('r.id');
 const DP_LEAVING = 'EXISTS (SELECT 1 FROM service_deletion_requests x WHERE x.candidate_id = r.id)';
+const dpLeaves = (what) => `(SELECT ${what} FROM service_deletion_requests x WHERE x.candidate_id = r.id)`;
 const dpAgo = (days) => `strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-${days} days')`;
+const DP_TEAMMATE = 'This is the account of a teammate, so it is not deleted here.';
 const DP_ROLE = 'LEFT JOIN matches m ON m.id = r.match_id';
 const DP_NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 const dpOf = (email) => `c.email = ${email} COLLATE NOCASE`;
@@ -46,15 +51,21 @@ const DP_KINDS = {
       (SELECT location FROM candidate_profiles WHERE candidate_id = r.id) AS location, (SELECT target_roles FROM candidate_profiles WHERE candidate_id = r.id) AS roles`,
     fields: [['Email', 'email', 'email'], ['Account since', 'created_at', 'when'], ['Wants to work in', 'location'], ['Looks for', 'roles'], ['Services', 'services', 'services'], ['Applications', 'mode', 'words'], ['Responsible', 'lead_email', 'staff']],
     shelf: 'leave', fixed: 'A customer is changed in their own window. An account cannot be archived: when it goes, everything of theirs goes with it.' },
-  account: { group: 'people', name: 'Accounts without a service', one: 'account', table: 'candidates', by: 'c.id = r.id', email: 'r.email', at: 'r.created_at', base: 'NOT ' + DP_SERVED, person: true, title: `COALESCE(${CUSTOMER_NAME}, r.email)`,
+  account: { group: 'people', name: 'Accounts without a service', one: 'account', area: 'other', page: true, table: 'candidates', by: 'c.id = r.id', email: 'r.email', at: 'r.created_at', base: 'NOT ' + DP_SERVED, person: true, title: `COALESCE(${CUSTOMER_NAME}, r.email)`,
     sub: "concat_ws(' · ', r.email, p.target_roles, p.location)",
-    state: `CASE WHEN ${DP_LEAVING} THEN 'leaving' WHEN r.created_at >= ${dpAgo(30)} THEN 'new' WHEN r.created_at >= ${dpAgo(182)} THEN 'month' ELSE 'half' END`,
-    states: { new: ['New', 'info'], month: ['Over a month', 'warn'], half: ['Over 6 months', 'muted'], leaving: ['Being deleted', 'bad'] },
+    state: `COALESCE(${dpLeaves("COALESCE(x.how, 'asked')")}, CASE WHEN r.created_at >= ${dpAgo(30)} THEN 'new' WHEN ${accountUsedOn('r')} >= date('now', '-30 days') THEN 'used' WHEN ${accountUsedOn('r')} >= date('now', '-182 days') THEN 'month' ELSE 'half' END)`,
+    states: { new: ['New', 'info'], used: ['Used this month', 'good'], month: ['Unused for a month', 'warn'], half: ['Unused for 6 months', 'muted'],
+      self: ['They deleted it', 'bad'], team: ['Our team deleted it', 'bad'], unused: ['Nobody used it', 'bad'], asked: ['Asked us to delete it', 'bad'] },
     find: ['r.email', CUSTOMER_NAME, 'p.location', 'p.target_roles', 'p.skills'],
     more: `(SELECT location FROM candidate_profiles WHERE candidate_id = r.id) AS location, (SELECT target_roles FROM candidate_profiles WHERE candidate_id = r.id) AS roles, (SELECT filename FROM candidate_cvs WHERE candidate_id = r.id) AS cv,
-      (SELECT MAX(occurred_at) FROM staff_activity WHERE candidate_id = r.id AND actor_kind = 'customer') AS seen`,
-    fields: [['Email', 'email', 'email'], ['Signed up', 'created_at', 'when'], ['Last did something', 'seen', 'when'], ['Wants to work in', 'location'], ['Looks for', 'roles'], ['Their CV', 'cv'], ['Responsible', 'lead_email', 'staff']],
-    shelf: 'leave', fixed: 'They signed up and have no service yet. When an account goes, everything of theirs goes with it.' },
+      ${dpLeaves('x.requested_at')} AS shelf_at, ${dpLeaves('x.by_email')} AS shelf_by, ${dpLeaves('x.how')} AS how, ${dpLeaves('x.goes_on')} AS goes_on`,
+    fields: [['Email', 'email', 'email'], ['Signed up', 'created_at', 'when'], ['Last log-in', 'used_on', 'day'], ['Wants to work in', 'location'], ['Looks for', 'roles'], ['Their CV', 'cv'], ['Responsible', 'lead_email', 'staff']],
+    shelf: 'delete', leave: true, days: ACCOUNT_DAYS, rule: accountRule, mark: `CASE WHEN ${DP_LEAVING} THEN 'deleted' END`,
+    put: (db, ids, act, user, at) => (act === 'delete' ? accountLeaves(db, ids, 'team', at, user.email) : accountStays(db, ids, " AND how <> 'self'")),
+    guard: async (env) => { const team = await teamAccounts(env); return ({ email }) => (team.has(String(email).toLowerCase()) ? DP_TEAMMATE : ''); },
+    stop: [[`${dpLeaves('x.how')} = 'self'`, 'They deleted the account themselves. Only they can keep it, in their own dashboard.', 'restore'],
+      [`${DP_LEAVING} AND ${dpLeaves('x.goes_on')} IS NULL`, 'They asked us to delete their data. Press “Delete account for good…”.', 'restore']],
+    fixed: 'They never had a service. When an account goes, everything of theirs goes with it.' },
   lead: { group: 'people', name: 'Leads', one: 'lead', area: 'messages', need: 'bookings', table: 'funnel_leads', by: dpOf('r.email'), email: 'r.email', at: 'r.created_at', person: true, title: 'r.name', sub: "concat_ws(' · ', r.target_role, r.email, r.phone)",
     state: 'r.status', states: { new: ['New', 'info'], contacted: ['Contacted', 'info'], call_booked: ['Call booked', 'warn'], converted: ['Customer', 'good'], closed: ['Closed', 'muted'] },
     find: ['r.name', 'r.email', 'r.phone', 'r.target_role'], keeps: `Deleted ${dpLong(KEEP_LEADS_DAYS)} after the last change, but for those who became customers.`,

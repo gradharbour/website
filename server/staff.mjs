@@ -160,7 +160,7 @@ function staffNeed(pathname, method) {
   if (pathname === '/api/staff/whatsapp/settings') return 'settings';
   if (pathname === '/api/staff/whatsapp' || pathname.startsWith('/api/staff/whatsapp/')) return 'bookings';
   // Database (data-page.mjs): owners and admins find, change, archive and put back; deleting is for owners.
-  if (['delete', 'erase', 'leave'].some((name) => pathname === '/api/staff/data/' + name)) return 'delete';
+  if (['delete', 'erase', 'leave', 'unused'].some((name) => pathname === '/api/staff/data/' + name)) return 'delete';
   return 'ops';
 }
 

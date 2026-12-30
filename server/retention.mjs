@@ -124,14 +124,14 @@ async function retentionRun(env, at = now()) {
     opsRuns, opsErrors, opsAlerts, toolOrders, toolRuns, mailIds, connectLinks: connectLinks + connectStates, notices, outreach: outreach.reduce((sum, n) => sum + n, 0) } };
 }
 
-// Day 21 of a deletion request: one task for the first owner, due at day 28, naming no customer. Made once per request (the
+// Day 21 of a deletion request that waits for an owner (without a day of its own, accounts.mjs): one task for the first owner, due at day 28, naming no customer. Made once per request (the
 // marker goes when the customer is deleted, in serviceApproveDeletion). The red alert from day 28 is in opsProblems.
 async function deletionReminders(env, at = now()) {
   const db = env.DB;
   const owner = ownerEmails(env)[0];
   if (!owner) return { status: 'skipped', detail: { reason: 'no owner email' } };
   const due = await all(stmt(db, `SELECT d.candidate_id AS id, d.requested_at AS requestedAt FROM service_deletion_requests d
-    WHERE d.requested_at <= ? AND NOT EXISTS (SELECT 1 FROM automation_state s WHERE s.key = 'deletion-task:' || d.candidate_id)
+    WHERE d.requested_at <= ? AND d.goes_on IS NULL AND NOT EXISTS (SELECT 1 FROM automation_state s WHERE s.key = 'deletion-task:' || d.candidate_id)
     ORDER BY d.requested_at LIMIT 20`, retentionBefore(at, RETENTION.deletionTaskDays)));
   const day = (iso, plus = 0) => new Date(Date.parse(iso) + plus * 86400000).toISOString().slice(0, 10);
   const writes = due.flatMap((row) => {

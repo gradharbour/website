@@ -10,8 +10,9 @@ async function candidateRoute(request, env, url, user) {
   const { pathname } = url;
   const method = request.method;
   if (pathname === '/api/account' && method === 'POST') {
-    await batch(DB, [trackActivity(DB, 'customer', user, 'Account opened', user.id, now(), { candidateId: user.id, newCandidate: user.id }),
-      ensureCandidate(DB, user), serviceWelcome(DB, user)]);
+    const at = now();
+    await batch(DB, [trackActivity(DB, 'customer', user, 'Account opened', user.id, at, { candidateId: user.id, newCandidate: user.id }),
+      ensureCandidate(DB, user), serviceWelcome(DB, user), ...accountUsed(DB, user, at)]);
     return json({ registered: true });
   }
   const dashboardResponse = await customerDashboardRoute(request, env, url, user);
@@ -36,6 +37,13 @@ async function candidateRoute(request, env, url, user) {
   const supportReplies = pathname.match(/^\/api\/support\/([^/]+)\/replies$/);
   if (supportReplies && method === 'GET') return candidateSupportReplies(DB, user.id, decodePath(supportReplies[1]), url.searchParams);
   fail(404, 'This page was not found.');
+}
+
+// The five-minute run: the automations. In two quiet hours of the night every second run has room for accounts that leave (accountsTurn, accounts.mjs), in place of its own work.
+async function fiveMinutes(env, time) {
+  let leave = null;
+  try { leave = await accountsTurn(env, time); } catch (error) { console.error('Accounts that leave not looked at:', opsErrorWords(error)); }
+  return leave ? opsJob(env, 'accounts', ...leave) : opsJob(env, 'automations', () => automationTick(env), { recordOk: false, detail: false, label: 'Automation tick' });
 }
 
 // What Operations asks when it opens. These only read, and each asked for its lists one call each, although it needed them at the same
@@ -397,13 +405,13 @@ export function createWorker(assets) {
       }
     },
     // Cron triggers (wrangler.jsonc), each running only its own jobs: every 5 minutes the automations tick
-    // (automations.mjs); 07:00 UTC daily the service emails (service-access.mjs); 08:00 UTC daily the cleanup of old
+    // (automations.mjs), or in its quiet hours an account that leaves (fiveMinutes); 07:00 UTC daily the service emails (service-access.mjs); 08:00 UTC daily the cleanup of old
     // website records (public.mjs) and, on Mondays, the weekly updates (customer-links.mjs); at 15 minutes past every hour
     // the self-check, and at 03:15 UTC first the backup, retention limits and deletion reminders (opsHourly, ops-alerts.mjs).
     // opsJob records each run (the automations tick only when it fails), so a failed or missing run becomes an alert.
     async scheduled(controller, env, ctx) {
       if (controller?.cron === '*/5 * * * *') {
-        ctx.waitUntil(Promise.all([opsJob(env, 'automations', () => automationTick(env), { recordOk: false, detail: false, label: 'Automation tick' }),
+        ctx.waitUntil(Promise.all([fiveMinutes(env, controller.scheduledTime),
           opsJob(env, 'studio', () => studioTick(env), { recordOk: false, detail: false, label: 'Scrape Studio tick' })]));
         return;
       }
