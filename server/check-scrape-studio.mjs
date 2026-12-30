@@ -23,7 +23,7 @@ const job = (extra = {}) => ({ change: 'new', id: 'greenhouse:acme:101', title: 
 const good = P.check(job(), today);
 assert.equal(good.ok, true, JSON.stringify(good));
 assert.deepEqual(good.row, { link: 'https://boards.greenhouse.io/acme/jobs/101', id: 'greenhouse:acme:101', title: 'Sales Development Representative', company: 'Acme',
-  site: 'acme.ie', place: 'Dublin, Ireland', mode: 'hybrid', country: 'IE', way: 'hybrid', terms: 'full', titleLevel: null, titleSpeaks: null, firstOn: day(3), repostedOn: null, type: 'full-time', pay: null, department: 'Sales', url: 'https://boards.greenhouse.io/acme/jobs/101',
+  site: 'acme.ie', place: 'Dublin, Ireland', country: 'IE', way: 'hybrid', terms: 'full', titleLevel: null, titleSpeaks: null, firstOn: day(3), repostedOn: null, pay: null, payLow: null, payHigh: null, payMoney: null, payPer: null, department: 'Sales', url: 'https://boards.greenhouse.io/acme/jobs/101',
   applyUrl: 'https://boards.greenhouse.io/acme/jobs/101', postedOn: day(3), validUntil: null, foundOn: 'Careers page', system: 'greenhouse', agency: 0,
   freshOn: day(3), checkedAt: '2026-12-23T10:00:00.000Z' });
 const why = (extra) => P.check(job(extra), today).reason;
@@ -43,7 +43,7 @@ assert.equal(row({ title: 'Sales\u0000\n  Lead ' }).title, 'Sales Lead');
 assert.equal(row({ title: 'x'.repeat(400) }).title.length, 160, 'a long title is cut, not refused');
 assert.equal(row({ posted: '' }).freshOn, day(2), 'without a posting date: the day it was first seen');
 assert.equal(row({ posted: '', first_seen: '' }).freshOn, today);
-assert.equal(row({ posted: '2199-01-01' }).freshOn, today, 'a date in the future counts as today');
+assert.deepEqual([row({ posted: '2199-01-01' }), row({ posted: day(-1) }), row({ posted: '1970-01-01' })].map((one) => [one.postedOn, one.freshOn]), [[null, day(2)], [today, today], [null, day(2)]], 'a day far in the future is none, tomorrow is today somewhere else, and 1970 is a system that does not know');
 assert.equal(row({ posted: '2026-13-45' }).postedOn, null);
 assert.equal(row({ domain: '', url: 'https://careers.acme.co.uk/jobs/7' }).site, 'acme.co.uk', 'the employer\'s own site tells the domain');
 assert.equal(row({ domain: '' }).site, null, 'a hiring system tells nothing about the employer');
@@ -52,6 +52,20 @@ assert.equal(row({ domain: 'gmail.com' }).site, null);
 assert.equal(row({ apply_url: 'http://acme.ie/x' }).applyUrl, null);
 assert.equal(row({ agency: true }).agency, 1);
 assert.equal(row({ url: 'https://Acme.ie/jobs/1/?utm_source=x&id=9#top', apply_url: '' }).link, 'https://acme.ie/jobs/1?id=9');
+// The gate: what is no job, over or older than the team wants does not come in.
+assert.equal(why({ title: 'General Application' }), 'no-job');
+assert.equal(why({ title: 'Animator', type: 'Open Application' }), 'no-job');
+assert.equal(why({ until: day(1) }), 'over');
+assert.equal(P.check(job({ until: today }), today).ok, true, 'its last day is today');
+assert.deepEqual([P.check(job({ posted: day(61) }), today, day(60)).reason, P.check(job({ posted: day(60) }), today, day(60)).ok, P.check(job({ posted: day(61) }), today).ok, P.check(job({ posted: '' }), today, day(60)).ok], ['too-old', true, true, true], 'older than the first day that is kept; one without a day stays');
+assert.equal(P.check(job({ posted: day(90), reposted: day(4) }), today, day(60)).ok, true, 'posted again four days ago');
+// Each thing in a field of its own, clean.
+const tidy = row({ title: '🚨 Sales Lead 🇮🇪 –', company: 'Acme_Ireland &amp; Co', place: 'Dublin, Dublin, IRL; London, UK', department: '4119 Sales - CD0403', pay: '€35k - €45k DOE', type: 'Permanent, Full-Time' });
+assert.deepEqual([tidy.title, tidy.company, tidy.place, tidy.country, tidy.department, tidy.terms, tidy.pay, tidy.payLow, tidy.payHigh, tidy.payMoney, tidy.payPer], ['Sales Lead', 'Acme Ireland & Co', 'Dublin, Ireland / London, United Kingdom', 'GB IE', 'Sales', 'full perm', null, 35000, 45000, 'EUR', 'year']);
+assert.deepEqual([row({ pay: 'Competitive' }), row({ pay: 'Grade 4 to 7' })].map((one) => [one.pay, one.payMoney]), [[null, null], ['Grade 4 to 7', null]], 'words that say nothing are not kept, a number that is no sum is');
+assert.deepEqual([row({ pay: '', text: 'Salary: €40,000 to €50,000 a year' }), row({ pay: undefined })].map((one) => [one.payLow, one.payHigh, 'payLow' in one, JSON.stringify(one).includes('Salary')]), [[40000, 50000, true, false], [undefined, undefined, false, false]],
+  'the pay is read from the words of the advert, which go no further. Not a word about it: what is known stays');
+assert.deepEqual(['mode', 'type'].filter((name) => name in tidy), [], 'the employer\'s own words for them are not kept');
 // The words of a customer's target roles: each role on its own, short joining words left out.
 assert.deepEqual(P.words('Sales Development Representative (SDR), Account Executive; Head of Sales / BDR'),
   [['sales', 'development', 'representative'], ['sdr'], ['account', 'executive'], ['head', 'sales'], ['bdr']]);
@@ -230,8 +244,9 @@ assert.equal(page2.jobs.length, 43);
 assert.equal(page2.next, null);
 assert.equal(new Set([...page1.jobs, ...page2.jobs].map((j) => j.id)).size, 103, 'every open job once');
 const acme = [...page1.jobs, ...page2.jobs].find((j) => j.company === 'Acme' && j.title.startsWith('Sales'));
-assert.deepEqual(Object.keys(acme).sort(), ['agency', 'applyUrl', 'byHand', 'checkedAt', 'closedReason', 'company', 'companySite', 'department', 'foundOn', 'freshOn', 'id', 'mode', 'pay', 'place',
+assert.deepEqual(Object.keys(acme).sort(), ['agency', 'applyUrl', 'byHand', 'checkedAt', 'closedReason', 'company', 'companySite', 'department', 'foundOn', 'freshOn', 'id', 'mode', 'pay', 'payLow', 'payHigh', 'payMoney', 'payPer', 'place',
   'postedOn', 'status', 'system', 'title', 'type', 'updatedAt', 'url', 'validUntil', 'country', 'way', 'terms', 'firstOn', 'repostedOn', 'level', 'speaks', 'speaksPlus', 'needsLanguage', 'writtenIn', 'visa'].sort(), 'with what the advert says about itself');
+assert.deepEqual([acme.mode, acme.way, acme.type, acme.terms, acme.pay], ['hybrid', 'hybrid', 'full-time', 'full', null], 'in words and in codes');
 const everything = await agent('/api/agent/jobs?status=all&limit=300', { auth: agentKey });
 const board = everything.jobs.find((j) => j.company === 'Initech');
 assert.equal(board.status, 'dropped');
@@ -242,7 +257,7 @@ await agent('/api/agent/jobs?status=odd', {}, 422);
 assert.equal((await agent('/api/agent/jobs?limit=9999')).jobs.length, 103, 'the limit has a top');
 
 // The whole list again (a new start of Scrape Studio, or the team asked): what is not in it any more is taken out, but only once all of it is here.
-const record = (r) => ({ change: 'new', id: r.studio_id, title: r.title, company: r.company, domain: r.company_site, place: r.place, mode: r.mode, type: r.type, pay: r.pay, department: r.department, url: r.url,
+const record = (r) => ({ change: 'new', id: r.studio_id, title: r.title, company: r.company, domain: r.company_site, place: r.place, mode: r.way, type: r.terms === 'full' ? 'full-time' : '', pay: '', department: r.department, url: r.url,
   apply_url: r.apply_url || '', posted: r.posted_on || '', until: r.valid_until || '', found_on: r.found_on, system: r.system, agency: Boolean(r.agency), verdict: 'true', reason: '', first_seen: r.fresh_on });
 const openNow = stored("status = 'open'");
 assert.equal(openNow.length, 103);
@@ -592,18 +607,46 @@ setSeen(new Date(Date.now() - 4 * 86400000).toISOString());
 assert.ok((await keysOf()).includes('scrape-studio:late'));
 await call('/api/staff/agents/scrape-studio', { method: 'DELETE' });
 assert.ok(!(await keysOf()).includes('scrape-studio:late'), 'without a key it is switched off, not late');
-const old = (back) => new Date(Date.now() - back * 86400000).toISOString();
-sql.prepare("UPDATE job_finds SET status = 'closed', closed_at = ?, updated_at = ? WHERE studio_id = 'bulk:1'").run(old(61), old(61));
-sql.prepare("UPDATE job_finds SET status = 'closed', closed_at = ?, updated_at = ? WHERE studio_id = 'bulk:2'").run(old(59), old(59));
-sql.prepare("UPDATE job_finds SET updated_at = ?, listed_at = NULL WHERE studio_id = 'bulk:3'").run(old(181));
-sql.prepare("UPDATE job_finds SET updated_at = ?, listed_at = NULL WHERE studio_id = 'bulk:4'").run(old(179));
-sql.prepare("UPDATE job_finds SET updated_at = ?, listed_at = ? WHERE studio_id = 'bulk:5'").run(old(181), old(5));
-sql.prepare("UPDATE job_finds SET updated_at = ?, listed_at = ? WHERE studio_id = 'bulk:6'").run(old(400), old(181));
-sql.prepare("UPDATE scrape_requests SET asked_at = ? WHERE state = 'failed'").run(old(91));
+// Jobs are kept for the days the team set, 7 to start with, counted from when the employer last showed them. It is cleared once a day, so what would be
+// older before the next time goes today.
+const old = (back) => new Date(Date.now() - back * 86400000).toISOString(), bulkNow = () => stored("studio_id IN ('bulk:1','bulk:2','bulk:3','bulk:4','bulk:5','bulk:6','bulk:7','bulk:8','bulk:9')").map((r) => Number(r.studio_id.slice(5)));
+const lastSeen = (n, back, more = {}) => { const all = { received_at: old(back), updated_at: old(back), checked_at: null, listed_at: null, ...more }; sql.prepare(`UPDATE job_finds SET ${Object.keys(all).map((name) => name + ' = ?').join(', ')} WHERE studio_id = 'bulk:${n}'`).run(...Object.values(all)); };
+lastSeen(1, 8, { status: 'closed', closed_at: old(1), updated_at: old(1) });
+lastSeen(2, 3, { status: 'closed', closed_at: old(1), updated_at: old(1) });
+lastSeen(3, 6.1);
+lastSeen(4, 5.9);
+lastSeen(5, 40, { listed_at: old(1) });
+lastSeen(6, 40, { checked_at: old(2) });
+lastSeen(7, 1, { valid_until: day(1) });
+lastSeen(8, 1, { posted_on: day(61) });
+lastSeen(9, 1, { status: 'dropped', closed_at: old(0.1) });
+sql.prepare("UPDATE scrape_requests SET asked_at = ?, done_at = ? WHERE state = 'failed'").run(old(7), old(6.5));
+const TABLES = ['job_finds', 'job_fits', 'scrape_requests', 'automation_state'];
+for (const table of TABLES) sql.exec(`CREATE TEMP TABLE kept_${table} AS SELECT * FROM ${table}`);
+const asBefore = () => { sql.exec("DELETE FROM matches WHERE id LIKE 'kept-%'"); for (const table of TABLES) sql.exec(`DELETE FROM main.${table}`); for (const table of TABLES) sql.exec(`INSERT INTO main.${table} SELECT * FROM kept_${table}`); };
 const cleaned = await P.retention(env);
-assert.equal(cleaned.detail.jobsFound, 3);
-assert.equal(cleaned.detail.scrapeRequests, 1);
-assert.deepEqual(stored("studio_id IN ('bulk:1','bulk:2','bulk:3','bulk:4','bulk:5','bulk:6')").map((r) => r.studio_id), ['bulk:2', 'bulk:4', 'bulk:5'], 'a job of a whole list of last week is not old');
+assert.deepEqual(bulkNow(), [2, 4, 5, 6], 'closed or open, what was last seen six days ago or longer goes, and so does what is over, too old or taken out');
+assert.deepEqual([cleaned.detail.jobsFound, cleaned.detail.scrapeRequests], [5 + 1, 1], 'with the one that was taken out before, and the request that is over');
+asBefore();
+// The team chooses other days: 30, and adverts of any age.
+sql.prepare("INSERT INTO automation_state (key, value, updated_at) VALUES ('scrape-studio:keep', ?, ?)").run(JSON.stringify({ keep: ['IE'], off: [], days: 0, store: 30 }), old(0));
+await P.retention(env);
+assert.deepEqual(bulkNow(), [1, 2, 3, 4, 5, 6, 8], 'changed at any time, and it counts from the next night');
+asBefore();
+// On the list of a customer: it stays as long as the employer shows it, however old it is, and goes with the others when nobody has seen it.
+sql.prepare("INSERT INTO matches (id, candidate_id, company, role, location, url, notes, created_at) SELECT 'kept-' || id, 'eva', company, title, place, url, '', ?1 FROM job_finds WHERE studio_id IN ('bulk:3', 'bulk:8')").run(old(0));
+await P.retention(env);
+assert.deepEqual(bulkNow(), [2, 4, 5, 6, 8]);
+assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM matches WHERE id LIKE 'kept-%'").get().n, 2, 'and the roles stay in any case');
+asBefore();
+// No number is ever given twice: the job with the highest one stays.
+sql.prepare('UPDATE job_finds SET received_at = ?1, checked_at = NULL, listed_at = NULL').run(old(100));
+const highest = sql.prepare('SELECT MAX(id) AS id FROM job_finds').get().id;
+await P.retention(env);
+assert.deepEqual(stored().map((r) => [r.id, r.status]), [[highest, 'dropped']], 'and nobody sees it any more');
+asBefore();
+sql.prepare("DELETE FROM job_finds WHERE studio_id IN ('bulk:1', 'bulk:3', 'bulk:9')").run();
+sql.prepare("UPDATE job_finds SET posted_on = fresh_on, valid_until = NULL WHERE studio_id IN ('bulk:7', 'bulk:8')").run();
 assert.equal(outside, 0, 'the worker never calls anybody for this');
 
 // ---------- Part 3: the page (Operations > Jobs found), with clicks ----------

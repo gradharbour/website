@@ -5,6 +5,7 @@
 //   - A job is a line in a list. It becomes a customer's role only when a team member or an agent puts it on their list.
 //   - Nothing about a customer goes back: an answer has counts, refused jobs and waiting requests, nothing else.
 //   - One advert, one row, compared by its link without tracking (agentUrlKey). No advert text is kept.
+//   - jfCheckJob is the one gate to the list: what comes in is a job, and each thing it says stands in a field of its own (studio-keep.mjs).
 //   - LinkedIn, Indeed and Glassdoor adverts are marked "by hand": software never applies there.
 //   - What we do not know yet (a field, a language, a board) never stops a job. It is kept in short beside it, and an owner reads one line about it.
 //     Both sides send the number of the contract. A higher or a missing one changes nothing: each side uses what it knows.
@@ -157,49 +158,60 @@ const JF_LEARN = `INSERT INTO automation_state (key, value, updated_at) SELECT '
   LIMIT max(0, ${JF_NEWS_MOST} - (SELECT COUNT(*) FROM automation_state WHERE key > '${JF_NEW}' AND key < '${JF_NEW}~')) ON CONFLICT(key) DO NOTHING`;
 const JF_NEWS = `SELECT substr(key, ${JF_NEW.length + 1}) AS name FROM automation_state WHERE key > '${JF_NEW}' AND key < '${JF_NEW}~' AND updated_at > ?1 ORDER BY updated_at DESC, key`;
 
-// One record of a post checked. Returns { ok: true, row } or { ok: false, id, reason }. Pure: no database.
-function jfCheckJob(record, today) {
+// One record of a post checked. Returns { ok: true, row } or { ok: false, id, reason }. Pure: no database. oldest: the first day an advert may be from, '' for any.
+// Its pay is read from what the employer entered or, when the text of the advert is with it, from there; the text itself goes no further.
+const JF_LEFT = { pool: 'no-job', over: 'over', old: 'too-old' };
+// A day an advert can be from: none before there were adverts online, and tomorrow is today somewhere else.
+const jfPosted = (value, today) => { const day = jfDay(value); return !day || day < '2000-01-01' || Date.parse(day) > Date.parse(today) + 86400000 ? null : day > today ? today : day; };
+function jfCheckJob(record, today, oldest = '') {
   const id = jfText(record?.id, 120);
   if (!id) return { ok: false, id: null, reason: 'no-id' };
   const no = (reason) => ({ ok: false, id, reason });
   // Scrape Studio says "true" only when it has seen the job on the employer's own site and open.
   if (record.verdict != null && record.verdict !== 'true') return no('not-checked');
-  const title = jfText(record.title, 160);
+  const clean = (value, tidy, most) => (typeof value === 'string' ? jfText(tidy(value), most) : null);
+  const title = clean(record.title, kpTitle, 160);
   if (!title) return no('no-title');
-  const company = jfText(record.company, 160);
+  const company = clean(record.company, (name) => ssOne(name).replace(/_+/g, ' '), 160);
   if (!company) return no('no-company');
   const url = jfLink(record.url);
   if (!url) return no('no-link');
   const domain = hcDomain(record.domain);
   const site = domain && !hcWebmail(domain) && !HC_JOB_HOST.test(domain) ? hcSite(domain) : hcRoleDomain(url);
-  const postedOn = jfDay(record.posted), repostedOn = jfDay(record.reposted);
+  const postedOn = jfPosted(record.posted, today), repostedOn = jfPosted(record.reposted, today), validUntil = jfDay(record.until);
+  const left = kpLeave({ title, type: record.type, until: validUntil, posted: (postedOn || '') > (repostedOn || '') ? postedOn : repostedOn }, today, oldest);
+  if (left) return no(JF_LEFT[left]);
   const fresh = postedOn || repostedOn || jfDay(record.first_seen) || today;
   const mode = jfText(record.mode, 40), type = jfText(record.type, 40), way = JF_WAY.includes(record.way) ? record.way : jpWay({ mode, type, place: record.place, title }) || undefined;
-  const lands = jpLands(record.place, way); // the whole place, before it is cut
+  const lands = jpLands(record.place, way), country = record.here === true && !lands.split(' ').includes('IE') ? [...lands.split(' ').filter(Boolean), 'IE'].sort().join(' ') : lands; // from the whole place, before it is cut
+  const text = typeof record.text === 'string' ? record.text : '', told = Boolean(text) || record.pay !== undefined, pay = jfText(record.pay, 120), sum = told ? kpPay(pay, text, country) : null;
   const facts = Object.fromEntries(JF_FACTS.filter(([name]) => record[name] !== undefined).map(([name, key, read]) => [key, read(record[name])]));
   // needs_language is the same without its groups, "de fr nl": the field of a Scrape Studio outside, for which one of them was enough.
   if (facts.speaks !== undefined) facts.needsLanguage = [...new Set((facts.speaks || '').split(/[ /]/).filter(Boolean))].join(' ') || null;
   else if (facts.needsLanguage !== undefined) facts.speaks = facts.needsLanguage?.replaceAll(' ', '/') ?? (String(record.needs_language || '').trim() ? null : '');
-  return { ok: true, row: { link: agentUrlKey(url), id, title, company, site: site || null, place: jfText(record.place, 160), mode,
-    country: record.here === true && !lands.split(' ').includes('IE') ? [...lands.split(' ').filter(Boolean), 'IE'].sort().join(' ') : lands, way, terms: jpTerms(type, title), titleLevel: fitLevelOf(title) || null, titleSpeaks: facts.speaks == null ? ssLanguages(title, '').speaks || null : null,
-    firstOn: jfDay(record.first_posted) || postedOn, repostedOn, type, pay: jfText(record.pay, 120), department: jfText(record.department, 120), url, applyUrl: jfLink(record.apply_url) || null,
-    postedOn, validUntil: jfDay(record.until), foundOn: jfText(record.found_on, 60), system: jfText(record.system, 40), agency: record.agency === true ? 1 : 0,
+  return { ok: true, row: { link: agentUrlKey(url), id, title, company, site: site || null, place: clean(record.place, kpPlace, KP_PLACE),
+    country, way, terms: jpTerms(type, title), titleLevel: fitLevelOf(title) || null, titleSpeaks: facts.speaks == null ? ssLanguages(title, '').speaks || null : null,
+    firstOn: jfPosted(record.first_posted, today) || postedOn, repostedOn, department: clean(record.department, kpTeam, 120), url, applyUrl: jfLink(record.apply_url) || null,
+    // Not a word about the pay and no text: what is known of it stays. The words of the employer only where they hold a number we could not read.
+    ...(told ? { pay: !sum && /\d/.test(pay || '') ? pay : null, payLow: sum?.low ?? null, payHigh: sum?.high ?? null, payMoney: sum?.money ?? null, payPer: sum?.per ?? null } : {}),
+    postedOn, validUntil, foundOn: jfText(record.found_on, 60), system: jfText(record.system, 40), agency: record.agency === true ? 1 : 0,
     freshOn: fresh > today ? today : fresh, checkedAt: jfTime(record.checked_at),
     ...facts } };
 }
 
 // ---------- Jobs in ----------
-const JF_FIELDS = [['title', 'title'], ['company', 'company'], ['company_site', 'site'], ['place', 'place'], ['mode', 'mode'], ['type', 'type'], ['pay', 'pay'],
+const JF_PAY = [['pay', 'pay'], ['pay_low', 'payLow'], ['pay_high', 'payHigh'], ['pay_money', 'payMoney'], ['pay_per', 'payPer']];
+const JF_FIELDS = [['title', 'title'], ['company', 'company'], ['company_site', 'site'], ['place', 'place'], ...JF_PAY,
   ['department', 'department'], ['url', 'url'], ['apply_url', 'applyUrl'], ['posted_on', 'postedOn'], ['valid_until', 'validUntil'], ['system', 'system'], ['agency', 'agency'],
   ['country', 'country'], ['way', 'way'], ['terms', 'terms'], ['reposted_on', 'repostedOn'], ...JF_FACTS];
 // Kept too, but a change in them alone is no news.
 const JF_MORE = [['studio_id', 'id'], ['found_on', 'foundOn'], ['fresh_on', 'freshOn'], ['checked_at', 'checkedAt'], ['first_on', 'firstOn'], ['title_words', 'titleWords'], ['more_words', 'moreWords'], ['more_json', 'more']];
 const JF_COLUMNS = [...JF_FIELDS, ...JF_MORE];
-// What we know already counts where the record does not say it: what its advert told, and the days. The first day is the earliest we know, a job without a
+// What we know already counts where the record does not say it: what its advert told, its pay, and the days. The first day is the earliest we know, a job without a
 // day keeps the one it came with, and one that is posted with a later day was posted again.
 const JF_SAID = (key) => `json_extract(v.value, '$.${key}')`;
 const JF_KEEPS = {
-  ...Object.fromEntries([...JF_FACTS, ['way', 'way']].map(([column, key]) => [column, `CASE WHEN json_type(v.value, '$.${key}') IS NULL THEN o.${column} ELSE ${JF_SAID(key)} END`])),
+  ...Object.fromEntries([...JF_FACTS, ['way', 'way'], ...JF_PAY].map(([column, key]) => [column, `CASE WHEN json_type(v.value, '$.${key}') IS NULL THEN o.${column} ELSE ${JF_SAID(key)} END`])),
   // Until the advert was read, the title says it.
   ...Object.fromEntries([['level', 'titleLevel'], ['speaks', 'titleSpeaks']].map(([key, title]) => [key, `COALESCE(CASE WHEN json_type(v.value, '$.${key}') IS NULL THEN o.${key} ELSE ${JF_SAID(key)} END, ${JF_SAID(title)})`])),
   fresh_on: `CASE WHEN ${JF_SAID('postedOn')} IS NULL AND ${JF_SAID('repostedOn')} IS NULL THEN COALESCE(o.fresh_on, ${JF_SAID('freshOn')}) ELSE ${JF_SAID('freshOn')} END`,
@@ -250,11 +262,11 @@ async function jfSeen(env, data) {
 }
 
 // Jobs into the list and those that are gone out of it, whoever brings them: the Scrape Studio inside (studio-run.mjs) or one outside with a key
-// (jfReceive). extra: statements of the caller for the same batch, their results come back as more. know: what we do not know yet is kept and told.
-async function jfSave(db, { jobs = [], gone = [], agent, at = now(), extra = [], know = false }) {
+// (jfReceive). extra: statements of the caller for the same batch, their results come back as more. know: what we do not know yet is kept and told. oldest: jfCheckJob.
+async function jfSave(db, { jobs = [], gone = [], agent, at = now(), extra = [], know = false, oldest = '' }) {
   const today = todayInDublin(), rejected = [], rows = new Map(), news = Object.fromEntries(JF_NEWS_KINDS.map((kind) => [kind, new Set()]));
   for (const record of jobs) {
-    const check = jfCheckJob(record, today);
+    const check = jfCheckJob(record, today, oldest);
     if (!check.ok) rejected.push({ id: check.id, reason: check.reason });
     else if (rows.has(check.row.link)) rejected.push({ id: check.row.id, reason: 'duplicate' });
     else rows.set(check.row.link, { ...check.row, more: know ? jfUnknown(record, news) : null, titleWords: jfWords(check.row.title), moreWords: jfWords(check.row.company, check.row.department, check.row.place) });
@@ -300,7 +312,8 @@ async function jfReceive(request, env, agent) {
   // When it was last here, since when every source was read, and how many open jobs it says should be here.
   const readSince = jfTime(data.read_since);
   const state = JSON.stringify({ at, agent: agent.name, contract: Number.isInteger(data.contract) && data.contract > 0 && data.contract < 1000 ? data.contract : null, ...(readSince ? { readSince } : {}), ...(Number.isInteger(data.open) && data.open >= 0 ? { open: data.open } : {}) });
-  const { counts, rejected, more } = await jfSave(db, { jobs, gone, agent, at, know: true, extra: [
+  const { oldest } = await srKept(db);
+  const { counts, rejected, more } = await jfSave(db, { jobs, gone, agent, at, know: true, oldest, extra: [
     stmt(db, `INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?3)
       ON CONFLICT(key) DO UPDATE SET value = json_patch(automation_state.value, excluded.value), updated_at = excluded.updated_at`, JF_STATE, state, at),
     stmt(db, JF_ASKS_OPEN),
@@ -314,10 +327,12 @@ async function jfReceive(request, env, agent) {
 }
 
 // ---------- Jobs out, for the agents that prepare applications ----------
-const JF_SELECT = `j.id, j.title, j.company, j.company_site AS companySite, j.place, j.mode, j.type, j.pay, j.department, j.url, j.apply_url AS applyUrl,
-  j.posted_on AS postedOn, j.valid_until AS validUntil, j.found_on AS foundOn, j.system, j.agency, j.fresh_on AS freshOn, j.checked_at AS checkedAt, j.status, j.closed_reason AS closedReason,
-  j.country, j.way, j.terms, j.first_on AS firstOn, j.reposted_on AS repostedOn, j.level, j.speaks, j.speaks_plus AS speaksPlus, j.needs_language AS needsLanguage, j.written_in AS writtenIn, j.visa, j.updated_at AS updatedAt`;
-const jfView = (row) => ({ ...row, agency: Boolean(row.agency), byHand: applydeskIsBoard(row.url, row.applyUrl) });
+const JF_SELECT = `j.id, j.title, j.company, j.company_site AS companySite, j.place, j.country, j.way, j.terms, j.pay, j.pay_low AS payLow, j.pay_high AS payHigh, j.pay_money AS payMoney, j.pay_per AS payPer,
+  j.department, j.url, j.apply_url AS applyUrl, j.posted_on AS postedOn, j.valid_until AS validUntil, j.found_on AS foundOn, j.system, j.agency, j.fresh_on AS freshOn, j.checked_at AS checkedAt, j.status, j.closed_reason AS closedReason,
+  j.first_on AS firstOn, j.reposted_on AS repostedOn, j.level, j.speaks, j.speaks_plus AS speaksPlus, j.needs_language AS needsLanguage, j.written_in AS writtenIn, j.visa, j.updated_at AS updatedAt`;
+// mode, type and pay say the same as the fields beside them, in words: "onsite", "full-time, permanent", "€35,000 to €45,000 a year".
+const JF_TERMS = { full: 'full-time', part: 'part-time', perm: 'permanent', contract: 'contract', intern: 'internship' };
+const jfView = (row) => ({ ...row, mode: row.way === 'office' ? 'onsite' : row.way || null, type: (row.terms || '').split(' ').map((one) => JF_TERMS[one]).filter(Boolean).join(', ') || null, pay: kpPayWords(row), agency: Boolean(row.agency), byHand: applydeskIsBoard(row.url, row.applyUrl) });
 
 async function jfAgentJobs(env, url) {
   const ask = url.searchParams;
@@ -586,7 +601,7 @@ async function jfStaffList(env, url, user) {
   const asked = ask.get('ask') ? jfNumber(ask.get('ask')) : null;
   if (asked) where.push(`j.id IN (SELECT value FROM json_each((SELECT jobs_json FROM scrape_requests WHERE id = ${value(asked)})))`);
   const place = field(ask.get('place'), 'Place', 80);
-  if (place) where.push(`(lower(COALESCE(j.mode, '')) = 'remote' OR ${searchIn('j.place', value(searchWays(place)))})`);
+  if (place) where.push(`(j.way = 'remote' OR ${searchIn('j.place', value(searchWays(place)))})`);
   const { one, list } = readTogether(db);
   const filter = where.join(' AND ');
   const at = now();

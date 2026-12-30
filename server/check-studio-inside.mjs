@@ -239,7 +239,7 @@ assert.deepEqual([job.company, job.company_site, job.level, job.visa, job.sent_b
 assert.equal(row("SELECT level FROM job_finds WHERE studio_id = 'greenhouse:big:100'").level, 'graduate', 'many new adverts come with one request');
 assert.equal(asked.filter((one) => one.key.startsWith(gh('big'))).length, 2, 'the list, and the list with all texts');
 job = row("SELECT * FROM job_finds WHERE studio_id = 'ashby:Gamma Labs:g1'");
-assert.deepEqual([job.speaks, job.speaks_plus, job.needs_language, job.type], ['de', '', 'de', 'full time']);
+assert.deepEqual([job.speaks, job.speaks_plus, job.needs_language, job.type, job.terms], ['de', '', 'de', null, 'full']);
 job = row("SELECT * FROM job_finds WHERE studio_id = 'workable:delta:D1'");
 assert.deepEqual([job.agency, job.place], [1, 'Naas, Ireland / Newbridge, Ireland'], 'an agency is marked, and a job in two towns is one job');
 assert.equal(row("SELECT COUNT(*) AS n FROM job_finds WHERE title = 'Barista'").n, 1, 'after "slow down" it came back later');
@@ -581,7 +581,8 @@ assert.equal(row("SELECT COUNT(*) AS n FROM job_finds WHERE status <> 'open'").n
 
 // Workday and places abroad. Only the jobs of the search are kept from there, a town is looked for by its offices, and a job abroad that nobody asks
 // for any more is not called "still there".
-const countries = (...keep) => sql.prepare("INSERT INTO automation_state (key, value, updated_at) VALUES ('scrape-studio:countries', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify({ keep }), new Date().toISOString());
+const setting = (set) => sql.prepare("INSERT INTO automation_state (key, value, updated_at) VALUES ('scrape-studio:keep', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(set), new Date().toISOString());
+const countries = (...keep) => setting({ keep });
 countries('IE');
 const uk = [wdJob('I1', 'Account Executive', 'Ireland', 'Dublin'), wdJob('U1', 'Account Executive', 'United Kingdom', 'London'), wdJob('U2', 'Forklift Driver', 'United Kingdom', 'London'), wdJob('U3', 'Account Executive', 'United Kingdom', '2 Locations')];
 anew('workday:omega/wd1/Careers');
@@ -597,7 +598,7 @@ assert.equal((await read(wants('London'))).found, 1, 'London is found without a 
 uk.splice(1);
 for (let n = 0; n < 5; n++) { clock += 40 * 86400000; await read(); }
 await settle(P.retention(env));
-assert.deepEqual(stand(), ['Account Executive / Dublin, Ireland / open'], 'the job in London was cleared away as forgotten, the one in Dublin was seen again');
+assert.deepEqual(stand(), ['Account Executive / Dublin, Ireland / open', 'Account Executive / London, United Kingdom / dropped'], 'nobody asked for the job in London any more, so its days are over; the one in Dublin was seen again');
 // Offices whose names say nothing: the advert decides.
 anew('workday:omega/wd1/Careers');
 workday([wdJob('D1', 'Analyst', 'Dublin'), wdJob('H1', 'Nurse', 'Remote'), wdJob('H2', 'Baker', 'Remote')], ['Dublin', 'Remote'], { field: 'locations', name: 'Locations', where: { D1: 'Ireland', H1: 'United States of America', H2: 'Ireland' } });
@@ -605,7 +606,7 @@ await read();
 assert.deepEqual(stand(), ['Analyst / Dublin, Ireland / open', 'Baker / Remote, Ireland / open']);
 
 // ---------- Which countries are kept, and what the search filters by ----------
-sql.exec("DELETE FROM automation_state WHERE key = 'scrape-studio:countries'");
+sql.exec("DELETE FROM automation_state WHERE key = 'scrape-studio:keep'");
 const facts = (id) => { const { country, way, terms, first_on: first, posted_on: posted, reposted_on: again, fresh_on: fresh } = row('SELECT * FROM job_finds WHERE studio_id = ?', id); return { country, way, terms, first, posted, again, fresh }; };
 const post = (id, title, location, more = {}) => ({ id, text: title, hostedUrl: 'https://jobs.lever.co/omicron/' + id, categories: { location, ...more.categories }, createdAt: Date.parse(more.posted || '2027-10-01'), descriptionPlain: more.text || 'Sums.', ...(more.way ? { workplaceType: more.way } : {}) });
 const today = () => new Date(clock).toISOString().slice(0, 10), ago = (n) => new Date(clock - n * 86400000).toISOString().slice(0, 10);
@@ -621,13 +622,13 @@ assert.deepEqual(rows('SELECT studio_id, country, way, terms FROM job_finds ORDE
 countries('IE', 'GB', 'DE');
 await read();
 assert.equal(row("SELECT country FROM job_finds WHERE studio_id = 'lever:omicron:b'").country, 'DE');
-sql.prepare("UPDATE automation_state SET value = ? WHERE key = 'scrape-studio:countries'").run(JSON.stringify({ keep: ['IE'], off: ['GB', 'DE'] }));
+setting({ keep: ['IE'], off: ['GB', 'DE'] });
 await read();
 assert.deepEqual(rows("SELECT studio_id AS id, status, closed_reason AS why FROM job_finds WHERE status <> 'open' ORDER BY studio_id").map((one) => one.id + ' ' + one.status + ' ' + one.why),
-  ['lever:omicron:a dropped Jobs in this country are not kept any more.', 'lever:omicron:b dropped Jobs in this country are not kept any more.']);
+  ['lever:omicron:a dropped It is not in the countries that are read.', 'lever:omicron:b dropped It is not in the countries that are read.']);
 await read(wants('Berlin').ask ? { kind: 'search', ask: { titles: ['Baker'], places: ['Berlin'], most: 10 } } : {});
 assert.equal(row("SELECT status FROM job_finds WHERE studio_id = 'lever:omicron:b'").status, 'open', 'a search abroad brings what it asks for all the same');
-sql.exec("DELETE FROM automation_state WHERE key = 'scrape-studio:countries'");
+setting({ days: 0 }); // from here on adverts of any age, until "What is left out"
 
 // Posted again. The employer has to say so: a later day on the same advert, or a new advert for the same job after the last one had gone.
 omicron();
@@ -687,13 +688,14 @@ sql.exec("UPDATE job_finds SET place = '2 Locations' WHERE studio_id = 'lever:om
 const stamp = rows('SELECT id, updated_at FROM job_finds ORDER BY id');
 await P.tick(env);
 await works();
-assert.deepEqual(rows('SELECT country, way, terms, level, first_on FROM job_finds ORDER BY studio_id').map((one) => Object.values(one).join('|')), ['IE|hybrid||senior|2027-10-01', 'DE|remote|contract||2027-10-01', 'IE||||2027-10-01']);
+assert.deepEqual(rows('SELECT country, way, terms, level, first_on, mode, type FROM job_finds ORDER BY studio_id').map((one) => Object.values(one).join('|')), ['IE|hybrid||senior|2027-10-01||', 'DE|remote|contract||2027-10-01||', 'IE||||2027-10-01||']);
 assert.deepEqual(rows('SELECT id, updated_at FROM job_finds ORDER BY id'), stamp);
 const before = woken;
 await P.tick(env);
 assert.equal(woken, before, 'and then nobody wakes it for that again');
 
-// No statement of a reading goes through all open jobs: with every employer that would be more than the plan allows a day.
+// No statement for a board goes through all open jobs: with every employer that would be more than the plan allows a day. Only how many there are in all is
+// counted, once for each request.
 const said = new Set();
 broken = (query) => { said.add(query); return false; };
 workday([wdJob('D1', 'Analyst', 'Dublin')], ['Dublin'], { field: 'locations', name: 'Locations', where: { D1: 'Ireland' } });
@@ -701,9 +703,162 @@ await read();
 broken = null;
 const through = [...said].filter((query) => /job_finds/.test(query)).filter((query) => sql.prepare('EXPLAIN QUERY PLAN ' + query).all(...Array(query.split('?').length - 1).fill('[]')).some((one) => /job_finds_status_idx|SCAN (?:job_finds|j)\b/.test(one.detail)));
 assert.ok([...said].filter((query) => /job_finds/.test(query)).length >= 4);
-assert.deepEqual(through, []);
+assert.deepEqual(through, ["SELECT COUNT(*) AS n FROM job_finds WHERE status = 'open'"]);
 // A Scrape Studio outside that has the same name and sends its whole list takes nothing away from this one.
 assert.equal(rows("SELECT DISTINCT sent_by FROM job_finds")[0].sent_by, 'Scrape Studio inside');
+
+// ---------- What is left out ----------
+// The rules the team starts with: 60 days old at the most, no entry that is no job, none that is over, none that is there twice.
+sql.exec("DELETE FROM automation_state WHERE key = 'scrape-studio:keep'; DELETE FROM job_finds; UPDATE scrape_requests SET state = 'done' WHERE state IN ('waiting', 'taken')");
+const why = (id) => { const one = row('SELECT status, closed_reason AS said FROM job_finds WHERE studio_id = ?', id); return one && one.status + (one.said ? ': ' + one.said : ''); };
+omicron();
+posts = [post('n', 'Nurse', 'Dublin', { posted: ago(50) }), post('o', 'Optician', 'Dublin', { posted: ago(61) }), post('p', 'General Application', 'Dublin', { posted: ago(3) }), post('p2', 'Register your interest', 'Dublin', { posted: ago(3) }),
+  post('t1', 'Teacher', 'Cork', { posted: ago(5), text: 'You teach.' }), post('t2', 'Teacher', 'Cork', { posted: ago(4), text: 'You teach.' }), post('u1', 'Usher', 'Cork', { posted: ago(5), text: 'In the evening.' }), post('u2', 'Usher', 'Cork', { posted: ago(4), text: 'In the morning.' })];
+done = await read();
+assert.deepEqual(rows('SELECT studio_id FROM job_finds ORDER BY 1').map((one) => one.studio_id.split(':')[2]), ['n', 't2', 'u1', 'u2'], 'two jobs of one name are two; the same advert twice is one, the newest');
+assert.match(done.message, /1 employer read, 4 open jobs, 0 closed\. Left out: 1 older than 60 days, 2 no job, 1 there twice\.$/);
+done = await read();
+assert.deepEqual([done.found, opened()], [0, 4], 'the next reading keeps the same ones');
+// Its days run on: too old at the next reading. One that stands on the list of a customer stays as long as the employer shows it.
+sql.exec("INSERT INTO candidates (id, email, created_at) VALUES ('c1', 'c1@example.com', 'now'); INSERT INTO matches (id, candidate_id, company, role, location, url, notes, created_at) SELECT 'm1', 'c1', company, title, place, url, '', 'now' FROM job_finds WHERE studio_id = 'lever:omicron:u1'");
+clock += 57 * 86400000;
+done = await read();
+assert.deepEqual(['n', 't2', 'u1', 'u2'].map((one) => why('lever:omicron:' + one)), ['dropped: It was posted too long ago.', 'dropped: It was posted too long ago.', 'open', 'dropped: It was posted too long ago.']);
+assert.match(done.message, /1 open job, 0 closed\. Left out: 5 older than 60 days, 2 no job/);
+await settle(P.retention(env));
+assert.equal(why('lever:omicron:u1'), 'open', 'and the nightly clearing leaves it too');
+posts.shift(); posts = posts.filter((one) => one.id !== 'u1');
+await read();
+assert.equal(why('lever:omicron:u1'), 'closed: It is not on the employer’s own list any more.');
+// Older ones are kept when the team says so, and newer ones only as well.
+setting({ days: 90 });
+await read();
+assert.deepEqual(rows("SELECT studio_id FROM job_finds WHERE status = 'open' ORDER BY 1").map((one) => one.studio_id.split(':')[2]), ['t2', 'u2']);
+setting({ days: 7 });
+posts.push(post('v', 'Valet', 'Cork', { posted: ago(2) }));
+await read();
+assert.deepEqual(rows("SELECT studio_id FROM job_finds WHERE status = 'open' ORDER BY 1").map((one) => one.studio_id.split(':')[2]), ['v']);
+// Its last day has passed.
+setting({});
+anew('recruitee:rho');
+const offers = (...list) => site('rho.recruitee.com/api/feeds/offers.xml', `<?xml version="1.0"?><offers>${list.map(([id, title, until]) => `<offer><id>${id}</id><title>${title}</title><careers_url>https://rho.recruitee.com/o/${id}</careers_url><city>Dublin</city><country>Ireland</country><published_at>${ago(9)}</published_at><close_at>${until}</close_at><description>Work.</description></offer>`).join('')}</offers>`);
+offers(['1', 'Roofer', ago(-3)], ['2', 'Rigger', ago(1)], ['3', 'Runner', '']);
+done = await read();
+assert.deepEqual([stand(), row("SELECT valid_until AS until FROM job_finds WHERE studio_id = 'recruitee:rho:1'").until], [['Roofer / Dublin, Ireland / open', 'Runner / Dublin, Ireland / open'], ago(-3)]);
+assert.match(done.message, /Left out: 1 over\.$/);
+clock += 4 * 86400000;
+await read();
+assert.equal(why('recruitee:rho:1'), 'dropped: Its last day to apply has passed.');
+
+// Adverts that are opened one by one, because the list does not say it all. One that was left out for what it says is opened once and then never again,
+// until the list says that it was posted again or the team wants something else.
+anew('workday:omega/wd1/Careers');
+const wdAsked = () => asked.filter((one) => one.key.startsWith(wd + '/job/')).map((one) => one.key.split('_').at(-1)).sort();
+const wdSays = (one, more) => site(wd + one.externalPath, { jobPostingInfo: { title: one.title, location: 'Dublin', country: { descriptor: 'Ireland' }, startDate: ago(5), jobDescription: '<p>Work.</p>', ...more } });
+const welders = [wdJob('A1', 'Welder', 'Ireland', 'Dublin'), wdJob('A2', 'Writer', 'Ireland', 'Dublin'), wdJob('A3', 'Weaver', 'Ireland', 'Dublin'), wdJob('A4', 'Waiter', 'Ireland', 'Dublin')];
+welders.forEach((one) => { one.postedOn = 'Posted 30+ Days Ago'; });
+workday(welders, ['Ireland']);
+wdSays(welders[0], { startDate: ago(40), jobDescription: '<p>You speak German and French. The salary is €40,000 to €50,000 a year.</p>' });
+wdSays(welders[1], { startDate: ago(200) });
+wdSays(welders[2], { startDate: ago(40), endDate: ago(1) });
+wdSays(welders[3], { startDate: ago(40) });
+done = await read();
+assert.deepEqual([stand('title'), wdAsked()], [['Waiter / Dublin, Ireland / open', 'Welder / Dublin, Ireland / open'], ['A1', 'A2', 'A3', 'A4']]);
+assert.match(done.message, /1 employer read, .*Left out: 1 older than 60 days, 1 over\.$/);
+assert.equal(about('workday:omega/wd1/Careers').jobs, 2, 'the number of its jobs is counted after the last advert');
+assert.deepEqual(Object.values(row("SELECT speaks, speaks_plus, pay, pay_low, pay_high, pay_money, pay_per, posted_on FROM job_finds WHERE title = 'Welder'")), ['de fr', '', null, 40000, 50000, 'EUR', 'year', ago(40)], 'the languages and the pay are read in its text');
+asked = [];
+done = await read();
+assert.deepEqual([wdAsked(), done.found], [[], 0], 'none is opened again');
+assert.match(done.message, /Left out: 1 older than 60 days, 1 over\.$/);
+setting({ days: 0 });
+await read();
+assert.deepEqual([wdAsked(), opened()], [['A2'], 3], 'the team wants older adverts too');
+setting({});
+await read();
+assert.deepEqual([why('workday:omega/wd1/Careers:A2'), wdAsked()], ['dropped: It was posted too long ago.', ['A2']], 'and not any more');
+welders[1].postedOn = 'Posted 2 Days Ago';
+await read();
+assert.deepEqual([why('workday:omega/wd1/Careers:A2'), facts('workday:omega/wd1/Careers:A2').again, wdAsked()], ['open', ago(2), ['A2', 'A2']], 'posted again');
+// What was read before there were rules for languages is opened once more.
+asked = [];
+sql.exec("UPDATE job_finds SET speaks_plus = NULL WHERE title = 'Welder'");
+await read();
+await read();
+assert.deepEqual([wdAsked(), row("SELECT speaks FROM job_finds WHERE title = 'Welder'").speaks], [['A1'], 'de fr']);
+// Greenhouse: its list has no texts. Two adverts of one name are compared by them, once.
+anew('greenhouse:sigma');
+const sigma = [1, 2, 3].map((n) => ({ ...ghJob(n, n === 3 ? 'Singer' : 'Sailor', 'Cork'), absolute_url: 'https://boards.greenhouse.io/sigma/jobs/' + n, first_published: ago(n) + 'T09:00:00Z', company_name: 'Sigma' })), song = (one) => ({ ...one, content: '&lt;p&gt;At sea.&lt;/p&gt;' });
+site(gh('sigma'), () => reply({ jobs: sigma }));
+site(gh('sigma') + '?content=true', () => reply({ jobs: sigma.map(song) }));
+for (const one of sigma) site(gh('sigma') + '/' + one.id, song(one));
+done = await read();
+assert.deepEqual([rows('SELECT studio_id AS id FROM job_finds ORDER BY 1').map((one) => one.id), asked.filter((one) => one.key.includes('content=true')).length], [['greenhouse:sigma:1', 'greenhouse:sigma:3'], 1]);
+assert.match(done.message, /Left out: 1 there twice\.$/);
+asked = [];
+done = await read();
+assert.deepEqual([asked.filter((one) => one.key.startsWith(gh('sigma'))).length, done.found, opened()], [1, 0, 2], 'only its list is read again');
+sigma.shift(); // the one that stayed is taken down, so the other is the job now
+await read();
+assert.deepEqual([why('greenhouse:sigma:1'), why('greenhouse:sigma:2')], ['closed: It is not on the employer’s own list any more.', 'open']);
+
+// A list that is suddenly far shorter is not believed the first time. The second time it is, and so is one that is only a little shorter.
+anew('lever:tau');
+const tau = (n) => site(list('tau'), lever('tau', ...Array.from({ length: n }, (_, at) => 't' + at)).map((one, at) => ({ ...one, text: 'Role ' + at, createdAt: Date.parse(ago(5)) })));
+tau(10);
+await read();
+tau(4);
+done = await read();
+assert.deepEqual([opened(), about('lever:tau').jobs, about('lever:tau').problem], [10, 10, 'Its list was far shorter than before. It is looked at once more before 6 jobs are closed.']);
+await read();
+assert.deepEqual([opened(), about('lever:tau').jobs, about('lever:tau').problem], [4, 4, null]);
+tau(3);
+await read();
+assert.equal(opened(), 3);
+
+// No more than there is room for in all: the newest come first, and the message says what to do.
+anew('lever:tau');
+sql.exec("INSERT INTO job_finds (link, studio_id, title, company, url, found_on, status, received_at, updated_at, sent_by, title_words, more_words, fresh_on) WITH n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 14998) SELECT 'https://x.example/' || i, 'x:x:' || i, 'Filler', 'Filler', 'https://x.example/' || i, 'X', 'open', 'now', 'now', 'x', ' filler ', ' ', '" + ago(1) + "' FROM n");
+tau(3);
+done = await read();
+assert.equal(opened(), 15000);
+assert.match(done.message, /1 new job has no room: 15,000 are the most\. Take a country off, or keep newer adverts only\./);
+sql.exec("DELETE FROM job_finds WHERE company = 'Filler'");
+await read();
+assert.equal(opened(), 3);
+
+// The proof at the end of a reading: what was on the lists and is not stored is seen, told and read again.
+anew('lever:tau', 'lever:beta');
+tau(3);
+site(list('beta'), lever('beta', 'b1').map((one) => ({ ...one, createdAt: Date.parse(ago(5)) })));
+broken = (query) => { if (/^UPDATE scrape_sources SET tried_at = NULL/.test(query)) sql.exec("DELETE FROM job_finds WHERE studio_id = 'lever:tau:t1'"); return false; };
+await quiet(async () => { done = await read(); });
+broken = null;
+assert.match(done.message, /1 employer is read again next time: not all of their jobs were stored\.$/);
+assert.deepEqual([about('lever:tau').tried_at, about('lever:beta').tried_at === null], [null, false]);
+done = await read();
+assert.deepEqual([opened(), /read again/.test(done.message)], [4, false]);
+
+// Jobs from before these rules are cleaned where they are, and what is not kept any more goes. No employer is read for that.
+anew();
+const older = (id, more) => { const all = { link: 'x.example/' + id, studio_id: 'lever:omicron:' + id, title: 'Clerk', company: 'Omicron', url: 'https://jobs.lever.co/omicron/' + id, found_on: 'Lever', status: 'open', received_at: 'now', updated_at: 'then', sent_by: 'x', title_words: ' clerk ', more_words: ' ', fresh_on: ago(9), posted_on: ago(9), place: 'Dublin, Ireland', ...more };
+  sql.prepare(`INSERT INTO job_finds (${Object.keys(all)}) VALUES (${Object.keys(all).fill('?')})`).run(...Object.values(all)); };
+older('1', { title: '🚀 Clerk &amp; Typist –', place: 'Ireland - Dublin', department: '4119 Product Support', type: 'Full-time', mode: 'remote', pay: '€35,000 - €45,000 per annum', needs_language: 'de fr', written_in: 'en' });
+older('2', { title: 'Talent Community' });
+older('3', { posted_on: ago(70), fresh_on: ago(70) });
+older('4', { posted_on: ago(70), fresh_on: ago(2), reposted_on: ago(2), written_in: 'en' });
+older('5', { valid_until: ago(1) });
+older('6', { title: 'Clerk (German speaking)', pay: 'Competitive' });
+older('7', { posted_on: ago(70), fresh_on: ago(70), url: 'https://jobs.lever.co/omicron/u1' }); // on the list of a customer
+sql.exec("DELETE FROM automation_state WHERE key = 'scrape-studio:rules'; UPDATE matches SET closed_at = NULL");
+asked = [];
+await P.tick(env);
+await works();
+assert.equal(asked.length, 0);
+assert.deepEqual(Object.values(row("SELECT title, place, department, country, way, terms, mode, type, speaks, pay, pay_low, pay_high, pay_money, pay_per, updated_at, title_words, more_words FROM job_finds WHERE studio_id = 'lever:omicron:1'")),
+  ['Clerk & Typist', 'Dublin, Ireland', 'Product Support', 'IE', 'remote', 'full', null, null, 'de/fr', null, 35000, 45000, 'EUR', 'year', 'then', ' clerk & typist ', ' omicron product support dublin ireland ']);
+assert.deepEqual(['2', '3', '4', '5', '6', '7'].map((id) => why('lever:omicron:' + id)), ['dropped: It is no job, only a place to leave a CV.', 'dropped: It was posted too long ago.', 'open', 'dropped: Its last day to apply has passed.', 'open', 'open']);
+assert.deepEqual(rows("SELECT speaks, pay FROM job_finds WHERE studio_id IN ('lever:omicron:4', 'lever:omicron:6') ORDER BY studio_id").map((one) => Object.values(one)), [['', null], ['de', null]]);
 
 // ---------- Kept clean ----------
 sql.exec("UPDATE scrape_requests SET state = 'done' WHERE state IN ('waiting', 'taken')");
@@ -711,6 +866,7 @@ for (const n of [1, 2, 3, 4, 5]) source('lever:rest' + n, 'Rest ' + n);
 clock += 100 * 86400000;
 await settle(P.retention(env));
 assert.equal(row('SELECT COUNT(*) AS n FROM scrape_requests').n, 0, 'old requests are cleared away');
-assert.ok(row('SELECT COUNT(*) AS n FROM scrape_sources').n > 5, 'the employers stay');
+assert.equal(row('SELECT COUNT(*) AS n FROM scrape_sources').n, 5, 'the employers stay');
+assert.equal(row('SELECT COUNT(*) AS n FROM job_finds WHERE id < (SELECT MAX(id) FROM job_finds)').n, 0, 'the jobs do not');
 assert.equal(rows("SELECT * FROM staff_activity").filter((one) => /aoife|kelly/i.test(JSON.stringify(one))).length, 0, 'no person in the log');
 console.log(`Scrape Studio inside: ${steps} steps, robots.txt, readers, words, contacts, requests, searches, gone jobs and refusals as they should be.`);

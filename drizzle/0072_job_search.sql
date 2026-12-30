@@ -1,6 +1,6 @@
 -- The job search under Operations > Jobs found (docs/SCRAPE-STUDIO.md, "The job search"). Each thing the team filters by has a column of its own, worked out
--- when a job comes in (server/job-places.mjs) and not when somebody searches. The words of the employer stay as they are in place, mode, type and posted_on.
--- Only additions.
+-- when a job comes in (server/job-places.mjs, studio-languages.mjs and studio-keep.mjs) and not when somebody searches. "mode" and "type", the employer's own
+-- words for the way of working and the contract, are not filled any more: way and terms say it. Only additions.
 -- The countries of a job as codes, "GB IE". EU: from home anywhere in Europe. WW: anywhere in the world. '': it does not say. NULL: not worked out yet.
 ALTER TABLE job_finds ADD COLUMN country TEXT CHECK (country IS NULL OR (length(country) <= 400 AND country NOT GLOB '*[^A-Z ]*'));
 --> statement-breakpoint
@@ -22,6 +22,17 @@ ALTER TABLE job_finds ADD COLUMN speaks TEXT CHECK (speaks IS NULL OR (length(sp
 --> statement-breakpoint
 -- Those that are only a plus, "es it". '': none. NULL: the advert was not read.
 ALTER TABLE job_finds ADD COLUMN speaks_plus TEXT CHECK (speaks_plus IS NULL OR (length(speaks_plus) <= 120 AND speaks_plus NOT GLOB '*[^a-z ]*'));
+--> statement-breakpoint
+-- The pay as numbers, in the employer's own money. pay_low alone: "from". pay_high alone: "up to". Both the same: one sum. "pay" has the words of the
+-- employer only where no sum could be read from them.
+ALTER TABLE job_finds ADD COLUMN pay_low REAL CHECK (pay_low IS NULL OR pay_low > 0);
+--> statement-breakpoint
+ALTER TABLE job_finds ADD COLUMN pay_high REAL CHECK (pay_high IS NULL OR pay_high > 0);
+--> statement-breakpoint
+-- Three letters, "EUR".
+ALTER TABLE job_finds ADD COLUMN pay_money TEXT CHECK (pay_money IS NULL OR pay_money GLOB '[A-Z][A-Z][A-Z]');
+--> statement-breakpoint
+ALTER TABLE job_finds ADD COLUMN pay_per TEXT CHECK (pay_per IS NULL OR pay_per IN ('hour', 'day', 'week', 'month', 'year'));
 --> statement-breakpoint
 -- Searches the team keeps. query: the filters as they stand in the address, "q=sales&in=IE&way=remote". Never a customer.
 CREATE TABLE job_searches (

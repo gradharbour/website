@@ -276,7 +276,7 @@ function fitDeclined(job, person, level) {
   return worst;
 }
 
-// One job against one customer: { score, why } or { stop }. job: a row of job_finds (title, company, place, mode, level, speaks, speaksPlus,
+// One job against one customer: { score, why } or { stop }. job: a row of job_finds (title, company, place, way, level, speaks, speaksPlus,
 // writtenIn, visa, department, freshOn, validUntil). Pure: no database. The two tests an advert can fail before it comes here are in the
 // query (closed, past its date, the title without the words) and the one behind it is the employer and title within 90 days (jobsFillTick).
 function fitJob(job, person) {
@@ -336,7 +336,7 @@ const FIT_ROWS_A_DAY = 2000000;             // rows it may read in a day, of the
 const FIT_WAIT_MS = 60000;                   // a job is looked at when it is a minute old, so none that is just being saved is passed over
 const FIT_DECLINED_READ = 40;
 const FIT_SOURCE = 'Jobs found';
-const FIT_JOB = `j.id, j.title, j.company, j.place, j.mode, j.way, j.department, j.url, j.level, j.speaks, j.speaks_plus AS speaksPlus, j.written_in AS writtenIn, j.visa, j.fresh_on AS freshOn, j.valid_until AS validUntil,
+const FIT_JOB = `j.id, j.title, j.company, j.place, j.way, j.department, j.url, j.level, j.speaks, j.speaks_plus AS speaksPlus, j.written_in AS writtenIn, j.visa, j.fresh_on AS freshOn, j.valid_until AS validUntil,
   j.updated_at AS updatedAt`;
 // How many other customers have this job on their list: a declined or stopped role does not count. job: its address.
 const fitOthers = (job, customer) => `(SELECT COUNT(DISTINCT o.candidate_id) FROM matches o WHERE o.url = ${job} AND o.candidate_id <> ${customer} AND o.decision <> 'declined' AND o.withdrawn_at IS NULL AND o.closed_at IS NULL)`;
@@ -368,7 +368,7 @@ const fitJobsFor = (list, id, person, again, { since = '', after = 0 }, newest, 
     AND (${fitTitleHas(needles) || '0'})
     AND (CASE WHEN j.level IS NOT NULL THEN j.level NOT IN (SELECT value FROM json_each(?10, '$.off'))
       ELSE NOT EXISTS (SELECT 1 FROM json_each(?10, '$.offWords') w WHERE instr(j.title_words, w.value) > 0) OR EXISTS (SELECT 1 FROM json_each(?10, '$.keepWords') w WHERE instr(j.title_words, w.value) > 0) END)
-    AND (?10 ->> '$.places' IS NULL OR COALESCE(j.place, '') = '' OR instr(lower(COALESCE(j.mode, '')), 'remote') > 0 OR instr(lower(COALESCE(j.mode, '')), 'home') > 0
+    AND (?10 ->> '$.places' IS NULL OR COALESCE(j.place, '') = '' OR j.way = 'remote'
       OR EXISTS (SELECT 1 FROM json_each(?10, '$.places') w WHERE instr(j.more_words, w.value) > 0 OR instr(j.title_words, w.value) > 0)
       OR (EXISTS (SELECT 1 FROM json_each(?10, '$.lands') w WHERE instr(j.more_words, w.value) > 0) AND NOT EXISTS (SELECT 1 FROM json_each(?10, '$.towns') w WHERE instr(j.more_words, w.value) > 0)))
     AND NOT EXISTS (SELECT 1 FROM job_fits f WHERE f.candidate_id = ?7 AND f.job_id = j.id AND (?9 = 0 OR f.state <> 'suggested'))
@@ -496,7 +496,7 @@ function fitAddStatements(db, user, kind, customer, jobs, batchId, sameJob, at) 
   const asked = JSON.stringify(jobs), made = 'SELECT v.value ->> \'match\' FROM json_each(?1) v';
   return [
     stmt(db, `INSERT INTO matches (id, candidate_id, company, role, location, url, notes, source, fit_json, created_at)
-      SELECT v.value ->> 'match', f.candidate_id, j.company, j.title, COALESCE(NULLIF(j.place, ''), CASE WHEN lower(j.mode) = 'remote' THEN 'Remote' ELSE 'Not stated' END), j.url, '', '${FIT_SOURCE}',
+      SELECT v.value ->> 'match', f.candidate_id, j.company, j.title, COALESCE(NULLIF(j.place, ''), CASE WHEN j.way = 'remote' THEN 'Remote' ELSE 'Not stated' END), j.url, '', '${FIT_SOURCE}',
         CASE WHEN f.score > 0 THEN json_object('score', f.score, 'verdict', '', 'flags', json(f.why_json)) END, ?3
       FROM json_each(?1) v JOIN job_fits f ON f.candidate_id = ?2 AND f.job_id = v.value ->> 'job' JOIN job_finds j ON j.id = f.job_id
       WHERE f.state <> 'added' AND j.status = 'open' AND NOT EXISTS (SELECT 1 FROM matches m WHERE m.candidate_id = ?2 AND m.url = j.url) AND ${fitOthers('j.url', '?2')} < ?4 RETURNING id`, asked, customer, at, sameJob),

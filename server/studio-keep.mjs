@@ -1,11 +1,13 @@
 // Scrape Studio inside GradHarbour: is a job worth keeping, and each thing it says in a field of its own (docs/SCRAPE-STUDIO.md, "What is kept").
 // Plain word matching, no database and no network. Tried on 10,577 adverts of 54 employers' own lists (December 2026, check-studio-keep.mjs).
 //   kpLeave(job, today, oldest)  '' or why it is left out: 'pool' (no job, only a place to leave a CV), 'over' (its last day has passed), 'old' (posted before "oldest")
-//   kpDoubles(jobs)              the numbers of the adverts that stand on one list twice, word for word: the newest one stays
+//   kpDoubles(jobs, text)        the numbers of the adverts that stand on one list twice, word for word, each with the newest one that stays. text(job): its words
 //   kpTitle(title)               the title without signs that are no words
 //   kpPlace(place)               "Dublin, Dublin, Ireland" and "Ireland - Dublin" are both "Dublin, Ireland"
+//   kpTeam(department)           "4119 Product Support" and "Finance - CD0105" without the numbers of the employer's own books
 //   kpPay(said, text, lands)     { low, high, money: 'EUR', per: 'year' } from the pay the employer entered or from the words of the advert, or null.
 //                                "up to" has no low, "from" no high, and one sum is both
+//   kpPayWords(row)              the pay as somebody reads it: "€35,000 to €45,000 a year"
 
 // ---------- Left out ----------
 // A list of jobs often holds an entry that is none: "Talent Community", "General Application", "Don't see your role?". People who hire have such words in
@@ -20,23 +22,31 @@ const KP_POOL = [
   /\b(?:don['’]?t|do not|didn['’]?t|did not|can['’]?t|cannot|can not|not) (?:see|seeing|find|finding)\b.{0,40}\b(?:role|job|position|fit|match|looking|right|vacancy|opening|here|it)\b/i,
   /\b(?:send|submit|upload|drop|share|leave|register)(?: us)? your (?:cv|c\.v|r[eé]sum[eé]|details|profile)\b|\b(?:keep|stay) in touch\b|\b(?:cv|r[eé]sum[eé]) (?:drop|database|bank|pool)\b/i,
   /^\W*(?:come and )?join (?:our|the) (?:[\w&.'’-]+ ){0,2}(?:team|family|community|crew|network)\W*$/i,
-  /^\W*(?:test|dummy|sample|example) (?:job|posting|advert|position|requisition|vacancy)\b|\bdo not apply\b|\(\s*test\s*\)\s*$/i,
+  /^\W*(?:test|dummy|sample|example) (?:job|posting|advert|position|requisition|vacancy)\b|\bdo not apply\b|\(\s*test\s*\)\s*$|^\W*(?:[\p{L}\d]+ )?test\W*$/iu,
   /\binitiativbewerbung\b|\bcandidatures? (?:spontan[ée]es?|libres?)\b|\bopen sollicitatie\b|\b(?:candidatura|autocandidatura) (?:espont[áa]nea|spontanea)\b|\bspontanans[öo]kan\b|\buopfordret\b/i,
 ];
+// Why a job is not kept, as the team reads it.
+const KP_WHY = { pool: 'It is no job, only a place to leave a CV.', over: 'Its last day to apply has passed.', old: 'It was posted too long ago.', twice: 'The same advert stands on the list twice.', land: 'It is not in the countries that are read.' };
 const kpPool = (title, type) => KP_POOL.some((words) => words.test(title)) || /\bopen application\b|\btalent pool\b/i.test(type || '');
 function kpLeave(job, today, oldest = '') {
   if (kpPool(String(job.title || ''), job.type)) return 'pool';
   if (job.until && job.until < today) return 'over';
   return oldest && job.posted && job.posted < oldest ? 'old' : '';
 }
-// The same advert with two numbers: the same title and place, and every word of its text. Without a text nobody can tell, and both stay.
-function kpDoubles(jobs) {
-  const seen = new Map(), twice = [];
-  for (const job of jobs) {
-    if (!job.text) continue;
-    const key = jfWords(job.title) + '/' + jfWords(job.place) + '/' + jfWords(job.text), other = seen.get(key), later = !other || (job.posted || '') > (other.posted || '');
-    if (other) twice.push(later ? other.id : job.id);
-    if (later) seen.set(key, job);
+// The same advert with two numbers: the same title and place, and every word of its text. Without a text nobody can tell, and both stay. Of two that were
+// posted on one day the higher number stays, so that every reading keeps the same one. Gives the numbers that go, each with the one that stays.
+const kpName = (job) => jfWords(kpTitle(job.title)) + '/' + jfWords(kpPlace(job.place));
+function kpDoubles(jobs, text = (job) => job.text) {
+  const names = new Map(), twice = new Map(), newer = (one) => (one.posted || '') + String(one.id).padStart(24, '0');
+  for (const job of jobs) { const name = kpName(job); if (names.has(name)) names.get(name).push(job); else names.set(name, [job]); }
+  for (const same of names.values()) {
+    if (same.length < 2) continue;
+    const texts = new Map();
+    for (const job of same) { const words = jfWords(text(job)); if (words !== ' ') texts.set(words, [...(texts.get(words) || []), job]); }
+    for (const group of texts.values()) {
+      const [stays, ...goes] = group.sort((a, b) => (newer(a) < newer(b) ? 1 : -1));
+      for (const job of goes) twice.set(String(job.id), String(stays.id));
+    }
   }
   return twice;
 }
@@ -56,8 +66,17 @@ function kpPlace(place) {
     if (code) bits.splice(-1, 1, ...(bits.some((bit) => bit === code) ? [] : [code]));
     return bits.join(', ');
   }).filter((one) => one && !seen.has(one.toLowerCase()) && seen.add(one.toLowerCase()));
-  return parts.join(' / ');
+  // Whole places as long as they fit, and "…" for the rest.
+  let said = parts.shift() || '';
+  for (const part of parts) {
+    if (said.length + part.length > KP_PLACE - 8) return said + ' / …';
+    said += ' / ' + part;
+  }
+  return said;
 }
+const KP_PLACE = 160;
+// The number of a cost centre is no part of a team's name.
+const kpTeam = (name) => ssOne(name).split(' / ').map((one) => one.replace(/^(?:\d{3,}(?:\s*[-–]\s*|\s+)|\d+\s*[-–]\s+|\d+\.\d+\s+)(?=\p{L})/u, '').replace(/(?:\s+[-–])?\s+(?!M365|O365)[A-Z]{1,3}\d{3,5}$/, '').trim()).filter(Boolean).join(' / ');
 
 // ---------- The pay ----------
 const KP_CODES = 'EUR|GBP|USD|CAD|AUD|NZD|SGD|HKD|INR|JPY|PLN|SEK|DKK|NOK|CHF|CZK|HUF|RON|BGN|ILS|AED|SAR|QAR|ZAR|BRL|MXN|TRY|THB|MYR|IDR|PHP|VND|KRW|TWD|CNY|ARS|CLP|COP|UAH|NGN|KES|EGP|ISK';
@@ -111,6 +130,7 @@ function kpMoney({ sign, low, high }, lands) {
   const own = lands.length === 1 && KP_DOLLAR[lands[0]];
   return own && (low || high) >= (KP_WEAK[own] || 0) ? own : 'USD';
 }
+const KP_PLAIN = /^(?:[^\p{L}]|\b(?:salary|pay|wage|from|up|to|ote|basic|base|circa|c|ca|approx|approximately|gross|net|hourly|daily|monthly|annual|annually|yearly|rate|range|package|starting|at|of|is|between|max|min)\b)*$/iu; // "Grade 4 to 7" is no pay
 function kpPay(said, text = '', country = '') {
   const lands = String(country || '').split(' ').filter(Boolean), own = String(said ?? '').slice(0, 300);
   if (/\d/.test(own)) {
@@ -121,7 +141,7 @@ function kpPay(said, text = '', country = '') {
     if (one) { const sum = kpSum(one, kpMoney(one, lands), per, true); if (sum) return sum; }
     // "14.15" or "55,000-75,000": the money of the country, when there is one.
     const plain = !one && new RegExp(`^\\D{0,20}?(${KP_NUM})${KP_K}(?:${KP_TO}(${KP_NUM})${KP_K})?`, 'u').exec(own), money = [...new Set(lands.map((land) => (KP_EURO.has(land) ? 'EUR' : KP_LAND_MONEY[land])).filter(Boolean))];
-    if (plain && money.length === 1) return kpSum(kpRead(Object.assign([plain[0], plain[1], plain[2], plain[3], plain[4], ''], { index: plain.index + plain[0].indexOf(plain[1]), input: own }), true), money[0], per, true);
+    if (plain && money.length === 1 && KP_PLAIN.test(plain[0].slice(0, plain[0].indexOf(plain[1])))) return kpSum(kpRead(Object.assign([plain[0], plain[1], plain[2], plain[3], plain[4], ''], { index: plain.index + plain[0].indexOf(plain[1]), input: own }), true), money[0], per, true);
     if (one) return null;
   }
   if (!text) return null;
@@ -141,4 +161,16 @@ function kpPay(said, text = '', country = '') {
   // Several, one for each region: the one in the money of the job's own country, else the first. A range before a single sum.
   const home = lands.map((land) => (KP_EURO.has(land) ? 'EUR' : KP_LAND_MONEY[land])).filter(Boolean), at = (one) => (home.includes(one.money) ? 2 : 0) + (one.low && one.high > one.low ? 1 : 0);
   return finds.sort((a, b) => at(b) - at(a))[0] || null;
+}
+// The columns of a row (payLow, payHigh, payMoney, payPer) in words. pay: what the employer wrote, where no sum could be read from it.
+const kpForms = new Map();
+const KP_A = { hour: 'an hour', day: 'a day', week: 'a week', month: 'a month', year: 'a year' };
+function kpPayWords({ payLow: low, payHigh: high, payMoney: money, payPer: per, pay = null }) {
+  if (!money || (low == null && high == null)) return pay || null;
+  const sum = (n) => {
+    const key = money + (n % 1 ? 2 : 0);
+    if (!kpForms.has(key)) kpForms.set(key, new Intl.NumberFormat('en-IE', { style: 'currency', currency: money, minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 })); // making one costs far more than using it
+    return kpForms.get(key).format(n);
+  };
+  return (low == null ? 'up to ' + sum(high) : high == null ? 'from ' + sum(low) : low === high ? sum(low) : sum(low) + ' to ' + sum(high)) + ' ' + KP_A[per];
 }
