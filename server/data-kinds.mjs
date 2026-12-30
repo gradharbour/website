@@ -8,17 +8,17 @@
 //   at, title, sub       when it came (never empty), its name, and one line about it. person: the title is somebody's name. titles: words for a title that is a code
 //   state, states        what it stands at, and the words and the colour of each state
 //   find                 what the search looks through
-//   keeps                how long it is kept, when a rule of the site removes it by itself
+//   keeps                how long it is kept, when a rule of the site removes it by itself. For an account: what counts in each place (use, archived, deleted)
 //   fields, more         what the opened record shows: [label, column, kind of value]; more: columns that are worked out for it (r only)
 //   text, thread         its long text, and the messages under it as [at, who, text]
 //   links                what hangs on it: a kind and the condition on r there, with ?1 for the number of this record
 //   edit, editIf         what may be changed: column: [label, kind of value, most letters or the choices, needed, what stands there when it is empty]; and when
 //   touch, also, note    a change also moves updated_at; other columns that follow from it; more statements that belong to it
-//   shelf                true: it can be archived and deleted. 'delete': only deleted, 'archive': only archived. 'leave': an account, which goes with everything
-//   mark, put, days      an account without a service has no shelf in its own table: mark tells where it stands, put gives the statements for "delete" and "restore" ({ before, count,
-//                        after }: the middle one says how many), and days is how long it can be put back. leave: an owner may let it go at once, as a customer. guard: who is never deleted here
-//   rule                 a setting that belongs to the list, which the page shows above it
-//   stop                 when that has to wait: [condition on r, what to do first, only for this act]
+//   shelf                true: it can be archived and deleted. 'delete': only deleted, 'archive': only archived. 'churn': kept, churned (which is its "archive") or deleted. 'leave': an account, which
+//                        goes with everything
+//   mark, put, days      an account without a service has no shelf in its own table: mark tells where it stands, put gives the statements for each act ({ before, count, after }: the middle one
+//                        says how many), and days is how long a deletion can be taken back. leave: an owner may let it go at once, as a customer. guard: who is never deleted here
+//   stop                 when that has to wait: [condition on r, what to do first, the act or the acts it is for; without them for "archive" and "delete"]
 //   fixed                why nothing can be changed, archived or deleted here
 //   moves                an act moves updated_at too: something else tells by it that the list is another one
 //   out                  the statements for what goes with it at once when it is archived or deleted; ids is a JSON list
@@ -30,6 +30,7 @@ const DP_CUSTOMER = 'c.id = r.candidate_id';
 const DP_SERVED = accountServed('r.id');
 const DP_LEAVING = 'EXISTS (SELECT 1 FROM service_deletion_requests x WHERE x.candidate_id = r.id)';
 const dpLeaves = (what) => `(SELECT ${what} FROM service_deletion_requests x WHERE x.candidate_id = r.id)`;
+const DP_CHURNED = "r.standing IS 'churned'", DP_KEPT = `r.standing IS 'kept' AND NOT ${DP_LEAVING}`;
 const dpDay = (day) => `CAST(substr(${day}, 9, 2) AS INTEGER) || ' ' || substr('JanFebMarAprMayJunJulAugSepOctNovDec', substr(${day}, 6, 2) * 3 - 2, 3) || ' ' || substr(${day}, 1, 4)`; // 27 Jan 2027
 const dpAgo = (days) => `strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-${days} days')`;
 const DP_TEAMMATE = 'This is the account of a teammate, so it is not deleted here.';
@@ -54,19 +55,22 @@ const DP_KINDS = {
     shelf: 'leave', fixed: 'A customer is changed in their own window. An account cannot be archived: when it goes, everything of theirs goes with it.' },
   account: { group: 'people', name: 'Accounts without a service', one: 'account', area: 'other', page: true, table: 'candidates', by: 'c.id = r.id', email: 'r.email', at: 'r.created_at', base: 'NOT ' + DP_SERVED, person: true, title: `COALESCE(${CUSTOMER_NAME}, r.email)`,
     sub: `concat_ws(' · ', 'Goes on ' || (SELECT ${dpDay('x.goes_on')} FROM service_deletion_requests x WHERE x.candidate_id = r.id), r.email, p.target_roles, p.location)`,
-    state: `COALESCE(${dpLeaves("COALESCE(x.how, 'asked')")}, CASE WHEN r.created_at >= ${dpAgo(30)} THEN 'new' WHEN ${accountUsedOn('r')} >= date('now', '-30 days') THEN 'used' WHEN ${accountUsedOn('r')} >= date('now', '-182 days') THEN 'month' ELSE 'half' END)`,
-    states: { new: ['New', 'info'], used: ['Used this month', 'good'], month: ['Unused for a month', 'warn'], half: ['Unused for 6 months', 'muted'],
-      self: ['They deleted it', 'bad'], team: ['Our team deleted it', 'bad'], unused: ['Nobody used it', 'bad'], asked: ['Asked us to delete it', 'bad'] },
+    state: `COALESCE(${dpLeaves("COALESCE(x.how, 'asked')")}, CASE WHEN ${DP_CHURNED} THEN CASE r.standing_by WHEN 'self' THEN 'left' ELSE 'churned' END WHEN r.standing = 'kept' THEN 'kept' WHEN r.created_at >= ${dpAgo(30)} THEN 'new' WHEN ${accountUsedOn('r')} >= date('now', '-30 days') THEN 'used' WHEN ${accountUsedOn('r')} >= date('now', '-182 days') THEN 'month' ELSE 'half' END)`,
+    states: { new: ['New', 'info'], used: ['Used this month', 'good'], month: ['Unused for a month', 'warn'], half: ['Unused for 6 months', 'muted'], kept: ['Kept', 'good'], churned: ['Churned', 'muted'], left: ['They left', 'muted'],
+      self: ['They deleted it', 'bad'], team: ['Our team deleted it', 'bad'], asked: ['Asked us to delete it', 'bad'] },
     find: ['r.email', CUSTOMER_NAME, 'p.location', 'p.target_roles', 'p.skills'],
     more: `(SELECT location FROM candidate_profiles WHERE candidate_id = r.id) AS location, (SELECT target_roles FROM candidate_profiles WHERE candidate_id = r.id) AS roles, (SELECT filename FROM candidate_cvs WHERE candidate_id = r.id) AS cv,
-      ${dpLeaves('x.requested_at')} AS shelf_at, ${dpLeaves('x.by_email')} AS shelf_by, ${dpLeaves('x.how')} AS how, ${dpLeaves('x.goes_on')} AS goes_on`,
-    fields: [['Email', 'email', 'email'], ['Signed up', 'created_at', 'when'], ['Last used', 'used_on', 'day'], ['Wants to work in', 'location'], ['Looks for', 'roles'], ['Their CV', 'cv'], ['Responsible', 'lead_email', 'staff']],
-    shelf: 'delete', leave: true, days: ACCOUNT_DAYS, rule: accountRule, mark: `CASE WHEN ${DP_LEAVING} THEN 'deleted' END`,
-    put: (db, ids, act, user, at) => (act === 'delete' ? { count: accountLeaves(db, ids, 'team', at, user.email)[0] } : accountPutBack(db, ids, at)),
+      COALESCE(${dpLeaves('x.requested_at')}, r.standing_at) AS shelf_at, CASE WHEN ${DP_LEAVING} THEN ${dpLeaves('x.by_email')} ELSE r.standing_by END AS shelf_by, ${dpLeaves('x.goes_on')} AS goes_on,
+      CASE WHEN ${DP_LEAVING} THEN COALESCE(${dpLeaves('x.how')}, 'asked') WHEN r.standing_by = 'self' THEN 'left' ELSE 'churned' END AS how, CASE WHEN ${DP_KEPT} THEN r.standing_by END AS kept_by, CASE WHEN ${DP_KEPT} THEN r.standing_at END AS kept_at`,
+    fields: [['Email', 'email', 'email'], ['Signed up', 'created_at', 'when'], ['Last used', 'used_on', 'day'], ['Wants to work in', 'location'], ['Looks for', 'roles'], ['Their CV', 'cv'], ['Responsible', 'lead_email', 'staff'], ['Kept by', 'kept_by', 'staff'], ['Kept on', 'kept_at', 'when']],
+    shelf: 'churn', leave: true, days: ACCOUNT_DAYS, mark: `CASE WHEN ${DP_LEAVING} THEN 'deleted' WHEN ${DP_CHURNED} THEN 'archived' END`, put: accountDecides,
     guard: async (env) => { const team = await teamAccounts(env); return ({ email }) => (team.has(String(email).toLowerCase()) ? DP_TEAMMATE : ''); },
-    stop: [[`${dpLeaves('x.how')} = 'self'`, 'They deleted the account themselves. Only they can keep it, in their own dashboard.', 'restore'],
-      [`${DP_LEAVING} AND ${dpLeaves('x.goes_on')} IS NULL`, 'They asked us to delete their data. Press “Delete account for good…”.', 'restore']],
-    keeps: `Unused accounts get an email ${ACCOUNT_DAYS} days before, and logging in keeps them.`, fixed: 'They never had a service. When an account goes, everything of theirs goes with it.' },
+    stop: [[`${dpLeaves('x.how')} = 'self'`, 'They deleted the account themselves. Only they can keep it, in their own dashboard.', ['keep', 'restore']],
+      [`${DP_LEAVING} AND ${dpLeaves('x.goes_on')} IS NULL`, 'They asked us to delete their data. Press “Delete account for good…”.', ['keep', 'restore']],
+      [`${DP_CHURNED} AND r.standing_by = 'self' AND NOT ${DP_LEAVING}`, 'They left by themselves, and are back as soon as they log in.', ['keep', 'restore']],
+      [DP_KEPT, 'It is kept already.', 'keep'], [`r.standing IS NULL AND NOT ${DP_LEAVING}`, 'It is in use already.', 'restore']],
+    keeps: { use: 'Nothing goes by itself: your team decides.', archived: 'Out of the daily lists and without automatic emails. Their data stays.', deleted: `Each goes for good after ${ACCOUNT_DAYS} days, with an email before.` },
+    fixed: 'They never had a service. When an account goes, everything of theirs goes with it.' },
   lead: { group: 'people', name: 'Leads', one: 'lead', area: 'messages', need: 'bookings', table: 'funnel_leads', by: dpOf('r.email'), email: 'r.email', at: 'r.created_at', person: true, title: 'r.name', sub: "concat_ws(' · ', r.target_role, r.email, r.phone)",
     state: 'r.status', states: { new: ['New', 'info'], contacted: ['Contacted', 'info'], call_booked: ['Call booked', 'warn'], converted: ['Customer', 'good'], closed: ['Closed', 'muted'] },
     find: ['r.name', 'r.email', 'r.phone', 'r.target_role'], keeps: `Deleted ${dpLong(KEEP_LEADS_DAYS)} after the last change, but for those who became customers.`,

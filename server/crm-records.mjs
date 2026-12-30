@@ -36,8 +36,8 @@ const REC_PEOPLE = `WITH paid AS (SELECT candidate_id, MAX(expires_on >= ?1) AS 
       WHEN p.kind IN ('employer', 'partner') THEN 'employers' WHEN p.lifecycle = 'prospect' THEN 'prospects'
       WHEN p.lifecycle = 'other' THEN 'other' ELSE 'leads' END AS segment
     FROM crm_people p LEFT JOIN paid ON paid.candidate_id = p.candidate_id WHERE p.merged_into IS NULL)`;
-// Who stands in the lists and the numbers of Contacts: nobody who was archived or deleted, and nobody whose account has its day (accounts.mjs).
-function recShown(x) { return `${x}.shelf IS NULL AND ${accountShown(x + '.candidate_id')}`; }
+// Who stands in the lists and the numbers of Contacts: nobody who was archived or deleted, and nobody whose account was deleted (accounts.mjs). Whoever churned is still somebody we know.
+function recShown(x) { return `${x}.shelf IS NULL AND ${accountThere(x + '.candidate_id')}`; }
 const REC_PERSON_FIELDS = `x.id, x.email, x.first_name AS firstName, x.last_name AS lastName, x.phone, x.job_title AS jobTitle,
   x.company_id AS companyId, c.name AS companyName, x.linkedin_url AS linkedinUrl, x.city, x.kind, x.lifecycle, x.segment,
   x.lead_status AS leadStatus, x.owner_email AS owner, x.source, x.source_detail AS sourceDetail, x.latest_source AS latestSource,

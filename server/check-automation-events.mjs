@@ -230,7 +230,7 @@ await tick();
 const notes = Object.fromEntries(sql.prepare('SELECT candidate_id, status, note FROM automation_runs WHERE rule_id = ? AND candidate_id IN (\'c-gone\', \'c-link\', \'c-shout\')').all(rule.id)
   .map((row) => [row.candidate_id, row.status + ': ' + row.note]));
 assert.deepEqual(notes, {
-  'c-gone': 'failed: The customer asked for their account to be deleted',
+  'c-gone': 'failed: The account is churned or being deleted',
   'c-link': 'failed: The template has a placeholder with no value',
   'c-shout': 'failed: The template breaks the email rules: Take out the exclamation mark',
 });

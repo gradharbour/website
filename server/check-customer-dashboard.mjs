@@ -629,6 +629,7 @@ try {
     // Deletion needs the tick. A customer's request waits for our team. It stops everything and asks for nothing any more.
     await page.click('#your-data summary');
     await page.sees('#delete-press', 'Request deletion');
+    await page.gone('#leave-account'); // a customer writes to the team
     await page.click('#delete-account button');
     await page.sees('#delete-said', 'Tick the box first.');
     assert.equal((await details('ada')).deletion, false);
@@ -671,9 +672,22 @@ try {
     await leaving.gone('#delete-asked');
     await leaving.goto('/dashboard');
     await leaving.gone('.c-next-item', 'will be deleted');
-    assert.deepEqual(leaving.problems, [], DOWN);
+    // Or they leave for now: one press, and they are logged out. The page after that says that the account waits, once. Opening the dashboard again brings it back.
+    const stands = () => one("SELECT standing, standing_by AS by FROM candidates WHERE id = 'cat'");
+    await leaving.goto('/dashboard#your-data');
+    await leaving.click('#leave-account button', 'Leave for now');
+    await leaving.until("decodeURIComponent(location.href).includes('signed_out=1')", 'the way out');
+    assert.deepEqual({ ...stands() }, { standing: 'churned', by: 'self' });
+    await leaving.goto('/?signed_out=1');
+    await leaving.sees('.v3-notice', 'You left for now. Your account waits for you.');
+    await leaving.goto('/?signed_out=1');
+    await leaving.sees('.v3-notice', 'You’re logged out.');
+    await leaving.goto('/dashboard#your-data');
+    await leaving.sees('#leave-account button', 'Leave for now');
+    assert.deepEqual({ ...stands() }, { standing: null, by: null });
+    assert.deepEqual(leaving.problems.filter((problem) => !problem.includes('/signout-with-chatgpt')), [], DOWN); // the hosting platform logs people out, and it is not here
     await leaving.close();
-    console.log('Passed Details: an account without a service is deleted by the person: a day, an email, and one press keeps it.');
+    console.log('Passed Details: an account without a service is deleted by the person: a day, an email, and one press keeps it. Or they leave for now, and are back when they log in.');
   }
 
   // ---------- 9. Support and booking ----------

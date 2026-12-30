@@ -217,49 +217,89 @@ try {
   await page.until(`location.hash.startsWith('${PAGE}?of=')`, 'the page one came from');
   console.log('PASS the search through everything, everything about one person, what hangs on a record, and the way to and from other pages');
 
-  // ---------- An account without a service ----------
-  // After how long one that nobody uses goes: the choices say how many that is, and Undo takes a choice back.
-  world.put("UPDATE candidates SET used_on = ? WHERE id = 'ben'", day(-100));
-  const unused = () => row("SELECT value FROM automation_state WHERE key = 'accounts:unused'")?.value, leaves = () => row("SELECT how, goes_on AS day FROM service_deletion_requests WHERE candidate_id = 'ben'");
+  // ---------- An account without a service: keep, churn, delete ----------
+  const stands = () => row("SELECT standing FROM candidates WHERE id = 'ben'")?.standing ?? null, leaves = () => row("SELECT how, goes_on AS day FROM service_deletion_requests WHERE candidate_id = 'ben'");
+  const marks = (some) => some.run("[...document.querySelectorAll('.dp-kind-list .dp-marks')].map((one) => [...one.children].map((chip) => chip.textContent).join(' + '))");
+  const buttons = (some, css) => some.run(`[...document.querySelectorAll(${JSON.stringify(css)})].filter((one) => one.checkVisibility()).map((one) => one.innerText.replace(/\\s+/g, ' ').trim())`);
+  const ben = row_('Ben Customer'), churned = row_('Account Archword'), deleted = row_('Account Deleword'); // each stands in a place of its own, so it says when that list is here
   await page.goto('/staff' + PAGE + '?kind=account');
-  await page.sees(...row_('Ben Customer'));
-  assert.deepEqual(await page.run("[...document.querySelectorAll('.dp-rule option')].map((one) => one.textContent + (one.selected ? '!' : ''))"), ['never', 'after 3 months (1)', 'after 6 months', 'after 12 months!', 'after 24 months']);
-  await page.pick('.dp-rule select', '3');
-  await toast(page, 'Unused accounts go after 3 months. 1 gets the email tonight.');
-  assert.equal(unused(), '3');
+  await page.sees(...ben);
+  assert.deepEqual(await buttons(page, '.dp-places button'), ['In use', 'Churned1', 'Deleted1', 'All']);
+  assert.equal(await page.text('.dp-note'), 'Nothing goes by itself: your team decides.');
+  await tick('Ben Customer');
+  assert.deepEqual(await buttons(page, '.dp-bar button'), ['Keep 1', 'Churn 1', 'Delete 1']);
+  await page.click('.dp-bar button', 'Keep 1');
+  await toast(page, '“Ben Customer” kept.');
+  await page.sees('.dp-kind-list .dp-marks', 'Kept');
+  assert.deepEqual([stands(), await marks(page), await page.text('#dp-status')], ['kept', ['Kept'], '1 record']);
+  // Churned it is in a list of its own. Undo gives back what stood there before.
+  await tick('Ben Customer');
+  await page.click('.dp-bar button', 'Churn 1');
+  await toast(page, '“Ben Customer” churned.');
+  assert.deepEqual([stands(), await titles(page), await page.text('#dp-status')], ['churned', [], '0 records']);
   await page.click('.d-toasts button', 'Undo');
-  await page.until("document.querySelector('.dp-rule select').value === '12' && !document.querySelector('.dp-rule select').disabled", 'the choice before');
-  assert.equal(unused(), '12');
-  // Deleted, it has 28 days and can be put back: from the message, and from the record under Deleted.
-  await page.click(...row_('Ben Customer'));
+  await page.sees(...ben);
+  assert.deepEqual([stands(), await marks(page)], ['kept', ['Kept']]);
+  await page.click(...ben);
   await opened(page, 'Ben Customer');
-  assert.doesNotMatch(await page.text('.dp-acts'), /for good/, 'it is deleted first, and goes for good later');
+  assert.deepEqual(await buttons(page, '.dp-acts button'), ['Open account', 'Churn', 'Delete'], 'it is kept already, and goes for good only after it was deleted');
+  await page.click('.dp-acts button', 'Churn');
+  await closed(page);
+  await place(page, 'Churned');
+  await page.sees(...churned);
+  assert.deepEqual([await titles(page), await marks(page), await page.text('#dp-status')], [['Account Archword', 'Ben Customer'], ['Churned', 'Churned'], '2 records'], 'whoever signed up last stands first, and one word says it, not two');
+  assert.equal(await page.text('.dp-note'), 'Out of the daily lists and without automatic emails. Their data stays.', 'each place says what counts there');
+  await page.click(...ben);
+  await opened(page, 'Ben Customer');
+  assert.match(await page.text('.d-sheet'), /Churned by /);
+  await page.click('.dp-acts button', 'Keep');
+  await closed(page);
+  await toast(page, '“Ben Customer” kept.');
+  assert.deepEqual([stands(), await titles(page)], ['kept', ['Account Archword']]);
+  await page.click('.d-toasts button', 'Undo');
+  await page.sees(...ben);
+  assert.equal(stands(), 'churned');
+  // Deleted, it has 28 days, and can be kept: from the message, and from the record under Deleted. The list that was open a moment ago has it at once.
+  await tick('Ben Customer');
+  assert.deepEqual(await buttons(page, '.dp-bar button'), ['Keep 1', 'Delete 1']);
+  await page.click('.dp-bar button', 'Delete 1');
+  await toast(page, '“Ben Customer” deleted. It goes in 28 days, and they get an email.');
+  assert.deepEqual([leaves(), await titles(page)], [{ how: 'team', day: day(28) }, ['Account Archword']]);
+  await place(page, 'Deleted');
+  await page.sees(...deleted);
+  await page.click('.d-toasts button', 'Undo');
+  await page.gone(...ben);
+  assert.deepEqual([leaves(), stands(), await titles(page)], [undefined, 'churned', ['Account Deleword']]);
+  await place(page, 'Churned');
+  await page.sees(...churned);
+  assert.deepEqual(await titles(page), ['Account Archword', 'Ben Customer']);
+  await page.click(...ben);
+  await opened(page, 'Ben Customer');
   await page.click('.dp-acts button', 'Delete');
   await closed(page);
-  await toast(page, '“Ben Customer” deleted. It can be put back for 28 days.');
-  assert.deepEqual([leaves(), await titles(page)], [{ how: 'team', day: day(28) }, []]);
-  await page.click('.d-toasts button', 'Undo');
-  await page.sees(...row_('Ben Customer'));
-  assert.equal(leaves(), undefined);
-  await tick('Ben Customer');
-  await page.click('.dp-bar button', 'Delete 1');
   await place(page, 'Deleted');
-  await page.sees(...row_('Ben Customer'));
-  assert.deepEqual(await titles(page), ['Account Deleword', 'Ben Customer'], 'whoever signed up last stands first');
-  assert.deepEqual(await page.run("[...document.querySelectorAll('.dp-kind-list .dp-marks')].map((one) => [...one.children].map((chip) => chip.textContent))"), [['Our team deleted it'], ['Our team deleted it']], 'one word for it, not two');
-  await page.click(...row_('Ben Customer'));
+  await page.sees(...deleted);
+  assert.deepEqual([await titles(page), await marks(page)], [['Account Deleword', 'Ben Customer'], ['Our team deleted it', 'Our team deleted it']]);
+  assert.equal(await page.text('.dp-note'), 'Each goes for good after 28 days, with an email before.');
+  await page.click(...ben);
   await opened(page, 'Ben Customer');
-  await page.click('.dp-acts button', 'Put back');
+  assert.deepEqual(await buttons(page, '.dp-acts button'), ['Open account', 'Keep', 'Delete account for good…']);
+  assert.match(await page.text('.d-sheet'), /It goes for good on [^.]+, unless they log in before\./);
+  await page.click('.dp-acts button', 'Keep');
   await closed(page);
-  await toast(page, '“Ben Customer” put back.');
-  assert.equal(leaves(), undefined);
+  await toast(page, '“Ben Customer” kept.');
+  assert.deepEqual([leaves(), stands()], [undefined, 'kept']);
+  await place(page, 'All');
+  await page.until("document.querySelectorAll('.dp-kind-list .dp-title').length === 3", 'all of them');
+  assert.deepEqual((await marks(page)).sort(), ['Churned', 'Kept', 'Our team deleted it']);
   // For good at once: only under Deleted, and with its address typed.
   await place(page, 'In use');
+  await page.gone(...churned);
   await tick('Ben Customer');
   await page.click('.dp-bar button', 'Delete 1');
-  await page.gone(...row_('Ben Customer'));
+  await page.gone(...ben);
   await place(page, 'Deleted');
-  await page.click(...row_('Ben Customer'));
+  await page.click(...ben);
   await opened(page, 'Ben Customer');
   await page.click('.dp-acts button', 'Delete account for good…');
   await page.type('.d-sheet input[name="email"]', 'ada@example.com');
@@ -273,7 +313,7 @@ try {
   assert.deepEqual([row("SELECT COUNT(*) AS n FROM candidates WHERE id = 'ben'").n, world.files.has('candidate-cvs/cv-ben'), await titles(page)], [0, false, ['Account Deleword']]);
   assert.deepEqual(page.problems.map((one) => one.match(/status of (\d+)/)?.[1] || one), ['409', '422'], 'only the two refusals above');
   await page.close();
-  console.log('PASS an account without a service: when an unused one goes, 28 days to put it back, and for good only after its address was typed');
+  console.log('PASS an account without a service is kept, churned or deleted, each can be taken back, and it goes for good only after its address was typed');
 
   // ---------- Late answers, answers that overtake each other, and answers that fail ----------
   const slow = await browser.open('admin', '/staff' + PAGE, { width: 1280, height: 800 });
@@ -306,12 +346,11 @@ try {
   await slow.click('.dp-kind-list .dp-title');
   await slow.sees('.dp-acts button', 'Archive');
   assert.equal(await slow.run("[...document.querySelectorAll('.dp-acts button')].some((one) => one.textContent.startsWith('Delete'))"), false);
-  // They see after how long an unused account goes, and choose nothing. The link to that list is pressed in the very moment the record closes, and still counts.
-  await slow.run(`addEventListener('popstate', () => { location.hash = '${PAGE}?kind=account&place=deleted'; }, { once: true }); 1`);
+  // They keep and churn accounts too. The link to that list is pressed in the very moment the record closes, and still counts.
+  await slow.run(`addEventListener('popstate', () => { location.hash = '${PAGE}?kind=account&place=archived'; }, { once: true }); 1`);
   await slow.press('Escape');
-  await slow.sees('.dp-rule', 'after 12 months.');
-  assert.equal(await slow.text('.dp-rule'), 'Unused ones go after 12 months.');
-  assert.equal(await slow.run("document.querySelectorAll('.dp-rule select').length"), 0);
+  await slow.click('.dp-kind-list input[aria-label="Choose Account Archword"]');
+  assert.deepEqual(await buttons(slow, '.dp-bar button'), ['Keep 1']);
   assert.deepEqual(slow.problems.filter((one) => !one.includes('500')), []);
   await slow.close();
   const desk = await browser.open('desk', '/staff' + PAGE);
@@ -357,6 +396,14 @@ try {
   await phone.sideways(async (name) => { assert.equal(await phone.run('document.documentElement.scrollWidth <= innerWidth'), true, name + ' scrolls sideways'); await phone.sees('.dp-bar button', 'Archive 1'); });
   await phone.click('.dp-bar button', 'Archive 1');
   await toast(phone, 'archived.');
+  // Three things to do stand in one row, beside the tick.
+  world.sql.exec("DELETE FROM service_deletion_requests WHERE candidate_id = 'acc-del'");
+  await phone.run(`location.hash = '${PAGE}?kind=account'; 1`);
+  await phone.click('.dp-kind-list input[aria-label="Choose Account Deleword"]');
+  assert.deepEqual(await buttons(phone, '.dp-bar button'), ['Keep 1', 'Churn 1', 'Delete 1']);
+  const bar = await phone.run("[...document.querySelectorAll('.dp-bar > *')].filter((one) => one.checkVisibility()).map((one) => { const { top, height, width } = one.getBoundingClientRect(); return [Math.round(top + height / 2), width >= 40 && height >= 40]; })");
+  assert.deepEqual([new Set(bar.map(([middle]) => middle)).size, bar.map(([, large]) => large)], [1, [true, true, true, true]], 'the bar on a phone: ' + JSON.stringify(bar));
+  await wide('the bar with three things to do');
   assert.deepEqual(phone.problems, []);
   assert.ok(rows("SELECT id FROM funnel_leads WHERE shelf = 'archived' AND id LIKE 'many-%'").length, 'the one that was ticked is archived');
   // The name of every list stands on the page as a whole, beside Refresh, also on a small phone.

@@ -53,8 +53,6 @@ body.staff-page .dp-kind-list > [hidden] { display: none; }
 body.staff-page .dp-about { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; }
 body.staff-page .dp-about:not(:has(> :not([hidden]))), body.staff-page .dp-about > [hidden] { display: none; }
 body.staff-page .dp-filters { flex: 0 1 auto; min-width: 0; }
-body.staff-page .dp-rule { display: flex; flex: none; align-items: center; gap: 8px; max-width: 100%; margin: 0; color: var(--ink); font-size: 13.5px; font-weight: 600; white-space: nowrap; }
-html body.customer-page.dash.staff-page .dp-rule > select { flex: 0 1 auto; width: auto; min-width: 0; min-height: 36px; margin: 0; padding-block: 4px; font-size: 14px; }
 body.staff-page .dp-note { flex: 1 1 260px; margin: 0; color: var(--d-ink-2); font-size: 13.5px; line-height: 1.4; }
 html body.customer-page.dash.staff-page .dp-filters .ff-button[hidden] { display: none; }
 body.staff-page .dp-filters .ff-button small { min-width: 2ch; text-align: right; }
@@ -154,7 +152,6 @@ body.staff-page .dp-thread .crm-text { margin: 0; }
 }
 @media (max-width: 1000px), (pointer: coarse) {
   body.staff-page .dp-kind { min-height: 46px; }
-  html body.customer-page.dash.staff-page .dp-rule > select { min-height: 44px; font-size: 16px; }
   body.staff-page :is(.dp-kind-list, .dp-found) > .dp-list > .dp-row { min-height: 46px; }
   html body.customer-page.dash.staff-page .dp-from { min-height: 44px; }
   body.staff-page .dp-rest .cd-facts :is(.gh-link-button, a) { margin-block: -12px; } /* a finger has its 44 px, the line stays low */
@@ -191,6 +188,11 @@ body.staff-page .dp-thread .crm-text { margin: 0; }
   html body.customer-page.dash.staff-page .dp-acts { gap: 6px; }
   html body.customer-page.dash.staff-page .dp-acts .button { padding-inline: 11px; font-size: 14px; }
   body.staff-page .dp-bar .button { flex: 1 1 auto; padding: 0 12px; white-space: nowrap; }
+  /* Three things to do stand in one row too: the tick in front of them needs no words then. */
+  body.staff-page .dp-bar.is-full { gap: 6px; }
+  html body.customer-page.dash.staff-page .dp-bar.is-full .button { min-width: 0; padding: 0 6px; font-size: 14px; }
+  body.staff-page .dp-bar.is-full .crm-check { position: relative; justify-content: center; min-width: 40px; margin: 0 0 0 -8px; }
+  body.staff-page .dp-bar.is-full .crm-check > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
 /* A phone on its side: the round button of the menu lies over the lower right corner. */
 @media (max-height: 500px) and (pointer: coarse) { body.staff-page .dp-bar { padding-right: 78px; } }

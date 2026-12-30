@@ -10,7 +10,7 @@ import { helpButton } from '/staff-help.js';
 import { icon } from '/staff-icons.js';
 import { inUse, onNews, onScreen, onTabOpen, pause, whenFree } from '/staff-desk.js';
 import { el, say, whenStaffReady, whenViewOpens } from '/staff-crm-kit.js';
-import { PLACES, keyOf, kindList, mover, recordRow, records, shift } from '/staff-data-list.js';
+import { PLACES, keyOf, kindList, lineOf, mover, placeOf, recordRow, records, shift } from '/staff-data-list.js';
 import { openedRecord } from '/staff-data-one.js';
 
 const PLACE = '#database', START = '/api/staff/data';
@@ -64,11 +64,14 @@ function start(session) {
 
   // ---------- What was asked ----------
   const kept = new Map(); // address -> { at, asked, answer }
+  let acted = 0; // how often something was archived, deleted or put back
   function ask(path, { fresh = false } = {}) {
     const had = kept.get(path);
     if (had && !fresh && Date.now() - had.at < FRESH) return had.asked;
     const one = { at: Date.now(), answer: had?.answer || null };
-    one.asked = api(path).then((answer) => (one.answer = answer), (error) => { if (kept.get(path) === one) kept.delete(path); throw error; });
+    // An answer that was on its way while something was archived or deleted may be older than that: it is asked for once more.
+    const get = (since) => api(path).then((answer) => (since === acted ? (one.answer = answer) : get(acted)));
+    one.asked = get(acted).catch((error) => { if (kept.get(path) === one) kept.delete(path); throw error; });
     kept.delete(path);
     kept.set(path, one);
     if (kept.size > 30) kept.delete(kept.keys().next().value);
@@ -153,13 +156,13 @@ function start(session) {
       const next = await api(pathOf(at) + '&after=' + encodeURIComponent(data.next)), have = new Set(data.rows.map(keyOf));
       data.rows.push(...next.rows.filter((row) => !have.has(keyOf(row))));
       data.next = next.next;
-    }, renew: () => { stale(); Promise.all([renew(START), renew(pathOf(at), true)]).then(again, () => {}); } });
+    } });
 
   // ---------- One record ----------
   const one = openedRecord({ store, owner, put: (...what) => act(...what), read: (key, how) => ask(recordPath(key), how),
     opened: (key) => { if (at.open !== key) put({ ...at, open: key }, at.open ? '' : 'one'); },
     shut: (run) => { if (!at.open) { run?.(); return; } if (history.state?.dp === 'one') stepBack(run); else { put({ ...at, open: '' }); run?.(); } },
-    edited: (record) => { edited(record); }, left: (record) => { gone([record]); },
+    edited, left: (record) => gone(record),
     all: (key) => go({ ...NONE, of: key }, 'page'), hanging: (kind, key) => go({ ...NONE, kind, place: 'all', with: key }, 'page') });
   function open(row, link) { one.show(keyOf(row), { row, opener: link }).catch((error) => say(feedback, error.message, true)); }
   // The record was closed on the page: its step goes too, as if somebody had pressed Back. run comes when the browser is there. passed: another address has come
@@ -183,24 +186,25 @@ function start(session) {
 
   // ---------- What is done with records ----------
   const act = mover({ owner, kinds: store.kinds, moved });
-  // They stand somewhere else now. The numbers and the lists that are kept follow at once; what a search found, and a record that was opened, are read again.
-  function moved(rows, to) {
-    for (const { kind: code, place } of rows) {
-      const kind = store.kinds.get(code), step = (where, n) => { if (where === 'gone') return; if (where) kind[where] += n; else if (!kind.more) kind.n += n; };
-      step(place, -1);
-      step(to, 1);
+  // They stand somewhere else now. The numbers, the lists and what a search found follow at once; a record that was opened is read again.
+  function moved(moves) {
+    acted++;
+    for (const { was, now } of moves) {
+      const kind = store.kinds.get(was.kind), step = (where, n) => { if (where === 'gone') return; if (where) kind[where] += n; else if (!kind.more) kind.n += n; };
+      step(was.place, -1);
+      step(now.place, 1);
     }
     for (const [path, { answer }] of kept) {
-      const [what, said] = path.slice(START.length).split('?');
-      if (what === '/list' && answer) { const query = Object.fromEntries(new URLSearchParams(said)); shift({ place: 'use', ...query }, answer, rows.filter((row) => row.kind === query.kind), to); }
-      else if (what === '/find' && answer) for (const part of answer.kinds) shift({ place: 'all' }, part, rows.filter((row) => row.kind === part.kind), to);
+      const [what, said] = path.slice(START.length).split('?'), of = (kind) => moves.filter(({ was }) => was.kind === kind);
+      if (what === '/list' && answer) { const query = Object.fromEntries(new URLSearchParams(said)); shift({ place: 'use', ...query }, answer, of(query.kind)); }
+      else if (what === '/find' && answer) for (const part of answer.kinds) shift({ place: 'all', q: '…' }, part, of(part.kind));
       else if (what === '/one') kept.delete(path);
     }
     again();
   }
-  const gone = (rows) => moved(rows, 'gone');
+  const gone = (record) => moved([{ was: record, now: { ...lineOf(record), place: 'gone' } }]);
   function edited(record) {
-    const row = Object.fromEntries(['kind', 'id', 'at', 'title', 'sub', 'state', 'place', 'customer', 'person'].map((name) => [name, record[name]])), key = keyOf(row);
+    const row = lineOf(record), key = keyOf(row);
     for (const [path, { answer }] of kept) {
       if (path === recordPath(key)) kept.delete(path);
       for (const { rows } of answer?.kinds?.[0]?.rows ? answer.kinds : answer?.rows ? [answer] : []) { const index = rows.findIndex((one) => keyOf(one) === key); if (index >= 0) rows[index] = row; }
@@ -225,6 +229,7 @@ function start(session) {
       const place = button.dataset.place, n = place === 'archived' || place === 'deleted' ? (kind ? kind[place] : sum(place)) : 0;
       button.hidden = (place === 'all' && !kind) || (shelf === 'archive' && place === 'deleted') || (shelf === 'delete' && place === 'archived');
       button.setAttribute('aria-pressed', String(place === at.place));
+      button.firstChild.textContent = placeOf(kind, place);
       button.lastChild.textContent = number(n);
       button.lastChild.hidden = !n || filtered;
     }

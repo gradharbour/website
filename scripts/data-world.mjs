@@ -117,13 +117,14 @@ export async function makeWorld(marks = ['use']) {
     add('intro_calls', { id: 'i-no-' + mark, name: 'Missed ' + word, email: guest('missed'), starts_at: hour(-1, 1), status: 'no_show', created_at: hour(-5), ...put_away });
     add('intro_calls', { id: 'i-s-' + mark, name: 'Ada Customer ' + word, email: 'ada@example.com', candidate_id: 'ada', kind: 'session', starts_at: hour(-6), status: 'done', created_at: hour(-8), ...put_away });
     if (mark === 'use') add('intro_calls', { id: 'i-next', enquiry_id: 'e-use', name: 'Guest ' + word, email: guest('guest'), starts_at: hour(2), status: 'booked', created_at: hour(-1) });
-    // An account that never had a service can be deleted and not archived. Its mark is a day on which it goes.
-    if (mark === 'del') {
-      add('candidates', { id: 'acc-del', email: guest('account'), created_at: hour(-40), used_on: day(-20) });
-      add('candidate_profiles', { candidate_id: 'acc-del', name: 'Account ' + word, location: 'Cork', education_level: 'MSc', target_roles: 'Tester ' + word, skills: '', employment_preferences: '', updated_at: hour(-40) });
-      add('application_permissions', { candidate_id: 'acc-del', mode: 'paused', revision: 1, cv_id: '', profile_json: JSON.stringify({ name: 'Account ' + word, roles: 'Tester ' + word, phone: '087 555 0177' }), updated_at: hour(-39) });
-      add('candidate_search_preferences', { candidate_id: 'acc-del', role_family: 'data', weekly_goal: 10 });
-      add('service_deletion_requests', { candidate_id: 'acc-del', requested_at: put_away.shelf_at, how: 'team', goes_on: day(26), by_email: put_away.shelf_by });
+    // An account that never had a service is churned instead of archived, and a deleted one has a day on which it goes. Its marks stand in tables of their own.
+    if (mark !== 'use') {
+      const id = 'acc-' + mark;
+      add('candidates', { id, email: guest('account'), created_at: hour(-40), used_on: day(-20), ...(mark === 'arc' ? { standing: 'churned', standing_at: put_away.shelf_at, standing_by: put_away.shelf_by } : {}) });
+      add('candidate_profiles', { candidate_id: id, name: 'Account ' + word, location: 'Cork', education_level: 'MSc', target_roles: 'Tester ' + word, skills: '', employment_preferences: '', updated_at: hour(-40) });
+      add('application_permissions', { candidate_id: id, mode: 'paused', revision: 1, cv_id: '', profile_json: JSON.stringify({ name: 'Account ' + word, roles: 'Tester ' + word, phone: '087 555 0177' }), updated_at: hour(-39) });
+      add('candidate_search_preferences', { candidate_id: id, role_family: 'data', weekly_goal: 10 });
+      if (mark === 'del') add('service_deletion_requests', { candidate_id: id, requested_at: put_away.shelf_at, how: 'team', goes_on: day(26), by_email: put_away.shelf_by });
     }
     // Contacts, their companies, and people at employers.
     add('crm_companies', { id: 'co-' + mark, name: 'Company ' + word, domain: mark + '.example', kind: 'employer', industry: 'Ships', city: 'Cork', source: 'manual', created_by: 'owner@example.com', created_at: hour(-15), updated_by: 'owner@example.com', updated_at: hour(-15), ...put_away });

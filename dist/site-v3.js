@@ -112,11 +112,13 @@
     params.delete('signed_out');
     const rest = params.toString();
     history.replaceState(history.state, '', location.pathname + (rest ? '?' + rest : '') + location.hash);
+    let left = false; // "Leave for now" in the dashboard logs them out too (customer-details.js)
+    try { left = sessionStorage.getItem('left-for-now') === '1'; sessionStorage.removeItem('left-for-now'); } catch {}
     const note = document.createElement('div');
     note.className = 'v3-notice';
     note.setAttribute('role', 'status');
     const text = document.createElement('p');
-    text.textContent = 'You’re logged out.';
+    text.textContent = left ? 'You left for now. Your account waits for you.' : 'You’re logged out.';
     const again = document.createElement('a');
     again.href = '/login';
     again.className = 'gh-text-link';

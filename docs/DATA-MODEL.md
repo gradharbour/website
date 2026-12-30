@@ -131,8 +131,8 @@ A marker in `automation_state` needs no migration. Its key is a name, a colon, a
 | `DELETE /api/staff/crm/people/:id` | An owner | Erases somebody in Contacts who has no account (`recErase`, `server/crm-records.mjs`). For a customer it answers 409 |
 | `POST /api/staff/data/delete`, `/erase` | An owner | One record on the Database page: into the bin, and from the bin away for good. Without the second step it goes after 30 days (`dpNightly`). `/archive` and `/restore` are open to admins too |
 | `POST /api/staff/cv-cleanup` | An owner | Tries again to remove the files of CVs that were replaced |
-| `/api/staff/data/delete`, `/restore` for an account without a service | An owner | Gives it a day, and takes the day away again. `/unused` with `{months}` says after how long an account that nobody uses gets one |
-| `accountsTurn` (from 04:05 to 05:59 UTC, `server/accounts.mjs`) | Every night | Gives accounts that nobody uses a day and writes to them. Deletes the accounts whose day has come, one every ten minutes |
+| `/api/staff/data/keep`, `/archive`, `/delete`, `/restore` for an account without a service | The team; deleting is for owners | Keeps it, churns it, gives it a day on which it goes, or takes the last of these back |
+| `accountsTurn` (from 04:05 to 05:59 UTC, `server/accounts.mjs`) | Every night | Deletes the accounts without a service whose day has come, one every ten minutes. Gives a new day to one whose email could not be sent |
 | `retentionRun` (03:15 UTC), `publicCleanup` (08:00 UTC) | Every day | Remove what is older than its time. The map says at each table how long it is kept |
 
 The steps, one after the other: [WORKFLOWS.md](WORKFLOWS.md), part (f).

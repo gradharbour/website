@@ -160,8 +160,8 @@ async function customerDetails(env, user) {
     stmt(reads, 'SELECT mode, revision, updated_at AS updatedAt FROM application_permissions WHERE candidate_id = ?', user.id).first()
       .then(async (row) => row && { ...row, setBy: await setupSetBy(reads, user.id, row.revision) }),
     getCv(reads, user.id),
-    // An account nobody used stays from the moment they are here (accountUsed), and this may be read a moment earlier.
-    stmt(reads, `SELECT ${accountServed('?1')} AS served, d.candidate_id AS leaves, d.goes_on AS goesOn FROM (SELECT 1) LEFT JOIN service_deletion_requests d ON d.candidate_id = ?1 AND d.how IS NOT 'unused'`, user.id).first(),
+    // An account that the team deleted stays from the moment they are here (accountUsed), and this may be read a moment earlier.
+    stmt(reads, `SELECT ${accountServed('?1')} AS served, d.candidate_id AS leaves, d.goes_on AS goesOn FROM (SELECT 1) LEFT JOIN service_deletion_requests d ON d.candidate_id = ?1 AND d.how IS NOT 'team'`, user.id).first(),
     jobMailboxRow(reads, user.id),
   ]);
   const answers = Object.fromEntries(DETAILS_FORM.filter(([key]) => list.answers[key] !== undefined).map(([key]) => [key, list.answers[key]]));

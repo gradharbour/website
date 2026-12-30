@@ -14,7 +14,7 @@ const names = (await readdir(here)).filter((name) => name.endsWith('.mjs') && !/
 const sources = new Map(await Promise.all(names.map(async (name) => [name, await readFile(new URL(name, here), 'utf8')])));
 const probe = new URL('../dist/server/_live-probe.mjs', import.meta.url);
 await writeFile(probe, (await readFile(new URL('../dist/server/index.js', import.meta.url), 'utf8')).replace('export default createWorker(',
-  'export const __probe = { LIVE_AREAS, liveArea, liveTable, CONNECTION_SITES, ACTIVITY_LABELS, ENQUIRY_STATES, LEAD_STATES, SERVICE_ACCESS, DELIVERABLES, DETAILS_STAFF_TICKS, DETAILS_CUSTOMER_TICKS, WORK_ACTIONS, DP_KINDS, DP_ACTS, dpLogWords };\nexport default createWorker('));
+  'export const __probe = { LIVE_AREAS, liveArea, liveTable, CONNECTION_SITES, ACTIVITY_LABELS, ENQUIRY_STATES, LEAD_STATES, SERVICE_ACCESS, DELIVERABLES, DETAILS_STAFF_TICKS, DETAILS_CUSTOMER_TICKS, WORK_ACTIONS, DP_KINDS, DP_ACTS, dpDone, dpLogWords };\nexport default createWorker('));
 const { __probe: made, default: worker } = await import(probe.href).finally(() => unlink(probe));
 const { LIVE_AREAS, liveArea, liveTable } = made;
 
@@ -71,7 +71,8 @@ const VALUES = {
   'customer-file.mjs FILE_OPENED': lines(['Customer file opened']), 'customer-view.mjs VIEW_OPENED': lines(['Customer dashboard viewed']), 'customer-file.mjs action': [], // trackAccountEvent itself
   'employer-mail.mjs action': [], // its own log, read below
   "data-page.mjs dpLogWords(k) + 'changed'": lines(Object.values(made.DP_KINDS).filter((kind) => kind.edit).map((kind) => made.dpLogWords(kind) + 'changed')),
-  'data-page.mjs dpLogWords(k) + word': lines(Object.values(made.DP_KINDS).filter((kind) => kind.shelf && kind.shelf !== 'leave').flatMap((kind) => Object.values(made.DP_ACTS).map(([word]) => made.dpLogWords(kind) + word))),
+  'data-page.mjs dpLogWords(k) + dpDone(k, act)': lines(Object.values(made.DP_KINDS).filter((kind) => kind.shelf && kind.shelf !== 'leave').flatMap((kind) => Object.keys(made.DP_ACTS).map((act) => made.dpLogWords(kind) + made.dpDone(kind, act)))),
+  'accounts.mjs action': lines(['Account kept', 'Account in use again', 'Account left for now']),
   'team-work.mjs action': [], 'team-work.mjs WORK_GIVEN[kind]': lines(made.WORK_ACTIONS), // workLog itself, and one line for each kind of work
   'team-email.mjs action': lines(['Team email sent', 'Team email test sent']),
   'details-checklist.mjs action': lines([...made.DETAILS_STAFF_TICKS.values()].flatMap((text) => ['Marked ' + text, 'Cleared ' + text]).concat([...made.DETAILS_CUSTOMER_TICKS.values()].flatMap((text) => ['Customer marked ' + text, 'Customer cleared ' + text]))),

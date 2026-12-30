@@ -351,6 +351,17 @@ if (came) {
   byId('mailbox').open = true;
 }
 
+// Whoever never had a service can leave for now: nothing is lost, and logging in brings the account back. They are logged out, and the page after that says so (site-v3.js).
+const leave = byId('leave-account');
+leave.addEventListener('submit', (event) => {
+  event.preventDefault();
+  run(leave, byId('leave-said'), async () => {
+    await api('/api/application-service/deletion', { method: 'POST', data: { leave: true } });
+    try { sessionStorage.setItem('left-for-now', '1'); } catch {} // a browser without storage says only that they are logged out
+    byId('signout').requestSubmit();
+  });
+});
+
 // Whoever has or had a service asks our team, which deletes the account. Everybody else's goes by itself on a day four weeks later, and can be kept until then.
 const deletion = byId('delete-account'), asked = byId('delete-asked'), keep = byId('delete-keep');
 deletion.addEventListener('submit', (event) => {
@@ -379,6 +390,7 @@ keep.addEventListener('click', async () => {
 function showData(details) {
   const { goesOn, served } = details;
   deletion.hidden = details.deletion || Boolean(viewing);
+  leave.hidden = served || deletion.hidden;
   byId('delete-words').textContent = served ? 'I want GradHarbour to delete my account data.' : 'Delete my account, with my CV, my details and my messages. I have four weeks to change my mind.';
   byId('delete-press').textContent = served ? 'Request deletion' : 'Delete my account';
   asked.hidden = !details.deletion;

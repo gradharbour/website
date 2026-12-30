@@ -63,7 +63,7 @@ const weeklyServed=(candidate,from)=>`(NOT EXISTS (SELECT 1 FROM customer_servic
 async function jobScheduleCustomerUpdates(db,candidateEmail=null,options={}) {
   const at=now();
   const reminderCutoff=serviceFuture(-1440);
-  await run(stmt(db,"INSERT OR IGNORE INTO service_mail(id,candidate_id,kind,next_at) SELECT 'onboarding-'||c.id,c.id,'onboarding',? FROM candidates c JOIN service_mail w ON w.id='welcome-'||c.id WHERE (? IS NULL OR c.email=?) AND c.created_at<=? AND c.created_at>=? AND NOT EXISTS (SELECT 1 FROM application_permissions p WHERE p.candidate_id=c.id AND p.cv_id<>'') AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id=c.id) LIMIT 100",
+  await run(stmt(db,"INSERT OR IGNORE INTO service_mail(id,candidate_id,kind,next_at) SELECT 'onboarding-'||c.id,c.id,'onboarding',? FROM candidates c JOIN service_mail w ON w.id='welcome-'||c.id WHERE (? IS NULL OR c.email=?) AND c.created_at<=? AND c.created_at>=? AND NOT EXISTS (SELECT 1 FROM application_permissions p WHERE p.candidate_id=c.id AND p.cv_id<>'') AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id=c.id) AND c.standing IS NOT 'churned' LIMIT 100",
     at,candidateEmail,candidateEmail,reminderCutoff,serviceFuture(-10080)));
   if (new Date(jobDay()+'T12:00:00Z').getUTCDay()!==1) return {queued:0,more:false};
   return reportsQueue(db,'weekly',{email:candidateEmail,...options});
@@ -147,7 +147,7 @@ function jobMailCopy(row,origin) {
   // The welcome (audit item 37): the first name and one next step.
   if (row.kind==='welcome') return ['Welcome to GradHarbour'+(row.name?', '+String(row.name).trim().split(/\s+/)[0].slice(0,40):''),hi+'Welcome to GradHarbour. Your account is open.\n\n'
     +'Your next step: upload your CV in your dashboard. Our team needs it before we can start.\n\n'+cvPage];
-  if (row.kind==='leaving' || row.kind==='unused') return accountMailCopy(row.kind,data,hi,origin);
+  if (row.kind==='leaving' || row.kind==='going') return accountMailCopy(row.kind,data,hi,origin);
   if (row.kind==='onboarding') return ['One step left: upload your CV',hi+'You opened your GradHarbour account but have not uploaded your CV yet. Upload it and save your job preferences in your dashboard, and our team can start.\n\n'+cvPage];
   // link and address: made when the email goes out (connectMailLink, connect-link.mjs).
   if (row.kind==='reconnect') return ['Reconnect your job email',hi+'We can no longer read your job-search email, so we cannot see replies from employers. Please reconnect it '+(row.link?'with this link':'in your dashboard, under Details')+'. It takes about a minute. Our team keeps preparing roles for you in the meantime.\n\n'

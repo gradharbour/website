@@ -208,7 +208,7 @@ function customerSignOff() {
 // The customer emails this sender handles: the weekly and monthly report (customer-reports.mjs), the service emails (service-access.mjs), the
 // team's account set-up email (customer-setup.mjs), the welcome, the set-up reminder, the two emails about the job mailbox (connect-link.mjs) and the two about an account that
 // will be deleted (accounts.mjs).
-const CUSTOMER_MAIL_KINDS = "'weekly', 'monthly', 'access', 'service-mode', 'account-setup', 'welcome', 'onboarding', 'reconnect', 'connect', 'leaving', 'unused'";
+const CUSTOMER_MAIL_KINDS = "'weekly', 'monthly', 'access', 'service-mode', 'account-setup', 'welcome', 'onboarding', 'reconnect', 'connect', 'leaving', 'going'";
 // A welcome and a set-up reminder are sent within 2 days of being queued, or not at all: a late welcome is no welcome. A set-up
 // reminder also goes only while the person still has no CV, checked when it is sent, not only when it was queued.
 const WELCOME_MAIL_DAYS = 2;
@@ -226,9 +226,10 @@ const SERVICE_MAIL_LATE = 'Customer emails were not sent in time';
 function serviceMailTo(row) {
   return (row.id.startsWith('support-reply-') && cleanEmail(JSON.parse(row.payload_json || '{}').to)) || row.email;
 }
-// No email goes to an account that is being deleted, except the one that says so, and an answer a team member wrote to that person's own message.
-const serviceMailKept = (alias) => `(substr(${alias}.id, 1, 14) = 'support-reply-' OR ${alias}.kind IN ('leaving', 'unused')
-  OR NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = ${alias}.candidate_id))`;
+// No email goes to an account that is being deleted, except the one that says so, and an answer a team member wrote to that person's own message. A churned one gets no welcome and no reminder.
+const serviceMailKept = (alias) => `(substr(${alias}.id, 1, 14) = 'support-reply-' OR ${alias}.kind IN ('leaving', 'going')
+  OR NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = ${alias}.candidate_id)
+    AND NOT (${alias}.kind IN ('welcome', 'onboarding') AND EXISTS (SELECT 1 FROM candidates off WHERE off.id = ${alias}.candidate_id AND off.standing = 'churned')))`;
 
 // Replies go to the public email (the company Gmail until it is set), never to noreply@.
 function serviceMailReplyTo(env) {

@@ -530,10 +530,10 @@ async function automationCustomerDraft(env, rule, event, candidateId) {
     person = { email: owner, name: '' };
   } else {
     if (!candidateId) return { ok: false, final: true, note: 'This event has no customer' };
-    person = await stmt(env.DB, `SELECT c.email, ${CUSTOMER_NAME} AS name, EXISTS (SELECT 1 FROM service_deletion_requests r WHERE r.candidate_id = c.id) AS leaving
+    person = await stmt(env.DB, `SELECT c.email, ${CUSTOMER_NAME} AS name, (c.standing IS 'churned' OR EXISTS (SELECT 1 FROM service_deletion_requests r WHERE r.candidate_id = c.id)) AS leaving
       FROM candidates c ${CUSTOMER_NAME_JOINS} WHERE c.id = ?`, candidateId).first();
     if (!person?.email) return { ok: false, final: true, note: 'The customer was not found' };
-    if (person.leaving) return { ok: false, final: true, note: 'The customer asked for their account to be deleted' };
+    if (person.leaving) return { ok: false, final: true, note: 'The account is churned or being deleted' };
   }
   const text = String(entry.subject || '') + '\n' + String(entry.answer || '');
   const live = /\{(?!(?:first_name|name|email)\})[a-z_]+\}/.test(text) ? (await knowledgeLive(env)).values : {};
