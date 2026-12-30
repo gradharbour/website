@@ -283,9 +283,9 @@ Update this checkpoint with branch, commit, test evidence, open questions and PR
   - Overview said "The older engine needs attention" although that engine is switched off. It now raises an alarm only when it is switched on. Emails that were closed as "Not sent" no longer count as waiting, there and in the weekly report card.
   - A customer whose job mailbox stopped got a "Reconnect" email every day without an end. Now it goes at once, after 3 days and after 10 days. The task of the team stays.
   - Boxes such as "I accept ...", "I understand that my data ..." or "I authorise ..." did not count as consent, so an answer to one form was used again on the next. Now a person answers them on every form.
-  - With a wide letter the buttons on Customers covered the help on a phone, and the buttons of the customer window took two lines on a tablet.
+  - With a wide letter the buttons on Customers covered the help on a phone, and the buttons of the customer window took two lines on a tablet. On Overview the tile "Active customers" stood out of its column on a phone.
   - Paging the calendar of the tasks back to the week of today and then choosing a month showed the month of that week's Monday: on 1 January 2027 it said December 2026.
-- Checks that failed on GitHub for a reason of their own: a date that names its year around New Year (also a fixed 8 December, which would fail from 1 January), the new day at midnight, and ApplyJet's `test_facts`, which still expected the marks that the page takes out of a draft. The Linux repairs of Akshay (`akshay/checks-on-linux`) are in this branch; the new look of the home page in that branch is not.
+- Checks that failed on GitHub for a reason of their own: a date that names its year around New Year (also a fixed 8 December, which would fail from 1 January), the new day at midnight, and ApplyJet's `test_facts`, which still expected the marks that the page takes out of a draft. The two window checks need the packages of `applyjet/requirements.txt`, which GitHub's website job installs now. The Linux repairs of Akshay (`akshay/checks-on-linux`) are in this branch; the new look of the home page in that branch is not.
 
 ## 29 December 2026: a CV with the job title above the company
 
