@@ -2,7 +2,7 @@
 // In a real Chrome, with a small team's worth of made-up records (scripts/busy-site.mjs) and with every answer 80 ms late, as over a real connection.
 //   first visit    the page before stays until the new one is drawn, so nothing moves before one's eyes; the menu shows the new one at once
 //   second visit   nothing moves either
-//   a slow server  the new page comes after half a second at the latest, whatever is still missing
+//   a slow server  the new page comes after half a second at the latest, with its name; the rest follows in one go, so nothing moves then either
 //   in a hurry     three presses one after the other end on the last page, alone
 import assert from 'node:assert/strict';
 
@@ -69,7 +69,17 @@ for (const [shape, size, title] of [['a computer', { width: 1440, height: 900 },
   assert.deepEqual(seen.map((one) => one.now), ['today, database comes at 300', 'database at 0'], 'the page before stays where it is, then the new one stands alone: ' + JSON.stringify(seen));
   assert.equal(seen[0].marked, 'database', 'the menu shows the new page at once');
   assert.ok(seen[1].at > 300 && seen[1].at < 1200, 'a slow answer holds the page for half a second: ' + Math.round(seen[1].at) + ' ms');
+  const shown = `(({ children: [first] }) => [first.firstElementChild, first.lastElementChild].map((one) => getComputedStyle(one).opacity))(document.getElementById('database'))`;
+  assert.deepEqual(await view.run(shown), ['1', '0'], 'it shows its name, and not what is still being drawn');
+  await view.until(shown + ".join() === '1,1'", 'the rest of the page');
   browser.late('owner', 'GET /api/staff/data');
+  await view.quiet();
+  // A link to a part of a page (the emails under Growth): what stands above it comes later, and the window goes there again.
+  browser.late('owner', '*', 700);
+  await view.run("location.hash = '#mailings'; 1");
+  await view.until(`${names.active} === 'growth' && !document.querySelector('.is-filling')`, 'Growth');
+  await view.until("(({ top }) => top >= 0 && (top < 200 || scrollY + innerHeight >= document.documentElement.scrollHeight - 2))(document.getElementById('mailings').getBoundingClientRect())", 'the part that was asked for');
+  browser.late('owner', '*');
   await view.quiet();
   // Three presses in a hurry. The last one counts, and no page is left half open.
   await view.run("location.hash = '#growth'; setTimeout(() => { location.hash = '#team'; }, 40); setTimeout(() => { location.hash = '#contacts'; }, 90); 1");
@@ -96,6 +106,24 @@ for (const [shape, size, title] of [['a computer', { width: 1440, height: 900 },
   assert.deepEqual(view.problems, []);
   await view.close();
 }
+
+// Every page with a server that needs 0.7 seconds for each answer, on a computer and a phone at the same time.
+browser.late('owner', '*', 700);
+await Promise.all([{ width: 1440, height: 900 }, { width: 390, height: 844, phone: true }].map(async (size) => {
+  const view = await browser.open('owner', '/staff', size);
+  await view.ask('Page.addScriptToEvaluateOnNewDocument', { source: WATCH });
+  await view.goto('/staff');
+  await view.quiet();
+  await moves(view);
+  for (const page of await view.run("[...document.querySelectorAll('#staff-tabs a:not([hidden])')].map((one) => one.hash.slice(1))")) {
+    await go(view, page);
+    await view.until("!document.querySelector('.is-filling')", page + ' with all it has');
+    assert.equal(await moves(view), '', page + ' moves when the server is slow, ' + size.width + ' wide');
+  }
+  assert.deepEqual(view.problems, []);
+  await view.close();
+}));
+browser.late('owner', '*');
 
 // The mouse rests on the name of a page: what the page asked the last time is asked before the press. Nothing opens by that, and nothing is asked twice.
 {

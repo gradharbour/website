@@ -59,7 +59,7 @@ export function askEarly(path) {
 let hearing = null;
 export const listen = (list) => { hearing = list; };
 // How much a page still waits for: what it asked the server, and scripts it is fetching. answered(most, element) comes when all of that is here and nothing in the element has changed
-// for a moment, and at the latest after so many ms.
+// for a moment (true), and at the latest after so many ms (false).
 let waiting = 0, asked = 0;
 export async function underWay(promise) {
   waiting += 1; asked += 1;
@@ -70,14 +70,14 @@ export const answered = (most, element) => new Promise((resolve) => {
   let since = performance.now(); // nothing was under way and nothing changed since then
   const drawing = new MutationObserver(() => { since = performance.now(); });
   drawing.observe(element, { childList: true, subtree: true, attributes: true, characterData: true });
-  const done = () => { drawing.disconnect(); resolve(); };
+  const done = (all) => { drawing.disconnect(); resolve(all); };
   const look = () => {
     const time = performance.now();
     if (waiting) since = time;
-    if (time - since > (asked > before ? 60 : 90) || time >= end) done(); else setTimeout(look, 16);
+    if (time - since > (asked > before ? 60 : 90)) done(true); else if (time >= end) done(false); else setTimeout(look, 16);
   };
   setTimeout(look, 16);
-  setTimeout(done, most + 50); // a window that nobody sees looks once a second
+  setTimeout(done, most + 50, false); // a window that nobody sees looks once a second
 });
 
 async function ask(path, { method = 'GET', data, body, headers = {}, timeout = 20000, keepalive = false, cache = 'no-store' } = {}) {

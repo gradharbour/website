@@ -14,7 +14,7 @@
 //   page.dialogs                                      questions of the browser itself ("beforeunload"), each answered with yes
 //   page.requests                                     what the page asked its server for: "GET /api/progress"
 //   browser.answer('ada', 'GET /api/progress', 500, { error: 'Try again.' });   an answer in place of the Worker's; with no status, the Worker's again
-//   browser.late('ada', 'GET /api/progress', 700);    the answer comes 700 ms later; with no time, at once again
+//   browser.late('ada', 'GET /api/progress', 700);    the answer comes 700 ms later; with no time, at once again. '*' in place of the address: every answer of /api/
 //   env.BROWSER = browser.binding();                  this Chrome as the browser that Cloudflare gives a Worker (server/cv-files.mjs prints a CV with it). It sees a tab of its own only,
 //                                                     the same one for every connection with its number
 //   openBrowser('…', { …, flags: ['--disable-features=…'] })   more words for the command line of Chrome
@@ -65,7 +65,7 @@ export async function openBrowser(check, { worker, env, people, flags = [] }) {
         const instead = given.get(name);
         const answer = instead ? Response.json(instead.data, { status: instead.status }) : await worker.fetch(new Request(origin + request.url, { method: request.method,
           headers: { ...request.headers, ...identity, 'CF-Connecting-IP': '192.0.2.' + (ip++ % 250 + 1) }, body: ['GET', 'HEAD'].includes(request.method) ? undefined : Buffer.concat(chunks) }), env);
-        const wait = (waits.get(name) || 0) + (SLOW.length && request.url.startsWith('/api/') ? SLOW[turn++ % SLOW.length] : 0);
+        const wait = (waits.get(name) || 0) + (request.url.startsWith('/api/') ? waits.get(who + ' *') || (SLOW.length ? SLOW[turn++ % SLOW.length] : 0) : 0);
         if (wait) await sleep(wait);
         response.writeHead(answer.status, Object.fromEntries(answer.headers));
         response.end(Buffer.from(await answer.arrayBuffer()));

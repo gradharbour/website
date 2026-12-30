@@ -23,7 +23,8 @@ let ready = false;
 // The first time a page is opened, its parts ask the server for what they show. Until they are drawn the page before stays, at most PATIENCE ms, so nothing builds up piece by
 // piece before one's eyes. The new page is there all the while, unseen (is-coming, staff-premium.css), so its parts can load, measure and take the keyboard. It has the width it will
 // have and no place in the page: Chrome goes to the part that an address names, and would take the page before along to where the new one lies.
-const PATIENCE = 450, seen = new WeakSet();
+// When the server needs longer, the page shows its name, and the rest comes in one go as soon as it is here, or after FILLING ms (is-filling).
+const PATIENCE = 450, FILLING = 4000, seen = new WeakSet();
 let change = null; // { from: the page that stays, to: the one that comes, held: what had the keyboard there, then: what waits until the new one is seen }
 export const whenShown = (run) => { if (change) change.then.push(run); else run(); };
 
@@ -70,7 +71,21 @@ export function showView(view) {
   // now and in the next picture: Chrome takes it away when the address names a part of the page.
   const back = () => { if (!change && document.activeElement === document.body) held?.focus({ preventScroll: true }); };
   if (waits) held?.blur(); else if (before && view === from) { back(); requestAnimationFrame(back); }
-  if (waits) { const mine = change; answered(PATIENCE, view).then(() => { if (change !== mine) return; change = null; listen(null); if (heard) learn(view.id, heard); paint(); for (const run of mine.then) run(); }); }
+  if (waits) { const mine = change; answered(PATIENCE, view).then((all) => {
+    if (change !== mine) return;
+    change = null;
+    if (all) { listen(null); if (heard) learn(view.id, heard); }
+    else view.classList.add('is-filling');
+    paint();
+    for (const run of mine.then) run();
+    const y = window.scrollY;
+    if (!all) answered(FILLING, view).then(() => {
+      view.classList.remove('is-filling');
+      if (!change) listen(null);
+      if (heard) learn(view.id, heard);
+      if (view.classList.contains('is-active') && !change && window.scrollY === y) for (const run of mine.then) run(); // what it goes to has its place only now; whoever moved the page meanwhile stays
+    });
+  }); }
   for (const link of tabs?.querySelectorAll('a') || []) {
     if (link.getAttribute('href') === '#' + view.id) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
