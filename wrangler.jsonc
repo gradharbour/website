@@ -61,6 +61,10 @@
   // Cloudflare Browser Run for the ApplyJet cloud browser (server/applydesk-browser.mjs, docs/APPLYDESK-CLOUD.md). On the
   // Free plan: 10 browser minutes a day, 3 at once. Nothing opens a browser until an owner turns on cloud applying.
   "browser": { "binding": "BROWSER" },
+  // Scrape Studio, the team's own reader of public job lists, runs inside this Worker as one Durable Object (server/studio-run.mjs,
+  // docs/SCRAPE-STUDIO.md). Included in the Free plan. Never take the class out of the code while this stands here.
+  "durable_objects": { "bindings": [{ "name": "STUDIO", "class_name": "ScrapeStudio" }] },
+  "migrations": [{ "tag": "scrape-studio", "new_sqlite_classes": ["ScrapeStudio"] }],
   // Plain settings only. Secrets and owner emails are set with `npx wrangler secret put <NAME>`.
   "vars": {
     "GRADHARBOUR_ACCOUNT_SIGN_IN": "google",

@@ -25,6 +25,8 @@ https://gradharbour.com runs the Cloudflare worker `www` (`docs/HOSTING.md`). On
 
 To go back, `npx wrangler deployments list` lists the earlier versions and `npx wrangler rollback <version-id>` makes one live again. A rollback does not undo migrations. Migrations only add tables and columns, so the older code keeps working on the newer database.
 
+Going back to a version from before 30 December 2026, when Scrape Studio got its place inside the Worker (the Durable Object class `ScrapeStudio`), does not work with `wrangler rollback`: Cloudflare refuses to go back past a new or deleted class. For such an old version, revert the later commits on a branch, keep `server/studio-run.mjs` with its line in `server/build.mjs` and the two lines in `wrangler.jsonc`, and release that branch.
+
 Going back to `2396c5a` (24 December 2026, #132) or an older version needs no SQL for the reminders. Those versions write an email about each waiting role. The version that is live marks the waiting roles every 3 hours, so they find nothing to write about. Only a role that came in the last 3 hours is not marked yet, and gets their own reminder when its time comes.
 
 Going back to a version from before migration `0049` (who does what) needs one line of SQL, directly after the rollback. The customer's own export of those versions copies every column of `applications`, so it would show them the email of the teammate who recorded an application: `UPDATE applications SET recorded_by = NULL WHERE recorded_by IS NOT NULL`. The activity log still says who did it. Leads and own persons stay in the database and are only not seen.
