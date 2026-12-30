@@ -12,7 +12,7 @@ const page = Object.fromEntries(await Promise.all([...legalPages, 'faq.html', 's
   .map(async (name) => [name, await read('dist/' + name)])));
 
 // G18. Every legal page says when it was last updated, in the same place: a muted line right under the heading.
-const updated = { 'refunds.html': ['2026-12-17', '17 December 2026'], 'privacy.html': ['2026-12-29', '29 December 2026'], 'terms.html': ['2026-12-28', '28 December 2026'] };
+const updated = { 'refunds.html': ['2026-12-17', '17 December 2026'], 'privacy.html': ['2026-12-30', '30 December 2026'], 'data-privacy.html': ['2026-12-30', '30 December 2026'], 'terms.html': ['2026-12-28', '28 December 2026'] };
 for (const name of legalPages) {
   const [day, words] = updated[name] || ['2026-12-23', '23 December 2026'];
   assert.match(page[name], new RegExp('</h1>\\n\\s*<p class="v3-updated">Last updated: <time datetime="' + day + '">' + words + '</time></p>'), name + ' last updated');
@@ -126,8 +126,12 @@ for (const line of both) {
 assert.ok(full.includes('Copies we refuse as spam or duplicates: ' + period(days.inboundRefusedDays) + '.'), 'privacy.html: refused support mail');
 assert.ok(full.includes('so deleted data leaves our backups within ' + period(days.backups) + '.'), 'privacy.html: backups hold deleted data');
 assert.ok(full.includes('We delete the login ' + period(days.logins) + ' after your service ends (or ' + period(days.vaultNoServiceDays) + ' after you last saved it'));
+// An account that never had a service and that nobody uses: the shortest time an owner can choose, and the days between the email and the deletion (accounts.mjs).
+const accounts = await read('server/accounts.mjs'), shortest = /ACCOUNT_UNUSED = \[(\d+),/.exec(accounts)?.[1] + ' months', notice = constant(accounts, 'ACCOUNT_DAYS') + ' days';
+for (const [name, words] of [['privacy.html', full], ['data-privacy.html', short]]) assert.match(words, new RegExp('if you never had a service with us and have not logged in for at least ' + shortest + ', we may delete your account[.;] we email you ' + notice + ' before, and logging in keeps it', 'i'), name + ': unused accounts');
+assert.ok(full.includes('your account goes ' + notice + ' later, and until then you can keep it.'), 'privacy.html: Delete my account');
 // A period the code no longer uses must not linger on a page: every "N days" or "N months" in a retention list is one above.
-const stated = new Set(Object.values(days).map(period));
+const stated = new Set([...Object.values(days).map(period), shortest, notice]);
 for (const [name, html] of [['privacy.html', /<section id="retention">([\s\S]*?)<\/section>/.exec(page['privacy.html'])[1]],
   ['data-privacy.html', /<h2>How long we keep it<\/h2>([\s\S]*?)<\/section>/.exec(page['data-privacy.html'])[1]]]) {
   for (const [found] of text(html).matchAll(/\b\d+ (?:days|months)\b/g)) assert.ok(stated.has(found), name + ' states ' + found + ', which no retention constant has');

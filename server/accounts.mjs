@@ -43,6 +43,13 @@ const accountStays = (db, ids, only = '') => [
     AND NOT EXISTS (SELECT 1 FROM service_deletion_requests d WHERE d.candidate_id = service_mail.candidate_id)`, ids),
 ];
 
+// The team puts accounts back. One that was to go because nobody used it counts as used today: else the next night would ask again.
+function accountPutBack(db, ids, at) {
+  const [count, mail] = accountStays(db, ids, " AND how <> 'self'");
+  return { before: [stmt(db, `UPDATE candidates SET used_on = ?2 WHERE id IN (SELECT d.candidate_id FROM service_deletion_requests d WHERE d.how = 'unused' AND d.candidate_id IN (SELECT value FROM json_each(?1)))`,
+    ids, todayInDublin(Date.parse(at)))], count, after: [mail] };
+}
+
 // An account that gets a service is a customer from then on (grantServiceAccess), and every night whoever slipped through (id: null). It has no day any more. Only somebody who asked to be
 // deleted has still asked: that waits for an owner now, as with every customer.
 const accountGetsService = (db, id = null) => [
@@ -61,6 +68,7 @@ function accountUsed(db, user, at) {
 async function accountDeletion(request, env, user, origin) {
   const db = env.DB, data = await readJson(request), at = now();
   if (data.keep === true) {
+    user.tracked = true; // else the log calls every request to this address a wish to be deleted (activity.mjs)
     const [stays, mail] = accountStays(db, JSON.stringify([user.id]));
     const [done] = await batch(db, [stays, trackActivity(db, 'customer', user, 'Account kept', user.id, at, { candidateId: user.id, afterWrite: true }), mail]);
     if (!done.meta?.changes && await stmt(db, 'SELECT 1 AS yes FROM service_deletion_requests WHERE candidate_id = ?', user.id).first()) fail(409, 'Our team has your request already. Send us a message to keep your account.');
@@ -98,14 +106,19 @@ async function accountRule(env) {
   const db = env.DB, at = now(), team = await accountTeam(env), today = todayInDublin(Date.parse(at));
   const [months, found] = await Promise.all([accountMonths(db), stmt(db, `SELECT ${ACCOUNT_UNUSED.map((n, i) => `COALESCE(SUM(${accountUsedOn('c')} < date(?3, ?${i + 4})), 0) AS n${n}`).join(', ')} FROM candidates c WHERE ${ACCOUNT_IDLE}`,
     at, team, today, ...ACCOUNT_UNUSED.map(accountSince)).first()]);
-  return { months, days: ACCOUNT_DAYS, choices: [{ months: 0, n: 0 }, ...ACCOUNT_UNUSED.map((n) => ({ months: n, n: found['n' + n] }))] };
+  return { months, days: ACCOUNT_DAYS, aNight: ACCOUNT_A_NIGHT, choices: [{ months: 0, n: 0 }, ...ACCOUNT_UNUSED.map((n) => ({ months: n, n: found['n' + n] }))] };
 }
 async function accountRuleChange(request, env, user) {
   const { months } = await readJson(request, 1024), db = env.DB, at = now();
   if (months !== 0 && !ACCOUNT_UNUSED.includes(months)) fail(422, 'Choose never, or ' + ACCOUNT_UNUSED.join(', ') + ' months.');
+  // Who was to go and does not count as unused any more stays.
+  const stay = (await all(stmt(db, `SELECT d.candidate_id AS id FROM service_deletion_requests d JOIN candidates c ON c.id = d.candidate_id WHERE d.how = 'unused' AND (?2 IS NULL OR ${accountUsedOn('c')} >= date(?1, ?2))`,
+    todayInDublin(Date.parse(at)), months ? accountSince(months) : null))).map((row) => row.id);
+  const [stays, mail] = accountStays(db, JSON.stringify(stay), " AND how = 'unused'");
   await batch(db, [stmt(db, `INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at WHERE automation_state.value <> excluded.value`, ACCOUNT_RULE, String(months), at),
-    auditStaff(db, user, 'Unused accounts: ' + (months ? 'go after ' + months + ' months' : 'stay'), '', at, true)]);
-  return json({ unused: await accountRule(env) });
+    auditStaff(db, user, 'Unused accounts: ' + (months ? 'go after ' + months + ' months' : 'stay'), '', at, true),
+    ...(stay.length ? [stays, ...stay.map((id) => trackActivity(db, 'staff', user, 'Account kept', id, at, { candidateId: id, details: { how: 'unused' } })), mail] : [])]);
+  return json({ rule: await accountRule(env), stay: stay.length });
 }
 
 // ---------- By themselves ----------

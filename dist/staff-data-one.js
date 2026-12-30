@@ -2,7 +2,7 @@
 // messages under it and what hangs on it. From here it is changed, archived, deleted, put back, or opened where the work with it is done.
 import { api } from '/portal-shared.js';
 import { closeSheet, openSheet } from '/dash-detail.js';
-import { chip, el, openCustomer, roleAddress, say, whatStays, whatsappLink, when } from '/staff-crm-kit.js';
+import { el, openCustomer, roleAddress, say, whatStays, whatsappLink, when } from '/staff-crm-kit.js';
 import { act, copyButton, facts, labelled, miniForm, note, outLink } from '/staff-customer-kit.js';
 import { openLarge } from '/staff-cv-view.js';
 import { longText, pause, time } from '/staff-desk.js';
@@ -11,7 +11,7 @@ import { landName, tongueName } from '/staff-jobs-search.js';
 import { onDay } from '/staff-jobs-rows.js';
 import { openWork } from '/staff-my-work.js';
 import { showViewFor } from '/staff-views.js';
-import { ACTS, FOR, MARKS, keyOf, mayPut, recordRow } from '/staff-data-list.js';
+import { ACTS, FOR, chipsOf, keyOf, mayPut, recordRow } from '/staff-data-list.js';
 
 const page = (hash) => () => { location.hash = hash; };
 const file = ({ id, customer, title }) => openLarge('/api/staff/candidates/' + encodeURIComponent(customer) + '/cv/' + encodeURIComponent(id), title);
@@ -49,6 +49,8 @@ const SHOWN = {
 };
 const shown = ({ label, kind, value }) => [label, SHOWN[kind] ? SHOWN[kind](value) : String(value)];
 const lower = (name) => (/^.\S*[A-Z]/.test(name) ? name : name[0].toLowerCase() + name.slice(1)); // "Leads" within a sentence, but "HR contacts"
+// How an account came to be deleted (server/accounts.mjs), when nobody of the team did it.
+const LEFT = { self: (day) => 'They deleted the account themselves on ' + day + '.', unused: (day) => 'Nobody used this account for a long time. We wrote to them on ' + day + ', and logging in keeps it.', asked: (day) => 'They asked us to delete their data on ' + day + '.' };
 const FIELD = { line: 'text', text: 'textarea', phone: 'tel', email: 'email', day: 'date' };
 
 // store: { kinds }. read(key): the answer for one record. put(act, rows, { said }): does an act. opened(key): this one stands open now. shut(run): the person closed it,
@@ -75,10 +77,10 @@ export function openedRecord({ store, owner, read, put, opened, shut, edited, le
   }
 
   function draw(row) {
-    const kind = store.kinds.get(row.kind), state = kind.states.find(([code]) => code === row.state);
+    const kind = store.kinds.get(row.kind);
     const box = { row, kind, chips: el('span', { class: 'dp-chips' }), acts: el('div', { class: 'portal-actions dp-acts' }), line: el('p', { class: 'portal-feedback', role: 'status', tabindex: '-1', hidden: true }), rest: el('div', { class: 'dp-rest' }) };
     const from = trail.at(-1);
-    box.chips.append(...[state ? chip(state[1], state[2]) : null, MARKS[row.place] ? chip(...MARKS[row.place]) : null].filter(Boolean));
+    box.chips.append(...chipsOf(kind, row));
     inSheet = box.rest;
     openSheet({ kicker: [kind.one[0].toUpperCase() + kind.one.slice(1), box.chips], title: row.title, opener: back, leave: () => !unsaved() || window.confirm('What you typed is not saved. Close anyway?'), closed,
       body: [from ? el('button', { type: 'button', class: 'd-link dp-from', text: '‹ ' + from.title, onclick: () => { trail.pop(); show(keyOf(from), { row: from }); } }) : null, box.acts, box.line, box.rest] });
@@ -109,12 +111,13 @@ export function openedRecord({ store, owner, read, put, opened, shut, edited, le
     const go = where && (() => where[1]({ ...record, email: value(record, 'email'), answered: record.fields.some(({ label }) => label === 'Answered') })), open = where ? act(where[0], () => (where[2] ? go() : goOn(go))) : null;
     open?.classList.replace('secondary', 'primary');
     box.acts.replaceChildren(...[open, record.kind === 'version' && record.fields.some(({ label }) => label === 'Word file') ? el('a', { class: 'button secondary compact', href: '/api/staff/cvs/' + encodeURIComponent(record.id) + '/word', download: true, text: 'Word file' }) : null,
-      record.edit ? act('Edit', () => change(box, record)) : null, ...can.map(doIt), kind.shelf === 'leave' && owner ? Object.assign(act('Delete ' + kind.one + '…', () => leaving(box, record)), { className: 'button danger compact' }) : null].filter(Boolean));
+      record.edit ? act('Edit', () => change(box, record)) : null, ...can.map(doIt),
+      owner && kind.leave && (kind.shelf === 'leave' || place === 'deleted') ? Object.assign(act('Delete ' + kind.one + (kind.shelf === 'leave' ? '…' : ' for good…'), () => leaving(box, record)), { className: 'button danger compact' }) : null].filter(Boolean));
 
-    const { put: mark } = record, notes = [...new Set([record.editWhy, ...(place === 'use' ? ['archive', 'delete'] : []).filter((name) => owner || name !== 'delete').map((name) => record.acts[name])].filter((why) => typeof why === 'string' && why))];
+    const { put: mark } = record, notes = [...new Set([record.editWhy, ...(place === 'use' ? ['archive', 'delete'] : ['restore']).filter((name) => owner || name !== 'delete').map((name) => record.acts[name])].filter((why) => typeof why === 'string' && why))];
     const words = el('section', { class: 'dp-part' }, el('h3', { text: 'Text' }), longText(record.text));
     box.rest.replaceChildren(...[
-      mark ? note((place === 'deleted' ? 'Deleted' : 'Archived') + ' by ' + (mark.by.includes('@') ? workName(mark.by) : mark.by) + ' on ' + when(mark.at) + '.' + (mark.until ? ' It goes for good on ' + onDay(mark.until.slice(0, 10)) + '.' : '')) : null,
+      mark ? note((LEFT[mark.how]?.(when(mark.at)) || (place === 'deleted' ? 'Deleted' : 'Archived') + ' by ' + (mark.by.includes('@') ? workName(mark.by) : mark.by) + ' on ' + when(mark.at) + '.') + (mark.until ? ' It goes for good on ' + onDay(mark.until.slice(0, 10)) + '.' : '')) : null,
       facts(record.fields.map(shown)), record.text ? words : null,
       record.thread.length ? el('section', { class: 'dp-part' }, el('h3', { text: 'What was written' }), el('ol', { class: 'dp-thread' }, record.thread.map(({ at, who, text }) => el('li', { 'data-own': who ? true : null },
         el('p', { class: 'dp-said' }, el('strong', { text: !who ? record.title : who.includes('@') ? workName(who) : who[0].toUpperCase() + who.slice(1) }), ' ', time(at)), longText(text || ''))))) : null,

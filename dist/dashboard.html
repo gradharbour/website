@@ -288,15 +288,19 @@
             <p class="portal-feedback" id="mailbox-said" role="status" hidden></p>
           </details>
           <details class="cp-fold" id="your-data">
-            <summary><h3>Your account and data</h3></summary>
+            <summary><h3>Your account and data</h3><span class="cp-fold-now" id="your-data-now"></span></summary>
             <p>You are logged in as <strong id="details-email"></strong>.</p>
             <p class="cp-actions"><a class="button secondary compact" id="data-export" href="/api/application-service/export" download>Download my records</a></p>
             <form id="delete-account" class="portal-form">
-              <label class="cp-tick"><input type="checkbox" id="delete-sure"> I want GradHarbour to delete my account data.</label>
-              <button type="submit" class="button secondary compact">Request deletion</button>
+              <label class="cp-tick"><input type="checkbox" id="delete-sure"> <span id="delete-words">I want GradHarbour to delete my account data.</span></label>
+              <button type="submit" class="button secondary compact" id="delete-press">Request deletion</button>
               <p class="portal-feedback" id="delete-said" role="status" hidden></p>
             </form>
-            <p id="delete-asked" hidden>You asked us to delete your account data. Applications are stopped.</p>
+            <div class="cp-leaves" id="delete-asked" tabindex="-1" hidden>
+              <p id="delete-now"></p>
+              <p class="cp-actions"><button type="button" class="button primary compact" id="delete-keep" hidden>Keep my account</button></p>
+              <p class="portal-feedback" id="keep-said" role="status" hidden></p>
+            </div>
           </details>
         </section>
       </div>

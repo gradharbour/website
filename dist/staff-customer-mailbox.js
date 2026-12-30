@@ -101,7 +101,7 @@ function block(pane, first) {
       data.googleSet && data.left && data.by !== 'google' && !data.deleting ? note('No connect email now: ' + data.left) : null,
       offer && !reads && !mail && data.self ? note('The connect email goes out by itself when applying starts. You can also send it now.') : null,
       data.state === 'silent' ? note(data.by === 'google' ? 'Applications went out in the last 14 days, and no email about them came yet. We go on looking.' : 'Applications went out in the last 14 days, and no mail came. Look in the mailbox whether the forwarding is still on.') : null,
-      data.deleting ? note('This customer asked us to delete the account. Nothing is connected any more.') : !data.ready ? note('The place for secrets is not set up yet, so nothing can be connected here.') : null,
+      data.deleting ? note('This account is being deleted. Nothing is connected any more.') : !data.ready ? note('The place for secrets is not set up yet, so nothing can be connected here.') : null,
       data.googleSet || data.deleting ? null : note('Google connection is not set up yet. Use forwarding.'),
       data.secretLost && can ? note('The secret address cannot be read any more. Make a new one.') : null,
       data.asked ? stranger() : null, data.on || data.deleting || (data.googleSet && !open) ? null : switchOn(),

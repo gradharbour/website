@@ -33,7 +33,7 @@ const viewOf = ({ kind, q, of }) => (kind ? 'list' : of || q.length >= LETTERS ?
 function start(session) {
   const root = byId('dp-root');
   if (!root || !session.can.has('ops')) return;
-  const owner = session.can.has('delete'), store = { groups: [], kinds: new Map(), days: 30, space: null };
+  const owner = session.can.has('delete'), store = { groups: [], kinds: new Map(), space: null };
   let at = { ...NONE }, ready = false;
 
   // ---------- The address ----------
@@ -116,7 +116,7 @@ function start(session) {
   const shownIn = (kind) => (at.place === 'use' ? kind.n : kind[at.place]);
   const count = (kind) => number(shownIn(kind)) + (at.place === 'use' && kind.more ? '+' : '');
   function drawStart() {
-    const none = el('p', { class: 'dp-nothing', text: at.place === 'archived' ? 'Nothing is archived. Open a list, tick what is done with and press Archive.' : 'Nothing is deleted. What somebody deletes waits here for ' + store.days + ' days, so it can be put back.' });
+    const none = el('p', { class: 'dp-nothing', text: at.place === 'archived' ? 'Nothing is archived. Open a list, tick what is done with and press Archive.' : 'Nothing is deleted. What somebody deletes waits here for about four weeks, so it can be put back.' });
     const groups = store.groups.map((group) => [group, group.kinds.filter((kind) => at.place === 'use' || kind[at.place])]).filter(([, kinds]) => kinds.length);
     const card = ([group, kinds]) => el('section', { class: 'dp-group', 'data-group': group.group }, el('h3', { text: group.name }), el('ul', {}, kinds.map((kind) => {
       const next = { ...NONE, kind: kind.kind, place: at.place }, ready_ = () => soon(pathOf(next));
@@ -153,7 +153,7 @@ function start(session) {
       const next = await api(pathOf(at) + '&after=' + encodeURIComponent(data.next)), have = new Set(data.rows.map(keyOf));
       data.rows.push(...next.rows.filter((row) => !have.has(keyOf(row))));
       data.next = next.next;
-    } });
+    }, renew: () => { stale(); Promise.all([renew(START), renew(pathOf(at), true)]).then(again, () => {}); } });
 
   // ---------- One record ----------
   const one = openedRecord({ store, owner, put: (...what) => act(...what), read: (key, how) => ask(recordPath(key), how),
@@ -181,7 +181,7 @@ function start(session) {
   }
 
   // ---------- What is done with records ----------
-  const act = mover({ owner, days: () => store.days, kinds: store.kinds, moved });
+  const act = mover({ owner, kinds: store.kinds, moved });
   // They stand somewhere else now. The numbers and the lists that are kept follow at once; what a search found, and a record that was opened, are read again.
   function moved(rows, to) {
     for (const { kind: code, place } of rows) {
@@ -305,7 +305,7 @@ function start(session) {
   function take(answer) {
     const known = store.kinds;
     store.groups = answer.groups.map((group) => ({ ...group, kinds: group.kinds.map((kind) => { const same = known.get(kind.kind); if (same) return Object.assign(same, kind); known.set(kind.kind, kind); return kind; }) }));
-    [store.days, store.space] = [answer.days, answer.space];
+    store.space = answer.space;
   }
   // The browser goes to the top of the page by itself, and takes the keyboard when the address is the name of the page: both are given back, now and in the next picture.
   function stand(y) { const go_ = () => { if (here()) window.scrollTo(0, y); }; go_(); requestAnimationFrame(go_); }

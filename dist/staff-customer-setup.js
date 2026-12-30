@@ -55,7 +55,7 @@ function details(pane, list, service, known) {
   const remark = el('input', { maxlength: '300', autocomplete: 'off' });
   const told = () => ({ channel: channel.value, note: remark.value.trim() });
   const again = async (text, group = '') => { await Promise.all([pane.again('details-checklist'), pane.again('application-service')]); pane.go('details', { part: group }); pane.say(text); pane.changed(); };
-  if (service.deletion) return part('Details', note('This customer asked for their account to be deleted. Nothing can be changed any more.'));
+  if (service.deletion) return part('Details', note('This account is being deleted. Nothing can be changed any more.'));
 
   const needed = (name) => items.filter((item) => item.group === name && item.required && item.status !== 'done');
   // Employers to leave out: those of this customer's own jobs, once they are known.

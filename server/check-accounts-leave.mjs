@@ -142,7 +142,7 @@ const team = JSON.parse(JSON.stringify(await accounts())).rule;
 
   await call(DATA + 'unused', { data: { months: 6 }, who: 'admin' }, 403);
   for (const months of [1, '6', null, 6.5]) await call(DATA + 'unused', { data: { months } }, 422);
-  assert.equal((await call(DATA + 'unused', { data: { months: 24 } })).unused.months, 24);
+  assert.equal((await call(DATA + 'unused', { data: { months: 24 } })).rule.months, 24);
   assert.equal((await accounts('', 'admin')).rule.months, 24, 'an admin sees it');
   assert.equal(row("SELECT COUNT(*) AS n FROM staff_activity WHERE action = 'Unused accounts: go after 24 months'").n, 1);
   await call(DATA + 'unused', { data: { months: 24 } });

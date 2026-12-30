@@ -92,7 +92,7 @@ async function dpStart(env) {
     return one(`SELECT ${k.many || `(SELECT COUNT(*) FROM (SELECT 1 ${rows}${marked ? ` AND ${dpMark(k)} IS NULL` : ''} LIMIT ${DP_COUNT + 1}))`} AS n, ${put('archived')} AS archived, ${put('deleted')} AS deleted`);
   })]);
   const out = kinds.map(([kind, k], i) => ({ kind, group: k.group, name: k.name, one: k.one, states: k.states ? Object.entries(k.states).map(([code, [words, tone]]) => [code, words, tone]) : [], shelf: k.shelf || false, person: Boolean(k.by || k.email || k.phone),
-    leave: k.shelf === 'leave' || Boolean(k.leave), days: k.days || DP_DAYS, keeps: k.keeps || '', fixed: k.fixed || '', n: Math.min(counts[i].n || 0, DP_COUNT), more: counts[i].n > DP_COUNT, archived: counts[i].archived, deleted: counts[i].deleted }));
+    leave: k.shelf === 'leave' || Boolean(k.leave), rule: Boolean(k.rule), days: k.days || DP_DAYS, keeps: k.keeps || '', fixed: k.fixed || '', n: Math.min(counts[i].n || 0, DP_COUNT), more: counts[i].n > DP_COUNT, archived: counts[i].archived, deleted: counts[i].deleted }));
   return json({ groups: DP_GROUPS.map(([group, name]) => ({ group, name, kinds: out.filter((one) => one.group === group) })), days: DP_DAYS, space: { used, most: SR_SPACE } });
 }
 
@@ -210,9 +210,10 @@ async function dpPut(request, env, user, act) {
     if (!go.length) continue;
     const list = JSON.stringify(go.map((row) => row.id));
     if (act === 'erase') { writes.push(...await dpErase(k, db, list, { user: user.email, at })); done += go.length; } else if (k.put) {
-      const [first, ...rest] = k.put(db, list, act, user, at);
-      counted.push(writes.push(first) - 1);
-      after.push(...rest); // the lines of the log go by the first one
+      const steps = k.put(db, list, act, user, at);
+      writes.push(...steps.before || []);
+      counted.push(writes.push(steps.count) - 1); // the lines of the log go by this one
+      after.push(...steps.after || []);
     } else {
       if (k.out && act !== 'restore') writes.push(...k.out(db, list));
       const stop = (k.stop || []).filter((one) => dpStopsAct(one, act)).map(([when]) => ` AND NOT (${when})`).join('');

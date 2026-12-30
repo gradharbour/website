@@ -2,7 +2,7 @@
 // (board-parts.js). Week, Month and So far drive four numbers and the chart. "This week" is the goal. "Next for you" lists only what needs the
 // customer, each line pointing to the one place that holds it. Then what employers wrote, the newest steps and the services. Everything comes
 // from the answers the page has read already (customer-kit.js).
-import { byId, viewing } from '/portal-shared.js';
+import { byId, dateLabel, viewing } from '/portal-shared.js';
 import { clickable, closeSheet, openSheet } from '/dash-detail.js';
 import { boardNumbers, ring } from '/board-parts.js';
 import { chip, el, go, have, icon, me, moment, plural, problem, time, use, weApply, zone } from '/customer-kit.js';
@@ -115,6 +115,7 @@ function nextSteps() {
   const steps = [];
   const add = (picture, title, text, target, tone) => steps.push({ picture, title, text, target, tone });
   const active = services.filter((item) => item.state === 'active');
+  if (details?.goesOn) add('clock', 'Your account will be deleted on ' + dateLabel(details.goesOn), 'Until then you can keep it.', '#your-data', 'is-warn');
   if (details && !details.deletion) {
     const cv = details.items.find((item) => item.key === 'cv');
     const open = details.items.filter((item) => item !== cv && item.required && item.status !== 'done').length;
