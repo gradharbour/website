@@ -38,6 +38,7 @@ for (const [job, way] of [
   [{ type: 'Freelance-Remote' }, 'remote'], [{ type: 'Head office' }, ''], [{ title: 'Engineer (Remote)' }, 'remote'], [{ title: 'Remote Sensing Engineer' }, ''], [{ title: 'Hybrid Cloud Engineer' }, ''], [{ title: 'Nurse - Hybrid' }, 'hybrid'], [{ title: 'Account Executive, Remote in Germany' }, 'remote'],
   [{ mode: 'hybrid', text: 'This is a fully remote role.' }, 'hybrid'], [{ text: 'We work in a hybrid model.' }, 'hybrid'], [{ text: 'You will be in our Dublin office 3 days a week.' }, 'hybrid'], [{ text: 'Two to three days per week in the office.' }, 'hybrid'],
   [{ text: 'This role is fully remote.' }, 'remote'], [{ text: 'This is not a remote role.' }, 'office'], [{ text: 'Five days a week in the office.' }, 'office'], [{ text: '#LI-Remote' }, 'remote'],
+  [{ place: 'Office Based - London, UK', text: 'We are a remote-first company.' }, 'office'], [{ place: 'Home based - EMEA / Office Based - London' }, 'remote'], [{ place: 'Dublin Office' }, ''],
   [{ text: 'A remote role with a hybrid schedule.' }, ''], [{ text: 'Benefits: work from anywhere for four weeks a year.' }, ''], [{ text: 'You build hybrid clouds.' }, ''], [{}, ''],
 ]) assert.equal(P.way(job), way, JSON.stringify(job));
 

@@ -310,3 +310,17 @@ Update this checkpoint with branch, commit, test evidence, open questions and PR
 - The customer's Overview has a card Inbox replies: what employers wrote about an application, the newest first, each with a sign (tick, cross, page or envelope), the company, the kind and the subject of the email. Four lines show, "Show all" opens the rest, and a line opens its role. Automatic receipts are left out, as in the number "Employer replies". Latest no longer says the same things a second time.
 - In Operations the panel "Employers' replies" is called "Inbox replies", in the customer's window and for all customers.
 - The customer's page had these messages already in the history of each role, so the server sends nothing new. No migration.
+
+## 30 December 2026: job search, the database, accounts, marketing emails and calm pages
+
+- Orders by Deepak in writing, all of the same day. Each part was its own pull request, and all are live.
+- **Scrape Studio inside** (#186): the reader of job lists runs in our own worker, in one Durable Object. No key and no computer is needed. [docs/SCRAPE-STUDIO.md](docs/SCRAPE-STUDIO.md)
+- **What nobody used is gone** (#187), and the automations that never reached anybody work: alerts about forms, receipts, booking emails and reminders.
+- **Jobs found** (#189, migration 0072): remote jobs, several countries, the languages an advert really asks for, posted and posted again, pay. A job goes 7 days after its employer last showed it, and the team can change that number.
+- **A code check on every pull request** (#190): `scripts/check-code.sh`, and the settings for CodeRabbit in `.coderabbit.yaml`.
+- **Database** (#191 and #193, migration 0073): every kind of record in one page, with edit, archive and delete. What is deleted waits 30 days ([docs/DATABASE-PAGE.md](docs/DATABASE-PAGE.md)). [docs/DATA-MAP.md](docs/DATA-MAP.md) (#192) says what each table and column holds, and a test keeps it right.
+- **Accounts without a service** (#194, migration 0074): the team keeps, churns or deletes them, and a person can leave or delete their own account. Nothing goes by itself.
+- **Marketing emails** (#195, migration 0075): only to people who said yes, with an unsubscribe link. [docs/EMAIL-MARKETING.md](docs/EMAIL-MARKETING.md)
+- **Pages** (#196, #198): the page before stays until the new one is ready, nothing jumps, and every page is compact. Rules 8 and 9 of [docs/LOOK.md](docs/LOOK.md).
+- **The advert in the opened job** (#197): read from the employer when somebody opens the job, and never stored.
+- Open: a founder publishes the library entry `data-use`, and fills in the company's name and address before the first marketing email.

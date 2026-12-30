@@ -88,7 +88,10 @@ gets 30 seconds for each step. `wrangler.jsonc` binds it as `STUDIO`. There is o
 4. What was found is saved like a post from outside (`jfSave`), so suggestions for customers, closed roles and the list work the same way.
 
 **The employers** are in the table `scrape_sources`. The first look, or the first request, puts in those of `server/studio-list.mjs`: 755 public lists, 67 of them picked by
-the team. A later version of that file (`SO_VERSION`) adds new ones and never changes or switches on one that is there.
+the team. A later version of that file (`SO_VERSION`) adds new ones and never changes or switches on one that is there. A list that gave way to a better one of the same employer stands in `SO_GONE` and is switched off.
+
+**A list whose adverts are very long:** Greenhouse gives all adverts of an employer in one answer. When that answer is longer than 24 MB, the adverts are read one by one, the 150 newest first, and the next readings
+bring the others. The request says how many still come.
 
 **To add a job system:** one entry in `SB_SYSTEMS` in `server/studio-boards.mjs` (its name, its home page, how to read its list, and `texts`, `one` or `fill` when it gives its adverts), its address in
 `SB_HOSTS` or `SB_SUBS`, a made-up list in `server/check-studio-inside.mjs` and a made-up advert in `server/check-studio-advert.mjs`.

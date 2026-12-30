@@ -189,6 +189,16 @@ assert.equal((await call('/api/staff/scrape-sources?q=stripe')).sources[0].name,
 await call('/api/staff/scrape-sources', { who: 'eva' }, 403);
 sql.exec('DELETE FROM scrape_sources');
 assert.equal((await call('/api/staff/scrape-sources')).total, 0, 'the same list does not come in twice');
+// A new version of the list: a board that gave way to another one of that employer is switched off, and what the team did stays.
+sql.exec("UPDATE automation_state SET value = 'an older version' WHERE key LIKE '%:list'");
+const listed = (board, by, state) => sql.prepare('INSERT INTO scrape_sources (board, name, agency, chosen, added_by, added_at, state) VALUES (?, ?, 0, 0, ?, ?, ?)').run(board, 'As it was', by, '2026-12-01T00:00:00.000Z', state);
+listed('greenhouse:canonical_managed_posts', 'Scrape Studio', 'on');
+listed('greenhouse:stripe', 'Scrape Studio', 'off');
+listed('lever:own', 'eva@example.com', 'on');
+await call('/api/staff/scrape-sources');
+assert.deepEqual(['greenhouse:canonical', 'greenhouse:canonical_managed_posts', 'greenhouse:stripe', 'lever:own'].map((board) => Object.values(row('SELECT name, state, problem FROM scrape_sources WHERE board = ?', board)).join(' ').trim()),
+  ['Canonical on', 'As it was off Another list of this employer is read.', 'As it was off', 'As it was on']);
+sql.exec('DELETE FROM scrape_sources');
 const source = (board, name, more = {}) => sql.prepare('INSERT INTO scrape_sources (board, name, site, agency, chosen, added_at) VALUES (?, ?, ?, ?, ?, ?)').run(board, name, more.site ?? null, more.agency ?? 0, more.chosen ?? 0, '2026-12-30T00:00:00.000Z');
 source('greenhouse:acme', 'Acme', { site: 'acme.ie', chosen: 1 });
 source('greenhouse:big', 'Big Co');
@@ -806,6 +816,19 @@ assert.deepEqual([asked.filter((one) => one.key.startsWith(gh('sigma'))).length,
 sigma.shift(); // the one that stayed is taken down, so the other is the job now
 await read();
 assert.deepEqual([why('greenhouse:sigma:1'), why('greenhouse:sigma:2')], ['closed: It is not on the employer’s own list any more.', 'open']);
+// All texts in one answer are too long: the adverts are opened one by one, the newest first, and the next reading brings the others.
+anew('greenhouse:sigma');
+const singers = Array.from({ length: 170 }, (_, n) => ({ ...ghJob(1000 + n, 'Singer ' + n, 'Cork'), absolute_url: 'https://boards.greenhouse.io/sigma/jobs/' + (1000 + n), first_published: ago(1 + Math.floor(n / 20)) + 'T09:00:00Z', company_name: 'Sigma' }));
+site(gh('sigma'), () => reply({ jobs: singers }));
+site(gh('sigma') + '?content=true', () => reply('[' + ' '.repeat(25 * 1048576)));
+for (const one of singers) site(gh('sigma') + '/' + one.id, () => reply(song(one)));
+done = await read();
+assert.deepEqual([done.state, done.found, opened(), about('greenhouse:sigma').problem], ['done', 150, 150, null], done.message);
+assert.match(done.message, /20 new jobs come with the next readings: 150 long adverts of one employer at a time\./);
+assert.deepEqual([0, 149, 150, 169].map((n) => row("SELECT COUNT(*) AS n FROM job_finds WHERE studio_id = ? AND speaks_plus IS NOT NULL", 'greenhouse:sigma:' + (1000 + n)).n), [1, 1, 0, 0], 'the newest, and each with what its advert says');
+done = await read();
+assert.deepEqual([done.found, opened()], [20, 170], done.message);
+assert.doesNotMatch(done.message, /next reading/);
 
 // A list that is suddenly far shorter is not believed the first time. The second time it is, and so is one that is only a little shorter.
 anew('lever:tau');

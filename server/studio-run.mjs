@@ -17,6 +17,7 @@ const SR_SAVE = 250;           // jobs in one statement
 const SR_FILLS = 6;            // adverts read one by one before other boards have their turn
 const SR_UNSURE = 40;          // new adverts of one board that are opened only to see where the job is
 const SR_ALL_AT = 12;          // more new adverts than this on a Greenhouse board: its whole list with all texts is one request
+const SR_ALONE = 150;          // adverts that one reading opens one by one where all texts in one answer are too long. The next readings bring the others
 const SR_TRIES = 3, SR_FAULTS = 5;
 const SR_FRESH_HOURS = 12;     // a search does not read a board again that was read this lately
 const SR_SEEN_HOURS = 20;      // a job that is still on its list is marked as seen, once a day: from then on it is counted how long it is kept (retention.mjs)
@@ -154,6 +155,7 @@ async function srSeed(db) {
   if (kept?.value === SO_VERSION) return;
   await batch(db, [stmt(db, `INSERT INTO scrape_sources (board, name, agency, chosen, added_by, added_at) SELECT value ->> 'board', value ->> 'name', value ->> 'agency', value ->> 'chosen', 'Scrape Studio', ?2 FROM json_each(?1) WHERE true
     ON CONFLICT(board) DO NOTHING`, JSON.stringify(soSources()), now()),
+  stmt(db, "UPDATE scrape_sources SET state = 'off', problem = 'Another list of this employer is read.' WHERE board IN (SELECT value FROM json_each(?1)) AND added_by = 'Scrape Studio' AND state = 'on'", JSON.stringify(SO_GONE)),
   stmt(db, 'INSERT INTO automation_state (key, value, updated_at) VALUES (?1, ?2, ?3) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at', key, SO_VERSION, now())]);
 }
 // Each thing a job says is worked out when it comes in (jfCheckJob). When the rules change (JP_VERSION), the jobs that are here already are worked out again from
@@ -493,10 +495,17 @@ async function srBoard(work, board) {
       const names = new Set(), again = new Set();
       if (tool.all) for (const job of here) (names.has(kpName(job)) ? again : names).add(kpName(job));
       if (tool.all && (fill.length > SR_ALL_AT || fill.some((job) => again.has(kpName(job))))) {
-        const full = new Map((await tool.all(name, reader)).map((job) => [id(job), job])), more = (job) => ({ ...job, ...full.get(id(job)) });
-        twice(here.map(more));
-        save = fill.filter((job) => !out.has(id(job))).map(more);
-        fill = [];
+        const texts = await tool.all(name, reader).catch((error) => { if (error.kind === 'big') return null; throw error; });
+        if (texts) {
+          const full = new Map(texts.map((job) => [id(job), job])), more = (job) => ({ ...job, ...full.get(id(job)) });
+          twice(here.map(more));
+          save = fill.filter((job) => !out.has(id(job))).map(more);
+          fill = [];
+        } else { // too long for one answer: one by one, the newest first
+          const next = new Set(fill.sort((a, b) => (b.posted || '').localeCompare(a.posted || '')).splice(SR_ALONE).map(id).filter((one) => !known.has(one)));
+          here = here.filter((job) => !next.has(id(job)));
+          run.sum.next = (run.sum.next || 0) + next.size;
+        }
       }
     }
     own = source.site ? '' : shOwn(source, save.some((job) => job.html) ? save : read.jobs);
@@ -723,6 +732,7 @@ const srPlaces = (codes) => codes.slice(0, 3).map(jpNameOf).join(', ') + (codes.
 async function srFinish(db, run) {
   const { kind, at, ask, sum, notes, board, name, all: many, total } = run;
   const later = [sum.later ? `${srMany(sum.later, 'new job waits', 'new jobs wait')} for tomorrow: the database takes ${SR_NEW_DAY.toLocaleString('en-IE')} new ones a day.` : '',
+    sum.next ? `${srMany(sum.next, 'new job comes', 'new jobs come')} with the next readings: ${SR_ALONE} long adverts of one employer at a time.` : '',
     sum.full ? `${srMany(sum.full, 'new job has', 'new jobs have')} no room: ${SR_MOST.toLocaleString('en-IE')} are the most. Take a country off, or keep newer adverts only.` : ''].filter(Boolean).join(' ');
   // What was on the lists and is not kept.
   const out = [['old', `older than ${run.days} days`], ['pool', 'no job'], ['twice', 'there twice'], ['over', 'over']].filter(([why]) => sum.left?.[why]).map(([why, said]) => sum.left[why].toLocaleString('en-IE') + ' ' + said).join(', '), left = out && `Left out: ${out}.`;

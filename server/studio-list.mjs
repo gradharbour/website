@@ -1,10 +1,12 @@
 // Scrape Studio inside GradHarbour: the employers it starts with (docs/SCRAPE-STUDIO.md). Public job lists only: "name on the board" or "name on the board=name
 // of the employer", * for an employer the team picked, ~ for a recruitment agency. All of them were read once on 30 December 2026 and had an open job in
 // Ireland then, or were picked. The table scrape_sources takes a new SO_VERSION in once and keeps what the team changed since.
-const SO_VERSION = '2026-12-30 with the United Kingdom';
+const SO_VERSION = '2026-12-30 Canonical by its own list';
+// Boards of an earlier version that gave way to another board of the same employer: they are switched off.
+const SO_GONE = ['greenhouse:canonical_managed_posts']; // each job of the other board, once more for every town
 const SO_LIST = {
   greenhouse: '*stripe|*intercom|*datadog|*okta|*twilio|*cloudflare|*mongodb=MongoDB|*dropbox|*gitlab=GitLab|*airbnb|*pinterest|*toast|*samsara|*squarespace|*elastic|*asana|*databricks|*fivetran|*pagerduty=PagerDuty|*zscaler|'
-    + '*coinbase|~pulse=Pulse Healthcare|~liquidpersonnel=Liquid Personnel|canonical_managed_posts=Canonical|andurilindustries=Anduril Industries|keepersecurity=Keeper Security|krollbondratingagency=KBRA|sumup=SumUp|'
+    + '*coinbase|~pulse=Pulse Healthcare|~liquidpersonnel=Liquid Personnel|canonical|andurilindustries=Anduril Industries|keepersecurity=Keeper Security|krollbondratingagency=KBRA|sumup=SumUp|'
     + 'anthropic|gongio=Gong.io|castaigroupinc=Cast AI|spacexglobal=SpaceX|perryellisinternationaldistribution=Perry Ellis International|greenfields|jensenhughes=Jensen Hughes|telnyx54=Telnyx|verve|mewssystems=Mews|'
     + 'sonyinteractiveentertainmentglobal=PlayStation|huntress=Huntress Labs|virtu=Virtu Financial|stepstone=StepStone Group|summittherapeutics=Summit Therapeutics|prepaypower=PrepayPower|sonymusicentertainment=Sony Music|'
     + 'tines|intersystems=InterSystems|biermanautismcenters=Bierman Autism Centers|monzo|kaseya|indiecampers=Indie Campers|eositsolutions=EOS IT Solutions|globalizationpartners=G-P|vectranetworks=Vectra|cargurus=CarGurus|'
