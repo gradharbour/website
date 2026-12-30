@@ -161,8 +161,13 @@ body.staff-page .dp-thread .crm-text { margin: 0; }
   body.staff-page .dp-tools > .cd-seg button { flex: 1 0 auto; min-height: 40px; padding: 0 8px; font-size: 13px; white-space: nowrap; }
   body.staff-page .dp-tools > .cd-seg .jf-count { margin-left: 4px; }
   body.staff-page .dp-list > .dp-row, body.staff-page .dp-list > .dp-row.has-tick { align-items: start; min-height: 0; padding: 8px 6px; }
-  body.staff-page .dp-line { flex-wrap: wrap; gap: 2px 8px; }
-  body.staff-page .dp-title { white-space: normal; overflow-wrap: anywhere; }
+  /* Always two lines, however long the name is: the name and its day, then the state and what is said about it. */
+  body.staff-page .dp-main { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 2px 8px; }
+  body.staff-page .dp-list .dp-line { display: contents; }
+  body.staff-page .dp-title { grid-column: 1 / -1; }
+  body.staff-page :is(.dp-marks, .dp-list .dp-sub) { grid-row: 2; }
+  body.staff-page .dp-main:has(.dp-marks:empty) > .dp-sub { grid-column: 1 / -1; }
+  body.staff-page .dp-marks > .d-chip { padding-block: 1px; }
   body.staff-page .dp-row > time { padding-top: 2px; font-size: 12.5px; }
   body.staff-page .dp-tick { margin: -10px -8px -8px -10px; }
   body.staff-page .dp-bar { gap: 4px 8px; padding: 6px 10px; }

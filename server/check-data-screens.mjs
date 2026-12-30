@@ -274,6 +274,8 @@ try {
   console.log('PASS a late answer never takes the place of another page, a failed one can be asked again, and only an owner deletes');
 
   // ---------- On a phone ----------
+  // However long a name is, its record has two lines: GitHub's wider letters pushed the state onto a third one.
+  world.sql.exec("UPDATE funnel_leads SET name = 'Maximiliana Konstantinopolska Featherstonehaugh of Ballybofey' WHERE id = 'many-5'");
   const phone = await browser.open('owner', '/staff' + PAGE, { width: 390, height: 844 });
   await watch(phone);
   await phone.sees('.dp-kind', 'Leads');
