@@ -19,7 +19,7 @@ export const MARKED = ['public_enquiries', 'funnel_leads', 'early_access_signups
 const bundle = new URL('../dist/server/index.js', import.meta.url), door = new URL('../dist/server/_data-world-' + process.pid + '.mjs', import.meta.url);
 const source = await readFile(bundle, 'utf8');
 assert.ok(source.includes('export default createWorker('), 'build first: node server/build.mjs');
-await writeFile(door, source.replace('export default createWorker(', 'export const inside = { kinds: DP_KINDS, groups: DP_GROUPS, logWords: dpLogWords, nightly: dpNightly, retention: retentionRun, area: liveArea, days: DP_DAYS, events: AUTOMATION_SOURCES, chatMessage: waInbound, supportDrafts: supportDraftsTick };\nexport default createWorker('));
+await writeFile(door, source.replace('export default createWorker(', 'export const inside = { kinds: DP_KINDS, groups: DP_GROUPS, logWords: dpLogWords, nightly: dpNightly, retention: retentionRun, area: liveArea, days: DP_DAYS, events: AUTOMATION_SOURCES, chatMessage: waInbound, supportDrafts: supportDraftsTick, jobsFill: jobsFillTick };\nexport default createWorker('));
 const loaded = await import(door.href);
 await rm(door);
 export const { inside } = loaded, worker = loaded.default;
